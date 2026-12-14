@@ -22,6 +22,7 @@ export async function hydrateAttentionResources(
       ...projection.included.channels.map(row => row.id),
       ...projection.included.dms.map(row => row.id),
       ...(projection.included.groupDms ?? []).map(row => row.id),
+      ...(projection.included.workThreads ?? []).map(row => row.channelId),
       ...projection.included.messages.map(row => row.channelId),
     ],
     profileIds: projection.included.profiles.map(row => row.userId),

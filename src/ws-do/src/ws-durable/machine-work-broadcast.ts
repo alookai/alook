@@ -2,9 +2,11 @@ import {
   WS_EVENTS,
   clampWorkTurnEmbed,
   encodeCommunityBrowserEvent,
+  queries,
   truncateUtf8,
   type CommunityMessageCreate,
   type WorkAttachmentRef,
+  type WorkThreadSummary,
   type WorkTurnEmbed,
 } from "@alook/shared"
 import type { WsDurableContext } from "./internal"
@@ -29,6 +31,33 @@ export type BroadcastableWorkMessage = {
   } | null
 }
 
+export async function broadcastWorkThreadUpdated(
+  context: WsDurableContext,
+  userId: string,
+  row: Parameters<typeof queries.communityWorkThread.toWorkThreadSummary>[0],
+  overrides?: Partial<WorkThreadSummary>,
+): Promise<void> {
+  const summary = queries.communityWorkThread.toWorkThreadSummary(row)
+  await notifyUserDO(context, userId, {
+    type: WS_EVENTS.WORK_THREAD_UPDATED,
+    channelId: row.channelId,
+    thread: overrides ? { ...summary, ...overrides } : summary,
+  })
+}
+
+export async function emitWorkUnreadBump(
+  context: WsDurableContext,
+  userId: string,
+  channelId: string,
+  opts?: { passive?: boolean },
+): Promise<void> {
+  await notifyUserDO(context, userId, {
+    type: WS_EVENTS.UNREAD_BUMP,
+    userId,
+    channelId,
+    ...(opts?.passive ? { passive: true } : {}),
+  })
+}
 export async function broadcastAssistantWorkMessage(
   context: WsDurableContext,
   userId: string,

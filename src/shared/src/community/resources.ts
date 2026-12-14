@@ -9,6 +9,7 @@ import { ServerSetupPayloadSchema } from "./server-setup"
 import { PiiAttachmentFiltersSchema } from "./pii-redactions"
 import { BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
 import { LocalWakesArraySchema } from "./cli-contract"
+import { hasWorkTurnEmbed } from "./work-turn-embed"
 
 const id = z.string().min(1)
 const nullableId = id.nullable()
@@ -350,7 +351,11 @@ export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.
   if (entry.newBoundary.target) {
     const target = entry.newBoundary.target
     const message = entry.messages.find(message => message.id === target.id)
-    if (entry.channel.type === "forum" || target.channelId !== entry.channelId || target.authorId === entry.viewerId
+    const allowedWorkThreadAssistantTarget =
+      entry.channel.type === "work_thread"
+      && (message ? hasWorkTurnEmbed(message.embeds) : true)
+    if (entry.channel.type === "forum" || target.channelId !== entry.channelId
+      || (target.authorId === entry.viewerId && !allowedWorkThreadAssistantTarget)
       || target.seq <= entry.newBoundary.afterSeq || target.seq > entry.page.latestSeq
       || message && (message.seq !== target.seq || message.authorId !== target.authorId)) {
       ctx.addIssue({ code: "custom", path: ["newBoundary", "target"], message: "Conversation New target mismatch" })

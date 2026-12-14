@@ -936,7 +936,7 @@ export function useServerAttentionScopes(serverId: string | null, enabled = true
 
 export function useDmAttentionScopes(enabled = true): readonly AttentionScopeRow[] {
   const { data } = useCollectionQuery("attentionScopes", ({ row }) => isNull(row.serverId), enabled, ["dm"])
-  return data ?? EMPTY_ATTENTION_SCOPES
+  return useMemo(() => (data?.length ? data.filter((row) => row.kind !== "work_thread") : EMPTY_ATTENTION_SCOPES), [data])
 }
 
 export function useAttentionItems(): readonly AttentionItemRow[] {

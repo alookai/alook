@@ -181,6 +181,8 @@ function ServerRailContent({
   activeServerId: activeServerIdProp,
   serversLoading,
   view,
+  workbenchUnreadCount = 0,
+  workbenchNeedsInputCount = 0,
   bottomInset,
   footer,
   onHome,
@@ -205,6 +207,8 @@ function ServerRailContent({
   activeServerId?: string
   serversLoading?: boolean
   view: View
+  workbenchUnreadCount?: number
+  workbenchNeedsInputCount?: number
   bottomInset?: number
   footer?: ReactNode
   onHome: () => void
@@ -470,38 +474,72 @@ function ServerRailContent({
       <TooltipContent side="right" sideOffset={8}>{homeTooltipLabel}</TooltipContent>
     </Tooltip>
   )
+  const workbenchNeedsInput = Math.max(0, workbenchNeedsInputCount)
+  const workbenchBadgeCount = Math.max(Math.max(0, workbenchUnreadCount), workbenchNeedsInput)
+  const workbenchCompletedUnread = Math.max(0, workbenchBadgeCount - workbenchNeedsInput)
+  const hasWorkbenchAttention = workbenchBadgeCount > 0
+  const workbenchLabel = workbenchNeedsInput > 0 && workbenchCompletedUnread > 0
+    ? `Workbench · ${workbenchNeedsInput} needs input, ${workbenchCompletedUnread} unread`
+    : workbenchNeedsInput > 0
+      ? `Workbench · ${workbenchNeedsInput} needs input`
+      : workbenchBadgeCount > 0
+        ? `Workbench · ${workbenchBadgeCount} unread`
+        : "Workbench"
   const threads = onThreads ? (
     <Tooltip>
       <TooltipTrigger render={<div data-rail-active-tab-target={isThreadsActive ? "threads" : undefined} className="group relative flex w-full justify-center" />}>
-        <RailIndicator active={isThreadsActive} />
-        <CommunityNavigationLink
-          href={threadsHref}
+        <RailIndicator
           active={isThreadsActive}
-          data-slot="community-server-rail-threads"
-          data-active={isThreadsActive ? "true" : undefined}
-          onPointerEnter={preloadMeRoutesBundle}
-          onFocus={preloadMeRoutesBundle}
-          onActivate={onThreads}
-          navigationDisabled={dragSource !== null}
-          aria-label="Workbench"
-          data-testid={tid.serverRailThreads}
-          className={[
-            "grid size-10 shrink-0 place-items-center rounded-[12px] border transition-[color,background-color,border-color,box-shadow,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-            isThreadsActive
-              ? "border-border/60 bg-accent/80 text-primary shadow-inner"
-              : "border-border/75 bg-card/85 text-muted-foreground shadow-xs hover:bg-accent hover:text-foreground",
-          ].join(" ")}
-        >
-          <Pointer
-            className="size-5"
-            fill={isThreadsActive ? "currentColor" : "none"}
-            strokeWidth={isThreadsActive ? 1.5 : 2}
-            data-filled={isThreadsActive ? "true" : undefined}
-          />
-        </CommunityNavigationLink>
-        <span aria-hidden="true" data-rail-active-tab-box="" className="pointer-events-none absolute inset-y-0 left-1/2 w-10 -translate-x-1/2" />
+          unread={hasWorkbenchAttention}
+          testId={tid.serverRailThreadsIndicator}
+        />
+        <div data-rail-active-tab-box="" className="relative size-10">
+          <CommunityNavigationLink
+            href={threadsHref}
+            active={isThreadsActive}
+            data-slot="community-server-rail-threads"
+            data-active={isThreadsActive ? "true" : undefined}
+            onPointerEnter={preloadMeRoutesBundle}
+            onFocus={preloadMeRoutesBundle}
+            onActivate={onThreads}
+            navigationDisabled={dragSource !== null}
+            aria-label={workbenchLabel}
+            data-testid={tid.serverRailThreads}
+            className={[
+              "grid size-10 shrink-0 place-items-center rounded-[12px] border transition-[color,background-color,border-color,box-shadow,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              isThreadsActive
+                ? "border-border/60 bg-accent/80 text-primary shadow-inner"
+                : "border-border/75 bg-card/85 text-muted-foreground shadow-xs hover:bg-accent hover:text-foreground",
+            ].join(" ")}
+          >
+            <Pointer
+              className="size-5"
+              fill={isThreadsActive ? "currentColor" : "none"}
+              strokeWidth={isThreadsActive ? 1.5 : 2}
+              data-filled={isThreadsActive ? "true" : undefined}
+            />
+          </CommunityNavigationLink>
+          {workbenchNeedsInput > 0 && (
+            <span
+              data-testid={tid.serverRailThreadsNeedsInput}
+              data-slot="community-server-rail-threads-needs-input"
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-0.5 -right-0.5 z-2 size-2.5 rounded-full bg-warning ring-2 ring-(--app-frame)"
+            />
+          )}
+          {workbenchBadgeCount > 0 && (
+            <span
+              data-testid={tid.serverRailThreadsBadge}
+              data-slot="community-server-rail-threads-badge"
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-1 -right-1 z-2 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-xs font-bold leading-none tabular-nums text-primary-foreground ring-2 ring-(--app-frame)"
+            >
+              {workbenchBadgeCount > 99 ? "99+" : <NumberTicker value={workbenchBadgeCount} />}
+            </span>
+          )}
+        </div>
       </TooltipTrigger>
-      <TooltipContent side="right" sideOffset={8}>Workbench</TooltipContent>
+      <TooltipContent side="right" sideOffset={8}>{workbenchLabel}</TooltipContent>
     </Tooltip>
   ) : null
   const serverListPending = serversLoading && servers.length === 0 && folders.length === 0

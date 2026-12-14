@@ -59,6 +59,11 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
           sessionPhase: "running",
         },
       })
+      await broadcastToUserSafe(ctx.userId, {
+        type: WS_EVENTS.UNREAD_BUMP,
+        userId: ctx.userId,
+        channelId,
+      })
       return writeJSON({ ok: true, localDispatched: true })
     }
   }

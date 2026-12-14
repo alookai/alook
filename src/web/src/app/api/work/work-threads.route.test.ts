@@ -1014,4 +1014,111 @@ describe("work thread actor auth and /api/work/* routes", () => {
     expect(raceReject.status).toBe(400)
     expect(await raceReject.json()).toEqual({ error: "Cannot change agent after a thread has started" })
   })
+
+  it("emits non-passive community:unread.bump on archive, delete, local respond, and offline waiting_input stop", async () => {
+    // 1. PATCH title only -> no UNREAD_BUMP
+    mocks.broadcastToUserSafe.mockClear()
+    mocks.updateWorkThreadMeta.mockResolvedValueOnce({
+      ok: true,
+      thread: { ...sampleThread, title: "Title change" },
+      runtimeChanged: false,
+    })
+    const titleRes = await patchThread(
+      new NextRequest("https://alook.test/api/work/threads/wt-1", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Title change" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(titleRes.status).toBe(200)
+    expect(mocks.broadcastToUserSafe).not.toHaveBeenCalledWith(
+      "owner-1",
+      expect.objectContaining({ type: "community:unread.bump" }),
+    )
+
+    // 2. PATCH archived: true -> non-passive UNREAD_BUMP
+    mocks.broadcastToUserSafe.mockClear()
+    mocks.updateWorkThreadMeta.mockResolvedValueOnce({
+      ok: true,
+      thread: { ...sampleThread, archivedAt: "2026-01-01T00:00:00.000Z" },
+      runtimeChanged: false,
+    })
+    const archiveRes = await patchThread(
+      new NextRequest("https://alook.test/api/work/threads/wt-1", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ archived: true }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(archiveRes.status).toBe(200)
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
+      "owner-1",
+      { type: "community:unread.bump", userId: "owner-1", channelId: "wt-1" },
+    )
+
+    // 3. DELETE -> non-passive UNREAD_BUMP
+    mocks.broadcastToUserSafe.mockClear()
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(sampleThread)
+    mocks.deleteChannelWithMedia.mockResolvedValueOnce({ deleted: true, readStateRevisions: [] })
+    const delRes = await deleteThread(
+      new NextRequest("https://alook.test/api/work/threads/wt-1", { method: "DELETE" }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(delRes.status).toBe(204)
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
+      "owner-1",
+      { type: "community:unread.bump", userId: "owner-1", channelId: "wt-1" },
+    )
+
+    // 4. POST /respond localDispatched -> non-passive UNREAD_BUMP
+    mocks.broadcastToUserSafe.mockClear()
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({
+      ...sampleThread,
+      status: "waiting_input" as const,
+      activeTurnId: "turn-w1",
+    })
+    mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({
+      ...sampleThread,
+      status: "running" as const,
+      activeTurnId: "turn-w1",
+    })
+    const localResp = await respondInput(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/respond", {
+        method: "POST",
+        headers: { "content-type": "application/json", [WORK_LOCAL_MACHINE_HEADER]: "mach-1" },
+        body: JSON.stringify({ requestId: "req-1", turnId: "turn-w1", decision: "allow", localDispatched: true }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(localResp.status).toBe(200)
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
+      "owner-1",
+      { type: "community:unread.bump", userId: "owner-1", channelId: "wt-1" },
+    )
+
+    // 5. POST /stop offline waiting_input -> non-passive UNREAD_BUMP
+    mocks.broadcastToUserSafe.mockClear()
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({
+      ...sampleThread,
+      status: "waiting_input" as const,
+      activeTurnId: "turn-w2",
+    })
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 0, unsupported: 0 } })
+    mocks.failWorkTurn.mockResolvedValueOnce({
+      ...sampleThread,
+      status: "failed" as const,
+      activeTurnId: null,
+    })
+    const stopResp = await stopTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/stop", { method: "POST" }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(stopResp.status).toBe(200)
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
+      "owner-1",
+      { type: "community:unread.bump", userId: "owner-1", channelId: "wt-1" },
+    )
+  })
 })

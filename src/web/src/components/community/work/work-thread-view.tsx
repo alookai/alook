@@ -31,6 +31,7 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useDmMessages } from "@/hooks/community/use-messages"
+import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
 import { useDeleteMessage, useUploadFile } from "@/hooks/community/mutations"
 import {
   useDeleteWorkThread,
@@ -121,7 +122,30 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     () => (thread?.projectId ? threadsQuery.data?.projects.find((p) => p.id === thread.projectId) ?? null : null),
     [thread?.projectId, threadsQuery.data?.projects],
   )
-  const dmFeed = useDmMessages(channelId)
+  const dmFeed = useDmMessages(channelId, { viewerUserId: currentUser.id })
+  const [scrollRootEl, setScrollRootEl] = useState<HTMLDivElement | null>(null)
+  const readActive = routeCommitted && conversationActive
+  const refetchDmFeed = dmFeed.refetch
+  const catchUpReadObserver = useCallback(() => refetchDmFeed(), [refetchDmFeed])
+  useTimelineReadObserver({
+    channelId: readActive ? channelId : null,
+    messages: dmFeed.messages,
+    scrollRootEl,
+    snapshotStatus: dmFeed.readSnapshotFetching
+      ? "pending"
+      : dmFeed.readSnapshot
+        ? "ready"
+        : "error",
+    feedStatus: dmFeed.isPending
+      ? "pending"
+      : dmFeed.isError
+        ? "error"
+        : "ready",
+    tailAttached: !dmFeed.hasMoreNewer,
+    confirmedSeq: dmFeed.readSnapshot?.lastReadSeq ?? 0,
+    catchUp: catchUpReadObserver,
+    includeOwnWorkTurns: true,
+  })
   const dmStreamScope = useMemo(() => ({ kind: "dm" as const, id: channelId }), [channelId])
   const dmOverlay = useMessageOverlayIds(dmStreamScope)
   const optimisticPreEntryMessages = useMemo(
@@ -628,6 +652,8 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
           variant: "dm",
           channel: thread.title || "Thread",
           messages: visibleMessages,
+          newDividerBefore: dmFeed.newBoundary?.target?.id,
+          onScrollRoot: setScrollRootEl,
           historyStartKnown: dmFeed.historyStartKnown || (dmFeed.isLoading && dmOverlay.outboxByNonce.size > 0),
           loading: dmFeed.isLoading && visibleMessages.length === 0 && !showLiveTurn && visiblePendingTerminals.length === 0,
           retryingInitialLoad: dmFeed.isFetching,

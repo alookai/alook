@@ -114,9 +114,15 @@ async function readEntryWindow(db: Database, { viewerId, target, window, preferT
     selection = { reason: "explicit_anchor", anchorMessageId: result.resolvedAnchorId }
   }
   if (boundarySeq > Math.max(readState.lastReadSeq, result.page.latestSeq)) return { ok: false as const, status: 400 as const, error: "New snapshot exceeds the conversation receipt" }
-  const newTarget = target.access.channel.type === "forum" ? null : await withD1Retry(() => queries.communityMessage.getFirstPeerMessageAfterSeq(db, {
-    channelId, viewerId, afterSeq: boundarySeq, throughSeq: result.page.latestSeq,
-  }), { route: "community/messages:entry-new-target" })
+  const newTarget = target.access.channel.type === "forum"
+    ? null
+    : target.access.channel.type === "work_thread"
+      ? await withD1Retry(() => queries.communityWorkThread.getFirstWorkTurnMessageAfterSeq(db, {
+          channelId, afterSeq: boundarySeq, throughSeq: result.page.latestSeq,
+        }), { route: "community/messages:entry-new-target" })
+      : await withD1Retry(() => queries.communityMessage.getFirstPeerMessageAfterSeq(db, {
+          channelId, viewerId, afterSeq: boundarySeq, throughSeq: result.page.latestSeq,
+        }), { route: "community/messages:entry-new-target" })
   return { ok: true as const, page: result.page, readState, revision, newBoundary: { afterSeq: boundarySeq, target: newTarget }, selection }
 }
 

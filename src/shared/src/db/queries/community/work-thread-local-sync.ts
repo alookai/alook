@@ -82,6 +82,7 @@ export type ReconcileUnsyncedLocalWorkTurnResult =
       assistantMessageId: string | null;
       assistantSeq: number | null;
       thread: WorkThreadRecord;
+      wasWaitingInput?: boolean;
     }
   | {
       alreadyPersisted: false;
@@ -89,6 +90,7 @@ export type ReconcileUnsyncedLocalWorkTurnResult =
       userAttachments: WorkAttachmentRef[];
       assistantMessage: NonNullable<Awaited<ReturnType<typeof createMessage>>> | null;
       thread: WorkThreadRecord;
+      wasWaitingInput?: boolean;
     };
 
 export function parseQueuedPrompts(raw: string | null | undefined): WorkQueuedPrompt[] {
@@ -496,6 +498,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
         embeds: JSON.stringify([embed]),
         ...(assistantAttachmentIds.length > 0 ? { attachmentIds: assistantAttachmentIds } : {}),
         clientNonce: assistantNonce,
+        skipAuthorWatermark: true,
         includeAuthorProfile: true,
         extraStatements: [metaUpdate, ...projectUpdate, ...retention.pruneStatements],
       });
@@ -530,6 +533,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
         assistantMessageId: null,
         assistantSeq: null,
         thread: refreshed,
+        wasWaitingInput: existing.status === "waiting_input" && refreshed.status !== "waiting_input",
       };
     }
   }
@@ -541,5 +545,6 @@ export async function reconcileUnsyncedLocalWorkTurn(
     userAttachments,
     assistantMessage,
     thread: refreshed,
+    wasWaitingInput: existing.status === "waiting_input" && refreshed.status !== "waiting_input",
   };
 }

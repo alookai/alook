@@ -17,8 +17,10 @@ import { InboxMessagePreview, InboxTodoReferenceRow } from "./inbox-message-prev
 import { InboxReplyComposer } from "./inbox-reply-composer"
 import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
 import { AttentionLoadError, InboxEmptyCard, InboxPinnedTab } from "./inbox-pinned-tab"
+import { INBOX_IDENTITY_ACTION_CLASS_NAME, INBOX_IDENTITY_STICKER_STYLE, InboxDeckCountPill } from "./inbox-unread-indicator"
+import { InboxUnreadsSkeleton, LazyInboxWorkThreadCard } from "./inbox-deck-placeholders"
+import { buildInboxUnreadEntries, groupInboxTodos, type UnreadRowEntry } from "./inbox-unread-deck-entries"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
-import { InboxUnreadOverflowIcon, useRetainedInboxCount } from "./inbox-unread-indicator"
 import type { ComposerHandle } from "../../messages/composer/composer"
 import { DecisionCard } from "../../messages/decision-card"
 import { MessageOverlayHostProvider } from "../../messages/message-overlay-host"
@@ -33,12 +35,14 @@ import type {
   InboxReplyJumpTarget,
   InboxTodo,
   InboxUnreadMessagesInput,
+  InboxWorkThreadRespondPayload,
   Marked,
   Mention,
   UnreadChannel,
   UnreadChild,
   UnreadDm,
   UnreadServer,
+  UnreadWorkThread,
 } from "@/lib/community/models/inbox"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
@@ -69,30 +73,13 @@ import {
 } from "react"
 
 const EMPTY_MENTIONS: Mention[] = []
+const EMPTY_WORK_THREADS: UnreadWorkThread[] = []
 
 export type InboxTab = "unreads" | "pinned" | "marked"
 
 const EMPTY_PINNED_DMS: InboxPinnedDm[] = []
 
-function InboxDeckCountPill({ count }: { count: number }) {
-  const displayCount = useRetainedInboxCount(count)
-  if (count <= 0) return null
-  const label = `${count} unread ${count === 1 ? "message" : "messages"}`
-  return (
-    <span
-      role="img"
-      aria-label={label}
-      data-slot="inbox-card-unread-count"
-      className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-foreground/7 px-2 text-xs font-medium leading-none tabular-nums text-muted-foreground dark:bg-white/8"
-    >
-      {displayCount > 99 ? <InboxUnreadOverflowIcon /> : displayCount}
-    </span>
-  )
-}
-
-const identityActionClassName = "group/inbox-identity inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
 const expandedIdentityActionClassName = ""
-const identityStickerStyle = { rotate: "-1deg" } as const
 const cardActionClassName = "size-11 shrink-0 sm:size-8"
 
 function InboxIconAction({ children, className, compact, ...props }:
@@ -304,8 +291,8 @@ function UnreadDeckCard({
   const identity = (
     <Badge
       variant="outline"
-      style={identityStickerStyle}
-      className={cn(identityActionClassName, expandedIdentityActionClassName)}
+      style={INBOX_IDENTITY_STICKER_STYLE}
+      className={cn(INBOX_IDENTITY_ACTION_CLASS_NAME, expandedIdentityActionClassName)}
       render={identityHref
         ? <CommunityNavigationLink {...identityProps} href={identityHref} onActivate={onOpen} />
         : <button {...identityProps} type="button" onClick={onOpen} />}
@@ -439,9 +426,8 @@ function UnreadDeckCard({
 
 function UnreadsTab({
   friendRequests,
-  todos,
-  servers,
-  dms,
+  unreadEntries,
+  todosByMessageId,
   loading,
   error,
   retrying,
@@ -453,11 +439,14 @@ function UnreadsTab({
   onOpenChannel,
   onOpenThread,
   onOpenDm,
+  onOpenWorkThread,
   onOpenTodo,
   onOpenReplyTarget,
   onSubmitTodo,
   onReplyTodo,
   onDismissTodo,
+  onSendWorkTurn,
+  onRespondWorkInput,
   onOpenProfile,
   renderUnreadMessages,
   liveUnreadMessages,
@@ -479,9 +468,8 @@ function UnreadsTab({
   onScrollOffsetChange,
 }: {
   friendRequests: Array<ActionableFriendRequest<InboxFriendRequest>>
-  todos: InboxTodo[]
-  servers: UnreadServer[]
-  dms: UnreadDm[]
+  unreadEntries: readonly UnreadRowEntry[]
+  todosByMessageId: ReadonlyMap<string, InboxTodo>
   loading?: boolean
   error?: boolean
   retrying?: boolean
@@ -497,11 +485,14 @@ function UnreadsTab({
   ) => void
   onOpenThread: (server: UnreadServer, parent: UnreadChannel, child: UnreadChild) => void
   onOpenDm?: (dm: UnreadDm) => void
+  onOpenWorkThread?: (workThread: UnreadWorkThread) => void
   onOpenTodo?: (todo: InboxTodo) => void
   onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
   onSubmitTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
   onReplyTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
   onDismissTodo?: (todo: InboxTodo) => void
+  onSendWorkTurn?: (channelId: string, content: string, nonce: string) => Promise<unknown>
+  onRespondWorkInput?: (channelId: string, payload: InboxWorkThreadRespondPayload) => Promise<unknown>
   onOpenProfile?: OpenProfile
   renderUnreadMessages?: (input: InboxUnreadMessagesInput) => ReactNode
   liveUnreadMessages?: boolean
@@ -539,28 +530,6 @@ function UnreadsTab({
   const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
   const replyTodoHandler = onReplyTodo ?? onSubmitTodo
   const copyMessageHandler = onCopyMessage ?? copyInboxMessageText
-  const { todosByMessageId, todosByChannel } = useMemo(() => {
-    const byMessage = new Map<string, InboxTodo>()
-    const byChannel = new Map<string, InboxTodo[]>()
-    for (const todo of todos) {
-      if (!todo.m.decisionCard) continue
-      byMessage.set(todo.messageId, todo)
-      let list = byChannel.get(todo.channelId)
-      if (!list) {
-        list = []
-        byChannel.set(todo.channelId, list)
-      }
-      list.push(todo)
-    }
-    return { todosByMessageId: byMessage, todosByChannel: byChannel }
-  }, [todos])
-  const isCoveredOnlyByTodos = useCallback((channelId: string, unreadCount: number | undefined, lastUnreadSeq: number | undefined) => {
-    const channelTodos = todosByChannel.get(channelId)
-    if (!channelTodos || channelTodos.length === 0) return false
-    if (unreadCount === undefined || unreadCount <= 0 || unreadCount > channelTodos.length) return false
-    if (lastUnreadSeq === undefined) return false
-    return channelTodos.some((todo) => todo.m.seq === lastUnreadSeq)
-  }, [todosByChannel])
   const mentionsByChannel = useMemo(() => {
     const map = new Map<string, Mention[]>()
     for (const mention of mentions) {
@@ -633,52 +602,21 @@ function UnreadsTab({
       </div>
     )
   })
-  type UnreadRowEntry =
-    | { kind: "todo"; key: string; todo: InboxTodo }
-    | { kind: "dm"; key: string; dm: UnreadDm }
-    | { kind: "channel"; key: string; server: UnreadServer; channel: UnreadChannel }
-    | { kind: "child"; key: string; server: UnreadServer; channel: UnreadChannel; child: UnreadChild }
-  const unreadEntries = useMemo<UnreadRowEntry[]>(() => {
-    const entries: UnreadRowEntry[] = []
-    for (const todo of todos) {
-      if (!todo.m.decisionCard) continue
-      entries.push({ kind: "todo", key: todo.id, todo })
-    }
-    for (const dm of dms) {
-      if (isCoveredOnlyByTodos(dm.channelId, dm.unreadCount, dm.lastUnreadSeq)) continue
-      entries.push({ kind: "dm", key: `dm:${dm.channelId}`, dm })
-    }
-    for (const server of servers) {
-      for (const channel of server.channels) {
-        const directVisible = channel.hasDirectUnread !== false
-          && !isCoveredOnlyByTodos(channel.channelId, channel.unreadCount, channel.lastUnreadSeq)
-        const visibleChildren = channel.children.filter(
-          (child) => !isCoveredOnlyByTodos(child.channelId, child.unreadCount, child.lastUnreadSeq),
-        )
-        if (!directVisible && visibleChildren.length === 0) continue
-        if (directVisible) {
-          entries.push({ kind: "channel", key: `ch:${channel.channelId}`, server, channel })
-        }
-        for (const child of visibleChildren) {
-          entries.push({ kind: "child", key: `child:${child.channelId}`, server, channel, child })
-        }
-      }
-    }
-    return entries
-  }, [dms, isCoveredOnlyByTodos, servers, todos])
 
   const errorKeys: string[] = []
   let rollbackIndex = -1
   if (channelReadActions && channelReadActions.size > 0) {
     for (let index = 0; index < unreadEntries.length; index += 1) {
       const entry = unreadEntries[index]!
-      const entryChannelId = entry.kind === "dm"
-        ? entry.dm.channelId
-        : entry.kind === "channel"
-          ? entry.channel.channelId
-          : entry.kind === "child"
-            ? entry.child.channelId
-            : entry.todo.channelId
+      const entryChannelId = entry.kind === "work_thread"
+        ? entry.workThread.channelId
+        : entry.kind === "dm"
+          ? entry.dm.channelId
+          : entry.kind === "channel"
+            ? entry.channel.channelId
+            : entry.kind === "child"
+              ? entry.child.channelId
+              : entry.todo.channelId
       if (channelReadActions.get(entryChannelId)?.status === "error") {
         errorKeys.push(entry.key)
         if (rollbackIndex === -1 && !selection.seenErrorKeys.includes(entry.key)) {
@@ -786,6 +724,16 @@ function UnreadsTab({
       : onReplyChannel(channelId, content, nonce)
   }, [latchActiveSelection, onReplyChannel])
 
+  const handleSendWorkTurn = useCallback((channelId: string, content: string, nonce: string) => {
+    latchActiveSelection()
+    return onSendWorkTurn ? onSendWorkTurn(channelId, content, nonce) : Promise.resolve(undefined)
+  }, [latchActiveSelection, onSendWorkTurn])
+
+  const handleRespondWorkInput = useCallback((channelId: string, payload: InboxWorkThreadRespondPayload) => {
+    latchActiveSelection()
+    return onRespondWorkInput ? onRespondWorkInput(channelId, payload) : Promise.resolve(undefined)
+  }, [latchActiveSelection, onRespondWorkInput])
+
   const nothingUnread = friendRequests.length === 0 && unreadEntries.length === 0
   const unreadsHostRef = useRef<HTMLDivElement>(null)
   const getUnreadEntryKey = useCallback((entry: UnreadRowEntry) => entry.key, [])
@@ -800,7 +748,27 @@ function UnreadsTab({
     entry: UnreadRowEntry,
     meta: { isActive: boolean; isPreviewOnly: boolean },
   ) => (
-    entry.kind === "todo" ? (() => {
+    entry.kind === "work_thread" ? (
+      <LazyInboxWorkThreadCard
+        workThread={entry.workThread}
+        isActive={meta.isActive}
+        isPreviewOnly={meta.isPreviewOnly}
+        viewerUserId={viewerUserId}
+        mentions={mentionsByChannel.get(entry.workThread.channelId) ?? EMPTY_MENTIONS}
+        renderUnreadMessages={renderMessages}
+        onOpen={onOpenWorkThread}
+        onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
+        onSendWorkTurn={onSendWorkTurn ? handleSendWorkTurn : undefined}
+        onRespondWorkInput={onRespondWorkInput ? handleRespondWorkInput : undefined}
+        onCopyMessage={copyMessageHandler}
+        onPreviewImage={onPreviewImage}
+        onPreviewAttachment={onPreviewAttachment}
+        onOpenPage={onOpenPage}
+        read={channelReadActions?.get(entry.workThread.channelId)}
+        getScrollOffset={getScrollOffset ? () => getScrollOffset(entry.key) : undefined}
+        onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange(scrollTop, entry.key) : undefined}
+      />
+    ) : entry.kind === "todo" ? (() => {
       const { todo } = entry
       const card = todo.m.decisionCard
       if (!card) return null
@@ -839,7 +807,7 @@ function UnreadsTab({
             <div className="min-w-0 flex-1">
               <Badge
                 variant={open ? "outline" : "ghost"}
-                style={open ? identityStickerStyle : undefined}
+                style={open ? INBOX_IDENTITY_STICKER_STYLE : undefined}
                 className={open
                   ? "group/todo-source inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
                   : "group/todo-source inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink items-center justify-start gap-2 overflow-visible px-0 py-1 text-left text-sm whitespace-normal sm:min-h-8"}
@@ -1324,8 +1292,8 @@ function MarkedDeckCard({
         <div className="min-w-0 flex-1">
           <Badge
             variant={open ? "outline" : "ghost"}
-            style={open ? identityStickerStyle : undefined}
-            className={cn(identityActionClassName, expandedIdentityActionClassName, !open && "cursor-default px-0")}
+            style={open ? INBOX_IDENTITY_STICKER_STYLE : undefined}
+            className={cn(INBOX_IDENTITY_ACTION_CLASS_NAME, expandedIdentityActionClassName, !open && "cursor-default px-0")}
             render={<button type="button" tabIndex={meta.isActive ? undefined : -1} onClick={open} disabled={!open} />}
           >
             {mk.serverId
@@ -1536,6 +1504,7 @@ export const InboxPopover = memo(function InboxPopover({
   friendRequests = [],
   unreads,
   unreadDms,
+  unreadWorkThreads = EMPTY_WORK_THREADS,
   mentions,
   todos = [],
   todosTruncated = false,
@@ -1554,6 +1523,7 @@ export const InboxPopover = memo(function InboxPopover({
   attentionRetrying,
   onRetryAttention,
   hasProjectedUnreads,
+  hasMarkableUnreads = hasProjectedUnreads,
   hasProjectedMentions,
   hasOutstandingFriendRequest = friendRequests.length > 0,
   viewerUserId,
@@ -1566,10 +1536,13 @@ export const InboxPopover = memo(function InboxPopover({
   onOpenDm,
   onOpenPinnedDm,
   onUnpinDm,
+  onOpenWorkThread,
   onOpenTodo,
   onSubmitTodo,
   onReplyTodo,
   onDismissTodo,
+  onSendWorkTurn,
+  onRespondWorkInput,
   onOpenProfile,
   onOpenMarked,
   onOpenReplyTarget,
@@ -1600,6 +1573,7 @@ export const InboxPopover = memo(function InboxPopover({
   friendRequests?: Array<ActionableFriendRequest<InboxFriendRequest>>
   unreads: UnreadServer[]
   unreadDms: UnreadDm[]
+  unreadWorkThreads?: UnreadWorkThread[]
   mentions: Mention[]
   todos?: InboxTodo[]
   todosTruncated?: boolean
@@ -1618,6 +1592,7 @@ export const InboxPopover = memo(function InboxPopover({
   attentionRetrying?: boolean
   onRetryAttention?: () => void
   hasProjectedUnreads: boolean
+  hasMarkableUnreads?: boolean
   hasProjectedMentions: boolean
   hasOutstandingFriendRequest?: boolean
   viewerUserId?: string | null
@@ -1634,10 +1609,13 @@ export const InboxPopover = memo(function InboxPopover({
   onOpenDm?: (dm: UnreadDm) => void
   onOpenPinnedDm?: (dm: InboxPinnedDm) => void
   onUnpinDm?: (channelId: string) => void
+  onOpenWorkThread?: (workThread: UnreadWorkThread) => void
   onOpenTodo?: (todo: InboxTodo) => void
   onSubmitTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
   onReplyTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
   onDismissTodo?: (todo: InboxTodo) => void
+  onSendWorkTurn?: (channelId: string, content: string, nonce: string) => Promise<unknown>
+  onRespondWorkInput?: (channelId: string, payload: InboxWorkThreadRespondPayload) => Promise<unknown>
   onOpenProfile?: OpenProfile
   onOpenMarked?: (m: Marked) => void
   onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
@@ -1681,6 +1659,7 @@ export const InboxPopover = memo(function InboxPopover({
       }
     }
     for (const dm of unreadDms) ids.add(dm.channelId)
+    for (const workThread of unreadWorkThreads) ids.add(workThread.channelId)
     for (const mention of mentions) if (mention.channelId) ids.add(mention.channelId)
     for (const todo of todos) {
       ids.add(todo.channelId)
@@ -1691,7 +1670,7 @@ export const InboxPopover = memo(function InboxPopover({
       if (item.parentChannelId) ids.add(item.parentChannelId)
     }
     return [...ids]
-  }, [marked, mentions, todos, unreadDms, unreads])
+  }, [marked, mentions, todos, unreadDms, unreadWorkThreads, unreads])
   const profileIds = useMemo(() => {
     const ids = new Set<string>()
     for (const req of friendRequests) if (req.row.userId) ids.add(req.row.userId)
@@ -1703,12 +1682,35 @@ export const InboxPopover = memo(function InboxPopover({
   }, [friendRequests, marked, mentions, todos, unreadDms])
   const profilesByUserId = useCanonicalIdentitiesByUserId(profileIds, profileIds.length > 0)
   const directory = useInboxCardDirectory(channelIds)
-  const hasUnreads = hasProjectedUnreads
+  const { todosByMessageId, todosByChannel } = useMemo(() => groupInboxTodos(todos), [todos])
+  const unreadEntries = useMemo(
+    () => buildInboxUnreadEntries({
+      workThreads: unreadWorkThreads,
+      todos,
+      dms: unreadDms,
+      servers: unreads,
+      todosByChannel,
+    }),
+    [todos, todosByChannel, unreadDms, unreadWorkThreads, unreads],
+  )
+  const unreadDeckCount = unreadEntries.length
+  const hasUnreads = hasProjectedUnreads || unreadWorkThreads.length > 0
   const hasMentions = hasProjectedMentions
+  const needsInputWorkCount = unreadWorkThreads.reduce((count, wt) => count + (wt.needsInput ? 1 : 0), 0)
+  const pendingQuestionCount = todos.length + needsInputWorkCount
+  const allUnreadItemsArePendingQuestions = unreadDeckCount > 0 && pendingQuestionCount === unreadDeckCount
+  const unreadTabBadgeLabel = allUnreadItemsArePendingQuestions
+    ? `${unreadDeckCount}${todosTruncated ? "+" : ""} pending ${unreadDeckCount === 1 && !todosTruncated ? "question" : "questions"}`
+    : `${unreadDeckCount}${todosTruncated ? "+" : ""} unread ${unreadDeckCount === 1 && !todosTruncated ? "item" : "items"}`
+  const unreadTabBadgeText = unreadDeckCount > 99
+    ? "99+"
+    : todosTruncated
+      ? `${unreadDeckCount}+`
+      : String(unreadDeckCount)
   const showUnreadDot = selectUnreadPresentation({
-    accountUnread: hasUnreads || hasOutstandingFriendRequest || todos.length > 0,
+    accountUnread: hasUnreads || hasOutstandingFriendRequest || pendingQuestionCount > 0,
   }).showDot
-  const hasMessageUnread = hasUnreads || hasMentions
+  const hasMessageUnread = hasMarkableUnreads || hasMentions
   const [internalTab, setInternalTab] = useState<InboxTab>(activeTab ?? "unreads")
   const currentTab = activeTab ?? internalTab
   const showMarkAllRead = currentTab === "unreads" && Boolean(onMarkAllRead) && hasMessageUnread
@@ -1735,14 +1737,15 @@ export const InboxPopover = memo(function InboxPopover({
       <TabsContent value="unreads" className="pointer-events-none flex min-h-0 w-full flex-col justify-end">
         <UnreadsTab
           friendRequests={friendRequests}
-          todos={todos}
-          servers={unreads}
-          dms={unreadDms}
+          unreadEntries={unreadEntries}
+          todosByMessageId={todosByMessageId}
           mentions={mentions}
           renderUnreadMessages={renderUnreadMessages}
           liveUnreadMessages={liveUnreadMessages}
           onMarkChannelRead={onMarkChannelRead}
           onReplyChannel={onReplyChannel}
+          onSendWorkTurn={onSendWorkTurn}
+          onRespondWorkInput={onRespondWorkInput}
           onToggleReactionMessage={onToggleReactionMessage}
           onReactMessage={onReactMessage}
           onCopyMessage={onCopyMessage}
@@ -1751,6 +1754,7 @@ export const InboxPopover = memo(function InboxPopover({
           onPreviewAttachment={onPreviewAttachment}
           onOpenPage={onOpenPage}
           onOpenTodo={onOpenTodo}
+          onOpenWorkThread={onOpenWorkThread}
           onOpenReplyTarget={onOpenReplyTarget}
           onSubmitTodo={onSubmitTodo}
           onReplyTodo={onReplyTodo}
@@ -1834,11 +1838,9 @@ export const InboxPopover = memo(function InboxPopover({
           <TabsTrigger value="unreads">
             <span className="inline-flex items-center gap-1.5">
               Unreads
-              {todos.length > 0 ? (
-                <TabsCount
-                  aria-label={`${todos.length}${todosTruncated ? "+" : ""} pending ${todos.length === 1 && !todosTruncated ? "question" : "questions"}`}
-                >
-                  {todosTruncated ? `${todos.length}+` : todos.length}
+              {unreadDeckCount > 0 ? (
+                <TabsCount aria-label={unreadTabBadgeLabel}>
+                  {unreadTabBadgeText}
                 </TabsCount>
               ) : showUnreadDot ? (
                 <span className="size-1.5 rounded-full bg-primary" />
@@ -1872,95 +1874,3 @@ export const InboxPopover = memo(function InboxPopover({
     </Tabs>
   )
 })
-
-function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: boolean }) {
-  return (
-    <div
-      role="status"
-      aria-label="Loading unread channels"
-      data-fanned="false"
-      className={cn(styles.deckRoot, "pointer-events-none relative flex min-h-0 flex-col overflow-visible")}
-    >
-      <div className={cn("relative flex min-h-0 flex-col", styles.deckContainer)}>
-        <div className={cn(styles.deckViewport, "min-h-0 w-full shrink")}>
-          <div
-            aria-hidden="true"
-            className={cn(
-              "pointer-events-none absolute inset-0 overflow-hidden rounded-3xl",
-              styles.deckCard,
-              styles.deckSkeletonFar,
-            )}
-          />
-          <div
-            aria-hidden="true"
-            className={cn(
-              "pointer-events-none absolute inset-0 overflow-hidden rounded-3xl",
-              styles.deckCard,
-              styles.deckSkeletonBack,
-            )}
-          />
-          <div
-            className={cn(
-              "pointer-events-auto relative flex h-full min-h-0 flex-col overflow-hidden rounded-3xl",
-              styles.deckCard,
-            )}
-          >
-            <div className="flex shrink-0 items-center gap-2 px-3.5 pt-2.5 pb-1.5">
-              <Skeleton className="size-8 shrink-0 rounded-lg" />
-              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <Skeleton className="h-3.5 w-2/5 rounded" />
-                <Skeleton className="h-2.5 w-1/4 rounded opacity-70" />
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <Skeleton className="h-6 w-6 rounded-full" />
-                <Skeleton className="size-8 rounded-full" />
-              </div>
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-3.5 py-2.5">
-              <div className="flex items-start gap-2">
-                <Skeleton className="size-8 shrink-0 rounded-full" />
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <div className="flex items-center gap-2">
-                    <Skeleton className="h-3 w-24 rounded" />
-                    <Skeleton className="h-2.5 w-10 rounded opacity-65" />
-                  </div>
-                  <Skeleton className="h-3.5 w-11/12 rounded" />
-                  <Skeleton className="h-3.5 w-4/5 rounded" />
-                </div>
-              </div>
-              <div className="flex items-start gap-2 opacity-70">
-                <Skeleton className="size-8 shrink-0 rounded-full" />
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <div className="flex items-center gap-2">
-                    <Skeleton className="h-3 w-20 rounded" />
-                    <Skeleton className="h-2.5 w-9 rounded opacity-65" />
-                  </div>
-                  <Skeleton className="h-3.5 w-5/6 rounded" />
-                  <Skeleton className="h-3.5 w-3/5 rounded" />
-                </div>
-              </div>
-              <div className="flex items-start gap-2 opacity-40">
-                <div className="w-8 shrink-0" />
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <Skeleton className="h-3.5 w-1/2 rounded" />
-                </div>
-              </div>
-            </div>
-            {showComposer && (
-              <div className="shrink-0 px-3 pt-1 pb-3">
-                <Skeleton className="h-11 w-full rounded-full opacity-75" />
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-      <div aria-hidden="true" className={cn("flex min-h-10 shrink-0 items-center justify-center pt-2 pb-0.5", styles.deckDotsRow)}>
-        <div className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-2", styles.floatingPill)}>
-          <Skeleton className="size-1.5 rounded-full" />
-          <Skeleton className="size-1.5 rounded-full opacity-50" />
-          <Skeleton className="size-1.5 rounded-full opacity-35" />
-        </div>
-      </div>
-    </div>
-  )
-}
