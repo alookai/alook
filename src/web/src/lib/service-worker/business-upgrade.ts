@@ -86,10 +86,19 @@ export async function upgradeBusinessWindow(client: WorkerPostMessageTarget & { 
   if (explicitRetry) url.searchParams.delete(BUSINESS_UPDATE_MARKER)
   const next = businessUpdateUrl(url.href, BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
   if (!next) return false
-  const navigation = client.navigate(next)
+  let navigation: Promise<unknown>
+  try {
+    navigation = Promise.resolve(client.navigate(next))
+  } catch {
+    return false
+  }
   if (completion === "request") {
     void navigation.catch(() => undefined)
     return true
   }
-  return Boolean(await navigation)
+  try {
+    return Boolean(await navigation)
+  } catch {
+    return false
+  }
 }

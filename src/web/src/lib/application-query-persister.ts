@@ -11,7 +11,7 @@ import {
   qualifyPersister,
   withEligiblePersister,
 } from "./persisted-account-store"
-import { cacheStore, cacheTransaction } from "./query-cache-store"
+import { cacheStore, cacheTransaction, IDB_RESTORE_TIMEOUT_MS, withIdbTimeout } from "./query-cache-store"
 import { PERSIST_MAX_AGE_MS } from "./query-client"
 
 const MAX_PERSISTED_APPLICATION_ROWS = 400
@@ -195,6 +195,7 @@ export function createApplicationIdbPersister(
       return JSON.stringify(client)
     },
   })
+  const isCurrent = () => withIdbTimeout(withEligiblePersister(key, userId, eligibility, "readonly", false, async () => true), IDB_RESTORE_TIMEOUT_MS, false)
   const persister: Persister = {
     persistClient: (client) => {
       if (!persisting) return
@@ -206,7 +207,7 @@ export function createApplicationIdbPersister(
     },
     restoreClient: async () => {
       try {
-        const input = await withEligiblePersister(key, userId, eligibility, "readwrite", undefined, async (store) => {
+        const read = withEligiblePersister(key, userId, eligibility, "readwrite", undefined, async (store) => {
           const raw = await promisifyRequest<unknown>(store.get(key))
           const decoded = initialSnapshot && initialSnapshot.raw === raw ? initialSnapshot.decoded : decodeDiskSnapshot(raw)
           discardInitialSnapshot()
@@ -216,6 +217,12 @@ export function createApplicationIdbPersister(
             return undefined
           }
           return decoded
+        })
+        const input = await withIdbTimeout(read, IDB_RESTORE_TIMEOUT_MS, undefined, () => {
+          void read.then(
+            () => isCurrent(),
+            () => isCurrent(),
+          ).catch(() => undefined)
         })
         if (!input) return undefined
         return scrubApplicationDisplayClient(input.snapshot, userId)
@@ -241,7 +248,7 @@ export function createApplicationIdbPersister(
       if (!pending || pending.version <= completedVersion) return
       await writeSnapshot(pending.client, pending.version)
     },
-    isCurrent: () => withEligiblePersister(key, userId, eligibility, "readonly", false, async () => true),
+    isCurrent,
     retireAccount: async () => {
       discardInitialSnapshot()
       invalidateQueuedPersist()

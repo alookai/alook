@@ -783,10 +783,24 @@
     "examples": [],
     "reason": "Performance/trace lifecycle bootstrap is not visible UI and is not initialized by this isolated workbench."
   },
+  "src/web/src/components/runtime/business-schema-update-overlay.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-service-worker-update-overlay--updating",
+        "region": "Fullscreen updating overlay with unified 192px loading visual and status copy"
+      },
+      {
+        "story": "web-business-service-worker-update-overlay--failed",
+        "region": "Fullscreen failed update alert with paused 192px visual and Retry action"
+      }
+    ],
+    "reason": "The authored stories mount the pure BusinessSchemaUpdateOverlay visual component in updating and failed states."
+  },
   "src/web/src/components/runtime/service-worker-registration.tsx": {
     "kind": "nonvisual",
     "examples": [],
-    "reason": "Registers the application service worker; no visible UI. The workbench uses its own explicitly scoped MSW worker instead."
+    "reason": "Registers the application service worker and lazily delegates overlay presentation to BusinessSchemaUpdateOverlay; the workbench uses its own explicitly scoped MSW worker instead."
   },
   "src/web/src/components/runtime/signup-tracker.tsx": {
     "kind": "nonvisual",

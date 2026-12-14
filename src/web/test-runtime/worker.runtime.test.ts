@@ -122,7 +122,7 @@ describe("Web workerd runtime", () => {
       const privateResponse = await worker.fetch(new Request(`https://worker.test${pathname}`))
       expect(await privateResponse.text()).toBe(`open-next:${pathname}`)
       expect(privateResponse.headers.get("Cache-Control")).toBe(
-        pathname === "/c/me" || pathname === "/c/me/bots" || pathname === "/c/me/machines"
+        pathname === "/c" || pathname === "/c/me" || pathname === "/c/me/bots" || pathname === "/c/me/machines"
           ? "private, no-cache, no-store, max-age=0, must-revalidate"
           : null,
       )

@@ -6,12 +6,20 @@ const AgentHelpGallery = dynamic(
   { loading: () => null },
 )
 AgentHelpGallery.displayName = "AgentHelpGallery"
+const CreateBotSheet = dynamic(
+  () => import("./create-bot-sheet").then((m) => m.CreateBotSheet),
+  { loading: () => null },
+)
+CreateBotSheet.displayName = "CreateBotSheet"
+const EditBotSheet = dynamic(
+  () => import("./edit-bot-sheet").then((m) => m.EditBotSheet),
+  { loading: () => null },
+)
+EditBotSheet.displayName = "EditBotSheet"
 import { BotMembershipsSheet } from "./bot-memberships-sheet"
 import { BotWebhooksSheet } from "./bot-webhooks-sheet"
 import { BotActivityModal } from "./bot-activity-dialog"
 import { BugReportDialog } from "./bug-report-dialog"
-import { CreateBotSheet } from "./create-bot-sheet"
-import { EditBotSheet } from "./edit-bot-sheet"
 import type { BotListController, BotListOverlaySlots } from "./bot-list-types"
 import { BillingSheet } from "@/components/community/billing/billing-sheet"
 
