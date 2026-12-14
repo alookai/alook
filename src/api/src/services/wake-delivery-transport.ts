@@ -1,15 +1,13 @@
 import {
   AGENT_WAKE_BATCH_BODY_MAX_BYTES,
   AGENT_WAKE_BATCH_MAX_COMMANDS,
-  runWakeTriggerAuditSafe,
+  runWakeTriggerAuditsBatchSafe,
   sendWakeBatchToMachine,
   type Database,
   type HostCommand,
   type WakeAuditInput,
 } from "@alook/shared"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
-
-const AUDIT_CONCURRENCY = 6
 
 function createWakeWsDoEnv(env: ApiWsDoEnv, label: string) {
   return {
@@ -73,16 +71,5 @@ export async function recordDirectWakeAudits(
 ): Promise<void> {
   if (audits.length === 0) return
   const wakeEnv = env ? createWakeWsDoEnv(env, "wake-audit") : undefined
-  const auditOptions = { senderHandleByAuthorId }
-  let next = 0
-  const workers = Array.from(
-    { length: Math.min(AUDIT_CONCURRENCY, audits.length) },
-    async () => {
-      while (next < audits.length) {
-        const index = next++
-        await runWakeTriggerAuditSafe(db, wakeEnv, audits[index]!, auditOptions)
-      }
-    },
-  )
-  await Promise.all(workers)
+  await runWakeTriggerAuditsBatchSafe(db, wakeEnv, audits, { senderHandleByAuthorId })
 }

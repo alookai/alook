@@ -144,6 +144,14 @@ describe("POST /api/community/invites/[token]/join", () => {
     expect(mockFanOut).not.toHaveBeenCalled()
   })
 
+  it("returns 400 without throwing when useInvite reports alreadyMember", async () => {
+    mockUseInvite.mockResolvedValue({ alreadyMember: true })
+    const res = await callPOST("tok_abc")
+    expect(res.status).toBe(400)
+    await expect(res.json()).resolves.toEqual({ error: "Already a member" })
+    expect(mockFanOut).not.toHaveBeenCalled()
+  })
+
   it("returns 400 on unique-constraint (already a member)", async () => {
     mockUseInvite.mockRejectedValue(new Error("UNIQUE constraint failed"))
     const res = await callPOST("tok_abc")

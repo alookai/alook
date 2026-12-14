@@ -599,6 +599,59 @@ describe("DELETE /api/community/messages/[id]", () => {
     })
   })
 
+  it("returns 204 without waiting on a pending side-thread cascade fanOutToChannel promise", async () => {
+    const channel = { id: "text_1", serverId: "server_1", type: "text" }
+    mockGetMessage.mockResolvedValue({ id: "msg_root_async", channelId: channel.id, authorId: "u1", seq: 4, type: "default", deletedAt: null })
+    mockGetChannel.mockResolvedValue(channel)
+    mockGetChannelForMember.mockResolvedValue(channel)
+    mockSoftDeleteMessage.mockResolvedValue({
+      deleted: true,
+      deletedAt: "2026-07-03T01:05:00.000Z",
+      lastMessageAt: "2026-07-03T00:00:00.000Z",
+      wasPinned: false,
+      deletedThreadId: "th_side_async",
+      orphanedR2Keys: [],
+      readStateRevisions: [],
+    })
+
+    let releaseCascade!: () => void
+    mockFanOutToChannel
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(
+        () => new Promise<void>((resolve) => {
+          releaseCascade = resolve
+        }),
+      )
+
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const settled = await Promise.race([
+        DELETE(deleteReq(), { params: { id: "msg_root_async" } } as any).then((res) => ({
+          kind: "response" as const,
+          res,
+        })),
+        new Promise<{ kind: "timeout" }>((resolve) => {
+          timer = setTimeout(() => resolve({ kind: "timeout" }), 100)
+        }),
+      ])
+
+      expect(settled.kind).toBe("response")
+      if (settled.kind === "response") {
+        expect(settled.res.status).toBe(204)
+      }
+      expect(mockFanOutToChannel).toHaveBeenCalledTimes(2)
+      expect(mockFanOutToChannel).toHaveBeenNthCalledWith(2, "text_1", {
+        type: "community:channel.delete",
+        serverId: "server_1",
+        channelId: "th_side_async",
+        parentChannelId: "text_1",
+      })
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      releaseCascade?.()
+    }
+  })
+
   it("enqueues orphaned R2 keys into pending cleanup when scheduled R2 deletion transiently fails", async () => {
     const channel = { id: "text_1", serverId: "server_1", type: "text" }
     mockGetMessage.mockResolvedValue({ id: "msg_r2_fail", channelId: channel.id, authorId: "u1", seq: 5, type: "default", deletedAt: null })

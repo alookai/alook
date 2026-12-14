@@ -147,6 +147,8 @@ describe("community bots creation-requests and trigger-requests routes", () => {
       agentId: "bot-1",
       userId: "owner-1",
       machineId: "mach-1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "mach-1", isActive: true },
     })
     mockGetUserInternal.mockResolvedValue({
       id: "bot-1",

@@ -220,6 +220,8 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
       userId: "u_owner",
       machineId: "m_1",
       agentId: "b_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: true },
     })
     mockGetUserInternal.mockResolvedValue({ id: "b_1", isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
@@ -429,7 +431,13 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
     )
     expect(humanPull.status).toBe(403)
 
-    mockGetBotBinding.mockResolvedValueOnce({ machineId: "m_1", isActive: false })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
+      userId: "u_owner",
+      machineId: "m_1",
+      agentId: "b_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: false },
+    })
     const inactiveSnapshot = await app.request(
       "https://alook.ai/api/community/users/me/inbox/snapshot",
       { headers: { Authorization: "Bearer crk_valid" } },
@@ -443,7 +451,13 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
     })
     expect(mockGetInboxSnapshotForAgent).not.toHaveBeenCalled()
 
-    mockGetBotBinding.mockResolvedValueOnce({ machineId: "m_1", isActive: false })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
+      userId: "u_owner",
+      machineId: "m_1",
+      agentId: "b_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: false },
+    })
     const inactivePull = await app.request(
       "https://alook.ai/api/community/users/me/inbox/pull",
       { method: "POST", headers: { Authorization: "Bearer crk_valid" } },

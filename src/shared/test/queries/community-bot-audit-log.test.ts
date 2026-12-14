@@ -126,6 +126,84 @@ describe("listOwnedBotActivityEvents", () => {
     ).all("empty_bot")).toEqual(unrelatedBefore)
   })
 
+  it("insertBotAuditWakeTriggersBatch batches multiple bots in 1 db.batch call, chunks >50, and prunes cleanly", async () => {
+    const batchSpy = vi.spyOn(db, "batch")
+    const makePayload = (messageId: string): q.WakeTriggerPayload => ({
+      messageId,
+      channel: "/srv_1/general",
+      seq: 1,
+      senderId: "human_1",
+      senderHandle: "@Human#0001",
+      reason: "mention",
+    })
+
+    await expect(q.insertBotAuditWakeTriggersBatch(db, [])).resolves.toEqual([])
+    expect(batchSpy).not.toHaveBeenCalled()
+
+    const twoResults = await q.insertBotAuditWakeTriggersBatch(
+      db,
+      [
+        { botId: "bot_1", payload: makePayload("m_1") },
+        { botId: "empty_bot", payload: makePayload("m_2") },
+      ],
+      { prune: false },
+    )
+    expect(batchSpy).toHaveBeenCalledTimes(1)
+    expect(twoResults).toHaveLength(2)
+    expect(twoResults[0]?.id).toMatch(/^bae_/)
+    expect(twoResults[1]?.id).toMatch(/^bae_/)
+
+    const insertedRows = sqlite
+      .prepare(
+        "SELECT id, bot_id, kind, payload FROM community_bot_activity_event WHERE id IN (?, ?) ORDER BY bot_id",
+      )
+      .all(twoResults[0]!.id, twoResults[1]!.id) as Array<{
+      id: string
+      bot_id: string
+      kind: string
+      payload: string
+    }>
+    expect(insertedRows).toHaveLength(2)
+    expect(insertedRows.map((r) => r.kind)).toEqual(["wake_trigger", "wake_trigger"])
+    expect(JSON.parse(insertedRows.find((r) => r.bot_id === "bot_1")!.payload).messageId).toBe("m_1")
+    expect(JSON.parse(insertedRows.find((r) => r.bot_id === "empty_bot")!.payload).messageId).toBe("m_2")
+
+    batchSpy.mockClear()
+    const chunkedEntries = Array.from({ length: 52 }, (_, i) => ({
+      botId: "empty_bot",
+      payload: makePayload(`m_chunk_${i}`),
+    }))
+    const chunkedResults = await q.insertBotAuditWakeTriggersBatch(db, chunkedEntries, { prune: false })
+    expect(batchSpy).toHaveBeenCalledTimes(2)
+    expect(chunkedResults).toHaveLength(52)
+    expect(chunkedResults.every((r) => Boolean(r?.id))).toBe(true)
+
+    const seed = sqlite.prepare(
+      "INSERT INTO community_bot_activity_event (id, bot_id, kind, payload, created_at) VALUES (?, 'empty_bot', 'tool_call', '{}', ?)",
+    )
+    for (let i = 0; i < 460; i++) {
+      seed.run(`seed_batch_${String(i).padStart(3, "0")}`, "2026-08-01T00:00:00.000Z")
+    }
+    const bot1Before = sqlite
+      .prepare("SELECT COUNT(*) as c FROM community_bot_activity_event WHERE bot_id = 'bot_1'")
+      .get() as { c: number }
+
+    await q.insertBotAuditWakeTriggersBatch(
+      db,
+      [{ botId: "empty_bot", payload: makePayload("m_prune_trigger") }],
+      { prune: true },
+    )
+
+    const emptyBotCount = sqlite
+      .prepare("SELECT COUNT(*) as c FROM community_bot_activity_event WHERE bot_id = 'empty_bot'")
+      .get() as { c: number }
+    const bot1After = sqlite
+      .prepare("SELECT COUNT(*) as c FROM community_bot_activity_event WHERE bot_id = 'bot_1'")
+      .get() as { c: number }
+    expect(emptyBotCount.c).toBe(500)
+    expect(bot1After.c).toBe(bot1Before.c)
+  })
+
   it("returns a newest-first bounded page in exactly one SQL statement", async () => {
     const prepareSpy = vi.spyOn(sqlite, "prepare")
     const rows = await q.listOwnedBotActivityEvents(db, {

@@ -30,9 +30,9 @@ export async function handleRateLimit(
   if (typeof key !== "string" || key.length === 0) {
     return new Response("key required", { status: 400 })
   }
-  const doId = env.RATE_LIMIT_DO.idFromName((automation ? "automation:" : "") + name + ":" + key)
-  // Pin new rate-limit DOs near D1/primary region (wnam) to avoid cross-region
-  // RTT penalties on warm rate-limit checks.
+  // Prefix short fixed-window DO names with `wnam:` so existing pre-hint user
+  // DOs migrate into `wnam`; keep 24h rolling `automation:` DO names intact.
+  const doId = env.RATE_LIMIT_DO.idFromName((automation ? "automation:" : "wnam:") + name + ":" + key)
   const stub = env.RATE_LIMIT_DO.get(doId, { locationHint: "wnam" })
   try {
     return await stub.fetch(
