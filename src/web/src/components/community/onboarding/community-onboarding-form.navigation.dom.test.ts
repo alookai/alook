@@ -150,9 +150,9 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(owner.runtime.ui.get().onboardingState).toMatchObject({ stage: "initializing" })
   })
 
-  it.each(["harness", "machine"])("renders in-place without a blocking backdrop during %s and exits cleanly via Exit setup", async (stage) => {
+  it.each(["harness", "machine"])("renders in-place without a blocking backdrop during %s and exits cleanly via Exit setup when dismissible", async (stage) => {
     mocks.state = { status: "active", stage, ...(stage === "machine" ? { harness: "codex", setupMode: "manual" } : {}) }
-    render(createElement(CommunityOnboardingForm))
+    render(createElement(CommunityOnboardingForm, { dismissible: true }))
     const surface = screen.getByTestId("onboarding-surface")
     expect(document.querySelector('[data-slot="onboarding-backdrop"]')).toBeNull()
     expect(surface.className).not.toContain("fixed")
@@ -185,9 +185,9 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(mocks.initialize).not.toHaveBeenCalled()
   })
 
-  it("renders Step 1 in-place when embedded with idle onboarding state and starts lazily on selection", () => {
+  it("renders Step 1 in-place when idle onboarding state is non-dismissible and starts lazily on selection", () => {
     mocks.state = null as unknown as Record<string, unknown>
-    render(createElement(CommunityOnboardingForm, { embedded: true }))
+    render(createElement(CommunityOnboardingForm))
     expect(owner.runtime.ui.get().onboardingState).toBeNull()
     expect(screen.getByTestId("onboarding-surface")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Exit setup" })).toBeNull()
@@ -206,7 +206,7 @@ describe("CommunityOnboardingForm room navigation", () => {
     Object.defineProperty(window, "__TAURI__", { configurable: true, value: {} })
     try {
       mocks.state = null as unknown as Record<string, unknown>
-      render(createElement(CommunityOnboardingForm, { embedded: true }))
+      render(createElement(CommunityOnboardingForm))
       expect(screen.getByTestId("onboarding-desktop-connect")).toBeInTheDocument()
       expect(screen.getByRole("button", { name: "Connect this computer" })).toBeInTheDocument()
       fireEvent.click(screen.getByRole("button", { name: "Or connect another computer" }))
@@ -231,7 +231,7 @@ describe("CommunityOnboardingForm room navigation", () => {
 
   it.each(["machine", "model"])("keeps outer mode controls available from manual %s", (stage) => {
     mocks.state = { status: "active", stage, harness: "opencode", setupMode: "manual", machineId: "machine-1" }
-    render(createElement(CommunityOnboardingForm))
+    render(createElement(CommunityOnboardingForm, { dismissible: true }))
     const agent = screen.getByTestId("onboarding-mode-agent")
     expect(agent).toBeEnabled()
     fireEvent.click(agent)

@@ -109,7 +109,7 @@ const grid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto
 const row: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }
 const stack: CSSProperties = { display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }
 /** Fixed children (overlays, toasts) stay inside: translateZ makes this box their containing block. */
-const contained = (height: number): CSSProperties => ({ position: "relative", height, overflow: "hidden", transform: "translateZ(0)", display: "flex", flexDirection: "column" })
+const contained = (height: number): CSSProperties => ({ position: "relative", height, overflow: "hidden", transform: "translateZ(0)", display: "flex", flexDirection: "column", borderRadius: "inherit" })
 
 function Pad({ children }: { children: ReactNode }) {
   return <div style={{ padding: 16, minWidth: 0 }}>{children}</div>
@@ -156,11 +156,11 @@ function BoardOnboardingGuard() {
 
 function BoardOnboardingForm() {
   const state = useCommunityOnboarding()
-  const safe = state ? SAFE_STAGES.has(state.stage) : true
+  const safe = state ? SAFE_STAGES.has(state.stage) : false
   return (
     <>
       <BoardOnboardingGuard />
-      {safe ? <CommunityOnboardingForm /> : null}
+      {safe ? <CommunityOnboardingForm dismissible /> : null}
     </>
   )
 }

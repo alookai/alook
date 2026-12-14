@@ -6,19 +6,19 @@ vi.mock("@/components/brand/alook-loading/alook-loading", () => ({
   AlookLoading: () => null,
 }))
 
-vi.mock("@/components/community/machines/machine-list", () => ({
+vi.mock("@/components/community/machines/machine-list-skeleton", () => ({
   MachineListSkeleton: ({ reserveBackSlot }: { reserveBackSlot?: boolean }) => createElement("div", {
     "data-testid": "machine-skeleton",
     "data-reserve-back-slot": String(Boolean(reserveBackSlot)),
   }),
 }))
-vi.mock("@/components/community/bots/bot-list-view", () => ({
+vi.mock("@/components/community/bots/bot-list-skeleton", () => ({
   BotListSkeleton: ({ reserveBackSlot }: { reserveBackSlot?: boolean }) => createElement("div", {
     "data-testid": "bot-skeleton",
     "data-reserve-back-slot": String(Boolean(reserveBackSlot)),
   }),
 }))
-vi.mock("@/components/community/bots/bot-pii-panel", () => ({
+vi.mock("@/components/community/bots/bot-pii-skeleton", () => ({
   BotPiiSkeleton: ({ reserveBackSlot }: { reserveBackSlot?: boolean }) => createElement("div", {
     "data-testid": "privacy-skeleton",
     "data-reserve-back-slot": String(Boolean(reserveBackSlot)),

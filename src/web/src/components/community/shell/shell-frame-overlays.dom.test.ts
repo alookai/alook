@@ -19,26 +19,16 @@ vi.mock("@/components/ui/dialog", () => ({
   Dialog: host("dialog-root"),
   DialogContent: host("dialog-content"),
 }))
-vi.mock("../settings/user-settings", () => ({
+vi.mock("./shell-overlays-bundle", () => ({
   UserSettings: host("user-settings"),
-}))
-vi.mock("../social/profile-card", () => ({
   ProfileCard: host("profile-card"),
-}))
-vi.mock("../messages/media/image-lightbox", () => ({
   ImageLightbox: host("image-lightbox"),
-}))
-vi.mock("../messages/media/attachment-preview-sheet", () => ({
   AttachmentPreviewSheet: host("attachment-sheet"),
-}))
-vi.mock("../messages/forwarded-messages-sheet", () => ({
   ForwardedMessagesSheet: host("forwarded-messages-sheet"),
+  ImageCropDialog: host("crop-dialog"),
 }))
 vi.mock("../messages/media/open-artifact-sheet", () => ({
   OpenArtifactSheet: host("open-artifact-sheet"),
-}))
-vi.mock("../image-crop-dialog", () => ({
-  ImageCropDialog: host("crop-dialog"),
 }))
 vi.mock("./quick-switcher-dialog", () => ({
   QuickSwitcherDialog: host("quick-switcher-dialog"),

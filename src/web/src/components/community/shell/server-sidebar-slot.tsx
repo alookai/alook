@@ -7,7 +7,7 @@ import { useAtom, useCreateAtom, useSelector } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import dynamic from "next/dynamic"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { usePathname, useSearchParams } from "next/navigation"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useQueryClient } from "@tanstack/react-query"
@@ -32,14 +32,14 @@ import { ChannelSidebarRevealBoundary } from "@/components/community/channels/si
 import { useServerSettingsEditor } from "@/components/community/settings/server-settings-editor"
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop"
 
-const ServerSettings = dynamic(
-  () => import("@/components/community/settings/server-settings").then((m) => m.ServerSettings),
-  { loading: () => null },
-)
-const ImageCropDialog = dynamic(
-  () => import("@/components/community/image-crop-dialog").then((m) => m.ImageCropDialog),
-  { loading: () => null },
-)
+const loadShellOverlaysBundle = () => import("./shell-overlays-bundle")
+
+const ServerSettings = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((m) => m.ServerSettings),
+).Component
+const ImageCropDialog = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((m) => m.ImageCropDialog),
+).Component
 import type { SettingsSection } from "@/components/community/settings/settings-types"
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
 import {

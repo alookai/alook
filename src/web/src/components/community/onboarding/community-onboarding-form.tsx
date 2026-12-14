@@ -54,14 +54,14 @@ import { useMachines } from "@/hooks/community/use-machines"
 import { OnboardingModelDialog } from "./onboarding-model-dialog"
 import { cn } from "@/lib/utils"
 
-const EMBEDDED_HARNESS_STATE: CommunityOnboardingState = { status: "active", stage: "harness" }
+const DEFAULT_HARNESS_STATE: CommunityOnboardingState = { status: "active", stage: "harness" }
 
 function harnessLabel(value?: string) {
   return ONBOARDING_HARNESSES.find((option) => option.value === value)?.label ?? "your AI agent"
 }
 
 function CommunityOnboardingSteps({
-  embedded,
+  state,
   desktopNative,
   remoteSetup,
   onToggleRemoteSetup,
@@ -70,7 +70,7 @@ function CommunityOnboardingSteps({
   onExploreDemo,
   onReturnToConnect,
 }: {
-  embedded: boolean
+  state: CommunityOnboardingState
   desktopNative: boolean
   remoteSetup: boolean
   onToggleRemoteSetup: (remote: boolean) => void
@@ -82,20 +82,18 @@ function CommunityOnboardingSteps({
   const communityRuntime = useCommunityRuntime()
   const pathname = usePathname()
   const currentUser = useCurrentUser()
-  const rawState = useCommunityOnboarding()
-  const state = rawState ?? (embedded ? EMBEDDED_HARNESS_STATE : null)
   const queryClient = useQueryClient()
   const origin = useCommunityMutationOrigin()
   const createOrGetDm = useCreateOrGetDm()
-  const journeyIdentity = JSON.stringify([state?.machineId, state?.harness, state?.model])
-  const source = useCommunityViewSource(`onboarding:${journeyIdentity}`, state?.stage === "initializing")
+  const journeyIdentity = JSON.stringify([state.machineId, state.harness, state.model])
+  const source = useCommunityViewSource(`onboarding:${journeyIdentity}`, state.stage === "initializing")
   const [harness, setHarness] = useAtom(useCreateAtom(""))
   const [model, setModel] = useAtom(useCreateAtom<string | null>(null))
-  const requiredModel = requiresExplicitModel(state?.harness)
+  const requiredModel = requiresExplicitModel(state.harness)
   const totalSteps = requiredModel ? 4 : 3
-  const { machines } = useMachines({ enabled: state?.stage === "model" })
-  const selectedRuntime = machines.find((machine) => machine.id === state?.machineId)?.availableRuntimes?.find((runtime) => runtime.id === state?.harness)
-  useEffect(() => { setModel(null) }, [state?.machineId, state?.harness, setModel])
+  const { machines } = useMachines({ enabled: state.stage === "model" })
+  const selectedRuntime = machines.find((machine) => machine.id === state.machineId)?.availableRuntimes?.find((runtime) => runtime.id === state.harness)
+  useEffect(() => { setModel(null) }, [state.machineId, state.harness, setModel])
   const openInitializedButlerDm = useCallback((result: { dmChannelId: string }) => {
     const destination = `/c/me/${result.dmChannelId}`
     const assert = source.capture()
@@ -154,7 +152,7 @@ function CommunityOnboardingSteps({
       return result
     },
   })
-  const protocol = state?.initialization
+  const protocol = state.initialization
   const initializationCheckpoint = protocol?.checkpoint ?? {}
   const initializationStep = protocol?.step ?? "creating-butler"
   const initializationResult = protocol?.result ?? null
@@ -171,7 +169,7 @@ function CommunityOnboardingSteps({
   const runInitialization = useCallback(async () => {
     if (
       pending.length ||
-      state?.stage !== "initializing" ||
+      state.stage !== "initializing" ||
       !state.machineId ||
       !state.harness
     ) return
@@ -189,12 +187,10 @@ function CommunityOnboardingSteps({
   }, [pending.length, state, origin, source, mutateInitialization])
 
   useEffect(() => {
-    if (state?.stage === "initializing" && initializationStatus === "idle") {
+    if (state.stage === "initializing" && initializationStatus === "idle") {
       void runInitialization()
     }
-  }, [initializationStatus, journeyIdentity, state?.stage, source.signal, runInitialization])
-
-  if (!state) return null
+  }, [initializationStatus, journeyIdentity, state.stage, source.signal, runInitialization])
 
   if (exploreMode) {
     return (
@@ -397,26 +393,25 @@ function CommunityOnboardingSteps({
 }
 
 export function CommunityOnboardingForm({
-  embedded = false,
+  dismissible = false,
   onLimitReached,
 }: {
-  embedded?: boolean
+  dismissible?: boolean
   onLimitReached?: () => void
 } = {}) {
   const runtime = useCommunityRuntime()
   const rawState = useCommunityOnboarding()
   const [exploreMode, setExploreMode] = useAtom(useCreateAtom(false))
   const [remoteSetup, setRemoteSetup] = useAtom(useCreateAtom(false))
-  const state = rawState ?? (embedded ? EMBEDDED_HARNESS_STATE : null)
+  const state = rawState ?? (dismissible ? null : DEFAULT_HARNESS_STATE)
   if (!state) return null
   const desktopNative = isTauri() && isDesktop()
   const selected = Boolean(state.harness)
   const agentSetup = supportsAgentSetup(state.harness)
   const mode = state.setupMode === "agent" && agentSetup ? "agent" : "manual"
   const switching = !exploreMode && selected && ["machine", "model"].includes(state.stage)
-  const showDismissButton = !embedded
   const showModeTabs = switching
-  const showHeader = exploreMode || showModeTabs || showDismissButton
+  const showHeader = exploreMode || showModeTabs || dismissible
   const desktopConnectStep = desktopNative && !remoteSetup && state.stage === "harness" && !exploreMode
   const stepKey = exploreMode
     ? "explore"
@@ -473,7 +468,7 @@ export function CommunityOnboardingForm({
             ) : exploreMode ? (
               <span className="text-sm text-muted-foreground">Interactive preview</span>
             ) : null}
-            {showDismissButton ? (
+            {dismissible ? (
               <IconButton
                 type="button"
                 variant="ghost"
@@ -494,7 +489,7 @@ export function CommunityOnboardingForm({
         <div className="min-w-0 overflow-hidden rounded-xl">
           <StepSlide testId="onboarding-step-transition" step={stepKey} order={stepOrder}>
             <CommunityOnboardingSteps
-              embedded={embedded}
+              state={state}
               desktopNative={desktopNative}
               remoteSetup={remoteSetup}
               onToggleRemoteSetup={setRemoteSetup}

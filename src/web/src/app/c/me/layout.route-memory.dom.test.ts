@@ -2,7 +2,7 @@ import { attentionSnapshotScenarioFixture } from "@/test/community-resource-fixt
 import { createElement } from "react"
 import type { QueryClient } from "@tanstack/react-query"
 import { CommunityTestProvider as QueryClientProvider } from "@/test/community-owner-fixture"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -63,6 +63,12 @@ vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
     },
   ),
 }))
+vi.mock("@/components/community/shell/community-me-routes-bundle", async () => ({
+  MeSidebar: (await import("@/components/community/shell/me-sidebar")).MeSidebar,
+}))
+beforeAll(async () => {
+  await import("@/components/community/shell/community-me-routes-bundle")
+})
 vi.mock("@/stores/community", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/stores/community")>();
   const state = {
@@ -272,7 +278,7 @@ describe("MeLayout route memory", () => {
       ])
     })
 
-    expect(rendered.getByTestId("dm-sidebar")).toHaveAttribute(
+    expect(await rendered.findByTestId("dm-sidebar")).toHaveAttribute(
       "data-friend-request-count",
       "0",
     )

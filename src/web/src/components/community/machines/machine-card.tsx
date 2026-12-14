@@ -24,7 +24,7 @@ import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
 import { tid } from "@/lib/community/testids"
 import { MachineRuntimes } from "./machine-runtimes"
 
-export function MachineCardFrame({ children }: { children: ReactNode }) {
+function MachineCardFrame({ children }: { children: ReactNode }) {
   return <Card data-shell="jewel-case" className="flex flex-col gap-3 p-4">{children}</Card>
 }
 

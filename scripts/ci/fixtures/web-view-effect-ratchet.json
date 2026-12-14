@@ -63,7 +63,6 @@
     "src/web/src/components/community/channels/thread-split-view.tsx": 1,
     "src/web/src/components/community/community-dnd.tsx": 1,
     "src/web/src/components/community/dnd-drag-preview.tsx": 2,
-    "src/web/src/components/community/machines/guide-me-avatar-motion.tsx": 1,
     "src/web/src/components/community/machines/machine-list.tsx": 3,
     "src/web/src/components/community/machines/pair-machine-sheet.tsx": 1,
     "src/web/src/components/community/members/channel-member-view-model.tsx": 1,

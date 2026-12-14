@@ -36,7 +36,7 @@ import {
   useProfileSecondaryPosition,
 } from "./profile-secondary-position"
 
-export { resolveAuditPreviewPlacement }
+export { ProfileRunningBotsCard, resolveAuditPreviewPlacement }
 
 // Live cards resolve status from the global profile map. Seed props are used
 // only by static, id-less showcase cards.

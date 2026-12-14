@@ -12,7 +12,9 @@ import { toAnalyticsPlanId, trackBeginCheckout, type BillingEntryPoint } from "@
 import { stripeAmountToMajorUnit } from "@/lib/billing/currency"
 import type { DisplayReadProof } from "@/lib/community/navigation/display-window-persistence"
 
-export type BillingReturn = "checkout" | "cancel" | "portal" | null
+import { readBillingReturn, type BillingReturn } from "@/lib/billing/billing-return"
+
+export { readBillingReturn, type BillingReturn }
 
 type BillingAction =
   | {
@@ -35,10 +37,6 @@ export type BillingOriginAdapter = {
   capture: () => BillingOriginCapture
   invalidateDependents: () => void
   readCachedBotProjection: () => string | null
-}
-
-export function readBillingReturn(value: string | null): BillingReturn {
-  return value === "checkout" || value === "cancel" || value === "portal" ? value : null
 }
 
 export function useBillingCore(

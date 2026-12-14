@@ -1,5 +1,5 @@
 import { friendBucketScenarioFixture, dmListRowFixture } from "@/test/community-resource-fixtures"
-import { beforeEach, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -19,6 +19,12 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: 
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop", useIsMobile: () => false }))
 vi.mock("@/hooks/community/use-friends", async original => ({ ...await original<typeof import("@/hooks/community/use-friends")>(), useFriendsPresence: () => {} }))
 vi.mock("@/hooks/community/use-inbox", () => ({ useInboxUnreads: () => ({ friendRequests: [] }) }))
+vi.mock("./community-me-routes-bundle", async () => ({
+  MeSidebar: (await import("./me-sidebar")).MeSidebar,
+}))
+beforeAll(async () => {
+  await import("./community-me-routes-bundle")
+})
 beforeEach(() => { load.mockReset() })
 
 type Kind = "friends" | "dms"
@@ -93,7 +99,7 @@ it.each([
   await owner.client.invalidateQueries({ queryKey, exact: true, refetchType: "none" })
   const view = render(node(owner, kind))
   const text = populated ? "Cached person" : emptyText(kind)
-  const content = view.getByText(text)
+  const content = await view.findByText(text)
   expect(content).toBeVisible()
   await waitFor(() => expect(owner.client.getQueryState(queryKey)?.fetchStatus).toBe("fetching"))
   await act(async () => { reject(new Error("Background list unavailable")) })

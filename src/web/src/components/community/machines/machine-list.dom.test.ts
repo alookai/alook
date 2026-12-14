@@ -91,11 +91,11 @@ vi.mock("@/components/ui/skeleton", () => ({
   Skeleton: (props: Record<string, unknown>) => React.createElement("skeleton-row", props),
 }))
 vi.mock("@/components/community/onboarding/community-onboarding-form", () => ({
-  CommunityOnboardingForm: ({ embedded }: { embedded?: boolean }) => {
+  CommunityOnboardingForm: ({ dismissible }: { dismissible?: boolean }) => {
     React.useEffect(() => {
       mocks.onboardingMountCount.current += 1
     }, [])
-    return React.createElement("section", { "data-testid": "onboarding-surface", "data-embedded": String(Boolean(embedded)) }, "Connect your first computer")
+    return React.createElement("section", { "data-testid": "onboarding-surface", "data-dismissible": String(Boolean(dismissible)) }, "Connect your first computer")
   },
 }))
 vi.mock("./machine-card", () => ({
@@ -422,7 +422,7 @@ describe("machine daemon update UI", () => {
     mocks.onboardingMountCount.current = 0
     const renderer = render(React.createElement(MachineList))
 
-    expect(renderer.getByTestId("onboarding-surface")).toHaveAttribute("data-embedded", "true")
+    expect(renderer.getByTestId("onboarding-surface")).toHaveAttribute("data-dismissible", "false")
     expect(renderer.queryByTestId(tid.machinePairOpen)).toBeNull()
     expect(renderer.queryByTestId(tid.onboardingStart)).toBeNull()
   })
@@ -433,7 +433,7 @@ describe("machine daemon update UI", () => {
     const renderer = render(React.createElement(MachineList))
 
     expect(mocks.onboardingMountCount.current).toBe(1)
-    expect(renderer.getByTestId("onboarding-surface")).toHaveAttribute("data-embedded", "true")
+    expect(renderer.getByTestId("onboarding-surface")).toHaveAttribute("data-dismissible", "false")
 
     mocks.machines.current = [machine()]
     mocks.onboardingState.current = { status: "active", stage: "initializing", machineId: "machine-1", harness: "claude" }
@@ -442,7 +442,7 @@ describe("machine daemon update UI", () => {
     const machineRow = renderer.getByTestId("machine-row-machine-1")
     const onboardingSurface = renderer.getByTestId("onboarding-surface")
     expect(mocks.onboardingMountCount.current).toBe(1)
-    expect(onboardingSurface).toHaveAttribute("data-embedded", "false")
+    expect(onboardingSurface).toHaveAttribute("data-dismissible", "true")
     expect(machineRow.compareDocumentPosition(onboardingSurface) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     mocks.onboardingState.current = null

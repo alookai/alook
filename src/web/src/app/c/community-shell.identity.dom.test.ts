@@ -46,7 +46,10 @@ vi.mock("@/lib/community-db/projections", async (importOriginal) => {
 })
 vi.mock("@/hooks/community/use-account-attention", () => ({ useAccountAttention: fixtures.attention }))
 vi.mock("@/hooks/community/use-native-system-notifications", () => ({ useNativeSystemNotifications: vi.fn() }))
-vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => fixtures.fetch(...args) }))
+vi.mock("@/lib/api/client", () => ({
+  apiFetch: (...args: unknown[]) => fixtures.fetch(...args),
+  registerCommunityReadDecoder: vi.fn(),
+}))
 vi.mock("@/components/perf/perf-trace-bootstrap", () => ({ PerfTraceBootstrap: () => null }))
 vi.mock("@/components/community/shell/community-ws-reconnect-overlay", () => ({ CommunityWsReconnectBoundary: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock("@/components/community/shell/community-restore-bootstrap", () => ({ CommunityRestoreBoundary: ({ children }: { children: React.ReactNode }) => children }))

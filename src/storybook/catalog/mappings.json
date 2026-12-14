@@ -920,6 +920,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/bots/bot-list-skeleton.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-community-shell--bots-empty",
+        "region": "Standalone My Bots loading skeleton used by CommunityPendingFrame and BotListView"
+      }
+    ],
+    "reason": "Extracted standalone loading skeleton for BotListView and CommunityPendingFrame with identical layout geometry."
+  },
   "src/web/src/components/community/bots/bot-list-view.tsx": {
     "kind": "composition",
     "examples": [
@@ -1013,6 +1023,16 @@
       }
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+  },
+  "src/web/src/components/community/bots/bot-pii-skeleton.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--bots-models-and-privacy",
+        "region": "Standalone Privacy loading skeleton used by CommunityPendingFrame and BotPiiPanel"
+      }
+    ],
+    "reason": "Extracted standalone loading skeleton for BotPiiPanel and CommunityPendingFrame with identical layout geometry."
   },
   "src/web/src/components/community/bots/bot-pii-panel.tsx": {
     "kind": "composition",
@@ -1191,6 +1211,16 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/machines/machine-list-skeleton.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--onboarding-machines-and-billing",
+        "region": "Machine list loading skeleton specimen"
+      }
+    ],
+    "reason": "Extracted standalone loading skeleton for MachineList and CommunityPendingFrame with identical card geometry."
   },
   "src/web/src/components/community/machines/machine-list.tsx": {
     "kind": "composition",
@@ -1822,6 +1852,16 @@
     ],
     "reason": "The original full dialog reuses a read-only fake invite owned by the preview viewer. InviteFriendRow appearances also exist in AppPeople. Creating invitations, sending messages and production token validity are outside this example."
   },
+  "src/web/src/components/community/social/profile-card-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-design-references--brand-board",
+        "region": "Preloadable lazy loader wrapper for ProfileCard and ProfileRunningBotsCard"
+      }
+    ],
+    "reason": "Thin dynamic-import wrapper around ProfileCard and ProfileRunningBotsCard with no standalone UI surface."
+  },
   "src/web/src/components/community/social/profile-card.tsx": {
     "kind": "composition",
     "examples": [
@@ -2081,6 +2121,16 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/channels/dm/dm-sidebar-skeleton.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-community-shell--direct-message",
+        "region": "Standalone DM sidebar loading skeleton used by DmSidebarSlot, ShellFrameView, and CommunitySessionPendingFrame"
+      }
+    ],
+    "reason": "Extracted standalone loading skeleton for DmSidebar, DmSidebarSlot, and shell pending frames."
   },
   "src/web/src/components/community/channels/dm/dm-sidebar.tsx": {
     "kind": "composition",
@@ -3378,6 +3428,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/shell/inbox/community-inbox-popover-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-shell-details--user-bar-inbox-extension",
+        "region": "Preloadable lazy loader wrapper for InboxPopover"
+      }
+    ],
+    "reason": "Thin dynamic-import wrapper around InboxPopover with no standalone UI surface."
+  },
   "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": {
     "kind": "composition",
     "examples": [
@@ -3387,6 +3447,16 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/shell/community-chunk-error-boundary.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-community-shell--bots-empty",
+        "region": "Inline chunk-load error boundary wrapping lazy CommunityModuleRoute and DmSidebarSlot Suspense boundaries"
+      }
+    ],
+    "reason": "Inline error boundary around lazy route and sidebar chunks preserving the outer community shell; runtime error recovery is verified in DOM unit tests."
   },
   "src/web/src/components/community/shell/community-module-route.tsx": {
     "kind": "composition",
@@ -3497,6 +3567,16 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/shell/me-sidebar.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-community-shell--direct-message",
+        "region": "Lazy-loaded Home/DM and Work Threads sidebar subtree rendered by DmSidebarSlot"
+      }
+    ],
+    "reason": "Extracted lazy sidebar subtree for DmSidebarSlot; mounted through the existing community shell direct-message story."
   },
   "src/web/src/components/community/shell/dm-sidebar-slot.tsx": {
     "kind": "composition",
@@ -3758,7 +3838,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/quick-switcher-dialog.tsx": {
+  "src/web/src/components/community/shell/quick-switcher-dialog-content.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3766,7 +3846,17 @@
         "region": "Open Cmd+K / Ctrl+K quick switcher dialog over sample servers, channels, and DMs"
       }
     ],
-    "reason": "The authored story mounts QuickSwitcherPalette directly; QuickSwitcherDialog wires the global Cmd+K / Ctrl+K shortcut and communityDb projections in ShellFrameOverlays."
+    "reason": "The authored story mounts QuickSwitcherPalette directly; QuickSwitcherDialogContent owns the lazy Dialog and connected communityDb projections."
+  },
+  "src/web/src/components/community/shell/quick-switcher-dialog.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-shell-details--quick-switcher",
+        "region": "Cmd+K / Ctrl+K shortcut host that lazily loads QuickSwitcherDialogContent"
+      }
+    ],
+    "reason": "Thin shortcut host preserving the QuickSwitcherDialog export path while lazily loading QuickSwitcherDialogContent on open."
   },
   "src/web/src/components/community/shell/user-bar/user-bar-extension-slot.tsx": {
     "kind": "composition",

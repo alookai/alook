@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { useLayoutEffect } from "react"
 import { dehydrate, useQueryClient } from "@tanstack/react-query"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { QueryProvider } from "@/app/c/query-provider"
 import { useDms } from "@/hooks/community/use-dms"
@@ -33,6 +33,12 @@ vi.mock("@/hooks/community/use-inbox", () => ({ useInboxUnreads: () => ({ friend
 vi.mock("@/hooks/community/use-channel-following-bots", () => ({ useDmFollowingBots: () => ({}) }))
 vi.mock("@/lib/community/navigation/navigation-metadata", () => ({ prepareNavigationMetadata: () => Promise.resolve() }))
 vi.mock("./community-route-context", () => ({ useCommunityRouteFrame: () => ({ frame: { href: "/c/me/friends" } }) }))
+vi.mock("./community-me-routes-bundle", async () => ({
+  MeSidebar: (await import("./me-sidebar")).MeSidebar,
+}))
+beforeAll(async () => {
+  await import("./community-me-routes-bundle")
+})
 
 const emptyText = "Your direct messages will appear here."
 const response = (id = "cached-dm", viewer = "viewer") => ({ conversations: [dmListRowFixture({
