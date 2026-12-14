@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef } from "react"
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import type { WorkLiveTurnSnapshot, WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
@@ -80,15 +80,7 @@ function patchThreadCache(queryClient: QueryClient, thread: WorkThreadSummary) {
   patchWorkThreadCacheSafe(queryClient, thread, { source: "server" })
 }
 
-export function useWorkElapsedNow(active: boolean): number {
-  const [nowMs, setNowMs] = useState(() => Date.now())
-  useEffect(() => {
-    if (!active) return
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [active])
-  return nowMs
-}
+export { useWorkElapsedNow } from "./use-work-elapsed-now"
 
 export function useWorkThreadRouteSync({
   userId,

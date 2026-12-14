@@ -66,6 +66,8 @@ vi.mock("./community-pending-frame", () => ({
 vi.mock("@/components/community/channels/sidebar/channel-sidebar", () => ({ ChannelSidebarSkeleton: () => null }))
 vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
   DmSidebar: () => null,
+}))
+vi.mock("@/components/community/channels/dm/dm-sidebar-skeleton", () => ({
   DmSidebarSkeleton: () => null,
 }))
 vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({ id: "viewer" }) }))

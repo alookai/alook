@@ -5,6 +5,20 @@ import { communityReadTarget } from "@/lib/community/read-response-target"
 import { createStore } from "@tanstack/store";
 import { ApiError, CommunityApiError, CommunityResourceError, type CommunityApiErrorPayload, UnauthorizedError, isAbortError } from "@/lib/errors";
 
+export type CommunityReadResponseDecoder = (
+  path: string,
+  method: string | undefined,
+  response: Response,
+  value: unknown,
+  requestedContract?: number,
+) => unknown;
+
+let registeredCommunityReadDecoder: CommunityReadResponseDecoder | null = null;
+
+export function registerCommunityReadDecoder(decoder: CommunityReadResponseDecoder | null): void {
+  registeredCommunityReadDecoder = decoder;
+}
+
 const COMMUNITY_READ_ERROR_CODES = new Set<string>([
   "invalid_input",
   "invalid_reply_target",
@@ -305,9 +319,13 @@ export async function apiFetch<T>(path: string, options?: ApiRequestOptions): Pr
     qualify();
     let decoded: unknown = body;
     if (target) {
-      const { decodeCommunityReadResponse } = await import("@/lib/community/read-response");
-      qualify();
-      decoded = decodeCommunityReadResponse(path, options?.method, res, body, COMMUNITY_CONTRACT_VERSION);
+      if (registeredCommunityReadDecoder) {
+        decoded = registeredCommunityReadDecoder(path, options?.method, res, body, COMMUNITY_CONTRACT_VERSION);
+      } else {
+        const { decodeCommunityReadResponse } = await import("@/lib/community/read-response");
+        qualify();
+        decoded = decodeCommunityReadResponse(path, options?.method, res, body, COMMUNITY_CONTRACT_VERSION);
+      }
     }
     if (
       res.status === 201

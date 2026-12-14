@@ -14,7 +14,7 @@ import { resolveCommunityModulePlan } from "@/lib/community/navigation/community
 import { useCanonicalCommunityProfile, useChannelRosterRows } from "@/lib/community-db/projections"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { usePathname, useSearchParams } from "next/navigation"
-import { readBillingReturn } from "@/hooks/community/use-billing"
+import { readBillingReturn } from "@/lib/billing/billing-return"
 import { formatHandle, parseNameAndTag } from "@alook/shared"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"

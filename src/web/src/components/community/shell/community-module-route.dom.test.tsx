@@ -1,8 +1,9 @@
 import { useContext } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { CommunityModuleRouteContext, useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { CommunityServerRouteContext } from "@/contexts/community/route-frame"
+import { CommunityChunkErrorBoundary } from "./community-chunk-error-boundary"
 import { CommunityModuleRoute } from "./community-module-route"
 
 const mocks = vi.hoisted(() => ({
@@ -27,8 +28,11 @@ vi.mock("../bots/me-bots-route", () => ({default: Module}))
 vi.mock("../bots/me-privacy-route", () => ({default: Module}))
 vi.mock("../schedule/me-schedule-route", () => ({default: Module}))
 vi.mock("../machines/me-machines-route", () => ({default: Module}))
+vi.mock("../work/me-work-threads-route", () => ({default: Module}))
+vi.mock("../messages/message-route", () => ({MessageRoute: Module}))
 vi.mock("./server-landing-route", () => ({default: Module}))
 vi.mock("./server-settings-route", () => ({default: Module}))
+vi.mock("./me-sidebar", () => ({MeSidebar: () => null}))
 vi.mock("../channels/server-conversation-route", () => ({
   ServerConversationRoute: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }))
@@ -44,7 +48,7 @@ describe("shared module delivery and committed route memory", () => {
     let view!: ReturnType<typeof render>
     await act(async () => {
       view = render(<CommunityModuleRoute href={href} routeCommitted={false} />)
-      await Promise.all([import("../social/friends-route"), import("../bots/me-bots-route"), import("../machines/me-machines-route")])
+      await import("./community-me-routes-bundle")
     })
     const body = view.getByRole("main")
     const input = view.getByLabelText("Module state") as HTMLInputElement
@@ -81,14 +85,155 @@ describe("shared module delivery and committed route memory", () => {
   it.each([
     ["privacy", "/c/me/privacy?tab=rules"],
     ["schedule", "/c/me/schedule?view=week"],
+    ["work threads", "/c/me/threads"],
+    ["work thread detail", "/c/me/threads/wt_1"],
+    ["message resolution", "/c/messages/msg_1"],
     ["server settings redirect", "/c/channels/s1/settings?tab=overview"],
   ] as const)("lazy-loads %s through the Suspense boundary", async (_label, href) => {
     const view = render(<CommunityModuleRoute href={href} routeCommitted />)
     await act(async () => {
-      await Promise.resolve()
+      await import("./community-me-routes-bundle")
       await Promise.resolve()
     })
     expect(view.getByRole("main")).toHaveAttribute("data-committed", "true")
     view.unmount()
+  })
+
+  it("isolates lazy chunk errors inline, retries cleanly, and resets on route change without unmounting the outer shell", () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      let shouldThrow = true
+      const onRetry = vi.fn(() => {
+        shouldThrow = false
+      })
+      function FlakyChild({ label }: { label: string }) {
+        if (shouldThrow) throw new Error("ChunkLoadError: Loading chunk failed")
+        return <main data-testid="recovered">{label}</main>
+      }
+      const shell = (resetKey: string, label: string) => (
+        <div data-testid="outer-shell">
+          <nav data-testid="outer-rail" />
+          <CommunityChunkErrorBoundary resetKey={resetKey} onRetry={onRetry}>
+            <FlakyChild label={label} />
+          </CommunityChunkErrorBoundary>
+        </div>
+      )
+      const view = render(shell("me-bots:/c/me/bots", "bots"))
+      const rail = view.getByTestId("outer-rail")
+      expect(view.getByRole("alert")).toHaveTextContent("Couldn't load this view")
+
+      fireEvent.click(view.getByRole("button", { name: "Try again" }))
+      expect(onRetry).toHaveBeenCalledOnce()
+      expect(view.getByTestId("recovered")).toHaveTextContent("bots")
+      expect(view.getByTestId("outer-rail")).toBe(rail)
+
+      shouldThrow = true
+      view.rerender(shell("me-bots:/c/me/bots", "bots-2"))
+      expect(view.getByRole("alert")).toBeInTheDocument()
+
+      shouldThrow = false
+      view.rerender(shell("me-friends:/c/me/friends", "friends"))
+      expect(view.getByTestId("recovered")).toHaveTextContent("friends")
+      expect(view.getByTestId("outer-rail")).toBe(rail)
+      view.unmount()
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
+
+  it("recovers a real rejecting React.lazy route via Try again and via navigating away and back", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      let attempt = 0
+      const loaderSpy = vi.fn()
+      const loadBundle = () => {
+        attempt += 1
+        loaderSpy(attempt)
+        if (attempt === 1) {
+          return Promise.reject(new Error("ChunkLoadError: Loading chunk bots failed"))
+        }
+        return Promise.resolve({
+          FriendsRoute: () => <main data-testid="recovered-friends">Friends recovered</main>,
+          BotsRoute: () => <main data-testid="recovered-bots">Bots recovered #{attempt}</main>,
+          MachinesRoute: () => <main data-testid="recovered-machines">Machines recovered</main>,
+          WorkThreadsRoute: () => <main>Threads</main>,
+          MessageRoute: () => <main>Message</main>,
+          PrivacyRoute: () => <main>Privacy</main>,
+          ScheduleRoute: () => <main>Schedule</main>,
+          ServerSettingsRoute: () => <main>Settings</main>,
+          MeSidebar: () => null,
+        })
+      }
+
+      vi.resetModules()
+      vi.doMock("./community-me-routes-bundle", loadBundle)
+      const { CommunityModuleRoute: FreshRoute } = await import("./community-module-route")
+
+      const view = render(
+        <div data-testid="outer-shell">
+          <nav data-testid="outer-rail" />
+          <FreshRoute href="/c/me/bots" routeCommitted />
+        </div>,
+      )
+      const rail = view.getByTestId("outer-rail")
+
+      await vi.waitFor(() => {
+        expect(view.getByRole("alert")).toHaveTextContent("Couldn't load this view")
+      })
+      expect(loaderSpy).toHaveBeenCalledTimes(1)
+      expect(view.getByTestId("outer-rail")).toBe(rail)
+
+      fireEvent.click(view.getByRole("button", { name: "Try again" }))
+      await vi.waitFor(() => {
+        expect(view.getByTestId("recovered-bots")).toHaveTextContent("Bots recovered #2")
+      })
+      expect(loaderSpy).toHaveBeenCalledTimes(2)
+      expect(view.getByTestId("outer-rail")).toBe(rail)
+      view.unmount()
+
+      // Navigate away and return without clicking Try again
+      attempt = 0
+      loaderSpy.mockClear()
+      vi.resetModules()
+      vi.doMock("./community-me-routes-bundle", loadBundle)
+      const { CommunityModuleRoute: FreshRouteNav } = await import("./community-module-route")
+
+      const navView = render(
+        <div data-testid="outer-shell">
+          <nav data-testid="outer-rail" />
+          <FreshRouteNav href="/c/me/bots" routeCommitted />
+        </div>,
+      )
+      const navRail = navView.getByTestId("outer-rail")
+
+      await vi.waitFor(() => {
+        expect(navView.getByRole("alert")).toHaveTextContent("Couldn't load this view")
+      })
+      expect(loaderSpy).toHaveBeenCalledTimes(1)
+
+      navView.rerender(
+        <div data-testid="outer-shell">
+          <nav data-testid="outer-rail" />
+          <FreshRouteNav href="/c/channels/s1/ch1" routeCommitted />
+        </div>,
+      )
+      expect(navView.queryByRole("alert")).toBeNull()
+
+      navView.rerender(
+        <div data-testid="outer-shell">
+          <nav data-testid="outer-rail" />
+          <FreshRouteNav href="/c/me/bots" routeCommitted />
+        </div>,
+      )
+      await vi.waitFor(() => {
+        expect(navView.getByTestId("recovered-bots")).toHaveTextContent("Bots recovered #2")
+      })
+      expect(loaderSpy).toHaveBeenCalledTimes(2)
+      expect(navView.getByTestId("outer-rail")).toBe(navRail)
+      navView.unmount()
+    } finally {
+      vi.doUnmock("./community-me-routes-bundle")
+      consoleError.mockRestore()
+    }
   })
 })

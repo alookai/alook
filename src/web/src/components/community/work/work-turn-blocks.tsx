@@ -7,7 +7,7 @@ import { AlertCircle, Brain, Check, ChevronRight, FileText, Pencil, RotateCcw, S
 import { MessageBody } from "@/components/community/messages/markdown/message-body"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { useWorkElapsedNow } from "@/hooks/community/use-work-threads"
+import { useWorkElapsedNow } from "@/hooks/community/use-work-elapsed-now"
 import { useWorkTraceFollowLive } from "@/hooks/community/use-work-trace-follow-live"
 import { useExpandRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import type { Attachment } from "@/lib/community/models/message"

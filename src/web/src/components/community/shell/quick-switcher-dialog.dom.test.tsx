@@ -5,12 +5,9 @@ import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harnes
 import { openQuickSwitcher, useQuickSwitcherShortcut } from "@/hooks/community/use-quick-switcher-shortcut"
 import { communityKeys } from "@/lib/query-keys"
 import type { WorkThreadsListData } from "@/lib/community/ws/work-events"
-import {
-  filterQuickSwitcherItems,
-  QuickSwitcherDialog,
-  QuickSwitcherPalette,
-  type QuickSwitcherItem,
-} from "./quick-switcher-dialog"
+import { QuickSwitcherDialog, type QuickSwitcherItem } from "./quick-switcher-dialog"
+import { QuickSwitcherPalette } from "./quick-switcher-dialog-content"
+import { filterQuickSwitcherItems } from "./quick-switcher-model"
 
 const mockRouterPush = vi.fn()
 const mockUseWorkThreads = vi.fn<
@@ -37,6 +34,10 @@ vi.mock("@/hooks/community/use-work-threads", () => ({
 
 vi.mock("@/lib/community/navigation/last-work-thread", () => ({
   setLastWorkThreadId: (channelId: string) => mockSetLastWorkThreadId(channelId),
+}))
+
+vi.mock("./shell-overlays-bundle", async () => ({
+  QuickSwitcherDialogContent: (await import("./quick-switcher-dialog-content")).QuickSwitcherDialogContent,
 }))
 
 vi.mock("@/lib/community-db/projections", () => ({
@@ -373,27 +374,95 @@ describe("QuickSwitcherPalette", () => {
       expect(document.activeElement).toBe(trigger)
     })
   })
+
+  it("opens the lazy QuickSwitcherDialog from hoisted Cmd+K and Ctrl+K shortcuts", async () => {
+    const view = render(<QuickSwitcherDialog />)
+    expect(screen.queryByRole("combobox", { name: "Jump to server, channel, or conversation" })).toBeNull()
+
+    fireEvent.keyDown(window, { key: "k", metaKey: true })
+    const metaInput = await screen.findByRole("combobox", { name: "Jump to server, channel, or conversation" })
+    expect(metaInput).toBeVisible()
+
+    fireEvent.keyDown(window, { key: "k", metaKey: true })
+    await waitFor(() => {
+      expect(screen.queryByRole("combobox", { name: "Jump to server, channel, or conversation" })).toBeNull()
+    })
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true })
+    const ctrlInput = await screen.findByRole("combobox", { name: "Jump to server, channel, or conversation" })
+    expect(ctrlInput).toBeVisible()
+    view.unmount()
+  })
+
+  it("resets rendered state on lazy chunk rejection and recovers on subsequent Cmd+K", async () => {
+    let attempt = 0
+    const loaderSpy = vi.fn()
+    const unhandled = vi.fn()
+    process.on("unhandledRejection", unhandled)
+
+    try {
+      vi.resetModules()
+      vi.doMock("./shell-overlays-bundle", async () => {
+        attempt += 1
+        loaderSpy(attempt)
+        if (attempt === 1) {
+          return Promise.reject(new Error("ChunkLoadError: Loading quick switcher failed"))
+        }
+        const { QuickSwitcherDialogContent } = await import("./quick-switcher-dialog-content")
+        return { QuickSwitcherDialogContent }
+      })
+
+      const { QuickSwitcherDialog: FreshQuickSwitcherDialog } = await import("./quick-switcher-dialog")
+      const view = render(<FreshQuickSwitcherDialog />)
+
+      fireEvent.keyDown(window, { key: "k", metaKey: true })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      expect(loaderSpy).toHaveBeenCalledTimes(1)
+      expect(unhandled).not.toHaveBeenCalled()
+      expect(screen.queryByRole("combobox", { name: "Jump to server, channel, or conversation" })).toBeNull()
+
+      fireEvent.keyDown(window, { key: "k", metaKey: true })
+      const input = await screen.findByRole("combobox", { name: "Jump to server, channel, or conversation" })
+      expect(input).toBeVisible()
+      expect(loaderSpy).toHaveBeenCalledTimes(2)
+      expect(unhandled).not.toHaveBeenCalled()
+      view.unmount()
+    } finally {
+      process.off("unhandledRejection", unhandled)
+      vi.doMock("./shell-overlays-bundle", async () => ({
+        QuickSwitcherDialogContent: (await import("./quick-switcher-dialog-content")).QuickSwitcherDialogContent,
+      }))
+      vi.resetModules()
+    }
+  })
 })
 
 describe("QuickSwitcherDialog Work Threads integration", () => {
-  it("gates useWorkThreads with enabled: false on cold boot when open={false} or uncontrolled closed", () => {
+  it("defers loading QuickSwitcherDialogContent and calling useWorkThreads on cold boot when closed", async () => {
     const view = render(<QuickSwitcherDialog open={false} />)
-    expect(mockUseWorkThreads).toHaveBeenCalled()
-    for (const [options] of mockUseWorkThreads.mock.calls) {
-      expect(options).toEqual({ enabled: false })
-    }
+    expect(mockUseWorkThreads).not.toHaveBeenCalled()
     expect(screen.queryByRole("combobox", { name: "Jump to server, channel, or conversation" })).toBeNull()
     view.unmount()
 
     mockUseWorkThreads.mockClear()
-    render(<QuickSwitcherDialog />)
-    expect(mockUseWorkThreads).toHaveBeenCalled()
+    const uncontrolled = render(<QuickSwitcherDialog />)
+    expect(mockUseWorkThreads).not.toHaveBeenCalled()
+    uncontrolled.unmount()
+
+    const controlled = render(<QuickSwitcherDialog open />)
+    await waitFor(() => {
+      expect(mockUseWorkThreads).toHaveBeenCalledWith({ enabled: true })
+    })
+    mockUseWorkThreads.mockClear()
+    controlled.rerender(<QuickSwitcherDialog open={false} />)
     for (const [options] of mockUseWorkThreads.mock.calls) {
       expect(options).toEqual({ enabled: false })
     }
   })
 
-  it("indexes the Threads workspace entry and active work threads when open={true}, hiding archived threads by default", () => {
+  it("indexes the Threads workspace entry and active work threads when open={true}, hiding archived threads by default", async () => {
     mockUseWorkThreads.mockReturnValue({
       data: SAMPLE_WORK_THREADS_DATA,
       isPending: false,
@@ -404,7 +473,9 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
     const onOpenChange = vi.fn()
     render(<QuickSwitcherDialog open onOpenChange={onOpenChange} />)
 
-    expect(mockUseWorkThreads).toHaveBeenCalledWith({ enabled: true })
+    await waitFor(() => {
+      expect(mockUseWorkThreads).toHaveBeenCalledWith({ enabled: true })
+    })
 
     // Workspace entry + non-archived threads appear, archived thread stays hidden on empty query
     expect(screen.getByText("Workbench")).toBeInTheDocument()

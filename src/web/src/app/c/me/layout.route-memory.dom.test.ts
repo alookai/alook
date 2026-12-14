@@ -272,7 +272,7 @@ describe("MeLayout route memory", () => {
       ])
     })
 
-    expect(rendered.getByTestId("dm-sidebar")).toHaveAttribute(
+    expect(await rendered.findByTestId("dm-sidebar")).toHaveAttribute(
       "data-friend-request-count",
       "0",
     )
