@@ -10,6 +10,7 @@ import { resolveCommunityModulePlan } from "@/lib/community/navigation/community
 import { tid } from "@/lib/community/testids"
 import { CommunityPendingFrame } from "./community-pending-frame"
 import { CommunityShellLayout } from "./community-shell-layout"
+import { COMMUNITY_USER_BAR_BASE_HEIGHT, COMMUNITY_USER_BAR_INBOX_BAR_HEIGHT } from "./shell-frame-geometry"
 import { ServerRailPending } from "./rail/server-rail"
 import { Shell } from "./shell"
 import { UserBarSkeleton } from "./user-bar/user-bar"
@@ -45,11 +46,12 @@ export function CommunitySessionPendingFrame({ pathname, children }: { pathname:
     )
   }
 
+  const pendingUserBarClearance = COMMUNITY_USER_BAR_BASE_HEIGHT + COMMUNITY_USER_BAR_INBOX_BAR_HEIGHT
   return (
     <CommunityShellLayout
       breakpoint={breakpoint}
       surface={plan.surface === "list" ? "list" : "detail"}
-      rail={<ServerRailPending bottomInset={60} />}
+      rail={<ServerRailPending bottomInset={pendingUserBarClearance} />}
       sidebar={plan.sidebar.kind === "server"
         ? <ChannelSidebarSkeleton targetServerId={plan.sidebar.serverId} />
         : <DmSidebarSkeleton />}
@@ -58,7 +60,8 @@ export function CommunitySessionPendingFrame({ pathname, children }: { pathname:
         plan={plan}
         reserveBackSlot={plan.surface === "detail"}
       />}
-      userBar={<UserBarSkeleton />}
+      userBarClearancePx={pendingUserBarClearance}
+      userBar={<UserBarSkeleton showInboxBar />}
       testId={tid.initialFrame}
       routeKind={plan.route}
       busy

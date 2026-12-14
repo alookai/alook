@@ -80,10 +80,10 @@ export function BotWorkingBadgeView({
         aria-label={
           compact
             ? showActiveCount
-              ? `${label} · ${activeTaskCount} parallel ${activeTaskCount === 1 ? "task" : "tasks"}`
+              ? `${label} ${activeTaskCount} parallel ${activeTaskCount === 1 ? "task" : "tasks"}`
               : label
             : showActiveCount
-              ? `${authorName}: ${label} · ${activeTaskCount} parallel ${activeTaskCount === 1 ? "task" : "tasks"}`
+              ? `${authorName}: ${label} ${activeTaskCount} parallel ${activeTaskCount === 1 ? "task" : "tasks"}`
               : `${authorName}: ${label}`
         }
         className={badgeClasses}
@@ -100,7 +100,7 @@ export function BotWorkingBadgeView({
         </span>
         {showActiveCount && (
           <>
-            <span aria-hidden="true" className="shrink-0 font-normal opacity-45">·</span>
+            {" "}
             <span
               className={cn(
                 "shrink-0 font-mono text-xs font-semibold text-foreground/85 tabular-nums",
@@ -124,7 +124,7 @@ export function BotWorkingBadgeView({
             data-slot="bot-working-badge"
             data-interactive="true"
             data-testid={tid.botWorkingHeaderBadge(botId)}
-            aria-label={`${authorName}: ${label} · ${activeTaskCount} parallel ${activeTaskCount === 1 ? "task" : "tasks"}`}
+            aria-label={`${authorName}: ${label} ${activeTaskCount} parallel ${activeTaskCount === 1 ? "task" : "tasks"}`}
             className={badgeClasses}
             onPointerDown={(event) => { event.stopPropagation() }}
             onClick={(event) => { event.stopPropagation() }}
@@ -138,7 +138,7 @@ export function BotWorkingBadgeView({
       >
         {emojiNode}
         <span data-slot="bot-working-badge-label" className="max-w-32 truncate leading-normal">{label}</span>
-        <span aria-hidden="true" className="shrink-0 font-normal opacity-45">·</span>
+        {" "}
         <span className="shrink-0 font-mono text-xs font-semibold leading-normal text-foreground/85 tabular-nums">{activeTaskCount}</span>
         <ChevronRight className="size-3 shrink-0 opacity-55" aria-hidden="true" />
       </PopoverTrigger>

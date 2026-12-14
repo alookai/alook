@@ -92,6 +92,17 @@ export function projectDmAttention(attention: readonly AttentionScopeRow[]) {
   return { unreadChannelIds, lastUnreadSeqByChannelId }
 }
 
+export function projectHomeRailAttention(attention: readonly AttentionScopeRow[]): { unread: boolean; count: number } {
+  let count = 0
+  for (const scope of attention) {
+    if (scope.serverId) continue
+    if (!scope.ordinaryUnread && scope.attentionCount <= 0) continue
+    const scopeUnread = scope.unreadCount ?? (scope.ordinaryUnread ? 1 : 0)
+    count += Math.max(scopeUnread, scope.attentionCount)
+  }
+  return { unread: count > 0, count }
+}
+
 export function viewerNotifyChannelIds(memberships: readonly ChannelMembershipRow[], viewerId: string | null) {
   return new Set(memberships.filter((row) => row.relation === "notify" && row.userId === viewerId).map((row) => row.channelId))
 }

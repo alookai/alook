@@ -1,5 +1,5 @@
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
-import { attentionSnapshotScenarioFixture, messageResourceFixture, singleMessageReadFixture } from "@/test/community-resource-fixtures"
+import { attentionSnapshotScenarioFixture, dmListRowFixture, messageResourceFixture, singleMessageReadFixture } from "@/test/community-resource-fixtures"
 import "fake-indexeddb/auto"
 import { createElement } from "react"
 import { type QueryClient, useQueryClient, useIsRestoring } from "@tanstack/react-query"
@@ -188,6 +188,7 @@ function Capture({ options, onResult }: {
 async function renderController(
   _initialDmCache: undefined = undefined,
   push?: (href: string) => void,
+  options?: { seedEmptyDms?: boolean },
 ) {
   const pushed: string[] = []
   const router = {
@@ -223,7 +224,9 @@ async function renderController(
     ))
   })
   await waitFor(() => expect(restoring).toBe(false))
-  act(() => { queryClient.setQueryData(communityKeys.dms(), { ids: [] }) })
+  if (options?.seedEmptyDms !== false) {
+    act(() => { queryClient.setQueryData(communityKeys.dms(), { ids: [] }) })
+  }
   return {
     get current() { return current },
     order,
@@ -948,5 +951,137 @@ describe("useShellInboxController", () => {
     } finally {
       fetchSpy.mockRestore()
     }
+  })
+
+  it("exposes cold-route Pinned tab loading, error, retry recovery, and clean empty states without false empty flashes", async () => {
+    let resolveFirst!: (value: Response) => void
+    let fetchCalls = 0
+    let mode: "pending-then-fail" | "pinned" | "empty" = "pending-then-fail"
+    const pinnedRow = dmListRowFixture({
+      id: "dm-pinned-1",
+      userId: "u-pinned",
+      name: "Mika",
+      discriminator: "0042",
+      avatar: "M",
+      status: "online",
+      preview: "Pinned hello",
+      pinnedAt: "2026-12-14T08:00:00.000Z",
+    }, "viewer")
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input)
+      if (!url.includes("/api/community/users/me/dms")) {
+        return Promise.reject(new Error(`Unexpected fetch: ${url}`))
+      }
+      fetchCalls += 1
+      if (mode === "pending-then-fail") {
+        return new Promise<Response>((resolve) => { resolveFirst = resolve })
+      }
+      if (mode === "pinned") {
+        return Promise.resolve(new Response(
+          JSON.stringify({ conversations: [pinnedRow] }),
+          {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+            },
+          },
+        ))
+      }
+      return Promise.resolve(new Response(
+        JSON.stringify({ conversations: [] }),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          },
+        },
+      ))
+    })
+
+    try {
+      const hook = await renderController(undefined, undefined, { seedEmptyDms: false })
+      hook.queryClient.setQueryDefaults(communityKeys.dms(), { retry: false })
+      expect(hook.current.popoverProps.pinnedLoading).toBe(true)
+      expect(hook.current.popoverProps.pinnedError).toBe(false)
+      expect(hook.current.popoverProps.pinnedDms).toEqual([])
+      expect(fetchCalls).toBe(0)
+
+      await act(async () => {
+        hook.current.popoverProps.onActiveTabChange?.("pinned")
+      })
+      await waitFor(() => expect(fetchCalls).toBe(1))
+      expect(hook.current.popoverProps.pinnedLoading).toBe(true)
+      expect(hook.current.popoverProps.pinnedError).toBe(false)
+
+      await act(async () => {
+        resolveFirst(new Response(JSON.stringify({ error: "dms unavailable" }), {
+          status: 500,
+          headers: { "content-type": "application/json" },
+        }))
+      })
+      await waitFor(() => expect(hook.current.popoverProps.pinnedError).toBe(true))
+      expect(hook.current.popoverProps.pinnedLoading).toBe(false)
+      expect(hook.current.popoverProps.pinnedDms).toEqual([])
+
+      mode = "pinned"
+      await act(async () => {
+        hook.current.popoverProps.onRetryPinned?.()
+      })
+      await waitFor(() => expect(hook.current.popoverProps.pinnedDms).toHaveLength(1))
+      expect(hook.current.popoverProps.pinnedError).toBe(false)
+      expect(hook.current.popoverProps.pinnedLoading).toBe(false)
+      expect(hook.current.popoverProps.pinnedDms?.[0]).toMatchObject({
+        channelId: "dm-pinned-1",
+        name: "Mika",
+      })
+
+      await act(async () => {
+        hook.current.popoverProps.onOpenPinnedDm?.(hook.current.popoverProps.pinnedDms![0]!)
+      })
+      expect(hook.pushed).toEqual(["/c/me/dm-pinned-1"])
+      expect(mocks.clearOpener).toHaveBeenCalled()
+      expect(mocks.warmup).toHaveBeenCalledWith(
+        hook.queryClient,
+        expect.objectContaining({ href: "/c/me/dm-pinned-1", channelId: "dm-pinned-1", scopeKind: "dm" }),
+      )
+
+      await act(async () => {
+        hook.unmount()
+      })
+
+      mode = "empty"
+      const emptyHook = await renderController(undefined, undefined, { seedEmptyDms: false })
+      emptyHook.queryClient.setQueryDefaults(communityKeys.dms(), { retry: false })
+      await act(async () => {
+        emptyHook.current.popoverProps.onPinnedTabSelected?.()
+      })
+      await waitFor(() => expect(emptyHook.current.popoverProps.pinnedLoading).toBe(false))
+      expect(emptyHook.current.popoverProps.pinnedError).toBe(false)
+      expect(emptyHook.current.popoverProps.pinnedDms).toEqual([])
+      await act(async () => {
+        emptyHook.unmount()
+      })
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it("reopens Inbox when opening a pinned DM throws during navigation", async () => {
+    const hook = await renderController(undefined, () => { throw new Error("pinned push failed") })
+    order.length = 0
+
+    expect(() => hook.current.popoverProps.onOpenPinnedDm?.({
+      channelId: "dm-pinned-err",
+      kind: "dm",
+      name: "Mika",
+      userId: "u-pinned",
+      avatar: "M",
+      unread: false,
+    })).toThrow("pinned push failed")
+    expect(order).toEqual(["close", "cancel", "clear", "push", "cancel", "reopen"])
+    expect(mocks.onOpenChange).toHaveBeenCalledWith(true)
+    hook.unmount()
   })
 })

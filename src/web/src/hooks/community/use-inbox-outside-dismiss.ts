@@ -59,6 +59,7 @@ export function hasOpenInboxChildOverlay(doc: Document): boolean {
 export function isInboxOutsideDismissExempt(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return true
   if (target.closest(`[data-testid='${tid.userBarExtension}']`)) return true
+  if (target.closest(`[data-testid='${tid.inboxTrigger}']`)) return true
   if (target.closest(USER_BAR_INTERACTIVE_SELECTOR)?.closest(`[data-testid='${tid.userBar}']`)) {
     return true
   }

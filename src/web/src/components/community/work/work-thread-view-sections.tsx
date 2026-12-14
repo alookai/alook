@@ -452,7 +452,7 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
             ),
           }}
         >
-          <div className="relative flex min-w-0 items-baseline gap-2">
+          <div data-slot="work-turn-header" className="relative flex h-6 min-w-0 items-center gap-2">
             <MessageAuthorLine
               authorName={compactRuntimeLabel(thread.runtime)}
               color="var(--foreground)"
@@ -566,7 +566,7 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
             ),
           }}
         >
-          <div className="relative flex min-w-0 items-baseline gap-2">
+          <div data-slot="work-turn-header" className="relative flex h-6 min-w-0 items-center gap-2">
             <MessageAuthorLine
               authorName={compactRuntimeLabel(thread.runtime)}
               color="var(--foreground)"
@@ -577,17 +577,32 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
             {!terminal && (
               <span
                 data-testid="work-live-status"
+                data-state={isWaitingInput ? "waiting_input" : "working"}
                 className={cn(
-                  "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-xs leading-none font-medium",
-                  isWaitingInput ? "text-warning" : "text-(--status-online)",
+                  "inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full px-2 font-sans text-xs font-medium leading-none whitespace-nowrap select-none",
+                  isWaitingInput
+                    ? "bg-warning/15 text-warning"
+                    : "bg-muted/75 text-foreground/80 dark:bg-muted/65",
                 )}
               >
                 {isWaitingInput ? (
-                  <CircleHelp className="size-3.5 shrink-0" aria-hidden="true" />
+                  <CircleHelp className="size-3 shrink-0" aria-hidden="true" />
                 ) : (
-                  <WorkRunningBars size="sm" />
+                  <WorkRunningBars size="sm" tone="muted" align="center" className="h-2.5" />
                 )}
-                <span>{phaseLabel} · <WorkElapsedText startedAtMs={startedAtMs} active={isLiveRunning} /></span>
+                <span className="inline-flex items-center gap-1 leading-none">
+                  <span data-slot="work-live-status-label" className="leading-none">{phaseLabel}</span>
+                  {" "}
+                  <span
+                    data-slot="work-live-status-elapsed"
+                    className={cn(
+                      "leading-none font-normal tabular-nums",
+                      isWaitingInput ? "text-warning/85" : "text-muted-foreground",
+                    )}
+                  >
+                    <WorkElapsedText startedAtMs={startedAtMs} active={isLiveRunning} />
+                  </span>
+                </span>
               </span>
             )}
           </div>

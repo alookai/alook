@@ -87,10 +87,12 @@ describe("MessageAuthorLine", () => {
         variant="compact"
       />,
     )
+    const line = renderer.container.querySelector("[data-message-author-line]")!
     const author = renderer.getByTitle("Claude")
     const metadata = renderer.container.querySelector("[data-message-author-metadata]")!
-    expect(author).toHaveClass("shrink-0", "whitespace-nowrap")
-    expect(metadata).toHaveClass("min-w-0", "truncate")
+    expect(line).toHaveClass("items-center")
+    expect(author).toHaveClass("shrink-0", "whitespace-nowrap", "leading-snug")
+    expect(metadata).toHaveClass("min-w-0", "truncate", "leading-snug")
     expect(metadata).toHaveTextContent("Haiku 4.5 · high")
     expect(renderer.container.querySelector("time")).toBeNull()
     expect(renderer.container.textContent).toBe("ClaudeHaiku 4.5 · high")

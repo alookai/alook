@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import { http, HttpResponse } from "msw"
@@ -25,15 +25,22 @@ import type { View } from "@/components/community/shell/shell-types"
 import { AppSurface } from "@/components/ui/app-surface"
 import { Button } from "@/components/ui/button"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { Message } from "@/components/community/messages/message"
 import { AddWorkProjectDialog } from "@/components/community/work/add-work-project-dialog"
+import { openWorkDraft, resetWorkDraft } from "@/components/community/work/work-draft-store"
+import { WorkDraftThreadView } from "@/components/community/work/work-draft-thread-view"
 import { WorkPendingInputCard } from "@/components/community/work/work-pending-input-card"
 import { WorkQueuedPromptsList } from "@/components/community/work/work-queued-prompts-strip"
 import { WorkRunningBars } from "@/components/community/work/work-running-bars"
 import { WorkThreadRuntimeBar } from "@/components/community/work/work-thread-runtime-bar"
+import { WorkLiveTurnRow } from "@/components/community/work/work-thread-view-sections"
 import { WorkThreadView } from "@/components/community/work/work-thread-view"
 import { WorkThreadsSidebar } from "@/components/community/work/work-threads-sidebar"
 import { WorkTurnBlocks } from "@/components/community/work/work-turn-blocks"
+import { ConversationPresentationContext } from "@/contexts/view-activity"
 import type { MachineSummary } from "@/hooks/community/use-machines"
+import type { RenderMsg } from "@/lib/community/models/message"
+import { workStreamStore } from "@/stores/community/work-stream"
 
 const SAMPLE_MACHINES: MachineSummary[] = [
   {
@@ -443,4 +450,203 @@ export const PendingInputAndQueue: Story = {
       </div>
     </AccountFixtures>
   ),
+}
+
+const WORKING_SHORT_THREAD: WorkThreadSummary = {
+  channelId: "wt-live-short",
+  title: "Working header close-up",
+  projectId: "proj-1",
+  machineId: "mach-1",
+  cwd: "/workspace/alook",
+  gitBranch: "fix/workbench-working-header-and-mobile-kbd",
+  runtime: "agy",
+  model: "gemini-4-neon",
+  effort: null,
+  status: "running",
+  activeTurnId: "turn-live-short",
+  lastError: null,
+  lastMessageAt: "2026-12-14T04:00:00.000Z",
+  createdAt: "2026-12-14T03:59:00.000Z",
+  updatedAt: "2026-12-14T04:00:00.000Z",
+}
+
+const WORKING_LONG_THREAD: WorkThreadSummary = {
+  ...WORKING_SHORT_THREAD,
+  channelId: "wt-live-long",
+  model: "claude-sonnet-4-6-20250514-enterprise",
+  effort: "high",
+  activeTurnId: "turn-live-long",
+}
+
+const PERSISTED_SWAP_MESSAGE: RenderMsg = {
+  id: "msg-persisted-swap",
+  seq: 2,
+  authorId: "demo-alli",
+  authorName: "Antigravity CLI",
+  authorAvatar: "A",
+  type: "chat",
+  content: "Aligned the live turn header with calm matte tokens and verified zero swap shift.",
+  createdAt: "2026-12-14T04:01:00.000Z",
+  grouped: false,
+  reactions: [],
+  attachments: [],
+  embeds: [],
+  workTurn: {
+    kind: "work_turn",
+    turnId: "turn-persisted-1",
+    runtime: "agy",
+    model: "gemini-4-neon",
+    effort: null,
+    status: "completed",
+    durationMs: 5_000,
+    blocks: [
+      { kind: "reasoning", text: "Checked alignment geometry and header height parity." },
+      { kind: "text", text: "Aligned the live turn header with calm matte tokens and verified zero swap shift." },
+    ],
+  },
+}
+
+const USER_PROMPT_MESSAGE: RenderMsg = {
+  id: "msg-user-prompt",
+  seq: 1,
+  authorId: fixtureViewer,
+  authorName: "Alex",
+  authorAvatar: "A",
+  type: "chat",
+  content: "Redesign the Workbench Working status header so all elements align cleanly and match Technostalgia.",
+  createdAt: "2026-12-14T04:00:00.000Z",
+  grouped: false,
+  reactions: [],
+  attachments: [],
+  embeds: [],
+}
+
+export const LiveWorkingHeaderShowcase: Story = {
+  parameters: {
+    layout: "fullscreen",
+  },
+  render: function LiveWorkingHeaderShowcaseStory() {
+    useEffect(() => {
+      const now = Date.now()
+      workStreamStore.setState((prev) => {
+        const next = new Map(prev)
+        next.set(WORKING_SHORT_THREAD.channelId, {
+          channelId: WORKING_SHORT_THREAD.channelId,
+          turnId: WORKING_SHORT_THREAD.activeTurnId!,
+          startedAtMs: now - 5_000,
+          streamSeq: 1,
+          needsHydration: false,
+          bufferedPatches: [],
+          blocks: [],
+          subagents: [],
+        })
+        next.set(WORKING_LONG_THREAD.channelId, {
+          channelId: WORKING_LONG_THREAD.channelId,
+          turnId: WORKING_LONG_THREAD.activeTurnId!,
+          startedAtMs: now - 12_000,
+          streamSeq: 2,
+          needsHydration: false,
+          bufferedPatches: [],
+          blocks: [
+            { kind: "reasoning", text: "Inspecting layout metrics on 375px mobile viewport." },
+            {
+              kind: "tool_call",
+              callId: "c-live-1",
+              name: "Read",
+              category: "read",
+              target: "src/components/community/work/work-thread-view-sections.tsx",
+              status: "running",
+            },
+          ],
+          subagents: [],
+        })
+        return next
+      })
+      return () => {
+        workStreamStore.setState((prev) => {
+          const next = new Map(prev)
+          next.delete(WORKING_SHORT_THREAD.channelId)
+          next.delete(WORKING_LONG_THREAD.channelId)
+          return next
+        })
+      }
+    }, [])
+
+    return (
+      <AccountFixtures>
+        <div
+          data-testid="working-header-showcase"
+          className="alook-tn min-h-screen w-full bg-background py-6 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end) text-foreground sm:px-4"
+        >
+          <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
+            <section data-testid="showcase-short-live" className="flex flex-col">
+              <div className="py-2">
+                <Message m={USER_PROMPT_MESSAGE} readOnly />
+              </div>
+              <WorkLiveTurnRow
+                channelId={WORKING_SHORT_THREAD.channelId}
+                thread={WORKING_SHORT_THREAD}
+                isMobile={false}
+              />
+            </section>
+
+            <section data-testid="showcase-long-live" className="flex flex-col border-t border-border/50 pt-4">
+              <WorkLiveTurnRow
+                channelId={WORKING_LONG_THREAD.channelId}
+                thread={WORKING_LONG_THREAD}
+                isMobile={false}
+              />
+            </section>
+
+            <section data-testid="showcase-persisted" className="flex flex-col border-t border-border/50 pt-4">
+              <div className="pt-4 pb-0">
+                <Message m={PERSISTED_SWAP_MESSAGE} readOnly />
+              </div>
+            </section>
+          </div>
+        </div>
+      </AccountFixtures>
+    )
+  },
+}
+
+export const DraftMobileKeyboardShowcase: Story = {
+  parameters: {
+    layout: "fullscreen",
+  },
+  render: function DraftMobileKeyboardShowcaseStory() {
+    useEffect(() => {
+      openWorkDraft({
+        projectId: "proj-1",
+        machineId: "mach-1",
+        cwd: "/workspace/alook",
+        gitBranch: "fix/workbench-working-header-and-mobile-kbd",
+        runtime: "agy",
+        model: "gemini-4-neon",
+        effort: null,
+      })
+      return () => {
+        resetWorkDraft()
+      }
+    }, [])
+
+    return (
+      <AccountFixtures>
+        <TooltipProvider>
+          <ConversationPresentationContext value={true}>
+            <div
+              data-testid="draft-mobile-kbd-shell"
+              className="alook-tn flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground"
+            >
+              <WorkDraftThreadView
+                routeCommitted
+                onMobileBack={fn()}
+                onCreatedThread={fn()}
+              />
+            </div>
+          </ConversationPresentationContext>
+        </TooltipProvider>
+      </AccountFixtures>
+    )
+  },
 }

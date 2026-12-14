@@ -55,7 +55,8 @@ export function MessageAuthorLine({
     <div
       data-message-author-line
       className={cn(
-        "flex min-w-0 max-w-full items-baseline gap-2",
+        "flex min-w-0 max-w-full gap-2",
+        hasMetadata ? "items-center" : "items-baseline",
         variant === "note" && "w-fit items-center text-xs leading-4",
         className,
       )}
@@ -65,33 +66,33 @@ export function MessageAuthorLine({
           type="button"
           onClick={onAuthorClick}
           title={authorName}
-          className={cn(authorClassName, "rounded-xs outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring")}
+          className={cn(authorClassName, hasMetadata && "leading-snug", "rounded-xs outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring")}
           style={{ color }}
         >
           {authorName}
         </button>
       ) : (
-        <span title={authorName} className={authorClassName} style={{ color }}>
+        <span title={authorName} className={cn(authorClassName, hasMetadata && "leading-snug")} style={{ color }}>
           {authorName}
         </span>
       ))}
       {hasMetadata ? (
-        <div className="flex min-w-0 items-baseline gap-1">
+        <div className="flex min-w-0 items-center gap-1">
           <span
             data-message-author-metadata=""
             title={metadataTitle}
-            className={cn("min-w-0 truncate", typography[variant].timestamp)}
+            className={cn("min-w-0 truncate leading-snug", typography[variant].timestamp)}
           >
             {metadata}
           </span>
           {timestamp != null && (
             <>
-              <span aria-hidden="true" className={cn("shrink-0", typography[variant].timestamp)}>
+              <span aria-hidden="true" className={cn("shrink-0 leading-snug", typography[variant].timestamp)}>
                 ·
               </span>
               <time
                 {...timestampProps}
-                className={cn("shrink-0 whitespace-nowrap", typography[variant].timestamp)}
+                className={cn("shrink-0 whitespace-nowrap leading-snug", typography[variant].timestamp)}
                 suppressHydrationWarning
               >
                 {timestamp}

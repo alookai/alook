@@ -31,6 +31,7 @@ import type { ShellFrameProps } from "../shell-frame-types"
 import type { View } from "../shell-types"
 import type { CommunityNavigationController } from "../use-community-navigation-controller"
 import type { QueryClient } from "@tanstack/react-query"
+import { useHomeRailAttentionProjection } from "@/lib/community-db/home-rail-projection"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 
 import { communityServerLandingHref, useCommunityRailHrefs } from "./use-community-rail-hrefs"
@@ -68,6 +69,7 @@ export function useShellRailController({
   const origin = useCommunityMutationOrigin()
   const serversQuery = useServers()
   const foldersQuery = useFolders()
+  const homeAttention = useHomeRailAttentionProjection()
   const servers = serversQuery.servers
   const folders = foldersQuery.folders
   const hasLiveServers = servers.length > 0 || serversQuery.data !== undefined || !accountId
@@ -232,6 +234,8 @@ export function useShellRailController({
     railProps: {
       servers: railServers,
       homeHref,
+      homeUnread: homeAttention.unread,
+      homeUnreadCount: homeAttention.count,
       threadsHref,
       serverHrefs,
       folders,

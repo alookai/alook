@@ -38,13 +38,13 @@ import {
   userBarExtensionReducer,
 } from "./user-bar/user-bar-extension-state"
 import { useShellDaemonUpdateController } from "./user-bar/use-shell-daemon-update-controller"
-import { useShellPinnedDmsController } from "./user-bar/use-shell-pinned-dms-controller"
 import { flushOwnerServerDeleteRouteCommit } from "@/lib/community/ws/scope-eviction"
 import {
   observeOwnerServerDeleteRouteCommit,
   registerOwnerServerDeleteRoute,
 } from "@/lib/community/channels/eject-server"
 import { useNativeMobileBack } from "@/hooks/community/use-native-mobile-back"
+import { useInboxShortcut } from "@/hooks/community/use-inbox-shortcut"
 import {
   useRouteChannelProjection,
   useServerTreeProjection,
@@ -197,25 +197,6 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
     extensionState: userBarExtension,
     dispatch: dispatchUserBarExtension,
   })
-  const activeDmId = displayedModule.main.kind === "dm"
-    ? (displayedChannel?.id === displayedModule.main.dmId
-      && displayedChannel.serverId === null
-      && displayedChannel.parentChannelId
-        ? displayedChannel.parentChannelId
-        : displayedModule.main.dmId)
-    : null
-  const onPickPinnedDm = useCallback((dmId: string) => {
-    navigation.push(dmHref(dmId))
-  }, [navigation])
-  const isHomeRoute = displayedModule.sidebar.kind === "me"
-    && displayedModule.route !== "me-threads"
-    && displayedModule.route !== "me-thread-detail"
-  const pinnedDms = useShellPinnedDmsController({
-    activeDmId,
-    onPickDm: onPickPinnedDm,
-    isHomeRoute,
-    eagerFetch: isHomeRoute,
-  })
   const inboxOnOpenChange = inbox.onOpenChange
   const closeProfile = profile.closeProfile
   const closePreview = profile.closePreview
@@ -284,6 +265,10 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
     setInboxOpenRequest(null)
     applyInboxOpenChange(false)
   }, [applyInboxOpenChange, requestInboxOpen, setInboxOpenRequest])
+  const onToggleInboxShortcut = useCallback(() => {
+    onUserBarInboxOpenChange(!(userBarExtension.active === "inbox" || inboxOpenRequest !== null))
+  }, [inboxOpenRequest, onUserBarInboxOpenChange, userBarExtension.active])
+  useInboxShortcut(true, onToggleInboxShortcut)
   useEffect(() => {
     if (!inboxOpenRequest) return
     if (inboxOpenRequest.viewerId !== currentUser.id || !inboxOpenRequest.isCurrent()) {
@@ -458,7 +443,6 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
       inboxOpening={inboxOpenRequest !== null}
       userBarExtension={userBarExtension}
       daemonUpdate={daemonUpdate}
-      pinnedDms={pinnedDms}
       onUserBarInboxOpenChange={onUserBarInboxOpenChange}
       onUserBarOpenProfile={onUserBarOpenProfile}
       onUserBarOpenUpdate={onUserBarOpenUpdate}
