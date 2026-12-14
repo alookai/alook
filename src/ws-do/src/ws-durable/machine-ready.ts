@@ -12,6 +12,7 @@ import {
   ProviderQuotaSnapshotListSchema,
   dayKeyInTimeZone,
   queries,
+  withD1Retry,
   WS_EVENTS,
 } from "@alook/shared"
 import type { CommunityMachineRuntime, CommunityMachineSummary } from "@alook/shared"
@@ -185,20 +186,23 @@ export async function handleReadyFrame(
     const deviceFingerprint = ready.deviceFingerprint
 
     const db = createDb(context.env.DB)
-    const result = await queries.communityMachineSession.transitionMachineSessionEpoch(db, {
-      type: "ready",
-      epoch: identity,
-      metadata: {
-        hostname,
-        platform,
-        arch,
-        daemonVersion,
-        osRelease,
-        timeZone,
-        ...(deviceFingerprint ? { deviceFingerprint } : {}),
-        availableRuntimes,
-      },
-    })
+    const result = await withD1Retry(
+      () => queries.communityMachineSession.transitionMachineSessionEpoch(db, {
+        type: "ready",
+        epoch: identity,
+        metadata: {
+          hostname,
+          platform,
+          arch,
+          daemonVersion,
+          osRelease,
+          timeZone,
+          ...(deviceFingerprint ? { deviceFingerprint } : {}),
+          availableRuntimes,
+        },
+      }),
+      { route: "ws-do:machine-ready" },
+    )
     if (result.type === "stale_epoch") {
       context.log.warn("community machine epoch rejected on ready", { machineId: identity.machineId })
       try {
