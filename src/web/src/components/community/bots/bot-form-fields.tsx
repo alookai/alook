@@ -4,7 +4,8 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Dices } from "@/components/icons/lucide"
 import { AutoResizeTextarea } from "@/components/ui/auto-resize-textarea"
-import { type AvatarDraft, BotAvatarPickerDialog } from "@/components/avatar"
+import type { AvatarDraft } from "@/components/avatar"
+import { BotAvatarPickerDialog } from "@/components/avatar/bot-avatar-picker-dialog"
 import {
   COMMUNITY_BOT_NAME_MAX,
   COMMUNITY_BOT_DESCRIPTION_MAX,

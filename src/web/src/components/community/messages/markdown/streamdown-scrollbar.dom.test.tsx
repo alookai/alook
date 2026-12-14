@@ -11,6 +11,12 @@ import { MessageBlockActionsContext } from "./message-block-action-bar"
 import { MessageBodyView } from "./message-body-view"
 import { MessagePaneNavigationProvider } from "../message-pane-navigation"
 import { ShareImageRenderContext } from "@/components/remote-image/share-image-context"
+import { preloadMarkdownBlockSheets } from "../media/markdown-block-sheets-lazy"
+
+vi.mock("../media/markdown-block-sheets-bundle", async () => ({
+  CodeBlockSheet: (await import("../media/code-block-sheet")).CodeBlockSheet,
+  TableBlockSheet: (await import("../media/table-block-sheet")).TableBlockSheet,
+}))
 
 const TABLE_SCROLL_SELECTOR =
   '[data-streamdown="table-wrapper"]>div:last-child:not([data-slot="scroll-area-viewport"])'
@@ -23,6 +29,7 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
   let compiledCss = ""
 
   beforeAll(async () => {
+    await preloadMarkdownBlockSheets()
     const here = dirname(fileURLToPath(import.meta.url))
     const globalsPath = resolve(here, "../../../../app/globals.css")
     const streamdownCssPath = resolve(here, "./streamdown-message.css")
