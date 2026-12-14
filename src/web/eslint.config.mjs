@@ -1296,29 +1296,21 @@ const alookPlugin = {
   },
 };
 
+const skipTypeAware = process.env.ALOOK_CHECK_FAST === "1";
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   ...tailwindCanonicalClasses.configs["flat/recommended"],
-  {
-    files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
-    languageOptions: {
-      parser: tseslint.parser,
-      parserOptions: {
-        project: "./tsconfig.eslint.json",
-        tsconfigRootDir: import.meta.dirname,
-      },
+  ...(skipTypeAware ? [] : [
+    {
+      files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
+      languageOptions: { parser: tseslint.parser, parserOptions: { project: "./tsconfig.eslint.json", tsconfigRootDir: import.meta.dirname } },
+      rules: { "@typescript-eslint/no-deprecated": "error" },
     },
-    rules: { "@typescript-eslint/no-deprecated": "error" },
-  },
-  {
-    files: ["blog/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
-    languageOptions: { parserOptions: { project: "./blog/tsconfig.eslint.json" } },
-  },
-  {
-    files: ["auth/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
-    languageOptions: { parserOptions: { project: "./auth/tsconfig.eslint.json" } },
-  },
+    { files: ["blog/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"], languageOptions: { parserOptions: { project: "./blog/tsconfig.eslint.json" } } },
+    { files: ["auth/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"], languageOptions: { parserOptions: { project: "./auth/tsconfig.eslint.json" } } },
+  ]),
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:
@@ -1361,8 +1353,10 @@ const eslintConfig = defineConfig([
       "**/test-runtime/**",
     ],
     rules: {
-      "@typescript-eslint/no-floating-promises": "error",
-      "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { attributes: false } }],
+      ...(skipTypeAware ? {} : {
+        "@typescript-eslint/no-floating-promises": "error",
+        "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { attributes: false } }],
+      }),
       "no-restricted-syntax": [
         "error",
         {

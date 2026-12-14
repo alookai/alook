@@ -45,7 +45,7 @@ export function changedLintCommands(changes = [], { root = ROOT, packages = load
   return [...byPkgRoot.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([pkgRoot, files]) => [
-      "pnpm", "--dir", pkgRoot, "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", ...[...files].sort(),
+      "pnpm", "--dir", pkgRoot, "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", ...[...files].sort(),
     ])
 }
 
@@ -196,8 +196,9 @@ export function runLocalChecks(plan, { root = ROOT, execute = spawnSync, fast = 
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, stablePlanJson(plan) + "\n")
   }
+  const env = fast ? { ...process.env, ALOOK_CHECK_FAST: "1" } : process.env
   for (const [command, ...args] of localCheckCommands(plan, { fast, changes, root })) {
-    const result = execute(command, args, { cwd: root, stdio: "inherit", shell: process.platform === "win32" })
+    const result = execute(command, args, { cwd: root, stdio: "inherit", env, shell: process.platform === "win32" })
     if (result.error) throw result.error
     if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed (${result.signal || result.status})`)
   }

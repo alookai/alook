@@ -187,7 +187,7 @@ describe("local canonical checks", () => {
       const fastCmds = localCheckCommands(plan, { fast: true, changes: input.changes, root: fixture.root })
       expect(fastCmds).toEqual([
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
-        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
+        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
         ["pnpm", "--dir", "src/daemon", "exec", "vitest", "run", "src/drivers/system-prompt.test.ts"],
       ])
@@ -196,7 +196,7 @@ describe("local canonical checks", () => {
       const noTestCmds = localCheckCommands(plan, { fast: true, changes: [{ status: "M", path: noTestSource }], root: fixture.root })
       expect(noTestCmds).toEqual([
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
-        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/no-sibling.ts"],
+        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", "src/drivers/no-sibling.ts"],
       ])
 
       expect(colocatedTestCommands([{ status: "M", path: ciScriptTest }], { root: fixture.root })).toEqual([
@@ -235,7 +235,7 @@ describe("local canonical checks", () => {
       expect(stagedPlan.full).toBe(false)
       expect(localCheckCommands(stagedPlan, { fast: true, changes: stagedInput.changes, root: fixture.root })).toEqual([
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
-        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
+        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
         ["pnpm", "--dir", "src/daemon", "exec", "vitest", "run", "src/drivers/system-prompt.test.ts"],
       ])
