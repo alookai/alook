@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   forumOpeners: vi.fn(),
   threadOpeners: vi.fn(),
   notificationSettings: vi.fn(),
+  workThreads: vi.fn(),
 }))
 
 vi.mock("../../src/db/queries/community/channel", () => ({
@@ -57,6 +58,13 @@ vi.mock("../../src/db/queries/community/friendship", () => ({
 vi.mock("../../src/db/queries/community/server", () => ({
   getServersByIds: (...args: unknown[]) => mocks.serverOwners(...args),
 }))
+vi.mock("../../src/db/queries/community/work-thread-attention", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/db/queries/community/work-thread-attention")>()
+  return {
+    ...actual,
+    listAttentionWorkThreadsForOwner: (...args: unknown[]) => mocks.workThreads(...args),
+  }
+})
 
 import { getAccountAttentionProjection } from "../../src/db/queries/community/attention"
 import { AccountAttentionProjectionSchema } from "../../src/community/attention"
@@ -107,6 +115,7 @@ describe("account attention snapshot", () => {
     mocks.groupDmThreads.mockResolvedValue([])
     mocks.groupDmSummaries.mockResolvedValue([])
     mocks.notificationSettings.mockResolvedValue({ byChannelId: new Map(), byServerId: new Map() })
+    mocks.workThreads.mockResolvedValue([])
     mocks.mentionScopes.mockResolvedValue([{
       channelId: "c1",
       serverId: "s1",

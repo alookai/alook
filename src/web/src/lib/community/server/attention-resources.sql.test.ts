@@ -425,3 +425,141 @@ it("enforces notification levels (all/mentions/nothing) for group_dm in GET /att
     }),
   ).resolves.toBeNull()
 })
+
+it("hydrates unread completed and waiting_input work_threads into attention with strict owner isolation and markAllDmsRead semantics", async () => {
+  const store = createCommunitySqliteDb(); fixtures.push(store); attentionHttp.db = store.db
+  const { db } = store
+  for (const [id, name, disc] of [
+    ["viewer", "Viewer", "0001"],
+    ["other", "Other", "0002"],
+  ]) {
+    store.sqlite.prepare(
+      'INSERT INTO user (id,email,name,discriminator,image,"avatarVersion","createdAt","updatedAt") VALUES (?,?,?,?,null,0,?,?)',
+    ).run(id, `${id}@example.test`, name, disc, stamp, stamp)
+  }
+  const fetchAttention = async () => {
+    const response = await GET(
+      new NextRequest("http://localhost/api/community/users/me/attention", {
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      }),
+      {} as never,
+    )
+    expect(response.status).toBe(200)
+    return AccountAttentionSnapshotSchema.parse(await response.json())
+  }
+  store.sqlite.prepare(
+    "INSERT INTO community_machine (id, user_id, display_name, status, available_runtimes) VALUES ('mach-wt-1', 'viewer', 'MacBook', 'online', '[]')",
+  ).run()
+  store.sqlite.prepare(
+    "INSERT INTO community_machine (id, user_id, display_name, status, available_runtimes) VALUES ('mach-wt-other', 'other', 'OtherMac', 'online', '[]')",
+  ).run()
+
+  // Another user's unread work_thread must NEVER leak into viewer's attention
+  const otherWt = await queries.communityWorkThread.createWorkThread(db, "other", {
+    machineId: "mach-wt-other",
+    runtime: "claude",
+    title: "Other secret thread",
+  })
+  await queries.communityWorkThread.startWorkTurn(db, {
+    channelId: otherWt.channelId,
+    ownerUserId: "other",
+    turnId: "t-other-1",
+  })
+  await queries.communityWorkThread.completeWorkTurn(db, {
+    channelId: otherWt.channelId,
+    machineId: "mach-wt-other",
+    turnId: "t-other-1",
+    status: "completed",
+    finalText: "Secret output",
+    blocks: [{ kind: "text", text: "Secret output" }],
+  })
+
+  const wtDone = await queries.communityWorkThread.createWorkThread(db, "viewer", {
+    machineId: "mach-wt-1",
+    runtime: "claude",
+    title: "Build dashboard",
+  })
+  await queries.communityMessage.createMessage(db, {
+    id: "wt-sql-u1",
+    channelId: wtDone.channelId,
+    authorId: "viewer",
+    content: "Ship it",
+  })
+  await queries.communityWorkThread.startWorkTurn(db, {
+    channelId: wtDone.channelId,
+    ownerUserId: "viewer",
+    turnId: "t-sql-1",
+  })
+  const completed = await queries.communityWorkThread.completeWorkTurn(db, {
+    channelId: wtDone.channelId,
+    machineId: "mach-wt-1",
+    turnId: "t-sql-1",
+    status: "completed",
+    finalText: "Dashboard shipped",
+    blocks: [{ kind: "text", text: "Dashboard shipped" }],
+  })
+  expect(completed && !completed.isDuplicate).toBe(true)
+
+  const wtWait = await queries.communityWorkThread.createWorkThread(db, "viewer", {
+    machineId: "mach-wt-1",
+    runtime: "claude",
+    title: "Needs approval",
+  })
+  await queries.communityWorkThread.startWorkTurn(db, {
+    channelId: wtWait.channelId,
+    ownerUserId: "viewer",
+    turnId: "t-sql-2",
+  })
+  await queries.communityWorkThread.setWorkThreadWaitingInput(db, {
+    channelId: wtWait.channelId,
+    machineId: "mach-wt-1",
+    turnId: "t-sql-2",
+    waiting: true,
+  })
+
+  const snapshot = await fetchAttention()
+  expect(snapshot.included.workThreads).toEqual(expect.arrayContaining([
+    expect.objectContaining({
+      channelId: wtDone.channelId,
+      title: "Build dashboard",
+      status: "idle",
+      unreadCount: 1,
+      lastUnreadSeq: completed!.message.seq,
+      pendingInput: null,
+    }),
+    expect.objectContaining({
+      channelId: wtWait.channelId,
+      title: "Needs approval",
+      status: "waiting_input",
+      unreadCount: 0,
+      lastUnreadSeq: 0,
+      pendingInput: null,
+    }),
+  ]))
+  expect(snapshot.resources.channels.map((ch) => ch.id)).toEqual(
+    expect.arrayContaining([wtDone.channelId, wtWait.channelId]),
+  )
+  expect(snapshot.resources.channels.find((ch) => ch.id === wtDone.channelId)?.type).toBe("work_thread")
+  expect(snapshot.scopes).toEqual(expect.arrayContaining([
+    expect.objectContaining({
+      scopeId: wtDone.channelId,
+      kind: "work_thread",
+      ordinaryUnread: true,
+      lastUnreadSeq: completed!.message.seq,
+    }),
+    expect.objectContaining({
+      scopeId: wtWait.channelId,
+      kind: "work_thread",
+      ordinaryUnread: false,
+      needsInput: true,
+      lastUnreadSeq: 0,
+    }),
+  ]))
+
+  // Mark all read clears completed work_thread while preserving waiting_input
+  const readAll = await queries.communityReadState.markAllDmsRead(db, "viewer")
+  expect(readAll.changed).toBe(true)
+  const afterMarkAll = await fetchAttention()
+  expect(afterMarkAll.included.workThreads?.map((w) => w.channelId)).toEqual([wtWait.channelId])
+  expect(afterMarkAll.scopes.map((s) => s.channelId)).toEqual([wtWait.channelId])
+})

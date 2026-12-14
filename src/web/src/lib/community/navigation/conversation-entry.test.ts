@@ -812,4 +812,55 @@ describe("local New boundary derivation and cross-window lookup", () => {
     expect(assessment.reason).toBe("qualified")
     expect(findConversationDisplayWindow(client, workTarget, assessment.scope!)).toBeDefined()
   })
+
+  it("derives local New boundary on work_thread from assistant work_turn embeds only", async () => {
+    const { client, registry } = await createCommunityQueryOwner()
+    const dm = dmConversationEntryFixture()
+    const promptMsg = {
+      ...dm.messages[0],
+      id: "wt-u1",
+      channelId: "wt-nb",
+      seq: 2,
+      authorId: dm.viewerId,
+      content: "User prompt",
+      embeds: [],
+    }
+    const assistantMsg = {
+      ...dm.messages[0],
+      id: "wt-a1",
+      channelId: "wt-nb",
+      seq: 3,
+      authorId: dm.viewerId,
+      content: "Assistant reply",
+      embeds: [{ kind: "work_turn", turnId: "t1", runtime: "claude", status: "completed", blocks: [] }],
+    }
+    const workEntry: CommunityConversationEntryRead = {
+      ...dm,
+      peer: null,
+      channel: { ...dm.channel, id: "wt-nb", type: "work_thread", serverId: null, name: "Work boundary" },
+      channelId: "wt-nb",
+      access: { ...dm.access, channelId: "wt-nb" },
+      readState: { channelId: "wt-nb", lastReadMessageId: null, lastReadAt: null, lastReadSeq: 1 },
+      page: { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 3 },
+      newBoundary: { afterSeq: 1, target: { id: "wt-a1", channelId: "wt-nb", seq: 3, authorId: dm.viewerId } },
+      surfaceReceipt: { channelId: "wt-nb", surfaceKind: "work_thread" },
+      messages: [promptMsg, assistantMsg],
+      profiles: [{ id: dm.viewerId, name: "Viewer", discriminator: "0001", avatar: null, avatarVersion: 0 }],
+    }
+    const workTarget = { serverId: null, channelId: "wt-nb" } as const
+    await publishConversationEntry(client, workTarget, workEntry, {
+      token: captureCommunityLiveSnapshotToken(client, "wt-nb"),
+    })
+    expect(registry.collections.messages.get("wt-a1")?.seq).toBe(3)
+    const assessment = assessConversationScope(client, workTarget)
+    expect(assessment.reason).toBe("qualified")
+    const displayWindow = findConversationDisplayWindow(client, workTarget, assessment.scope!)
+    expect(displayWindow).toBeDefined()
+    const { deriveLocalConversationNewBoundary } = await import("./conversation-entry")
+    const derived = deriveLocalConversationNewBoundary(client, workTarget, assessment.scope!, displayWindow!.key, 1)
+    expect(derived?.boundary).toEqual({
+      afterSeq: 1,
+      target: { id: "wt-a1", channelId: "wt-nb", seq: 3, authorId: dm.viewerId },
+    })
+  })
 })

@@ -1,0 +1,681 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { and, eq } from "drizzle-orm";
+import { createMigratedDb } from "../helpers/migrated-db";
+import { user } from "../../src/db/schema";
+import {
+  communityChannel,
+  communityMessage,
+  communityMessageSeq,
+  communityReadState,
+  communityReadStateRevision,
+  communityServer,
+  communityServerMember,
+} from "../../src/db/community-schema";
+import { SendWorkTurnSchema, WorkLocalOriginSchema } from "../../src/community/work-threads";
+import { communityMachine } from "../../src/db/community-machine-schema";
+import { workThreadMeta } from "../../src/db/work-threads-schema";
+import * as workThread from "../../src/db/queries/community/work-thread";
+import * as attentionQueries from "../../src/db/queries/community/attention";
+import * as readStateQueries from "../../src/db/queries/community/read-state";
+import * as agentInboxQueries from "../../src/db/queries/community/agent-inbox";
+import * as messageQueries from "../../src/db/queries/community/message";
+import * as dmQueries from "../../src/db/queries/community/dm";
+
+describe("work_thread unreads, attention isolation, and read receipts", () => {
+  let database: ReturnType<typeof createMigratedDb>;
+
+  beforeEach(async () => {
+    database = createMigratedDb();
+    const { db } = database;
+    await db.insert(user).values([
+      { id: "owner", name: "Owner", discriminator: "0001", email: "owner@example.test" },
+      { id: "stranger", name: "Stranger", discriminator: "0002", email: "stranger@example.test" },
+      { id: "bot-1", name: "HelperBot", discriminator: "0003", email: "bot@example.test", isBot: true, ownerId: "owner" },
+    ]).run();
+    await db.insert(communityMachine).values({
+      id: "mach-1",
+      userId: "owner",
+      displayName: "MacBook",
+      status: "online",
+      availableRuntimes: [{ id: "claude", name: "Claude Code", models: ["claude-sonnet-4-6"] }],
+    }).run();
+  });
+
+  afterEach(() => database.sqlite.close());
+
+  it("does not advance owner last_read_seq in completeWorkTurn, popAndStartQueuedWorkTurn, or reconcileUnsyncedLocalWorkTurn", async () => {
+    const { db } = database;
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Watermark test",
+    });
+
+    const prompt1 = await messageQueries.createMessage(db, {
+      id: "wt-prompt-1",
+      channelId: thread.channelId,
+      authorId: "owner",
+      content: "First prompt",
+      clientNonce: "user-prompt-1",
+    });
+    expect(prompt1.seq).toBe(1);
+
+    const readAfterPrompt = await db
+      .select()
+      .from(communityReadState)
+      .where(and(eq(communityReadState.channelId, thread.channelId), eq(communityReadState.userId, "owner")))
+      .get();
+    expect(readAfterPrompt?.lastReadSeq).toBe(1);
+
+    // 1. Start Turn 1, enqueue Turn 2 while Turn 1 is running, then complete Turn 1 -> must NOT advance last_read_seq
+    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "turn-1" });
+    const queued = await workThread.enqueueWorkPrompt(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      item: {
+        id: "q-2",
+        content: "Queued prompt 2",
+        createdAt: new Date().toISOString(),
+      },
+    });
+    expect(queued.ok).toBe(true);
+
+    const done1 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn-1",
+      status: "completed",
+      finalText: "Assistant reply 1",
+      blocks: [{ kind: "text", text: "Assistant reply 1" }],
+    });
+    expect(done1 && !done1.isDuplicate).toBe(true);
+    expect(done1!.message.seq).toBe(2);
+
+    const readAfterComplete = await db
+      .select()
+      .from(communityReadState)
+      .where(and(eq(communityReadState.channelId, thread.channelId), eq(communityReadState.userId, "owner")))
+      .get();
+    expect(readAfterComplete?.lastReadSeq).toBe(1);
+
+    // 2. popAndStartQueuedWorkTurn must NOT advance owner last_read_seq OR bump community_read_state_revision
+    const revBeforePop = await db
+      .select()
+      .from(communityReadStateRevision)
+      .where(eq(communityReadStateRevision.userId, "owner"))
+      .get();
+    const popped = await workThread.popAndStartQueuedWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn-2",
+    });
+    expect(popped?.message.seq).toBe(3);
+    expect(popped?.message.readStateRevision).toBeUndefined();
+
+    const revAfterPop = await db
+      .select()
+      .from(communityReadStateRevision)
+      .where(eq(communityReadStateRevision.userId, "owner"))
+      .get();
+    expect(revAfterPop?.revision).toBe(revBeforePop?.revision);
+
+    const readAfterPop = await db
+      .select()
+      .from(communityReadState)
+      .where(and(eq(communityReadState.channelId, thread.channelId), eq(communityReadState.userId, "owner")))
+      .get();
+    expect(readAfterPop?.lastReadSeq).toBe(1);
+
+    // Finish turn-2 cleanly
+    const done2 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn-2",
+      status: "completed",
+      finalText: "Assistant reply 2",
+      blocks: [{ kind: "text", text: "Assistant reply 2" }],
+    });
+    expect(done2?.message.seq).toBe(4);
+
+    // Advance read receipt explicitly to seq 4 before testing reconcileUnsyncedLocalWorkTurn
+    await readStateQueries.bumpReadCursor(db, "owner", { channelId: thread.channelId }, 4);
+
+    // 3. reconcileUnsyncedLocalWorkTurn: local prompt advances watermark to seq 5, assistant reply (seq 6) does NOT
+    const localResult = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn-local-3",
+      status: "completed",
+      finalText: "Local assistant reply",
+      blocks: [{ kind: "text", text: "Local assistant reply" }],
+      localOrigin: { prompt: "Local prompt", clientNonce: "local-prompt-3" },
+    });
+    expect(localResult && !localResult.alreadyPersisted).toBe(true);
+    expect(localResult!.userMessage?.seq).toBe(5);
+    expect(localResult!.assistantMessage?.seq).toBe(6);
+
+    const readAfterLocal = await db
+      .select()
+      .from(communityReadState)
+      .where(and(eq(communityReadState.channelId, thread.channelId), eq(communityReadState.userId, "owner")))
+      .get();
+    expect(readAfterLocal?.lastReadSeq).toBe(5);
+  });
+
+  it("projects unread completed and waiting_input work_threads into attention without leaking to strangers, bots, DMs, or normal self-messages", async () => {
+    const { db } = database;
+    const project = await workThread.upsertWorkProject(db, "owner", {
+      machineId: "mach-1",
+      name: "alook",
+      cwd: "/repo/alook",
+      gitBranch: "main",
+    });
+
+    // Thread A: unread completed assistant reply + extra soft-deleted assistant reply
+    const threadUnread = await workThread.createWorkThread(db, "owner", {
+      projectId: project.id,
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Unread done thread",
+    });
+    await messageQueries.createMessage(db, {
+      id: "wt-a-user-1",
+      channelId: threadUnread.channelId,
+      authorId: "owner",
+      content: "Run tests",
+    });
+    await workThread.startWorkTurn(db, { channelId: threadUnread.channelId, ownerUserId: "owner", turnId: "t-a-1" });
+    const doneA = await workThread.completeWorkTurn(db, {
+      channelId: threadUnread.channelId,
+      machineId: "mach-1",
+      turnId: "t-a-1",
+      status: "completed",
+      finalText: "Tests green",
+      blocks: [{ kind: "text", text: "Tests green" }],
+    });
+    await db.insert(communityMessage).values({
+      id: "wt-a-deleted",
+      channelId: threadUnread.channelId,
+      authorId: "owner",
+      content: "Deleted assistant reply",
+      seq: 99,
+      clientNonce: "srv:work-turn:deleted",
+      deletedAt: new Date().toISOString(),
+    }).run();
+
+    // Thread B: waiting_input with 0 unread messages
+    const threadWaiting = await workThread.createWorkThread(db, "owner", {
+      projectId: project.id,
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Waiting for permission",
+    });
+    await workThread.startWorkTurn(db, { channelId: threadWaiting.channelId, ownerUserId: "owner", turnId: "t-b-1" });
+    await workThread.setWorkThreadWaitingInput(db, {
+      channelId: threadWaiting.channelId,
+      machineId: "mach-1",
+      turnId: "t-b-1",
+      waiting: true,
+    });
+
+    // Thread C: already read completed thread -> excluded
+    const threadRead = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Already read thread",
+    });
+    await workThread.startWorkTurn(db, { channelId: threadRead.channelId, ownerUserId: "owner", turnId: "t-c-1" });
+    const doneC = await workThread.completeWorkTurn(db, {
+      channelId: threadRead.channelId,
+      machineId: "mach-1",
+      turnId: "t-c-1",
+      status: "completed",
+      finalText: "Done C",
+      blocks: [{ kind: "text", text: "Done C" }],
+    });
+    await readStateQueries.bumpReadCursor(db, "owner", { channelId: threadRead.channelId }, doneC!.message.seq);
+
+    // Thread D: archived in work_thread_meta -> excluded
+    const threadArchivedMeta = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Archived meta thread",
+    });
+    await workThread.startWorkTurn(db, { channelId: threadArchivedMeta.channelId, ownerUserId: "owner", turnId: "t-d-1" });
+    await workThread.completeWorkTurn(db, {
+      channelId: threadArchivedMeta.channelId,
+      machineId: "mach-1",
+      turnId: "t-d-1",
+      status: "completed",
+      finalText: "Done D",
+      blocks: [{ kind: "text", text: "Done D" }],
+    });
+    await workThread.updateWorkThreadMeta(db, "owner", threadArchivedMeta.channelId, { archived: true });
+
+    // Thread E: archived on community_channel only -> excluded
+    const threadArchivedChannel = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Archived channel thread",
+    });
+    await workThread.startWorkTurn(db, { channelId: threadArchivedChannel.channelId, ownerUserId: "owner", turnId: "t-e-1" });
+    await workThread.setWorkThreadWaitingInput(db, {
+      channelId: threadArchivedChannel.channelId,
+      machineId: "mach-1",
+      turnId: "t-e-1",
+      waiting: true,
+    });
+    await db.update(communityChannel).set({ archived: 1 }).where(eq(communityChannel.id, threadArchivedChannel.channelId)).run();
+
+    // Ordinary text channel with owner self-message having srv:work-turn:% clientNonce -> MUST NOT count as unread
+    await db.insert(communityServer).values({
+      id: "srv-1",
+      name: "Normal Server",
+      discriminator: "0001",
+      ownerId: "owner",
+    }).run();
+    await db.insert(communityServerMember).values({
+      id: "mem-owner",
+      serverId: "srv-1",
+      userId: "owner",
+      role: "owner",
+    }).run();
+    await db.insert(communityChannel).values({
+      id: "ch-text-1",
+      serverId: "srv-1",
+      name: "general",
+      type: "text",
+      creatorId: "owner",
+    }).run();
+    await messageQueries.createMessage(db, {
+      id: "normal-self-msg",
+      channelId: "ch-text-1",
+      authorId: "owner",
+      content: "Spoofed nonce self-msg",
+      clientNonce: "srv:work-turn:spoofed",
+      skipAuthorWatermark: true,
+    });
+
+    // Owner attention projection
+    const { projection: ownerProjection, prefetchedChannels } =
+      await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
+
+    expect(ownerProjection.included.workThreads).toHaveLength(2);
+    expect(ownerProjection.included.workThreads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          channelId: threadWaiting.channelId,
+          projectId: project.id,
+          machineId: "mach-1",
+          title: "Waiting for permission",
+          status: "waiting_input",
+          lastUnreadSeq: 0,
+          unreadCount: 0,
+          pendingInput: null,
+        }),
+        expect.objectContaining({
+          channelId: threadUnread.channelId,
+          projectId: project.id,
+          machineId: "mach-1",
+          title: "Unread done thread",
+          status: "idle",
+          lastUnreadSeq: doneA!.message.seq,
+          unreadCount: 1,
+          pendingInput: null,
+        }),
+      ]),
+    );
+
+    const workScopes = ownerProjection.scopes.filter((s) => s.kind === "work_thread");
+    expect(workScopes).toHaveLength(2);
+    expect(workScopes).toEqual(
+      expect.arrayContaining([
+        {
+          scopeId: threadWaiting.channelId,
+          channelId: threadWaiting.channelId,
+          serverId: null,
+          parentChannelId: null,
+          kind: "work_thread",
+          ordinaryUnread: false,
+          needsInput: true,
+          lastUnreadSeq: 0,
+          lastAttentionSeq: null,
+          attentionCount: 0,
+        },
+        {
+          scopeId: threadUnread.channelId,
+          channelId: threadUnread.channelId,
+          serverId: null,
+          parentChannelId: null,
+          kind: "work_thread",
+          ordinaryUnread: true,
+          passiveUnread: true,
+          lastUnreadSeq: doneA!.message.seq,
+          unreadCount: 1,
+          lastAttentionSeq: null,
+          attentionCount: 0,
+        },
+      ]),
+    );
+
+    // Normal text channel self-message did NOT leak as unread
+    expect(ownerProjection.scopes.some((s) => s.channelId === "ch-text-1")).toBe(false);
+    // prefetchedChannels includes both work threads with 0 extra lookups needed
+    expect(prefetchedChannels.map((c) => c.id)).toEqual(
+      expect.arrayContaining([threadUnread.channelId, threadWaiting.channelId]),
+    );
+    // Normal DMs are completely unaffected
+    expect(await dmQueries.listDMs(db, "owner")).toEqual([]);
+
+    // Stranger attention MUST NEVER see owner's work threads
+    const { projection: strangerProjection } =
+      await attentionQueries.getAccountAttentionProjectionWithChannels(db, "stranger");
+    expect(strangerProjection.scopes).toEqual([]);
+    expect(strangerProjection.included.workThreads).toBeUndefined();
+
+    // Bot inbox/pull MUST NEVER receive work_thread messages even if channel IDs are passed directly
+    const botSnapshot = await agentInboxQueries.getInboxSnapshotForAgent(db, "bot-1", {
+      accessVisibleChannelIds: [threadUnread.channelId, threadWaiting.channelId],
+    });
+    expect(botSnapshot).toEqual([]);
+
+    const botPull = await agentInboxQueries.listUnreadMessagesForAgent(db, "bot-1", {
+      visibleChannelIds: [threadUnread.channelId, threadWaiting.channelId],
+      max: 50,
+    });
+    expect(botPull).toEqual([]);
+
+    // Owner's own agent inbox pull also excludes work_thread even when passed directly
+    const ownerAgentSnapshot = await agentInboxQueries.getInboxSnapshotForAgent(db, "owner", {
+      accessVisibleChannelIds: [threadUnread.channelId, threadWaiting.channelId],
+    });
+    expect(ownerAgentSnapshot).toEqual([]);
+
+    const ownerAgentPull = await agentInboxQueries.listUnreadMessagesForAgent(db, "owner", {
+      visibleChannelIds: [threadUnread.channelId, threadWaiting.channelId],
+      max: 50,
+    });
+    expect(ownerAgentPull).toEqual([]);
+
+    // First unread work_turn message helper finds only assistant work_turn reply after seq 1
+    const firstUnread = await workThread.getFirstWorkTurnMessageAfterSeq(db, {
+      channelId: threadUnread.channelId,
+      afterSeq: 1,
+      throughSeq: doneA!.message.seq,
+    });
+    expect(firstUnread).toEqual({
+      id: doneA!.message.id,
+      channelId: threadUnread.channelId,
+      seq: doneA!.message.seq,
+      authorId: "owner",
+    });
+    expect(
+      await workThread.getFirstWorkTurnMessageAfterSeq(db, {
+        channelId: threadUnread.channelId,
+        afterSeq: doneA!.message.seq,
+        throughSeq: doneA!.message.seq,
+      }),
+    ).toBeNull();
+  });
+
+  it("markAllDmsRead clears completed work_thread unreads while preserving waiting_input until answered", async () => {
+    const { db } = database;
+    const threadDone = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Completed thread",
+    });
+    await workThread.startWorkTurn(db, { channelId: threadDone.channelId, ownerUserId: "owner", turnId: "t-done" });
+    const done = await workThread.completeWorkTurn(db, {
+      channelId: threadDone.channelId,
+      machineId: "mach-1",
+      turnId: "t-done",
+      status: "completed",
+      finalText: "Finished",
+      blocks: [{ kind: "text", text: "Finished" }],
+    });
+
+    const threadWait = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Waiting thread",
+    });
+    await workThread.startWorkTurn(db, { channelId: threadWait.channelId, ownerUserId: "owner", turnId: "t-wait-0" });
+    await workThread.completeWorkTurn(db, {
+      channelId: threadWait.channelId,
+      machineId: "mach-1",
+      turnId: "t-wait-0",
+      status: "completed",
+      finalText: "First turn output",
+      blocks: [{ kind: "text", text: "First turn output" }],
+    });
+    await workThread.startWorkTurn(db, { channelId: threadWait.channelId, ownerUserId: "owner", turnId: "t-wait-1" });
+    await workThread.setWorkThreadWaitingInput(db, {
+      channelId: threadWait.channelId,
+      machineId: "mach-1",
+      turnId: "t-wait-1",
+      waiting: true,
+    });
+
+    const { projection: before } = await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
+    expect(before.included.workThreads?.map((w) => w.channelId).sort()).toEqual(
+      [threadDone.channelId, threadWait.channelId].sort(),
+    );
+
+    const markResult = await readStateQueries.markAllDmsRead(db, "owner");
+    expect(markResult.count).toBe(2);
+    expect(markResult.changed).toBe(true);
+
+    // Completed thread is now read and cleared; waiting_input thread stays in attention with unreadCount: 0
+    const { projection: afterMarkAll } = await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
+    expect(afterMarkAll.included.workThreads).toEqual([
+      expect.objectContaining({
+        channelId: threadWait.channelId,
+        status: "waiting_input",
+        unreadCount: 0,
+        lastUnreadSeq: 0,
+      }),
+    ]);
+    expect(afterMarkAll.scopes).toEqual([
+      expect.objectContaining({
+        channelId: threadWait.channelId,
+        kind: "work_thread",
+        ordinaryUnread: false,
+        needsInput: true,
+      }),
+    ]);
+
+    // Verify last_read_seq actually advanced on completed thread
+    const readRow = await db
+      .select()
+      .from(communityReadState)
+      .where(and(eq(communityReadState.channelId, threadDone.channelId), eq(communityReadState.userId, "owner")))
+      .get();
+    expect(readRow?.lastReadSeq).toBe(done!.message.seq);
+
+    // Answering the waiting_input clears it from attention
+    await workThread.setWorkThreadWaitingInput(db, {
+      channelId: threadWait.channelId,
+      machineId: "mach-1",
+      turnId: "t-wait-1",
+      waiting: false,
+    });
+    const { projection: afterAnswered } = await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
+    expect(afterAnswered.included.workThreads).toBeUndefined();
+    expect(afterAnswered.scopes).toEqual([]);
+  });
+
+  it("reports attentionChangedChannelIds when reconcileMachineWorkThreads transitions waiting_input threads", async () => {
+    const { db } = database;
+    const threadWait = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Waiting thread reconcile",
+    });
+    await workThread.startWorkTurn(db, { channelId: threadWait.channelId, ownerUserId: "owner", turnId: "t-rec-1" });
+    await workThread.setWorkThreadWaitingInput(db, {
+      channelId: threadWait.channelId,
+      machineId: "mach-1",
+      turnId: "t-rec-1",
+      waiting: true,
+    });
+
+    // Machine reconnects reporting no active turns -> waiting_input thread transitions to failed
+    const recFailed = await workThread.reconcileMachineWorkThreads(db, {
+      machineId: "mach-1",
+      activeTurns: [],
+      reason: "daemon restarted",
+    });
+    expect(recFailed.reconciledFailed.map((t) => t.channelId)).toContain(threadWait.channelId);
+    expect(recFailed.attentionChangedChannelIds).toContain(threadWait.channelId);
+
+    // Verify DB row is now failed
+    const meta = await db.select().from(workThreadMeta).where(eq(workThreadMeta.channelId, threadWait.channelId)).get();
+    expect(meta?.status).toBe("failed");
+
+    // Start a running turn, then reconcile reporting waiting: true -> enters waiting_input
+    await workThread.startWorkTurn(db, { channelId: threadWait.channelId, ownerUserId: "owner", turnId: "t-rec-2" });
+    const recWaiting = await workThread.reconcileMachineWorkThreads(db, {
+      machineId: "mach-1",
+      activeTurns: [{ channelId: threadWait.channelId, turnId: "t-rec-2", waiting: true }],
+      reason: "reconnected",
+    });
+    expect(recWaiting.reconciledActive.map((t) => t.channelId)).toContain(threadWait.channelId);
+    expect(recWaiting.attentionChangedChannelIds).toContain(threadWait.channelId);
+  });
+
+  it("enforces case-sensitive srv:work-turn:* matching, interleaved prompt counting, already-read skip in markAllDmsRead, and missing community_message_seq", async () => {
+    const { db } = database;
+
+    // Schema rejects uppercase SRV: clientNonce
+    expect(SendWorkTurnSchema.safeParse({ content: "hi", clientNonce: "SRV:work-turn:spoof" }).success).toBe(false);
+    expect(WorkLocalOriginSchema.safeParse({ prompt: "hi", clientNonce: "Srv:work-turn:spoof" }).success).toBe(false);
+
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Case sensitivity & interleaved prompts",
+    });
+    await messageQueries.createMessage(db, {
+      id: "wt-cs-u1",
+      channelId: thread.channelId,
+      authorId: "owner",
+      content: "Prompt 1",
+    });
+    // Directly insert an uppercase SRV:work-turn:* user prompt row after seq 1 (simulating legacy/spoofed row)
+    await db.insert(communityMessage).values({
+      id: "wt-cs-spoof",
+      channelId: thread.channelId,
+      authorId: "owner",
+      content: "Spoofed uppercase nonce",
+      seq: 2,
+      clientNonce: "SRV:work-turn:spoof",
+    }).run();
+    await db.update(communityMessageSeq).set({ nextSeq: 2 }).where(eq(communityMessageSeq.channelId, thread.channelId)).run();
+
+    // Must NOT count uppercase SRV:work-turn:* as unread or as New boundary target
+    const { projection: projSpoof } = await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
+    expect(projSpoof.included.workThreads).toBeUndefined();
+    expect(await workThread.getFirstWorkTurnMessageAfterSeq(db, {
+      channelId: thread.channelId,
+      afterSeq: 1,
+      throughSeq: 2,
+    })).toBeNull();
+
+    // Interleaved: assistant turn 1 (seq 3), queued user prompt (seq 4, skipAuthorWatermark), assistant turn 2 (seq 5), trailing queued prompt (seq 6)
+    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-i-1" });
+    const done1 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "t-i-1",
+      status: "completed",
+      finalText: "Reply 1",
+      blocks: [{ kind: "text", text: "Reply 1" }],
+    });
+    await messageQueries.createMessage(db, {
+      id: "wt-cs-u2",
+      channelId: thread.channelId,
+      authorId: "owner",
+      content: "Queued prompt mid",
+      skipAuthorWatermark: true,
+    });
+    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-i-2" });
+    const done2 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "t-i-2",
+      status: "completed",
+      finalText: "Reply 2",
+      blocks: [{ kind: "text", text: "Reply 2" }],
+    });
+    await messageQueries.createMessage(db, {
+      id: "wt-cs-u3",
+      channelId: thread.channelId,
+      authorId: "owner",
+      content: "Queued prompt trailing",
+      skipAuthorWatermark: true,
+    });
+
+    // unreadCount counts ONLY the 2 lowercase srv:work-turn:* replies, and lastUnreadSeq is done2.seq (NOT trailing user prompt seq!)
+    const { projection: projInterleaved } = await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
+    expect(projInterleaved.included.workThreads).toEqual([
+      expect.objectContaining({
+        channelId: thread.channelId,
+        unreadCount: 2,
+        lastUnreadSeq: done2!.message.seq,
+      }),
+    ]);
+    expect(await workThread.getFirstWorkTurnMessageAfterSeq(db, {
+      channelId: thread.channelId,
+      afterSeq: 1,
+      throughSeq: done2!.message.seq + 1,
+    })).toEqual({
+      id: done1!.message.id,
+      channelId: thread.channelId,
+      seq: done1!.message.seq,
+      authorId: "owner",
+    });
+
+    // Missing community_message_seq row still surfaces unread assistant reply cleanly
+    await db.delete(communityMessageSeq).where(eq(communityMessageSeq.channelId, thread.channelId)).run();
+    const { projection: projMissingSeq } = await attentionQueries.getAccountAttentionProjectionWithChannels(db, "owner");
+    expect(projMissingSeq.included.workThreads).toHaveLength(1);
+
+    // Already-read second work thread is skipped by listActiveWorkThreadChannelIdsForOwner / markAllDmsRead
+    const alreadyRead = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Already read skip",
+    });
+    await workThread.startWorkTurn(db, { channelId: alreadyRead.channelId, ownerUserId: "owner", turnId: "t-ar-1" });
+    const arDone = await workThread.completeWorkTurn(db, {
+      channelId: alreadyRead.channelId,
+      machineId: "mach-1",
+      turnId: "t-ar-1",
+      status: "completed",
+      finalText: "Done AR",
+      blocks: [{ kind: "text", text: "Done AR" }],
+    });
+    expect(arDone && !arDone.isDuplicate && arDone.wasWaitingInput).toBe(false);
+    await readStateQueries.bumpReadCursor(db, "owner", { channelId: alreadyRead.channelId }, arDone!.message.seq);
+    expect(await workThread.listActiveWorkThreadChannelIdsForOwner(db, "owner")).toEqual([thread.channelId]);
+
+    // completeWorkTurn reports wasWaitingInput: true when clearing a waiting_input turn in D1
+    await workThread.startWorkTurn(db, { channelId: alreadyRead.channelId, ownerUserId: "owner", turnId: "t-ar-wait" });
+    await workThread.setWorkThreadWaitingInput(db, {
+      channelId: alreadyRead.channelId,
+      machineId: "mach-1",
+      turnId: "t-ar-wait",
+      waiting: true,
+    });
+    const clearedWait = await workThread.completeWorkTurn(db, {
+      channelId: alreadyRead.channelId,
+      machineId: "mach-1",
+      turnId: "t-ar-wait",
+      status: "completed",
+      finalText: "Answered and done",
+      blocks: [{ kind: "text", text: "Answered and done" }],
+    });
+    expect(clearedWait && !clearedWait.isDuplicate && clearedWait.wasWaitingInput).toBe(true);
+  });
+});

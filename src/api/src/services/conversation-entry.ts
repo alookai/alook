@@ -456,16 +456,26 @@ async function readEntryWindow(
   const newTarget =
     target.access.channel.type === "forum"
       ? null
-      : await withD1Retry(
-          () =>
-            queries.communityMessage.getFirstPeerMessageAfterSeq(db, {
-              channelId,
-              viewerId,
-              afterSeq: boundarySeq,
-              throughSeq: result.page.latestSeq,
-            }),
-          { route: "community/messages:entry-new-target" },
-        )
+      : target.access.channel.type === "work_thread"
+        ? await withD1Retry(
+            () =>
+              queries.communityWorkThread.getFirstWorkTurnMessageAfterSeq(db, {
+                channelId,
+                afterSeq: boundarySeq,
+                throughSeq: result.page.latestSeq,
+              }),
+            { route: "community/messages:entry-new-target" },
+          )
+        : await withD1Retry(
+            () =>
+              queries.communityMessage.getFirstPeerMessageAfterSeq(db, {
+                channelId,
+                viewerId,
+                afterSeq: boundarySeq,
+                throughSeq: result.page.latestSeq,
+              }),
+            { route: "community/messages:entry-new-target" },
+          )
   return {
     ok: true as const,
     page: result.page,

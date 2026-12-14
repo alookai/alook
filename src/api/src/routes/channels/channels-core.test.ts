@@ -319,6 +319,54 @@ describe("community/channels core & presence routes", () => {
       makeEnv(),
     )
     expect(missingMsgRes.status).toBe(404)
+
+    // work_thread non-owner gets opaque 404 before body validation
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce({
+      ...makeSurfaceContext(),
+      channel: {
+        ...makeSurfaceContext().channel,
+        id: "wt_1",
+        serverId: null,
+        type: "work_thread",
+        creatorId: "other_owner",
+      },
+    })
+    const nonOwnerWorkRead = await app.request(
+      "https://alook.ai/api/community/channels/wt_1/read",
+      {
+        method: "PUT",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ lastReadMessageId: "msg_wt_1" }),
+      },
+      makeEnv(),
+    )
+    expect(nonOwnerWorkRead.status).toBe(404)
+
+    // work_thread owner passes access check (reaches message lookup / 404 when message missing, not blocked by owner check)
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce({
+      ...makeSurfaceContext(),
+      channel: {
+        ...makeSurfaceContext().channel,
+        id: "wt_1",
+        serverId: null,
+        type: "work_thread",
+        creatorId: "human_1",
+      },
+    })
+    mockGetMessage.mockResolvedValueOnce(null)
+    const ownerWorkReadMissingMsg = await app.request(
+      "https://alook.ai/api/community/channels/wt_1/read",
+      {
+        method: "PUT",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ lastReadMessageId: "msg_missing_wt" }),
+      },
+      makeEnv(),
+    )
+    expect(ownerWorkReadMissingMsg.status).toBe(404)
+    await expect(ownerWorkReadMissingMsg.json()).resolves.toMatchObject({
+      error: { message: "message not found" },
+    })
   })
 
   it("serves GET /api/community/servers/:id/presence via single-DO /presence/server and returns 503 with Retry-After on D1 failure", async () => {

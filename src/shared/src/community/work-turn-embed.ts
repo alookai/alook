@@ -72,3 +72,14 @@ export const WorkTurnEmbedSchema = z.object({
   blocks: z.array(WorkTurnBlockSchema),
 });
 export type WorkTurnEmbed = z.infer<typeof WorkTurnEmbedSchema>;
+
+export function hasWorkTurnEmbed(embeds: readonly unknown[] | undefined): boolean {
+  return Boolean(
+    embeds?.some(
+      (entry) =>
+        typeof entry === "object"
+        && entry !== null
+        && (entry as { kind?: unknown }).kind === "work_turn",
+    ),
+  );
+}
