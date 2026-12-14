@@ -84,6 +84,7 @@ jobs:
       run_static_checks: ${{ steps.scope.outputs.run_static_checks }}
       run_storybook_audit: ${{ steps.scope.outputs.run_storybook_audit }}
       run_linux: ${{ steps.scope.outputs.run_linux }}
+      run_linux_runtime: ${{ steps.scope.outputs.run_linux_runtime }}
       run_linux_native: ${{ steps.scope.outputs.run_linux_native }}
       run_db_query_check: ${{ steps.scope.outputs.run_db_query_check }}
       run_windows_agent_driver: >-
@@ -406,6 +407,14 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/vitest-fs-cache
+          key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml', 'vitest*.mts', 'src/**/vitest*.mts', 'scripts/ci/vitest-isolate-cleanup.mjs') }}-${{ github.sha }}
+          restore-keys: |
+            vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml', 'vitest*.mts', 'src/**/vitest*.mts', 'scripts/ci/vitest-isolate-cleanup.mjs') }}-
+            vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-
+            vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - run: pnpm install --frozen-lockfile
       - name: Download execution plan
         if: needs.scope.result == 'success'
@@ -428,6 +437,7 @@ jobs:
         env:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          RUN_LINUX_RUNTIME: ${{ needs.scope.outputs.run_linux_runtime }}
         run: |
           args=(
             --ci
@@ -435,6 +445,7 @@ jobs:
             --receipt ".ci/unit-execution-shard-${{ matrix.shard }}.json"
             --blob ".vitest-reports/unit-shard-${{ matrix.shard }}.blob"
           )
+          if [[ "$RUN_LINUX_RUNTIME" == "true" ]]; then args+=(--runtime-split exclude); fi
           if [[ "$RUN_COVERAGE" == "true" ]]; then args+=(--coverage); fi
           node scripts/ci/runners/run-unit-tests.mjs "${args[@]}"
       - name: Upload unit shard evidence
@@ -445,6 +456,85 @@ jobs:
           path: |
             .ci/unit-execution-shard-${{ matrix.shard }}.json
             .vitest-reports/unit-shard-${{ matrix.shard }}.blob
+            coverage/coverage-final.json
+          if-no-files-found: error
+          retention-days: 14
+
+  test-linux-runtime:
+    name: Tests & Coverage Runtime (workerd)
+    needs: scope
+    if: needs.scope.outputs.run_linux_runtime == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+      CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+      RUN_COVERAGE: ${{ needs.scope.outputs.execution_mode != 'main-smoke' }}
+      RUNTIME_SHARD: ${{ needs.scope.outputs.unit_shard_count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.11
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: |
+            turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+            turbo-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/vitest-fs-cache
+          key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', 'vitest*.mts', 'src/**/vitest*.mts', 'scripts/ci/vitest-isolate-cleanup.mjs') }}-${{ github.sha }}
+          restore-keys: |
+            vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', 'vitest*.mts', 'src/**/vitest*.mts', 'scripts/ci/vitest-isolate-cleanup.mjs') }}-
+            vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+      - run: pnpm install --frozen-lockfile
+      - name: Download execution plan
+        if: needs.scope.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.scope.outputs.plan_artifact_name }}
+          path: .ci
+      - name: Validate execution plan
+        if: needs.scope.result == 'success'
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          CI_PROJECTION_NAME: run_linux_runtime
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).run_linux_runtime }}
+        run: node scripts/ci/runners/validate-execution-plan.mjs
+      - name: Build native unit prerequisites
+        if: needs.scope.outputs.unit_build_tasks != '[]'
+        run: node scripts/ci/runners/run-turbo.mjs --plan-group unit_build_tasks
+      - name: Run selected workerd runtime tests
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+        run: |
+          args=(
+            --ci
+            --runtime-split only
+            --shard "${RUNTIME_SHARD}/${RUNTIME_SHARD}"
+            --receipt ".ci/unit-execution-shard-${RUNTIME_SHARD}.json"
+            --blob ".vitest-reports/unit-shard-${RUNTIME_SHARD}.blob"
+          )
+          if [[ "$RUN_COVERAGE" == "true" ]]; then args+=(--coverage); fi
+          node scripts/ci/runners/run-unit-tests.mjs "${args[@]}"
+      - name: Upload runtime shard evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unit-shard-${{ github.run_id }}-${{ github.run_attempt }}-${{ needs.scope.outputs.unit_shard_count }}
+          path: |
+            .ci/unit-execution-shard-${{ needs.scope.outputs.unit_shard_count }}.json
+            .vitest-reports/unit-shard-${{ needs.scope.outputs.unit_shard_count }}.blob
             coverage/coverage-final.json
           if-no-files-found: error
           retention-days: 14
@@ -507,13 +597,13 @@ jobs:
             pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts --silent=passed-only --reporter=minimal
           fi
           if node -e 'process.exit(JSON.parse(process.env.LINUX_SUITES).includes("daemon-packed") ? 0 : 1)'; then
-            pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemon-self-update.real.test.ts --silent=passed-only --reporter=minimal
+            pnpm --filter @alook/daemon exec vitest run --config vitest.packed.config.mts --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemon-self-update.real.test.ts --silent=passed-only --reporter=minimal
           fi
 
   test-linux:
     name: Tests & Coverage (ubuntu-latest)
-    needs: [scope, test-linux-unit, test-linux-native]
-    if: ${{ !cancelled() && needs.scope.outputs.run_linux == 'true' && needs.test-linux-unit.result == 'success' && (needs.scope.outputs.run_linux_native != 'true' || needs.test-linux-native.result == 'success') }}
+    needs: [scope, test-linux-unit, test-linux-runtime, test-linux-native]
+    if: ${{ !cancelled() && needs.scope.outputs.run_linux == 'true' && needs.test-linux-unit.result == 'success' && (needs.scope.outputs.run_linux_runtime != 'true' || needs.test-linux-runtime.result == 'success') && (needs.scope.outputs.run_linux_native != 'true' || needs.test-linux-native.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -1563,6 +1653,7 @@ jobs:
       - static-checks-web-lint
       - storybook-audit
       - test-linux-unit
+      - test-linux-runtime
       - test-linux-native
       - test-linux
       - db-query-check
@@ -1587,6 +1678,7 @@ jobs:
           {"name":"static-checks-web-lint","expected":${{ needs.scope.outputs.run_static_checks == 'true' && contains(fromJSON(needs.scope.outputs.static_tasks || '[]'), '@alook/web#lint') }},"result":"${{ needs.static-checks-web-lint.result }}"},
           {"name":"storybook-audit","expected":${{ needs.scope.outputs.run_storybook_audit == 'true' }},"result":"${{ needs.storybook-audit.result }}"},
           {"name":"test-linux-unit","expected":${{ needs.scope.outputs.run_linux == 'true' }},"result":"${{ needs.test-linux-unit.result }}"},
+          {"name":"test-linux-runtime","expected":${{ needs.scope.outputs.run_linux_runtime == 'true' }},"result":"${{ needs.test-linux-runtime.result }}"},
           {"name":"test-linux-native","expected":${{ needs.scope.outputs.run_linux_native == 'true' }},"result":"${{ needs.test-linux-native.result }}"},
           {"name":"test-linux","expected":${{ needs.scope.outputs.run_linux == 'true' }},"result":"${{ needs.test-linux.result }}"},
           {"name":"db-query-check","expected":${{ needs.scope.outputs.run_db_query_check != 'false' }},"result":"${{ needs.db-query-check.result }}"},

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   actor: { kind: "human", userId: "session-user" } as
@@ -46,6 +46,10 @@ function request(headers: Record<string, string> = {}, body?: string) {
 }
 
 describe("DELETE /api/community/notifications/devices/:installationId", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();

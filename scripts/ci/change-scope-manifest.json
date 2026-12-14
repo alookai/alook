@@ -955,7 +955,8 @@
     },
     "@alook/daemon#test": {
       "projects": [
-        "daemon-node"
+        "daemon-node",
+        "daemon-pack"
       ]
     },
     "@alook/test-utils#test": {

@@ -722,10 +722,16 @@ export function unitShardCount(plan) {
   return 1
 }
 
+export function hasRuntimeUnitTasks(plan) {
+  if (!plan.jobs.test_linux || plan.suites.smoke.length > 0) return false
+  return Boolean(plan.full || plan.suites.unit_tasks.some((task) => task.endsWith(":runtime")))
+}
+
 export function createUnitMatrix(plan) {
-  const total = unitShardCount(plan)
+  const count = unitShardCount(plan)
+  const total = count + (hasRuntimeUnitTasks(plan) ? 1 : 0)
   return {
-    include: Array.from({ length: total }, (_, index) => ({
+    include: Array.from({ length: count }, (_, index) => ({
       shard: index + 1,
       total,
     })),
@@ -737,6 +743,8 @@ export function projectPlan(plan) {
   if (plan.jobs.ui_e2e && !plan.ui.native) throw new Error("UI execution requires native partitions")
   const e2eMatrix = plan.ui.native ? createE2eMatrix(plan.ui.native) : { include: [] }
   const unitMatrix = createUnitMatrix(plan)
+  const runLinuxRuntime = hasRuntimeUnitTasks(plan)
+  const unitTotalShards = unitMatrix.include.length + (runLinuxRuntime ? 1 : 0)
   const manifest = loadScopeManifest()
   e2eMatrix.include = e2eMatrix.include.map(entry => ({ ...entry, zones: browserZonesForSpecs(entry.specs, manifest) }))
   const projections = {
@@ -758,6 +766,7 @@ export function projectPlan(plan) {
     run_static_checks: String(plan.jobs.static_checks),
     run_storybook_audit: String(plan.jobs.storybook_audit),
     run_linux: String(plan.jobs.test_linux),
+    run_linux_runtime: String(runLinuxRuntime),
     run_linux_native: String(plan.jobs.test_linux && plan.suites.linux.length > 0),
     run_db_query_check: String(plan.jobs.db_query_check),
     run_windows: String(plan.jobs.test_windows),
@@ -777,7 +786,7 @@ export function projectPlan(plan) {
     build_packages: JSON.stringify(plan.suites.build),
     knip_packages: JSON.stringify(plan.suites.knip),
     unit_test_roots: JSON.stringify(plan.suites.unit),
-    unit_shard_count: String(unitMatrix.include.length),
+    unit_shard_count: String(unitTotalShards),
     unit_matrix: JSON.stringify(unitMatrix),
     ci_contract_tests: JSON.stringify(plan.suites.ci_contracts),
     smoke_test_files: JSON.stringify(plan.suites.smoke),

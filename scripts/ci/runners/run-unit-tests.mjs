@@ -24,6 +24,7 @@ const PROJECT_FILE_WEIGHTS = {
   "api-node": 1.0,
   "ci-scripts": 4.4,
   "daemon-node": 3.2,
+  "daemon-pack": 10.0,
   "web-dom": 3.7,
   "blog-dom": 3.3,
   "web-contracts": 2.9,
@@ -50,15 +51,6 @@ const HEAVY_FILE_WEIGHTS = {
   "src/web/src/lib/query-persister.bot-directories.dom.test.tsx": 16,
   "src/web/src/test/architecture/vitest-workspace-config.test.ts": 15,
 }
-const INTACT_SHARD_PROJECTS = new Set([
-  "daemon-node",
-  "web-runtime",
-  "ws-do-runtime",
-  "queue-worker-runtime",
-  "email-worker-runtime",
-  "auth-runtime",
-  "api-runtime",
-])
 
 export function parseUnitShard(value) {
   if (!value) return null
@@ -78,7 +70,7 @@ function specWeight(spec, root = ROOT) {
   const file = specRelativeFile(spec, root)
   if (Object.hasOwn(HEAVY_FILE_WEIGHTS, file)) return HEAVY_FILE_WEIGHTS[file]
   const base = PROJECT_FILE_WEIGHTS[spec.project.name] ?? 1.0
-  if (INTACT_SHARD_PROJECTS.has(spec.project.name)) return base
+  if (WORKERD_RUNTIME_PROJECTS.has(spec.project.name)) return base
   try {
     const bytes = statSync(spec.moduleId).size
     return base * (0.7 + 0.3 * Math.min(3, bytes / 8192))
@@ -87,13 +79,28 @@ function specWeight(spec, root = ROOT) {
   }
 }
 
-export function partitionUnitSpecifications(specs, shard, { root = ROOT } = {}) {
-  if (!shard || shard.total <= 1) {
-    return { specs, totalSelected: specs.length, shard: shard ?? null }
+export function partitionUnitSpecifications(specs, shard, { root = ROOT, runtimeSplit = null } = {}) {
+  const identity = (spec) => JSON.stringify([spec.project.name, spec.moduleId])
+  if (runtimeSplit === "only") {
+    const assigned = specs
+      .filter((spec) => WORKERD_RUNTIME_PROJECTS.has(spec.project.name))
+      .sort((left, right) => identity(left).localeCompare(identity(right)))
+    return { specs: assigned, totalSelected: specs.length, shard: shard ?? null }
+  }
+  const pool = runtimeSplit === "exclude"
+    ? specs.filter((spec) => !WORKERD_RUNTIME_PROJECTS.has(spec.project.name))
+    : specs
+  const bucketCount = runtimeSplit === "exclude" && shard ? shard.total - 1 : (shard?.total ?? 1)
+  if (runtimeSplit === "exclude" && shard && (shard.total < 2 || shard.index > bucketCount)) {
+    throw new Error(`invalid --shard ${shard.index}/${shard.total} for --runtime-split exclude`)
+  }
+  if (!shard || bucketCount <= 1) {
+    const assigned = [...pool].sort((left, right) => identity(left).localeCompare(identity(right)))
+    return { specs: assigned, totalSelected: specs.length, shard: shard ?? null }
   }
   const intactGroups = new Map()
   const units = []
-  for (const spec of specs) {
+  for (const spec of pool) {
     const project = spec.project.name
     const file = specRelativeFile(spec, root)
     const weight = specWeight(spec, root)
@@ -102,11 +109,6 @@ export function partitionUnitSpecifications(specs, shard, { root = ROOT } = {}) 
       group.weight += weight
       group.specs.push(spec)
       intactGroups.set("__workerd_runtime__", group)
-    } else if (INTACT_SHARD_PROJECTS.has(project)) {
-      const group = intactGroups.get(project) || { key: `${project}\0`, weight: 0, specs: [] }
-      group.weight += weight
-      group.specs.push(spec)
-      intactGroups.set(project, group)
     } else {
       units.push({ key: `${project}\0${file}`, weight, specs: [spec] })
     }
@@ -114,7 +116,7 @@ export function partitionUnitSpecifications(specs, shard, { root = ROOT } = {}) 
   units.push(...intactGroups.values())
   units.sort((left, right) => (right.weight - left.weight) || left.key.localeCompare(right.key))
 
-  const buckets = Array.from({ length: shard.total }, () => ({ load: 0, specs: [] }))
+  const buckets = Array.from({ length: bucketCount }, () => ({ load: 0, specs: [] }))
   for (const unit of units) {
     let target = 0
     for (let i = 1; i < buckets.length; i += 1) {
@@ -124,7 +126,6 @@ export function partitionUnitSpecifications(specs, shard, { root = ROOT } = {}) 
     buckets[target].specs.push(...unit.specs)
   }
 
-  const identity = (spec) => JSON.stringify([spec.project.name, spec.moduleId])
   const assigned = buckets[shard.index - 1].specs
     .sort((left, right) => identity(left).localeCompare(identity(right)))
   return { specs: assigned, totalSelected: specs.length, shard }
@@ -265,7 +266,7 @@ export function formatReceiptOutput(receipt, { list = false, receiptFile } = {})
   return `Unit selection (${mode}${shardText}): ${selected_files}/${discovered_files} files across ${projects.length} project(s), ${delegated_files.length} delegated, plan ${String(plan_hash).slice(0, 12)} -> ${receiptFile}\n`
 }
 
-export async function runUnitTests(plan, { ci = false, list = false, receiptFile, coverage = false, shard = null, blobFile, coverageDir } = {}) {
+export async function runUnitTests(plan, { ci = false, list = false, receiptFile, coverage = false, shard = null, runtimeSplit = null, blobFile, coverageDir } = {}) {
   validateExecutionPlan(plan)
   const scope = unitProjects(plan)
   if (scope.projects?.length === 0 && !scope.smoke.length) return null
@@ -273,7 +274,7 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
   process.env.VITEST = "true"
   process.env.NODE_ENV ??= "test"
   const allRuntimeScope = Boolean(scope.projects?.length && scope.projects.every((name) => WORKERD_RUNTIME_PROJECTS.has(name)))
-  const primaryProvider = allRuntimeScope ? "istanbul" : "v8"
+  const primaryProvider = (allRuntimeScope || runtimeSplit === "only") ? "istanbul" : "v8"
   const opts = buildUnitVitestOptions(plan, scope, {
     ci,
     coverage,
@@ -293,7 +294,7 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
   try {
     if (coverage && !list) await ctx.standalone()
     const selected = await selectUnitSpecifications(ctx, plan, scope, { ci })
-    const partitioned = partitionUnitSpecifications(selected.specs, shard)
+    const partitioned = partitionUnitSpecifications(selected.specs, shard, { runtimeSplit })
     const activeSpecs = partitioned.specs
     if (shard) {
       selected.receipt.shard = { index: shard.index, total: shard.total }
@@ -416,6 +417,11 @@ export async function runCli(argv = process.argv.slice(2), env = process.env) {
     else if (flag === "--receipt") args.receiptFile = argv[++index]
     else if (flag === "--plan") planFile = argv[++index]
     else if (flag === "--shard") args.shard = parseUnitShard(argv[++index])
+    else if (flag === "--runtime-split") {
+      const value = argv[++index]
+      if (value !== "exclude" && value !== "only") throw new Error("invalid --runtime-split value: " + value)
+      args.runtimeSplit = value
+    }
     else if (flag === "--blob") args.blobFile = argv[++index]
     else if (flag === "--coverage-dir") args.coverageDir = argv[++index]
     else throw new Error("unknown or incomplete unit option: " + flag)

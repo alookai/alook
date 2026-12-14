@@ -38,10 +38,23 @@ describe("native unit selection boundary", () => {
       "src/daemon/src/agent-driver-bundle.packed.test.ts",
       "src/daemon/src/cli/daemon-self-update.real.test.ts",
     ]
+    const packed = new Set([
+      "src/daemon/src/version.packed.test.ts",
+      "src/daemon/src/agent-driver-bundle.packed.test.ts",
+      "src/daemon/src/cli/daemon-self-update.real.test.ts",
+    ])
     const ordinary = spec("daemon-node", "src/daemon/src/config.test.ts")
-    const all = [...files.map(file => spec(file.includes("agent-driver/src") ? "@alook/agent-driver" : "daemon-node", file)), ordinary]
+    const all = [
+      ...files.map(file => spec(
+        file.includes("agent-driver/src")
+          ? "@alook/agent-driver"
+          : packed.has(file) ? "daemon-pack" : "daemon-node",
+        file,
+      )),
+      ordinary,
+    ]
     const ctx = { globTestSpecifications: async () => all }
-    const scope = { projects: ["daemon-node", "@alook/agent-driver"], fullProjects: [], smoke: [] }
+    const scope = { projects: ["daemon-node", "daemon-pack", "@alook/agent-driver"], fullProjects: [], smoke: [] }
     const full = { ...plan("source.ts"), full: true }
     const selected = await selectUnitSpecifications(ctx, full, scope, { ci: true })
     expect(selected.specs).toEqual([ordinary])
@@ -226,7 +239,7 @@ describe("native unit selection boundary", () => {
       ...plan("src/daemon/src/config.ts", "M"),
       suites: { unit_tasks: ["@alook/daemon#test"], smoke: [], ci_contracts: [] },
     }
-    expect(unitProjects(unrelatedDaemon).projects).toEqual(["daemon-node"])
+    expect(unitProjects(unrelatedDaemon).projects).toEqual(["daemon-node", "daemon-pack"])
   })
 
   it("uses silent passed-only, minimal reporter, and text-summary coverage in CI while preserving json and blob", () => {
@@ -276,7 +289,7 @@ describe("native unit selection boundary", () => {
     expect(shardedSummary).toContain("shard 2/5 of 1600")
   })
 
-  it("parses --shard flags and partitions specs into a complete disjoint cover keeping runtime and daemon groups intact", () => {
+  it("parses --shard flags and partitions specs into a complete disjoint cover spreading daemon-node and isolating workerd runtime", () => {
     expect(parseUnitShard("2/5")).toEqual({ index: 2, total: 5 })
     expect(parseUnitShard(null)).toBeNull()
     expect(() => parseUnitShard("0/4")).toThrow("invalid --shard")
@@ -286,7 +299,7 @@ describe("native unit selection boundary", () => {
     const specs = [
       ...Array.from({ length: 12 }, (_, i) => spec("web-dom", `src/web/src/c${i}.dom.test.tsx`)),
       ...Array.from({ length: 12 }, (_, i) => spec("web-node", `src/web/src/n${i}.test.ts`)),
-      ...Array.from({ length: 4 }, (_, i) => spec("daemon-node", `src/daemon/src/d${i}.test.ts`)),
+      ...Array.from({ length: 8 }, (_, i) => spec("daemon-node", `src/daemon/src/d${i}.test.ts`)),
       ...Array.from({ length: 3 }, (_, i) => spec("web-runtime", `src/web/test-runtime/r${i}.runtime.test.ts`)),
       spec("ws-do-runtime", "src/ws-do/test-runtime/worker.runtime.test.ts"),
       spec("email-worker-runtime", "src/email-worker/test-runtime/worker.runtime.test.ts"),
@@ -308,8 +321,31 @@ describe("native unit selection boundary", () => {
       }
     }
     expect(seen.size).toBe(specs.length)
-    expect(daemonShards.size).toBe(1)
+    expect(daemonShards.size).toBeGreaterThan(1)
     expect(runtimeShards.size).toBe(1)
+
+    const splitSeen = new Set<string>()
+    for (let index = 1; index <= 5; index += 1) {
+      const part = partitionUnitSpecifications(specs, { index, total: 6 }, { runtimeSplit: "exclude" })
+      expect(part.totalSelected).toBe(specs.length)
+      for (const item of part.specs) {
+        expect(item.project.name.endsWith("-runtime")).toBe(false)
+        const key = `${item.project.name}:${item.moduleId}`
+        expect(splitSeen.has(key)).toBe(false)
+        splitSeen.add(key)
+      }
+    }
+    const runtimePart = partitionUnitSpecifications(specs, { index: 6, total: 6 }, { runtimeSplit: "only" })
+    expect(runtimePart.totalSelected).toBe(specs.length)
+    expect(runtimePart.specs).toHaveLength(5)
+    for (const item of runtimePart.specs) {
+      expect(item.project.name.endsWith("-runtime")).toBe(true)
+      const key = `${item.project.name}:${item.moduleId}`
+      expect(splitSeen.has(key)).toBe(false)
+      splitSeen.add(key)
+    }
+    expect(splitSeen.size).toBe(specs.length)
+    expect(() => partitionUnitSpecifications(specs, { index: 6, total: 6 }, { runtimeSplit: "exclude" })).toThrow("invalid --shard")
 
     const emptyShard = partitionUnitSpecifications([specs[0]!], { index: 2, total: 2 })
     expect(emptyShard.specs).toEqual([])

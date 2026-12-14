@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   buildExecutionPlan as createExecutionPlan,
   createUnitMatrix,
+  hasRuntimeUnitTasks,
   queryNativeTasks,
   loadScopeManifest,
   packageDependencyVersionChanged,
@@ -1994,13 +1995,17 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(unitShardCount({ ...base, changes: [{ status: "R100", old_path: "src/web/src/lib/a.ts", path: "src/web/src/lib/b.ts" }] })).toBe(5)
     expect(unitShardCount({ ...base, paths: ["src/web/vitest.dom.config.mts"], changes: [{ status: "M", path: "src/web/vitest.dom.config.mts" }] })).toBe(5)
     expect(unitShardCount({ ...base, full: true })).toBe(5)
+    expect(hasRuntimeUnitTasks({ ...base, full: true })).toBe(true)
+    expect(hasRuntimeUnitTasks(base)).toBe(false)
+    expect(hasRuntimeUnitTasks({ ...base, suites: { ...base.suites, smoke: ["src/shared/src/refs.test.ts"] }, full: true })).toBe(false)
+    expect(hasRuntimeUnitTasks({ ...base, suites: { ...base.suites, unit_tasks: ["@alook/ws-do#test:runtime"] } })).toBe(true)
     expect(createUnitMatrix({ ...base, full: true })).toEqual({
       include: [
-        { shard: 1, total: 5 },
-        { shard: 2, total: 5 },
-        { shard: 3, total: 5 },
-        { shard: 4, total: 5 },
-        { shard: 5, total: 5 },
+        { shard: 1, total: 6 },
+        { shard: 2, total: 6 },
+        { shard: 3, total: 6 },
+        { shard: 4, total: 6 },
+        { shard: 5, total: 6 },
       ],
     })
     const manyWebPaths = Array.from({ length: 25 }, (_, i) => `src/web/src/lib/f${i}.ts`)
@@ -2039,6 +2044,20 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(narrowWebPlan.suites.unit_tasks).toContain("@alook/web#test")
     expect(narrowWebPlan.suites.unit_tasks).not.toContain("@alook/shared#test")
     expect(unitShardCount(narrowWebPlan)).toBe(1)
-    expect(JSON.parse(projectPlan(narrowWebPlan).unit_matrix).include).toHaveLength(1)
+    const narrowProj = projectPlan(narrowWebPlan)
+    expect(JSON.parse(narrowProj.unit_matrix).include).toHaveLength(1)
+    expect(narrowProj.run_linux_runtime).toBe("true")
+    expect(narrowProj.unit_shard_count).toBe("2")
+
+    const daemonOnlyPlan = plan(["src/daemon/src/config.ts"])
+    const daemonProj = projectPlan(daemonOnlyPlan)
+    expect(daemonProj.run_linux_runtime).toBe("false")
+    expect(daemonProj.unit_shard_count).toBe("1")
+    expect(JSON.parse(daemonProj.unit_matrix).include).toEqual([{ shard: 1, total: 1 }])
+
+    const fullProj = projectPlan(plan([], { forceFull: true }))
+    expect(fullProj.run_linux_runtime).toBe("true")
+    expect(fullProj.unit_shard_count).toBe("6")
+    expect(JSON.parse(fullProj.unit_matrix).include).toHaveLength(5)
   })
 })

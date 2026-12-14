@@ -557,7 +557,7 @@ describe("Bun workflow setup", () => {
   it("installs pinned Bun in every CI job that builds a daemon package fixture", () => {
     const selectedBun = ciJob("static-checks").match(/bun-version: (\d+\.\d+\.\d+)$/m)?.[1]
     expect(selectedBun).toMatch(/^\d+\.\d+\.\d+$/)
-    const bunJobs = ["static-checks", "test-linux-unit", "test-linux-native", ...windowsTestJobs, "app-packed-artifact"]
+    const bunJobs = ["static-checks", "test-linux-unit", "test-linux-runtime", "test-linux-native", ...windowsTestJobs, "app-packed-artifact"]
     expect(ciWorkflow.match(/oven-sh\/setup-bun/g)).toHaveLength(bunJobs.length)
     for (const job of bunJobs) {
       expect(ciJob(job)).toContain("oven-sh/setup-bun")
@@ -638,7 +638,7 @@ describe("CI workflow graph", () => {
     expect(scope).toContain("--plan-file .ci/execution-plan.json")
     expect(scope).toContain("name: execution-plan-${{ github.run_id }}-${{ github.run_attempt }}")
     for (const job of [
-      "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-native", "test-linux", ...windowsTestJobs,
+      "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
       "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "ui-perf-budget", "merge-reports",
       "ci-gate", "ui-e2e-gate",
@@ -718,7 +718,7 @@ describe("CI workflow graph", () => {
 
   it("gates the consolidated jobs under the stable CI Gate", () => {
     const gate = ciJob("ci-gate")
-    for (const job of ["auth-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-native", "test-linux", "app-packed-artifact"]) {
+    for (const job of ["auth-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", "app-packed-artifact"]) {
       expect(gate).toContain(`- ${job}\n`)
       expect(gate).toContain(`"name":"${job}"`)
     }
@@ -1122,11 +1122,11 @@ describe("Native message external-link opener", () => {
 })
 
 describe("Turbo CI execution", () => {
-  const cachedJobs = ["auth-build", "blog-build", "static-checks", "test-linux-unit", "test-linux-native", "test-windows"]
+  const cachedJobs = ["auth-build", "blog-build", "static-checks", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-windows"]
 
   it("persists a task cache isolated by operating system, architecture, and job", () => {
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length + 1)
+      .toHaveLength(cachedJobs.length + 3)
     for (const job of cachedJobs) {
       const definition = ciJob(job)
       expect(definition).toContain("path: .turbo/cache")
@@ -1136,6 +1136,11 @@ describe("Turbo CI execution", () => {
       expect(definition).toContain(
         "turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-",
       )
+    }
+    for (const job of ["test-linux-unit", "test-linux-runtime"]) {
+      const definition = ciJob(job)
+      expect(definition).toContain("path: node_modules/.cache/vitest-fs-cache")
+      expect(definition).toContain("key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-")
     }
     const buildJob = ciJob("ui-e2e-build")
     expect(buildJob).toContain("src/web/.next/cache")
@@ -1221,10 +1226,21 @@ describe("Turbo CI execution", () => {
     ).toEqual(["--concurrency=2"])
   })
 
-  it("isolates daemon process-authority tests in root workspace runs", () => {
+  it("runs daemon unit tests concurrently while dedicated real/packed suites stay serial", () => {
+    const daemonPackedVitestConfig = readFileSync(
+      resolve(repositoryRoot, "src/daemon/vitest.packed.config.mts"),
+      "utf8",
+    )
     expect(daemonVitestConfig).toContain('name: "daemon-node"')
-    expect(daemonVitestConfig).toContain("maxWorkers: 1")
-    expect(daemonVitestConfig).toContain("sequence: { groupOrder: 2 }")
+    expect(daemonVitestConfig).toContain("groupOrder: 1")
+    expect(daemonVitestConfig).toContain("exclude: [...DAEMON_PACKED_TESTS]")
+    expect(daemonVitestConfig).not.toContain("maxWorkers: 1")
+    expect(daemonPackedVitestConfig).toContain('name: "daemon-pack"')
+    expect(daemonPackedVitestConfig).toContain("fileParallelism: false")
+    expect(daemonPackedVitestConfig).toContain("groupOrder: 2")
+    expect(rootVitestConfig).toContain('"src/daemon/vitest.packed.config.mts"')
+    expect(daemonPackage.scripts["test:packed"]).toContain("--config vitest.packed.config.mts")
+    expect(daemonPackage.scripts["test:packed"]).toContain("--no-file-parallelism")
   })
 
   it("builds native unit prerequisites before unit shards and serial native/packed phases", () => {
@@ -1233,6 +1249,12 @@ describe("Turbo CI execution", () => {
     expect(unitBuildStart).toBeGreaterThan(-1)
     expect(linuxUnit).toContain("run: node scripts/ci/runners/run-turbo.mjs --plan-group unit_build_tasks")
     expect(linuxUnit.indexOf("- name: Run selected unit files")).toBeGreaterThan(unitBuildStart)
+
+    const linuxRuntime = ciJob("test-linux-runtime")
+    const runtimeBuildStart = linuxRuntime.indexOf("- name: Build native unit prerequisites")
+    expect(runtimeBuildStart).toBeGreaterThan(-1)
+    expect(linuxRuntime).toContain("run: node scripts/ci/runners/run-turbo.mjs --plan-group unit_build_tasks")
+    expect(linuxRuntime.indexOf("- name: Run selected workerd runtime tests")).toBeGreaterThan(runtimeBuildStart)
 
     const linuxNative = ciJob("test-linux-native")
     const nativeBuildStart = linuxNative.indexOf("- name: Build native unit prerequisites")
@@ -1345,8 +1367,13 @@ describe("Turbo CI execution", () => {
     expect(shardUpload).toContain("if: ${{ !cancelled() }}")
     expect(shardUpload).toContain("if-no-files-found: error")
 
+    const linuxRuntime = ciJob("test-linux-runtime")
+    expect(linuxRuntime).toContain("--runtime-split only")
+    expect(linuxRuntime).toContain('--shard "${RUNTIME_SHARD}/${RUNTIME_SHARD}"')
+    expect(linuxRuntime).toContain("if: needs.scope.outputs.run_linux_runtime == 'true'")
+
     const linux = ciJob("test-linux")
-    expect(linux).toContain("needs: [scope, test-linux-unit, test-linux-native]")
+    expect(linux).toContain("needs: [scope, test-linux-unit, test-linux-runtime, test-linux-native]")
     expect(linux).toContain("pattern: unit-shard-${{ github.run_id }}-*")
     expect(linux).not.toContain("pattern: unit-shard-${{ github.run_id }}-${{ github.run_attempt }}-*")
     expect(linux).toContain("node scripts/ci/runners/merge-unit-coverage.mjs")
@@ -1370,6 +1397,12 @@ describe("Turbo CI execution", () => {
     expect(linuxUnit).toContain("timeout-minutes: 20")
     expect(linuxUnit).toContain("RUN_COVERAGE: ${{ needs.scope.outputs.execution_mode != 'main-smoke' }}")
 
+    const linuxRuntime = ciJob("test-linux-runtime")
+    const runtimeBuildStart = linuxRuntime.indexOf("- name: Build native unit prerequisites")
+    expect(runtimeBuildStart).toBeGreaterThan(-1)
+    expect(linuxRuntime).toContain("run: node scripts/ci/runners/run-turbo.mjs --plan-group unit_build_tasks")
+    expect(linuxRuntime.indexOf("- name: Run selected workerd runtime tests")).toBeGreaterThan(runtimeBuildStart)
+
     const linuxNative = ciJob("test-linux-native")
     expect(linuxNative).toContain("timeout-minutes: 15")
     expect(linuxNative).toContain("if: needs.scope.outputs.run_linux_native == 'true'")
@@ -1378,7 +1411,7 @@ describe("Turbo CI execution", () => {
       expect(linuxNative.slice(linuxNative.indexOf("- name: Run selected daemon real-process tests"))).toContain(path)
     }
     expect(linuxNative).toContain("pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts")
-    expect(linuxNative).toContain("pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemon-self-update.real.test.ts")
+    expect(linuxNative).toContain("pnpm --filter @alook/daemon exec vitest run --config vitest.packed.config.mts --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemon-self-update.real.test.ts")
 
     const linux = ciJob("test-linux")
     expect(linux).toContain("timeout-minutes: 10")
