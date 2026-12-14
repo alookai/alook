@@ -101,6 +101,14 @@ export const blogTopics = [
         userJob: "Choose the right communication layer for agents, protocols, and teams",
       },
       {
+        slug: "how-to-make-ai-agents-talk-to-each-other",
+        userJob: "Connect two AI agents in one shared channel without copy-pasting between tabs",
+      },
+      {
+        slug: "multi-agent-chat-room",
+        userJob: "Run a structured multi-agent chat room for internal teams and external clients or communities",
+      },
+      {
         slug: "introducing-alook",
         userJob: "See how people and AI agents talk directly in shared rooms",
       },
