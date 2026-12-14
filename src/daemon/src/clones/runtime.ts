@@ -112,7 +112,7 @@ const DEFAULT_MAX_CONSECUTIVE_SEND_FAILURES = 3;
 const DEFAULT_CLONE_IDLE_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_CLONE_INACTIVITY_DELETE_MS = 6 * 60 * 60_000;
 const DEFAULT_CLONE_MAX_LIFETIME_MS = 72 * 60 * 60_000;
-const DEFAULT_CLONE_STUCK_TURN_TIMEOUT_MS = 10 * 60_000;
+const DEFAULT_CLONE_STUCK_TURN_TIMEOUT_MS = 60 * 60_000;
 
 function entryKey(agentId: string, handle: string): string {
   return `${agentId}::${normalizeHandle(handle).toLowerCase()}`;

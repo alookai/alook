@@ -233,6 +233,58 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     await runtime.closeAll();
   });
 
+  it("defaults the stuck-turn watchdog timeout to 1 hour (60 * 60_000 ms)", async () => {
+    vi.useFakeTimers();
+    const stateDir = makeTmpDir("alook-rt-default-stuck-");
+    const mainDir = makeTmpDir("alook-rt-default-stuck-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-default-") });
+    const sessions: FakeCloneSession[] = [];
+    const mainWakes: string[] = [];
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      resolveMainAgent: () => ({
+        handle: "Worker#1234",
+        name: "Worker",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async () => {
+        const s = new FakeCloneSession();
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: (_agentId, msg) => mainWakes.push(msg.text),
+    });
+
+    try {
+      const clone = await runtime.createClone("bot-1", "Long-running turn");
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${clone.handle} run long job` });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sessions[0]!.sent).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(sessions[0]!.closed).toBe(false);
+      expect(runtime.activeCloneCount()).toBe(1);
+      expect(mainWakes).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(50 * 60_000 - 1);
+      expect(sessions[0]!.closed).toBe(false);
+      expect(runtime.activeCloneCount()).toBe(1);
+      expect(mainWakes).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sessions[0]!.closed).toBe(true);
+      expect(runtime.activeCloneCount()).toBe(0);
+      expect(mainWakes.some((w) => w.includes("timed out during a turn"))).toBe(true);
+    } finally {
+      await runtime.closeAll();
+      vi.useRealTimers();
+    }
+  });
+
   it("buildCloneSystemPrompt reuses Alook shared mental model while omitting contradictory main-bot write sections", () => {
     const prompt = buildCloneSystemPrompt({
       cloneHandle: "Elwira#8700#4829",
