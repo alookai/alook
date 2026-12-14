@@ -160,8 +160,34 @@ describe("work threads on migrated SQLite", () => {
     const tool = parsedEmbed.blocks[0]!;
     expect(tool.kind).toBe("tool_call");
     if (tool.kind === "tool_call") {
-      expect(Buffer.byteLength(tool.diff!.preview!, "utf8")).toBeLessThanOrEqual(WORK_TOOL_DIFF_PREVIEW_MAX_BYTES);
-      expect(Buffer.byteLength(tool.outputPreview!, "utf8")).toBeLessThanOrEqual(WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES);
+      expect(tool.target).toBe("src/app.ts");
+      expect(tool.diff).toBeUndefined();
+      expect(tool.outputPreview).toBeUndefined();
+    }
+
+    const clampedPreview = clampWorkTurnEmbed({
+      kind: "work_turn",
+      turnId: "t-clamp",
+      runtime: "claude",
+      status: "completed",
+      blocks: [
+        {
+          kind: "tool_call",
+          callId: "c-clamp",
+          name: "Edit",
+          category: "edit",
+          target: "src/app.ts",
+          diff: { added: 4, removed: 2, preview: hugeDiff },
+          outputPreview: hugeOut,
+          status: "completed",
+        },
+      ],
+    });
+    const clampedTool = clampedPreview.blocks[0]!;
+    expect(clampedTool.kind).toBe("tool_call");
+    if (clampedTool.kind === "tool_call") {
+      expect(Buffer.byteLength(clampedTool.diff!.preview!, "utf8")).toBeLessThanOrEqual(WORK_TOOL_DIFF_PREVIEW_MAX_BYTES);
+      expect(Buffer.byteLength(clampedTool.outputPreview!, "utf8")).toBeLessThanOrEqual(WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES);
     }
 
     const oversized = clampWorkTurnEmbed({

@@ -370,6 +370,7 @@ export function useLocalWorkSnapshotHydration(
   channelId: string | null,
   thread: WorkThreadSummary | null,
   currentUserId?: string | null,
+  needsHydration = false,
 ): LocalWorkSnapshotHydrationState {
   const queryClient = useContext(QueryClientContext)
   const bridge = useLocalBridgeStatus()
@@ -379,6 +380,16 @@ export function useLocalWorkSnapshotHydration(
   const prevConnectedRef = useRef<boolean | null>(null)
   const scopeKey = channelId && threadMachineId ? `${channelId}\0${threadMachineId}` : null
   const [failedScopeKey, setFailedScopeKey] = useState<string | null>(null)
+  const activeTurnId = isWorkThreadActiveStatus(thread?.status) ? (thread?.activeTurnId ?? null) : null
+  const activeTurnRef = useRef<{ scopeKey: string | null; activeTurnId: string | null; needsHydration: boolean }>({
+    scopeKey,
+    activeTurnId,
+    needsHydration,
+  })
+  const expectActiveRef = useRef(Boolean(activeTurnId || needsHydration))
+  useEffect(() => {
+    expectActiveRef.current = Boolean(activeTurnId || needsHydration)
+  }, [activeTurnId, needsHydration])
 
   useEffect(() => {
     prevConnectedRef.current = null
@@ -388,7 +399,8 @@ export function useLocalWorkSnapshotHydration(
     const runSnapshot = async () => {
       const result = await hydrateFromLocalWorkSnapshot(queryClient, channelId, threadMachineId, isCancelled)
       if (cancelled) return
-      setFailedScopeKey(result === "failed" ? scopeKey : null)
+      const shouldFallback = result === "failed" || (result === "empty" && expectActiveRef.current)
+      setFailedScopeKey(shouldFallback ? scopeKey : null)
     }
     void runSnapshot()
     const unsubscribe = subscribeLocalWorkEvents({
@@ -405,6 +417,36 @@ export function useLocalWorkSnapshotHydration(
       unsubscribe()
     }
   }, [channelId, isLocal, queryClient, scopeKey, threadMachineId])
+
+  useEffect(() => {
+    const prev = activeTurnRef.current
+    activeTurnRef.current = { scopeKey, activeTurnId, needsHydration }
+    if (!channelId || !isLocal || !threadMachineId || !queryClient || !scopeKey) return
+    if (prev.scopeKey !== scopeKey) return
+    const turnActivated = Boolean(activeTurnId && activeTurnId !== prev.activeTurnId)
+    const gapDetected = Boolean(needsHydration && !prev.needsHydration)
+    if (!turnActivated && !gapDetected) return
+    const currentLive = getWorkLiveTurn(channelId)
+    if (
+      !gapDetected
+      && currentLive
+      && !currentLive.terminal
+      && !currentLive.needsHydration
+      && currentLive.turnId === activeTurnId
+    ) {
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      const result = await hydrateFromLocalWorkSnapshot(queryClient, channelId, threadMachineId, () => cancelled)
+      if (cancelled) return
+      const shouldFallback = result === "failed" || (result === "empty" && expectActiveRef.current)
+      setFailedScopeKey(shouldFallback ? scopeKey : null)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [activeTurnId, channelId, isLocal, needsHydration, queryClient, scopeKey, threadMachineId])
 
   return {
     isLocal,
@@ -524,7 +566,9 @@ export async function sendWorkTurnLocalFirst(
         ? "waiting_input"
         : "running"
       const nextSessionPhase = hasSameTurnEarlyState
-        ? (sameTurnLive?.sessionPhase ?? latestThread.sessionPhase ?? "starting")
+        ? (sameTurnLive?.sessionPhase && sameTurnLive.sessionPhase !== "reading"
+            ? sameTurnLive.sessionPhase
+            : (latestThread.sessionPhase ?? "starting"))
         : "starting"
       const nextSubagents = hasSameTurnEarlyState
         ? (sameTurnLive?.subagents ?? latestThread.subagents)

@@ -263,11 +263,11 @@ function ThreadRowInner({
             {thread.title || "New thread"}
           </div>
           {contextLabel ? (
-            <div className="mt-0.5 truncate font-mono text-xs leading-none text-muted-foreground/75">
+            <div className="mt-0.5 truncate font-mono text-xs leading-snug text-muted-foreground/75">
               {contextLabel}
             </div>
           ) : showMachine && machine ? (
-            <div className="mt-0.5 flex items-center gap-1 truncate font-mono text-xs leading-none text-muted-foreground/75">
+            <div className="mt-0.5 flex items-center gap-1 truncate font-mono text-xs leading-snug text-muted-foreground/75">
               <WorkMachineLabel online={isPresenceOnline(machine.status)} label={machine.displayName} className="max-w-full" />
             </div>
           ) : null}

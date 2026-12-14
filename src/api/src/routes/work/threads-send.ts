@@ -331,11 +331,25 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         }
       }
 
-      await broadcastToUserSafe(fanoutDeps, userId, {
-        type: WS_EVENTS.WORK_THREAD_UPDATED,
-        channelId,
-        thread: queries.communityWorkThread.toWorkThreadSummary(updated),
-      })
+      await Promise.all([
+        broadcastToUserSafe(fanoutDeps, userId, {
+          type: WS_EVENTS.WORK_THREAD_UPDATED,
+          channelId,
+          thread: queries.communityWorkThread.toWorkThreadSummary(updated),
+        }),
+        dispatchWorkCommand(c.env, machine.id, {
+          type: "work:send",
+          channelId,
+          turnId,
+          cwd: updated.cwd,
+          runtime: updated.runtime,
+          model: updated.model,
+          effort: updated.effort,
+          externalSessionId: updated.externalSessionId,
+          prompt: msgResult.row.content,
+          skipDaemonForward: true,
+        }),
+      ])
       return c.json(
         {
           message: {

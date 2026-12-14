@@ -20,6 +20,7 @@ export const WORK_STREAM_PATCH_MAX_BYTES = 16_384;
 export const WORK_TOOL_DIFF_PREVIEW_MAX_BYTES = 2_048;
 export const WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES = 4_096;
 export const WORK_TOOL_TARGET_MAX_BYTES = 512;
+export const WORK_TOOL_AUDIT_TARGET_MAX_CHARS = 200;
 export const WORK_TURN_EMBED_MAX_BYTES = 44_000;
 export const WORK_TURN_PROMPT_MAX_LENGTH = 16_000;
 export const WORK_TURN_FINAL_TEXT_MAX_LENGTH = 60_000;
@@ -178,6 +179,7 @@ export const WorkSendCommandSchema = z.object({
   prompt: z.string(),
   attachments: z.array(WorkAttachmentRefSchema).optional(),
   systemPromptAppend: z.string().optional(),
+  skipDaemonForward: z.boolean().optional(),
 });
 
 export const WorkStopCommandSchema = z.object({
@@ -544,6 +546,42 @@ export function truncateUtf8(value: string, maxBytes: number): string {
   let end = maxBytes;
   while (end > 0 && (encoded[end]! & 0xc0) === 0x80) end -= 1;
   return decodeUtf8(encoded.subarray(0, end));
+}
+
+export function truncateWorkToolTarget(raw: string, maxChars = WORK_TOOL_AUDIT_TARGET_MAX_CHARS): string | undefined {
+  const firstLine = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!firstLine) return undefined;
+  if (firstLine.length <= maxChars) return firstLine;
+  let end = Math.max(1, maxChars - 1);
+  const cu = firstLine.charCodeAt(end - 1);
+  if (cu >= 0xd800 && cu <= 0xdbff) end -= 1;
+  return `${firstLine.slice(0, end)}…`;
+}
+
+export function stripWorkToolCallDetails<T extends WorkTurnBlock>(block: T): T {
+  if (block.kind !== "tool_call") return block;
+  const target = block.target !== undefined ? truncateWorkToolTarget(block.target) : undefined;
+  return {
+    kind: "tool_call",
+    callId: block.callId,
+    name: block.name,
+    category: block.category,
+    ...(target !== undefined ? { target } : {}),
+    status: block.status,
+    ...(block.durationMs !== undefined ? { durationMs: block.durationMs } : {}),
+  } as T;
+}
+
+export function stripWorkStreamPatchDetails(patch: WorkStreamPatch): WorkStreamPatch {
+  if (patch.op !== "tool_upsert") return patch;
+  return { ...patch, block: stripWorkToolCallDetails(patch.block) };
+}
+
+export function stripWorkTurnBlocksDetails(blocks: readonly WorkTurnBlock[]): WorkTurnBlock[] {
+  return blocks.map(stripWorkToolCallDetails);
 }
 
 export function clampWorkTurnBlock<T extends WorkTurnBlock>(block: T): T {

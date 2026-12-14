@@ -1970,6 +1970,163 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
   })
+
+  it("retries cloud /live on Client B when an active turn initially returns live: null and then applies subsequent live WORK_STREAM deltas", async () => {
+    vi.useFakeTimers()
+    try {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const runningThread = makeThread({
+        channelId: "ch_xclient",
+        machineId: "m_remote",
+        status: "running",
+        activeTurnId: "turn_x_1",
+      })
+      queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+        projects: [],
+        threads: [runningThread],
+      })
+
+      mocks.apiFetch
+        .mockResolvedValueOnce({ thread: runningThread, live: null })
+        .mockResolvedValueOnce({
+          thread: runningThread,
+          live: {
+            channelId: "ch_xclient",
+            turnId: "turn_x_1",
+            runtime: "claude",
+            streamSeq: 2,
+            blocks: [{ kind: "text", text: "Started on Client A. " }],
+            startedAt: "2026-12-12T08:00:00.000Z",
+            sessionPhase: "running",
+          } satisfies WorkLiveTurnSnapshot,
+        })
+
+      render(
+        withQueryClient(
+          queryClient,
+          <LiveSnapshotProbe channelId="ch_xclient" thread={runningThread} machineOnline={true} />,
+        ),
+      )
+
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(650)
+      })
+      expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
+      expect(workStreamStore.state.get("ch_xclient")?.blocks).toEqual([
+        { kind: "text", text: "Started on Client A. " },
+      ])
+
+      act(() => {
+        applyWorkStreamEvent({
+          type: "community:work.stream",
+          channelId: "ch_xclient",
+          turnId: "turn_x_1",
+          streamSeq: 3,
+          patch: { op: "text_delta", blockIndex: 0, text: "Continuing live on Client B." },
+        })
+      })
+      expect(workStreamStore.state.get("ch_xclient")?.blocks).toEqual([
+        { kind: "text", text: "Started on Client A. Continuing live on Client B." },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("re-hydrates local Desktop Client B when another client starts a turn on an already-open idle thread", async () => {
+    await primeHealthyBridge("m_1", "u_owner")
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const idleThread = makeThread({
+      channelId: "ch_local_x",
+      machineId: "m_1",
+      status: "idle",
+      activeTurnId: null,
+    })
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [idleThread],
+    })
+
+    // Initial mount while idle -> local snapshot is empty
+    mocks.tauriInvoke.mockImplementationOnce(async () => ({
+      ok: true,
+      status: 200,
+      body: { ok: true, channelId: "ch_local_x", live: null, terminal: null },
+    }))
+
+    const view = render(
+      withQueryClient(
+        queryClient,
+        <LiveSnapshotProbe
+          channelId="ch_local_x"
+          thread={idleThread}
+          machineOnline={true}
+          currentUserId="u_owner"
+        />,
+      ),
+    )
+
+    await waitFor(() => {
+      expect(mocks.tauriInvoke).toHaveBeenCalledWith("daemon_local_bridge_work_command", {
+        path: "/v1/work/snapshot?channelId=ch_local_x&machineId=m_1",
+        method: "GET",
+      })
+    })
+    expect(mocks.apiFetch.mock.calls.some(([path]) => String(path).endsWith("/live"))).toBe(false)
+
+    // Client A starts turn_remote_2 -> WORK_THREAD_UPDATED flips thread running on Client B
+    const activeThread = makeThread({
+      channelId: "ch_local_x",
+      machineId: "m_1",
+      status: "running",
+      activeTurnId: "turn_remote_2",
+    })
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [activeThread],
+    })
+    mocks.tauriInvoke.mockImplementationOnce(async () => ({
+      ok: true,
+      status: 200,
+      body: {
+        ok: true,
+        channelId: "ch_local_x",
+        live: {
+          channelId: "ch_local_x",
+          turnId: "turn_remote_2",
+          runtime: "codex",
+          streamSeq: 4,
+          blocks: [{ kind: "text", text: "Started on mobile, live on desktop" }],
+          startedAt: "2026-12-12T08:05:00.000Z",
+        },
+        terminal: null,
+      },
+    }))
+
+    view.rerender(
+      withQueryClient(
+        queryClient,
+        <LiveSnapshotProbe
+          channelId="ch_local_x"
+          thread={activeThread}
+          machineOnline={true}
+          currentUserId="u_owner"
+        />,
+      ),
+    )
+
+    await waitFor(() => {
+      expect(workStreamStore.state.get("ch_local_x")?.blocks).toEqual([
+        { kind: "text", text: "Started on mobile, live on desktop" },
+      ])
+    })
+    expect(mocks.apiFetch.mock.calls.some(([path]) => String(path).endsWith("/live"))).toBe(false)
+  })
 })
 
 describe("work prefs cache lifecycle invalidation (P1-1)", () => {

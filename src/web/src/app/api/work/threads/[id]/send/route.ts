@@ -293,11 +293,25 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
       }
     }
 
-    await broadcastToUserSafe(ctx.userId, {
-      type: WS_EVENTS.WORK_THREAD_UPDATED,
-      channelId,
-      thread: queries.communityWorkThread.toWorkThreadSummary(updated),
-    })
+    await Promise.all([
+      broadcastToUserSafe(ctx.userId, {
+        type: WS_EVENTS.WORK_THREAD_UPDATED,
+        channelId,
+        thread: queries.communityWorkThread.toWorkThreadSummary(updated),
+      }),
+      dispatchWorkCommand(ctx.env, machine.id, {
+        type: "work:send",
+        channelId,
+        turnId,
+        cwd: updated.cwd,
+        runtime: updated.runtime,
+        model: updated.model,
+        effort: updated.effort,
+        externalSessionId: updated.externalSessionId,
+        prompt: msgResult.row.content,
+        skipDaemonForward: true,
+      }),
+    ])
     return writeJSON(
       {
         message: {

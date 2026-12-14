@@ -34,6 +34,7 @@ import {
   useWorkLiveTurnId,
   useWorkLiveTurnLocalPendingSync,
   useWorkLiveTurnNeedsHydration,
+  useWorkLiveTurnOptimisticPending,
   useWorkLiveTurnPendingInput,
 } from "@/stores/community/work-stream"
 import { communityWsSubscribe, communityWsUnsubscribe } from "./use-community-ws"
@@ -240,20 +241,21 @@ export function useWorkLiveSnapshot(
   currentUserId?: string | null,
 ): void {
   const queryClient = useQueryClient()
-  const { isLocal, snapshotFailed } = useLocalWorkSnapshotHydration(channelId, thread, currentUserId)
+  const liveTurnId = useWorkLiveTurnId(channelId)
+  const needsHydration = useWorkLiveTurnNeedsHydration(channelId)
+  const { isLocal, snapshotFailed } = useLocalWorkSnapshotHydration(channelId, thread, currentUserId, needsHydration)
   const threadStatus = thread?.status ?? null
   const threadUpdatedAt = thread?.updatedAt ?? null
   const isActive = isWorkThreadActiveStatus(threadStatus)
-  const liveTurnId = useWorkLiveTurnId(channelId)
-  const needsHydration = useWorkLiveTurnNeedsHydration(channelId)
   const localPendingSync = useWorkLiveTurnLocalPendingSync(channelId)
+  const optimisticPending = useWorkLiveTurnOptimisticPending(channelId)
   const liveTurnPendingInput = useWorkLiveTurnPendingInput(channelId)
   const cloudLiveAllowed = !isLocal || snapshotFailed
   const cloudLiveEnabled = Boolean(
     channelId
     && cloudLiveAllowed
     && (isActive || needsHydration)
-    && !(localPendingSync && !needsHydration),
+    && !((localPendingSync || optimisticPending) && !needsHydration),
   )
   const threadRef = useRef(thread)
   useEffect(() => { threadRef.current = thread }, [thread])
@@ -281,6 +283,10 @@ export function useWorkLiveSnapshot(
     channelId,
     online: machineOnline,
   })
+  const prevActiveTurnRef = useRef<{ channelId: string | null; activeTurnId: string | null }>({
+    channelId,
+    activeTurnId,
+  })
   const reconnectPendingRef = useRef(false)
   const reconnectRetriesRef = useRef(0)
   const reconnectBaseUpdatedAtRef = useRef<string | null>(null)
@@ -289,6 +295,19 @@ export function useWorkLiveSnapshot(
   useEffect(() => () => {
     clearTimerRef(reconnectTimerRef)
   }, [])
+
+  // Refetch /live when an active turn rolls over to a new turnId on the same thread (e.g. cross-client auto-drain).
+  useEffect(() => {
+    const prev = prevActiveTurnRef.current
+    prevActiveTurnRef.current = { channelId, activeTurnId }
+    if (prev.channelId !== channelId) return
+    if (!channelId || !cloudLiveEnabled || !machineOnline || !activeTurnId || activeTurnId === prev.activeTurnId) return
+    const currentLive = getWorkLiveTurn(channelId)
+    if (currentLive && !currentLive.terminal && !currentLive.needsHydration && currentLive.turnId === activeTurnId) return
+    reconnectRetriesRef.current = 0
+    clearTimerRef(reconnectTimerRef)
+    void refetch()
+  }, [activeTurnId, channelId, cloudLiveEnabled, machineOnline, refetch])
 
   // Reconcile /live immediately when the bound machine transitions from offline -> online on the same thread.
   useEffect(() => {
@@ -362,7 +381,7 @@ export function useWorkLiveSnapshot(
     const incomingThread = query.data.thread
     const liveSnapshot = query.data.live
     const currentLive = getWorkLiveTurn(channelId)
-    const isProtectedLocal = Boolean(currentLive && !currentLive.terminal && currentLive.localPendingSync)
+    const isProtectedLocal = Boolean(currentLive && !currentLive.terminal && (currentLive.localPendingSync || currentLive.optimisticPending))
     const staleFinalizedActive = Boolean(
       incomingThread
       && isWorkThreadActiveStatus(incomingThread.status)
@@ -427,6 +446,15 @@ export function useWorkLiveSnapshot(
       } else {
         reconnectPendingRef.current = false
       }
+    } else if (machineOnline && !currentLive && reconnectRetriesRef.current < MAX_RECONNECT_RETRIES) {
+      // Cross-client switch into a freshly started or Local-Win turn before DO liveTurns
+      // is populated: retry /live boundedly instead of staying blank forever.
+      reconnectRetriesRef.current += 1
+      clearTimerRef(reconnectTimerRef)
+      reconnectTimerRef.current = window.setTimeout(() => {
+        reconnectTimerRef.current = null
+        void refetch()
+      }, RECONNECT_RETRY_DELAY_MS)
     }
   }, [channelId, machineOnline, query.data, query.dataUpdatedAt, queryClient, refetch])
 
@@ -464,7 +492,7 @@ export function useWorkLiveSnapshot(
   useEffect(() => {
     if (!channelId || !liveTurnId || threadStatus === null || isWorkThreadActiveStatus(threadStatus)) return
     const currentLive = getWorkLiveTurn(channelId)
-    if (currentLive && !currentLive.terminal && currentLive.localPendingSync) return
+    if (currentLive && !currentLive.terminal && (currentLive.localPendingSync || currentLive.optimisticPending)) return
     if (currentLive?.terminal) {
       if (isEmptyLocalTerminalTurn(currentLive) || hasPersistedWorkTurnMessage(queryClient, channelId, liveTurnId)) {
         clearWorkLiveTurn(channelId, liveTurnId)
@@ -493,6 +521,21 @@ export function useCreateWorkProject() {
         prev
           ? { ...prev, projects: [project, ...prev.projects.filter((p) => p.id !== project.id)] }
           : { projects: [project], threads: [] },
+      )
+    },
+  })
+}
+
+export function useUpdateWorkProject() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ projectId, ...body }: { projectId: string; name?: string; gitBranch?: string | null; defaultRuntime?: string | null; defaultModel?: string | null; defaultEffort?: string | null }) =>
+      apiFetch<{ project: WorkProjectSummary }>(`/api/work/projects/${encodeURIComponent(projectId)}`, { method: "PATCH", body: JSON.stringify(body) }),
+    onSuccess: ({ project }) => {
+      queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) =>
+        prev
+          ? { ...prev, projects: prev.projects.map((p) => (p.id === project.id ? project : p)) }
+          : prev,
       )
     },
   })

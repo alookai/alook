@@ -1,15 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { openWorkDraft, patchWorkDraft, resetWorkDraft, useWorkDraft } from "./work-draft-store"
 import { WorkDraftThreadView } from "./work-draft-thread-view"
 
 const mocks = vi.hoisted(() => ({
   createThread: vi.fn(),
   sendTurn: vi.fn(),
+  updateProject: vi.fn(),
   uploadFile: vi.fn(),
   toastError: vi.fn(),
   toastApiError: vi.fn(),
   onDeferredSubmit: null as null | ((markdown: string, attachments?: unknown[]) => Promise<void>),
+  onUpdateDraft: null as null | ((patch: { runtime?: string; model?: string | null; effort?: string | null }) => void),
+  projects: [] as Array<{
+    id: string
+    machineId: string | null
+    name: string
+    cwd: string
+    gitBranch: string | null
+    defaultRuntime: string | null
+    defaultModel: string | null
+    defaultEffort: string | null
+    createdAt: string
+    updatedAt: string
+  }>,
 }))
 
 vi.mock("sonner", () => ({
@@ -60,9 +74,10 @@ vi.mock("@/hooks/community/use-work-threads", async (importOriginal) => {
   return {
     pickDefaultWorkRuntime: () => "claude",
     useIsMountedRef: actual.useIsMountedRef,
-    useWorkThreads: () => ({ data: { projects: [], threads: [] } }),
+    useWorkThreads: () => ({ data: { projects: mocks.projects, threads: [] } }),
     useCreateWorkThread: () => ({ isPending: false, mutateAsync: mocks.createThread }),
     useSendWorkTurn: () => ({ isPending: false, mutateAsync: mocks.sendTurn }),
+    useUpdateWorkProject: () => ({ isPending: false, mutate: mocks.updateProject }),
   }
 })
 
@@ -97,13 +112,35 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
 }))
 
 vi.mock("./work-thread-runtime-bar", () => ({
-  WorkThreadRuntimeBar: () => <div data-testid="mock-runtime-bar" />,
+  WorkThreadRuntimeBar: ({
+    thread,
+    open,
+    onUpdateThread,
+  }: {
+    thread: { runtime: string; model: string | null; effort: string | null }
+    open?: boolean
+    onUpdateThread: (patch: { runtime?: string; model?: string | null; effort?: string | null }) => void
+  }) => {
+    mocks.onUpdateDraft = onUpdateThread
+    return (
+      <div
+        data-testid="mock-runtime-bar"
+        data-runtime={thread.runtime}
+        data-model={thread.model ?? ""}
+        data-effort={thread.effort ?? ""}
+        data-open={String(Boolean(open))}
+      />
+    )
+  },
 }))
 
 describe("WorkDraftThreadView submit races & retry params", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     mocks.onDeferredSubmit = null
+    mocks.onUpdateDraft = null
+    mocks.projects = []
     resetWorkDraft()
     openWorkDraft({ projectId: null, machineId: "m-1", cwd: null, gitBranch: null, runtime: "claude", model: "claude-sonnet-4-6", effort: "medium" })
   })
@@ -223,5 +260,69 @@ describe("WorkDraftThreadView submit races & retry params", () => {
       effort: "low",
     }))
     expect(onCreatedThread).toHaveBeenCalledWith("ch-retry-1")
+  })
+
+  it("persists default model & effort to localStorage and project defaults, surviving resetWorkDraft and runtime switches", () => {
+    mocks.projects = [
+      {
+        id: "proj-1",
+        machineId: "m-1",
+        name: "alook",
+        cwd: "/repo/alook",
+        gitBranch: "main",
+        defaultRuntime: null,
+        defaultModel: null,
+        defaultEffort: null,
+        createdAt: "2026-12-13T00:00:00.000Z",
+        updatedAt: "2026-12-13T00:00:00.000Z",
+      },
+    ]
+    act(() => {
+      openWorkDraft({ projectId: "proj-1", machineId: "m-1", cwd: "/repo/alook", gitBranch: "main", runtime: null, model: null, effort: null })
+    })
+    const view = render(<WorkDraftThreadView onMobileBack={vi.fn()} onCreatedThread={vi.fn()} />)
+
+    act(() => {
+      mocks.onUpdateDraft?.({ model: "claude-opus-4-6", effort: "high" })
+    })
+    expect(mocks.updateProject).toHaveBeenCalledWith({
+      projectId: "proj-1",
+      defaultRuntime: "claude",
+      defaultModel: "claude-opus-4-6",
+      defaultEffort: "high",
+    })
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-model", "claude-opus-4-6")
+
+    // Switch to codex-app, set a codex model, then switch back to claude -> restores claude-opus-4-6
+    act(() => {
+      mocks.onUpdateDraft?.({ runtime: "codex-app" })
+    })
+    act(() => {
+      mocks.onUpdateDraft?.({ model: "gpt-5.4", effort: "medium" })
+    })
+    act(() => {
+      mocks.onUpdateDraft?.({ runtime: "claude" })
+    })
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-model", "claude-opus-4-6")
+
+    // Reopening a fresh draft with no explicit defaults restores the saved default model/effort
+    act(() => {
+      resetWorkDraft()
+      openWorkDraft({ projectId: "proj-1", machineId: "m-1", cwd: "/repo/alook", gitBranch: "main", runtime: null, model: null, effort: null })
+    })
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-runtime", "claude")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-model", "claude-opus-4-6")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-effort", "high")
+  })
+
+  it("renders the draft Agent keycap as an interactive button with tactile press styling that opens the runtime picker", () => {
+    const view = render(<WorkDraftThreadView onMobileBack={vi.fn()} onCreatedThread={vi.fn()} />)
+    const keycap = view.getByTestId("work-draft-empty-icon")
+    expect(keycap.tagName).toBe("BUTTON")
+    expect(keycap.className).toContain("cursor-pointer")
+    expect(keycap.className).toContain("active:translate-y-0.5")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-open", "false")
+    fireEvent.click(keycap)
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-open", "true")
   })
 })

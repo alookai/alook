@@ -483,4 +483,36 @@ describe("workStreamStore (Route B)", () => {
       sub.unsubscribe()
     }
   })
+
+  it("drains contiguous buffered patches when hydrating a seeded streamSeq=-1 snapshot during needsHydration", () => {
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_seed_drain",
+      turnId: "turn_seed_1",
+      streamSeq: 1,
+      patch: { op: "text_delta", blockIndex: 0, text: " world" },
+    })
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_seed_drain",
+      turnId: "turn_seed_1",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Hello" },
+    })
+    expect(workStreamStore.state.get("ch_seed_drain")?.needsHydration).toBe(true)
+
+    hydrateWorkLiveTurn("ch_seed_drain", {
+      channelId: "ch_seed_drain",
+      turnId: "turn_seed_1",
+      runtime: "claude",
+      streamSeq: -1,
+      blocks: [],
+      startedAt: "2026-12-12T08:00:00.000Z",
+    })
+
+    const state = workStreamStore.state.get("ch_seed_drain")
+    expect(state?.needsHydration).toBe(false)
+    expect(state?.streamSeq).toBe(1)
+    expect(state?.blocks).toEqual([{ kind: "text", text: "Hello world" }])
+  })
 })

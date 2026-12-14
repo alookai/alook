@@ -10,7 +10,7 @@ import { useCommunityMutationOrigin } from "./community-origin"
 
 export type { RuntimeModelsState } from "@/lib/community/ws/presence-machine-events"
 
-export function useRuntimeModels(machineId: string, runtimeId: string) {
+export function useRuntimeModels(machineId: string, runtimeId: string, options?: { open?: boolean }) {
   const queryClient = useQueryClient()
   const origin = useCommunityMutationOrigin()
   const ownedRequest = useRef<string | null>(null)
@@ -33,7 +33,8 @@ export function useRuntimeModels(machineId: string, runtimeId: string) {
     ownedRequest.current = null
   }, [queryClient, queryKey])
 
-  function discover(refresh = false) {
+  const discover = useCallback((refresh = false) => {
+    if (!machineId || !runtimeId) return
     if (queryClient.getQueryData<RuntimeModelsState>(queryKey)?.status === "pending") return
     const requestId = crypto.randomUUID()
     ownedRequest.current = requestId
@@ -54,14 +55,27 @@ export function useRuntimeModels(machineId: string, runtimeId: string) {
       finishError(requestId, message === "UPGRADE_REQUIRED" ? "Update the connector on this machine to see available models."
         : message === "MACHINE_OFFLINE" ? "This machine is offline." : message)
     })
-  }
+  }, [finishError, machineId, origin, queryClient, queryKey, runtimeId])
+
+  const open = Boolean(options?.open)
+  const lastAutoKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!open || !machineId || !runtimeId) {
+      lastAutoKeyRef.current = null
+      return
+    }
+    const scopeKey = `${machineId}\0${runtimeId}`
+    if (lastAutoKeyRef.current === scopeKey) return
+    lastAutoKeyRef.current = scopeKey
+    discover()
+  }, [discover, machineId, open, runtimeId])
 
   useEffect(() => cancel, [cancel])
 
   return {
     isPending: data?.status === "pending",
     error: data?.status === "error" ? data.message : null,
-    onOpenChange: (open: boolean) => open ? discover() : cancel(),
+    onOpenChange: (nextOpen: boolean) => nextOpen ? discover() : cancel(),
     retry: () => discover(true),
   }
 }

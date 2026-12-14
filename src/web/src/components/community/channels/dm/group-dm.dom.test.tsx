@@ -98,6 +98,8 @@ describe("Group DM UI primitives", () => {
 
   it("renders group rows with collage avatar, member count badge, and create button in DmSidebar", () => {
     const onCreateGroupDm = vi.fn()
+    const onNewFriend = vi.fn()
+    const onNewBot = vi.fn()
     const dms: DM[] = [
       {
         id: "k7m3p9x2",
@@ -122,17 +124,27 @@ describe("Group DM UI primitives", () => {
         activeDm={null}
         onPickDm={vi.fn()}
         onCreateGroupDm={onCreateGroupDm}
+        onNewFriend={onNewFriend}
+        onNewBot={onNewBot}
         onShowFriends={vi.fn()}
       />,
     )
     const contactsHeader = view.container.querySelector<HTMLElement>('[data-slot="dm-sidebar-contacts-header"]')
     expect(contactsHeader).not.toBeNull()
-    expect(contactsHeader).toHaveTextContent("Direct Messages")
-    expect(contactsHeader).toHaveClass("px-2")
+    expect(contactsHeader).toHaveTextContent("Contacts")
+    expect(contactsHeader).toHaveClass("px-2", "gap-2")
     const createButton = view.getByTestId(tid.groupDmCreateOpen)
     expect(createButton).toHaveAttribute("data-variant", "secondary")
-    expect(createButton).toHaveAccessibleName("New group chat")
+    expect(createButton).toHaveAccessibleName("New contact")
     fireEvent.click(createButton)
+    expect(view.getByTestId(tid.dmSidebarContactsMenu)).toBeInTheDocument()
+    fireEvent.click(view.getByTestId(tid.contactsMenuNewFriend))
+    expect(onNewFriend).toHaveBeenCalledTimes(1)
+    fireEvent.click(createButton)
+    fireEvent.click(view.getByTestId(tid.contactsMenuNewBot))
+    expect(onNewBot).toHaveBeenCalledTimes(1)
+    fireEvent.click(createButton)
+    fireEvent.click(view.getByTestId(tid.contactsMenuNewGroup))
     expect(onCreateGroupDm).toHaveBeenCalledTimes(1)
     const row = view.getByTestId(tid.dmRow("k7m3p9x2"))
     expect(row).toHaveTextContent("Launch Crew")

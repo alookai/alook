@@ -1496,4 +1496,42 @@ describe("work WS events (Route B)", () => {
       lastMessageAt: "2026-12-12T08:11:00.000Z",
     })
   })
+
+  it("invalidates active workThreads once per turn when community:work.stream arrives on a stale idle cache without resurrecting an unverified ghost turn", () => {
+    const queryClient = new QueryClient()
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries")
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [makeThread({ status: "idle", activeTurnId: null })],
+    })
+
+    handleWorkStream(
+      {
+        type: "community:work.stream",
+        channelId: "ch_wt_1",
+        turnId: "turn_remote_1",
+        streamSeq: 0,
+        patch: { op: "text_delta", blockIndex: 0, text: "Working on Client A" },
+      },
+      { queryClient },
+    )
+    handleWorkStream(
+      {
+        type: "community:work.stream",
+        channelId: "ch_wt_1",
+        turnId: "turn_remote_1",
+        streamSeq: 1,
+        patch: { op: "text_delta", blockIndex: 0, text: "…" },
+      },
+      { queryClient },
+    )
+
+    expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
+    expect(invalidateSpy).toHaveBeenCalledTimes(1)
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: communityKeys.workThreads(),
+      exact: true,
+      refetchType: "active",
+    })
+  })
 })

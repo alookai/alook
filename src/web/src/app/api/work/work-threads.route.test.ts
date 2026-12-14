@@ -473,7 +473,16 @@ describe("work thread actor auth and /api/work/* routes", () => {
       expect.anything(),
       expect.objectContaining({ turnId: "turn_local_1234" }),
     )
-    expect(mocks.dispatchWorkCommand).not.toHaveBeenCalled()
+    expect(mocks.dispatchWorkCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      "mach-1",
+      expect.objectContaining({
+        type: "work:send",
+        channelId: "wt-1",
+        turnId: "turn_local_1234",
+        skipDaemonForward: true,
+      }),
+    )
     expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith("owner-1", expect.objectContaining({
       type: "community:work_thread.updated",
       channelId: "wt-1",

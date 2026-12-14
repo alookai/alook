@@ -6,7 +6,7 @@ import { dmHref } from "@/lib/community/navigation/community-route"
 import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { PinOff, type LucideIcon } from "lucide-react";
-import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Pin, Plus, ChevronRight } from "@/components/icons/lucide";
+import { Users, UserPlus, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Pin, Plus, ChevronRight } from "@/components/icons/lucide";
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { ConversationResolutionErrorFrame } from "../conversation-resolution-error-frame"
 import { Avatar } from "../../community-avatar"
@@ -17,13 +17,21 @@ import { DmSidebarBotTasksFolder } from "./dm-sidebar-bot-tasks"
 import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
 import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { IconButton } from "@/components/ui/icon-button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useSkeletonGroupRef } from "@/hooks/use-skeleton-group"
 import { Separator } from "@/components/ui/separator"
@@ -235,7 +243,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
 })
 
 export const DmSidebar = memo(function DmSidebar({
-  dms, activeDm, blockedUserIds, loading, onPickDm, onTogglePinDm, onCreateGroupDm, onShowFriends, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule,
+  dms, activeDm, blockedUserIds, loading, onPickDm, onTogglePinDm, onCreateGroupDm, onNewFriend, onNewBot, onShowFriends, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule,
   friendsActive, machinesActive, botsActive, privacyActive, scheduleActive,
   friendRequestCount = 0,
   loadError,
@@ -248,6 +256,8 @@ export const DmSidebar = memo(function DmSidebar({
   onPickDm: (id: string) => void
   onTogglePinDm?: (dm: DM) => void
   onCreateGroupDm?: () => void
+  onNewFriend?: () => void
+  onNewBot?: () => void
   onShowFriends: () => void
   onShowMachines?: () => void
   onShowBots?: () => void
@@ -339,23 +349,68 @@ export const DmSidebar = memo(function DmSidebar({
           ))}
         </div>
         <Separator className="my-2" />
-        {onCreateGroupDm && (
+        {(onCreateGroupDm || onNewFriend || onNewBot) && (
           <div
             data-slot="dm-sidebar-contacts-header"
-            className="flex items-center justify-between px-2 pt-1 pb-1.5 text-xs font-semibold text-muted-foreground/80 select-none"
+            className="flex items-center justify-between gap-2 px-2 pt-1 pb-1.5 text-xs font-semibold text-muted-foreground/80 select-none"
           >
-            <span>Direct Messages</span>
-            <IconButton
-              type="button"
-              variant="secondary"
-              size="icon-xs"
-              data-testid={tid.groupDmCreateOpen}
-              tooltip="New group chat"
-              className="size-7 rounded-md border-border text-secondary-foreground sm:size-6"
-              onClick={onCreateGroupDm}
-            >
-              <Plus className="size-3.5" />
-            </IconButton>
+            <span className="min-w-0 truncate">Contacts</span>
+            <DropdownMenu>
+              <Tooltip>
+                <DropdownMenuTrigger
+                  render={
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="icon-xs"
+                          aria-label="New contact"
+                          data-testid={tid.groupDmCreateOpen}
+                          className="size-7 shrink-0 rounded-md border-border text-secondary-foreground sm:size-6"
+                        />
+                      }
+                    />
+                  }
+                >
+                  <Plus className="size-3.5" />
+                </DropdownMenuTrigger>
+                <TooltipContent>New contact</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent
+                align="end"
+                side="bottom"
+                sideOffset={6}
+                data-testid={tid.dmSidebarContactsMenu}
+                className="w-44"
+              >
+                <DropdownMenuItem
+                  data-testid={tid.contactsMenuNewFriend}
+                  onClick={onNewFriend ?? onShowFriends}
+                >
+                  <UserPlus className="size-4" />
+                  <span>New Friend</span>
+                </DropdownMenuItem>
+                {(onNewBot || onShowBots) && (
+                  <DropdownMenuItem
+                    data-testid={tid.contactsMenuNewBot}
+                    onClick={onNewBot ?? onShowBots}
+                  >
+                    <Bot className="size-4" />
+                    <span>New Bot</span>
+                  </DropdownMenuItem>
+                )}
+                {onCreateGroupDm && (
+                  <DropdownMenuItem
+                    data-testid={tid.contactsMenuNewGroup}
+                    onClick={onCreateGroupDm}
+                  >
+                    <Users className="size-4" />
+                    <span>New Group</span>
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         )}
       </div>

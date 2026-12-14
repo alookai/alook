@@ -2,8 +2,10 @@ import type { QueryClient } from "@tanstack/react-query"
 
 const MAX_TRACKED_SERVER_TIMESTAMPS = 512
 const MAX_TRACKED_PERSISTED_TURNS = 512
+const MAX_TRACKED_MISMATCH_RECONCILES = 256
 const lastServerUpdatedAtByClient = new WeakMap<QueryClient, Map<string, string>>()
 const persistedTurnsByClient = new WeakMap<QueryClient, Map<string, string>>()
+const streamMismatchReconcilesByClient = new WeakMap<QueryClient, Map<string, string>>()
 
 function persistedTurnKey(channelId: string, turnId: string): string {
   return `${channelId}\0${turnId}`
@@ -33,11 +35,39 @@ export function recordPersistedTurn(queryClient: QueryClient, channelId: string,
   }
 }
 
+export function markStreamMismatchReconcileOnce(
+  queryClient: QueryClient,
+  channelId: string,
+  turnId: string,
+): boolean {
+  if (!channelId || !turnId) return false
+  let map = streamMismatchReconcilesByClient.get(queryClient)
+  if (!map) {
+    map = new Map<string, string>()
+    streamMismatchReconcilesByClient.set(queryClient, map)
+  }
+  const key = persistedTurnKey(channelId, turnId)
+  if (map.has(key)) return false
+  map.set(key, channelId)
+  if (map.size > MAX_TRACKED_MISMATCH_RECONCILES) {
+    const oldest = map.keys().next().value
+    if (oldest) map.delete(oldest)
+  }
+  return true
+}
+
 export function deletePersistedTurnsForChannel(queryClient: QueryClient, channelId: string): void {
   const map = persistedTurnsByClient.get(queryClient)
-  if (!map) return
-  for (const [key, trackedChannelId] of map.entries()) {
-    if (trackedChannelId === channelId) map.delete(key)
+  if (map) {
+    for (const [key, trackedChannelId] of map.entries()) {
+      if (trackedChannelId === channelId) map.delete(key)
+    }
+  }
+  const mismatchMap = streamMismatchReconcilesByClient.get(queryClient)
+  if (mismatchMap) {
+    for (const [key, trackedChannelId] of mismatchMap.entries()) {
+      if (trackedChannelId === channelId) mismatchMap.delete(key)
+    }
   }
 }
 
@@ -77,4 +107,5 @@ export function deleteServerUpdatedAt(queryClient: QueryClient, channelId: strin
 export function clearWorkEventClientState(queryClient: QueryClient): void {
   persistedTurnsByClient.delete(queryClient)
   lastServerUpdatedAtByClient.delete(queryClient)
+  streamMismatchReconcilesByClient.delete(queryClient)
 }

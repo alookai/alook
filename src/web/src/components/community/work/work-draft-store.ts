@@ -5,6 +5,8 @@ export const WORK_DRAFT_CHANNEL_ID = "new"
 
 const LOCAL_STORAGE_OWNER_KEY = "community:localStorageOwner"
 const DRAFT_OPTIONS_STORAGE_PREFIX = "alook:work-threads:draft-options:"
+const GLOBAL_DEFAULT_SCOPE_KEY = "__default__"
+const RUNTIME_MODEL_SCOPE_PREFIX = "__runtime__:"
 const MAX_CACHED_DRAFT_SCOPES = 64
 
 export type WorkDraftScopeOptions = {
@@ -38,10 +40,14 @@ const INITIAL_WORK_DRAFT: WorkDraftTarget = {
 const workDraftStore = new Store<WorkDraftTarget>(INITIAL_WORK_DRAFT)
 
 let cachedOwner: string | null = null
-let optionsCache: { key: string; map: Record<string, WorkDraftScopeOptions> } | null = null
+let optionsCache: { key: string; raw: string | null; map: Record<string, WorkDraftScopeOptions> } | null = null
 
 function workDraftScopeKey(projectId: string | null | undefined): string {
   return projectId ? `project:${projectId}` : "scratch"
+}
+
+function workRuntimeModelScopeKey(runtime: string): string {
+  return `${RUNTIME_MODEL_SCOPE_PREFIX}${runtime}`
 }
 
 export function workDraftComposerKey(projectId: string | null | undefined): string {
@@ -68,13 +74,17 @@ registerWorkLifecycleHooks("work-draft", {
 
 function resolveStorageScope(): string {
   if (typeof window === "undefined") return "default"
-  if (cachedOwner !== null) return cachedOwner
+  if (cachedOwner !== null && cachedOwner !== "default") return cachedOwner
   try {
-    cachedOwner = window.localStorage.getItem(LOCAL_STORAGE_OWNER_KEY) || "default"
+    const owner = window.localStorage.getItem(LOCAL_STORAGE_OWNER_KEY)
+    if (owner) {
+      cachedOwner = owner
+      return owner
+    }
   } catch {
-    cachedOwner = "default"
+    return "default"
   }
-  return cachedOwner
+  return "default"
 }
 
 function parseDraftOptionsMap(raw: string | null): Record<string, WorkDraftScopeOptions> {
@@ -99,9 +109,6 @@ function parseDraftOptionsMap(raw: string | null): Record<string, WorkDraftScope
 
 function readDraftOptionsMap(): { key: string; map: Record<string, WorkDraftScopeOptions> } {
   const key = `${DRAFT_OPTIONS_STORAGE_PREFIX}${resolveStorageScope()}`
-  if (optionsCache && optionsCache.key === key) {
-    return optionsCache
-  }
   let raw: string | null = null
   if (typeof window !== "undefined") {
     try {
@@ -110,46 +117,106 @@ function readDraftOptionsMap(): { key: string; map: Record<string, WorkDraftScop
       raw = null
     }
   }
+  if (optionsCache && optionsCache.key === key && optionsCache.raw === raw) {
+    return optionsCache
+  }
   const map = parseDraftOptionsMap(raw)
-  optionsCache = { key, map }
+  optionsCache = { key, raw, map }
   return optionsCache
 }
 
-function writeDraftScopeOptions(scopeKey: string, next: WorkDraftScopeOptions): void {
+function writeDraftScopeEntries(entries: ReadonlyArray<readonly [string, WorkDraftScopeOptions]>): void {
+  if (entries.length === 0) return
   const { key, map } = readDraftOptionsMap()
+  const incomingKeys = new Set(entries.map(([scopeKey]) => scopeKey))
   const updated: Record<string, WorkDraftScopeOptions> = {}
-  const keys = Object.keys(map).filter((k) => k !== scopeKey)
-  const trimStart = Math.max(0, keys.length - (MAX_CACHED_DRAFT_SCOPES - 1))
-  for (let i = trimStart; i < keys.length; i += 1) {
-    const existingKey = keys[i]!
+  const existingKeys = Object.keys(map).filter((k) => !incomingKeys.has(k))
+  const maxExisting = Math.max(0, MAX_CACHED_DRAFT_SCOPES - entries.length)
+  const trimStart = Math.max(0, existingKeys.length - maxExisting)
+  for (let i = trimStart; i < existingKeys.length; i += 1) {
+    const existingKey = existingKeys[i]!
     const entry = map[existingKey]
     if (entry) updated[existingKey] = entry
   }
-  updated[scopeKey] = next
-  optionsCache = { key, map: updated }
+  for (const [scopeKey, value] of entries) {
+    updated[scopeKey] = value
+  }
+  const serialized = JSON.stringify(updated)
+  optionsCache = { key, raw: serialized, map: updated }
   if (typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(key, JSON.stringify(updated))
+      window.localStorage.setItem(key, serialized)
     } catch {
       return
     }
   }
 }
 
-export function readCachedWorkDraftOptions(
+function readExactCachedWorkDraftOptions(
   projectId: string | null | undefined,
 ): WorkDraftScopeOptions | null {
   const scopeKey = workDraftScopeKey(projectId)
   return readDraftOptionsMap().map[scopeKey] ?? null
 }
 
-export function openWorkDraft(input: Omit<WorkDraftTarget, "revision">): void {
-  const cached = readCachedWorkDraftOptions(input.projectId)
+function readGlobalCachedWorkDraftOptions(): WorkDraftScopeOptions | null {
+  return readDraftOptionsMap().map[GLOBAL_DEFAULT_SCOPE_KEY] ?? null
+}
+
+export function readCachedWorkRuntimeModel(
+  runtime: string | null | undefined,
+): { model: string | null; effort: string | null } | null {
+  if (!runtime) return null
+  const entry = readDraftOptionsMap().map[workRuntimeModelScopeKey(runtime)]
+  if (!entry) return null
+  return { model: entry.model, effort: entry.effort }
+}
+
+export function readCachedWorkDraftOptions(
+  projectId: string | null | undefined,
+): WorkDraftScopeOptions | null {
+  return readExactCachedWorkDraftOptions(projectId) ?? readGlobalCachedWorkDraftOptions()
+}
+
+export function rememberWorkRuntimeDefaults(
+  scopeProjectId: string | null | undefined,
+  options: WorkDraftScopeOptions,
+): void {
+  const scopeKey = workDraftScopeKey(scopeProjectId)
+  const entries: Array<readonly [string, WorkDraftScopeOptions]> = [
+    [scopeKey, options],
+    [GLOBAL_DEFAULT_SCOPE_KEY, options],
+  ]
+  if (options.runtime) {
+    entries.push([workRuntimeModelScopeKey(options.runtime), options])
+  }
+  writeDraftScopeEntries(entries)
+}
+
+export function openWorkDraft(
+  input: Omit<WorkDraftTarget, "revision"> & { hasExplicitDefaults?: boolean },
+): void {
+  const { hasExplicitDefaults, ...target } = input
+  const exactCached = readExactCachedWorkDraftOptions(target.projectId)
+  const globalCached = readGlobalCachedWorkDraftOptions()
+  const cached = exactCached ?? (hasExplicitDefaults ? null : globalCached)
+  const runtime = cached?.runtime ?? target.runtime
+  const runtimeFallback = !cached && !hasExplicitDefaults && runtime ? readCachedWorkRuntimeModel(runtime) : null
+  const model = cached
+    ? cached.model
+    : hasExplicitDefaults
+      ? target.model
+      : (target.model ?? runtimeFallback?.model ?? null)
+  const effort = cached
+    ? cached.effort
+    : hasExplicitDefaults
+      ? target.effort
+      : (target.effort ?? runtimeFallback?.effort ?? null)
   workDraftStore.setState((prev) => ({
-    ...input,
-    runtime: cached?.runtime ?? input.runtime,
-    model: cached ? cached.model : input.model,
-    effort: cached ? cached.effort : input.effort,
+    ...target,
+    runtime,
+    model,
+    effort,
     revision: prev.revision + 1,
   }))
 }
@@ -158,16 +225,25 @@ export function patchWorkDraft(
   patch: Partial<Pick<WorkDraftTarget, "runtime" | "model" | "effort">>,
   scopeProjectId?: string | null,
 ): void {
-  let savedScopeKey: string | null = null
+  let savedProjectId: string | null = null
   let savedOptions: WorkDraftScopeOptions | null = null
   workDraftStore.setState((prev) => {
     const targetProjectId = scopeProjectId !== undefined ? scopeProjectId : prev.projectId
-    const scopeKey = workDraftScopeKey(targetProjectId)
-    const fallback = prev.revision === 0 ? readCachedWorkDraftOptions(targetProjectId) : null
+    const fallback = prev.runtime === null ? readCachedWorkDraftOptions(targetProjectId) : null
+    const runtimeChanged = patch.runtime !== undefined && patch.runtime !== (prev.runtime ?? fallback?.runtime ?? null)
     const runtime = patch.runtime !== undefined ? patch.runtime : (prev.runtime ?? fallback?.runtime ?? null)
-    const model = patch.model !== undefined ? patch.model : (prev.revision === 0 && fallback ? fallback.model : prev.model)
-    const effort = patch.effort !== undefined ? patch.effort : (prev.revision === 0 && fallback ? fallback.effort : prev.effort)
-    savedScopeKey = scopeKey
+    const savedForRuntime = runtimeChanged && runtime ? readCachedWorkRuntimeModel(runtime) : null
+    const model = patch.model !== undefined
+      ? patch.model
+      : runtimeChanged
+        ? (savedForRuntime?.model ?? null)
+        : (prev.runtime === null && fallback ? fallback.model : prev.model)
+    const effort = patch.effort !== undefined
+      ? patch.effort
+      : runtimeChanged
+        ? (savedForRuntime?.effort ?? null)
+        : (prev.runtime === null && fallback ? fallback.effort : prev.effort)
+    savedProjectId = targetProjectId
     savedOptions = { runtime, model, effort }
     return {
       ...prev,
@@ -176,8 +252,8 @@ export function patchWorkDraft(
       effort,
     }
   })
-  if (savedScopeKey && savedOptions) {
-    writeDraftScopeOptions(savedScopeKey, savedOptions)
+  if (savedOptions) {
+    rememberWorkRuntimeDefaults(savedProjectId, savedOptions)
   }
 }
 

@@ -3021,7 +3021,7 @@ html[data-community-startup-active] body {
 }
 
 .alook-work-turn-enter {
-  animation: alook-work-turn-enter 200ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
+  animation: alook-work-turn-enter 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)) 70ms backwards;
 }
 
 .alook-work-block-enter {

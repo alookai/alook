@@ -3,7 +3,6 @@
 import { memo, useMemo, useState } from "react"
 import {
   isPresenceOnline,
-  type WorkSessionPhase,
   type WorkSessionUsage,
   type WorkThreadSummary,
 } from "@alook/shared"
@@ -36,8 +35,10 @@ import {
   useWorkLiveTurnId,
   useWorkLiveTurnSessionPhase,
   useWorkLiveTurnUsage,
+  type WorkLiveTurnPhase,
 } from "@/stores/community/work-stream"
 import { cn } from "@/lib/utils"
+import { readCachedWorkRuntimeModel } from "./work-draft-store"
 import { formatWorkSessionPhase, formatWorkUsageSummary } from "./work-running-bars"
 
 export type WorkActiveSendMode = "steer" | "queue"
@@ -51,6 +52,8 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   machines,
   canChangeAgent = false,
   stopping = false,
+  open: controlledOpen,
+  onOpenChange: onControlledOpenChange,
   activeSendMode = "steer",
   sessionPhase,
   usage,
@@ -62,18 +65,29 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   machines: readonly MachineSummary[]
   canChangeAgent?: boolean
   stopping?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   activeSendMode?: WorkActiveSendMode
-  sessionPhase?: WorkSessionPhase
+  sessionPhase?: WorkLiveTurnPhase
   usage?: WorkSessionUsage | null
   onChangeSendMode?: (mode: WorkActiveSendMode) => void
   onUpdateThread: (patch: { runtime?: string; model?: string | null; effort?: string | null }) => void
   onStop: () => void
 }) {
-  const [configOpen, setConfigOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const configOpen = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen
+  const setConfigOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setUncontrolledOpen(next)
+    onControlledOpenChange?.(next)
+  }
+  const [agentSubOpen, setAgentSubOpen] = useState(false)
   const isActive = isWorkThreadActiveStatus(thread.status)
   const isWaitingInput = thread.status === "waiting_input"
-  if (isActive && configOpen) {
-    setConfigOpen(false)
+  if (isActive && uncontrolledOpen) {
+    setUncontrolledOpen(false)
+  }
+  if ((isActive || !configOpen) && agentSubOpen) {
+    setAgentSubOpen(false)
   }
   const liveTurnId = useWorkLiveTurnId(thread.channelId)
   const liveSessionPhase = useWorkLiveTurnSessionPhase(thread.channelId)
@@ -83,7 +97,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   const machineOnline = activeMachine ? isPresenceOnline(activeMachine.status) : true
   const runtimeOptions = useMemo(() => normalizeRuntimes(activeMachine, thread.runtime), [activeMachine, thread.runtime])
   const activeRuntimeOption = runtimeOptions.find((r) => r.id === thread.runtime)
-  const discovered = useRuntimeModels(activeMachine?.id ?? "", thread.runtime)
+  const discovered = useRuntimeModels(activeMachine?.id ?? "", thread.runtime, { open: configOpen && !isActive })
   const models = useMemo(() => activeRuntimeOption?.reasoning?.models ?? [], [activeRuntimeOption?.reasoning?.models])
   const selectedModel = useMemo(
     () => models.find((m) => m.id === thread.model) ?? models.find((m) => m.id === activeRuntimeOption?.reasoning?.defaultModelId) ?? null,
@@ -265,7 +279,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
             <DropdownMenuSeparator className="-mx-1.5 my-1.5" />
 
             {canChangeAgent && (
-              <DropdownMenuSub>
+              <DropdownMenuSub open={agentSubOpen} onOpenChange={setAgentSubOpen}>
                 <DropdownMenuSubTrigger data-testid="work-runtime-sub-trigger">
                   <span className="min-w-0 flex-1 truncate">Agent</span>
                   <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -278,15 +292,21 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                     value={thread.runtime}
                     onValueChange={(next) => {
                       if (next && next !== thread.runtime) {
-                        onUpdateThread({ runtime: next, model: null, effort: null })
+                        const savedForRuntime = readCachedWorkRuntimeModel(next)
+                        onUpdateThread({
+                          runtime: next,
+                          model: savedForRuntime?.model ?? null,
+                          effort: savedForRuntime?.effort ?? null,
+                        })
                       }
+                      setAgentSubOpen(false)
                     }}
                   >
                     {resolvedRuntimes.map((opt) => (
                       <DropdownMenuRadioItem
                         key={opt.id}
                         value={opt.id}
-                        closeOnClick
+                        closeOnClick={false}
                         disabled={opt.unhealthy}
                         title={runtimeLabel(opt.id)}
                         data-testid={`work-runtime-option-${opt.id}`}

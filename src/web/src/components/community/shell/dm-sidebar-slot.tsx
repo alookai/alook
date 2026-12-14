@@ -7,6 +7,7 @@ import { Activity, useCallback, useMemo, useState } from "react"
 import { useCommunityRouteFrame } from "./community-route-context"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
+import { CreateBotSheet } from "@/components/community/bots/create-bot-sheet"
 import { CreateGroupDmDialog } from "@/components/community/channels/dm/create-group-dm-dialog"
 import { WorkThreadsSidebar } from "@/components/community/work/work-threads-sidebar"
 import { useDms } from "@/hooks/community/use-dms"
@@ -84,6 +85,11 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
     communityRuntime.ui.get().uiHandlers.navigatePath?.("/c/me/friends")
   }, [communityRuntime.ui])
 
+  const onNewFriend = useCallback(() => {
+    communityRuntime.ui.actions.setCurrentChannelId(null)
+    communityRuntime.ui.get().uiHandlers.navigatePath?.("/c/me/friends?tab=new")
+  }, [communityRuntime.ui])
+
   const onShowMachines = useCallback(() => {
     communityRuntime.ui.actions.setCurrentChannelId(null)
     communityRuntime.ui.get().uiHandlers.navigatePath?.("/c/me/machines")
@@ -110,6 +116,7 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
   )
 
   const [createGroupOpen, setCreateGroupOpen] = useState(false)
+  const [createBotOpen, setCreateBotOpen] = useState(false)
   const pinDm = usePinDm()
   const handleTogglePinDm = useCallback((dm: DM) => {
     const nextPinned = !dm.pinnedAt
@@ -120,6 +127,7 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
   }, [pinDm])
   const retryDms = useCallback(() => { void refetch({ cancelRefetch: false }) }, [refetch])
   const openCreateGroup = useCallback(() => setCreateGroupOpen(true), [])
+  const openCreateBot = useCallback(() => setCreateBotOpen(true), [])
 
   if (routeIsThreads) {
     return (
@@ -127,6 +135,7 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
         activeChannelId={routeThreadId}
         onSelectThread={enterWorkThread}
         onDeletedActiveThread={handleDeletedActiveThread}
+        onOpenMachines={onShowMachines}
       />
     )
   }
@@ -142,6 +151,8 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
         onPickDm={enterDm}
         onTogglePinDm={handleTogglePinDm}
         onCreateGroupDm={openCreateGroup}
+        onNewFriend={onNewFriend}
+        onNewBot={openCreateBot}
         onShowFriends={onShowFriends}
         friendRequestCount={friendRequestCount}
         onShowMachines={onShowMachines}
@@ -159,6 +170,12 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
           open
           onOpenChange={setCreateGroupOpen}
           onCreated={(conversation) => enterDm(conversation.id)}
+        />
+      )}
+      {createBotOpen && (
+        <CreateBotSheet
+          open
+          onOpenChange={setCreateBotOpen}
         />
       )}
     </DmFollowingBotsProvider>

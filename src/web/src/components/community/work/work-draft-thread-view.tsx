@@ -24,6 +24,7 @@ import {
   useCreateWorkThread,
   useIsMountedRef,
   useSendWorkTurn,
+  useUpdateWorkProject,
   useWorkThreads,
 } from "@/hooks/community/use-work-threads"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -35,6 +36,7 @@ import {
   getWorkDraftRevision,
   patchWorkDraft,
   readCachedWorkDraftOptions,
+  readCachedWorkRuntimeModel,
   resetWorkDraft,
   useWorkDraft,
   WORK_DRAFT_CHANNEL_ID,
@@ -73,6 +75,7 @@ export function WorkDraftThreadView({
   const threadsQuery = useWorkThreads()
   const draft = useWorkDraft()
   const createThread = useCreateWorkThread()
+  const updateProject = useUpdateWorkProject()
   const sendTurn = useSendWorkTurn(currentUser.id)
   const uploadFile = useUploadFile()
 
@@ -86,6 +89,7 @@ export function WorkDraftThreadView({
   })
   const pendingNonceRef = useRef<{ channelId: string; fingerprint: string; clientNonce: string } | null>(null)
   const [creating, setCreating] = useState(false)
+  const [runtimePickerOpen, setRuntimePickerOpen] = useState(false)
 
   const defaultMachine = useMemo(
     () => machines.find((m) => isPresenceOnline(m.status)) ?? machines[0],
@@ -106,7 +110,8 @@ export function WorkDraftThreadView({
 
   const machineOnline = resolvedMachine ? isPresenceOnline(resolvedMachine.status) : true
   const resolvedProjectId = project?.id ?? (threadsQuery.data ? null : draft.projectId)
-  const cachedScopeOptions = draft.revision === 0 ? readCachedWorkDraftOptions(resolvedProjectId) : null
+  const useCachedDefaults = draft.runtime === null
+  const cachedScopeOptions = useCachedDefaults ? readCachedWorkDraftOptions(resolvedProjectId) : null
   const resolvedCwd = project?.cwd ?? (draft.projectId ? null : draft.cwd)
   const resolvedGitBranch = project?.gitBranch ?? (draft.projectId ? null : draft.gitBranch)
   const resolvedRuntime =
@@ -115,13 +120,13 @@ export function WorkDraftThreadView({
     ?? project?.defaultRuntime
     ?? pickDefaultWorkRuntime(resolvedMachine)
   const resolvedModel =
-    draft.revision === 0 && cachedScopeOptions
+    useCachedDefaults && cachedScopeOptions
       ? cachedScopeOptions.model
-      : (draft.model ?? null)
+      : (draft.model ?? (useCachedDefaults ? (project?.defaultModel ?? null) : null))
   const resolvedEffort =
-    draft.revision === 0 && cachedScopeOptions
+    useCachedDefaults && cachedScopeOptions
       ? cachedScopeOptions.effort
-      : (draft.effort ?? null)
+      : (draft.effort ?? (useCachedDefaults ? (project?.defaultEffort ?? null) : null))
 
   const draftThread = useMemo<WorkThreadSummary>(
     () => ({
@@ -163,9 +168,32 @@ export function WorkDraftThreadView({
 
   const handleUpdateDraft = useCallback(
     (patch: { runtime?: string; model?: string | null; effort?: string | null }) => {
-      patchWorkDraft(patch, resolvedProjectId)
+      const normalizedPatch =
+        patch.runtime === undefined && draft.runtime === null && resolvedRuntime
+          ? { ...patch, runtime: resolvedRuntime }
+          : patch
+      patchWorkDraft(normalizedPatch, resolvedProjectId)
+      if (resolvedProjectId) {
+        const nextRuntime = normalizedPatch.runtime !== undefined ? normalizedPatch.runtime : resolvedRuntime
+        const nextModel = normalizedPatch.model !== undefined
+          ? normalizedPatch.model
+          : normalizedPatch.runtime !== undefined && normalizedPatch.runtime !== resolvedRuntime
+            ? (readCachedWorkRuntimeModel(normalizedPatch.runtime)?.model ?? null)
+            : resolvedModel
+        const nextEffort = normalizedPatch.effort !== undefined
+          ? normalizedPatch.effort
+          : normalizedPatch.runtime !== undefined && normalizedPatch.runtime !== resolvedRuntime
+            ? (readCachedWorkRuntimeModel(normalizedPatch.runtime)?.effort ?? null)
+            : resolvedEffort
+        updateProject.mutate({
+          projectId: resolvedProjectId,
+          defaultRuntime: nextRuntime,
+          defaultModel: nextModel,
+          defaultEffort: nextEffort,
+        })
+      }
     },
-    [resolvedProjectId],
+    [draft.runtime, resolvedEffort, resolvedModel, resolvedProjectId, resolvedRuntime, updateProject],
   )
 
   const handleDeferredSubmit = useCallback(
@@ -339,16 +367,20 @@ export function WorkDraftThreadView({
           identityClassName="min-w-0 flex-1 gap-2.5"
           identity={
             <>
-              <div
+              <button
+                type="button"
                 data-channel-header-icon
-                className="grid size-7 shrink-0 place-items-center rounded-md bg-muted text-foreground"
+                aria-label={`Choose agent (${compactRuntime})`}
+                title="Switch agent or model"
+                onClick={() => setRuntimePickerOpen(true)}
+                className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md bg-muted text-foreground transition-transform active:translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 {resolvedRuntime ? (
                   <ProviderLogo provider={resolvedRuntime} className="size-4" />
                 ) : (
                   <Pointer className="size-4" aria-hidden="true" />
                 )}
-              </div>
+              </button>
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <span
@@ -360,7 +392,7 @@ export function WorkDraftThreadView({
                 </div>
                 <div
                   data-testid="work-header-subtitle-mobile"
-                  className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs leading-none text-muted-foreground sm:hidden"
+                  className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs leading-snug text-muted-foreground sm:hidden"
                 >
                   {resolvedMachine && (
                     <WorkMachineLabel online={machineOnline} label={resolvedMachine.displayName} dotOnly className="shrink-0" />
@@ -369,7 +401,7 @@ export function WorkDraftThreadView({
                 </div>
                 <div
                   data-testid="work-header-subtitle-desktop"
-                  className="mt-0.5 hidden min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs leading-none text-muted-foreground sm:flex"
+                  className="mt-0.5 hidden min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs leading-snug text-muted-foreground sm:flex"
                 >
                   {resolvedMachine && (
                     <>
@@ -404,17 +436,21 @@ export function WorkDraftThreadView({
           className="flex min-h-0 flex-1 flex-col justify-end pb-4 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)"
         >
           <div className="alook-fade-in flex flex-col items-start gap-2 py-4">
-            <div
+            <button
+              type="button"
               data-slot="work-empty-icon"
               data-testid="work-draft-empty-icon"
-              className="grid size-12 shrink-0 place-items-center rounded-xl bg-secondary text-foreground"
+              aria-label={`Choose agent (${compactRuntime})`}
+              title="Switch agent or model"
+              onClick={() => setRuntimePickerOpen(true)}
+              className="grid size-12 shrink-0 cursor-pointer place-items-center rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               {resolvedRuntime ? (
                 <ProviderLogo provider={resolvedRuntime} className="size-6" />
               ) : (
                 <Pointer className="size-6" aria-hidden="true" />
               )}
-            </div>
+            </button>
             <h1 className="text-base font-semibold tracking-tight text-foreground">
               New thread
             </h1>
@@ -434,6 +470,8 @@ export function WorkDraftThreadView({
             thread={draftThread}
             machines={machines}
             canChangeAgent
+            open={runtimePickerOpen}
+            onOpenChange={setRuntimePickerOpen}
             stopping={creating}
             onUpdateThread={handleUpdateDraft}
             onStop={ignoreStop}

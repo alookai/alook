@@ -65,12 +65,14 @@ type WorkThreadsSidebarProps = {
   activeChannelId: string | null
   onSelectThread: (channelId: string) => void
   onDeletedActiveThread?: (nextChannelId: string | null) => void
+  onOpenMachines?: () => void
 }
 
 function WorkThreadsSidebarBody({
   activeChannelId,
   onSelectThread,
   onDeletedActiveThread,
+  onOpenMachines,
 }: WorkThreadsSidebarProps) {
   const threadsQuery = useWorkThreads()
   const { machines } = useMachines()
@@ -250,6 +252,7 @@ function WorkThreadsSidebarBody({
 
   const onSelectThreadRef = useLatestRef(onSelectThread)
   const onDeletedActiveThreadRef = useLatestRef(onDeletedActiveThread)
+  const onOpenMachinesRef = useLatestRef(onOpenMachines)
   const activeChannelIdRef = useLatestRef(activeChannelId)
   const activeThreadsAllRef = useLatestRef(activeThreadsAll)
   const updateThreadRef = useLatestRef(updateThread)
@@ -265,6 +268,7 @@ function WorkThreadsSidebarBody({
   const handleNewThread = useCallback((project?: WorkProjectSummary) => {
     const { defaultMachine: fallbackMachine, machineMap: currentMachineMap } = newThreadTargetRef.current
     const targetMachine = (project?.machineId ? currentMachineMap.get(project.machineId) : undefined) ?? fallbackMachine
+    const hasExplicitDefaults = Boolean(project && (project.defaultRuntime || project.defaultModel || project.defaultEffort))
     openWorkDraft({
       projectId: project?.id ?? null,
       machineId: project?.machineId ?? targetMachine?.id ?? null,
@@ -273,13 +277,18 @@ function WorkThreadsSidebarBody({
       runtime: project?.defaultRuntime ?? pickDefaultWorkRuntime(targetMachine),
       model: project?.defaultModel ?? null,
       effort: project?.defaultEffort ?? null,
+      hasExplicitDefaults,
     })
     onSelectThreadRef.current(WORK_DRAFT_CHANNEL_ID)
   }, [newThreadTargetRef, onSelectThreadRef])
 
   const handleNewScratchThread = useCallback(() => {
+    if (!newThreadTargetRef.current.defaultMachine) {
+      onOpenMachinesRef.current?.()
+      return
+    }
     handleNewThread()
-  }, [handleNewThread])
+  }, [handleNewThread, newThreadTargetRef, onOpenMachinesRef])
 
   const handleDeleteProject = useCallback((projectId: string) => {
     deleteProjectRef.current.mutate(projectId, { onError: (e) => toastApiError(e, "Failed to remove folder") })
@@ -456,9 +465,7 @@ function WorkThreadsSidebarBody({
             size="icon"
             data-testid={tid.workThreadsNewButton}
             tooltip={defaultMachine ? "New thread" : "Connect a machine first"}
-            tooltipWhenDisabled
-            disabled={!defaultMachine}
-            className="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground sm:size-7 enabled:hover:bg-accent enabled:hover:text-foreground disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground sm:size-7 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             onClick={handleNewScratchThread}
           >
             <Plus className="size-4" />

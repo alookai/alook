@@ -30,6 +30,10 @@ function hasActiveTextSelection(): boolean {
   return typeof window !== "undefined" && Boolean(window.getSelection()?.toString().trim())
 }
 
+function stripLeadingBlankLines(text: string): string {
+  return text.replace(/^(?:[ \t]*\r?\n)+/, "")
+}
+
 function toolActionVerb(category: WorkToolCallBlock["category"], isRunning: boolean, fallbackName: string): string {
   if (category === "edit") return isRunning ? "Editing" : "Edited"
   if (category === "command") return isRunning ? "Running" : "Ran"
@@ -74,36 +78,24 @@ const ToolCallRow = memo(function ToolCallRow({
   block: WorkToolCallBlock
   workspaceCwd?: string | null
 }) {
-  const [open, setOpen] = useState(false)
-  const [hasOpened, setHasOpened] = useState(false)
-  const detailRef = useRef<HTMLDivElement | null>(null)
   const isRunning = block.status === "running"
   const isError = block.status === "error"
-  const hasDetail = Boolean(block.diff?.preview || block.outputPreview || (block.category === "command" && block.target))
-  useExpandRevealMotion({ ref: detailRef, open: open && hasDetail, durationMs: 180, easing: FLIGHT_EASE })
   const Icon = toolCategoryIcon(block.category)
   const verb = toolActionVerb(block.category, isRunning, block.name)
   const displayTarget = formatToolDisplayTarget(block, workspaceCwd)
-  const diffLines = useMemo(
-    () => (hasOpened && block.diff?.preview ? block.diff.preview.split("\n") : null),
-    [hasOpened, block.diff?.preview],
-  )
+  const trimmedName = block.name.trim()
+  const toolNameFallback =
+    !displayTarget && block.category !== "other" && trimmedName && trimmedName.toLowerCase() !== verb.toLowerCase()
+      ? trimmedName
+      : undefined
+  const inlineLabel = displayTarget ?? toolNameFallback
 
   return (
     <div data-testid={`work-tool-call-${block.callId}`} className="flex min-w-0 flex-col">
-      <button
-        type="button"
-        disabled={!hasDetail}
-        aria-expanded={hasDetail ? open : undefined}
-        onClick={() => {
-          if (!hasDetail || hasActiveTextSelection()) return
-          if (!hasOpened) setHasOpened(true)
-          setOpen((v) => !v)
-        }}
+      <div
         className={cn(
           MUTED_ROW_BTN,
-          "group/tool -mx-1 w-fit",
-          !hasDetail && "cursor-default hover:bg-transparent hover:text-muted-foreground",
+          "group/tool -mx-1 w-fit cursor-default hover:bg-transparent hover:text-muted-foreground",
         )}
       >
         <span className="flex size-3.5 shrink-0 items-center justify-center">
@@ -112,82 +104,17 @@ const ToolCallRow = memo(function ToolCallRow({
             : <Icon className="size-3.5 text-muted-foreground/65" />}
         </span>
         <span className={cn("shrink-0 whitespace-nowrap font-medium", isError ? "text-destructive" : "text-muted-foreground")}>{verb}</span>
-        {displayTarget && (
-          <span className="min-w-0 truncate font-mono text-muted-foreground/90" title={block.target}>
-            {displayTarget}
+        {inlineLabel && (
+          <span className="min-w-0 truncate font-mono text-muted-foreground/90" title={displayTarget ? block.target : undefined}>
+            {inlineLabel}
           </span>
         )}
-        {block.category === "edit" && block.diff && (block.diff.added || block.diff.removed) ? (
-          <span className="shrink-0 whitespace-nowrap font-mono tabular-nums">
-            {Boolean(block.diff.added) && <span className="text-(--status-online)">+{block.diff.added}</span>}{" "}
-            {Boolean(block.diff.removed) && <span className="text-destructive">−{block.diff.removed}</span>}
-          </span>
-        ) : null}
         {block.category === "command" && !isRunning && (
           <span className={cn("inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap", isError ? "text-destructive" : "text-(--status-online)")}>
             {isError ? "Failed" : <Check className="size-3" />}
           </span>
         )}
-        {hasDetail && (
-          <ChevronRight
-            className={cn(
-              "size-3 shrink-0 text-muted-foreground/65 transition duration-180 ease-continuity motion-reduce:transition-none",
-              open
-                ? "rotate-90 opacity-100"
-                : "opacity-0 group-hover/tool:opacity-100 group-focus-visible/tool:opacity-100 pointer-coarse:opacity-100",
-            )}
-          />
-        )}
-      </button>
-
-      {hasOpened && hasDetail && (
-        <div
-          data-open={open ? "true" : "false"}
-          aria-hidden={!open || undefined}
-          inert={!open || undefined}
-          className="alook-work-expand-grid min-w-0"
-        >
-          <div className="alook-work-expand-inner">
-            <div ref={detailRef} className="mt-1 min-w-0 overflow-hidden rounded-xl border border-border/75 bg-card">
-              {diffLines ? (
-                <div data-swipe-ignore="" className="min-w-0 overflow-x-auto scrollbar-none py-1 font-mono text-xs leading-5">
-                  {diffLines.map((line, idx) => {
-                    const isRemove = line.startsWith("-") && !line.startsWith("---")
-                    const isAdd = line.startsWith("+") && !line.startsWith("+++")
-                    return (
-                      <div
-                        key={idx}
-                        data-diff-line={isRemove ? "remove" : isAdd ? "add" : "context"}
-                        className={cn(
-                          "px-2.5 py-0.5 whitespace-pre-wrap wrap-break-word",
-                          isRemove && "bg-destructive/12 text-destructive dark:bg-destructive/22",
-                          isAdd && "bg-(--status-online)/12 text-foreground dark:bg-(--status-online)/20",
-                          !isRemove && !isAdd && "text-foreground/75 dark:text-foreground/85",
-                        )}
-                      >
-                        {line}
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : block.category === "command" ? (
-                <div className="min-w-0 space-y-1.5 p-2">
-                  {block.target && <div data-slot="command-block" className="min-w-0 font-mono text-xs leading-relaxed"><code className="block whitespace-pre-wrap wrap-break-word">{block.target}</code></div>}
-                  {block.outputPreview && (
-                    <ScrollArea className="max-h-48 min-w-0 rounded bg-muted/40">
-                      <pre className={cn("p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-break-word", isError ? "text-destructive" : "text-muted-foreground")}>{block.outputPreview}</pre>
-                    </ScrollArea>
-                  )}
-                </div>
-              ) : block.outputPreview ? (
-                <ScrollArea className="max-h-48 min-w-0">
-                  <pre className="p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-break-word text-muted-foreground">{block.outputPreview}</pre>
-                </ScrollArea>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      )}
+      </div>
     </div>
   )
 })
@@ -432,7 +359,7 @@ const WorkTurnTraceFold = memo(function WorkTurnTraceFold({
                         {block.text.trim() && (
                           <div data-work-prose="" className="min-w-0 text-xs leading-relaxed text-muted-foreground">
                             <MessageBody
-                              text={block.text}
+                              text={stripLeadingBlankLines(block.text)}
                               messageId={`${messageId}:reasoning:${idx}`}
                               streaming={isLiveReasoning}
                             />
@@ -444,7 +371,7 @@ const WorkTurnTraceFold = memo(function WorkTurnTraceFold({
                   if (!block.text.trim()) return null
                   return (
                     <div key={`n-${idx}`} data-slot="work-intermediate-note" data-work-prose="" className="min-w-0 text-xs leading-relaxed text-muted-foreground">
-                      <MessageBody text={block.text} messageId={`${messageId}:note:${idx}`} streaming={false} />
+                      <MessageBody text={stripLeadingBlankLines(block.text)} messageId={`${messageId}:note:${idx}`} streaming={false} />
                     </div>
                   )
                 })}
@@ -509,8 +436,10 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
   const effectiveWorkspaceCwd = workspaceCwd ?? retryContext?.workspaceCwd ?? null
   const formattedTurnDuration = formatTurnDuration(durationMs)
 
+  const normalizedFallbackText = fallbackText ? stripLeadingBlankLines(fallbackText) : ""
+
   return (
-    <div className="flex min-w-0 flex-col gap-1.5 pt-0.5">
+    <div className="flex min-w-0 flex-col gap-1.5">
       {showTopStreamingRow && (
         phaseLabel ? (
           <div
@@ -532,9 +461,9 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
           </span>
         )
       )}
-      {segments.length === 0 && fallbackText ? (
+      {segments.length === 0 && normalizedFallbackText.trim() ? (
         <div data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
-          <MessageBody text={fallbackText} messageId={messageId} attachments={attachments} streaming={streaming} />
+          <MessageBody text={normalizedFallbackText} messageId={messageId} attachments={attachments} streaming={streaming} />
         </div>
       ) : (
         segments.map((segment, segIdx) => {
@@ -558,7 +487,7 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
           return segment.blocks.map((seg, blockIdx) => (
             <div key={`x-${seg.index}`} data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
               <MessageBody
-                text={seg.text}
+                text={stripLeadingBlankLines(seg.text)}
                 messageId={`${messageId}:${seg.index}`}
                 attachments={attachments}
                 streaming={streaming && isLastSegment && blockIdx === segment.blocks.length - 1}
@@ -579,7 +508,7 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
             >
               <AlertCircle className="size-3" />
             </span>
-            <span className="min-w-0 pt-0.5 leading-snug wrap-break-word text-foreground/90">
+            <span className="min-w-0 pt-0.5 leading-snug wrap-anywhere text-foreground/90">
               {error || "Turn failed"}
             </span>
           </div>

@@ -787,7 +787,7 @@ export class WorkThreadManager {
       case "activity": {
         const turn = entry.activeTurn;
         if (!turn || turn.settled || event.attribution.scope !== "child") return;
-        const change = turn.subagents.observeChildActivity(event, entry.spec.cwd);
+        const change = turn.subagents.observeChildActivity(event);
         if (change === "lifecycle") this.emitSubagents(entry, turn, true);
         else if (change === "detail") this.emitSubagents(entry, turn, false);
         return;

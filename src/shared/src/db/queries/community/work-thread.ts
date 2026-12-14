@@ -8,6 +8,7 @@ import {
   WORK_THREAD_MAX_QUEUED_PROMPTS,
   WORK_TURN_NONCE_PREFIX,
   clampWorkTurnEmbed,
+  stripWorkTurnBlocksDetails,
   truncateUtf8,
   type WorkQueuedPrompt,
   type WorkSessionUsage,
@@ -474,7 +475,7 @@ export async function completeWorkTurn(
     error: clampedError,
     ...(input.usage ? { usage: input.usage } : {}),
     ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
-    blocks: input.blocks,
+    blocks: stripWorkTurnBlocksDetails(input.blocks),
   });
 
   const assistantMessageId = nanoid();

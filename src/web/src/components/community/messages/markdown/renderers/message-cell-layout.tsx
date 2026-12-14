@@ -8,9 +8,9 @@ export function MessageCellLayout({ renderer, slots, children }: Pick<MessageCel
   return <div className="flex min-w-0 flex-1 flex-col gap-2" data-message-renderer={renderer}>
     {slots.actions}
     {slots.reply}
-    <div className="flex gap-2">
+    <div className="flex min-w-0 gap-2">
       {slots.avatar}
-      <div className="relative flex min-w-0 flex-1 flex-col gap-2">
+      <div className="relative flex min-w-0 flex-1 flex-col gap-1">
         {slots.selection}
         {children}
       </div>

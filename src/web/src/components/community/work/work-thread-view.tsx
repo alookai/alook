@@ -45,6 +45,7 @@ import {
   useRespondWorkInput,
   useSendWorkTurn,
   useStopWorkThread,
+  useUpdateWorkProject,
   useUpdateWorkThread,
   useWorkThreadChannelSubscription,
   useWorkThreadDeletedSync,
@@ -57,8 +58,10 @@ import {
 } from "@/hooks/community/use-work-local-win"
 import { useWorkUndoAction } from "@/hooks/community/use-work-threads-prefs"
 import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
+import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
 import { buildTextSelectionQuote, type BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import { materializeMessageStream, type CanonicalMessage } from "@/lib/community/messages/message-stream"
 import type { Msg, ReplyTarget } from "@/lib/community/models/message"
@@ -69,11 +72,15 @@ import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import { toastApiError } from "@/lib/api/client"
 import { useUiHandlers } from "@/stores/community"
 import {
+  promoteOptimisticWorkLiveTurn,
+  rollbackOptimisticWorkLiveTurn,
+  startOptimisticWorkLiveTurn,
   useWorkLiveTurnId,
   useWorkLiveTurnTerminalId,
   useWorkPendingTerminalTurns,
   workStreamStore,
 } from "@/stores/community/work-stream"
+import { rememberWorkRuntimeDefaults } from "./work-draft-store"
 import type { WorkPendingInputResponse } from "./work-pending-input-card"
 import { WorkMachineLabel } from "./work-running-bars"
 import { WorkThreadRuntimeBar, type WorkActiveSendMode } from "./work-thread-runtime-bar"
@@ -117,6 +124,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const bp = useBreakpoint()
   const isMobile = bp === "mobile"
   const currentUser = useCurrentUser()
+  const registry = useOptionalCommunityDbRegistry()
   const conversationActive = useConversationActivity()
   const uiHandlers = useUiHandlers()
   const { machines } = useMachines()
@@ -148,6 +156,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const dequeuePrompt = useDequeueWorkPrompt()
   const respondInput = useRespondWorkInput(currentUser.id)
   const stopThread = useStopWorkThread(currentUser.id)
+  const updateProject = useUpdateWorkProject()
   const updateThread = useUpdateWorkThread()
   const deleteThread = useDeleteWorkThread()
   const { scheduleUndo } = useWorkUndoAction()
@@ -183,6 +192,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     target: null,
   })
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false)
+  const [runtimePickerOpen, setRuntimePickerOpen] = useState(false)
   const [localSubmitVersion, setLocalSubmitVersion] = useState(0)
   const [sendModePreference, setSendModePreference] = useState<WorkActiveSendMode>("steer")
   const [removingQueueState, setRemovingQueueState] = useState<{ channelId: string; ids: ReadonlySet<string> }>(() => ({
@@ -265,7 +275,24 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const handleDeleteMessage = useCallback(async (messageId: string) => { await deleteMessage.mutateAsync({ channelId, messageId }) }, [channelId, deleteMessage])
   const handleUpdateThread = useCallback((patch: { title?: string; model?: string | null; effort?: string | null; pinned?: boolean; archived?: boolean }) => {
     updateThread.mutate({ channelId, ...patch }, { onError: (err) => toastApiError(err, "Failed to update thread") })
-  }, [channelId, updateThread])
+    if (thread && (patch.model !== undefined || patch.effort !== undefined)) {
+      const nextModel = patch.model !== undefined ? patch.model : thread.model
+      const nextEffort = patch.effort !== undefined ? patch.effort : thread.effort
+      rememberWorkRuntimeDefaults(thread.projectId, {
+        runtime: thread.runtime,
+        model: nextModel,
+        effort: nextEffort,
+      })
+      if (thread.projectId) {
+        updateProject.mutate({
+          projectId: thread.projectId,
+          defaultRuntime: thread.runtime,
+          defaultModel: nextModel,
+          defaultEffort: nextEffort,
+        })
+      }
+    }
+  }, [channelId, thread, updateProject, updateThread])
 
   const handleTogglePin = useCallback(() => {
     if (!thread) return
@@ -372,8 +399,8 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     handleStopThread,
   )
 
-  const handleDeferredSubmit = useCallback(async (markdown: string, attachments?: SendAttachment[], _mentionType?: "everyone", meta?: ComposerSendMeta) => {
-    if (!thread) return
+  const handleAcceptSend = useCallback((markdown: string, attachments?: SendAttachment[], _mentionType?: "everyone", meta?: ComposerSendMeta): boolean => {
+    if (!thread) return false
     const trimmed = markdown.trim()
     const live = workStreamStore.state.get(channelId)
     const liveMatches = Boolean(live?.turnId && (!thread.activeTurnId || live.turnId === thread.activeTurnId))
@@ -389,85 +416,160 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
       && (!attachments || attachments.length === 0)
     ) {
       if (!machineOnline) {
-        const message = "Machine offline — reconnect to reply."
-        toast.error(message)
-        throw new Error(message)
+        toast.error("Machine offline — reconnect to reply.")
+        return false
       }
-      await handleRespondPendingInput({
+      void handleRespondPendingInput({
         requestId: activePendingInput.requestId,
         turnId: activePendingInput.turnId,
         ...(activePendingInput.kind === "question" ? {} : { approved: false }),
         text: trimmed,
-      })
-      return
+      }).catch(() => {})
+      return true
     }
-    let attachmentIds: string[] | undefined
-    let attachmentRefs: WorkAttachmentRef[] | undefined
-    if (attachments && attachments.length > 0) {
-      if (attachments.length > MAX_WORK_ATTACHMENTS) {
-        const message = `You can attach at most ${MAX_WORK_ATTACHMENTS} files per turn.`
-        toast.error(message)
-        throw new Error(message)
-      }
-      try {
-        if (uploadedIdsRef.current.channelId !== channelId) {
-          uploadedIdsRef.current = { channelId, map: new WeakMap() }
-        }
-        const uploadCache = uploadedIdsRef.current.map
-        const uploaded = await Promise.all(attachments.map(async (att) => {
-          const cached = uploadCache.get(att.file)
-          const id = cached ?? (await uploadFile.mutateAsync({ target: { dmId: channelId }, file: att.file, thumbnailBlob: att.thumbnailBlob, width: att.width, height: att.height })).id
-          if (!cached) uploadCache.set(att.file, id)
-          return {
-            id,
-            filename: att.file.name || "attachment",
-            contentType: att.file.type || "application/octet-stream",
-            size: att.file.size,
-          } satisfies WorkAttachmentRef
-        }))
-        attachmentIds = uploaded.map((u) => u.id)
-        attachmentRefs = uploaded
-      } catch (err) {
-        toastApiError(err, "Failed to upload attachment")
-        throw err
-      }
+    if (attachments && attachments.length > MAX_WORK_ATTACHMENTS) {
+      toast.error(`You can attach at most ${MAX_WORK_ATTACHMENTS} files per turn.`)
+      return false
     }
-    if (!trimmed && (!attachmentIds || attachmentIds.length === 0)) return
-    const effectiveReplyToId = replyTo?.id ?? meta?.inferredReplyToId
-    const fingerprint = `${channelId}\0${effectiveSendMode}\0${trimmed}\0${(attachmentIds ?? []).join(",")}\0${effectiveReplyToId ?? ""}`
+    if (!trimmed && (!attachments || attachments.length === 0)) return false
+
+    const sendMode = effectiveSendMode
+    const effectiveReplyTo = replyTo
+    const effectiveReplyToId = effectiveReplyTo?.id ?? meta?.inferredReplyToId
+    const isOptimisticIdleSend = sendMode === "send"
+    const attachmentFingerprint = (attachments ?? []).map((att) => `${att.file.name}:${att.file.size}:${att.file.lastModified}`).join(",")
+    const fingerprint = `${channelId}\0${sendMode}\0${trimmed}\0${attachmentFingerprint}\0${effectiveReplyToId ?? ""}`
     const clientNonce =
-      pendingNonceRef.current?.channelId === channelId && pendingNonceRef.current.fingerprint === fingerprint
+      !isOptimisticIdleSend
+      && pendingNonceRef.current?.channelId === channelId
+      && pendingNonceRef.current.fingerprint === fingerprint
         ? pendingNonceRef.current.clientNonce
         : crypto.randomUUID()
-    pendingNonceRef.current = { channelId, fingerprint, clientNonce }
-    try {
-      await sendTurn.mutateAsync({
-        channelId,
-        content: trimmed,
-        clientNonce,
-        ...(effectiveSendMode !== "send" ? { mode: effectiveSendMode } : {}),
-        ...(attachmentIds?.length ? { attachments: attachmentIds } : {}),
-        ...(attachmentRefs?.length ? { attachmentRefs } : {}),
-        ...(effectiveReplyToId ? { replyToId: effectiveReplyToId } : {}),
-      })
-      if (pendingNonceRef.current?.channelId === channelId) pendingNonceRef.current = null
-      setReplyState((prev) => (prev.channelId === channelId ? { channelId, target: null } : prev))
-      if (channelIdRef.current === channelId) {
-        setLocalSubmitVersion((v) => v + 1)
-      }
-      if (attachments && uploadedIdsRef.current.channelId === channelId) {
-        for (const att of attachments) uploadedIdsRef.current.map.delete(att.file)
-      }
-    } catch (err) {
-      toastApiError(err, effectiveSendMode === "queue" ? "Failed to queue prompt" : "Failed to send prompt")
-      throw err
+    if (!isOptimisticIdleSend) {
+      pendingNonceRef.current = { channelId, fingerprint, clientNonce }
     }
-  }, [channelId, channelIdRef, effectiveSendMode, handleRespondPendingInput, machineOnline, replyTo, sendTurn, thread, uploadFile])
+    const optimisticTurnId = isOptimisticIdleSend ? `opt-${clientNonce}` : null
+
+    setReplyState((prev) => (prev.channelId === channelId ? { channelId, target: null } : prev))
+    if (channelIdRef.current === channelId) {
+      setLocalSubmitVersion((v) => v + 1)
+    }
+
+    if (isOptimisticIdleSend && optimisticTurnId) {
+      if (registry?.runtime) {
+        acceptMessageIntent(
+          registry.runtime,
+          dmStreamScope,
+          {
+            content: trimmed,
+            author: {
+              id: currentUser.id,
+              name: currentUser.name,
+              avatar: currentUser.avatar ?? null,
+            },
+            ...(effectiveReplyTo ? { replyTo: effectiveReplyTo } : {}),
+            nonce: clientNonce,
+            attachments,
+          },
+        )
+      }
+      startOptimisticWorkLiveTurn(channelId, optimisticTurnId, {
+        sessionPhase: "reading",
+        optimisticPending: true,
+      })
+    }
+
+    const rollbackOptimisticSend = () => {
+      if (optimisticTurnId) {
+        rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
+      }
+      if (isOptimisticIdleSend) {
+        registry?.runtime.messageStream.actions.dispatch(
+          dmStreamScope,
+          { type: "terminalReject", nonce: clientNonce },
+        )
+      }
+    }
+
+    void (async () => {
+      let attachmentIds: string[] | undefined
+      let attachmentRefs: WorkAttachmentRef[] | undefined
+      if (attachments && attachments.length > 0) {
+        try {
+          if (uploadedIdsRef.current.channelId !== channelId) {
+            uploadedIdsRef.current = { channelId, map: new WeakMap() }
+          }
+          const uploadCache = uploadedIdsRef.current.map
+          const uploaded = await Promise.all(attachments.map(async (att) => {
+            const cached = uploadCache.get(att.file)
+            const id = cached ?? (await uploadFile.mutateAsync({ target: { dmId: channelId }, file: att.file, thumbnailBlob: att.thumbnailBlob, width: att.width, height: att.height })).id
+            if (!cached) uploadCache.set(att.file, id)
+            return {
+              id,
+              filename: att.file.name || "attachment",
+              contentType: att.file.type || "application/octet-stream",
+              size: att.file.size,
+            } satisfies WorkAttachmentRef
+          }))
+          attachmentIds = uploaded.map((u) => u.id)
+          attachmentRefs = uploaded
+        } catch (err) {
+          rollbackOptimisticSend()
+          toastApiError(err, "Failed to upload attachment")
+          return
+        }
+      }
+      try {
+        const res = await sendTurn.mutateAsync({
+          channelId,
+          content: trimmed,
+          clientNonce,
+          ...(sendMode !== "send" ? { mode: sendMode } : {}),
+          ...(attachmentIds?.length ? { attachments: attachmentIds } : {}),
+          ...(attachmentRefs?.length ? { attachmentRefs } : {}),
+          ...(effectiveReplyToId ? { replyToId: effectiveReplyToId } : {}),
+        })
+        if (!isOptimisticIdleSend && pendingNonceRef.current?.channelId === channelId) {
+          pendingNonceRef.current = null
+        }
+        if (optimisticTurnId && !res?.localDispatched) {
+          if (res?.turnId) {
+            promoteOptimisticWorkLiveTurn(channelId, optimisticTurnId, res.turnId, "running")
+          } else {
+            rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
+          }
+        }
+        if (attachments && uploadedIdsRef.current.channelId === channelId) {
+          for (const att of attachments) uploadedIdsRef.current.map.delete(att.file)
+        }
+      } catch (err) {
+        rollbackOptimisticSend()
+        toastApiError(err, sendMode === "queue" ? "Failed to queue prompt" : "Failed to send prompt")
+      }
+    })()
+
+    return true
+  }, [
+    channelId,
+    channelIdRef,
+    currentUser.avatar,
+    currentUser.id,
+    currentUser.name,
+    dmStreamScope,
+    effectiveSendMode,
+    handleRespondPendingInput,
+    machineOnline,
+    registry?.runtime,
+    replyTo,
+    sendTurn,
+    thread,
+    uploadFile,
+  ])
 
   const handleRetryFailedTurn = useCallback(() => {
     if (!lastRetryableUserPrompt || !machineOnline || sendTurn.isPending) return
-    void handleDeferredSubmit(lastRetryableUserPrompt).catch(() => {})
-  }, [handleDeferredSubmit, lastRetryableUserPrompt, machineOnline, sendTurn.isPending])
+    handleAcceptSend(lastRetryableUserPrompt)
+  }, [handleAcceptSend, lastRetryableUserPrompt, machineOnline, sendTurn.isPending])
 
   const activeTurnPersisted = Boolean(thread?.activeTurnId && persistedTurnIds.has(thread.activeTurnId))
   const liveTurnPersisted = Boolean(liveTurnId && persistedTurnIds.has(liveTurnId))
@@ -556,9 +658,17 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
             identityClassName="min-w-0 flex-1 gap-2.5"
             identity={
               <>
-                <div data-channel-header-icon className="grid size-7 shrink-0 place-items-center rounded-md bg-muted text-foreground">
+                <button
+                  type="button"
+                  data-channel-header-icon
+                  disabled={isActive}
+                  aria-label={`Agent settings (${compactRuntime})`}
+                  title={isActive ? compactRuntime : "Change model or effort"}
+                  onClick={() => setRuntimePickerOpen(true)}
+                  className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md bg-muted text-foreground transition-transform active:translate-y-0.5 disabled:cursor-default focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
                   <ProviderLogo provider={thread.runtime} className="size-4" />
-                </div>
+                </button>
                 <div className="min-w-0 flex-1">
                   {renaming ? (
                     <Input
@@ -596,7 +706,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                   )}
                   <div
                     data-testid="work-header-subtitle-mobile"
-                    className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs leading-none text-muted-foreground sm:hidden"
+                    className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs leading-snug text-muted-foreground sm:hidden"
                   >
                     {activeMachine && (
                       <WorkMachineLabel online={machineOnline} label={activeMachine.displayName} dotOnly className="shrink-0" />
@@ -605,7 +715,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                   </div>
                   <div
                     data-testid="work-header-subtitle-desktop"
-                    className="mt-0.5 hidden min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs leading-none text-muted-foreground sm:flex"
+                    className="mt-0.5 hidden min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs leading-snug text-muted-foreground sm:flex"
                   >
                     {activeMachine && (
                       <>
@@ -717,17 +827,22 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
           ),
           hero: (
             <div className="flex flex-col items-start gap-2 py-4">
-              <div
+              <button
+                type="button"
                 data-slot="work-empty-icon"
                 data-testid="work-thread-empty-icon"
-                className="grid size-12 place-items-center rounded-xl bg-secondary text-foreground"
+                disabled={isActive}
+                aria-label={`Agent settings (${compactRuntime})`}
+                title={isActive ? compactRuntime : "Change model or effort"}
+                onClick={() => setRuntimePickerOpen(true)}
+                className="grid size-12 cursor-pointer place-items-center rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5 disabled:cursor-default focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 {thread.runtime ? (
                   <ProviderLogo provider={thread.runtime} className="size-6" />
                 ) : (
                   <Pointer className="size-6" aria-hidden="true" />
                 )}
-              </div>
+              </button>
               <p className="text-base font-semibold tracking-tight text-foreground">
                 {visibleMessages.length > 0 || showLiveTurn || visiblePendingTerminals.length > 0
                   ? (project?.name ?? "Ideas")
@@ -786,7 +901,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                       >
                         <AlertCircle className="size-3" />
                       </span>
-                      <span className="min-w-0 pt-0.5 leading-snug wrap-break-word text-foreground/90">{thread.lastError}</span>
+                      <span className="min-w-0 pt-0.5 leading-snug wrap-anywhere text-foreground/90">{thread.lastError}</span>
                     </div>
                     {lastRetryableUserPrompt && (
                       <Button
@@ -826,6 +941,8 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
               thread={thread}
               machines={machines}
               canChangeAgent={false}
+              open={runtimePickerOpen}
+              onOpenChange={setRuntimePickerOpen}
               stopping={stopThread.isPending}
               activeSendMode={effectiveSendMode === "send" ? sendModePreference : effectiveSendMode}
               onChangeSendMode={setSendModePreference}
@@ -843,7 +960,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
               onCancelReply={handleCancelReply}
               autoFocus={bp === "desktop"}
               deferEditorMount={isMobile}
-              onDeferredSubmit={handleDeferredSubmit}
+              onAcceptSend={handleAcceptSend}
             />
           </>
         }

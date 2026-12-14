@@ -1782,7 +1782,7 @@ describe("Message selected-text menu focus", () => {
       }),
     })
     const pill = view.getByTestId(tid.threadIndicator("m1"))
-    expect(pill.parentElement?.className).toContain("-mt-1.5")
+    expect(pill.parentElement?.className).toContain("-mt-0.5")
     expect(pill.parentElement?.className).not.toContain("mb-1.5")
   })
 

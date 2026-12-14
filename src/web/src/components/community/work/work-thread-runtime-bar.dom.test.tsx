@@ -142,10 +142,11 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(codexOption).not.toHaveTextContent("Codex App")
     fireEvent.click(codexOption)
     expect(onUpdateThread).toHaveBeenCalledWith({ runtime: "codex-app", model: null, effort: null })
-    expect(view.queryByTestId("work-runtime-popover")).toBeNull()
+    // Selecting an Agent closes only the Agent submenu so the user can immediately pick a model for the new agent
+    expect(view.queryByTestId("work-runtime-option-codex-app")).toBeNull()
+    expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
 
-    // Re-open menu and pick Effort via native submenu; selecting Effort closes both submenu and parent popover
-    fireEvent.click(trigger)
+    // Pick Effort via native submenu while popover is still open; selecting Effort closes both submenu and parent popover
     const effortSubTrigger = view.getByRole("menuitem", { name: /^Effort/i })
     expect(effortSubTrigger.firstElementChild?.textContent).toBe("Effort")
     fireEvent.click(effortSubTrigger)
@@ -156,7 +157,7 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
   })
 
-  it("closes the menu immediately via closeOnClick when selecting Model, Agent submenu, Effort submenu, or Steer/Queue radio items", () => {
+  it("keeps work-runtime-popover open when switching Agent so user can pick a model, while closing on Model, Effort, or Steer/Queue selection", () => {
     const onUpdateThread = vi.fn()
     const onChangeSendMode = vi.fn()
     const view = render(
@@ -179,16 +180,42 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(onUpdateThread).toHaveBeenCalledWith({ model: null })
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
 
-    // 2. Selecting an Agent inside the Agent > submenu closes both submenu and work-runtime-popover
+    // 2. Selecting an Agent inside the Agent > submenu closes only the Agent submenu and keeps work-runtime-popover open
     fireEvent.click(trigger)
     expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
     fireEvent.click(view.getByRole("menuitem", { name: /^Agent/i }))
     fireEvent.click(view.getByTestId("work-runtime-option-codex-app"))
     expect(onUpdateThread).toHaveBeenCalledWith({ runtime: "codex-app", model: null, effort: null })
     expect(view.queryByTestId("work-runtime-option-codex-app")).toBeNull()
+    expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
+
+    // Rerendering with the newly selected agent immediately shows its models inside the still-open popover
+    view.rerender(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, runtime: "codex-app", model: null, effort: null }}
+        machines={MACHINES}
+        canChangeAgent
+        onUpdateThread={onUpdateThread}
+        onChangeSendMode={onChangeSendMode}
+        onStop={vi.fn()}
+      />,
+    )
+    expect(view.getByTestId("work-runtime-popover")).toHaveTextContent("gpt-5.4")
+    fireEvent.click(view.getByTestId("work-model-option-gpt-5.4"))
+    expect(onUpdateThread).toHaveBeenCalledWith({ model: "gpt-5.4" })
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
 
     // 3. Selecting an Effort inside the Effort > submenu closes both submenu and work-runtime-popover
+    view.rerender(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, runtime: "claude", model: "claude-sonnet-4-6", effort: "high" }}
+        machines={MACHINES}
+        canChangeAgent
+        onUpdateThread={onUpdateThread}
+        onChangeSendMode={onChangeSendMode}
+        onStop={vi.fn()}
+      />,
+    )
     fireEvent.click(trigger)
     expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
     fireEvent.click(view.getByRole("menuitem", { name: /^Effort/i }))

@@ -38,7 +38,7 @@ export function renderMessageListView(
   return (
     <div
       data-message-list-skeleton={showSkeleton ? "" : undefined}
-      className="relative flex min-h-0 flex-1 flex-col"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
     >
       {activeQuote && selectionQuoteState && (
         <SelectionQuotePill
@@ -122,7 +122,7 @@ export function renderMessageListView(
           onConfirm={controller.confirmDeleteMessage}
         />
       )}
-      <ScrollAreaRoot data-alook="message-stream" data-message-scroller-boundary className="relative isolate min-h-0 flex-1">
+      <ScrollAreaRoot data-alook="message-stream" data-message-scroller-boundary className="relative isolate min-h-0 min-w-0 flex-1">
         <ScrollAreaViewport
           ref={controller.scrollRef}
           data-testid={tid.messageScroller}
@@ -185,9 +185,9 @@ export function MessageListSkeleton({ variant = "channel", capsuleHeight = 0 }: 
     <div
       aria-busy="true"
       data-message-list-skeleton
-      className="relative flex min-h-0 flex-1 flex-col"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <ScrollAreaRoot data-alook="message-stream" data-message-scroller-boundary className="relative isolate min-h-0 flex-1">
+      <ScrollAreaRoot data-alook="message-stream" data-message-scroller-boundary className="relative isolate min-h-0 min-w-0 flex-1">
         <ScrollAreaViewport
           data-testid={tid.messageScroller}
           data-composer-occlusion={capsuleHeight}

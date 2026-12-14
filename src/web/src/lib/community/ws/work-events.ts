@@ -21,6 +21,7 @@ import {
   deleteServerUpdatedAt,
   getLastServerUpdatedAt,
   hasRecordedPersistedTurn,
+  markStreamMismatchReconcileOnce,
   recordPersistedTurn,
   recordServerUpdatedAt,
 } from "@/lib/community/work/work-event-state"
@@ -204,11 +205,12 @@ function mergeWorkThreadSummary(
             ? prev.pendingInput
             : (sameLiveTurn ? (live?.pendingInput ?? null) : null)))
     : null
+  const liveSessionPhase = live?.sessionPhase && live.sessionPhase !== "reading" ? live.sessionPhase : undefined
   const sessionPhase = incoming.sessionPhase !== undefined
     ? incoming.sessionPhase
     : (sameTurn && prev?.sessionPhase !== undefined
         ? prev.sessionPhase
-        : (sameLiveTurn ? live?.sessionPhase : undefined))
+        : (sameLiveTurn ? liveSessionPhase : undefined))
   const subagents = incoming.subagents !== undefined
     ? incoming.subagents
     : (sameTurn && prev?.subagents !== undefined
@@ -439,7 +441,7 @@ export function guardIncomingCloudWorkThreadSummary(
       status: liveTurn.pendingInput ? "waiting_input" : "running",
       activeTurnId: liveTurn.turnId,
       pendingInput: liveTurn.pendingInput ?? null,
-      ...(liveTurn.sessionPhase !== undefined ? { sessionPhase: liveTurn.sessionPhase } : {}),
+      ...(liveTurn.sessionPhase !== undefined && liveTurn.sessionPhase !== "reading" ? { sessionPhase: liveTurn.sessionPhase } : {}),
       ...(liveTurn.subagents !== undefined ? { subagents: liveTurn.subagents } : {}),
       ...(liveTurn.usage !== undefined ? { lastUsage: liveTurn.usage } : {}),
     }
@@ -619,8 +621,21 @@ export function handleWorkStream(
   const cached = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())
   const thread = cached?.threads.find((t) => t.channelId === event.channelId)
   if (thread) {
-    if (!isWorkThreadActiveStatus(thread.status)) return
-    if (thread.activeTurnId && thread.activeTurnId !== event.turnId) return
+    const staleIdle = !isWorkThreadActiveStatus(thread.status)
+    const mismatchedTurn = Boolean(thread.activeTurnId && thread.activeTurnId !== event.turnId)
+    if (staleIdle || mismatchedTurn) {
+      // Cross-client race or missed WORK_THREAD_UPDATED: avoid resurrecting an unverified
+      // ghost turn, while immediately reconciling active workThreads so a live turn from
+      // another client flips active and hydrates from /live.
+      if (markStreamMismatchReconcileOnce(queryClient, event.channelId, event.turnId)) {
+        void queryClient.invalidateQueries({
+          queryKey: communityKeys.workThreads(),
+          exact: true,
+          refetchType: "active",
+        })
+      }
+      return
+    }
   }
   applyWorkStreamEvent(event)
 }

@@ -162,7 +162,7 @@ export const ScratchSectionHeaderRow = memo(function ScratchSectionHeaderRow({
           data-testid="work-new-scratch-button"
           tooltip={hasDefaultMachine ? "New idea" : "Connect a machine first"}
           tooltipWhenDisabled
-          disabled={createDisabled || !hasDefaultMachine}
+          disabled={createDisabled}
           className="-mr-1.25 size-6 rounded-md text-muted-foreground hover:text-foreground"
           onClick={onNewThread}
         >

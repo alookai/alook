@@ -73,7 +73,7 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
   onCancelReply,
   autoFocus,
   deferEditorMount,
-  onDeferredSubmit,
+  onAcceptSend,
 }: {
   composerRef: RefObject<ComposerHandle | null>
   channelId: string
@@ -85,12 +85,12 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
   onCancelReply: () => void
   autoFocus: boolean
   deferEditorMount: boolean
-  onDeferredSubmit: (
+  onAcceptSend: (
     markdown: string,
     attachments?: SendAttachment[],
     mentionType?: "everyone",
     meta?: ComposerSendMeta,
-  ) => Promise<void>
+  ) => boolean
 }) {
   const pendingInputPlaceholder = useSelector(workStreamStore, (state) => {
     if (!isWaitingInput) return null
@@ -106,7 +106,7 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
       channel={channelId}
       context="dm"
       members={EMPTY_COMPOSER_MEMBERS}
-      sendContract="deferred"
+      sendContract="accepted"
       hideAttach={isWaitingInput}
       hideEmoji={true}
       replyingTo={replyTo ?? undefined}
@@ -115,7 +115,7 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
       deferEditorMount={deferEditorMount}
       draftKey={`work-thread/${channelId}`}
       placeholder={pendingInputPlaceholder ?? basePlaceholder}
-      onDeferredSubmit={onDeferredSubmit}
+      onAcceptSend={onAcceptSend}
     />
   )
 })
@@ -446,7 +446,10 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
             ),
             reply: null, selection: null, footer: null, header: null, content: null,
             avatar: (
-              <div className="grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground">
+              <div
+                data-slot="work-turn-avatar"
+                className="grid size-10 shrink-0 cursor-pointer place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5"
+              >
                 <ProviderLogo provider={thread.runtime} className="size-5" />
               </div>
             ),
@@ -498,7 +501,7 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   const liveTurn = useWorkLiveTurn(channelId)
   const isActive = isWorkThreadActiveStatus(thread.status)
   const isWaitingInput = thread.status === "waiting_input"
-  const matching = liveTurn && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId) ? liveTurn : null
+  const matching = liveTurn && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId || liveTurn.optimisticPending) ? liveTurn : null
   const terminal = matching?.terminal ?? null
   const isLiveRunning = Boolean(!terminal && (isActive || matching))
   const fallbackStartedMs = Date.parse(thread.updatedAt)
@@ -536,7 +539,7 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
                 data-slot="work-live-avatar"
                 data-loading={isWaitingForContent ? "true" : undefined}
                 className={cn(
-                  "relative grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground",
+                  "relative grid size-10 shrink-0 cursor-pointer place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5",
                   isWaitingForContent && "alook-work-avatar-loading",
                 )}
               >
@@ -600,7 +603,7 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
             durationMs={terminalDurationMs}
             startedAtMs={startedAtMs}
             workspaceCwd={thread.cwd}
-            streaming={!terminal && isActive && !isWaitingInput}
+            streaming={!terminal && (isActive || Boolean(matching)) && !isWaitingInput}
             onRetry={terminal?.status === "failed" && !isActive ? onRetryFailed : undefined}
             retryDisabled={retryDisabled}
             retryDisabledReason={retryDisabledReason}

@@ -1,6 +1,7 @@
 "use client"
 
-import type { WorkSessionPhase, WorkSessionUsage, WorkThreadStatus } from "@alook/shared"
+import type { WorkSessionUsage, WorkThreadStatus } from "@alook/shared"
+import type { WorkLiveTurnPhase } from "@/stores/community/work-stream"
 import { cn } from "@/lib/utils"
 
 export function WorkRunningBars({ className, size = "sm" }: { className?: string; size?: "sm" | "md" }) {
@@ -30,10 +31,11 @@ export function formatElapsedWorkDuration(startedAtMs: number, nowMs: number): s
 }
 
 export function formatWorkSessionPhase(
-  phase?: WorkSessionPhase,
+  phase?: WorkLiveTurnPhase,
   status?: WorkThreadStatus,
 ): string {
   if (status === "waiting_input" || phase === "waiting_input") return "Waiting for input"
+  if (phase === "reading") return "Reading"
   if (phase === "starting") return "Starting…"
   if (phase === "compacting") return "Compacting…"
   return "Working"
