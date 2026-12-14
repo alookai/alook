@@ -5,29 +5,23 @@ import { toast } from "sonner"
 import {
   isPresenceOnline,
   WORK_THREAD_TITLE_MAX_LENGTH,
-  type WorkAttachmentRef,
-  type WorkPendingInput,
   type WorkQueuedPrompt,
 } from "@alook/shared"
 import { GitBranch, PinOff } from "lucide-react"
 import {
-  AlertCircle,
   Archive,
   ArchiveRestore,
   MoreHorizontal,
   Pencil,
   Pin,
   Pointer,
-  RefreshCw,
-  RotateCcw,
   Trash2,
-  WifiOff,
 } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { ConversationSurface } from "@/components/community/channels/conversation-surface"
 import { buildMessageListProps } from "@/components/community/channels/build-message-list-props"
 import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/channels/message-header"
-import type { ComposerHandle, ComposerSendMeta, SendAttachment } from "@/components/community/messages/composer/composer"
+import type { ComposerHandle } from "@/components/community/messages/composer/composer"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
@@ -35,7 +29,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useBreakpoint } from "@/hooks/use-mobile"
-import { useLatestRef } from "@/hooks/use-latest-ref"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useDmMessages } from "@/hooks/community/use-messages"
 import { useDeleteMessage, useUploadFile } from "@/hooks/community/mutations"
@@ -61,7 +54,6 @@ import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
-import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
 import { buildTextSelectionQuote, type BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import { materializeMessageStream, type CanonicalMessage } from "@/lib/community/messages/message-stream"
 import type { Msg, ReplyTarget } from "@/lib/community/models/message"
@@ -72,39 +64,29 @@ import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import { toastApiError } from "@/lib/api/client"
 import { useUiHandlers } from "@/stores/community"
 import {
-  promoteOptimisticWorkLiveTurn,
-  rollbackOptimisticWorkLiveTurn,
-  startOptimisticWorkLiveTurn,
   useWorkLiveTurnId,
   useWorkLiveTurnTerminalId,
   useWorkPendingTerminalTurns,
-  workStreamStore,
 } from "@/stores/community/work-stream"
+import { isRenderablePendingInput, OPTIMISTIC_QUEUE_ID_PREFIX, useWorkThreadSend } from "./use-work-thread-send"
 import { rememberWorkRuntimeDefaults } from "./work-draft-store"
 import type { WorkPendingInputResponse } from "./work-pending-input-card"
 import { WorkMachineLabel } from "./work-running-bars"
 import { WorkThreadRuntimeBar, type WorkActiveSendMode } from "./work-thread-runtime-bar"
 import {
-  resolvePendingInputAllowsFreeText,
   WorkFooterTrays,
   WorkHeaderWaitingBadge,
   WorkLiveSnapshotSync,
   WorkLiveTurnRow,
   WorkPendingTerminalTurnRow,
   WorkThreadComposer,
+  WorkThreadFooterBanners,
 } from "./work-thread-view-sections"
 import { WorkTurnRetryContext, type WorkTurnRetryContextValue } from "./work-turn-retry-context"
 
 const EMPTY_QUEUED_PROMPTS: readonly WorkQueuedPrompt[] = []
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
-const MAX_WORK_ATTACHMENTS = 10
 const ignoreOpenThread = () => {}
-
-function isRenderablePendingInput(pendingInput: WorkPendingInput | null | undefined): pendingInput is WorkPendingInput {
-  if (!pendingInput) return false
-  const kind: string = pendingInput.kind
-  return kind !== "approval"
-}
 
 function extractLeafFolder(cwd: string | null | undefined): string | null {
   if (!cwd) return null
@@ -179,9 +161,6 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
 
   const composerRef = useRef<ComposerHandle | null>(null)
   const { bindOverlay: bindFooterOverlay, bindSpacer: bindFooterTraySpacer } = useWorkFooterTrayInset()
-  const channelIdRef = useLatestRef(channelId)
-  const uploadedIdsRef = useRef<{ channelId: string; map: WeakMap<File, string> }>({ channelId, map: new WeakMap() })
-  const pendingNonceRef = useRef<{ channelId: string; fingerprint: string; clientNonce: string } | null>(null)
   const [renameState, setRenameState] = useState<{ channelId: string; active: boolean; draft: string }>({
     channelId,
     active: false,
@@ -192,7 +171,10 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     target: null,
   })
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false)
-  const [runtimePickerOpen, setRuntimePickerOpen] = useState(false)
+  const [runtimePickerState, setRuntimePickerState] = useState<{ channelId: string; open: boolean }>({
+    channelId,
+    open: false,
+  })
   const [localSubmitVersion, setLocalSubmitVersion] = useState(0)
   const [sendModePreference, setSendModePreference] = useState<WorkActiveSendMode>("steer")
   const [removingQueueState, setRemovingQueueState] = useState<{ channelId: string; ids: ReadonlySet<string> }>(() => ({
@@ -348,6 +330,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   }, [channelId, respondInput])
 
   const handleRemoveQueuedPrompt = useCallback((queueId: string) => {
+    if (queueId.startsWith(OPTIMISTIC_QUEUE_ID_PREFIX)) return
     setRemovingQueueState((current) => {
       const base = current.channelId === channelId ? current.ids : EMPTY_STRING_SET
       if (base.has(queueId)) return current
@@ -387,6 +370,17 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
       ? sendModePreference
       : "queue"
 
+  if (runtimePickerState.open && (runtimePickerState.channelId !== channelId || isActiveThread)) {
+    setRuntimePickerState({ channelId, open: false })
+  }
+  const runtimePickerOpen = !isActiveThread && runtimePickerState.channelId === channelId && runtimePickerState.open
+  const setRuntimePickerOpen = useCallback(
+    (open: boolean) => {
+      setRuntimePickerState({ channelId, open: open && !isActiveThread })
+    },
+    [channelId, isActiveThread],
+  )
+
   useWorkEscapeStop(
     Boolean(thread)
       && isActiveThread
@@ -399,177 +393,27 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     handleStopThread,
   )
 
-  const handleAcceptSend = useCallback((markdown: string, attachments?: SendAttachment[], _mentionType?: "everyone", meta?: ComposerSendMeta): boolean => {
-    if (!thread) return false
-    const trimmed = markdown.trim()
-    const live = workStreamStore.state.get(channelId)
-    const liveMatches = Boolean(live?.turnId && (!thread.activeTurnId || live.turnId === thread.activeTurnId))
-    const rawPendingInput =
-      thread.status === "waiting_input"
-        ? ((liveMatches ? live?.pendingInput : null) ?? thread.pendingInput ?? null)
-        : null
-    const activePendingInput = isRenderablePendingInput(rawPendingInput) ? rawPendingInput : null
-    if (
-      activePendingInput
-      && resolvePendingInputAllowsFreeText(activePendingInput)
-      && trimmed
-      && (!attachments || attachments.length === 0)
-    ) {
-      if (!machineOnline) {
-        toast.error("Machine offline — reconnect to reply.")
-        return false
-      }
-      void handleRespondPendingInput({
-        requestId: activePendingInput.requestId,
-        turnId: activePendingInput.turnId,
-        ...(activePendingInput.kind === "question" ? {} : { approved: false }),
-        text: trimmed,
-      }).catch(() => {})
-      return true
-    }
-    if (attachments && attachments.length > MAX_WORK_ATTACHMENTS) {
-      toast.error(`You can attach at most ${MAX_WORK_ATTACHMENTS} files per turn.`)
-      return false
-    }
-    if (!trimmed && (!attachments || attachments.length === 0)) return false
+  const handleLocalSubmit = useCallback(() => {
+    setLocalSubmitVersion((v) => v + 1)
+  }, [])
 
-    const sendMode = effectiveSendMode
-    const effectiveReplyTo = replyTo
-    const effectiveReplyToId = effectiveReplyTo?.id ?? meta?.inferredReplyToId
-    const isOptimisticIdleSend = sendMode === "send"
-    const attachmentFingerprint = (attachments ?? []).map((att) => `${att.file.name}:${att.file.size}:${att.file.lastModified}`).join(",")
-    const fingerprint = `${channelId}\0${sendMode}\0${trimmed}\0${attachmentFingerprint}\0${effectiveReplyToId ?? ""}`
-    const clientNonce =
-      !isOptimisticIdleSend
-      && pendingNonceRef.current?.channelId === channelId
-      && pendingNonceRef.current.fingerprint === fingerprint
-        ? pendingNonceRef.current.clientNonce
-        : crypto.randomUUID()
-    if (!isOptimisticIdleSend) {
-      pendingNonceRef.current = { channelId, fingerprint, clientNonce }
-    }
-    const optimisticTurnId = isOptimisticIdleSend ? `opt-${clientNonce}` : null
-
-    setReplyState((prev) => (prev.channelId === channelId ? { channelId, target: null } : prev))
-    if (channelIdRef.current === channelId) {
-      setLocalSubmitVersion((v) => v + 1)
-    }
-
-    if (isOptimisticIdleSend && optimisticTurnId) {
-      if (registry?.runtime) {
-        acceptMessageIntent(
-          registry.runtime,
-          dmStreamScope,
-          {
-            content: trimmed,
-            author: {
-              id: currentUser.id,
-              name: currentUser.name,
-              avatar: currentUser.avatar ?? null,
-            },
-            ...(effectiveReplyTo ? { replyTo: effectiveReplyTo } : {}),
-            nonce: clientNonce,
-            attachments,
-          },
-        )
-      }
-      startOptimisticWorkLiveTurn(channelId, optimisticTurnId, {
-        sessionPhase: "reading",
-        optimisticPending: true,
-      })
-    }
-
-    const rollbackOptimisticSend = () => {
-      if (optimisticTurnId) {
-        rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
-      }
-      if (isOptimisticIdleSend) {
-        registry?.runtime.messageStream.actions.dispatch(
-          dmStreamScope,
-          { type: "terminalReject", nonce: clientNonce },
-        )
-      }
-    }
-
-    void (async () => {
-      let attachmentIds: string[] | undefined
-      let attachmentRefs: WorkAttachmentRef[] | undefined
-      if (attachments && attachments.length > 0) {
-        try {
-          if (uploadedIdsRef.current.channelId !== channelId) {
-            uploadedIdsRef.current = { channelId, map: new WeakMap() }
-          }
-          const uploadCache = uploadedIdsRef.current.map
-          const uploaded = await Promise.all(attachments.map(async (att) => {
-            const cached = uploadCache.get(att.file)
-            const id = cached ?? (await uploadFile.mutateAsync({ target: { dmId: channelId }, file: att.file, thumbnailBlob: att.thumbnailBlob, width: att.width, height: att.height })).id
-            if (!cached) uploadCache.set(att.file, id)
-            return {
-              id,
-              filename: att.file.name || "attachment",
-              contentType: att.file.type || "application/octet-stream",
-              size: att.file.size,
-            } satisfies WorkAttachmentRef
-          }))
-          attachmentIds = uploaded.map((u) => u.id)
-          attachmentRefs = uploaded
-        } catch (err) {
-          rollbackOptimisticSend()
-          toastApiError(err, "Failed to upload attachment")
-          return
-        }
-      }
-      try {
-        const res = await sendTurn.mutateAsync({
-          channelId,
-          content: trimmed,
-          clientNonce,
-          ...(sendMode !== "send" ? { mode: sendMode } : {}),
-          ...(attachmentIds?.length ? { attachments: attachmentIds } : {}),
-          ...(attachmentRefs?.length ? { attachmentRefs } : {}),
-          ...(effectiveReplyToId ? { replyToId: effectiveReplyToId } : {}),
-        })
-        if (!isOptimisticIdleSend && pendingNonceRef.current?.channelId === channelId) {
-          pendingNonceRef.current = null
-        }
-        if (optimisticTurnId && !res?.localDispatched) {
-          if (res?.turnId) {
-            promoteOptimisticWorkLiveTurn(channelId, optimisticTurnId, res.turnId, "running")
-          } else {
-            rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
-          }
-        }
-        if (attachments && uploadedIdsRef.current.channelId === channelId) {
-          for (const att of attachments) uploadedIdsRef.current.map.delete(att.file)
-        }
-      } catch (err) {
-        rollbackOptimisticSend()
-        toastApiError(err, sendMode === "queue" ? "Failed to queue prompt" : "Failed to send prompt")
-      }
-    })()
-
-    return true
-  }, [
+  const { handleAcceptSend, handleRetryFailedTurn, optimisticQueuedPrompts } = useWorkThreadSend({
     channelId,
-    channelIdRef,
-    currentUser.avatar,
-    currentUser.id,
-    currentUser.name,
-    dmStreamScope,
-    effectiveSendMode,
-    handleRespondPendingInput,
-    machineOnline,
-    registry?.runtime,
-    replyTo,
-    sendTurn,
     thread,
+    dmStreamScope,
+    currentUser,
+    registry,
+    composerRef,
+    machineOnline,
+    effectiveSendMode,
+    replyTo,
+    lastRetryableUserPrompt,
+    sendTurn,
     uploadFile,
-  ])
-
-  const handleRetryFailedTurn = useCallback(() => {
-    if (!lastRetryableUserPrompt || !machineOnline || sendTurn.isPending) return
-    handleAcceptSend(lastRetryableUserPrompt)
-  }, [handleAcceptSend, lastRetryableUserPrompt, machineOnline, sendTurn.isPending])
+    onRespondPendingInput: handleRespondPendingInput,
+    setReplyState,
+    onLocalSubmit: handleLocalSubmit,
+  })
 
   const activeTurnPersisted = Boolean(thread?.activeTurnId && persistedTurnIds.has(thread.activeTurnId))
   const liveTurnPersisted = Boolean(liveTurnId && persistedTurnIds.has(liveTurnId))
@@ -626,7 +470,13 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     thread.status === "waiting_input"
     && (!thread.pendingInput || isRenderablePendingInput(thread.pendingInput)),
   )
-  const queuedPrompts = thread.queuedPrompts ?? EMPTY_QUEUED_PROMPTS
+  const serverQueuedPrompts = thread.queuedPrompts ?? EMPTY_QUEUED_PROMPTS
+  const queuedPrompts = optimisticQueuedPrompts.length > 0
+    ? [...serverQueuedPrompts, ...optimisticQueuedPrompts]
+    : serverQueuedPrompts
+  const effectiveRemovingQueueIds = optimisticQueuedPrompts.length > 0
+    ? new Set([...removingQueueIds, ...optimisticQueuedPrompts.map((item) => item.id)])
+    : removingQueueIds
   const showOfflineBanner = isActive && activeMachine && !machineOnline
   const showReconnectingBanner = isActive && !showOfflineBanner && wsConnectionStatus !== "connected"
   const showThreadError = Boolean(
@@ -665,7 +515,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                   aria-label={`Agent settings (${compactRuntime})`}
                   title={isActive ? compactRuntime : "Change model or effort"}
                   onClick={() => setRuntimePickerOpen(true)}
-                  className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md bg-muted text-foreground transition-transform active:translate-y-0.5 disabled:cursor-default focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md bg-muted text-foreground transition-transform active:translate-y-0.5 disabled:cursor-default disabled:active:translate-y-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   <ProviderLogo provider={thread.runtime} className="size-4" />
                 </button>
@@ -835,7 +685,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                 aria-label={`Agent settings (${compactRuntime})`}
                 title={isActive ? compactRuntime : "Change model or effort"}
                 onClick={() => setRuntimePickerOpen(true)}
-                className="grid size-12 cursor-pointer place-items-center rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5 disabled:cursor-default focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="grid size-12 cursor-pointer place-items-center rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5 disabled:cursor-default disabled:active:translate-y-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 {thread.runtime ? (
                   <ProviderLogo provider={thread.runtime} className="size-6" />
@@ -864,63 +714,17 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
               data-slot="work-footer-overlay"
               className="pointer-events-none absolute inset-x-0 bottom-full z-20 flex h-0 flex-col justify-end overflow-visible"
             >
-              {(showOfflineBanner || showReconnectingBanner) && (
-                <div className="pointer-events-none pb-1.5">
-                  <div
-                    role="status"
-                    data-testid="work-connection-banner"
-                    className="pointer-events-auto ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex items-start gap-2 rounded-lg border border-warning/40 bg-card px-3 py-1.5 text-xs text-warning shadow-(--e1) sm:items-center"
-                  >
-                    {showOfflineBanner ? (
-                      <>
-                        <WifiOff className="mt-0.5 size-3.5 shrink-0 sm:mt-0" aria-hidden="true" />
-                        <span className="min-w-0 wrap-break-word sm:truncate">
-                          {activeMachine?.displayName ?? "Machine"} is offline — live session preserved until reconnect
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <RefreshCw className="mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none sm:mt-0" aria-hidden="true" />
-                        <span className="min-w-0 wrap-break-word sm:truncate">Reconnecting to live session…</span>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
-              {showThreadError && (
-                <div className="pointer-events-none pb-1.5">
-                  <div
-                    role="alert"
-                    data-testid="work-thread-error-banner"
-                    className="pointer-events-auto ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/75 bg-card px-3 py-2.5 text-xs text-card-foreground shadow-(--e1)"
-                  >
-                    <div className="flex min-w-0 flex-1 items-start gap-2">
-                      <span
-                        aria-hidden="true"
-                        className="grid size-5 shrink-0 place-items-center rounded-md bg-destructive/10 text-destructive"
-                      >
-                        <AlertCircle className="size-3" />
-                      </span>
-                      <span className="min-w-0 pt-0.5 leading-snug wrap-anywhere text-foreground/90">{thread.lastError}</span>
-                    </div>
-                    {lastRetryableUserPrompt && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        disabled={retryDisabled}
-                        title={retryDisabled ? (retryDisabledReason ?? "Machine offline") : "Retry last prompt"}
-                        data-testid="work-turn-retry-button"
-                        onClick={handleRetryFailedTurn}
-                        className="min-h-8 shrink-0 gap-1 px-2.5 text-xs sm:min-h-7"
-                      >
-                        <RotateCcw className="size-3" aria-hidden="true" />
-                        <span>Retry</span>
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              )}
+              <WorkThreadFooterBanners
+                showOfflineBanner={Boolean(showOfflineBanner)}
+                showReconnectingBanner={Boolean(showReconnectingBanner)}
+                showThreadError={showThreadError}
+                machineDisplayName={activeMachine?.displayName ?? "Machine"}
+                lastError={thread.lastError}
+                hasRetryablePrompt={Boolean(lastRetryableUserPrompt)}
+                retryDisabled={retryDisabled}
+                retryDisabledReason={retryDisabledReason}
+                onRetryFailedTurn={handleRetryFailedTurn}
+              />
               <WorkFooterTrays
                 key={channelId}
                 channelId={channelId}
@@ -928,7 +732,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                 isWaitingInput={isWaitingInput}
                 activeTurnId={thread.activeTurnId}
                 queuedPrompts={queuedPrompts}
-                removingQueueIds={removingQueueIds}
+                removingQueueIds={effectiveRemovingQueueIds}
                 threadPendingInput={visibleThreadPendingInput}
                 threadSubagents={thread.subagents}
                 respondingPendingInput={respondInput.isPending}

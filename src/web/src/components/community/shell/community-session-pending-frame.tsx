@@ -2,7 +2,7 @@
 
 import type { CSSProperties, ReactNode } from "react"
 import { ChannelSidebarSkeleton } from "@/components/community/channels/sidebar/channel-sidebar"
-import { DmSidebarSkeleton } from "@/components/community/channels/dm/dm-sidebar"
+import { DmSidebarSkeleton } from "@/components/community/channels/dm/dm-sidebar-skeleton"
 import { AppSurface } from "@/components/ui/app-surface"
 import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useBreakpoint } from "@/hooks/use-mobile"

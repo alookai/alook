@@ -52,6 +52,7 @@ export type ComposerHandle = {
   insertQuote: (quote: ComposerQuoteInput) => void
   submitNow: () => void
   resetAfterSubmit: () => void
+  restoreDraftText: (text: string) => void
   isEmpty: () => boolean
   openFilePicker: () => void
 }

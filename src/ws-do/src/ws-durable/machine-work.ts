@@ -75,6 +75,8 @@ export interface WorkMachineState {
   channelCloseEpoch: Map<string, number>
   /** Per-channel monotonic counter bumped on channel-scoped live-turn lifecycle transitions. */
   channelLifecycleEpoch: Map<string, number>
+  /** Bounded set of recently completed/failed turnIds so late skipDaemonForward seeds cannot resurrect liveTurns. */
+  recentlyFinishedTurns: Map<string, number>
   /** Monotonic counter bumped on every live-turn lifecycle transition (send/done/close/offline). */
   lifecycleEpoch: number
   /** Monotonic counter bumped only on machine offline/disconnect. */
@@ -92,10 +94,34 @@ export function createWorkMachineState(): WorkMachineState {
     pendingStreamRecoveries: new Map(),
     channelCloseEpoch: new Map(),
     channelLifecycleEpoch: new Map(),
+    recentlyFinishedTurns: new Map(),
     lifecycleEpoch: 0,
     offlineEpoch: 0,
     lifecycleQueue: Promise.resolve(),
   }
+}
+
+const RECENTLY_FINISHED_TURN_TTL_MS = 60_000
+const MAX_RECENTLY_FINISHED_TURNS = 64
+
+function recordRecentlyFinishedTurn(state: WorkMachineState, turnId: string, now = Date.now()): void {
+  state.recentlyFinishedTurns.delete(turnId)
+  state.recentlyFinishedTurns.set(turnId, now)
+  while (state.recentlyFinishedTurns.size > MAX_RECENTLY_FINISHED_TURNS) {
+    const oldestKey = state.recentlyFinishedTurns.keys().next().value
+    if (oldestKey === undefined) break
+    state.recentlyFinishedTurns.delete(oldestKey)
+  }
+}
+
+function isRecentlyFinishedTurn(state: WorkMachineState, turnId: string, now = Date.now()): boolean {
+  const finishedAt = state.recentlyFinishedTurns.get(turnId)
+  if (finishedAt === undefined) return false
+  if (now - finishedAt > RECENTLY_FINISHED_TURN_TTL_MS) {
+    state.recentlyFinishedTurns.delete(turnId)
+    return false
+  }
+  return true
 }
 
 function getChannelLifecycleEpoch(state: WorkMachineState, channelId: string): number {
@@ -237,7 +263,7 @@ export async function handleMachineWorkFetch(
 
     if (cmd.type === "work:send") {
       if (cmd.skipDaemonForward) {
-        if (state) {
+        if (state && !isRecentlyFinishedTurn(state, cmd.turnId)) {
           const existing = state.liveTurns.get(cmd.channelId)
           if (!existing || existing.turnId !== cmd.turnId) {
             setLiveTurn(state, {
@@ -709,6 +735,7 @@ export async function handleWorkUplinkFrame(
     if (state) {
       state.lifecycleEpoch += 1
       bumpChannelLifecycleEpoch(state, frame.channelId)
+      recordRecentlyFinishedTurn(state, frame.turnId)
       const live = state.liveTurns.get(frame.channelId)
       if (live && live.turnId === frame.turnId) state.liveTurns.delete(frame.channelId)
     }

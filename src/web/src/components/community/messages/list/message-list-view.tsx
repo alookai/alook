@@ -10,12 +10,18 @@ import { renderMessageListHero } from "./message-list-row"
 import { ComposerAccessoryRail, MessageSelectionFooter } from "../composer/composer-accessory-rail"
 import { SelectionQuotePill } from "../message-selection-quote-overlay"
 import type { ResolvedMessageSelectionQuote } from "@/lib/community/messages/message-selection-quote"
-import dynamic from "next/dynamic"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { MessageListController } from "./message-list-controller"
 import type { ResolvedMessageListProps } from "./message-list-types"
 
-const MessageShareDialog = dynamic(() => import("../message-share-dialog").then((module) => module.MessageShareDialog), { loading: () => null })
-const ForwardMessageDialog = dynamic(() => import("../forward-message-dialog").then((module) => module.ForwardMessageDialog), { loading: () => null })
+const loadShellOverlaysBundle = () => import("../../shell/shell-overlays-bundle")
+
+const MessageShareDialog = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((module) => module.MessageShareDialog),
+).Component
+const ForwardMessageDialog = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((module) => module.ForwardMessageDialog),
+).Component
 
 type SelectionQuoteViewState = {
   selectionQuote: ResolvedMessageSelectionQuote | null

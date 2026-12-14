@@ -2026,4 +2026,86 @@ describe("machine-work DO streaming and lifecycle", () => {
     expect(truncUserContent.length).toBeLessThan(70_000)
     expect(truncUserContent.length).toBeGreaterThan(0)
   })
+
+  it("ignores late skipDaemonForward work:send seed when turnId already finished via work:turn_done", async () => {
+    const ctx = makeContext()
+    const ws = { readyState: 1, send: vi.fn() } as unknown as WebSocket
+    const forward = vi.fn(() => ({ sent: 1, unsupported: 0 }))
+    const profile = {
+      id: "owner-1",
+      name: "Owner",
+      discriminator: "0001",
+      avatar: null,
+      avatarVersion: 0,
+    }
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: {
+        channelId: "wt-fast-local",
+        ownerUserId: "owner-1",
+        title: "Fast local",
+        projectId: null,
+        machineId: "mach-1",
+        cwd: "/repo",
+        gitBranch: "main",
+        runtime: "claude",
+        model: "claude-sonnet-4-6",
+        effort: "medium",
+        externalSessionId: null,
+        pinnedAt: null,
+        archivedAt: null,
+        lastUsage: null,
+        status: "idle" as const,
+        activeTurnId: null,
+        lastError: null,
+        queuedPrompts: [],
+        lastMessageAt: "2026-01-01T00:00:01.000Z",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:01.000Z",
+      },
+      message: {
+        id: "m-fast-done",
+        channelId: "wt-fast-local",
+        seq: 2,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:01.000Z",
+        content: "Instant reply",
+        embeds: JSON.stringify([{ kind: "work_turn", turnId: "turn-fast-done", runtime: "claude", status: "completed", blocks: [] }]),
+        authorProfile: { resourceProfile: profile },
+      },
+    })
+
+    // 1. Daemon reports work:turn_done BEFORE the delayed cloud skipDaemonForward seed arrives
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-fast-local",
+      turnId: "turn-fast-done",
+      status: "completed",
+      finalText: "Instant reply",
+      blocks: [{ kind: "text", text: "Instant reply" }],
+    }, identity, ws)
+
+    // 2. Late skipDaemonForward work:send seed arrives -> MUST NOT resurrect liveTurns or dispatchedTurns
+    const lateSeedRes = await handleMachineWorkFetch(ctx, new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "work:send",
+        channelId: "wt-fast-local",
+        turnId: "turn-fast-done",
+        cwd: "/repo",
+        runtime: "claude",
+        model: "claude-sonnet-4-6",
+        effort: "medium",
+        externalSessionId: null,
+        prompt: "Instant prompt",
+        skipDaemonForward: true,
+      }),
+    }), new URL("http://internal/work/command"), forward)
+
+    expect(await lateSeedRes?.json()).toEqual({ sent: 0, unsupported: 0, skipped: true })
+    expect(forward).not.toHaveBeenCalled()
+    expect(ctx.workState!.liveTurns.has("wt-fast-local")).toBe(false)
+    expect(ctx.workState!.dispatchedTurns.has("wt-fast-local")).toBe(false)
+  })
 })

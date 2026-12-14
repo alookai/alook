@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto"
 import React, { Component, type ReactNode } from "react"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
 import { act, render, screen, waitFor } from "@/test/react-dom-harness"
 import { dehydrate } from "@tanstack/react-query"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -14,6 +14,12 @@ const transport = vi.hoisted(() => { const load = vi.fn(); vi.stubGlobal("fetch"
 const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn(), prefetch: vi.fn(), back: vi.fn() }))
 vi.mock("next/navigation", () => ({ usePathname: () => "/c/me/c1", useSearchParams: () => new URLSearchParams(), useRouter: () => router, notFound: () => { throw new Error("Unexpected missing route") } }))
 vi.mock("@tanstack/react-query-devtools", () => ({ ReactQueryDevtools: () => null }))
+vi.mock("@/components/community/shell/community-me-routes-bundle", async () => ({
+  MeSidebar: (await import("@/components/community/shell/me-sidebar")).MeSidebar,
+}))
+beforeAll(async () => {
+  await import("@/components/community/shell/community-me-routes-bundle")
+})
 import { CommunityLayoutClient } from "./community-layout-client"
 import { authClient } from "@/lib/auth-session"
 class CaptureFailure extends Component<{ children: ReactNode }, { error: Error | null }> {

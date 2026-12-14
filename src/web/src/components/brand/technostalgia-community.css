@@ -1444,17 +1444,17 @@ body[data-tn-page-mode="dark"] {
   box-shadow: inset 0 0 10px rgb(110 135 255 / 22%), 0 var(--tn-key-depth) 0 rgb(110 135 255 / 35%);
 }
 
-.alook-tn :is([data-slot="work-empty-icon"], [data-slot="work-turn-avatar"], [data-slot="work-live-avatar"]) {
+.alook-tn button[data-slot="work-empty-icon"]:not(:disabled) {
   position: relative;
   transition: transform 90ms ease-out, box-shadow 90ms ease-out, filter 120ms ease-out;
 }
 
-.alook-tn :is([data-slot="work-empty-icon"], [data-slot="work-turn-avatar"], [data-slot="work-live-avatar"]):hover {
+.alook-tn button[data-slot="work-empty-icon"]:not(:disabled):hover {
   transform: translateY(-1px);
   filter: brightness(1.04);
 }
 
-.alook-tn :is([data-slot="work-empty-icon"], [data-slot="work-turn-avatar"], [data-slot="work-live-avatar"]):hover::after {
+.alook-tn button[data-slot="work-empty-icon"]:not(:disabled):hover::after {
   content: "";
   position: absolute;
   inset-inline: 0;
@@ -1462,13 +1462,13 @@ body[data-tn-page-mode="dark"] {
   height: 3px;
 }
 
-.alook-tn :is([data-slot="work-empty-icon"], [data-slot="work-turn-avatar"], [data-slot="work-live-avatar"]):active {
+.alook-tn button[data-slot="work-empty-icon"]:not(:disabled):active {
   transform: translateY(var(--tn-key-depth));
   box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 22%), 0 0 0 rgb(60 45 20 / 25%) !important;
 }
 
-.alook-tn[data-tn-mode="dark"] :is([data-slot="work-empty-icon"], [data-slot="work-turn-avatar"], [data-slot="work-live-avatar"]):active,
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-slot="work-empty-icon"], [data-slot="work-turn-avatar"], [data-slot="work-live-avatar"]):active {
+.alook-tn[data-tn-mode="dark"] button[data-slot="work-empty-icon"]:not(:disabled):active,
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) button[data-slot="work-empty-icon"]:not(:disabled):active {
   box-shadow: inset 0 1.5px 4px rgb(0 0 0 / 70%), 0 0 0 rgb(110 135 255 / 35%) !important;
 }
 

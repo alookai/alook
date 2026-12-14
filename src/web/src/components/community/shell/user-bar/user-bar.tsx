@@ -56,7 +56,7 @@ type UserBarExtension = {
   dismissSuspended?: boolean
 }
 
-export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, onEditProfile, inbox, inboxBar, hasUnread, unreadCount, unreadCountPartial, inboxOpen, inboxOpening = false, onInboxOpenChange, extension }: {
+export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, onEditProfile, inbox, inboxBar, hasUnread, unreadCount, unreadCountPartial, inboxOpen, inboxOpening = false, onInboxOpenChange, onInboxPrefetch, extension }: {
   breakpoint: Breakpoint
   user: { id: string; name: string; avatar: string; presence?: Presence; runningBotCount?: number }
   onOpenProfile?: OpenProfile
@@ -69,6 +69,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
   inboxOpen?: boolean
   inboxOpening?: boolean
   onInboxOpenChange?: (open: boolean) => void
+  onInboxPrefetch?: () => void
   extension?: UserBarExtension
 }) {
   const nativeMobile = useHydratedClient() && isMobile()
@@ -231,6 +232,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
               if (!nextOpen) setPopoverDismissNonce((count) => count + 1)
               onInboxOpenChange?.(nextOpen)
             }}
+            onInboxPrefetch={onInboxPrefetch}
             hasOpenExtension={hasOpenExtension}
             dismissOpenSlot={dismissOpenSlot}
             profileTriggerRef={profileTriggerRef}
@@ -288,7 +290,7 @@ export function UserBarSkeleton({ showInboxBar = false }: { showInboxBar?: boole
   )
 }
 
-function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, inbox, hasUnread, unreadCount, unreadCountPartial, inboxOpen, inboxOpening, onInboxOpenChange, hasOpenExtension, dismissOpenSlot, profileTriggerRef, profileNameTriggerRef, lastProfileTriggerRef, inboxTriggerRef, updateBadgeRef, onRequestExtensionFocus, extension }: {
+function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, inbox, hasUnread, unreadCount, unreadCountPartial, inboxOpen, inboxOpening, onInboxOpenChange, onInboxPrefetch, hasOpenExtension, dismissOpenSlot, profileTriggerRef, profileNameTriggerRef, lastProfileTriggerRef, inboxTriggerRef, updateBadgeRef, onRequestExtensionFocus, extension }: {
   extensionId: string
   breakpoint: Breakpoint
   user: { id: string; name: string; avatar: string; presence?: Presence; runningBotCount?: number }
@@ -301,6 +303,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
   inboxOpen?: boolean
   inboxOpening: boolean
   onInboxOpenChange?: (open: boolean) => void
+  onInboxPrefetch?: () => void
   hasOpenExtension: boolean
   dismissOpenSlot: () => void
   profileTriggerRef: RefObject<HTMLButtonElement | null>
@@ -433,6 +436,8 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
             aria-expanded={inboxOpen}
             aria-pressed={mobile ? inboxOpen : undefined}
             aria-controls={inboxOpen && extension ? extensionId : undefined}
+            onPointerEnter={onInboxPrefetch}
+            onFocus={onInboxPrefetch}
             onClick={() => {
               if (!inboxOpen && !inboxOpening) onRequestExtensionFocus("inbox")
               if (inboxOpening) onRequestExtensionFocus("none")

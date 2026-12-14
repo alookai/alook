@@ -621,6 +621,22 @@ export function useComposerController(
       protocol.setState((state) => ({ ...state, nextLongPasteIndex: 1 }))
       resetPopups()
     },
+    restoreDraftText: (text) => {
+      if (!protocol.get().active || !editor || !text) return
+      if (hasSendableContent(editor.state.doc) || latestRef.current.readPendingFiles().length > 0) return
+      const doc: JSONContent = {
+        type: "doc",
+        content: text.split(/\r?\n/).map((line) =>
+          line.length > 0
+            ? { type: "paragraph", content: [{ type: "text", text: line }] }
+            : { type: "paragraph" },
+        ),
+      }
+      suppressSuggestions(() => {
+        editor.commands.setContent(doc, { emitUpdate: true })
+        syncDocState(editor)
+      })
+    },
     isEmpty: () => !editor || (!hasSendableContent(editor.state.doc) && latestRef.current.readPendingFiles().length === 0),
     openFilePicker: () => {
       if (!protocol.get().active) return

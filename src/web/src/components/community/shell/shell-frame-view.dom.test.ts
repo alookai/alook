@@ -171,7 +171,7 @@ vi.mock("@/components/community/channels/sidebar/channel-sidebar", () => ({
     return createElement("div", { "data-channel-sidebar-skeleton": "" })
   },
 }))
-vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
+vi.mock("@/components/community/channels/dm/dm-sidebar-skeleton", () => ({
   DmSidebarSkeleton: () => createElement("div", { "data-dm-sidebar-skeleton": "" }),
 }))
 

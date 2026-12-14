@@ -22,7 +22,7 @@ beforeEach(() => { viewport.value = "unknown" })
 vi.mock("@/components/community/channels/sidebar/channel-sidebar", () => ({
   ChannelSidebarSkeleton: () => createElement("div", { "data-testid": "server-sidebar" }),
 }))
-vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
+vi.mock("@/components/community/channels/dm/dm-sidebar-skeleton", () => ({
   DmSidebarSkeleton: () => createElement("div", { "data-testid": "me-sidebar" }),
 }))
 vi.mock("./rail/server-rail", () => ({

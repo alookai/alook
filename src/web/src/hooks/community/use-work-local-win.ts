@@ -722,6 +722,12 @@ export async function sendWorkTurnLocalFirst(
           })
           .catch((err: unknown) => {
             if (isHardCloudRejection(err)) {
+              if (input.clientNonce) {
+                getCommunityDbRegistry(queryClient)?.runtime.messageStream.actions.dispatch(
+                  { kind: "dm", id: channelId },
+                  { type: "terminalReject", nonce: input.clientNonce },
+                )
+              }
               void queryClient.invalidateQueries({ queryKey: communityKeys.workThreads(), exact: true })
               toastApiError(err, "Failed to send prompt")
             }

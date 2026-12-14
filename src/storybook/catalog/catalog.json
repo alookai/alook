@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 403,
+    "composition": 412,
     "environment": 19,
     "direct": 192,
     "nonvisual": 33
@@ -2082,11 +2082,25 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/bots/bot-list-view.tsx",
+      "source": "src/web/src/components/community/bots/bot-list-skeleton.tsx",
       "application": "Web",
       "candidates": [
         "BotCardSkeleton",
-        "BotListSkeleton",
+        "BotListSkeleton"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-community-shell--bots-empty",
+          "region": "Standalone My Bots loading skeleton used by CommunityPendingFrame and BotListView"
+        }
+      ],
+      "reason": "Extracted standalone loading skeleton for BotListView and CommunityPendingFrame with identical layout geometry."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-list-view.tsx",
+      "application": "Web",
+      "candidates": [
         "BotTokenUsagePanel",
         "BotTokenUsageSkeleton",
         "CreateTile"
@@ -2180,7 +2194,6 @@
       "application": "Web",
       "candidates": [
         "BotPiiPanel",
-        "BotPiiSkeleton",
         "BotPiiWorkspace",
         "CreateTile",
         "PiiLocalInfoPopover"
@@ -2208,6 +2221,21 @@
         }
       ],
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+    },
+    {
+      "source": "src/web/src/components/community/bots/bot-pii-skeleton.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotPiiSkeleton"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--bots-models-and-privacy",
+          "region": "Standalone Privacy loading skeleton used by CommunityPendingFrame and BotPiiPanel"
+        }
+      ],
+      "reason": "Extracted standalone loading skeleton for BotPiiPanel and CommunityPendingFrame with identical layout geometry."
     },
     {
       "source": "src/web/src/components/community/bots/bot-pii-view.tsx",
@@ -2770,13 +2798,27 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/dm/dm-sidebar.tsx",
+      "source": "src/web/src/components/community/channels/dm/dm-sidebar-skeleton.tsx",
       "application": "Web",
       "candidates": [
         "DmRowsSkeleton",
-        "DmSidebar",
-        "DmSidebarRow",
         "DmSidebarSkeleton"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-community-shell--direct-message",
+          "region": "Standalone DM sidebar loading skeleton used by DmSidebarSlot, ShellFrameView, and CommunitySessionPendingFrame"
+        }
+      ],
+      "reason": "Extracted standalone loading skeleton for DmSidebar, DmSidebarSlot, and shell pending frames."
+    },
+    {
+      "source": "src/web/src/components/community/channels/dm/dm-sidebar.tsx",
+      "application": "Web",
+      "candidates": [
+        "DmSidebar",
+        "DmSidebarRow"
       ],
       "kind": "composition",
       "examples": [
@@ -3404,14 +3446,28 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/machines/machine-list-skeleton.tsx",
+      "application": "Web",
+      "candidates": [
+        "MachineCardSkeleton",
+        "MachineListSkeleton"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--onboarding-machines-and-billing",
+          "region": "Machine list loading skeleton specimen"
+        }
+      ],
+      "reason": "Extracted standalone loading skeleton for MachineList and CommunityPendingFrame with identical card geometry."
+    },
+    {
       "source": "src/web/src/components/community/machines/machine-list.tsx",
       "application": "Web",
       "candidates": [
         "ConnectTile",
-        "MachineCardSkeleton",
         "MachineList",
         "MachineListContent",
-        "MachineListSkeleton",
         "MachineUpdateDialog"
       ],
       "kind": "composition",
@@ -5713,6 +5769,22 @@
       "reason": "Both stories mount the original public account frame. These are visual declarations; session lookup, private-cache admission and retry behavior require the real SDK and application environment."
     },
     {
+      "source": "src/web/src/components/community/shell/community-chunk-error-boundary.tsx",
+      "application": "Web",
+      "candidates": [
+        "CommunityChunkErrorBoundary",
+        "Element"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-community-shell--bots-empty",
+          "region": "Inline chunk-load error boundary wrapping lazy CommunityModuleRoute and DmSidebarSlot Suspense boundaries"
+        }
+      ],
+      "reason": "Inline error boundary around lazy route and sidebar chunks preserving the outer community shell; runtime error recovery is verified in DOM unit tests."
+    },
+    {
       "source": "src/web/src/components/community/shell/community-connecting-indicator.tsx",
       "application": "Web",
       "candidates": [
@@ -5731,11 +5803,16 @@
       "source": "src/web/src/components/community/shell/community-module-route.tsx",
       "application": "Web",
       "candidates": [
+        "BotsRoute",
         "CommunityModuleRoute",
         "CommunityRouteRedirect",
+        "FriendsRoute",
+        "MachinesRoute",
+        "MessageRoute",
         "PrivacyRoute",
         "ScheduleRoute",
-        "ServerSettingsRoute"
+        "ServerSettingsRoute",
+        "WorkThreadsRoute"
       ],
       "kind": "composition",
       "examples": [
@@ -5918,9 +5995,8 @@
       "source": "src/web/src/components/community/shell/dm-sidebar-slot.tsx",
       "application": "Web",
       "candidates": [
-        "CreateBotSheet",
-        "CreateGroupDmDialog",
         "DmSidebarSlot",
+        "LazyMeSidebar",
         "MeSidebar"
       ],
       "kind": "composition",
@@ -5931,6 +6007,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/inbox/community-inbox-popover-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyInboxPopover"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-shell-details--user-bar-inbox-extension",
+          "region": "Preloadable lazy loader wrapper for InboxPopover"
+        }
+      ],
+      "reason": "Thin dynamic-import wrapper around InboxPopover with no standalone UI surface."
     },
     {
       "source": "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx",
@@ -6084,6 +6175,21 @@
       "reason": "Route resolution/redirect adapter adds no independent painted layout. Its actual pending/error leaf frames are open under Loading and errors; real document navigation is outside this isolated component catalog."
     },
     {
+      "source": "src/web/src/components/community/shell/me-sidebar.tsx",
+      "application": "Web",
+      "candidates": [
+        "MeSidebar"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-community-shell--direct-message",
+          "region": "Lazy-loaded Home/DM and Work Threads sidebar subtree rendered by DmSidebarSlot"
+        }
+      ],
+      "reason": "Extracted lazy sidebar subtree for DmSidebarSlot; mounted through the existing community shell direct-message story."
+    },
+    {
       "source": "src/web/src/components/community/shell/mobile-page.tsx",
       "application": "Web",
       "candidates": [
@@ -6110,13 +6216,12 @@
       "reason": "Deleted-server/history guard is a routing/account lifecycle effect with no independent view; no destructive server deletion or production route recovery is exercised."
     },
     {
-      "source": "src/web/src/components/community/shell/quick-switcher-dialog.tsx",
+      "source": "src/web/src/components/community/shell/quick-switcher-dialog-content.tsx",
       "application": "Web",
       "candidates": [
         "ConnectedQuickSwitcherBody",
         "HighlightMatch",
-        "QuickSwitcherDialog",
-        "QuickSwitcherDialogLive",
+        "QuickSwitcherDialogContent",
         "QuickSwitcherLeading",
         "QuickSwitcherPalette",
         "QuickSwitcherPaletteBody",
@@ -6129,7 +6234,24 @@
           "region": "Open Cmd+K / Ctrl+K quick switcher dialog over sample servers, channels, and DMs"
         }
       ],
-      "reason": "The authored story mounts QuickSwitcherPalette directly; QuickSwitcherDialog wires the global Cmd+K / Ctrl+K shortcut and communityDb projections in ShellFrameOverlays."
+      "reason": "The authored story mounts QuickSwitcherPalette directly; QuickSwitcherDialogContent owns the lazy Dialog and connected communityDb projections."
+    },
+    {
+      "source": "src/web/src/components/community/shell/quick-switcher-dialog.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyQuickSwitcherDialogContent",
+        "QuickSwitcherDialog",
+        "QuickSwitcherDialogLive"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-shell-details--quick-switcher",
+          "region": "Cmd+K / Ctrl+K shortcut host that lazily loads QuickSwitcherDialogContent"
+        }
+      ],
+      "reason": "Thin shortcut host preserving the QuickSwitcherDialog export path while lazily loading QuickSwitcherDialogContent on open."
     },
     {
       "source": "src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx",
@@ -6222,6 +6344,7 @@
       "source": "src/web/src/components/community/shell/rail/server-rail.tsx",
       "application": "Web",
       "candidates": [
+        "CreateServerDialog",
         "ServerRail",
         "ServerRailActiveTab",
         "ServerRailContent",
@@ -6332,7 +6455,6 @@
         "ForwardedMessagesSheet",
         "ImageCropDialog",
         "ImageLightbox",
-        "ProfileCard",
         "ShellFrameOverlays",
         "UserSettings"
       ],
@@ -6704,6 +6826,22 @@
       "reason": "The original full dialog reuses a read-only fake invite owned by the preview viewer. InviteFriendRow appearances also exist in AppPeople. Creating invitations, sending messages and production token validity are outside this example."
     },
     {
+      "source": "src/web/src/components/community/social/profile-card-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyProfileCard",
+        "LazyProfileRunningBotsCard"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-design-references--brand-board",
+          "region": "Preloadable lazy loader wrapper for ProfileCard and ProfileRunningBotsCard"
+        }
+      ],
+      "reason": "Thin dynamic-import wrapper around ProfileCard and ProfileRunningBotsCard with no standalone UI surface."
+    },
+    {
       "source": "src/web/src/components/community/social/profile-card.tsx",
       "application": "Web",
       "candidates": [
@@ -6893,6 +7031,7 @@
         "WorkPendingTerminalTurnRow",
         "WorkSubagentsStrip",
         "WorkThreadComposer",
+        "WorkThreadFooterBanners",
         "WorkTurnCopyActionBar"
       ],
       "kind": "environment",

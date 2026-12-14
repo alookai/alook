@@ -1,6 +1,6 @@
 import { createElement, type ReactNode } from "react"
 import { renderToString } from "react-dom/server"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -60,6 +60,13 @@ vi.mock("@/components/ui/resizable", () => {
 vi.mock("./rail/server-rail", () => ({ ServerRail: () => <div data-testid="rail"><button data-testid="home">Home</button><input data-testid="rail-state" /></div> }))
 vi.mock("./user-bar/user-bar", () => ({ UserBar: () => <div data-testid="userbar">{mocks.userId}</div> }))
 vi.mock("@/components/community/social/friends-route", () => ({ default: () => <div data-testid="main">me/friends</div> }))
+vi.mock("./community-me-routes-bundle", async () => ({
+  FriendsRoute: (await import("@/components/community/social/friends-route")).default,
+  MeSidebar: (await import("./me-sidebar")).MeSidebar,
+}))
+beforeAll(async () => {
+  await import("./community-me-routes-bundle")
+})
 vi.mock("@/components/brand/alook-loading/alook-loading", () => ({ AlookLoading: () => null }))
 vi.mock("./inbox/community-inbox-popover", () => ({ InboxPopover: () => null }))
 vi.mock("./shell-frame-overlays", () => ({ ShellFrameOverlays: () => null }))

@@ -9,7 +9,7 @@ import {
 import { isAbortError } from "@/lib/errors"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { createElement, useCallback, useMemo, useRef, type ComponentProps } from "react"
+import { useCallback, useMemo, useRef, type ComponentProps } from "react"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
 import type { InboxChannelReplyOptions, InboxPinnedDm, InboxReplyJumpTarget, InboxTodo, Marked, UnreadChannel, UnreadChild, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
@@ -20,7 +20,6 @@ import { useFriends } from "@/hooks/community/use-friends"
 import { usePinDm } from "@/hooks/community/mutations/dm"
 import { dmSummaryFromInbox } from "@/lib/community/channels/dm-cache"
 import { useInboxAttention, useInboxMarked } from "@/hooks/community/use-inbox"
-import { InboxUnreadMessages } from "./inbox-unread-messages"
 import { useMarkInboxChannelRead } from "@/hooks/community/use-inbox-channel-messages"
 import type { RequestNativeConversationDismissal } from "@/hooks/community/use-native-system-notifications"
 import { useInboxAutoCollapse } from "@/hooks/community/use-inbox-auto-collapse"
@@ -605,10 +604,6 @@ export function useShellInboxController({
     (channelId: string, throughSeq: number) => markChannelMutateAsync({ channelId, throughSeq }),
     [markChannelMutateAsync],
   )
-  const renderUnreadMessages = useCallback(
-    (input: Parameters<NonNullable<ComponentProps<typeof InboxPopover>["renderUnreadMessages"]>>[0]) => createElement(InboxUnreadMessages, input),
-    [],
-  )
   const onUnmark = useCallback((messageId: string) => unmarkMessageMutate({ messageId }), [unmarkMessageMutate])
 
   const popoverProps = useMemo<ComponentProps<typeof InboxPopover>>(() => ({
@@ -666,7 +661,7 @@ export function useShellInboxController({
     onPreviewAttachment,
     onOpenPage,
     channelReadActions: markChannelRead.actions,
-    renderUnreadMessages,
+    liveUnreadMessages: true,
     onUnmark,
   }), [
     activeTab,
@@ -715,7 +710,6 @@ export function useShellInboxController({
     pinnedDms,
     pinnedError,
     pinnedLoading,
-    renderUnreadMessages,
     replyChannel,
     replyTodo,
     setScrollOffset,

@@ -6,7 +6,7 @@ import type { MobileEntryMotion } from "@/contexts/community/mobile-page-motion"
 import { useSurfaceContinuityMotion } from "@/hooks/use-surface-continuity-motion"
 import { DmRoute } from "@/components/community/channels/dm/dm-route"
 import { ChannelSidebarSkeleton } from "@/components/community/channels/sidebar/channel-sidebar"
-import { DmSidebarSkeleton } from "@/components/community/channels/dm/dm-sidebar"
+import { DmSidebarSkeleton } from "@/components/community/channels/dm/dm-sidebar-skeleton"
 import { CommunitySessionPendingFrame } from "./community-session-pending-frame"
 import { CommunityPendingFrame } from "./community-pending-frame"
 import { CommunityModuleRoute } from "./community-module-route"
@@ -14,13 +14,13 @@ import { resolveCommunityModulePlan, workThreadsHref } from "@/lib/community/nav
 import { ServerRail } from "./rail/server-rail"
 import { OfflineMachineRailAlert } from "./rail/offline-machine-rail-alert"
 import { UserBar } from "./user-bar/user-bar"
-import { InboxPopover } from "./inbox/community-inbox-popover"
+import { LazyInboxPopover, preloadInboxPopover } from "./inbox/community-inbox-popover-lazy"
 import { InboxDockTrigger } from "./inbox/inbox-dock-trigger"
 import { ShellFrameOverlays } from "./shell-frame-overlays"
 import { CommunityShellLayout } from "./community-shell-layout"
 import { DmSidebarSlot } from "./dm-sidebar-slot"
 import { ServerSidebarSlot } from "./server-sidebar-slot"
-import { ProfileCard } from "../social/profile-card"
+import { LazyProfileCard, LazyProfileRunningBotsCard } from "../social/profile-card-lazy"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import type { CommunityCheckpointPlan } from "@/lib/community/navigation/community-route"
 import type { ShellFrameProps } from "./shell-frame-types"
@@ -33,7 +33,6 @@ import { userBarUpdateBadgePhase } from "./user-bar/user-bar-extension-state"
 import { COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT } from "./shell-frame-geometry"
 import type { OpenProfile } from "../social/profile-types"
 import { useRunningOwnedBots } from "@/hooks/community/use-running-owned-bots"
-import { ProfileRunningBotsCard } from "@/components/community/social/profile-running-bots-card"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { usePreloadServerThemePacks } from "@/hooks/use-preload-server-theme-packs"
 import { useServerThemeScope } from "@/lib/theme/theme-scope"
@@ -237,7 +236,7 @@ export function ShellFrameView({
   const inboxActive = userBarExtension.active === "inbox"
   const inboxElement = useMemo(() => (
     inboxActive
-      ? <InboxPopover {...inbox.popoverProps} surface="extension" showBackdrop={breakpoint !== "desktop"} showHeaderTitle={false} />
+      ? <LazyInboxPopover {...inbox.popoverProps} surface="extension" showBackdrop={breakpoint !== "desktop"} showHeaderTitle={false} />
       : null
   ), [breakpoint, inboxActive, inbox.popoverProps])
   const inboxBarElement = useMemo(() => (
@@ -249,6 +248,7 @@ export function ShellFrameView({
       todoCount={inbox.todoCount}
       open={inboxActive}
       opening={inboxOpening}
+      onPrefetch={preloadInboxPopover}
       onOpenChange={onUserBarInboxOpenChange}
     />
   ), [
@@ -272,7 +272,7 @@ export function ShellFrameView({
     && profile.profile?.data.userId === profile.currentUser.id
   const profileElement = useMemo(() => (
     profileInExtension && profile.profile ? (
-      <ProfileCard
+      <LazyProfileCard
         data={profile.profile.data}
         x={profile.profile.x}
         y={profile.profile.y}
@@ -300,7 +300,7 @@ export function ShellFrameView({
   ])
   const profileCompanionElement = useMemo(() => (
     profileInExtension && runningBots.length > 0 ? (
-      <ProfileRunningBotsCard
+      <LazyProfileRunningBotsCard
         runningBots={runningBots}
         onOpenBotAudit={profile.openBotAudit}
         showShadow={breakpoint !== "mobile"}
@@ -410,6 +410,7 @@ export function ShellFrameView({
           inboxOpen={inboxActive}
           inboxOpening={inboxOpening}
           onInboxOpenChange={onUserBarInboxOpenChange}
+          onInboxPrefetch={preloadInboxPopover}
           extension={userBarExtensionProp}
         />
       )}

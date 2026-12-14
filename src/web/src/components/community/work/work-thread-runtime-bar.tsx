@@ -28,6 +28,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { useRuntimeModels } from "@/hooks/community/use-runtime-models"
+import { useDismissWhen } from "@/hooks/community/use-work-threads"
 import { normalizeRuntimes } from "@/lib/community/bots/machines"
 import { compactRuntimeLabel, formatWorkModelShortLabel, runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
@@ -86,6 +87,9 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   if (isActive && uncontrolledOpen) {
     setUncontrolledOpen(false)
   }
+  useDismissWhen(isActive && Boolean(controlledOpen), () => {
+    onControlledOpenChange?.(false)
+  })
   if ((isActive || !configOpen) && agentSubOpen) {
     setAgentSubOpen(false)
   }

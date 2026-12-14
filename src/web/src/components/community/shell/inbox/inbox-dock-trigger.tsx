@@ -41,6 +41,7 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
   ariaControls,
   buttonRef,
   onRequestFocus,
+  onPrefetch,
   onOpenChange,
 }: {
   breakpoint: Breakpoint
@@ -53,6 +54,7 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
   ariaControls?: string
   buttonRef?: Ref<HTMLButtonElement>
   onRequestFocus?: () => void
+  onPrefetch?: () => void
   onOpenChange?: (open: boolean) => void
 }) {
   const descriptionId = useId()
@@ -97,6 +99,8 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
       aria-busy={opening || undefined}
       aria-expanded={open}
       aria-pressed={mobile ? open : undefined}
+      onPointerEnter={onPrefetch}
+      onFocus={onPrefetch}
       onClick={() => {
         onRequestFocus?.()
         onOpenChange?.(!open && !opening)

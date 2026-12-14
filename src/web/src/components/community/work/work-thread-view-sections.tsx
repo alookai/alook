@@ -11,7 +11,7 @@ import type {
   WorkTurnBlock,
 } from "@alook/shared"
 import { ListOrdered } from "lucide-react"
-import { AlertCircle, Check, ChevronDown, CircleHelp, Copy } from "@/components/icons/lucide"
+import { AlertCircle, Check, ChevronDown, CircleHelp, Copy, RefreshCw, RotateCcw, WifiOff } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Composer, type ComposerHandle, type ComposerSendMeta, type SendAttachment } from "@/components/community/messages/composer/composer"
 import { MessageCellLayout } from "@/components/community/messages/markdown/renderers/message-cell-layout"
@@ -626,5 +626,89 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
         </MessageCellLayout>
       </div>
     </div>
+  )
+})
+
+export const WorkThreadFooterBanners = memo(function WorkThreadFooterBanners({
+  showOfflineBanner,
+  showReconnectingBanner,
+  showThreadError,
+  machineDisplayName,
+  lastError,
+  hasRetryablePrompt,
+  retryDisabled,
+  retryDisabledReason,
+  onRetryFailedTurn,
+}: {
+  showOfflineBanner: boolean
+  showReconnectingBanner: boolean
+  showThreadError: boolean
+  machineDisplayName: string
+  lastError: string | null | undefined
+  hasRetryablePrompt: boolean
+  retryDisabled: boolean
+  retryDisabledReason: string | undefined
+  onRetryFailedTurn: () => void
+}) {
+  return (
+    <>
+      {(showOfflineBanner || showReconnectingBanner) && (
+        <div className="pointer-events-none pb-1.5">
+          <div
+            role="status"
+            data-testid="work-connection-banner"
+            className="pointer-events-auto ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex items-start gap-2 rounded-lg border border-warning/40 bg-card px-3 py-1.5 text-xs text-warning shadow-(--e1) sm:items-center"
+          >
+            {showOfflineBanner ? (
+              <>
+                <WifiOff className="mt-0.5 size-3.5 shrink-0 sm:mt-0" aria-hidden="true" />
+                <span className="min-w-0 wrap-break-word sm:truncate">
+                  {machineDisplayName} is offline — live session preserved until reconnect
+                </span>
+              </>
+            ) : (
+              <>
+                <RefreshCw className="mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none sm:mt-0" aria-hidden="true" />
+                <span className="min-w-0 wrap-break-word sm:truncate">Reconnecting to live session…</span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {showThreadError && (
+        <div className="pointer-events-none pb-1.5">
+          <div
+            role="alert"
+            data-testid="work-thread-error-banner"
+            className="pointer-events-auto ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/75 bg-card px-3 py-2.5 text-xs text-card-foreground shadow-(--e1)"
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <span
+                aria-hidden="true"
+                className="grid size-5 shrink-0 place-items-center rounded-md bg-destructive/10 text-destructive"
+              >
+                <AlertCircle className="size-3" />
+              </span>
+              <span className="min-w-0 pt-0.5 leading-snug wrap-anywhere text-foreground/90">{lastError}</span>
+            </div>
+            {hasRetryablePrompt && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={retryDisabled}
+                title={retryDisabled ? (retryDisabledReason ?? "Machine offline") : "Retry last prompt"}
+                data-testid="work-turn-retry-button"
+                onClick={onRetryFailedTurn}
+                className="min-h-8 shrink-0 gap-1 px-2.5 text-xs sm:min-h-7"
+              >
+                <RotateCcw className="size-3" aria-hidden="true" />
+                <span>Retry</span>
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </>
   )
 })

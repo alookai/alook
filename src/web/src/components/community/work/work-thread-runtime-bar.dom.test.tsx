@@ -487,6 +487,35 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
   })
 
+  it("calls controlled onOpenChange(false) when thread transitions to active while open", () => {
+    const onOpenChange = vi.fn()
+    const view = render(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, status: "idle", activeTurnId: null }}
+        machines={MACHINES}
+        open={true}
+        onOpenChange={onOpenChange}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+    expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+
+    view.rerender(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, status: "running", activeTurnId: "turn_controlled_1" }}
+        machines={MACHINES}
+        open={true}
+        onOpenChange={onOpenChange}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+    expect(view.queryByTestId("work-runtime-popover")).toBeNull()
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
   it("keeps PresenceStatus pill zero-regression (shrink-0, data-slot='presence-status', online/offline states)", () => {
     const view = render(<PresenceStatus online label="Online" />)
     const pill = view.container.querySelector('[data-slot="presence-status"]')!

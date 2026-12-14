@@ -1,10 +1,8 @@
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
 import { createElement, useEffect } from "react"
-import { renderToString } from "react-dom/server"
+import { renderToReadableStream } from "react-dom/server.browser"
 import { hydrateRoot } from "react-dom/client"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render } from "@/test/react-dom-harness"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { RemoteIdentityImage } from "@/components/remote-image/remote-image"
 import { DmSidebarSlot } from "./dm-sidebar-slot"
 
@@ -65,6 +63,12 @@ vi.mock("@/components/community/work/work-threads-sidebar", () => ({
     <aside data-testid="work-threads-sidebar" data-active-thread={activeChannelId ?? ""} />
   ),
 }))
+vi.mock("./community-me-routes-bundle", async () => ({
+  MeSidebar: (await import("./me-sidebar")).MeSidebar,
+}))
+beforeAll(async () => {
+  await import("./community-me-routes-bundle")
+})
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -81,8 +85,10 @@ describe("account-scoped DM sidebar Activity", () => {
   it("hydrates the direct target DM and switches activation without waiting for the old UI store", async () => {
     mocks.scope = "me"
     const tree = <DmSidebarSlot href="/c/me/dm-a" />
+    const stream = await renderToReadableStream(tree)
+    await stream.allReady
     const container = document.createElement("div")
-    container.innerHTML = renderToString(tree)
+    container.innerHTML = await new Response(stream).text()
     document.body.appendChild(container)
     const sidebar = container.querySelector("aside")!
     expect(sidebar).toHaveAttribute("data-active-dm", "dm-a")
@@ -102,12 +108,15 @@ describe("account-scoped DM sidebar Activity", () => {
     } finally { await act(async () => { root?.unmount() }); container.remove() }
   })
 
-  it("starts at the first Me visit, preserves real DOM and releases Effects while away", () => {
+  it("starts at the first Me visit, preserves real DOM and releases Effects while away", async () => {
     const rendered = render(<DmSidebarSlot />)
     expect(mocks.reads).not.toHaveBeenCalled()
     expect(rendered.container.querySelector("aside")).toBeNull()
     mocks.scope = "me"
     rendered.rerender(<DmSidebarSlot />)
+    await waitFor(() => {
+      expect(rendered.container.querySelector("img")).not.toBeNull()
+    })
     const image = rendered.container.querySelector("img")!
     const input = rendered.getByRole("textbox") as HTMLInputElement
     input.value = "local state"
@@ -131,9 +140,12 @@ describe("account-scoped DM sidebar Activity", () => {
     expect(mocks.subscribe).toHaveBeenCalledTimes(2)
   })
 
-  it("obeys a hidden pending checkpoint without discarding the displayed avatar", () => {
+  it("obeys a hidden pending checkpoint without discarding the displayed avatar", async () => {
     mocks.scope = "me"
     const rendered = render(<DmSidebarSlot visible />)
+    await waitFor(() => {
+      expect(rendered.container.querySelector("img")).not.toBeNull()
+    })
     const image = rendered.container.querySelector("img")!
     rendered.rerender(<DmSidebarSlot visible={false} />)
     expect(image).not.toBeVisible()
@@ -144,9 +156,12 @@ describe("account-scoped DM sidebar Activity", () => {
     expect(image).toHaveClass("opacity-100")
   })
 
-  it("discards the old subtree at the existing account-key boundary", () => {
+  it("discards the old subtree at the existing account-key boundary", async () => {
     mocks.scope = "me"
     const rendered = render(createElement(DmSidebarSlot, { key: "account-a" }))
+    await waitFor(() => {
+      expect(rendered.container.querySelector("img")).not.toBeNull()
+    })
     const image = rendered.container.querySelector("img")!
     mocks.scope = "server"
     mocks.peer = "peer-b"
@@ -156,6 +171,9 @@ describe("account-scoped DM sidebar Activity", () => {
     expect(rendered.container.querySelector("aside")).toBeNull()
     mocks.scope = "me"
     rendered.rerender(createElement(DmSidebarSlot, { key: "account-b" }))
+    await waitFor(() => {
+      expect(rendered.container.querySelector("img")).not.toBeNull()
+    })
     const replacement = rendered.container.querySelector("img")!
     expect(replacement).not.toBe(image)
     expect(replacement).toHaveAttribute("src", "/other-peer?v=2")
@@ -164,10 +182,10 @@ describe("account-scoped DM sidebar Activity", () => {
 })
 
 
-it("shows the selected Me sidebar before the committed server frame moves and keeps its original node", () => {
+it("shows the selected Me sidebar before the committed server frame moves and keeps its original node", async () => {
   mocks.scope = "server"
   const view = render(<DmSidebarSlot href="/c/me/friends" routeCommitted={false} />)
-  const input = view.getByRole("textbox") as HTMLInputElement
+  const input = await view.findByRole("textbox") as HTMLInputElement
   input.value = "Target sidebar state"
   mocks.scope = "me"
   view.rerender(<DmSidebarSlot href="/c/me/friends" routeCommitted />)
@@ -175,11 +193,11 @@ it("shows the selected Me sidebar before the committed server frame moves and ke
   expect(input).toHaveValue("Target sidebar state")
 })
 
-it("renders full-height DmSidebar on Home routes and full-height WorkThreadsSidebar on Threads routes without DMs/Threads tabs", () => {
+it("renders full-height DmSidebar on Home routes and full-height WorkThreadsSidebar on Threads routes without DMs/Threads tabs", async () => {
   mocks.scope = "me"
   const view = render(<DmSidebarSlot href="/c/me/friends" routeCommitted />)
+  expect(await view.findByTestId("dm-sidebar-mock")).toBeInTheDocument()
   expect(view.queryByRole("tab")).toBeNull()
-  expect(view.getByTestId("dm-sidebar-mock")).toBeInTheDocument()
   expect(view.queryByTestId("work-threads-sidebar")).toBeNull()
 
   view.rerender(<DmSidebarSlot href="/c/me/threads" routeCommitted />)
@@ -198,10 +216,97 @@ it("renders full-height DmSidebar on Home routes and full-height WorkThreadsSide
   expect(view.queryByRole("tab")).toBeNull()
 })
 
-it("keeps CreateBotSheet and CreateGroupDmDialog lazy-loaded off the /c shell boot bundle", () => {
-  const source = readFileSync(resolve(import.meta.dirname, "dm-sidebar-slot.tsx"), "utf8")
-  expect(source).not.toMatch(/^\s*import\s+.*create-bot-sheet/m)
-  expect(source).not.toMatch(/^\s*import\s+.*create-group-dm-dialog/m)
-  expect(source).toMatch(/dynamic\(\s*\(\)\s*=>\s*import\(["']@\/components\/community\/bots\/create-bot-sheet["']\)/)
-  expect(source).toMatch(/dynamic\(\s*\(\)\s*=>\s*import\(["']@\/components\/community\/channels\/dm\/create-group-dm-dialog["']\)/)
+it("recovers a real rejecting React.lazy MeSidebar via Try again and via navigating away and back", async () => {
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+  try {
+    let attempt = 0
+    const loaderSpy = vi.fn()
+    const loadBundle = () => {
+      attempt += 1
+      loaderSpy(attempt)
+      if (attempt === 1) {
+        return Promise.reject(new Error("ChunkLoadError: Loading chunk me-sidebar failed"))
+      }
+      return Promise.resolve({
+        MeSidebar: ({ pathname }: { pathname: string }) => (
+          <aside data-testid="recovered-me-sidebar" data-pathname={pathname}>
+            MeSidebar recovered #{attempt}
+          </aside>
+        ),
+      })
+    }
+
+    vi.resetModules()
+    vi.doMock("./community-me-routes-bundle", loadBundle)
+    const { DmSidebarSlot: FreshDmSidebarSlot } = await import("./dm-sidebar-slot")
+
+    mocks.scope = "me"
+    const view = render(
+      <div data-testid="outer-shell">
+        <nav data-testid="outer-rail" />
+        <FreshDmSidebarSlot href="/c/me/friends" routeCommitted />
+      </div>,
+    )
+    const rail = view.getByTestId("outer-rail")
+
+    await waitFor(() => {
+      expect(view.getByRole("alert")).toHaveTextContent("Couldn't load this view")
+    })
+    expect(loaderSpy).toHaveBeenCalledTimes(1)
+    expect(view.getByTestId("outer-rail")).toBe(rail)
+
+    fireEvent.click(view.getByRole("button", { name: "Try again" }))
+    await waitFor(() => {
+      expect(view.getByTestId("recovered-me-sidebar")).toHaveTextContent("MeSidebar recovered #2")
+    })
+    expect(loaderSpy).toHaveBeenCalledTimes(2)
+    expect(view.getByTestId("outer-rail")).toBe(rail)
+    view.unmount()
+
+    // Navigate away and return without clicking Try again
+    attempt = 0
+    loaderSpy.mockClear()
+    vi.resetModules()
+    vi.doMock("./community-me-routes-bundle", loadBundle)
+    const { DmSidebarSlot: FreshDmSidebarSlotNav } = await import("./dm-sidebar-slot")
+
+    mocks.scope = "me"
+    const navView = render(
+      <div data-testid="outer-shell">
+        <nav data-testid="outer-rail" />
+        <FreshDmSidebarSlotNav href="/c/me/friends" routeCommitted />
+      </div>,
+    )
+    const navRail = navView.getByTestId("outer-rail")
+
+    await waitFor(() => {
+      expect(navView.getByRole("alert")).toHaveTextContent("Couldn't load this view")
+    })
+    expect(loaderSpy).toHaveBeenCalledTimes(1)
+
+    mocks.scope = "server"
+    navView.rerender(
+      <div data-testid="outer-shell">
+        <nav data-testid="outer-rail" />
+        <FreshDmSidebarSlotNav href="/c/channels/server" routeCommitted />
+      </div>,
+    )
+
+    mocks.scope = "me"
+    navView.rerender(
+      <div data-testid="outer-shell">
+        <nav data-testid="outer-rail" />
+        <FreshDmSidebarSlotNav href="/c/me/friends" routeCommitted />
+      </div>,
+    )
+    await waitFor(() => {
+      expect(navView.getByTestId("recovered-me-sidebar")).toHaveTextContent("MeSidebar recovered #2")
+    })
+    expect(loaderSpy).toHaveBeenCalledTimes(2)
+    expect(navView.getByTestId("outer-rail")).toBe(navRail)
+    navView.unmount()
+  } finally {
+    vi.doUnmock("./community-me-routes-bundle")
+    consoleError.mockRestore()
+  }
 })

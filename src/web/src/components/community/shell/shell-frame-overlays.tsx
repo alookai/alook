@@ -1,40 +1,34 @@
 "use client"
 
 import { useId, useState, type ReactNode } from "react"
-import dynamic from "next/dynamic"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { QuickSwitcherDialog } from "./quick-switcher-dialog"
 import { LazyOpenArtifactSheet as OpenArtifactSheet } from "../messages/media/open-artifact-lazy"
+import { LazyProfileCard as ProfileCard } from "../social/profile-card-lazy"
 import type { useShellProfileController } from "./user-bar/use-shell-profile-controller"
 import type { ResolvedThemeScope } from "@/lib/theme/pack-contract"
 import { ThemeScopeProvider } from "@/lib/theme/theme-scope"
 
-const UserSettings = dynamic(
-  () => import("../settings/user-settings").then((m) => m.UserSettings),
-  { loading: () => null },
-)
-const ProfileCard = dynamic(
-  () => import("../social/profile-card").then((m) => m.ProfileCard),
-  { loading: () => null },
-)
-const ImageLightbox = dynamic(
-  () => import("../messages/media/image-lightbox").then((m) => m.ImageLightbox),
-  { loading: () => null },
-)
-const AttachmentPreviewSheet = dynamic(
-  () => import("../messages/media/attachment-preview-sheet").then((m) => m.AttachmentPreviewSheet),
-  { loading: () => null },
-)
-const ForwardedMessagesSheet = dynamic(
-  () => import("../messages/forwarded-messages-sheet").then((m) => m.ForwardedMessagesSheet),
-  { loading: () => null },
-)
-const ImageCropDialog = dynamic(
-  () => import("../image-crop-dialog").then((m) => m.ImageCropDialog),
-  { loading: () => null },
-)
+const loadShellOverlaysBundle = () => import("./shell-overlays-bundle")
+
+const UserSettings = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((m) => m.UserSettings),
+).Component
+const ImageLightbox = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((m) => m.ImageLightbox),
+).Component
+const AttachmentPreviewSheet = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((m) => m.AttachmentPreviewSheet),
+).Component
+const ForwardedMessagesSheet = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((m) => m.ForwardedMessagesSheet),
+).Component
+const ImageCropDialog = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((m) => m.ImageCropDialog),
+).Component
 
 type ProfileController = ReturnType<typeof useShellProfileController>
 
