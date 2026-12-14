@@ -18,7 +18,7 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 
 const OVERSCAN = 8
-export const FORUM_LIST_SPACING_CLASS = "p-0"
+const FORUM_LIST_SPACING_CLASS = "p-0"
 type Props = {
   forumChannelId?: string
   tag?: string

@@ -14,6 +14,37 @@ type Pending = { runtimeId: string; expiresAt: number; completed?: boolean; obse
 type Cached = { observedAt: number; catalogFingerprint: string }
 const resultKey = (requestId: string) => RESULT_PREFIX + requestId
 
+const waitersByStorage = new WeakMap<object, Map<string, Set<() => void>>>()
+
+function registerWaiter(storage: object, requestId: string, wake: () => void): () => void {
+  let byRequest = waitersByStorage.get(storage)
+  if (!byRequest) {
+    byRequest = new Map()
+    waitersByStorage.set(storage, byRequest)
+  }
+  let set = byRequest.get(requestId)
+  if (!set) {
+    set = new Set()
+    byRequest.set(requestId, set)
+  }
+  set.add(wake)
+  return () => {
+    set.delete(wake)
+    if (set.size === 0) byRequest.delete(requestId)
+  }
+}
+
+function notifyWaiters(storage: object, requestId: string): void {
+  const byRequest = waitersByStorage.get(storage)
+  const set = byRequest?.get(requestId)
+  if (!set || set.size === 0) return
+  const callbacks = [...set]
+  byRequest!.delete(requestId)
+  setTimeout(() => {
+    for (const wake of callbacks) wake()
+  }, 0)
+}
+
 export async function waitForModelDiscovery(
   context: WsDurableContext,
   command: RuntimeModelDiscoveryRequest,
@@ -43,15 +74,31 @@ export async function waitForModelDiscovery(
   try {
     const receipt = dispatch()
     if (receipt.sent === 0) return receipt
-    while (Date.now() < now + WAIT_MS) {
-      const pending = await storage.get<Pending>(key)
-      if (!pending) break
-      if (pending.completed) {
-        const bytes = await storage.get<Uint8Array>(resultKey(command.requestId))
-        if (bytes === undefined) throw new Error("Model discovery result unavailable")
-        return { ...receipt, cached: false, observedAt: new Date(pending.observedAt!).toISOString(), result: JSON.parse(new TextDecoder().decode(bytes)) as RuntimeModelDiscoveryResult }
+    const deadline = now + WAIT_MS
+    while (true) {
+      let wakeResolve: (() => void) | undefined
+      const notified = new Promise<void>((resolve) => { wakeResolve = resolve })
+      const unregister = registerWaiter(storage, command.requestId, () => wakeResolve?.())
+      try {
+        const pending = await storage.get<Pending>(key)
+        if (!pending) break
+        if (pending.completed) {
+          const bytes = await storage.get<Uint8Array>(resultKey(command.requestId))
+          if (bytes === undefined) throw new Error("Model discovery result unavailable")
+          return { ...receipt, cached: false, observedAt: new Date(pending.observedAt!).toISOString(), result: JSON.parse(new TextDecoder().decode(bytes)) as RuntimeModelDiscoveryResult }
+        }
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) break
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, remaining)
+          void notified.then(() => {
+            clearTimeout(timer)
+            resolve()
+          })
+        })
+      } finally {
+        unregister()
       }
-      await new Promise((resolve) => setTimeout(resolve, 250))
     }
     return { ...receipt, result: { status: "error" as const, code: "MODEL_DISCOVERY_TIMEOUT", message: "Model discovery timed out" } }
   } finally {
@@ -80,6 +127,7 @@ export async function completeModelDiscoveryWait(
     bytes = encoder.encode(JSON.stringify(saved))
   }
   const catalogFingerprint = saved.status === "complete" ? await fingerprintRuntimeModelCatalog(saved.catalog) : undefined
+  let completed = false
   await storage.transaction(async (txn) => {
     const pending = await txn.get<Pending>(key)
     if (!pending || pending.runtimeId !== runtimeId || pending.expiresAt <= Date.now() || pending.completed) return
@@ -100,5 +148,7 @@ export async function completeModelDiscoveryWait(
       await txn.put<Cached>(CACHE_PREFIX + runtimeId, { catalogFingerprint, observedAt })
     }
     await txn.put<Pending>(key, { ...pending, completed: true, observedAt })
+    completed = true
   })
+  if (completed) notifyWaiters(storage, requestId)
 }

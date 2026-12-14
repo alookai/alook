@@ -22,6 +22,7 @@ import {
 } from "../server/contract.js";
 import { formatLocalUnreadPrompt } from "./prompt.js";
 import {
+  canSteerEntry,
   flushCloneEntry,
   type ActiveCloneEntry,
   type CloneEventHost,
@@ -112,7 +113,7 @@ const DEFAULT_MAX_CONSECUTIVE_SEND_FAILURES = 3;
 const DEFAULT_CLONE_IDLE_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_CLONE_INACTIVITY_DELETE_MS = 6 * 60 * 60_000;
 const DEFAULT_CLONE_MAX_LIFETIME_MS = 72 * 60 * 60_000;
-const DEFAULT_CLONE_STUCK_TURN_TIMEOUT_MS = 10 * 60_000;
+const DEFAULT_CLONE_STUCK_TURN_TIMEOUT_MS = 60 * 60_000;
 
 function entryKey(agentId: string, handle: string): string {
   return `${agentId}::${normalizeHandle(handle).toLowerCase()}`;
@@ -282,12 +283,12 @@ export class LocalCloneRuntime {
       await this.deleteClone(agentId, handle);
     } catch (err) {
       if (err instanceof LocalClonesError && err.code === "clone_not_found") return;
-      return;
+      this.opts.onError?.(agentId, handle, err);
     }
     if (this.closing || (this.clearEpochs.get(agentId) ?? 0) !== epoch) return;
     const main = this.opts.resolveMainAgent(agentId);
     if (!main) return;
-    this.store.appendSystemNotice(agentId, main.handle, null, reasonText);
+    this.store.appendCloneNotice(agentId, handle, main.handle, null, reasonText);
     this.wakeMainBot(agentId, main.handle);
   }
 
@@ -621,7 +622,7 @@ export class LocalCloneRuntime {
       }
     }
     entry.dirty = true;
-    if (!entry.busy) {
+    if (!entry.busy || (canSteerEntry(entry) && !entry.steeringInFlight)) {
       void flushCloneEntry(this.eventHost, entry);
     }
   }

@@ -1,7 +1,7 @@
 import { UnresolvedMainSkeleton } from "../shell/unresolved-main-skeleton"
 import { ChannelHeaderSkeleton } from "./channel-header"
 import { MessageListSkeleton } from "@/components/community/messages/list/message-list-view"
-import { ForumViewSkeleton } from "./forum/forum-view"
+import { ForumViewSkeleton } from "./forum/forum-view-skeleton"
 import { ComposerSkeleton } from "../messages/composer/composer"
 import { tid } from "@/lib/community/testids"
 

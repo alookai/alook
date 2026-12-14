@@ -61,11 +61,15 @@ function parsedMentions(content: string): MentionNode[] {
   return mentions
 }
 
+const DISCRIMINATOR_CANDIDATE_RE = /#\d{4}/
+
 export function detectChatMentionType(content: string): MentionType | undefined {
+  if (!content.includes("@everyone")) return undefined
   return parsedMentions(content).some((node) => node.everyone) ? "everyone" : undefined
 }
 
 export function extractChatMentionHandles(content: string): Array<{ name: string; discriminator: string }> {
+  if (!content.includes("@") || !DISCRIMINATOR_CANDIDATE_RE.test(content)) return []
   const seen = new Set<string>()
   const handles: Array<{ name: string; discriminator: string }> = []
   for (const node of parsedMentions(content)) {
@@ -81,6 +85,7 @@ export function extractChatMentionHandles(content: string): Array<{ name: string
 }
 
 export function extractChatMentionedUserIds(content: string, candidates: MentionCandidate[]): string[] {
+  if (candidates.length === 0 || !content.includes("@") || !DISCRIMINATOR_CANDIDATE_RE.test(content)) return []
   const byHandle = new Map<string, string>()
   for (const candidate of candidates) {
     if (!candidate.name || !candidate.discriminator) continue

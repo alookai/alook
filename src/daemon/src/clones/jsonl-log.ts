@@ -29,7 +29,7 @@ function isLocalMentionEnd(suffix: string, allowHashSuffix: boolean): boolean {
 }
 
 export function normalizeHandle(raw: string): string {
-  return raw.trim().replace(/^@+/, "");
+  return raw.trim().replace(/^@+/, "").trim();
 }
 
 export function sanitizeAgentId(agentId: string): string {
@@ -142,6 +142,7 @@ export interface StoredLocalMessage {
   threadSeq: number | null;
   sender: string;
   senderRole?: "main" | "clone" | "system";
+  mainOnly?: true;
   text: string;
   replyTo?: { seq: string; sender: string };
   time: string;
@@ -152,6 +153,7 @@ export interface MsgIndexEntry {
   threadSeq: number | null;
   senderLower: string;
   senderRole: "main" | "clone" | "system";
+  mainOnly?: true;
   offset: number;
   length: number;
 }
@@ -222,6 +224,7 @@ export function loadJsonlIndex(
               threadSeq,
               senderLower,
               senderRole,
+              ...(parsed.mainOnly ? { mainOnly: true as const } : {}),
               offset,
               length: lineBytes.length,
             });
@@ -291,6 +294,7 @@ export function appendJsonlRecord(
       threadSeq: record.threadSeq,
       senderLower: senderRole === "system" ? "@system" : senderNorm.toLowerCase(),
       senderRole,
+      ...(record.mainOnly ? { mainOnly: true as const } : {}),
       offset: currentFileSize,
       length: lineBuf.length - 1,
     },
@@ -343,6 +347,7 @@ export function compactJsonlFile(
       threadSeq: msg.threadSeq ?? null,
       senderLower: senderRole === "system" ? "@system" : senderNorm.toLowerCase(),
       senderRole,
+      ...(msg.mainOnly ? { mainOnly: true as const } : {}),
       offset,
       length: buf.length - 1, // exclude trailing '\n'
     });

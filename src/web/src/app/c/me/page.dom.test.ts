@@ -89,12 +89,14 @@ describe("MeListPage", () => {
     expect(rendered.container).toBeEmptyDOMElement()
   })
 
-  it("keeps desktop on the canonical root while onboarding is active", () => {
+  it("redirects desktop to /c/me/machines while onboarding is active instead of rendering a blank root", () => {
     mocks.breakpoint = "desktop"
+    mocks.lastLeaf = "dm-last"
     mocks.onboarding = { status: "active", stage: "harness" }
-    const rendered = renderPage()
-    expect(mocks.replace).not.toHaveBeenCalled()
-    expect(rendered.container).toBeEmptyDOMElement()
+    renderPage()
+    expect(mocks.replace).toHaveBeenCalledTimes(1)
+    expect(mocks.replace).toHaveBeenCalledWith("/c/me/machines")
+    expect(screen.getByTestId("pending-frame")).toHaveAttribute("data-href", "/c/me/machines")
   })
   it("does not overwrite onboarding started by an earlier sibling effect", () => {
     mocks.breakpoint = "desktop"

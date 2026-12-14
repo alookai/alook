@@ -234,7 +234,6 @@ describe("local canonical checks", () => {
       rmSync(join(fixture.root, webFile), { force: true })
       rmSync(join(fixture.root, "src/web/.oxlintrc.json"), { force: true })
       rmSync(join(fixture.root, "src/web/eslint.config.mjs"), { force: true })
-
       const fullFastCmds = localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
         fast: true,
         changes: [{ status: "M", path: ciScriptTest }],

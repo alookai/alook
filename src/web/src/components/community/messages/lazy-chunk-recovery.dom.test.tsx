@@ -1,0 +1,256 @@
+import { useState } from "react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { fireEvent, render, waitFor, within } from "@/test/react-dom-harness"
+import { useChannelTree } from "../channels/sidebar/use-channel-tree"
+
+afterEach(() => {
+  vi.doUnmock("./media/markdown-block-sheets-bundle")
+  vi.doUnmock("./message-rich-blocks-bundle")
+  vi.doUnmock("../shell/shell-overlays-bundle")
+  vi.doUnmock("../shell/community-me-routes-bundle")
+  vi.resetModules()
+})
+
+describe("Community lazy chunk transient rejection recovery", () => {
+  it("closes LazyMessageContextSheet cleanly on transient chunk rejection, retries on next open, and retains mount for close animation once loaded", async () => {
+    let attempts = 0
+    vi.doMock("../shell/shell-overlays-bundle", () => {
+      attempts += 1
+      if (attempts === 1) {
+        return Promise.reject(new Error("transient overlay chunk failure"))
+      }
+      return Promise.resolve({
+        MessageContextSheet: ({ open }: { open: boolean }) => (
+          <div data-testid="mock-context-sheet" data-open={String(open)} />
+        ),
+      })
+    })
+
+    const { LazyMessageContextSheet } = await import("./message-context-sheet-lazy")
+
+    function Host() {
+      const [open, setOpen] = useState(false)
+      return (
+        <div>
+          <button type="button" onClick={() => setOpen(true)}>Open context</button>
+          <button type="button" onClick={() => setOpen(false)}>Close context</button>
+          <span data-testid="host-open">{String(open)}</span>
+          <LazyMessageContextSheet
+            open={open}
+            onOpenChange={setOpen}
+            channelId="c1"
+            targetSeq={1}
+            onOpenProfile={vi.fn()}
+          />
+        </div>
+      )
+    }
+
+    const view = render(<Host />)
+    expect(attempts).toBe(0)
+
+    fireEvent.click(view.getByRole("button", { name: "Open context" }))
+    await waitFor(() => {
+      expect(attempts).toBe(1)
+      expect(view.getByTestId("host-open")).toHaveTextContent("false")
+    })
+    expect(view.queryByTestId("mock-context-sheet")).toBeNull()
+
+    fireEvent.click(view.getByRole("button", { name: "Open context" }))
+    await waitFor(() => {
+      expect(view.getByTestId("mock-context-sheet")).toHaveAttribute("data-open", "true")
+    })
+    expect(attempts).toBe(2)
+
+    fireEvent.click(view.getByRole("button", { name: "Close context" }))
+    expect(view.getByTestId("mock-context-sheet")).toHaveAttribute("data-open", "false")
+  })
+
+  it("recovers LazyCodeBlockSheet and LazyTableBlockSheet on next open after transient chunk rejection", async () => {
+    let attempts = 0
+    vi.doMock("./media/markdown-block-sheets-bundle", () => {
+      attempts += 1
+      if (attempts <= 2) {
+        return Promise.reject(new Error("transient sheet failure"))
+      }
+      return Promise.resolve({
+        CodeBlockSheet: ({ open }: { open: boolean }) => (
+          <div data-testid="mock-code-sheet" data-open={String(open)} />
+        ),
+        TableBlockSheet: ({ open }: { open: boolean }) => (
+          <div data-testid="mock-table-sheet" data-open={String(open)} />
+        ),
+      })
+    })
+
+    const { LazyCodeBlockSheet, LazyTableBlockSheet } = await import("./media/markdown-block-sheets-lazy")
+
+    function Host() {
+      const [codeOpen, setCodeOpen] = useState(false)
+      const [tableOpen, setTableOpen] = useState(false)
+      return (
+        <div>
+          <button type="button" onClick={() => setCodeOpen(true)}>Open code</button>
+          <button type="button" onClick={() => setTableOpen(true)}>Open table</button>
+          <span data-testid="code-open">{String(codeOpen)}</span>
+          <span data-testid="table-open">{String(tableOpen)}</span>
+          <LazyCodeBlockSheet open={codeOpen} onOpenChange={setCodeOpen} code="const x = 1" />
+          <LazyTableBlockSheet open={tableOpen} onOpenChange={setTableOpen}>
+            <tbody><tr><td>Cell</td></tr></tbody>
+          </LazyTableBlockSheet>
+        </div>
+      )
+    }
+
+    const view = render(<Host />)
+    fireEvent.click(view.getByRole("button", { name: "Open code" }))
+    await waitFor(() => {
+      expect(view.getByTestId("code-open")).toHaveTextContent("false")
+    })
+    fireEvent.click(view.getByRole("button", { name: "Open table" }))
+    await waitFor(() => {
+      expect(view.getByTestId("table-open")).toHaveTextContent("false")
+    })
+    expect(view.queryByTestId("mock-code-sheet")).toBeNull()
+    expect(view.queryByTestId("mock-table-sheet")).toBeNull()
+
+    fireEvent.click(view.getByRole("button", { name: "Open code" }))
+    await waitFor(() => {
+      expect(view.getByTestId("mock-code-sheet")).toHaveAttribute("data-open", "true")
+    })
+    fireEvent.click(view.getByRole("button", { name: "Open table" }))
+    await waitFor(() => {
+      expect(view.getByTestId("mock-table-sheet")).toHaveAttribute("data-open", "true")
+    })
+  })
+
+  it("recovers ChannelSidebar InviteDialog and CreateChannelDialog after transient chunk rejections", async () => {
+    let attempts = 0
+    vi.doMock("../shell/community-me-routes-bundle", () => ({}))
+    vi.doMock("../shell/shell-overlays-bundle", () => {
+      attempts += 1
+      if (attempts <= 2) {
+        return Promise.reject(new Error("transient sidebar dialog failure"))
+      }
+      return Promise.resolve({
+        InviteDialog: ({ open }: { open: boolean }) => (
+          <div data-testid="mock-invite-dialog" data-open={String(open)} />
+        ),
+        CreateChannelDialog: () => (
+          <div data-testid="mock-create-channel-dialog" />
+        ),
+      })
+    })
+
+    const { ChannelSidebar } = await import("../channels/sidebar/channel-sidebar")
+
+    function Host() {
+      const [inviteOpen, setInviteOpen] = useState(false)
+      const tree = useChannelTree([
+        { id: "cat_1", name: "Group", channels: [{ id: "ch_1", name: "general", active: true, unread: false, type: "text" }] },
+      ])
+      return (
+        <div>
+          <span data-testid="invite-open">{String(inviteOpen)}</span>
+          <ChannelSidebar
+            tree={tree}
+            serverId="srv_1"
+            serverName="Studio"
+            activeChannel="ch_1"
+            setActiveChannel={vi.fn()}
+            isAdmin
+            canInvite
+            invitePopoverOpen={inviteOpen}
+            onInvitePopoverOpenChange={setInviteOpen}
+            onCreateChannel={async () => "ch_new"}
+          />
+        </div>
+      )
+    }
+
+    const view = render(<Host />)
+    fireEvent.click(view.getByRole("button", { name: "Invite to server" }))
+    await waitFor(() => {
+      expect(attempts).toBe(1)
+      expect(view.getByTestId("invite-open")).toHaveTextContent("false")
+    })
+    expect(view.queryByTestId("mock-invite-dialog")).toBeNull()
+
+    fireEvent.click(view.getByRole("button", { name: "Create channel in Group" }))
+    await waitFor(() => {
+      expect(attempts).toBe(2)
+    })
+    expect(view.queryByTestId("mock-create-channel-dialog")).toBeNull()
+
+    fireEvent.click(view.getByRole("button", { name: "Invite to server" }))
+    await waitFor(() => {
+      expect(view.getByTestId("mock-invite-dialog")).toHaveAttribute("data-open", "true")
+    })
+
+    fireEvent.click(view.getByRole("button", { name: "Create channel in Group" }))
+    await waitFor(() => {
+      expect(view.getByTestId("mock-create-channel-dialog")).toBeInTheDocument()
+    })
+  })
+
+  it("renders inline retry UI for LazyWorkTurnBlocks and LazyBotTriggerRequestCard on transient rejection and recovers on retry", async () => {
+    let attempts = 0
+    vi.doMock("./message-rich-blocks-bundle", () => {
+      attempts += 1
+      if (attempts <= 2) {
+        return Promise.reject(new Error("transient rich block failure"))
+      }
+      return Promise.resolve({
+        WorkTurnBlocks: ({ messageId }: { messageId: string }) => (
+          <div data-testid="mock-work-turn">{messageId}</div>
+        ),
+        BotTriggerRequestCard: ({ messageId }: { messageId: string }) => (
+          <div data-testid="mock-trigger-card">{messageId}</div>
+        ),
+      })
+    })
+
+    const { LazyWorkTurnBlocks, LazyBotTriggerRequestCard } = await import("./message-rich-blocks-lazy")
+
+    const workView = render(<LazyWorkTurnBlocks messageId="msg_work" blocks={[]} />)
+    const workScope = within(workView.container)
+    await waitFor(() => {
+      expect(workScope.getByRole("alert")).toHaveTextContent("Couldn't load work turn.")
+    })
+
+    const triggerView = render(
+      <LazyBotTriggerRequestCard
+        request={{ requestId: "req_1" } as never}
+        messageId="msg_trigger"
+      />,
+    )
+    const triggerScope = within(triggerView.container)
+    await waitFor(() => {
+      expect(triggerScope.getByRole("alert")).toHaveTextContent("Couldn't load trigger request.")
+    })
+
+    fireEvent.click(workScope.getByRole("button", { name: "Try again" }))
+    await waitFor(() => {
+      expect(workScope.getByTestId("mock-work-turn")).toHaveTextContent("msg_work")
+    })
+
+    fireEvent.click(triggerScope.getByRole("button", { name: "Try again" }))
+    await waitFor(() => {
+      expect(triggerScope.getByTestId("mock-trigger-card")).toHaveTextContent("msg_trigger")
+    })
+  })
+
+  it("swallows preload helper rejections without leaking unhandled promise rejections", async () => {
+    vi.doMock("../shell/shell-overlays-bundle", () => Promise.reject(new Error("offline")))
+    vi.doMock("./media/markdown-block-sheets-bundle", () => Promise.reject(new Error("offline")))
+    vi.doMock("./message-rich-blocks-bundle", () => Promise.reject(new Error("offline")))
+
+    const { preloadMarkdownBlockSheets } = await import("./media/markdown-block-sheets-lazy")
+    const { preloadMessageContextSheet } = await import("./message-context-sheet-lazy")
+    const { preloadMessageRichBlocks } = await import("./message-rich-blocks-lazy")
+
+    await expect(preloadMarkdownBlockSheets()).resolves.toBeUndefined()
+    await expect(preloadMessageContextSheet()).resolves.toBeUndefined()
+    await expect(preloadMessageRichBlocks()).resolves.toBeUndefined()
+  })
+})

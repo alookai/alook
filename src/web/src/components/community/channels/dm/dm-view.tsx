@@ -32,7 +32,7 @@ import { useGroupDmView } from "@/components/community/channels/dm/use-group-dm-
 import { GroupDmInviteDialog } from "@/components/community/channels/dm/create-group-dm-dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
-import { MessageContextSheet } from "@/components/community/messages/message-context-sheet"
+import { LazyMessageContextSheet as MessageContextSheet } from "@/components/community/messages/message-context-sheet-lazy"
 import { MessagePaneNavigationProvider } from "@/components/community/messages/message-pane-navigation"
 import {
   Composer,

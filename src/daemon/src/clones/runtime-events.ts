@@ -24,6 +24,9 @@ export interface ActiveCloneEntry {
   sessionEstablished: boolean;
   unsubscribe: () => void;
   busy: boolean;
+  steeringInFlight: boolean;
+  steerReturnedWhileInFlight: boolean;
+  committedSteerReverts: Array<() => void>;
   workingReported: boolean;
   workingSince: string | null;
   turnStartedForCurrentSend: boolean;
@@ -57,6 +60,13 @@ export interface CloneEventHost {
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
 }
 
+export function canSteerEntry(entry: ActiveCloneEntry): boolean {
+  return entry.busy
+    && entry.turnStartedForCurrentSend
+    && !entry.stopping
+    && entry.session.midTurnDelivery === "steer";
+}
+
 export function clearEntryTimers(entry: ActiveCloneEntry): void {
   if (entry.retryTimer) { clearTimeout(entry.retryTimer); entry.retryTimer = null; }
   if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
@@ -74,6 +84,13 @@ export function armEntryIdleTimer(host: CloneEventHost, entry: ActiveCloneEntry)
   entry.idleTimer.unref?.();
 }
 
+function formatWatchdogTimeout(ms: number): string {
+  if (ms % 3_600_000 === 0) return `${ms / 3_600_000}h`;
+  if (ms % 60_000 === 0) return `${ms / 60_000}m`;
+  if (ms % 1_000 === 0) return `${ms / 1_000}s`;
+  return `${ms}ms`;
+}
+
 export function armEntryStuckTurnTimer(host: CloneEventHost, entry: ActiveCloneEntry): void {
   if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
   if (host.stuckTurnTimeoutMs <= 0 || entry.stopping) return;
@@ -83,7 +100,7 @@ export function armEntryStuckTurnTimer(host: CloneEventHost, entry: ActiveCloneE
     void host.terminateCloneWithNotice(
       entry.agentId,
       entry.handle,
-      `Local clone @${entry.handle} timed out during a turn and was stopped.`,
+      `Local clone @${entry.handle} timed out during a turn after ${formatWatchdogTimeout(host.stuckTurnTimeoutMs)} and was stopped.`,
     );
   }, host.stuckTurnTimeoutMs);
   entry.stuckTurnTimer.unref?.();
@@ -180,10 +197,25 @@ export function handleCloneSessionEvent(
         commitPendingDelivery(entry);
       }
       armEntryStuckTurnTimer(host, entry);
+      if (entry.dirty && canSteerEntry(entry) && !entry.steeringInFlight) {
+        void flushCloneEntry(host, entry);
+      }
       return;
     }
     case "turn_activity": {
       if (entry.busy) armEntryStuckTurnTimer(host, entry);
+      return;
+    }
+    case "steer_returned": {
+      if (entry.steeringInFlight) {
+        entry.steerReturnedWhileInFlight = true;
+      } else {
+        entry.committedSteerReverts.pop()?.();
+      }
+      entry.dirty = true;
+      if (!entry.busy && !entry.steeringInFlight) {
+        void flushCloneEntry(host, entry);
+      }
       return;
     }
     case "turn_completed": {
@@ -194,7 +226,7 @@ export function handleCloneSessionEvent(
       commitPendingDelivery(entry);
       entry.busy = false;
       entry.turnStartedForCurrentSend = false;
-      if (entry.dirty) {
+      if (entry.dirty && !entry.steeringInFlight) {
         void flushCloneEntry(host, entry);
       }
       if (!entry.busy) {
@@ -239,8 +271,9 @@ export function handleCloneSessionEvent(
       if (!host.isClosing()) {
         const mainHandle = host.resolveMainHandle(entry.agentId);
         if (mainHandle) {
-          host.store.appendSystemNotice(
+          host.store.appendCloneNotice(
             entry.agentId,
+            entry.handle,
             mainHandle,
             null,
             `Local clone @${entry.handle} hit a mid-turn error (${event.reason}) and is now idle.`,
@@ -278,7 +311,48 @@ export function handleCloneSessionEvent(
 }
 
 export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEntry): Promise<void> {
-  if (entry.stopping || entry.busy) return;
+  if (entry.stopping) return;
+  if (entry.busy) {
+    if (!canSteerEntry(entry) || entry.steeringInFlight) return;
+    const pulled = host.store.issueUnreadBatch(entry.agentId, entry.handle, { isMain: false, max: 20 });
+    if (pulled.messages.length === 0) {
+      entry.dirty = false;
+      return;
+    }
+    const gen = entry.flushGen;
+    let steerRefused = false;
+    entry.steeringInFlight = true;
+    entry.steerReturnedWhileInFlight = false;
+    entry.dirty = pulled.hasMore;
+    const text = formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId);
+    try {
+      const outcome = await entry.session.send({ text, steer: true });
+      if (entry.stopping || entry.flushGen !== gen) return;
+      if (entry.steerReturnedWhileInFlight || (outcome && outcome.delivered === false)) {
+        steerRefused = true;
+        entry.dirty = true;
+        return;
+      }
+      pulled.commitDelivery();
+      entry.committedSteerReverts.push(pulled.revertDelivery);
+      if (entry.committedSteerReverts.length > 64) entry.committedSteerReverts.shift();
+      if (entry.busy) armEntryStuckTurnTimer(host, entry);
+    } catch (err) {
+      if (entry.stopping || entry.flushGen !== gen) return;
+      steerRefused = true;
+      entry.dirty = true;
+      host.onError?.(entry.agentId, entry.handle, err);
+    } finally {
+      entry.steeringInFlight = false;
+      entry.steerReturnedWhileInFlight = false;
+      if (!entry.stopping && entry.dirty) {
+        if (!entry.busy || (!steerRefused && canSteerEntry(entry))) {
+          void flushCloneEntry(host, entry);
+        }
+      }
+    }
+    return;
+  }
   if (entry.retryTimer) { clearTimeout(entry.retryTimer); entry.retryTimer = null; }
   if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
 

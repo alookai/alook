@@ -194,3 +194,17 @@ it("returns an explicit bounded error for an oversized result and does not cache
   expect(await waiting).toMatchObject({ result: { status: "error", code: "MODEL_DISCOVERY_RESULT_TOO_LARGE" } })
   expect(f.store.size).toBe(0)
 })
+
+it("wakes in-memory without 250ms storage.get polling ticks across long waits", async () => {
+  const f = fixture()
+  const getSpy = vi.spyOn((f.context as any).ctx.storage, "get")
+  const waiting = waitForModelDiscovery(f.context, command, f.dispatch)
+  await vi.advanceTimersByTimeAsync(10_000)
+  // Zero 250ms polling ticks during 10s wait (only the single initial pending check ran).
+  expect(getSpy).toHaveBeenCalledTimes(1)
+  await completeModelDiscoveryWait(f.context, command.requestId, command.runtimeId, result)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(await waiting).toMatchObject({ sent: 1, unsupported: 0, cached: false, result })
+  // Only 1 initial check + 1 completeModelDiscoveryWait precheck + 1 post-wake pending read + 1 result read.
+  expect(getSpy).toHaveBeenCalledTimes(4)
+})

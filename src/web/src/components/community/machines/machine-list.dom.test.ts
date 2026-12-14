@@ -28,9 +28,8 @@ const mocks = vi.hoisted(() => ({
   retryMachines: vi.fn(),
   capacity: { current: { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 0, onlineCount: 0 } },
   machines: { current: [] as unknown[] },
-  onboardingState: { current: "done" as unknown },
-  guideMotion: vi.fn(),
-  startOnboarding: vi.fn(),
+  onboardingState: { current: null as unknown },
+  onboardingMountCount: { current: 0 },
 }))
 
 vi.mock("sonner", () => ({
@@ -91,15 +90,12 @@ vi.mock("@/components/ui/card", () => ({ Card: () => null }))
 vi.mock("@/components/ui/skeleton", () => ({
   Skeleton: (props: Record<string, unknown>) => React.createElement("skeleton-row", props),
 }))
-vi.mock("@/components/avatar", () => ({ GeneratedAvatar: () => null }))
-vi.mock("./guide-me-avatar-motion", () => ({
-  GuideMeAvatarMotion: (props: { intro: boolean; onIntroComplete: () => void; seed: string }) => {
-    mocks.guideMotion(props)
-    return React.createElement("button", {
-      "data-guide-avatar-motion": "true",
-      "data-intro": String(props.intro),
-      onClick: props.onIntroComplete,
-    })
+vi.mock("@/components/community/onboarding/community-onboarding-form", () => ({
+  CommunityOnboardingForm: ({ dismissible }: { dismissible?: boolean }) => {
+    React.useEffect(() => {
+      mocks.onboardingMountCount.current += 1
+    }, [])
+    return React.createElement("section", { "data-testid": "onboarding-surface", "data-dismissible": String(Boolean(dismissible)) }, "Connect your first computer")
   },
 }))
 vi.mock("./machine-card", () => ({
@@ -116,7 +112,6 @@ vi.mock("./machine-refresh-dialog", () => ({
     React.createElement("button", { onClick: () => onConfirm(machine) }, "Confirm refresh")) : null,
 }))
 vi.mock("./pair-machine-sheet", () => ({ PairMachineSheet: ({ open, onLimitReached }: { open: boolean; onLimitReached: () => void }) => open ? React.createElement("button", { "data-testid": "test-pair-sheet", onClick: onLimitReached }, "Simulate server limit") : null }))
-vi.mock("@/components/community/onboarding-tiles/connect-tile", () => ({ ConnectTile: () => null }))
 vi.mock("@/hooks/community/use-machines", async (importOriginal) => ({ ...await importOriginal<typeof import("@/hooks/community/use-machines")>(),
   machinesQueryFn: mocks.query,
   useMachines: () => ({ machines: mocks.machines.current, isLoading: mocks.machinesLoading.current, isPending: mocks.machinesLoading.current, isError: mocks.machinesError.current, isFetching: false, capacityPending: mocks.capacityPending.current, refetch: mocks.retryMachines, data: mocks.machinesError.current ? undefined : { machineCapacity: mocks.capacityPending.current ? undefined : mocks.capacity.current } }),
@@ -126,7 +121,6 @@ vi.mock("@/stores/community", async (importOriginal) => ({ ...await importOrigin
   useUiHandlers: () => ({ goBackMobile: mocks.goBackMobile }),
 }))
 vi.mock("@/lib/community-onboarding", () => ({
-  startCommunityOnboarding: mocks.startOnboarding,
   useCommunityOnboarding: () => mocks.onboardingState.current,
 }))
 vi.mock("@/lib/api/config", () => ({
@@ -213,7 +207,6 @@ describe("machine daemon update UI", () => {
     mocks.toastSuccess.mockReset()
     mocks.toastError.mockReset()
     mocks.fetchLatestDaemonVersion.mockReset()
-    mocks.startOnboarding.mockReset()
     mocks.fetchLatestDaemonVersion.mockResolvedValue({
       version: "0.1.8",
       package: "@alook/daemon",
@@ -222,7 +215,8 @@ describe("machine daemon update UI", () => {
     mocks.machinesLoading.current = false
     mocks.machinesError.current = false
     mocks.machines.current = []
-    mocks.onboardingState.current = "done"
+    mocks.onboardingState.current = null
+    mocks.onboardingMountCount.current = 0
   })
 
   it("publishes a pending View plan click through the latest navigation owner", () => {
@@ -352,7 +346,7 @@ describe("machine daemon update UI", () => {
   it("shows Retry when the list is unknown rather than claiming no machines exist", () => {
     mocks.machinesError.current = true
     const view = render(React.createElement(MachineList))
-    expect(view.container.textContent).not.toContain("No machines yet")
+    expect(view.container.textContent).not.toContain("Connect your first computer")
     fireEvent.click(view.getByRole("button", { name: "Retry" }))
     expect(mocks.retryMachines).toHaveBeenCalledOnce()
   })
@@ -371,6 +365,8 @@ describe("machine daemon update UI", () => {
   })
 
   it("waits for the initial allowance before the Connect action becomes available", () => {
+    mocks.machines.current = [machine()]
+    mocks.capacity.current = { plan: { id: "house", displayName: "House" }, isFounder: false, limit: 2, ownedCount: 1, onlineCount: 1 }
     mocks.capacityPending.current = true
     const view = render(React.createElement(MachineList))
     const action = view.getByRole("button", { name: "Connect a machine" })
@@ -386,7 +382,8 @@ describe("machine daemon update UI", () => {
   })
 
   it("opens pairing when there is room", () => {
-    mocks.machines.current = []
+    mocks.machines.current = [machine()]
+    mocks.capacity.current = { plan: { id: "house", displayName: "House" }, isFounder: false, limit: 2, ownedCount: 1, onlineCount: 1 }
     const view = render(React.createElement(MachineList))
     fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
     expect(view.getByTestId("test-pair-sheet")).toBeInTheDocument()
@@ -394,6 +391,8 @@ describe("machine daemon update UI", () => {
   })
 
   it("refreshes the allowance before showing a server rejection", async () => {
+    mocks.machines.current = [machine()]
+    mocks.capacity.current = { plan: { id: "studio", displayName: "Studio" }, isFounder: false, limit: 5, ownedCount: 1, onlineCount: 1 }
     mocks.query.mockImplementation(async () => {
       mocks.capacity.current = { ...mocks.capacity.current, limit: 5, ownedCount: 5 }
       return { machines: mocks.machines.current, machineCapacity: mocks.capacity.current }
@@ -407,6 +406,8 @@ describe("machine daemon update UI", () => {
   })
 
   it("keeps a failed allowance refresh out of the limit dialog", async () => {
+    mocks.machines.current = [machine()]
+    mocks.capacity.current = { plan: { id: "house", displayName: "House" }, isFounder: false, limit: 2, ownedCount: 1, onlineCount: 1 }
     mocks.query.mockRejectedValue(new Error("unavailable"))
     const view = render(React.createElement(MachineList))
     fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
@@ -415,38 +416,40 @@ describe("machine daemon update UI", () => {
     expect(view.queryByText("Machine limit reached")).not.toBeInTheDocument()
   })
 
-  it("plays the guide once per empty-page mount and replays after remount", async () => {
+  it("renders in-place onboarding when no machines are connected without redundant header action or Guide me trap", () => {
+    mocks.machines.current = []
     mocks.onboardingState.current = null
-
-    let renderer = render(React.createElement(MachineList))
-
-    const firstVisit = renderer.container.querySelector('[data-guide-avatar-motion="true"]')!
-    expect(firstVisit).toHaveAttribute("data-intro", "true")
-    expect(mocks.guideMotion.mock.calls.at(-1)?.[0].seed).toMatch(/^alook-guide-/)
-
-    fireEvent.click(firstVisit)
-    expect(renderer.container.querySelector('[data-guide-avatar-motion="true"]'))
-      .toHaveAttribute("data-intro", "false")
-
-    renderer.unmount()
-    renderer = render(React.createElement(MachineList))
-    expect(renderer.container.querySelector('[data-guide-avatar-motion="true"]'))
-      .toHaveAttribute("data-intro", "true")
-  })
-
-  it("exposes a canonical start control for the first onboarding flow", async () => {
+    mocks.onboardingMountCount.current = 0
     const renderer = render(React.createElement(MachineList))
 
-    expect(renderer.getByTestId(tid.onboardingStart)).toBeInTheDocument()
+    expect(renderer.getByTestId("onboarding-surface")).toHaveAttribute("data-dismissible", "false")
+    expect(renderer.queryByTestId(tid.machinePairOpen)).toBeNull()
+    expect(renderer.queryByTestId(tid.onboardingStart)).toBeNull()
   })
 
-  it("keeps the Machines Guide me action wired to manual onboarding", () => {
+  it("hides onboarding once machines exist and onboarding is inactive, and keeps inline onboarding mounted below MachineCards without remounting on 0 -> 1", () => {
+    mocks.machines.current = []
+    mocks.onboardingState.current = { status: "active", stage: "machine", harness: "claude", setupMode: "manual" }
     const renderer = render(React.createElement(MachineList))
 
-    fireEvent.click(renderer.getByTestId(tid.onboardingStart))
+    expect(mocks.onboardingMountCount.current).toBe(1)
+    expect(renderer.getByTestId("onboarding-surface")).toHaveAttribute("data-dismissible", "false")
 
-    expect(mocks.startOnboarding).toHaveBeenCalledOnce()
-    expect(mocks.startOnboarding).toHaveBeenCalledWith(expect.objectContaining({ ui: expect.any(Object), lifecycle: expect.any(Object) }))
+    mocks.machines.current = [machine()]
+    mocks.onboardingState.current = { status: "active", stage: "initializing", machineId: "machine-1", harness: "claude" }
+    renderer.rerender(React.createElement(MachineList))
+
+    const machineRow = renderer.getByTestId("machine-row-machine-1")
+    const onboardingSurface = renderer.getByTestId("onboarding-surface")
+    expect(mocks.onboardingMountCount.current).toBe(1)
+    expect(onboardingSurface).toHaveAttribute("data-dismissible", "true")
+    expect(machineRow.compareDocumentPosition(onboardingSurface) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    mocks.onboardingState.current = null
+    renderer.rerender(React.createElement(MachineList))
+
+    expect(renderer.queryByTestId("onboarding-surface")).toBeNull()
+    expect(renderer.getByTestId("machine-row-machine-1")).toBeInTheDocument()
   })
 
   it("loads Community update eligibility from the daemon package endpoint", async () => {

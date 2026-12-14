@@ -193,6 +193,9 @@ export async function launchCloneSession(
       sessionEstablished: false,
       unsubscribe: () => {},
       busy: false,
+      steeringInFlight: false,
+      steerReturnedWhileInFlight: false,
+      committedSteerReverts: [],
       workingReported: false,
       workingSince: null,
       turnStartedForCurrentSend: false,
@@ -236,8 +239,9 @@ export async function launchCloneSession(
       const main = host.resolveMainAgent(agentId);
       if (main) {
         const msg = err instanceof Error ? err.message : String(err);
-        host.store.appendSystemNotice(
+        host.store.appendCloneNotice(
           agentId,
+          record.handle,
           main.handle,
           null,
           `Local clone @${record.handle} failed to resume (${msg}).`,
@@ -276,6 +280,9 @@ export function teardownCloneEntry(
   const wasReportedWorking = entry.workingReported;
   entry.stopping = true;
   entry.busy = false;
+  entry.steeringInFlight = false;
+  entry.steerReturnedWhileInFlight = false;
+  entry.committedSteerReverts.length = 0;
   entry.workingReported = false;
   entry.workingSince = null;
   entry.flushGen += 1;

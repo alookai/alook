@@ -89,8 +89,9 @@ export const SortableChannel = memo(function SortableChannel({
   const activate = useCallback(() => { if (!suppressClick()) onClick(ch.id) }, [ch.id, onClick, suppressClick])
   const activateMenu = menuActivated ? undefined : () => setMenuActivated(true)
   const prefetchForum = useCallback(() => {
-    if (preview || active || ch.type !== "forum" || ch.pending || !registry) return
-    prefetchStaleForumFeed(registry.queryClient, ch.id)
+    if (preview || active || ch.type !== "forum" || ch.pending) return
+    void import("../../shell/community-me-routes-bundle").catch(() => undefined)
+    if (registry) prefetchStaleForumFeed(registry.queryClient, ch.id)
   }, [active, ch.id, ch.pending, ch.type, preview, registry])
   const handleHoverOrFocus = useCallback(() => {
     if (!menuActivated) setMenuActivated(true)
