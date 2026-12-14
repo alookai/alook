@@ -36,6 +36,12 @@ import {
 } from "./mention"
 import { listActionableIncomingRequests } from "./friendship"
 import { getServersByIds } from "./server"
+import {
+  buildAttentionWorkThreadsQuery,
+  listAttentionWorkThreadsForOwner,
+  mapAttentionWorkThreadRows,
+  type RawAttentionWorkThreadRow,
+} from "./work-thread-attention"
 
 export const DEFAULT_ATTENTION_ITEM_LIMIT = 100
 export const MAX_ATTENTION_ITEM_LIMIT = 200
@@ -88,7 +94,7 @@ export async function getAccountAttentionProjectionWithChannels(
   const canBatch = typeof db.batch === "function" && typeof buildUnreadMentionScopesAnchorScopedQuery === "function"
   const batchWave2 = async () => {
     if (!canBatch) {
-      const [friendRows, mentionScopeRows, rawPendingQuestionRows] = await Promise.all([
+      const [friendRows, mentionScopeRows, rawPendingQuestionRows, rawWorkThreadRows] = await Promise.all([
         listActionableIncomingRequests(db, userId),
         listUnreadMentionScopes(db, userId, mentionAnchorChannelIds, {
           anchorScoped: true,
@@ -98,10 +104,15 @@ export async function getAccountAttentionProjectionWithChannels(
           limit: todoLimit + 1,
           anchorScoped: true,
         }),
+        listAttentionWorkThreadsForOwner(db, userId),
       ])
-      return { friendRows, mentionScopeRows, rawPendingQuestionRows }
+      return { friendRows, mentionScopeRows, rawPendingQuestionRows, rawWorkThreadRows }
     }
-    const statements: BatchItem<"sqlite">[] = [listActionableIncomingRequests(db, userId)]
+    const statements: BatchItem<"sqlite">[] = [
+      listActionableIncomingRequests(db, userId),
+      buildAttentionWorkThreadsQuery(db, userId),
+    ]
+    const workThreadIdx = 1
     let mentionScopeIdx = -1
     let questionIdx = -1
     if (uniqueMentionAnchorIds.length > 0) {
@@ -124,6 +135,7 @@ export async function getAccountAttentionProjectionWithChannels(
     type MentionScopeRow = Awaited<ReturnType<typeof buildUnreadMentionScopesAnchorScopedQuery>>[number]
     return {
       friendRows: results[0] as FriendRow[],
+      rawWorkThreadRows: results[workThreadIdx] as RawAttentionWorkThreadRow[],
       mentionScopeRows: mentionScopeIdx >= 0
         ? filterUnreadMentionScopes(results[mentionScopeIdx] as MentionScopeRow[], notificationSettings)
         : [],
@@ -149,7 +161,9 @@ export async function getAccountAttentionProjectionWithChannels(
     }),
     batchWave2(),
   ])
-  const { friendRows, mentionScopeRows, rawPendingQuestionRows } = secondary
+  const { friendRows, mentionScopeRows, rawPendingQuestionRows, rawWorkThreadRows } = secondary
+  const { workThreads: includedWorkThreads, channels: workThreadChannels } = mapAttentionWorkThreadRows(rawWorkThreadRows)
+  const workThreadOwnerById = new Map(includedWorkThreads.map((wt) => [wt.channelId, wt]))
   const allAssignedQuestionRows = rawPendingQuestionRows.filter((row) => (
     isAssignedDecisionCardForUser(row.embeds, userId, readableDmIdSet.has(row.channelId))
   ))
@@ -232,6 +246,24 @@ export async function getAccountAttentionProjectionWithChannels(
       lastUnreadSeq: row.lastAttentionSeq,
       lastAttentionSeq: row.lastAttentionSeq,
       attentionCount: row.attentionCount,
+    })
+  }
+  for (const wt of includedWorkThreads) {
+    const hasUnread = wt.unreadCount > 0
+    const needsInput = wt.status === "waiting_input"
+    scopesById.set(wt.channelId, {
+      scopeId: wt.channelId,
+      channelId: wt.channelId,
+      kind: "work_thread",
+      serverId: null,
+      parentChannelId: null,
+      ordinaryUnread: hasUnread,
+      ...(hasUnread ? { passiveUnread: true } : {}),
+      ...(needsInput ? { needsInput: true } : {}),
+      lastUnreadSeq: wt.lastUnreadSeq,
+      ...(hasUnread ? { unreadCount: wt.unreadCount } : {}),
+      lastAttentionSeq: null,
+      attentionCount: 0,
     })
   }
   const preliminaryScopes = [...scopesById.values()]
@@ -462,6 +494,9 @@ export async function getAccountAttentionProjectionWithChannels(
   })
   const groupDmOwnerById = new Map(includedGroupDms.map((group) => [group.id, group]))
   const scopes = preliminaryScopes.filter((scope) => {
+    if (scope.kind === "work_thread") {
+      return workThreadOwnerById.has(scope.channelId)
+    }
     if (!scope.serverId) {
       if (!scope.parentChannelId) {
         return dmOwnerById.has(scope.channelId) || groupDmOwnerById.has(scope.channelId)
@@ -675,6 +710,7 @@ export async function getAccountAttentionProjectionWithChannels(
       [
         ...channelOwners,
         ...groupDmSummaries.map((summary) => summary.channel as CommunityChannelRow),
+        ...workThreadChannels,
       ].map((channel) => [channel.id, channel]),
     ).values(),
   ]
@@ -691,6 +727,7 @@ export async function getAccountAttentionProjectionWithChannels(
         channels: includedChannels,
         dms: includedDms,
         ...(includedGroupDms.length > 0 ? { groupDms: includedGroupDms } : {}),
+        ...(includedWorkThreads.length > 0 ? { workThreads: includedWorkThreads } : {}),
         profiles: [...includedProfiles.values()],
         messages: [...includedMessages.values()],
       },

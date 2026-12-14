@@ -3478,6 +3478,30 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/shell/inbox/inbox-deck-placeholders.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-shell-details--user-bar-inbox-extension",
+        "region": "Inbox empty, error, and loading deck placeholders"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/shell/inbox/inbox-work-thread-card.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-shell-details--workbench-unreads-desktop",
+        "region": "Workbench Needs input and completed unread cards inside Inbox Unreads deck"
+      },
+      {
+        "story": "web-business-shell-details--workbench-unreads-mobile",
+        "region": "Mobile Workbench Needs input and completed unread cards inside Inbox Unreads deck"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/shell/community-chunk-error-boundary.tsx": {
     "kind": "composition",
     "examples": [

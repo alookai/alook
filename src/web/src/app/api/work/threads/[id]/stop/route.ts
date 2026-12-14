@@ -29,6 +29,13 @@ export const POST = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => 
         channelId,
         thread: queries.communityWorkThread.toWorkThreadSummary(failed),
       })
+      if (thread.status === "waiting_input") {
+        await broadcastToUserSafe(ctx.userId, {
+          type: WS_EVENTS.UNREAD_BUMP,
+          userId: ctx.userId,
+          channelId,
+        })
+      }
     }
     return writeJSON({ stopped: true, thread: failed ? queries.communityWorkThread.toWorkThreadSummary(failed) : null })
   }
@@ -51,6 +58,13 @@ export const POST = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => 
         channelId,
         thread: queries.communityWorkThread.toWorkThreadSummary(failed),
       })
+      if (thread.status === "waiting_input") {
+        await broadcastToUserSafe(ctx.userId, {
+          type: WS_EVENTS.UNREAD_BUMP,
+          userId: ctx.userId,
+          channelId,
+        })
+      }
     }
     return writeJSON({ stopped: true, thread: failed ? queries.communityWorkThread.toWorkThreadSummary(failed) : null })
   }

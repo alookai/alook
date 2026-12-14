@@ -475,6 +475,72 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates", () => {
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(10)
   })
 
+  it("2B-3b: GET /api/community/users/me/attention includes unread + waiting_input work_threads with 0 extra D1 waves", async () => {
+    const reqBefore = new NextRequest("http://localhost:3000/api/community/users/me/attention?limit=50", {
+      headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
+    })
+    const resBefore = await getAttention(reqBefore)
+    expect(resBefore.status).toBe(200)
+    const wavesBaseline = budgeted.counters.d1Waves
+
+    // Seed an unread completed work_thread and a waiting_input work_thread for alice using her existing machine m-1
+    const db = createDb(budgeted.d1)
+    const wtDone = await queries.communityWorkThread.createWorkThread(db, "alice", {
+      machineId: "m-1",
+      runtime: "claude",
+      title: "Wave budget done",
+    })
+    await queries.communityWorkThread.startWorkTurn(db, {
+      channelId: wtDone.channelId,
+      ownerUserId: "alice",
+      turnId: "t-w2-1",
+    })
+    await queries.communityWorkThread.completeWorkTurn(db, {
+      channelId: wtDone.channelId,
+      machineId: "m-1",
+      turnId: "t-w2-1",
+      status: "completed",
+      finalText: "Finished cleanly",
+      blocks: [{ kind: "text", text: "Finished cleanly" }],
+    })
+    const wtWait = await queries.communityWorkThread.createWorkThread(db, "alice", {
+      machineId: "m-1",
+      runtime: "claude",
+      title: "Wave budget waiting",
+    })
+    await queries.communityWorkThread.startWorkTurn(db, {
+      channelId: wtWait.channelId,
+      ownerUserId: "alice",
+      turnId: "t-w2-2",
+    })
+    await queries.communityWorkThread.setWorkThreadWaitingInput(db, {
+      channelId: wtWait.channelId,
+      machineId: "m-1",
+      turnId: "t-w2-2",
+      waiting: true,
+    })
+
+    budgeted.reset()
+    const reqAfter = new NextRequest("http://localhost:3000/api/community/users/me/attention?limit=50", {
+      headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
+    })
+    const resAfter = await getAttention(reqAfter)
+    expect(resAfter.status).toBe(200)
+    const body = (await resAfter.json()) as {
+      scopes: Array<{ channelId: string; kind?: string; needsInput?: boolean }>
+      included: { workThreads?: Array<{ channelId: string; status: string; unreadCount: number }> }
+      resources: { channels: Array<{ id: string; type: string }> }
+    }
+    expect(body.included.workThreads).toEqual(expect.arrayContaining([
+      expect.objectContaining({ channelId: wtDone.channelId, status: "idle", unreadCount: 1 }),
+      expect.objectContaining({ channelId: wtWait.channelId, status: "waiting_input", unreadCount: 0 }),
+    ]))
+    expect(body.resources.channels.some((c) => c.id === wtDone.channelId && c.type === "work_thread")).toBe(true)
+    expect(body.resources.channels.some((c) => c.id === wtWait.channelId && c.type === "work_thread")).toBe(true)
+    expect(budgeted.counters.d1Waves).toBe(wavesBaseline)
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+  })
+
   it("2B-4: GET /api/community/servers/[id]/channels (tree + sidebar) keeps burst<=4 and batches bundle", async () => {
     const treeReq = new NextRequest("http://localhost:3000/api/community/servers/srv-1/channels", {
       headers: humanHeaders(),

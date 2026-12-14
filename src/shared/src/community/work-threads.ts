@@ -299,7 +299,7 @@ export const WorkLocalOriginSchema = z.object({
     .trim()
     .min(1)
     .max(128)
-    .refine((value) => !value.startsWith("srv:"), "Invalid clientNonce")
+    .refine((value) => !value.toLowerCase().startsWith("srv:"), "Invalid clientNonce")
     .optional(),
   attachments: z.array(WorkAttachmentRefSchema).max(10).optional(),
 });
@@ -410,7 +410,7 @@ export const SendWorkTurnSchema = z
       .string()
       .min(1)
       .max(128)
-      .refine((value) => !value.startsWith("srv:"), "Invalid clientNonce")
+      .refine((value) => !value.toLowerCase().startsWith("srv:"), "Invalid clientNonce")
       .optional(),
     runtime: WorkRuntimeSchema.optional(),
     model: z.string().trim().min(1).max(128).nullable().optional(),
@@ -450,7 +450,7 @@ export const LocalBridgeWorkSendRequestSchema = z.object({
     .trim()
     .min(1)
     .max(128)
-    .refine((value) => !value.startsWith("srv:"), "Invalid clientNonce")
+    .refine((value) => !value.toLowerCase().startsWith("srv:"), "Invalid clientNonce")
     .optional(),
   attachments: z.array(WorkAttachmentRefSchema).max(10).optional(),
   runtime: WorkRuntimeSchema,

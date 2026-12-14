@@ -10,6 +10,7 @@ import { clearLastMeLocation, getLastMeLeaf } from "@/lib/community/navigation/l
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { retireBotChannelDirectories, retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
 import { type CommunityFreshQueryProof, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, garbageCollectCommunityProfiles, getCanonicalCommunityChannels, isProtectedFromQueryWrite, patchRows, withCanonicalWriteContext } from "./sync-internal"
+import { removeIncludedWorkThreads } from "./work-thread-attention"
 
 function pruneInboxCaches(
   queryClient: QueryClient,
@@ -114,8 +115,8 @@ function clearChannelTransientState(
 export function retireCommunityNotificationScope(registry: CommunityDbRegistry, channelId: string) {
   const scope = collectionRows(registry, "attentionScopes").find(row => row.channelId === channelId)
   if (!scope) return
-  if (scope.attentionCount === 0) deleteRows(registry, "attentionScopes", row => row.channelId === channelId, [scope.scopeId])
-  else patchRows(registry, "attentionScopes", row => ({ ...row, ordinaryUnread: false, ...(row.passiveUnread !== undefined ? { passiveUnread: false } : {}), unreadCount: 0 }), row => row.channelId === channelId, [scope.scopeId], ["ordinaryUnread", "passiveUnread", "unreadCount"])
+  if (scope.attentionCount === 0 && !scope.needsInput) deleteRows(registry, "attentionScopes", row => row.channelId === channelId, [scope.scopeId])
+  else patchRows(registry, "attentionScopes", row => ({ ...row, ordinaryUnread: false, ...(row.passiveUnread !== undefined ? { passiveUnread: false } : {}), ...(row.needsInput ? { lastUnreadSeq: 0, unreadCount: undefined } : { unreadCount: 0 }) }), row => row.channelId === channelId, [scope.scopeId], ["ordinaryUnread", "passiveUnread", "lastUnreadSeq", "unreadCount"])
 }
 
 export function purgeCommunityServer(registry: CommunityDbRegistry, serverId: string) {
@@ -250,6 +251,7 @@ export function retireCommunityChannelReading(
     }
     deleteRows(registry, "readStates", (row) => removed.has(row.channelId))
     deleteRows(registry, "attentionScopes", (row) => removed.has(row.channelId))
+    removeIncludedWorkThreads(registry, removed)
     deleteRows(registry, "attentionItems", (row) => Boolean(row.scopeId && removed.has(row.scopeId) || row.childChannelId && removed.has(row.childChannelId) || row.readTarget && removed.has(row.readTarget.channelId)))
     if (options.reason === "resource-deleted" || root?.type !== "dm") {
       deleteRows(registry, "channels", (row) => removed.has(row.id), removed)

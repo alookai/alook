@@ -1539,6 +1539,236 @@ describe("machine-work DO streaming and lifecycle", () => {
     }))
   })
 
+  it("emits community:unread.bump on work:turn_done (passive), work:waiting_input, local reconcile, and work:reconcile transitions", async () => {
+    const ctx = makeContext()
+    const baseThread = {
+      channelId: "wt-bump",
+      ownerUserId: "owner-1",
+      title: "Bump test",
+      projectId: null,
+      machineId: "mach-1",
+      cwd: "/repo",
+      gitBranch: "main",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: null,
+      externalSessionId: "sess-1",
+      pinnedAt: null,
+      archivedAt: null,
+      queuedPrompts: [],
+      lastUsage: null,
+      status: "idle" as const,
+      activeTurnId: null,
+      lastError: null,
+      lastMessageAt: "2026-01-01T00:00:00.000Z",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    }
+    const baseMsg = {
+      id: "msg-bump-1",
+      channelId: "wt-bump",
+      seq: 3,
+      authorId: "owner-1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      content: "Finished",
+      embeds: JSON.stringify([{ kind: "work_turn", turnId: "t-1", runtime: "claude", status: "completed", blocks: [] }]),
+      authorProfile: {
+        resourceProfile: { id: "owner-1", name: "Owner", discriminator: "0001", avatar: null, avatarVersion: 0 },
+      },
+    }
+
+    // 1. Fresh work:turn_done -> passive community:unread.bump
+    mocks.completeWorkTurn.mockResolvedValueOnce({ isDuplicate: false, thread: baseThread, message: baseMsg })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-bump",
+      turnId: "t-1",
+      status: "completed",
+      finalText: "Finished",
+      blocks: [],
+    }, identity)
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
+      type: "community:unread.bump",
+      userId: "owner-1",
+      channelId: "wt-bump",
+      passive: true,
+    })
+
+    // 2. Duplicate work:turn_done -> NO unread.bump
+    mocks.notify.mockClear()
+    mocks.completeWorkTurn.mockResolvedValueOnce({ isDuplicate: true, thread: baseThread, message: baseMsg })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-bump",
+      turnId: "t-1",
+      status: "completed",
+      finalText: "Finished",
+      blocks: [],
+    }, identity)
+    expect(mocks.notify).not.toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
+      type: "community:unread.bump",
+    }))
+
+    // 3. Local-win reconcileUnsyncedLocalWorkTurn with assistantMessage -> passive community:unread.bump
+    mocks.notify.mockClear()
+    mocks.completeWorkTurn.mockResolvedValueOnce(null)
+    mocks.reconcileUnsyncedLocalWorkTurn.mockResolvedValueOnce({
+      alreadyPersisted: false,
+      thread: baseThread,
+      userMessage: { ...baseMsg, id: "msg-local-u", seq: 4, embeds: null },
+      assistantMessage: { ...baseMsg, id: "msg-local-a", seq: 5 },
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-bump",
+      turnId: "t-local",
+      status: "completed",
+      finalText: "Local done",
+      blocks: [],
+      localOrigin: { prompt: "hi", clientNonce: "n-local" },
+    }, identity)
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
+      type: "community:unread.bump",
+      userId: "owner-1",
+      channelId: "wt-bump",
+      passive: true,
+    })
+
+    // 4. work:waiting_input (enter AND clear) -> non-passive community:unread.bump
+    mocks.notify.mockClear()
+    mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({
+      ...baseThread,
+      status: "waiting_input",
+      activeTurnId: "t-wait",
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:waiting_input",
+      channelId: "wt-bump",
+      turnId: "t-wait",
+      pendingInput: {
+        requestId: "req-1",
+        turnId: "t-wait",
+        kind: "approval",
+        title: "Run bash",
+        options: [{ id: "allow", label: "Allow" }],
+        createdAt: "2026-01-01T00:00:01.000Z",
+      },
+    }, identity)
+    const enterBump = mocks.notify.mock.calls.find(
+      ([, , payload]) => (payload as { type?: string }).type === "community:unread.bump",
+    )?.[2]
+    expect(enterBump).toEqual({
+      type: "community:unread.bump",
+      userId: "owner-1",
+      channelId: "wt-bump",
+    })
+
+    mocks.notify.mockClear()
+    mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({
+      ...baseThread,
+      status: "running",
+      activeTurnId: "t-wait",
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:waiting_input",
+      channelId: "wt-bump",
+      turnId: "t-wait",
+      pendingInput: null,
+    }, identity)
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
+      type: "community:unread.bump",
+      userId: "owner-1",
+      channelId: "wt-bump",
+    })
+
+    // 5. work:reconcile with attentionChangedChannelIds -> non-passive community:unread.bump
+    mocks.notify.mockClear()
+    mocks.reconcileMachineWorkThreads.mockResolvedValueOnce({
+      reconciledActive: [],
+      reconciledFailed: [{ ...baseThread, status: "failed", activeTurnId: null }],
+      attentionChangedChannelIds: ["wt-bump"],
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:reconcile",
+      activeTurns: [],
+    }, identity)
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
+      type: "community:unread.bump",
+      userId: "owner-1",
+      channelId: "wt-bump",
+    })
+
+    // 6. Local reconcile broadcasts READ_STATE_ADVANCED when userMessage carries readStateRevision,
+    // and clearing a waiting_input turn emits non-passive UNREAD_BUMP even when assistantMessage is null
+    mocks.notify.mockClear()
+    ctx.workState!.liveTurns.set("wt-bump", {
+      channelId: "wt-bump",
+      turnId: "t-clear-wait",
+      runtime: "claude",
+      streamSeq: 1,
+      blocks: [],
+      startedAt: "2026-01-01T00:00:00.000Z",
+      pendingInput: {
+        requestId: "req-clear",
+        turnId: "t-clear-wait",
+        kind: "approval",
+        title: "Approve",
+        options: [{ id: "allow", label: "Allow" }],
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    })
+    mocks.completeWorkTurn.mockResolvedValueOnce(null)
+    mocks.reconcileUnsyncedLocalWorkTurn.mockResolvedValueOnce({
+      alreadyPersisted: false,
+      thread: baseThread,
+      userMessage: { ...baseMsg, id: "msg-local-rev", seq: 6, embeds: null, readStateRevision: 12 },
+      assistantMessage: null,
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-bump",
+      turnId: "t-clear-wait",
+      status: "interrupted",
+      finalText: "",
+      blocks: [],
+      localOrigin: { prompt: "hi", clientNonce: "n-clear" },
+    }, identity)
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
+      type: "community:read_state.advanced",
+      revision: 12,
+      inboxChanged: true,
+    })
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
+      type: "community:unread.bump",
+      userId: "owner-1",
+      channelId: "wt-bump",
+    })
+
+    // 7. DO cold-wake (empty liveTurns/dispatchedTurns): D1 wasWaitingInput: true still emits non-passive UNREAD_BUMP
+    mocks.notify.mockClear()
+    ctx.workState!.liveTurns.clear()
+    ctx.workState!.dispatchedTurns.clear()
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: baseThread,
+      message: { ...baseMsg, id: "msg-cold-done", seq: 7 },
+      wasWaitingInput: true,
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-bump",
+      turnId: "t-cold-wait",
+      status: "completed",
+      finalText: "Done after DO cold wake",
+      blocks: [],
+    }, identity)
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
+      type: "community:unread.bump",
+      userId: "owner-1",
+      channelId: "wt-bump",
+    })
+  })
+
   it("tracks work:stream 64 KiB cap incrementally without re-stringifying full blocks per delta", async () => {
     const ctx = makeContext()
     ctx.workState!.liveTurns.set("wt-cap", {

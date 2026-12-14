@@ -64,6 +64,13 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     channelId: summary.channelId,
     thread: summary,
   })
+  if (parsed.data.archived !== undefined) {
+    await broadcastToUserSafe(ctx.userId, {
+      type: WS_EVENTS.UNREAD_BUMP,
+      userId: ctx.userId,
+      channelId: summary.channelId,
+    })
+  }
   return writeJSON({ thread: summary })
 })
 
@@ -91,6 +98,11 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) =
       channelId,
       thread: null,
       deleted: true,
+    }),
+    broadcastToUserSafe(ctx.userId, {
+      type: WS_EVENTS.UNREAD_BUMP,
+      userId: ctx.userId,
+      channelId,
     }),
   ])
   return new Response(null, { status: 204 })

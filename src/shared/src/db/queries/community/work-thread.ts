@@ -38,6 +38,7 @@ export type CompleteWorkTurnResult =
       isDuplicate: false;
       message: NonNullable<Awaited<ReturnType<typeof createMessage>>>;
       thread: WorkThreadRecord;
+      wasWaitingInput?: boolean;
     }
   | {
       isDuplicate: true;
@@ -538,11 +539,17 @@ export async function completeWorkTurn(
       embeds: JSON.stringify([embed]),
       ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
       clientNonce,
+      skipAuthorWatermark: true,
       includeAuthorProfile: true,
       extraStatements: [metaUpdate, ...projectUpdate, ...retention.pruneStatements],
     });
     const refreshed = (await getWorkThreadByChannelId(db, input.channelId)) ?? existing;
-    return { isDuplicate: false, message: message!, thread: refreshed };
+    return {
+      isDuplicate: false,
+      message: message!,
+      thread: refreshed,
+      wasWaitingInput: existing.status === "waiting_input" && refreshed.status !== "waiting_input",
+    };
   } catch (error) {
     const winner = await getMessageByAuthorAndNonce(db, existing.ownerUserId, clientNonce);
     if (winner) {
@@ -760,6 +767,7 @@ export async function popAndStartQueuedWorkTurn(
       content: head.content,
       type: "default",
       clientNonce: `srv:work-queue:${head.id}`,
+      skipAuthorWatermark: true,
       includeAuthorProfile: true,
       ...(head.attachments?.length ? { attachmentIds: head.attachments.map((a) => a.id) } : {}),
     });
@@ -798,6 +806,7 @@ export async function reconcileMachineWorkThreads(
 ): Promise<{
   reconciledFailed: WorkThreadRecord[];
   reconciledActive: WorkThreadRecord[];
+  attentionChangedChannelIds: string[];
 }> {
   const now = new Date().toISOString();
   const clamped = truncateUtf8(input.reason, WORK_ERROR_MAX_LENGTH);
@@ -818,6 +827,7 @@ export async function reconcileMachineWorkThreads(
     );
   const reconciledFailed: WorkThreadRecord[] = [];
   const reconciledActive: WorkThreadRecord[] = [];
+  const attentionChangedChannelIds: string[] = [];
   for (const row of rows) {
     const reported = activeByChannel.get(row.channelId);
     if (reported && row.activeTurnId && reported.turnId === row.activeTurnId) {
@@ -833,6 +843,9 @@ export async function reconcileMachineWorkThreads(
               eq(workThreadMeta.activeTurnId, row.activeTurnId),
             ),
           );
+        if (row.status === "waiting_input" || desired === "waiting_input") {
+          attentionChangedChannelIds.push(row.channelId);
+        }
       }
       const thread = await getWorkThreadByChannelId(db, row.channelId);
       if (thread) reconciledActive.push(thread);
@@ -856,11 +869,14 @@ export async function reconcileMachineWorkThreads(
       )
       .returning({ channelId: workThreadMeta.channelId });
     if (updated.length > 0) {
+      if (row.status === "waiting_input") {
+        attentionChangedChannelIds.push(row.channelId);
+      }
       const thread = await getWorkThreadByChannelId(db, row.channelId);
       if (thread) reconciledFailed.push(thread);
     }
   }
-  return { reconciledFailed, reconciledActive };
+  return { reconciledFailed, reconciledActive, attentionChangedChannelIds };
 }
 
 export async function getWorkThreadAttachmentById(
@@ -890,3 +906,11 @@ export {
   type ReconcileUnsyncedLocalWorkTurnResult,
   type WorkThreadRecord,
 } from "./work-thread-local-sync";
+export {
+  buildAttentionWorkThreadsQuery,
+  getFirstWorkTurnMessageAfterSeq,
+  listActiveWorkThreadChannelIdsForOwner,
+  listAttentionWorkThreadsForOwner,
+  mapAttentionWorkThreadRows,
+  type RawAttentionWorkThreadRow,
+} from "./work-thread-attention";

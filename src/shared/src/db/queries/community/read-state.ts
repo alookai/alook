@@ -14,6 +14,7 @@ import {
 import { listDMs } from "./dm";
 import { listGroupDmChannelIdsForUser } from "./group-dm";
 import { listParticipatingThreadIdsByParentIds } from "./thread";
+import { listActiveWorkThreadChannelIdsForOwner } from "./work-thread-attention";
 
 /**
  * # Community read-state invariant
@@ -556,14 +557,15 @@ export async function markAllDmsRead(
   db: Database,
   userId: string
 ): Promise<ReadAllResult> {
-  const [dms, groupDmIds] = await Promise.all([
+  const [dms, groupDmIds, workThreadIds] = await Promise.all([
     listDMs(db, userId),
     listGroupDmChannelIdsForUser(db, userId),
+    listActiveWorkThreadChannelIdsForOwner(db, userId),
   ]);
   const groupDmThreadIds = groupDmIds.length > 0
     ? await listParticipatingThreadIdsByParentIds(db, userId, groupDmIds)
     : [];
-  const dmChannelIds = [...new Set([...dms.map((d) => d.id), ...groupDmIds, ...groupDmThreadIds])];
+  const dmChannelIds = [...new Set([...dms.map((d) => d.id), ...groupDmIds, ...groupDmThreadIds, ...workThreadIds])];
   if (dmChannelIds.length === 0) {
     return {
       count: 0,

@@ -52,7 +52,10 @@ export type WorkLiveTurnState = {
 const MAX_FINALIZED_TURN_IDS = 128
 const MAX_BUFFERED_PATCHES = 256
 const MAX_PENDING_TERMINAL_TURNS_PER_CHANNEL = 8
+const MAX_RESPONDED_INPUT_IDS_PER_CHANNEL = 16
+const MAX_RESPONDED_INPUT_CHANNELS = 128
 const EMPTY_PENDING_TERMINAL_TURNS: readonly WorkLiveTurnState[] = Object.freeze([])
+const EMPTY_RESPONDED_INPUT_IDS: readonly string[] = Object.freeze([])
 const finalizedTurnIds = new Set<string>()
 const locallyTerminalTurnIds = new Set<string>()
 const turnFinalizedWaiters = new Map<string, Set<(finalized: boolean) => void>>()
@@ -60,6 +63,33 @@ const bufferedPatchQueues = new Map<string, { turnId: string; bySeq: Map<number,
 
 export const workStreamStore = new Store<ReadonlyMap<string, WorkLiveTurnState>>(new Map())
 const workPendingTerminalStore = new Store<ReadonlyMap<string, readonly WorkLiveTurnState[]>>(new Map())
+const workRespondedInputStore = new Store<ReadonlyMap<string, readonly string[]>>(new Map())
+
+export function markWorkPendingInputResponded(channelId: string, requestId: string): void {
+  if (!channelId || !requestId) return
+  workRespondedInputStore.setState((current) => {
+    const existing = current.get(channelId) ?? EMPTY_RESPONDED_INPUT_IDS
+    if (existing.includes(requestId)) return current
+    const appended = [...existing, requestId]
+    const bounded = appended.length > MAX_RESPONDED_INPUT_IDS_PER_CHANNEL
+      ? appended.slice(appended.length - MAX_RESPONDED_INPUT_IDS_PER_CHANNEL)
+      : appended
+    const next = new Map(current)
+    next.delete(channelId)
+    next.set(channelId, bounded)
+    if (next.size > MAX_RESPONDED_INPUT_CHANNELS) {
+      const oldest = next.keys().next().value
+      if (oldest) next.delete(oldest)
+    }
+    return next
+  })
+}
+
+export function isWorkPendingInputResponded(channelId: string, requestId: string | null | undefined): boolean {
+  if (!channelId || !requestId) return false
+  const existing = workRespondedInputStore.state.get(channelId)
+  return Boolean(existing?.includes(requestId))
+}
 
 export function isWorkTurnFinalized(turnId: string): boolean {
   return finalizedTurnIds.has(turnId)
@@ -266,8 +296,11 @@ export function hydrateWorkLiveTurn(
 ): void {
   // Never wipe an active live stream when a REST response returns null.
   if (!snapshot || isWorkTurnEnded(snapshot.turnId)) return
+  const sanitizedPendingInput = snapshot.pendingInput && isWorkPendingInputResponded(channelId, snapshot.pendingInput.requestId)
+    ? null
+    : snapshot.pendingInput
   const snapshotMeta: WorkLiveTurnMeta = {
-    ...(snapshot.pendingInput !== undefined ? { pendingInput: snapshot.pendingInput } : {}),
+    ...(sanitizedPendingInput !== undefined ? { pendingInput: sanitizedPendingInput } : {}),
     ...(snapshot.sessionPhase !== undefined ? { sessionPhase: snapshot.sessionPhase } : {}),
     ...(snapshot.usage !== undefined ? { usage: snapshot.usage } : {}),
     ...(snapshot.subagents !== undefined ? { subagents: snapshot.subagents } : {}),
@@ -615,6 +648,7 @@ export function resetWorkStreamStore(): void {
   bufferedPatchQueues.clear()
   workStreamStore.setState(() => new Map())
   workPendingTerminalStore.setState(() => new Map())
+  workRespondedInputStore.setState(() => new Map())
 }
 
 registerWorkLifecycleHooks("work-stream", {
@@ -659,6 +693,12 @@ export function useWorkLiveTurnTerminalId(channelId: string | null): string | nu
 
 export function useWorkLiveTurnPendingInput(channelId: string | null): WorkPendingInput | null {
   return useSelector(workStreamStore, (state) => (channelId ? state.get(channelId)?.pendingInput ?? null : null))
+}
+
+export function useWorkRespondedInputIds(channelId: string | null): readonly string[] {
+  return useSelector(workRespondedInputStore, (state) =>
+    channelId ? state.get(channelId) ?? EMPTY_RESPONDED_INPUT_IDS : EMPTY_RESPONDED_INPUT_IDS,
+  )
 }
 
 export function useWorkLiveTurnSessionPhase(channelId: string | null): WorkSessionPhase | undefined {

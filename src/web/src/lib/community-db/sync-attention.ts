@@ -8,6 +8,7 @@ import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { canonicalChannelMembershipRow, notificationSettingKey, type AttentionItemRow, type AttentionScopeRow, type NotificationSettingRow, type ReadStateClockRow, type ReadStateRow } from "./schema"
 import { type CommunityFreshQueryProof, type CommunityLiveSnapshot, type CommunityLiveSnapshotPublication, type SnapshotIngestMode, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, isProtectedFromQueryWrite, patchRows, registerAttentionWriteHook, replaceRows, upsertRows, withCanonicalWriteContext, withCommunityQueryProof } from "./sync-internal"
 import { ingestCommunityResources, ingestDms, ingestFolders, ingestServerDetail, ingestServers, retireCanonicalFriendRequests } from "./sync-structure"
+import { replaceIncludedWorkThreads } from "./work-thread-attention"
 import { readCommunityCollectionRow } from "./write"
 
 export function ingestReadStateSnapshot(
@@ -173,15 +174,18 @@ function confirmedAttentionProjection(registry: CommunityDbRegistry, scopes: Att
     if (floor === undefined) return [changedReads.has(scope.channelId) ? { ...scope, unreadCount: undefined } : scope]
     const ordinaryUnread = scope.ordinaryUnread && scope.lastUnreadSeq > floor
     const passiveUnread = Boolean(scope.passiveUnread) && scope.lastUnreadSeq > floor
+    const needsInput = Boolean(scope.needsInput)
     const remaining = scope.lastAttentionSeq != null && scope.lastAttentionSeq <= floor
       ? 0
       : Math.max(0, scope.attentionCount - (removedByScope.get(scope.scopeId) ?? 0))
     const attentionCount = Math.min(scope.attentionCount, Math.max(remaining, survivingByScope.get(scope.scopeId) ?? 0))
-    if (!ordinaryUnread && !passiveUnread && attentionCount === 0) return []
+    if (!ordinaryUnread && !passiveUnread && !needsInput && attentionCount === 0) return []
+    const unreadCleared = !ordinaryUnread && !passiveUnread && scope.lastUnreadSeq <= floor
     return [{
       ...scope,
       ordinaryUnread,
       ...(scope.passiveUnread !== undefined ? { passiveUnread } : {}),
+      ...(unreadCleared ? { lastUnreadSeq: 0, unreadCount: undefined } : {}),
       attentionCount,
       ...(changedReads.has(scope.channelId) ? { unreadCount: undefined } : {}),
       lastAttentionSeq: attentionCount === 0 ? null : scope.lastAttentionSeq,
@@ -256,6 +260,7 @@ function attentionProjection(
     const floor = floors.get(scope.scopeId)
     const ordinaryUnread = scope.ordinaryUnread && (!floor || scope.lastUnreadSeq > floor.ordinary)
     const passiveUnread = Boolean(scope.passiveUnread) && (!floor || scope.lastUnreadSeq > floor.ordinary)
+    const needsInput = Boolean(scope.needsInput)
     const lastAttentionSeq = floor && (scope.lastAttentionSeq ?? -1) <= floor.mentions ? null : scope.lastAttentionSeq
     const cleared = floor?.mentions !== undefined && floor.mentions >= 0 ? floor.cleared : 0
     const remaining = lastAttentionSeq === null ? 0 : Math.max(
@@ -263,11 +268,13 @@ function attentionProjection(
       scope.attentionCount - cleared,
     )
     const attentionCount = Math.max(0, Math.min(scope.attentionCount, remaining) - (removedByScope.get(scope.scopeId) ?? 0))
-    if (!ordinaryUnread && !passiveUnread && attentionCount === 0) return []
+    if (!ordinaryUnread && !passiveUnread && !needsInput && attentionCount === 0) return []
+    const unreadCleared = !ordinaryUnread && !passiveUnread && Boolean(floor && scope.lastUnreadSeq <= floor.ordinary)
     return [{
       ...scope,
       ordinaryUnread,
       ...(scope.passiveUnread !== undefined ? { passiveUnread } : {}),
+      ...(unreadCleared ? { lastUnreadSeq: 0, unreadCount: undefined } : {}),
       ...(floor && floor.ordinary > (readCommunityCollectionRow(registry, "readStates", scope.channelId)?.lastReadSeq ?? -1) ? { unreadCount: undefined } : {}),
       lastAttentionSeq: attentionCount === 0 ? null : lastAttentionSeq,
       attentionCount,
@@ -461,7 +468,7 @@ export function absorbPassiveUnreadBumpInMemory(
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry) return false
   const scope = collectionRows(registry, "attentionScopes").find((row) => row.channelId === channelId)
-  if (!scope || (!scope.ordinaryUnread && !scope.passiveUnread)) return false
+  if (!scope || scope.kind === "work_thread" || scope.needsInput || (!scope.ordinaryUnread && !scope.passiveUnread)) return false
   const readFloor = readCommunityCollectionRow(registry, "readStates", channelId)?.lastReadSeq ?? -1
   let optimisticFloor = -1
   for (const intent of attentionTransactionStores.get(registry)?.get().intents.values() ?? []) {
@@ -484,8 +491,10 @@ export function ingestAttentionSnapshot(registry: CommunityDbRegistry, snapshot:
   const channels = new Map(resources.channels.map(channel => [channel.id, channel]))
   const profileIds = new Set(resources.profiles.map(profile => profile.id))
   const includedGroupDms = included.groupDms ?? []
+  const includedWorkThreads = included.workThreads ?? []
   if (included.dms.some(dm => channels.get(dm.id)?.type !== "dm" || dm.userId === resources.viewerId || !profileIds.has(dm.userId))
     || includedGroupDms.some(group => channels.get(group.id)?.type !== "group_dm" || group.memberPreviewIds.some(memberId => !profileIds.has(memberId)))
+    || includedWorkThreads.some(wt => channels.get(wt.channelId)?.type !== "work_thread")
     || included.channels.some(summary => {
       const channel = channels.get(summary.id)
       return !channel || channel.serverId !== summary.serverId || channel.type !== summary.type
@@ -506,6 +515,7 @@ export function ingestAttentionSnapshot(registry: CommunityDbRegistry, snapshot:
     upsertRows(registry, "channelMemberships", included.dms.map(dm => canonicalChannelMembershipRow(dm.id, dm.userId, "access", { source: "added" })))
     patchRows(registry, "channels", row => ({ ...row, ...openerHints.get(row.id), ...groupHints.get(row.id) }), row => openerHints.has(row.id) || groupHints.has(row.id))
     const confirmed = confirmedAttentionProjection(registry, snapshot.scopes, snapshot.items)
+    replaceIncludedWorkThreads(registry, includedWorkThreads)
     replaceRows(registry, "attentionScopes", confirmed.scopes, () => true)
     replaceRows(registry, "attentionItems", confirmed.items.filter((row) => row.kind !== "friend_request" || !row.actorUserId || (!blocked.has(row.actorUserId) && !isProtectedFromQueryWrite(registry, "friendships", `user:${row.actorUserId}`))), () => true)
     const requests = collectionRows(registry, "attentionItems").filter((row) => row.kind === "friend_request" && row.actorUserId)
