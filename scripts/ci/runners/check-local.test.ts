@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { buildExecutionPlan, loadScopeManifest, queryNativeTasks } from "./changed-scopes.mjs"
-import { collectLocalChanges, localCheckCommands, runLocalChecks } from "./check-local.mjs"
+import { colocatedTestCommands, collectLocalChanges, localCheckCommands, runLocalChecks } from "./check-local.mjs"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 
 function repository(files: Record<string, string> = { "base.ts": "export const base = 1\n" }) {
@@ -165,5 +165,82 @@ describe("local canonical checks", () => {
     expect(result.plan.head_sha).toBe(result.plan.base_sha)
     expect(result.plan.full).toBe(true)
     expect(result.commands).toEqual(localCheckCommands(result.plan))
+  })
+
+  it("runs only scoped static checks and colocated/changed test files in --fast mode", () => {
+    const source = "src/daemon/src/drivers/system-prompt.ts"
+    const siblingTest = "src/daemon/src/drivers/system-prompt.test.ts"
+    const noTestSource = "src/daemon/src/drivers/no-sibling.ts"
+    const ciScriptTest = "scripts/ci/runners/check-local.test.ts"
+    const eslintCfg = "src/daemon/eslint.config.ts"
+    const fixture = repository({
+      [source]: "export const p = 1\n",
+      [siblingTest]: "export const t = 1\n",
+      [noTestSource]: "export const n = 1\n",
+      [ciScriptTest]: "export const c = 1\n",
+      [eslintCfg]: "export default []\n",
+    })
+    try {
+      writeFileSync(join(fixture.root, source), "export const p = 2\n")
+      const input = collectLocalChanges({ root: fixture.root })
+      const plan = buildExecutionPlan(input.changes, { nativeTasks: queryNativeTasks({ root: fixture.root, ...input }) })
+      const fastCmds = localCheckCommands(plan, { fast: true, changes: input.changes, root: fixture.root })
+      expect(fastCmds).toEqual([
+        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
+        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
+        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
+        ["pnpm", "--dir", "src/daemon", "exec", "vitest", "run", "src/drivers/system-prompt.test.ts"],
+      ])
+      expect(fastCmds.some((cmd) => cmd.includes("run-unit-tests.mjs") || cmd.includes("knip") || cmd.includes("typegrep:agent-driver"))).toBe(false)
+
+      const noTestCmds = localCheckCommands(plan, { fast: true, changes: [{ status: "M", path: noTestSource }], root: fixture.root })
+      expect(noTestCmds).toEqual([
+        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
+        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/no-sibling.ts"],
+      ])
+
+      expect(colocatedTestCommands([{ status: "M", path: ciScriptTest }], { root: fixture.root })).toEqual([
+        ["pnpm", "exec", "vitest", "run", "--project", "ci-scripts", ciScriptTest],
+      ])
+
+      const fullFastCmds = localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
+        fast: true,
+        changes: [{ status: "M", path: ciScriptTest }],
+        root: fixture.root,
+      })
+      expect(fullFastCmds).toEqual([
+        ["pnpm", "exec", "vitest", "run", "--project", "ci-scripts", ciScriptTest],
+      ])
+
+      const tsconfigFastCmds = localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
+        fast: true,
+        changes: [{ status: "M", path: "tsconfig.base.json" }],
+        root: fixture.root,
+      })
+      expect(tsconfigFastCmds).toEqual([["pnpm", "typecheck"]])
+
+      // stagedOnly ignores prior branch commits touching root files (e.g. package.json)
+      writeFileSync(join(fixture.root, "package.json"), readFileSync(join(fixture.root, "package.json"), "utf8") + "\n")
+      fixture.git("add", "package.json")
+      fixture.git("commit", "--quiet", "-m", "touch root package.json earlier on branch")
+      writeFileSync(join(fixture.root, source), "export const p = 3\n")
+      fixture.git("add", source)
+      const stagedInput = collectLocalChanges({ root: fixture.root, stagedOnly: true })
+      expect(stagedInput.stagedOnly).toBe(true)
+      expect(stagedInput.changes).toEqual([{ status: "M", path: source }])
+      const stagedPlan = buildExecutionPlan(stagedInput.changes, {
+        ...stagedInput,
+        nativeTasks: queryNativeTasks({ root: fixture.root, ...stagedInput }),
+      })
+      expect(stagedPlan.full).toBe(false)
+      expect(localCheckCommands(stagedPlan, { fast: true, changes: stagedInput.changes, root: fixture.root })).toEqual([
+        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
+        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
+        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
+        ["pnpm", "--dir", "src/daemon", "exec", "vitest", "run", "src/drivers/system-prompt.test.ts"],
+      ])
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true })
+    }
   })
 })

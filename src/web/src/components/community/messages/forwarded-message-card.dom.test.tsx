@@ -166,7 +166,7 @@ describe("ForwardedMessageCard", () => {
     expect(view.getByText("Forwarded")).toBeTruthy()
     expect(view.getByText("Alice")).toBeTruthy()
     expect(view.getByText("Release notes are ready.")).toBeTruthy()
-    expect(view.getByText("notes.md")).toBeTruthy()
+    expect(view.queryByText("notes.md")).toBeNull()
 
     const previewParagraph = view.container.querySelector('[data-slot="forwarded-preview-row"] p')
     expect(previewParagraph).toHaveClass("truncate")
@@ -321,7 +321,9 @@ describe("ForwardedMessageCard", () => {
       </ApplicationOwnerProvider>,
     )
 
-    expect(view.getByText("archive.zip")).toBeTruthy()
+    expect(view.queryByText("forward-spec.md")).toBeNull()
+    expect(view.queryByText("archive.zip")).toBeNull()
+    expect(view.getByText("Attachment")).toBeTruthy()
     fireEvent.click(view.getByTestId(tid.forwardMessageCardTrigger))
 
     const sheet = view.getByTestId(tid.forwardMessagesSheet)
@@ -342,6 +344,42 @@ describe("ForwardedMessageCard", () => {
     expect(view.queryByTestId(tid.forwardMessagesSheet)).toBeNull()
     view.unmount()
     retireApplicationOwner(owner)
+  })
+
+  it("uses generic fallback labels instead of filenames for image-only and multi-attachment-only preview rows", () => {
+    const card: ForwardedMessageEmbed = {
+      kind: "forwarded_message",
+      sourceKind: "channel",
+      sourceLabel: "#design",
+      items: [
+        {
+          authorId: "u-alice",
+          authorName: "Alice",
+          content: "",
+          createdAt: "2026-12-09T12:00:00.000Z",
+          attachments: [
+            { id: "att-img", filename: "hero-final-v3.png", contentType: "image/png", size: 2048 },
+          ],
+        },
+        {
+          authorId: "u-bob",
+          authorName: "Bob",
+          content: "   ",
+          createdAt: "2026-12-09T12:01:00.000Z",
+          attachments: [
+            { id: "att-a", filename: "spec.pdf", contentType: "application/pdf", size: 1024 },
+            { id: "att-b", filename: "diagram.png", contentType: "image/png", size: 2048 },
+          ],
+        },
+      ],
+    }
+
+    const view = render(<ForwardedMessageCard card={card} />)
+    expect(view.queryByText("hero-final-v3.png")).toBeNull()
+    expect(view.queryByText("spec.pdf")).toBeNull()
+    expect(view.queryByText("diagram.png")).toBeNull()
+    expect(view.getByText("Image")).toBeTruthy()
+    expect(view.getByText("2 attachments")).toBeTruthy()
   })
 
   it("navigates to privacy settings via navigatePath when clicking Turn it off on a filtered attachment inside ForwardedMessagesSheet", () => {
