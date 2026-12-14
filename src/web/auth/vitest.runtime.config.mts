@@ -11,6 +11,6 @@ export default defineProject({
   test: {
     name: "auth-runtime",
     include: ["test-runtime/**/*.runtime.test.ts"],
-    sequence: { groupOrder: 14 },
+    sequence: { groupOrder: 15 },
   },
 });
