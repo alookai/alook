@@ -21,6 +21,7 @@ export type CloneSessionEvent =
   | { type: "turn_started" }
   | { type: "turn_activity" }
   | { type: "turn_completed" }
+  | { type: "steer_returned"; reason: string }
   | { type: "turn_failed"; reason: string; code?: string }
   | { type: "session_closed"; reason: string; code?: string }
   | {
@@ -40,8 +41,9 @@ export type CloneSessionEvent =
 export interface CloneManagedSession {
   readonly backendId?: BuiltinBackendId;
   readonly configuredModel?: string | null;
+  readonly midTurnDelivery?: "steer" | "safe_boundary_queue" | "next_turn_queue";
   onEvent(listener: (event: CloneSessionEvent) => void): () => void;
-  send(input: { text: string }): Promise<void>;
+  send(input: { text: string; steer?: boolean }): Promise<void | { delivered: boolean }>;
   close(): Promise<void>;
 }
 
@@ -291,6 +293,7 @@ export function adaptDaemonSessionForClone(
   let closed = false;
   let pumpPromise: Promise<void> | null = null;
   let observedModel: string | null = null;
+  const steeredCommandIds = new Set<string>();
 
   const emit = (event: CloneSessionEvent) => {
     for (const listener of [...listeners]) {
@@ -364,6 +367,7 @@ export function adaptDaemonSessionForClone(
               emit({ type: "turn_activity" });
               break;
             case "turn_completed":
+              steeredCommandIds.clear();
               if (event.result?.outcome === "failed") {
                 emit({
                   type: "turn_failed",
@@ -375,15 +379,22 @@ export function adaptDaemonSessionForClone(
               }
               break;
             case "command_failed":
+              steeredCommandIds.clear();
               emit({
                 type: "turn_failed",
                 reason: event.error?.message ?? event.error?.code ?? "command_failed",
                 ...(event.error?.code ? { code: event.error.code } : {}),
               });
               break;
-            case "command_returned":
-              emit({ type: "turn_failed", reason: event.reason || "command_returned" });
+            case "command_returned": {
+              const returnedId = event.message?.id ?? event.input?.commandId;
+              if (returnedId && steeredCommandIds.delete(returnedId)) {
+                emit({ type: "steer_returned", reason: event.reason || "command_returned" });
+              } else {
+                emit({ type: "turn_failed", reason: event.reason || "command_returned" });
+              }
               break;
+            }
             case "session_failed":
               if (!closed) {
                 closed = true;
@@ -418,15 +429,28 @@ export function adaptDaemonSessionForClone(
     })();
   };
 
+  const midTurnDelivery = session.capabilities?.midTurnDelivery;
   return {
     ...(meta?.backendId ? { backendId: meta.backendId } : {}),
     ...(meta?.configuredModel !== undefined ? { configuredModel: meta.configuredModel } : {}),
+    ...(midTurnDelivery ? { midTurnDelivery } : {}),
     onEvent(listener) {
       listeners.add(listener);
       ensurePump();
       return () => listeners.delete(listener);
     },
     async send(input) {
+      if (input.steer) {
+        if (!started) return { delivered: false };
+        const id = randomUUID();
+        steeredCommandIds.add(id);
+        const receipt = await session.send({ id, kind: "user" as const, text: input.text, delivery: "steer_only" });
+        if (receipt.status === "accepted" || receipt.status === "queued") {
+          return { delivered: true };
+        }
+        steeredCommandIds.delete(id);
+        return { delivered: false };
+      }
       const msg = { id: randomUUID(), kind: "user" as const, text: input.text };
       if (!started && startAttempted) {
         throw Object.assign(new Error("clone session failed on initial start"), { fatal: true });
@@ -446,6 +470,7 @@ export function adaptDaemonSessionForClone(
         );
       }
       started = true;
+      return { delivered: true };
     },
     async close() {
       try {

@@ -380,12 +380,6 @@ export async function handleClonesChatRoute(params: {
       return;
     }
 
-    if (matched.spec.id === "local.clones.list" && method === "GET") {
-      req.resume();
-      writeJson(res, 200, clonesService.listClones(reg.agentId));
-      return;
-    }
-
     req.resume();
     writeJson(res, 404, { error: "unknown local clones route", code: "not_found" });
   } catch (err) {

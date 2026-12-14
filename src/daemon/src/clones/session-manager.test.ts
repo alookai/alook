@@ -39,11 +39,13 @@ afterEach(() => {
 
 class FakeCloneSession implements CloneManagedSession {
   readonly sent: string[] = [];
+  readonly sentInputs: Array<{ text: string; steer?: boolean }> = [];
   closed = false;
   backendId?: CloneManagedSession["backendId"];
   configuredModel?: string | null;
+  midTurnDelivery?: CloneManagedSession["midTurnDelivery"];
   private listeners = new Set<(e: CloneSessionEvent) => void>();
-  sendImpl?: (text: string) => Promise<void>;
+  sendImpl?: (text: string, steer?: boolean) => Promise<void | { delivered: boolean }>;
   closeImpl?: () => Promise<void>;
 
   onEvent(listener: (event: CloneSessionEvent) => void): () => void {
@@ -55,9 +57,10 @@ class FakeCloneSession implements CloneManagedSession {
     for (const l of [...this.listeners]) l(event);
   }
 
-  async send(input: { text: string }): Promise<void> {
+  async send(input: { text: string; steer?: boolean }): Promise<void | { delivered: boolean }> {
     this.sent.push(input.text);
-    if (this.sendImpl) await this.sendImpl(input.text);
+    this.sentInputs.push(input);
+    if (this.sendImpl) return await this.sendImpl(input.text, input.steer);
   }
 
   async close(): Promise<void> {
@@ -136,6 +139,55 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       expect(seen.some((e) => e.type === "turn_failed" && e.reason === "turn_boundary_steering_cancelled")).toBe(true);
       expect(seen.some((e) => e.type === "session_closed" && e.reason === "driver crashed")).toBe(true);
     });
+  });
+
+  it("adaptDaemonSessionForClone exposes midTurnDelivery, sends delivery:'steer_only' on steer, and maps steered command_returned to steer_returned", async () => {
+    const queue: Array<Record<string, unknown>> = [];
+    let notify: (() => void) | null = null;
+    let done = false;
+    const pushEvent = (e: Record<string, unknown>) => {
+      queue.push(e);
+      notify?.();
+      notify = null;
+    };
+    const sendSpy = vi.fn(async () => ({ status: "accepted", delivery: "steer" }));
+    const fakeDaemonSession = {
+      capabilities: { midTurnDelivery: "steer" },
+      events: {
+        async *[Symbol.asyncIterator]() {
+          while (!done || queue.length > 0) {
+            if (queue.length === 0) {
+              await new Promise<void>((r) => { notify = r; });
+              continue;
+            }
+            yield queue.shift()!;
+          }
+        },
+      },
+      start: vi.fn(async () => ({ status: "accepted" })),
+      send: sendSpy,
+      stop: vi.fn(async () => ({ status: "stopped" })),
+    } as unknown as DaemonAgentSession;
+
+    const adapted = adaptDaemonSessionForClone(fakeDaemonSession);
+    expect(adapted.midTurnDelivery).toBe("steer");
+    const seen: CloneSessionEvent[] = [];
+    adapted.onEvent((e) => seen.push(e));
+
+    await adapted.send({ text: "initial turn" });
+    const steerOutcome = await adapted.send({ text: "mid-turn update", steer: true });
+    expect(steerOutcome).toEqual({ delivered: true });
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ text: "mid-turn update", delivery: "steer_only" }));
+
+    const sentSteerId = (sendSpy.mock.calls[0] as unknown as [{ id: string }])[0].id;
+    pushEvent({ type: "command_returned", message: { id: sentSteerId }, reason: "turn_boundary_steering_cancelled" });
+    done = true;
+    notify?.();
+
+    await vi.waitFor(() => {
+      expect(seen.some((e) => e.type === "steer_returned" && e.reason === "turn_boundary_steering_cancelled")).toBe(true);
+    });
+    expect(seen.some((e) => e.type === "turn_failed")).toBe(false);
   });
 
   it("retries pre-turn_started command_returned without losing unread messages, and stops+notifies main when retries exhaust (P1-3 & P1-10)", async () => {
@@ -291,12 +343,13 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     }
   });
 
-  it("attributes timeout, mid-turn error, unexpected exit, and resume failure notices to the clone handle in /.local/clones and exposes lastActivityAt in listClones", async () => {
+  it("attributes timeout, mid-turn error, unexpected exit, and resume failure notices to the clone handle in /.local/clones even if deleteClone fails unexpectedly", async () => {
     const stateDir = makeTmpDir("alook-rt-attr-");
     const mainDir = makeTmpDir("alook-rt-attr-main-");
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-attr-") });
     const sessions: FakeCloneSession[] = [];
     const mainWakes: string[] = [];
+    const errors: unknown[] = [];
     let failNextOpen = false;
 
     const runtime = new LocalCloneRuntime({
@@ -318,30 +371,14 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
         return s;
       },
       deliverToMain: (_agentId, msg) => mainWakes.push(msg.text),
+      onError: (_agentId, _handle, err) => errors.push(err),
     });
 
     try {
       const c1 = await runtime.createClone("bot-1", "Error attribution worker");
-      const beforeList = runtime.listClones("bot-1").clones;
-      expect(beforeList).toHaveLength(1);
-      expect(beforeList[0]).toMatchObject({
-        handle: c1.handle,
-        purpose: "Error attribution worker",
-        status: "idle",
-        workingSince: null,
-      });
-      const initialActivityMs = Date.parse(beforeList[0]!.lastActivityAt);
-      expect(Number.isFinite(initialActivityMs)).toBe(true);
-
       runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} start work` });
       await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
       sessions[0]!.emit({ type: "turn_started" });
-      await new Promise((r) => setTimeout(r, 15));
-      sessions[0]!.emit({ type: "turn_activity" });
-
-      const workingList = runtime.listClones("bot-1").clones;
-      expect(workingList[0]).toMatchObject({ handle: c1.handle, status: "working" });
-      expect(Date.parse(workingList[0]!.lastActivityAt)).toBeGreaterThanOrEqual(initialActivityMs);
 
       // Mid-turn error notice is authored by c1 (not @system) in /.local/clones
       sessions[0]!.emit({ type: "turn_failed", reason: "upstream_429" });
@@ -354,11 +391,14 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} resume now` });
       await vi.waitFor(() => expect(mainWakes.some((w) => w.includes("backend_429_rate_limited"))).toBe(true));
 
-      // Unexpected exit notice is authored by c2 (not @system) in /.local/clones
+      // Unexpected exit notice is authored by c2 (not @system) even if deleteClone throws an unexpected error
       failNextOpen = false;
       const c2 = await runtime.createClone("bot-1", "Crashing worker");
+      const deleteSpy = vi.spyOn(runtime, "deleteClone").mockRejectedValueOnce(new Error("unexpected_cleanup_io_error"));
       sessions[1]!.emit({ type: "session_closed", reason: "sigkill_oom" });
       await vi.waitFor(() => expect(mainWakes.some((w) => w.includes("sigkill_oom"))).toBe(true));
+      deleteSpy.mockRestore();
+      expect(errors.some((e) => e instanceof Error && e.message === "unexpected_cleanup_io_error")).toBe(true);
 
       const history = runtime.readHistory("bot-1", { threadSeq: null }).items;
       const midTurnMsg = history.find((m) => m.content.text?.includes("upstream_429"));
@@ -375,7 +415,73 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
 
       // Spaced handle with leading @ can be deleted cleanly
       await expect(runtime.deleteClone("bot-1", `@${c1.handle}`)).resolves.toEqual({ deleted: true, handle: c1.handle });
-      expect(runtime.listClones("bot-1").clones).toEqual([]);
+      await expect(runtime.deleteClone("bot-1", c2.handle)).resolves.toEqual({ deleted: true, handle: c2.handle });
+    } finally {
+      await runtime.closeAll();
+    }
+  });
+
+  it("steers mid-turn messages immediately on midTurnDelivery:'steer' sessions and queues until turn_completed on non-steer sessions", async () => {
+    const stateDir = makeTmpDir("alook-rt-steer-");
+    const mainDir = makeTmpDir("alook-rt-steer-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-steer-") });
+    const sessions: FakeCloneSession[] = [];
+    let nextMode: CloneManagedSession["midTurnDelivery"] = "steer";
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Worker#1234",
+        name: "Worker",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async () => {
+        const s = new FakeCloneSession();
+        s.midTurnDelivery = nextMode;
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: () => {},
+    });
+
+    try {
+      // 1. Steer-capable session receives mid-turn messages immediately while busy
+      const steerClone = await runtime.createClone("bot-1", "Steerable worker");
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${steerClone.handle} start long build` });
+      await vi.waitFor(() => expect(sessions[0]!.sentInputs).toHaveLength(1));
+      expect(sessions[0]!.sentInputs[0]!.steer).toBeUndefined();
+
+      sessions[0]!.emit({ type: "turn_started" });
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${steerClone.handle} pivot to PR #2` });
+      await vi.waitFor(() => expect(sessions[0]!.sentInputs).toHaveLength(2));
+      expect(sessions[0]!.sentInputs[1]!.steer).toBe(true);
+      expect(sessions[0]!.sentInputs[1]!.text).toContain("pivot to PR #2");
+
+      // Completing the turn must NOT double-send the already-steered message
+      sessions[0]!.emit({ type: "turn_completed" });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sessions[0]!.sentInputs).toHaveLength(2);
+
+      // 2. Non-steer session queues mid-turn messages until turn_completed
+      nextMode = "next_turn_queue";
+      const queueClone = await runtime.createClone("bot-1", "Queued worker");
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${queueClone.handle} first turn` });
+      await vi.waitFor(() => expect(sessions[1]!.sentInputs).toHaveLength(1));
+
+      sessions[1]!.emit({ type: "turn_started" });
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${queueClone.handle} wait for next turn` });
+      await new Promise((r) => setTimeout(r, 25));
+      expect(sessions[1]!.sentInputs).toHaveLength(1);
+
+      sessions[1]!.emit({ type: "turn_completed" });
+      await vi.waitFor(() => expect(sessions[1]!.sentInputs).toHaveLength(2));
+      expect(sessions[1]!.sentInputs[1]!.steer).toBeUndefined();
+      expect(sessions[1]!.sentInputs[1]!.text).toContain("wait for next turn");
     } finally {
       await runtime.closeAll();
     }
@@ -398,7 +504,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(prompt).toContain("shared internal thinking space");
     expect(prompt).toContain("## Addresses, History & Alignment");
     expect(prompt).toContain("Channel alignment & isolation");
-    expect(prompt).toContain("no body-size cap");
+    expect(prompt).toContain("no 1 KiB body cap");
     expect(prompt).toContain("## Memory (Read-Only)");
     expect(prompt).toContain("### Waking");
     expect(prompt).toContain("`memory.md`");

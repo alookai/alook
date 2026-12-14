@@ -22,6 +22,7 @@ import {
 } from "../server/contract.js";
 import { formatLocalUnreadPrompt } from "./prompt.js";
 import {
+  canSteerEntry,
   flushCloneEntry,
   type ActiveCloneEntry,
   type CloneEventHost,
@@ -241,38 +242,6 @@ export class LocalCloneRuntime {
     );
   }
 
-  listClones(agentId: string): {
-    clones: Array<{
-      handle: string;
-      purpose: string;
-      status: "working" | "idle";
-      createdAt: string;
-      workingSince: string | null;
-      lastActivityAt: string;
-    }>;
-  } {
-    this.expireInactiveClones(agentId);
-    const recordsByLower = new Map(
-      this.store.listClones(agentId).map((record) => [normalizeHandle(record.handle).toLowerCase(), record]),
-    );
-    const snapshots = this.listCloneSnapshots(agentId);
-    return {
-      clones: snapshots.map((snap) => {
-        const entry = this.entries.get(entryKey(agentId, snap.handle));
-        const record = recordsByLower.get(normalizeHandle(snap.handle).toLowerCase());
-        const lastActivityMs = Math.max(record?.lastSpokeAt ?? 0, entry?.lastActivityAt ?? 0);
-        return {
-          handle: snap.handle,
-          purpose: snap.purpose,
-          status: snap.status,
-          createdAt: snap.createdAt,
-          workingSince: snap.workingSince ?? null,
-          lastActivityAt: lastActivityMs > 0 ? new Date(lastActivityMs).toISOString() : snap.createdAt,
-        };
-      }),
-    };
-  }
-
   activeBackendId(agentId: string): BuiltinBackendId | null {
     return selectActiveCloneBackendId(this.entries.values(), agentId);
   }
@@ -314,7 +283,7 @@ export class LocalCloneRuntime {
       await this.deleteClone(agentId, handle);
     } catch (err) {
       if (err instanceof LocalClonesError && err.code === "clone_not_found") return;
-      return;
+      this.opts.onError?.(agentId, handle, err);
     }
     if (this.closing || (this.clearEpochs.get(agentId) ?? 0) !== epoch) return;
     const main = this.opts.resolveMainAgent(agentId);
@@ -653,7 +622,7 @@ export class LocalCloneRuntime {
       }
     }
     entry.dirty = true;
-    if (!entry.busy) {
+    if (!entry.busy || (canSteerEntry(entry) && !entry.steeringInFlight)) {
       void flushCloneEntry(this.eventHost, entry);
     }
   }

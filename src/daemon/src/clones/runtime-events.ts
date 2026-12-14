@@ -24,9 +24,9 @@ export interface ActiveCloneEntry {
   sessionEstablished: boolean;
   unsubscribe: () => void;
   busy: boolean;
+  steeringInFlight: boolean;
   workingReported: boolean;
   workingSince: string | null;
-  lastActivityAt: number;
   turnStartedForCurrentSend: boolean;
   dirty: boolean;
   stopping: boolean;
@@ -56,6 +56,13 @@ export interface CloneEventHost {
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
+}
+
+export function canSteerEntry(entry: ActiveCloneEntry): boolean {
+  return entry.busy
+    && entry.turnStartedForCurrentSend
+    && !entry.stopping
+    && entry.session.midTurnDelivery === "steer";
 }
 
 export function clearEntryTimers(entry: ActiveCloneEntry): void {
@@ -180,7 +187,6 @@ export function handleCloneSessionEvent(
     }
     case "turn_started": {
       if (!entry.busy) return;
-      entry.lastActivityAt = Date.now();
       entry.turnStartedForCurrentSend = true;
       entry.consecutiveSendFailures = 0;
       // Defer delivery commit on resumed sessions until handshake (`session_started` / `turn_completed`)
@@ -189,25 +195,32 @@ export function handleCloneSessionEvent(
         commitPendingDelivery(entry);
       }
       armEntryStuckTurnTimer(host, entry);
+      if (entry.dirty && canSteerEntry(entry) && !entry.steeringInFlight) {
+        void flushCloneEntry(host, entry);
+      }
       return;
     }
     case "turn_activity": {
-      if (entry.busy) {
-        entry.lastActivityAt = Date.now();
-        armEntryStuckTurnTimer(host, entry);
+      if (entry.busy) armEntryStuckTurnTimer(host, entry);
+      return;
+    }
+    case "steer_returned": {
+      host.store.rewindUnackedDeliveredSeqs(entry.agentId, entry.handle);
+      entry.dirty = true;
+      if (!entry.busy && !entry.steeringInFlight) {
+        void flushCloneEntry(host, entry);
       }
       return;
     }
     case "turn_completed": {
       if (!entry.busy) return;
-      entry.lastActivityAt = Date.now();
       entry.sessionEstablished = true;
       if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
       entry.consecutiveSendFailures = 0;
       commitPendingDelivery(entry);
       entry.busy = false;
       entry.turnStartedForCurrentSend = false;
-      if (entry.dirty) {
+      if (entry.dirty && !entry.steeringInFlight) {
         void flushCloneEntry(host, entry);
       }
       if (!entry.busy) {
@@ -292,7 +305,44 @@ export function handleCloneSessionEvent(
 }
 
 export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEntry): Promise<void> {
-  if (entry.stopping || entry.busy) return;
+  if (entry.stopping) return;
+  if (entry.busy) {
+    if (!canSteerEntry(entry) || entry.steeringInFlight) return;
+    const pulled = host.store.issueUnreadBatch(entry.agentId, entry.handle, { isMain: false, max: 20 });
+    if (pulled.messages.length === 0) {
+      entry.dirty = false;
+      return;
+    }
+    const gen = entry.flushGen;
+    let steerRefused = false;
+    entry.steeringInFlight = true;
+    entry.dirty = pulled.hasMore;
+    const text = formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId);
+    try {
+      const outcome = await entry.session.send({ text, steer: true });
+      if (entry.stopping || entry.flushGen !== gen) return;
+      if (outcome && outcome.delivered === false) {
+        steerRefused = true;
+        entry.dirty = true;
+        return;
+      }
+      pulled.commitDelivery();
+      armEntryStuckTurnTimer(host, entry);
+    } catch (err) {
+      if (entry.stopping || entry.flushGen !== gen) return;
+      steerRefused = true;
+      entry.dirty = true;
+      host.onError?.(entry.agentId, entry.handle, err);
+    } finally {
+      entry.steeringInFlight = false;
+      if (!entry.stopping && entry.dirty) {
+        if (!entry.busy || (!steerRefused && canSteerEntry(entry))) {
+          void flushCloneEntry(host, entry);
+        }
+      }
+    }
+    return;
+  }
   if (entry.retryTimer) { clearTimeout(entry.retryTimer); entry.retryTimer = null; }
   if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
 
@@ -307,7 +357,6 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
   const gen = ++entry.flushGen;
   entry.dirty = pulled.hasMore;
   entry.busy = true;
-  entry.lastActivityAt = Date.now();
   entry.turnStartedForCurrentSend = false;
   entry.pendingCommit = pulled.commitDelivery;
   host.setCloneWorking(entry, true);

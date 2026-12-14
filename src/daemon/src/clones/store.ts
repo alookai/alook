@@ -799,6 +799,18 @@ export class LocalClonesStore {
     return this.collectUnreadEntries(state, mainHandle, true, true).length > 0;
   }
 
+  rewindUnackedDeliveredSeqs(agentId: string, cloneHandle: string): void {
+    const state = this.agents.get(agentId);
+    if (!state) return;
+    const prefix = `${memberKey(cloneHandle, false)}::`;
+    for (const key of [...state.deliveredSeqs.keys()]) {
+      if (!key.startsWith(prefix)) continue;
+      const committed = state.cursors.get(key) ?? 0;
+      if (committed > 0) state.deliveredSeqs.set(key, committed);
+      else state.deliveredSeqs.delete(key);
+    }
+  }
+
   checkAlignment(
     agentId: string,
     memberHandle: string,

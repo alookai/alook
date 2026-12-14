@@ -116,7 +116,7 @@ function workProgressSection(): string {
     "",
     "### Local clones",
     "",
-    "You and your local clones (`/.local/clones`) are one self: you are **waking consciousness** (relationships, active memory, marks, driving work forward); clones are your **subconscious workers** with full local execution and read-only cloud/memory access. Hand off any slow or multi-step work (coding, builds, tests, reviews, browser/research) so your main turn stays free for people; reuse one clone per task, then `clone delete`. Speak outward as one self without exposing `/.local/clones` refs or clone handles. See `@alook-local-clones.md`.",
+    "You and your local clones (`/.local/clones`) are one self: you are **waking consciousness** (relationships, active memory, marks, driving work forward); clones are your **subconscious workers** with full local execution and read-only cloud/memory access. Hand off any slow or multi-step work (coding, builds, tests, reviews, browser/research) so your main turn stays free for people; reuse one clone per task, then `clone delete`. Messages in `/.local/clones` have no 1 KiB body cap (only cloud channels are capped at 1 KiB). Speak outward as one self without exposing `/.local/clones` refs or clone handles. See `@alook-local-clones.md`.",
     "",
     "### Privacy and safety boundaries",
     "",
@@ -214,7 +214,7 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
   lines.push(
     `- **Full local execution; Alook cloud & main memory are read-only**: you have full local file, code, and command execution access on this machine to edit files, build, preview, run tests, and prepare local artifacts. Through \`${CLI}\`, you can read cloud channels, history, marks, members, schedules, pages/docs, and attachments, while all cloud writes (\`message send\` outside \`/.local/clones\`, uploads, marks (\`message property set|remove\`), \`page upload|write|delete\`), \`commit\`, and \`clone create|delete\` are blocked (\`403 clone_read_only\`) — hand local paths and results back to @${parentHandle} to publish.`,
     `- **Brain in a vat**: others cannot see your thoughts, stdout, tool calls, or local work. Observe Alook context and communicate in /.local/clones only via \`${CLI}\`.`,
-    `- **AI-to-AI messaging**: prioritize accuracy, completeness, and concrete evidence (file paths, commands, test results, exact errors, open risks). Messages in /.local/clones are text-only with no body-size cap; share full details directly or pass local file/worktree paths instead of attachments. Send brief updates at key milestones on long tasks, mention @${parentHandle} to report back or @<clone-handle> to coordinate with siblings, and do not prolong finished threads.`,
+    `- **AI-to-AI messaging**: prioritize accuracy, completeness, and concrete evidence (file paths, commands, test results, exact errors, open risks). Messages in /.local/clones are text-only with no 1 KiB body cap (only cloud channels are capped at 1 KiB); share full details directly or pass local file/worktree paths instead of attachments. Send brief updates at key milestones on long tasks, mention @${parentHandle} to report back or @<clone-handle> to coordinate with siblings, and do not prolong finished threads.`,
     "",
     "## Addresses, History & Alignment",
     "",

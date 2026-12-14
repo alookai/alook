@@ -193,9 +193,9 @@ export async function launchCloneSession(
       sessionEstablished: false,
       unsubscribe: () => {},
       busy: false,
+      steeringInFlight: false,
       workingReported: false,
       workingSince: null,
-      lastActivityAt: record.lastSpokeAt,
       turnStartedForCurrentSend: false,
       dirty: false,
       stopping: false,
@@ -278,6 +278,7 @@ export function teardownCloneEntry(
   const wasReportedWorking = entry.workingReported;
   entry.stopping = true;
   entry.busy = false;
+  entry.steeringInFlight = false;
   entry.workingReported = false;
   entry.workingSince = null;
   entry.flushGen += 1;

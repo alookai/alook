@@ -46,8 +46,9 @@ async function setupMockProxy(handler: http.RequestListener) {
 }
 
 describe("alook clone CLI commands (black-box)", () => {
-  it("lists clones, creates with required --purpose, and deletes handles with optional leading @ and spaces", async () => {
+  it("lists clones via existing /.local/clones/members endpoint, creates with --purpose, and deletes handles with optional leading @ and spaces", async () => {
     const requests: Array<{ method: string; url: string; auth?: string; body: string }> = [];
+    const membersUrl = `${LOCAL_CLONES_PATH}/members?ref=${encodeURIComponent("/.local/clones")}`;
     await setupMockProxy((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
@@ -55,17 +56,23 @@ describe("alook clone CLI commands (black-box)", () => {
         const body = Buffer.concat(chunks).toString("utf8");
         requests.push({ method: req.method ?? "", url: req.url ?? "", auth: req.headers.authorization, body });
         res.setHeader("content-type", "application/json");
-        if (req.method === "GET" && req.url === LOCAL_CLONES_PATH) {
+        if (req.method === "GET" && req.url === membersUrl) {
           res.end(
             JSON.stringify({
-              clones: [
+              visibility: "private",
+              hasMore: false,
+              members: [
+                {
+                  handle: "Alex Rivera#6524",
+                  role: "owner",
+                  online: true,
+                  status: { emoji: "🧠", text: "Main" },
+                },
                 {
                   handle: "Alex Rivera#6524#4829",
-                  purpose: "Review PR",
-                  status: "working",
-                  createdAt: "2026-12-15T00:00:00.000Z",
-                  workingSince: "2026-12-15T00:01:00.000Z",
-                  lastActivityAt: "2026-12-15T00:02:00.000Z",
+                  role: "member",
+                  online: true,
+                  status: { emoji: "⚙️", text: "working: Review PR" },
                 },
               ],
             }),
@@ -111,11 +118,8 @@ describe("alook clone CLI commands (black-box)", () => {
         clones: [
           {
             handle: "Alex Rivera#6524#4829",
-            purpose: "Review PR",
             status: "working",
-            createdAt: "2026-12-15T00:00:00.000Z",
-            workingSince: "2026-12-15T00:01:00.000Z",
-            lastActivityAt: "2026-12-15T00:02:00.000Z",
+            purpose: "Review PR",
           },
         ],
       },
@@ -141,7 +145,7 @@ describe("alook clone CLI commands (black-box)", () => {
     expect(JSON.parse(requests[0]!.body)).toEqual({ purpose: "Review PR" });
     expect(requests[1]).toMatchObject({
       method: "GET",
-      url: LOCAL_CLONES_PATH,
+      url: membersUrl,
       auth: "Bearer vch_test_main",
     });
     expect(requests[2]).toMatchObject({
@@ -195,9 +199,14 @@ describe("alook clone CLI commands (black-box)", () => {
     expect(sentPayloads).toHaveLength(1);
   });
 
-  it("rejects create without --purpose at CLI validation layer", async () => {
-    const program = new Command().exitOverride().configureOutput({ writeErr: () => {} });
+  it("rejects create without --purpose at CLI validation layer and documents no 1 KiB body cap in clone -h", async () => {
+    let helpOut = "";
+    const program = new Command()
+      .exitOverride()
+      .configureOutput({ writeOut: (str) => { helpOut += str; }, writeErr: () => {} });
     registerCloneCommands(program, () => {});
+    await expect(program.parseAsync(["node", "alook", "clone", "-h"])).rejects.toThrow();
+    expect(helpOut).toContain("no 1 KiB body cap");
     await expect(program.parseAsync(["node", "alook", "clone", "create"])).rejects.toThrow();
   });
 

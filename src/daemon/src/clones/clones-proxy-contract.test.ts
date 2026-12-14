@@ -154,31 +154,18 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(path.dirname(cloneVch.voucherFile)).not.toBe(path.dirname(h.mainVch.voucherFile));
     expect(fs.readdirSync(path.dirname(cloneVch.voucherFile))).toEqual(["voucher.token"]);
 
-    // Allowed cloud GET reads pass (including page list and doc read) and GET /__alook/local/clones
+    // Allowed cloud GET reads pass (including page list, doc read, and /.local/clones members)
     for (const allowedPath of [
       `/api/community/channels/resolve/messages?ref=${encodeURIComponent("/demo#1234/general")}`,
       "/api/community/pages",
       "/api/community/pages/pg_1/doc",
-      "/__alook/local/clones",
+      `/__alook/local/clones/members?ref=${encodeURIComponent("/.local/clones")}`,
     ]) {
       const allowedGet = await fetch(`${h.proxy.url}${allowedPath}`, {
         headers: { authorization: `Bearer ${cloneVch.voucher}` },
       });
       expect(allowedGet.status, `GET ${allowedPath}`).toBe(200);
     }
-
-    const listRes = await fetch(`${h.proxy.url}/__alook/local/clones`, {
-      headers: { authorization: `Bearer ${h.mainVch.voucher}` },
-    });
-    expect(listRes.status).toBe(200);
-    const listed = (await listRes.json()) as { clones: Array<{ handle: string; purpose: string; status: string; lastActivityAt: string }> };
-    expect(listed.clones).toHaveLength(1);
-    expect(listed.clones[0]).toMatchObject({
-      handle: created.handle,
-      purpose: "Audit security",
-      status: "idle",
-    });
-    expect(Number.isFinite(Date.parse(listed.clones[0]!.lastActivityAt))).toBe(true);
 
     // P1-13 & fail-closed: local.pii, webhooks, commit, clone create, and cloud mutations are all 403 clone_read_only
     const blocked: Array<[string, string, string?]> = [
