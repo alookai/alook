@@ -12,7 +12,6 @@ import { usePathname } from "next/navigation"
 
 import {
   advanceCommunityOnboarding,
-  completeCommunityOnboarding,
   finishCommunityOnboardingAgentSetup,
   readCommunityOnboardingState,
   recoverCommunityOnboardingHarness,
@@ -23,6 +22,7 @@ import {
   trackCommunityOnboardingPromptCopied,
   updateCommunityOnboardingInitialization,
   useCommunityOnboarding,
+  useCommunityOnboardingCompletion,
   type CommunityOnboardingState,
 } from "@/lib/community-onboarding"
 
@@ -62,6 +62,7 @@ function harnessLabel(value?: string) {
 
 function CommunityOnboardingSteps({
   state,
+  dismissible,
   desktopNative,
   remoteSetup,
   onToggleRemoteSetup,
@@ -71,6 +72,7 @@ function CommunityOnboardingSteps({
   onReturnToConnect,
 }: {
   state: CommunityOnboardingState
+  dismissible: boolean
   desktopNative: boolean
   remoteSetup: boolean
   onToggleRemoteSetup: (remote: boolean) => void
@@ -159,11 +161,7 @@ function CommunityOnboardingSteps({
   const currentError = initialization.variables?.assert.signal === source.signal ? initialization.error : null
   const initializationError = currentError instanceof Error ? currentError.message : "We couldn’t finish setting up your butler."
   const initializationStatus = initializationResult ? "success" : pending.length ? "loading" : currentError && !(currentError instanceof DOMException && currentError.name === "AbortError") ? "error" : "idle"
-  useEffect(() => {
-    const pendingDestination = protocol?.pendingDestination
-    if (!pendingDestination || pathname !== pendingDestination) return
-    completeCommunityOnboarding(communityRuntime, pathname)
-  }, [pathname, protocol?.pendingDestination, communityRuntime])
+  useCommunityOnboardingCompletion(pathname)
 
   const mutateInitialization = initialization.mutateAsync
   const runInitialization = useCallback(async () => {
@@ -210,19 +208,21 @@ function CommunityOnboardingSteps({
             className="block h-80 w-full border-0 sm:h-112"
           />
         </Card>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-10 text-muted-foreground hover:text-foreground sm:h-9"
-            onClick={() => {
-              onReturnToConnect()
-              skipCommunityOnboarding(communityRuntime)
-            }}
-          >
-            Enter Alook
-          </Button>
+        <div className={cn("flex flex-col gap-2 sm:flex-row sm:items-center", dismissible ? "sm:justify-between" : "sm:justify-end")}>
+          {dismissible ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-10 text-muted-foreground hover:text-foreground sm:h-9"
+              onClick={() => {
+                onReturnToConnect()
+                skipCommunityOnboarding(communityRuntime)
+              }}
+            >
+              Enter Alook
+            </Button>
+          ) : null}
           <Button
             type="button"
             size="sm"
@@ -242,6 +242,17 @@ function CommunityOnboardingSteps({
       return (
         <OnboardingDesktopConnect
           onChooseAnotherComputer={() => onToggleRemoteSetup(true)}
+          onConnectStart={() => {
+            if (!readCommunityOnboardingState(communityRuntime)) {
+              startCommunityOnboarding(communityRuntime)
+            }
+          }}
+          onConnected={() => {
+            if (!readCommunityOnboardingState(communityRuntime)) {
+              startCommunityOnboarding(communityRuntime)
+            }
+            onToggleRemoteSetup(true)
+          }}
           onLimitReached={onLimitReached}
         />
       )
@@ -409,8 +420,7 @@ export function CommunityOnboardingForm({
   const selected = Boolean(state.harness)
   const agentSetup = supportsAgentSetup(state.harness)
   const mode = state.setupMode === "agent" && agentSetup ? "agent" : "manual"
-  const switching = !exploreMode && selected && ["machine", "model"].includes(state.stage)
-  const showModeTabs = switching
+  const showModeTabs = !exploreMode && selected && ["machine", "model"].includes(state.stage)
   const showHeader = exploreMode || showModeTabs || dismissible
   const desktopConnectStep = desktopNative && !remoteSetup && state.stage === "harness" && !exploreMode
   const stepKey = exploreMode
@@ -447,7 +457,7 @@ export function CommunityOnboardingForm({
               <Tabs
                 value={mode}
                 onValueChange={(value) => {
-                  if (switching && (value === "manual" || (value === "agent" && agentSetup)) && mode !== value) {
+                  if ((value === "manual" || (value === "agent" && agentSetup)) && mode !== value) {
                     switchCommunityOnboardingSetup(runtime, value)
                   }
                 }}
@@ -458,7 +468,7 @@ export function CommunityOnboardingForm({
                       key={value}
                       value={value}
                       data-testid={`onboarding-mode-${value}`}
-                      disabled={!switching || (value === "agent" && !agentSetup)}
+                      disabled={value === "agent" && !agentSetup}
                     >
                       {value === "agent" ? "With agent" : "Manual"}
                     </TabsTrigger>
@@ -490,6 +500,7 @@ export function CommunityOnboardingForm({
           <StepSlide testId="onboarding-step-transition" step={stepKey} order={stepOrder}>
             <CommunityOnboardingSteps
               state={state}
+              dismissible={dismissible}
               desktopNative={desktopNative}
               remoteSetup={remoteSetup}
               onToggleRemoteSetup={setRemoteSetup}

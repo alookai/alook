@@ -259,7 +259,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     ? bots.filter((b) => b.machineId === confirmDelete.id)
     : []
 
-  const backBar = <HomeMobileHeader title="Machines" onBack={onBack} titleTestId={tid.machineGuideIntroSource} />
+  const backBar = <HomeMobileHeader title="Machines" onBack={onBack} />
   const limitDialog = <MachineLimitDialog open={limitOpen} onOpenChange={setLimitOpen} onViewPlan={viewPlan} limit={capacity?.limit ?? 0} reconnect={pairMode.kind === "reconnect"} />
   const usage = <MachineCapacityUsage summary={capacity} onViewPlan={viewPlan} />
   const onLimitReached = useCallback(async () => {

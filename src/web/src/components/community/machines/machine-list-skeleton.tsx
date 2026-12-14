@@ -4,7 +4,6 @@ import { Card } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
-import { tid } from "@/lib/community/testids"
 import { HomeMobileHeader } from "../home-mobile-header"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 
@@ -39,7 +38,7 @@ export function MachineListSkeleton({
 } = {}) {
   return (
     <SkeletonGroup className="flex min-h-0 flex-1 flex-col alook-rounded-inherit">
-      <HomeMobileHeader title="Machines" reserveBackSlot={reserveBackSlot || Boolean(onBack)} titleTestId={tid.machineGuideIntroSource} />
+      <HomeMobileHeader title="Machines" reserveBackSlot={reserveBackSlot || Boolean(onBack)} />
       <ScrollArea className="min-h-0 flex-1" viewportClassName="scroll-fade-y scroll-fade-4" contentClassName="flex flex-col gap-6 p-6">
         <div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-col gap-6`}>
           <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASS}>

@@ -6,6 +6,7 @@ import { tauriInvoke } from "@alook/shared"
 import { toast } from "sonner"
 import type { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
+import { useCancelTimerOnConnected } from "@/hooks/community/use-desktop-pair-sync"
 
 export type DaemonRuntimeCapability = {
   available: boolean
@@ -19,6 +20,10 @@ function nativeErrorMessage(error: unknown, fallback: string): string {
   if (typeof error === "string" && error.trim()) return error.trim()
   if (error instanceof Error && error.message) return error.message
   return fallback
+}
+
+function isMachineLimitReachedError(error: unknown): boolean {
+  return error instanceof Error && error.message === "MACHINE_LIMIT_REACHED"
 }
 
 type UseDesktopMachinePairOptions = {
@@ -125,24 +130,28 @@ export function useDesktopMachinePair({
   const connecting = currentLaunch && launch.isPending
   const started = currentLaunch && launch.isSuccess
     && (pendingTokenId === undefined || launch.data.key === pendingTokenId)
+  useCancelTimerOnConnected(Boolean(connectedHostname), started, clearConnectTimer)
   const connectTimedOutActive = connectTimedOut && started && !connectedHostname
   const launchError = currentLaunch
     && launch.error
     && !(launch.error instanceof DOMException && launch.error.name === "AbortError")
-    ? nativeErrorMessage(launch.error, errorFallback)
+    && !(onLimitReached && isMachineLimitReachedError(launch.error))
+    ? (isMachineLimitReachedError(launch.error)
+        ? errorFallback
+        : nativeErrorMessage(launch.error, errorFallback))
     : null
 
-  const connect = async () => {
+  const connect = async (): Promise<{ key: string } | null> => {
     const requiresExistingToken = pendingTokenId !== undefined
-    if ((requiresExistingToken && !pendingTokenId) || connecting || !runtimeCapability?.available) return
+    if ((requiresExistingToken && !pendingTokenId) || connecting || !runtimeCapability?.available) return null
     clearConnectTimer()
     setConnectTimedOut(false)
     const assert = source.tryCapture()
-    if (!assert) return
+    if (!assert) return null
     try {
       const token = requiresExistingToken ? null : origin.begin().token
       assert()
-      await launch.mutateAsync({
+      const launched = await launch.mutateAsync({
         key: requiresExistingToken ? pendingTokenId : null,
         token,
         assert,
@@ -161,15 +170,21 @@ export function useDesktopMachinePair({
         clearTimeout(timer)
         if (connectTimerRef.current === timer) connectTimerRef.current = null
       }, { once: true })
+      return launched
     } catch (error) {
-      try { assert() } catch { return }
-      if (error instanceof Error && error.message === "MACHINE_LIMIT_REACHED" && onLimitReached) {
-        onLimitReached()
-        return
+      try { assert() } catch { return null }
+      if (isMachineLimitReachedError(error)) {
+        if (onLimitReached) {
+          onLimitReached()
+          return null
+        }
+        toast.error(toastErrorFallback)
+        return null
       }
       if (!(error instanceof DOMException && error.name === "AbortError")) {
         toast.error(nativeErrorMessage(error, toastErrorFallback))
       }
+      return null
     }
   }
 
