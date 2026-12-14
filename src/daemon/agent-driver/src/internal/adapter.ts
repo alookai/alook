@@ -1,4 +1,6 @@
 import type {
+  BackendInstallMethod,
+  BackendUpdateCapability,
   BuiltinBackendId,
   ClaudeConfig,
   CodexConfig,
@@ -215,6 +217,8 @@ export interface ProbeResult {
   version?: string;
   lastError?: string;
   reasoning?: RuntimeReasoningCatalog;
+  installMethod?: BackendInstallMethod;
+  updateCapability?: BackendUpdateCapability;
 }
 
 export interface VendorSessionHandle {

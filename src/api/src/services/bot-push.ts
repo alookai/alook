@@ -85,6 +85,29 @@ export async function pushMachineRefresh(
   }
 }
 
+export async function pushMachineRuntimeUpdate(
+  env: ApiWsDoEnv,
+  machineId: string,
+  args: { requestId: string; runtimeId: string },
+): Promise<ApiMachineLifecyclePushResult> {
+  try {
+    const response = await wsDoFetch(
+      env,
+      `/community-machine/by-id/${encodeURIComponent(machineId)}/forward-runtime-update`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId: args.requestId, runtimeId: args.runtimeId }),
+      },
+      { label: machineId, type: "machine:update_runtime" },
+    )
+    return await readMachineLifecycleDelivery(response)
+  } catch (err) {
+    log.warn("machine:update_runtime push failed", { machineId, err: String(err) })
+    return { sent: 0, unsupported: 0, deliveryError: true }
+  }
+}
+
 export async function pushMachineUpdate(
   env: ApiWsDoEnv,
   machineId: string,

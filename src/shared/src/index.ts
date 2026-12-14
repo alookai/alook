@@ -350,6 +350,7 @@ export type {
   CommunityMachineCreated,
   CommunityMachineStatus,
   CommunityMachineUpdated,
+  CommunityRuntimeUpdateStatus,
   CommunityMachineRemoved,
   CommunityBotAuditEvent,
   CommunityBotClonesUpdate,
@@ -630,6 +631,16 @@ export {
 export * from "./community/profile-reads"
 
 export * from "./contracts/machine-refresh-contract";
+export * from "./contracts/runtime-update-contract";
+export {
+  getRuntimeLatestVersions,
+  RUNTIME_LATEST_VERSIONS_KV_KEY,
+  RUNTIME_LATEST_VERSIONS_FRESH_TTL_MS,
+  RUNTIME_LATEST_VERSIONS_KV_TTL_SECONDS,
+  RUNTIME_LATEST_VERSIONS_FETCH_TIMEOUT_MS,
+  type GetRuntimeLatestVersionsOptions,
+  type RuntimeVersionKvCache,
+} from "./community/runtime-latest-versions";
 
 export { messagePreview, messagePreviewText } from "./lib/message-preview";
 

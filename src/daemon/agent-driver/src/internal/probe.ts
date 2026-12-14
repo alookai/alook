@@ -207,7 +207,7 @@ interface SpawnSpec {
  * specific binary and we respect that; otherwise it's still a bare name that
  * needs PATH resolution.
  */
-function resolveUserLocalCliFallback(
+export function resolveUserLocalCliFallback(
   binary: string,
   deps: ProbeDeps = {},
   platform: NodeJS.Platform = process.platform,

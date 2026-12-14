@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type {
+  BackendInstallMethod as DriverBackendInstallMethod,
+  BackendUpdateCapability as DriverBackendUpdateCapability,
   ProviderQuotaObservation as DriverProviderQuotaObservation,
   QuotaLimit as DriverQuotaLimit,
   QuotaModelIdentity as DriverQuotaModelIdentity,
@@ -11,6 +13,8 @@ import type {
 import type { AdapterRuntimeContext } from "@alook/agent-driver/adapter-author";
 import type {
   ProviderQuotaObservation as SharedProviderQuotaObservation,
+  RuntimeInstallMethod as SharedRuntimeInstallMethod,
+  RuntimeUpdateCapability as SharedRuntimeUpdateCapability,
   QuotaLimit as SharedQuotaLimit,
   QuotaModelIdentity as SharedQuotaModelIdentity,
   QuotaProductIdentity as SharedQuotaProductIdentity,
@@ -66,6 +70,14 @@ const runtimeContextParity: AssertBidirectional<
   AdapterRuntimeContext,
   RuntimeContext
 > = true;
+const runtimeInstallMethodParity: AssertBidirectional<
+  DriverBackendInstallMethod,
+  SharedRuntimeInstallMethod
+> = true;
+const runtimeUpdateCapabilityParity: AssertBidirectional<
+  DriverBackendUpdateCapability,
+  SharedRuntimeUpdateCapability
+> = true;
 
 describe("agent-driver and shared standalone type mirror parity", () => {
   it("keeps all standalone mirrored contract types bidirectionally assignable", () => {
@@ -78,6 +90,8 @@ describe("agent-driver and shared standalone type mirror parity", () => {
       reasoningEffortParity,
       runtimeReasoningCatalogParity,
       runtimeContextParity,
-    ]).toEqual([true, true, true, true, true, true, true, true]);
+      runtimeInstallMethodParity,
+      runtimeUpdateCapabilityParity,
+    ]).toEqual([true, true, true, true, true, true, true, true, true, true]);
   });
 });

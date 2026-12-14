@@ -206,6 +206,56 @@ describe("CommunityMachineRuntimeSchema", () => {
     })).toEqual({ id: "codex", status: "healthy" });
   });
 
+  it("accepts valid installMethod and updateCapability and catches unknown/null values as undefined", () => {
+    expect(CommunityMachineRuntimeSchema.parse({
+      id: "claude",
+      version: "2.1.0",
+      installMethod: "npm",
+      updateCapability: "supported",
+    })).toEqual({
+      id: "claude",
+      version: "2.1.0",
+      status: "healthy",
+      installMethod: "npm",
+      updateCapability: "supported",
+    });
+
+    expect(CommunityMachineRuntimeSchema.parse({
+      id: "claude",
+      installMethod: "future_installer" as unknown as "npm",
+      updateCapability: "future_mode" as unknown as "supported",
+    })).toEqual({
+      id: "claude",
+      status: "healthy",
+    });
+
+    expect(CommunityMachineRuntimeSchema.parse({
+      id: "claude",
+      installMethod: null as unknown as "npm",
+      updateCapability: null as unknown as "supported",
+    })).toEqual({
+      id: "claude",
+      status: "healthy",
+    });
+  });
+
+  it("rejects wire manualUpdateCommand on CommunityMachineSummarySchema strict runtime entries", () => {
+    expect(CommunityMachineSummarySchema.safeParse({
+      id: "machine",
+      hostname: "host",
+      displayName: "Host",
+      platform: "darwin",
+      arch: "arm64",
+      osRelease: "26",
+      daemonVersion: "0.1.95",
+      lastSeenAt: null,
+      status: "online",
+      availableRuntimes: [{ id: "claude", manualUpdateCommand: "rm -rf /" }],
+      createdAt: "2026-10-11T01:00:00Z",
+      updatedAt: "2026-10-11T01:00:00Z",
+    }).success).toBe(false);
+  });
+
   it("accepts the full bounded model startup snapshot", () => {
     const models = Array.from({ length: COMMUNITY_REASONING_MODELS_MAX }, (_, index) => ({
       id: `provider/model-${index}`,

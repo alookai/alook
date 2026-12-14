@@ -19,6 +19,7 @@ import {
   handleMachineNap,
   handleMachineReset,
   handleMachineLifecycleCommand,
+  handleMachineRuntimeUpdate,
 } from "./routes/community-machine-lifecycle"
 import {
   handleMachineModelSwitch,
@@ -89,6 +90,8 @@ export default {
     response = await handleMachineReset(context)
     if (response) return response
     response = await handleMachineLifecycleCommand(context)
+    if (response) return response
+    response = await handleMachineRuntimeUpdate(context)
     if (response) return response
     response = await handleMachineBatchReset(context)
     if (response) return response

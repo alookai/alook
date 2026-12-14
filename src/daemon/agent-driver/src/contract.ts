@@ -3,6 +3,8 @@ export type JsonValue = JsonPrimitive | JsonObject | readonly JsonValue[];
 export type JsonObject = { readonly [key: string]: JsonValue };
 
 export type BuiltinBackendId = "claude" | "codex-app" | "codex-cli" | "cursor" | "grok" | "opencode" | "pi" | "agy" | "qoder" | "copilot" | "cursor-sdk" | "pi-durable";
+export type BackendInstallMethod = "npm" | "pnpm" | "brew" | "native" | "app_managed" | "unknown";
+export type BackendUpdateCapability = "supported" | "manual" | "app_managed";
 export type ReasoningEffort =
   | "minimal"
   | "low"
@@ -741,12 +743,16 @@ export type BackendProbe<Capabilities> =
       readonly version?: string;
       readonly capabilities: Capabilities;
       readonly reasoning?: RuntimeReasoningCatalog;
+      readonly installMethod?: BackendInstallMethod;
+      readonly updateCapability?: BackendUpdateCapability;
     }
   | {
       readonly status: "unhealthy";
       readonly error: AgentDriverError;
       readonly capabilities: Capabilities;
       readonly reasoning?: RuntimeReasoningCatalog;
+      readonly installMethod?: BackendInstallMethod;
+      readonly updateCapability?: BackendUpdateCapability;
     };
 
 export interface OpenSessionInput<Specs, Id extends BackendId<Specs>> {

@@ -17,7 +17,10 @@ import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
 import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
 import type { DaemonRecoveryController } from "./daemon-recovery.js";
 import type { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
-import type { CreateDaemonOptions } from "./daemon-types.js";
+import type {
+  CreateDaemonOptions,
+} from "./daemon-types.js";
+import type { RuntimeUpdater } from "./runtime-updater.js";
 import { createDiagnosticsCommandListener } from "./diagnostics-command.js";
 import { createMachineStopCommandListener } from "./machine-stop-command.js";
 import { createSelfUpdateCommandListener } from "./self-update-command.js";
@@ -102,6 +105,7 @@ export interface RegisterDaemonWsHandlersDeps {
     | "machineKey"
     | "handleRefresh"
     | "handleSelfUpdate"
+    | "handleRuntimeUpdate"
     | "onStopRequested"
     | "handleDiagnosticCommand"
     | "reportDiagnosticFailure"
@@ -109,6 +113,7 @@ export interface RegisterDaemonWsHandlersDeps {
   channel: WsControlChannel;
   imConnectorManager: ImConnectorManager;
   workThreads: WorkThreadManager;
+  runtimeUpdater?: Pick<RuntimeUpdater, "handleCommand">;
   localPiiStore: PiiStore;
   inboxAckBeacons: InboxAckBeaconStore;
   selfSleepScheduler: DaemonSelfSleepScheduler | null;
@@ -123,6 +128,7 @@ export interface RegisterDaemonWsHandlersDeps {
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   refreshMachineQuotas: () => void;
   onWorkThreadUsageResync?: () => void;
+  onReconnectRuntimeRefresh?: () => void;
 }
 
 export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): void {
@@ -198,6 +204,23 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   channel.onCommand((command) => {
     if (command.type !== "machine:refresh") return;
     void opts.handleRefresh?.().catch(() => { log.warn("machine refresh failed"); });
+    return WS_CONTROL_COMMAND_CONSUMED;
+  });
+  channel.onCommand((command) => {
+    if (command.type !== "machine:update_runtime") return;
+    const handler = opts.handleRuntimeUpdate
+      ? () => opts.handleRuntimeUpdate!(command)
+      : deps.runtimeUpdater
+        ? () => deps.runtimeUpdater!.handleCommand(command)
+        : null;
+    if (handler) {
+      void Promise.resolve(handler()).catch((err) => {
+        log.warn("runtime update command failed", {
+          runtimeId: command.runtimeId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
     return WS_CONTROL_COMMAND_CONSUMED;
   });
   channel.onCommand(createSelfUpdateCommandListener(opts.handleSelfUpdate));
@@ -291,8 +314,13 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     }
   };
 
+  let openCount = 0;
   channel.onOpen(() => {
     if (deps.isStopping()) return;
+    openCount += 1;
+    if (openCount > 1) {
+      deps.onReconnectRuntimeRefresh?.();
+    }
     void recovery.restoreLocalWork().catch((error) => log.warn("local work restore failed", { error: String(error) }));
     void recovery.resyncPendingDiagnostics();
     void syncImTriggers();

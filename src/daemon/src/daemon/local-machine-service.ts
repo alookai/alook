@@ -17,6 +17,7 @@ export interface LocalMachineServiceOptions {
   runtimeReport: readonly HostReadyRuntime[];
   discoverModels?: (runtimeId: string) => ReturnType<AgentBackend["discoverModels"]>;
   reportRuntimeModels?: (frame: HostRuntimeModelsFrame) => void;
+  onDiscoverModels?: (runtimeId: string) => void;
   now?: () => number;
   cacheTtlMs?: number;
   discoveryTimeoutMs?: number;
@@ -53,11 +54,13 @@ export class LocalMachineService {
   private readonly discoveryTimeoutMs: number;
   private readonly discoverModelsFn?: (runtimeId: string) => ReturnType<AgentBackend["discoverModels"]>;
   private readonly reportRuntimeModelsFn?: (frame: HostRuntimeModelsFrame) => void;
+  private readonly onDiscoverModelsFn?: (runtimeId: string) => void;
 
   constructor(opts: LocalMachineServiceOptions) {
     this.machineId = opts.machineId;
     this.discoverModelsFn = opts.discoverModels;
     this.reportRuntimeModelsFn = opts.reportRuntimeModels;
+    this.onDiscoverModelsFn = opts.onDiscoverModels;
     this.now = opts.now ?? Date.now;
     this.cacheTtlMs = opts.cacheTtlMs ?? LOCAL_MODEL_DISCOVERY_CACHE_MS;
     this.discoveryTimeoutMs = opts.discoveryTimeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS;
@@ -69,6 +72,8 @@ export class LocalMachineService {
         lastError: r.lastError,
         lastErrorAt: r.lastErrorAt,
         reasoning: r.reasoning,
+        ...(r.installMethod !== undefined ? { installMethod: r.installMethod } : {}),
+        ...(r.updateCapability !== undefined ? { updateCapability: r.updateCapability } : {}),
       });
     }
   }
@@ -121,6 +126,36 @@ export class LocalMachineService {
     return true;
   }
 
+  applyRuntimeProbe(runtime: HostReadyRuntime): boolean {
+    const existing = this.runtimes.get(runtime.id);
+    const nextStatus = runtime.status ?? "healthy";
+    const merged: HostReadyRuntime = {
+      id: runtime.id,
+      status: nextStatus,
+      ...(runtime.version !== undefined ? { version: runtime.version } : {}),
+      ...(runtime.lastError !== undefined ? { lastError: runtime.lastError } : {}),
+      ...(runtime.lastErrorAt !== undefined ? { lastErrorAt: runtime.lastErrorAt } : {}),
+      ...(runtime.reasoning !== undefined
+        ? { reasoning: runtime.reasoning }
+        : existing?.reasoning !== undefined
+          ? { reasoning: existing.reasoning }
+          : {}),
+      ...(runtime.installMethod !== undefined ? { installMethod: runtime.installMethod } : {}),
+      ...(runtime.updateCapability !== undefined ? { updateCapability: runtime.updateCapability } : {}),
+    };
+    const unchanged =
+      existing !== undefined
+      && (existing.status ?? "healthy") === merged.status
+      && existing.version === merged.version
+      && existing.lastError === merged.lastError
+      && existing.installMethod === merged.installMethod
+      && existing.updateCapability === merged.updateCapability
+      && (runtime.reasoning === undefined || existing.reasoning === merged.reasoning);
+    if (unchanged) return false;
+    this.runtimes.set(runtime.id, merged);
+    return true;
+  }
+
   private runDedupedDiscovery(runtimeId: string): Promise<ModelDiscoveryProbe> {
     const active = this.modelDiscoveries.get(runtimeId);
     if (active) return active;
@@ -159,6 +194,12 @@ export class LocalMachineService {
   ): Promise<LocalModelDiscoveryResult> {
     const existing = this.runtimes.get(runtimeId);
     if (!existing) return { status: "not_found" };
+
+    try {
+      this.onDiscoverModelsFn?.(runtimeId);
+    } catch {
+      // Piggyback re-probe trigger must never block or fail model discovery.
+    }
 
     const nowMs = this.now();
     if (!options?.refresh) {

@@ -16,6 +16,7 @@ import type {
   CommunityMachineUpdated,
   CommunityPresenceSnapshot,
   CommunityPresenceUpdate,
+  CommunityRuntimeUpdateStatus,
   CommunityWsEvent,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
@@ -192,6 +193,15 @@ export async function handleMachineRemoved(
     (prev) =>
       prev ? replaceMachines(prev, prev.machines.filter((m) => m.id !== event.machineId)) : prev,
   )
+}
+
+export function handleRuntimeUpdateStatus(
+  _event: CommunityRuntimeUpdateStatus,
+  _context: PresenceMachineEventContext,
+) {
+  // Intentionally wired as a thin WS dispatch seam; frontend Popover progress
+  // state binds here in Track 2 UI handoff while machine.updated carries
+  // persisted availableRuntimes version refreshes.
 }
 
 export async function handleRuntimeModels(event: Extract<CommunityWsEvent, { type: "community:runtime.models" }>, { queryClient }: PresenceMachineEventContext, transport: "ws" | "http" = "ws") {

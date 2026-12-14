@@ -79,6 +79,7 @@ vi.mock("./presence-machine-events", () => ({
   handlePresenceSnapshot: handlers.handlePresenceSnapshot,
   handlePresenceUpdate: handlers.handlePresenceUpdate,
   handleRuntimeModels: handlers.handleRuntimeModels,
+  handleRuntimeUpdateStatus: handlers.handleRuntimeUpdateStatus,
 }))
 function dispatchContext(queryClient = new QueryClient()): CommunityWsDispatchContext {
   const runtime = createCommunityDbRegistry(queryClient, "u1").runtime
@@ -98,7 +99,7 @@ describe("community WebSocket registry", () => {
   it("has exactly one entry for each runtime event type", () => {
     const eventTypes = Object.values(WS_EVENTS).sort()
     const registryTypes = Object.keys(communityWsRegistry).sort()
-    expect(eventTypes).toHaveLength(58)
+    expect(eventTypes).toHaveLength(59)
     expect(eventTypes).not.toContain("community:channel.member_add")
     expect(eventTypes).not.toContain("community:channel.member_remove")
     expect(registryTypes).toEqual(eventTypes)
@@ -151,6 +152,7 @@ describe("community WebSocket registry", () => {
     ["community:presence.update", "handlePresenceUpdate"],
     ["community:machine.created", "handleMachineCreated"],
     ["community:runtime.models", "handleRuntimeModels"],
+    ["community:runtime.update_status", "handleRuntimeUpdateStatus"],
     ["community:bot.im_status", "handleBotImStatus"],
     ["community:bot.pii", "handleBotPii"],
     ["community:bot.model_changed", "handleBotModelChanged"],

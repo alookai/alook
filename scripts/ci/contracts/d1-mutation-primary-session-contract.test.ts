@@ -24,6 +24,8 @@ const NON_D1_WRITE_MUTATION_ALLOWLIST: Readonly<Record<string, string>> = {
     "Reads machine status and dispatches WS machine:refresh (zero D1 writes)",
   "src/api/src/routes/machines/control.ts:POST:/:id/reset-agents":
     "Reads machine/bots and dispatches WS batch reset (zero D1 writes)",
+  "src/api/src/routes/machines/control.ts:POST:/:id/runtimes/:runtimeId/update":
+    "Reads machine ownership/status and dispatches WS machine:update_runtime (zero D1 writes)",
   "src/api/src/routes/machines/control.ts:POST:/:id/stop":
     "Reads machine status and dispatches WS machine:stop (zero D1 writes)",
   "src/api/src/routes/machines/control.ts:POST:/:id/update":
@@ -46,6 +48,8 @@ const NON_D1_WRITE_MUTATION_ALLOWLIST: Readonly<Record<string, string>> = {
     "Reads machine status and dispatches WS machine:refresh (zero D1 writes)",
   "src/web/src/app/api/community/machines/[id]/reset-agents/route.ts:POST":
     "Reads machine/bots and dispatches WS batch reset (zero D1 writes)",
+  "src/web/src/app/api/community/machines/[id]/runtimes/[runtimeId]/update/route.ts:POST":
+    "Reads machine ownership/status and dispatches WS machine:update_runtime (zero D1 writes)",
   "src/web/src/app/api/community/machines/[id]/stop/route.ts:POST":
     "Reads machine status and dispatches WS machine:stop (zero D1 writes)",
   "src/web/src/app/api/community/machines/[id]/update/route.ts:POST":

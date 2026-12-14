@@ -15,9 +15,11 @@ import { createDefaultAgentDriverHost } from "./host/default-host.js";
 import {
   assertAdapterCompatibility,
   assertRegistrationShape,
+  BUILTIN_BACKEND_IDS,
   createBuiltinAgentDriverRegistry,
   type AgentDriverRegistry,
 } from "./registry.js";
+import { inspectBuiltinBackendInstallProvenance } from "./runtime-install.js";
 import { LogicalAgentSession } from "./controller/logical-session.js";
 import { scrubDriverError, stableErrorCode } from "./internal/errors.js";
 import { isValidRecentContextTopK, sanitizeRecentContextData } from "./internal/recent-context.js";
@@ -114,13 +116,30 @@ export function createAgentDriverSdkWithRegistry<Specs>(
           ? await adapter.probe(command, false)
           : await adapter.probe(command);
         if (result.status === "healthy") {
+          const provenance = result.installMethod === undefined && result.updateCapability === undefined
+            && (BUILTIN_BACKEND_IDS as readonly string[]).includes(String(input.backend))
+            ? inspectBuiltinBackendInstallProvenance(
+                input.backend as (typeof BUILTIN_BACKEND_IDS)[number],
+                command ? { command } : undefined,
+              )
+            : undefined;
+          const installMethod = result.installMethod ?? provenance?.installMethod;
+          const updateCapability = result.updateCapability ?? provenance?.updateCapability;
           return {
             status: "healthy",
             version: result.version,
             capabilities,
             reasoning: result.reasoning && adapter.modelCatalogOrigin ? { ...result.reasoning, catalogOrigin: adapter.modelCatalogOrigin } : result.reasoning,
+            ...(installMethod !== undefined ? { installMethod } : {}),
+            ...(updateCapability !== undefined ? { updateCapability } : {}),
           };
         }
+        const unhealthyProvenance = result.installMethod === undefined && result.updateCapability === undefined
+          && (input.backend === "agy" || input.backend === "cursor" || input.backend === "codex-app" || input.backend === "cursor-sdk")
+          ? { installMethod: "app_managed" as const, updateCapability: "app_managed" as const }
+          : undefined;
+        const unhealthyInstallMethod = result.installMethod ?? unhealthyProvenance?.installMethod;
+        const unhealthyUpdateCapability = result.updateCapability ?? unhealthyProvenance?.updateCapability;
         return {
           status: "unhealthy",
           error: {
@@ -131,6 +150,8 @@ export function createAgentDriverSdkWithRegistry<Specs>(
           },
           capabilities,
           reasoning: result.reasoning && adapter.modelCatalogOrigin ? { ...result.reasoning, catalogOrigin: adapter.modelCatalogOrigin } : result.reasoning,
+          ...(unhealthyInstallMethod !== undefined ? { installMethod: unhealthyInstallMethod } : {}),
+          ...(unhealthyUpdateCapability !== undefined ? { updateCapability: unhealthyUpdateCapability } : {}),
         };
       } catch (error) {
         const contractInvalid = error instanceof Error && (
