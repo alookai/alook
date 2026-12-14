@@ -12,7 +12,7 @@ import {
   extractDocHeadings,
   markdownToDocJson,
   stripLeadingMatchingTitleHeading,
-} from "@/lib/community/doc/doc-markdown"
+} from "@alook/shared/doc-markdown"
 import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 
 const markdownDocPage: AlookPageEmbed = {

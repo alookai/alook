@@ -4,15 +4,21 @@ const mockGetUserInternal = vi.fn()
 const mockAreFriends = vi.fn()
 const mockIsBlocked = vi.fn()
 
-vi.mock("@alook/shared", () => ({
-  queries: {
-    user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
-    communityFriendship: {
-      areFriends: (...a: unknown[]) => mockAreFriends(...a),
-      isBlocked: (...a: unknown[]) => mockIsBlocked(...a),
+vi.mock("@alook/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/shared")>()
+  return {
+    ...actual,
+    queries: {
+      ...actual.queries,
+      user: { ...actual.queries.user, getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
+      communityFriendship: {
+        ...actual.queries.communityFriendship,
+        areFriends: (...a: unknown[]) => mockAreFriends(...a),
+        isBlocked: (...a: unknown[]) => mockIsBlocked(...a),
+      },
     },
-  },
-}))
+  }
+})
 
 import { guardDmOpen } from "./dm-guard.server"
 
