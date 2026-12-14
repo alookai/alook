@@ -5,6 +5,8 @@
     "moduleResolution": "bundler",
     "strict": true,
     "skipLibCheck": true,
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/queue-worker.tsbuildinfo",
     "types": [
       "@cloudflare/workers-types",
       "node"

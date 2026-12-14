@@ -58,7 +58,7 @@
   },
   "scripts": {
     "knip": "knip",
-    "lint": "eslint src/ --max-warnings=0",
+    "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json src",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
@@ -86,10 +86,8 @@
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^25.9.4",
     "better-sqlite3": "^12.11.1",
-    "eslint": "^9.39.5",
     "knip": "^6.32.2",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.74.0",
     "vitest": "5.1.2",
     "@types/mdast": "^4.0.4"
   }

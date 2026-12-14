@@ -88,18 +88,12 @@ importers:
       '@types/node':
         specifier: ^25.9.4
         version: 25.9.4
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)
       knip:
         specifier: ^6.32.2
         version: 6.32.2
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0))(typescript@6.0.3)
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@25.9.4)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-istanbul@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@29.1.1(@noble/hashes@2.4.0))(msw@3.0.8(@types/node@25.9.4)(graphql@16.14.2)(typescript@6.0.3)(vite@8.4.0(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)))(vite@8.4.0(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))
@@ -146,18 +140,12 @@ importers:
       '@types/bun':
         specifier: ^1.4.5
         version: 1.4.5
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)
       knip:
         specifier: ^6.32.2
         version: 6.32.2
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0))(typescript@6.0.3)
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.5)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-istanbul@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@29.1.1(@noble/hashes@2.4.0))(msw@3.0.8(@types/node@26.6.5)(graphql@16.14.2)(typescript@6.0.3)(vite@8.4.0(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)))(vite@8.4.0(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))
@@ -217,9 +205,6 @@ importers:
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)
       sucrase:
         specifier: ^3.35.1
         version: 3.35.1
@@ -229,9 +214,6 @@ importers:
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0))(typescript@6.0.3)
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@20.19.43)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-istanbul@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@29.1.1(@noble/hashes@2.4.0))(msw@3.0.8(@types/node@20.19.43)(graphql@16.14.2)(typescript@6.0.3)(vite@8.4.0(@types/node@20.19.43)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)))(vite@8.4.0(@types/node@20.19.43)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))
@@ -303,18 +285,12 @@ importers:
       '@types/node':
         specifier: ^25.9.4
         version: 25.9.4
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)
       knip:
         specifier: ^6.32.2
         version: 6.32.2
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0))(typescript@6.0.3)
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@25.9.4)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-istanbul@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@29.1.1(@noble/hashes@2.4.0))(msw@3.0.8(@types/node@25.9.4)(graphql@16.14.2)(typescript@6.0.3)(vite@8.4.0(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)))(vite@8.4.0(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))
@@ -349,18 +325,12 @@ importers:
       '@types/node':
         specifier: ^25.9.4
         version: 25.9.4
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)
       knip:
         specifier: ^6.32.2
         version: 6.32.2
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0))(typescript@6.0.3)
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@25.9.4)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-istanbul@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@29.1.1(@noble/hashes@2.4.0))(msw@3.0.8(@types/node@25.9.4)(graphql@16.14.2)(typescript@6.0.3)(vite@8.4.0(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)))(vite@8.4.0(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))
@@ -437,18 +407,12 @@ importers:
       better-sqlite3:
         specifier: ^12.11.1
         version: 12.11.1
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)
       knip:
         specifier: ^6.32.2
         version: 6.32.2
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0))(typescript@6.0.3)
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@25.9.4)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-istanbul@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@29.1.1(@noble/hashes@2.4.0))(msw@3.0.8(@types/node@25.9.4)(graphql@16.14.2)(typescript@6.0.3)(vite@8.4.0(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)))(vite@8.4.0(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))
@@ -534,9 +498,6 @@ importers:
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
-      typescript-eslint:
-        specifier: 8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0))(typescript@6.0.3)
       vite:
         specifier: 8.4.0
         version: 8.4.0(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)
@@ -939,18 +900,12 @@ importers:
       '@types/node':
         specifier: ^25.9.4
         version: 25.9.4
-      eslint:
-        specifier: ^9.39.5
-        version: 9.39.5(jiti@2.7.0)
       knip:
         specifier: ^6.32.2
         version: 6.32.2
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
-      typescript-eslint:
-        specifier: ^8.74.0
-        version: 8.74.0(eslint@9.39.5(jiti@2.7.0))(typescript@6.0.3)
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@25.9.4)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-istanbul@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@29.1.1(@noble/hashes@2.4.0))(msw@3.0.8(@types/node@25.9.4)(graphql@16.14.2)(typescript@6.0.3)(vite@8.4.0(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)))(vite@8.4.0(@types/node@25.9.4)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))

@@ -37,7 +37,9 @@ export function changedLintCommands(changes = [], { root = ROOT, packages = load
     if (!existsSync(resolve(root, file))) continue
     const pkg = findLongestPackage(file, sortedPackages)
     if (!pkg) continue
-    if (!ESLINT_CONFIG_NAMES.some((name) => existsSync(resolve(root, pkg.root, name)))) continue
+    const hasOxlint = existsSync(resolve(root, pkg.root, ".oxlintrc.json"))
+    const hasEslint = ESLINT_CONFIG_NAMES.some((name) => existsSync(resolve(root, pkg.root, name)))
+    if (!hasOxlint && !hasEslint) continue
     const rel = relative(pkg.root, file).replaceAll("\\", "/")
     const set = byPkgRoot.get(pkg.root) ?? new Set()
     set.add(rel)
@@ -47,11 +49,15 @@ export function changedLintCommands(changes = [], { root = ROOT, packages = load
   for (const [pkgRoot, files] of [...byPkgRoot.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const sortedFiles = [...files].sort()
     if (existsSync(resolve(root, pkgRoot, ".oxlintrc.json"))) {
-      commands.push(["pnpm", "--dir", pkgRoot, "exec", "oxlint", "--type-aware", "--deny-warnings", "-c", ".oxlintrc.json", ...sortedFiles])
+      commands.push([
+        "pnpm", "--dir", pkgRoot, "exec", "oxlint", "--type-aware", "--deny-warnings", "--no-error-on-unmatched-pattern", "-c", ".oxlintrc.json", ...sortedFiles,
+      ])
     }
-    commands.push([
-      "pnpm", "--dir", pkgRoot, "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", ...sortedFiles,
-    ])
+    if (ESLINT_CONFIG_NAMES.some((name) => existsSync(resolve(root, pkgRoot, name)))) {
+      commands.push([
+        "pnpm", "--dir", pkgRoot, "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", ...sortedFiles,
+      ])
+    }
   }
   return commands
 }

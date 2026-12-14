@@ -6,6 +6,8 @@
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/test-utils.tsbuildinfo",
     "outDir": "dist",
     "rootDir": "src",
     "declaration": true

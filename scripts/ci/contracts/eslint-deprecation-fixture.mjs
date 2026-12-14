@@ -60,8 +60,12 @@ function runEslintGroup(cli, packageRoot, targets, timeout) {
 }
 
 export async function verifyDeprecatedReferences(packageRoot, locations, existing = []) {
-  const require = createRequire(join(packageRoot, "package.json"));
-  const cli = join(dirname(require.resolve("eslint/package.json")), "bin/eslint.js");
+  const useOxlint = existsSync(join(packageRoot, ".oxlintrc.json"));
+  const rootRequire = createRequire(import.meta.url);
+  const oxlintBin = useOxlint ? join(dirname(rootRequire.resolve("oxlint/package.json")), "bin/oxlint") : null;
+  const cli = useOxlint
+    ? null
+    : join(dirname(createRequire(join(packageRoot, "package.json")).resolve("eslint/package.json")), "bin/eslint.js");
   const token = randomUUID();
   const badPaths = locations.map(({ directory, extension }, index) =>
     join(packageRoot, directory, `eslint-deprecation-${token}-${index}-bad${extension}`),
@@ -103,8 +107,6 @@ export const dependencyResult = new URL("https://example.test/path");
       writeFileSync(path, supported);
     }
     const deadline = performance.now() + 90_000;
-    const useOxlint = existsSync(join(packageRoot, ".oxlintrc.json"));
-    const oxlintBin = useOxlint ? join(dirname(require.resolve("oxlint/package.json")), "bin/oxlint") : null;
     const activeEntries = [...groups.entries()].filter(([, targets]) => targets.length > 0);
     const groupResults = await Promise.all(
       activeEntries.map(async ([group, targets]) => {

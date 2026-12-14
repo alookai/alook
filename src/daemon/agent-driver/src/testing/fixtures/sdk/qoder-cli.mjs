@@ -4,7 +4,7 @@ import {appendFileSync,existsSync,readFileSync,writeFileSync}from'node:fs';
 import {join}from'node:path';
 writeFileSync(join(process.cwd(),'qoder-pid'),String(process.pid));
 let sessionId;
-let pending=[];
+const pending=[];
 const send=f=>process.stdout.write(JSON.stringify(f)+'\n');
 const response=(f,body,session)=>send({type:'control_response',...(session?{session_id:session}:{}),response:{subtype:'success',request_id:f.request_id,...(body===undefined?{}:{response:body})}});
 const init=()=>send({type:'system',subtype:'init',session_id:sessionId,model:'native-fixture',cwd:process.cwd(),tools:['Bash'],mcp_servers:[],permissionMode:'bypassPermissions',slash_commands:[],capabilities:['msg_lifecycle_v1','plan_mode_v1']});

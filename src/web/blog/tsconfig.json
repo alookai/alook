@@ -14,7 +14,7 @@
         "name": "next"
       }
     ],
-    "tsBuildInfoFile": "./.next/cache/tsconfig.tsbuildinfo",
+    "tsBuildInfoFile": "../node_modules/.cache/tsc/blog.tsbuildinfo",
     "types": [
       "./cloudflare-env.d.ts",
       "node"

@@ -2,7 +2,7 @@ import { ESLint } from "eslint";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { writeFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import adapterConfig from "../../eslint.config.js";
 
@@ -31,10 +31,6 @@ describe("adapter process-spawn authority lint", () => {
       overrideConfigFile: true,
       overrideConfig: adapterConfig,
     });
-    const config = await eslint.calculateConfigForFile(path);
-    expect(config.rules["@typescript-eslint/no-deprecated"][0]).toBe(2);
-    expect(config.languageOptions.parserOptions.project).toBe("./tsconfig.eslint.json");
-    expect(config.languageOptions.parserOptions.tsconfigRootDir).toBe(resolve(packageRoot));
     const [result] = await eslint.lintFiles(path);
 
     expect(result?.fatalErrorCount).toBe(0);
@@ -42,5 +38,15 @@ describe("adapter process-spawn authority lint", () => {
     expect(result?.messages.some((message) =>
       message.ruleId === "no-restricted-imports" || message.ruleId === "no-restricted-syntax",
     )).toBe(true);
+  });
+
+  it("retains typescript/no-deprecated enforcement via .oxlintrc.json", () => {
+    const oxlintConfig = JSON.parse(readFileSync(resolve(packageRoot, ".oxlintrc.json"), "utf8")) as {
+      extends?: string[];
+    };
+    const baseConfig = JSON.parse(readFileSync(resolve(packageRoot, oxlintConfig.extends?.[0] ?? ""), "utf8")) as {
+      rules?: Record<string, unknown>;
+    };
+    expect(baseConfig.rules?.["typescript/no-deprecated"]).toBe("error");
   });
 });

@@ -56,6 +56,10 @@
     "lint": {
       "dependsOn": [
         "^source"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.oxlintrc.ts.json"
       ]
     },
     "knip": {
@@ -697,12 +701,6 @@
         "WS_*"
       ]
     },
-    "@alook/agent-driver#lint": {
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/src/daemon/eslint.config.ts"
-      ]
-    },
     "@alook/agent-driver#test": {
       "dependsOn": [
         "build"
@@ -864,6 +862,10 @@
       "dependsOn": [
         "^source",
         "@alook/agent-driver#build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.oxlintrc.ts.json"
       ]
     },
     "@alook/daemon#build": {

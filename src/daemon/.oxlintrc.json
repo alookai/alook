@@ -1,0 +1,34 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "extends": ["../../.oxlintrc.ts.json"],
+  "ignorePatterns": ["dist/**", "coverage/**", "agent-driver/**"],
+  "overrides": [
+    {
+      "files": [
+        "src/drivers/**/*.ts",
+        "src/cli/proxy-server-api.ts",
+        "src/server/contract.ts",
+        "src/server/ws-control-server.ts"
+      ],
+      "rules": {
+        "typescript/no-explicit-any": "off",
+        "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }]
+      }
+    },
+    {
+      "files": ["**/*.test.*", "**/*.spec.*"],
+      "rules": {
+        "typescript/no-floating-promises": "off",
+        "typescript/no-misused-promises": "off"
+      }
+    },
+    {
+      "files": ["**/*.test.ts"],
+      "rules": {
+        "typescript/no-explicit-any": "off",
+        "no-unused-vars": "off",
+        "prefer-const": "off"
+      }
+    }
+  ]
+}

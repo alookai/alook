@@ -44,7 +44,7 @@
     "prepack": "pnpm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "lint": "eslint . --max-warnings=0",
+    "lint": "node ../../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json . && eslint --max-warnings=0 --no-warn-ignored src/adapters/",
     "knip": "knip"
   },
   "devDependencies": {

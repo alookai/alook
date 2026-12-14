@@ -1,27 +1,16 @@
-import baseConfig from "../eslint.config.js";
-import { defineConfig } from "eslint/config";
+import { defineConfig, globalIgnores } from "eslint/config";
+import tseslint from "typescript-eslint";
 
+// Standard TS & type-aware rules are enforced by oxlint (--type-aware) via .oxlintrc.json.
+// ESLint remains solely for the adapter process-spawn authority AST guard (no-restricted-syntax).
 export default defineConfig([
-  ...baseConfig,
-  {
-    files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
-    languageOptions: {
-      parserOptions: {
-        project: "./tsconfig.eslint.json",
-        tsconfigRootDir: import.meta.dirname,
-      },
-    },
-  },
-  {
-    files: ["src/adapters/**/*.ts"],
-    rules: {
-      "@typescript-eslint/no-explicit-any": "off",
-      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
-    },
-  },
+  globalIgnores(["dist/**", "coverage/**"]),
   {
     files: ["src/adapters/**/*.ts"],
     ignores: ["src/adapters/**/*.test.ts"],
+    languageOptions: {
+      parser: tseslint.parser,
+    },
     rules: {
       "no-restricted-imports": [
         "error",
@@ -48,21 +37,6 @@ export default defineConfig([
           },
         ]),
       ],
-    },
-  },
-  {
-    files: ["src/contract.ts"],
-    rules: {
-      "@typescript-eslint/no-empty-object-type": "off",
-      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
-    },
-  },
-  {
-    files: ["**/*.test.ts"],
-    rules: {
-      "@typescript-eslint/no-explicit-any": "off",
-      "@typescript-eslint/no-unused-vars": "off",
-      "prefer-const": "off",
     },
   },
 ]);

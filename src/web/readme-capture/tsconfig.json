@@ -1,6 +1,7 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
+    "incremental": false,
     "types": [
       "../cloudflare-env.d.ts",
       "node"
