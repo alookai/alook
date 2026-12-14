@@ -143,6 +143,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(
           insertQuote: (quote) => invokeOrQueue((handle) => handle.insertQuote(quote), true),
           submitNow: () => invokeOrQueue((handle) => handle.submitNow(), false),
           resetAfterSubmit: () => invokeOrQueue((handle) => handle.resetAfterSubmit(), false),
+          restoreDraft: (text, attachments) => invokeOrQueue((handle) => handle.restoreDraft(text, attachments), false),
           isEmpty: () => activeHandleRef.current ? activeHandleRef.current.isEmpty() : true,
           openFilePicker: () => {
             if (activeHandleRef.current) {

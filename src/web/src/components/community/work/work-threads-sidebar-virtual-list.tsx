@@ -256,7 +256,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
             <button
               type="button"
               onClick={props.onOpenAddProject}
-              className="flex min-h-7.5 w-full items-center gap-2 rounded-md px-2 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground sm:min-h-8 sm:py-1"
+              className="flex min-h-7.5 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-8 sm:py-1"
             >
               <FolderPlus className="size-3.5 shrink-0 opacity-75" />
               <span>Add a folder…</span>
@@ -378,9 +378,9 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
           <div className="pb-0.5">
             <button
               type="button"
-              disabled={props.createDisabled || !props.hasDefaultMachine}
+              disabled={props.createDisabled}
               onClick={props.onNewScratchThread}
-              className="flex min-h-7.5 w-full items-center gap-2 rounded-md px-2 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground disabled:opacity-50 sm:min-h-8 sm:py-1"
+              className="flex min-h-7.5 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-8 sm:py-1"
             >
               <Plus className="size-3.5 shrink-0 opacity-75" />
               <span>{props.hasDefaultMachine ? "Start a quick idea…" : "Connect a machine first…"}</span>

@@ -1249,15 +1249,26 @@ test.describe("mobile Inbox deck and navigation", () => {
       mobileBob.page.getByTestId(tid.inboxTabScroll("unreads")).getByTestId(tid.inboxUnreadDeck),
     ).toBeVisible()
 
-    // Tapping a visible channel row behind mobile Inbox dismisses Inbox WITHOUT navigating into that channel
-    const mobileOutsideChannel = mobileBob.page.getByTestId(tid.channelRow(homeId))
-    await expect(mobileOutsideChannel).toBeVisible()
-    const mobileOutsideBox = await mobileOutsideChannel.boundingBox()
-    expect(mobileOutsideBox).not.toBeNull()
-    await mobileBob.page.touchscreen.tap(
-      mobileOutsideBox!.x + mobileOutsideBox!.width / 2,
-      mobileOutsideBox!.y + mobileOutsideBox!.height / 2,
-    )
+    // Tapping a visible uncovered channel row behind mobile Inbox dismisses Inbox WITHOUT navigating into that channel
+    let mobileOutsidePoint: { x: number; y: number } | null = null
+    for (const candidateId of [targetChId, markedChId, homeId, otherChId]) {
+      const row = mobileBob.page.getByTestId(tid.channelRow(candidateId))
+      if (!(await row.isVisible())) continue
+      const box = await row.boundingBox()
+      if (!box) continue
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      const isUncovered = await row.evaluate((el, pt) => {
+        const hit = document.elementFromPoint(pt.x, pt.y)
+        return Boolean(hit && (el === hit || el.contains(hit)))
+      }, { x, y })
+      if (isUncovered) {
+        mobileOutsidePoint = { x, y }
+        break
+      }
+    }
+    expect(mobileOutsidePoint).not.toBeNull()
+    await mobileBob.page.touchscreen.tap(mobileOutsidePoint!.x, mobileOutsidePoint!.y)
     await expect(mobileSurface).toHaveCount(0)
     await expect(mobileBob.page).toHaveURL(new RegExp(`/c/channels/${serverId}$`))
 

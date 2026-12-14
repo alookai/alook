@@ -9,6 +9,7 @@ import {
   startOptimisticWorkLiveTurn,
 } from "@/stores/community/work-stream"
 import { formatWorkModelShortLabel } from "@/lib/community/bots/runtime-label"
+import { rememberWorkRuntimeDefaults } from "./work-draft-store"
 import { formatWorkUsageSummary, WorkMachineLabel } from "./work-running-bars"
 import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
 
@@ -89,6 +90,7 @@ const MACHINES: MachineSummary[] = [
 describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact Steer dropdown)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     resetWorkStreamStore()
     mocks.isPending = false
     mocks.error = null
@@ -142,10 +144,11 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(codexOption).not.toHaveTextContent("Codex App")
     fireEvent.click(codexOption)
     expect(onUpdateThread).toHaveBeenCalledWith({ runtime: "codex-app", model: null, effort: null })
-    expect(view.queryByTestId("work-runtime-popover")).toBeNull()
+    // Selecting an Agent closes only the Agent submenu so the user can immediately pick a model for the new agent
+    expect(view.queryByTestId("work-runtime-option-codex-app")).toBeNull()
+    expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
 
-    // Re-open menu and pick Effort via native submenu; selecting Effort closes both submenu and parent popover
-    fireEvent.click(trigger)
+    // Pick Effort via native submenu while popover is still open; selecting Effort closes both submenu and parent popover
     const effortSubTrigger = view.getByRole("menuitem", { name: /^Effort/i })
     expect(effortSubTrigger.firstElementChild?.textContent).toBe("Effort")
     fireEvent.click(effortSubTrigger)
@@ -156,7 +159,7 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
   })
 
-  it("closes the menu immediately via closeOnClick when selecting Model, Agent submenu, Effort submenu, or Steer/Queue radio items", () => {
+  it("keeps work-runtime-popover open when switching Agent so user can pick a model, while closing on Model, Effort, or Steer/Queue selection", () => {
     const onUpdateThread = vi.fn()
     const onChangeSendMode = vi.fn()
     const view = render(
@@ -179,16 +182,42 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(onUpdateThread).toHaveBeenCalledWith({ model: null })
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
 
-    // 2. Selecting an Agent inside the Agent > submenu closes both submenu and work-runtime-popover
+    // 2. Selecting an Agent inside the Agent > submenu closes only the Agent submenu and keeps work-runtime-popover open
     fireEvent.click(trigger)
     expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
     fireEvent.click(view.getByRole("menuitem", { name: /^Agent/i }))
     fireEvent.click(view.getByTestId("work-runtime-option-codex-app"))
     expect(onUpdateThread).toHaveBeenCalledWith({ runtime: "codex-app", model: null, effort: null })
     expect(view.queryByTestId("work-runtime-option-codex-app")).toBeNull()
+    expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
+
+    // Rerendering with the newly selected agent immediately shows its models inside the still-open popover
+    view.rerender(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, runtime: "codex-app", model: null, effort: null }}
+        machines={MACHINES}
+        canChangeAgent
+        onUpdateThread={onUpdateThread}
+        onChangeSendMode={onChangeSendMode}
+        onStop={vi.fn()}
+      />,
+    )
+    expect(view.getByTestId("work-runtime-popover")).toHaveTextContent("gpt-5.4")
+    fireEvent.click(view.getByTestId("work-model-option-gpt-5.4"))
+    expect(onUpdateThread).toHaveBeenCalledWith({ model: "gpt-5.4" })
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
 
     // 3. Selecting an Effort inside the Effort > submenu closes both submenu and work-runtime-popover
+    view.rerender(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, runtime: "claude", model: "claude-sonnet-4-6", effort: "high" }}
+        machines={MACHINES}
+        canChangeAgent
+        onUpdateThread={onUpdateThread}
+        onChangeSendMode={onChangeSendMode}
+        onStop={vi.fn()}
+      />,
+    )
     fireEvent.click(trigger)
     expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
     fireEvent.click(view.getByRole("menuitem", { name: /^Effort/i }))
@@ -460,6 +489,35 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
   })
 
+  it("calls controlled onOpenChange(false) when thread transitions to active while open", () => {
+    const onOpenChange = vi.fn()
+    const view = render(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, status: "idle", activeTurnId: null }}
+        machines={MACHINES}
+        open={true}
+        onOpenChange={onOpenChange}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+    expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+
+    view.rerender(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, status: "running", activeTurnId: "turn_controlled_1" }}
+        machines={MACHINES}
+        open={true}
+        onOpenChange={onOpenChange}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+    expect(view.queryByTestId("work-runtime-popover")).toBeNull()
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
   it("keeps PresenceStatus pill zero-regression (shrink-0, data-slot='presence-status', online/offline states)", () => {
     const view = render(<PresenceStatus online label="Online" />)
     const pill = view.container.querySelector('[data-slot="presence-status"]')!
@@ -535,5 +593,47 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
       contextPercent: null,
       highContext: false,
     })
+  })
+
+  it("P1-1c: displays stale/deprecated model ID explicitly in trigger and checked menu item instead of mislabeling it as the default model", () => {
+    const onUpdateThread = vi.fn()
+    const staleModelId = "claude-sonnet-4-6-20250101"
+    const view = render(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, runtime: "claude", model: staleModelId, effort: "medium" }}
+        machines={MACHINES}
+        canChangeAgent
+        onUpdateThread={onUpdateThread}
+        onStop={vi.fn()}
+      />,
+    )
+
+    // Trigger displays exact stale model ID instead of silently falling back to defaultModelId ("Sonnet 4.6")
+    const trigger = view.getByTestId("work-runtime-trigger")
+    expect(trigger).toHaveTextContent("Claude")
+    expect(trigger).toHaveTextContent(staleModelId)
+    expect(trigger).not.toHaveTextContent("Sonnet 4.6")
+
+    // Popover shows the stale model as the checked option and lets user reconcile to a valid catalog model
+    fireEvent.click(trigger)
+    const staleOption = view.getByTestId(`work-model-option-${staleModelId}`)
+    expect(staleOption).toHaveAttribute("aria-checked", "true")
+    expect(staleOption).toHaveTextContent(staleModelId)
+    const validOption = view.getByTestId("work-model-option-claude-sonnet-4-6")
+    expect(validOption).toHaveAttribute("aria-checked", "false")
+
+    fireEvent.click(validOption)
+    expect(onUpdateThread).toHaveBeenCalledWith({ model: "claude-sonnet-4-6" })
+
+    // Switching Agent drops a stale cached __runtime__ model that is absent from the target runtime's models list
+    rememberWorkRuntimeDefaults(null, {
+      runtime: "codex-app",
+      model: "gpt-deprecated-0",
+      effort: "high",
+    })
+    fireEvent.click(trigger)
+    fireEvent.click(view.getByRole("menuitem", { name: /^Agent/i }))
+    fireEvent.click(view.getByTestId("work-runtime-option-codex-app"))
+    expect(onUpdateThread).toHaveBeenLastCalledWith({ runtime: "codex-app", model: null, effort: null })
   })
 })

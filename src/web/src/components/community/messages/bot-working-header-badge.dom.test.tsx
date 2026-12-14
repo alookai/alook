@@ -173,6 +173,15 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(popover).toHaveTextContent("Running")
     expect(popover).toHaveTextContent("Idle background clone")
     expect(popover).toHaveTextContent("Idle")
+    // Full-width 2-line truncated descriptions without per-item card borders, with elapsed duration and start timestamp metadata
+    const descriptions = popover.querySelectorAll('[data-slot="parallel-task-description"]')
+    expect(descriptions).toHaveLength(2)
+    expect(descriptions[0]!.className).toContain("line-clamp-2")
+    expect(descriptions[0]!).toHaveAttribute("title", "Audit Following-style Popover")
+    const firstRow = popover.querySelector(`[data-testid="${tid.botMarkStickerTaskRow("c_0123456789abcdef")}"]`)
+    expect(firstRow?.className).not.toContain("border")
+    expect(popover.querySelectorAll('[data-slot="parallel-task-elapsed"]').length).toBeGreaterThanOrEqual(2)
+    expect(popover.querySelectorAll('[data-slot="parallel-task-started-at"]').length).toBeGreaterThanOrEqual(2)
     // No model names, no Open logs link, no Local clones jargon
     expect(popover.textContent).not.toContain("gpt-5.4")
     expect(popover.textContent).not.toContain("claude-sonnet-4-6")

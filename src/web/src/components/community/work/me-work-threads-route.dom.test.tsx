@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render } from "@/test/react-dom-harness"
 import type { WorkThreadSummary } from "@alook/shared"
 import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
 import { clearLastWorkThreadId, getLastWorkThreadId, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
@@ -145,5 +145,12 @@ describe("MeWorkThreadsRoute remembered work thread lifecycle", () => {
     const desc = view.container.querySelector('[data-slot="empty-state"] p')!
     const wordCount = desc.textContent!.trim().split(/\s+/).length
     expect(wordCount).toBeLessThanOrEqual(20)
+
+    // Zero-machine "Connect a machine first" button MUST be enabled and navigate to /c/me/machines
+    const connectBtn = view.getByTestId("work-empty-connect-machine")
+    expect(connectBtn).toHaveTextContent("Connect a machine first")
+    expect(connectBtn).not.toBeDisabled()
+    fireEvent.click(connectBtn)
+    expect(mocks.push).toHaveBeenCalledWith("/c/me/machines")
   })
 })

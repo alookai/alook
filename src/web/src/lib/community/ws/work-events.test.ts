@@ -1496,4 +1496,79 @@ describe("work WS events (Route B)", () => {
       lastMessageAt: "2026-12-12T08:11:00.000Z",
     })
   })
+
+  it("invalidates active workThreads once per turn when community:work.stream arrives on a stale idle cache without resurrecting an unverified ghost turn", () => {
+    const queryClient = new QueryClient()
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries")
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [makeThread({ status: "idle", activeTurnId: null })],
+    })
+
+    handleWorkStream(
+      {
+        type: "community:work.stream",
+        channelId: "ch_wt_1",
+        turnId: "turn_remote_1",
+        streamSeq: 0,
+        patch: { op: "text_delta", blockIndex: 0, text: "Working on Client A" },
+      },
+      { queryClient },
+    )
+    handleWorkStream(
+      {
+        type: "community:work.stream",
+        channelId: "ch_wt_1",
+        turnId: "turn_remote_1",
+        streamSeq: 1,
+        patch: { op: "text_delta", blockIndex: 0, text: "…" },
+      },
+      { queryClient },
+    )
+
+    expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
+    expect(invalidateSpy).toHaveBeenCalledTimes(1)
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: communityKeys.workThreads(),
+      exact: true,
+      refetchType: "active",
+    })
+  })
+
+  it("P1-3: preserves optimistic Reading live turn when a concurrent idle WORK_THREAD_UPDATED (e.g. PATCH) arrives while sending", () => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [makeThread({ title: "Original title", status: "idle", activeTurnId: null })],
+    })
+
+    startOptimisticWorkLiveTurn("ch_wt_1", "opt-reading-1", {
+      sessionPhase: "reading",
+      optimisticPending: true,
+    })
+
+    handleWorkThreadUpdated(
+      {
+        type: "community:work_thread.updated",
+        channelId: "ch_wt_1",
+        thread: makeThread({
+          title: "Renamed while sending",
+          status: "idle",
+          activeTurnId: null,
+          updatedAt: "2026-12-12T08:05:00.000Z",
+        }),
+      },
+      { queryClient },
+    )
+
+    expect(workStreamStore.state.get("ch_wt_1")).toMatchObject({
+      turnId: "opt-reading-1",
+      sessionPhase: "reading",
+      optimisticPending: true,
+    })
+    expect(mocks.reconcile).not.toHaveBeenCalled()
+    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.title).toBe(
+      "Renamed while sending",
+    )
+  })
 })

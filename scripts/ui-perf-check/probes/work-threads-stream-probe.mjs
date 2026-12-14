@@ -446,8 +446,8 @@ export async function runHeavyWorkTurnExpandAndScrollProbe({
     throw new Error(`[work-threads-probe] Heavy workTurn tool group toggle missing on ${wt1Id}`)
   }
 
-  const editRowBtn = page.locator(`[data-testid="work-tool-call-${PERF_HEAVY_EDIT_CALL_ID}"] button`).first()
-  const cmdRowBtn = page.locator(`[data-testid="work-tool-call-${PERF_HEAVY_CMD_CALL_ID}"] button`).first()
+  const editRow = page.locator(`[data-testid="work-tool-call-${PERF_HEAVY_EDIT_CALL_ID}"]`).first()
+  const cmdRow = page.locator(`[data-testid="work-tool-call-${PERF_HEAVY_CMD_CALL_ID}"]`).first()
   const scroller = page.locator('[data-testid="community-message-scroller"]').first()
 
   const ensureCollapsed = async () => {
@@ -462,20 +462,14 @@ export async function runHeavyWorkTurnExpandAndScrollProbe({
 
   const { analysis } = await withCdpTraceFn(cdp, page, 'work_threads_heavy_turn', async () => {
     await groupToggle.click()
-    await editRowBtn.waitFor({ state: 'visible', timeout: 10000 })
-    if ((await editRowBtn.count()) === 0) {
+    await editRow.waitFor({ state: 'visible', timeout: 10000 })
+    if ((await editRow.count()) === 0) {
       throw new Error(`[work-threads-probe] Heavy workTurn edit tool row ${PERF_HEAVY_EDIT_CALL_ID} missing on ${wt1Id}`)
     }
-    await settleFramesFn(page, 2)
-
-    await editRowBtn.click()
-    await settleFramesFn(page, 2)
-
-    await cmdRowBtn.waitFor({ state: 'visible', timeout: 10000 })
-    if ((await cmdRowBtn.count()) === 0) {
+    await cmdRow.waitFor({ state: 'visible', timeout: 10000 })
+    if ((await cmdRow.count()) === 0) {
       throw new Error(`[work-threads-probe] Heavy workTurn command tool row ${PERF_HEAVY_CMD_CALL_ID} missing on ${wt1Id}`)
     }
-    await cmdRowBtn.click()
     await settleFramesFn(page, 2)
 
     const scrollerBox = typeof scroller.boundingBox === 'function' ? await scroller.boundingBox() : null

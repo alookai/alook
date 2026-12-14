@@ -11,6 +11,7 @@ import {
   WorkQueuedPromptSchema,
   WorkSessionUsageSchema,
   clampWorkTurnEmbed,
+  stripWorkTurnBlocksDetails,
   truncateUtf8,
   type WorkAttachmentRef,
   type WorkLocalOrigin,
@@ -475,7 +476,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
       error: clampedError,
       ...(input.usage ? { usage: input.usage } : {}),
       ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
-      blocks: input.blocks,
+      blocks: stripWorkTurnBlocksDetails(input.blocks),
     });
     const assistantMessageId = nanoid();
     const retention = planWorkTurnMetaRetention(db, {

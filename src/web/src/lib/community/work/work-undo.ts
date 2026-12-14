@@ -66,6 +66,10 @@ function attachUndoKeydown(): void {
   undoKeydownAttached = true
 }
 
+export function hasPendingWorkUndoAction(): boolean {
+  return activeUndoEntry !== null
+}
+
 export function clearWorkUndoAction(): void {
   clearPendingUndo(undefined, true)
 }

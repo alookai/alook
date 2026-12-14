@@ -1427,7 +1427,7 @@ body[data-tn-page-mode="dark"] {
 }
 
 /* Object icon keycaps (machines, empty states) */
-.alook-tn :is([class~="size-10"][class~="rounded-xl"][class~="bg-secondary"], [class~="size-14"][class~="rounded-full"][class~="bg-muted"]) {
+.alook-tn :is([class~="size-10"][class~="rounded-xl"][class~="bg-secondary"], [class~="size-14"][class~="rounded-full"][class~="bg-muted"], [data-slot="work-empty-icon"], [data-slot="work-turn-avatar"], [data-slot="work-live-avatar"]) {
   border-radius: 12px !important;
   background: linear-gradient(var(--tn-plastic-top), var(--tn-plastic)) !important;
   color: var(--tn-chip-text) !important;
@@ -1437,11 +1437,39 @@ body[data-tn-page-mode="dark"] {
     0 var(--tn-key-depth) 0 rgb(60 45 20 / 25%);
 }
 
-.alook-tn[data-tn-mode="dark"] :is([class~="size-10"][class~="rounded-xl"][class~="bg-secondary"], [class~="size-14"][class~="rounded-full"][class~="bg-muted"]),
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([class~="size-10"][class~="rounded-xl"][class~="bg-secondary"], [class~="size-14"][class~="rounded-full"][class~="bg-muted"]) {
+.alook-tn[data-tn-mode="dark"] :is([class~="size-10"][class~="rounded-xl"][class~="bg-secondary"], [class~="size-14"][class~="rounded-full"][class~="bg-muted"], [data-slot="work-empty-icon"], [data-slot="work-turn-avatar"], [data-slot="work-live-avatar"]),
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([class~="size-10"][class~="rounded-xl"][class~="bg-secondary"], [class~="size-14"][class~="rounded-full"][class~="bg-muted"], [data-slot="work-empty-icon"], [data-slot="work-turn-avatar"], [data-slot="work-live-avatar"]) {
   background: linear-gradient(#1c1c1f, #111113) !important;
   color: #c4cfff !important;
   box-shadow: inset 0 0 10px rgb(110 135 255 / 22%), 0 var(--tn-key-depth) 0 rgb(110 135 255 / 35%);
+}
+
+.alook-tn button[data-slot="work-empty-icon"]:not(:disabled) {
+  position: relative;
+  transition: transform 90ms ease-out, box-shadow 90ms ease-out, filter 120ms ease-out;
+}
+
+.alook-tn button[data-slot="work-empty-icon"]:not(:disabled):hover {
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+}
+
+.alook-tn button[data-slot="work-empty-icon"]:not(:disabled):hover::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -2px;
+  height: 3px;
+}
+
+.alook-tn button[data-slot="work-empty-icon"]:not(:disabled):active {
+  transform: translateY(var(--tn-key-depth));
+  box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 22%), 0 0 0 rgb(60 45 20 / 25%) !important;
+}
+
+.alook-tn[data-tn-mode="dark"] button[data-slot="work-empty-icon"]:not(:disabled):active,
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) button[data-slot="work-empty-icon"]:not(:disabled):active {
+  box-shadow: inset 0 1.5px 4px rgb(0 0 0 / 70%), 0 0 0 rgb(110 135 255 / 35%) !important;
 }
 
 /* Work Threads live avatar pre-text loading motion (Technostalgia Light & Dark) */
@@ -2373,7 +2401,7 @@ html[data-community-shell-active] .alook-tn [data-testid="community-settings-cha
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .alook-tn :is([data-slot="switch-thumb"], [data-slot="radio-group-item"], [data-slot="checkbox"], [data-shell], [data-slot="empty-state-icon"]) {
+  .alook-tn :is([data-slot="switch-thumb"], [data-slot="radio-group-item"], [data-slot="checkbox"], [data-shell], [data-slot="empty-state-icon"], [data-slot="work-empty-icon"], [data-slot="work-turn-avatar"], [data-slot="work-live-avatar"]) {
     transition: none;
   }
 

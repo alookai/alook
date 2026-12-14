@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { fn } from "storybook/test"
+import { expect, fn, userEvent, waitFor } from "storybook/test"
 import { http, HttpResponse } from "msw"
 import {
   COMMUNITY_RESOURCE_CONTRACT_VERSION,
@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Message } from "@/components/community/messages/message"
 import { AddWorkProjectDialog } from "@/components/community/work/add-work-project-dialog"
+import MeWorkThreadsRoute from "@/components/community/work/me-work-threads-route"
 import { openWorkDraft, resetWorkDraft } from "@/components/community/work/work-draft-store"
 import { WorkDraftThreadView } from "@/components/community/work/work-draft-thread-view"
 import { WorkPendingInputCard } from "@/components/community/work/work-pending-input-card"
@@ -42,14 +43,52 @@ import type { MachineSummary } from "@/hooks/community/use-machines"
 import type { RenderMsg } from "@/lib/community/models/message"
 import { workStreamStore } from "@/stores/community/work-stream"
 
+const CATALOG_FETCHED_AT = new Date().toISOString()
+
 const SAMPLE_MACHINES: MachineSummary[] = [
   {
     ...fixtureMachine,
     id: "mach-1",
     displayName: "MacBook Pro",
     availableRuntimes: [
-      { id: "claude", status: "healthy", version: "1.0.0" },
-      { id: "codex", status: "healthy", version: "0.9.0" },
+      {
+        id: "claude",
+        status: "healthy",
+        version: "1.0.0",
+        reasoning: {
+          updateMode: "live_next_turn",
+          defaultModelId: "claude-sonnet-4-6",
+          models: [
+            { id: "claude-sonnet-4-6", displayName: "Claude Sonnet 4.6", supportedReasoningEfforts: [{ value: "low" }, { value: "medium" }, { value: "high" }] },
+            { id: "claude-opus-4-6", displayName: "Claude Opus 4.6", supportedReasoningEfforts: [{ value: "medium" }, { value: "high" }] },
+          ],
+        },
+      },
+      {
+        id: "codex-app",
+        status: "healthy",
+        version: "0.9.0",
+        reasoning: {
+          updateMode: "live_next_turn",
+          defaultModelId: "gpt-5.4",
+          models: [
+            { id: "gpt-5.4", displayName: "GPT-5.4", supportedReasoningEfforts: [{ value: "medium" }, { value: "high" }] },
+            { id: "gpt-5.3-codex", displayName: "GPT-5.3 Codex", supportedReasoningEfforts: [{ value: "low" }, { value: "high" }] },
+          ],
+        },
+      },
+      {
+        id: "agy",
+        status: "healthy",
+        version: "2.1.0",
+        reasoning: {
+          updateMode: "live_next_turn",
+          defaultModelId: "gemini-4-neon",
+          models: [
+            { id: "gemini-4-neon", displayName: "Gemini 4 Neon", supportedReasoningEfforts: [{ value: "medium" }, { value: "high" }] },
+          ],
+        },
+      },
     ],
   },
 ]
@@ -105,6 +144,23 @@ const SAMPLE_THREADS: WorkThreadSummary[] = [
     updatedAt: "2026-12-12T09:06:00.000Z",
   },
   {
+    channelId: "wt-failed",
+    title: "Antigravity quota & spacing audit",
+    projectId: "proj-1",
+    machineId: "mach-1",
+    cwd: "/workspace/alook",
+    gitBranch: "fix/workbench-layout",
+    runtime: "agy",
+    model: "gemini-4-neon",
+    effort: null,
+    status: "failed",
+    activeTurnId: null,
+    lastError: "execution error: generating and executing: transport error: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade to continue or wait 96h30m26s.",
+    lastMessageAt: "2026-12-12T09:10:00.000Z",
+    createdAt: "2026-12-12T09:00:00.000Z",
+    updatedAt: "2026-12-12T09:10:00.000Z",
+  },
+  {
     channelId: "wt-2",
     title: "Quick scratch note",
     projectId: null,
@@ -124,7 +180,7 @@ const SAMPLE_THREADS: WorkThreadSummary[] = [
 ]
 
 const SAMPLE_BLOCKS: WorkTurnBlock[] = [
-  { kind: "reasoning", text: "Checking stream recovery and verifying diff preview limits." },
+  { kind: "reasoning", text: "Checking stream recovery and verifying tool trace privacy rules." },
   {
     kind: "tool_call",
     callId: "c1",
@@ -140,7 +196,6 @@ const SAMPLE_BLOCKS: WorkTurnBlock[] = [
     name: "Edit",
     category: "edit",
     target: "src/stores/community/work-stream.ts",
-    diff: { added: 4, removed: 2, preview: "-if (!existing.needsHydration)\n+if (existing.streamSeq >= snapshot.streamSeq)" },
     status: "completed",
     durationMs: 310,
   },
@@ -150,11 +205,17 @@ const SAMPLE_BLOCKS: WorkTurnBlock[] = [
     name: "Bash",
     category: "command",
     target: "pnpm --filter @alook/web test",
-    outputPreview: "Test Files 1 passed (1)\nTests 12 passed (12)",
     status: "completed",
     durationMs: 940,
   },
   { kind: "text", text: "Fixed stream snapshot regression and verified all unit tests pass." },
+]
+
+const SAMPLE_FAILED_BLOCKS: WorkTurnBlock[] = [
+  {
+    kind: "text",
+    text: "\n\n⚠ Individual quota reached. Please upgrade to continue or wait 96h30m26s.",
+  },
 ]
 
 function workThreadMessagesResponse(channelId: string, requestUrl: string) {
@@ -174,43 +235,118 @@ function workThreadMessagesResponse(channelId: string, requestUrl: string) {
     lastMessageAt: fixtureTime,
     messageCount: 2,
   })
-  const rows = [
-    CommunityMessageResourceSchema.parse({
-      id: `${channelId}-msg-1`,
-      channelId,
-      seq: 1,
-      authorId: fixtureViewer,
-      createdAt: "2026-12-12T09:01:00.000Z",
-      type: "chat",
-      content: "Promote Threads out of the DMs | Threads tab strip to a top-level ServerRail icon below Home so both sidebars are full-height.",
-      replyToId: null,
-      clientNonce: null,
-      attachments: [],
-    }),
-    CommunityMessageResourceSchema.parse({
-      id: `${channelId}-msg-2`,
-      channelId,
-      seq: 2,
-      authorId: "demo-alli",
-      createdAt: "2026-12-12T09:05:00.000Z",
-      type: "chat",
-      content: "Fixed stream snapshot regression and verified all unit tests pass.",
-      replyToId: null,
-      clientNonce: null,
-      attachments: [],
-      embeds: [
-        {
-          kind: "work_turn",
-          turnId: "turn-done-1",
-          runtime: "claude",
-          model: "claude-sonnet-4-6",
-          effort: "medium",
-          status: "completed",
-          blocks: SAMPLE_BLOCKS,
-        },
-      ],
-    }),
-  ]
+  const rows = channelId === "wt-failed"
+    ? [
+        CommunityMessageResourceSchema.parse({
+          id: `${channelId}-msg-1`,
+          channelId,
+          seq: 1,
+          authorId: fixtureViewer,
+          createdAt: "2026-12-12T09:01:00.000Z",
+          type: "chat",
+          content: "Hello! Can you inspect the Workbench layout spacing?",
+          replyToId: null,
+          clientNonce: null,
+          attachments: [],
+        }),
+        CommunityMessageResourceSchema.parse({
+          id: `${channelId}-msg-2`,
+          channelId,
+          seq: 2,
+          authorId: "demo-alli",
+          createdAt: "2026-12-12T09:05:00.000Z",
+          type: "chat",
+          content: "Fixed stream snapshot regression and verified all unit tests pass.",
+          replyToId: null,
+          clientNonce: null,
+          attachments: [],
+          embeds: [
+            {
+              kind: "work_turn",
+              turnId: "turn-done-privacy",
+              runtime: "claude",
+              model: "claude-sonnet-4-6",
+              effort: "medium",
+              status: "completed",
+              durationMs: 1400,
+              blocks: SAMPLE_BLOCKS,
+            },
+          ],
+        }),
+        CommunityMessageResourceSchema.parse({
+          id: `${channelId}-msg-3`,
+          channelId,
+          seq: 3,
+          authorId: fixtureViewer,
+          createdAt: "2026-12-12T09:08:00.000Z",
+          type: "chat",
+          content: "Run the Antigravity verification check next.",
+          replyToId: null,
+          clientNonce: null,
+          attachments: [],
+        }),
+        CommunityMessageResourceSchema.parse({
+          id: `${channelId}-msg-4`,
+          channelId,
+          seq: 4,
+          authorId: "demo-alli",
+          createdAt: "2026-12-12T09:10:00.000Z",
+          type: "chat",
+          content: "\n\n⚠ Individual quota reached. Please upgrade to continue or wait 96h30m26s.",
+          replyToId: null,
+          clientNonce: null,
+          attachments: [],
+          embeds: [
+            {
+              kind: "work_turn",
+              turnId: "turn-failed-429",
+              runtime: "agy",
+              model: "gemini-4-neon",
+              effort: null,
+              status: "failed",
+              error: "execution error: generating and executing: transport error: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade to continue or wait 96h30m26s.",
+              blocks: SAMPLE_FAILED_BLOCKS,
+            },
+          ],
+        }),
+      ]
+    : [
+        CommunityMessageResourceSchema.parse({
+          id: `${channelId}-msg-1`,
+          channelId,
+          seq: 1,
+          authorId: fixtureViewer,
+          createdAt: "2026-12-12T09:01:00.000Z",
+          type: "chat",
+          content: "Promote Threads out of the DMs | Threads tab strip to a top-level ServerRail icon below Home so both sidebars are full-height.",
+          replyToId: null,
+          clientNonce: null,
+          attachments: [],
+        }),
+        CommunityMessageResourceSchema.parse({
+          id: `${channelId}-msg-2`,
+          channelId,
+          seq: 2,
+          authorId: "demo-alli",
+          createdAt: "2026-12-12T09:05:00.000Z",
+          type: "chat",
+          content: "Fixed stream snapshot regression and verified all unit tests pass.",
+          replyToId: null,
+          clientNonce: null,
+          attachments: [],
+          embeds: [
+            {
+              kind: "work_turn",
+              turnId: "turn-done-1",
+              runtime: "claude",
+              model: "claude-sonnet-4-6",
+              effort: "medium",
+              status: "completed",
+              blocks: SAMPLE_BLOCKS,
+            },
+          ],
+        }),
+      ]
   const page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: rows.length }
   const window = {
     contractVersion: COMMUNITY_RESOURCE_CONTRACT_VERSION,
@@ -240,6 +376,22 @@ function workThreadMessagesResponse(channelId: string, requestUrl: string) {
 const workHandlers = [
   http.get("*/api/work/threads/:channelId/live", () => HttpResponse.json({ live: null })),
   http.get("*/api/work/threads", () => HttpResponse.json({ projects: SAMPLE_PROJECTS, threads: SAMPLE_THREADS })),
+  http.post("*/api/community/machines/:machineId/discover-models", async ({ params, request }) => {
+    const body = (await request.json().catch(() => ({}))) as { requestId?: string; runtimeId?: string }
+    const runtime = SAMPLE_MACHINES[0]?.availableRuntimes?.find((r) => typeof r !== "string" && r.id === body.runtimeId)
+    const reasoning = runtime && typeof runtime !== "string" ? runtime.reasoning : undefined
+    return HttpResponse.json({
+      requestId: body.requestId ?? "req-sb",
+      machineId: String(params.machineId),
+      backendId: body.runtimeId ?? "claude",
+      source: "cached_report",
+      observedAt: CATALOG_FETCHED_AT,
+      result: {
+        ok: true,
+        reasoning: reasoning ?? { updateMode: "live_next_turn", models: [] },
+      },
+    })
+  }),
   http.get("*/api/community/machines", ({ request }) =>
     communityJson(
       new URL(request.url).searchParams.get("view") === "observations"
@@ -415,7 +567,7 @@ export const RailThreadsWorkbench: Story = {
                 className="rounded-tl-xl rounded-tr-none rounded-br-none rounded-bl-none ring-0 border-l border-t border-border/40 shadow-none"
               >
                 <div className="flex min-h-0 min-w-0 flex-1">
-                  <div className="flex w-72 shrink-0 flex-col border-r border-border/40 bg-sidebar">
+                  <div className="hidden w-72 shrink-0 flex-col border-r border-border/40 bg-sidebar sm:flex">
                     <WorkThreadsSidebar
                       activeChannelId={activeChannelId}
                       onSelectThread={setActiveChannelId}
@@ -450,6 +602,167 @@ export const PendingInputAndQueue: Story = {
       </div>
     </AccountFixtures>
   ),
+}
+
+export const WorkbenchSpacingAndErrors: Story = {
+  parameters: {
+    layout: "fullscreen",
+  },
+  render: () => (
+    <AccountFixtures>
+      <TooltipProvider>
+        <div className="alook-tn flex h-screen min-h-160 w-full flex-col overflow-hidden bg-background">
+          <WorkThreadView
+            channelId="wt-failed"
+            routeCommitted
+            onMobileBack={fn()}
+            onDeleted={fn()}
+          />
+        </div>
+      </TooltipProvider>
+    </AccountFixtures>
+  ),
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    await waitFor(async () => {
+      await expect(canvasElement.querySelector('[data-slot="work-turn-failed"]')).not.toBeNull()
+    })
+    const failedCard = canvasElement.querySelector<HTMLElement>('[data-slot="work-turn-failed"]')!
+    const failedRect = failedCard.getBoundingClientRect()
+    const rootRect = canvasElement.getBoundingClientRect()
+    await expect(failedRect.right).toBeLessThanOrEqual(rootRect.right + 1)
+    await expect(canvasElement.scrollWidth).toBeLessThanOrEqual(canvasElement.clientWidth + 1)
+
+    const authorLines = canvasElement.querySelectorAll<HTMLElement>("[data-message-author-line]")
+    await expect(authorLines.length).toBeGreaterThanOrEqual(3)
+    for (const authorLine of authorLines) {
+      const col = authorLine.parentElement?.parentElement
+      if (!col || col.children.length < 2) continue
+      const headerRect = col.children[0]!.getBoundingClientRect()
+      const bodyRect = col.children[1]!.getBoundingClientRect()
+      await expect(bodyRect.top - headerRect.bottom).toBeLessThanOrEqual(6)
+    }
+  },
+}
+
+export const RuntimePickerAgentSwitch: Story = {
+  render: function RuntimePickerAgentSwitchStory() {
+    const [thread, setThread] = useState<WorkThreadSummary>({
+      ...SAMPLE_THREADS[0]!,
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "medium",
+    })
+    return (
+      <AccountFixtures>
+        <TooltipProvider>
+          <div className="flex min-h-96 items-end bg-background p-6 pb-8">
+            <div className="w-full max-w-xl">
+              <WorkThreadRuntimeBar
+                thread={thread}
+                machines={SAMPLE_MACHINES}
+                canChangeAgent
+                onUpdateThread={(patch) => setThread((prev) => ({ ...prev, ...patch }))}
+                onStop={fn()}
+              />
+            </div>
+          </div>
+        </TooltipProvider>
+      </AccountFixtures>
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const trigger = canvasElement.querySelector<HTMLElement>('[data-testid="work-runtime-trigger"]')!
+    await userEvent.click(trigger)
+    await waitFor(async () => {
+      await expect(document.querySelector('[data-testid="work-runtime-popover"]')).not.toBeNull()
+    })
+    const agentTrigger = document.querySelector<HTMLElement>('[data-testid="work-runtime-sub-trigger"]')!
+    await userEvent.click(agentTrigger)
+    await waitFor(async () => {
+      await expect(document.querySelector('[data-testid="work-runtime-option-codex-app"]')).not.toBeNull()
+    })
+    await userEvent.click(document.querySelector<HTMLElement>('[data-testid="work-runtime-option-codex-app"]')!)
+    await waitFor(async () => {
+      const popover = document.querySelector('[data-testid="work-runtime-popover"]')
+      await expect(popover).not.toBeNull()
+      await expect(popover?.textContent).toContain("GPT-5.4")
+    })
+  },
+}
+
+export const ZeroMachineEmptyState: Story = {
+  parameters: {
+    layout: "fullscreen",
+    msw: {
+      handlers: [
+        http.get("/api/work/threads", () => HttpResponse.json({ projects: [], threads: [] })),
+        http.get("/api/community/machines", () => HttpResponse.json({ machines: [] })),
+        ...readHandlers,
+      ],
+    },
+  },
+  render: () => (
+    <AccountFixtures>
+      <TooltipProvider>
+        <div className="alook-tn flex h-screen min-h-140 w-full overflow-hidden bg-background">
+          <div className="flex w-60 shrink-0 flex-col border-r border-border bg-sidebar">
+            <WorkThreadsSidebar activeChannelId={null} onSelectThread={fn()} onOpenMachines={fn()} />
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <MeWorkThreadsRoute channelId={null} routeCommitted />
+          </div>
+        </div>
+      </TooltipProvider>
+    </AccountFixtures>
+  ),
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    await waitFor(async () => {
+      const btn = canvasElement.querySelector<HTMLButtonElement>('[data-testid="work-empty-connect-machine"]')
+      await expect(btn).not.toBeNull()
+      await expect(btn?.disabled).toBe(false)
+    })
+  },
+}
+
+export const NewThreadHeroKeycap: Story = {
+  parameters: {
+    layout: "fullscreen",
+  },
+  render: function NewThreadHeroKeycapStory() {
+    openWorkDraft({
+      projectId: "proj-1",
+      machineId: "mach-1",
+      cwd: "/workspace/alook",
+      gitBranch: "fix/workbench-layout",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "medium",
+      hasExplicitDefaults: true,
+    })
+    return (
+      <AccountFixtures>
+        <TooltipProvider>
+          <div className="alook-tn flex h-screen min-h-140 w-full flex-col overflow-hidden bg-background">
+            <WorkDraftThreadView
+              routeCommitted
+              onMobileBack={fn()}
+              onCreatedThread={fn()}
+            />
+          </div>
+        </TooltipProvider>
+      </AccountFixtures>
+    )
+  },
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    await waitFor(async () => {
+      const heroKeycap = canvasElement.querySelector<HTMLButtonElement>('[data-testid="work-draft-empty-icon"]')
+      await expect(heroKeycap).not.toBeNull()
+      await expect(heroKeycap?.tagName).toBe("BUTTON")
+    })
+  },
 }
 
 const WORKING_SHORT_THREAD: WorkThreadSummary = {

@@ -1,9 +1,9 @@
 import type { ExecutionOutcome } from "@alook/agent-driver";
 import {
-  WORK_STREAM_PATCH_MAX_BYTES, WORK_TURN_EMBED_MAX_BYTES, WORK_TURN_MAX_BLOCKS, clampWorkTurnBlock, clampWorkTurnEmbed, truncateUtf8,
+  WORK_STREAM_PATCH_MAX_BYTES, WORK_TURN_EMBED_MAX_BYTES, WORK_TURN_MAX_BLOCKS, clampWorkTurnBlock, clampWorkTurnEmbed, truncateUtf8, truncateWorkToolTarget,
   type WorkSessionUsage, type WorkToolCallBlock, type WorkToolStatus, type WorkTurnBlock, type WorkTurnTerminalStatus, type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
-import { classifyToolCategory, extractToolDiff, extractToolTarget, formatToolOutputPreview } from "./tool-normalizer.js";
+import { classifyToolCategory, extractToolTarget } from "./tool-normalizer.js";
 
 type WorkStreamFrame = Extract<WorkUplinkFrame, { type: "work:stream" }>;
 type WorkTurnDoneFrame = Extract<WorkUplinkFrame, { type: "work:turn_done" }>;
@@ -139,11 +139,11 @@ export class TurnStreamBridge {
     if (this.toolIndexByCallId.has(callId)) callId = `${callId.slice(0, 114)}_${++this.syntheticCallSeq}`;
     const name = (input.name?.trim() || "tool").slice(0, 128);
     const category = classifyToolCategory(name);
-    const target = extractToolTarget(category, input.input, this.opts.cwd);
-    const diff = extractToolDiff(category, input.input);
+    const rawTarget = extractToolTarget(category, input.input, this.opts.cwd);
+    const target = rawTarget ? truncateWorkToolTarget(rawTarget) : undefined;
     const blockIndex = this.blocks.length;
     const block = fitToolPatch(blockIndex, clampWorkTurnBlock<WorkToolCallBlock>({
-      kind: "tool_call", callId, name, category, ...(target ? { target } : {}), ...(diff ? { diff } : {}), status: "running",
+      kind: "tool_call", callId, name, category, ...(target ? { target } : {}), status: "running",
     }));
     this.blocks.push(block);
     this.toolIndexByCallId.set(callId, blockIndex);
@@ -162,13 +162,18 @@ export class TurnStreamBridge {
       }
     }
     const status: WorkToolStatus = input.outcome === "failed" || input.outcome === "interrupted" ? "error" : "completed";
-    const outputPreview = formatToolOutputPreview(input.output);
     const existing = idx !== undefined ? this.blocks[idx] : undefined;
     if (idx !== undefined && existing?.kind === "tool_call") {
       const startedAt = this.toolStartAt.get(existing.callId);
       const durationMs = startedAt !== undefined ? Math.max(0, Math.floor(this.now() - startedAt)) : undefined;
       const updated = fitToolPatch(idx, clampWorkTurnBlock<WorkToolCallBlock>({
-        ...existing, status, ...(outputPreview !== undefined ? { outputPreview } : {}), ...(durationMs !== undefined ? { durationMs } : {}),
+        kind: "tool_call",
+        callId: existing.callId,
+        name: existing.name,
+        category: existing.category,
+        ...(existing.target ? { target: existing.target } : {}),
+        status,
+        ...(durationMs !== undefined ? { durationMs } : {}),
       }));
       this.blocks[idx] = updated;
       this.emitPatch({ op: "tool_upsert", blockIndex: idx, block: updated });
@@ -180,8 +185,7 @@ export class TurnStreamBridge {
     const name = (input.name?.trim() || "tool").slice(0, 128);
     const blockIndex = this.blocks.length;
     const block = fitToolPatch(blockIndex, clampWorkTurnBlock<WorkToolCallBlock>({
-      kind: "tool_call", callId, name, category: classifyToolCategory(name),
-      ...(outputPreview !== undefined ? { outputPreview } : {}), status,
+      kind: "tool_call", callId, name, category: classifyToolCategory(name), status,
     }));
     this.blocks.push(block);
     this.toolIndexByCallId.set(callId, blockIndex);

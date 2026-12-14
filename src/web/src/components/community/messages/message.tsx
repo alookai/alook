@@ -514,7 +514,10 @@ function useMessageRowView({
             {hideAvatar ? null : m.grouped ? (
               <div className={avatarSize === 32 ? "w-8 shrink-0" : "w-10 shrink-0"} style={avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined} />
             ) : m.workTurn ? (
-              <div className={`grid shrink-0 place-items-center self-start bg-secondary text-foreground ${avatarSize <= 32 ? "size-8 rounded-lg" : "size-10 rounded-xl"}`}>
+              <div
+                data-slot="work-turn-avatar"
+                className={`grid shrink-0 place-items-center self-start bg-secondary text-foreground transition-transform active:translate-y-0.5 ${avatarSize <= 32 ? "size-8 rounded-lg" : "size-10 rounded-xl"}`}
+              >
                 <ProviderLogo provider={m.workTurn.runtime} className={avatarSize <= 32 ? "size-4" : "size-5"} />
               </div>
             ) : readOnly ? (
@@ -679,7 +682,7 @@ function useMessageRowView({
             )}
 
             {m.thread && !compact && onOpenThread && (
-              <div className="-mt-1.5 flex w-full min-w-0 items-start gap-1">
+              <div className="-mt-0.5 flex w-full min-w-0 items-start gap-1">
                 <span
                   aria-hidden="true"
                   className="ml-1 h-3.5 w-3 shrink-0 rounded-bl-md border-b-2 border-l-2 border-border/80"

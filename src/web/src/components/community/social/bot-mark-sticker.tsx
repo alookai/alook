@@ -332,6 +332,7 @@ export function BotMarkStickerView({
               emptyLabel="No parallel tasks"
               emptyDescription={active ? "Working in the main session." : "Ready when you are."}
               className={styles.bodySurface}
+              viewportClassName="rounded-b-xl"
             />
           </TabsContent>
           <TabsContent value="marks" className={styles.tabPanel}>

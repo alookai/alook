@@ -457,7 +457,7 @@ describe("HTML preview full message compositions", () => {
       onOpenThread={() => undefined} viewerUserId="viewer" />
     const view = setup(body())
     expect(view.getAllByTestId(tid.htmlPreview("a1"))).toHaveLength(1)
-    const content = view.container.querySelector('[data-community-message-body]')!.closest(".relative.flex.min-w-0.flex-1.flex-col.gap-2")!
+    const content = view.container.querySelector('[data-community-message-body]')!.closest(".relative.flex.min-w-0.flex-1.flex-col.gap-1")!
     expect(Array.from(content.children).filter(child => child.matches("div.flex.flex-col.gap-2") && child.childElementCount === 0)).toHaveLength(0)
     view.rerender(view.tree(body(true)))
     expect(view.getByTestId(tid.messageImage("m1", 1))).toBeInTheDocument()

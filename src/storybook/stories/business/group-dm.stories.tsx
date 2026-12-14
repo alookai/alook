@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { fn } from "storybook/test"
+import { expect, fn, userEvent, waitFor } from "storybook/test"
 import { http } from "msw"
 import { useState } from "react"
 import { BUSINESS_SCHEMA_VERSION, CommunityPresenceReadSchema } from "@alook/shared"
@@ -335,4 +335,51 @@ function SystemEventsAndMembersSpecimen() {
 
 export const SystemEventsAndMembers: Story = {
   render: () => <SystemEventsAndMembersSpecimen />,
+}
+
+export const NarrowContactsAndPlusMenu: Story = {
+  render: () => (
+    <div className="alook-tn flex flex-wrap items-start gap-8 p-4">
+      <div
+        data-testid="narrow-contacts-sidebar"
+        style={{ width: 152 }}
+        className="flex h-112 shrink-0 flex-col border border-border bg-sidebar"
+      >
+        <DmFollowingBotsProvider enabled={false} previewChannels={SAMPLE_FOLLOWING_BOTS}>
+          <DmSidebar
+            dms={SAMPLE_DMS}
+            activeDm="k7m3p9x2"
+            blockedUserIds={SAMPLE_BLOCKED_IDS}
+            onPickDm={fn()}
+            onCreateGroupDm={fn()}
+            onNewFriend={fn()}
+            onNewBot={fn()}
+            onShowFriends={fn()}
+            friendRequestCount={3}
+            onShowMachines={fn()}
+            onShowBots={fn()}
+            onShowSchedule={fn()}
+            onShowPrivacy={fn()}
+          />
+        </DmFollowingBotsProvider>
+      </div>
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    const header = canvasElement.querySelector<HTMLElement>('[data-slot="dm-sidebar-contacts-header"]')!
+    const label = header.querySelector("span")!
+    const plusBtn = header.querySelector<HTMLElement>("button")!
+    await expect(label.textContent).toBe("Contacts")
+    await expect(label.getBoundingClientRect().right).toBeLessThanOrEqual(plusBtn.getBoundingClientRect().left)
+
+    await userEvent.click(plusBtn)
+    await waitFor(async () => {
+      const menu = document.querySelector('[data-testid="dm-sidebar-contacts-menu"]')
+      await expect(menu).not.toBeNull()
+      await expect(menu?.textContent).toContain("New Friend")
+      await expect(menu?.textContent).toContain("New Bot")
+      await expect(menu?.textContent).toContain("New Group")
+    })
+  },
 }

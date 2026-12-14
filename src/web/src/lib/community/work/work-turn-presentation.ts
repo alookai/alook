@@ -473,21 +473,22 @@ export function formatLiveToolStatus(
   call: WorkToolCallBlock,
   workspaceCwd?: string | null,
 ): string {
+  const name = call.name.trim()
   if (call.category === "command") {
     const program = call.target ? commandProgramName(call.target, workspaceCwd) : ""
-    return program ? `Running ${program}` : "Running command"
+    return program ? `Running ${program}` : name ? `Running ${name}` : "Running command"
   }
   if (call.category === "read") {
     const rel = call.target ? formatWorkspaceRelativePath(call.target, workspaceCwd) : ""
-    return rel ? `Reading ${truncateInline(rel, MAX_INLINE_TARGET_LENGTH)}` : "Reading file"
+    return rel ? `Reading ${truncateInline(rel, MAX_INLINE_TARGET_LENGTH)}` : name ? `Running ${name}` : "Reading file"
   }
   if (call.category === "edit") {
     const rel = call.target ? formatWorkspaceRelativePath(call.target, workspaceCwd) : ""
-    return rel ? `Editing ${truncateInline(rel, MAX_INLINE_TARGET_LENGTH)}` : "Editing file"
+    return rel ? `Editing ${truncateInline(rel, MAX_INLINE_TARGET_LENGTH)}` : name ? `Running ${name}` : "Editing file"
   }
   if (call.category === "search") {
     const target = call.target?.trim() ?? ""
-    if (!target) return "Searching"
+    if (!target) return name ? `Running ${name}` : "Searching"
     if (target.startsWith("/")) {
       return `Searching ${truncateInline(formatWorkspaceRelativePath(target, workspaceCwd), MAX_INLINE_TARGET_LENGTH)}`
     }
@@ -496,7 +497,6 @@ export function formatLiveToolStatus(
     }
     return `Searching "${truncateInline(target, MAX_INLINE_TARGET_LENGTH - 2)}"`
   }
-  const name = call.name.trim()
   const target = formatToolDisplayTarget(call, workspaceCwd)
   if (name && target) {
     return `${name} ${truncateInline(target, MAX_INLINE_TARGET_LENGTH)}`

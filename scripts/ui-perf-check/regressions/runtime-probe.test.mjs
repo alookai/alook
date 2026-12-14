@@ -634,12 +634,12 @@ test('runWorkThreadsProbe exercises virtualized scrolling, heavy 2-tier expand, 
   assert.ok(traced.includes('click:[data-testid="work-thread-row-wt-2"]'))
   assert.ok(traced.includes('drag-hover:wt-2'))
 
-  // Heavy workTurn 2-tier expand & scroll assertions
+  // Heavy workTurn trace fold expand & scroll assertions (ToolCallRow rows are non-expandable 1-line summaries)
   const heavyStart = events.indexOf('trace:start:work_threads_heavy_turn')
   const heavyTraced = events.slice(heavyStart + 1, events.indexOf('trace:end:work_threads_heavy_turn'))
   assert.ok(heavyTraced.includes('click:[data-testid="work-turn-fold-toggle"]'))
-  assert.ok(heavyTraced.includes('click:[data-testid="work-tool-call-perf-tool-03"] button'))
-  assert.ok(heavyTraced.includes('click:[data-testid="work-tool-call-perf-tool-04"] button'))
+  assert.ok(heavyTraced.includes('waitFor:[data-testid="work-tool-call-perf-tool-03"]:visible'))
+  assert.ok(heavyTraced.includes('waitFor:[data-testid="work-tool-call-perf-tool-04"]:visible'))
   assert.ok(heavyTraced.includes('mouse.wheel:0,-260'))
 
   // 60fps streaming burst assertions (36 frames + work:session + work:waiting_input + queue + cleanup)

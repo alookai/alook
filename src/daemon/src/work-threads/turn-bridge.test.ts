@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   WORK_STREAM_PATCH_MAX_BYTES,
-  WORK_TOOL_DIFF_PREVIEW_MAX_BYTES,
-  WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES,
   WORK_TURN_EMBED_MAX_BYTES,
   WorkUplinkFrameSchema,
   applyWorkStreamPatch,
@@ -81,8 +79,6 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
         name: "Edit",
         category: "edit",
         target: "src/app.ts",
-        diff: { added: 3, removed: 2, preview: "-const a = 1;\n-\n+const a = 2;\n+const b = 3;\n+" },
-        outputPreview: "Updated src/app.ts",
         status: "completed",
         durationMs: 250,
       },
@@ -123,9 +119,10 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
 
     const firstTool = frames.find((f) => f.type === "work:stream" && f.patch.op === "tool_upsert" && f.patch.block.status === "completed");
     if (firstTool?.type === "work:stream" && firstTool.patch.op === "tool_upsert") {
+      expect(firstTool.patch.block.name).toBe("apply_patch");
       expect(firstTool.patch.block.target).toBe("src/f0.ts");
-      expect(Buffer.byteLength(firstTool.patch.block.diff?.preview ?? "", "utf8")).toBeLessThanOrEqual(WORK_TOOL_DIFF_PREVIEW_MAX_BYTES);
-      expect(Buffer.byteLength(firstTool.patch.block.outputPreview ?? "", "utf8")).toBeLessThanOrEqual(WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES);
+      expect(firstTool.patch.block.diff).toBeUndefined();
+      expect(firstTool.patch.block.outputPreview).toBeUndefined();
     }
 
     const done = bridge.buildDoneFrame({ status: "completed" });
@@ -168,8 +165,12 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
     }
     const done = bridge.buildDoneFrame({ status: "completed" });
     expect(reconstructed[0]).toEqual({ kind: "text", text: "Hello, world!" });
-    expect(reconstructed[1]).toMatchObject({ kind: "tool_call", category: "edit", target: "a.ts", diff: { added: 1, removed: 1 } });
-    expect(reconstructed[2]).toMatchObject({ kind: "tool_call", category: "command", target: "git status -sb" });
+    expect(reconstructed[1]).toMatchObject({ kind: "tool_call", name: "file_change", category: "edit", target: "a.ts", status: "completed" });
+    expect(reconstructed[2]).toMatchObject({ kind: "tool_call", name: "command_execution", category: "command", target: "git status -sb" });
+    expect(done.blocks[2]).toMatchObject({ kind: "tool_call", name: "command_execution", category: "command", target: "git status -sb", status: "completed" });
+    expect((reconstructed[1] as Extract<WorkTurnBlock, { kind: "tool_call" }>).diff).toBeUndefined();
+    expect((reconstructed[1] as Extract<WorkTurnBlock, { kind: "tool_call" }>).outputPreview).toBeUndefined();
+    expect((reconstructed[2] as Extract<WorkTurnBlock, { kind: "tool_call" }>).outputPreview).toBeUndefined();
     expect(reconstructed.length).toBe(done.blocks.length);
 
     // Multi-block deltas across tool_call followed by a single concatenated turn_end completed must NOT duplicate.
@@ -297,15 +298,15 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
     expect(WorkUplinkFrameSchema.safeParse(done).success).toBe(true);
     expect(done.usage).toEqual(usage);
 
-    // Subagent tracker normalizes Windows backslash tool paths cleanly.
+    // Subagent tracker emits only the tool name without leaking file paths or tool arguments.
     const tracker = new SubagentTracker();
     tracker.observeChildActivity({
       attribution: { scope: "child", parentCallId: "task_1" },
       kind: "tool_call",
       name: "read_file",
       input: { path: "src\\win\\file.ts" },
-    }, "/repo");
-    expect(tracker.list()[0]?.detail).toBe("read_file: src/win/file.ts");
+    });
+    expect(tracker.list()[0]?.detail).toBe("read_file");
   });
 
   it("preserves 1:1 blockIndex correspondence in snapshot() even when blocks exceed WORK_TURN_EMBED_MAX_BYTES", () => {

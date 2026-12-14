@@ -18,9 +18,11 @@ type BufferedStreamPatch = {
   patch: WorkStreamPatch
 }
 
+export type WorkLiveTurnPhase = WorkSessionPhase | "reading"
+
 export type WorkLiveTurnMeta = {
   pendingInput?: WorkPendingInput | null
-  sessionPhase?: WorkSessionPhase
+  sessionPhase?: WorkLiveTurnPhase
   usage?: WorkSessionUsage
   subagents?: WorkSubagentProgress[]
 }
@@ -42,10 +44,11 @@ export type WorkLiveTurnState = {
   needsHydration: boolean
   bufferedPatches: BufferedStreamPatch[]
   pendingInput?: WorkPendingInput | null
-  sessionPhase?: WorkSessionPhase
+  sessionPhase?: WorkLiveTurnPhase
   usage?: WorkSessionUsage
   subagents?: WorkSubagentProgress[]
   localPendingSync?: boolean
+  optimisticPending?: boolean
   terminal?: WorkLocalTerminalState
 }
 
@@ -314,13 +317,22 @@ export function hydrateWorkLiveTurn(
     const sameTurn = existing?.turnId === snapshot.turnId
     if (sameTurn && existing?.terminal) return current
     const mergedMeta = mergeLiveMeta(existing, snapshotMeta, sameTurn)
-    if (sameTurn && existing && existing.streamSeq >= snapshot.streamSeq) {
+    if (
+      sameTurn
+      && existing
+      && (
+        existing.streamSeq > snapshot.streamSeq
+        || (existing.streamSeq === snapshot.streamSeq && !existing.needsHydration)
+      )
+    ) {
       if (!hasMetaChanges(existing, mergedMeta)) return current
       const next = new Map(current)
       next.set(channelId, { ...existing, ...mergedMeta })
       return next
     }
-    let blocks = snapshot.blocks
+    let blocks = sameTurn && existing && existing.streamSeq === snapshot.streamSeq && snapshot.blocks.length === 0
+      ? existing.blocks
+      : snapshot.blocks
     let streamSeq = snapshot.streamSeq
     const remainingBuffered: BufferedStreamPatch[] = []
     if (!sameTurn) {
@@ -345,7 +357,7 @@ export function hydrateWorkLiveTurn(
       turnId: snapshot.turnId,
       streamSeq,
       blocks,
-      startedAtMs: sameTurn && existing
+      startedAtMs: (sameTurn || existing?.optimisticPending) && existing
         ? existing.startedAtMs
         : Number.isFinite(parsedStarted) ? parsedStarted : Date.now(),
       needsHydration: remainingBuffered.length > 0,
@@ -369,14 +381,14 @@ function hasUpsertableLiveMeta(meta: WorkLiveTurnMeta): boolean {
 export function startOptimisticWorkLiveTurn(
   channelId: string,
   turnId: string,
-  options?: WorkLiveTurnMeta & { localPendingSync?: boolean },
+  options?: WorkLiveTurnMeta & { localPendingSync?: boolean; optimisticPending?: boolean },
 ): void {
   if (!turnId || isWorkTurnEnded(turnId)) return
   const currentExisting = workStreamStore.state.get(channelId)
   if (currentExisting && currentExisting.turnId !== turnId && currentExisting.terminal) {
     archivePendingTerminalTurn(channelId, currentExisting)
   }
-  const { localPendingSync, ...meta } = options ?? {}
+  const { localPendingSync, optimisticPending, ...meta } = options ?? {}
   workStreamStore.setState((current) => {
     const existing = current.get(channelId)
     if (existing?.turnId === turnId) {
@@ -391,7 +403,12 @@ export function startOptimisticWorkLiveTurn(
       }
       const mergedMeta = mergeLiveMeta(existing, safeMeta, true)
       const nextLocalPendingSync = localPendingSync !== undefined ? localPendingSync : existing.localPendingSync
-      if (!hasMetaChanges(existing, mergedMeta) && nextLocalPendingSync === existing.localPendingSync) {
+      const nextOptimisticPending = optimisticPending !== undefined ? optimisticPending : existing.optimisticPending
+      if (
+        !hasMetaChanges(existing, mergedMeta)
+        && nextLocalPendingSync === existing.localPendingSync
+        && nextOptimisticPending === existing.optimisticPending
+      ) {
         return current
       }
       const next = new Map(current)
@@ -399,6 +416,7 @@ export function startOptimisticWorkLiveTurn(
         ...existing,
         ...mergedMeta,
         ...(nextLocalPendingSync !== undefined ? { localPendingSync: nextLocalPendingSync } : {}),
+        ...(nextOptimisticPending !== undefined ? { optimisticPending: nextOptimisticPending } : {}),
       })
       return next
     }
@@ -409,13 +427,61 @@ export function startOptimisticWorkLiveTurn(
       turnId,
       streamSeq: -1,
       blocks: [],
-      startedAtMs: Date.now(),
+      startedAtMs: existing?.optimisticPending ? existing.startedAtMs : Date.now(),
       needsHydration: false,
       bufferedPatches: [],
       sessionPhase: "starting",
       ...meta,
       ...(localPendingSync !== undefined ? { localPendingSync } : {}),
+      ...(optimisticPending !== undefined ? { optimisticPending } : {}),
     })
+    return next
+  })
+}
+
+export function promoteOptimisticWorkLiveTurn(
+  channelId: string,
+  tempTurnId: string,
+  realTurnId: string,
+  nextPhase: WorkLiveTurnPhase = "running",
+): void {
+  if (!realTurnId || isWorkTurnEnded(realTurnId)) {
+    rollbackOptimisticWorkLiveTurn(channelId, tempTurnId)
+    return
+  }
+  workStreamStore.setState((current) => {
+    const existing = current.get(channelId)
+    if (!existing) return current
+    if (existing.turnId === realTurnId) {
+      if (!existing.optimisticPending && existing.sessionPhase !== "reading") return current
+      const next = new Map(current)
+      next.set(channelId, {
+        ...existing,
+        optimisticPending: undefined,
+        sessionPhase: existing.sessionPhase === "reading" ? nextPhase : existing.sessionPhase,
+      })
+      return next
+    }
+    if (existing.turnId !== tempTurnId || existing.terminal) return current
+    const next = new Map(current)
+    next.set(channelId, {
+      ...existing,
+      turnId: realTurnId,
+      optimisticPending: undefined,
+      sessionPhase: existing.sessionPhase === "reading" ? nextPhase : (existing.sessionPhase ?? nextPhase),
+    })
+    return next
+  })
+}
+
+export function rollbackOptimisticWorkLiveTurn(channelId: string, tempTurnId: string): void {
+  if (!tempTurnId) return
+  workStreamStore.setState((current) => {
+    const existing = current.get(channelId)
+    if (!existing || existing.turnId !== tempTurnId) return current
+    clearBufferedPatches(channelId)
+    const next = new Map(current)
+    next.delete(channelId)
     return next
   })
 }
@@ -533,6 +599,7 @@ export function applyWorkStreamEvent(event: CommunityWorkStream): void {
 
     if (!sameTurn || !existing) {
       clearBufferedPatches(event.channelId)
+      const inheritedStartMs = existing?.optimisticPending ? existing.startedAtMs : Date.now()
       if (event.streamSeq > 0) {
         const incoming = { streamSeq: event.streamSeq, patch: event.patch }
         enqueueBufferedPatch(event.channelId, event.turnId, incoming)
@@ -541,9 +608,10 @@ export function applyWorkStreamEvent(event: CommunityWorkStream): void {
           turnId: event.turnId,
           streamSeq: -1,
           blocks: [],
-          startedAtMs: Date.now(),
+          startedAtMs: inheritedStartMs,
           needsHydration: true,
           bufferedPatches: [incoming],
+          sessionPhase: "running",
         })
         return next
       }
@@ -552,9 +620,10 @@ export function applyWorkStreamEvent(event: CommunityWorkStream): void {
         turnId: event.turnId,
         streamSeq: event.streamSeq,
         blocks: applyWorkStreamPatch([], event.patch),
-        startedAtMs: Date.now(),
+        startedAtMs: inheritedStartMs,
         needsHydration: false,
         bufferedPatches: [],
+        sessionPhase: "running",
       })
       return next
     }
@@ -578,6 +647,8 @@ export function applyWorkStreamEvent(event: CommunityWorkStream): void {
         ...existing,
         needsHydration: true,
         bufferedPatches: [incoming],
+        ...(existing.sessionPhase === "reading" ? { sessionPhase: "running" } : {}),
+        ...(existing.optimisticPending ? { optimisticPending: undefined } : {}),
       })
       return next
     }
@@ -586,6 +657,8 @@ export function applyWorkStreamEvent(event: CommunityWorkStream): void {
       ...existing,
       streamSeq: event.streamSeq,
       blocks: applyWorkStreamPatch(existing.blocks, event.patch),
+      ...(existing.sessionPhase === "reading" ? { sessionPhase: "running" } : {}),
+      ...(existing.optimisticPending ? { optimisticPending: undefined } : {}),
     })
     return next
   })
@@ -695,13 +768,21 @@ export function useWorkLiveTurnPendingInput(channelId: string | null): WorkPendi
   return useSelector(workStreamStore, (state) => (channelId ? state.get(channelId)?.pendingInput ?? null : null))
 }
 
+export function useWorkLiveTurnOptimisticPending(channelId: string | null): boolean {
+  return useSelector(workStreamStore, (state) => {
+    if (!channelId) return false
+    const turn = state.get(channelId)
+    return Boolean(turn && !turn.terminal && turn.optimisticPending)
+  })
+}
+
 export function useWorkRespondedInputIds(channelId: string | null): readonly string[] {
   return useSelector(workRespondedInputStore, (state) =>
     channelId ? state.get(channelId) ?? EMPTY_RESPONDED_INPUT_IDS : EMPTY_RESPONDED_INPUT_IDS,
   )
 }
 
-export function useWorkLiveTurnSessionPhase(channelId: string | null): WorkSessionPhase | undefined {
+export function useWorkLiveTurnSessionPhase(channelId: string | null): WorkLiveTurnPhase | undefined {
   return useSelector(workStreamStore, (state) => (channelId ? state.get(channelId)?.sessionPhase : undefined))
 }
 

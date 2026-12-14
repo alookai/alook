@@ -3,7 +3,6 @@
 import { memo, useMemo, useState } from "react"
 import {
   isPresenceOnline,
-  type WorkSessionPhase,
   type WorkSessionUsage,
   type WorkThreadSummary,
 } from "@alook/shared"
@@ -29,6 +28,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { useRuntimeModels } from "@/hooks/community/use-runtime-models"
+import { useDismissWhen } from "@/hooks/community/use-work-threads"
 import { normalizeRuntimes } from "@/lib/community/bots/machines"
 import { compactRuntimeLabel, formatWorkModelShortLabel, runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
@@ -36,8 +36,10 @@ import {
   useWorkLiveTurnId,
   useWorkLiveTurnSessionPhase,
   useWorkLiveTurnUsage,
+  type WorkLiveTurnPhase,
 } from "@/stores/community/work-stream"
 import { cn } from "@/lib/utils"
+import { readCachedWorkRuntimeModel } from "./work-draft-store"
 import { formatWorkSessionPhase, formatWorkUsageSummary } from "./work-running-bars"
 
 export type WorkActiveSendMode = "steer" | "queue"
@@ -51,6 +53,8 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   machines,
   canChangeAgent = false,
   stopping = false,
+  open: controlledOpen,
+  onOpenChange: onControlledOpenChange,
   activeSendMode = "steer",
   sessionPhase,
   usage,
@@ -62,18 +66,32 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   machines: readonly MachineSummary[]
   canChangeAgent?: boolean
   stopping?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   activeSendMode?: WorkActiveSendMode
-  sessionPhase?: WorkSessionPhase
+  sessionPhase?: WorkLiveTurnPhase
   usage?: WorkSessionUsage | null
   onChangeSendMode?: (mode: WorkActiveSendMode) => void
   onUpdateThread: (patch: { runtime?: string; model?: string | null; effort?: string | null }) => void
   onStop: () => void
 }) {
-  const [configOpen, setConfigOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const configOpen = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen
+  const setConfigOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setUncontrolledOpen(next)
+    onControlledOpenChange?.(next)
+  }
+  const [agentSubOpen, setAgentSubOpen] = useState(false)
   const isActive = isWorkThreadActiveStatus(thread.status)
   const isWaitingInput = thread.status === "waiting_input"
-  if (isActive && configOpen) {
-    setConfigOpen(false)
+  if (isActive && uncontrolledOpen) {
+    setUncontrolledOpen(false)
+  }
+  useDismissWhen(isActive && Boolean(controlledOpen), () => {
+    onControlledOpenChange?.(false)
+  })
+  if ((isActive || !configOpen) && agentSubOpen) {
+    setAgentSubOpen(false)
   }
   const liveTurnId = useWorkLiveTurnId(thread.channelId)
   const liveSessionPhase = useWorkLiveTurnSessionPhase(thread.channelId)
@@ -83,12 +101,18 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   const machineOnline = activeMachine ? isPresenceOnline(activeMachine.status) : true
   const runtimeOptions = useMemo(() => normalizeRuntimes(activeMachine, thread.runtime), [activeMachine, thread.runtime])
   const activeRuntimeOption = runtimeOptions.find((r) => r.id === thread.runtime)
-  const discovered = useRuntimeModels(activeMachine?.id ?? "", thread.runtime)
+  const discovered = useRuntimeModels(activeMachine?.id ?? "", thread.runtime, { open: configOpen && !isActive })
   const models = useMemo(() => activeRuntimeOption?.reasoning?.models ?? [], [activeRuntimeOption?.reasoning?.models])
-  const selectedModel = useMemo(
-    () => models.find((m) => m.id === thread.model) ?? models.find((m) => m.id === activeRuntimeOption?.reasoning?.defaultModelId) ?? null,
-    [activeRuntimeOption?.reasoning?.defaultModelId, models, thread.model],
+  const matchedModel = useMemo(
+    () => (thread.model ? models.find((m) => m.id === thread.model) ?? null : null),
+    [models, thread.model],
   )
+  const defaultModel = useMemo(
+    () => models.find((m) => m.id === activeRuntimeOption?.reasoning?.defaultModelId) ?? null,
+    [activeRuntimeOption?.reasoning?.defaultModelId, models],
+  )
+  const isStaleModel = Boolean(thread.model && models.length > 0 && !matchedModel)
+  const selectedModel = matchedModel ?? (thread.model ? null : defaultModel)
   const effortOptions = useMemo(() => {
     const supported = selectedModel?.supportedReasoningEfforts
     if (supported) return supported.map((i) => i.value)
@@ -99,8 +123,10 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
     [effortOptions, thread.effort],
   )
   const effortSupported = resolvedEffortOptions.length > 0
-  const rawDisplayModel = selectedModel?.displayName ?? thread.model ?? "Default"
-  const shortModelLabel = formatWorkModelShortLabel(rawDisplayModel)
+  const rawDisplayModel = thread.model
+    ? (matchedModel?.displayName || thread.model)
+    : (defaultModel?.displayName ?? "Default")
+  const shortModelLabel = isStaleModel ? thread.model! : formatWorkModelShortLabel(rawDisplayModel)
   const displayEffort = !effortSupported ? "off" : (thread.effort ?? "default")
   const effectivePhase = sessionPhase ?? (liveMatchesThread ? liveSessionPhase : undefined) ?? thread.sessionPhase
   const showPhasePill = isActive && (effectivePhase === "starting" || effectivePhase === "compacting")
@@ -155,7 +181,10 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
             <ProviderLogo provider={thread.runtime} className="size-3.5 shrink-0" />
             <span className="truncate">{compactAgentLabel}</span>
             <span aria-hidden="true" className={cn("text-muted-foreground/45", isActive && "hidden sm:inline")}>·</span>
-            <span className={cn("max-w-36 truncate text-xs text-muted-foreground sm:max-w-48", isActive && "hidden sm:inline")}>
+            <span
+              title={isStaleModel ? (thread.model ?? undefined) : undefined}
+              className={cn("max-w-36 truncate text-xs text-muted-foreground sm:max-w-48", isActive && "hidden sm:inline")}
+            >
               {shortModelLabel}
             </span>
             {effortSupported && thread.effort && (
@@ -190,50 +219,48 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                     onUpdateThread({ model: next === DEFAULT_OPTION_VALUE ? null : next })
                   }}
                 >
-                  {models.length > 6 ? (
-                    <ScrollArea
-                      className="min-w-0 overflow-hidden"
-                      viewportClassName="max-h-56 overscroll-contain scroll-fade-y scroll-fade-4"
-                    >
-                      <DropdownMenuRadioItem
-                        value={DEFAULT_OPTION_VALUE}
-                        closeOnClick
-                        data-testid="work-model-option-default"
-                      >
-                        <span className="truncate">Default</span>
-                      </DropdownMenuRadioItem>
-                      {models.map((m) => (
+                  {(() => {
+                    const modelItems = (
+                      <>
                         <DropdownMenuRadioItem
-                          key={m.id}
-                          value={m.id}
+                          value={DEFAULT_OPTION_VALUE}
                           closeOnClick
-                          data-testid={`work-model-option-${m.id}`}
+                          data-testid="work-model-option-default"
                         >
-                          <span className="truncate" title={m.id}>{formatWorkModelShortLabel(m.displayName || m.id)}</span>
+                          <span className="truncate">Default</span>
                         </DropdownMenuRadioItem>
-                      ))}
-                    </ScrollArea>
-                  ) : (
-                    <>
-                      <DropdownMenuRadioItem
-                        value={DEFAULT_OPTION_VALUE}
-                        closeOnClick
-                        data-testid="work-model-option-default"
+                        {isStaleModel && thread.model && (
+                          <DropdownMenuRadioItem
+                            value={thread.model}
+                            closeOnClick
+                            data-testid={`work-model-option-${thread.model}`}
+                          >
+                            <span className="truncate" title={thread.model}>{thread.model}</span>
+                          </DropdownMenuRadioItem>
+                        )}
+                        {models.map((m) => (
+                          <DropdownMenuRadioItem
+                            key={m.id}
+                            value={m.id}
+                            closeOnClick
+                            data-testid={`work-model-option-${m.id}`}
+                          >
+                            <span className="truncate" title={m.id}>{formatWorkModelShortLabel(m.displayName || m.id)}</span>
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </>
+                    )
+                    return models.length > 6 ? (
+                      <ScrollArea
+                        className="min-w-0 overflow-hidden"
+                        viewportClassName="max-h-56 overscroll-contain scroll-fade-y scroll-fade-4"
                       >
-                        <span className="truncate">Default</span>
-                      </DropdownMenuRadioItem>
-                      {models.map((m) => (
-                        <DropdownMenuRadioItem
-                          key={m.id}
-                          value={m.id}
-                          closeOnClick
-                          data-testid={`work-model-option-${m.id}`}
-                        >
-                          <span className="truncate" title={m.id}>{formatWorkModelShortLabel(m.displayName || m.id)}</span>
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </>
-                  )}
+                        {modelItems}
+                      </ScrollArea>
+                    ) : (
+                      modelItems
+                    )
+                  })()}
                 </DropdownMenuRadioGroup>
               ) : discovered.isPending ? (
                 <DropdownMenuItem disabled>Loading models…</DropdownMenuItem>
@@ -265,7 +292,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
             <DropdownMenuSeparator className="-mx-1.5 my-1.5" />
 
             {canChangeAgent && (
-              <DropdownMenuSub>
+              <DropdownMenuSub open={agentSubOpen} onOpenChange={setAgentSubOpen}>
                 <DropdownMenuSubTrigger data-testid="work-runtime-sub-trigger">
                   <span className="min-w-0 flex-1 truncate">Agent</span>
                   <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -278,15 +305,25 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                     value={thread.runtime}
                     onValueChange={(next) => {
                       if (next && next !== thread.runtime) {
-                        onUpdateThread({ runtime: next, model: null, effort: null })
+                        const savedForRuntime = readCachedWorkRuntimeModel(next)
+                        const nextModels = runtimeOptions.find((r) => r.id === next)?.reasoning?.models ?? []
+                        const savedModelValid = !savedForRuntime?.model
+                          || nextModels.length === 0
+                          || nextModels.some((m) => m.id === savedForRuntime.model)
+                        onUpdateThread({
+                          runtime: next,
+                          model: savedModelValid ? (savedForRuntime?.model ?? null) : null,
+                          effort: savedModelValid ? (savedForRuntime?.effort ?? null) : null,
+                        })
                       }
+                      setAgentSubOpen(false)
                     }}
                   >
                     {resolvedRuntimes.map((opt) => (
                       <DropdownMenuRadioItem
                         key={opt.id}
                         value={opt.id}
-                        closeOnClick
+                        closeOnClick={false}
                         disabled={opt.unhealthy}
                         title={runtimeLabel(opt.id)}
                         data-testid={`work-runtime-option-${opt.id}`}

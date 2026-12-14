@@ -179,6 +179,7 @@ describe("useComposerController", () => {
   let run: ReturnType<typeof vi.fn>
   let clearPendingFiles: ReturnType<typeof vi.fn>
   let transferPendingFiles: ReturnType<typeof vi.fn>
+  let restorePendingFiles: ReturnType<typeof vi.fn>
   let awaitPendingFiles: ReturnType<typeof vi.fn>
   let resetPopups: ReturnType<typeof vi.fn>
   let filePickerClick: ReturnType<typeof vi.fn>
@@ -200,6 +201,7 @@ describe("useComposerController", () => {
     chainFocus = vi.fn(() => ({ insertContent }))
     clearPendingFiles = vi.fn()
     transferPendingFiles = vi.fn()
+    restorePendingFiles = vi.fn()
     awaitPendingFiles = vi.fn(async () => pendingFiles)
     resetPopups = vi.fn()
     filePickerClick = vi.fn()
@@ -251,6 +253,7 @@ describe("useComposerController", () => {
       readPendingFiles: () => pendingFiles,
       clearPendingFiles,
       transferPendingFiles,
+      restorePendingFiles,
       awaitPendingFiles,
       addPendingFiles: mocks.addPendingFiles,
       fileInputRef: { current: { click: filePickerClick } },
@@ -1531,4 +1534,37 @@ describe("useComposerController", () => {
     view.unmount()
   })
 
+  it("restoreDraft restores text and attachments (including attachment-only) into an empty composer without clobbering existing content", () => {
+    editor.isEmpty = true
+    const ref = createRef<ComposerHandle>()
+    const view = render(createElement(Harness, { ...acceptedProps(vi.fn(() => true)), ref }))
+
+    const file = new File(["hello"], "note.txt", { type: "text/plain" })
+    const attachments = [{ file }]
+
+    act(() => {
+      ref.current?.restoreDraft("Line 1\nLine 2", attachments)
+    })
+    expect(setContent).toHaveBeenCalledTimes(1)
+    expect(restorePendingFiles).toHaveBeenCalledWith(attachments)
+
+    // Attachment-only restore skips setContent while still restoring attachments
+    setContent.mockClear()
+    restorePendingFiles.mockClear()
+    act(() => {
+      ref.current?.restoreDraft("", attachments)
+    })
+    expect(setContent).not.toHaveBeenCalled()
+    expect(restorePendingFiles).toHaveBeenCalledWith(attachments)
+
+    // Non-empty composer is never clobbered
+    restorePendingFiles.mockClear()
+    editor.isEmpty = false
+    act(() => {
+      ref.current?.restoreDraft("Should not overwrite", attachments)
+    })
+    expect(setContent).not.toHaveBeenCalled()
+    expect(restorePendingFiles).not.toHaveBeenCalled()
+    view.unmount()
+  })
 })

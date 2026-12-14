@@ -24,6 +24,7 @@ test.describe("home temporary group chat", () => {
 
     // 1. Alice creates a group with Bob.
     await alice.page.getByTestId(tid.groupDmCreateOpen).click()
+    await alice.page.getByTestId(tid.contactsMenuNewGroup).click()
     await expect(alice.page.getByTestId(tid.groupDmCreateDialog)).toBeVisible()
     await alice.page.getByTestId(tid.groupDmCreateName).fill("Sprint Sync")
     await alice.page.getByTestId(tid.groupDmCreateCandidate(userId("bob"))).click()

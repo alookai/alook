@@ -11,7 +11,7 @@ import type {
   WorkTurnBlock,
 } from "@alook/shared"
 import { ListOrdered } from "lucide-react"
-import { AlertCircle, Check, ChevronDown, CircleHelp, Copy } from "@/components/icons/lucide"
+import { AlertCircle, Check, ChevronDown, CircleHelp, Copy, RefreshCw, RotateCcw, WifiOff } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Composer, type ComposerHandle, type ComposerSendMeta, type SendAttachment } from "@/components/community/messages/composer/composer"
 import { MessageCellLayout } from "@/components/community/messages/markdown/renderers/message-cell-layout"
@@ -24,6 +24,7 @@ import { useWorkElapsedNow, useWorkLiveSnapshot } from "@/hooks/community/use-wo
 import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
 import type { ReplyTarget } from "@/lib/community/models/message"
 import { formatWorkTurnCopyText } from "@/lib/community/work/work-turn-presentation"
+import { hasPendingWorkUndoAction } from "@/lib/community/work/work-undo"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import {
   useWorkLiveTurn,
@@ -62,6 +63,8 @@ function formatPendingInputPlaceholder(pendingInput: WorkPendingInput | null | u
   return "Reply with instructions…"
 }
 
+const shouldAutoFocusWorkComposer = () => !hasPendingWorkUndoAction()
+
 export const WorkThreadComposer = memo(function WorkThreadComposer({
   composerRef,
   channelId,
@@ -73,7 +76,7 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
   onCancelReply,
   autoFocus,
   deferEditorMount,
-  onDeferredSubmit,
+  onAcceptSend,
 }: {
   composerRef: RefObject<ComposerHandle | null>
   channelId: string
@@ -85,12 +88,12 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
   onCancelReply: () => void
   autoFocus: boolean
   deferEditorMount: boolean
-  onDeferredSubmit: (
+  onAcceptSend: (
     markdown: string,
     attachments?: SendAttachment[],
     mentionType?: "everyone",
     meta?: ComposerSendMeta,
-  ) => Promise<void>
+  ) => boolean
 }) {
   const pendingInputPlaceholder = useSelector(workStreamStore, (state) => {
     if (!isWaitingInput) return null
@@ -106,16 +109,17 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
       channel={channelId}
       context="dm"
       members={EMPTY_COMPOSER_MEMBERS}
-      sendContract="deferred"
+      sendContract="accepted"
       hideAttach={isWaitingInput}
       hideEmoji={true}
       replyingTo={replyTo ?? undefined}
       onCancelReply={onCancelReply}
       autoFocus={autoFocus}
+      shouldAutoFocus={shouldAutoFocusWorkComposer}
       deferEditorMount={deferEditorMount}
       draftKey={`work-thread/${channelId}`}
       placeholder={pendingInputPlaceholder ?? basePlaceholder}
-      onDeferredSubmit={onDeferredSubmit}
+      onAcceptSend={onAcceptSend}
     />
   )
 })
@@ -446,7 +450,10 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
             ),
             reply: null, selection: null, footer: null, header: null, content: null,
             avatar: (
-              <div className="grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground">
+              <div
+                data-slot="work-turn-avatar"
+                className="grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5"
+              >
                 <ProviderLogo provider={thread.runtime} className="size-5" />
               </div>
             ),
@@ -498,7 +505,7 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   const liveTurn = useWorkLiveTurn(channelId)
   const isActive = isWorkThreadActiveStatus(thread.status)
   const isWaitingInput = thread.status === "waiting_input"
-  const matching = liveTurn && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId) ? liveTurn : null
+  const matching = liveTurn && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId || liveTurn.optimisticPending) ? liveTurn : null
   const terminal = matching?.terminal ?? null
   const isLiveRunning = Boolean(!terminal && (isActive || matching))
   const fallbackStartedMs = Date.parse(thread.updatedAt)
@@ -536,7 +543,7 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
                 data-slot="work-live-avatar"
                 data-loading={isWaitingForContent ? "true" : undefined}
                 className={cn(
-                  "relative grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground",
+                  "relative grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5",
                   isWaitingForContent && "alook-work-avatar-loading",
                 )}
               >
@@ -615,7 +622,7 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
             durationMs={terminalDurationMs}
             startedAtMs={startedAtMs}
             workspaceCwd={thread.cwd}
-            streaming={!terminal && isActive && !isWaitingInput}
+            streaming={!terminal && (isActive || Boolean(matching)) && !isWaitingInput}
             onRetry={terminal?.status === "failed" && !isActive ? onRetryFailed : undefined}
             retryDisabled={retryDisabled}
             retryDisabledReason={retryDisabledReason}
@@ -623,5 +630,89 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
         </MessageCellLayout>
       </div>
     </div>
+  )
+})
+
+export const WorkThreadFooterBanners = memo(function WorkThreadFooterBanners({
+  showOfflineBanner,
+  showReconnectingBanner,
+  showThreadError,
+  machineDisplayName,
+  lastError,
+  hasRetryablePrompt,
+  retryDisabled,
+  retryDisabledReason,
+  onRetryFailedTurn,
+}: {
+  showOfflineBanner: boolean
+  showReconnectingBanner: boolean
+  showThreadError: boolean
+  machineDisplayName: string
+  lastError: string | null | undefined
+  hasRetryablePrompt: boolean
+  retryDisabled: boolean
+  retryDisabledReason: string | undefined
+  onRetryFailedTurn: () => void
+}) {
+  return (
+    <>
+      {(showOfflineBanner || showReconnectingBanner) && (
+        <div className="pointer-events-none pb-1.5">
+          <div
+            role="status"
+            data-testid="work-connection-banner"
+            className="pointer-events-auto ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex items-start gap-2 rounded-lg border border-warning/40 bg-card px-3 py-1.5 text-xs text-warning shadow-(--e1) sm:items-center"
+          >
+            {showOfflineBanner ? (
+              <>
+                <WifiOff className="mt-0.5 size-3.5 shrink-0 sm:mt-0" aria-hidden="true" />
+                <span className="min-w-0 wrap-break-word sm:truncate">
+                  {machineDisplayName} is offline — live session preserved until reconnect
+                </span>
+              </>
+            ) : (
+              <>
+                <RefreshCw className="mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none sm:mt-0" aria-hidden="true" />
+                <span className="min-w-0 wrap-break-word sm:truncate">Reconnecting to live session…</span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {showThreadError && (
+        <div className="pointer-events-none pb-1.5">
+          <div
+            role="alert"
+            data-testid="work-thread-error-banner"
+            className="pointer-events-auto ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/75 bg-card px-3 py-2.5 text-xs text-card-foreground shadow-(--e1)"
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <span
+                aria-hidden="true"
+                className="grid size-5 shrink-0 place-items-center rounded-md bg-destructive/10 text-destructive"
+              >
+                <AlertCircle className="size-3" />
+              </span>
+              <span className="min-w-0 pt-0.5 leading-snug wrap-anywhere text-foreground/90">{lastError}</span>
+            </div>
+            {hasRetryablePrompt && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={retryDisabled}
+                title={retryDisabled ? (retryDisabledReason ?? "Machine offline") : "Retry last prompt"}
+                data-testid="work-turn-retry-button"
+                onClick={onRetryFailedTurn}
+                className="min-h-8 shrink-0 gap-1 px-2.5 text-xs sm:min-h-7"
+              >
+                <RotateCcw className="size-3" aria-hidden="true" />
+                <span>Retry</span>
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </>
   )
 })

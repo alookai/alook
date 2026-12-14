@@ -52,6 +52,7 @@ export type ComposerHandle = {
   insertQuote: (quote: ComposerQuoteInput) => void
   submitNow: () => void
   resetAfterSubmit: () => void
+  restoreDraft: (text: string, attachments?: SendAttachment[]) => void
   isEmpty: () => boolean
   openFilePicker: () => void
 }
@@ -70,6 +71,7 @@ type ComposerBaseProps = {
   replyingTo?: ComposerReplyTarget
   onCancelReply?: () => void
   autoFocus?: boolean
+  shouldAutoFocus?: () => boolean
   deferEditorMount?: boolean
   mode?: ComposerMode
   placeholder?: string

@@ -34,7 +34,6 @@ import {
   type WorkSubagentProgress,
   type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
-import { classifyToolCategory, extractToolTarget } from "./tool-normalizer.js";
 import { clampBlocksPreservingIndices } from "./turn-bridge.js";
 
 const QUESTION_TOOL_RE = /^(askuserquestion|ask_user_question|request_user_input)$/i;
@@ -331,7 +330,6 @@ export class SubagentTracker {
       input?: JsonValue;
       outcome?: ExecutionOutcome;
     },
-    cwd?: string,
   ): "none" | "detail" | "lifecycle" {
     if (event.attribution.scope !== "child") return "none";
     const rawId = event.attribution.agentId?.trim() || event.attribution.parentCallId?.trim() || "subagent";
@@ -356,9 +354,7 @@ export class SubagentTracker {
 
     let detail = existing?.detail;
     if (event.kind === "tool_call" && event.name?.trim()) {
-      const toolName = event.name.trim();
-      const target = extractToolTarget(classifyToolCategory(toolName), event.input, cwd);
-      detail = clampChars(target ? `${toolName}: ${target}` : toolName, 240);
+      detail = clampChars(event.name.trim(), 240);
     } else if (event.kind === "assistant_message_completed" && event.text?.trim()) {
       const firstLine = event.text.trim().split(/\r?\n/, 1)[0] ?? "";
       if (firstLine) detail = clampChars(firstLine, 240);

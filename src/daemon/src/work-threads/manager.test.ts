@@ -520,7 +520,7 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
         blocks: [{ kind: "text", text: "Working..." }],
         pendingInput: expect.objectContaining({ requestId: "acp:7", kind: "question" }),
         usage: expect.objectContaining({ inputTokens: 600, outputTokens: 150, cacheReadTokens: 200 }),
-        subagents: [expect.objectContaining({ id: "sub_1", status: "running", detail: "Grep: auth" })],
+        subagents: [expect.objectContaining({ id: "sub_1", status: "running", detail: "Grep" })],
       });
       expect(reconcile.warmChannelIds).toContain("ch_warm_idle");
 

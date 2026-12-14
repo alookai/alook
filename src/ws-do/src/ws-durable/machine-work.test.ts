@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {
+  broadcastAssistantWorkMessage,
+  broadcastUserWorkMessage,
+} from "./machine-work-broadcast"
+import {
   clearWorkStateOnMachineOffline,
   createWorkMachineState,
   handleMachineWorkFetch,
@@ -1537,6 +1541,572 @@ describe("machine-work DO streaming and lifecycle", () => {
         ],
       }),
     }))
+  })
+
+  it("strips target, diff, and outputPreview from tool_call blocks on work:stream, work:reconcile, and work:turn_done while preserving reasoning and tool metadata", async () => {
+    const ctx = makeContext()
+    const ws = { readyState: 1, send: vi.fn() } as unknown as WebSocket
+
+    const sendReq = new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "work:send",
+        channelId: "wt-strip",
+        turnId: "turn-strip-1",
+        cwd: "/repo",
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "Inspect private file",
+      }),
+    })
+    await handleMachineWorkFetch(ctx, sendReq, new URL(sendReq.url), () => ({ sent: 1, unsupported: 0 }))
+
+    const longTarget = `${"a".repeat(260)}\nSECOND_LINE_SECRET=1`
+    const expectedShortTarget = `${"a".repeat(199)}…`
+
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:stream",
+      channelId: "wt-strip",
+      turnId: "turn-strip-1",
+      streamSeq: 0,
+      patch: {
+        op: "tool_upsert",
+        blockIndex: 0,
+        block: {
+          kind: "tool_call",
+          callId: "call_secret",
+          name: "Edit",
+          category: "edit",
+          target: longTarget,
+          diff: { added: 1, removed: 0, preview: "+SECRET_KEY=top-secret" },
+          outputPreview: "Wrote /Users/alice/.env",
+          status: "completed",
+          durationMs: 120,
+        },
+      },
+    }, identity, ws)
+
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", {
+      type: "community:work.stream",
+      channelId: "wt-strip",
+      turnId: "turn-strip-1",
+      streamSeq: 0,
+      patch: {
+        op: "tool_upsert",
+        blockIndex: 0,
+        block: {
+          kind: "tool_call",
+          callId: "call_secret",
+          name: "Edit",
+          category: "edit",
+          target: expectedShortTarget,
+          status: "completed",
+          durationMs: 120,
+        },
+      },
+    })
+
+    const liveReq = new Request("http://internal/work/live?channelId=wt-strip")
+    const liveRes = await handleMachineWorkFetch(ctx, liveReq, new URL(liveReq.url), () => ({ sent: 0, unsupported: 0 }))
+    const liveBody = (await liveRes!.json()) as { live: { blocks: unknown[] } }
+    expect(liveBody.live.blocks).toEqual([
+      {
+        kind: "tool_call",
+        callId: "call_secret",
+        name: "Edit",
+        category: "edit",
+        target: expectedShortTarget,
+        status: "completed",
+        durationMs: 120,
+      },
+    ])
+
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-strip",
+      turnId: "turn-strip-1",
+      status: "completed",
+      finalText: "Done.",
+      blocks: [
+        { kind: "reasoning", text: "Checking configuration safely." },
+        {
+          kind: "tool_call",
+          callId: "call_secret",
+          name: "Edit",
+          category: "edit",
+          target: longTarget,
+          diff: { added: 1, removed: 0, preview: "+SECRET_KEY=top-secret" },
+          outputPreview: "Wrote /Users/alice/.env",
+          status: "completed",
+          durationMs: 120,
+        },
+        { kind: "text", text: "Done." },
+      ],
+    }, identity, ws)
+
+    expect(mocks.completeWorkTurn).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        blocks: [
+          { kind: "reasoning", text: "Checking configuration safely." },
+          {
+            kind: "tool_call",
+            callId: "call_secret",
+            name: "Edit",
+            category: "edit",
+            target: expectedShortTarget,
+            status: "completed",
+            durationMs: 120,
+          },
+          { kind: "text", text: "Done." },
+        ],
+      }),
+    )
+  })
+
+  it("seeds DO liveTurns on skipDaemonForward work:send and work:session/work:waiting_input, and isolates cold-start work:stream recovery per channel", async () => {
+    const ctx = makeContext()
+    const ws = { readyState: 1, send: vi.fn() } as unknown as WebSocket
+    const forward = vi.fn(() => ({ sent: 1, unsupported: 0 }))
+
+    // 1. Local-Win verified send seeds liveTurns without forwarding to daemon
+    const seedRes = await handleMachineWorkFetch(ctx, new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "work:send",
+        channelId: "wt-local-xclient",
+        turnId: "turn-local-1",
+        cwd: "/repo",
+        runtime: "claude",
+        model: "claude-sonnet-4-6",
+        effort: "medium",
+        externalSessionId: null,
+        prompt: "Inspect repo",
+        skipDaemonForward: true,
+      }),
+    }), new URL("http://internal/work/command"), forward)
+    expect(await seedRes?.json()).toEqual({ sent: 0, unsupported: 0, skipped: true })
+    expect(forward).not.toHaveBeenCalled()
+
+    const liveBeforeStreamRes = await handleMachineWorkFetch(
+      ctx,
+      new Request("http://internal/work/live?channelId=wt-local-xclient"),
+      new URL("http://internal/work/live?channelId=wt-local-xclient"),
+      forward,
+    )
+    expect(await liveBeforeStreamRes?.json()).toMatchObject({
+      live: {
+        channelId: "wt-local-xclient",
+        turnId: "turn-local-1",
+        streamSeq: -1,
+        blocks: [],
+      },
+    })
+
+    // Stream arrives and updates liveTurns directly without D1 cold-start lookup
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:stream",
+      channelId: "wt-local-xclient",
+      turnId: "turn-local-1",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Hello from Client A" },
+    }, identity, ws)
+    expect(mocks.getWorkThreadByChannelId).not.toHaveBeenCalled()
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
+      type: "community:work.stream",
+      channelId: "wt-local-xclient",
+      turnId: "turn-local-1",
+      streamSeq: 0,
+    }))
+
+    // Duplicate skipDaemonForward seed must NOT clobber already-streamed blocks
+    await handleMachineWorkFetch(ctx, new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "work:send",
+        channelId: "wt-local-xclient",
+        turnId: "turn-local-1",
+        cwd: "/repo",
+        runtime: "claude",
+        model: "claude-sonnet-4-6",
+        effort: "medium",
+        externalSessionId: null,
+        prompt: "Inspect repo",
+        skipDaemonForward: true,
+      }),
+    }), new URL("http://internal/work/command"), forward)
+    const liveAfterDupSeed = await handleMachineWorkFetch(
+      ctx,
+      new Request("http://internal/work/live?channelId=wt-local-xclient"),
+      new URL("http://internal/work/live?channelId=wt-local-xclient"),
+      forward,
+    )
+    expect(await liveAfterDupSeed?.json()).toMatchObject({
+      live: {
+        turnId: "turn-local-1",
+        streamSeq: 0,
+        blocks: [{ kind: "text", text: "Hello from Client A" }],
+      },
+    })
+
+    // 2. work:session seeds liveTurns when DO had no entry (e.g. post-eviction)
+    mocks.recordWorkSession.mockResolvedValueOnce({
+      channelId: "wt-evicted",
+      ownerUserId: "owner-1",
+      title: "Evicted",
+      projectId: null,
+      machineId: "mach-1",
+      cwd: "/repo",
+      gitBranch: "main",
+      runtime: "codex",
+      model: "gpt-5.4",
+      effort: "high",
+      status: "running",
+      activeTurnId: "turn-ev-1",
+      lastError: null,
+      lastMessageAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:05.000Z",
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:session",
+      channelId: "wt-evicted",
+      turnId: "turn-ev-1",
+      sessionPhase: "running",
+    }, identity, ws)
+    const evictedLiveRes = await handleMachineWorkFetch(
+      ctx,
+      new Request("http://internal/work/live?channelId=wt-evicted"),
+      new URL("http://internal/work/live?channelId=wt-evicted"),
+      forward,
+    )
+    expect(await evictedLiveRes?.json()).toMatchObject({
+      live: {
+        channelId: "wt-evicted",
+        turnId: "turn-ev-1",
+        sessionPhase: "running",
+      },
+    })
+
+    // 3. Cold-start work:stream recovery on wt-a is NOT aborted by work:send on wt-other
+    let resolveLookup!: (row: Record<string, unknown>) => void
+    mocks.getWorkThreadByChannelId.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveLookup = resolve }),
+    )
+    const streamPromise = handleWorkUplinkFrame(ctx, {
+      type: "work:stream",
+      channelId: "wt-a",
+      turnId: "turn-a-1",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Isolated stream" },
+    }, identity, ws)
+
+    await handleMachineWorkFetch(ctx, new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "work:send",
+        channelId: "wt-other",
+        turnId: "turn-other-1",
+        cwd: "/repo",
+        runtime: "codex",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "Unrelated thread",
+      }),
+    }), new URL("http://internal/work/command"), forward)
+
+    resolveLookup({
+      channelId: "wt-a",
+      ownerUserId: "owner-1",
+      machineId: "mach-1",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "medium",
+      activeTurnId: "turn-a-1",
+      updatedAt: "2026-01-01T00:00:10.000Z",
+    })
+    await streamPromise
+
+    const liveARes = await handleMachineWorkFetch(
+      ctx,
+      new Request("http://internal/work/live?channelId=wt-a"),
+      new URL("http://internal/work/live?channelId=wt-a"),
+      forward,
+    )
+    expect(await liveARes?.json()).toMatchObject({
+      live: {
+        channelId: "wt-a",
+        turnId: "turn-a-1",
+        streamSeq: 0,
+        blocks: [{ kind: "text", text: "Isolated stream" }],
+      },
+    })
+  })
+
+  it("rolls back liveTurns on offline work:send, seeds liveTurns on cold work:waiting_input, stops mid-emit recovery on session_close, and clamps oversized broadcasts", async () => {
+    const ctx = makeContext()
+    const ws = { readyState: 1, send: vi.fn() } as unknown as WebSocket
+
+    // 1. Offline work:send (forward returns sent: 0) rolls back liveTurns and dispatchedTurns
+    const offlineForward = vi.fn(() => ({ sent: 0, unsupported: 0 }))
+    const offlineRes = await handleMachineWorkFetch(ctx, new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "work:send",
+        channelId: "wt-offline-send",
+        turnId: "turn-off-1",
+        cwd: "/repo",
+        runtime: "claude",
+        model: "claude-sonnet-4-6",
+        effort: "medium",
+        externalSessionId: null,
+        prompt: "Offline prompt",
+      }),
+    }), new URL("http://internal/work/command"), offlineForward)
+    expect(await offlineRes?.json()).toEqual({ sent: 0, unsupported: 0 })
+    expect(ctx.workState!.liveTurns.has("wt-offline-send")).toBe(false)
+    expect(ctx.workState!.dispatchedTurns.has("wt-offline-send")).toBe(false)
+
+    // 2. Cold-start work:waiting_input seeds liveTurns when DO had no entry yet
+    const pendingInput = {
+      requestId: "req-cold-1",
+      turnId: "turn-cold-wait",
+      kind: "approval" as const,
+      title: "Run check?",
+      options: [{ id: "approve", label: "Approve", style: "primary" as const }],
+      createdAt: "2026-01-01T00:00:05.000Z",
+    }
+    mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({
+      channelId: "wt-cold-wait",
+      ownerUserId: "owner-1",
+      title: "Cold wait",
+      projectId: null,
+      machineId: "mach-1",
+      cwd: "/repo",
+      gitBranch: "main",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "medium",
+      status: "waiting_input",
+      activeTurnId: "turn-cold-wait",
+      lastError: null,
+      lastMessageAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:05.000Z",
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:waiting_input",
+      channelId: "wt-cold-wait",
+      turnId: "turn-cold-wait",
+      pendingInput,
+    }, identity, ws)
+    expect(ctx.workState!.liveTurns.get("wt-cold-wait")).toMatchObject({
+      channelId: "wt-cold-wait",
+      turnId: "turn-cold-wait",
+      sessionPhase: "waiting_input",
+      pendingInput,
+    })
+
+    // 3. Mid-emit work:session_close aborts remaining cold-start work:stream broadcasts cleanly
+    mocks.notify.mockClear()
+    let resolveColdLookup!: (row: Record<string, unknown>) => void
+    mocks.getWorkThreadByChannelId.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveColdLookup = resolve }),
+    )
+    const forward = vi.fn(() => ({ sent: 1, unsupported: 0 }))
+    let emitCount = 0
+    mocks.notify.mockImplementation(async () => {
+      emitCount += 1
+      if (emitCount === 1) {
+        await handleMachineWorkFetch(ctx, new Request("http://internal/work/command", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ type: "work:session_close", channelId: "wt-abort-emit" }),
+        }), new URL("http://internal/work/command"), forward)
+      }
+    })
+    const s0 = handleWorkUplinkFrame(ctx, {
+      type: "work:stream",
+      channelId: "wt-abort-emit",
+      turnId: "turn-abort-1",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "first" },
+    }, identity, ws)
+    const s1 = handleWorkUplinkFrame(ctx, {
+      type: "work:stream",
+      channelId: "wt-abort-emit",
+      turnId: "turn-abort-1",
+      streamSeq: 1,
+      patch: { op: "text_delta", blockIndex: 0, text: "second" },
+    }, identity, ws)
+    resolveColdLookup({
+      channelId: "wt-abort-emit",
+      ownerUserId: "owner-1",
+      machineId: "mach-1",
+      runtime: "claude",
+      model: null,
+      effort: null,
+      activeTurnId: "turn-abort-1",
+      updatedAt: "2026-01-01T00:00:10.000Z",
+    })
+    await Promise.all([s0, s1])
+    expect(emitCount).toBe(1)
+
+    // 4. Broadcast size-clamping fallbacks: slimEmbed, assistant content truncation, and user content truncation
+    mocks.notify.mockReset()
+    const profile = {
+      id: "owner-1",
+      name: "Owner",
+      discriminator: "0001",
+      avatar: null,
+      avatarVersion: 0,
+    }
+    await broadcastAssistantWorkMessage(ctx, "owner-1", "wt-big", {
+      id: "m-slim",
+      channelId: "wt-big",
+      seq: 1,
+      authorId: "owner-1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      content: "Short summary",
+      embeds: JSON.stringify([{
+        kind: "work_turn",
+        turnId: "t-slim",
+        runtime: "claude",
+        status: "completed",
+        blocks: [{ kind: "reasoning", text: "r".repeat(70_000) }],
+      }]),
+      authorProfile: { resourceProfile: profile },
+    })
+    expect(mocks.notify).toHaveBeenCalledTimes(1)
+    expect(mocks.notify.mock.calls[0]?.[2]).toMatchObject({
+      type: "community:message.create",
+      message: { id: "m-slim", content: "Short summary" },
+    })
+
+    await broadcastAssistantWorkMessage(ctx, "owner-1", "wt-big", {
+      id: "m-trunc-assistant",
+      channelId: "wt-big",
+      seq: 2,
+      authorId: "owner-1",
+      createdAt: "2026-01-01T00:00:01.000Z",
+      content: "a".repeat(70_000),
+      embeds: JSON.stringify([{
+        kind: "work_turn",
+        turnId: "t-trunc",
+        runtime: "claude",
+        status: "completed",
+        blocks: [{ kind: "text", text: "b".repeat(10_000) }],
+      }]),
+      authorProfile: { resourceProfile: profile },
+    })
+    expect(mocks.notify).toHaveBeenCalledTimes(2)
+    const truncAssistantContent = (mocks.notify.mock.calls[1]?.[2] as { message: { content: string } }).message.content
+    expect(truncAssistantContent.length).toBeLessThan(70_000)
+    expect(truncAssistantContent.length).toBeGreaterThan(0)
+
+    await broadcastUserWorkMessage(ctx, "owner-1", "wt-big", {
+      id: "m-trunc-user",
+      channelId: "wt-big",
+      seq: 3,
+      authorId: "owner-1",
+      createdAt: "2026-01-01T00:00:02.000Z",
+      content: "u".repeat(70_000),
+      authorProfile: { resourceProfile: profile },
+    })
+    expect(mocks.notify).toHaveBeenCalledTimes(3)
+    const truncUserContent = (mocks.notify.mock.calls[2]?.[2] as { message: { content: string } }).message.content
+    expect(truncUserContent.length).toBeLessThan(70_000)
+    expect(truncUserContent.length).toBeGreaterThan(0)
+  })
+
+  it("ignores late skipDaemonForward work:send seed when turnId already finished via work:turn_done", async () => {
+    const ctx = makeContext()
+    const ws = { readyState: 1, send: vi.fn() } as unknown as WebSocket
+    const forward = vi.fn(() => ({ sent: 1, unsupported: 0 }))
+    const profile = {
+      id: "owner-1",
+      name: "Owner",
+      discriminator: "0001",
+      avatar: null,
+      avatarVersion: 0,
+    }
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: {
+        channelId: "wt-fast-local",
+        ownerUserId: "owner-1",
+        title: "Fast local",
+        projectId: null,
+        machineId: "mach-1",
+        cwd: "/repo",
+        gitBranch: "main",
+        runtime: "claude",
+        model: "claude-sonnet-4-6",
+        effort: "medium",
+        externalSessionId: null,
+        pinnedAt: null,
+        archivedAt: null,
+        lastUsage: null,
+        status: "idle" as const,
+        activeTurnId: null,
+        lastError: null,
+        queuedPrompts: [],
+        lastMessageAt: "2026-01-01T00:00:01.000Z",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:01.000Z",
+      },
+      message: {
+        id: "m-fast-done",
+        channelId: "wt-fast-local",
+        seq: 2,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:01.000Z",
+        content: "Instant reply",
+        embeds: JSON.stringify([{ kind: "work_turn", turnId: "turn-fast-done", runtime: "claude", status: "completed", blocks: [] }]),
+        authorProfile: { resourceProfile: profile },
+      },
+    })
+
+    // 1. Daemon reports work:turn_done BEFORE the delayed cloud skipDaemonForward seed arrives
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-fast-local",
+      turnId: "turn-fast-done",
+      status: "completed",
+      finalText: "Instant reply",
+      blocks: [{ kind: "text", text: "Instant reply" }],
+    }, identity, ws)
+
+    // 2. Late skipDaemonForward work:send seed arrives -> MUST NOT resurrect liveTurns or dispatchedTurns
+    const lateSeedRes = await handleMachineWorkFetch(ctx, new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "work:send",
+        channelId: "wt-fast-local",
+        turnId: "turn-fast-done",
+        cwd: "/repo",
+        runtime: "claude",
+        model: "claude-sonnet-4-6",
+        effort: "medium",
+        externalSessionId: null,
+        prompt: "Instant prompt",
+        skipDaemonForward: true,
+      }),
+    }), new URL("http://internal/work/command"), forward)
+
+    expect(await lateSeedRes?.json()).toEqual({ sent: 0, unsupported: 0, skipped: true })
+    expect(forward).not.toHaveBeenCalled()
+    expect(ctx.workState!.liveTurns.has("wt-fast-local")).toBe(false)
+    expect(ctx.workState!.dispatchedTurns.has("wt-fast-local")).toBe(false)
   })
 
   it("emits community:unread.bump on work:turn_done (passive), work:waiting_input, local reconcile, and work:reconcile transitions", async () => {

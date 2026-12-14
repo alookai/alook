@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { fireEvent, render } from "@/test/react-dom-harness"
+import { formatLiveToolStatus } from "@/lib/community/work/work-turn-presentation"
 import { WorkTurnBlocks } from "./work-turn-blocks"
 import { WorkTurnRetryContext } from "./work-turn-retry-context"
 
@@ -71,25 +72,19 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     expect(view.queryByText("+new")).toBeNull()
     expect(view.queryByText("12 passed")).toBeNull()
 
-    // Expanding the trace reveals reasoning and 1-line tool rows inside max-h-72 ScrollArea; clicking edit reveals diff
+    // Expanding the trace reveals reasoning and non-expandable 1-line tool rows (short target only, zero diff/output drawers)
     fireEvent.click(foldToggle)
     expect(foldToggle).toHaveAttribute("aria-expanded", "true")
     expect(view.getByText("Checking scroll bounds before editing.")).toBeInTheDocument()
-    const nestedRowBtn = view.getByTestId("work-tool-call-c2").querySelector("button")!
+    const nestedRow = view.getByTestId("work-tool-call-c2").firstElementChild as HTMLElement
     expect(view.getByTestId("work-tool-call-c2")).toHaveTextContent("Edited")
-    expect(nestedRowBtn.classList.contains("min-h-7")).toBe(true)
-    expect(nestedRowBtn.classList.contains("sm:h-5")).toBe(true)
-    expect(nestedRowBtn.classList.contains("-mx-1")).toBe(true)
-    expect(nestedRowBtn.lastElementChild?.tagName.toLowerCase()).toBe("svg")
+    expect(view.getByTestId("work-tool-call-c2")).toHaveTextContent("src/b.ts")
+    expect(view.getByTestId("work-tool-call-c2").querySelector("button")).toBeNull()
+    expect(nestedRow.classList.contains("min-h-7")).toBe(true)
+    expect(nestedRow.classList.contains("sm:h-5")).toBe(true)
+    expect(nestedRow.classList.contains("-mx-1")).toBe(true)
     expect(view.queryByText("+new")).toBeNull()
-
-    fireEvent.click(nestedRowBtn)
-    const addedLine = view.getByText("+new")
-    const removedLine = view.getByText("-old")
-    expect(addedLine).toBeInTheDocument()
-    expect(addedLine).toHaveAttribute("data-diff-line", "add")
-    expect(removedLine).toHaveAttribute("data-diff-line", "remove")
-    expect(removedLine.className).toContain("dark:bg-destructive/22")
+    expect(view.queryByText("12 passed")).toBeNull()
   })
 
   it("aligns top-level single tool call and Stopped indicator flush on the same left column", () => {
@@ -102,13 +97,13 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
         ]}
       />,
     )
-    const cmdBtn = view.getByTestId("work-tool-call-c_cmd").querySelector("button")!
-    expect(cmdBtn.classList.contains("min-h-7")).toBe(true)
-    expect(cmdBtn.classList.contains("sm:h-5")).toBe(true)
-    expect(cmdBtn.classList.contains("max-w-full")).toBe(true)
-    expect(cmdBtn.classList.contains("-mx-1")).toBe(true)
-    expect(cmdBtn.classList.contains("px-1")).toBe(true)
-    expect(cmdBtn.classList.contains("w-full")).toBe(false)
+    const cmdRow = view.getByTestId("work-tool-call-c_cmd").firstElementChild as HTMLElement
+    expect(cmdRow.classList.contains("min-h-7")).toBe(true)
+    expect(cmdRow.classList.contains("sm:h-5")).toBe(true)
+    expect(cmdRow.classList.contains("max-w-full")).toBe(true)
+    expect(cmdRow.classList.contains("-mx-1")).toBe(true)
+    expect(cmdRow.classList.contains("px-1")).toBe(true)
+    expect(cmdRow.classList.contains("w-full")).toBe(false)
     expect(view.getByText("Stopped")).toBeInTheDocument()
     const stoppedRow = view.container.querySelector('[data-slot="work-turn-interrupted"]')!
     expect(stoppedRow.classList.contains("min-h-7")).toBe(true)
@@ -221,7 +216,7 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     expect(view.container.querySelector(".alook-work-expand-grid")).toHaveAttribute("data-open", "false")
   })
 
-  it("folds intermediate notes, surfaces failed tool calls outside collapsed fold, lazy-splits diffs on row open, and streams final reply tail", () => {
+  it("folds intermediate notes, surfaces failed tool calls outside collapsed fold, keeps tool rows non-expandable without diff previews, and streams final reply tail", () => {
     const diffPreview = "-const a = 1\n+const a = 2\n+const b = 3"
     const splitSpy = vi.spyOn(String.prototype, "split")
     try {
@@ -279,18 +274,15 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
       const callsBeforeOpen = splitSpy.mock.instances.filter((v) => v === diffPreview).length
       expect(callsBeforeOpen).toBe(0)
 
-      // Expanding fold reveals intermediate note + running tool row, while edit diff stays lazy (0 splits)
+      // Expanding fold reveals intermediate note + running/edit tool rows, while tool rows stay compact and never expand or split diffs
       fireEvent.click(view.getByTestId("work-turn-fold-toggle"))
       expect(view.container.querySelector('[data-slot="work-intermediate-note"]')).toHaveTextContent("Earlier intermediate note.")
       expect(view.getByTestId("work-tool-call-c_run")).toHaveTextContent("Running")
+      expect(view.getByTestId("work-tool-call-c_edit")).toHaveTextContent("src/a.ts")
+      expect(view.getByTestId("work-tool-call-c_edit").querySelector("button")).toBeNull()
+      expect(view.queryByText("+const b = 3")).toBeNull()
       const callsAfterFoldExpand = splitSpy.mock.instances.filter((v) => v === diffPreview).length
       expect(callsAfterFoldExpand).toBe(0)
-
-      // Opening the edit row splits diff preview on demand
-      fireEvent.click(view.getByTestId("work-tool-call-c_edit").querySelector("button")!)
-      expect(view.getByText("+const b = 3")).toBeInTheDocument()
-      const callsAfterRowOpen = splitSpy.mock.instances.filter((v) => v === diffPreview).length
-      expect(callsAfterRowOpen).toBe(1)
     } finally {
       splitSpy.mockRestore()
     }
@@ -375,17 +367,12 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
         easing: "cubic-bezier(0.32, 0.72, 0, 1)",
       })
 
-      // Opening ToolCallRow triggers continuity WAAPI reveal
-      fireEvent.click(view.getByTestId("work-tool-call-cm2").querySelector("button")!)
-      expect(animate).toHaveBeenCalledTimes(2)
-      expect(animate.mock.calls[1]?.[1]).toEqual({
-        duration: 180,
-        easing: "cubic-bezier(0.32, 0.72, 0, 1)",
-      })
+      // ToolCallRow is non-expandable (single-line audit display only)
+      expect(view.getByTestId("work-tool-call-cm2").querySelector("button")).toBeNull()
 
       // Collapsing does not trigger a new open animation
       fireEvent.click(foldToggle)
-      expect(animate).toHaveBeenCalledTimes(2)
+      expect(animate).toHaveBeenCalledTimes(1)
 
       // Unmount cancels and detaches every paired finish/cancel listener
       view.unmount()
@@ -500,5 +487,72 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     expect(bodies[0]).toHaveAttribute("data-attachment-ids", "att-html-mid")
     expect(bodies[1]?.textContent).toBe("All checks passed.")
     expect(bodies[1]).toHaveAttribute("data-attachment-ids", "att-html-mid")
+  })
+
+  it("strips leading blank lines from assistant prose/fallback text and renders tool-name-only rows without expand chevrons", () => {
+    const view = render(
+      <WorkTurnBlocks
+        messageId="m_clean_gap"
+        status="completed"
+        blocks={[
+          { kind: "reasoning", text: "\n\nChecking files carefully." },
+          { kind: "tool_call", callId: "t_bash", name: "Bash", category: "command", status: "completed", durationMs: 80 },
+          { kind: "tool_call", callId: "t_read", name: "Read", category: "read", status: "completed", durationMs: 20 },
+          { kind: "tool_call", callId: "t_edit", name: "Edit", category: "edit", status: "completed", durationMs: 40 },
+          { kind: "text", text: "\n\nIndividual quota reached." },
+        ]}
+      />,
+    )
+
+    // Leading blank lines stripped from visible prose and no redundant pt-0.5 on container
+    const body = view.getByTestId("mock-message-body")
+    expect(body.textContent).toBe("Individual quota reached.")
+    expect(view.container.firstElementChild?.className).not.toContain("pt-0.5")
+
+    // Expand trace fold: tool-name-only rows display clear tool names as non-expandable single lines
+    fireEvent.click(view.getByTestId("work-turn-fold-toggle"))
+    const bashRow = view.getByTestId("work-tool-call-t_bash")
+    expect(bashRow).toHaveTextContent("Ran")
+    expect(bashRow).toHaveTextContent("Bash")
+    expect(bashRow.querySelector("button")).toBeNull()
+
+    const readRow = view.getByTestId("work-tool-call-t_read")
+    expect(readRow).toHaveTextContent("Read")
+    expect(readRow.textContent).not.toContain("ReadRead")
+    expect(readRow.querySelector("button")).toBeNull()
+
+    const editRow = view.getByTestId("work-tool-call-t_edit")
+    expect(editRow).toHaveTextContent("Edited")
+    expect(editRow).toHaveTextContent("Edit")
+    expect(editRow.querySelector("button")).toBeNull()
+  })
+
+  it("formats live tool status across read, edit, and search categories with and without targets", () => {
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "r1", name: "Read", category: "read", target: "/repo/src/a.ts", status: "running" }, "/repo"),
+    ).toBe("Reading src/a.ts")
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "r2", name: "Read", category: "read", status: "running" }),
+    ).toBe("Running Read")
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "r3", name: "", category: "read", status: "running" }),
+    ).toBe("Reading file")
+
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "e1", name: "Edit", category: "edit", target: "/repo/src/b.ts", status: "running" }, "/repo"),
+    ).toBe("Editing src/b.ts")
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "e2", name: "Edit", category: "edit", status: "running" }),
+    ).toBe("Running Edit")
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "e3", name: "", category: "edit", status: "running" }),
+    ).toBe("Editing file")
+
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "s1", name: "Grep", category: "search", status: "running" }),
+    ).toBe("Running Grep")
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "s2", name: "", category: "search", status: "running" }),
+    ).toBe("Searching")
   })
 })

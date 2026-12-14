@@ -78,6 +78,7 @@ export function useComposerController(
     replyingTo,
     onCancelReply,
     autoFocus = false,
+    shouldAutoFocus,
     mode = "chat",
     placeholder,
     hideEmoji = false,
@@ -124,6 +125,7 @@ export function useComposerController(
     pendingFiles,
     clearPendingFiles,
     transferPendingFiles,
+    restorePendingFiles,
     awaitPendingFiles,
     addPendingFiles,
     readPendingFiles,
@@ -141,6 +143,7 @@ export function useComposerController(
     readPendingFiles,
     awaitPendingFiles,
     transferPendingFiles,
+    restorePendingFiles,
     pendingFiles,
     onTyping,
     onDirty,
@@ -161,6 +164,7 @@ export function useComposerController(
       readPendingFiles,
       awaitPendingFiles,
       transferPendingFiles,
+      restorePendingFiles,
       pendingFiles,
       onTyping,
       onDirty,
@@ -186,6 +190,7 @@ export function useComposerController(
     readPendingFiles,
     replyingTo,
     resolvedPlaceholder,
+    restorePendingFiles,
     sendContract,
     transferPendingFiles,
   ])
@@ -621,6 +626,30 @@ export function useComposerController(
       protocol.setState((state) => ({ ...state, nextLongPasteIndex: 1 }))
       resetPopups()
     },
+    restoreDraft: (text, restoredAttachments) => {
+      const hasAttachments = Boolean(
+        restoredAttachments && restoredAttachments.length > 0 && !protocol.get().hideAttach,
+      )
+      if (!protocol.get().active || !editor || (!text && !hasAttachments)) return
+      if (hasSendableContent(editor.state.doc) || latestRef.current.readPendingFiles().length > 0) return
+      if (text) {
+        const doc: JSONContent = {
+          type: "doc",
+          content: text.split(/\r?\n/).map((line) =>
+            line.length > 0
+              ? { type: "paragraph", content: [{ type: "text", text: line }] }
+              : { type: "paragraph" },
+          ),
+        }
+        suppressSuggestions(() => {
+          editor.commands.setContent(doc, { emitUpdate: true })
+          syncDocState(editor)
+        })
+      }
+      if (hasAttachments && restoredAttachments) {
+        latestRef.current.restorePendingFiles?.(restoredAttachments)
+      }
+    },
     isEmpty: () => !editor || (!hasSendableContent(editor.state.doc) && latestRef.current.readPendingFiles().length === 0),
     openFilePicker: () => {
       if (!protocol.get().active) return
@@ -633,9 +662,10 @@ export function useComposerController(
 
   useEffect(() => {
     if (!active || !autoFocus || !editor || isForumThreadBody || editor.isFocused) return
+    if (shouldAutoFocus && !shouldAutoFocus()) return
     if (document.activeElement?.closest(`[data-testid="${tid.serverRailScroll}"]`)) return
     suppressSuggestions(() => editor.commands.focus("end"))
-  }, [active, autoFocus, editor, channel, isForumThreadBody, suppressSuggestions])
+  }, [active, autoFocus, editor, channel, isForumThreadBody, shouldAutoFocus, suppressSuggestions])
 
   useComposerReplyMention({ editor, channelType, isForumThreadBody, replyingTo, members, suppressSuggestions })
 

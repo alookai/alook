@@ -17,7 +17,7 @@ import { COMMUNITY_COLD_ENTRY_FALLBACK, consumeCommunityColdEntryFailure } from 
 import { clearLastWorkThreadId, getLastWorkThreadId, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
 import { useUiHandlers } from "@/stores/community"
 import { AddWorkProjectDialog } from "./add-work-project-dialog"
-import { openWorkDraft, WORK_DRAFT_CHANNEL_ID } from "./work-draft-store"
+import { extractAvailableWorkRuntimeIds, openWorkDraft, WORK_DRAFT_CHANNEL_ID } from "./work-draft-store"
 import { WorkDraftThreadView } from "./work-draft-thread-view"
 import { WorkThreadView } from "./work-thread-view"
 
@@ -101,6 +101,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
   }) => {
     const targetMachine = (input.machineId ? machines.find((m) => m.id === input.machineId) : undefined) ?? defaultMachine
     const runtime = input.runtime ?? pickDefaultWorkRuntime(targetMachine)
+    const hasExplicitDefaults = Boolean(input.runtime || input.model || input.effort)
     openWorkDraft({
       projectId: input.projectId,
       machineId: input.machineId ?? targetMachine?.id ?? null,
@@ -109,6 +110,8 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
       runtime,
       model: input.model ?? null,
       effort: input.effort ?? null,
+      hasExplicitDefaults,
+      availableRuntimes: extractAvailableWorkRuntimeIds(targetMachine),
     })
     router.push(workThreadHref(WORK_DRAFT_CHANNEL_ID))
   }, [defaultMachine, machines, router])
@@ -159,7 +162,19 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
         </div>
         <div className="flex flex-wrap items-center justify-center gap-2.5">
           <Button type="button" size="sm" onClick={() => setAddProjectOpen(true)}><FolderPlus className="size-4" /><span>Add folder</span></Button>
-          <Button type="button" variant="outline" size="sm" disabled={!defaultMachine} onClick={() => { openDraftThread({ projectId: null, machineId: defaultMachine?.id ?? null, cwd: null }) }}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid={defaultMachine ? "work-empty-new-idea" : "work-empty-connect-machine"}
+            onClick={() => {
+              if (defaultMachine) {
+                openDraftThread({ projectId: null, machineId: defaultMachine.id, cwd: null })
+              } else {
+                router.push("/c/me/machines")
+              }
+            }}
+          >
             <Plus className="size-4" /><span>{defaultMachine ? "New idea" : "Connect a machine first"}</span>
           </Button>
         </div>

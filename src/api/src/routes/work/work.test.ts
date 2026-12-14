@@ -897,6 +897,66 @@ describe("Hono /api/work/* routes", () => {
       expect.objectContaining({ clientNonce: "srv:work-local-user:turn_fast_1234" }),
     )
     expect(mocks.broadcastToUserSafe).not.toHaveBeenCalled()
+
+    // Verified localDispatched turn persists user message, auto-titles blank thread, broadcasts thread update, and seeds Machine DO with skipDaemonForward: true
+    mocks.broadcastToUserSafe.mockClear()
+    mocks.dispatchWorkCommand.mockClear()
+    const untitledThread = { ...sampleThread, title: "" }
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(untitledThread)
+    mocks.getCommunityMessageReplay.mockResolvedValueOnce(null)
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "m-local-1", seq: 5, channelId: "wt-1", content: "Local prompt\nsecond line", createdAt: "2026-01-01T00:00:05.000Z" },
+      attachments: [],
+    })
+    mocks.startWorkTurn.mockResolvedValueOnce({
+      thread: { ...untitledThread, status: "running", activeTurnId: "turn_local_seed_1" },
+      previous: prevState,
+    })
+    mocks.updateWorkThreadMeta.mockResolvedValueOnce({
+      ok: true,
+      thread: { ...untitledThread, title: "Local prompt", status: "running", activeTurnId: "turn_local_seed_1" },
+    })
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 0, unsupported: 0, skipped: true } })
+    const localSeedRes = await app.request(
+      "https://alook.ai/api/work/threads/wt-1/send",
+      {
+        method: "POST",
+        headers: {
+          ...AUTH_HEADERS,
+          "Content-Type": "application/json",
+          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
+        },
+        body: JSON.stringify({
+          content: "Local prompt\nsecond line",
+          turnId: "turn_local_seed_1",
+          localDispatched: true,
+        }),
+      },
+      testEnv,
+    )
+    expect(localSeedRes.status).toBe(201)
+    await expect(localSeedRes.json()).resolves.toMatchObject({
+      turnId: "turn_local_seed_1",
+      localDispatched: true,
+      thread: { title: "Local prompt", status: "running", activeTurnId: "turn_local_seed_1" },
+    })
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+      expect.objectContaining({ type: WS_EVENTS.WORK_THREAD_UPDATED, channelId: "wt-1" }),
+    )
+    expect(mocks.dispatchWorkCommand).toHaveBeenCalledWith(
+      testEnv,
+      "mach-1",
+      expect.objectContaining({
+        type: "work:send",
+        channelId: "wt-1",
+        turnId: "turn_local_seed_1",
+        prompt: "Local prompt\nsecond line",
+        skipDaemonForward: true,
+      }),
+    )
   })
 
   it("serves GET /api/work/usage on read-replica getDb and clamps days to 1..30", async () => {

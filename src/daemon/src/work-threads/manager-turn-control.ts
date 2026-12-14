@@ -399,7 +399,7 @@ export function handleWorkSessionEvent(
     case "activity": {
       const turn = entry.activeTurn;
       if (!turn || turn.settled || event.attribution.scope !== "child") return;
-      const change = turn.subagents.observeChildActivity(event, entry.spec.cwd);
+      const change = turn.subagents.observeChildActivity(event);
       if (change === "lifecycle") host.emitSubagents(entry, turn, true);
       else if (change === "detail") host.emitSubagents(entry, turn, false);
       return;
