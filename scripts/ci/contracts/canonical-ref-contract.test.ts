@@ -161,10 +161,17 @@ async function createWebCanonicalRefLinter() {
       ) => Array<{ ruleId: string | null; severity: number; message: string }>
     }
   }
-  const tseslint = requireFromWeb("typescript-eslint") as { parser: unknown }
   const { default: webEslintConfig } = (await import("../../../src/web/eslint.config.mjs")) as {
     default: Array<Record<string, unknown>>
   }
+  const tsParser = (
+    webEslintConfig.find(
+      (entry) =>
+        entry.name === "next/typescript" &&
+        Boolean((entry.languageOptions as { parser?: unknown } | undefined)?.parser),
+    )?.languageOptions as { parser?: unknown } | undefined
+  )?.parser
+  expect(tsParser).toBeDefined()
   const canonicalRefConfig = webEslintConfig.find((entry) => {
     const rules = entry.rules as Record<string, unknown> | undefined
     return Boolean(
@@ -180,7 +187,7 @@ async function createWebCanonicalRefLinter() {
     {
       files: ["**/*.{ts,tsx}"],
       languageOptions: {
-        parser: tseslint.parser,
+        parser: tsParser,
         parserOptions: { ecmaFeatures: { jsx: true } },
       },
     },

@@ -189,7 +189,7 @@ describe("local canonical checks", () => {
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
         ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
-        ["pnpm", "--dir", "src/daemon", "exec", "vitest", "run", "src/drivers/system-prompt.test.ts"],
+        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", siblingTest],
       ])
       expect(fastCmds.some((cmd) => cmd.includes("run-unit-tests.mjs") || cmd.includes("knip") || cmd.includes("typegrep:agent-driver"))).toBe(false)
 
@@ -200,7 +200,7 @@ describe("local canonical checks", () => {
       ])
 
       expect(colocatedTestCommands([{ status: "M", path: ciScriptTest }], { root: fixture.root })).toEqual([
-        ["pnpm", "exec", "vitest", "run", "--project", "ci-scripts", ciScriptTest],
+        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", ciScriptTest],
       ])
 
       const webFile = "src/web/src/components/sample.tsx"
@@ -228,7 +228,7 @@ describe("local canonical checks", () => {
         root: fixture.root,
       })
       expect(fullFastCmds).toEqual([
-        ["pnpm", "exec", "vitest", "run", "--project", "ci-scripts", ciScriptTest],
+        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", ciScriptTest],
       ])
 
       const tsconfigFastCmds = localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
@@ -256,7 +256,7 @@ describe("local canonical checks", () => {
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
         ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
-        ["pnpm", "--dir", "src/daemon", "exec", "vitest", "run", "src/drivers/system-prompt.test.ts"],
+        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", siblingTest],
       ])
     } finally {
       rmSync(fixture.root, { recursive: true, force: true })
