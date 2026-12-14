@@ -8,7 +8,8 @@ export interface ParsedSemver {
 }
 
 const RELEASE_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const STABLE_SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const STABLE_SEMVER_PATTERN =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const SEMVER_PATTERN =
   /^(?:[A-Za-z][A-Za-z0-9._-]*\s+)?v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\s+\([^)]+\))?$/i;
 const NUMERIC_ID_PATTERN = /^(0|[1-9]\d*)$/;
@@ -38,9 +39,9 @@ export function parseSemver(raw: string | null | undefined): ParsedSemver | null
   return { major: core[0], minor: core[1], patch: core[2], prerelease: match[4] ? match[4].split(".") : [] };
 }
 
-export function compareSemverTuples(a: ReleaseVersion, b: ReleaseVersion): number {
+export function compareVersions(a: ReleaseVersion, b: ReleaseVersion): number {
   for (let i = 0; i < 3; i += 1) {
-    if (a[i] !== b[i]) return a[i]! - b[i]!;
+    if (a[i]! !== b[i]!) return a[i]! - b[i]!;
   }
   return 0;
 }
@@ -48,7 +49,7 @@ export function compareSemverTuples(a: ReleaseVersion, b: ReleaseVersion): numbe
 export function releaseVersionGte(a: string, b: string): boolean {
   const parsedA = parseReleaseVersion(a);
   const parsedB = parseReleaseVersion(b);
-  return parsedA !== null && parsedB !== null && compareSemverTuples(parsedA, parsedB) >= 0;
+  return parsedA !== null && parsedB !== null && compareVersions(parsedA, parsedB) >= 0;
 }
 
 function comparePrereleaseId(a: string, b: string): number {
@@ -64,7 +65,7 @@ function comparePrereleaseId(a: string, b: string): number {
 }
 
 export function compareSemver(a: ParsedSemver, b: ParsedSemver): number {
-  const core = compareSemverTuples([a.major, a.minor, a.patch], [b.major, b.minor, b.patch]);
+  const core = compareVersions([a.major, a.minor, a.patch], [b.major, b.minor, b.patch]);
   if (core !== 0) return Math.sign(core);
   if (a.prerelease.length === 0 && b.prerelease.length === 0) return 0;
   if (a.prerelease.length === 0) return 1;

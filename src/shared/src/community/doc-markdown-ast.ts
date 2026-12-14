@@ -92,10 +92,6 @@ export function extractDocHeadings(doc: DocNode): DocHeading[] {
   return headings
 }
 
-/**
- * Zero-dependency fallback used only when a Doc payload arrives without a
- * server-parsed AST. Keeps micromark/remark out of browser bundles.
- */
 export function fallbackTextToDocJson(markdown: string): DocNode {
   const normalized = markdown.replace(/\r\n?/g, "\n").trim()
   if (!normalized) {

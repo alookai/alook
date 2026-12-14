@@ -18,7 +18,7 @@ import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
 import type { AuthContext } from "@/lib/middleware/auth"
 import { isInlineAttachmentContentType } from "../media/attachment-content-type"
-import { withR2Retry } from "../media/r2-retry"
+import { withR2Retry } from "@alook/shared/r2-retry"
 import {
   buildServerIconKey,
   buildUserAvatarObjectKey,

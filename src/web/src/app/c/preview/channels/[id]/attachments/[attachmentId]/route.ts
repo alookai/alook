@@ -5,7 +5,7 @@ import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"
 import { getPrimaryDb } from "@/lib/db"
 import { authorizeAttachment } from "@/lib/community/server/attachment-authorization.server"
-import { serveSandboxedHtmlPreview } from "@/lib/community/server/html-attachment-preview-response.server"
+import { serveSandboxedHtmlPreview } from "@alook/shared/html-attachment-preview"
 
 const log = createLogger({ service: "community-html-preview" })
 

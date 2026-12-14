@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   compareSemver,
-  compareSemverTuples,
+  compareVersions,
   hasNewerSemver,
   parseReleaseVersion,
   parseSemver,
@@ -122,8 +122,8 @@ describe("parseSemver, parseStableSemver & hasNewerSemver", () => {
     for (const bad of ["1.2", "01.2.3", "v1.2.3", "1.2.3-beta", "codex-cli 1.2.3", "garbage"]) {
       expect(parseStableSemver(bad)).toBeNull();
     }
-    expect(compareSemverTuples([1, 2, 3], [1, 2, 3])).toBe(0);
-    expect(compareSemverTuples([1, 2, 4], [1, 2, 3])).toBeGreaterThan(0);
-    expect(compareSemverTuples([1, 2, 3], [1, 3, 0])).toBeLessThan(0);
+    expect(compareVersions([1, 2, 3], [1, 2, 3])).toBe(0);
+    expect(compareVersions([1, 2, 4], [1, 2, 3])).toBeGreaterThan(0);
+    expect(compareVersions([1, 2, 3], [1, 3, 0])).toBeLessThan(0);
   });
 });

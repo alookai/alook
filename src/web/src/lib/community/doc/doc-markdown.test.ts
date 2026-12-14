@@ -5,8 +5,8 @@ import {
   isSafeDocUrl,
   markdownToDocJson,
   renderDocJsonToHtml,
-} from "./doc-markdown"
-import { fallbackTextToDocJson } from "./doc-markdown-ast"
+} from "@alook/shared/doc-markdown"
+import { fallbackTextToDocJson } from "@alook/shared/doc-markdown-ast"
 
 describe("Alook Docs Markdown engine", () => {
   it("round-trips GFM headings, inline marks, lists, task lists, quotes, GitHub Alert callouts, code blocks, tables, rules, and images", () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { renderOtpEmail, getOtpSubject } from "./email-templates"
+import { renderOtpEmail, getOtpSubject } from "@alook/shared/email-templates"
 
 const otpTypes = [
   "sign-in",

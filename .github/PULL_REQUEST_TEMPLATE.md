@@ -11,9 +11,15 @@
 
 ## Impact Areas
 - [ ] Shared library (`@alook/shared`)
-- [ ] Web app (`@alook/web`)
-- [ ] App (`@alook/app`)
-- [ ] Email Worker (`@alook/email-worker`)
+- [ ] Web app (`@alook/web`, incl. blog / auth)
+- [ ] API Worker (`@alook/api`)
 - [ ] WebSocket DO (`@alook/ws-do`)
+- [ ] Queue Worker (`@alook/queue-worker`)
+- [ ] Email Worker (`@alook/email-worker`)
+- [ ] Page Host (`@alook/page-host`)
+- [ ] Daemon (`@alook/daemon`)
+- [ ] Desktop / Mobile (`@alook/desktop`)
+- [ ] App (`@alook/app`)
+- [ ] Storybook (`@alook/storybook`)
 - [ ] CI/CD
 - [ ] Other: ...

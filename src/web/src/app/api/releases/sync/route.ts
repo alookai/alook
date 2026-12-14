@@ -5,7 +5,7 @@ import {
   RELEASE_MANIFEST_KV_KEY,
   RELEASE_MANIFEST_MAX_BYTES,
   validateReleaseManifest,
-} from "@/lib/release-manifest"
+} from "@alook/shared/release-manifest"
 
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" }
 

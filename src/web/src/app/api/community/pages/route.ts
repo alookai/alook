@@ -4,7 +4,7 @@ import { queries, readBoundedJsonRequest } from "@alook/shared"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { registerDocAttachment, registerPageArchive } from "@/lib/community/server/page-publish.server"
+import { registerDocAttachment, registerPageArchive } from "@alook/shared/page-publish"
 
 const bodySchema = z.strictObject({
   archiveAttachmentId: z.string().min(1).max(128),

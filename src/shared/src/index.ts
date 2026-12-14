@@ -586,7 +586,7 @@ export { extractMentionedUserIds, MENTION_TYPES, isMentionType, isMentionStartBo
 export type { MentionType } from "./lib/community-mentions";
 export {
   compareSemver,
-  compareSemverTuples,
+  compareVersions,
   hasNewerSemver,
   parseReleaseVersion,
   parseSemver,

@@ -12,7 +12,7 @@ import {
   type MessageDeliveryBatch,
   type CommunityDeliveryOperationId,
 } from "@alook/shared"
-import { fetchViaBindingOrDevFallback } from "../../dev-binding-fetch"
+import { fetchViaBindingOrDevFallback } from "@alook/shared/ws-do-client"
 
 const log = createLogger({ service: "message-delivery-transport" })
 const maxAttempts = 3

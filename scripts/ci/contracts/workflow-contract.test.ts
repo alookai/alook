@@ -215,7 +215,7 @@ const desktopUpdateRoute = readFileSync(
   "utf8",
 )
 const releaseManifestLib = readFileSync(
-  resolve(import.meta.dirname, "../../../src/web/src/lib/release-manifest.ts"),
+  resolve(import.meta.dirname, "../../../src/shared/src/lib/release-manifest.ts"),
   "utf8",
 )
 const downloadCatalogCacheLib = readFileSync(

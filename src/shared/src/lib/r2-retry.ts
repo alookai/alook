@@ -1,4 +1,4 @@
-import { createLogger } from "@alook/shared"
+import { createLogger } from "../index"
 
 const log = createLogger({ service: "r2-retry" })
 
@@ -8,7 +8,7 @@ export const R2_TRANSIENT_BASE_DELAY_MS = 50
 const R2_INTERNAL_ERROR_PATTERN = /(?:\(\s*10001\s*\)|\bcode\s*[:=]\s*10001\b)/i
 const R2_NETWORK_LOSS_PATTERN = /\bnetwork connection lost\b/i
 
-export type R2RetryOptions = {
+export interface R2RetryOptions {
   op?: string
   maxRetries?: number
   baseDelayMs?: number
@@ -17,10 +17,13 @@ export type R2RetryOptions = {
   sleep?: (ms: number) => Promise<void>
 }
 
-export function isRetryableR2Error(error: unknown, options: { retryNetworkLoss?: boolean } = {}): boolean {
+export function isRetryableR2Error(
+  error: unknown,
+  options: { retryNetworkLoss?: boolean } = {},
+): boolean {
   const seen = new Set<unknown>()
   let cur: unknown = error
-  for (let depth = 0; depth < 4 && cur !== undefined && cur !== null; depth++) {
+  for (let depth = 0; depth < 4 && cur !== undefined && cur !== null; depth += 1) {
     if (typeof cur === "object") {
       if (seen.has(cur)) break
       seen.add(cur)
@@ -34,8 +37,8 @@ export function isRetryableR2Error(error: unknown, options: { retryNetworkLoss?:
   return false
 }
 
-const defaultSleep = (ms: number, signal?: AbortSignal) =>
-  new Promise<void>((resolve) => {
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
     if (signal?.aborted) {
       resolve()
       return
@@ -50,6 +53,7 @@ const defaultSleep = (ms: number, signal?: AbortSignal) =>
     }, ms)
     signal?.addEventListener("abort", onAbort, { once: true })
   })
+}
 
 export async function withR2Retry<T>(
   fn: () => Promise<T>,
@@ -63,7 +67,7 @@ export async function withR2Retry<T>(
   const op = opts.op ?? "r2"
 
   let lastError: unknown
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     if (signal?.aborted) {
       throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError")
     }
