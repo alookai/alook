@@ -50,7 +50,6 @@ export function MachineCard({
   latestRuntimeVersions,
   runtimeUpdateStates,
   onTriggerRuntimeUpdate,
-  onClearCompletedRuntimeUpdate,
 }: {
   machine: MachineWithOptionalCapabilities
   onDelete: () => void
@@ -63,7 +62,6 @@ export function MachineCard({
   latestRuntimeVersions?: Readonly<Record<string, string | null>>
   runtimeUpdateStates?: RuntimeUpdateStateMap
   onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => void | Promise<void>
-  onClearCompletedRuntimeUpdate?: (machineId: string, runtimeId: string) => void
 }) {
   const [copiedFixPrompt, setCopiedFixPrompt] = useState(false)
   const isOnline = isPresenceOnline(machine.status)
@@ -139,7 +137,6 @@ export function MachineCard({
               latestVersions={latestRuntimeVersions}
               updateStates={runtimeUpdateStates}
               onTriggerRuntimeUpdate={onTriggerRuntimeUpdate}
-              onClearCompletedRuntimeUpdate={onClearCompletedRuntimeUpdate}
             />
             {machine.lastRuntimeError && (
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/20 bg-destructive/5 p-2 text-xs text-destructive">

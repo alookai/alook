@@ -211,23 +211,16 @@ function seedRuntimeUpdateFixtures(
   getRuntimeUpdateStore(client).setState(() => new Map())
   if (options.seedUpdating) {
     applyRuntimeUpdateStatusEvent(client, {
-      type: "community:runtime.update_status",
-      requestId: "req-codex-updating",
       machineId: WORK_MACBOOK.id,
       runtimeId: "codex-cli",
       status: "updating",
-      previousVersion: "0.14.0",
     })
   }
   if (options.seedFailed) {
     applyRuntimeUpdateStatusEvent(client, {
-      type: "community:runtime.update_status",
-      requestId: "req-opencode-failed",
       machineId: STUDIO_LINUX.id,
       runtimeId: "opencode",
       status: "failed",
-      previousVersion: "1.1.0",
-      errorCode: "EXIT_NONZERO",
       errorMessage: "npm exited with code 1 (EACCES permission denied)",
     })
   }

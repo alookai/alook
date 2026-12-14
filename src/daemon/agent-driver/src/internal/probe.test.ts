@@ -12,7 +12,7 @@ import {
   probeCommandVersion,
 } from "./probe.js";
 
-vi.mock("child_process", () => ({ execFile: vi.fn(), execFileSync: vi.fn() }));
+vi.mock("child_process", () => ({ execFileSync: vi.fn() }));
 
 /**
  * `resolveSpawnSpec` is what makes Cursor/OpenCode/Codex spawnable on Windows
@@ -128,7 +128,7 @@ describe("resolveClaudeCommand", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32")("uses the macOS per-user app fallback when PATH has no Claude binary", () => {
+  it("uses the macOS per-user app fallback when PATH has no Claude binary", () => {
     const homeDir = mkdtempSync(join(tmpdir(), "claude-probe-home-"));
     const platform = vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
     try {
@@ -138,7 +138,6 @@ describe("resolveClaudeCommand", () => {
       );
       mkdirSync(join(executable, ".."), { recursive: true });
       writeFileSync(executable, "");
-      chmodSync(executable, 0o755);
       expect(resolveClaudeCommand({
         homeDir,
         which: () => null,

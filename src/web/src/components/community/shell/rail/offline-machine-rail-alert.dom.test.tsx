@@ -11,11 +11,9 @@ import {
   OFFLINE_MACHINE_ALERT_GRACE_MS,
   selectOfflineMachinesWithActiveBots,
 } from "@/hooks/community/use-offline-machines-with-active-bots"
-import { WS_EVENTS } from "@alook/shared"
 import { CommunityPreviewNavigation } from "../community-preview-navigation"
 import {
   applyRuntimeUpdateStatusEvent,
-  getRuntimeUpdateEntry,
   getRuntimeUpdateStore,
 } from "@/lib/community/bots/runtime-updates"
 import { OfflineMachineRailAlert } from "./offline-machine-rail-alert"
@@ -343,7 +341,6 @@ describe("OfflineMachineRailAlert", () => {
     expect(onTriggerRuntimeUpdate).toHaveBeenCalledWith({
       machineId: "m_online",
       runtimeId: "claude",
-      previousVersion: "1.0.2",
     })
 
     const headerJumpBtn = getByTestId(tid.serverRailOfflineMachinesOpen)
@@ -433,8 +430,6 @@ describe("OfflineMachineRailAlert", () => {
       { claude: "1.0.5", "codex-cli": "0.15.2", opencode: "1.3.1", pi: "2.4.0", cursor: "0.50.0" },
       (qc) => {
         applyRuntimeUpdateStatusEvent(qc, {
-          type: WS_EVENTS.RUNTIME_UPDATE_STATUS,
-          requestId: "req-codex",
           machineId: "m_work",
           runtimeId: "codex-cli",
           status: "updating",
@@ -459,15 +454,11 @@ describe("OfflineMachineRailAlert", () => {
     // Once all supported runtimes are in-flight, Update all switches to disabled Updating…
     act(() => {
       applyRuntimeUpdateStatusEvent(client, {
-        type: WS_EVENTS.RUNTIME_UPDATE_STATUS,
-        requestId: "req-claude",
         machineId: "m_work",
         runtimeId: "claude",
         status: "queued",
       })
       applyRuntimeUpdateStatusEvent(client, {
-        type: WS_EVENTS.RUNTIME_UPDATE_STATUS,
-        requestId: "req-opencode",
         machineId: "m_studio",
         runtimeId: "opencode",
         status: "updating",
@@ -503,7 +494,7 @@ describe("OfflineMachineRailAlert", () => {
     expect(manualOnlyView.queryByTestId(tid.serverRailOfflineMachines)).toBeNull()
   })
 
-  it("re-enables Update and Update all when 1.0.6 ships after 1.0.2 -> 1.0.5 succeeded, and clears succeeded entries on close", async () => {
+  it("re-enables Update and Update all when 1.0.6 ships after 1.0.5 succeeded, and clears succeeded entries immediately", async () => {
     const onTriggerRuntimeUpdate = vi.fn()
     const { getByTestId, client } = renderWithState(
       [
@@ -512,47 +503,18 @@ describe("OfflineMachineRailAlert", () => {
           displayName: "Work MacBook",
           status: "online",
           availableRuntimes: [
-            {
-              id: "claude",
-              version: "1.0.5",
-              status: "healthy",
-              installMethod: "npm",
-              updateCapability: "supported",
-            },
-            {
-              id: "codex-cli",
-              version: "0.14.0",
-              status: "healthy",
-              installMethod: "npm",
-              updateCapability: "supported",
-            },
+            { id: "claude", version: "1.0.5", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+            { id: "codex-cli", version: "0.14.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
           ],
         }),
       ],
       [],
-      <OfflineMachineRailAlert
-        onOpenMachines={vi.fn()}
-        onTriggerRuntimeUpdate={onTriggerRuntimeUpdate}
-      />,
+      <OfflineMachineRailAlert onOpenMachines={vi.fn()} onTriggerRuntimeUpdate={onTriggerRuntimeUpdate} />,
       { claude: "1.0.6", "codex-cli": "0.15.2" },
       (qc) => {
-        applyRuntimeUpdateStatusEvent(qc, {
-          type: WS_EVENTS.RUNTIME_UPDATE_STATUS,
-          requestId: "req-prev",
-          machineId: "m_online",
-          runtimeId: "claude",
-          status: "succeeded",
-          previousVersion: "1.0.2",
-          newVersion: "1.0.5",
-        })
-        applyRuntimeUpdateStatusEvent(qc, {
-          type: WS_EVENTS.RUNTIME_UPDATE_STATUS,
-          requestId: "req-codex",
-          machineId: "m_online",
-          runtimeId: "codex-cli",
-          status: "updating",
-          previousVersion: "0.14.0",
-        })
+        applyRuntimeUpdateStatusEvent(qc, { machineId: "m_online", runtimeId: "claude", status: "updating" })
+        applyRuntimeUpdateStatusEvent(qc, { machineId: "m_online", runtimeId: "claude", status: "succeeded" })
+        applyRuntimeUpdateStatusEvent(qc, { machineId: "m_online", runtimeId: "codex-cli", status: "updating" })
       },
     )
 
@@ -561,42 +523,19 @@ describe("OfflineMachineRailAlert", () => {
     fireEvent.click(trigger)
 
     const claudeRow = getByTestId(tid.serverRailRuntimeUpdateRow("m_online", "claude"))
-    expect(claudeRow).not.toHaveTextContent("Updated to v1.0.5")
     expect(claudeRow).toHaveTextContent("v1.0.5")
     expect(claudeRow).toHaveTextContent("v1.0.6")
-    const claudeBtn = claudeRow.querySelector("button")
-    expect(claudeBtn).toHaveTextContent("Update")
+    expect(claudeRow.querySelector("button")).toHaveTextContent("Update")
 
     const updateAllBtn = getByTestId(tid.serverRailRuntimeUpdatesAll)
     expect(updateAllBtn).toHaveTextContent("Update all")
     expect(updateAllBtn).not.toBeDisabled()
     fireEvent.click(updateAllBtn)
     await vi.waitFor(() =>
-      expect(onTriggerRuntimeUpdate).toHaveBeenCalledWith({
-        machineId: "m_online",
-        runtimeId: "claude",
-        previousVersion: "1.0.5",
-      }),
+      expect(onTriggerRuntimeUpdate).toHaveBeenCalledWith({ machineId: "m_online", runtimeId: "claude" }),
     )
 
-    // Seed a non-expired succeeded entry (e.g. completed while popover was open) and close the popover.
-    act(() => {
-      applyRuntimeUpdateStatusEvent(client, {
-        type: WS_EVENTS.RUNTIME_UPDATE_STATUS,
-        requestId: "req-done",
-        machineId: "m_online",
-        runtimeId: "pi",
-        status: "succeeded",
-        previousVersion: "2.3.0",
-        newVersion: "2.4.0",
-      })
-    })
-    expect(getRuntimeUpdateEntry(getRuntimeUpdateStore(client).get(), "m_online", "pi")?.status).toBe("succeeded")
-
-    // Closing the rail popover clears succeeded entries while preserving in-flight updates.
-    fireEvent.click(trigger)
-    expect(getRuntimeUpdateEntry(getRuntimeUpdateStore(client).get(), "m_online", "pi")).toBeUndefined()
-    expect(getRuntimeUpdateEntry(getRuntimeUpdateStore(client).get(), "m_online", "claude")).toBeUndefined()
-    expect(getRuntimeUpdateEntry(getRuntimeUpdateStore(client).get(), "m_online", "codex-cli")?.status).toBe("updating")
+    expect(getRuntimeUpdateStore(client).get().get("m_online:claude")).toBeUndefined()
+    expect(getRuntimeUpdateStore(client).get().get("m_online:codex-cli")?.status).toBe("updating")
   })
 })

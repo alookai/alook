@@ -7,7 +7,6 @@ import { replaceMachines, type MachinesResponse } from "@/lib/community/bots/mac
 import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
 import {
   applyRuntimeUpdateStatusEvent,
-  clearInFlightRuntimeUpdatesForMachine,
   clearRuntimeUpdatesForMachine,
   reconcileRuntimeUpdatesFromMachine,
 } from "@/lib/community/bots/runtime-updates"
@@ -166,7 +165,7 @@ export async function handleMachineStatus(
         : prev,
   )
   if (published && !isPresenceOnline(event.status)) {
-    clearInFlightRuntimeUpdatesForMachine(queryClient, event.machineId)
+    clearRuntimeUpdatesForMachine(queryClient, event.machineId)
   }
 }
 

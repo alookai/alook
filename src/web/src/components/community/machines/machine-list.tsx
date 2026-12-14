@@ -155,23 +155,13 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     ? (latestRuntimeVersionsQuery.data?.versions ?? EMPTY_RUNTIME_VERSIONS)
     : EMPTY_RUNTIME_VERSIONS
   const runtimeUpdateStates = useRuntimeUpdateStates()
-  const {
-    triggerUpdate: triggerRuntimeUpdate,
-    triggerAllUpdates: triggerAllRuntimeUpdates,
-    clearCompletedUpdate: clearCompletedRuntimeUpdate,
-  } = useTriggerRuntimeUpdate()
-  const upgradableMachines = useMemo(
-    () => selectUpgradableMachineRuntimes(machines, latestRuntimeVersions),
-    [machines, latestRuntimeVersions],
-  )
+  const { triggerUpdate: triggerRuntimeUpdate, triggerAllUpdates: triggerAllRuntimeUpdates } = useTriggerRuntimeUpdate()
   const batchRuntimeUpdates = useMemo(
-    () => selectBatchUpgradableRuntimes(upgradableMachines, runtimeUpdateStates),
-    [upgradableMachines, runtimeUpdateStates],
+    () => selectBatchUpgradableRuntimes(selectUpgradableMachineRuntimes(machines, latestRuntimeVersions), runtimeUpdateStates),
+    [machines, latestRuntimeVersions, runtimeUpdateStates],
   )
-  const showUpdateAllRuntimes =
-    batchRuntimeUpdates.targets.length > 0 || batchRuntimeUpdates.inFlightCount > 0
-  const batchUpdatingRuntimes =
-    batchRuntimeUpdates.targets.length === 0 && batchRuntimeUpdates.inFlightCount > 0
+  const showUpdateAllRuntimes = batchRuntimeUpdates.targets.length > 0 || batchRuntimeUpdates.inFlightCount > 0
+  const batchUpdatingRuntimes = batchRuntimeUpdates.targets.length === 0 && batchRuntimeUpdates.inFlightCount > 0
   const machineCommand = useMutation({ mutationKey: ["community", "machine-command"], scope: { id: "community-machine-command" },
     mutationFn: async ({ kind, id, token, assert }: { kind: "delete" | "update" | "stop" | "refresh"; id: string; token: ReturnType<typeof origin.begin>["token"]; assert: ReturnType<typeof source.capture> }) => {
       origin.assert(token)
@@ -345,20 +335,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       disabled={batchUpdatingRuntimes}
       data-testid={tid.machinesUpdateAllRuntimes}
       onClick={() => void triggerAllRuntimeUpdates(batchRuntimeUpdates.targets)}
-      className={isMobile ? "w-full justify-center gap-1.5 whitespace-nowrap" : "gap-1.5 whitespace-nowrap"}
+      className={cn("gap-1.5 whitespace-nowrap", isMobile && "w-full justify-center")}
     >
-      {batchUpdatingRuntimes ? (
-        <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
-      ) : (
-        <ArrowUp className="size-3.5 shrink-0" aria-hidden />
-      )}
-      <span>
-        {batchUpdatingRuntimes
-          ? "Updating…"
-          : batchRuntimeUpdates.targets.length > 1
-            ? `Update all (${batchRuntimeUpdates.targets.length})`
-            : "Update all"}
-      </span>
+      {batchUpdatingRuntimes ? <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden /> : <ArrowUp className="size-3.5 shrink-0" aria-hidden />}
+      <span>{batchUpdatingRuntimes ? "Updating…" : batchRuntimeUpdates.targets.length > 1 ? `Update all (${batchRuntimeUpdates.targets.length})` : "Update all"}</span>
     </Button>
   ) : null
 
@@ -383,30 +363,16 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                   data-onboarding-target="connect-machine"
                   className={MACHINE_LIST_HEADING_ACTION_CLASS}
                 >
-                  {!isMobile && updateAllRuntimesButton ? (
-                    <div className="flex items-center gap-2">
-                      {updateAllRuntimesButton}
-                      <Button
-                        data-testid={tid.machinePairOpen}
-                        onClick={openPair}
-                        disabled={capacityPending}
-                      >
-                        Connect a machine
-                      </Button>
-                    </div>
-                  ) : (
-                    <Button
-                      data-testid={tid.machinePairOpen}
-                      onClick={openPair}
-                      disabled={capacityPending}
-                    >
+                  <div className={updateAllRuntimesButton && !isMobile ? "flex items-center gap-2" : undefined}>
+                    {!isMobile ? updateAllRuntimesButton : null}
+                    <Button data-testid={tid.machinePairOpen} onClick={openPair} disabled={capacityPending}>
                       Connect a machine
                     </Button>
-                  )}
+                  </div>
                 </div>
               ) : null}
             </header>
-            {!isEmpty && isMobile && updateAllRuntimesButton ? updateAllRuntimesButton : null}
+            {!isEmpty && isMobile ? updateAllRuntimesButton : null}
           </div>
 
           {!isEmpty ? (
@@ -429,7 +395,6 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                   latestRuntimeVersions={latestRuntimeVersions}
                   runtimeUpdateStates={runtimeUpdateStates}
                   onTriggerRuntimeUpdate={triggerRuntimeUpdate}
-                  onClearCompletedRuntimeUpdate={clearCompletedRuntimeUpdate}
                 />
               ))}
             </div>

@@ -2,97 +2,40 @@ import { createRequire } from "module";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "fs";
 import { homedir } from "os";
 import * as path from "path";
-import { resolveCommandOnPath, type BinaryProbeFs, type ProbeDeps } from "../../internal/probe.js";
-import { findWindowsShimTargetPaths } from "../../internal/runtime-provenance.js";
+import { resolveCommandOnPath, type ProbeDeps } from "../../internal/probe.js";
 
 const PI_SDK_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
 
-function parsePiSdkPackageJson(
-  pkgJsonPath: string,
-  existsSyncFn: (p: string) => boolean = existsSync,
-  readFileSyncFn: (p: string, enc: "utf8") => string = (p, enc) => readFileSync(p, enc),
-): { version?: string } | null {
-  if (!existsSyncFn(pkgJsonPath)) return null;
+function isPiSdkPackageJson(pkgJsonPath: string): boolean {
+  if (!existsSync(pkgJsonPath)) return false;
   try {
-    const pkg = JSON.parse(readFileSyncFn(pkgJsonPath, "utf8")) as { name?: unknown; version?: unknown };
-    if (pkg.name === PI_SDK_PACKAGE_NAME) {
-      return { version: typeof pkg.version === "string" && pkg.version.trim() ? pkg.version.trim() : undefined };
-    }
+    const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf-8")) as { name?: string };
+    return pkg.name === PI_SDK_PACKAGE_NAME;
   } catch {
-    // ignore unreadable or invalid package.json
+    return false;
   }
-  return null;
-}
-
-type PiPathsFs = Pick<BinaryProbeFs, "existsSync" | "readFileSync" | "realpathSync">;
-
-export function resolvePiSdkPackageDirFromBin(
-  binPath: string,
-  platform: NodeJS.Platform = process.platform,
-  fsApi: PiPathsFs = {},
-): string | undefined {
-  const pathApi = platform === "win32" ? path.win32 : path.posix;
-  const realpathSyncFn = fsApi.realpathSync ?? ((p) => realpathSync(p));
-  const existsSyncFn = fsApi.existsSync ?? existsSync;
-  const readFileSyncFn = fsApi.readFileSync ?? ((p, enc) => readFileSync(p, enc));
-
-  const walkFrom = (target: string): string | undefined => {
-    let start = target;
-    try { start = realpathSyncFn(target); } catch { /* keep target */ }
-    let dir = pathApi.dirname(start);
-    for (let i = 0; i < 8; i++) {
-      if (parsePiSdkPackageJson(pathApi.join(dir, "package.json"), existsSyncFn, readFileSyncFn)) return dir;
-      const siblingDir = pathApi.join(dir, "node_modules", ...PI_SDK_PACKAGE_NAME.split("/"));
-      if (parsePiSdkPackageJson(pathApi.join(siblingDir, "package.json"), existsSyncFn, readFileSyncFn)) return siblingDir;
-      const parent = pathApi.dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
-    return undefined;
-  };
-
-  const direct = walkFrom(binPath);
-  if (direct) return direct;
-  if (platform === "win32") {
-    for (const shimTarget of findWindowsShimTargetPaths(binPath, readFileSyncFn)) {
-      const hit = walkFrom(shimTarget);
-      if (hit) return hit;
-    }
-  }
-  return undefined;
 }
 
 export function resolvePiSdkPackageDir(deps: ProbeDeps = {}): string | undefined {
   const binPath = resolveCommandOnPath("pi", deps);
-  return binPath ? resolvePiSdkPackageDirFromBin(binPath) : undefined;
-}
+  if (!binPath) return undefined;
 
-/**
- * Pure-JS fresh disk read of `@earendil-works/pi-coding-agent` version (no subprocesses,
- * bypasses `require.cache`). Checks `binPath` ancestors + sibling `node_modules`, then
- * falls back to in-process `createRequire().resolve(...)`.
- */
-export function readPiSdkVersionFresh(
-  binPath: string | null,
-  platform: NodeJS.Platform = process.platform,
-  fsApi: PiPathsFs = {},
-): string | undefined {
-  const pathApi = platform === "win32" ? path.win32 : path.posix;
-  const existsSyncFn = fsApi.existsSync ?? existsSync;
-  const readFileSyncFn = fsApi.readFileSync ?? ((p, enc) => readFileSync(p, enc));
-  if (binPath) {
-    const dir = resolvePiSdkPackageDirFromBin(binPath, platform, fsApi);
-    if (dir) {
-      const version = parsePiSdkPackageJson(pathApi.join(dir, "package.json"), existsSyncFn, readFileSyncFn)?.version;
-      if (version) return version;
-    }
-  }
   try {
-    const resolvedPkg = createRequire(import.meta.url).resolve(`${PI_SDK_PACKAGE_NAME}/package.json`);
-    return parsePiSdkPackageJson(resolvedPkg, existsSyncFn, readFileSyncFn)?.version;
+    let dir = path.dirname(realpathSync(binPath));
+    const MAX_DEPTH = 8;
+    for (let i = 0; i < MAX_DEPTH; i++) {
+      if (isPiSdkPackageJson(path.join(dir, "package.json"))) return dir;
+
+      const siblingDir = path.join(dir, "node_modules", PI_SDK_PACKAGE_NAME);
+      if (isPiSdkPackageJson(path.join(siblingDir, "package.json"))) return siblingDir;
+
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
   } catch {
-    return undefined;
   }
+  return undefined;
 }
 
 export function findPiSessionFile(sessionDir: string, sessionId: string): string | null {
@@ -143,16 +86,35 @@ export function resolvePiSessionDir(
 
 export function resolvePiSdkVersionFromPath(deps: ProbeDeps = {}): string | undefined {
   const dir = resolvePiSdkPackageDir(deps);
-  return dir ? parsePiSdkPackageJson(path.join(dir, "package.json"))?.version : undefined;
+  if (!dir) return undefined;
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf-8")) as { version?: string };
+    return pkg.version;
+  } catch {
+    return undefined;
+  }
 }
 
+/**
+ * Read the installed Pi SDK's package version. Optional — the SDK isn't a
+ * hard dep of the daemon, so we return undefined when it isn't installed on
+ * the host, and the runtime chip renders without a version.
+ *
+ * Two detection paths, tried in order:
+ *   1. `require()` resolution relative to this file — succeeds when Pi is a
+ *      real dependency somewhere up the daemon's own `node_modules` tree
+ *      (e.g. a future packaged build that bundles it).
+ *   2. `resolvePiSdkVersionFromPath()` — succeeds when `pi` is installed
+ *      globally and only reachable via `PATH`, which is how most users
+ *      actually install it.
+ */
 export function readPiSdkVersion(): string | undefined {
   try {
-    const resolvedPkg = createRequire(import.meta.url).resolve(`${PI_SDK_PACKAGE_NAME}/package.json`);
-    const version = parsePiSdkPackageJson(resolvedPkg)?.version;
-    if (version) return version;
+    const req = createRequire(import.meta.url);
+    const pkg = req("@earendil-works/pi-coding-agent/package.json") as { version?: string };
+    if (pkg.version) return pkg.version;
   } catch {
-    // fall back to PATH lookup
+
   }
   return resolvePiSdkVersionFromPath();
 }

@@ -1,5 +1,5 @@
 import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
-import type { BackendCapabilities, BackendProbe, BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
+import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
 import type {
   DiagnosticCollectCommand,
   MachineUpdateRuntimeCommand,
@@ -106,8 +106,6 @@ export interface CreateDaemonOptions {
   driverFor: (agentId: string, runtimeConfig?: RuntimeConfig) => AgentBackend;
   /** Public-session construction seam used by deterministic daemon tests. */
   sessionFactory?: SessionFactory;
-  /** Lightweight runtime re-probe seam for piggyback tests (defaults to non-blocking async `--version` + provenance probe). */
-  probeRuntime?: (runtimeId: BuiltinBackendId) => Promise<BackendProbe<BackendCapabilities>>;
   /** Work Thread session opener override used by deterministic daemon tests. */
   workThreadOpenSession?: OpenWorkSessionFn;
   /** Override whether `sessionFactory` executes `prepareDeliveryBatch` at dequeue time. */

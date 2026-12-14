@@ -19,7 +19,7 @@ import {
   createBuiltinAgentDriverRegistry,
   type AgentDriverRegistry,
 } from "./registry.js";
-import { inspectBuiltinBackendInstallProvenance } from "./runtime-install.js";
+import { detectRuntimeInstallInfo } from "./runtime-install.js";
 import { LogicalAgentSession } from "./controller/logical-session.js";
 import { scrubDriverError, stableErrorCode } from "./internal/errors.js";
 import { isValidRecentContextTopK, sanitizeRecentContextData } from "./internal/recent-context.js";
@@ -116,15 +116,15 @@ export function createAgentDriverSdkWithRegistry<Specs>(
           ? await adapter.probe(command, false)
           : await adapter.probe(command);
         if (result.status === "healthy") {
-          const provenance = result.installMethod === undefined && result.updateCapability === undefined
+          const install = result.installMethod === undefined && result.updateCapability === undefined
             && (BUILTIN_BACKEND_IDS as readonly string[]).includes(String(input.backend))
-            ? inspectBuiltinBackendInstallProvenance(
+            ? detectRuntimeInstallInfo(
                 input.backend as (typeof BUILTIN_BACKEND_IDS)[number],
                 command ? { command } : undefined,
               )
             : undefined;
-          const installMethod = result.installMethod ?? provenance?.installMethod;
-          const updateCapability = result.updateCapability ?? provenance?.updateCapability;
+          const installMethod = result.installMethod ?? install?.installMethod;
+          const updateCapability = result.updateCapability ?? install?.updateCapability;
           return {
             status: "healthy",
             version: result.version,

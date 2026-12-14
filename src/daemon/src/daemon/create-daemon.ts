@@ -45,7 +45,6 @@ import { startLocalBridgeServer, type RunningLocalBridge } from "./local-bridge-
 import { LocalMachineService } from "./local-machine-service.js";
 import { LocalSelfUploadCache } from "./local-self-upload-cache.js";
 import { createRecentContextPromptAppender } from "./recent-context-prompt.js";
-import { RuntimeProbePiggyback } from "./runtime-probe-piggyback.js";
 import { RuntimeUpdater } from "./runtime-updater.js";
 
 export {
@@ -143,16 +142,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   };
 
   const inboxAckBeacons = new InboxAckBeaconStore();
-  let runtimePiggyback: RuntimeProbePiggyback | null = null;
-  let runtimeUpdaterRef: RuntimeUpdater | null = null;
   const localMachineService = new LocalMachineService({
     machineId: opts.machineId,
     runtimeReport: opts.runtimeReport,
     reportRuntimeModels: (frame) => {
       channelRef?.reportRuntimeModels?.(frame);
-    },
-    onDiscoverModels: () => {
-      void runtimePiggyback?.onDiscoverModels();
     },
   });
   const localSelfUploadCache = new LocalSelfUploadCache();
@@ -209,13 +203,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
 
   const broker = new CredentialBroker({ upstreamBaseUrl: opts.serverUrl });
   brokerRef = broker;
-  const rawDaemonSessionFactory: SessionFactory = opts.sessionFactory ?? createBuiltinDaemonSessionFactory(onRuntimeRawLine, (agentId, text) => {
+  const daemonSessionFactory: SessionFactory = opts.sessionFactory ?? createBuiltinDaemonSessionFactory(onRuntimeRawLine, (agentId, text) => {
     log.warn("runtime stderr", { agentId, message: scrubRuntimeErrorDiagnosticText(text).slice(0, 1_024) });
   });
-  const daemonSessionFactory: SessionFactory = (args) => {
-    void runtimePiggyback?.onSessionLaunch(args.runtimeConfig.runtime);
-    return rawDaemonSessionFactory(args);
-  };
   const syncEffectiveActivity = createEffectiveActivitySync({
     isStopping: () => stopping,
     telemetry,
@@ -404,9 +394,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     isRuntimeHealthy: (backend) => (router ? router.isRuntimeHealthy(backend) : true),
     openSession: opts.workThreadOpenSession,
-    onSessionLaunch: (backend) => {
-      void runtimePiggyback?.onSessionLaunch(backend);
-    },
     onActivityChange: (channelId, active, attribution) => {
       selfSleepScheduler?.observeAgentActivity(`work:${channelId}`, active);
       telemetry.observeWorkThreadActivity(channelId, active, attribution);
@@ -434,27 +421,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     onRuntimeUpdated: (runtime) => {
       router?.applyRuntimeProbe(runtime, { forceResend: true });
-      runtimePiggyback?.recordRuntimeUpdated(runtime.id);
     },
     getKnownRuntime: (runtimeId) => localMachineService.getRuntime(runtimeId),
     stopSignal: stopAbort.signal,
     logger: log.child("runtime-updater"),
   });
-  runtimeUpdaterRef = runtimeUpdater;
-
-  if (opts.probeRuntime !== undefined || (!opts.sessionFactory && !opts.workThreadOpenSession)) {
-    runtimePiggyback = new RuntimeProbePiggyback({
-      listRuntimeIds: () => localMachineService.listRuntimeIds(),
-      getKnownRuntime: (runtimeId) => localMachineService.getRuntime(runtimeId),
-      applyRuntimeProbe: (runtime) => router?.applyRuntimeProbe(runtime) ?? false,
-      isRuntimeUpdating: (runtimeId) => runtimeUpdaterRef?.isUpdating(runtimeId) ?? false,
-      probeRuntime: opts.probeRuntime,
-      stopSignal: stopAbort.signal,
-      isStopping: () => stopping,
-      logger: log.child("runtime-piggyback"),
-    });
-    runtimePiggyback.seedBaselines();
-  }
 
   registerDaemonWsHandlers({
     opts,
@@ -478,9 +449,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onWorkThreadUsageResync: () => {
       telemetry.resetWorkThreadUsageSync();
       telemetry.reportWorkThreadUsage();
-    },
-    onReconnectRuntimeRefresh: () => {
-      void runtimePiggyback?.onReconnect();
     },
   });
 

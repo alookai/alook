@@ -576,7 +576,6 @@ describe("machine daemon update UI", () => {
     const { applyRuntimeUpdateStatusEvent, getRuntimeUpdateStore } = await import(
       "@/lib/community/bots/runtime-updates"
     )
-    const { WS_EVENTS } = await import("@alook/shared")
 
     mocks.apiFetch.mockReset()
     mocks.machinesLoading.current = false
@@ -616,8 +615,6 @@ describe("machine daemon update UI", () => {
       fetchedAt: "2026-12-14T10:00:00.000Z",
     })
     applyRuntimeUpdateStatusEvent(owner.client, {
-      type: WS_EVENTS.RUNTIME_UPDATE_STATUS,
-      requestId: "req-codex",
       machineId: "m-work",
       runtimeId: "codex-cli",
       status: "updating",
