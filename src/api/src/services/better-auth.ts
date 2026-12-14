@@ -24,7 +24,7 @@ import {
 import { appleOauthHardeningPlugin } from "./apple-oauth-hardening"
 import type { ApiExecutionContextLike } from "./broadcast"
 import { getPrimaryDb } from "./db"
-import { getOtpSubject, renderOtpEmail, type ApiOtpType } from "./email-templates"
+import { getOtpSubject, renderOtpEmail, type OtpType as ApiOtpType } from "@alook/shared/email-templates"
 import {
   API_LAST_LOGIN_METHOD_COOKIE,
   API_LAST_LOGIN_METHOD_MAX_AGE,

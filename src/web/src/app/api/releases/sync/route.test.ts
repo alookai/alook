@@ -4,7 +4,7 @@ import {
   RELEASE_MANIFEST_KV_KEY,
   RELEASE_MANIFEST_MAX_BYTES,
   type ReleaseManifest,
-} from "@/lib/release-manifest"
+} from "@alook/shared/release-manifest"
 
 const mocks = vi.hoisted(() => ({
   verifyGitHubOidcToken: vi.fn(),

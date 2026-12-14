@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { contentDisposition, encodeRfc5987 } from "@/lib/content-disposition"
+import { contentDisposition, encodeRfc5987 } from "@alook/shared/content-disposition"
 import { NextResponse, type NextRequest } from "next/server"
 import { createLogger } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
@@ -9,8 +9,8 @@ import { authorizeAttachment } from "@/lib/community/server/attachment-authoriza
 import { ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "@/lib/community/storage"
 import { resolveAttachmentPresentation, resolveMediaContentType } from "@/lib/community/media/attachment-presentation"
 import { isInlineAttachmentContentType } from "@/lib/community/media/attachment-content-type"
-import { serveSandboxedHtmlPreview } from "@/lib/community/server/html-attachment-preview-response.server"
-import { withR2Retry } from "@/lib/community/media/r2-retry"
+import { serveSandboxedHtmlPreview } from "@alook/shared/html-attachment-preview"
+import { withR2Retry } from "@alook/shared/r2-retry"
 
 const log = createLogger({ service: "community-attachments-download" })
 // Buffer standard attachments up to 8 MiB inside try/catch (with R2 retry) so

@@ -1,32 +1,65 @@
-import { MAX_HTML_PREVIEW_BYTES } from "./html-preview-policy"
-import { MAX_SELECTION_QUOTE_CHARS } from "../messages/message-selection-quote"
+import { contentDisposition } from "./content-disposition"
+import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "./html-preview"
+import { HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX } from "./html-preview-csp"
+import { withR2Retry } from "./r2-retry"
 
-export { HTML_PREVIEW_CSP } from "./html-preview-csp"
+export { HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX }
+
+const MAX_SELECTION_QUOTE_CHARS = 1_000
+const ATTACHMENT_PRIVATE_IMMUTABLE_CACHE = "private, max-age=31536000, immutable"
 
 export class HtmlPreviewValidationError extends Error {}
 
-export async function readHtmlPreview(body: ReadableStream<Uint8Array>, signal?: AbortSignal): Promise<string> {
+export interface HtmlPreviewAttachmentRow {
+  filename: string
+  contentType: string | null
+  size: number | null
+  r2Key: string
+}
+
+export interface HtmlPreviewMediaBucket {
+  get(key: string): Promise<{ body: ReadableStream<Uint8Array> } | null>
+}
+
+export async function readHtmlPreview(
+  body: ReadableStream<Uint8Array>,
+  signal?: AbortSignal,
+): Promise<string> {
   const reader = body.getReader()
-  const decoder = new TextDecoder("utf-8", { fatal: true })
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false })
   function decode(value?: Uint8Array, stream = false) {
-    try { return decoder.decode(value, { stream }) }
-    catch { throw new HtmlPreviewValidationError("HTML must use UTF-8") }
+    try {
+      return decoder.decode(value, { stream })
+    } catch {
+      throw new HtmlPreviewValidationError("HTML must use UTF-8")
+    }
   }
-  let size = 0, html = "", finished = false
-  const abort = () => { void reader.cancel().catch(() => undefined) }
+  let size = 0
+  let html = ""
+  let finished = false
+  const abort = () => {
+    void reader.cancel().catch(() => undefined)
+  }
   signal?.addEventListener("abort", abort, { once: true })
   try {
     while (true) {
       signal?.throwIfAborted()
       const { done, value } = await reader.read()
       signal?.throwIfAborted()
-      if (done) { finished = true; break }
+      if (done) {
+        finished = true
+        break
+      }
       size += value.byteLength
-      if (size > MAX_HTML_PREVIEW_BYTES) throw new HtmlPreviewValidationError("HTML exceeds the preview limit")
+      if (size > MAX_HTML_PREVIEW_BYTES) {
+        throw new HtmlPreviewValidationError("HTML exceeds the preview limit")
+      }
       html += decode(value, true)
     }
     html += decode()
-    if (!html.trim() || html.includes("\0")) throw new HtmlPreviewValidationError("Invalid HTML document")
+    if (!html.trim() || html.includes("\0")) {
+      throw new HtmlPreviewValidationError("Invalid HTML document")
+    }
     return html
   } finally {
     signal?.removeEventListener("abort", abort)
@@ -38,7 +71,8 @@ export async function readHtmlPreview(body: ReadableStream<Uint8Array>, signal?:
 const CSS_SOURCE = /<!--[\s\S]*?(?:-->|$)|<style\b[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi
 const VIEWPORT_HEIGHT = /(?<![\w.+/])(?:\d+(?:\.\d+)?|\.\d+)[sld]?vh(?![\w-])/i
 
-const BASE_CSS = "html{background:transparent;color:var(--foreground);font-family:var(--font-sans,system-ui);font-size:15px;line-height:1.6;color-scheme:light dark;overscroll-behavior:auto;scrollbar-width:none;-ms-overflow-style:none}body{margin:0;background:transparent;scrollbar-width:none;-ms-overflow-style:none}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}code,pre,kbd,samp{font-family:var(--font-mono,monospace)}:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}table[data-alook-overflow-x=\"table\"]{display:block!important;max-width:100%!important;min-width:0!important;overflow-x:auto!important;box-sizing:border-box;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}[data-alook-overflow-x=\"container\"]{max-width:100%!important;min-width:0!important;overflow-x:auto!important;box-sizing:border-box;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}[data-alook-overflow-x]{scrollbar-width:thin;scrollbar-color:color-mix(in oklab,currentColor 24%,transparent) transparent}[data-alook-overflow-x]::-webkit-scrollbar{height:8px;width:8px}[data-alook-overflow-x]::-webkit-scrollbar-track,[data-alook-overflow-x]::-webkit-scrollbar-corner{background:transparent}[data-alook-overflow-x]::-webkit-scrollbar-thumb{border-radius:9999px;border:2px solid transparent;background-clip:content-box;background-color:color-mix(in oklab,currentColor 24%,transparent)}"
+const BASE_CSS = 'html{background:transparent;color:var(--foreground);font-family:var(--font-sans,system-ui);font-size:15px;line-height:1.6;color-scheme:light dark;overscroll-behavior:auto;scrollbar-width:none;-ms-overflow-style:none}body{margin:0;background:transparent;scrollbar-width:none;-ms-overflow-style:none}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}code,pre,kbd,samp{font-family:var(--font-mono,monospace)}:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}table[data-alook-overflow-x="table"]{display:block!important;max-width:100%!important;min-width:0!important;overflow-x:auto!important;box-sizing:border-box;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}[data-alook-overflow-x="container"]{max-width:100%!important;min-width:0!important;overflow-x:auto!important;box-sizing:border-box;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}[data-alook-overflow-x]{scrollbar-width:thin;scrollbar-color:color-mix(in oklab,currentColor 24%,transparent) transparent}[data-alook-overflow-x]::-webkit-scrollbar{height:8px;width:8px}[data-alook-overflow-x]::-webkit-scrollbar-track,[data-alook-overflow-x]::-webkit-scrollbar-corner{background:transparent}[data-alook-overflow-x]::-webkit-scrollbar-thumb{border-radius:9999px;border:2px solid transparent;background-clip:content-box;background-color:color-mix(in oklab,currentColor 24%,transparent)}'
+
 const BOOTSTRAP = String.raw`(() => {
   const framed = window.parent !== window;
   const themeStyle = document.getElementById("alook-preview-theme");
@@ -489,7 +523,6 @@ const BOOTSTRAP = String.raw`(() => {
   document.addEventListener("load", schedule, true);
 })();`
 
-
 export function prepareHtmlPreview(html: string): string {
   for (const [, sheet, doubleQuoted, singleQuoted, unquoted] of html.matchAll(CSS_SOURCE)) {
     if (VIEWPORT_HEIGHT.test(sheet ?? doubleQuoted ?? singleQuoted ?? unquoted ?? "")) {
@@ -501,4 +534,46 @@ export function prepareHtmlPreview(html: string): string {
   return doctype
     ? html.slice(0, doctype[0].length) + prefix + html.slice(doctype[0].length)
     : `<!doctype html>${prefix}${html}`
+}
+
+export async function serveSandboxedHtmlPreview(
+  req: Pick<Request, "signal">,
+  env: { COMMUNITY_MEDIA: HtmlPreviewMediaBucket },
+  row: HtmlPreviewAttachmentRow,
+): Promise<Response> {
+  if (!isHtmlPreviewFile(row.filename, row.contentType)) {
+    return Response.json({ error: "HTML preview unavailable" }, { status: 415 })
+  }
+  if (row.size !== null && row.size > MAX_HTML_PREVIEW_BYTES) {
+    return Response.json({ error: "HTML exceeds the preview limit" }, { status: 422 })
+  }
+  try {
+    const rawHtml = await withR2Retry(
+      async () => {
+        const object = await env.COMMUNITY_MEDIA.get(row.r2Key)
+        if (!object) return null
+        return await readHtmlPreview(object.body, req.signal)
+      },
+      { op: "get", retryNetworkLoss: true, signal: req.signal },
+    )
+    if (rawHtml === null) {
+      return Response.json({ error: "attachment storage unavailable" }, { status: 502 })
+    }
+    const html = prepareHtmlPreview(rawHtml)
+    return new Response(html, {
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Disposition": contentDisposition("inline", row.filename),
+        "Content-Security-Policy": HTML_PREVIEW_CSP,
+        "Cache-Control": ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      },
+    })
+  } catch (error) {
+    if (error instanceof HtmlPreviewValidationError) {
+      return Response.json({ error: error.message }, { status: 422 })
+    }
+    throw error
+  }
 }

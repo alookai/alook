@@ -111,6 +111,7 @@ function parseSource(filePath: string): {
 function isDocMarkdownParserSpecifier(specifier: string): boolean {
   return (
     specifier === "@/lib/community/doc/doc-markdown"
+    || specifier === "@alook/shared/doc-markdown"
     || /(?:^|\/)doc-markdown(?:\.ts)?$/.test(specifier)
   )
 }
@@ -140,7 +141,7 @@ describe("Alook Docs client import boundary contract", () => {
   })
 
   it("keeps doc-markdown-ast.ts strictly zero-dependency (no unified/remark/micromark/tiptap imports)", () => {
-    const astFile = join(WEB_SRC_ROOT, "lib/community/doc/doc-markdown-ast.ts")
+    const astFile = resolve(WEB_SRC_ROOT, "../../shared/src/community/doc-markdown-ast.ts")
     const parsed = parseSource(astFile)
     expect([...parsed.staticRuntimeSpecifiers, ...parsed.dynamicSpecifiers]).toEqual([])
   })

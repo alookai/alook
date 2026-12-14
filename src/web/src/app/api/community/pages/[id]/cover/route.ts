@@ -5,7 +5,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { pageCoverKey, readPageCoverBody } from "@/lib/community/server/page-cover.server"
+import { pageCoverKey, readPageCoverBody } from "@alook/shared/page-cover"
 
 const cacheHeaders = { "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff" }
 const failure = (status: number, error: string) => NextResponse.json({ error }, { status, headers: cacheHeaders })

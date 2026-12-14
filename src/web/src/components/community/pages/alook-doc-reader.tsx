@@ -12,7 +12,7 @@ import {
   slugifyDocHeading,
   type DocHeading,
   type DocNode,
-} from "@/lib/community/doc/doc-markdown-ast"
+} from "@alook/shared/doc-markdown-ast"
 import { tid } from "@/lib/community/testids"
 import styles from "./alook-doc-editorial.module.css"
 

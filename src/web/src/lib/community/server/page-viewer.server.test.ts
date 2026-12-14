@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { fetchPageHost, pageHostOrigin, pageServiceAuthorized } from "./page-viewer.server"
+import { fetchPageHost, pageHostOrigin, pageServiceAuthorized } from "@alook/shared/page-viewer"
 
 describe("Page host trust boundary", () => {
   it("allows only a configured HTTPS origin or local loopback without URL credentials or paths", () => {

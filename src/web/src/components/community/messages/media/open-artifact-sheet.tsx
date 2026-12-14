@@ -26,7 +26,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
-import type { DocHeading } from "@/lib/community/doc/doc-markdown-ast"
+import type { DocHeading } from "@alook/shared/doc-markdown-ast"
 import {
   Sheet,
   SheetContent,

@@ -53,7 +53,7 @@ vi.mock("@alook/shared", async () => {
 })
 
 import { app } from "../app"
-import { resolveDocAccess } from "../services/pages/doc-storage"
+import { resolveDocAccess } from "@alook/shared/doc-storage"
 
 const SECRET = "pages-test-secret"
 const PAGE_HOST_KEY = "page-host-service-key-32-bytes-ok"

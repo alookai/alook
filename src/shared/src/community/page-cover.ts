@@ -1,4 +1,4 @@
-import { PAGE_COVER_MAX_BYTES } from "@alook/shared"
+import { PAGE_COVER_MAX_BYTES } from "../index"
 
 export const pageCoverKey = (id: string) => `page-covers/${id}`
 
@@ -20,9 +20,14 @@ export async function readPageCoverBody(request: Request) {
       }
       chunks.push(value)
     }
-  } catch { return { ok: false as const, status: 400 } }
+  } catch {
+    return { ok: false as const, status: 400 }
+  }
   const bytes = new Uint8Array(length)
   let offset = 0
-  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length }
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.length
+  }
   return { ok: true as const, bytes }
 }
