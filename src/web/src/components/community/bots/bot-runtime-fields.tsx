@@ -95,6 +95,7 @@ export function BotRuntimeFields({
                   }
                   className={cn(
                     "flex w-full items-center gap-2 rounded-lg border p-2 cursor-pointer transition-colors",
+                    !disabled && !motionTargetPrefix && "stagger-fade",
                     selected
                       ? "border-primary bg-primary/5"
                       : "border-border/50 hover:border-foreground/20",

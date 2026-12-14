@@ -34,8 +34,12 @@ describe("Agents marketing pages", () => {
     const hubSublineWords = (container.querySelector("section p:nth-of-type(2)")?.textContent ?? "").trim().split(/\s+/).filter(Boolean)
     expect(hubSublineWords.length).toBeLessThanOrEqual(20)
     for (const agent of AGENT_RUNTIME_PAGES) {
-      expect(container.querySelector(`a[href="/agents/${agent.slug}"]`)).not.toBeNull()
+      const link = container.querySelector(`a[href="/agents/${agent.slug}"]`)
+      expect(link).not.toBeNull()
+      expect(link).toHaveClass("stagger-enter")
     }
+    const stepsSection = container.querySelector('section[aria-labelledby="agents-steps-heading"]')
+    expect(stepsSection?.querySelectorAll('[data-slot="card"].stagger-enter')).toHaveLength(3)
     const schema = container.querySelector('script[type="application/ld+json"]')?.textContent ?? ""
     expect(schema).toContain('"CollectionPage"')
     expect(schema).toContain('"FAQPage"')

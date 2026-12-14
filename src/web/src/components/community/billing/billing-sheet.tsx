@@ -101,7 +101,7 @@ export function BillingContent({ billing }: { billing: BillingController }) {
         {summary.offers.map((offer) => {
           const isCurrent = Boolean(subscription && offer.plan.id === summary.plan.id)
           const isScheduled = subscription?.scheduledChange?.plan.id === offer.plan.id
-          return <div key={offer.priceId} className={styles.offerSlot}>
+          return <div key={offer.priceId} className={`${styles.offerSlot} stagger-fade`}>
             <article className={`${styles.offer} ${offer.plan.id === "house" ? styles.house : styles.studio}`}>
               <div className="flex flex-col gap-2">
                 <h3 className={styles.name}>{offer.plan.displayName}</h3>

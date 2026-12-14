@@ -117,7 +117,7 @@ export function AgentsHubView() {
 
           <div className={shared.directoryGrid}>
             {AGENT_RUNTIME_PAGES.map((agent) => (
-              <Link key={agent.slug} href={`/agents/${agent.slug}`} className={shared.cardLink}>
+              <Link key={agent.slug} href={`/agents/${agent.slug}`} className={`${shared.cardLink} stagger-enter`}>
                 <Card className={shared.directoryCard}>
                   <div className={shared.directoryCardHead}>
                     <span className={`${shared.iconTile} ${styles.logoBox}`}>
@@ -157,7 +157,7 @@ export function AgentsHubView() {
 
           <div className={shared.numberedGrid}>
             {HOW_IT_WORKS.map((item) => (
-              <Card key={item.step} className={shared.numberedCard}>
+              <Card key={item.step} className={`${shared.numberedCard} stagger-enter`}>
                 <span className={shared.numberedIndex}>{item.step}</span>
                 <h3>{item.title}</h3>
                 <p>{item.description}</p>

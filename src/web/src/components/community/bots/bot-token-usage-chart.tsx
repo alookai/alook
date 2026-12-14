@@ -778,7 +778,7 @@ function InteractiveUsageChart({
             aria-label={ariaLabel}
             className={cn("flex w-full items-end gap-0.5 border-b border-border/70 pb-1.5", heightClass)}
           >
-            {days.map((day, index) => {
+            {days.map((day) => {
               const isSelected = selected?.day === day.day
               const hasSelection = selected !== null
               const metricValue = isActiveMode ? day.activeMs : day.total
@@ -808,7 +808,7 @@ function InteractiveUsageChart({
                         data-testid={barTestId?.(day.day)}
                         onClick={() => onSelectDay(isSelected ? null : day.day)}
                         className={cn(
-                          "group relative flex h-full min-w-0 flex-1 flex-col justify-end rounded-t-xs px-px outline-none transition-opacity motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring",
+                          "stagger-token-bar group relative flex h-full min-w-0 flex-1 flex-col justify-end rounded-t-xs px-px outline-none transition-opacity motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring",
                           hasSelection
                             ? isSelected
                               ? "opacity-100"
@@ -825,12 +825,12 @@ function InteractiveUsageChart({
                             "animate-token-bar-rise w-full rounded-t-xs transition-colors duration-200 ease-out motion-reduce:transition-none",
                             isSelected ? "bg-primary" : "bg-primary/80 group-hover:bg-primary",
                           )}
-                          style={{ height: `${hPct}%`, animationDelay: `${Math.min(index * 4, 80)}ms` }}
+                          style={{ height: `${hPct}%` }}
                         />
                       ) : (
                         <span
                           className="animate-token-bar-rise flex w-full flex-col justify-end overflow-hidden rounded-t-xs transition-colors duration-200 ease-out motion-reduce:transition-none"
-                          style={{ height: `${hPct}%`, animationDelay: `${Math.min(index * 4, 80)}ms` }}
+                          style={{ height: `${hPct}%` }}
                         >
                           {cachePct > 0 && (
                             <span

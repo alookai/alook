@@ -119,6 +119,8 @@ describe("ServerSettings theme & personal appearance", () => {
 
     const defaultOption = screen.getByRole("radio", { name: /Default/i })
     const shipmasOption = screen.getByRole("radio", { name: /Shipmas/i })
+    expect(defaultOption).toHaveClass("stagger-fade")
+    expect(shipmasOption).toHaveClass("stagger-fade")
     expect(defaultOption).toHaveAttribute("aria-checked", "true")
     expect(shipmasOption).toHaveAttribute("aria-checked", "false")
 

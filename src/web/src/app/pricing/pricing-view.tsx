@@ -47,7 +47,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
     <div className={styles.status} aria-live="polite">{c.message}</div>
     {c.error && <div className={styles.status} role="alert">{c.error} <Button variant="ghost" size="sm" type="button" onClick={c.retry}>Try again</Button></div>}
     <section className={styles.plans} aria-label="Alook plans">
-      <article className={`${styles.plan} ${styles.freePlan}`}>
+      <article className={`${styles.plan} ${styles.freePlan} stagger-enter`}>
         <div className={styles.freeCard}>
           <Image
             className={styles.ghostMark}
@@ -71,7 +71,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
         </div>
       </article>
 
-      <article className={`${styles.plan} ${styles.studioPlan}`}>
+      <article className={`${styles.plan} ${styles.studioPlan} stagger-enter`}>
         <div className={styles.hangingTag}>
           <div className={styles.tagString} aria-hidden="true" />
           <div className={styles.tagHole} aria-hidden="true" />
@@ -97,7 +97,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
         </div>
       </article>
 
-      <article className={`${styles.plan} ${styles.housePlan}`}>
+      <article className={`${styles.plan} ${styles.housePlan} stagger-enter`}>
         <div className={styles.ticketMain}>
           <div className={styles.ticketTopline}>
             <h2>House</h2>
@@ -140,19 +140,19 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
       <h2 id="pricing-included-title" className={styles.includedHeading}>Included on <HandAccent>every plan</HandAccent>.</h2>
       <p className={styles.includedSubline}>Unlimited human teammates, unlimited rooms, and zero model markup.</p>
       <ul className={styles.includedGrid}>
-        <li className={styles.includedItem}>
+        <li className={`${styles.includedItem} stagger-enter`}>
           <strong>External IM bridges</strong>
           <span>Slack, Telegram, Feishu/Lark &amp; WeChat.</span>
         </li>
-        <li className={styles.includedItem}>
+        <li className={`${styles.includedItem} stagger-enter`}>
           <strong>Event triggers</strong>
           <span>GitHub, Linear, Stripe, Sentry, Resend, Clerk &amp; Vercel.</span>
         </li>
-        <li className={styles.includedItem}>
+        <li className={`${styles.includedItem} stagger-enter`}>
           <strong>Schedules &amp; decision cards</strong>
           <span>Recurring jobs and structured team approvals in chat.</span>
         </li>
-        <li className={styles.includedItem}>
+        <li className={`${styles.includedItem} stagger-enter`}>
           <strong>Alook Pages &amp; local privacy</strong>
           <span>Live collaborative pages with <Link href="/security" className={styles.includedLink}>local privacy filters</Link> that auto-redact passwords and emails before upload.</span>
         </li>
