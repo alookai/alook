@@ -4,6 +4,11 @@ import {
   communityFrameEvents,
   proxyCommunityWebSockets,
 } from "./_fixtures/community-ws-proxy"
+import {
+  ANALYTICS_CONSENT_COOKIE,
+  analyticsConsentCookieValue,
+} from "../../lib/analytics-consent"
+import { WEB_URL } from "./_setup/paths"
 
 import { tid } from "./_fixtures/testids"
 import type { CaseActors } from "./_fixtures/case-fixture"
@@ -122,6 +127,43 @@ test.describe("invite accept", () => {
     await page.getByRole("button", { name: /join server/i }).first().click()
     await page.waitForURL(new RegExp(`/c/channels/${serverId}`), { timeout: 20_000, waitUntil: "commit" })
     await expect(page).toHaveURL(new RegExp(`/c/channels/${serverId}`))
+  })
+
+  test("new user signing up through an invite link lands in the server without auto-opening onboarding", async ({ caseActors, caseResources }) => {
+    const actors = await caseActors(["alice"])
+    const { serverId, inviteToken } = await prepareCase1(actors)
+
+    const context = await caseResources.newContext()
+    try {
+      await context.addCookies([{
+        name: ANALYTICS_CONSENT_COOKIE,
+        value: analyticsConsentCookieValue("denied"),
+        url: WEB_URL,
+        sameSite: "Lax",
+      }])
+      const page = await context.newPage()
+      await page.goto(`/c/invite/${inviteToken}`)
+      await page.getByRole("button", { name: /join server/i }).first().click()
+      await page.waitForURL(/\/sign-in/, { timeout: 20_000, waitUntil: "commit" })
+      expect(new URL(page.url()).searchParams.get("redirect")).toBe(`/c/invite/${inviteToken}?autojoin=1`)
+
+      await page.getByRole("button", { name: "Continue with email", exact: true }).click()
+      const emailInput = page.getByRole("textbox", { name: "Email" })
+      await emailInput.waitFor({ state: "visible", timeout: 15_000 })
+      const freshEmail = `invite-signup-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.test`
+      await emailInput.fill(freshEmail)
+      await page.getByRole("button", { name: "Sign in", exact: true }).click()
+
+      await page.waitForURL(new RegExp(`/c/channels/${serverId}`), { timeout: 20_000, waitUntil: "commit" })
+      await expect(page.getByTestId(tid.userBar)).toBeVisible({ timeout: 20_000 })
+      await expect(page).toHaveURL(new RegExp(`/c/channels/${serverId}`))
+      await expect(page.getByTestId(tid.onboardingSurface)).toHaveCount(0)
+
+      const cookies = await context.cookies(WEB_URL)
+      expect(cookies.some((cookie) => cookie.name === "is_new_signup" || cookie.name === "is_pending_onboarding")).toBe(false)
+    } finally {
+      await caseResources.closeContext(context)
+    }
   })
 
   test("generates a custom invite link with expiration and max uses and shows formatted expiry in Server Settings", async ({ caseActors }) => {

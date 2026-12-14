@@ -47,7 +47,7 @@ test("mobile onboarding Step 1, Step 2, and Explore preview stay within dialog b
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ colorScheme: "light" })
-  await context.addCookies([{ name: "is_pending_onboarding", value: "1", url: WEB_URL }])
+  await context.addCookies([{ name: "is_new_signup", value: "email", url: WEB_URL }])
 
   await page.goto("/c/me")
   const exploreButton = page.getByRole("button", { name: "On mobile? Explore demo first" })
