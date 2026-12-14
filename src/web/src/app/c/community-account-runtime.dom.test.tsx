@@ -16,6 +16,7 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/c/me/c1", useSearchPara
 vi.mock("@tanstack/react-query-devtools", () => ({ ReactQueryDevtools: () => null }))
 vi.mock("@/components/community/shell/community-me-routes-bundle", async () => ({
   MeSidebar: (await import("@/components/community/shell/me-sidebar")).MeSidebar,
+  DmRoute: (await import("@/components/community/channels/dm/dm-route")).DmRoute,
 }))
 beforeAll(async () => {
   await import("@/components/community/shell/community-me-routes-bundle")

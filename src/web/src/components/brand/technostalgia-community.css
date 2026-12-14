@@ -1880,13 +1880,6 @@ body[data-tn-page-mode="dark"] {
   letter-spacing: -0.03em !important;
 }
 
-.alook-tn [data-slot="onboarding-backdrop"] {
-  --app-edge-fade-color: var(--tn-paper);
-  background-color: var(--tn-paper) !important;
-  background-image: var(--tn-paper-grid-image) !important;
-  background-size: var(--tn-paper-grid-size) !important;
-}
-
 /* Sonner die-cut sticker toasts */
 .alook-tn [data-sonner-toaster] {
   font-family: var(--font-sans) !important;

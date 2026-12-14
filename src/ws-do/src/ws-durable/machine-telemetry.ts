@@ -200,15 +200,20 @@ function planWorkThreadUsagePersistence(
  * a custom owner status. The resulting update uses the common presence
  * audience rather than a bot-specific delivery path.
  */
+const AgentActivityBaseSchema = AgentActivityMessageSchema
+  .omit({ usageTimeZone: true, usageDay: true, dailyUsage: true, workThreadUsage: true, quota: true, modelObservation: true, clones: true })
+  .loose()
+
+const MachineTelemetryBaseSchema = MachineTelemetryMessageSchema
+  .omit({ usageTimeZone: true, usageDay: true, workThreadUsage: true })
+  .loose()
+
 export async function handleActivityFrame(
   context: WsDurableContext,
   parsed: unknown,
   identity: CommunityMachineIdentity,
 ): Promise<boolean> {
-  const activityParse = AgentActivityMessageSchema
-    .omit({ usageTimeZone: true, usageDay: true, dailyUsage: true, workThreadUsage: true, quota: true, modelObservation: true, clones: true })
-    .loose()
-    .safeParse(parsed)
+  const activityParse = AgentActivityBaseSchema.safeParse(parsed)
   if (!activityParse.success) return false
 
   const { agentId, state } = activityParse.data
@@ -481,10 +486,7 @@ export async function handleMachineTelemetryFrame(
   parsed: unknown,
   identity: CommunityMachineIdentity,
 ): Promise<boolean> {
-  const frameParse = MachineTelemetryMessageSchema
-    .omit({ usageTimeZone: true, usageDay: true, workThreadUsage: true })
-    .loose()
-    .safeParse(parsed)
+  const frameParse = MachineTelemetryBaseSchema.safeParse(parsed)
   if (!frameParse.success) return false
 
   const raw = parsed as Record<string, unknown>

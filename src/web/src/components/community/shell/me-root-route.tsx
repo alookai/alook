@@ -17,17 +17,16 @@ export default function MeListPage() {
   const queryClient = useQueryClient()
   const runtime = getCommunityRuntime(queryClient)
   const ownerDeleteRootLanding = useSelector(runtime.serverEject, (state) => state.meRootLanding)
-  const destination = breakpoint === "desktop"
-    && !onboarding
-    && !ownerDeleteRootLanding
-    ? pickMeLandingLocation(getLastMeLeaf())
+  const destination = breakpoint === "desktop" && !ownerDeleteRootLanding
+    ? (onboarding ? "/c/me/machines" : pickMeLandingLocation(getLastMeLeaf()))
     : null
 
   useEffect(() => {
     if (!destination) return
-    if (runtime.ui.get().onboardingState || runtime.serverEject.get().meRootLanding) return
+    if (runtime.serverEject.get().meRootLanding) return
+    if (!onboarding && runtime.ui.get().onboardingState) return
     router.replace(destination)
-  }, [destination, router, runtime])
+  }, [destination, onboarding, router, runtime])
 
   return destination ? <CommunityPendingFrame href={destination} /> : null
 }

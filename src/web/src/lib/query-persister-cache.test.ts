@@ -1,0 +1,112 @@
+import "fake-indexeddb/auto"
+import { describe, expect, it } from "vitest"
+import type { PersistedClient } from "@tanstack/react-query-persist-client"
+import {
+  PERSIST_BUSTER,
+  readCommunityRestoredCollections,
+} from "@/lib/query-persister"
+import { canonicalChannelRow } from "@/lib/community-db/schema"
+import { communityKeys } from "@/lib/query-keys"
+import {
+  channelResourceFixture,
+  messageResourceFixture,
+  profileResourceFixture,
+  serverResourceFixture,
+} from "@/test/community-resource-fixtures"
+
+function makeSnapshot(userId: string, profiles: unknown[], extras: PersistedClient["clientState"]["queries"] = []): PersistedClient {
+  const baseState = {
+    dataUpdateCount: 1,
+    dataUpdatedAt: 1_000,
+    error: null,
+    errorUpdateCount: 0,
+    errorUpdatedAt: 0,
+    fetchFailureCount: 0,
+    fetchFailureReason: null,
+    fetchMeta: null,
+    isInvalidated: false,
+    status: "success" as const,
+    fetchStatus: "idle" as const,
+  }
+  return {
+    timestamp: 1_000,
+    buster: PERSIST_BUSTER,
+    clientState: {
+      mutations: [],
+      queries: [
+        {
+          queryKey: ["community", "db", userId, "profiles"],
+          queryHash: JSON.stringify(["community", "db", userId, "profiles"]),
+          state: { ...baseState, data: profiles },
+        },
+        ...extras,
+      ],
+    },
+  }
+}
+
+describe("query-persister per-row Zod cache isolation & pre-indexed restore (P1-2 / P2-3)", () => {
+  it("detects same-length in-place row replacement and isolates downstream array mutations", () => {
+    const userId = "u_isolation"
+    const p0 = profileResourceFixture({ id: "p_0", name: "Alice", discriminator: "0001" })
+    const p1 = profileResourceFixture({ id: "p_1", name: "Bob", discriminator: "0002" })
+    const mutableRows: unknown[] = [p0, p1]
+    const snapshot = makeSnapshot(userId, mutableRows)
+
+    const first = readCommunityRestoredCollections(snapshot, userId)
+    expect(first.profiles?.rows.map((r) => r.name)).toEqual(["Alice", "Bob"])
+
+    // Downstream caller mutates the returned array; must never poison subsequent reads
+    first.profiles!.rows.pop()
+    const afterDownstreamMutation = readCommunityRestoredCollections(snapshot, userId)
+    expect(afterDownstreamMutation.profiles?.rows.map((r) => r.name)).toEqual(["Alice", "Bob"])
+
+    // Same-length in-place replacement on the input array MUST be observed (no stale array-ref snapshot cache)
+    mutableRows[1] = profileResourceFixture({ id: "p_1", name: "Robert", discriminator: "0002" })
+    const afterInPlaceReplace = readCommunityRestoredCollections(snapshot, userId)
+    expect(afterInPlaceReplace.profiles?.rows.map((r) => r.name)).toEqual(["Alice", "Robert"])
+  })
+
+  it("restores complete message windows using pre-indexed lookup in readCommunityRestoredCollections", () => {
+    const userId = "u_restore_idx"
+    const server = serverResourceFixture({ id: "srv_1" })
+    const channel = canonicalChannelRow(channelResourceFixture({ id: "ch_1", serverId: "srv_1", name: "general" }))
+    const author = profileResourceFixture({ id: "u_author", name: "Author", discriminator: "1234" })
+    const msg = messageResourceFixture({ id: "m_1", channelId: "ch_1", seq: 1, authorId: "u_author" })
+    const membership = { id: `ch_1:${userId}:access`, channelId: "ch_1", userId, relation: "access", source: "explicit" }
+    const baseState = {
+      dataUpdateCount: 1,
+      dataUpdatedAt: 2_000,
+      error: null,
+      errorUpdateCount: 0,
+      errorUpdatedAt: 0,
+      fetchFailureCount: 0,
+      fetchFailureReason: null,
+      fetchMeta: null,
+      isInvalidated: false,
+      status: "success" as const,
+      fetchStatus: "idle" as const,
+    }
+    const snapshot = makeSnapshot(userId, [author], [
+      { queryKey: ["community", "db", userId, "servers"], queryHash: "servers", state: { ...baseState, data: [server] } },
+      { queryKey: ["community", "db", userId, "channels"], queryHash: "channels", state: { ...baseState, data: [channel] } },
+      { queryKey: ["community", "db", userId, "channelMemberships"], queryHash: "mems", state: { ...baseState, data: [membership] } },
+      { queryKey: ["community", "db", userId, "messages"], queryHash: "msgs", state: { ...baseState, data: [msg] } },
+      {
+        queryKey: communityKeys.channelMessages("ch_1"),
+        queryHash: JSON.stringify(communityKeys.channelMessages("ch_1")),
+        state: {
+          ...baseState,
+          data: {
+            pages: [{ messages: [{ id: "m_1", seq: 1 }], hasMore: false, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 1 }],
+            pageParams: [{ mode: "newest" }],
+          },
+        },
+      },
+    ])
+
+    const restored = readCommunityRestoredCollections(snapshot, userId)
+    expect(restored.messageWindows).toHaveLength(1)
+    expect(restored.messageWindows?.[0]?.channelId).toBe("ch_1")
+  })
+})

@@ -21,7 +21,6 @@ const mocks = vi.hoisted(() => ({
   transferAttachmentSession: vi.fn(),
   toastInfo: vi.fn(),
   toastError: vi.fn(),
-  starterConfigure: vi.fn(),
   buildPasteDom: vi.fn(),
   fromSchema: vi.fn(),
   parseSlice: vi.fn(),
@@ -34,11 +33,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@tiptap/react", () => ({
   useEditor: (...args: unknown[]) => mocks.useEditor(...args),
-}))
-vi.mock("@tiptap/starter-kit", () => ({
-  default: {
-    configure: (...args: unknown[]) => mocks.starterConfigure(...args),
-  },
 }))
 vi.mock("@tiptap/pm/model", () => ({
   DOMParser: {
@@ -244,7 +238,6 @@ describe("useComposerController", () => {
       },
       chain: vi.fn(() => ({ focus: chainFocus })),
     }
-    mocks.starterConfigure.mockReturnValue({ name: "starter-kit" })
     mocks.composerDocumentExtensions.mockReturnValue([{ name: "document-extensions" }])
     mocks.preservePlainTextPaste.mockReturnValue(true)
     mocks.serializeDocument.mockImplementation((currentEditor: TestEditor) =>

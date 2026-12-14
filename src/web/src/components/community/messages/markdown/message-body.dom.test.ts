@@ -1,5 +1,5 @@
 import staticContractInput0 from "./streamdown-message.css?raw"
-import { describe, it, expect, vi } from "vitest"
+import { beforeAll, describe, it, expect, vi } from "vitest"
 import React from "react"
 import { act, fireEvent, screen } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
@@ -10,6 +10,16 @@ import fullMessagePlugins from "./message-body-full"
 import { isPlainTextMessageBody, needsFullMessageBodyPlugins, MessageBody as RealMessageBody } from "./message-body"
 import { MessageBlockActionsContext } from "./message-block-action-bar"
 import { MessageBodyView } from "./message-body-view"
+import { preloadMarkdownBlockSheets } from "../media/markdown-block-sheets-lazy"
+
+vi.mock("../media/markdown-block-sheets-bundle", async () => ({
+  CodeBlockSheet: (await import("../media/code-block-sheet")).CodeBlockSheet,
+  TableBlockSheet: (await import("../media/table-block-sheet")).TableBlockSheet,
+}))
+
+beforeAll(async () => {
+  await preloadMarkdownBlockSheets()
+})
 
 function MessageBody(props: Omit<React.ComponentProps<typeof MessageBodyView>, "plugins">) {
   return React.createElement(

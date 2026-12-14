@@ -543,10 +543,22 @@ export async function loadApiMessageContext(
     ...rootReactionsByMessage,
     ...relatedMedia.reactionsByMessage,
   }
+  const idSet = new Set(ids)
+  const repliesByChannel = new Map<string, typeof replies>()
+  for (const reply of replies) {
+    let bucket = repliesByChannel.get(reply.channelId)
+    if (!bucket) {
+      bucket = []
+      repliesByChannel.set(reply.channelId, bucket)
+    }
+    bucket.push(reply)
+  }
+  const contextCache = new Map<string, ApiHydratedMessageContext>()
   return (channelId: string): ApiHydratedMessageContext => {
-    const replyMap = new Map(
-      replies.filter((reply) => reply.channelId === channelId).map((reply) => [reply.id, reply]),
-    )
+    const cached = contextCache.get(channelId)
+    if (cached) return cached
+    const channelReplies = repliesByChannel.get(channelId) ?? []
+    const replyMap = new Map(channelReplies.map((reply) => [reply.id, reply]))
     const context: ApiHydratedMessageContext = {
       viewerId: userId,
       attachmentsByMessage,
@@ -561,8 +573,8 @@ export async function loadApiMessageContext(
       dismissedQuestionMessageIds,
       ...(prefetchedProfiles ? { prefetchedProfiles } : {}),
     }
-    context.relatedMessages = [...replyMap.values()]
-      .filter((reply) => !reply.deletedAt && !ids.includes(reply.id))
+    context.relatedMessages = channelReplies
+      .filter((reply) => !reply.deletedAt && !idSet.has(reply.id))
       .map((reply) => {
         const resource = options.preservePiiMetadataForWsDelivery
           ? mapMessageResource(reply, context, channelId, null, { stripPiiFilterMetadata: false })
@@ -570,6 +582,7 @@ export async function loadApiMessageContext(
         delete resource.replyTo
         return resource
       })
+    contextCache.set(channelId, context)
     return context
   }
 }

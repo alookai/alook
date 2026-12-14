@@ -12,9 +12,8 @@ import { Button } from "@/components/ui/button"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
 
-import { Suspense, lazy, useEffect, useLayoutEffect, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
-import { useSelector } from "@tanstack/react-store"
 import { useBootGateTimeout } from "@/hooks/use-boot-gate-timeout"
 
 import { QueryProvider } from "./query-provider"
@@ -27,17 +26,12 @@ import { useNotificationSettings } from "@/hooks/community/use-notification-sett
 import { useAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { useAccountAttention } from "@/hooks/community/use-account-attention"
 import { PerfTraceBootstrap } from "@/components/perf/perf-trace-bootstrap"
+import { useCommunityOnboardingCompletion } from "@/lib/community-onboarding"
 import { CommunityWsReconnectBoundary } from "@/components/community/shell/community-ws-reconnect-overlay"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { OwnerServerDeleteRouteGuard } from "@/components/community/shell/owner-server-delete-route-guard"
 import { CommunityRestoreBoundary } from "@/components/community/shell/community-restore-bootstrap"
 import { CommunitySessionPendingFrame } from "@/components/community/shell/community-session-pending-frame"
-
-const LazyCommunityOnboardingForm = lazy(() =>
-  import("@/components/community/onboarding/community-onboarding-form").then((module) => ({
-    default: module.CommunityOnboardingForm,
-  })),
-)
 
 const canonicalSelfProfileSchema = CommunitySelfProfileReadSchema.strip()
 const SELF_PROFILE_FETCH_TIMEOUT_MS = 15_000
@@ -84,10 +78,10 @@ function ProfileAccountBoundary({
 }
 
 function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewerId: string }) {
-  const communityRuntime = useCommunityRuntime()
-  const onboardingActive = useSelector(communityRuntime.ui, (state) => state.onboardingState !== null)
   const profileQueryClient = useQueryClient()
   const pathname = usePathname()
+
+  useCommunityOnboardingCompletion(pathname)
 
   useNotificationSettings()
   const readStateQuery = useAccountReadState()
@@ -182,7 +176,6 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       <PerfTraceBootstrap />
       <CommunityWsReconnectBoundary>
         <OwnerServerDeleteRouteGuard />
-        {onboardingActive ? <Suspense fallback={null}><LazyCommunityOnboardingForm /></Suspense> : null}
         {children}
       </CommunityWsReconnectBoundary>
     </>

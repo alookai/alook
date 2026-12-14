@@ -55,23 +55,62 @@ export function messageWindowMessageIds(value: PersistedMessageWindow) {
   return [...new Set(value.data.pages.flatMap(page => page.messages.map(row => row.id)))]
 }
 
-export function messageWindowDependencies(value: PersistedMessageWindow, messages: readonly CommunityCollectionRows["messages"][]) {
-  const ids = messageWindowMessageIds(value), byId = new Map(messages.map(row => [row.id, row]))
+export interface PreindexedMessageWindowRows {
+  channelsById: ReadonlyMap<string, CommunityCollectionRows["channels"]>
+  messagesById: ReadonlyMap<string, CommunityCollectionRows["messages"]>
+  profileIds: ReadonlySet<string>
+  accessibleChannelIds: ReadonlySet<string>
+}
+
+export function buildMessageWindowRowIndex(
+  rows: Rows,
+  viewer: string,
+): PreindexedMessageWindowRows {
+  const channelsById = new Map<string, CommunityCollectionRows["channels"]>()
+  for (const row of rows.channels ?? []) channelsById.set(row.id, row)
+  const messagesById = new Map<string, CommunityCollectionRows["messages"]>()
+  for (const row of rows.messages ?? []) messagesById.set(row.id, row)
+  const profileIds = new Set<string>()
+  for (const row of rows.profiles ?? []) profileIds.add(row.id)
+  const accessibleChannelIds = new Set<string>()
+  for (const row of rows.channelMemberships ?? []) {
+    if (row.userId === viewer && row.relation === "access") accessibleChannelIds.add(row.channelId)
+  }
+  return { channelsById, messagesById, profileIds, accessibleChannelIds }
+}
+
+export function messageWindowDependencies(
+  value: PersistedMessageWindow,
+  messages: readonly CommunityCollectionRows["messages"][],
+  messagesById?: ReadonlyMap<string, CommunityCollectionRows["messages"]>,
+) {
+  const ids = messageWindowMessageIds(value)
+  const byId = messagesById ?? new Map(messages.map(row => [row.id, row]))
   return [...new Set([...ids, ...ids.flatMap(id => {
     const row = byId.get(id)
     return row?.replyTo && !row.replyTo.deleted && row.replyToId ? [row.replyToId] : []
   })])]
 }
 
-export function persistedMessageWindowComplete(value: PersistedMessageWindow, rows: Rows, viewer: string, retired: ReadonlySet<string> = new Set()) {
-  const channels = new Map(rows.channels?.map(row => [row.id, row])), channel = channels.get(value.channelId)
+export function persistedMessageWindowComplete(
+  value: PersistedMessageWindow,
+  rows: Rows,
+  viewer: string,
+  retired: ReadonlySet<string> = new Set(),
+  preindexed?: PreindexedMessageWindowRows,
+) {
+  const channels = preindexed?.channelsById ?? new Map(rows.channels?.map(row => [row.id, row]))
+  const channel = channels.get(value.channelId)
   const parent = channel?.parentChannelId ? channels.get(channel.parentChannelId) : undefined
-  const accessible = (id: string) => rows.channelMemberships?.some(row => row.channelId === id && row.userId === viewer && row.relation === "access")
+  const accessible = (id: string) =>
+    preindexed
+      ? preindexed.accessibleChannelIds.has(id)
+      : rows.channelMemberships?.some(row => row.channelId === id && row.userId === viewer && row.relation === "access")
   if (!channel || channel.pending || channel.archived || channel.type === "forum" || retired.has(channel.id) || !accessible(channel.id)
     || channel.type === "thread" && (!parent || parent.pending || parent.archived || retired.has(parent.id) || !accessible(parent.id)
       || parent.serverId !== channel.serverId || parent.type !== "forum" && parent.type !== "text" || !channel.parentMessageId)
     || channel.type !== "thread" && channel.parentChannelId) return false
-  const messages = new Map(rows.messages?.map(row => [row.id, row]))
+  const messages = preindexed?.messagesById ?? new Map(rows.messages?.map(row => [row.id, row]))
   for (const page of value.data.pages) {
     const sequences = new Set<number>()
     for (const ref of page.messages) {
@@ -81,9 +120,9 @@ export function persistedMessageWindowComplete(value: PersistedMessageWindow, ro
       sequences.add(row.seq)
     }
   }
-  const dependencies = messageWindowDependencies(value, rows.messages ?? []).map(id => messages.get(id))
+  const dependencies = messageWindowDependencies(value, rows.messages ?? [], messages).map(id => messages.get(id))
   if (dependencies.some(row => !row || row.channelId !== channel.id)) return false
-  const profiles = new Set(rows.profiles?.map(row => row.id))
+  const profiles = preindexed?.profileIds ?? new Set(rows.profiles?.map(row => row.id))
   return communityMessageProfileIds(dependencies as CommunityCollectionRows["messages"][]).every(id => profiles.has(id))
 }
 

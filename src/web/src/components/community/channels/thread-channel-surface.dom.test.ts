@@ -2,13 +2,14 @@ import React from "react"
 import { ConversationActivityContext } from "@/contexts/view-activity"
 import { act, fireEvent } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { ThreadChannelSurface } from "./thread-channel-surface"
 import { ChannelHeader, ChannelHeaderSkeleton } from "./channel-header"
 import { CommunityPanel } from "../shell/community-panel"
 import { Composer } from "../messages/composer/composer"
 import { ConversationFooterShell } from "../messages/composer/conversation-footer-shell"
 import { MessageContextSheet } from "../messages/message-context-sheet"
+import { preloadMessageContextSheet } from "../messages/message-context-sheet-lazy"
 import { MessageList } from "../messages/list/message-list"
 import { ThreadOpener } from "../messages/thread-opener"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
@@ -51,6 +52,12 @@ vi.mock("@/components/community/channels/channel-header", () => ({
 vi.mock("@/components/community/shell/community-panel", () => ({
   CommunityPanel: vi.fn(() => null),
 }))
+vi.mock("@/components/community/shell/shell-overlays-bundle", async () => ({
+  MessageContextSheet: (await import("@/components/community/messages/message-context-sheet")).MessageContextSheet,
+}))
+beforeAll(async () => {
+  await preloadMessageContextSheet()
+})
 vi.mock("@/components/community/messages/composer/composer", () => ({
   Composer: vi.fn(function ComposerProbe() {
     const active = React.useContext(ConversationActivityContext)

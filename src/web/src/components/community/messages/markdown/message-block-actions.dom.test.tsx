@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import type { DiagramPlugin } from "streamdown"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
@@ -29,10 +29,20 @@ import {
   measureTableDimensions,
   TableBlockSheetBody,
 } from "../media/table-block-sheet"
+import { preloadMarkdownBlockSheets } from "../media/markdown-block-sheets-lazy"
 import { MessageBodyView } from "./message-body-view"
 import { MessagePaneNavigationProvider } from "../message-pane-navigation"
 import { MessageRow } from "../message-row"
 import { ShareCard } from "../share-card"
+
+vi.mock("../media/markdown-block-sheets-bundle", async () => ({
+  CodeBlockSheet: (await import("../media/code-block-sheet")).CodeBlockSheet,
+  TableBlockSheet: (await import("../media/table-block-sheet")).TableBlockSheet,
+}))
+
+beforeAll(async () => {
+  await preloadMarkdownBlockSheets()
+})
 import { InboxMessagePreview } from "../../shell/inbox/inbox-message-preview"
 
 const htmlAttachment = {

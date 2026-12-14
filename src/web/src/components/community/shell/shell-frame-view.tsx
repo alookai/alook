@@ -1,12 +1,12 @@
 "use client"
 
 import { MobilePage } from "./mobile-page"
-import { useCallback, useMemo, useRef, type RefObject } from "react"
+import { lazy, Suspense, useCallback, useMemo, useRef, useState, type RefObject } from "react"
 import type { MobileEntryMotion } from "@/contexts/community/mobile-page-motion"
 import { useSurfaceContinuityMotion } from "@/hooks/use-surface-continuity-motion"
-import { DmRoute } from "@/components/community/channels/dm/dm-route"
 import { ChannelSidebarSkeleton } from "@/components/community/channels/sidebar/channel-sidebar"
 import { DmSidebarSkeleton } from "@/components/community/channels/dm/dm-sidebar-skeleton"
+import { CommunityChunkErrorBoundary } from "./community-chunk-error-boundary"
 import { CommunitySessionPendingFrame } from "./community-session-pending-frame"
 import { CommunityPendingFrame } from "./community-pending-frame"
 import { CommunityModuleRoute } from "./community-module-route"
@@ -38,6 +38,21 @@ import { usePreloadServerThemePacks } from "@/hooks/use-preload-server-theme-pac
 import { useServerThemeScope } from "@/lib/theme/theme-scope"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { sortDmsByActivity } from "@/lib/community/channels/dm-order"
+
+function loadDmRoute() {
+  return import("./community-me-routes-bundle")
+    .then((m) => ({ default: m.DmRoute }))
+    .catch((error: unknown) => {
+      LazyDmRoute = lazy(loadDmRoute)
+      throw error
+    })
+}
+
+let LazyDmRoute = lazy(loadDmRoute)
+
+function resetDmRoute() {
+  LazyDmRoute = lazy(loadDmRoute)
+}
 
 const HOME_NAV_ORDER: Record<string, number> = {
   friends: 0,
@@ -340,11 +355,24 @@ export function ShellFrameView({
     userBarExtension,
   ])
   const userBarClearancePx = COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT
+  const [dmRetryNonce, setDmRetryNonce] = useState(0)
+  const handleDmChunkRetry = useCallback(() => {
+    resetDmRoute()
+    setDmRetryNonce((nonce) => nonce + 1)
+  }, [])
 
   const main = useMemo(() => {
     const content = mainKind === "dm-route" ? (
-      <DmRoute key={profile.currentUser.id} dmId={mainDmId} targetHref={mainHref}
-        routeCommitted={routeCommitted} />
+      <CommunityChunkErrorBoundary
+        resetKey={mainHref}
+        onRetry={handleDmChunkRetry}
+        onError={resetDmRoute}
+      >
+        <Suspense key={dmRetryNonce} fallback={<CommunityPendingFrame href={mainHref} reserveBackSlot={surface === "detail"} />}>
+          <LazyDmRoute key={profile.currentUser.id} dmId={mainDmId} targetHref={mainHref}
+            routeCommitted={routeCommitted} />
+        </Suspense>
+      </CommunityChunkErrorBoundary>
     ) : mainKind === "server-route" || (mainKind === "module-route" && mainModule) ? (
       <CommunityModuleRoute key={`${profile.currentUser.id}/${mainKind === "server-route"
         ? "server-route"
@@ -357,7 +385,7 @@ export function ShellFrameView({
     return isMeDetail
       ? <MobilePage key={modulePlan.route === "me-thread-detail" ? "me-thread-detail" : "me-detail"} parentPath={meDetailParentPath}>{content}</MobilePage>
       : content
-  }, [children, checkpoint.targetHref, mainDmId, mainHref, mainKind, mainModule, modulePlan.route, profile.currentUser.id, routeCommitted, surface])
+  }, [children, checkpoint.targetHref, dmRetryNonce, handleDmChunkRetry, mainDmId, mainHref, mainKind, mainModule, modulePlan.route, profile.currentUser.id, routeCommitted, surface])
   if (modulePlan.route === "community-root-redirect") {
     return <CommunitySessionPendingFrame pathname={contentHref}>{main}</CommunitySessionPendingFrame>
   }

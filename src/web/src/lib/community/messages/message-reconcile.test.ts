@@ -273,6 +273,16 @@ describe("focused message reconnect catch-up", () => {
     } finally { vi.useRealTimers(); first.unsubscribe() }
   })
 
+  it("short-circuits cancelMessageRepairs in O(1) with zero cancelQueries or QueryCache scans when no repair is active", async () => {
+    const { client } = await createCommunityQueryOwner("a")
+    const cancelSpy = vi.spyOn(client, "cancelQueries")
+    const getAllSpy = vi.spyOn(client.getQueryCache(), "getAll")
+    await cancelMessageRepairs(client, true)
+    await cancelMessageRepairs(client, false)
+    expect(cancelSpy).not.toHaveBeenCalled()
+    expect(getAllSpy).not.toHaveBeenCalled()
+  })
+
   it.each(["account", "parent", "replacement"] as const)("drops old reconnect data after %s changes", async (change) => {
     const { client: queryClient } = await createCommunityQueryOwner("a")
     const key = communityKeys.channelMessages("child")
@@ -1793,5 +1803,48 @@ describe("focused message reconnect catch-up", () => {
     expect(merged.messages.map((m) => m.seq)).toEqual([599, 600, 601])
     expect(merged.latestSeq).toBe(601)
     expect(merged.newestCursor).toBe("2026-08-15T00:10:01.000Z|m_601")
+  })
+
+  it("re-tracks a repair query that transitions idle -> refetch so cancelMessageRepairs still cancels it (P1-1)", async () => {
+    const { client } = await createCommunityQueryOwner("a")
+    const scopeId = "ch-idle-refetch"
+    const key = communityKeys.channelMessages(scopeId)
+    const { unsubscribe } = seedActiveQuery(client, key)
+    try {
+      // 1. First repair fails terminally and transitions to idle
+      apiFetchMock.mockRejectedValueOnce(new ApiError("boom", 500))
+      const options = { ...messageReconcileOptions(client, { kind: "channel", scopeId }, key), retry: false }
+      await client.query(options).catch(() => undefined)
+
+      const repairKey = [...key, "reconcile"] as const
+      const repairQuery = client.getQueryCache().find({ queryKey: repairKey, exact: true })
+      expect(repairQuery).toBeDefined()
+      expect(repairQuery?.state.fetchStatus).toBe("idle")
+
+      // Calling cancelMessageRepairs while idle prunes any stale hash from activeRepairHashes
+      await cancelMessageRepairs(client)
+
+      // 2. Later refetch directly on the existing repair query (simulating reconnect/focus/manual retry)
+      let abortSignal: AbortSignal | undefined
+      apiFetchMock.mockImplementationOnce(
+        (_path: string, init?: { signal?: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            abortSignal = init?.signal
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true })
+          }),
+      )
+      const refetchPromise = repairQuery!.fetch().catch((err) => err)
+      await vi.waitFor(() => expect(abortSignal).toBeDefined())
+      expect(repairQuery!.state.fetchStatus).toBe("fetching")
+      expect(abortSignal?.aborted).toBe(false)
+
+      // 3. cancelMessageRepairs MUST still find and cancel this refetched repair query
+      await cancelMessageRepairs(client)
+      await refetchPromise
+      expect(abortSignal?.aborted).toBe(true)
+    } finally {
+      unsubscribe()
+      client.clear()
+    }
   })
 })

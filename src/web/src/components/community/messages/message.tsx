@@ -19,12 +19,14 @@ import { messageExternalLinkTargetFromEventTarget } from "./markdown/message-ext
 import { BotApprovalCard } from "../social/bot-approval-card"
 import { BotCreationRequestCard } from "../social/bot-creation-request-card"
 import { ServerSetupRequestCard } from "../social/server-setup-request-card"
-import { BotTriggerRequestCard } from "../social/bot-trigger-request-card"
+import {
+  LazyBotTriggerRequestCard as BotTriggerRequestCard,
+  LazyWorkTurnBlocks as WorkTurnBlocks,
+} from "./message-rich-blocks-lazy"
 import { BotErrorCard } from "./bot-error-card"
 import { ForwardedMessageCard } from "./forwarded-message-card"
 import { DecisionCard } from "./decision-card"
 import { ProviderLogo } from "@/components/brand/provider-logo"
-import { WorkTurnBlocks } from "../work/work-turn-blocks"
 import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
 import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
 import { extractVisibleFinalText } from "@/lib/community/work/work-turn-presentation"

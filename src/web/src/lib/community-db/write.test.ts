@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { communityKeys } from "@/lib/query-keys"
 import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { createCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
-import { profileSchema } from "./schema"
-import { writeCommunityCollectionRows } from "./write"
+import { communityCollectionSchemas, profileSchema } from "./schema"
+import { readCommunityCollectionRow, readCommunityCollectionRows, writeCommunityCollectionChanges, writeCommunityCollectionRows } from "./write"
 import { ingestMessages, projectCommunityWsEventToDb } from "./sync"
 
 const owners: CommunityDbRegistry[] = []
@@ -304,5 +304,55 @@ describe("canonical collection publication", () => {
     expect(registry.collections.profiles.get("alice")).toMatchObject(row)
     writeCommunityCollectionRows(registry, "profiles", [{ ...row, name: "Alicia" }], (profile) => profile.id)
     expect(registry.collections.profiles.get("alice")?.name).toBe("Alicia")
+  })
+
+  it("caches collectionRows reads with zero redundant safeParse calls and invalidates cleanly on mutation", async () => {
+    const registry = owner()
+    await registry.preload()
+    const rows = Array.from({ length: 15 }, (_, i) =>
+      profileSchema.parse({ id: `u_${i}`, name: `User ${i}`, discriminator: String(1000 + i), avatar: null, avatarVersion: 0 }),
+    )
+    await writeCommunityCollectionChanges(registry, "profiles", rows)
+    expect(readCommunityCollectionRows(registry, "profiles")).toHaveLength(15)
+
+    const safeParseSpy = vi.spyOn(communityCollectionSchemas.profiles, "safeParse")
+    for (let i = 0; i < 10; i += 1) {
+      expect(readCommunityCollectionRows(registry, "profiles")).toHaveLength(15)
+    }
+    expect(safeParseSpy).toHaveBeenCalledTimes(0)
+
+    await writeCommunityCollectionChanges(registry, "profiles", [{ ...rows[0]!, name: "Updated 0" }])
+    const afterMutation = readCommunityCollectionRows(registry, "profiles")
+    expect(afterMutation.find((r) => r.id === "u_0")?.name).toBe("Updated 0")
+    // Only the 1 mutated row (at most) may be parsed; the 14 unchanged rows hit the per-row WeakMap cache.
+    expect(safeParseSpy.mock.calls.length).toBeLessThanOrEqual(1)
+    const callsAfterFirstPostWriteRead = safeParseSpy.mock.calls.length
+    for (let i = 0; i < 5; i += 1) {
+      expect(readCommunityCollectionRows(registry, "profiles")).toHaveLength(15)
+    }
+    expect(safeParseSpy).toHaveBeenCalledTimes(callsAfterFirstPostWriteRead)
+  })
+
+  it("drops stale liveIndexes when an interleaved same-length setQueryData races with writeBatch completion (P1-3)", async () => {
+    const registry = owner()
+    await registry.preload()
+    const p1 = profileSchema.parse({ id: "u_1", name: "One", discriminator: "0001", avatar: null, avatarVersion: 0 })
+    const p2 = profileSchema.parse({ id: "u_2", name: "Two", discriminator: "0002", avatar: null, avatarVersion: 0 })
+    await writeCommunityCollectionChanges(registry, "profiles", [p1, p2])
+    // Warm liveIndexes
+    expect(readCommunityCollectionRow(registry, "profiles", "u_1")?.name).toBe("One")
+
+    // Kick off a writeBatch without awaiting yet, then interleave a same-length out-of-band setQueryData
+    const pendingWrite = writeCommunityCollectionChanges(registry, "profiles", [{ ...p1, name: "One-Batch" }])
+    const queryKey = communityKeys.communityDbCollection("viewer", "profiles")
+    registry.queryClient.setQueryData(queryKey, [
+      { ...p1, name: "One-Interleaved" },
+      { ...p2, name: "Two-Interleaved" },
+    ])
+    await pendingWrite
+
+    // Must observe the interleaved rows, never stale liveIndexes entries
+    expect(readCommunityCollectionRow(registry, "profiles", "u_1")?.name).toBe("One-Interleaved")
+    expect(readCommunityCollectionRow(registry, "profiles", "u_2")?.name).toBe("Two-Interleaved")
   })
 })

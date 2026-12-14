@@ -31,8 +31,9 @@ export const DialogFooter = Modal.DialogFooter
  * done are full, the current step is a half-lit segment, later steps are
  * empty — so nothing reads as finished before the user acts. */
 export function OnboardingProgress({ current, total, done = false }: { current: number; total: number; done?: boolean }) {
+  const inline = useContext(InlineOnboarding)
   return (
-    <div data-slot="onboarding-progress" className="flex gap-1.5 pr-8" role="progressbar" aria-label={`Step ${current} of ${total}`}
+    <div data-slot="onboarding-progress" className={cn("flex gap-1.5", !inline && "pr-8")} role="progressbar" aria-label={`Step ${current} of ${total}`}
       aria-valuemin={0} aria-valuemax={total} aria-valuenow={done ? total : current - 1}>
       {Array.from({ length: total }, (_, index) => (
         <span key={index} className={cn("h-1.5 flex-1 rounded-full transition-colors",

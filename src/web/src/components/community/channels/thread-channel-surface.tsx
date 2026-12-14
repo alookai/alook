@@ -20,7 +20,7 @@ import { ChannelHeader, type ChannelNotifLevel } from "@/components/community/ch
 import { CommunityPanel } from "@/components/community/shell/community-panel"
 import { Composer } from "@/components/community/messages/composer/composer"
 import { MessageChannelController } from "@/components/community/messages/list/message-channel-controller"
-import { MessageContextSheet } from "@/components/community/messages/message-context-sheet"
+import { LazyMessageContextSheet as MessageContextSheet } from "@/components/community/messages/message-context-sheet-lazy"
 import { MessagePaneNavigationProvider } from "@/components/community/messages/message-pane-navigation"
 import { useAuthorMentionInsertion } from "@/components/community/messages/use-author-mention-insertion"
 import { ThreadOpener } from "@/components/community/messages/thread-opener"

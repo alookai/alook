@@ -1,7 +1,7 @@
 import { createElement, type ReactNode } from "react"
 import { renderToString } from "react-dom/server"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityRouteFrame } from "./community-route-frame"
@@ -63,6 +63,7 @@ vi.mock("@/components/community/social/friends-route", () => ({ default: () => <
 vi.mock("./community-me-routes-bundle", async () => ({
   FriendsRoute: (await import("@/components/community/social/friends-route")).default,
   MeSidebar: (await import("./me-sidebar")).MeSidebar,
+  DmRoute: (await import("@/components/community/channels/dm/dm-route")).DmRoute,
 }))
 beforeAll(async () => {
   await import("./community-me-routes-bundle")
@@ -70,6 +71,9 @@ beforeAll(async () => {
 vi.mock("@/components/brand/alook-loading/alook-loading", () => ({ AlookLoading: () => null }))
 vi.mock("./inbox/community-inbox-popover", () => ({ InboxPopover: () => null }))
 vi.mock("./shell-frame-overlays", () => ({ ShellFrameOverlays: () => null }))
+vi.mock("@/components/community/channels/dm/dm-loading-frame", () => ({
+  DmLoadingFrame: () => createElement("div", { "data-testid": "dm-loading-frame" }),
+}))
 vi.mock("@/components/community/channels/dm/dm-route", () => ({ DmRoute: ({ dmId, routeCommitted }: { dmId: string; routeCommitted: boolean }) => createElement("main", { "data-dm-target": dmId, "data-committed": String(routeCommitted) }) }))
 vi.mock("@/components/community/channels/channel-route", () => ({
   ChannelRoute: (props: { serverParam: string; channelId: string }) => {
@@ -160,8 +164,9 @@ describe("common committed community frame", () => {
     mocks.segments = ["me", "dm-a"]
     mocks.pathname = "/c/me/dm-a"
     const view = render(tree())
-    await act(async () => {})
-    expect(view.container.querySelector('[data-dm-target="dm-a"]')).toHaveAttribute("data-committed", "true")
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-dm-target="dm-a"]')).toHaveAttribute("data-committed", "true")
+    })
     act(() => owner.runtime.ui.get().uiHandlers.navigatePath?.("/c/me/dm-b?seq=7"))
     const body = view.container.querySelector('[data-dm-target="dm-b"]')!
     expect(body).toHaveAttribute("data-committed", "false")

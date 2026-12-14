@@ -2108,4 +2108,34 @@ describe("machine-work DO streaming and lifecycle", () => {
     expect(ctx.workState!.liveTurns.has("wt-fast-local")).toBe(false)
     expect(ctx.workState!.dispatchedTurns.has("wt-fast-local")).toBe(false)
   })
+
+  it("tracks work:stream 64 KiB cap incrementally without re-stringifying full blocks per delta", async () => {
+    const ctx = makeContext()
+    ctx.workState!.liveTurns.set("wt-cap", {
+      channelId: "wt-cap",
+      turnId: "turn-cap",
+      runtime: "claude",
+      model: null,
+      effort: null,
+      streamSeq: -1,
+      blocks: [],
+      startedAt: "2026-01-01T00:00:00.000Z",
+    })
+    const stringifySpy = vi.spyOn(JSON, "stringify")
+    for (let i = 0; i < 40; i += 1) {
+      await handleWorkUplinkFrame(ctx, {
+        type: "work:stream",
+        channelId: "wt-cap",
+        turnId: "turn-cap",
+        streamSeq: i,
+        patch: { op: "text_delta", blockIndex: 0, text: `tok_${i}_"\n` },
+      }, identity)
+    }
+    const fullBlocksStringifies = stringifySpy.mock.calls.filter(
+      ([arg]) => Array.isArray(arg) && arg.length > 0 && typeof (arg[0] as { kind?: unknown })?.kind === "string",
+    )
+    expect(fullBlocksStringifies).toHaveLength(0)
+    expect(ctx.workState!.liveTurns.get("wt-cap")!.blocks).toHaveLength(1)
+    stringifySpy.mockRestore()
+  })
 })
