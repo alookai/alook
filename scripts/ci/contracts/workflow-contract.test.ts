@@ -722,13 +722,13 @@ describe("CI workflow graph", () => {
     expect(ciWorkflow).not.toMatch(/^  knip:/m)
     expect(ciWorkflow).not.toMatch(/^  build:/m)
     expect(staticChecks.match(/pnpm install --frozen-lockfile/g)).toHaveLength(1)
-    expect(staticChecks).not.toContain("continue-on-error: true")
+    expect(staticChecks).not.toMatch(/\bcontinue-on-error\s*:/)
     const knipStep = staticChecks.match(
       /- name: Dead code detection for selected tasks\n[\s\S]*?(?=\n      - |\n  [a-z]|$)/,
     )?.[0]
     expect(knipStep).toBeDefined()
     expect(knipStep).toContain("--plan-group knip_tasks")
-    expect(knipStep).not.toContain("continue-on-error")
+    expect(knipStep).not.toMatch(/\bcontinue-on-error\s*:/)
     expect(staticChecks).toContain("--plan-group static_tasks --exclude-task=@alook/web#lint")
     expect(staticChecks).toContain("--plan-group build_tasks")
     expect(staticChecks).toContain("--plan-group knip_tasks")

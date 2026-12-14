@@ -14,6 +14,7 @@ const EXCLUDED_DIRS = new Set([
   ".git",
   ".turbo",
   ".wrangler",
+  "target",
 ])
 const TS_NO_INPUTS_DIAGNOSTIC_CODE = 18003
 const TS_BUILD_INFO_CACHE_PATTERN = /(?:^|\/)node_modules\/\.cache\/tsc\/[^/]+(?:\/[^/]+)*$/
@@ -112,7 +113,7 @@ function validateIncrementalTsConfigs(root: string): {
     buildInfoOwners.set(relBuildInfo, owners)
   }
 
-  for (const [buildInfoPath, owners] of buildInfoOwners) {
+  for (const [buildInfoPath, owners] of [...buildInfoOwners.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     if (owners.length > 1) {
       violations.push(`tsBuildInfoFile collision at ${buildInfoPath}: ${owners.join(", ")}`)
     }
@@ -146,7 +147,7 @@ function extractOxlintEntryConfigs(script: string, packageDir: string): string[]
     }
   }
 
-  return [...configs].sort()
+  return [...configs].sort((a, b) => toPosix(a).localeCompare(toPosix(b)))
 }
 
 function resolveOxlintConfigClosure(
@@ -192,7 +193,7 @@ function resolveOxlintConfigClosure(
     visit(entry)
   }
 
-  return [...visited].sort()
+  return [...visited].sort((a, b) => toPosix(relative(root, a)).localeCompare(toPosix(relative(root, b))))
 }
 
 function validateOxlintTurboInputs(root: string): {
@@ -202,7 +203,20 @@ function validateOxlintTurboInputs(root: string): {
   violations: string[]
 } {
   const violations: string[] = []
-  const turboConfig = JSON.parse(readFileSync(resolve(root, "turbo.json"), "utf8")) as TurboConfig
+  const turboPath = resolve(root, "turbo.json")
+  const parsedTurbo = ts.parseConfigFileTextToJson(turboPath, readFileSync(turboPath, "utf8"))
+  if (parsedTurbo.error) {
+    violations.push(
+      `turbo.json: failed to parse (${ts.flattenDiagnosticMessageText(parsedTurbo.error.messageText, " ")})`,
+    )
+    return {
+      checkedTasks: [],
+      inheritedOxlintPackages: [],
+      overriddenLintTasks: [],
+      violations,
+    }
+  }
+  const turboConfig = (parsedTurbo.config ?? {}) as TurboConfig
   const tasks = turboConfig.tasks ?? {}
 
   const rootLintInputs = tasks.lint?.inputs ?? []
@@ -245,6 +259,10 @@ function validateOxlintTurboInputs(root: string): {
   for (const pkg of packagesByName.values()) {
     for (const [scriptName, scriptBody] of Object.entries(pkg.scripts)) {
       if (scriptName !== "lint" && !scriptName.startsWith("lint:")) continue
+      const taskKey = `${pkg.name}#${scriptName}`
+      const registeredInTurbo = Object.prototype.hasOwnProperty.call(tasks, taskKey)
+        || Object.prototype.hasOwnProperty.call(tasks, scriptName)
+      if (!registeredInTurbo) continue
       const entryConfigs = extractOxlintEntryConfigs(scriptBody, pkg.dir)
       if (entryConfigs.length === 0) continue
       const target = ensureTarget(pkg, scriptName)
@@ -385,6 +403,11 @@ describe("tsc --incremental tsBuildInfoFile contract", () => {
           tsBuildInfoFile: "../a/node_modules/.cache/tsc/a.tsbuildinfo",
         },
       }),
+      "src/desktop/src-tauri/target/tsconfig.json": JSON.stringify({
+        compilerOptions: {
+          incremental: true,
+        },
+      }),
     })
 
     const result = validateIncrementalTsConfigs(fixture)
@@ -428,7 +451,7 @@ describe("turbo.json #lint inputs vs .oxlintrc.json extends contract", () => {
       ".oxlintrc.ts.json": JSON.stringify({ rules: {} }),
       "shared/.oxlintrc.base.json": JSON.stringify({ extends: ["../.oxlintrc.ts.json"] }),
       "shared/.oxlintrc.mid.json": JSON.stringify({ extends: ["./.oxlintrc.base.json"] }),
-      "turbo.json": JSON.stringify({
+      "turbo.json": `// JSONC comment allowed in turbo.json\n${JSON.stringify({
         tasks: {
           lint: {
             inputs: ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.oxlintrc.ts.json"],
@@ -446,10 +469,13 @@ describe("turbo.json #lint inputs vs .oxlintrc.json extends contract", () => {
             inputs: ["package.json", "src/**"],
           },
         },
-      }),
+      })}`,
       "packages/dropped-override/package.json": JSON.stringify({
         name: "@fixture/dropped-override",
-        scripts: { lint: "oxlint -c .oxlintrc.json src" },
+        scripts: {
+          lint: "oxlint -c .oxlintrc.json src",
+          "lint:fix": "oxlint --fix -c ../../shared/.oxlintrc.mid.json src",
+        },
       }),
       "packages/dropped-override/.oxlintrc.json": JSON.stringify({
         extends: ["../../.oxlintrc.ts.json"],

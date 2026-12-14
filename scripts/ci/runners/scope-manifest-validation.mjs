@@ -95,7 +95,8 @@ function validateCiContractManifest(manifest, root) {
       throw new Error(`missing CI contract test: ${entry.file}`)
     }
     if (!Array.isArray(entry.prefixes) || entry.prefixes.length === 0
-      || entry.prefixes.some((prefix) => typeof prefix !== "string" || !prefix.startsWith("src/")
+      || entry.prefixes.some((prefix) => typeof prefix !== "string"
+        || (!prefix.startsWith("src/") && !prefix.startsWith("tests/"))
         || prefix.includes("..") || prefix.includes("\\"))) {
       throw new Error(`invalid CI contract prefixes for ${entry.file}`)
     }
