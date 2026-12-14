@@ -38,7 +38,7 @@
         "web"
       ],
       "linux_suites": [],
-      "ui": false,
+      "ui": true,
       "app_artifact": true
     },
     {
@@ -595,7 +595,7 @@
   "smoke_tests": [
     "scripts/ci/runners/assert-gate.test.ts",
     "src/shared/test/queries/session-identity.test.ts",
-    "src/api/src/routes/messages/messages-core.test.ts",
+    "src/api/src/routes/channels/messages.atomic-replay.test.ts",
     "src/web/src/lib/session.test.ts",
     "src/web/src/test/e2e-service-lifecycle.test.ts"
   ],
