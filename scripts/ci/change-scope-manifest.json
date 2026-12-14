@@ -822,6 +822,48 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/oxlint-tsc-config.test.ts",
+      "prefixes": [
+        "src/api/.oxlintrc",
+        "src/api/tsconfig",
+        "src/app/.oxlintrc",
+        "src/app/tsconfig",
+        "src/benchmark/package.json",
+        "src/daemon/.oxlintrc",
+        "src/daemon/tsconfig",
+        "src/daemon/agent-driver/.oxlintrc",
+        "src/daemon/agent-driver/tsconfig",
+        "src/db-query-check/.oxlintrc",
+        "src/db-query-check/tsconfig",
+        "src/email-worker/.oxlintrc",
+        "src/email-worker/tsconfig",
+        "src/page-host/.oxlintrc",
+        "src/page-host/package.json",
+        "src/page-host/tsconfig",
+        "src/queue-worker/.oxlintrc",
+        "src/queue-worker/tsconfig",
+        "src/shared/.oxlintrc",
+        "src/shared/tsconfig",
+        "src/storybook/.oxlintrc",
+        "src/storybook/package.json",
+        "src/storybook/tsconfig",
+        "src/ui-perf-check/.oxlintrc",
+        "src/ui-perf-check/tsconfig",
+        "src/videos/gtm/tsconfig",
+        "src/videos/logo/tsconfig",
+        "src/videos/new-bot/tsconfig",
+        "src/web/.oxlintrc",
+        "src/web/tsconfig",
+        "src/web/app-store-capture/tsconfig",
+        "src/web/auth/tsconfig",
+        "src/web/blog/tsconfig",
+        "src/web/readme-capture/tsconfig",
+        "src/web/scripts/tsconfig",
+        "src/ws-do/.oxlintrc",
+        "src/ws-do/tsconfig"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
       "prefixes": [
         "src/"
