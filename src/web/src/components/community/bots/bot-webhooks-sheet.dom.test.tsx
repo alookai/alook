@@ -257,6 +257,8 @@ describe("BotWebhooksSheet", () => {
     const openaiBtn = view.getByTestId(tid.botWebhookProviderSelect("openai"))
     const cloudflareBtn = view.getByTestId(tid.botWebhookProviderSelect("cloudflare"))
     const genericBtn = view.getByTestId(tid.botWebhookProviderSelect("generic"))
+    expect(githubBtn).toHaveClass("stagger-fade")
+    expect(openaiBtn).toHaveClass("stagger-fade")
     expect(githubBtn.compareDocumentPosition(genericBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(openaiBtn.compareDocumentPosition(genericBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(cloudflareBtn.compareDocumentPosition(genericBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -364,7 +366,7 @@ describe("BotWebhooksSheet", () => {
 
     fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
     expect(view.getByText("Connect a messaging platform")).toBeInTheDocument()
-    expect(view.getByTestId(tid.botWebhookProviderSelect("telegram"))).toBeInTheDocument()
+    expect(view.getByTestId(tid.botWebhookProviderSelect("telegram"))).toHaveClass("stagger-fade")
     expect(view.getByTestId(tid.botWebhookProviderSelect("feishu"))).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("lark"))).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("slack"))).toBeInTheDocument()

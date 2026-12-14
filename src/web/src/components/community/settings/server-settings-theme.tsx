@@ -109,7 +109,7 @@ export function ServerSettingsAdminTheme({
                 onUpdateTheme?.(nextValue)
               }}
               className={cn(
-                "flex flex-col gap-3 rounded-xl border p-3.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60",
+                "stagger-fade flex flex-col gap-3 rounded-xl border p-3.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60",
                 selected
                   ? "border-primary bg-accent/55"
                   : "border-border bg-card hover:bg-accent/35",
