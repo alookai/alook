@@ -1534,4 +1534,41 @@ describe("work WS events (Route B)", () => {
       refetchType: "active",
     })
   })
+
+  it("P1-3: preserves optimistic Reading live turn when a concurrent idle WORK_THREAD_UPDATED (e.g. PATCH) arrives while sending", () => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [makeThread({ title: "Original title", status: "idle", activeTurnId: null })],
+    })
+
+    startOptimisticWorkLiveTurn("ch_wt_1", "opt-reading-1", {
+      sessionPhase: "reading",
+      optimisticPending: true,
+    })
+
+    handleWorkThreadUpdated(
+      {
+        type: "community:work_thread.updated",
+        channelId: "ch_wt_1",
+        thread: makeThread({
+          title: "Renamed while sending",
+          status: "idle",
+          activeTurnId: null,
+          updatedAt: "2026-12-12T08:05:00.000Z",
+        }),
+      },
+      { queryClient },
+    )
+
+    expect(workStreamStore.state.get("ch_wt_1")).toMatchObject({
+      turnId: "opt-reading-1",
+      sessionPhase: "reading",
+      optimisticPending: true,
+    })
+    expect(mocks.reconcile).not.toHaveBeenCalled()
+    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.title).toBe(
+      "Renamed while sending",
+    )
+  })
 })

@@ -43,7 +43,12 @@ import {
   type WorkSidebarDropContext,
 } from "@/lib/community/work/work-threads-sidebar-dnd"
 import { AddWorkProjectDialog } from "./add-work-project-dialog"
-import { openWorkDraft, useWorkDraftProjectId, WORK_DRAFT_CHANNEL_ID } from "./work-draft-store"
+import {
+  extractAvailableWorkRuntimeIds,
+  openWorkDraft,
+  useWorkDraftProjectId,
+  WORK_DRAFT_CHANNEL_ID,
+} from "./work-draft-store"
 import { ArchivedSectionHeaderRow, ThreadRow } from "./work-threads-sidebar-rows"
 import { WorkThreadsSidebarVirtualList } from "./work-threads-sidebar-virtual-list"
 
@@ -278,6 +283,7 @@ function WorkThreadsSidebarBody({
       model: project?.defaultModel ?? null,
       effort: project?.defaultEffort ?? null,
       hasExplicitDefaults,
+      availableRuntimes: extractAvailableWorkRuntimeIds(targetMachine),
     })
     onSelectThreadRef.current(WORK_DRAFT_CHANNEL_ID)
   }, [newThreadTargetRef, onSelectThreadRef])

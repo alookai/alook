@@ -68,7 +68,12 @@ import {
   useWorkLiveTurnTerminalId,
   useWorkPendingTerminalTurns,
 } from "@/stores/community/work-stream"
-import { isRenderablePendingInput, OPTIMISTIC_QUEUE_ID_PREFIX, useWorkThreadSend } from "./use-work-thread-send"
+import {
+  dedupeOptimisticQueuedPrompts,
+  isRenderablePendingInput,
+  OPTIMISTIC_QUEUE_ID_PREFIX,
+  useWorkThreadSend,
+} from "./use-work-thread-send"
 import { rememberWorkRuntimeDefaults } from "./work-draft-store"
 import type { WorkPendingInputResponse } from "./work-pending-input-card"
 import { WorkMachineLabel } from "./work-running-bars"
@@ -471,11 +476,12 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     && (!thread.pendingInput || isRenderablePendingInput(thread.pendingInput)),
   )
   const serverQueuedPrompts = thread.queuedPrompts ?? EMPTY_QUEUED_PROMPTS
-  const queuedPrompts = optimisticQueuedPrompts.length > 0
-    ? [...serverQueuedPrompts, ...optimisticQueuedPrompts]
+  const pendingOptimisticQueued = dedupeOptimisticQueuedPrompts(serverQueuedPrompts, optimisticQueuedPrompts)
+  const queuedPrompts = pendingOptimisticQueued.length > 0
+    ? [...serverQueuedPrompts, ...pendingOptimisticQueued]
     : serverQueuedPrompts
-  const effectiveRemovingQueueIds = optimisticQueuedPrompts.length > 0
-    ? new Set([...removingQueueIds, ...optimisticQueuedPrompts.map((item) => item.id)])
+  const effectiveRemovingQueueIds = pendingOptimisticQueued.length > 0
+    ? new Set([...removingQueueIds, ...pendingOptimisticQueued.map((item) => item.id)])
     : removingQueueIds
   const showOfflineBanner = isActive && activeMachine && !machineOnline
   const showReconnectingBanner = isActive && !showOfflineBanner && wsConnectionStatus !== "connected"

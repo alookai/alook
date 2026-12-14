@@ -4,6 +4,7 @@ import React, { useCallback, useLayoutEffect, useRef, useMemo } from "react";
 import { toast } from "sonner";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENT_SIZE_BYTES } from "@alook/shared";
 import { prepareCommunityImage } from "../lib/image-thumbnail";
+import type { SendAttachment } from "../lib/community/models/message";
 import {
   appendComposerAttachmentSession,
   clearComposerAttachmentSession,
@@ -225,6 +226,30 @@ export function useFileAttachments(draftSessionScope?: string) {
     protocol.setState((current) => ({ ...current, files: [], generation: current.generation + 1, queued: new Map(), controller: new AbortController() }));
     return state.files;
   }, [protocol]);
+  const restorePendingFiles = useCallback((restored: readonly SendAttachment[]) => {
+    const state = protocol.get();
+    if (!state.active || restored.length === 0) return;
+    const remainingSlots = MAX_ATTACHMENTS_PER_MESSAGE - state.files.length;
+    if (remainingSlots <= 0) return;
+    const slice = restored.slice(0, remainingSlots);
+    const drafts = slice.map((att) => ({ draftId: createDraftId(), file: att.file }));
+    if (state.scope) {
+      const result = appendComposerAttachmentSession(state.scope, drafts);
+      if (!result.accepted) return;
+    }
+    const nextFiles: PendingFile[] = slice.map((att, idx) => {
+      const preview = att.thumbnailBlob ?? (att.width !== undefined && att.height !== undefined ? att.file : null);
+      return {
+        draftId: drafts[idx]!.draftId,
+        file: att.file,
+        thumbnailUrl: preview ? URL.createObjectURL(preview) : null,
+        thumbnailBlob: att.thumbnailBlob ?? null,
+        width: att.width,
+        height: att.height,
+      };
+    });
+    protocol.setState((current) => ({ ...current, files: [...current.files, ...nextFiles] }));
+  }, [protocol]);
   const addPendingFiles = useCallback(async (files: File[], options?: AddPendingFilesOptions) => {
     const state = protocol.get();
     if (!state.active) return;
@@ -309,5 +334,5 @@ export function useFileAttachments(draftSessionScope?: string) {
     }
     if (files.length) void addPendingFiles(files, { materialize: true }).catch(() => undefined);
   }, [addPendingFiles, protocol]);
-  return { pendingFiles, readPendingFiles: () => protocol.get().files, clearPendingFiles, transferPendingFiles, awaitPendingFiles, fileInputRef, addPendingFiles, handleFileSelect, removePendingFile, dragging, handleDragEnter, handleDragLeave, handleDragOver, handleDrop };
+  return { pendingFiles, readPendingFiles: () => protocol.get().files, clearPendingFiles, transferPendingFiles, restorePendingFiles, awaitPendingFiles, fileInputRef, addPendingFiles, handleFileSelect, removePendingFile, dragging, handleDragEnter, handleDragLeave, handleDragOver, handleDrop };
 }

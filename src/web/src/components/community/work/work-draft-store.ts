@@ -152,6 +152,31 @@ function writeDraftScopeEntries(entries: ReadonlyArray<readonly [string, WorkDra
   }
 }
 
+export function extractAvailableWorkRuntimeIds(
+  machine: { availableRuntimes?: ReadonlyArray<string | { id: string; status?: string }> } | undefined,
+): string[] {
+  const raw = machine?.availableRuntimes
+  if (!raw || raw.length === 0) return []
+  const healthy: string[] = []
+  const all: string[] = []
+  for (const entry of raw) {
+    const id = typeof entry === "string" ? entry : entry.id
+    if (!id) continue
+    all.push(id)
+    if (typeof entry === "string" || entry.status !== "unhealthy") healthy.push(id)
+  }
+  return healthy.length > 0 ? healthy : all
+}
+
+function isRuntimeAllowed(
+  runtime: string | null | undefined,
+  availableRuntimes?: readonly string[],
+): runtime is string {
+  if (!runtime) return false
+  if (!availableRuntimes || availableRuntimes.length === 0) return true
+  return availableRuntimes.includes(runtime)
+}
+
 function readExactCachedWorkDraftOptions(
   projectId: string | null | undefined,
 ): WorkDraftScopeOptions | null {
@@ -174,8 +199,88 @@ export function readCachedWorkRuntimeModel(
 
 export function readCachedWorkDraftOptions(
   projectId: string | null | undefined,
+  options?: {
+    allowGlobalFallback?: boolean
+    availableRuntimes?: readonly string[]
+  },
 ): WorkDraftScopeOptions | null {
-  return readExactCachedWorkDraftOptions(projectId) ?? readGlobalCachedWorkDraftOptions()
+  const availableRuntimes = options?.availableRuntimes
+  const exact = readExactCachedWorkDraftOptions(projectId)
+  if (exact && isRuntimeAllowed(exact.runtime, availableRuntimes)) {
+    return exact
+  }
+  if (options?.allowGlobalFallback === false) {
+    return null
+  }
+  const global = readGlobalCachedWorkDraftOptions()
+  if (global && isRuntimeAllowed(global.runtime, availableRuntimes)) {
+    return global
+  }
+  return null
+}
+
+export function resolveWorkDraftOptions(input: {
+  projectId: string | null | undefined
+  draftRuntime: string | null
+  draftModel: string | null
+  draftEffort: string | null
+  defaultRuntime?: string | null
+  defaultModel?: string | null
+  defaultEffort?: string | null
+  fallbackRuntime: string
+  availableRuntimes?: readonly string[]
+}): { runtime: string; model: string | null; effort: string | null } {
+  const { availableRuntimes, fallbackRuntime } = input
+  const hasExplicitDefaults = Boolean(
+    input.defaultRuntime || input.defaultModel || input.defaultEffort,
+  )
+
+  if (input.draftRuntime !== null) {
+    if (isRuntimeAllowed(input.draftRuntime, availableRuntimes)) {
+      return {
+        runtime: input.draftRuntime,
+        model: input.draftModel,
+        effort: input.draftEffort,
+      }
+    }
+    const runtimeFallback = !hasExplicitDefaults ? readCachedWorkRuntimeModel(fallbackRuntime) : null
+    return {
+      runtime: fallbackRuntime,
+      model: runtimeFallback?.model ?? null,
+      effort: runtimeFallback?.effort ?? null,
+    }
+  }
+
+  if (hasExplicitDefaults) {
+    if (input.defaultRuntime && !isRuntimeAllowed(input.defaultRuntime, availableRuntimes)) {
+      return {
+        runtime: fallbackRuntime,
+        model: null,
+        effort: null,
+      }
+    }
+    return {
+      runtime: input.defaultRuntime ?? fallbackRuntime,
+      model: input.defaultModel ?? null,
+      effort: input.defaultEffort ?? null,
+    }
+  }
+
+  const cached = readCachedWorkDraftOptions(input.projectId, { availableRuntimes })
+  if (cached && cached.runtime) {
+    return {
+      runtime: cached.runtime,
+      model: cached.model,
+      effort: cached.effort,
+    }
+  }
+
+  const runtimeFallback = readCachedWorkRuntimeModel(fallbackRuntime)
+  return {
+    runtime: fallbackRuntime,
+    model: runtimeFallback?.model ?? null,
+    effort: runtimeFallback?.effort ?? null,
+  }
 }
 
 export function rememberWorkRuntimeDefaults(
@@ -194,23 +299,45 @@ export function rememberWorkRuntimeDefaults(
 }
 
 export function openWorkDraft(
-  input: Omit<WorkDraftTarget, "revision"> & { hasExplicitDefaults?: boolean },
+  input: Omit<WorkDraftTarget, "revision"> & {
+    hasExplicitDefaults?: boolean
+    availableRuntimes?: readonly string[]
+  },
 ): void {
-  const { hasExplicitDefaults, ...target } = input
-  const exactCached = readExactCachedWorkDraftOptions(target.projectId)
-  const globalCached = readGlobalCachedWorkDraftOptions()
-  const cached = exactCached ?? (hasExplicitDefaults ? null : globalCached)
-  const runtime = cached?.runtime ?? target.runtime
-  const runtimeFallback = !cached && !hasExplicitDefaults && runtime ? readCachedWorkRuntimeModel(runtime) : null
+  const { hasExplicitDefaults, availableRuntimes, ...target } = input
+  const targetRuntimeValid = isRuntimeAllowed(target.runtime, availableRuntimes)
+  const fallbackMachineRuntime =
+    availableRuntimes && availableRuntimes.length > 0 ? availableRuntimes[0]! : null
+
+  if (hasExplicitDefaults) {
+    const runtime = targetRuntimeValid
+      ? target.runtime
+      : (target.runtime ? fallbackMachineRuntime : null)
+    const runtimeChanged = Boolean(target.runtime && runtime !== target.runtime)
+    workDraftStore.setState((prev) => ({
+      ...target,
+      runtime,
+      model: runtimeChanged ? null : target.model,
+      effort: runtimeChanged ? null : target.effort,
+      revision: prev.revision + 1,
+    }))
+    return
+  }
+
+  const cached = readCachedWorkDraftOptions(target.projectId, { availableRuntimes })
+  const runtime = cached?.runtime
+    ?? (targetRuntimeValid ? target.runtime : (target.runtime ? fallbackMachineRuntime : null))
+  const runtimeChangedFromTarget = Boolean(target.runtime && runtime && runtime !== target.runtime)
+  const runtimeFallback = !cached && runtime ? readCachedWorkRuntimeModel(runtime) : null
   const model = cached
     ? cached.model
-    : hasExplicitDefaults
-      ? target.model
+    : runtimeChangedFromTarget
+      ? (runtimeFallback?.model ?? null)
       : (target.model ?? runtimeFallback?.model ?? null)
   const effort = cached
     ? cached.effort
-    : hasExplicitDefaults
-      ? target.effort
+    : runtimeChangedFromTarget
+      ? (runtimeFallback?.effort ?? null)
       : (target.effort ?? runtimeFallback?.effort ?? null)
   workDraftStore.setState((prev) => ({
     ...target,

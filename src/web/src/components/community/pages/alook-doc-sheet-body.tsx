@@ -29,7 +29,7 @@ import {
   stripLeadingMatchingTitleHeading,
   type DocHeading,
   type DocNode,
-} from "@/lib/community/doc/doc-markdown-ast"
+} from "@alook/shared/doc-markdown-ast"
 import {
   AlookDocConflictError,
   classifyPageViewerError,

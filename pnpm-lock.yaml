@@ -63,21 +63,12 @@ importers:
       nanoid:
         specifier: ^5.1.16
         version: 5.1.16
-      remark-gfm:
-        specifier: ^4.0.1
-        version: 4.0.1
-      remark-parse:
-        specifier: ^11.0.0
-        version: 11.0.0
       resend:
         specifier: 6.41.0
         version: 6.41.0
       stripe:
         specifier: 22.6.2
         version: 22.6.2(@types/node@25.9.4)
-      unified:
-        specifier: ^11.0.5
-        version: 11.0.5
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -88,9 +79,6 @@ importers:
       '@cloudflare/workers-types':
         specifier: ^5.20261128.1
         version: 5.20261128.1
-      '@types/mdast':
-        specifier: ^4.0.4
-        version: 4.0.4
       '@types/node':
         specifier: ^25.9.4
         version: 25.9.4

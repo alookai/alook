@@ -28,11 +28,11 @@ vi.mock("@alook/shared", async (importOriginal) => {
   }
 })
 
-vi.mock("./permissions.server", () => ({
+vi.mock("@alook/shared/community-permissions", () => ({
   requireMessageSurfaceCommunicationAccess,
 }))
 
-import { resolveDocAccess } from "./doc-storage.server"
+import { resolveDocAccess } from "@alook/shared/doc-storage"
 
 describe("resolveDocAccess write authorization", () => {
   beforeEach(() => {

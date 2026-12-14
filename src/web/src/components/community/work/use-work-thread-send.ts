@@ -32,6 +32,34 @@ export function isRenderablePendingInput(
   return kind !== "approval"
 }
 
+function queuedPromptFingerprint(item: WorkQueuedPrompt): string {
+  const atts = item.attachments?.map((a) => `${a.filename}:${a.size}`).join(",") ?? ""
+  return `${item.content}\0${atts}`
+}
+
+export function dedupeOptimisticQueuedPrompts(
+  serverQueuedPrompts: readonly WorkQueuedPrompt[],
+  optimisticQueuedPrompts: readonly WorkQueuedPrompt[],
+): readonly WorkQueuedPrompt[] {
+  if (optimisticQueuedPrompts.length === 0 || serverQueuedPrompts.length === 0) {
+    return optimisticQueuedPrompts
+  }
+  const serverCounts = new Map<string, number>()
+  for (const item of serverQueuedPrompts) {
+    const key = queuedPromptFingerprint(item)
+    serverCounts.set(key, (serverCounts.get(key) ?? 0) + 1)
+  }
+  return optimisticQueuedPrompts.filter((item) => {
+    const key = queuedPromptFingerprint(item)
+    const remaining = serverCounts.get(key) ?? 0
+    if (remaining > 0) {
+      serverCounts.set(key, remaining - 1)
+      return false
+    }
+    return true
+  })
+}
+
 export function useWorkThreadSend({
   channelId,
   thread,
@@ -91,11 +119,11 @@ export function useWorkThreadSend({
   }, [])
 
   const restoreFailedPrompt = useCallback(
-    (targetChannelId: string, promptText: string) => {
-      if (!promptText || channelIdRef.current !== targetChannelId) return
+    (targetChannelId: string, promptText: string, failedAttachments?: SendAttachment[]) => {
+      if ((!promptText && !failedAttachments?.length) || channelIdRef.current !== targetChannelId) return
       const handle = composerRef.current
       if (!handle || !handle.isEmpty()) return
-      handle.restoreDraftText(promptText)
+      handle.restoreDraft(promptText, failedAttachments)
     },
     [channelIdRef, composerRef],
   )
@@ -275,7 +303,7 @@ export function useWorkThreadSend({
               attachmentRefs = uploaded
             } catch (err) {
               rollbackOptimisticSend()
-              restoreFailedPrompt(channelId, markdown)
+              restoreFailedPrompt(channelId, markdown, attachments)
               toastApiError(err, "Failed to upload attachment")
               return
             }
@@ -293,9 +321,6 @@ export function useWorkThreadSend({
             if (!isOptimisticIdleSend && pendingNonceRef.current?.channelId === channelId) {
               pendingNonceRef.current = null
             }
-            if (optimisticQueueId) {
-              removeOptimisticQueuedPrompt(channelId, optimisticQueueId)
-            }
             if (optimisticTurnId && !res?.localDispatched) {
               if (res?.turnId) {
                 promoteOptimisticWorkLiveTurn(channelId, optimisticTurnId, res.turnId, "running")
@@ -308,10 +333,15 @@ export function useWorkThreadSend({
             }
           } catch (err) {
             rollbackOptimisticSend()
-            restoreFailedPrompt(channelId, markdown)
+            restoreFailedPrompt(channelId, markdown, attachments)
             toastApiError(err, sendMode === "queue" ? "Failed to queue prompt" : "Failed to send prompt")
           }
         } finally {
+          if (attachments?.length && !(hasOptimisticUserBubble && registry?.runtime)) {
+            for (const att of attachments) {
+              if (att.previewObjectUrl) URL.revokeObjectURL(att.previewObjectUrl)
+            }
+          }
           if (isOptimisticIdleSend) {
             optimisticIdleSendInFlightRef.current.delete(channelId)
           }

@@ -9,6 +9,7 @@ import {
   startOptimisticWorkLiveTurn,
 } from "@/stores/community/work-stream"
 import { formatWorkModelShortLabel } from "@/lib/community/bots/runtime-label"
+import { rememberWorkRuntimeDefaults } from "./work-draft-store"
 import { formatWorkUsageSummary, WorkMachineLabel } from "./work-running-bars"
 import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
 
@@ -89,6 +90,7 @@ const MACHINES: MachineSummary[] = [
 describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact Steer dropdown)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     resetWorkStreamStore()
     mocks.isPending = false
     mocks.error = null
@@ -591,5 +593,47 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
       contextPercent: null,
       highContext: false,
     })
+  })
+
+  it("P1-1c: displays stale/deprecated model ID explicitly in trigger and checked menu item instead of mislabeling it as the default model", () => {
+    const onUpdateThread = vi.fn()
+    const staleModelId = "claude-sonnet-4-6-20250101"
+    const view = render(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, runtime: "claude", model: staleModelId, effort: "medium" }}
+        machines={MACHINES}
+        canChangeAgent
+        onUpdateThread={onUpdateThread}
+        onStop={vi.fn()}
+      />,
+    )
+
+    // Trigger displays exact stale model ID instead of silently falling back to defaultModelId ("Sonnet 4.6")
+    const trigger = view.getByTestId("work-runtime-trigger")
+    expect(trigger).toHaveTextContent("Claude")
+    expect(trigger).toHaveTextContent(staleModelId)
+    expect(trigger).not.toHaveTextContent("Sonnet 4.6")
+
+    // Popover shows the stale model as the checked option and lets user reconcile to a valid catalog model
+    fireEvent.click(trigger)
+    const staleOption = view.getByTestId(`work-model-option-${staleModelId}`)
+    expect(staleOption).toHaveAttribute("aria-checked", "true")
+    expect(staleOption).toHaveTextContent(staleModelId)
+    const validOption = view.getByTestId("work-model-option-claude-sonnet-4-6")
+    expect(validOption).toHaveAttribute("aria-checked", "false")
+
+    fireEvent.click(validOption)
+    expect(onUpdateThread).toHaveBeenCalledWith({ model: "claude-sonnet-4-6" })
+
+    // Switching Agent drops a stale cached __runtime__ model that is absent from the target runtime's models list
+    rememberWorkRuntimeDefaults(null, {
+      runtime: "codex-app",
+      model: "gpt-deprecated-0",
+      effort: "high",
+    })
+    fireEvent.click(trigger)
+    fireEvent.click(view.getByRole("menuitem", { name: /^Agent/i }))
+    fireEvent.click(view.getByTestId("work-runtime-option-codex-app"))
+    expect(onUpdateThread).toHaveBeenLastCalledWith({ runtime: "codex-app", model: null, effort: null })
   })
 })

@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
-import { openWorkDraft, patchWorkDraft, resetWorkDraft, useWorkDraft } from "./work-draft-store"
+import {
+  extractAvailableWorkRuntimeIds,
+  openWorkDraft,
+  patchWorkDraft,
+  rememberWorkRuntimeDefaults,
+  resetWorkDraft,
+  useWorkDraft,
+} from "./work-draft-store"
 import { WorkDraftThreadView } from "./work-draft-thread-view"
 
 const mocks = vi.hoisted(() => ({
@@ -12,6 +19,36 @@ const mocks = vi.hoisted(() => ({
   toastApiError: vi.fn(),
   onDeferredSubmit: null as null | ((markdown: string, attachments?: unknown[]) => Promise<void>),
   onUpdateDraft: null as null | ((patch: { runtime?: string; model?: string | null; effort?: string | null }) => void),
+  machines: [
+    {
+      id: "m-1",
+      displayName: "MacBook",
+      hostname: "macbook.local",
+      platform: "darwin",
+      arch: "arm64",
+      osRelease: "24.0.0",
+      daemonVersion: "0.1.94",
+      status: "online",
+      availableRuntimes: [
+        { id: "claude", status: "healthy" },
+        { id: "codex-app", status: "healthy" },
+      ],
+      createdAt: "2026-12-13T00:00:00.000Z",
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    },
+  ] as Array<{
+    id: string
+    displayName: string
+    hostname: string
+    platform: string
+    arch: string
+    osRelease: string
+    daemonVersion: string
+    status: string
+    availableRuntimes: Array<{ id: string; status: string }>
+    createdAt: string
+    updatedAt: string
+  }>,
   projects: [] as Array<{
     id: string
     machineId: string | null
@@ -48,31 +85,14 @@ vi.mock("@/hooks/use-mobile", () => ({
 
 vi.mock("@/hooks/community/use-machines", () => ({
   useMachines: () => ({
-    machines: [
-      {
-        id: "m-1",
-        displayName: "MacBook",
-        hostname: "macbook.local",
-        platform: "darwin",
-        arch: "arm64",
-        osRelease: "24.0.0",
-        daemonVersion: "0.1.94",
-        status: "online",
-        availableRuntimes: [
-          { id: "claude", status: "healthy" },
-          { id: "codex-app", status: "healthy" },
-        ],
-        createdAt: "2026-12-13T00:00:00.000Z",
-        updatedAt: "2026-12-13T00:00:00.000Z",
-      },
-    ],
+    machines: mocks.machines,
   }),
 }))
 
 vi.mock("@/hooks/community/use-work-threads", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/hooks/community/use-work-threads")>()
   return {
-    pickDefaultWorkRuntime: () => "claude",
+    pickDefaultWorkRuntime: actual.pickDefaultWorkRuntime,
     useIsMountedRef: actual.useIsMountedRef,
     useWorkThreads: () => ({ data: { projects: mocks.projects, threads: [] } }),
     useCreateWorkThread: () => ({ isPending: false, mutateAsync: mocks.createThread }),
@@ -140,6 +160,24 @@ describe("WorkDraftThreadView submit races & retry params", () => {
     localStorage.clear()
     mocks.onDeferredSubmit = null
     mocks.onUpdateDraft = null
+    mocks.machines = [
+      {
+        id: "m-1",
+        displayName: "MacBook",
+        hostname: "macbook.local",
+        platform: "darwin",
+        arch: "arm64",
+        osRelease: "24.0.0",
+        daemonVersion: "0.1.94",
+        status: "online",
+        availableRuntimes: [
+          { id: "claude", status: "healthy" },
+          { id: "codex-app", status: "healthy" },
+        ],
+        createdAt: "2026-12-13T00:00:00.000Z",
+        updatedAt: "2026-12-13T00:00:00.000Z",
+      },
+    ]
     mocks.projects = []
     resetWorkDraft()
     openWorkDraft({ projectId: null, machineId: "m-1", cwd: null, gitBranch: null, runtime: "claude", model: "claude-sonnet-4-6", effort: "medium" })
@@ -340,5 +378,167 @@ describe("WorkDraftThreadView submit races & retry params", () => {
     expect(hero).toHaveClass("mt-auto")
     expect(hero.className).not.toMatch(/transition/)
     expect(hero).toHaveTextContent("New thread")
+  })
+
+  it("P1-1a: validates cached runtime defaults against target machine availableRuntimes instead of picking an unsupported runtime cross-machine", () => {
+    const codexOnlyMachine = {
+      id: "m-codex",
+      displayName: "Linux Box",
+      hostname: "linux.local",
+      platform: "linux",
+      arch: "x64",
+      osRelease: "6.8.0",
+      daemonVersion: "0.1.94",
+      status: "online",
+      availableRuntimes: [{ id: "codex-app", status: "healthy" }],
+      createdAt: "2026-12-13T00:00:00.000Z",
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    }
+    mocks.machines = [mocks.machines[0]!, codexOnlyMachine]
+
+    // Machine A cached claude + claude-opus-4-6 in both scratch and __default__
+    rememberWorkRuntimeDefaults(null, {
+      runtime: "claude",
+      model: "claude-opus-4-6",
+      effort: "high",
+    })
+
+    // 1. Opening a draft on codex-only Machine B via openWorkDraft rejects cached claude and falls back cleanly to codex-app
+    act(() => {
+      openWorkDraft({
+        projectId: null,
+        machineId: "m-codex",
+        cwd: null,
+        gitBranch: null,
+        runtime: "codex-app",
+        model: null,
+        effort: null,
+        availableRuntimes: extractAvailableWorkRuntimeIds(codexOnlyMachine),
+      })
+    })
+    const view = render(<WorkDraftThreadView onMobileBack={vi.fn()} onCreatedThread={vi.fn()} />)
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-runtime", "codex-app")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-model", "")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-effort", "")
+
+    // 2. Cold hydration (draft.runtime === null) on Machine B also rejects cached claude from localStorage
+    act(() => {
+      resetWorkDraft()
+      openWorkDraft({
+        projectId: null,
+        machineId: "m-codex",
+        cwd: null,
+        gitBranch: null,
+        runtime: null,
+        model: null,
+        effort: null,
+        availableRuntimes: extractAvailableWorkRuntimeIds(codexOnlyMachine),
+      })
+    })
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-runtime", "codex-app")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-model", "")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-effort", "")
+
+    // 3. Even if an unsupported in-memory draft.runtime="claude" was opened before machines loaded, WorkDraftThreadView falls back to codex-app
+    act(() => {
+      openWorkDraft({
+        projectId: null,
+        machineId: "m-codex",
+        cwd: null,
+        gitBranch: null,
+        runtime: "claude",
+        model: "claude-opus-4-6",
+        effort: "high",
+      })
+    })
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-runtime", "codex-app")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-model", "")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-effort", "")
+  })
+
+  it("P1-1b: gives D1 project.default* precedence over global localStorage __default__ and __runtime__ on cold reload", () => {
+    // Seed global __default__ (claude) and __runtime__:codex-app (gpt-5.4-mini) from unrelated scopes
+    rememberWorkRuntimeDefaults("other-proj", {
+      runtime: "codex-app",
+      model: "gpt-5.4-mini",
+      effort: "low",
+    })
+    rememberWorkRuntimeDefaults(null, {
+      runtime: "claude",
+      model: "claude-opus-4-6",
+      effort: "high",
+    })
+
+    mocks.projects = [
+      {
+        id: "proj-d1",
+        machineId: "m-1",
+        name: "d1-project",
+        cwd: "/repo/d1",
+        gitBranch: "main",
+        defaultRuntime: "codex-app",
+        defaultModel: "gpt-5.4",
+        defaultEffort: "medium",
+        createdAt: "2026-12-13T00:00:00.000Z",
+        updatedAt: "2026-12-13T00:00:00.000Z",
+      },
+      {
+        id: "proj-d1-default-model",
+        machineId: "m-1",
+        name: "d1-default-model",
+        cwd: "/repo/d1-default",
+        gitBranch: "main",
+        defaultRuntime: "codex-app",
+        defaultModel: null,
+        defaultEffort: null,
+        createdAt: "2026-12-13T00:00:00.000Z",
+        updatedAt: "2026-12-13T00:00:00.000Z",
+      },
+    ]
+
+    // Cold reload where draft.runtime is null -> D1 project.default* MUST win over global __default__ & __runtime__
+    act(() => {
+      resetWorkDraft()
+      openWorkDraft({
+        projectId: "proj-d1",
+        machineId: "m-1",
+        cwd: "/repo/d1",
+        gitBranch: "main",
+        runtime: null,
+        model: null,
+        effort: null,
+        hasExplicitDefaults: true,
+      })
+    })
+    const view = render(<WorkDraftThreadView onMobileBack={vi.fn()} onCreatedThread={vi.fn()} />)
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-runtime", "codex-app")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-model", "gpt-5.4")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-effort", "medium")
+
+    // Changing only effort from cold reload keeps D1 runtime & model intact (never falls back to global __default__)
+    act(() => {
+      mocks.onUpdateDraft?.({ effort: "high" })
+    })
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-runtime", "codex-app")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-model", "gpt-5.4")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-effort", "high")
+
+    // Explicit D1 defaultRuntime with null defaultModel/defaultEffort must NOT be clobbered by __runtime__:codex-app
+    act(() => {
+      resetWorkDraft()
+      openWorkDraft({
+        projectId: "proj-d1-default-model",
+        machineId: "m-1",
+        cwd: "/repo/d1-default",
+        gitBranch: "main",
+        runtime: null,
+        model: null,
+        effort: null,
+        hasExplicitDefaults: true,
+      })
+    })
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-runtime", "codex-app")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-model", "")
+    expect(view.getByTestId("mock-runtime-bar")).toHaveAttribute("data-effort", "")
   })
 })

@@ -7,7 +7,7 @@ import {
   RELEASE_NOTES_MAX_CHARS,
   validateReleaseManifest,
   type ReleaseManifest,
-} from "./release-manifest"
+} from "@alook/shared/release-manifest"
 
 function makeInstallerUrl(version: string, filename: string) {
   return `https://github.com/alookai/alook/releases/download/v${version}/${encodeURIComponent(filename)}`

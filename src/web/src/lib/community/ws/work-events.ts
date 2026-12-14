@@ -559,7 +559,7 @@ export function handleWorkThreadUpdated(
     prev ? { ...prev, threads: upsertWorkThreadSummary(prev.threads, merged) } : prev,
   )
 
-  if (liveTurn && !liveTurn.terminal && liveTurn.localPendingSync) {
+  if (liveTurn && !liveTurn.terminal && (liveTurn.localPendingSync || liveTurn.optimisticPending)) {
     return
   }
 

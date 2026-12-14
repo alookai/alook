@@ -66,7 +66,7 @@ import {
   API_GITHUB_OIDC_REPOSITORY_OWNER,
   clearGitHubOidcJwksCache,
 } from "../services/github-oidc"
-import { API_RELEASE_MANIFEST_KV_KEY } from "../services/release-manifest"
+import { RELEASE_MANIFEST_KV_KEY as API_RELEASE_MANIFEST_KV_KEY } from "@alook/shared/release-manifest"
 
 const SECRET = "misc-routes-test-secret"
 

@@ -448,7 +448,7 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
             avatar: (
               <div
                 data-slot="work-turn-avatar"
-                className="grid size-10 shrink-0 cursor-pointer place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5"
+                className="grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5"
               >
                 <ProviderLogo provider={thread.runtime} className="size-5" />
               </div>
@@ -539,7 +539,7 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
                 data-slot="work-live-avatar"
                 data-loading={isWaitingForContent ? "true" : undefined}
                 className={cn(
-                  "relative grid size-10 shrink-0 cursor-pointer place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5",
+                  "relative grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5",
                   isWaitingForContent && "alook-work-avatar-loading",
                 )}
               >

@@ -5,7 +5,7 @@ import {
   markdownToDocJson,
   renderDocJsonToHtml,
   stripLeadingMatchingTitleHeading,
-} from "../doc/doc-markdown"
+} from "@alook/shared/doc-markdown"
 import { tid } from "../testids"
 
 const ALOOK_HOME_URL = "https://alook.ai"

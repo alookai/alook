@@ -20,15 +20,20 @@ import {
   type Page,
   type SendResponse,
 } from "../server/contract.js";
-import { buildCloneSystemPrompt, formatLocalUnreadPrompt } from "./prompt.js";
+import { formatLocalUnreadPrompt } from "./prompt.js";
 import {
-  armEntryIdleTimer,
-  clearEntryTimers,
   flushCloneEntry,
-  handleCloneSessionEvent,
   type ActiveCloneEntry,
   type CloneEventHost,
 } from "./runtime-events.js";
+import {
+  armCloneGcTimer,
+  expireInactiveAgentClones,
+  launchCloneSession,
+  teardownCloneEntry,
+  type CloneLifecycleHost,
+  type InFlightCloneStart,
+} from "./runtime-lifecycle.js";
 import {
   LocalClonesError,
   LocalClonesStore,
@@ -42,8 +47,6 @@ import {
   cleanupCloneWorkspace,
   cloneAgentWorkspaceDir,
   cloneWorkspaceDir,
-  isResetRequiredError,
-  prepareCloneWorkspace,
   pruneOrphanCloneWorkspaces,
   type CloneActivityChangeEvent,
   type CloneManagedSession,
@@ -110,17 +113,9 @@ const DEFAULT_CLONE_IDLE_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_CLONE_INACTIVITY_DELETE_MS = 6 * 60 * 60_000;
 const DEFAULT_CLONE_MAX_LIFETIME_MS = 72 * 60 * 60_000;
 const DEFAULT_CLONE_STUCK_TURN_TIMEOUT_MS = 10 * 60_000;
-const MAX_TIMEOUT_MS = 2_147_483_647;
 
 function entryKey(agentId: string, handle: string): string {
   return `${agentId}::${normalizeHandle(handle).toLowerCase()}`;
-}
-
-interface InFlightCloneStart {
-  cancelled: boolean;
-  pendingWake: boolean;
-  rewakeAfterCancel: boolean;
-  done: Promise<void>;
 }
 
 export class LocalCloneRuntime {
@@ -139,6 +134,7 @@ export class LocalCloneRuntime {
   private readonly maxLifetimeMs: number;
   private readonly stuckTurnTimeoutMs: number;
   private readonly eventHost: CloneEventHost;
+  private readonly lifecycleHost: CloneLifecycleHost;
   private closing = false;
 
   constructor(private readonly opts: LocalCloneRuntimeOptions) {
@@ -183,6 +179,31 @@ export class LocalCloneRuntime {
       onCloneTokenUsage: opts.onCloneTokenUsage,
       onCloneProviderQuota: opts.onCloneProviderQuota,
       onError: opts.onError,
+    };
+    this.lifecycleHost = {
+      store: this.store,
+      broker: opts.broker,
+      workspaceRootDir: this.workspaceRootDir,
+      entries: this.entries,
+      inFlightStarts: this.inFlightStarts,
+      inFlightHibernations: this.inFlightHibernations,
+      inFlightStops: this.inFlightStops,
+      gcTimers: this.gcTimers,
+      clearEpochs: this.clearEpochs,
+      inactivityDeleteMs: this.inactivityDeleteMs,
+      maxLifetimeMs: this.maxLifetimeMs,
+      eventHost: this.eventHost,
+      isClosing: () => this.closing,
+      entryKey,
+      resolveMainAgent: (agentId) => this.opts.resolveMainAgent(agentId),
+      openSession: (input) => this.opts.openSession(input),
+      onCloneActivityChange: opts.onCloneActivityChange,
+      onClonesChanged: opts.onClonesChanged,
+      onError: opts.onError,
+      clearGcTimer: (key) => this.clearGcTimer(key),
+      wakeMainBot: (agentId, mainHandle) => this.wakeMainBot(agentId, mainHandle),
+      wakeClone: (agentId, cloneHandle) => this.wakeClone(agentId, cloneHandle),
+      deleteClone: (agentId, handleRaw) => this.deleteClone(agentId, handleRaw),
     };
   }
 
@@ -297,214 +318,6 @@ export class LocalCloneRuntime {
     }
   }
 
-  private async launchCloneSession(params: {
-    agentId: string;
-    record: LocalCloneRecord;
-    isCreate: boolean;
-    initialPendingWake: boolean;
-  }): Promise<void> {
-    const { agentId, isCreate, initialPendingWake } = params;
-    let record = params.record;
-    const key = entryKey(agentId, record.handle);
-    this.clearGcTimer(key);
-    const startEpoch = this.clearEpochs.get(agentId) ?? 0;
-    let voucher: VoucherRegistration | null = null;
-    let ephemeralWorkDir: string | null = null;
-
-    let resolveDone!: () => void;
-    const inFlight: InFlightCloneStart = {
-      cancelled: false,
-      pendingWake: initialPendingWake,
-      rewakeAfterCancel: false,
-      done: new Promise<void>((r) => { resolveDone = r; }),
-    };
-    this.inFlightStarts.set(key, inFlight);
-
-    try {
-      if (!isCreate) {
-        while (this.inFlightHibernations.has(key)) {
-          await this.inFlightHibernations.get(key)!.catch(() => {});
-        }
-        if (inFlight.cancelled || this.closing || (this.clearEpochs.get(agentId) ?? 0) !== startEpoch) return;
-        const latestRecord = this.store.getClone(agentId, record.handle);
-        if (!latestRecord) return;
-        record = latestRecord;
-      }
-
-      const main = this.opts.resolveMainAgent(agentId);
-      if (!main) {
-        if (isCreate) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
-        return;
-      }
-
-      const standingPrompt = buildCloneSystemPrompt({
-        cloneHandle: record.handle,
-        parentHandle: main.handle,
-        purpose: record.purpose,
-        hostConfig: {
-          ...main.hostConfig,
-          agentHandle: `@${record.handle}`,
-        },
-      });
-
-      let resumeSessionId = !isCreate ? record.externalSessionId : undefined;
-      if (resumeSessionId && main.backendId && record.backendId !== main.backendId) {
-        this.store.setCloneExternalSessionId(agentId, record.handle, null);
-        record = this.store.getClone(agentId, record.handle)
-          ?? { ...record, externalSessionId: undefined, backendId: undefined };
-        resumeSessionId = undefined;
-      }
-
-      let session!: CloneManagedSession;
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        voucher = this.opts.broker.mintClone(agentId, record.handle, main.runnerKey, main.capabilities);
-        ephemeralWorkDir = prepareCloneWorkspace(
-          this.workspaceRootDir,
-          agentId,
-          record.handle,
-          main.workingDirectory,
-        );
-        try {
-          session = await this.opts.openSession({
-            agentId,
-            clone: record,
-            voucher,
-            parentHandle: main.handle,
-            workingDirectory: ephemeralWorkDir,
-            standingPrompt,
-            ...(resumeSessionId ? { resumeSessionId } : {}),
-          });
-          break;
-        } catch (openErr) {
-          if (voucher) { this.opts.broker.revoke(voucher.voucher); voucher = null; }
-          if (isCreate) {
-            cleanupCloneWorkspace(ephemeralWorkDir);
-          }
-          ephemeralWorkDir = null;
-          if (
-            !isCreate
-            && attempt === 0
-            && resumeSessionId
-            && !inFlight.cancelled
-            && !this.closing
-            && (this.clearEpochs.get(agentId) ?? 0) === startEpoch
-            && isResetRequiredError(openErr)
-          ) {
-            this.store.setCloneExternalSessionId(agentId, record.handle, null);
-            record = this.store.getClone(agentId, record.handle)
-              ?? { ...record, externalSessionId: undefined, backendId: undefined };
-            resumeSessionId = undefined;
-            continue;
-          }
-          throw openErr;
-        }
-      }
-
-      if (
-        inFlight.cancelled
-        || this.closing
-        || (this.clearEpochs.get(agentId) ?? 0) !== startEpoch
-        || !this.store.getClone(agentId, record.handle)
-      ) {
-        await session.close().catch(() => {});
-        if (isCreate) {
-          throw new LocalClonesError(409, "clone_cancelled", `local clone ${record.handle} was cancelled`);
-        }
-        if (voucher) { this.opts.broker.revoke(voucher.voucher); voucher = null; }
-        if (!this.closing && !this.store.getClone(agentId, record.handle)) {
-          cleanupCloneWorkspace(ephemeralWorkDir);
-        }
-        ephemeralWorkDir = null;
-        return;
-      }
-
-      const entry: ActiveCloneEntry = {
-        agentId,
-        handle: record.handle,
-        voucher: voucher!.voucher,
-        session,
-        backendId: session.backendId ?? null,
-        configuredModel: session.configuredModel ?? null,
-        observedModel: null,
-        ephemeralWorkDir: ephemeralWorkDir!,
-        resumedFromSessionId: resumeSessionId ?? null,
-        sessionEstablished: false,
-        unsubscribe: () => {},
-        busy: false,
-        workingReported: false,
-        workingSince: null,
-        turnStartedForCurrentSend: false,
-        dirty: false,
-        stopping: false,
-        flushGen: 0,
-        consecutiveSendFailures: 0,
-        retryTimer: null,
-        idleTimer: null,
-        stuckTurnTimer: null,
-        pendingCommit: null,
-      };
-      this.entries.set(key, entry);
-      if (this.inFlightStarts.get(key) === inFlight) this.inFlightStarts.delete(key);
-      entry.unsubscribe = session.onEvent((event) => handleCloneSessionEvent(this.eventHost, entry, event));
-      armEntryIdleTimer(this.eventHost, entry);
-
-      if (inFlight.pendingWake) {
-        this.wakeClone(agentId, record.handle);
-      } else {
-        this.armGcTimer(agentId, record.handle);
-      }
-    } catch (err) {
-      if (voucher && this.entries.get(key)?.voucher === voucher.voucher) this.entries.delete(key);
-      if (voucher) this.opts.broker.revoke(voucher.voucher);
-      if (isCreate) {
-        this.store.deleteClone(agentId, record.handle);
-        cleanupCloneWorkspace(ephemeralWorkDir);
-        throw err;
-      }
-      if (!this.closing && !this.store.getClone(agentId, record.handle)) {
-        cleanupCloneWorkspace(ephemeralWorkDir);
-      }
-      this.opts.onError?.(agentId, record.handle, err);
-      if (
-        !inFlight.cancelled
-        && !this.closing
-        && (this.clearEpochs.get(agentId) ?? 0) === startEpoch
-        && this.store.getClone(agentId, record.handle)
-      ) {
-        const main = this.opts.resolveMainAgent(agentId);
-        if (main) {
-          const msg = err instanceof Error ? err.message : String(err);
-          this.store.appendSystemNotice(
-            agentId,
-            main.handle,
-            null,
-            `Local clone @${record.handle} failed to resume (${msg}).`,
-          );
-          this.wakeMainBot(agentId, main.handle);
-        }
-      }
-    } finally {
-      if (this.inFlightStarts.get(key) === inFlight) this.inFlightStarts.delete(key);
-      resolveDone();
-      const shouldRewake = inFlight.rewakeAfterCancel
-        && !this.closing
-        && !this.entries.has(key)
-        && !this.inFlightStarts.has(key)
-        && Boolean(this.store.getClone(agentId, record.handle));
-      if (shouldRewake) {
-        this.wakeClone(agentId, record.handle);
-      } else if (
-        !this.closing
-        && !this.entries.has(key)
-        && !this.inFlightStarts.has(key)
-        && !this.inFlightHibernations.has(key)
-        && this.store.getClone(agentId, record.handle)
-      ) {
-        this.armGcTimer(agentId, record.handle);
-      }
-    }
-  }
-
   async createClone(agentId: string, purpose: string): Promise<{
     handle: string;
     purpose: string;
@@ -518,7 +331,7 @@ export class LocalCloneRuntime {
 
     this.expireInactiveClones(agentId);
     const record = this.store.createClone(agentId, main.handle, purpose);
-    await this.launchCloneSession({ agentId, record, isCreate: true, initialPendingWake: false });
+    await launchCloneSession(this.lifecycleHost, { agentId, record, isCreate: true, initialPendingWake: false });
     this.opts.onClonesChanged?.(agentId);
     return {
       handle: record.handle,
@@ -790,7 +603,7 @@ export class LocalCloneRuntime {
         void this.deleteClone(agentId, persisted.handle).catch(() => {});
         return;
       }
-      void this.launchCloneSession({
+      void launchCloneSession(this.lifecycleHost, {
         agentId,
         record: persisted,
         isCreate: false,
@@ -824,89 +637,15 @@ export class LocalCloneRuntime {
   }
 
   private stopEntry(entry: ActiveCloneEntry): Promise<void> {
-    return this.teardownEntry(entry, { deleteFromStore: true });
+    return teardownCloneEntry(this.lifecycleHost, entry, { deleteFromStore: true });
   }
 
   private hibernateEntry(entry: ActiveCloneEntry): Promise<void> {
-    return this.teardownEntry(entry, { deleteFromStore: false });
-  }
-
-  private teardownEntry(entry: ActiveCloneEntry, opts: { deleteFromStore: boolean }): Promise<void> {
-    const key = entryKey(entry.agentId, entry.handle);
-    const wasReportedWorking = entry.workingReported;
-    entry.stopping = true;
-    entry.busy = false;
-    entry.workingReported = false;
-    entry.workingSince = null;
-    entry.flushGen += 1;
-    entry.pendingCommit = null;
-    clearEntryTimers(entry);
-    if (this.entries.get(key) === entry) this.entries.delete(key);
-    if (opts.deleteFromStore) {
-      this.store.deleteClone(entry.agentId, entry.handle);
-      this.opts.broker.revokeClone(entry.agentId, entry.handle);
-    } else {
-      this.store.setCloneStatus(entry.agentId, entry.handle, "idle");
-      this.opts.broker.revoke(entry.voucher);
-    }
-    if (wasReportedWorking) {
-      this.opts.onCloneActivityChange?.(
-        {
-          agentId: entry.agentId,
-          cloneHandle: entry.handle,
-          cloneKey: `clone:${entry.agentId}:${entry.handle}`,
-          ...(entry.backendId ? { backendId: entry.backendId } : {}),
-        },
-        false,
-      );
-    } else if (!opts.deleteFromStore && !this.closing) {
-      this.opts.onClonesChanged?.(entry.agentId);
-    }
-    const stopPromise: Promise<void> = Promise.resolve().then(async () => {
-      try {
-        await entry.session.close();
-      } catch {
-        // ignore close errors
-      } finally {
-        try { entry.unsubscribe(); } catch { /* ignore */ }
-        if (opts.deleteFromStore) {
-          const live = this.entries.get(key);
-          if (
-            (!live || live === entry)
-            && !this.inFlightStarts.has(key)
-            && !this.store.getClone(entry.agentId, entry.handle)
-          ) {
-            cleanupCloneWorkspace(entry.ephemeralWorkDir);
-          }
-        } else if (this.inFlightHibernations.get(key) === stopPromise) {
-          this.inFlightHibernations.delete(key);
-          if (!this.closing) this.armGcTimer(entry.agentId, entry.handle);
-        }
-        const set = this.inFlightStops.get(entry.agentId);
-        if (set) {
-          set.delete(stopPromise);
-          if (set.size === 0) this.inFlightStops.delete(entry.agentId);
-        }
-      }
-    });
-    if (!opts.deleteFromStore) {
-      this.inFlightHibernations.set(key, stopPromise);
-    }
-    let agentStops = this.inFlightStops.get(entry.agentId);
-    if (!agentStops) {
-      agentStops = new Set();
-      this.inFlightStops.set(entry.agentId, agentStops);
-    }
-    agentStops.add(stopPromise);
-    return stopPromise;
-  }
-
-  private cloneExpiryAt(clone: LocalCloneRecord): number | null {
-    return computeCloneExpiryAt(clone, this.inactivityDeleteMs, this.maxLifetimeMs);
+    return teardownCloneEntry(this.lifecycleHost, entry, { deleteFromStore: false });
   }
 
   private isCloneExpired(clone: LocalCloneRecord, now = Date.now()): boolean {
-    const expiryAt = this.cloneExpiryAt(clone);
+    const expiryAt = computeCloneExpiryAt(clone, this.inactivityDeleteMs, this.maxLifetimeMs);
     return expiryAt !== null && now >= expiryAt;
   }
 
@@ -937,64 +676,10 @@ export class LocalCloneRuntime {
   }
 
   private armGcTimer(agentId: string, handle: string): void {
-    if (this.closing) return;
-    const key = entryKey(agentId, handle);
-    this.clearGcTimer(key);
-    const entry = this.entries.get(key);
-    if (entry?.busy || this.inFlightStarts.has(key) || this.inFlightHibernations.has(key)) return;
-    const current = this.store.getClone(agentId, handle);
-    if (!current) return;
-    const expiryAt = this.cloneExpiryAt(current);
-    if (expiryAt === null) return;
-    const delayMs = Math.max(0, expiryAt - Date.now());
-    const safeDelayMs = Math.min(delayMs, MAX_TIMEOUT_MS);
-    const timer = setTimeout(() => {
-      this.gcTimers.delete(key);
-      const live = this.entries.get(key);
-      if (this.closing || live?.busy || this.inFlightStarts.has(key) || this.inFlightHibernations.has(key)) {
-        return;
-      }
-      const latest = this.store.getClone(agentId, handle);
-      if (!latest) return;
-      const latestExpiry = this.cloneExpiryAt(latest);
-      if (latestExpiry === null) return;
-      if (latestExpiry - Date.now() > 0) {
-        this.armGcTimer(agentId, latest.handle);
-        return;
-      }
-      void this.deleteClone(agentId, latest.handle).catch(() => {});
-    }, safeDelayMs);
-    timer.unref?.();
-    this.gcTimers.set(key, timer);
+    armCloneGcTimer(this.lifecycleHost, agentId, handle);
   }
 
   private expireInactiveClones(agentId: string): void {
-    if (this.closing || (this.inactivityDeleteMs <= 0 && this.maxLifetimeMs <= 0)) return;
-    const clones = this.store.listClones(agentId);
-    if (clones.length === 0) return;
-    const now = Date.now();
-    let expiredAny = false;
-    for (const clone of clones) {
-      const key = entryKey(agentId, clone.handle);
-      const entry = this.entries.get(key);
-      if (entry?.busy || this.inFlightStarts.has(key) || this.inFlightHibernations.has(key)) continue;
-      const expiryAt = this.cloneExpiryAt(clone);
-      if (expiryAt === null || now < expiryAt) continue;
-      this.clearGcTimer(key);
-      if (entry) {
-        void this.deleteClone(agentId, clone.handle).catch(() => {});
-      } else {
-        this.store.deleteClone(agentId, clone.handle);
-        this.opts.broker.revokeClone(agentId, clone.handle);
-        cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, clone.handle));
-      }
-      expiredAny = true;
-    }
-    if (expiredAny) {
-      if (this.store.listClones(agentId).length === 0) {
-        try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
-      }
-      this.opts.onClonesChanged?.(agentId);
-    }
+    expireInactiveAgentClones(this.lifecycleHost, agentId);
   }
 }

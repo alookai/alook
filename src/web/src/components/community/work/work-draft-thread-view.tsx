@@ -34,11 +34,12 @@ import { clearComposerDraft } from "@/lib/community/messages/composer-draft"
 import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
 import { toastApiError } from "@/lib/api/client"
 import {
+  extractAvailableWorkRuntimeIds,
   getWorkDraftRevision,
   patchWorkDraft,
-  readCachedWorkDraftOptions,
   readCachedWorkRuntimeModel,
   resetWorkDraft,
+  resolveWorkDraftOptions,
   useWorkDraft,
   WORK_DRAFT_CHANNEL_ID,
   workDraftComposerKey,
@@ -111,23 +112,27 @@ export function WorkDraftThreadView({
 
   const machineOnline = resolvedMachine ? isPresenceOnline(resolvedMachine.status) : true
   const resolvedProjectId = project?.id ?? (threadsQuery.data ? null : draft.projectId)
-  const useCachedDefaults = draft.runtime === null
-  const cachedScopeOptions = useCachedDefaults ? readCachedWorkDraftOptions(resolvedProjectId) : null
   const resolvedCwd = project?.cwd ?? (draft.projectId ? null : draft.cwd)
   const resolvedGitBranch = project?.gitBranch ?? (draft.projectId ? null : draft.gitBranch)
-  const resolvedRuntime =
-    draft.runtime
-    ?? cachedScopeOptions?.runtime
-    ?? project?.defaultRuntime
-    ?? pickDefaultWorkRuntime(resolvedMachine)
-  const resolvedModel =
-    useCachedDefaults && cachedScopeOptions
-      ? cachedScopeOptions.model
-      : (draft.model ?? (useCachedDefaults ? (project?.defaultModel ?? null) : null))
-  const resolvedEffort =
-    useCachedDefaults && cachedScopeOptions
-      ? cachedScopeOptions.effort
-      : (draft.effort ?? (useCachedDefaults ? (project?.defaultEffort ?? null) : null))
+  const availableRuntimes = useMemo(
+    () => extractAvailableWorkRuntimeIds(resolvedMachine),
+    [resolvedMachine],
+  )
+  const {
+    runtime: resolvedRuntime,
+    model: resolvedModel,
+    effort: resolvedEffort,
+  } = resolveWorkDraftOptions({
+    projectId: resolvedProjectId,
+    draftRuntime: draft.runtime,
+    draftModel: draft.model,
+    draftEffort: draft.effort,
+    defaultRuntime: project?.defaultRuntime,
+    defaultModel: project?.defaultModel,
+    defaultEffort: project?.defaultEffort,
+    fallbackRuntime: pickDefaultWorkRuntime(resolvedMachine),
+    availableRuntimes,
+  })
 
   const draftThread = useMemo<WorkThreadSummary>(
     () => ({
@@ -171,7 +176,12 @@ export function WorkDraftThreadView({
     (patch: { runtime?: string; model?: string | null; effort?: string | null }) => {
       const normalizedPatch =
         patch.runtime === undefined && draft.runtime === null && resolvedRuntime
-          ? { ...patch, runtime: resolvedRuntime }
+          ? {
+              runtime: resolvedRuntime,
+              model: resolvedModel,
+              effort: resolvedEffort,
+              ...patch,
+            }
           : patch
       patchWorkDraft(normalizedPatch, resolvedProjectId)
       if (resolvedProjectId) {

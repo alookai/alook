@@ -799,7 +799,7 @@
     {
       "file": "scripts/ci/release/sync-release-manifest.test.ts",
       "prefixes": [
-        "src/web/src/lib/release-manifest.ts"
+        "src/shared/src/lib/release-manifest.ts"
       ]
     },
     {
@@ -872,7 +872,7 @@
         "src/web/src/app/api/desktop/update/",
         "src/web/src/lib/native-oauth.ts",
         "src/web/src/lib/worker-runtime.ts",
-        "src/web/src/lib/release-manifest.ts",
+        "src/shared/src/lib/release-manifest.ts",
         "src/web/src/lib/download-catalog-cache.ts",
         "src/web/src/lib/github-releases.ts",
         "src/web/vitest",

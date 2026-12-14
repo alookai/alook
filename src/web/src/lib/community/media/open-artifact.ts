@@ -2,7 +2,7 @@ import { z } from "zod"
 import type { AlookPageEmbed } from "@alook/shared"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import { apiFetch } from "@/lib/api/client"
-import type { DocHeading, DocNode } from "@/lib/community/doc/doc-markdown-ast"
+import type { DocHeading, DocNode } from "@alook/shared/doc-markdown-ast"
 import { ApiError, CommunityResourceError } from "@/lib/errors"
 import { normalizeAllowedOrigin } from "./open-artifact-policy"
 

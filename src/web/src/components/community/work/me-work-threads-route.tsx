@@ -17,7 +17,7 @@ import { COMMUNITY_COLD_ENTRY_FALLBACK, consumeCommunityColdEntryFailure } from 
 import { clearLastWorkThreadId, getLastWorkThreadId, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
 import { useUiHandlers } from "@/stores/community"
 import { AddWorkProjectDialog } from "./add-work-project-dialog"
-import { openWorkDraft, WORK_DRAFT_CHANNEL_ID } from "./work-draft-store"
+import { extractAvailableWorkRuntimeIds, openWorkDraft, WORK_DRAFT_CHANNEL_ID } from "./work-draft-store"
 import { WorkDraftThreadView } from "./work-draft-thread-view"
 import { WorkThreadView } from "./work-thread-view"
 
@@ -111,6 +111,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
       model: input.model ?? null,
       effort: input.effort ?? null,
       hasExplicitDefaults,
+      availableRuntimes: extractAvailableWorkRuntimeIds(targetMachine),
     })
     router.push(workThreadHref(WORK_DRAFT_CHANNEL_ID))
   }, [defaultMachine, machines, router])

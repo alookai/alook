@@ -18,7 +18,7 @@ import {
   extractDocHeadings,
   markdownToDocJson,
   stripLeadingMatchingTitleHeading,
-} from "../services/pages/doc-markdown"
+} from "@alook/shared/doc-markdown"
 import {
   deleteDocFromR2,
   normalizeDocEtag,
@@ -26,9 +26,9 @@ import {
   readDocFromR2,
   resolveDocAccess,
   writeDocToR2,
-} from "../services/pages/doc-storage"
-import { pageCoverKey, readPageCoverBody } from "../services/pages/page-cover"
-import { registerDocAttachment, registerPageArchive } from "../services/pages/page-publish"
+} from "@alook/shared/doc-storage"
+import { pageCoverKey, readPageCoverBody } from "@alook/shared/page-cover"
+import { registerDocAttachment, registerPageArchive } from "@alook/shared/page-publish"
 import {
   buildPublicShareUrl,
   fetchPageHost,
@@ -37,7 +37,7 @@ import {
   pageHostOrigin,
   pageServiceAuthorized,
   syncPageHostPublicShare,
-} from "../services/pages/page-viewer"
+} from "@alook/shared/page-viewer"
 import { checkRateLimit } from "../services/rate-limit"
 import type { ApiBotActor, ApiCommunityActor, AppEnv } from "../types"
 

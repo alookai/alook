@@ -1,6 +1,6 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import type { DownloadCatalog } from "./download-catalog"
-import { readReleaseManifestFromKv } from "./release-manifest"
+import { readReleaseManifestFromKv } from "@alook/shared/release-manifest"
 
 export async function readCachedDownloadCatalog(): Promise<DownloadCatalog> {
   let kv: KVNamespace | undefined

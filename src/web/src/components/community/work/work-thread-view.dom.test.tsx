@@ -197,6 +197,20 @@ const RealComposerControllerHarness = forwardRef<
   return (
     <div data-testid="mock-composer" data-channel={channel} data-placeholder={placeholder}>
       <EditorContent editor={ctrl.editor} />
+      <input
+        type="file"
+        multiple
+        data-testid="real-composer-file-input"
+        ref={ctrl.fileInputRef}
+        onChange={ctrl.onFileSelect}
+      />
+      <div data-testid="real-composer-attachments">
+        {ctrl.pendingFiles.map((file) => (
+          <span key={file.draftId ?? file.file.name} data-testid={`real-composer-attachment-${file.file.name}`}>
+            {file.file.name}
+          </span>
+        ))}
+      </div>
       <button type="button" data-testid="real-composer-send" onClick={ctrl.onSend}>Send</button>
     </div>
   )
@@ -1656,7 +1670,7 @@ describe("WorkThreadView (Route B)", () => {
     const inFlightRemoveBtn = view.getByRole("button", { name: /Remove queued prompt/i })
     expect(inFlightRemoveBtn).toBeDisabled()
 
-    // Server confirms queued prompt -> optimistic entry cleanly swapped out with zero duplicate
+    // Server confirms queued prompt via WS BEFORE sendTurn HTTP resolves -> deduplicated immediately with zero duplicate
     mocks.threads = [
       runningThread({
         status: "running",
@@ -1665,6 +1679,9 @@ describe("WorkThreadView (Route B)", () => {
       }),
     ]
     view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("work-queued-toggle")).toHaveTextContent(/Queued.*1/)
+    expect(view.getAllByText("Queued follow-up 1")).toHaveLength(1)
+
     await act(async () => {
       resolveQueue({ mode: "queue" })
       await Promise.resolve()
@@ -1692,5 +1709,73 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.getByTestId("work-queued-toggle")).toHaveTextContent(/Queued.*1/)
     expect(view.getByTestId("work-footer-trays-viewport")).not.toHaveTextContent("Queued follow-up 2")
     expect(mocks.latestComposerController!.editor!.getText()).toBe("Queued follow-up 2")
+  })
+
+  it("P1-2: restores attachments (with text and attachment-only) back into empty composer when uploadFile or sendTurn rejects", async () => {
+    mocks.useRealComposerController = true
+    mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
+
+    let rejectUpload!: (err: Error) => void
+    mocks.uploadFile.mockImplementationOnce(() => new Promise((_, reject) => { rejectUpload = reject }))
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
+
+    const logFile = new File(["stack trace line 1"], "trace.log", { type: "text/plain" })
+    const fileInput = view.getByTestId("real-composer-file-input")
+
+    // 1. Attachment + text prompt where uploadFile rejects -> restores BOTH text and original File
+    act(() => {
+      mocks.latestComposerController!.editor!.commands.setContent("Inspect this log")
+    })
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [logFile] } })
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(view.getByTestId("real-composer-attachment-trace.log")).toBeInTheDocument()
+      expect(mocks.latestComposerController!.pendingFiles[0]?.preparing).not.toBe(true)
+    })
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId("real-composer-send"))
+      await Promise.resolve()
+    })
+    // Cleared immediately at 0ms
+    expect(mocks.latestComposerController!.editor!.getText()).toBe("")
+    expect(view.queryByTestId("real-composer-attachment-trace.log")).toBeNull()
+
+    await act(async () => {
+      rejectUpload(new Error("R2 upload failed"))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(mocks.latestComposerController!.editor!.getText()).toBe("Inspect this log")
+    expect(view.getByTestId("real-composer-attachment-trace.log")).toBeInTheDocument()
+    expect(mocks.latestComposerController!.pendingFiles[0]?.file).toBe(logFile)
+
+    // 2. Attachment-only prompt (empty text) where sendTurn rejects -> restores attachment cleanly
+    act(() => {
+      mocks.latestComposerController!.editor!.commands.clearContent()
+    })
+    mocks.uploadFile.mockResolvedValueOnce({ id: "att_ok_1" })
+    let rejectSend!: (err: Error) => void
+    mocks.sendTurn.mockImplementationOnce(() => new Promise((_, reject) => { rejectSend = reject }))
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId("real-composer-send"))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(view.queryByTestId("real-composer-attachment-trace.log")).toBeNull()
+
+    await act(async () => {
+      rejectSend(new Error("Daemon unreachable"))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(mocks.latestComposerController!.editor!.getText()).toBe("")
+    expect(view.getByTestId("real-composer-attachment-trace.log")).toBeInTheDocument()
+    expect(mocks.latestComposerController!.pendingFiles[0]?.file).toBe(logFile)
   })
 })

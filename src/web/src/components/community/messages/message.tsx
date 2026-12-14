@@ -514,7 +514,7 @@ function useMessageRowView({
             ) : m.workTurn ? (
               <div
                 data-slot="work-turn-avatar"
-                className={`grid shrink-0 cursor-pointer place-items-center self-start bg-secondary text-foreground transition-transform active:translate-y-0.5 ${avatarSize <= 32 ? "size-8 rounded-lg" : "size-10 rounded-xl"}`}
+                className={`grid shrink-0 place-items-center self-start bg-secondary text-foreground transition-transform active:translate-y-0.5 ${avatarSize <= 32 ? "size-8 rounded-lg" : "size-10 rounded-xl"}`}
               >
                 <ProviderLogo provider={m.workTurn.runtime} className={avatarSize <= 32 ? "size-4" : "size-5"} />
               </div>
