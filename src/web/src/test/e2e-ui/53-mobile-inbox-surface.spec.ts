@@ -247,7 +247,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     const wsBefore = ws.frames.length
 
     const inboxTrigger = bob.page.getByTestId(tid.inboxTrigger)
-    const inboxIcon = inboxTrigger.locator("svg")
+    const inboxIcon = inboxTrigger.locator("svg").first()
     await expect(inboxTrigger).toHaveAttribute("aria-label", "Open Inbox, 1 unread")
     await expect(inboxTrigger).toHaveAttribute("aria-pressed", "false")
     await expect(inboxIcon).toHaveAttribute("fill", "none")
@@ -255,20 +255,19 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     const readTriggerSurfaceStyle = () => inboxTrigger.evaluate((element) => {
       const style = getComputedStyle(element)
       return {
-        backgroundColor: getComputedStyle(element, "::before").backgroundColor,
+        backgroundColor: style.backgroundColor,
         color: style.color,
-        borderWidth: style.borderWidth,
+        borderTopWidth: style.borderTopWidth,
       }
     })
     const readTriggerFocusRing = () => inboxTrigger.evaluate((element) => (
       getComputedStyle(element).boxShadow
     ))
-    await expect(inboxTrigger).toHaveAttribute("data-variant", "unread")
+    await expect(inboxTrigger).toHaveAttribute("data-inbox-dock-state", "unread")
     await waitForElementMotion(inboxTrigger)
     const closedTriggerSurfaceStyle = await readTriggerSurfaceStyle()
     const closedTriggerFocusRing = await readTriggerFocusRing()
-    expect(closedTriggerSurfaceStyle.borderWidth).toBe("0px")
-    expect(closedTriggerFocusRing).not.toBe("none")
+    expect(closedTriggerSurfaceStyle.borderTopWidth).toBe("1px")
     await inboxTrigger.click()
     await bob.page.mouse.move(0, 0)
     const mobileSurface = bob.page.getByTestId(tid.userBarExtension)
@@ -276,7 +275,8 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await expect(mobileSurface).toHaveAttribute("role", "dialog")
     await expect(mobileSurface).not.toHaveAttribute("aria-modal", "true")
     await expect(inboxTrigger).toHaveAttribute("aria-expanded", "true")
-    await expect(inboxTrigger).toHaveAttribute("data-variant", "ghost")
+    await expect(inboxTrigger).toHaveAttribute("data-inbox-dock-state", "open")
+    await expect(inboxTrigger).toHaveAttribute("data-inbox-open", "true")
     await expect(inboxTrigger).toHaveAttribute("aria-controls", await mobileSurface.getAttribute("id") ?? "")
     await expect(inboxTrigger).toHaveAttribute("aria-label", "Close Inbox")
     await expect(inboxTrigger).toHaveAttribute("aria-pressed", "true")
@@ -286,14 +286,12 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       const openStyle = await readTriggerSurfaceStyle()
       return {
         backgroundChanged: openStyle.backgroundColor !== closedTriggerSurfaceStyle.backgroundColor,
-        foregroundChanged: openStyle.color !== closedTriggerSurfaceStyle.color,
-        borderWidth: openStyle.borderWidth,
+        borderTopWidth: openStyle.borderTopWidth,
         boxShadow: await readTriggerFocusRing(),
       }
     }).toEqual({
       backgroundChanged: true,
-      foregroundChanged: true,
-      borderWidth: "0px",
+      borderTopWidth: "1px",
       boxShadow: "none",
     })
     await expect(bob.page.getByRole("button", { name: "Close Inbox" })).toHaveCount(1)
@@ -405,7 +403,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await bob.page.mouse.click(outsidePoint.x, outsidePoint.y)
     await expect(bob.page.getByTestId(tid.userBarExtension)).toHaveCount(0)
     await expect(inboxTrigger).toBeFocused()
-    await expect(inboxTrigger).toHaveAttribute("data-variant", "unread")
+    await expect(inboxTrigger).toHaveAttribute("data-inbox-dock-state", "unread")
     await expect(inboxTrigger).toHaveAttribute("aria-label", "Open Inbox, 1 unread")
     await expect(inboxTrigger).toHaveAttribute("aria-pressed", "false")
     await expect(inboxIcon).toHaveAttribute("fill", "none")
@@ -423,7 +421,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await bob.page.mouse.move(0, 0)
     await expect(bob.page.getByTestId(tid.userBarExtension)).toHaveCount(0)
     await expect(inboxTrigger).toBeFocused()
-    await expect(inboxTrigger).toHaveAttribute("data-variant", "unread")
+    await expect(inboxTrigger).toHaveAttribute("data-inbox-dock-state", "unread")
     await expect(inboxIcon).toHaveAttribute("fill", "none")
     await expect(inboxIcon).not.toHaveClass(/fill-current/)
     await expect.poll(readTriggerSurfaceStyle).toEqual(closedTriggerSurfaceStyle)
@@ -434,7 +432,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await bob.page.keyboard.press("Escape")
     await expect(bob.page.getByTestId(tid.userBarExtension)).toHaveCount(0)
     await expect(inboxTrigger).toBeFocused()
-    await expect(inboxTrigger).toHaveAttribute("data-variant", "unread")
+    await expect(inboxTrigger).toHaveAttribute("data-inbox-dock-state", "unread")
     await expect.poll(() => inboxTrigger.evaluate((element) => element.matches(":focus-visible"))).toBe(true)
     await expect.poll(readTriggerFocusRing).toContain("0px 0px 0px 2px")
     await expect.poll(readTriggerFocusRing).not.toBe(closedTriggerFocusRing)
@@ -937,17 +935,21 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await expect.poll(async () => {
       return card.evaluate((el, userBarId) => {
         const bounds = document.querySelector<HTMLElement>('[data-slot="app-safe-bounds"]')!.getBoundingClientRect()
-        const userBar = document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-user-bar-base"]`)!.getBoundingClientRect()
+        const dockTopEl = document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-inbox-bar"]`)
+          ?? document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-user-bar-base"]`)!
+        const dockTop = dockTopEl.getBoundingClientRect().top
         const c = el.getBoundingClientRect()
         return bounds.bottom === 649
           && c.top >= 10 - 1
-          && c.bottom >= userBar.top - 24
-          && c.bottom <= userBar.top + 0.01
+          && c.bottom >= dockTop - 24
+          && c.bottom <= dockTop + 0.01
       }, tid.userBar)
     }).toBe(true)
     await waitForElementMotion(card)
     const restored = await card.evaluate((el, userBarId) => {
-      const userBar = document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-user-bar-base"]`)!.getBoundingClientRect()
+      const dockTopEl = document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-inbox-bar"]`)
+        ?? document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-user-bar-base"]`)!
+      const userBar = dockTopEl.getBoundingClientRect()
       const c = el.getBoundingClientRect()
       return {
         card: { left: c.left, top: c.top, bottom: c.bottom, height: c.height },

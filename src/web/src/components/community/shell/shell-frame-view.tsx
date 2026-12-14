@@ -15,6 +15,7 @@ import { ServerRail } from "./rail/server-rail"
 import { OfflineMachineRailAlert } from "./rail/offline-machine-rail-alert"
 import { UserBar } from "./user-bar/user-bar"
 import { InboxPopover } from "./inbox/community-inbox-popover"
+import { InboxDockTrigger } from "./inbox/inbox-dock-trigger"
 import { ShellFrameOverlays } from "./shell-frame-overlays"
 import { CommunityShellLayout } from "./community-shell-layout"
 import { DmSidebarSlot } from "./dm-sidebar-slot"
@@ -27,10 +28,9 @@ import type { useShellRailController } from "./rail/use-shell-rail-controller"
 import type { useShellProfileController } from "./user-bar/use-shell-profile-controller"
 import type { useShellInboxController } from "./inbox/use-shell-inbox-controller"
 import type { useShellDaemonUpdateController } from "./user-bar/use-shell-daemon-update-controller"
-import type { useShellPinnedDmsController } from "./user-bar/use-shell-pinned-dms-controller"
 import type { UserBarExtensionState } from "./user-bar/user-bar-extension-state"
 import { userBarUpdateBadgePhase } from "./user-bar/user-bar-extension-state"
-import { userBarClearanceHeight, type UserBarPinnedDmDockMode } from "./shell-frame-geometry"
+import { COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT } from "./shell-frame-geometry"
 import type { OpenProfile } from "../social/profile-types"
 import { useRunningOwnedBots } from "@/hooks/community/use-running-owned-bots"
 import { ProfileRunningBotsCard } from "@/components/community/social/profile-running-bots-card"
@@ -149,7 +149,6 @@ type Props = Pick<ShellFrameProps, "sidebar" | "children" | "extraDialogs"> & {
   inboxOpening: boolean
   userBarExtension: UserBarExtensionState
   daemonUpdate: ReturnType<typeof useShellDaemonUpdateController>
-  pinnedDms?: ReturnType<typeof useShellPinnedDmsController>
   onUserBarInboxOpenChange: (open: boolean) => void
   onUserBarOpenProfile: OpenProfile
   onUserBarOpenUpdate: () => void
@@ -170,7 +169,6 @@ export function ShellFrameView({
   inboxOpening,
   userBarExtension,
   daemonUpdate,
-  pinnedDms,
   onUserBarInboxOpenChange,
   onUserBarOpenProfile,
   onUserBarOpenUpdate,
@@ -238,8 +236,31 @@ export function ShellFrameView({
   const { runningBots } = useRunningOwnedBots()
   const inboxActive = userBarExtension.active === "inbox"
   const inboxElement = useMemo(() => (
-    inboxActive ? <InboxPopover {...inbox.popoverProps} surface="extension" showBackdrop={breakpoint !== "desktop"} /> : null
+    inboxActive
+      ? <InboxPopover {...inbox.popoverProps} surface="extension" showBackdrop={breakpoint !== "desktop"} showHeaderTitle={false} />
+      : null
   ), [breakpoint, inboxActive, inbox.popoverProps])
+  const inboxBarElement = useMemo(() => (
+    <InboxDockTrigger
+      breakpoint={breakpoint}
+      hasUnread={inbox.hasUnread}
+      unreadCount={inbox.unreadCount}
+      unreadCountPartial={inbox.unreadCountPartial}
+      todoCount={inbox.todoCount}
+      open={inboxActive}
+      opening={inboxOpening}
+      onOpenChange={onUserBarInboxOpenChange}
+    />
+  ), [
+    breakpoint,
+    inbox.hasUnread,
+    inbox.todoCount,
+    inbox.unreadCount,
+    inbox.unreadCountPartial,
+    inboxActive,
+    inboxOpening,
+    onUserBarInboxOpenChange,
+  ])
   const user = useMemo(() => ({
     id: profile.currentUser.id,
     name: profile.currentUser.name,
@@ -318,21 +339,7 @@ export function ShellFrameView({
     profileElement,
     userBarExtension,
   ])
-  const pinnedDockMode: UserBarPinnedDmDockMode =
-    pinnedDms && pinnedDms.items.length > 0
-      ? pinnedDms.snapState
-      : "hidden"
-  const userBarClearancePx = userBarClearanceHeight(pinnedDockMode)
-  const userBarPinnedDmsProp = useMemo(() => (
-    pinnedDms
-      ? {
-          items: pinnedDms.items,
-          snapState: pinnedDms.snapState,
-          onSnapStateChange: pinnedDms.setSnapState,
-          onPickDm: pinnedDms.onPickDm,
-        }
-      : undefined
-  ), [pinnedDms])
+  const userBarClearancePx = COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT
 
   const main = useMemo(() => {
     const content = mainKind === "dm-route" ? (
@@ -398,15 +405,12 @@ export function ShellFrameView({
           user={user}
           onOpenProfile={onUserBarOpenProfile}
           onEditProfile={profile.openUserSettings}
-          inbox={inboxElement ?? true}
-          hasUnread={inbox.hasUnread}
-          unreadCount={inbox.unreadCount}
-          unreadCountPartial={inbox.unreadCountPartial}
+          inboxBar={inboxBarElement}
+          hasUnread={false}
           inboxOpen={inboxActive}
           inboxOpening={inboxOpening}
           onInboxOpenChange={onUserBarInboxOpenChange}
           extension={userBarExtensionProp}
-          pinnedDms={userBarPinnedDmsProp}
         />
       )}
       overlays={!isInitial && (

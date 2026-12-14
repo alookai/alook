@@ -549,7 +549,10 @@ function useMessageRowView({
             {!m.grouped && (!hideAuthorName || Boolean(m.createdAt)) && (() => {
               const workTurnMeta = m.workTurn ? formatWorkTurnMetadata(m.workTurn.model, m.workTurn.effort) : null
               return (
-                <div className={`relative flex min-w-0 items-baseline gap-2${selectable ? " pr-6" : ""}`}>
+                <div
+                  data-slot={m.workTurn ? "work-turn-header" : undefined}
+                  className={`relative flex min-w-0 ${m.workTurn ? "h-6 items-center" : "items-baseline"} gap-2${selectable ? " pr-6" : ""}`}
+                >
                   <MessageAuthorLine
                     authorName={m.workTurn ? compactRuntimeLabel(m.workTurn.runtime) : authorName}
                     hideAuthor={hideAuthorName}

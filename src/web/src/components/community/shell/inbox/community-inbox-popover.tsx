@@ -1,6 +1,6 @@
 
 import { CheckCheck } from "lucide-react"
-import { AlertCircle, ArrowUpRight, Bookmark, Check, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
+import { ArrowUpRight, Bookmark, Check, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
 import { messagePreviewText, type CommunityChannelResource } from "@alook/shared"
 import { toast } from "sonner"
 import { EntityIcon } from "../../entity-icon"
@@ -16,6 +16,7 @@ import { InboxInlineReply } from "./inbox-inline-reply"
 import { InboxMessagePreview, InboxTodoReferenceRow } from "./inbox-message-preview"
 import { InboxReplyComposer } from "./inbox-reply-composer"
 import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
+import { AttentionLoadError, InboxEmptyCard, InboxPinnedTab } from "./inbox-pinned-tab"
 import { InboxUnreadOverflowIcon, useRetainedInboxCount } from "./inbox-unread-indicator"
 import type { ComposerHandle } from "../../messages/composer/composer"
 import { DecisionCard } from "../../messages/decision-card"
@@ -27,6 +28,7 @@ import type {
   InboxChannelReplyOptions,
   InboxFriendRequest,
   InboxMessageReplyTarget,
+  InboxPinnedDm,
   InboxReplyJumpTarget,
   InboxTodo,
   InboxUnreadMessagesInput,
@@ -67,7 +69,9 @@ import {
 
 const EMPTY_MENTIONS: Mention[] = []
 
-export type InboxTab = "unreads" | "marked"
+export type InboxTab = "unreads" | "pinned" | "marked"
+
+const EMPTY_PINNED_DMS: InboxPinnedDm[] = []
 
 function InboxDeckCountPill({ count }: { count: number }) {
   const displayCount = useRetainedInboxCount(count)
@@ -429,118 +433,6 @@ function UnreadDeckCard({
         </div>
       )}
     </article>
-  )
-}
-
-function InboxEmptyCard({
-  icon: Icon,
-  label,
-  description,
-}: {
-  icon: typeof Inbox
-  label: string
-  description: string
-}) {
-  return (
-    <div data-fanned="false" className={cn(styles.deckRoot, "pointer-events-none relative flex min-h-0 flex-col overflow-visible")}>
-      <div
-        className={cn(
-          "pointer-events-none relative flex min-h-0 flex-col overflow-visible",
-          styles.deckContainer,
-        )}
-      >
-        <div className={cn(styles.deckViewport, "pointer-events-none min-h-0 w-full shrink")}>
-          <div
-            data-slot="inbox-empty-card"
-            className={cn(
-              "pointer-events-auto relative flex h-full w-full flex-col rounded-3xl text-left",
-              styles.deckTailCard,
-              styles.emptyPillReveal,
-            )}
-          >
-            <span
-              className={cn(
-                "flex w-full items-center gap-2.5 px-4 pt-3.5 pb-2",
-                styles.deckTailHeader,
-              )}
-            >
-              <span
-                className={cn(
-                  "font-brand shrink-0 text-xl font-semibold leading-none tracking-tight whitespace-nowrap",
-                  styles.deckTailScript,
-                )}
-              >
-                {label}
-              </span>
-            </span>
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 pb-6 text-center">
-              <Icon aria-hidden="true" strokeWidth={1.5} className="size-10 shrink-0 opacity-60" />
-              <p className="max-w-56 text-sm leading-relaxed text-balance opacity-80">
-                {description}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div className={cn("pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5", styles.deckDotsRow)} />
-    </div>
-  )
-}
-
-function AttentionLoadError({
-  onRetry,
-  retrying = false,
-}: {
-  onRetry?: () => void
-  retrying?: boolean
-}) {
-  return (
-    <div data-fanned="false" className={cn(styles.deckRoot, "pointer-events-none relative flex min-h-0 flex-col overflow-visible")}>
-      <div
-        className={cn(
-          "pointer-events-none relative flex min-h-0 flex-col overflow-visible",
-          styles.deckContainer,
-        )}
-      >
-        <div className={cn(styles.deckViewport, "pointer-events-none min-h-0 w-full shrink")}>
-          <div
-            role="alert"
-            className={cn(
-              "pointer-events-auto flex h-full w-full flex-col rounded-3xl text-left",
-              styles.deckTailCard,
-            )}
-          >
-            <span
-              className={cn(
-                "flex w-full items-center gap-2.5 px-4 pt-3.5 pb-2",
-                styles.deckTailHeader,
-              )}
-            >
-              <span className="font-brand shrink-0 text-xl font-semibold leading-none tracking-tight text-destructive whitespace-nowrap">
-                Couldn&apos;t load Inbox
-              </span>
-            </span>
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 pb-6 text-center">
-              <AlertCircle aria-hidden="true" strokeWidth={1.5} className="size-10 shrink-0 text-destructive/80" />
-              {onRetry && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={retrying}
-                  aria-label={retrying ? "Retrying…" : undefined}
-                  onClick={onRetry}
-                  className="h-8 rounded-full px-3 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
-                >
-                  {retrying ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : "Retry"}
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-      <div className={cn("pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5", styles.deckDotsRow)} />
-    </div>
   )
 }
 
@@ -1644,6 +1536,11 @@ export const InboxPopover = memo(function InboxPopover({
   mentions,
   todos = [],
   todosTruncated = false,
+  pinnedDms = EMPTY_PINNED_DMS,
+  pinnedLoading,
+  pinnedError,
+  pinnedRetrying,
+  onRetryPinned,
   marked,
   markedLoading,
   markedError,
@@ -1664,6 +1561,8 @@ export const InboxPopover = memo(function InboxPopover({
   onOpenChannel,
   onOpenThread,
   onOpenDm,
+  onOpenPinnedDm,
+  onUnpinDm,
   onOpenTodo,
   onSubmitTodo,
   onReplyTodo,
@@ -1672,6 +1571,7 @@ export const InboxPopover = memo(function InboxPopover({
   onOpenMarked,
   onOpenReplyTarget,
   onUnmark,
+  onPinnedTabSelected,
   onMarkedTabSelected,
   onMarkAllRead,
   activeTab,
@@ -1691,6 +1591,7 @@ export const InboxPopover = memo(function InboxPopover({
   channelReadActions,
   surface = "desktop",
   showBackdrop = true,
+  showHeaderTitle = true,
 }: {
   friendRequests?: Array<ActionableFriendRequest<InboxFriendRequest>>
   unreads: UnreadServer[]
@@ -1698,6 +1599,11 @@ export const InboxPopover = memo(function InboxPopover({
   mentions: Mention[]
   todos?: InboxTodo[]
   todosTruncated?: boolean
+  pinnedDms?: InboxPinnedDm[]
+  pinnedLoading?: boolean
+  pinnedError?: boolean
+  pinnedRetrying?: boolean
+  onRetryPinned?: () => void
   marked: Marked[]
   markedLoading?: boolean
   markedError?: boolean
@@ -1722,6 +1628,8 @@ export const InboxPopover = memo(function InboxPopover({
   ) => void
   onOpenThread?: (server: UnreadServer, parent: UnreadChannel, child: UnreadChild) => void
   onOpenDm?: (dm: UnreadDm) => void
+  onOpenPinnedDm?: (dm: InboxPinnedDm) => void
+  onUnpinDm?: (channelId: string) => void
   onOpenTodo?: (todo: InboxTodo) => void
   onSubmitTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
   onReplyTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
@@ -1731,6 +1639,7 @@ export const InboxPopover = memo(function InboxPopover({
   onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
   onUnmark?: (messageId: string) => void
 
+  onPinnedTabSelected?: () => void
   onMarkedTabSelected?: () => void
   onMarkAllRead?: () => void
   activeTab?: InboxTab
@@ -1755,6 +1664,7 @@ export const InboxPopover = memo(function InboxPopover({
   channelReadActions?: ReadonlyMap<string, InboxChannelReadAction>
   surface?: "desktop" | "mobile" | "extension"
   showBackdrop?: boolean
+  showHeaderTitle?: boolean
 }) {
   const channelIds = useMemo(() => {
     const ids = new Set<string>()
@@ -1806,8 +1716,9 @@ export const InboxPopover = memo(function InboxPopover({
   const selectTab = useCallback((tab: InboxTab) => {
     if (activeTab === undefined) setInternalTab(tab)
     onActiveTabChange?.(tab)
+    if (tab === "pinned") onPinnedTabSelected?.()
     if (tab === "marked") onMarkedTabSelected?.()
-  }, [activeTab, onActiveTabChange, onMarkedTabSelected])
+  }, [activeTab, onActiveTabChange, onMarkedTabSelected, onPinnedTabSelected])
   return (
     <Tabs
       value={currentTab}
@@ -1864,6 +1775,19 @@ export const InboxPopover = memo(function InboxPopover({
           onScrollOffsetChange={onScrollOffsetChange ? (scrollTop, cardKey) => onScrollOffsetChange("unreads", scrollTop, cardKey) : undefined}
         />
       </TabsContent>
+      <TabsContent value="pinned" className="pointer-events-none flex min-h-0 w-full flex-col justify-end">
+        <InboxPinnedTab
+          pinnedDms={pinnedDms}
+          loading={pinnedLoading}
+          error={pinnedError}
+          retrying={pinnedRetrying}
+          onRetry={onRetryPinned}
+          onOpenPinnedDm={onOpenPinnedDm}
+          onUnpinDm={onUnpinDm}
+          getScrollOffset={getScrollOffset ? () => getScrollOffset("pinned") : undefined}
+          onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange("pinned", scrollTop) : undefined}
+        />
+      </TabsContent>
       <TabsContent value="marked" className="pointer-events-none flex min-h-0 w-full flex-col justify-end">
         <MarkedTab
           marked={marked}
@@ -1886,16 +1810,22 @@ export const InboxPopover = memo(function InboxPopover({
       </TabsContent>
       <div
         data-slot="inbox-header"
+        data-header-title-hidden={showHeaderTitle ? undefined : "true"}
         className={cn(
-          "pointer-events-auto relative mx-auto flex w-fit max-w-full shrink-0 items-center gap-2.5 rounded-full py-1 pl-3.5 pr-1.5",
+          "pointer-events-auto relative mx-auto flex w-fit max-w-full shrink-0 items-center rounded-full py-1",
+          showHeaderTitle ? "gap-2.5 pl-3.5 pr-1.5" : "gap-1.5 px-1.5",
           styles.inboxHeader,
           styles.floatingPill,
         )}
       >
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Inbox className="size-4 shrink-0 text-muted-foreground" />
-          <h2 className="text-sm font-semibold leading-none tracking-tight text-foreground">Inbox</h2>
-        </div>
+        {showHeaderTitle ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Inbox className="size-4 shrink-0 text-muted-foreground" />
+            <h2 className="text-sm font-semibold leading-none tracking-tight text-foreground">Inbox</h2>
+          </div>
+        ) : (
+          <h2 className="sr-only">Inbox</h2>
+        )}
         <TabsList
           data-testid={tid.inboxTabList}
           variant="default"
@@ -1913,6 +1843,16 @@ export const InboxPopover = memo(function InboxPopover({
               ) : showUnreadDot ? (
                 <span className="size-1.5 rounded-full bg-primary" />
               ) : null}
+            </span>
+          </TabsTrigger>
+          <TabsTrigger value="pinned">
+            <span className="inline-flex items-center gap-1.5">
+              Pinned
+              {pinnedDms.length > 0 && (
+                <TabsCount aria-label={`${pinnedDms.length} pinned ${pinnedDms.length === 1 ? "chat" : "chats"}`}>
+                  {pinnedDms.length}
+                </TabsCount>
+              )}
             </span>
           </TabsTrigger>
           <TabsTrigger value="marked">Marked</TabsTrigger>

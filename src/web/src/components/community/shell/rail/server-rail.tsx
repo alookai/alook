@@ -30,6 +30,7 @@ import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
+import { NumberTicker } from "@/components/ui/number-ticker"
 import { CommunityNavigationLink } from "../community-navigation-link"
 import { serverRootHref, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { SortableServer } from "./sortable-server"
@@ -162,6 +163,8 @@ function ServerRailFrame({
 function ServerRailContent({
   servers,
   homeHref = "/c/me",
+  homeUnread = false,
+  homeUnreadCount = 0,
   threadsHref = workThreadsHref(),
   serverHrefs = {},
   folders,
@@ -184,6 +187,8 @@ function ServerRailContent({
 }: {
   servers: NavigationServer[]
   homeHref?: string
+  homeUnread?: boolean
+  homeUnreadCount?: number
   threadsHref?: string
   serverHrefs?: Readonly<Record<string, string>>
   folders: CommunityFolder[]
@@ -416,25 +421,43 @@ function ServerRailContent({
     hidden: dragSource !== null,
   })
 
+  const homeBadgeCount = Math.max(0, Math.floor(homeUnreadCount))
+  const homeDisplayCount = homeBadgeCount > 99 ? "99+" : String(homeBadgeCount)
+  const homeAriaLabel = homeBadgeCount > 0 ? `Home, ${homeDisplayCount} unread` : "Home"
+  const homeTooltipLabel = homeBadgeCount > 0 ? `Home · ${homeDisplayCount} unread` : "Home"
+
   const home = (
     <Tooltip>
       <TooltipTrigger render={<div data-rail-active-tab-target={isHomeActive ? "home" : undefined} className="group relative flex w-full justify-center" />}>
-        <RailIndicator active={isHomeActive} />
-        <CommunityNavigationLink
-          href={homeHref}
-          active={isHomeActive}
-          data-active={isHomeActive ? "true" : undefined}
-          onActivate={onHome}
-          navigationDisabled={dragSource !== null}
-          aria-label="Home"
-          data-testid={tid.homeButton}
-          className="group/alook grid size-10 shrink-0 place-items-center rounded-[10px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        >
-          <AnimatedAlookLogo className="size-10" characterOnly={characterOnly} />
-        </CommunityNavigationLink>
-        <span aria-hidden="true" data-rail-active-tab-box="" className="pointer-events-none absolute inset-y-0 left-1/2 w-10 -translate-x-1/2" />
+        <RailIndicator active={isHomeActive} unread={homeUnread || homeBadgeCount > 0} testId={tid.homeRailIndicator} />
+        <div data-rail-active-tab-box="" className="relative size-10 shrink-0">
+          <CommunityNavigationLink
+            href={homeHref}
+            active={isHomeActive}
+            data-active={isHomeActive ? "true" : undefined}
+            onActivate={onHome}
+            navigationDisabled={dragSource !== null}
+            aria-label={homeAriaLabel}
+            data-testid={tid.homeButton}
+            className="group/alook grid size-10 shrink-0 place-items-center rounded-[10px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            <AnimatedAlookLogo className="size-10" characterOnly={characterOnly} />
+          </CommunityNavigationLink>
+          {homeBadgeCount > 0 && (
+            <span
+              data-testid={tid.homeRailUnreadBadge}
+              aria-hidden="true"
+              className={[
+                "pointer-events-none absolute -bottom-1 -right-1 z-2 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-[11px] font-bold leading-none text-primary-foreground ring-2",
+                isHomeActive ? "ring-(--shell-active-sidebar-bg,var(--sidebar))" : "ring-(--app-frame)",
+              ].join(" ")}
+            >
+              {homeBadgeCount > 99 ? "99+" : <NumberTicker value={homeBadgeCount} />}
+            </span>
+          )}
+        </div>
       </TooltipTrigger>
-      <TooltipContent side="right" sideOffset={8}>Home</TooltipContent>
+      <TooltipContent side="right" sideOffset={8}>{homeTooltipLabel}</TooltipContent>
     </Tooltip>
   )
   const threads = onThreads ? (

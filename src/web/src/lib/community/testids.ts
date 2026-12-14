@@ -90,6 +90,7 @@ export const tid = {
   serverRailFolderAfter: (id: string) => `community-server-folder-after-${id}`,
   serverRailScroll: "community-server-rail-scroll",
   serverRailFolder: (id: string) => `community-server-folder-${id}`,
+  homeRailIndicator: "community-server-rail-indicator-home",
   serverRailIndicator: (id: string) => `community-server-rail-indicator-${id}`,
   serverRailFolderIndicator: (id: string) => `community-server-rail-folder-indicator-${id}`,
   serverRailInsert: (id: string) => `community-server-rail-insert-${id}`,
@@ -511,6 +512,7 @@ export const tid = {
   get threadSplitClose() {
     return "community-thread-split-close" as const
   },
+  homeRailUnreadBadge: "community-rail-home-unread-badge",
   railUnreadBadge: (serverId: string) => `community-rail-unread-badge-${serverId}`,
   railFolderUnreadBadge: (folderId: string) => `community-rail-folder-unread-badge-${folderId}`,
 
@@ -572,18 +574,15 @@ export const tid = {
   userBar: "community-user-bar",
   userBarName: "community-user-bar-name",
   userBarExtension: "community-user-bar-extension",
-  userBarPinnedDms: "community-user-bar-pinned-dms",
-  userBarPinnedDmsToggle: "community-user-bar-pinned-dms-toggle",
-  userBarPinnedDmsHelp: "community-user-bar-pinned-dms-help",
-  userBarPinnedDmsHelpContent: "community-user-bar-pinned-dms-help-content",
-  userBarPinnedDmItem: (id: string) => `community-user-bar-pinned-dm-${id}`,
   inboxTrigger: "community-inbox-trigger",
   inboxMobileBackdrop: "community-inbox-mobile-backdrop",
   inboxMobileSurface: "community-inbox-mobile-surface",
   inboxMobileCard: "community-inbox-mobile-card",
   inboxTabList: "community-inbox-tab-list",
-  inboxTabScroll: (tab: "unreads" | "marked") =>
+  inboxTabScroll: (tab: "unreads" | "pinned" | "marked") =>
     `community-inbox-${tab}-scroll`,
+  inboxPinnedRow: (id: string) => `community-inbox-pinned-${id}`,
+  inboxPinnedUnpin: (id: string) => `community-inbox-unpin-${id}`,
   channelRefPill: (id: string) => `community-channel-ref-pill-${id}`,
   signInStepTrack: "sign-in-step-track",
   workThreadsSidebar: "work-threads-sidebar",

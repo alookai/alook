@@ -54,11 +54,16 @@ export async function surfaceGeometry(page: Page): Promise<SurfaceGeometry> {
     const userBarSurface = userBar?.querySelector<HTMLElement>(
       "[data-slot='community-user-bar-base']",
     ) ?? null
+    const inboxBarSurface = userBar?.querySelector<HTMLElement>(
+      "[data-slot='community-inbox-bar']",
+    ) ?? null
     if (!userBar || !userBarSurface) {
       throw new Error("missing User Bar Extension geometry")
     }
     const wrapperRect = userBar.getBoundingClientRect()
     const userRect = userBarSurface.getBoundingClientRect()
+    const inboxRect = inboxBarSurface?.getBoundingClientRect() ?? null
+    const topSurfaceStyle = inboxBarSurface ? getComputedStyle(inboxBarSurface) : getComputedStyle(userBarSurface)
     const cardRect = card.getBoundingClientRect()
     const cardStyle = getComputedStyle(card)
     const userBarStyle = getComputedStyle(userBarSurface)
@@ -82,7 +87,7 @@ export async function surfaceGeometry(page: Page): Promise<SurfaceGeometry> {
     return {
       viewport: { width: innerWidth, height: innerHeight },
       userBar: {
-        top: userRect.top,
+        top: inboxRect ? inboxRect.top : userRect.top,
         surfaceBottom: userRect.bottom,
         bottom: wrapperRect.bottom,
         left: userRect.left,
@@ -100,15 +105,18 @@ export async function surfaceGeometry(page: Page): Promise<SurfaceGeometry> {
       borders: {
         expectedColor,
         card: borders(cardStyle),
-        userBar: borders(userBarStyle),
+        userBar: {
+          ...borders(userBarStyle),
+          top: { width: topSurfaceStyle.borderTopWidth, color: topSurfaceStyle.borderTopColor },
+        },
       },
       seam: {
         cardTopLeft: cardStyle.borderTopLeftRadius,
         cardTopRight: cardStyle.borderTopRightRadius,
         cardBottomLeft: cardStyle.borderBottomLeftRadius,
         cardBottomRight: cardStyle.borderBottomRightRadius,
-        userBarTopLeft: userBarStyle.borderTopLeftRadius,
-        userBarTopRight: userBarStyle.borderTopRightRadius,
+        userBarTopLeft: topSurfaceStyle.borderTopLeftRadius,
+        userBarTopRight: topSurfaceStyle.borderTopRightRadius,
         userBarBottomLeft: userBarStyle.borderBottomLeftRadius,
         userBarBottomRight: userBarStyle.borderBottomRightRadius,
       },

@@ -1295,4 +1295,35 @@ describe("WorkThreadView (Route B)", () => {
     expect(metadata).toHaveTextContent("Haiku 4.5 · high")
     expect(liveRow.querySelector("time")).toBeNull()
   })
+
+  it("renders calm centered Working status pill without neon status-online green or monospace font and locks header height to h-6", () => {
+    mocks.threads = [
+      runningThread({
+        runtime: "agy",
+        model: "gemini-4-neon",
+        effort: null,
+        status: "running",
+        activeTurnId: "turn_working_pill",
+      }),
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const liveRow = view.getByTestId("work-live-turn")
+    const header = liveRow.querySelector<HTMLElement>('[data-slot="work-turn-header"]')!
+    const status = view.getByTestId("work-live-status")
+    const bars = status.querySelector<HTMLElement>('[data-slot="work-running-bars"]')!
+    const label = status.querySelector<HTMLElement>('[data-slot="work-live-status-label"]')!
+    const elapsed = status.querySelector<HTMLElement>('[data-slot="work-live-status-elapsed"]')!
+
+    expect(header).toHaveClass("h-6", "items-center")
+    expect(status).toHaveAttribute("data-state", "working")
+    expect(status).toHaveClass("h-5", "shrink-0", "items-center", "rounded-full", "font-sans")
+    expect(status.className).not.toContain("font-mono")
+    expect(status.className).not.toContain("status-online")
+    expect(bars.className).not.toContain("status-online")
+    expect(bars).toHaveClass("items-center", "text-muted-foreground")
+    expect(label).toHaveTextContent("Working")
+    expect(elapsed).toHaveClass("tabular-nums")
+    expect(status.textContent).not.toContain("·")
+    expect(status.textContent).toMatch(/^Working (?:\d+m )?\d+s$/)
+  })
 })
