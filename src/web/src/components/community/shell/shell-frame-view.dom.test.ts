@@ -1640,4 +1640,32 @@ describe("ShellFrameView", () => {
     expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "unknown-server" }, false, servers)).toBe(-1)
     expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "unknown-server" }, false, undefined)).toBe(-1)
   })
+
+  it("memoizes inboxBar passed to UserBar across unrelated renders and updates when inbox dock props change", () => {
+    const baseProps = {
+      ...extensionProps,
+      breakpoint: "desktop" as const,
+      checkpoint: committedCheckpoint("/c/me", "list"),
+      sidebar: () => createElement("sidebar-content"),
+      rail,
+      profile,
+      inbox: { ...inbox, hasUnread: true, unreadCount: 2, unreadCountPartial: false, todoCount: 0 },
+    }
+    const view = render(createElement(ShellFrameView, baseProps, createElement("main-a")))
+    const firstInboxBar = latestProps(mocks.userBarProps).inboxBar
+    expect(firstInboxBar).toBeTruthy()
+
+    view.rerender(createElement(ShellFrameView, baseProps, createElement("main-b")))
+    const secondInboxBar = latestProps(mocks.userBarProps).inboxBar
+    expect(Object.is(firstInboxBar, secondInboxBar)).toBe(true)
+
+    view.rerender(createElement(
+      ShellFrameView,
+      { ...baseProps, inbox: { ...baseProps.inbox, unreadCount: 5 } },
+      createElement("main-b"),
+    ))
+    const thirdInboxBar = latestProps(mocks.userBarProps).inboxBar
+    expect(Object.is(secondInboxBar, thirdInboxBar)).toBe(false)
+    view.unmount()
+  })
 })

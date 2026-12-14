@@ -424,7 +424,7 @@
 }
 
 /* Baseline clickable press response */
-.alook-tn :is(button, [role="button"], a[href], summary, label:has(> input)):not([data-variant], [data-slot="tabs-trigger"], [data-slot$="menu-item"], [data-slot="select-item"], [data-slot="community-user-bar-pinned-dms-handle"], [data-page-swipe-reply-row], [data-shell], [data-channel-tree-row], [data-testid^="community-dm-row-"], [data-testid^="community-server-icon-"], :disabled):active {
+.alook-tn :is(button, [role="button"], a[href], summary, label:has(> input)):not([data-variant], [data-slot="tabs-trigger"], [data-slot$="menu-item"], [data-slot="select-item"], [data-page-swipe-reply-row], [data-shell], [data-channel-tree-row], [data-testid^="community-dm-row-"], [data-testid^="community-server-icon-"], :disabled):active {
   transform: translateY(1px);
 }
 

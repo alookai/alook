@@ -156,7 +156,8 @@ export function useShellInboxController({
     marked: 0,
   })
   const inboxMarked = useInboxMarked(markedTabOpened)
-  const { dms } = useDms(pinnedTabOpened, true)
+  const dmsQuery = useDms(pinnedTabOpened, true)
+  const dms = dmsQuery.dms
   const { blocked } = useFriends({ enabled: false })
   const pinDm = usePinDm()
   const blockedUserIds = useMemo(() => {
@@ -167,6 +168,10 @@ export function useShellInboxController({
     () => selectInboxPinnedDms(dms, unreadDms, blockedUserIds),
     [blockedUserIds, dms, unreadDms],
   )
+  const pinnedError = dmsQuery.isInitialError
+    || (dmsQuery.isError && dmsQuery.data === undefined && pinnedDms.length === 0)
+  const pinnedLoading = !pinnedError
+    && (!dmsQuery.isDisplayReady || (dmsQuery.data === undefined && pinnedDms.length === 0))
   const { mutate: unmarkMessageMutate } = useUnmarkMessage()
   const markAllInboxRead = useMarkAllInboxRead()
   const markChannelRead = useMarkInboxChannelRead(dismissNativeConversation)
@@ -547,6 +552,8 @@ export function useShellInboxController({
 
   const refetchMarked = inboxMarked.refetch
   const onRetryMarked = useCallback(() => { void refetchMarked() }, [refetchMarked])
+  const refetchDms = dmsQuery.refetch
+  const onRetryPinned = useCallback(() => { void refetchDms() }, [refetchDms])
   const refetchAttention = attention.refetch
   const onRetryAttention = useCallback(() => { void refetchAttention() }, [refetchAttention])
   const friendRequestAct = friendRequestActions.act
@@ -612,6 +619,10 @@ export function useShellInboxController({
     todos,
     todosTruncated: attention.todosTruncated,
     pinnedDms,
+    pinnedLoading,
+    pinnedError,
+    pinnedRetrying: dmsQuery.isFetching,
+    onRetryPinned,
     marked: inboxMarked.marked,
     markedLoading: !inboxMarked.isDisplayReady && !inboxMarked.isInitialError,
     markedError: inboxMarked.isInitialError,
@@ -666,6 +677,7 @@ export function useShellInboxController({
     attention.todosTruncated,
     changeActiveTab,
     dismissTodo,
+    dmsQuery.isFetching,
     friendRequestActions.items,
     getScrollOffset,
     inboxMarked.isDisplayReady,
@@ -688,6 +700,7 @@ export function useShellInboxController({
     onRetryAttention,
     onRetryFriendRequest,
     onRetryMarked,
+    onRetryPinned,
     onToggleReactionMessage,
     onUnmark,
     onUnpinDm,
@@ -700,6 +713,8 @@ export function useShellInboxController({
     openThread,
     openTodo,
     pinnedDms,
+    pinnedError,
+    pinnedLoading,
     renderUnreadMessages,
     replyChannel,
     replyTodo,

@@ -5931,7 +5931,6 @@
       "source": "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx",
       "application": "Web",
       "candidates": [
-        "AttentionLoadError",
         "InboxDeckCountPill",
         "InboxDmCardIdentity",
         "InboxIconAction",
@@ -5997,7 +5996,9 @@
       "source": "src/web/src/components/community/shell/inbox/inbox-pinned-tab.tsx",
       "application": "Web",
       "candidates": [
+        "AttentionLoadError",
         "InboxEmptyCard",
+        "InboxPinnedSkeleton",
         "InboxPinnedTab"
       ],
       "kind": "composition",

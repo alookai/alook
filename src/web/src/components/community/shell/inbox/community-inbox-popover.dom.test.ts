@@ -661,6 +661,43 @@ describe("InboxPopover attention errors", () => {
     fireEvent.click(renderer.getAllByRole("button", { name: "Retry" })[0]!)
     expect(onRetryAttention).toHaveBeenCalledTimes(1)
   })
+
+  it("keeps Pinned tab loading and failure states distinct from empty and wires retry", () => {
+    const onRetryPinned = vi.fn()
+    const baseProps = {
+      unreads: [],
+      unreadDms: [],
+      mentions: [],
+      marked: [],
+      pinnedDms: [],
+      activeTab: "pinned" as const,
+      onRetryPinned,
+      hasProjectedUnreads: false,
+      hasProjectedMentions: false,
+    }
+    const renderer = render(React.createElement(InboxPopover, { ...baseProps, pinnedLoading: true }))
+    const pinned = renderer.getByTestId(tid.inboxTabScroll("pinned"))
+    expect(pinned.querySelector('[role="status"]')).not.toBeNull()
+    expect(pinned.textContent).not.toContain("No pinned chats")
+
+    renderer.rerender(React.createElement(InboxPopover, { ...baseProps, pinnedLoading: false, pinnedError: true }))
+    expect(pinned.textContent).not.toContain("No pinned chats")
+    expect(pinned.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load pinned chats")
+    fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
+    expect(onRetryPinned).toHaveBeenCalledOnce()
+
+    renderer.rerender(React.createElement(InboxPopover, {
+      ...baseProps,
+      pinnedLoading: false,
+      pinnedError: true,
+      pinnedRetrying: true,
+    }))
+    expect(renderer.getByRole("button", { name: "Retrying…" })).toBeDisabled()
+
+    renderer.rerender(React.createElement(InboxPopover, { ...baseProps, pinnedLoading: false, pinnedError: false }))
+    expect(pinned.textContent).toContain("No pinned chats")
+    renderer.unmount()
+  })
 })
 
 describe("InboxPopover DM rows", () => {

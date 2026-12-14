@@ -240,6 +240,27 @@ export function ShellFrameView({
       ? <InboxPopover {...inbox.popoverProps} surface="extension" showBackdrop={breakpoint !== "desktop"} showHeaderTitle={false} />
       : null
   ), [breakpoint, inboxActive, inbox.popoverProps])
+  const inboxBarElement = useMemo(() => (
+    <InboxDockTrigger
+      breakpoint={breakpoint}
+      hasUnread={inbox.hasUnread}
+      unreadCount={inbox.unreadCount}
+      unreadCountPartial={inbox.unreadCountPartial}
+      todoCount={inbox.todoCount}
+      open={inboxActive}
+      opening={inboxOpening}
+      onOpenChange={onUserBarInboxOpenChange}
+    />
+  ), [
+    breakpoint,
+    inbox.hasUnread,
+    inbox.todoCount,
+    inbox.unreadCount,
+    inbox.unreadCountPartial,
+    inboxActive,
+    inboxOpening,
+    onUserBarInboxOpenChange,
+  ])
   const user = useMemo(() => ({
     id: profile.currentUser.id,
     name: profile.currentUser.name,
@@ -384,18 +405,7 @@ export function ShellFrameView({
           user={user}
           onOpenProfile={onUserBarOpenProfile}
           onEditProfile={profile.openUserSettings}
-          inboxBar={(
-            <InboxDockTrigger
-              breakpoint={breakpoint}
-              hasUnread={inbox.hasUnread}
-              unreadCount={inbox.unreadCount}
-              unreadCountPartial={inbox.unreadCountPartial}
-              todoCount={inbox.todoCount}
-              open={inboxActive}
-              opening={inboxOpening}
-              onOpenChange={onUserBarInboxOpenChange}
-            />
-          )}
+          inboxBar={inboxBarElement}
           hasUnread={false}
           inboxOpen={inboxActive}
           inboxOpening={inboxOpening}

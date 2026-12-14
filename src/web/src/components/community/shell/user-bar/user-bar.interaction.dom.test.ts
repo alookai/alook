@@ -616,4 +616,38 @@ describe("UserBar Inbox switching", () => {
       window.matchMedia = originalMatchMedia
     }
   })
+
+  it("syncs desktop popup user-bar clearance to the unified 96px dock height when inboxBar is mounted", () => {
+    const InboxBarStub = ({ ariaControls }: { ariaControls?: string; onRequestFocus?: () => void }) => createElement(
+      "button",
+      { type: "button", "data-testid": tid.inboxTrigger, "aria-controls": ariaControls },
+      "Inbox",
+    )
+    const view = render(createElement(UserBar, {
+      breakpoint: "desktop",
+      user: { id: "u1", name: "User", avatar: "U" },
+      inboxBar: createElement(InboxBarStub),
+      hasUnread: false,
+      inboxOpen: true,
+      extension: {
+        active: "inbox",
+        inbox: createElement("div", null, "Inbox panel"),
+        profile: null,
+        update: null,
+        updateBadgePhase: null,
+        eligibleMachines: [],
+        onOpenUpdate: vi.fn(),
+        onRequestUpdate: vi.fn(),
+        onDismiss: vi.fn(),
+      },
+    }))
+
+    const slot = screen.getByTestId(tid.userBarExtension)
+    expect(slot).toHaveAttribute("data-presentation", "popup")
+    expect(slot.style.getPropertyValue("--app-popup-user-bar-clearance")).toBe(
+      "max(0px, calc(96px - var(--app-popup-user-bar-covered, 0px)))",
+    )
+    expect(slot.style.maxHeight).toContain("--app-popup-user-bar-clearance")
+    view.unmount()
+  })
 })

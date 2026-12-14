@@ -800,8 +800,7 @@ body[data-tn-page-mode="dark"] {
   display: none !important;
 }
 
-.alook-tn [data-slot="community-user-bar-base"] [data-slot="avatar"],
-.alook-tn [data-slot="community-user-bar-pinned-dms"] [data-slot="avatar"] {
+.alook-tn [data-slot="community-user-bar-base"] [data-slot="avatar"] {
   outline: 0 !important;
 }
 

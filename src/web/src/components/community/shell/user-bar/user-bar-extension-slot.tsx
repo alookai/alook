@@ -184,6 +184,9 @@ export function UserBarExtensionSlot({
       )}
       style={{
         maxHeight: activeHeight,
+        ...(presentation === "popup" ? {
+          ["--app-popup-user-bar-clearance" as string]: `max(0px, calc(${userBarHeightCss} - var(--app-popup-user-bar-covered, 0px)))`,
+        } : {}),
         ...(active === "inbox" ? { ["--inbox-max-height" as string]: activeHeight } : {}),
       }}
     >
