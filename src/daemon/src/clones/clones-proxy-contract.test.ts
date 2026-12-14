@@ -154,11 +154,12 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(path.dirname(cloneVch.voucherFile)).not.toBe(path.dirname(h.mainVch.voucherFile));
     expect(fs.readdirSync(path.dirname(cloneVch.voucherFile))).toEqual(["voucher.token"]);
 
-    // Allowed cloud GET reads pass (including page list and doc read)
+    // Allowed cloud GET reads pass (including page list, doc read, and /.local/clones members)
     for (const allowedPath of [
       `/api/community/channels/resolve/messages?ref=${encodeURIComponent("/demo#1234/general")}`,
       "/api/community/pages",
       "/api/community/pages/pg_1/doc",
+      `/__alook/local/clones/members?ref=${encodeURIComponent("/.local/clones")}`,
     ]) {
       const allowedGet = await fetch(`${h.proxy.url}${allowedPath}`, {
         headers: { authorization: `Bearer ${cloneVch.voucher}` },

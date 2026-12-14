@@ -250,7 +250,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(prompt).toContain("shared internal thinking space");
     expect(prompt).toContain("## Addresses, History & Alignment");
     expect(prompt).toContain("Channel alignment & isolation");
-    expect(prompt).toContain("no body-size cap");
+    expect(prompt).toContain("no 1 KiB body cap");
     expect(prompt).toContain("## Memory (Read-Only)");
     expect(prompt).toContain("### Waking");
     expect(prompt).toContain("`memory.md`");
