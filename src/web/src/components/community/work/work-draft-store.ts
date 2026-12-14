@@ -197,7 +197,7 @@ export function readCachedWorkRuntimeModel(
   return { model: entry.model, effort: entry.effort }
 }
 
-export function readCachedWorkDraftOptions(
+function readCachedWorkDraftOptions(
   projectId: string | null | undefined,
   options?: {
     allowGlobalFallback?: boolean
