@@ -3,6 +3,7 @@
 import { captureAnalyticsOwner } from "./analytics-owner";
 import { captureProductAnalytics } from "@/lib/product-analytics";
 
+import { useEffect } from "react";
 import { useSelector } from "@tanstack/react-store";
 import { useCommunityRuntime, type CommunityRuntime } from "@/stores/community/runtime";
 import type { OnboardingInitializationProtocol } from "./community/models/onboarding";
@@ -171,4 +172,14 @@ export function skipCommunityOnboarding(runtime: CommunityRuntime) {
 
 export function useCommunityOnboarding() {
   return useSelector(useCommunityRuntime().ui, (state) => state.onboardingState);
+}
+
+export function useCommunityOnboardingCompletion(pathname: string) {
+  const runtime = useCommunityRuntime();
+  const pendingDestination = useCommunityOnboarding()?.initialization?.pendingDestination;
+
+  useEffect(() => {
+    if (!pendingDestination || pathname !== pendingDestination) return;
+    completeCommunityOnboarding(runtime, pathname);
+  }, [pathname, pendingDestination, runtime]);
 }

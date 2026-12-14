@@ -1192,16 +1192,6 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/machines/guide-me-avatar-motion.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-product-compositions--onboarding-machines-and-billing",
-        "region": "Machine dialogs, pair steps/diagram, list loading and machine capacity specimens"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
   "src/web/src/components/community/machines/machine-capacity.tsx": {
     "kind": "composition",
     "examples": [
@@ -1445,6 +1435,16 @@
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
   "src/web/src/components/community/onboarding/onboarding-agent-dialog.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--onboarding-machines-and-billing",
+        "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/onboarding/onboarding-desktop-connect.tsx": {
     "kind": "composition",
     "examples": [
       {

@@ -896,6 +896,7 @@
         "AppOnboardingSpecimens",
         "BillingSpecimens",
         "BoardOnboardingForm",
+        "BoardOnboardingGuard",
         "FailedConnection",
         "MachineDialogLaunchers",
         "MachineDialogsSpecimen",
@@ -1086,7 +1087,6 @@
       "candidates": [
         "CommunityBootstrap",
         "CommunityShell",
-        "LazyCommunityOnboardingForm",
         "ProfileAccountBoundary"
       ],
       "kind": "environment",
@@ -3421,21 +3421,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/machines/guide-me-avatar-motion.tsx",
-      "application": "Web",
-      "candidates": [
-        "GuideMeAvatarMotion"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-product-compositions--onboarding-machines-and-billing",
-          "region": "Machine dialogs, pair steps/diagram, list loading and machine capacity specimens"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/community/machines/machine-capacity.tsx",
       "application": "Web",
       "candidates": [
@@ -3487,9 +3472,7 @@
       "source": "src/web/src/components/community/machines/machine-list.tsx",
       "application": "Web",
       "candidates": [
-        "ConnectTile",
         "MachineList",
-        "MachineListContent",
         "MachineUpdateDialog"
       ],
       "kind": "composition",
@@ -5178,6 +5161,21 @@
       "candidates": [
         "MachinePairMessageDiagram",
         "OnboardingAgentDialog"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--onboarding-machines-and-billing",
+          "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/onboarding/onboarding-desktop-connect.tsx",
+      "application": "Web",
+      "candidates": [
+        "OnboardingDesktopConnect"
       ],
       "kind": "composition",
       "examples": [

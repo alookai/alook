@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useState, type SubmitEvent } from "react"
+import { useId, useState, type ReactNode, type SubmitEvent } from "react"
 import { type LucideIcon } from "lucide-react";
 import { CheckIcon, ChevronDown, LoaderCircleIcon, PencilIcon, RefreshCwIcon } from "@/components/icons/lucide";
 
@@ -71,7 +71,9 @@ export type OnboardingSelectDialogProps = {
   loadingLabel?: string
   onSubmit: (value: string) => void
   secondaryLabel?: string
+  secondaryMobileOnly?: boolean
   onSecondaryAction?: () => void
+  footerNote?: ReactNode
   refreshLabel?: string
   onRefresh?: () => void
   refreshing?: boolean
@@ -104,7 +106,9 @@ export function OnboardingSelectDialog({
   loadingLabel = "Saving…",
   onSubmit,
   secondaryLabel,
+  secondaryMobileOnly = false,
   onSecondaryAction,
+  footerNote,
   refreshLabel = "Refresh options",
   onRefresh,
   refreshing = false,
@@ -197,7 +201,7 @@ export function OnboardingSelectDialog({
                 </DialogDescription>
               ) : null}
               {advanceOnSelect && secondaryLabel && onSecondaryAction ? (
-                <div className="pt-1">
+                <div className={cn("pt-1", secondaryMobileOnly && "sm:hidden")}>
                   <Button
                     type="button"
                     variant="outline"
@@ -401,6 +405,7 @@ export function OnboardingSelectDialog({
                 ) : null}
               </div>
             ) : null}
+            {footerNote ? <div className="mt-3">{footerNote}</div> : null}
           </div>
 
           {!advanceOnSelect ? (

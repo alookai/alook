@@ -2,13 +2,18 @@
 
 import { PresenceStatus } from "../presence-status"
 import { useCreateAtom } from "@tanstack/react-store";
-import { useQuery, useMutation } from "@tanstack/react-query"
+import { useMutation } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 import { ChevronDown, CircleHelp, Copy, Loader2, RefreshCw, TerminalIcon } from "@/components/icons/lucide";
-import { isDesktop, isTauri, tauriInvoke } from "@alook/shared"
+import { isDesktop, isTauri } from "@alook/shared"
+import {
+  DESKTOP_CONNECT_TIMEOUT_MS,
+  useDesktopMachinePair,
+  type DaemonRuntimeCapability,
+} from "./use-desktop-machine-pair"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Badge } from "@/components/ui/badge"
@@ -59,23 +64,11 @@ function pairEndpoints(): { serverUrl: string; wsUrl: string } {
   return { serverUrl: location.origin, wsUrl }
 }
 
+export { DESKTOP_CONNECT_TIMEOUT_MS }
+
 export type PairMachineSheetMode =
   | { kind: "pair" }
   | { kind: "reconnect"; machineId: string; hostname: string }
-
-type DaemonRuntimeCapability = {
-  available: boolean
-  reason: string | null
-  nodeVersion: string | null
-}
-
-export const DESKTOP_CONNECT_TIMEOUT_MS = 30_000
-
-function nativeErrorMessage(error: unknown, fallback: string): string {
-  if (typeof error === "string" && error.trim()) return error.trim()
-  if (error instanceof Error && error.message) return error.message
-  return fallback
-}
 
 export function PairMachineSheet({
   open,
@@ -140,53 +133,26 @@ export function PairMachineSheet({
     setPendingTokenId(null)
     void generate()
   }, [open, openKey, setPendingTokenId, source, generatedForKey, generate])
-  const capability = useQuery({
-    queryKey: ["community", "daemon-runtime-capability"], enabled: open && desktopNative && source.online, subscribed: open && desktopNative,
-    gcTime: 0, retry: false,
-    queryFn: async ({ signal }) => {
-      const token = origin.begin().token
-      origin.assert(token)
-      try {
-        const result = await tauriInvoke<DaemonRuntimeCapability>("daemon_runtime_capability")
-        origin.assert(token)
-        if (signal.aborted) throw new DOMException("Cancelled native runtime check", "AbortError")
-        return result
-      } catch (error) {
-        origin.assert(token)
-        if (signal.aborted) throw new DOMException("Cancelled native runtime check", "AbortError")
-        throw error
-      }
-    },
-  })
-  const runtimeCapability = capability.data ?? (capability.error ? {
-    available: false, reason: nativeErrorMessage(capability.error, "Alook couldn't check Node.js and npm on this computer."), nodeVersion: null,
-  } : null)
-  const checkingRuntime = open && desktopNative && capability.isPending
-  const launch = useMutation({
-    gcTime: 0,
+  const {
+    runtimeCapability,
+    checkingRuntime,
+    connecting,
+    started,
+    connectTimedOut: connectTimedOutActive,
+    launchError,
+    connect: connectDesktop,
+  } = useDesktopMachinePair({
+    enabled: open && desktopNative,
     mutationKey: ["community", "machine-pair", openKey, "launch"],
-    mutationFn: async ({ key, machineId, assert }: { key: string; machineId: string | null; assert: ReturnType<typeof source.capture> }) => {
-      assert()
-      const result = await tauriInvoke<{ success: boolean; message: string }>("daemon_pair", { machineKey: key, machineId })
-      assert()
-      if (!result.success) throw new Error(result.message || "The local connector did not start")
-      return { key }
-    },
+    origin,
+    source,
+    machineId: mode.kind === "reconnect" ? mode.machineId : null,
+    pendingTokenId,
+    connectedHostname,
+    successMessage: isReconnect ? "Reconnecting machine…" : "This computer is connecting",
+    errorFallback: "Couldn't start the local connector. Run the command below in a terminal instead.",
+    toastErrorFallback: "Couldn't start the connector. Run the command below in a terminal instead.",
   })
-  const [connectTimedOut, setConnectTimedOut] = useState(false)
-  const connectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const clearConnectTimer = useCallback(() => {
-    if (connectTimerRef.current !== null) {
-      clearTimeout(connectTimerRef.current)
-      connectTimerRef.current = null
-    }
-  }, [])
-  const currentLaunch = launch.variables?.assert.signal === source.signal
-  const connecting = currentLaunch && launch.isPending
-  const started = currentLaunch && launch.isSuccess && launch.data.key === pendingTokenId
-  const connectTimedOutActive = connectTimedOut && started && !connectedHostname
-  const launchError = currentLaunch && launch.error && !(launch.error instanceof DOMException && launch.error.name === "AbortError")
-    ? nativeErrorMessage(launch.error, "Couldn't start the local connector. Run the command below in a terminal instead.") : null
   const command = pendingTokenId ? buildPairCommand(pendingTokenId, mode.kind === "reconnect" ? mode.machineId : undefined, daemonVersion) : ""
   const copyCommand = async () => {
     if (!command) return
@@ -194,30 +160,6 @@ export function PairMachineSheet({
     assert()
     try { await copyTextToClipboard(command); assert(); toast.success("Command copied") }
     catch (error) { try { assert() } catch { return }; if (!(error instanceof DOMException && error.name === "AbortError")) toast.error("Copy failed") }
-  }
-  const connectDesktop = async () => {
-    if (!pendingTokenId || connecting || !runtimeCapability?.available) return
-    clearConnectTimer()
-    setConnectTimedOut(false)
-    const assert = source.capture()
-    assert()
-    try {
-      await launch.mutateAsync({ key: pendingTokenId, machineId: mode.kind === "reconnect" ? mode.machineId : null, assert })
-      assert()
-      toast.success(isReconnect ? "Reconnecting machine…" : "This computer is connecting")
-      const timer = setTimeout(() => {
-        connectTimerRef.current = null
-        try { assert(); setConnectTimedOut(true) } catch {}
-      }, DESKTOP_CONNECT_TIMEOUT_MS)
-      connectTimerRef.current = timer
-      assert.signal.addEventListener("abort", () => {
-        clearTimeout(timer)
-        if (connectTimerRef.current === timer) connectTimerRef.current = null
-      }, { once: true })
-    } catch (error) {
-      try { assert() } catch { return }
-      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(nativeErrorMessage(error, "Couldn't start the connector. Run the command below in a terminal instead."))
-    }
   }
 
 

@@ -18,8 +18,10 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: 
 vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: [] }) }))
 vi.mock("./pair-machine-sheet", () => ({ PairMachineSheet: (props: React.ComponentProps<typeof import("./pair-machine-sheet").PairMachineSheet>) => { leaf.sheet = props; return null } }))
 vi.mock("./machine-card", async original => ({ ...await original<typeof import("./machine-card")>(), MachineCard: ({ machine, onReconnect }: { machine: { id: string }; onReconnect: () => void }) => <button onClick={onReconnect}>Reconnect {machine.id}</button> }))
-vi.mock("./guide-me-avatar-motion", () => ({ GuideMeAvatarMotion: () => null }))
-vi.mock("@/lib/community-onboarding", () => ({ useCommunityOnboarding: () => "done", startCommunityOnboarding: vi.fn() }))
+vi.mock("@/components/community/onboarding/community-onboarding-form", () => ({
+  CommunityOnboardingForm: () => <section data-testid="onboarding-surface">Connect your first computer</section>,
+}))
+vi.mock("@/lib/community-onboarding", () => ({ useCommunityOnboarding: () => null }))
 vi.mock("@/lib/utils", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/utils")>(), getAppMode: () => "dev" }))
 
 beforeEach(() => { load.mockReset(); leaf.sheet = null })
@@ -41,18 +43,19 @@ it.each([false, true])("keeps the real empty target unknown until its list is av
     </IsRestoringProvider>
   </CommunityTestProvider>
   const view = render(node(restoring))
-  expect(view.queryByText("No machines yet")).toBeNull()
+  expect(view.queryByText("Connect your first computer")).toBeNull()
   expect(view.queryByRole("button", { name: "Connect a machine" })).toBeNull()
   expect(view.container.querySelector('[data-slot="community-machines-heading"] [data-slot="skeleton"]')).not.toBeNull()
   view.rerender(node(false))
   await waitFor(() => expect(load).toHaveBeenCalledWith("/api/community/machines?view=list", expect.anything()))
   expect(client.getQueryState(communityKeys.machines())).toMatchObject({ status: "pending", fetchStatus: "fetching", data: undefined })
-  expect(view.queryByText("No machines yet")).toBeNull()
+  expect(view.queryByText("Connect your first computer")).toBeNull()
   await act(async () => { primary.resolve({ machines: [], complete: true }) })
-  expect(await view.findByText("No machines yet")).toBeVisible()
-  expect(view.getByRole("button", { name: "Connect a machine" })).toBeDisabled()
+  expect(await view.findByText("Connect your first computer")).toBeVisible()
+  expect(view.queryByRole("button", { name: "Connect a machine" })).toBeNull()
+  expect(view.getByRole("button", { name: "Online machines loading" })).toBeDisabled()
   await act(async () => { observations.resolve({ quotas: [], machineCapacity: { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 0, onlineCount: 0 } }) })
-  await waitFor(() => expect(view.getByRole("button", { name: "Connect a machine" })).toBeEnabled())
+  await waitFor(() => expect(view.queryByRole("button", { name: "Online machines loading" })).toBeNull())
 })
 
 it.each([false, true])("shows a complete cached empty list while its capacity remains unknown (restoring=%s)", async restoring => {
@@ -67,15 +70,15 @@ it.each([false, true])("shows a complete cached empty list while its capacity re
     </IsRestoringProvider>
   </CommunityTestProvider>
   const view = render(node(restoring))
-  const empty = view.getByText("No machines yet")
+  const empty = view.getByText("Connect your first computer")
   expect(empty).toBeVisible()
-  expect(view.getByRole("button", { name: "Connect a machine" })).toBeDisabled()
+  expect(view.queryByRole("button", { name: "Connect a machine" })).toBeNull()
   expect(view.getByRole("button", { name: "Online machines loading" })).toBeDisabled()
   view.rerender(node(false))
   await waitFor(() => expect(load).toHaveBeenCalledWith("/api/community/machines?view=list", expect.anything()))
-  expect(view.getByText("No machines yet")).toBe(empty)
+  expect(view.getByText("Connect your first computer")).toBe(empty)
   await act(async () => { primary.resolve({ machines: [], complete: true }); observations.resolve({ quotas: [] }) })
-  expect(view.getByText("No machines yet")).toBe(empty)
+  expect(view.getByText("Connect your first computer")).toBe(empty)
 })
 
 it.each(["pair", "reconnect"] as const)("requires the exact local token and accepted machine for %s", async mode => {
