@@ -5918,6 +5918,8 @@
       "source": "src/web/src/components/community/shell/dm-sidebar-slot.tsx",
       "application": "Web",
       "candidates": [
+        "CreateBotSheet",
+        "CreateGroupDmDialog",
         "DmSidebarSlot",
         "MeSidebar"
       ],

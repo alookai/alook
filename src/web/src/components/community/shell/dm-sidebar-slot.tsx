@@ -3,13 +3,22 @@ import { useCommunityRuntime } from "@/stores/community/runtime"
 
 import { dmHref, normalizeCommunityHref, resolveCommunityModulePlan, workThreadHref, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { clearLastWorkThreadId, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
+import dynamic from "next/dynamic"
 import { Activity, useCallback, useMemo, useState } from "react"
 import { useCommunityRouteFrame } from "./community-route-context"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
-import { CreateBotSheet } from "@/components/community/bots/create-bot-sheet"
-import { CreateGroupDmDialog } from "@/components/community/channels/dm/create-group-dm-dialog"
 import { WorkThreadsSidebar } from "@/components/community/work/work-threads-sidebar"
+
+const CreateBotSheet = dynamic(
+  () => import("@/components/community/bots/create-bot-sheet").then((m) => m.CreateBotSheet),
+  { ssr: false, loading: () => null },
+)
+
+const CreateGroupDmDialog = dynamic(
+  () => import("@/components/community/channels/dm/create-group-dm-dialog").then((m) => m.CreateGroupDmDialog),
+  { ssr: false, loading: () => null },
+)
 import { useDms } from "@/hooks/community/use-dms"
 import { usePinDm } from "@/hooks/community/mutations/dm"
 import { useFriends, useFriendsPresence } from "@/hooks/community/use-friends"

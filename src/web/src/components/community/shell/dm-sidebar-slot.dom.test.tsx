@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { createElement, useEffect } from "react"
 import { renderToString } from "react-dom/server"
 import { hydrateRoot } from "react-dom/client"
@@ -194,4 +196,12 @@ it("renders full-height DmSidebar on Home routes and full-height WorkThreadsSide
   expect(view.getByTestId("dm-sidebar-mock")).toHaveAttribute("data-active-dm", "dm-a")
   expect(view.queryByTestId("work-threads-sidebar")).toBeNull()
   expect(view.queryByRole("tab")).toBeNull()
+})
+
+it("keeps CreateBotSheet and CreateGroupDmDialog lazy-loaded off the /c shell boot bundle", () => {
+  const source = readFileSync(resolve(import.meta.dirname, "dm-sidebar-slot.tsx"), "utf8")
+  expect(source).not.toMatch(/^\s*import\s+.*create-bot-sheet/m)
+  expect(source).not.toMatch(/^\s*import\s+.*create-group-dm-dialog/m)
+  expect(source).toMatch(/dynamic\(\s*\(\)\s*=>\s*import\(["']@\/components\/community\/bots\/create-bot-sheet["']\)/)
+  expect(source).toMatch(/dynamic\(\s*\(\)\s*=>\s*import\(["']@\/components\/community\/channels\/dm\/create-group-dm-dialog["']\)/)
 })
