@@ -23,8 +23,8 @@ import { usePinDm } from "@/hooks/community/mutations/dm"
 import { dmSummaryFromInbox } from "@/lib/community/channels/dm-cache"
 import { useInboxAttention, useInboxMarked } from "@/hooks/community/use-inbox"
 import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
-import { useRespondWorkInput, useSendWorkTurn } from "@/hooks/community/use-work-threads"
-import { patchWorkLiveTurnMeta } from "@/stores/community/work-stream"
+import type { WorkThreadsListData } from "@/lib/community/ws/work-events"
+import { communityKeys } from "@/lib/query-keys"
 import { useMarkInboxChannelRead } from "@/hooks/community/use-inbox-channel-messages"
 import type { RequestNativeConversationDismissal } from "@/hooks/community/use-native-system-notifications"
 import { useInboxAutoCollapse } from "@/hooks/community/use-inbox-auto-collapse"
@@ -184,8 +184,6 @@ export function useShellInboxController({
   const markAllInboxRead = useMarkAllInboxRead()
   const markChannelRead = useMarkInboxChannelRead(dismissNativeConversation)
   const replyInboxChannel = useReplyInboxChannel(dismissNativeConversation)
-  const sendWorkTurn = useSendWorkTurn(viewerId)
-  const respondWorkInput = useRespondWorkInput(viewerId)
   const submitInboxDecisionCard = useSubmitInboxDecisionCard()
   const dismissInboxTodo = useDismissInboxTodo()
   const toggleReaction = useToggleReactionApi()
@@ -457,7 +455,7 @@ export function useShellInboxController({
           viewerId,
           channelId: workThread.channelId,
           scopeKind: "dm",
-          expectedSurfaceKind: "dm",
+          expectedSurfaceKind: "work_thread",
         })
       })
     } catch (error) {
@@ -468,11 +466,22 @@ export function useShellInboxController({
   }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
 
   const sendWorkThreadReply = useCallback(async (channelId: string, content: string, nonce: string) => {
-    const result = await sendWorkTurn.mutateAsync({
-      channelId,
-      content,
-      clientNonce: nonce,
-    })
+    const [{ sendWorkTurnLocalFirst }, { patchWorkThreadCacheSafe }] = await Promise.all([
+      import("@/hooks/community/use-work-local-win"),
+      import("@/lib/community/ws/work-events"),
+    ])
+    const result = await sendWorkTurnLocalFirst(
+      queryClient,
+      {
+        channelId,
+        content,
+        clientNonce: nonce,
+      },
+      viewerId,
+    )
+    if (result.thread && !result.localDispatched) {
+      patchWorkThreadCacheSafe(queryClient, result.thread, { source: "server" })
+    }
     toast("Reply sent")
     const registry = getCommunityDbRegistry(queryClient)
     const scope = registry?.collections.attentionScopes.get(channelId)
@@ -481,18 +490,46 @@ export function useShellInboxController({
     }
     scheduleAccountAttentionReconcile(queryClient)
     return result
-  }, [queryClient, sendWorkTurn])
+  }, [queryClient, viewerId])
 
   const respondWorkThreadInput = useCallback(async (channelId: string, payload: InboxWorkThreadRespondPayload) => {
-    const result = await respondWorkInput.mutateAsync({
-      channelId,
-      ...payload,
-    })
+    const [{ respondWorkInputLocalFirst }, { markWorkPendingInputResponded, patchWorkLiveTurnMeta }] = await Promise.all([
+      import("@/hooks/community/use-work-local-win"),
+      import("@/stores/community/work-stream"),
+    ])
+    const result = await respondWorkInputLocalFirst(
+      queryClient,
+      {
+        channelId,
+        ...payload,
+      },
+      viewerId,
+    )
     toast("Response sent")
+    markWorkPendingInputResponded(channelId, payload.requestId)
     patchWorkLiveTurnMeta(channelId, payload.turnId, { pendingInput: null, sessionPhase: "running" })
+    queryClient.removeQueries({
+      queryKey: [...communityKeys.workThreads(), "inbox-live", channelId],
+    })
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) => {
+      if (!prev) return prev
+      let changed = false
+      const threads = prev.threads.map((thread) => {
+        if (thread.channelId !== channelId) return thread
+        if (thread.pendingInput == null && thread.status !== "waiting_input") return thread
+        changed = true
+        return {
+          ...thread,
+          pendingInput: null,
+          ...(thread.status === "waiting_input" ? { status: "running" as const } : {}),
+          sessionPhase: "running" as const,
+        }
+      })
+      return changed ? { ...prev, threads } : prev
+    })
     scheduleAccountAttentionReconcile(queryClient)
     return result
-  }, [queryClient, respondWorkInput])
+  }, [queryClient, viewerId])
 
   const openTodo = useCallback((todo: InboxTodo) => {
     replyJumpGuard.invalidate()

@@ -1,8 +1,23 @@
 "use client"
 
 import { Skeleton } from "@/components/ui/skeleton"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
 import styles from "./community-inbox-popover.module.css"
+
+export const LazyInboxWorkThreadCard = createPreloadableLazy(
+  () => import("./inbox-work-thread-card").then((mod) => mod.InboxWorkThreadCard),
+  () => (
+    <article
+      data-slot="inbox-deck-card"
+      data-work-thread="true"
+      className={cn(
+        "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl text-card-foreground",
+        styles.deckCard,
+      )}
+    />
+  ),
+).Component
 
 export function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: boolean }) {
   return (

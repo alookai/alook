@@ -2,8 +2,7 @@
 
 import { memo, useRef, useState } from "react"
 import type { WorkPendingInput, WorkPendingInputOption } from "@alook/shared"
-import { ClipboardCheck, ShieldAlert } from "lucide-react"
-import { Check, CircleHelp } from "@/components/icons/lucide"
+import { Check, CircleHelp, ClipboardCheck, ShieldAlert } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -21,6 +20,7 @@ type WorkPendingInputBodyProps = {
   pendingInput: WorkPendingInput
   surface?: "card" | "inbox"
   submitting?: boolean
+  responded?: boolean
   disabled?: boolean
   disabledHint?: string
   tabIndex?: number
@@ -66,6 +66,7 @@ export const WorkPendingInputBody = memo(function WorkPendingInputBody({
   pendingInput,
   surface = "card",
   submitting = false,
+  responded = false,
   disabled = false,
   disabledHint,
   tabIndex,
@@ -83,7 +84,8 @@ export const WorkPendingInputBody = memo(function WorkPendingInputBody({
   const inFlightRef = useRef(false)
 
   const isInbox = surface === "inbox"
-  const busy = submitting || sendingActionId !== null || submitted
+  const isSubmitted = submitted || responded
+  const busy = submitting || sendingActionId !== null || isSubmitted
   const controlsDisabled = disabled || !onRespond || busy
 
   const sendPayload = async (
@@ -171,7 +173,7 @@ export const WorkPendingInputBody = memo(function WorkPendingInputBody({
           <span className="inline-flex h-5 items-center rounded border border-border/75 px-1.5 text-xs text-muted-foreground">
             {disabledHint}
           </span>
-        ) : submitted ? (
+        ) : isSubmitted ? (
           <span className="text-xs text-muted-foreground">Response sent…</span>
         ) : null}
       </div>

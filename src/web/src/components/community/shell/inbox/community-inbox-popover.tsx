@@ -17,10 +17,9 @@ import { InboxMessagePreview, InboxTodoReferenceRow } from "./inbox-message-prev
 import { InboxReplyComposer } from "./inbox-reply-composer"
 import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
 import { AttentionLoadError, InboxEmptyCard, InboxPinnedTab } from "./inbox-pinned-tab"
-import { InboxDeckCountPill } from "./inbox-unread-indicator"
-import { InboxUnreadsSkeleton } from "./inbox-deck-placeholders"
+import { INBOX_IDENTITY_ACTION_CLASS_NAME, INBOX_IDENTITY_STICKER_STYLE, InboxDeckCountPill } from "./inbox-unread-indicator"
+import { InboxUnreadsSkeleton, LazyInboxWorkThreadCard } from "./inbox-deck-placeholders"
 import { buildInboxUnreadEntries, groupInboxTodos, type UnreadRowEntry } from "./inbox-unread-deck-entries"
-import { InboxWorkThreadCard } from "./inbox-work-thread-card"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
 import type { ComposerHandle } from "../../messages/composer/composer"
 import { DecisionCard } from "../../messages/decision-card"
@@ -80,9 +79,7 @@ export type InboxTab = "unreads" | "pinned" | "marked"
 
 const EMPTY_PINNED_DMS: InboxPinnedDm[] = []
 
-const identityActionClassName = "group/inbox-identity inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
 const expandedIdentityActionClassName = ""
-const identityStickerStyle = { rotate: "-1deg" } as const
 const cardActionClassName = "size-11 shrink-0 sm:size-8"
 
 function InboxIconAction({ children, className, compact, ...props }:
@@ -294,8 +291,8 @@ function UnreadDeckCard({
   const identity = (
     <Badge
       variant="outline"
-      style={identityStickerStyle}
-      className={cn(identityActionClassName, expandedIdentityActionClassName)}
+      style={INBOX_IDENTITY_STICKER_STYLE}
+      className={cn(INBOX_IDENTITY_ACTION_CLASS_NAME, expandedIdentityActionClassName)}
       render={identityHref
         ? <CommunityNavigationLink {...identityProps} href={identityHref} onActivate={onOpen} />
         : <button {...identityProps} type="button" onClick={onOpen} />}
@@ -752,7 +749,7 @@ function UnreadsTab({
     meta: { isActive: boolean; isPreviewOnly: boolean },
   ) => (
     entry.kind === "work_thread" ? (
-      <InboxWorkThreadCard
+      <LazyInboxWorkThreadCard
         workThread={entry.workThread}
         isActive={meta.isActive}
         isPreviewOnly={meta.isPreviewOnly}
@@ -810,7 +807,7 @@ function UnreadsTab({
             <div className="min-w-0 flex-1">
               <Badge
                 variant={open ? "outline" : "ghost"}
-                style={open ? identityStickerStyle : undefined}
+                style={open ? INBOX_IDENTITY_STICKER_STYLE : undefined}
                 className={open
                   ? "group/todo-source inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
                   : "group/todo-source inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink items-center justify-start gap-2 overflow-visible px-0 py-1 text-left text-sm whitespace-normal sm:min-h-8"}
@@ -1295,8 +1292,8 @@ function MarkedDeckCard({
         <div className="min-w-0 flex-1">
           <Badge
             variant={open ? "outline" : "ghost"}
-            style={open ? identityStickerStyle : undefined}
-            className={cn(identityActionClassName, expandedIdentityActionClassName, !open && "cursor-default px-0")}
+            style={open ? INBOX_IDENTITY_STICKER_STYLE : undefined}
+            className={cn(INBOX_IDENTITY_ACTION_CLASS_NAME, expandedIdentityActionClassName, !open && "cursor-default px-0")}
             render={<button type="button" tabIndex={meta.isActive ? undefined : -1} onClick={open} disabled={!open} />}
           >
             {mk.serverId

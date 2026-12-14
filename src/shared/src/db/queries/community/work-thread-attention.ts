@@ -13,6 +13,7 @@ import type { AttentionIncludedWorkThread } from "../../../community/attention";
 import { CHANNEL_COLUMNS, type CommunityChannelRow } from "./channel";
 
 const WORK_TURN_NONCE_GLOB_PATTERN = `${WORK_TURN_NONCE_PREFIX}*`;
+export const MAX_ATTENTION_WORK_THREADS_LIMIT = 100;
 
 /**
  * Isolated `work_thread` unread & `waiting_input` query for `GET /attention`.
@@ -22,7 +23,12 @@ const WORK_TURN_NONCE_GLOB_PATTERN = `${WORK_TURN_NONCE_PREFIX}*`;
  * residual filter after the indexed `(channel_id, seq > last_read_seq)` range
  * scan on `idx_message_channel_seq`.
  */
-export function buildAttentionWorkThreadsQuery(db: Database, ownerUserId: string) {
+export function buildAttentionWorkThreadsQuery(
+  db: Database,
+  ownerUserId: string,
+  limit = MAX_ATTENTION_WORK_THREADS_LIMIT,
+) {
+  const boundedLimit = Math.max(1, Math.min(limit, MAX_ATTENTION_WORK_THREADS_LIMIT));
   return db
     .select({
       ...CHANNEL_COLUMNS,
@@ -62,7 +68,7 @@ export function buildAttentionWorkThreadsQuery(db: Database, ownerUserId: string
         eq(communityChannel.creatorId, ownerUserId),
         or(
           sql`${workThreadMeta.status} = 'waiting_input'`,
-          isNull(communityMessageSeq.nextSeq),
+          and(isNull(communityMessageSeq.nextSeq), gt(communityChannel.messageCount, 0)),
           gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
         ),
       ),
@@ -77,7 +83,8 @@ export function buildAttentionWorkThreadsQuery(db: Database, ownerUserId: string
     .orderBy(
       desc(sql`COALESCE(${communityChannel.lastMessageAt}, ${workThreadMeta.updatedAt})`),
       desc(workThreadMeta.channelId),
-    );
+    )
+    .limit(boundedLimit);
 }
 
 export type RawAttentionWorkThreadRow = Awaited<ReturnType<typeof buildAttentionWorkThreadsQuery>>[number];
@@ -85,8 +92,9 @@ export type RawAttentionWorkThreadRow = Awaited<ReturnType<typeof buildAttention
 export async function listAttentionWorkThreadsForOwner(
   db: Database,
   ownerUserId: string,
+  limit = MAX_ATTENTION_WORK_THREADS_LIMIT,
 ): Promise<RawAttentionWorkThreadRow[]> {
-  return buildAttentionWorkThreadsQuery(db, ownerUserId);
+  return buildAttentionWorkThreadsQuery(db, ownerUserId, limit);
 }
 
 export function mapAttentionWorkThreadRows(rows: readonly RawAttentionWorkThreadRow[]): {

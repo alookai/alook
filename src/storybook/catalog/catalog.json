@@ -6050,7 +6050,8 @@
       "source": "src/web/src/components/community/shell/inbox/inbox-deck-placeholders.tsx",
       "application": "Web",
       "candidates": [
-        "InboxUnreadsSkeleton"
+        "InboxUnreadsSkeleton",
+        "LazyInboxWorkThreadCard"
       ],
       "kind": "composition",
       "examples": [

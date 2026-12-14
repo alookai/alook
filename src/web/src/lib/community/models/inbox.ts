@@ -212,8 +212,6 @@ export type InboxPinnedDm = {
 export type UnreadWorkThread = {
   channelId: string
   title: string
-  projectId: string | null
-  machineId: string | null
   status: WorkThreadStatus
   needsInput: boolean
   lastMessageAt: string

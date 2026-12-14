@@ -1,6 +1,6 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { useCallback, useRef, useState, type ReactNode } from "react"
 import type { WorkPendingInput } from "@alook/shared"
 import { ArrowUpRight, Check, CircleHelp, LoaderCircle, Pointer } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
@@ -27,11 +27,12 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { CommunityNavigationLink } from "../community-navigation-link"
 import { InboxInlineReply } from "./inbox-inline-reply"
-import { InboxDeckCountPill } from "./inbox-unread-indicator"
+import {
+  INBOX_IDENTITY_ACTION_CLASS_NAME,
+  INBOX_IDENTITY_STICKER_STYLE,
+  InboxDeckCountPill,
+} from "./inbox-unread-indicator"
 import styles from "./community-inbox-popover.module.css"
-
-const identityActionClassName = "group/inbox-identity inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
-const identityStickerStyle = { rotate: "-1deg" } as const
 
 function allowsFreeText(pendingInput: WorkPendingInput): boolean {
   return pendingInput.kind === "approval"
@@ -50,6 +51,8 @@ function InboxWorkPendingInputBody({
   slimPendingInput,
   loading,
   isActive,
+  submitting,
+  responded,
   onOpen,
   onRespond,
 }: {
@@ -57,6 +60,8 @@ function InboxWorkPendingInputBody({
   slimPendingInput: UnreadWorkThread["pendingInput"]
   loading: boolean
   isActive: boolean
+  submitting: boolean
+  responded: boolean
   onOpen?: () => void
   onRespond?: (payload: InboxWorkThreadRespondPayload) => Promise<unknown>
 }) {
@@ -76,6 +81,30 @@ function InboxWorkPendingInputBody({
           <Skeleton className="h-10 w-full rounded-lg opacity-80" />
         </div>
       </SkeletonGroup>
+    )
+  }
+
+  if (!pendingInput && responded) {
+    return (
+      <div
+        data-slot="inbox-work-pending-responded"
+        className="flex items-start gap-2.5 py-1"
+      >
+        <span
+          aria-hidden="true"
+          className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-primary/15 text-primary"
+        >
+          <Check className="size-3.5" />
+        </span>
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <p className="text-sm font-medium leading-snug text-foreground">
+            Response sent
+          </p>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Waiting for the agent to continue…
+          </p>
+        </div>
+      </div>
     )
   }
 
@@ -125,7 +154,9 @@ function InboxWorkPendingInputBody({
       key={pendingInput.requestId}
       pendingInput={pendingInput}
       surface="inbox"
-      disabled={!isActive || !onRespond}
+      submitting={submitting}
+      responded={responded}
+      disabled={!isActive || !onRespond || responded}
       tabIndex={isActive ? undefined : -1}
       optionTestIdPrefix="inbox-work-pending-option"
       submitTestId="inbox-work-pending-submit"
@@ -186,6 +217,43 @@ export function InboxWorkThreadCard({
     isActive && !isPreviewOnly,
   )
 
+  const [prevChannelId, setPrevChannelId] = useState(workThread.channelId)
+  const [prevNeedsInput, setPrevNeedsInput] = useState(workThread.needsInput)
+  const [submitting, setSubmitting] = useState(false)
+  const [respondedTarget, setRespondedTarget] = useState<{ channelId: string; requestId: string } | null>(null)
+  const inFlightRef = useRef(false)
+
+  if (prevChannelId !== workThread.channelId || prevNeedsInput !== workThread.needsInput) {
+    setPrevChannelId(workThread.channelId)
+    setPrevNeedsInput(workThread.needsInput)
+    if (prevChannelId !== workThread.channelId || !workThread.needsInput) {
+      setRespondedTarget(null)
+    }
+  }
+
+  const respondedRequestId = respondedTarget?.channelId === workThread.channelId ? respondedTarget.requestId : null
+  const currentRequestId = pendingInput?.requestId ?? workThread.pendingInput?.requestId ?? null
+  const isResponded = Boolean(
+    respondedRequestId
+    && (!currentRequestId || currentRequestId === respondedRequestId),
+  )
+
+  const handleRespond = useCallback(async (payload: InboxWorkThreadRespondPayload) => {
+    if (!onRespondWorkInput || inFlightRef.current) return
+    if (respondedRequestId && respondedRequestId === payload.requestId) return
+    const targetChannelId = workThread.channelId
+    inFlightRef.current = true
+    setSubmitting(true)
+    try {
+      const result = await onRespondWorkInput(targetChannelId, payload)
+      setRespondedTarget({ channelId: targetChannelId, requestId: payload.requestId })
+      return result
+    } finally {
+      inFlightRef.current = false
+      setSubmitting(false)
+    }
+  }, [onRespondWorkInput, respondedRequestId, workThread.channelId])
+
   const pendingRead = read?.status === "pending"
   const throughSeq = workThread.lastUnreadSeq
   const markRead = (seq: number) => {
@@ -234,8 +302,8 @@ export function InboxWorkThreadCard({
         <div className="min-w-0 flex-1">
           <Badge
             variant="outline"
-            style={identityStickerStyle}
-            className={identityActionClassName}
+            style={INBOX_IDENTITY_STICKER_STYLE}
+            className={INBOX_IDENTITY_ACTION_CLASS_NAME}
             render={(
               <CommunityNavigationLink
                 data-testid={tid.inboxUnreadWorkThread(workThread.channelId)}
@@ -341,12 +409,10 @@ export function InboxWorkThreadCard({
                   slimPendingInput={workThread.pendingInput}
                   loading={loadingPendingInput}
                   isActive={isActive}
+                  submitting={submitting}
+                  responded={isResponded}
                   onOpen={openHandler}
-                  onRespond={
-                    onRespondWorkInput
-                      ? (payload) => onRespondWorkInput(workThread.channelId, payload)
-                      : undefined
-                  }
+                  onRespond={onRespondWorkInput ? handleRespond : undefined}
                 />
               ) : (
                 <section aria-label={`Unread updates in ${title}`} className="min-w-0">
@@ -375,13 +441,14 @@ export function InboxWorkThreadCard({
           {isActive ? (
             showNeedsInputFreeText && activePendingForReply && onRespondWorkInput ? (
               <InboxInlineReply
+                key={`needs-input:${activePendingForReply.requestId}`}
                 placeholder={freeTextPlaceholder(activePendingForReply.kind)}
                 inputLabel={`Respond to ${title}`}
                 inputTestId={tid.inboxReplyInput(workThread.channelId)}
                 sendTestId={tid.inboxReplySend(workThread.channelId)}
-                disabled={false}
+                disabled={submitting || isResponded}
                 onSend={async (content) => {
-                  await onRespondWorkInput(workThread.channelId, {
+                  await handleRespond({
                     requestId: activePendingForReply.requestId,
                     turnId: activePendingForReply.turnId,
                     ...(activePendingForReply.kind === "question" ? {} : { approved: false }),
@@ -391,6 +458,7 @@ export function InboxWorkThreadCard({
               />
             ) : onSendWorkTurn ? (
               <InboxInlineReply
+                key={`follow-up:${workThread.channelId}`}
                 placeholder="Follow up in Workbench…"
                 inputLabel={`Send follow-up in ${title}`}
                 inputTestId={tid.inboxReplyInput(workThread.channelId)}

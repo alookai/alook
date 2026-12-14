@@ -678,4 +678,43 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
     });
     expect(clearedWait && !clearedWait.isDuplicate && clearedWait.wasWaitingInput).toBe(true);
   });
+
+  it("bounds buildAttentionWorkThreadsQuery with limit and skips empty messageCount=0 threads with missing message_seq", async () => {
+    const { db } = database;
+
+    // Brand-new empty idle thread (messageCount = 0, no community_message_seq row) -> must be excluded
+    const emptyThread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Empty new thread",
+    });
+
+    // Create 3 unread threads to verify explicit limit cap
+    const createdIds: string[] = [];
+    for (let i = 1; i <= 3; i += 1) {
+      const t = await workThread.createWorkThread(db, "owner", {
+        machineId: "mach-1",
+        runtime: "claude",
+        title: `Unread thread ${i}`,
+      });
+      await workThread.startWorkTurn(db, { channelId: t.channelId, ownerUserId: "owner", turnId: `t-lim-${i}` });
+      await workThread.completeWorkTurn(db, {
+        channelId: t.channelId,
+        machineId: "mach-1",
+        turnId: `t-lim-${i}`,
+        status: "completed",
+        finalText: `Reply ${i}`,
+        blocks: [{ kind: "text", text: `Reply ${i}` }],
+      });
+      createdIds.push(t.channelId);
+    }
+
+    const allRows = await workThread.listAttentionWorkThreadsForOwner(db, "owner");
+    expect(allRows).toHaveLength(3);
+    expect(allRows.map((row) => row.id)).not.toContain(emptyThread.channelId);
+
+    const limitedRows = await workThread.listAttentionWorkThreadsForOwner(db, "owner", 2);
+    expect(limitedRows).toHaveLength(2);
+    expect(limitedRows.every((row) => createdIds.includes(row.id))).toBe(true);
+  });
 });

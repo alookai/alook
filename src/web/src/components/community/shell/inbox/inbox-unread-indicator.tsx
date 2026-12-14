@@ -7,6 +7,9 @@ import { Inbox } from "@/components/icons/lucide";
 import { NumberTicker } from "@/components/ui/number-ticker"
 import styles from "./inbox-unread-indicator.module.css"
 
+export const INBOX_IDENTITY_ACTION_CLASS_NAME = "group/inbox-identity inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
+export const INBOX_IDENTITY_STICKER_STYLE = { rotate: "-1deg" } as const
+
 function useRetainedInboxCount(count: number) {
   const [lastCount, setLastCount] = useAtom(useCreateAtom(count))
   useLayoutEffect(() => {

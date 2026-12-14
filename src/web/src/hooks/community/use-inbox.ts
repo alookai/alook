@@ -112,8 +112,6 @@ export function useInboxAttention() {
         workThreads.push({
           channelId: scope.channelId,
           title: meta?.title || channel?.name || "New thread",
-          projectId: meta?.projectId ?? null,
-          machineId: meta?.machineId ?? null,
           status: meta?.status ?? (needsInput ? "waiting_input" : "idle"),
           needsInput,
           lastMessageAt: meta?.lastMessageAt ?? channel?.lastMessageAt ?? "",

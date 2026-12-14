@@ -315,8 +315,6 @@ const SAMPLE_WORK_THREADS: UnreadWorkThread[] = [
   {
     channelId: "wt-needs-input",
     title: "Migrate read-state sync to D1 primary",
-    projectId: "proj-alook",
-    machineId: "mach-studio",
     status: "waiting_input",
     needsInput: true,
     lastMessageAt: "2026-11-24T05:16:00.000Z",
@@ -354,8 +352,6 @@ const SAMPLE_WORK_THREADS: UnreadWorkThread[] = [
   {
     channelId: "wt-completed",
     title: "Polish Inbox deck scroll masks",
-    projectId: "proj-alook",
-    machineId: "mach-studio",
     status: "idle",
     needsInput: false,
     lastMessageAt: "2026-11-24T05:14:00.000Z",
