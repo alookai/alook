@@ -49,13 +49,10 @@ import {
 import { cn } from "@/lib/utils"
 import { useUiHandlers } from "@/stores/community"
 import { ChannelRefPill } from "./channel-ref-pill"
-import { CodeBlockSheet } from "../media/code-block-sheet"
+import { LazyCodeBlockSheet as CodeBlockSheet, LazyTableBlockSheet as TableBlockSheet } from "../media/markdown-block-sheets-lazy"
 import { restorePiiSentinelsToOriginal } from "./pii-sentinel"
 import { useRedactedContext } from "./redacted-text"
-import {
-  classifyInlineTableOneLineColumns,
-  TableBlockSheet,
-} from "../media/table-block-sheet"
+import { classifyInlineTableOneLineColumns } from "../media/table-block-layout"
 import {
   MessageBlockActionBar,
   MessageBlockActionButton,

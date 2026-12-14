@@ -18,10 +18,6 @@ vi.mock("@tiptap/react", () => ({
   EditorContent: () => null,
 }))
 
-vi.mock("@tiptap/starter-kit", () => ({
-  default: { configure: vi.fn(() => ({})) },
-}))
-
 vi.mock("@tiptap/pm/model", () => ({
   DOMParser: { fromSchema: vi.fn() },
 }))

@@ -1,9 +1,12 @@
 import { formatInlineQuote } from "@alook/shared/chat-syntax"
-import StarterKit from "@tiptap/starter-kit"
+import Document from "@tiptap/extension-document"
+import HardBreak from "@tiptap/extension-hard-break"
+import Paragraph from "@tiptap/extension-paragraph"
+import Text from "@tiptap/extension-text"
+import { UndoRedo } from "@tiptap/extensions/undo-redo"
 import {
   getText,
   getTextSerializersFromSchema,
-  type AnyExtension,
   type Editor,
 } from "@tiptap/react"
 import {
@@ -20,29 +23,15 @@ import {
 } from "@/lib/community/messages/message-selection-quote"
 import { createQuoteChipExtension } from "@/lib/community/messages/quote-chip-extension"
 
-const ALLOWED_STARTER_KIT_EXTENSIONS = new Set([
-  "doc",
-  "paragraph",
-  "text",
-  "hardBreak",
-  "undoRedo",
-])
-
-const ComposerBaseKit = StarterKit.extend({
-  name: "composerBaseKit",
-  addExtensions() {
-    const parent = (this as { parent?: () => AnyExtension[] }).parent
-    return (parent?.() ?? []).filter((extension) =>
-      ALLOWED_STARTER_KIT_EXTENSIONS.has(extension.name),
-    )
-  },
-})
-
 export function composerDocumentExtensions(options?: {
   onJumpToQuote?: (target: QuoteChipJumpTarget) => void
 }) {
   return [
-    ComposerBaseKit,
+    Document,
+    Paragraph,
+    Text,
+    HardBreak,
+    UndoRedo,
     createQuoteChipExtension(options),
   ]
 }

@@ -4,7 +4,7 @@ import { QueryClientProvider } from "@tanstack/react-query"
 import { CommunityDbProvider, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { act, fireEvent, screen } from "@/test/react-dom-harness"
 import { renderCommunity as render, renderCommunityHook } from "@/test/community-owner-harness"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { ChannelRoute } from "./channel-route"
 import { ThreadSplitView } from "./thread-split-view"
 import { useChannelRouteModel } from "@/hooks/community/use-channel-route-model"
@@ -188,9 +188,19 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
 vi.mock("@/components/community/channels/forum/forum-view", () => ({
   ForumViewSkeleton: () => React.createElement("div", { "data-testid": "forum-view-skeleton" }),
 }))
+vi.mock("@/components/community/channels/forum/forum-view-skeleton", () => ({
+  ForumViewSkeleton: () => React.createElement("div", { "data-testid": "forum-view-skeleton" }),
+}))
 vi.mock("@/components/community/channels/forum/forum-channel-surface", () => ({
   ForumChannelSurface: vi.fn(() => null),
 }))
+vi.mock("../shell/community-me-routes-bundle", async () => ({
+  ForumChannelSurface: (await import("@/components/community/channels/forum/forum-channel-surface")).ForumChannelSurface,
+  ThreadSplitParentSurface: mockSplitParentSurface,
+}))
+beforeAll(async () => {
+  await import("../shell/community-me-routes-bundle")
+})
 vi.mock("@/components/community/members/channel-member-view-model", () => ({
   useChannelMemberViewModel: vi.fn(() => mockMemberViewModel),
 }))
@@ -591,7 +601,7 @@ describe("ChannelRoute message surface ownership", () => {
     "pending",
     "denied",
     "resolving parent",
-  ] as const)("qualifies role display separately from member reads for %s", (boundary) => {
+  ] as const)("qualifies role display separately from member reads for %s", async (boundary) => {
     Object.assign(mockRouteModel, { isForum: true, channel: { id: "channel_1", name: "Forum", type: "forum" }, skeletonSubtype: "forum", layoutHint: { subtype: "forum", parentChannelId: null, parentSubtype: "unknown" } })
     mockBreakpoint.value = "mobile"
     mockSearchParams.value = ""
@@ -630,7 +640,8 @@ describe("ChannelRoute message surface ownership", () => {
       || boundary === "forward thread",
     )
     if (boundary === "resumed forum" || boundary === "forward forum") {
-      expect(mockedForumChannelSurface.mock.calls.at(-1)![0]).toEqual(
+      await act(async () => {})
+      expect(mockedForumChannelSurface.mock.calls.at(-1)?.[0]).toEqual(
         expect.objectContaining({ canShowLeaveChannel: true }),
       )
     }
@@ -862,6 +873,7 @@ describe("ChannelRoute message surface ownership", () => {
     mockSplitParentSurface.mockImplementation(props => React.createElement(ThreadSplitParentSurface, props as never))
     const node = (routeCommitted: boolean) => React.createElement(ChannelRoute, {serverParam: "server_1", channelId: "channel_1", routeCommitted})
     const renderer = render(node(false))
+    await act(async () => {})
     expect(mockedUseChannelMessageFeed).toHaveBeenCalledWith(expect.objectContaining({channelId: "parent_1"}))
     expect(mockClaimSecondary).not.toHaveBeenCalled()
     expect(mockedUseChannelMemberViewModel).toHaveBeenCalledWith(expect.objectContaining({channelId: "parent_1", accessAllowed: false}))
@@ -893,6 +905,7 @@ describe("ChannelRoute message surface ownership", () => {
       mockedUseChannelMessageFeed.mockReturnValue(feed())
       mockSplitParentSurface.mockImplementation(props => React.createElement(ThreadSplitParentSurface, props as never))
       const renderer = render(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1", routeCommitted: false }))
+      await act(async () => {})
       expect(mockedForumChannelSurface).toHaveBeenCalledWith(
         expect.objectContaining({
           channelId: "parent_1",
@@ -1486,6 +1499,7 @@ describe("ChannelRoute message surface ownership", () => {
     const base = { ...conversationEntryFixture().channel, id: "channel_1", serverId: "server_1", type: kind, muted: false, tags: [], pending: false }
     registry.collections.channels.utils.writeUpsert(channelSchema.parse({ ...base, name: null }))
     const view = render(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }))
+    if (kind === "forum") await act(async () => {})
     if (kind === "forum") expect(mockedForumChannelSurface.mock.lastCall![0].channelTitleState).toBe("unavailable")
     else expect(screen.getByTestId("community-message-header-title-loading")).toHaveAttribute("data-title-state", "unavailable")
     if (kind === "thread") mockRouteModel.currentChannelMeta = { ...mockRouteModel.currentChannelMeta!, name: "Post" }

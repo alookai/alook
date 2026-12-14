@@ -2192,6 +2192,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/channels/forum/forum-view-skeleton.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--channels-messages-and-composer",
+        "region": "Standalone Forum loading skeleton used by ForumView, ChannelRoute, ThreadSplitParentSurface, ConversationResolutionPendingFrame, and InboxUnreadMessages"
+      }
+    ],
+    "reason": "Extracted standalone loading skeleton for ForumView and pending forum route frames with identical toolbar and post-card geometry."
+  },
   "src/web/src/components/community/channels/forum/forum-view.tsx": {
     "kind": "composition",
     "examples": [
@@ -2395,6 +2405,16 @@
       }
     ],
     "reason": "The story mounts InlineQuoteRefPill through MessageBody inside the MessageList workbench; hover preview and jump interactions are exercised in DOM and E2E tests."
+  },
+  "src/web/src/components/community/messages/media/markdown-block-sheets-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-embedded-message-blocks--all-blocks",
+        "region": "Preloadable lazy loader wrapper for CodeBlockSheet and TableBlockSheet"
+      }
+    ],
+    "reason": "Thin dynamic-import wrapper around CodeBlockSheet and TableBlockSheet with no standalone UI surface."
   },
   "src/web/src/components/community/messages/media/code-block-sheet.tsx": {
     "kind": "composition",
@@ -2615,6 +2635,16 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/messages/message-context-sheet-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-message-tools--context",
+        "region": "Preloadable lazy loader wrapper for MessageContextSheet"
+      }
+    ],
+    "reason": "Thin dynamic-import wrapper around MessageContextSheet with no standalone UI surface."
   },
   "src/web/src/components/community/messages/message-context-sheet.tsx": {
     "kind": "composition",
@@ -6494,6 +6524,16 @@
       }
     ],
     "reason": "The authored story mounts WorkRunningBars directly in sm and md sizes."
+  },
+  "src/web/src/components/community/messages/message-rich-blocks-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-work-threads--turn-blocks-and-indicators",
+        "region": "Preloadable lazy loader wrapper for WorkTurnBlocks and BotTriggerRequestCard"
+      }
+    ],
+    "reason": "Thin dynamic-import wrapper around WorkTurnBlocks and BotTriggerRequestCard with no standalone UI surface."
   },
   "src/web/src/components/community/work/work-turn-blocks.tsx": {
     "kind": "direct",

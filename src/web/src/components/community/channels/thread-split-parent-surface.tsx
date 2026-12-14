@@ -17,7 +17,7 @@ import { TextChannelSurface } from "@/components/community/channels/text-channel
 import type { ChannelNotifLevel } from "@/components/community/channels/channel-header"
 import { ChannelHeaderSkeleton } from "@/components/community/channels/channel-header"
 import { MessageListSkeleton } from "@/components/community/messages/list/message-list-view"
-import { ForumViewSkeleton } from "@/components/community/channels/forum/forum-view"
+import { ForumViewSkeleton } from "@/components/community/channels/forum/forum-view-skeleton"
 import { ConversationResolutionErrorFrame } from "@/components/community/channels/conversation-resolution-error-frame"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"

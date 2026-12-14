@@ -1,5 +1,5 @@
 import { createElement, type PropsWithChildren } from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import type { DiagramPlugin } from "streamdown"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
@@ -15,7 +15,17 @@ import { MessageBody } from "./message-body"
 import { MessageBodyView } from "./message-body-view"
 import { RedactedBadge } from "./redacted-text"
 import { ThreadOpener } from "../thread-opener"
+import { preloadMarkdownBlockSheets } from "../media/markdown-block-sheets-lazy"
 import { serializeSelectionRange } from "@/lib/community/messages/message-selection-quote"
+
+vi.mock("../media/markdown-block-sheets-bundle", async () => ({
+  CodeBlockSheet: (await import("../media/code-block-sheet")).CodeBlockSheet,
+  TableBlockSheet: (await import("../media/table-block-sheet")).TableBlockSheet,
+}))
+
+beforeAll(async () => {
+  await preloadMarkdownBlockSheets()
+})
 
 let mockCanHover = true
 
