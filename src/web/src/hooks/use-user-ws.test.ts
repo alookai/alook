@@ -3178,4 +3178,46 @@ describe("useUserWs", () => {
     expect(ws.sent.filter((frame) => frame === "ping")).toHaveLength(rawBeforeHidden)
   })
 
+  it("reuses the SDK session on port-offset single-runtime stacks (3000 -> 3100) while preserving split-port discovery (8789)", async () => {
+    const originalLocation = mockWindow.location
+    try {
+      vi.stubEnv("NEXT_PUBLIC_WS_DO_PORT", "3000")
+      vi.resetModules()
+      mockWindow.location = { origin: "http://localhost:3100", port: "3100" } as typeof mockWindow.location
+      mockSdkSession.set(sdkSession("user-1", "sdk-s1", "tok-u1"))
+
+      const mod = await mountHook(vi.fn(), { viewerUserId: "user-1", communityContract: BUSINESS_SCHEMA_VERSION })
+      expect(mockFetch).not.toHaveBeenCalled()
+      expect(MockWebSocket.instances).toHaveLength(1)
+      expect(MockWebSocket.instances[0]!.url).toBe("ws://localhost:3100/api/ws/user?userId=user-1")
+
+      // Switching viewerUserId resets wsPortRef to the same-origin port (3100), not 3000.
+      mockSdkSession.set(sdkSession("user-2", "sdk-s2", "tok-u2"))
+      refCounter = 0
+      callbackCounter = 0
+      effectCounter = 0
+      mod.useUserWs(vi.fn(), { viewerUserId: "user-2", communityContract: BUSINESS_SCHEMA_VERSION })
+      await flushPromises()
+      expect(mockFetch).not.toHaveBeenCalled()
+      expect(MockWebSocket.instances.at(-1)!.url).toBe("ws://localhost:3100/api/ws/user?userId=user-2")
+
+      // Split-port local dev (NEXT_PUBLIC_WS_DO_PORT=8789) keeps bootstrap /api/ws/token discovery.
+      resetMockState()
+      vi.stubEnv("NEXT_PUBLIC_WS_DO_PORT", "8789")
+      vi.resetModules()
+      mockWindow.location = { origin: "http://localhost:3100", port: "3100" } as typeof mockWindow.location
+      mockSdkSession.set(sdkSession("user-1", "sdk-s3", "tok-u1"))
+      mockFetch.mockResolvedValue({ ok: true, json: async () => ({ userId: "user-1", token: "tok-discovered", wsPort: 8789 }) })
+
+      await mountHook(vi.fn(), { viewerUserId: "user-1", communityContract: BUSINESS_SCHEMA_VERSION })
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      expect(mockFetch).toHaveBeenCalledWith("/api/ws/token", expect.objectContaining({ signal: expect.any(AbortSignal) }))
+      expect(MockWebSocket.instances[0]!.url).toBe("ws://localhost:8789/api/ws/user?userId=user-1")
+    } finally {
+      mockWindow.location = originalLocation
+      vi.stubEnv("NEXT_PUBLIC_WS_DO_PORT", "8789")
+      vi.resetModules()
+    }
+  })
+
 })

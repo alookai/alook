@@ -7,6 +7,8 @@ import {
   BLOG_ROUTE_PREFIXES,
   createZoneIngress,
   DEV_ZONE_HEADER,
+  parsePortOffset,
+  resolveZoneBackends,
   selectZone,
 } from "./dev-zone-ingress.mjs"
 
@@ -718,5 +720,16 @@ describe("development zone selection", () => {
     })
     expect(wsUpgrade).toContain("101 Switching Protocols")
     expect(wsUpgrade).toContain("X-Resolved-Zone: api")
+  })
+
+  it("shifts backend ports deterministically by port offset", () => {
+    expect(parsePortOffset()).toBe(0)
+    expect(parsePortOffset("200")).toBe(200)
+    expect(() => parsePortOffset("-5")).toThrow("Invalid E2E port offset")
+    expect(resolveZoneBackends(200)).toEqual({
+      main: { hostname: "127.0.0.1", port: 3201 },
+      blog: { hostname: "127.0.0.1", port: 3202 },
+      api: { hostname: "127.0.0.1", port: 8991 },
+    })
   })
 })

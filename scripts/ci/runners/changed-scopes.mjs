@@ -9,7 +9,7 @@ import {
 } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { createE2eMatrix, queryNativeUiFacts, resolvePlaywrightImage, validateNativeUiFacts } from "./e2e-shards.mjs"
+import { createE2eMatrix, queryNativeUiFacts, resolvePlaywrightVersion, validateNativeUiFacts } from "./e2e-shards.mjs"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 import { validateScopeManifest } from "./scope-manifest-validation.mjs"
 
@@ -746,7 +746,14 @@ export function projectPlan(plan) {
   const runLinuxRuntime = hasRuntimeUnitTasks(plan)
   const unitTotalShards = unitMatrix.include.length + (runLinuxRuntime ? 1 : 0)
   const manifest = loadScopeManifest()
-  e2eMatrix.include = e2eMatrix.include.map(entry => ({ ...entry, zones: browserZonesForSpecs(entry.specs, manifest) }))
+  e2eMatrix.include = e2eMatrix.include.map(entry => ({
+    ...entry,
+    zones: browserZonesForSpecs(entry.specs, manifest),
+    stacks: entry.stacks.map(stack => ({
+      ...stack,
+      zones: browserZonesForSpecs(stack.specs, manifest),
+    })),
+  }))
   const projections = {
     plan_hash: plan.plan_hash,
     plan_schema_version: String(plan.schema_version),
@@ -761,7 +768,7 @@ export function projectPlan(plan) {
     run_worker_build: String(plan.jobs.worker_build),
     worker_zones: JSON.stringify(plan.artifacts.worker_zones),
     browser_zones: JSON.stringify(plan.ui.zones),
-    worker_build_image: resolvePlaywrightImage(),
+    playwright_version: resolvePlaywrightVersion(),
     run_code_checks: String(plan.jobs.static_checks || plan.jobs.test_linux),
     run_static_checks: String(plan.jobs.static_checks),
     run_storybook_audit: String(plan.jobs.storybook_audit),

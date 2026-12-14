@@ -43,7 +43,13 @@ with warnings.catch_warnings():
         if options.get("directories"):
             archive.writestr("blob-report/", b"")
             archive.writestr("e2e-shard-manifest/", b"")
-        if options.get("symlink"):
+        if options.get("extra_dir"):
+            archive.writestr(options["extra_dir"], b"")
+        if options.get("stacks"):
+            for idx in range(options["stacks"]):
+                archive.writestr(f"blob-report/stack-{idx}/", b"")
+                archive.writestr(f"blob-report/stack-{idx}/report-stack-{idx}.zip", blob)
+        elif options.get("symlink"):
             info = zipfile.ZipInfo(member)
             info.create_system = 3
             info.external_attr = 0o120777 << 16
@@ -121,6 +127,56 @@ describe("central-directory report artifact extraction", () => {
     expect(() => verifyArtifactClosure({ ...args, executedShards: new Set([1, 2]) })).toThrow("artifact is stale")
     expect(() => verifyArtifactClosure({ ...args, matrix: { include: [two.include[0], { ...two.include[1], specs: ["wrong.spec.ts"], case_keys: [caseKey("wrong.spec.ts")] }] } })).toThrow("specs mismatch")
     expect(() => verifyMergedReport({ report: singleReport, matrix: two })).toThrow("merged report spec set mismatch")
+  })
+
+  it("extracts nested multi-stack blob-report/stack-<N>/ archives and rejects non-stack subdirectories", () => {
+    const directory = workspace()
+    const raw = join(directory, "raw")
+    mkdirSync(join(raw, "blob-report-run-1-1"), { recursive: true })
+    const multiManifest = createShardManifest({
+      runId: "run-1",
+      attempt: 1,
+      sha: "source-sha",
+      shard: 1,
+      total: 1,
+      specs: ["a.spec.ts", "b.spec.ts"],
+      caseKeys: [caseKey("a.spec.ts"), caseKey("b.spec.ts")],
+      stackCount: 2,
+    })
+    execFileSync("python3", ["-c", fixtureBuilder, join(raw, "blob-report-run-1-1", "opaque-download"), JSON.stringify(multiManifest), JSON.stringify({ directories: true, stacks: 2 })], { encoding: "utf8" })
+    const output = join(directory, "extracted")
+    const result = extract(raw, output)
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout)).toMatchObject({ artifacts: 1, files: 3 })
+    expect(existsSync(join(output, "blob-report-run-1-1/blob-report/stack-0/report-stack-0.zip"))).toBe(true)
+    expect(existsSync(join(output, "blob-report-run-1-1/blob-report/stack-1/report-stack-1.zip"))).toBe(true)
+
+    const multiMatrix = {
+      include: [{
+        shard: 1,
+        total: 1,
+        specs: ["a.spec.ts", "b.spec.ts"],
+        case_keys: [caseKey("a.spec.ts"), caseKey("b.spec.ts")],
+        stacks: [
+          { index: 0, port_offset: 0, specs: ["a.spec.ts"], case_keys: [caseKey("a.spec.ts")] },
+          { index: 1, port_offset: 100, specs: ["b.spec.ts"], case_keys: [caseKey("b.spec.ts")] },
+        ],
+      }],
+    }
+    const verified = verifyArtifactClosure({
+      root: output,
+      output: join(directory, "verified"),
+      matrix: multiMatrix,
+      runId: "run-1",
+      attempt: 1,
+      sha: "source-sha",
+      executedShards: new Set([1]),
+    })
+    expect(verified.manifests).toEqual([multiManifest])
+
+    const badRaw = join(directory, "bad-raw")
+    archive(badRaw, { extra_dir: "blob-report/other/" })
+    expect(extract(badRaw, join(directory, "bad-out")).status).not.toBe(0)
   })
 
   it.each(["../escape.zip", "/escape.zip", "blob-report/../escape.zip", "blob-report\\escape.zip", "C:/escape.zip", "blob-report/./report.zip"])("rejects unsafe member %s before publishing output", member => {

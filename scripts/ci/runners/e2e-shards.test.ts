@@ -5,6 +5,8 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { afterAll, describe, expect, it, vi } from "vitest"
 import {
+  E2E_PORT_OFFSET_STEP,
+  E2E_STACKS_PER_RUNNER,
   E2E_SUBSET_SHARD_WEIGHT,
   E2E_TARGET_SHARDS,
   collectPlaywrightCases,
@@ -12,10 +14,12 @@ import {
   createE2eMatrix,
   discoverE2eSpecs,
   listPlaywrightTests,
+  partitionShardStacks,
   partitionSpecsLpt,
   queryNativeUiFacts,
-  resolvePlaywrightImage,
   resolvePlaywrightVersion,
+  resolveStacksPerRunner,
+  resolveTargetShards,
   runCli,
   selectUiShardCount,
   validateNativeUiFacts,
@@ -52,11 +56,10 @@ const execute = (command: string, args: string[], options: ExecFileSyncOptionsWi
 }
 const facts = () => queryNativeUiFacts(["all"], { root, shardCount: 3, execute })
 
-describe("locked Playwright image", () => {
+describe("locked Playwright version", () => {
   const lockfile = "\n  src/web:\n    devDependencies:\n      '@playwright/test':\n        specifier: ^1.62.1\n        version: 1.62.1\n\n  src/ws-do:\n    dependencies: {}\n"
   it("uses the exact importer, including CRLF", () => {
     expect(resolvePlaywrightVersion(lockfile.replaceAll("\n", "\r\n"))).toBe("1.62.1")
-    expect(resolvePlaywrightImage(lockfile)).toBe("mcr.microsoft.com/playwright:v1.62.1-noble")
   })
   it.each(["importers:\n", lockfile.replace("'@playwright/test'", "vitest"), lockfile.replace("version: 1.62.1", "version: latest")])("rejects an unresolved version", source => {
     expect(() => resolvePlaywrightVersion(source)).toThrow()
@@ -239,6 +242,22 @@ describe("single-pass native discovery and balanced LPT partitioning", { timeout
     ].filter(file => live.files.includes(file))
     const heavyShardIds = heavySpecs.map(file => live.shards.find(shard => shard.files.includes(file))!.current)
     expect(new Set(heavyShardIds).size).toBe(heavySpecs.length)
+
+    const matrix = createE2eMatrix(live)
+    expect(matrix.include).toHaveLength(E2E_TARGET_SHARDS)
+    for (const entry of matrix.include) {
+      expect(entry.stacks.length).toBeGreaterThanOrEqual(1)
+      expect(entry.stacks.length).toBeLessThanOrEqual(E2E_STACKS_PER_RUNNER)
+      expect(entry.stacks.map(s => s.port_offset)).toEqual(entry.stacks.map((_, i) => i * E2E_PORT_OFFSET_STEP))
+      expect(entry.stacks.flatMap(s => s.specs).sort()).toEqual([...entry.specs].sort())
+      expect(entry.stacks.flatMap(s => s.case_keys).sort()).toEqual([...entry.case_keys].sort())
+    }
+    expect(resolveTargetShards({})).toBe(E2E_TARGET_SHARDS)
+    expect(resolveTargetShards({ ALOOK_E2E_TARGET_SHARDS: "6" })).toBe(6)
+    expect(resolveStacksPerRunner({})).toBe(E2E_STACKS_PER_RUNNER)
+    expect(resolveStacksPerRunner({ ALOOK_E2E_STACKS_PER_RUNNER: "4" })).toBe(4)
+    expect(() => resolveStacksPerRunner({ ALOOK_E2E_STACKS_PER_RUNNER: "0" })).toThrow()
+    expect(partitionShardStacks(live.shards[0]!, live.weights, 4).length).toBeLessThanOrEqual(4)
   })
 })
 

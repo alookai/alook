@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { BUSINESS_SCHEMA_VERSION } from '../../../src/shared/src/business-schema-version.ts'
+import { slugify } from '../../../src/shared/src/lib/slugify.ts'
 import { seedWorkThreads } from './work-threads-probe.mjs'
 
 export const BENCH_PASSWORD = 'PerfBenchPassword123!'
@@ -149,7 +150,8 @@ export async function seedDataset(baseUrl, root) {
 
   const existingServers = (await owner.req('GET', '/api/community/servers')).servers ?? []
   const ensureServer = async (name, channelNames) => {
-    let srv = existingServers.find(s => s.name === name)
+    const sluggedName = slugify(name)
+    let srv = existingServers.find(s => s.name === name || s.name === sluggedName)
     if (!srv) {
       srv = (await owner.req('POST', '/api/community/servers', { name, description: `${name} ui-perf-check` })).server
     }
@@ -297,7 +299,7 @@ export async function seedDataset(baseUrl, root) {
   if (designReviewCh) {
     const existingDesign = (await owner.req('GET', `/api/community/channels/${designReviewCh.id}/messages?limit=50`).catch(() => ({ messages: [] }))).messages ?? []
     for (const msg of existingDesign) {
-      const embed = (msg.embeds ?? []).find(e => e?.kind === 'alook_page' && e?.type === 'docs')
+      const embed = [...(msg.pages ?? []), ...(msg.embeds ?? [])].find(e => e?.kind === 'alook_page' && e?.type === 'docs')
       if (embed?.id) {
         docsPageId = embed.id
         break

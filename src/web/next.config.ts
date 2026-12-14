@@ -14,6 +14,7 @@ const nextConfig: NextConfig = {
   },
   experimental: {
     turbopackFileSystemCacheForDev: false,
+    turbopackFileSystemCacheForBuild: true,
     turbopackChunking: {
       minChunkSize: 70_000,
       maxMergeChunkSize: 220_000,

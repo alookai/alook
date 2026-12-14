@@ -3,11 +3,26 @@ import { STATUS_CODES } from "node:http"
 
 export const DEV_ZONE_HEADER = "x-alook-dev-zone"
 
-export const ZONE_BACKENDS = Object.freeze({
-  main: Object.freeze({ hostname: "127.0.0.1", port: 3001 }),
-  blog: Object.freeze({ hostname: "127.0.0.1", port: 3002 }),
-  api: Object.freeze({ hostname: "127.0.0.1", port: 8791 }),
-})
+/** @param {string | number | null | undefined} [value] */
+export function parsePortOffset(value = 0) {
+  if (value === undefined || value === null || value === "") return 0
+  const parsed = Number(value)
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 30_000) {
+    throw new Error(`Invalid E2E port offset: ${String(value)}`)
+  }
+  return parsed
+}
+
+export function resolveZoneBackends(portOffset = 0) {
+  const offset = parsePortOffset(portOffset)
+  return Object.freeze({
+    main: Object.freeze({ hostname: "127.0.0.1", port: 3001 + offset }),
+    blog: Object.freeze({ hostname: "127.0.0.1", port: 3002 + offset }),
+    api: Object.freeze({ hostname: "127.0.0.1", port: 8791 + offset }),
+  })
+}
+
+export const ZONE_BACKENDS = resolveZoneBackends(0)
 
 export const BLOG_ROUTE_PREFIXES = Object.freeze(["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"])
 export const API_EXACT_ROUTES = Object.freeze([

@@ -5,7 +5,7 @@ import type { APIResponse, BrowserContext, BrowserContextOptions, Page, Response
 import { createHash } from "crypto"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs"
 import { resolve } from "path"
-import { loginAndSaveState, signIn } from "../_setup/auth"
+import { apiLoginAndSaveState, loginAndSaveState, signIn } from "../_setup/auth"
 import { AUTH_DIR, REPO_ROOT, SERVICE_STATE_PATH, WEB_URL } from "../_setup/paths"
 import { readLifecycleState } from "../_setup/service-lifecycle"
 import { USER_KEYS, type SeededUser, type UserKey } from "../_setup/users"
@@ -116,7 +116,9 @@ export const test = base.extend<{ caseActors: CaseExitOwner["allocate"]; caseRes
       workerIndex: testInfo.workerIndex,
       parallelIndex: testInfo.parallelIndex,
     }
-    const shardPath = resolve(AUTH_DIR, "../../../../e2e-shard-manifest/shard-manifest.json")
+    const shardPath = process.env.ALOOK_E2E_SHARD_MANIFEST_PATH
+      ? resolve(process.env.ALOOK_E2E_SHARD_MANIFEST_PATH)
+      : resolve(REPO_ROOT, "src/web/e2e-shard-manifest/shard-manifest.json")
     const shard = existsSync(shardPath) ? readFileSync(shardPath, "utf8") : "local"
     const stamp = createHash("sha256").update(JSON.stringify(identity)).update(shard).digest("hex").slice(0, 24)
     const directory = resolve(AUTH_DIR, "cases", stamp)
@@ -320,11 +322,14 @@ export const test = base.extend<{ caseActors: CaseExitOwner["allocate"]; caseRes
         const historyConfigSHA256 = createHash("sha256").update(readFileSync(resolve(REPO_ROOT, "src/web/wrangler.toml"))).digest("hex")
         if (roles.length === 0 || new Set(roles).size !== roles.length || roles.some((key) => !USER_KEYS.includes(key))) throw new Error("Case actors require a nonempty unique role list")
         mkdirSync(directory, { recursive: true, mode: 0o700 })
+        const useUiSignIn = testInfo.file.endsWith("01-auth.spec.ts")
         for (const key of roles) {
-          users[key] = await loginAndSaveState(browser, key, stamp, resolve(directory, `${key}.json`), {
-            created: (context) => registerContext(key, "login", context),
-            closed: retireContext,
-          })
+          users[key] = useUiSignIn
+            ? await loginAndSaveState(browser, key, stamp, resolve(directory, `${key}.json`), {
+                created: (context) => registerContext(key, "login", context),
+                closed: retireContext,
+              })
+            : await apiLoginAndSaveState(key, stamp, resolve(directory, `${key}.json`))
           originalSessions.set(key, sessionCookie(key))
           const profile = await read(key, "/api/community/users/me/profile")
           assertCaseProfileBaseline(profile, user(key), key)

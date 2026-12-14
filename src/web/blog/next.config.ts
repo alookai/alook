@@ -18,6 +18,9 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_APP_VERSION: pkg.version,
   },
 	assetPrefix: "/blog-static",
+	experimental: {
+		turbopackFileSystemCacheForBuild: true,
+	},
 	images: { unoptimized: true },
 	...(process.env.ALOOK_CI_SKIP_NEXT_TYPECHECK === "1" ? { typescript: { ignoreBuildErrors: true } } : {}),
 	pageExtensions: ["js", "jsx", "md", "mdx", "ts", "tsx"],

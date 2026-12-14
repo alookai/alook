@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url"
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url))
 export const E2E_SPEC_ROOT = "src/web/src/test/e2e-ui"
-export const E2E_TARGET_SHARDS = 30
+export const E2E_TARGET_SHARDS = 12
+export const E2E_STACKS_PER_RUNNER = 2
+export const E2E_PORT_OFFSET_STEP = 100
 export const E2E_SUBSET_SHARD_WEIGHT = 15
 export const E2E_TARGET_SECONDS = 180
 export const E2E_DEFAULT_CASE_TIMEOUT_MS = 60_000
@@ -69,7 +71,6 @@ export const E2E_CALIBRATED_WEIGHTS = {
   "12-friends.spec.ts": 1.4,
   "54-blog-multizone.spec.ts": 1.0,
 }
-export const PLAYWRIGHT_IMAGE_REPOSITORY = "mcr.microsoft.com/playwright"
 const sorted = values => [...new Set(values)].sort()
 const normalize = value => value.replaceAll("\\", "/").replace(/^.*src\/test\/e2e-ui\//, "")
 const roundWeight = value => Math.round(value * 100) / 100
@@ -85,10 +86,6 @@ export function resolvePlaywrightVersion(lockfile = readFileSync(resolve(ROOT, "
   if (!version) throw new Error("src/web importer is missing an exact @playwright/test version")
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error("invalid @playwright/test version: " + version)
   return version
-}
-
-export function resolvePlaywrightImage(lockfile) {
-  return `${PLAYWRIGHT_IMAGE_REPOSITORY}:v${resolvePlaywrightVersion(lockfile)}-noble`
 }
 
 export function collectPlaywrightCases(report) {
@@ -279,12 +276,47 @@ export function validateNativeUiFacts(facts, requested) {
   return facts
 }
 
-export function selectUiShardCount(specs, weights, requested) {
+export function resolveTargetShards(env = process.env) {
+  const raw = env.ALOOK_E2E_TARGET_SHARDS
+  if (raw === undefined || raw === "") return E2E_TARGET_SHARDS
+  const parsed = Number(raw)
+  if (!Number.isInteger(parsed) || parsed < 1) throw new Error(`Invalid ALOOK_E2E_TARGET_SHARDS: ${raw}`)
+  return parsed
+}
+
+export function resolveStacksPerRunner(env = process.env) {
+  const raw = env.ALOOK_E2E_STACKS_PER_RUNNER
+  if (raw === undefined || raw === "") return E2E_STACKS_PER_RUNNER
+  const parsed = Number(raw)
+  if (!Number.isInteger(parsed) || parsed < 1) throw new Error(`Invalid ALOOK_E2E_STACKS_PER_RUNNER: ${raw}`)
+  return parsed
+}
+
+export function selectUiShardCount(specs, weights, requested, targetShards = resolveTargetShards()) {
   if (requested !== undefined && requested !== null && requested !== "") return Number(requested)
   const selection = sorted(specs.map(normalize))
-  if (selection.includes("all")) return E2E_TARGET_SHARDS
+  if (selection.includes("all")) return targetShards
   const totalWeight = Object.values(weights).reduce((sum, value) => sum + value, 0)
-  return Math.max(1, Math.min(E2E_TARGET_SHARDS, Math.ceil(totalWeight / E2E_SUBSET_SHARD_WEIGHT)))
+  return Math.max(1, Math.min(targetShards, Math.ceil(totalWeight / E2E_SUBSET_SHARD_WEIGHT)))
+}
+
+export function partitionShardStacks(shard, weights, stacksPerRunner = resolveStacksPerRunner()) {
+  if (!Number.isInteger(stacksPerRunner) || stacksPerRunner < 1) {
+    throw new Error("UI stacks per runner must be a positive integer")
+  }
+  const cases = shard.cases.map(key => {
+    const parsed = JSON.parse(key)
+    return { key, file: parsed[0] }
+  })
+  const stackCount = Math.min(stacksPerRunner, shard.files.length)
+  const subBins = partitionSpecsLpt(shard.files, cases, weights, stackCount)
+  return subBins.map((bin, index) => ({
+    index,
+    port_offset: index * E2E_PORT_OFFSET_STEP,
+    weight: bin.weight,
+    specs: bin.files.map(file => "src/test/e2e-ui/" + file),
+    case_keys: bin.cases,
+  }))
 }
 
 export function queryNativeUiFacts(specs, { root = ROOT, shardCount, execute } = {}) {
@@ -305,15 +337,16 @@ export function queryNativeUiFacts(specs, { root = ROOT, shardCount, execute } =
   }, specs)
 }
 
-export function createE2eMatrix(facts, image = resolvePlaywrightImage()) {
+export function createE2eMatrix(facts, stacksPerRunner = resolveStacksPerRunner()) {
   validateNativeUiFacts(facts, facts.selection)
   return { include: facts.shards.map(part => ({
     shard: part.current,
     total: part.total,
     weight: part.weight,
-    image,
+    playwright_version: facts.playwright_version,
     specs: part.files.map(file => "src/test/e2e-ui/" + file),
     case_keys: part.cases,
+    stacks: partitionShardStacks(part, facts.weights, stacksPerRunner),
   })) }
 }
 

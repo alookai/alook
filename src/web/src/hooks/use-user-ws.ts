@@ -17,7 +17,7 @@ import {
 import {
   type CommunityWsLifecycleRecoveryTrigger,
 } from "@/lib/community/ws/ws-connection-types"
-import { isLocalServiceEnvironment, WS_DO_PORT_DEFAULT } from "@/lib/utils"
+import { isLocalServiceEnvironment, resolveLocalDefaultWsPort } from "@/lib/utils"
 import { websocketUrl } from "@/lib/websocket-url"
 import { authClient } from "@/lib/auth-client"
 import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
@@ -138,7 +138,7 @@ export function useUserWs(
 ): { send: (msg: object) => void; reconnectNow: () => void } {
   const viewerUserId = options?.viewerUserId
   const previousViewerRef = useRef(viewerUserId)
-  const wsPortRef = useRef(WS_DO_PORT_DEFAULT)
+  const wsPortRef = useRef(resolveLocalDefaultWsPort())
   const credentialRetryRef = useRef<CredentialRetry>({
     rejectedSessionId: null, refreshUsed: false, stopped: false, refetchUsed: false,
   })
@@ -455,7 +455,7 @@ export function useUserWs(
     }
     const currentSession = currentSdkWsSession(viewerUserId)
     const canReuseSession = hasAuthenticatedBeforeRef.current || !useLocalServices
-      || Number(window.location.port) === WS_DO_PORT_DEFAULT
+      || Number(window.location.port) === resolveLocalDefaultWsPort(useLocalServices)
     const sdkSession = canReuseSession
       && currentSession?.session.id !== credentialRetryRef.current.rejectedSessionId
       ? currentSession : undefined
@@ -947,7 +947,7 @@ export function useUserWs(
     if (previousViewerRef.current !== viewerUserId) {
       previousViewerRef.current = viewerUserId
       credentialRetryRef.current = { rejectedSessionId: null, refreshUsed: false, stopped: false, refetchUsed: false }
-      wsPortRef.current = WS_DO_PORT_DEFAULT
+      wsPortRef.current = resolveLocalDefaultWsPort()
       hasAuthenticatedBeforeRef.current = false
       authenticatedGenerationRef.current = null
       disconnectedAtRef.current = null

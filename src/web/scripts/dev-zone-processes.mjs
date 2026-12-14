@@ -1,40 +1,125 @@
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
 import { createRequire } from "node:module"
 import ts from "typescript"
+import { parsePortOffset } from "./dev-zone-ingress.mjs"
 
 export const DEV_ZONE_HEADER = "x-alook-dev-zone"
+export { parsePortOffset as parseWorkerPortOffset }
 
-export const LOCAL_WORKER_ENDPOINTS = Object.freeze({
-  main: Object.freeze({
-    port: 3001,
-    inspectorPort: 9229,
-    persistTo: ".wrangler/state",
-  }),
-  blog: Object.freeze({
-    port: 3002,
-    inspectorPort: 9231,
-    persistTo: "blog/.wrangler/state",
-  }),
-  api: Object.freeze({
-    port: 8791,
-    inspectorPort: 9233,
-    persistTo: ".wrangler/state",
-  }),
-})
+export function resolveWorkerEndpoints(portOffset = 0, { mainPersistTo, blogPersistTo } = {}) {
+  const offset = parsePortOffset(portOffset)
+  const mainState = mainPersistTo || (offset === 0 ? ".wrangler/state" : `.wrangler/state-e2e-${offset}`)
+  const blogState = blogPersistTo || (offset === 0 ? "blog/.wrangler/state" : `blog/.wrangler/state-e2e-${offset}`)
+  return Object.freeze({
+    main: Object.freeze({
+      port: 3001 + offset,
+      inspectorPort: 9229 + offset,
+      persistTo: mainState,
+    }),
+    blog: Object.freeze({
+      port: 3002 + offset,
+      inspectorPort: 9231 + offset,
+      persistTo: blogState,
+    }),
+    api: Object.freeze({
+      port: 8791 + offset,
+      inspectorPort: 9233 + offset,
+      persistTo: mainState,
+    }),
+  })
+}
 
-export function mainWorkerConfigPaths({ withWsDo = false, withApi = false, routerConfigPath } = {}) {
+export const LOCAL_WORKER_ENDPOINTS = resolveWorkerEndpoints(0)
+
+export function mainWorkerConfigPaths({
+  withWsDo = false,
+  withApi = false,
+  routerConfigPath,
+  webConfigPath = "wrangler.toml",
+  apiConfigPath = "../api/wrangler.toml",
+} = {}) {
   const configs = []
   if (withApi) {
     if (!routerConfigPath) throw new Error("routerConfigPath is required when withApi is enabled")
     configs.push(routerConfigPath)
   }
-  configs.push("wrangler.toml")
-  if (withApi) configs.push("../api/wrangler.toml")
+  configs.push(webConfigPath)
+  if (withApi) configs.push(apiConfigPath)
   if (withWsDo) configs.push("../ws-do/wrangler.toml", "../queue-worker/wrangler.toml")
   return configs
+}
+
+function rewriteDevVars(source, overrides) {
+  const lines = source ? source.replaceAll("\r\n", "\n").split("\n") : []
+  const seen = new Set()
+  const updated = []
+  for (const line of lines) {
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line)
+    if (match && Object.hasOwn(overrides, match[1])) {
+      updated.push(`${match[1]}=${overrides[match[1]]}`)
+      seen.add(match[1])
+    } else if (line.length > 0) {
+      updated.push(line)
+    }
+  }
+  for (const [key, value] of Object.entries(overrides)) {
+    if (!seen.has(key)) updated.push(`${key}=${value}`)
+  }
+  return `${updated.join("\n")}\n`
+}
+
+function tomlPath(fromDir, targetPath) {
+  return relative(fromDir, targetPath).replaceAll("\\", "/")
+}
+
+export function createPortOffsetWorkerConfigs({ webDir, apiDir, portOffset, parentDir = tmpdir() }) {
+  const offset = parsePortOffset(portOffset)
+  if (offset === 0) throw new Error("createPortOffsetWorkerConfigs requires a positive portOffset")
+  const dir = mkdtempSync(resolve(parentDir, `alook-dev-zone-offset-${offset}-`))
+  const tempWebDir = resolve(dir, "web")
+  const tempApiDir = resolve(dir, "api")
+  const publicUrl = `http://localhost:${3000 + offset}`
+  const envOverrides = { BETTER_AUTH_URL: publicUrl, DEV_WS_DO_URL: publicUrl }
+
+  const webConfigPath = resolve(tempWebDir, "wrangler.toml")
+  const webSource = readFileSync(resolve(webDir, "wrangler.toml"), "utf8")
+  const rewrittenWeb = webSource
+    .replace(/^main\s*=\s*"custom-worker\.ts"/m, `main = ${JSON.stringify(tomlPath(tempWebDir, resolve(webDir, "custom-worker.ts")))}`)
+    .replaceAll('directory = ".open-next/assets"', `directory = ${JSON.stringify(tomlPath(tempWebDir, resolve(webDir, ".open-next/assets")))}`)
+  const webDevVarsPath = resolve(webDir, ".dev.vars")
+  const webDevVarsSource = existsSync(webDevVarsPath) ? readFileSync(webDevVarsPath, "utf8") : ""
+
+  mkdirSync(tempWebDir, { recursive: true })
+  writeFileSync(webConfigPath, rewrittenWeb, "utf8")
+  writeFileSync(resolve(tempWebDir, ".dev.vars"), rewriteDevVars(webDevVarsSource, envOverrides), "utf8")
+
+  let apiConfigPath
+  if (apiDir) {
+    apiConfigPath = resolve(tempApiDir, "wrangler.toml")
+    const apiSource = readFileSync(resolve(apiDir, "wrangler.toml"), "utf8")
+    const rewrittenApi = apiSource
+      .replace(/^main\s*=\s*"src\/index\.ts"/m, `main = ${JSON.stringify(tomlPath(tempApiDir, resolve(apiDir, "src/index.ts")))}`)
+    const apiDevVarsPath = resolve(apiDir, ".dev.vars")
+    const apiDevVarsSource = existsSync(apiDevVarsPath) ? readFileSync(apiDevVarsPath, "utf8") : ""
+    mkdirSync(tempApiDir, { recursive: true })
+    writeFileSync(apiConfigPath, rewrittenApi, "utf8")
+    writeFileSync(resolve(tempApiDir, ".dev.vars"), rewriteDevVars(apiDevVarsSource, envOverrides), "utf8")
+  }
+
+  let cleaned = false
+  return {
+    dir,
+    webConfigPath,
+    apiConfigPath,
+    cleanup() {
+      if (cleaned) return
+      cleaned = true
+      rmSync(dir, { recursive: true, force: true })
+    },
+  }
 }
 
 export function createDevZoneRouterConfig(parentDir = tmpdir()) {

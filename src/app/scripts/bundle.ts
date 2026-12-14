@@ -48,9 +48,19 @@ function rewriteAbsolutePaths(webDest: string): void {
 
 if (existsSync(bundledDir)) rmSync(bundledDir, { recursive: true });
 
-console.log("\n=== Building Web (opennextjs-cloudflare) ===\n");
 const webSrc = join(monoRoot, "src", "web");
-run("node ../../scripts/ci/runners/run-turbo.mjs run @alook/web#build @alook/email-worker#build @alook/ws-do#build @alook/queue-worker#build", appRoot);
+const reuseWebOpenNext = process.env.ALOOK_BUNDLE_REUSE_WEB_OPEN_NEXT === "1";
+if (reuseWebOpenNext) {
+  const prebuiltEntry = join(webSrc, ".open-next", "worker.js");
+  if (!existsSync(prebuiltEntry)) {
+    throw new Error(`ALOOK_BUNDLE_REUSE_WEB_OPEN_NEXT=1 requires prebuilt ${prebuiltEntry}`);
+  }
+  console.log("\n=== Reusing prebuilt Web (.open-next) + building auxiliary workers ===\n");
+  run("node ../../scripts/ci/runners/run-turbo.mjs run @alook/email-worker#build @alook/ws-do#build @alook/queue-worker#build", appRoot);
+} else {
+  console.log("\n=== Building Web (opennextjs-cloudflare) ===\n");
+  run("node ../../scripts/ci/runners/run-turbo.mjs run @alook/web#build @alook/email-worker#build @alook/ws-do#build @alook/queue-worker#build", appRoot);
+}
 
 const webDest = join(bundledDir, "web");
 mkdirSync(webDest, { recursive: true });

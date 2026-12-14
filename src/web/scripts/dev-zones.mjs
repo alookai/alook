@@ -3,12 +3,13 @@ import { createHash } from "node:crypto"
 import { mkdirSync } from "node:fs"
 import net from "node:net"
 import { resolve } from "node:path"
-import { createPhaseGate, createZoneIngress, DEV_ZONE_HEADER, ZONE_BACKENDS } from "./dev-zone-ingress.mjs"
+import { createPhaseGate, createZoneIngress, DEV_ZONE_HEADER, parsePortOffset, resolveZoneBackends } from "./dev-zone-ingress.mjs"
 import {
   createDevZoneRouterConfig,
+  createPortOffsetWorkerConfigs,
   exactWorkerDevArgs,
-  LOCAL_WORKER_ENDPOINTS,
   mainWorkerConfigPaths,
+  resolveWorkerEndpoints,
   workerDevArgs,
   assertPublicStaticInputs,
   assertPublicStaticWriteSeparation,
@@ -36,6 +37,18 @@ if (wranglerEntryFlag !== -1 && (!wranglerEntry || wranglerEntry.startsWith("--"
 if ((withWsDo || wranglerEntry) && !workerMode) {
   throw new Error("--with-ws-do and --wrangler-entry require --worker")
 }
+const portOffsetFlag = process.argv.indexOf("--port-offset")
+const portOffsetArg = portOffsetFlag === -1 ? process.env.ALOOK_E2E_PORT_OFFSET : process.argv[portOffsetFlag + 1]
+if (portOffsetFlag !== -1 && (!portOffsetArg || portOffsetArg.startsWith("--"))) {
+  throw new Error("--port-offset requires a non-negative integer")
+}
+const portOffset = parsePortOffset(portOffsetArg)
+const ingressPort = 3000 + portOffset
+const zoneBackends = resolveZoneBackends(portOffset)
+const workerEndpoints = resolveWorkerEndpoints(portOffset, {
+  mainPersistTo: process.env.ALOOK_E2E_STATE_DIR || undefined,
+  blogPersistTo: process.env.ALOOK_E2E_BLOG_STATE_DIR || undefined,
+})
 
 const manifestFlag = process.argv.indexOf("--public-static-manifest")
 const ownerFlag = process.argv.indexOf("--public-static-owner-root")
@@ -64,7 +77,11 @@ if (manifest) {
   writePhaseFile(receiptPath, receipt)
 }
 
-const registryPath = resolve(process.cwd(), "../../.wrangler/registry")
+const registryPath = process.env.ALOOK_E2E_WRANGLER_REGISTRY_DIR
+  ? resolve(process.env.ALOOK_E2E_WRANGLER_REGISTRY_DIR)
+  : portOffset > 0
+    ? resolve(process.cwd(), `../../.wrangler/registry-e2e-${portOffset}`)
+    : resolve(process.cwd(), "../../.wrangler/registry")
 const childEnv = { ...process.env, WRANGLER_REGISTRY_PATH: registryPath }
 const processes = []
 let shuttingDown = false
@@ -162,14 +179,30 @@ async function waitForHttpOk(url, timeoutMs = 60_000, headers = undefined, attem
 const devZoneRouter = workerMode && withApi && !manifest
   ? createDevZoneRouterConfig()
   : undefined
+const offsetWorkerConfigs = workerMode && !manifest && portOffset > 0
+  ? createPortOffsetWorkerConfigs({
+      webDir: process.cwd(),
+      apiDir: devZoneRouter ? resolve(process.cwd(), "../api") : undefined,
+      portOffset,
+    })
+  : undefined
 if (devZoneRouter) {
   process.once("exit", () => devZoneRouter.cleanup())
+}
+if (offsetWorkerConfigs) {
+  process.once("exit", () => offsetWorkerConfigs.cleanup())
 }
 
 const mainWorkerConfigs = mainWorkerConfigPaths({
   withWsDo,
   withApi: Boolean(devZoneRouter),
   routerConfigPath: devZoneRouter?.configPath,
+  ...(offsetWorkerConfigs
+    ? {
+        webConfigPath: offsetWorkerConfigs.webConfigPath,
+        ...(offsetWorkerConfigs.apiConfigPath ? { apiConfigPath: offsetWorkerConfigs.apiConfigPath } : {}),
+      }
+    : {}),
 })
 const workerCommand = wranglerEntry ? process.execPath : packageManagerCli
 const workerArgs = (configPaths, endpoint) => wranglerEntry
@@ -181,24 +214,24 @@ const backends = workerMode
       {
         label: "main backend",
         command: workerCommand,
-        args: workerArgs(mainWorkerConfigs, LOCAL_WORKER_ENDPOINTS.main),
+        args: workerArgs(mainWorkerConfigs, workerEndpoints.main),
       },
       {
         label: "Blog backend",
         command: workerCommand,
-        args: workerArgs(["blog/wrangler.toml"], LOCAL_WORKER_ENDPOINTS.blog),
+        args: workerArgs(["blog/wrangler.toml"], workerEndpoints.blog),
       },
     ]
   : [
       {
         label: "main backend",
         command: packageManagerCli,
-        args: ["exec", "next", "dev", "--hostname", "127.0.0.1", "--port", "3001"],
+        args: ["exec", "next", "dev", "--hostname", "127.0.0.1", "--port", String(zoneBackends.main.port)],
       },
       {
         label: "Blog backend",
         command: packageManagerCli,
-        args: ["exec", "next", "dev", "blog", "--hostname", "127.0.0.1", "--port", "3002"],
+        args: ["exec", "next", "dev", "blog", "--hostname", "127.0.0.1", "--port", String(zoneBackends.blog.port)],
       },
     ]
 
@@ -219,16 +252,17 @@ for (const backend of selectedBackends) {
 }
 
 const ingressBackends = !workerMode
-  ? ZONE_BACKENDS
+  ? zoneBackends
   : devZoneRouter
     ? {
-        main: ZONE_BACKENDS.main,
-        blog: ZONE_BACKENDS.blog,
-        api: { ...ZONE_BACKENDS.main, headers: { [DEV_ZONE_HEADER]: "api" } },
+        main: zoneBackends.main,
+        blog: zoneBackends.blog,
+        api: { ...zoneBackends.main, headers: { [DEV_ZONE_HEADER]: "api" } },
       }
-    : { main: ZONE_BACKENDS.main, blog: ZONE_BACKENDS.blog }
+    : { main: zoneBackends.main, blog: zoneBackends.blog }
 const ingress = createZoneIngress({
-  backends: manifest ? { main: ZONE_BACKENDS.main, blog: ZONE_BACKENDS.blog } : ingressBackends,
+  port: ingressPort,
+  backends: manifest ? { main: zoneBackends.main, blog: zoneBackends.blog } : ingressBackends,
   phaseGate,
   wsBackend: manifest ? { hostname: "127.0.0.1", port: 8789 } : undefined,
 })
@@ -360,6 +394,7 @@ async function shutdown(exitCode = 0) {
   }
   try { await ingress.close() } catch (error) { console.error(error); exitCode = 1 }
   devZoneRouter?.cleanup()
+  offsetWorkerConfigs?.cleanup()
   process.exitCode = exitCode
 }
 
@@ -369,11 +404,11 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 
 try {
   await Promise.all([
-    waitForPort(3001),
-    ...(!webOnly ? [waitForPort(3002)] : []),
+    waitForPort(workerEndpoints.main.port),
+    ...(!webOnly ? [waitForPort(workerEndpoints.blog.port)] : []),
     ...(devZoneRouter
       ? [waitForHttpOk(
-          `http://127.0.0.1:${LOCAL_WORKER_ENDPOINTS.main.port}/api/health`,
+          `http://127.0.0.1:${workerEndpoints.main.port}/api/health`,
           60_000,
           { [DEV_ZONE_HEADER]: "api" },
         )]
@@ -390,12 +425,12 @@ try {
   assertLive()
   if (manifest) phaseTimer = setInterval(() => { void pollPhase() }, 100)
   if (!workerMode) {
-    await waitForHttpOk("http://127.0.0.1:3000/", 120_000, undefined, 30_000).catch((err) => {
+    await waitForHttpOk(`http://127.0.0.1:${ingressPort}/`, 120_000, undefined, 30_000).catch((err) => {
       console.warn("[dev-zones] initial / warmup skipped:", err instanceof Error ? err.message : String(err))
     })
   }
   console.log(
-    `Alook multi-zone ${workerMode ? "Worker" : "Next"} development ready at http://127.0.0.1:3000`,
+    `Alook multi-zone ${workerMode ? "Worker" : "Next"} development ready at http://127.0.0.1:${ingressPort}`,
   )
 } catch (error) {
   console.error(error)

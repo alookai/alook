@@ -37,6 +37,14 @@ export function isLocalServiceEnvironment(): boolean {
 
 export const WS_DO_PORT_DEFAULT = Number(process.env.NEXT_PUBLIC_WS_DO_PORT) || devWsDoPort()
 
+export function resolveLocalDefaultWsPort(useLocalServices = isLocalServiceEnvironment()): number {
+  if (useLocalServices && WS_DO_PORT_DEFAULT === 3000 && typeof window !== "undefined") {
+    const parsed = Number(window.location.port)
+    if (Number.isInteger(parsed) && parsed > 0) return parsed
+  }
+  return WS_DO_PORT_DEFAULT
+}
+
 export function cliCmd(): string {
   return cliCommand(getMode())
 }
