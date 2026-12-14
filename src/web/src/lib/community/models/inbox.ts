@@ -1,4 +1,10 @@
-import type { MentionKind, MentionType } from "@alook/shared"
+import type {
+  AttentionIncludedWorkThreadPendingInput,
+  MentionKind,
+  MentionType,
+  WorkPendingInput,
+  WorkThreadStatus,
+} from "@alook/shared"
 import type { EntityKind } from "./navigation"
 import type { FileAttachment, ImagePreview, Msg, RenderMsg, SendAttachment } from "./message"
 import type { GroupDmMemberPreview, Presence } from "./people"
@@ -201,4 +207,26 @@ export type InboxPinnedDm = {
   pinnedAt?: string | null
   unread: boolean
   unreadCount?: number
+}
+
+export type UnreadWorkThread = {
+  channelId: string
+  title: string
+  projectId: string | null
+  machineId: string | null
+  status: WorkThreadStatus
+  needsInput: boolean
+  lastMessageAt: string
+  lastUnreadSeq: number
+  unreadCount?: number
+  pendingInput?: AttentionIncludedWorkThreadPendingInput | null
+  hydratedPendingInput?: WorkPendingInput | null
+}
+
+export type InboxWorkThreadRespondPayload = {
+  requestId: string
+  turnId: string
+  optionId?: string
+  text?: string
+  approved?: boolean
 }

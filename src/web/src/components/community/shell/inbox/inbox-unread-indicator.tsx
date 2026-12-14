@@ -7,7 +7,7 @@ import { Inbox } from "@/components/icons/lucide";
 import { NumberTicker } from "@/components/ui/number-ticker"
 import styles from "./inbox-unread-indicator.module.css"
 
-export function useRetainedInboxCount(count: number) {
+function useRetainedInboxCount(count: number) {
   const [lastCount, setLastCount] = useAtom(useCreateAtom(count))
   useLayoutEffect(() => {
     if (count > 0) setLastCount(count)
@@ -22,6 +22,22 @@ export function InboxUnreadOverflowIcon() {
       <circle cx="8" cy="8" r="1.5" />
       <circle cx="13" cy="8" r="1.5" />
     </svg>
+  )
+}
+
+export function InboxDeckCountPill({ count }: { count: number }) {
+  const displayCount = useRetainedInboxCount(count)
+  if (count <= 0) return null
+  const label = `${count} unread ${count === 1 ? "message" : "messages"}`
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      data-slot="inbox-card-unread-count"
+      className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-foreground/7 px-2 text-xs font-medium leading-none tabular-nums text-muted-foreground dark:bg-white/8"
+    >
+      {displayCount > 99 ? <InboxUnreadOverflowIcon /> : displayCount}
+    </span>
   )
 }
 

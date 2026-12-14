@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 403,
+    "composition": 405,
     "environment": 19,
     "direct": 192,
     "nonvisual": 33
@@ -5934,13 +5934,11 @@
       "source": "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx",
       "application": "Web",
       "candidates": [
-        "InboxDeckCountPill",
         "InboxDmCardIdentity",
         "InboxIconAction",
         "InboxPopover",
         "InboxServerCardIdentity",
         "InboxUnreadMessagesSlot",
-        "InboxUnreadsSkeleton",
         "MarkedDeckCard",
         "MarkedTab",
         "UnreadDeckCard",
@@ -5951,6 +5949,21 @@
         {
           "story": "web-business-shell-details--user-bar-inbox-extension",
           "region": "Actual empty inbox tabs in UserBar extension"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/inbox/inbox-deck-placeholders.tsx",
+      "application": "Web",
+      "candidates": [
+        "InboxUnreadsSkeleton"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-shell-details--user-bar-inbox-extension",
+          "region": "Inbox empty, error, and loading deck placeholders"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -6049,6 +6062,7 @@
       "source": "src/web/src/components/community/shell/inbox/inbox-unread-indicator.tsx",
       "application": "Web",
       "candidates": [
+        "InboxDeckCountPill",
         "InboxUnreadIndicator",
         "InboxUnreadOverflowIcon"
       ],
@@ -6070,6 +6084,26 @@
       "kind": "environment",
       "examples": [],
       "reason": "Authenticated Inbox preview requires the original account-qualified read-state snapshot, channel-access lifecycle and canonical message/profile collections. Isolated workbench stories mount the empty Inbox with local inputs and do not mount this connected preview; its loading, message, pagination, retry and access branches require real application QA."
+    },
+    {
+      "source": "src/web/src/components/community/shell/inbox/inbox-work-thread-card.tsx",
+      "application": "Web",
+      "candidates": [
+        "InboxWorkPendingInputBody",
+        "InboxWorkThreadCard"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-shell-details--workbench-unreads-desktop",
+          "region": "Workbench Needs input and completed unread cards inside Inbox Unreads deck"
+        },
+        {
+          "story": "web-business-shell-details--workbench-unreads-mobile",
+          "region": "Mobile Workbench Needs input and completed unread cards inside Inbox Unreads deck"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/shell/me-root-route.tsx",
@@ -11820,6 +11854,18 @@
       "id": "web-business-shell-details--inbox-unreads-mobile",
       "title": "Web/Business/Shell details",
       "name": "Inbox Unreads Mobile",
+      "source": "src/storybook/stories/business/shell-details.stories.tsx"
+    },
+    {
+      "id": "web-business-shell-details--workbench-unreads-desktop",
+      "title": "Web/Business/Shell details",
+      "name": "Workbench Unreads Desktop",
+      "source": "src/storybook/stories/business/shell-details.stories.tsx"
+    },
+    {
+      "id": "web-business-shell-details--workbench-unreads-mobile",
+      "title": "Web/Business/Shell details",
+      "name": "Workbench Unreads Mobile",
       "source": "src/storybook/stories/business/shell-details.stories.tsx"
     },
     {

@@ -2,6 +2,7 @@
 
 import { createStore, useSelector } from "@tanstack/react-store";
 import { useCallback, useEffect, useLayoutEffect, useRef, useMemo } from "react"
+import { hasWorkTurnEmbed } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { useQueryClient } from "@tanstack/react-query"
@@ -103,6 +104,7 @@ export function useTimelineReadObserver({
   tailAttached,
   confirmedSeq,
   catchUp,
+  includeOwnWorkTurns = false,
 }: {
   channelId: string | null | undefined
   messages: ReadCandidate[]
@@ -112,6 +114,7 @@ export function useTimelineReadObserver({
   tailAttached: boolean
   confirmedSeq: number
   catchUp: () => Promise<unknown>
+  includeOwnWorkTurns?: boolean
 }) {
   const queryClient = useQueryClient()
   const currentUser = useCurrentUser()
@@ -282,7 +285,9 @@ export function useTimelineReadObserver({
           if (!scrollRootEl.contains(entry.target)) continue
           if ((entry.target as HTMLElement).dataset.msgId !== binding.id) continue
           const message = protocol.get().visibleIds.has(binding.id) ? getCommunityDbRegistry(queryClient)?.collections.messages.get(binding.id) : undefined
-          if (!message?.seq || message.authorId === currentUser.id) continue
+          const isOwnNonWorkTurn = message?.authorId === currentUser.id
+            && !(includeOwnWorkTurns && hasWorkTurnEmbed(message.embeds))
+          if (!message?.seq || isOwnNonWorkTurn) continue
           const activeCandidate = protocol.get().candidate
           const correlated = activeCandidate?.lastMessageAt === message.createdAt
           if (!isIntersectionEntryReadVisible(entry)) {
@@ -447,7 +452,7 @@ export function useTimelineReadObserver({
       document.removeEventListener("visibilitychange", sample)
       window.removeEventListener("pageshow", sample)
     }
-  }, [channelId, currentUser.id, feedStatus, protocol, queryClient, scrollRootEl, snapshotStatus])
+  }, [channelId, currentUser.id, feedStatus, includeOwnWorkTurns, protocol, queryClient, scrollRootEl, snapshotStatus])
 
   useEffect(() => {
     syncBindingsRef.current?.()

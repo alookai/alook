@@ -4,15 +4,17 @@ import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
   captureCommunityLiveSnapshotToken,
+  commitConfirmedAttentionScopeRead,
   completeCommunityPublication,
 } from "@/lib/community-db/sync"
 import { isAbortError } from "@/lib/errors"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { createElement, useCallback, useMemo, useRef, type ComponentProps } from "react"
+import { toast } from "sonner"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
-import type { InboxChannelReplyOptions, InboxPinnedDm, InboxReplyJumpTarget, InboxTodo, Marked, UnreadChannel, UnreadChild, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
+import { channelHref, dmHref, workThreadHref } from "@/lib/community/navigation/community-route"
+import type { InboxChannelReplyOptions, InboxPinnedDm, InboxReplyJumpTarget, InboxTodo, InboxWorkThreadRespondPayload, Marked, UnreadChannel, UnreadChild, UnreadDm, UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
 import type { DM } from "@/lib/community/models/people"
 import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
 import { useDms } from "@/hooks/community/use-dms"
@@ -20,6 +22,9 @@ import { useFriends } from "@/hooks/community/use-friends"
 import { usePinDm } from "@/hooks/community/mutations/dm"
 import { dmSummaryFromInbox } from "@/lib/community/channels/dm-cache"
 import { useInboxAttention, useInboxMarked } from "@/hooks/community/use-inbox"
+import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
+import { useRespondWorkInput, useSendWorkTurn } from "@/hooks/community/use-work-threads"
+import { patchWorkLiveTurnMeta } from "@/stores/community/work-stream"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
 import { useMarkInboxChannelRead } from "@/hooks/community/use-inbox-channel-messages"
 import type { RequestNativeConversationDismissal } from "@/hooks/community/use-native-system-notifications"
@@ -58,6 +63,8 @@ import { publishCommunityDmSummary } from "@/lib/community-db/sync"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 
+
+const EMPTY_WORK_THREADS: UnreadWorkThread[] = []
 
 type Options = {
   router: ShellRouter
@@ -144,6 +151,8 @@ export function useShellInboxController({
   const attention = useInboxAttention()
   const unreadFeed = attention.servers
   const unreadDms = attention.dms
+  const unreadWorkThreads = attention.workThreads ?? EMPTY_WORK_THREADS
+  const hasMarkableUnreads = attention.hasMarkableUnread ?? attention.hasUnread
   const mentions = attention.mentions
   const todos = attention.todos
   const loading = attention.isLoading
@@ -176,6 +185,8 @@ export function useShellInboxController({
   const markAllInboxRead = useMarkAllInboxRead()
   const markChannelRead = useMarkInboxChannelRead(dismissNativeConversation)
   const replyInboxChannel = useReplyInboxChannel(dismissNativeConversation)
+  const sendWorkTurn = useSendWorkTurn(viewerId)
+  const respondWorkInput = useRespondWorkInput(viewerId)
   const submitInboxDecisionCard = useSubmitInboxDecisionCard()
   const dismissInboxTodo = useDismissInboxTodo()
   const toggleReaction = useToggleReactionApi()
@@ -434,6 +445,56 @@ export function useShellInboxController({
     )
   }, [pushProjected, queryClient])
 
+  const openWorkThread = useCallback((workThread: UnreadWorkThread) => {
+    replyJumpGuard.invalidate()
+    const previousOpen = inbox.closeWithoutProjection()
+    cancelPendingNavigation()
+    clearThreadOpenerReadHandoff(queryClient)
+    const href = workThreadHref(workThread.channelId)
+    try {
+      pushInboxHref(href, () => {
+        void startConversationNavigationWarmup(queryClient, {
+          href,
+          viewerId,
+          channelId: workThread.channelId,
+          scopeKind: "dm",
+          expectedSurfaceKind: "dm",
+        })
+      })
+    } catch (error) {
+      cancelPendingNavigation()
+      inbox.onOpenChange(previousOpen)
+      throw error
+    }
+  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+
+  const sendWorkThreadReply = useCallback(async (channelId: string, content: string, nonce: string) => {
+    const result = await sendWorkTurn.mutateAsync({
+      channelId,
+      content,
+      clientNonce: nonce,
+    })
+    toast("Reply sent")
+    const registry = getCommunityDbRegistry(queryClient)
+    const scope = registry?.collections.attentionScopes.get(channelId)
+    if (registry && scope && !scope.needsInput && scope.lastUnreadSeq > 0) {
+      void commitConfirmedAttentionScopeRead(registry, channelId, scope.lastUnreadSeq)
+    }
+    scheduleAccountAttentionReconcile(queryClient)
+    return result
+  }, [queryClient, sendWorkTurn])
+
+  const respondWorkThreadInput = useCallback(async (channelId: string, payload: InboxWorkThreadRespondPayload) => {
+    const result = await respondWorkInput.mutateAsync({
+      channelId,
+      ...payload,
+    })
+    toast("Response sent")
+    patchWorkLiveTurnMeta(channelId, payload.turnId, { pendingInput: null, sessionPhase: "running" })
+    scheduleAccountAttentionReconcile(queryClient)
+    return result
+  }, [queryClient, respondWorkInput])
+
   const openTodo = useCallback((todo: InboxTodo) => {
     replyJumpGuard.invalidate()
     const previousOpen = inbox.closeWithoutProjection()
@@ -615,6 +676,7 @@ export function useShellInboxController({
     friendRequests: friendRequestActions.items,
     unreads: unreadFeed,
     unreadDms,
+    unreadWorkThreads,
     mentions,
     todos,
     todosTruncated: attention.todosTruncated,
@@ -633,6 +695,7 @@ export function useShellInboxController({
     attentionRetrying: attention.isFetching,
     onRetryAttention,
     hasProjectedUnreads: attention.hasUnread,
+    hasMarkableUnreads,
     hasProjectedMentions: attention.hasMention,
     viewerUserId: viewerId,
     onOpenChannel: openServerChannel,
@@ -640,10 +703,13 @@ export function useShellInboxController({
     onOpenDm: openDm,
     onOpenPinnedDm: openPinnedDm,
     onUnpinDm,
+    onOpenWorkThread: openWorkThread,
     onOpenTodo: openTodo,
     onSubmitTodo: submitTodo,
     onReplyTodo: replyTodo,
     onDismissTodo: dismissTodo,
+    onSendWorkTurn: sendWorkThreadReply,
+    onRespondWorkInput: respondWorkThreadInput,
     onOpenMarked: openMarked,
     onOpenReplyTarget: openReplyTarget,
     onOpenFriendRequests: openFriendRequests,
@@ -680,6 +746,7 @@ export function useShellInboxController({
     dmsQuery.isFetching,
     friendRequestActions.items,
     getScrollOffset,
+    hasMarkableUnreads,
     inboxMarked.isDisplayReady,
     inboxMarked.isFetching,
     inboxMarked.isInitialError,
@@ -715,15 +782,19 @@ export function useShellInboxController({
     pinnedDms,
     pinnedError,
     pinnedLoading,
+    openWorkThread,
     renderUnreadMessages,
     replyChannel,
     replyTodo,
+    respondWorkThreadInput,
+    sendWorkThreadReply,
     setScrollOffset,
     submitTodo,
     submitUnreadDecisionCard,
     todos,
     unreadDms,
     unreadFeed,
+    unreadWorkThreads,
     viewerId,
   ])
   const unreadCount = attention.exactAttentionCount
@@ -733,7 +804,7 @@ export function useShellInboxController({
     inboxOnOpenChange(open)
   }, [inboxOnOpenChange, setActiveTab])
 
-  const todoCount = todos.length
+  const todoCount = todos.length + (attention.needsInputWorkThreadCount ?? 0)
   return useMemo(() => ({
     popoverProps,
     unreadCount,

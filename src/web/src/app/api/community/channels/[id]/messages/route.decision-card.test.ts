@@ -106,6 +106,29 @@ function seedDb() {
       channel_id TEXT,
       level TEXT NOT NULL DEFAULT 'all'
     );
+    CREATE TABLE work_thread_meta (
+      channel_id TEXT PRIMARY KEY REFERENCES community_channel(id) ON DELETE CASCADE,
+      owner_user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+      project_id TEXT,
+      machine_id TEXT,
+      cwd TEXT,
+      git_branch TEXT,
+      runtime TEXT NOT NULL DEFAULT 'claude',
+      model TEXT,
+      effort TEXT,
+      external_session_id TEXT,
+      status TEXT NOT NULL DEFAULT 'idle',
+      active_turn_id TEXT,
+      last_error TEXT,
+      pinned_at TEXT,
+      archived_at TEXT,
+      queued_json TEXT,
+      last_usage_json TEXT,
+      total_usage_json TEXT,
+      meta_message_ids_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL DEFAULT '2026-11-20T00:00:00.000Z',
+      updated_at TEXT NOT NULL DEFAULT '2026-11-20T00:00:00.000Z'
+    );
     INSERT INTO user (id, name, email, discriminator, isBot, ownerUserId) VALUES
       ('u_gus', 'gus', 'gus@alook.test', '1813', 0, NULL),
       ('u_alice', 'alice', 'alice@alook.test', '0001', 0, NULL),

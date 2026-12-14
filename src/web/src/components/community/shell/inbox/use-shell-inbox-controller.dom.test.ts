@@ -50,6 +50,7 @@ const mocks = vi.hoisted(() => ({
   close: vi.fn(),
   onOpenChange: vi.fn(),
   latestEpoch: 0,
+  needsInputWorkThreadCount: 0,
 }))
 
 const unreadDm: UnreadDm = {
@@ -113,6 +114,7 @@ vi.mock("@/hooks/community/use-inbox", () => ({
     hasTodo: false,
     hasOutstandingFriendRequest: true,
     exactAttentionCount: 4,
+    needsInputWorkThreadCount: mocks.needsInputWorkThreadCount,
     refetch: mocks.refetchAttention,
   }),
   useInboxMarked: (enabled: boolean) => {
@@ -243,6 +245,7 @@ describe("useShellInboxController", () => {
     order.length = 0
     mocks.markedEnabled.length = 0
     mocks.markedError = false
+    mocks.needsInputWorkThreadCount = 0
     mocks.refetchMarked.mockReset()
     for (const mock of [
       mocks.markAll,
@@ -1082,6 +1085,30 @@ describe("useShellInboxController", () => {
     })).toThrow("pinned push failed")
     expect(order).toEqual(["close", "cancel", "clear", "push", "cancel", "reopen"])
     expect(mocks.onOpenChange).toHaveBeenCalledWith(true)
+    hook.unmount()
+  })
+
+  it("includes Workbench needsInput count in dock todoCount and routes onOpenWorkThread to /c/me/threads/:id", async () => {
+    mocks.needsInputWorkThreadCount = 2
+    const hook = await renderController()
+    expect(hook.current.todoCount).toBe(2)
+    expect(hook.current.unreadCount).toBe(4)
+
+    await act(async () => {
+      hook.current.popoverProps.onOpenWorkThread?.({
+        channelId: "wt-42",
+        title: "Verify migration",
+        projectId: null,
+        machineId: "mach-1",
+        status: "waiting_input",
+        needsInput: true,
+        lastMessageAt: "2026-12-14T10:00:00.000Z",
+        lastUnreadSeq: 0,
+        unreadCount: 0,
+        pendingInput: null,
+      })
+    })
+    expect(hook.pushed).toEqual(["/c/me/threads/wt-42"])
     hook.unmount()
   })
 })
