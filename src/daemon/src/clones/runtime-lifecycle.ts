@@ -194,6 +194,8 @@ export async function launchCloneSession(
       unsubscribe: () => {},
       busy: false,
       steeringInFlight: false,
+      steerReturnedWhileInFlight: false,
+      committedSteerReverts: [],
       workingReported: false,
       workingSince: null,
       turnStartedForCurrentSend: false,
@@ -279,6 +281,8 @@ export function teardownCloneEntry(
   entry.stopping = true;
   entry.busy = false;
   entry.steeringInFlight = false;
+  entry.steerReturnedWhileInFlight = false;
+  entry.committedSteerReverts.length = 0;
   entry.workingReported = false;
   entry.workingSince = null;
   entry.flushGen += 1;

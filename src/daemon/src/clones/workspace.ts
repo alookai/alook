@@ -293,7 +293,15 @@ export function adaptDaemonSessionForClone(
   let closed = false;
   let pumpPromise: Promise<void> | null = null;
   let observedModel: string | null = null;
+  const MAX_TRACKED_STEER_IDS = 64;
   const steeredCommandIds = new Set<string>();
+  const trackSteeredCommandId = (id: string) => {
+    if (steeredCommandIds.size >= MAX_TRACKED_STEER_IDS) {
+      const oldest = steeredCommandIds.values().next().value;
+      if (oldest !== undefined) steeredCommandIds.delete(oldest);
+    }
+    steeredCommandIds.add(id);
+  };
 
   const emit = (event: CloneSessionEvent) => {
     for (const listener of [...listeners]) {
@@ -367,7 +375,6 @@ export function adaptDaemonSessionForClone(
               emit({ type: "turn_activity" });
               break;
             case "turn_completed":
-              steeredCommandIds.clear();
               if (event.result?.outcome === "failed") {
                 emit({
                   type: "turn_failed",
@@ -378,14 +385,19 @@ export function adaptDaemonSessionForClone(
                 emit({ type: "turn_completed" });
               }
               break;
-            case "command_failed":
-              steeredCommandIds.clear();
+            case "command_failed": {
+              const cmdId = typeof event.commandId === "string" ? event.commandId : undefined;
+              if (event.scope === "input" || (cmdId !== undefined && steeredCommandIds.delete(cmdId))) {
+                if (cmdId !== undefined) steeredCommandIds.delete(cmdId);
+                break;
+              }
               emit({
                 type: "turn_failed",
                 reason: event.error?.message ?? event.error?.code ?? "command_failed",
                 ...(event.error?.code ? { code: event.error.code } : {}),
               });
               break;
+            }
             case "command_returned": {
               const returnedId = event.message?.id ?? event.input?.commandId;
               if (returnedId && steeredCommandIds.delete(returnedId)) {
@@ -443,7 +455,7 @@ export function adaptDaemonSessionForClone(
       if (input.steer) {
         if (!started) return { delivered: false };
         const id = randomUUID();
-        steeredCommandIds.add(id);
+        trackSteeredCommandId(id);
         const receipt = await session.send({ id, kind: "user" as const, text: input.text, delivery: "steer_only" });
         if (receipt.status === "accepted" || receipt.status === "queued") {
           return { delivered: true };

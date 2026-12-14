@@ -25,6 +25,8 @@ export interface ActiveCloneEntry {
   unsubscribe: () => void;
   busy: boolean;
   steeringInFlight: boolean;
+  steerReturnedWhileInFlight: boolean;
+  committedSteerReverts: Array<() => void>;
   workingReported: boolean;
   workingSince: string | null;
   turnStartedForCurrentSend: boolean;
@@ -205,7 +207,11 @@ export function handleCloneSessionEvent(
       return;
     }
     case "steer_returned": {
-      host.store.rewindUnackedDeliveredSeqs(entry.agentId, entry.handle);
+      if (entry.steeringInFlight) {
+        entry.steerReturnedWhileInFlight = true;
+      } else {
+        entry.committedSteerReverts.pop()?.();
+      }
       entry.dirty = true;
       if (!entry.busy && !entry.steeringInFlight) {
         void flushCloneEntry(host, entry);
@@ -316,18 +322,21 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     const gen = entry.flushGen;
     let steerRefused = false;
     entry.steeringInFlight = true;
+    entry.steerReturnedWhileInFlight = false;
     entry.dirty = pulled.hasMore;
     const text = formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId);
     try {
       const outcome = await entry.session.send({ text, steer: true });
       if (entry.stopping || entry.flushGen !== gen) return;
-      if (outcome && outcome.delivered === false) {
+      if (entry.steerReturnedWhileInFlight || (outcome && outcome.delivered === false)) {
         steerRefused = true;
         entry.dirty = true;
         return;
       }
       pulled.commitDelivery();
-      armEntryStuckTurnTimer(host, entry);
+      entry.committedSteerReverts.push(pulled.revertDelivery);
+      if (entry.committedSteerReverts.length > 64) entry.committedSteerReverts.shift();
+      if (entry.busy) armEntryStuckTurnTimer(host, entry);
     } catch (err) {
       if (entry.stopping || entry.flushGen !== gen) return;
       steerRefused = true;
@@ -335,6 +344,7 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
       host.onError?.(entry.agentId, entry.handle, err);
     } finally {
       entry.steeringInFlight = false;
+      entry.steerReturnedWhileInFlight = false;
       if (!entry.stopping && entry.dirty) {
         if (!entry.busy || (!steerRefused && canSteerEntry(entry))) {
           void flushCloneEntry(host, entry);

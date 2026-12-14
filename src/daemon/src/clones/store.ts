@@ -112,6 +112,7 @@ export interface PullUnreadResult {
   hasMore: boolean;
   ackBeaconId: string | null;
   commitDelivery: () => void;
+  revertDelivery: () => void;
 }
 
 export interface LocalInboxPullResult {
@@ -591,7 +592,7 @@ export class LocalClonesStore {
       for (let i = state.index.length - 1; i >= 0; i -= 1) {
         const entry = state.index[i]!;
         if (entry.threadSeq !== threadSeq) continue;
-        if (entry.senderRole === "system") continue;
+        if (entry.senderRole === "system" || entry.mainOnly) continue;
         if (entry.senderRole === "main") break;
         consecutiveCloneTurns += 1;
         if (consecutiveCloneTurns >= this.maxConsecutiveCloneTurns) break;
@@ -654,6 +655,7 @@ export class LocalClonesStore {
       threadSeq,
       sender: normalizeHandle(cloneHandle),
       senderRole: "clone",
+      mainOnly: true,
       text: `${text} @${normalizeHandle(mainHandle)}`,
       time: new Date().toISOString(),
     });
@@ -719,6 +721,7 @@ export class LocalClonesStore {
     const unread: MsgIndexEntry[] = [];
     for (const entry of state.index) {
       if (allowedThreads && !allowedThreads.has(entry.threadSeq)) continue;
+      if (!isMain && entry.mainOnly) continue;
       if (isMain ? entry.senderRole === "main" : entry.senderLower === mKey) continue;
       const cKey = cursorKey(mKey, entry.threadSeq);
       const stored = includeDelivered
@@ -799,18 +802,6 @@ export class LocalClonesStore {
     return this.collectUnreadEntries(state, mainHandle, true, true).length > 0;
   }
 
-  rewindUnackedDeliveredSeqs(agentId: string, cloneHandle: string): void {
-    const state = this.agents.get(agentId);
-    if (!state) return;
-    const prefix = `${memberKey(cloneHandle, false)}::`;
-    for (const key of [...state.deliveredSeqs.keys()]) {
-      if (!key.startsWith(prefix)) continue;
-      const committed = state.cursors.get(key) ?? 0;
-      if (committed > 0) state.deliveredSeqs.set(key, committed);
-      else state.deliveredSeqs.delete(key);
-    }
-  }
-
   checkAlignment(
     agentId: string,
     memberHandle: string,
@@ -830,6 +821,7 @@ export class LocalClonesStore {
     let latestSeq = 0;
     for (const entry of state.index) {
       if (entry.threadSeq !== threadSeq) continue;
+      if (!isMain && entry.mainOnly) continue;
       if (isMain ? entry.senderRole === "main" : entry.senderLower === mKey) continue;
       if (entry.seq > lastRead) {
         unreadCount += 1;
@@ -860,7 +852,7 @@ export class LocalClonesStore {
     const mKey = memberKey(memberHandle, options.isMain);
     const unread = this.collectUnreadEntries(state, memberHandle, options.isMain, false);
     if (unread.length === 0) {
-      return { messages: [], hasMore: false, ackBeaconId: null, commitDelivery: () => {} };
+      return { messages: [], hasMore: false, ackBeaconId: null, commitDelivery: () => {}, revertDelivery: () => {} };
     }
 
     const limit = Math.max(1, options.max ?? 20);
@@ -882,6 +874,8 @@ export class LocalClonesStore {
     }
 
     const ackBeaconId = this.allocateLocalBeacon(state, mKey, maxSeqByThread);
+    const prevDelivered = new Map<string, number>();
+    let committed = false;
     return {
       messages: rows.map(toWireMessage),
       hasMore,
@@ -891,8 +885,21 @@ export class LocalClonesStore {
         for (const [threadSeq, seq] of maxSeqByThread) {
           const cKey = cursorKey(mKey, threadSeq);
           const prev = state.deliveredSeqs.get(cKey) ?? 0;
+          if (!prevDelivered.has(cKey)) prevDelivered.set(cKey, prev);
           if (seq > prev) state.deliveredSeqs.set(cKey, seq);
         }
+        committed = true;
+      },
+      revertDelivery: () => {
+        if (!committed) return;
+        if (!options.isMain && !state.clones.has(mKey)) return;
+        for (const [threadSeq] of maxSeqByThread) {
+          const cKey = cursorKey(mKey, threadSeq);
+          const floor = Math.max(prevDelivered.get(cKey) ?? 0, state.cursors.get(cKey) ?? 0);
+          if (floor > 0) state.deliveredSeqs.set(cKey, floor);
+          else state.deliveredSeqs.delete(cKey);
+        }
+        committed = false;
       },
     };
   }
