@@ -72,6 +72,36 @@ export function parseCliArgs(argv) {
   return parseShardSpec(shardRaw)
 }
 
+export function runWebLintShard(
+  shardFiles,
+  { execute = spawnSync, webDir = WEB_DIR, oxlintBin = join(ROOT, "node_modules/oxlint/bin/oxlint") } = {},
+) {
+  const oxlintResult = execute(
+    process.execPath,
+    [oxlintBin, "--type-aware", "--deny-warnings", "-c", ".oxlintrc.json", ...shardFiles],
+    { cwd: webDir, stdio: "inherit" },
+  )
+  if (oxlintResult.error) throw oxlintResult.error
+  if (oxlintResult.signal) return { signal: oxlintResult.signal, status: null }
+  if ((oxlintResult.status ?? 1) !== 0) return { signal: null, status: oxlintResult.status ?? 1 }
+  const result = execute(
+    process.execPath,
+    [
+      "--max-old-space-size=4096",
+      "node_modules/eslint/bin/eslint.js",
+      "--concurrency",
+      "auto",
+      "--max-warnings=0",
+      "--no-warn-ignored",
+      ...shardFiles,
+    ],
+    { cwd: webDir, stdio: "inherit" },
+  )
+  if (result.error) throw result.error
+  if (result.signal) return { signal: result.signal, status: null }
+  return { signal: null, status: result.status ?? 1 }
+}
+
 export function runCli(argv = process.argv.slice(2)) {
   const spec = parseCliArgs(argv)
   const allFiles = discoverWebLintFiles()
@@ -81,23 +111,9 @@ export function runCli(argv = process.argv.slice(2)) {
     throw new Error(`Shard ${spec.shard}/${spec.total} received 0 files out of ${allFiles.length}`)
   }
   console.log(`Linting @alook/web shard ${spec.shard}/${spec.total}: ${shardFiles.length}/${allFiles.length} files`)
-  const result = spawnSync(
-    process.execPath,
-    [
-      "--max-old-space-size=8192",
-      "node_modules/eslint/bin/eslint.js",
-      "--max-warnings=0",
-      "--no-warn-ignored",
-      ...shardFiles,
-    ],
-    {
-      cwd: WEB_DIR,
-      stdio: "inherit",
-    },
-  )
-  if (result.error) throw result.error
-  if (result.signal) process.kill(process.pid, result.signal)
-  else process.exitCode = result.status ?? 1
+  const outcome = runWebLintShard(shardFiles)
+  if (outcome.signal) process.kill(process.pid, outcome.signal)
+  else process.exitCode = outcome.status ?? 1
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) runCli()

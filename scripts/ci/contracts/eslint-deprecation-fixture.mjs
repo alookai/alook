@@ -1,9 +1,36 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+
+function runOxlintGroup(oxlintBin, packageRoot, targets, timeout) {
+  return new Promise((resolveRun, rejectRun) => {
+    execFile(
+      process.execPath,
+      [oxlintBin, "--type-aware", "--format", "json", "-c", ".oxlintrc.json", ...targets],
+      {
+        cwd: packageRoot,
+        timeout,
+        maxBuffer: 4 * 1024 * 1024,
+        encoding: "utf8",
+      },
+      (error, stdout, stderr) => {
+        if (error && typeof error.code !== "number") {
+          rejectRun(error);
+          return;
+        }
+        resolveRun({
+          status: error ? error.code : 0,
+          signal: error?.signal ?? null,
+          stdout: stdout ?? "",
+          stderr: stderr ?? "",
+        });
+      },
+    );
+  });
+}
 
 function runEslintGroup(cli, packageRoot, targets, timeout) {
   return new Promise((resolveRun, rejectRun) => {
@@ -76,11 +103,39 @@ export const dependencyResult = new URL("https://example.test/path");
       writeFileSync(path, supported);
     }
     const deadline = performance.now() + 90_000;
-    const activeGroups = [...groups.values()].filter((targets) => targets.length > 0);
+    const useOxlint = existsSync(join(packageRoot, ".oxlintrc.json"));
+    const oxlintBin = useOxlint ? join(dirname(require.resolve("oxlint/package.json")), "bin/oxlint") : null;
+    const activeEntries = [...groups.entries()].filter(([, targets]) => targets.length > 0);
     const groupResults = await Promise.all(
-      activeGroups.map(async (targets) => {
+      activeEntries.map(async ([group, targets]) => {
         const timeout = Math.floor(deadline - performance.now());
-        assert.ok(timeout > 0, "ESLint phase exceeded 90 seconds");
+        assert.ok(timeout > 0, "Lint phase exceeded 90 seconds");
+        if (useOxlint) {
+          const result = await runOxlintGroup(oxlintBin, packageRoot, targets, timeout);
+          assert.equal(result.signal, null, result.stderr);
+          const expectedStatus = targets.some((target) => badPathSet.has(target)) ? 1 : 0;
+          assert.equal(result.status, expectedStatus, result.stderr);
+          const parsed = JSON.parse(result.stdout);
+          const byFile = new Map(targets.map((target) => [target, []]));
+          for (const diag of parsed.diagnostics ?? []) {
+            const abs = resolve(packageRoot, diag.filename);
+            if (!byFile.has(abs)) continue;
+            byFile.get(abs).push({
+              severity: diag.severity === "error" ? 2 : 1,
+              ruleId:
+                diag.code === "typescript(no-deprecated)" || diag.code === "typescript-eslint(no-deprecated)"
+                  ? "@typescript-eslint/no-deprecated"
+                  : diag.code,
+              message: diag.message,
+            });
+          }
+          return [...byFile.entries()].map(([filePath, messages]) => ({
+            filePath,
+            errorCount: messages.filter(({ severity }) => severity === 2).length,
+            fatalErrorCount: 0,
+            messages,
+          }));
+        }
         const result = await runEslintGroup(cli, packageRoot, targets, timeout);
         assert.equal(result.signal, null, result.stderr);
         const expectedStatus = targets.some((target) => badPathSet.has(target)) ? 1 : 0;

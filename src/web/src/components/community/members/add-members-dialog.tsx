@@ -11,7 +11,6 @@ import {
   observeCommunityVirtualizerRect,
 } from "@/hooks/community/virtualizer-react-options"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
-import type React from "react"
 import { memo, useCallback, useMemo, useRef } from "react"
 import { Search, Loader2 } from "@/components/icons/lucide";
 import { Dialog, DialogContent } from "@/components/ui/dialog"

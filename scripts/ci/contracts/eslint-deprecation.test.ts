@@ -11,11 +11,21 @@ const packages = [
       "src/lib/authenticated-context-menu-policy.ts",
     ],
     locations: [
+      { directory: "src", extension: ".ts" },
       { directory: "src", extension: ".test.ts" },
       { directory: "src", extension: ".test.tsx" },
-      { directory: "src/app/.well-known", extension: ".test.ts" },
-      { directory: "blog/src", extension: ".test.ts", group: "blog" },
+      { directory: "src/app/.well-known", extension: ".ts" },
+      { directory: "blog/src", extension: ".ts", group: "blog" },
+      { directory: "auth", extension: ".ts", group: "auth" },
       { directory: "auth", extension: ".test.ts", group: "auth" },
+      { directory: "scripts", extension: ".mjs" },
+    ],
+  },
+  {
+    name: "Storybook stories and tooling",
+    path: "../../../src/storybook/",
+    locations: [
+      { directory: "stories", extension: ".ts" },
       { directory: "scripts", extension: ".mjs" },
     ],
   },

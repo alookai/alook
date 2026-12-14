@@ -3,7 +3,6 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
-import tseslint from "typescript-eslint";
 import tailwindCanonicalClasses from "eslint-plugin-tailwind-canonical-classes";
 import { plugin as shadcn } from "@shadcn/lint";
 
@@ -1300,25 +1299,6 @@ const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   ...tailwindCanonicalClasses.configs["flat/recommended"],
-  {
-    files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
-    languageOptions: {
-      parser: tseslint.parser,
-      parserOptions: {
-        project: "./tsconfig.eslint.json",
-        tsconfigRootDir: import.meta.dirname,
-      },
-    },
-    rules: { "@typescript-eslint/no-deprecated": "error" },
-  },
-  {
-    files: ["blog/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
-    languageOptions: { parserOptions: { project: "./blog/tsconfig.eslint.json" } },
-  },
-  {
-    files: ["auth/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
-    languageOptions: { parserOptions: { project: "./auth/tsconfig.eslint.json" } },
-  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:
@@ -1335,21 +1315,23 @@ const eslintConfig = defineConfig([
     "blog/cloudflare-env.d.ts",
   ]),
   {
+    linterOptions: { reportUnusedDisableDirectives: "off" },
     rules: {
-      "react-hooks/set-state-in-effect": "error",
-      "react-hooks/no-deriving-state-in-effects": "error",
-      "react-hooks/preserve-manual-memoization": "off",
-      "react-hooks/refs": "error",
-      "react-hooks/exhaustive-deps": "error",
+      // Rules enforced by oxlint (--type-aware) are disabled here to avoid double work.
+      "react-hooks/rules-of-hooks": "off", "react-hooks/exhaustive-deps": "off", "react-hooks/preserve-manual-memoization": "off",
+      "react-hooks/set-state-in-effect": "off", "react-hooks/no-deriving-state-in-effects": "off", "react-hooks/immutability": "off", "react-hooks/refs": "error",
+      "@typescript-eslint/no-unused-vars": "off", "@typescript-eslint/no-explicit-any": "off", "@typescript-eslint/no-require-imports": "off", "@typescript-eslint/no-unsafe-function-type": "off",
+      "react/jsx-key": "off", "react/jsx-no-duplicate-props": "off", "react/no-children-prop": "off",
+      "react/no-danger-with-children": "off", "react/no-direct-mutation-state": "off", "react/require-render-return": "off",
+      "@next/next/no-sync-scripts": "off", "@next/next/no-head-element": "off", "@next/next/no-css-tags": "off",
+      "@next/next/no-page-custom-font": "off", "@next/next/no-unwanted-polyfillio": "off", "@next/next/no-async-client-component": "off",
+      "@next/next/no-document-import-in-page": "off", "@next/next/no-duplicate-head": "off", "@next/next/no-head-import-in-document": "off",
+      "@next/next/no-script-component-in-head": "off", "@next/next/no-styled-jsx-in-document": "off", "@next/next/no-title-in-document-head": "off",
+      "@next/next/no-typos": "off", "@next/next/google-font-display": "off", "@next/next/google-font-preconnect": "off",
+      "@next/next/inline-script-id": "off", "@next/next/next-script-for-ga": "off", "@next/next/no-assign-module-variable": "off",
       "react/jsx-child-element-spacing": "warn",
-      "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", destructuredArrayIgnorePattern: "^_" }],
-      "@typescript-eslint/no-explicit-any": "warn",
-      "tailwind-canonical-classes/tailwind-canonical-classes": [
-        "warn",
-        { cssPath: "./src/app/globals.css" },
-      ],
-      "@next/next/no-img-element": "off",
-      "@next/next/no-before-interactive-script-outside-document": "off",
+      "tailwind-canonical-classes/tailwind-canonical-classes": ["warn", { cssPath: "./src/app/globals.css" }],
+      "@next/next/no-img-element": "off", "@next/next/no-before-interactive-script-outside-document": "off",
     },
   },
   {
@@ -1361,8 +1343,6 @@ const eslintConfig = defineConfig([
       "**/test-runtime/**",
     ],
     rules: {
-      "@typescript-eslint/no-floating-promises": "error",
-      "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { attributes: false } }],
       "no-restricted-syntax": [
         "error",
         {

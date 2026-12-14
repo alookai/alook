@@ -114,6 +114,7 @@
       "inputs": [
         "package.json",
         "tsconfig*.json",
+        ".oxlintrc.json",
         "eslint.config.mjs",
         "eslint-suppressions.json",
         "vitest*.{ts,mts}",
@@ -250,6 +251,7 @@
       "inputs": [
         "package.json",
         "tsconfig*.json",
+        ".oxlintrc.json",
         "eslint.config.mjs",
         "vitest*.{ts,mts}",
         "blog/**",
@@ -378,6 +380,7 @@
       "inputs": [
         "package.json",
         "tsconfig*.json",
+        ".oxlintrc.json",
         "eslint.config.mjs",
         "vitest*.{ts,mts}",
         "auth/**",
@@ -906,6 +909,17 @@
         "$TURBO_ROOT$/src/web/src/lib/**"
       ],
       "outputs": []
+    },
+    "@alook/storybook#lint": {
+      "dependsOn": [
+        "^source"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/src/web/.oxlintrc.json",
+        "$TURBO_ROOT$/src/web/eslint.config.mjs",
+        "$TURBO_ROOT$/src/web/src/app/globals.css"
+      ]
     },
     "@alook/storybook#build": {
       "dependsOn": [
