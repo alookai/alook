@@ -56,7 +56,7 @@ export interface RuntimeProbePiggybackDeps {
 }
 
 /**
- * Pure event-driven runtime re-probe piggyback ("搭便车").
+ * Pure event-driven runtime re-probe piggyback.
  * Delegates all binary lookup, fingerprinting, async probing, compatibility, and provenance
  * to `@alook/agent-driver/host`. Zero timers, zero manual refresh endpoints, diff-only `ready`.
  */
