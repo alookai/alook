@@ -36,6 +36,7 @@ import { serversRoutes } from "./routes/servers"
 import { stripeWebhookRoutes } from "./routes/stripe-webhook"
 import { usersRoutes } from "./routes/users"
 import { webhooksRoutes } from "./routes/webhooks"
+import { workRoutes } from "./routes/work"
 import { wsTokenRoutes } from "./routes/ws-token"
 import type { AppEnv } from "./types"
 
@@ -78,6 +79,7 @@ const app = new Hono<AppEnv>()
   .route("/pricing", pricingRoutes)
   .route("/privacy", privacyRoutes)
   .route("/internal", internalRoutes)
+  .route("/work", workRoutes)
 
 export type AppType = typeof app
 export { app }

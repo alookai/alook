@@ -172,6 +172,15 @@ export const API_METHOD_ROUTES = Object.freeze([
   Object.freeze({ pattern: /^\/api\/community\/analytics\/funnel-events$/, methods: Object.freeze(["POST"]) }),
   Object.freeze({ pattern: /^\/api\/community\/diagnostics\/[^/]+$/, methods: READ_METHODS }),
   Object.freeze({ pattern: /^\/api\/community\/platform\/feedback$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/work\/projects$/, methods: Object.freeze(["GET", "HEAD", "POST"]) }),
+  Object.freeze({ pattern: /^\/api\/work\/projects\/(?:check-cwd|list-dirs)$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/work\/projects\/(?!(?:check-cwd|list-dirs)$)[^/]+$/, methods: Object.freeze(["PATCH", "DELETE"]) }),
+  Object.freeze({ pattern: /^\/api\/work\/threads$/, methods: Object.freeze(["GET", "HEAD", "POST"]) }),
+  Object.freeze({ pattern: /^\/api\/work\/threads\/[^/]+$/, methods: Object.freeze(["PATCH", "DELETE"]) }),
+  Object.freeze({ pattern: /^\/api\/work\/threads\/[^/]+\/live$/, methods: READ_METHODS }),
+  Object.freeze({ pattern: /^\/api\/work\/threads\/[^/]+\/queue\/[^/]+$/, methods: Object.freeze(["DELETE"]) }),
+  Object.freeze({ pattern: /^\/api\/work\/threads\/[^/]+\/(?:respond|send|stop)$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/work\/usage$/, methods: READ_METHODS }),
 ])
 
 const API_WS_EXCLUDED_PATH = "/api/ws/token"

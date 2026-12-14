@@ -90,6 +90,9 @@ export default defineProject({
     name: "api-runtime",
     include: ["test-runtime/**/*.runtime.test.ts"],
     setupFiles: [path.resolve(import.meta.dirname, "../ws-do/test-runtime/apply-migrations.ts")],
+    fileParallelism: false,
+    isolate: false,
+    maxWorkers: 1,
     sequence: { groupOrder: 14 },
   },
 })
