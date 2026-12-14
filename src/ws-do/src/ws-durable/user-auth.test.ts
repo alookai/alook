@@ -1504,4 +1504,66 @@ describe("current socket frame version admission", () => {
     const sentFrames2 = (ws2.send as ReturnType<typeof vi.fn>).mock.calls.map(([raw]) => JSON.parse(String(raw)))
     expect(sentFrames2.some((frame) => frame.type === "community:bot.clones_update")).toBe(false)
   })
+
+  it("skips duplicate BOT_CLONES_UPDATE broadcasts when unchanged and skips redundant empty clears", async () => {
+    const { durable, getWebSockets } = createDO()
+    const ws = createMockWebSocket()
+    ws.serializeAttachment({
+      communityContract: BUSINESS_SCHEMA_VERSION,
+      type: "user",
+      userId: "u_owner",
+      authenticated: true,
+      sessionId: "test-session",
+      sessionValidUntil: Date.now() + 60_000,
+    })
+    getWebSockets.mockReturnValue([ws])
+
+    const postBroadcast = (body: Record<string, unknown>) => durable.fetch(new Request("http://internal/community-broadcast", {
+      method: "POST",
+      headers: {
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        [INTERNAL_USER_TARGET_HEADER]: "u_owner",
+      },
+      body: JSON.stringify(body),
+    }))
+
+    const base = {
+      type: "community:bot.clones_update",
+      botId: "bot_1",
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }
+
+    // Empty clones when absent -> skipped (sent: 0, zero ws.send)
+    await expect((await postBroadcast({ ...base, clones: [] })).json()).resolves.toEqual({ sent: 0 })
+    expect(ws.send).not.toHaveBeenCalled()
+
+    // First non-empty snapshot -> broadcast once
+    const snapshot = [{
+      id: "c_0123456789abcdef",
+      purpose: "Dedupe test",
+      status: "working",
+      createdAt: "2026-12-13T10:00:00.000Z",
+      workingSince: "2026-12-13T10:01:00.000Z",
+      model: "gpt-5.4",
+    }]
+    await expect((await postBroadcast({ ...base, clones: snapshot })).json()).resolves.toEqual({ sent: 1 })
+    expect(ws.send).toHaveBeenCalledTimes(1)
+
+    // Identical resend -> skipped (sent: 0, zero extra ws.send)
+    await expect((await postBroadcast({ ...base, clones: snapshot })).json()).resolves.toEqual({ sent: 0 })
+    expect(ws.send).toHaveBeenCalledTimes(1)
+
+    // Changed snapshot -> broadcast once
+    await expect((await postBroadcast({
+      ...base,
+      clones: [{ ...snapshot[0], status: "idle", workingSince: null }],
+    })).json()).resolves.toEqual({ sent: 1 })
+    expect(ws.send).toHaveBeenCalledTimes(2)
+
+    // Transition back to empty -> broadcast once to clear client state, then subsequent empty is skipped
+    await expect((await postBroadcast({ ...base, clones: [] })).json()).resolves.toEqual({ sent: 1 })
+    expect(ws.send).toHaveBeenCalledTimes(3)
+    await expect((await postBroadcast({ ...base, clones: [] })).json()).resolves.toEqual({ sent: 0 })
+    expect(ws.send).toHaveBeenCalledTimes(3)
+  })
 })

@@ -30,6 +30,7 @@ export async function publishMachinePresence(
     const bots = await queries.communityBot.listBotsForMachine(createDb(context.env.DB), status.machineId)
     await Promise.allSettled(bots.map((bot) => broadcastPresence(context, bot.id, status.online)))
     if (!status.online) {
+      context.telemetryCache?.clearClonesForMachine(status.machineId)
       await Promise.allSettled(bots.map((bot) => notifyUserDO(context, userId, {
         type: WS_EVENTS.BOT_CLONES_UPDATE,
         botId: bot.id,

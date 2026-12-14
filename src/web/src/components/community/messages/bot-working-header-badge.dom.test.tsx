@@ -12,6 +12,7 @@ import { BotWorkingBadgeView } from "../social/bot-working-badge"
 import { MemberList } from "../members/member-list"
 import { DmSidebar } from "../channels/dm/dm-sidebar"
 import { DmHeader } from "../channels/dm/dm-header"
+import { useCanonicalBotClones } from "@/hooks/community/use-bot-clones"
 import type { RenderMsg } from "@/lib/community/models/message"
 import type { DM, Member } from "@/lib/community/models/people"
 
@@ -450,5 +451,137 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(badge).not.toHaveClass("leading-none")
     const label = badge.querySelector('[data-slot="bot-working-badge-label"]')!
     expect(label).toHaveClass("leading-normal")
+  })
+
+  it("never subscribes to registry.runtime.ws when useCanonicalBotClones receives null", () => {
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: true,
+      clones: [{
+        id: "c_0123456789abcdef",
+        purpose: "Initial task",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+      }],
+    })
+    const subscribeSpy = vi.spyOn(registry.runtime.ws, "subscribe")
+    let renderCount = 0
+    function NullBotConsumer() {
+      renderCount += 1
+      const clones = useCanonicalBotClones(null)
+      return <div data-testid="null-clones-count">{clones.length}</div>
+    }
+
+    const renderer = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <NullBotConsumer />
+      </CommunityDbProvider>,
+    )
+
+    expect(renderer.getByTestId("null-clones-count")).toHaveTextContent("0")
+    expect(subscribeSpy).not.toHaveBeenCalled()
+    expect(renderCount).toBe(1)
+
+    act(() => {
+      registry.runtime.ws.actions.setBotClones("bot_evan", [{
+        id: "c_9999999999999999",
+        purpose: "Changed task",
+        status: "working",
+        createdAt: "2026-12-13T10:05:00.000Z",
+      }])
+      registry.runtime.ws.actions.setConnectionStatus("reconnecting")
+    })
+
+    expect(subscribeSpy).not.toHaveBeenCalled()
+    expect(renderCount).toBe(1)
+  })
+
+  it("keeps a single ws subscription per owned running bot row and zero ws subscriptions for human DM rows", () => {
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: true,
+      statusEmoji: "🧠",
+      statusText: "Thinking",
+      clones: [{
+        id: "c_0123456789abcdef",
+        purpose: "Single subscription task",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+      }],
+    })
+    writeCommunityCollectionChanges(registry, "profiles", [{
+      id: "u_human",
+      name: "Maya",
+      discriminator: "2048",
+      avatar: null,
+      avatarVersion: 1,
+      statusEmoji: null,
+      statusText: null,
+      kind: "human",
+      presence: "online",
+    }])
+
+    const botDm: DM = {
+      id: "dm_evan",
+      userId: "bot_evan",
+      name: "Evan You",
+      discriminator: "6524",
+      avatar: "E",
+      avatarVersion: 1,
+      status: "online",
+      preview: "Bot preview",
+    }
+    const humanDm: DM = {
+      id: "dm_maya",
+      userId: "u_human",
+      name: "Maya",
+      discriminator: "2048",
+      avatar: "M",
+      avatarVersion: 1,
+      status: "online",
+      preview: "Human preview",
+    }
+
+    const subscribeSpy = vi.spyOn(registry.runtime.ws, "subscribe")
+    const humanOnly = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <DmSidebar
+          dms={[humanDm]}
+          activeDm={null}
+          onPickDm={vi.fn()}
+          onShowFriends={vi.fn()}
+        />
+      </CommunityDbProvider>,
+    )
+    const humanSubscriptions = subscribeSpy.mock.calls.length
+    humanOnly.unmount()
+
+    subscribeSpy.mockClear()
+    const botAndHuman = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <DmSidebar
+          dms={[botDm, humanDm]}
+          activeDm={null}
+          onPickDm={vi.fn()}
+          onShowFriends={vi.fn()}
+        />
+      </CommunityDbProvider>,
+    )
+
+    // Adding an owned running bot row adds exactly one extra ws subscription
+    // (the single useCanonicalBotClones call in DmSidebarRow, with zero double
+    // subscription from a nested BotWorkingBadge).
+    const addedForRunningBot = subscribeSpy.mock.calls.length - humanSubscriptions
+    expect(addedForRunningBot).toBe(humanSubscriptions + 1)
+
+    // Expanding and collapsing the owner bot folder leaves the sibling human DM row intact.
+    const toggle = botAndHuman.getByTestId(tid.dmBotTasksToggle("bot_evan"))
+    fireEvent.click(toggle)
+    expect(botAndHuman.getByTestId(tid.dmBotTasksFolder("bot_evan"))).toHaveTextContent("Single subscription task")
+    expect(botAndHuman.getByTestId(tid.dmRow("dm_maya"))).toHaveTextContent("Human preview")
+    fireEvent.click(toggle)
+    expect(botAndHuman.queryByTestId(tid.dmBotTasksFolder("bot_evan"))).toBeNull()
   })
 })

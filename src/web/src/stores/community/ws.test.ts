@@ -148,6 +148,66 @@ describe("useCommunityWsStore", () => {
     expect(notifications).toBe(1)
     expect(mapEntriesCopied).toBeLessThanOrEqual(1000)
   })
+
+  it("skips setBotClones map clones and subscriber notifications on identical snapshots or redundant empty clears", () => {
+    let notifications = 0
+    const unsub = nativeStore.subscribe(() => {
+      notifications += 1
+    })
+    try {
+      // Redundant empty clear when absent is a zero-work no-op
+      const initialMap = nativeStore.get().botClonesById
+      nativeStore.actions.setBotClones("bot_1", [])
+      expect(notifications).toBe(0)
+      expect(nativeStore.get().botClonesById).toBe(initialMap)
+
+      // Initial non-empty set updates map and notifies once
+      const firstSnapshot = [{
+        id: "c_0123456789abcdef",
+        purpose: "Audit perf",
+        status: "working" as const,
+        createdAt: "2026-12-13T10:00:00.000Z",
+        workingSince: "2026-12-13T10:01:00.000Z",
+        model: "gpt-5.4",
+      }]
+      nativeStore.actions.setBotClones("bot_1", firstSnapshot)
+      expect(notifications).toBe(1)
+      const afterFirstMap = nativeStore.get().botClonesById
+
+      // Identical heartbeat reassert with fresh array/object instances is a zero-work no-op
+      nativeStore.actions.setBotClones("bot_1", [{
+        id: "c_0123456789abcdef",
+        purpose: "Audit perf",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+        workingSince: "2026-12-13T10:01:00.000Z",
+        model: "gpt-5.4",
+      }])
+      expect(notifications).toBe(1)
+      expect(nativeStore.get().botClonesById).toBe(afterFirstMap)
+
+      // Mutated field notifies once
+      nativeStore.actions.setBotClones("bot_1", [{
+        id: "c_0123456789abcdef",
+        purpose: "Audit perf",
+        status: "idle",
+        createdAt: "2026-12-13T10:00:00.000Z",
+        workingSince: null,
+        model: "gpt-5.4",
+      }])
+      expect(notifications).toBe(2)
+
+      // Clearing notifies once; repeated empty clear is a no-op
+      nativeStore.actions.setBotClones("bot_1", [])
+      expect(notifications).toBe(3)
+      const afterClearMap = nativeStore.get().botClonesById
+      nativeStore.actions.setBotClones("bot_1", [])
+      expect(notifications).toBe(3)
+      expect(nativeStore.get().botClonesById).toBe(afterClearMap)
+    } finally {
+      unsub.unsubscribe()
+    }
+  })
 })
 
 describe("current scoped denial facts",()=>{

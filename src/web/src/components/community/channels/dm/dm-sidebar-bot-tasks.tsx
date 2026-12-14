@@ -6,7 +6,7 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import styles from "./dm-sidebar-bot-tasks.module.css"
 
-export const DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT = 5
+const DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT = 5
 
 export function DmSidebarBotTasksFolder({
   botId,

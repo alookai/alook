@@ -432,6 +432,39 @@ export const AllLiveSurfacesShowcase: Story = {
     }
     const folder = canvasElement.querySelector(`[data-testid="${tid.dmBotTasksFolder("bot_evan")}"]`)
     await expect(folder).not.toBeNull()
+    await expect(folder!.querySelectorAll('[data-slot="dm-bot-tasks-row"]')).toHaveLength(5)
+
+    // Real-browser Show more / Show fewer click regression
+    const showMore = canvasElement.querySelector<HTMLButtonElement>(`[data-testid="${tid.dmBotTasksShowMore("bot_evan")}"]`)
+    await expect(showMore).not.toBeNull()
+    await userEvent.click(showMore!)
+    await expect(folder!.querySelectorAll('[data-slot="dm-bot-tasks-row"]')).toHaveLength(7)
+    await userEvent.click(showMore!)
+    await expect(folder!.querySelectorAll('[data-slot="dm-bot-tasks-row"]')).toHaveLength(5)
+
+    // Real-browser collapse & re-expand click regression
+    await userEvent.click(button)
+    await expect(button.getAttribute("aria-expanded")).toBe("false")
+    await expect(canvasElement.querySelector(`[data-testid="${tid.dmBotTasksFolder("bot_evan")}"]`)).toBeNull()
+    await userEvent.click(button)
+    await expect(button.getAttribute("aria-expanded")).toBe("true")
+    await expect(canvasElement.querySelector(`[data-testid="${tid.dmBotTasksFolder("bot_evan")}"]`)).not.toBeNull()
+
+    // Real-browser DM header badge Popover click open & Escape close regression
+    const headerBadge = canvasElement.querySelector<HTMLButtonElement>(
+      `button[data-testid="${tid.botWorkingHeaderBadge("bot_evan")}"]`,
+    )
+    await expect(headerBadge).not.toBeNull()
+    await userEvent.click(headerBadge!)
+    await waitFor(async () => {
+      const popover = document.querySelector(`[data-testid="${tid.botWorkingPopover("bot_evan")}"]`)
+      if (!popover) throw new Error("Waiting for Parallel tasks popover")
+      await expect(popover.textContent).toContain("Parallel tasks")
+    })
+    await userEvent.keyboard("{Escape}")
+    await waitFor(async () => {
+      await expect(document.querySelector(`[data-testid="${tid.botWorkingPopover("bot_evan")}"]`)).toBeNull()
+    })
 
     // Assert 0px height delta between working bot DM rows and normal DM rows
     const workingOwnerRow = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_evan")}"]`)

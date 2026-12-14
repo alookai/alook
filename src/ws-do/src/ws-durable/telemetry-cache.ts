@@ -1,4 +1,4 @@
-import type { AgentModelReport, DailyUsageSnapshot, queries } from "@alook/shared"
+import type { AgentModelReport, DailyUsageSnapshot, HostAgentCloneSnapshot, queries } from "@alook/shared"
 import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-map"
 
 const DEFAULT_READ_CACHE_TTL_MS = 30_000
@@ -31,6 +31,20 @@ function buildUsageFingerprint(snapshot: DailyUsageSnapshot): string {
   ])
 }
 
+function buildCloneFingerprint(clones: readonly HostAgentCloneSnapshot[]): string {
+  if (clones.length === 0) return "[]"
+  return JSON.stringify(
+    clones.map((clone) => [
+      clone.handle.toLowerCase(),
+      clone.purpose,
+      clone.status,
+      clone.createdAt,
+      clone.workingSince ?? null,
+      clone.model ?? null,
+    ]),
+  )
+}
+
 export class MachineTelemetryCache {
   private readonly modelObservations = new Map<string, CachedModelObservation>()
   private readonly usageFingerprints = new Map<string, string>()
@@ -38,6 +52,7 @@ export class MachineTelemetryCache {
   private readonly botBindings = new Map<string, TtlEntry<BotBindingResult>>()
   private readonly botBindingsWithOwner = new Map<string, TtlEntry<BotBindingWithOwnerResult>>()
   private readonly botProfiles = new Map<string, TtlEntry<BotProfileResult>>()
+  private readonly cloneFingerprints = new Map<string, string>()
   private readonly readTtlMs: number
   private readonly maxEntries: number
 
@@ -151,6 +166,32 @@ export class MachineTelemetryCache {
     this.setBotProfile(agentId, updated, nowMs)
   }
 
+  shouldSkipClones(
+    machineId: string,
+    agentId: string,
+    clones: readonly HostAgentCloneSnapshot[],
+    rawClonesCount = clones.length,
+  ): boolean {
+    const key = `${machineId}\u0000${agentId}`
+    const cached = this.cloneFingerprints.get(key)
+    if (cached === undefined) {
+      return clones.length === 0 && rawClonesCount === 0
+    }
+    return cached === buildCloneFingerprint(clones)
+  }
+
+  recordClones(machineId: string, agentId: string, clones: readonly HostAgentCloneSnapshot[]): void {
+    const key = `${machineId}\u0000${agentId}`
+    setBoundedMapEntry(this.cloneFingerprints, key, buildCloneFingerprint(clones), this.maxEntries)
+  }
+
+  clearClonesForMachine(machineId: string): void {
+    const prefix = `${machineId}\u0000`
+    for (const key of this.cloneFingerprints.keys()) {
+      if (key.startsWith(prefix)) this.cloneFingerprints.delete(key)
+    }
+  }
+
   invalidateAgent(agentId: string): void {
     this.modelObservations.delete(agentId)
     this.botProfiles.delete(agentId)
@@ -168,6 +209,9 @@ export class MachineTelemetryCache {
     for (const key of this.usageFingerprints.keys()) {
       if (key.includes(mid)) this.usageFingerprints.delete(key)
     }
+    for (const key of this.cloneFingerprints.keys()) {
+      if (key.endsWith(suffix)) this.cloneFingerprints.delete(key)
+    }
   }
 
   clear(): void {
@@ -177,5 +221,6 @@ export class MachineTelemetryCache {
     this.botBindings.clear()
     this.botBindingsWithOwner.clear()
     this.botProfiles.clear()
+    this.cloneFingerprints.clear()
   }
 }

@@ -1,5 +1,6 @@
 import {
   BUSINESS_SCHEMA_VERSION,
+  type BotCloneSummary,
   type CommunityContract,
   createDb,
   encodeCommunityBrowserEventBatchForContract,
@@ -51,6 +52,28 @@ import { canDeliverCommunityContent } from "../community-content-access"
 import { handleUserAgentInterrupt } from "./agent-interrupt"
 
 const USER_SESSION_CHECK_INTERVAL_MS = 60_000
+
+function areBotClonesEqual(
+  prev: readonly BotCloneSummary[] | undefined,
+  next: readonly BotCloneSummary[],
+): boolean {
+  if (!prev || prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i]!
+    const b = next[i]!
+    if (
+      a.id !== b.id
+      || a.purpose !== b.purpose
+      || a.status !== b.status
+      || a.createdAt !== b.createdAt
+      || (a.workingSince ?? null) !== (b.workingSince ?? null)
+      || (a.model ?? null) !== (b.model ?? null)
+    ) {
+      return false
+    }
+  }
+  return true
+}
 
 type SessionRefreshResult = "ok" | "revoked" | "transient-error"
 
@@ -219,10 +242,18 @@ export async function handleUserFetch(
       return jsonResponse({ sent: 0 }, 200)
     }
     if (event.event.type === WS_EVENTS.BOT_CLONES_UPDATE) {
-      if (event.event.clones.length > 0) {
-        context.ownedBotClonesByBotId?.set(event.event.botId, event.event.clones)
-      } else {
-        context.ownedBotClonesByBotId?.delete(event.event.botId)
+      const clonesByBotId = context.ownedBotClonesByBotId
+      if (clonesByBotId) {
+        const existing = clonesByBotId.get(event.event.botId)
+        if (event.event.clones.length === 0) {
+          if (!existing) return jsonResponse({ sent: 0 }, 200)
+          clonesByBotId.delete(event.event.botId)
+        } else {
+          if (areBotClonesEqual(existing, event.event.clones)) {
+            return jsonResponse({ sent: 0 }, 200)
+          }
+          clonesByBotId.set(event.event.botId, event.event.clones)
+        }
       }
     }
     return Response.json({ sent: broadcastCommunity(context, event.event, targetUserId, event.contract, event.body) })

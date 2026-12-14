@@ -12,7 +12,7 @@ import { ConversationResolutionErrorFrame } from "../conversation-resolution-err
 import { Avatar } from "../../community-avatar"
 import { GroupDmAvatar } from "../../group-dm-avatar"
 import { ChannelRowFollowingBots } from "../channel-following-bots"
-import { BotWorkingBadge } from "../../social/bot-working-badge"
+import { BotWorkingBadgeView } from "../../social/bot-working-badge"
 import { DmSidebarBotTasksFolder } from "./dm-sidebar-bot-tasks"
 import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
 import { cn } from "@/lib/utils"
@@ -107,9 +107,13 @@ const DmSidebarRow = memo(function DmSidebarRow({
           </div>
           {showBotWorkingBadge && dm.userId ? (
             <div className="flex items-center text-xs leading-tight">
-              <BotWorkingBadge
-                userId={dm.userId}
+              <BotWorkingBadgeView
+                botId={dm.userId}
                 authorName={dm.name}
+                isWorking={botBadgeState.isWorking}
+                statusLabel={botBadgeState.statusLabel}
+                tasks={botBadgeState.tasks}
+                ownedByViewer={botBadgeState.ownedByViewer}
                 interactive={false}
                 compact={true}
                 className="max-w-full"

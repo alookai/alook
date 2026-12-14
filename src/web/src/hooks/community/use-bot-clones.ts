@@ -20,7 +20,7 @@ const absentClonesStore = createStore({
 export function useCanonicalBotClones(botId: string | null | undefined): readonly BotCloneSummary[] {
   const registry = useOptionalCommunityDbRegistry()
   return useSelector(
-    registry?.runtime.ws ?? absentClonesStore,
+    botId ? (registry?.runtime.ws ?? absentClonesStore) : absentClonesStore,
     (state) => (botId ? (state.botClonesById.get(botId) ?? EMPTY_BOT_CLONES) : EMPTY_BOT_CLONES),
   )
 }

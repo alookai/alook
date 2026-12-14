@@ -73,9 +73,13 @@ export function BotWorkingBadgeView({
         data-interactive="false"
         data-testid={tid.botWorkingHeaderBadge(botId)}
         aria-label={
-          showActiveCount
-            ? `${authorName}: ${label} · ${activeTaskCount} parallel ${activeTaskCount === 1 ? "task" : "tasks"}`
-            : `${authorName}: ${label}`
+          compact
+            ? showActiveCount
+              ? `${label} · ${activeTaskCount} parallel ${activeTaskCount === 1 ? "task" : "tasks"}`
+              : label
+            : showActiveCount
+              ? `${authorName}: ${label} · ${activeTaskCount} parallel ${activeTaskCount === 1 ? "task" : "tasks"}`
+              : `${authorName}: ${label}`
         }
         className={badgeClasses}
       >

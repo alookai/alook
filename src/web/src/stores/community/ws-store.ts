@@ -27,6 +27,28 @@ export type CommunityWsConnectionStatus = "connected" | "reconnecting" | "failed
 
 const NOOP_RECONNECT = () => undefined
 
+function areBotClonesEqual(
+  prev: readonly BotCloneSummary[] | undefined,
+  next: readonly BotCloneSummary[],
+): boolean {
+  if (!prev || prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i]!
+    const b = next[i]!
+    if (
+      a.id !== b.id
+      || a.purpose !== b.purpose
+      || a.status !== b.status
+      || a.createdAt !== b.createdAt
+      || (a.workingSince ?? null) !== (b.workingSince ?? null)
+      || (a.model ?? null) !== (b.model ?? null)
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 type LiveBotActivity = {
   statusEmoji: string | null
   statusText: string | null
@@ -274,13 +296,15 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
 
     setBotClones: (botId, clones) => {
       const current = get().botClonesById
+      const existing = current.get(botId)
       if (clones.length === 0) {
-        if (!current.has(botId)) return
+        if (!existing) return
         const next = new Map(current)
         next.delete(botId)
         setState((state) => ({ ...state, botClonesById: next }))
         return
       }
+      if (areBotClonesEqual(existing, clones)) return
       const next = new Map(current)
       next.set(botId, clones)
       setState((state) => ({ ...state, botClonesById: next }))
