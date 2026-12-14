@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DOWNLOAD_TARGETS } from "./download-platforms"
-import { RELEASE_MANIFEST_KV_KEY, type ReleaseManifest } from "./release-manifest"
+import { RELEASE_MANIFEST_KV_KEY, type ReleaseManifest } from "@alook/shared/release-manifest"
 
 const mocks = vi.hoisted(() => ({
   getCloudflareContext: vi.fn(),

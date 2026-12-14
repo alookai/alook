@@ -8,7 +8,7 @@ import {
   extractDocHeadings,
   markdownToDocJson,
   stripLeadingMatchingTitleHeading,
-} from "@/lib/community/doc/doc-markdown"
+} from "@alook/shared/doc-markdown"
 import { HTML_PREVIEW_SANDBOX } from "@/lib/community/media/html-preview-policy"
 import { OPEN_ARTIFACT_SANDBOX } from "@/lib/community/media/open-artifact-policy"
 import { tid } from "@/lib/community/testids"

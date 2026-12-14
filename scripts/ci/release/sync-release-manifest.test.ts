@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { validateReleaseManifest } from "../../../src/web/src/lib/release-manifest"
+import { validateReleaseManifest } from "../../../src/shared/src/lib/release-manifest"
 import {
   buildReleaseManifest,
   DOWNLOAD_TARGETS,

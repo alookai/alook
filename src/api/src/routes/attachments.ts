@@ -11,7 +11,7 @@ import {
   parseByteRange,
   resolveMediaContentType,
 } from "../services/attachment-media"
-import { contentDisposition, encodeRfc5987 } from "../services/content-disposition"
+import { contentDisposition, encodeRfc5987 } from "@alook/shared/content-disposition"
 import { getPrimaryDb } from "../services/db"
 import { serveSandboxedHtmlPreview } from "../services/html-attachment-preview"
 import { getConditionalR2Object } from "../services/r2-conditional-media"

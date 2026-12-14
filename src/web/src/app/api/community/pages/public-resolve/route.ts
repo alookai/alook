@@ -3,7 +3,7 @@ import { AlookPagePublicTokenSchema, queries, readBoundedJsonRequest } from "@al
 import { NextResponse, type NextRequest } from "next/server"
 import { z } from "zod"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { pageServiceAuthorized } from "@/lib/community/server/page-viewer.server"
+import { pageServiceAuthorized } from "@alook/shared/page-viewer"
 
 const bodySchema = z.strictObject({ token: AlookPagePublicTokenSchema })
 const headers = { "Cache-Control": "private, no-store" }

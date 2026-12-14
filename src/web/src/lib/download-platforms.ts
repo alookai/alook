@@ -1,3 +1,6 @@
+import type { DownloadInstaller, DownloadTargetId } from "@alook/shared/release-manifest"
+
+export type { DownloadInstaller, DownloadTargetId }
 export const IOS_TESTFLIGHT_URL = "https://testflight.apple.com/join/4fHgVBVF"
 
 export const DOWNLOAD_TARGETS = [
@@ -9,11 +12,9 @@ export const DOWNLOAD_TARGETS = [
   { id: "linux-rpm", platform: "linux", label: "Fedora / RHEL · x64", format: "RPM", suffix: ".x86_64.rpm" },
   { id: "linux-appimage", platform: "linux", label: "Linux x64", format: "AppImage", suffix: "_amd64.AppImage" },
   { id: "android-apk", platform: "android", label: "Android", format: "APK", suffix: "_android.apk" },
-] as const
+] as const satisfies readonly { id: DownloadTargetId; platform: string; label: string; format: string; suffix: string }[]
 
 export type DownloadPlatform = (typeof DOWNLOAD_TARGETS)[number]["platform"] | "ios" | "unknown"
-export type DownloadTargetId = (typeof DOWNLOAD_TARGETS)[number]["id"]
-export type DownloadInstaller = { id: DownloadTargetId; version: string; url: string; bytes: number }
 
 export type DownloadArchitecture = "arm64" | "x64" | "unsupported" | "unknown"
 export type DownloadEnvironment = { platform: DownloadPlatform; architecture: DownloadArchitecture }

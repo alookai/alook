@@ -77,7 +77,7 @@ vi.mock("@alook/shared", async (importOriginal) => {
   }
 })
 
-vi.mock("./email-templates", () => ({
+vi.mock("@alook/shared/email-templates", () => ({
   getOtpSubject: () => "subject",
   renderOtpEmail: () => "<html></html>",
 }))

@@ -1,16 +1,15 @@
 import { Hono } from "hono"
 import { verifyGitHubOidcToken } from "../services/github-oidc"
 import { fetchLatestDaemonVersion } from "../services/npm"
+import { compareVersions, parseStableSemver } from "@alook/shared"
 import {
-  API_RELEASE_CACHE_SECONDS,
-  API_RELEASE_MANIFEST_KV_KEY,
-  API_RELEASE_MANIFEST_MAX_BYTES,
-  compareVersions,
+  RELEASE_CACHE_SECONDS as API_RELEASE_CACHE_SECONDS,
+  RELEASE_MANIFEST_KV_KEY as API_RELEASE_MANIFEST_KV_KEY,
+  RELEASE_MANIFEST_MAX_BYTES as API_RELEASE_MANIFEST_MAX_BYTES,
   isDesktopUpdaterPlatformKey,
-  parseStableSemver,
   readReleaseManifestFromKv,
   validateReleaseManifest,
-} from "../services/release-manifest"
+} from "@alook/shared/release-manifest"
 import type { AppEnv } from "../types"
 
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" }

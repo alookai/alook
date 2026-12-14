@@ -1,7 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { NextResponse } from "next/server"
 import { compareVersions, parseStableSemver, RELEASE_CACHE_SECONDS } from "@/lib/github-releases"
-import { isDesktopUpdaterPlatformKey, readReleaseManifestFromKv } from "@/lib/release-manifest"
+import { isDesktopUpdaterPlatformKey, readReleaseManifestFromKv } from "@alook/shared/release-manifest"
 
 const CACHE_TTL = RELEASE_CACHE_SECONDS
 

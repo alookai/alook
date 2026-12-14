@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest"
 import { Logger } from "@alook/shared"
-import { fetchViaBindingOrDevFallback } from "./dev-binding-fetch"
+import { fetchViaBindingOrDevFallback } from "@alook/shared/ws-do-client"
 
 const originalFetch = globalThis.fetch
 const mockFetch = vi.fn<(...args: unknown[]) => Promise<Response>>()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { contentDisposition, encodeRfc5987 } from "./content-disposition"
+import { contentDisposition, encodeRfc5987 } from "@alook/shared/content-disposition"
 describe("download response filenames", () => {
   it.each(["report.pdf", "small-€€.bin", "📎😀.txt", 'a"b\\c.txt', "a\r\nb.txt", "a'()*%;.txt", ""])("constructs a legal header preserving %j in filename*", name => {
     const header = contentDisposition("attachment", name)

@@ -1,6 +1,6 @@
 import { createLogger, DEV_QUEUE_WORKER_URL, parseQueueTask, parseStrictFailedSubset, queueTaskIdentity } from "@alook/shared"
 import type { AlookQueueTask } from "@alook/shared"
-import { fetchViaBindingOrDevFallback } from "../dev-binding-fetch"
+import { fetchViaBindingOrDevFallback } from "@alook/shared/ws-do-client"
 
 const log = createLogger({ service: "queue-transport" })
 

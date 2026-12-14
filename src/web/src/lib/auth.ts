@@ -12,7 +12,7 @@ import {
 import { generateAppleClientSecret } from "@/lib/apple-auth"
 import { getPrimaryDb } from "@/lib/db"
 import { checkRateLimit } from "@/lib/rate-limit"
-import { getOtpSubject, renderOtpEmail, type OtpType } from "./email-templates"
+import { getOtpSubject, renderOtpEmail, type OtpType } from "@alook/shared/email-templates"
 import { syncResendSignupContact } from "./resend-contacts"
 
 function createWebAuthDeps(): ApiAuthRuntimeDeps {
