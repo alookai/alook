@@ -642,7 +642,7 @@ describe("forum sidebar canonical projection", () => {
     await waitFor(() => expect(rendered.result.current?.threads).toHaveLength(5))
     expect(rendered.result.current).toMatchObject({
       threads: expect.arrayContaining([expect.objectContaining({ id: "post-6", unread: true })]),
-      parentUnread: { "forum-1": true },
+      parentUnread: { "forum-1": false },
     })
     rendered.rerender()
     rendered.unmount()
@@ -1036,11 +1036,18 @@ describe("forum sidebar canonical projection", () => {
     rendered.unmount()
   })
 
-  it("keeps normalized child unread and parent ownership in the canonical view", async () => {
+  it("keeps normalized child unread scoped to the child row without bubbling onto the parent", async () => {
     const { queryClient, wrapper } = await setup()
     await publish(queryClient, envelope())
     seedCommunityAttentionScope(queryClient, { channelId: "post-1", serverId: "server-1", parentChannelId: "forum-1" })
     const rendered = renderHook(() => useServerSidebarProjection("server-1", null, Date.now(), undefined, false).projection, { wrapper })
+    await waitFor(() => expect(rendered.result.current).toEqual({
+      threads: [expect.objectContaining({ id: "post-1", unread: true })],
+      parentUnread: { "forum-1": false },
+    }))
+    act(() => {
+      seedCommunityAttentionScope(queryClient, { channelId: "forum-1", serverId: "server-1", parentChannelId: null })
+    })
     await waitFor(() => expect(rendered.result.current).toEqual({
       threads: [expect.objectContaining({ id: "post-1", unread: true })],
       parentUnread: { "forum-1": true },
@@ -1420,7 +1427,7 @@ describe("forum sidebar canonical projection", () => {
     rendered.unmount()
   })
 
-  it("keeps cold hidden-child unread ownership in canonical rows", async () => {
+  it("keeps cold hidden-child unread ownership in canonical rows without bubbling onto parent", async () => {
     const { queryClient, registry, wrapper } = await setup()
     ingestServerDetail(registry, serverDirectoryFixture({
       id: "server-1", name: "Server", discriminator: "0001", description: "",
@@ -1440,13 +1447,18 @@ describe("forum sidebar canonical projection", () => {
     )
     await waitFor(() => expect(rendered.result.current).toEqual({
       threads: [],
-      parentUnread: { "forum-1": true },
+      parentUnread: { "forum-1": false },
     }))
     expect(registry.collections.channels.get("hidden-child")).toBeUndefined()
+    expect(registry.collections.attentionScopes.get("hidden-child")).toMatchObject({
+      channelId: "hidden-child",
+      parentChannelId: "forum-1",
+      ordinaryUnread: true,
+    })
     rendered.unmount()
   })
 
-  it("aggregates persisted unread child ownership even without notify membership", async () => {
+  it("does not bubble persisted unread child ownership without notify membership onto parent", async () => {
     const { queryClient, registry, wrapper } = await setup()
     await publish(queryClient)
     registry.collections.channelMemberships.utils.writeDelete("post-1:viewer:notify")
@@ -1457,8 +1469,13 @@ describe("forum sidebar canonical projection", () => {
     )
     await waitFor(() => expect(rendered.result.current).toEqual({
       threads: [],
-      parentUnread: { "forum-1": true },
+      parentUnread: { "forum-1": false },
     }))
+    expect(registry.collections.attentionScopes.get("post-1")).toMatchObject({
+      channelId: "post-1",
+      parentChannelId: "forum-1",
+      ordinaryUnread: true,
+    })
     rendered.unmount()
   })
 
@@ -1489,7 +1506,7 @@ describe("forum sidebar canonical projection", () => {
 
     await waitFor(() => expect(rendered.result.current).toMatchObject({
       threads: [expect.objectContaining({ id: "post-1", unread: true })],
-      parentUnread: { "forum-1": true },
+      parentUnread: { "forum-1": false },
     }))
     expect(registry.collections.attentionItems.size).toBe(0)
     rendered.unmount()

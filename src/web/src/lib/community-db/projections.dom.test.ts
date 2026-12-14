@@ -1248,13 +1248,90 @@ describe("community DB projections", () => {
         expect(treeChannels?.[0]).toMatchObject({ id: "ch-p", unread: true, passiveUnread: true })
         expect(treeChannels?.[1]?.unread).toBe(true)
         expect(treeChannels?.[1]?.passiveUnread).toBeUndefined()
-        expect(treeChannels?.[2]).toMatchObject({ id: "ch-forum-p", unread: true, passiveUnread: true })
+        expect(treeChannels?.[2]).toMatchObject({ id: "ch-forum-p", unread: false })
+        expect(treeChannels?.[2]?.passiveUnread).toBeUndefined()
         expect(view.result.current.dms?.find((d) => d.id === "dm-p")?.unread).toBe(true)
         expect(view.result.current.dms?.find((d) => d.id === "gdm-p")?.unread).toBe(true)
       })
       expect(view.result.current.rail?.servers.find((s) => s.id === "srv-p")).toMatchObject({
         unread: false,
         mentions: 1,
+      })
+    } finally {
+      view.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
+  })
+
+  it("decouples parent text and forum channel unreads from child thread replies while keeping server rail unread", async () => {
+    const client = new QueryClient(), registry = createCommunityDbRegistry(client, "viewer")
+    await registry.preload()
+    ingestServers(registry, serverRailResponseFixture({
+      servers: [{ id: "srv-scope", name: "Scope Server", initial: "S", active: false, unread: false, mentions: 0, ownerId: "viewer" }],
+    }, "viewer"))
+    ingestServerDetail(registry, serverDirectoryFixture({
+      id: "srv-scope",
+      name: "Scope Server",
+      categories: [{
+        id: "cat-scope",
+        name: "Channels",
+        channels: [
+          { id: "ch-text", name: "general", active: false, unread: false, type: "text" },
+          { id: "ch-forum", name: "ideas", active: false, unread: false, type: "forum" },
+        ],
+      }],
+    }))
+    await writeCommunityCollectionRows(registry, "attentionScopes", [
+      { scopeId: "th-text", channelId: "th-text", serverId: "srv-scope", parentChannelId: "ch-text", ordinaryUnread: true, lastUnreadSeq: 3, lastAttentionSeq: 3, attentionCount: 1 },
+      { scopeId: "th-post", channelId: "th-post", serverId: "srv-scope", parentChannelId: "ch-forum", ordinaryUnread: true, lastUnreadSeq: 5, lastAttentionSeq: null, attentionCount: 0 },
+    ], (row) => row.scopeId)
+
+    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
+      QueryClientProvider,
+      { client },
+      React.createElement(CommunityDbProvider, { registry }, children),
+    )
+    const view = renderHook(() => ({
+      rail: useServerRailProjection(),
+      tree: useServerTreeProjection("srv-scope"),
+    }), { wrapper })
+    try {
+      await waitFor(() => {
+        const treeChannels = view.result.current.tree?.categories[0]?.channels
+        expect(treeChannels?.[0]).toMatchObject({ id: "ch-text", unread: false })
+        expect(treeChannels?.[1]).toMatchObject({ id: "ch-forum", unread: false })
+        expect(view.result.current.rail?.servers.find((s) => s.id === "srv-scope")).toMatchObject({
+          unread: true,
+          mentions: 1,
+        })
+      })
+
+      await act(async () => {
+        await writeCommunityCollectionRows(registry, "attentionScopes", [
+          { scopeId: "th-text", channelId: "th-text", serverId: "srv-scope", parentChannelId: "ch-text", ordinaryUnread: true, lastUnreadSeq: 3, lastAttentionSeq: 3, attentionCount: 1 },
+          { scopeId: "th-post", channelId: "th-post", serverId: "srv-scope", parentChannelId: "ch-forum", ordinaryUnread: true, lastUnreadSeq: 5, lastAttentionSeq: null, attentionCount: 0 },
+          { scopeId: "ch-forum", channelId: "ch-forum", serverId: "srv-scope", parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 2, lastAttentionSeq: null, attentionCount: 0 },
+        ], (row) => row.scopeId)
+      })
+      await waitFor(() => {
+        const treeChannels = view.result.current.tree?.categories[0]?.channels
+        expect(treeChannels?.[0]).toMatchObject({ id: "ch-text", unread: false })
+        expect(treeChannels?.[1]).toMatchObject({ id: "ch-forum", unread: true, passiveUnread: true })
+      })
+
+      await act(async () => {
+        await writeCommunityCollectionRows(registry, "attentionScopes", [
+          { scopeId: "ch-text", channelId: "ch-text", serverId: "srv-scope", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 10, lastAttentionSeq: null, attentionCount: 0 },
+          { scopeId: "ch-forum", channelId: "ch-forum", serverId: "srv-scope", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 4, lastAttentionSeq: null, attentionCount: 0 },
+        ], (row) => row.scopeId)
+      })
+      await waitFor(() => {
+        const treeChannels = view.result.current.tree?.categories[0]?.channels
+        expect(treeChannels?.[0]).toMatchObject({ id: "ch-text", unread: true })
+        expect(treeChannels?.[0]?.passiveUnread).toBeUndefined()
+        expect(treeChannels?.[1]).toMatchObject({ id: "ch-forum", unread: true })
+        expect(treeChannels?.[1]?.passiveUnread).toBeUndefined()
       })
     } finally {
       view.unmount()

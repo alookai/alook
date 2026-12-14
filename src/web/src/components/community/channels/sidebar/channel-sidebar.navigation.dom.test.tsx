@@ -1,6 +1,13 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, setupUser, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
+import { createCommunityDbRegistry } from "@/lib/community-db/collections"
+import { CommunityDbProvider, useServerSidebarProjection, useServerTreeProjection } from "@/lib/community-db/projections"
+import { canonicalChannelMembershipRow, canonicalChannelRow } from "@/lib/community-db/schema"
+import { ingestServerDetail, ingestServers } from "@/lib/community-db/sync"
+import { writeCommunityCollectionRows } from "@/lib/community-db/write"
+import { channelResourceFixture, serverDirectoryFixture, serverRailResponseFixture } from "@/test/community-resource-fixtures"
 import { ChannelSidebar } from "./channel-sidebar"
 import { useChannelTree } from "./use-channel-tree"
 
@@ -311,5 +318,135 @@ describe("ForumSidebarThreadRow effective mute precedence", () => {
     expect(passiveRow.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
     expect(activeRow).toHaveClass("text-foreground")
     expect(activeRow.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
+  })
+
+  it("renders unread indicators only on child thread and post rows when parents have no direct unreads, and lights parents only on direct unreads", async () => {
+    const client = new QueryClient()
+    const registry = createCommunityDbRegistry(client, "viewer")
+    await registry.preload()
+    ingestServers(registry, serverRailResponseFixture({
+      servers: [{ id: "srv-1", name: "Server", initial: "S", active: false, unread: false, mentions: 0, ownerId: "viewer" }],
+    }, "viewer"))
+    ingestServerDetail(registry, serverDirectoryFixture({
+      id: "srv-1",
+      name: "Server",
+      categories: [{
+        id: "cat-1",
+        name: "Channels",
+        channels: [
+          { id: "ch-active", name: "Lobby", active: false, unread: false, type: "text" },
+          { id: "ch-text", name: "General", active: false, unread: false, type: "text" },
+          { id: "ch-forum", name: "Ideas", active: false, unread: false, type: "forum" },
+        ],
+      }],
+    }))
+    await writeCommunityCollectionRows(registry, "channels", [
+      ...registry.collections.channels.values(),
+      canonicalChannelRow(channelResourceFixture({
+        id: "th-text",
+        serverId: "srv-1",
+        categoryId: null,
+        name: "Side thread",
+        type: "thread",
+        parentChannelId: "ch-text",
+        parentMessageId: "opener-text",
+        lastMessageAt: "2026-12-14T12:00:00.000Z",
+      })),
+      canonicalChannelRow(channelResourceFixture({
+        id: "post-1",
+        serverId: "srv-1",
+        categoryId: null,
+        name: "Forum post",
+        type: "thread",
+        parentChannelId: "ch-forum",
+        parentMessageId: "opener-forum",
+        lastMessageAt: "2026-12-14T12:00:00.000Z",
+      })),
+    ], (row) => row.id)
+    await writeCommunityCollectionRows(registry, "channelMemberships", [
+      ...registry.collections.channelMemberships.values(),
+      canonicalChannelMembershipRow("th-text", "viewer", "notify", { source: "explicit" }),
+      canonicalChannelMembershipRow("post-1", "viewer", "notify", { source: "explicit" }),
+    ], (row) => row.id)
+    await writeCommunityCollectionRows(registry, "messages", [
+      { id: "opener-text", channelId: "ch-text", seq: 1, authorId: "peer", authorName: "Peer", authorAvatarVersion: 0, type: "chat", content: "Root message", replyToId: null, clientNonce: null, createdAt: "2026-12-14T11:00:00.000Z", attachments: [] },
+      { id: "opener-forum", channelId: "ch-forum", seq: 1, authorId: "peer", authorName: "Peer", authorAvatarVersion: 0, type: "chat", content: "Forum post title", replyToId: null, clientNonce: null, createdAt: "2026-12-14T11:00:00.000Z", attachments: [] },
+    ], (row) => row.id)
+    await writeCommunityCollectionRows(registry, "attentionScopes", [
+      { scopeId: "th-text", channelId: "th-text", serverId: "srv-1", parentChannelId: "ch-text", ordinaryUnread: true, lastUnreadSeq: 2, lastAttentionSeq: null, attentionCount: 0 },
+      { scopeId: "post-1", channelId: "post-1", serverId: "srv-1", parentChannelId: "ch-forum", ordinaryUnread: true, lastUnreadSeq: 3, lastAttentionSeq: null, attentionCount: 0 },
+    ], (row) => row.scopeId)
+
+    const nowMs = Date.parse("2026-12-14T13:00:00.000Z")
+    function ProjectedSidebar() {
+      const server = useServerTreeProjection("srv-1")
+      const sidebar = useServerSidebarProjection("srv-1", null, nowMs, undefined, false)
+      const tree = useChannelTree(server?.categories ?? [])
+      const forumThreadsByParent = (sidebar.projection?.threads ?? []).reduce<Record<string, typeof sampleThreads>>((grouped, thread) => {
+        grouped[thread.parentChannelId] = [...(grouped[thread.parentChannelId] ?? []), thread]
+        return grouped
+      }, {})
+      return (
+        <ChannelSidebar
+          tree={tree}
+          serverId="srv-1"
+          serverName="Server"
+          activeChannel="ch-active"
+          setActiveChannel={() => {}}
+          noHeader
+          forumThreadsByParent={forumThreadsByParent}
+        />
+      )
+    }
+
+    const view = render(
+      <QueryClientProvider client={client}>
+        <CommunityDbProvider registry={registry}>
+          <ProjectedSidebar />
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+    try {
+      await waitFor(() => {
+        expect(view.getByTestId(tid.forumSidebarThread("th-text")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
+        expect(view.getByTestId(tid.forumSidebarThread("post-1")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
+      })
+      const textParentRow = view.getByTestId(tid.channelRow("ch-text"))
+      const forumParentRow = view.getByTestId(tid.channelRow("ch-forum"))
+      expect(textParentRow).toHaveClass("text-muted-foreground")
+      expect(textParentRow).not.toHaveClass("text-foreground")
+      expect(textParentRow.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-0")
+      expect(forumParentRow).toHaveClass("text-muted-foreground")
+      expect(forumParentRow).not.toHaveClass("text-foreground")
+      expect(forumParentRow.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-0")
+
+      // Collapsing and re-expanding the category preserves independent parent vs child unread indicators.
+      const user = setupUser()
+      await user.click(view.getByRole("button", { name: "Channels" }))
+      expect(view.queryByTestId(tid.channelRow("ch-text"))).toBeNull()
+      await user.click(view.getByRole("button", { name: "Channels" }))
+      expect(view.getByTestId(tid.channelRow("ch-text")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-0")
+      expect(view.getByTestId(tid.channelRow("ch-forum")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-0")
+      expect(view.getByTestId(tid.forumSidebarThread("th-text")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
+      expect(view.getByTestId(tid.forumSidebarThread("post-1")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
+
+      // Direct unreads on the parent text channel and parent forum channel light up their own rows.
+      await act(async () => {
+        await writeCommunityCollectionRows(registry, "attentionScopes", [
+          { scopeId: "ch-text", channelId: "ch-text", serverId: "srv-1", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 5, lastAttentionSeq: null, attentionCount: 0 },
+          { scopeId: "ch-forum", channelId: "ch-forum", serverId: "srv-1", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 2, lastAttentionSeq: null, attentionCount: 0 },
+        ], (row) => row.scopeId)
+      })
+      await waitFor(() => {
+        expect(view.getByTestId(tid.channelRow("ch-text")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-2.5")
+        expect(view.getByTestId(tid.channelRow("ch-text"))).toHaveClass("text-foreground")
+        expect(view.getByTestId(tid.channelRow("ch-forum")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-2.5")
+        expect(view.getByTestId(tid.channelRow("ch-forum"))).toHaveClass("text-foreground")
+      })
+    } finally {
+      view.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
   })
 })

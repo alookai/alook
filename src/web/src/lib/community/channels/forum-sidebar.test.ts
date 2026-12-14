@@ -201,9 +201,10 @@ describe("passive unread picker projections", () => {
     expect(projected.activeScopes.has("th-muted")).toBe(false)
     expect(projected.channels.get("srv-quiet")?.has("ch-muted")).toBe(true)
     expect(projected.channels.get("srv-quiet")?.has("th-muted")).toBe(true)
-    expect(projected.channels.get("srv-quiet")?.has("forum-quiet")).toBe(true)
+    expect(projected.channels.get("srv-quiet")?.has("forum-quiet")).toBe(false)
     expect(projected.activeChannels.get("srv-quiet")).toBeUndefined()
-    expect(projected.parents.get("srv-quiet")?.has("forum-quiet")).toBe(true)
+    expect(projected.parents.get("srv-quiet")?.has("ch-muted")).toBe(true)
+    expect(projected.parents.get("srv-quiet")?.has("forum-quiet")).toBe(false)
     expect(projected.servers.get("srv-quiet")).toEqual({ unread: false, mentions: 0 })
 
     const mixed = projectCommunityAttention([
@@ -212,7 +213,7 @@ describe("passive unread picker projections", () => {
       { scopeId: "th-active", channelId: "th-active", serverId: "srv-mix", parentChannelId: "forum-mix", ordinaryUnread: true, passiveUnread: true, lastUnreadSeq: 3, lastAttentionSeq: null, attentionCount: 0 },
     ])
     expect(mixed.activeChannels.get("srv-mix")?.has("ch-mention")).toBe(true)
-    expect(mixed.activeChannels.get("srv-mix")?.has("forum-mix")).toBe(true)
+    expect(mixed.activeChannels.get("srv-mix")?.has("forum-mix")).toBe(false)
     expect(mixed.activeScopes.has("th-passive")).toBe(false)
     expect(mixed.activeScopes.has("th-active")).toBe(true)
     const applied = applyForumSidebarAttention(
@@ -232,6 +233,57 @@ describe("passive unread picker projections", () => {
     expect(applied.threads[0]).toMatchObject({ id: "th-passive", unread: true, passiveUnread: true })
     expect(applied.threads[1]?.unread).toBe(true)
     expect(applied.threads[1]?.passiveUnread).toBeUndefined()
+    expect(applied.parentUnread).toEqual({ "forum-mix": false })
+  })
+
+  it("decouples parent text and forum channel unreads from child thread and post replies while preserving server rail and thread rows", () => {
+    const childOnly = projectCommunityAttention([
+      { scopeId: "th-text", channelId: "th-text", serverId: "srv-1", parentChannelId: "text-1", ordinaryUnread: true, lastUnreadSeq: 5, lastAttentionSeq: 5, attentionCount: 2 },
+      { scopeId: "post-1", channelId: "post-1", serverId: "srv-1", parentChannelId: "forum-1", ordinaryUnread: true, lastUnreadSeq: 3, lastAttentionSeq: null, attentionCount: 0 },
+    ])
+    expect(childOnly.channels.get("srv-1")?.has("text-1")).toBe(false)
+    expect(childOnly.channels.get("srv-1")?.has("forum-1")).toBe(false)
+    expect(childOnly.activeChannels.get("srv-1")?.has("text-1")).toBe(false)
+    expect(childOnly.activeChannels.get("srv-1")?.has("forum-1")).toBe(false)
+    expect(childOnly.parents.get("srv-1")).toBeUndefined()
+    expect(childOnly.scopes.has("th-text")).toBe(true)
+    expect(childOnly.scopes.has("post-1")).toBe(true)
+    expect(childOnly.activeScopes.has("th-text")).toBe(true)
+    expect(childOnly.activeScopes.has("post-1")).toBe(true)
+    expect(childOnly.servers.get("srv-1")).toEqual({ unread: true, mentions: 2 })
+
+    const appliedChildOnly = applyForumSidebarAttention(
+      {
+        parentIds: ["text-1", "forum-1"],
+        threads: [
+          { id: "th-text", parentChannelId: "text-1", parentMessageId: "m1", title: "Side thread", activityAt: "", expiresAt: "", unread: false },
+          { id: "post-1", parentChannelId: "forum-1", parentMessageId: "m2", title: "Forum post", activityAt: "", expiresAt: "", unread: false },
+        ],
+      },
+      "srv-1",
+      [
+        { scopeId: "th-text", channelId: "th-text", serverId: "srv-1", parentChannelId: "text-1", ordinaryUnread: true, lastUnreadSeq: 5, lastAttentionSeq: 5, attentionCount: 2 },
+        { scopeId: "post-1", channelId: "post-1", serverId: "srv-1", parentChannelId: "forum-1", ordinaryUnread: true, lastUnreadSeq: 3, lastAttentionSeq: null, attentionCount: 0 },
+      ],
+    )
+    expect(appliedChildOnly.parentUnread).toEqual({ "text-1": false, "forum-1": false })
+    expect(appliedChildOnly.threads.map((thread) => [thread.id, thread.unread])).toEqual([
+      ["th-text", true],
+      ["post-1", true],
+    ])
+
+    const parentOwnAndPassiveMixed = projectCommunityAttention([
+      { scopeId: "text-1", channelId: "text-1", serverId: "srv-1", parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 9, lastAttentionSeq: null, attentionCount: 0 },
+      { scopeId: "forum-1", channelId: "forum-1", serverId: "srv-1", parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 4, lastAttentionSeq: null, attentionCount: 0 },
+      { scopeId: "post-1", channelId: "post-1", serverId: "srv-1", parentChannelId: "forum-1", ordinaryUnread: true, lastUnreadSeq: 7, lastAttentionSeq: null, attentionCount: 0 },
+    ])
+    expect(parentOwnAndPassiveMixed.channels.get("srv-1")?.has("text-1")).toBe(true)
+    expect(parentOwnAndPassiveMixed.activeChannels.get("srv-1")?.has("text-1")).toBe(true)
+    expect(parentOwnAndPassiveMixed.channels.get("srv-1")?.has("forum-1")).toBe(true)
+    expect(parentOwnAndPassiveMixed.activeChannels.get("srv-1")?.has("forum-1")).toBe(false)
+    expect(parentOwnAndPassiveMixed.parents.get("srv-1")?.has("text-1")).toBe(true)
+    expect(parentOwnAndPassiveMixed.parents.get("srv-1")?.has("forum-1")).toBe(true)
+    expect(parentOwnAndPassiveMixed.servers.get("srv-1")).toEqual({ unread: true, mentions: 0 })
   })
 
   it("projects passiveUnread DMs and rolls up passive group DM side threads to their parent group DM", () => {

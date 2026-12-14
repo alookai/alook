@@ -60,17 +60,17 @@ export function projectCommunityAttention(attention: readonly AttentionScopeRow[
     if (!unread) continue
     const channels = result.channels.get(scope.serverId) ?? new Set<string>()
     channels.add(scope.channelId)
-    if (scope.parentChannelId) channels.add(scope.parentChannelId)
     result.channels.set(scope.serverId, channels)
     if (activeUnread) {
       const activeChannels = result.activeChannels.get(scope.serverId) ?? new Set<string>()
       activeChannels.add(scope.channelId)
-      if (scope.parentChannelId) activeChannels.add(scope.parentChannelId)
       result.activeChannels.set(scope.serverId, activeChannels)
     }
-    const parents = result.parents.get(scope.serverId) ?? new Set<string>()
-    parents.add(scope.parentChannelId ?? scope.channelId)
-    result.parents.set(scope.serverId, parents)
+    if (!scope.parentChannelId) {
+      const parents = result.parents.get(scope.serverId) ?? new Set<string>()
+      parents.add(scope.channelId)
+      result.parents.set(scope.serverId, parents)
+    }
   }
   attentionProjections.set(attention, result)
   return result
