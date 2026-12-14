@@ -822,6 +822,13 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/oxlint-tsc-config.test.ts",
+      "prefixes": [
+        "src/",
+        "tests/utils/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
       "prefixes": [
         "src/"

@@ -1211,6 +1211,14 @@ describe("scope manifest", () => {
     invalidContractPrefix.ci_contract_tests[0].prefixes = ["../outside"]
     expect(() => validateScopeManifest(invalidContractPrefix)).toThrow("invalid CI contract prefixes")
 
+    const nonSourceContractPrefix = structuredClone(manifest)
+    nonSourceContractPrefix.ci_contract_tests[0].prefixes = ["docs/"]
+    expect(() => validateScopeManifest(nonSourceContractPrefix)).toThrow("invalid CI contract prefixes")
+
+    const testsContractPrefix = structuredClone(manifest)
+    testsContractPrefix.ci_contract_tests[0].prefixes = ["tests/utils/"]
+    expect(() => validateScopeManifest(testsContractPrefix)).not.toThrow()
+
     const nonArrayFullOnly = structuredClone(manifest)
     nonArrayFullOnly.full_only_ci_contract_tests = "scripts/ci/contracts/queue-migration.test.ts"
     expect(() => validateScopeManifest(nonArrayFullOnly)).toThrow("full-only CI contract tests must be an array")
@@ -1562,6 +1570,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       "scripts/ci/contracts/filename-convention-contract.test.ts",
       "scripts/ci/contracts/native-oauth-desktop.test.ts",
       "scripts/ci/contracts/native-oauth-mobile.test.ts",
+      "scripts/ci/contracts/oxlint-tsc-config.test.ts",
       "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
       "scripts/ci/contracts/worker-cron-contract.test.ts",
       "scripts/ci/contracts/workflow-contract.test.ts",
@@ -1589,6 +1598,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       "scripts/ci/contracts/filename-convention-contract.test.ts",
       "scripts/ci/contracts/native-oauth-desktop.test.ts",
       "scripts/ci/contracts/native-oauth-mobile.test.ts",
+      "scripts/ci/contracts/oxlint-tsc-config.test.ts",
       "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
       "scripts/ci/contracts/worker-cron-contract.test.ts",
       "scripts/ci/contracts/workflow-contract.test.ts",
@@ -1611,6 +1621,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
+        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
@@ -1625,6 +1636,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
@@ -1640,6 +1652,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/shared-extensionless-import-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
@@ -1654,6 +1667,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
@@ -1672,6 +1686,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
+        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
@@ -1686,6 +1701,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
@@ -1699,6 +1715,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
@@ -1709,6 +1726,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
@@ -1719,6 +1737,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
         "scripts/ci/contracts/workflow-contract.test.ts",
@@ -1732,6 +1751,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/theme-pack-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
@@ -1747,6 +1767,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/theme-pack-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
@@ -1763,6 +1784,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
@@ -1775,6 +1797,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
         "scripts/ci/contracts/workflow-contract.test.ts",
@@ -1833,6 +1856,16 @@ describe("compatibility and CLI fail-closed behavior", () => {
       "scripts/ci/contracts/open-next-preview-props.test.ts",
       "scripts/ci/contracts/open-next-query-encoding.test.ts",
     ]))
+  })
+
+  it.each([
+    "src/web/package.json",
+    "tests/utils/tsconfig.json",
+    "src/web/blog/.oxlintrc.json",
+  ])("selects oxlint-tsc-config contract in affected mode for %s", (path) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/oxlint-tsc-config.test.ts")
   })
 
   it("drops incremental CI contract tests on main smoke and rejects tampered contract lists", () => {

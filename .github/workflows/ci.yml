@@ -339,7 +339,6 @@ jobs:
         run: node scripts/ci/runners/run-turbo.mjs --plan-group build_tasks --filter=!@alook/web
       - name: Dead code detection for selected tasks
         if: needs.scope.outputs.knip_tasks != '[]'
-        continue-on-error: true
         run: node scripts/ci/runners/run-turbo.mjs --plan-group knip_tasks
 
   static-checks-web-lint:
