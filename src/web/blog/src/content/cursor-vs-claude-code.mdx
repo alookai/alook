@@ -1,11 +1,11 @@
 export const metadata = {
   "slug": "cursor-vs-claude-code",
-  "title": "Cursor vs Claude Code (2026): Which Is Better for Your Workflow? (Cursor Is Now Grok Build)",
-  "seoTitle": "Cursor vs Claude Code (2026): Which Is Better for Your Workflow? (Cursor Is Now Grok Build)",
+  "title": "Cursor vs Claude Code: Which Fits Your Workflow? (Now Grok Build)",
+  "seoTitle": "Cursor vs Claude Code: Which Fits Your Workflow? (Now Grok Build)",
   "date": "2026-11-02",
-  "dateModified": "2026-12-01",
+  "dateModified": "2026-12-14",
   "author": "Alook Team",
-  "excerpt": "Choose between Cursor and Claude Code by editing workflow, code quality and pricing, with CLI differences and ways to use Claude Code in Cursor. Cursor, now Grok Build.",
+  "excerpt": "Compare Cursor (now Grok Build) vs Claude Code across editing workflow, models, pricing, CLI tools, and running both together in one repo.",
   "readingTime": "11 min read",
   "image": "/blog/cursor-vs-claude-code/hero.webp"
 };
@@ -20,7 +20,7 @@ export const jsonLd = [
         "name": "Can Claude Code replace Cursor?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "For agent work, yes. Claude Code plans changes, edits across files and runs in a terminal or an editor extension. It doesn't replace the editor itself: Tab completions and direct inline edits stay in Cursor. If you only want to swap the agent, run the Claude Code extension inside Cursor and bill it to your Claude plan."
+          "text": "Claude Code replaces Cursor for multi-file agent work, not for editor features like Tab autocomplete. Moving to VS Code with the Claude Code extension keeps your keybindings and plugins intact and adds native auto memory plus lifecycle hooks. You'll give up Cursor Tab, inline Cmd+K edits, and multi-model routing."
         }
       },
       {
@@ -28,38 +28,36 @@ export const jsonLd = [
         "name": "Is Cursor now Grok Build?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. Cursor became Grok Build on November 30, 2026; the desktop IDE, agent sessions and third-party models continue to work as before."
+          "text": "Yes, Cursor became the Grok Build desktop app on November 30. The classic IDE, your agent sessions, and third-party models keep working next to a rewritten non-VS-Code Agents Window built for parallel agents and multiplayer Projects. Terminal work moved to the unified grok TUI, with legacy cursor-agent still switchable. Workspace mentions in Slack, GitHub, Linear, and Jira switched from @Cursor to @Build, and command-line and API automations calling the agent command keep working."
         }
       },
       {
         "@type": "Question",
-        "name": "Is Cursor still worth using with Claude Code?",
+        "name": "Is Cursor still worth paying for if you already have Claude Code?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes, if you still write part of the code by hand or want to switch between model families. Check the plan first. As of December 2026, Cursor Plus ($8 a month) covers Grok and Composer 2.5 only. On The X Subscription plans, Claude models need Premium ($30 a month) or higher and are billed at API list prices. Legacy Pro, Pro+ and Ultra plans still include them in a monthly pool. If you mostly hand whole tasks to Claude, Claude Code on a Claude plan covers that without Cursor."
+          "text": "Cursor is still worth pairing with Claude Code when you want Tab autocomplete or Grok models next to Claude. Stacking $8/month Cursor Plus with $20/month Claude Pro keeps your bill at $28/month because the Claude Code extension bills your Claude plan directly. You only need $30/month Cursor Premium plus prepaid credit if Cursor's own agent calls third-party models. On Teams plans, Cost mode and models with cache-read rates below $0.10 per million tokens skip the $0.25 per million token fee."
         }
       },
       {
         "@type": "Question",
-        "name": "Which is better for coding in 2026, Claude Code or Cursor?",
+        "name": "Does Cursor or Claude Code write better code?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "In the two same-model tests cited here, neither tool scored higher. Cursor and Claude Code both passed 186 of 186 checks with Sonnet 5.5 in Not an AI App's October 2026 test, and both fixed 20 of 27 bugs with Opus 4.7 at high effort in HarnessBench's May 2026 run. In the October test, Cursor's Composer 2.5 missed 5 of the 186 checks."
+          "text": "Neither tool holds a built-in code quality lead when both run the same frontier Claude model. In the same-model benchmarks above, both passed 186 of 186 checks on Sonnet 5.5 and fixed 20 of 27 bugs on Opus 4.7. Switching Cursor to Composer 2.5 or Auto dropped the score to 181, and each tool missed different edge cases, so verify the checks that matter either way."
         }
       }
     ]
   }
 ];
 
-[![Cursor vs Claude Code: official product logos with 2026 and Workflow, Models, Using Both.](/blog/cursor-vs-claude-code/hero.webp)](/blog/cursor-vs-claude-code/hero.webp)
+[![Cursor and Claude Code official product logos with Workflow, Models, and Using Both.](/blog/cursor-vs-claude-code/hero.webp)](/blog/cursor-vs-claude-code/hero.webp)
 
-Cursor was [renamed Grok Build](https://grok.com/news/cursor-is-now-grok-build) on November 30, 2026.
+You're weighing two very different ways to code with an agent. One keeps you inside an AI-native editor where you polish diffs by hand. The other sends a terminal agent across your repo so you review finished patches. Maybe you've already paid for one and aren't sure a second subscription is worth it.
 
-Claude Code runs inside Cursor (now Grok Build), so this isn't a strict either-or. What decides it is how you like to edit code. For a first AI coding tool, we'd pick Cursor: the editor, Tab completions and an agent come in one app. If you already like your editor and mainly want Claude, add Claude Code instead.
+Cursor was [renamed Grok Build](https://grok.com/news/cursor-is-now-grok-build) on November 30, 2026, with the desktop IDE continuing inside the new app. We're keeping the Cursor name below because it's what most engineers still call it.
 
-In one October 2026 test, Cursor and Claude Code both passed all 186 checks with Sonnet 5.5. Cursor's own Composer 2.5 missed five in that same test, so changing the model moved the score while changing the tool didn't. The [test results below](#claude-code-vs-cursor-which-writes-better-code) show where the two still differ.
-
-You can also run both. A Cursor user can hand a stubborn bug to Claude Code without leaving the editor. If Claude Code already does your agent work, Cursor adds Tab completions and quick inline edits next to it.
+Claude Code installs inside Cursor too, so this isn't an all-or-nothing choice. Start with Cursor for an editor with Tab completions and an inline agent. Pick Claude Code when you're happy in VS Code or a terminal and only want Claude's agent loop. On mixed days, a Cursor user can send a stubborn bug to Claude Code in the same window, and a Claude Code user opens Cursor for heavy UI edits.
 
 <span id="cursor-vs-claude-code-key-differences-and-strengths" className="block scroll-mt-24" />
 
@@ -73,19 +71,20 @@ You can also run both. A Cursor user can hand a stubborn bug to Claude Code with
 
 ## Cursor vs Claude Code: What's Actually Different?
 
-Cursor is a code editor with a coding agent built in. Claude Code is an agent on its own: it runs in your terminal, the Claude desktop app, a browser or an editor extension. Both plan changes and edit across many files.
+Cursor, now Grok Build, pairs its classic IDE with a rewritten Agents Window inside the same app. That surface dropped VS Code internals to coordinate dozens of parallel agents and multiplayer Projects. Claude Code takes the opposite path. It's a standalone agent built for your terminal or editor extension, plus desktop and web apps.
 
-In Cursor, your files and the agent chat share one window. The Claude Code extension also shows proposed edits inside your editor, so the gap is smaller than "IDE vs terminal" suggests.
+That gap isn't as wide as "IDE vs terminal" makes it sound. Both tools plan work and edit across files. The Claude Code extension even renders diffs beside your open code inside VS Code or Cursor.
 
-<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:whitespace-nowrap [&_td]:whitespace-normal" role="region" aria-label="Cursor and Claude Code comparison" tabIndex={0}>
+<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:whitespace-nowrap [&_td]:whitespace-normal" role="region" aria-label="Cursor and Claude Code workflow comparison" tabIndex={0}>
 
-| What matters | Cursor | Claude Code |
+| What matters | Cursor (Grok Build) | Claude Code |
 |---|---|---|
-| Writing code yourself | Manual editing, Tab suggestions and Cursor Agent in one editor | Works alongside your chosen editor through a terminal or extension |
-| Planning before edits | Plan Mode researches the project and prepares a plan for review | Plan mode separates investigation and planning from implementation |
-| Reviewing changes | Visible diffs alongside direct code editing | Terminal or extension review, with approval before file edits and most shell commands in Manual mode |
-| Working in a terminal | Grok Build TUI provides an interactive agent and headless use | Claude Code provides an interactive CLI and noninteractive use |
-| Choosing a model | Several model families | Claude models |
+| Editing code directly | Manual editing, Tab completions, and Cursor Agent in one app | Pairs with your chosen editor via terminal or extension |
+| Parallel agent surface | Dedicated non-VS-Code Agents Window and multiplayer Projects | Subagents in-session plus experimental multi-session agent teams |
+| Planning before edits | Plan Mode inspects the codebase and drafts a reviewable plan | Plan mode separates research and planning from file edits |
+| Reviewing changes | Inline diffs next to direct code edits in the editor | Terminal or extension diffs, with edit approval in Manual mode |
+| Terminal workflow | Unified grok TUI for interactive and headless runs | Interactive CLI plus noninteractive flags for scripts and CI |
+| Model selection | First-party Grok/Composer models plus third-party providers | Claude models only |
 
 </div>
 
@@ -93,15 +92,15 @@ In Cursor, your files and the agent chat share one window. The Claude Code exten
 
 <span id="why-use-claude-code-if-cursor-has-claude" className="block scroll-mt-24" />
 
-### Does Claude Pro Work in Cursor?
+### Does Claude Pro Work Inside Cursor?
 
-Yes, through the Claude Code extension or CLI running inside Cursor. Picking a Claude model from Cursor's own model menu is a different thing: that request goes through Cursor Agent, and Cursor bills it.
+Yes, it does, through the Claude Code extension or CLI inside Cursor. Picking a Claude model from Cursor's own model menu isn't the same thing. That request routes through Cursor Agent, so Cursor bills your account instead of Anthropic.
 
-### Which Models Can You Choose?
+### Model Choices in Cursor (Grok Build) vs Claude Code
 
-Cursor suits people who switch between model families. The agent interface stays the same when the model changes.
+Cursor fits teams that jump between model families. You can swap from Grok 4.7 to Claude Sonnet 5.5 or GPT-6.3 Astra without learning another agent UI.
 
-Claude Code runs Claude models only. That's a narrower menu, and enough if Claude is why you're here.
+Claude Code runs Claude models only. That's a narrower menu, and it's enough when Claude already handles your stack.
 
 <span id="cursor-vs-claude-code-pricing" className="block scroll-mt-24" />
 
@@ -109,26 +108,28 @@ Claude Code runs Claude models only. That's a narrower menu, and enough if Claud
 
 <span id="what-happens-when-you-hit-a-limit" className="block scroll-mt-24" />
 
-### Cursor vs Claude Code Pricing and Usage Limits
+### Cursor (Grok Build) vs Claude Code Pricing and Limits
 
-<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:whitespace-nowrap [&_td]:whitespace-normal" role="region" aria-label="Cursor and Claude Code comparison" tabIndex={0}>
+<div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:whitespace-nowrap [&_td]:whitespace-normal" role="region" aria-label="Cursor and Claude Code pricing comparison" tabIndex={0}>
 
-| Plan | Price per month | What it covers for this comparison |
+| Plan | Price per month | What it covers |
 |---|---:|---|
-| Claude Pro | $20, or $17 billed annually | Includes Claude Code; Claude chat and Code share the subscription allowance |
-| Claude Max / Ultra | $100 / $200 | Max: 5x Pro usage; Ultra: 10x Pro weekly usage, with no 5-hour limit for verified Ultra accounts |
-| Claude Team | $25 per seat ($20 annually); premium seat $125 ($100 annually) | 2 to 150 seats, Claude Code included; premium seats get 5x standard usage |
-| Cursor Plus | $8 | Included Grok and Composer 2.5 usage at fixed settings; no third-party models |
-| Cursor Premium / Super / Ultra | $30 / $100 / $200 | 4x / 15x / 50x Plus usage; third-party models charged at API list prices from prepaid credit |
-| Cursor Teams | $30, $100 or $200 per seat | Premium, Super or Ultra seats; eligible third-party requests, including BYOK, add a $0.25 per million token Grok Build Token Rate |
+| Claude Pro | $20 ($17 billed yearly) | Includes Claude Code, sharing one subscription allowance with Claude chat |
+| Claude Max / Ultra | $100 / $200 | Max gives 5x Pro plus $100 API credits. Ultra gives 10x weekly, no 5-hour cap for verified accounts, and $200 credits. |
+| Claude Team | $25 standard ($20 yearly) / $125 premium ($100 yearly) | 2 to 150 seats with Claude Code, 5x usage on premium seats, and up to $500 pooled monthly API credits |
+| Cursor Plus | $8 ($80 yearly) | Fixed-setting Grok 4.5-4.7 and Composer 2.5 pool. No third-party models, Cloud Agents, or BYOK. |
+| Cursor Premium / Super / Ultra | $30 / $100 / $200 ($300-$2,000 yearly) | 4x, 15x, or 50x Plus pool. Third-party models draw from prepaid credit at API list price. |
+| Cursor Teams | $30, $100, or $200 per seat | Matches seat tier, adding a $0.25/M Grok Build Token Rate on eligible third-party and BYOK requests |
 
 </div>
 
-As of December 2026, Cursor sells its plans through The X Subscription, introduced on October 12, 2026. On those plans, included usage refreshes weekly and is shared across the subscription, Grok apps included, so a long Grok chat draws from the same pool as Cursor Agent. Third-party models are billed separately. Users still on legacy Pro, Pro+ or Ultra plans, or on legacy Teams Standard or Premium seats, have two monthly pools, one of which covers third-party models. Cursor's paid individual plans also bill annually at $80 to $2,000 a year. Read the [Cursor plan details](https://cursor.com/docs/models-and-pricing), [legacy plan prices](https://cursor.com/docs/account/pricing/legacy-cursor-plans) and [Claude plans](https://claude.com/pricing) before you commit (prices checked December 1, 2026).
+New Cursor subscribers sign up through The X Subscription, launched on October 12, 2026. Its weekly pool covers Grok models and Composer 2.5 across the Grok apps and Cursor Agent. A long Grok chat draws down the same allowance as your coding session. Third-party models like Claude aren't in that pool at all. Premium and above charge them at API list price from prepaid credit. Subscribers still on legacy $20 Pro or legacy Teams seats keep their older two-pool monthly billing unless they opt to switch.
 
-## When Should You Choose Cursor?
+Claude's billing stays simpler. One allowance covers Claude chat and Claude Code with zero third-party surcharge. Max adds $100 in monthly Claude API credits, Ultra adds $200, and Team includes up to $500 in pooled monthly credits. Current tier limits are documented in the [Grok Build pricing docs](https://docs.grok.com/build/agents-window/models-and-pricing) and on the [Claude pricing page](https://claude.com/pricing).
 
-Pick Cursor if you still write part of the code yourself. The agent takes the big structural change; you fix the small details while reading the diff, in the same window.
+## When Should You Choose Cursor (Grok Build)?
+
+Pick Cursor when you still write a large share of your code by hand. The agent takes the big structural change. You clean up small details beside the diff without switching apps.
 
 <span id="editing-code-and-working-with-an-agent" className="block scroll-mt-24" />
 
@@ -140,15 +141,13 @@ Pick Cursor if you still write part of the code yourself. The agent takes the bi
 
 <span id="who-checks-the-work" className="block scroll-mt-24" />
 
-### You Want to Edit and Check the Result in One Place
+### Inline Editing and Tab Completions in Cursor
 
-This matters most in UI work. After an agent swaps old components for a new design system, the leftovers can be small: two buttons sitting too close, a label with old wording. If you can already see the fix, typing it with Tab filling in nearby lines beats prompting another round.
+Visual work makes this obvious fast. After an agent swaps old UI components for a new design system, tiny leftovers remain. Two buttons sit too close. A label keeps stale wording. When you already see the fix, typing it with Tab completing nearby lines beats prompting another round.
 
-### You Want to Delegate While Staying in Your Editor
+### Planning Multi-File Edits Inside Cursor Plan Mode
 
-Before an agent touches half a dozen components, ask for a plan. [Cursor Plan Mode](https://cursor.com/docs/agent/plan-mode) researches the codebase and drafts one for you to review. Ask for the related test updates in that same plan.
-
-A settings change, for instance, sometimes means migrating stored values. Spotting that in a plan takes a minute. Spotting it after six files have changed means unwinding all six.
+Big refactors break fast when an agent edits before reading. Cursor's Plan Mode reads your repo first and writes a Markdown plan you approve before it touches code. That pause pays off on changes like a settings refactor that requires migrating stored values. Catching a missing migration or test update in a one-page plan takes a minute. Unwinding six modified files takes much longer.
 
 <span id="before-the-agent-changes-your-files" className="block scroll-mt-24" />
 
@@ -162,17 +161,23 @@ A settings change, for instance, sometimes means migrating stored values. Spotti
 
 ## When Should You Choose Claude Code Over Cursor?
 
-If you live in VS Code and want Claude to investigate and implement, Claude Code is the agent we'd add. You keep your editor and shortcuts, you review each proposed diff next to Claude's reasoning, and a Claude Pro plan covers it. The cost: no Cursor Tab completions, and no other model families. For other model providers, see our [OpenCode vs Claude Code comparison](/blog/opencode-vs-claude-code).
+Claude Code fits best when you're already working in VS Code or a terminal and running Claude all day. You keep your own editor and shortcuts. You pay one Claude subscription without a second IDE bill, and you skip Cursor's prepaid third-party credit top-ups and Teams token surcharge.
 
-In a repository you don't know well, start in Manual mode, where file edits and most shell commands wait for your approval. It's slower. It also lets you question a shaky approach before Claude changes any files.
+Long autonomous runs stay steadier in Claude Code. Auto memory carries project lessons into the next session, and lifecycle hooks run your lint or test checks during the loop. For bigger refactors, experimental agent teams coordinate parallel Claude sessions.
 
-## Cursor CLI vs Claude Code
+In an unfamiliar repo, switch the Claude Code extension from its default auto mode to Manual mode. File edits and shell commands wait for your approval. It's slower at first. It also catches a shaky assumption before half the repo changes.
 
-Cursor has a terminal agent too. The [Grok Build Terminal UI](https://docs.grok.com/build/overview) runs as `grok`: use it interactively or run `grok -p "Your prompt"` headlessly for scripts and CI, much like Claude Code's interactive and noninteractive modes. The [legacy Cursor CLI](https://docs.grok.com/build/whats-new) remains available as a separate version.
+You don't get Cursor Tab completions here, and you can't swap in non-Claude models. Teams that want multi-provider switching in a terminal have a closer match in [OpenCode vs Claude Code](/blog/opencode-vs-claude-code).
 
-Replacing a CLI wired into CI takes work: if a PR job sends the agent a prompt, parses its output and posts review comments, a switch means rewriting the output handling, rechecking CI authentication and deciding what happens when a check lacks permission to run.
+<span id="cursor-cli-vs-claude-code" className="block scroll-mt-24" />
 
-For occasional terminal questions in a local repo, there's little to rewire. Try the other CLI on one real task before you move anything else.
+## Cursor CLI vs Claude Code (Grok Build TUI)
+
+Cursor has a terminal agent too. The unified [Grok Build Terminal UI](https://docs.grok.com/build/overview) runs as `grok` interactively or as `grok -p "Your prompt"` for scripts and CI, matching Claude Code's interactive and noninteractive modes. Teams relying on older setups can still roll back to the legacy Cursor CLI separately.
+
+It's real work to swap a CLI wired into CI. A PR review job depends on stdout parsing and CI credentials. You'll also need to recheck permission failure paths before trusting automated comments again.
+
+Local terminal questions don't carry that lock-in. Test the other CLI on one debugging ticket before touching shared scripts.
 
 <span id="cursor-vs-claude-code-does-code-quality-differ" className="block scroll-mt-24" />
 
@@ -180,55 +185,55 @@ For occasional terminal questions in a local repo, there's little to rewire. Try
 
 ## Claude Code vs Cursor: Which Writes Better Code?
 
-In Not an AI App's October 2026 test, Cursor and Claude Code each ran Sonnet 5.5 on three coding tasks, three times per setup. Both passed all 186 hidden checks. An earlier benchmark, [HarnessBench](https://nyosegawa.com/en/posts/harness-bench/) from May 2026, gave both tools Opus 4.7 at high effort on 27 real bug fixes, and each passed 20. Its author says 27 tasks are too few to call the gaps significant.
+Across same-model benchmarks, model choice moves accuracy more than the agent harness does. In Not an AI App's October 2026 test, Cursor and Claude Code each ran Sonnet 5.5 across three tasks and three runs per setup. Both passed all 186 hidden checks.
+
+An earlier May 2026 run of [HarnessBench](https://nyosegawa.com/en/posts/harness-bench/) tested both tools with Opus 4.7 at high effort on 27 bug fixes. Each fixed 20 bugs. The author noted that 27 tasks aren't enough to call small gaps statistically meaningful.
 
 <a href="/blog/cursor-vs-claude-code/results.webp" aria-label="Open full-size benchmark chart">
 <picture>
   <source media="(max-width: 640px)" srcSet="/blog/cursor-vs-claude-code/results-mobile.webp" />
-  <img width={1200} height={930} loading="lazy" decoding="async" style={{ width: "100%", height: "auto" }} src="/blog/cursor-vs-claude-code/results.webp" alt="Both Sonnet 5.5 setups passed 186 of 186 checks; Cursor Composer 2.5 and Auto passed 181." />
+  <img width={1200} height={930} loading="lazy" decoding="async" style={{ width: "100%", height: "auto" }} src="/blog/cursor-vs-claude-code/results.webp" alt="Both Sonnet 5.5 setups passed 186 of 186 checks. Cursor Composer 2.5 and Auto passed 181." />
 </picture>
 </a>
 
 *Data: Not an AI App, October 2026 test. Three runs per setup.*
 
-### When the Same Model Misses Different Requirements
+### Where Cursor and Claude Code Diverge on the Same Model
 
-A tie overall still hid different misses. In HarnessBench, Claude Code passed a username fix that Cursor failed: Cursor's patch let numeric-only usernames through, breaking the rule that keeps them invalid. On a Vite hot-reload task, the results flipped.
+An identical total score still hid different blind spots. In HarnessBench, Claude Code caught a username validation bug where Cursor's patch let numeric-only usernames sneak through. On a Vite hot-reload bug, the outcome flipped.
 
-A username check should accept ordinary names and reject numeric-only ones. A hot-reload check should edit a file after the server starts and confirm the running server picks up the change.
+Those different misses change how you prompt a second reviewer. Asking "any issues?" makes it easy to echo the first agent's summary. Asking "does this still reject numeric-only usernames?" pushes the reviewer down the code path that matters.
 
-When a second agent reviews the patch, hand it rules like those. "Does this still reject numeric-only usernames?" sends the reviewer down a specific path through code and tests. "Any issues?" makes it easy to echo the first agent's summary.
+### How Switching Models Inside Cursor Changes Code Quality
 
-### How Model Selection Changes the Result
+Model choice shifts reliability inside one editor too. In the October 2026 test, Cursor on Composer 2.5 and Cursor Auto each dropped to 181 of 186 checks, compared with 186 on Sonnet 5.5. Composer rejected the valid European decimal `1234,5` and broke CSV line-break rules.
 
-Model choice moves results inside one editor, too. The same October test ran Cursor's Composer 2.5 and Auto: each missed 5 of 186 checks, while Cursor with Sonnet 5.5 missed none. Composer rejected the valid amount `1234,5` and got CSV line-break rules wrong.
+Turn misses like those into permanent regression tests because happy-path suites rarely catch locale formatting or newline bugs. Swap the tool or the model during debugging, and don't change both at once or you won't know what fixed the failure.
 
-Turn misses like these into regression tests, since a happy-path suite rarely catches them. If a model switch fixes `1234,5`, rerun the CSV line-break tests as well. And change the tool or the model, not both at once, or you won't know which change fixed the bug.
+### Real-World Failure Patterns: Cursor vs Claude Code on X
 
-### What Developers Reported on X
-
-Controlled tests use fixed tasks, so we also looked at the jobs people actually brought. Our [analysis of 757 task-feedback posts on X](/blog/claude-code-codex-cursor-grok-which-to-choose) about seven agents includes 69 posts about Cursor and 153 about Claude Code. About one in ten posts for each tool reported a problem. Both had reports of small changes spreading beyond the request: 7 posts for Cursor and 8 for Claude Code. Ten Claude Code posts reported defects missed during acceptance checks. In one, tests passed but registration still failed.
+Benchmarks only test fixed prompts, so we audited real jobs developers shared publicly. Our [757-post X task-feedback dataset](/blog/claude-code-codex-cursor-grok-which-to-choose) across seven coding agents includes 69 Cursor posts and 153 Claude Code posts. Roughly one in ten posts for each tool logged a problem. Scope creep showed up on both sides. Ten Claude Code posts also flagged missed acceptance defects where unit tests passed on broken behavior.
 
 <div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[640px] [&_th]:whitespace-nowrap [&_td]:whitespace-normal" role="region" aria-label="Cursor and Claude Code task feedback on X" tabIndex={0}>
 
 | Task-feedback posts on X | Cursor | Claude Code |
 |---|---:|---:|
-| Posts in the sample | 69 | 153 |
-| Posts reporting a problem (negative or mixed) | 7 (10.1%) | 18 (11.8%) |
-| Most common job | Websites and interactive components (35) | Websites and frontends (66) |
-| Problem categories in the source | Small fixes expanding in scope or changing unrelated code (7) | Small changes expanding in scope or overwriting existing work (8); Missed defects during acceptance checks; passing tests but unusable results (10 posts; one example: tests passed but registration failed) |
+| Posts in sample | 69 | 153 |
+| Problem posts (negative or mixed) | 7 (10.1%) | 18 (11.8%) |
+| Most common job | Websites and interactive UI (35) | Websites and frontends (66) |
+| Recurring failure modes | Small fixes expanding into unrelated code (7) | Scope creep or overwrites (8). Missed acceptance defects despite passing tests (10). |
 
 </div>
 
-These are counts from public posts, not success rates or a ranking, and a post can cover more than one job. The source article links every post and its label.
+These counts cover public user posts across overlapping jobs, and we've linked every labeled source post in the dataset article.
 
 <span id="using-claude-code-and-cursor-together" className="block scroll-mt-24" />
 
-## How to Use Cursor and Claude Code Together
+## How to Use Cursor (Grok Build) and Claude Code Together
 
-Give one agent ownership of the patch and let the other review it. Either tool can play either role. For more ways to divide work inside Cursor, see [Cursor subagents, parallel agents, and Projects](/blog/cursor-agent-teams).
+Give one agent ownership of the patch and assign the other to review it. Either tool works in either role. Separate IDE sessions get a dedicated walkthrough in [Cursor subagents, parallel agents, and Projects](/blog/cursor-agent-teams).
 
-Side questions during a change stay with the agent doing the work: Claude Code can send a quick research question to a subagent inside its own session. That is different from handing the finished patch to a separate agent for review. Our [Claude Code subagents and independent agents comparison](/blog/claude-code-subagents-vs-independent-agents) explains where each result lands and who follows up.
+Quick research questions stay inside the active session. Claude Code can dispatch a subagent to inspect an API without opening a separate review loop. The comparison of [Claude Code subagents vs independent agents](/blog/claude-code-subagents-vs-independent-agents) explains where each output lands.
 
 <span id="adding-claude-code-to-cursor" className="block scroll-mt-24" />
 
@@ -236,27 +241,27 @@ Side questions during a change stay with the agent doing the work: Claude Code c
 
 <span id="keep-cursor-and-add-a-claude-code-session" className="block scroll-mt-24" />
 
-### How to Use Claude Code in Cursor (Extension or Terminal)
+### Running Claude Code Inside Cursor (Extension or Terminal)
 
-Anthropic supports the [Claude Code extension](https://code.claude.com/docs/en/vs-code#install-the-extension) in VS Code and in Cursor, where it runs next to Cursor's Tab completions and Agent. Cursor's [October 29 security notice](https://cursor.com/blog/claude-code-extension-security-notice) reports that malicious copies of versions 2.1.312 and 2.1.313 appeared in its extension marketplace. The notice lists checks and remediation for affected installations; a [November 13 update](https://cursor.com/blog/security-incident-update) explains the attack.
+Anthropic supports the official Claude Code extension in both VS Code and Cursor, beside Tab completions and Cursor Agent. Verify the publisher before installing. Cursor's [November 13 security incident update](https://cursor.com/blog/security-incident-update) explains how malicious copies of extension versions `2.1.312` and `2.1.313` stayed in its marketplace for roughly 11 hours. That post directs affected users to the remediation steps in Cursor's October 30 security notice and warns that uninstalling the extension alone isn't always enough.
 
-Use the extension to step through edits one at a time. For command-heavy work, install the Claude Code CLI separately and run it from the project folder in Cursor's integrated terminal.
+Visual diff reviews are easier inside the extension. Shell-heavy debugging feels smoother when you're running the Claude Code CLI in Cursor's integrated terminal.
 
-### Sharing Project Rules and Handing Off Changes
+### Sharing Project Rules and Handoffs Between Cursor and Claude Code
 
 #### Shared Rules in AGENTS.md
 
-Cursor reads shared project conventions from `AGENTS.md`. Current Claude Code versions also read `AGENTS.md` directly under the default Project instructions setting, provided neither the working directory nor its parent folders contain `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md`.
+Keeping one `AGENTS.md` at your repo root stops your tools from drifting apart. Cursor loads `AGENTS.md` automatically. Claude Code reads it by default from `v2.1.277+`, or `v2.1.281+` on Bedrock and no-telemetry builds. There's one catch: fallback only triggers when no `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` sits in that folder or above it.
 
-If your repo already has a `CLAUDE.md`, add `@AGENTS.md` inside it so both agents read one rule file instead of drifting apart (the import works in sessions without direct `AGENTS.md` support, too). Claude Code's [instruction-file documentation](https://code.claude.com/docs/en/memory) covers version and setting details, and `/context all` lists which memory files loaded.
+Watch that `CLAUDE.local.md` rule. Even one uncommitted personal `CLAUDE.local.md` blocks default `AGENTS.md` fallback. If your repo keeps both files, run `/config` in Claude Code and set **Project instructions** to `claude-md-and-agents-md`. On `v2.1.285+`, you can store the same setting in `~/.claude/settings.json` under `cc-plugin-agents-md@builtin`. Keep the `@AGENTS.md` import for older builds. Run `/memory` or `/context all` to check which instruction files loaded, and consult Claude Code's [memory documentation](https://code.claude.com/docs/en/memory) for full setup details.
 
 <span id="give-each-tool-a-defined-task" className="block scroll-mt-24" />
 
-#### What the Next Agent Needs
+#### Handoff Notes Between Cursor and Claude Code
 
-[SSShken's comparison](https://x.com/SSShken/status/2105696802666061863) gave Cursor, Codex and Claude Code the same task in the same codebase, each on a $20 plan. In [a reply on October 3](https://x.com/SSShken/status/2106339639078351198), he said Codex and Claude Code wrote and ran their own tests, while Cursor "tested nothing at all." A handoff note that only says the work is done would hide that difference.
+Never hand off a patch with a bare "done" note. Even passing unit tests miss acceptance bugs, as the X sample above showed, and a quick editor pass doesn't always run the test suite at all.
 
-So when you hand off a patch in progress, write down which checks already ran, along with the diff, the failing input and anything still open. For the username fix above, say whether numeric-only inputs were tested, not just that tests passed. Point the next agent to the project rules and any files that must change together, then check its plan for those constraints before it starts editing. If the reasoning behind the change matters, pass along the relevant part of the conversation too. Our guide to [keeping context across agent sessions](/blog/keep-context-across-coding-agent-sessions) covers the rest.
+A useful handoff lists which checks ran next to the diff and failing input. On the username bug above, don't just say tests passed. State whether numeric-only inputs were tested. Point the reviewing agent at `AGENTS.md` and coupled files first, using fuller templates from [keeping context across coding agent sessions](/blog/keep-context-across-coding-agent-sessions) when tasks span days.
 
 <a href="/blog/cursor-vs-claude-code/handoff.webp" aria-label="Open full-size agent handoff diagram">
 <picture>
@@ -267,21 +272,19 @@ So when you hand off a patch in progress, write down which checks already ran, a
 
 <span id="when-we-want-claude-code-and-cursor-in-one-conversation" className="block scroll-mt-24" />
 
-### Keeping the Request and Review in One Conversation
+### Running Grok Build (Cursor) and Claude Code Together in Alook
 
-In [Alook](https://alook.ai), a shared workspace for people and their agents, the legacy Cursor CLI and Claude Code run as separate bot accounts and share a channel with you. When the reviewing bot asks the implementing bot a question there, the answer lands next to the request.
+Copy-pasting diffs into Slack gets messy quickly once two teammates run different coding agents. Alook is a [multi agent collaboration](https://alook.ai) workspace where teammates bring local [Claude Code](/agents/claude-code) bots together with [Grok Build](/agents/grok) or [Cursor CLI](/agents/cursor) bots in one shared channel. One developer's Claude Code bot pushes a fix. A teammate's Grok Build bot challenges an edge case in the same thread, so the reviewer approves the merge with full context.
 
-<a href="/blog/cursor-vs-claude-code/alook-machines.webp" aria-label="Open full-size Alook Machines screenshot">
+<a href="/blog/cursor-vs-claude-code/alook-machines.webp" aria-label="Open full-size Alook Machines and My Bots screenshot">
 <picture>
-  <img width={1280} height={720} loading="lazy" decoding="async" style={{ width: "100%", height: "auto" }} src="/blog/cursor-vs-claude-code/alook-machines.webp" alt="Alook Machines page showing an online computer with Claude, Codex, Cursor, OpenCode and Pi runtimes" />
+  <img width={1280} height={720} loading="lazy" decoding="async" style={{ width: "100%", height: "auto" }} src="/blog/cursor-vs-claude-code/alook-machines.webp" alt="Alook Machines and My Bots screen showing nine local runtimes including Claude, Cursor, and Grok, with online Claude and Cursor bots running on a paired MacBook Pro." />
 </picture>
 </a>
 
-*A connected computer showing its available runtimes in Alook.*
+*Alook Machines and My Bots on one paired laptop, with nine ready local runtimes including Claude, Cursor, and Grok.*
 
-We'd use this setup when two agents share a patch: the reviewer asks about a failing input, and the person approving the change follows the exchange in one place.
-
-Local bots need a computer that stays online. Connecting both tools doesn't merge their access either: each bot keeps its own project permissions and instructions. The [Cursor and Claude Code tutorial](/tutorials/cursor-and-claude-code) walks through the setup.
+Each bot stays on its owner's online computer and keeps its own repo permissions and rules. Sharing a channel doesn't merge credentials or local file access. Step-by-step setup is in the [Grok Build and Claude Code tutorial](/tutorials/grok-and-claude-code) and the [Cursor and Claude Code tutorial](/tutorials/cursor-and-claude-code).
 
 <span id="cursor-or-claude-code-which-should-you-choose" className="block scroll-mt-24" />
 
@@ -289,22 +292,26 @@ Local bots need a computer that stays online. Connecting both tools doesn't merg
 
 <span id="which-tool-fits-your-workflow-and-budget" className="block scroll-mt-24" />
 
-Start with the editor you want to spend your day in, then pick the agent and plan around it. When two agents share a patch, test the handoff with one question: could the reviewer continue without guessing?
+## Should You Choose Cursor (Grok Build) or Claude Code?
+
+Pick the surface where you spend your day. Cursor, now Grok Build, is the move for Tab completions and multi-model switching inside one IDE. Budget $30 Premium plus API credit if Claude needs to run in Cursor Agent.
+
+Stick with Claude Code when you're staying in VS Code or a terminal on Claude models, keeping one subscription with auto memory and hooks built in. Pairing both only works when every handoff carries the diff and the risk you want checked.
 
 ## Cursor vs Claude Code FAQ
 
 ### Can Claude Code replace Cursor?
 
-For agent work, yes. Claude Code plans changes, edits across files and runs in a terminal or an editor extension. It doesn't replace the editor itself: Tab completions and direct inline edits stay in Cursor. If you only want to swap the agent, run the Claude Code extension inside Cursor and bill it to your Claude plan.
+Claude Code replaces Cursor for multi-file agent work, not for editor features like Tab autocomplete. Moving to VS Code with the Claude Code extension keeps your keybindings and plugins intact and adds native auto memory plus lifecycle hooks. You'll give up Cursor Tab, inline Cmd+K edits, and multi-model routing.
 
 ### Is Cursor now Grok Build?
 
-Yes. Cursor became Grok Build on November 30, 2026; the desktop IDE, agent sessions and third-party models continue to work as before.
+Yes, Cursor became the Grok Build desktop app on November 30. The classic IDE, your agent sessions, and third-party models keep working next to a rewritten non-VS-Code Agents Window built for parallel agents and multiplayer Projects. Terminal work moved to the unified grok TUI, with legacy cursor-agent still switchable. Workspace mentions in Slack, GitHub, Linear, and Jira switched from @Cursor to @Build, and command-line and API automations calling the agent command keep working.
 
-### Is Cursor still worth using with Claude Code?
+### Is Cursor still worth paying for if you already have Claude Code?
 
-Yes, if you still write part of the code by hand or want to switch between model families. Check the plan first. As of December 2026, Cursor Plus ($8 a month) covers Grok and Composer 2.5 only. On The X Subscription plans, Claude models need Premium ($30 a month) or higher and are billed at API list prices. Legacy Pro, Pro+ and Ultra plans still include them in a monthly pool. If you mostly hand whole tasks to Claude, Claude Code on a Claude plan covers that without Cursor.
+Cursor is still worth pairing with Claude Code when you want Tab autocomplete or Grok models next to Claude. Stacking $8/month Cursor Plus with $20/month Claude Pro keeps your bill at $28/month because the Claude Code extension bills your Claude plan directly. You only need $30/month Cursor Premium plus prepaid credit if Cursor's own agent calls third-party models. On Teams plans, Cost mode and models with cache-read rates below $0.10 per million tokens skip the $0.25 per million token fee.
 
-### Which is better for coding in 2026, Claude Code or Cursor?
+### Does Cursor or Claude Code write better code?
 
-In the two same-model tests cited here, neither tool scored higher. Cursor and Claude Code both passed 186 of 186 checks with Sonnet 5.5 in Not an AI App's October 2026 test, and both fixed 20 of 27 bugs with Opus 4.7 at high effort in HarnessBench's May 2026 run. In the October test, Cursor's Composer 2.5 missed 5 of the 186 checks.
+Neither tool holds a built-in code quality lead when both run the same frontier Claude model. In the same-model benchmarks above, both passed 186 of 186 checks on Sonnet 5.5 and fixed 20 of 27 bugs on Opus 4.7. Switching Cursor to Composer 2.5 or Auto dropped the score to 181, and each tool missed different edge cases, so verify the checks that matter either way.
