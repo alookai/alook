@@ -30,6 +30,7 @@ import { UserBarExtensionDrawer } from "./user-bar-extension-drawer"
 import { UserBarExtensionSlot } from "./user-bar-extension-slot"
 import { UserBarPinnedDmsDrawer } from "./user-bar-pinned-dms-drawer"
 import { UserBarPopover } from "./user-bar-popover"
+import { useUserBarPinnedDmsSwipe } from "./use-user-bar-pinned-dms-swipe"
 import type {
   UserBarPinnedDmItem,
   UserBarPinnedDmSnapState,
@@ -108,6 +109,12 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
     && pinnedDms.items.length > 0
     && !hasOpenExtension,
   )
+  const canSwipePinnedDock = mobile && hasPinnedDock
+  const pinnedDockSwipeHandlers = useUserBarPinnedDmsSwipe({
+    enabled: canSwipePinnedDock,
+    snapState: pinnedDms?.snapState,
+    onSnapStateChange: pinnedDms?.onSnapStateChange,
+  })
   const joinedPinnedDock = Boolean(
     hasPinnedDock
     && pinnedDms?.snapState === "expanded",
@@ -200,9 +207,16 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
           data-slot="community-user-bar-base"
           data-pinned-dock-mounted={hasPinnedDock ? "true" : undefined}
           data-pinned-dock-joined={joinedPinnedDock ? "true" : undefined}
+          onPointerDown={pinnedDockSwipeHandlers.onPointerDown}
+          onPointerMove={pinnedDockSwipeHandlers.onPointerMove}
+          onPointerUp={pinnedDockSwipeHandlers.onPointerUp}
+          onPointerCancel={pinnedDockSwipeHandlers.onPointerCancel}
+          onClickCapture={pinnedDockSwipeHandlers.onClickCapture}
+          onKeyDownCapture={pinnedDockSwipeHandlers.onKeyDownCapture}
           className={cn(
             styles.base,
             "flex items-center gap-3 border border-border/40 bg-muted px-2",
+            canSwipePinnedDock && "touch-pan-x",
             joinedMobileExtension || joinedPinnedDock
               ? "rounded-b-xl"
               : "rounded-xl",
