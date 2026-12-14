@@ -1,7 +1,7 @@
 import { createElement, useEffect } from "react"
 import { renderToReadableStream } from "react-dom/server.browser"
 import { hydrateRoot } from "react-dom/client"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { RemoteIdentityImage } from "@/components/remote-image/remote-image"
 import { DmSidebarSlot } from "./dm-sidebar-slot"
@@ -63,6 +63,12 @@ vi.mock("@/components/community/work/work-threads-sidebar", () => ({
     <aside data-testid="work-threads-sidebar" data-active-thread={activeChannelId ?? ""} />
   ),
 }))
+vi.mock("./community-me-routes-bundle", async () => ({
+  MeSidebar: (await import("./me-sidebar")).MeSidebar,
+}))
+beforeAll(async () => {
+  await import("./community-me-routes-bundle")
+})
 
 beforeEach(() => {
   vi.clearAllMocks()

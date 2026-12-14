@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { openQuickSwitcher, useQuickSwitcherShortcut } from "@/hooks/community/use-quick-switcher-shortcut"
 import { communityKeys } from "@/lib/query-keys"
@@ -39,6 +39,9 @@ vi.mock("@/lib/community/navigation/last-work-thread", () => ({
 vi.mock("./shell-overlays-bundle", async () => ({
   QuickSwitcherDialogContent: (await import("./quick-switcher-dialog-content")).QuickSwitcherDialogContent,
 }))
+beforeAll(async () => {
+  await import("./shell-overlays-bundle")
+})
 
 vi.mock("@/lib/community-db/projections", () => ({
   useCanonicalServersById: () => new Map(),

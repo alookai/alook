@@ -1,5 +1,5 @@
 import React from "react"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { MessageListSkeleton, renderMessageListView as renderView } from "./message-list-view"
 import { ComposerAccessoryRail } from "../composer/composer-accessory-rail"
@@ -34,6 +34,13 @@ vi.mock("../composer/composer-accessory-rail", () => ({
     })),
 }))
 vi.mock("../message-share-dialog", () => ({ MessageShareDialog: vi.fn(() => null) }))
+vi.mock("../../shell/shell-overlays-bundle", async () => ({
+  MessageShareDialog: (await import("../message-share-dialog")).MessageShareDialog,
+  ForwardMessageDialog: (await import("../forward-message-dialog")).ForwardMessageDialog,
+}))
+beforeAll(async () => {
+  await import("../../shell/shell-overlays-bundle")
+})
 vi.mock("@/components/ui/number-ticker", () => ({
   NumberTicker: ({ value }: { value: number }) => React.createElement("ticker", { value }),
 }))
