@@ -1281,19 +1281,27 @@ test.describe("mobile Inbox deck and navigation", () => {
       const x = box!.x + box!.width / 2
       const startY = box!.y + box!.height / 2
       const endY = startY + 260
+      // Pass monotonic 60fps CDP timestamps so Base UI's FAST_SWIPE_VELOCITY (0.5 px/ms)
+      // stays deterministic even when parallel E2E stacks stall IPC between touchMove calls.
+      const baseSeconds = Date.now() / 1000
+      const stepSeconds = 0.016
+      const steps = 6
       await cdp.send("Input.dispatchTouchEvent", {
         type: "touchStart",
+        timestamp: baseSeconds,
         touchPoints: [{ x, y: startY, id: 1 }],
       })
-      for (let step = 1; step <= 6; step += 1) {
-        const y = startY + ((endY - startY) * step) / 6
+      for (let step = 1; step <= steps; step += 1) {
+        const y = startY + ((endY - startY) * step) / steps
         await cdp.send("Input.dispatchTouchEvent", {
           type: "touchMove",
+          timestamp: baseSeconds + step * stepSeconds,
           touchPoints: [{ x, y, id: 1 }],
         })
       }
       await cdp.send("Input.dispatchTouchEvent", {
         type: "touchEnd",
+        timestamp: baseSeconds + (steps + 1) * stepSeconds,
         touchPoints: [],
       })
     }
