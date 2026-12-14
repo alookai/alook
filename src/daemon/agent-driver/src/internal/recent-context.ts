@@ -1,6 +1,6 @@
 import path from "node:path";
-import { createReadStream, type Dirent } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import type { Dirent } from "node:fs";
+import { open, readdir, stat } from "node:fs/promises";
 import type {
   RecentContextDiscoveryData,
   RecentContextDiscoveryRequest,
@@ -55,24 +55,40 @@ export function isMissingPathError(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
 }
 
+const FIRST_LINE_CHUNK_BYTES = 8_192;
+
 export async function readFirstLine(filePath: string, maxBytes = 65_536): Promise<string | null> {
-  const stream = createReadStream(filePath, { highWaterMark: 1 });
-  const bytes: Buffer[] = [];
-  let length = 0;
+  let fh: Awaited<ReturnType<typeof open>> | null = null;
   try {
-    for await (const chunk of stream) {
-      const byte = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      if (byte[0] === 0x0a) break;
-      if (length >= maxBytes) return null;
-      bytes.push(byte);
-      length += byte.length;
+    fh = await open(filePath, "r");
+    const chunks: Buffer[] = [];
+    let length = 0;
+    const buffer = Buffer.allocUnsafe(Math.min(FIRST_LINE_CHUNK_BYTES, Math.max(1, maxBytes + 1)));
+    while (true) {
+      const remaining = maxBytes + 1 - length;
+      if (remaining <= 0) return null;
+      const toRead = Math.min(buffer.length, remaining);
+      const { bytesRead } = await fh.read(buffer, 0, toRead, null);
+      if (bytesRead === 0) break;
+      const nl = buffer.subarray(0, bytesRead).indexOf(0x0a);
+      if (nl !== -1) {
+        if (length + nl > maxBytes) return null;
+        if (nl > 0) {
+          chunks.push(Buffer.from(buffer.subarray(0, nl)));
+          length += nl;
+        }
+        break;
+      }
+      if (length + bytesRead > maxBytes) return null;
+      chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
+      length += bytesRead;
     }
-    return length === 0 ? null : Buffer.concat(bytes, length).toString("utf8").replace(/\r$/, "");
+    return length === 0 ? null : Buffer.concat(chunks, length).toString("utf8").replace(/\r$/, "");
   } catch (error) {
     if (isMissingPathError(error)) return null;
     throw error;
   } finally {
-    stream.destroy();
+    if (fh) await fh.close();
   }
 }
 

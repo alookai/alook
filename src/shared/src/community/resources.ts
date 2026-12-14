@@ -154,23 +154,38 @@ export function communityMessageProfileIds(messages: readonly Pick<CommunityMess
   ]))]
 }
 
+export function validateMessageProfileGraph(
+  messages: readonly CommunityMessageResource[],
+  profiles: readonly { id: string }[],
+  ctx: z.RefinementCtx,
+) {
+  const ids = new Set(profiles.map(profile => profile.id))
+  if (ids.size !== profiles.length || communityMessageProfileIds(messages).some(id => !ids.has(id))) {
+    ctx.addIssue({ code: "custom", path: ["profiles"], message: "Message profile missing or duplicated in resource graph" })
+  }
+}
+
 export const CommunityMessageResourcesSchema = z.object({
   messages: z.array(CommunityMessageResourceSchema),
   profiles: z.array(CommunityResourceProfileSchema),
 }).superRefine((resources, ctx) => {
-  const ids = new Set(resources.profiles.map(profile => profile.id))
-  if (ids.size !== resources.profiles.length || communityMessageProfileIds(resources.messages).some(id => !ids.has(id))) {
-    ctx.addIssue({ code: "custom", path: ["profiles"], message: "Message profile missing or duplicated in resource graph" })
-  }
+  validateMessageProfileGraph(resources.messages, resources.profiles, ctx)
 })
 
 function validateRelatedMessageGraph(read: { messages: CommunityMessageResource[]; relatedMessages?: CommunityMessageResource[]; opener?: CommunityMessageResource; profiles: z.infer<typeof CommunityResourceProfileSchema>[] }, ctx: z.RefinementCtx) {
   const roots = [...read.messages, ...(read.opener ? [read.opener] : [])]
-  if (read.relatedMessages?.some(message => !roots.some(root => root.channelId === message.channelId && root.replyToId === message.id))) ctx.addIssue({ code: "custom", path: ["relatedMessages"], message: "Reply resource scope mismatch" })
+  if (read.relatedMessages?.length) {
+    const rootReplyKeys = new Set<string>()
+    for (const root of roots) {
+      if (root.replyToId) rootReplyKeys.add(`${root.channelId}\0${root.replyToId}`)
+    }
+    if (read.relatedMessages.some(message => !rootReplyKeys.has(`${message.channelId}\0${message.id}`))) {
+      ctx.addIssue({ code: "custom", path: ["relatedMessages"], message: "Reply resource scope mismatch" })
+    }
+  }
   const all = [...roots, ...(read.relatedMessages ?? [])]
   if (new Set(all.map(message => message.id)).size !== all.length) ctx.addIssue({ code: "custom", path: ["relatedMessages"], message: "Duplicated message resource" })
-  const graph = CommunityMessageResourcesSchema.safeParse({ messages: all, profiles: read.profiles })
-  if (!graph.success) for (const issue of graph.error.issues) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
+  validateMessageProfileGraph(all, read.profiles, ctx)
 }
 
 export const CommunityReadStateResourceSchema = z.object({
@@ -223,6 +238,18 @@ export const CommunityResourceBundleSchema = CommunityMessageResourcesSchema.saf
   const dmChannels = new Set(bundle.channels.filter(row => row.type === "dm").map(row => row.id))
   const profiles = new Set(bundle.profiles.map(row => row.id))
   const readableCategories = new Map(bundle.channels.flatMap(row => row.categoryId ? [[row.categoryId, row.serverId] as const] : []))
+  const viewerServerIds = new Set<string>()
+  const serverMembershipKeys = new Set<string>()
+  for (const member of bundle.serverMemberships) {
+    serverMembershipKeys.add(`${member.serverId}:${member.userId}`)
+    if (member.userId === bundle.viewerId) viewerServerIds.add(member.serverId)
+  }
+  const viewerAccessChannelIds = new Set<string>()
+  const membershipKeys = new Set<string>()
+  for (const member of bundle.memberships) {
+    membershipKeys.add(`${member.channelId}:${member.userId}:${member.relation}`)
+    if (member.userId === bundle.viewerId && member.relation === "access") viewerAccessChannelIds.add(member.channelId)
+  }
   if (channels.size !== bundle.channels.length || servers.size !== bundle.servers.length
     || new Set(categories.map(row => row.id)).size !== categories.length
     || categories.some(row => readableCategories.get(row.id) !== row.serverId)
@@ -230,11 +257,11 @@ export const CommunityResourceBundleSchema = CommunityMessageResourcesSchema.saf
     || dmPeers.some(row => !dmChannels.has(row.channelId) || row.userId === bundle.viewerId || !profiles.has(row.userId))
     || new Set(bundle.messages.map(row => row.id)).size !== bundle.messages.length
     || profiles.size !== bundle.profiles.length
-    || new Set(bundle.memberships.map(row => `${row.channelId}:${row.userId}:${row.relation}`)).size !== bundle.memberships.length
-    || new Set(bundle.serverMemberships.map(row => `${row.serverId}:${row.userId}`)).size !== bundle.serverMemberships.length
+    || membershipKeys.size !== bundle.memberships.length
+    || serverMembershipKeys.size !== bundle.serverMemberships.length
     || bundle.messages.some(row => !channels.has(row.channelId))
-    || bundle.servers.some(row => !bundle.serverMemberships.some(member => member.serverId === row.id && member.userId === bundle.viewerId))
-    || bundle.channels.some(row => !bundle.memberships.some(member => member.channelId === row.id && member.userId === bundle.viewerId && member.relation === "access"))
+    || bundle.servers.some(row => !viewerServerIds.has(row.id))
+    || bundle.channels.some(row => !viewerAccessChannelIds.has(row.id))
     || bundle.channels.some(row => row.serverId !== null && !servers.has(row.serverId) || row.parentChannelId !== null && !channels.has(row.parentChannelId))
     || bundle.memberships.some(row => row.userId !== bundle.viewerId || !channels.has(row.channelId))
     || bundle.serverMemberships.some(row => row.userId !== bundle.viewerId || !servers.has(row.serverId))) ctx.addIssue({ code: "custom", message: "Resource bundle scope mismatch" })
@@ -422,8 +449,10 @@ export type CommunityResolvedChannelRef = z.infer<typeof CommunityResolvedChanne
 export type CommunityMessageRefs = z.infer<typeof CommunityMessageRefsSchema>
 export type CommunityMessageSurfaceReceipt = CommunityMessagesRead["surfaceReceipt"]
 
+const StoredCommunityChannelResourceSchema = CommunityChannelResourceSchema.strip().extend({ archived: storedArchivedSchema })
+
 export function communityChannelResourceFromStorage(value: unknown): CommunityChannelResource {
-  return CommunityChannelResourceSchema.strip().extend({ archived: storedArchivedSchema }).parse(value)
+  return StoredCommunityChannelResourceSchema.parse(value)
 }
 
 

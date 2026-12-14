@@ -40,15 +40,27 @@ export function getCanonicalCommunityMessageResources(queryClient: QueryClient, 
   return canonicalMessageResources(registry, messages, window, additionalProfiles)
 }
 
-export function validateCommunityMessagePublication(registry: CommunityDbRegistry, messages: readonly unknown[], profiles: readonly CommunityResourceProfile[]) {
-  const graph = CommunityMessageResourcesSchema.parse({ messages, profiles })
+const StrippedCommunityResourceProfileSchema = CommunityResourceProfileSchema.strip()
+const StrippedCommunityChannelResourceSchema = CommunityChannelResourceSchema.strip()
+
+export function validateCommunityMessagePublication(
+  registry: CommunityDbRegistry,
+  messages: readonly unknown[],
+  profiles: readonly CommunityResourceProfile[],
+  options?: { alreadyValidated?: boolean },
+) {
+  const graph = options?.alreadyValidated
+    ? { messages: messages as CommunityMessageResource[], profiles: profiles as CommunityResourceProfile[] }
+    : CommunityMessageResourcesSchema.parse({ messages, profiles })
   const retained = graph.messages.map(message => effectiveMessageResource(registry, message))
-  const available = new Map(communityMessageProfileIds(retained).flatMap(id => {
-    const profile = CommunityResourceProfileSchema.strip().safeParse(readCommunityCollectionRow(registry, "profiles", id))
-    return profile.success ? [[id, profile.data] as const] : []
-  }))
-  for (const profile of graph.profiles) available.set(profile.id, profile)
-  if (communityMessageProfileIds(retained).some(id => !available.has(id))) throw new Error("Retained message profile resource missing")
+  const retainedProfileIds = communityMessageProfileIds(retained)
+  const available = new Set<string>(graph.profiles.map(profile => profile.id))
+  for (const id of retainedProfileIds) {
+    if (available.has(id)) continue
+    const profile = StrippedCommunityResourceProfileSchema.safeParse(readCommunityCollectionRow(registry, "profiles", id))
+    if (profile.success) available.add(id)
+  }
+  if (retainedProfileIds.some(id => !available.has(id))) throw new Error("Retained message profile resource missing")
   return { messages: retained, profiles: graph.profiles }
 }
 
@@ -57,12 +69,17 @@ export function ingestMessages(
   channelId: string,
   messages: readonly unknown[],
   profiles: readonly CommunityResourceProfile[] = [],
+  options?: { alreadyValidated?: boolean },
 ) {
-  const verifiedProfiles = profiles.map(profile => CommunityResourceProfileSchema.parse(profile))
+  const verifiedProfiles = options?.alreadyValidated
+    ? profiles
+    : profiles.map(profile => CommunityResourceProfileSchema.parse(profile))
   const resources = messages.map(message => {
       const incomingThreadRetained = typeof message === "object" && message !== null
         && retainedThreadResources.has(message as CommunityMessageResource)
-      const resource = CommunityMessageResourceSchema.parse(message)
+      const resource = options?.alreadyValidated
+        ? (message as CommunityMessageResource)
+        : CommunityMessageResourceSchema.parse(message)
       if (resource.channelId !== channelId) throw new Error("Message channel mismatch")
       const effective = effectiveMessageResource(registry, resource)
       if (incomingThreadRetained) retainedThreadResources.add(effective)
@@ -124,7 +141,7 @@ function ingestMessageResources(registry: CommunityDbRegistry, resources: readon
     if (retainedThreadResources.has(resource)) continue
     const thread = resource.thread
     const previous = thread && (threads.get(thread.id) ?? readCommunityCollectionRow(registry, "channels", thread.id))
-    if (!thread || !previous || !CommunityChannelResourceSchema.strip().safeParse(previous).success) continue
+    if (!thread || !previous || !StrippedCommunityChannelResourceSchema.safeParse(previous).success) continue
     threads.set(thread.id, canonicalChannelRow({ ...previous,
       name: thread.name, messageCount: thread.messageCount,
       ...(thread.lastReplyAt === undefined ? {} : { lastMessageAt: thread.lastReplyAt }),
@@ -137,7 +154,7 @@ function ingestMessageResources(registry: CommunityDbRegistry, resources: readon
   })
   const publishProfiles = () => writeCanonicalProfilePatches(registry, messageProfilePatches(resources).filter(patch => {
     const previous = registry.collections.profiles.get(patch.id)
-    return previous !== undefined && CommunityResourceProfileSchema.strip().safeParse(previous).success
+    return previous !== undefined && StrippedCommunityResourceProfileSchema.safeParse(previous).success
   }).map(patch => {
     const full = fullProfiles.get(patch.id)
     if (!full) return patch
