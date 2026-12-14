@@ -1,4 +1,3 @@
-import { workspacePackageRoots } from "../../workspace-packages.mjs"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
@@ -12,6 +11,9 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createE2eMatrix, queryNativeUiFacts, resolvePlaywrightImage, validateNativeUiFacts } from "./e2e-shards.mjs"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
+import { validateScopeManifest } from "./scope-manifest-validation.mjs"
+
+export { validateScopeManifest }
 
 const ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)))
 const MANIFEST_URL = new URL("../change-scope-manifest.json", import.meta.url)
@@ -212,10 +214,6 @@ export function loadScopeManifest(path = MANIFEST_URL) {
   return JSON.parse(readFileSync(path, "utf8"))
 }
 
-function packageManifest(scopePackage, root = ROOT) {
-  return JSON.parse(readFileSync(resolve(root, scopePackage.root, "package.json"), "utf8"))
-}
-
 const CHECK_TASKS = [
   "typecheck", "typecheck:blog", "typecheck:auth",
   "lint", "lint:blog", "lint:auth", "knip",
@@ -266,162 +264,6 @@ export function queryNativeTasks({ root = ROOT, baseSha, headSha, manifest = loa
     reason: fallback ? "native_affected_fallback" : null,
     ...(fallback ? { detail: fallback.reason.description } : {}),
   }
-}
-
-function validateCodecovTargets(manifest, root) {
-  const source = readFileSync(resolve(root, "codecov.yml"), "utf8").replaceAll("\r\n", "\n")
-  const projectSection = source.match(/^[ ]{4}project:\n([\s\S]*?)^[ ]{4}patch:/m)?.[1]
-  if (!projectSection) throw new Error("codecov.yml project status section is missing")
-  const configuredNames = [...projectSection.matchAll(/^[ ]{6}([^\s:\n][^:\n]*):$/gm)]
-    .map((match) => match[1])
-    .sort()
-  const manifestNames = Object.keys(manifest.codecov_targets).sort()
-  if (JSON.stringify(configuredNames) !== JSON.stringify(manifestNames)) {
-    throw new Error("scope manifest Codecov project target names do not match codecov.yml")
-  }
-  for (const [name, target] of Object.entries(manifest.codecov_targets)) {
-    const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    const escapedPath = target.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    const contract = new RegExp(
-      `^[ ]{6}${escapedName}:\\n[ ]{8}informational: true\\n[ ]{8}target: auto\\n[ ]{8}paths:\\n[ ]{10}- ${escapedPath}/\\*\\*$`,
-      "m",
-    )
-    if (!contract.test(projectSection)) {
-      throw new Error(`scope manifest Codecov target does not match codecov.yml: ${name}`)
-    }
-  }
-}
-
-export function validateScopeManifest(manifest, options = {}) {
-  const root = options.root || ROOT
-  if (manifest.schema_version !== 2 || manifest.policy_version !== 4) {
-    throw new Error("scope manifest schema/policy version must be 1/2")
-  }
-  if (!Array.isArray(manifest.packages) || manifest.packages.length === 0) {
-    throw new Error("scope manifest packages are required")
-  }
-
-  const names = manifest.packages.map((entry) => entry.name)
-  const roots = manifest.packages.map((entry) => normalizePath(entry.root))
-  if (new Set(names).size !== names.length) throw new Error("package names must be unique")
-  if (new Set(roots).size !== roots.length) throw new Error("package root must be unique")
-  const workspaceRoots = workspacePackageRoots(root).sort()
-  if (JSON.stringify([...roots].sort()) !== JSON.stringify(workspaceRoots)) {
-    throw new Error("scope manifest package roots must exactly match pnpm-workspace.yaml")
-  }
-
-  for (const [kind, registry] of Object.entries(manifest.suites)) {
-    if (new Set(registry).size !== registry.length) throw new Error(`${kind} suite IDs must be unique`)
-    for (const entry of manifest.packages) {
-      for (const suite of entry[`${kind}_suites`]) {
-        if (!registry.includes(suite)) throw new Error(`unknown ${kind} suite: ${suite}`)
-      }
-    }
-    const declared = sorted(manifest.packages.flatMap((entry) => entry[`${kind}_suites`]))
-    if (JSON.stringify([...registry].sort()) !== JSON.stringify(declared)) {
-      throw new Error(`${kind} suite registry must exactly match package declarations`)
-    }
-  }
-  const pathSuiteRoots = manifest.path_suites.map((entry) => normalizePath(entry.root))
-  if (new Set(pathSuiteRoots).size !== pathSuiteRoots.length) {
-    throw new Error("path suite roots must be unique")
-  }
-  for (const entry of manifest.path_suites) {
-    for (const suite of entry.integration_suites ?? []) {
-      if (!manifest.suites.integration.includes(suite)) {
-        throw new Error(`unknown path integration suite: ${suite}`)
-      }
-    }
-    for (const suite of entry.linux_suites ?? []) {
-      if (!manifest.suites.linux.includes(suite)) {
-        throw new Error(`unknown path linux suite: ${suite}`)
-      }
-    }
-  }
-
-  for (const entry of manifest.packages) {
-    const workspacePackage = packageManifest(entry, root)
-    if (workspacePackage.name !== entry.name) {
-      throw new Error(`package manifest mismatch for ${entry.root}`)
-    }
-    if (entry.codecov_target && !manifest.codecov_targets[entry.codecov_target]) {
-      throw new Error(`unknown Codecov target: ${entry.codecov_target}`)
-    }
-    for (const script of entry.unit_root ? ["test"] : []) {
-      if (!workspacePackage.scripts?.[script]) {
-        throw new Error(`${entry.name} declares ${script} scope without a package script`)
-      }
-    }
-  }
-
-  const knownSpec = (spec) => typeof spec === "string" && !spec.includes("..") && !spec.includes("\\")
-    && spec.endsWith(".spec.ts") && (options.specs
-      ? options.specs.includes(spec)
-      : statSync(resolve(root, manifest.ui.root, spec), { throwIfNoEntry: false })?.isFile())
-  for (const contractSpecs of Object.values(manifest.ui.contracts)) {
-    for (const spec of contractSpecs) {
-      if (!knownSpec(spec)) throw new Error(`unknown UI spec: ${spec}`)
-    }
-  }
-  const groups = manifest.ui.groups
-  if (!Array.isArray(manifest.ui.full_prefixes) || manifest.ui.full_prefixes.length === 0
-    || manifest.ui.full_prefixes.some((prefix) => typeof prefix !== "string"
-      || !prefix.startsWith("src/") || prefix.includes("..") || prefix.includes("\\"))) {
-    throw new Error("UI full-scope prefixes must be repository source paths")
-  }
-  if (!Array.isArray(groups) || new Set(groups.map((group) => group.name)).size !== groups.length) {
-    throw new Error("UI feature group names must be unique")
-  }
-  for (const group of groups) {
-    if (!group.name || !Array.isArray(group.prefixes) || group.prefixes.length === 0
-      || !Array.isArray(group.specs) || group.specs.length === 0) {
-      throw new Error("UI feature groups require a name, prefixes and specs")
-    }
-    for (const prefix of group.prefixes) {
-      if (typeof prefix !== "string" || !/^src\/(?:web|ws-do)\//.test(prefix)
-        || prefix.includes("..") || prefix.includes("\\")) {
-        throw new Error(`invalid UI feature prefix: ${prefix}`)
-      }
-    }
-    for (const spec of group.specs) {
-      if (!knownSpec(spec)) throw new Error(`unknown UI spec: ${spec}`)
-    }
-  }
-  if (!Array.isArray(manifest.smoke_tests) || manifest.smoke_tests.length === 0
-    || new Set(manifest.smoke_tests).size !== manifest.smoke_tests.length
-    || manifest.smoke_tests.some((path) => typeof path !== "string" || path.includes("..")
-      || !/^(?:scripts\/ci|src\/(?:shared|web))\/.+\.test\.[cm]?[jt]sx?$/.test(path))) {
-    throw new Error("main smoke tests must be unique repository test paths")
-  }
-  for (const path of manifest.smoke_tests) {
-    if (!statSync(resolve(root, path), { throwIfNoEntry: false })?.isFile()) {
-      throw new Error(`missing main smoke test: ${path}`)
-    }
-  }
-  if (!Array.isArray(manifest.ci_contract_tests) || manifest.ci_contract_tests.length === 0) {
-    throw new Error("CI contract tests must be a nonempty array")
-  }
-  const contractFiles = manifest.ci_contract_tests.map((entry) => entry?.file)
-  if (new Set(contractFiles).size !== contractFiles.length) {
-    throw new Error("CI contract test files must be unique")
-  }
-  for (const entry of manifest.ci_contract_tests) {
-    if (!entry || typeof entry.file !== "string" || entry.file.includes("..") || entry.file.includes("\\")
-      || !/^scripts\/ci\/.+\.test\.[cm]?[jt]sx?$/.test(entry.file)) {
-      throw new Error(`invalid CI contract test path: ${entry?.file}`)
-    }
-    if (!statSync(resolve(root, entry.file), { throwIfNoEntry: false })?.isFile()) {
-      throw new Error(`missing CI contract test: ${entry.file}`)
-    }
-    if (!Array.isArray(entry.prefixes) || entry.prefixes.length === 0
-      || entry.prefixes.some((prefix) => typeof prefix !== "string" || !prefix.startsWith("src/")
-        || prefix.includes("..") || prefix.includes("\\"))) {
-      throw new Error(`invalid CI contract prefixes for ${entry.file}`)
-    }
-  }
-  validateCodecovTargets(manifest, root)
-  sorted(manifest.integrity_paths)
-  return manifest
 }
 
 export function matchedCiContractTests(paths, manifest = loadScopeManifest()) {

@@ -570,6 +570,7 @@
     "scripts/ci/runners/assert-gate.mjs",
     "scripts/ci/change-scope-manifest.json",
     "scripts/ci/runners/changed-scopes.mjs",
+    "scripts/ci/runners/scope-manifest-validation.mjs",
     "scripts/ci/runners/repository-git.mjs",
     "scripts/ci/runners/characterization-guard.mjs",
     "scripts/ci/runners/e2e-shard-artifacts.mjs",
@@ -760,6 +761,36 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/open-next-composable-cache.test.ts",
+      "prefixes": [
+        "src/web/package.json",
+        "src/web/open-next.config.ts",
+        "src/web/blog/open-next.config.ts",
+        "src/web/next.config.ts",
+        "src/web/blog/next.config.ts"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/open-next-preview-props.test.ts",
+      "prefixes": [
+        "src/web/package.json",
+        "src/web/open-next.config.ts",
+        "src/web/blog/open-next.config.ts",
+        "src/web/next.config.ts",
+        "src/web/blog/next.config.ts"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/open-next-query-encoding.test.ts",
+      "prefixes": [
+        "src/web/package.json",
+        "src/web/open-next.config.ts",
+        "src/web/blog/open-next.config.ts",
+        "src/web/next.config.ts",
+        "src/web/blog/next.config.ts"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/shared-extensionless-import-contract.test.ts",
       "prefixes": [
         "src/shared/src/"
@@ -806,6 +837,13 @@
         "src/web/custom-worker.ts",
         "src/api/src/",
         "src/api/package.json"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
+      "prefixes": [
+        "src/web/src/",
+        "src/web/eslint.config.mjs"
       ]
     },
     {
@@ -856,6 +894,10 @@
         "src/queue-worker/package.json"
       ]
     }
+  ],
+  "full_only_ci_contract_tests": [
+    "scripts/ci/contracts/queue-migration.test.ts",
+    "scripts/ci/contracts/workspace-version-cohort.test.ts"
   ],
   "unit_tasks": {
     "@alook/shared#test": {

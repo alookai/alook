@@ -77,6 +77,7 @@ export const alookConfig = defineDbQueryCheckConfig({
     extraCheckerFiles: [
       'src/db-query-check/package.json',
       'scripts/ci/runners/changed-scopes.mjs',
+      'scripts/ci/runners/scope-manifest-validation.mjs',
       'scripts/workspace-packages.mjs',
       'vitest.shared.mts',
       'src/shared/vitest.config.mts',

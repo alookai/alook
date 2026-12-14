@@ -182,7 +182,11 @@ function workspaceFixture({
       readFileSync(join(scopePackage.root, "package.json"), "utf8"),
     )
   }
-  for (const path of [...manifest.smoke_tests, ...manifest.ci_contract_tests.map((entry) => entry.file)]) {
+  for (const path of [
+    ...manifest.smoke_tests,
+    ...manifest.ci_contract_tests.map((entry) => entry.file),
+    ...(manifest.full_only_ci_contract_tests ?? []),
+  ]) {
     mkdirSync(dirname(join(root, path)), { recursive: true })
     writeFileSync(join(root, path), "")
   }
@@ -1148,6 +1152,54 @@ describe("scope manifest", () => {
     const invalidContractPrefix = structuredClone(manifest)
     invalidContractPrefix.ci_contract_tests[0].prefixes = ["../outside"]
     expect(() => validateScopeManifest(invalidContractPrefix)).toThrow("invalid CI contract prefixes")
+
+    const nonArrayFullOnly = structuredClone(manifest)
+    nonArrayFullOnly.full_only_ci_contract_tests = "scripts/ci/contracts/queue-migration.test.ts"
+    expect(() => validateScopeManifest(nonArrayFullOnly)).toThrow("full-only CI contract tests must be an array")
+
+    const invalidFullOnlyPath = structuredClone(manifest)
+    invalidFullOnlyPath.full_only_ci_contract_tests = ["scripts/ci/runners/not-contract.test.ts"]
+    expect(() => validateScopeManifest(invalidFullOnlyPath)).toThrow("invalid full-only CI contract test path")
+
+    const duplicateFullOnly = structuredClone(manifest)
+    duplicateFullOnly.full_only_ci_contract_tests = [
+      "scripts/ci/contracts/queue-migration.test.ts",
+      "scripts/ci/contracts/queue-migration.test.ts",
+    ]
+    expect(() => validateScopeManifest(duplicateFullOnly)).toThrow("full-only CI contract test files must be unique")
+
+    const missingFullOnlyFile = structuredClone(manifest)
+    missingFullOnlyFile.full_only_ci_contract_tests = [
+      ...manifest.full_only_ci_contract_tests,
+      "scripts/ci/contracts/missing-full-only.test.ts",
+    ]
+    expect(() => validateScopeManifest(missingFullOnlyFile)).toThrow("missing full-only CI contract test")
+
+    const overlappingContract = structuredClone(manifest)
+    overlappingContract.full_only_ci_contract_tests = [
+      ...manifest.full_only_ci_contract_tests,
+      "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
+    ]
+    expect(() => validateScopeManifest(overlappingContract)).toThrow("both ci_contract_tests and full_only_ci_contract_tests")
+  })
+
+  it("rejects unregistered scripts/ci/contracts test files on disk (.test.ts, .test.mts, .test.mjs)", () => {
+    for (const orphanFile of [
+      "scripts/ci/contracts/orphan-contract.test.ts",
+      "scripts/ci/contracts/orphan-contract.test.mts",
+      "scripts/ci/contracts/orphan-contract.test.mjs",
+    ]) {
+      const { manifest, root } = workspaceFixture()
+      try {
+        writeFileSync(join(root, orphanFile), "")
+        expect(() => validateScopeManifest(manifest, {
+          root,
+          specs: [...Object.values(manifest.ui.contracts).flat(), ...manifest.ui.groups.flatMap((group) => group.specs)],
+        })).toThrow(orphanFile)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
   })
 
   it("validates the same Codecov contracts from a CRLF checkout", () => {
@@ -1500,6 +1552,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
+        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
@@ -1539,6 +1592,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
+        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
@@ -1555,6 +1609,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
+        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
@@ -1566,6 +1621,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
@@ -1608,6 +1664,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/theme-pack-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
+        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
@@ -1621,6 +1678,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/theme-pack-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
+        "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
@@ -1673,6 +1731,34 @@ describe("compatibility and CLI fail-closed behavior", () => {
     const result = plan([path])
     expect(result.full).toBe(false)
     expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/theme-pack-contract.test.ts")
+  })
+
+  it.each([
+    "src/web/src/components/ui/button.tsx",
+    "src/web/src/app/page.tsx",
+    "src/web/eslint.config.mjs",
+  ])("selects web-icon-button-tooltip-contract in affected mode for %s", (path) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts")
+    expect(result.suites.ci_contracts).not.toContain("scripts/ci/contracts/queue-migration.test.ts")
+    expect(result.suites.ci_contracts).not.toContain("scripts/ci/contracts/workspace-version-cohort.test.ts")
+  })
+
+  it.each([
+    "src/web/package.json",
+    "src/web/open-next.config.ts",
+    "src/web/blog/open-next.config.ts",
+    "src/web/next.config.ts",
+    "src/web/blog/next.config.ts",
+  ])("selects OpenNext contracts in affected mode for %s", (path) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.suites.ci_contracts).toEqual(expect.arrayContaining([
+      "scripts/ci/contracts/open-next-composable-cache.test.ts",
+      "scripts/ci/contracts/open-next-preview-props.test.ts",
+      "scripts/ci/contracts/open-next-query-encoding.test.ts",
+    ]))
   })
 
   it("drops incremental CI contract tests on main smoke and rejects tampered contract lists", () => {
