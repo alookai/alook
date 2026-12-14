@@ -10,8 +10,8 @@
     "server-output": 7,
     "composition": 402,
     "environment": 19,
-    "direct": 191,
-    "nonvisual": 33
+    "direct": 192,
+    "nonvisual": 32
   },
   "entries": [
     {
@@ -9651,11 +9651,21 @@
       "source": "src/web/src/components/runtime/service-worker-registration.tsx",
       "application": "Web",
       "candidates": [
+        "BusinessSchemaUpdateOverlay",
         "ServiceWorkerRegistration"
       ],
-      "kind": "nonvisual",
-      "examples": [],
-      "reason": "Registers the application service worker; no visible UI. The workbench uses its own explicitly scoped MSW worker instead."
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-service-worker-update-overlay--updating",
+          "region": "Fullscreen updating overlay with unified 192px loading visual and status copy"
+        },
+        {
+          "story": "web-business-service-worker-update-overlay--failed",
+          "region": "Fullscreen failed update alert with paused 192px visual and Retry action"
+        }
+      ],
+      "reason": "The authored stories mount the pure BusinessSchemaUpdateOverlay visual component; ServiceWorkerRegistration runtime registration effects remain isolated outside the workbench."
     },
     {
       "source": "src/web/src/components/runtime/signup-tracker.tsx",
@@ -11632,6 +11642,18 @@
       "title": "Web/Business/Schedule",
       "name": "Loading Skeleton",
       "source": "src/storybook/stories/business/schedule.stories.tsx"
+    },
+    {
+      "id": "web-business-service-worker-update-overlay--updating",
+      "title": "Web/Business/Service worker update overlay",
+      "name": "Updating",
+      "source": "src/storybook/stories/business/service-worker-update-overlay.stories.tsx"
+    },
+    {
+      "id": "web-business-service-worker-update-overlay--failed",
+      "title": "Web/Business/Service worker update overlay",
+      "name": "Failed",
+      "source": "src/storybook/stories/business/service-worker-update-overlay.stories.tsx"
     },
     {
       "id": "web-business-share-card--desktop-preview",

@@ -4,8 +4,14 @@ type SignOutLease = {
   release: () => void
 }
 
+export const GET_SESSION_TIMEOUT_MS = 15_000
+
 function aborted() {
   return new DOMException("Session transport paused for sign-out", "AbortError")
+}
+
+function sessionTimeoutError() {
+  return new DOMException("Session request timed out", "TimeoutError")
 }
 
 export function createSessionTransport(nativeFetch: typeof fetch, origin: string) {
@@ -30,7 +36,7 @@ export function createSessionTransport(nativeFetch: typeof fetch, origin: string
     })
   }
 
-  function execute(input: RequestInfo | URL, init?: RequestInit, lease?: symbol, finish?: () => void): Promise<Response> {
+  function execute(input: RequestInfo | URL, init?: RequestInit, lease?: symbol, finish?: () => void, timeoutMs?: number): Promise<Response> {
     if (!carriesSession(input, init)) return nativeFetch(input, init)
     if (activeLease !== undefined && activeLease.key !== lease) { finish?.(); return Promise.reject(aborted()) }
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
@@ -38,24 +44,44 @@ export function createSessionTransport(nativeFetch: typeof fetch, origin: string
     const wire = new AbortController()
     let receivedHeaders = false
     let rejectCaller: (reason: unknown) => void = () => {}
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+    }
     const onAbort = () => {
+      clearTimer()
       rejectCaller(signal?.reason)
       if (receivedHeaders) wire.abort(signal?.reason)
     }
     signal?.addEventListener("abort", onAbort, { once: true })
+    if (timeoutMs !== undefined) {
+      timer = setTimeout(() => {
+        timer = undefined
+        const reason = sessionTimeoutError()
+        signal?.removeEventListener("abort", onAbort)
+        rejectCaller(reason)
+        wire.abort(reason)
+      }, timeoutMs)
+    }
     let transport: Promise<Response>
     try {
       transport = nativeFetch(input, { ...init, signal: wire.signal })
     } catch (error) {
+      clearTimer()
       signal?.removeEventListener("abort", onAbort)
       finish?.()
       return Promise.reject(error)
     }
     const completion = transport.then(response => {
+      clearTimer()
       receivedHeaders = true
       if (signal?.aborted) wire.abort(signal.reason)
       return response
     }, error => {
+      clearTimer()
       signal?.removeEventListener("abort", onAbort)
       throw error
     })
@@ -105,7 +131,10 @@ export function createSessionTransport(nativeFetch: typeof fetch, origin: string
         const signal = cancellation()
         do { await waitFor(Promise.all([...identities]), signal) } while (identities.size)
       }
-      return execute(input, init)
+      const getSessionRequest = carriesSession(input, init)
+        && ["GET", "HEAD"].includes(method.toUpperCase())
+        && url.pathname === "/api/auth/get-session"
+      return execute(input, init, undefined, undefined, getSessionRequest ? GET_SESSION_TIMEOUT_MS : undefined)
     }) as typeof fetch,
     identityGeneration: () => identityGeneration,
     beginSignOut(assertActive: () => void): SignOutLease {

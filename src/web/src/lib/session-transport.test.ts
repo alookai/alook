@@ -1,5 +1,7 @@
-import { describe, expect, it, vi } from "vitest"
-import { createSessionTransport } from "./session-transport"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { createSessionTransport, GET_SESSION_TIMEOUT_MS } from "./session-transport"
+
+afterEach(() => vi.useRealTimers())
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>(yes => { resolve = yes })
@@ -208,6 +210,25 @@ describe("session transport sign-out ordering", () => {
     await login
     expect(await (await reader).json()).toEqual({ user: "A" })
     expect(native).toHaveBeenCalledTimes(2)
+  })
+
+  it("aborts a stalled GET /api/auth/get-session after the bounded timeout and clears timers on fast responses", async () => {
+    vi.useFakeTimers()
+    const native = vi.fn<typeof fetch>((_input, init) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
+    }))
+    const transport = createSessionTransport(native, origin)
+    const stalled = transport.fetch("/api/auth/get-session")
+    const assertion = expect(stalled).rejects.toMatchObject({ name: "TimeoutError" })
+    await vi.advanceTimersByTimeAsync(GET_SESSION_TIMEOUT_MS)
+    await assertion
+    expect(native.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+
+    const fastNative = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ user: "A" }))
+    const fastTransport = createSessionTransport(fastNative, origin)
+    expect(await (await fastTransport.fetch("/api/auth/get-session")).json()).toEqual({ user: "A" })
+    expect(vi.getTimerCount()).toBe(0)
   })
 
 })

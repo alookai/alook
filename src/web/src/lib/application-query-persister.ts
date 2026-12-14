@@ -11,7 +11,7 @@ import {
   qualifyPersister,
   withEligiblePersister,
 } from "./persisted-account-store"
-import { cacheStore, cacheTransaction } from "./query-cache-store"
+import { cacheStore, cacheTransaction, IDB_RESTORE_TIMEOUT_MS, withIdbTimeout } from "./query-cache-store"
 import { PERSIST_MAX_AGE_MS } from "./query-client"
 
 const MAX_PERSISTED_APPLICATION_ROWS = 400
@@ -206,7 +206,7 @@ export function createApplicationIdbPersister(
     },
     restoreClient: async () => {
       try {
-        const input = await withEligiblePersister(key, userId, eligibility, "readwrite", undefined, async (store) => {
+        const input = await withIdbTimeout(withEligiblePersister(key, userId, eligibility, "readwrite", undefined, async (store) => {
           const raw = await promisifyRequest<unknown>(store.get(key))
           const decoded = initialSnapshot && initialSnapshot.raw === raw ? initialSnapshot.decoded : decodeDiskSnapshot(raw)
           discardInitialSnapshot()
@@ -216,7 +216,7 @@ export function createApplicationIdbPersister(
             return undefined
           }
           return decoded
-        })
+        }), IDB_RESTORE_TIMEOUT_MS, undefined)
         if (!input) return undefined
         return scrubApplicationDisplayClient(input.snapshot, userId)
       } finally {
@@ -241,7 +241,7 @@ export function createApplicationIdbPersister(
       if (!pending || pending.version <= completedVersion) return
       await writeSnapshot(pending.client, pending.version)
     },
-    isCurrent: () => withEligiblePersister(key, userId, eligibility, "readonly", false, async () => true),
+    isCurrent: () => withIdbTimeout(withEligiblePersister(key, userId, eligibility, "readonly", false, async () => true), IDB_RESTORE_TIMEOUT_MS, false),
     retireAccount: async () => {
       discardInitialSnapshot()
       invalidateQueuedPersist()

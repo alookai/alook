@@ -8,6 +8,8 @@ import { persistQueryClientRestore, type PersistedClient } from "@tanstack/react
 import { canonicalChannelRow } from "./community-db/schema"
 import { communityKeys } from "./query-keys"
 import * as persistence from "./query-persister"
+import * as cacheStoreModule from "./query-cache-store"
+import { capturePersistedAccountIdentity } from "./persisted-account-identity"
 import { createCommunityDbRegistry } from "./community-db/collections"
 import { markDecisionCardRespondedOptimistically } from "./community-db/sync"
 
@@ -27,7 +29,7 @@ function messages(value: PersistedClient | undefined) {
   return value?.clientState.queries.find(query => query.queryKey[3] === "messages")?.state.data
 }
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe("cold IDB snapshot processing", () => {
   it("restores only a confirmed answer after the original tab closes while its request is pending", async () => {
@@ -154,5 +156,22 @@ describe("cold IDB snapshot processing", () => {
     expect(await get(`alook:qc:v2:${user}:preference`)).toBe("preference")
     expect(await get(`${persistence.PERSIST_CACHE_PREFIX}:${user}:application:client`)).toBe("application")
     expect(messages(await reader.restoreClient())).toEqual([expect.objectContaining({ channelId: "b" })])
+  })
+
+  it("falls back cleanly to empty cache when IDB restore or boot identity transactions hang", async () => {
+    vi.useFakeTimers()
+    const never = new Promise<never>(() => {})
+    vi.spyOn(cacheStoreModule, "cacheTransaction").mockImplementation(() => never)
+    const reader = persistence.createIdbPersister("hung-user")
+    const restorePromise = reader.restoreClient()
+    const currentPromise = reader.isCurrent()
+    const claimPromise = capturePersistedAccountIdentity()
+    const readIdentityPromise = persistence.readPersistedAccountIdentity()
+    await vi.advanceTimersByTimeAsync(cacheStoreModule.IDB_RESTORE_TIMEOUT_MS)
+    expect(await restorePromise).toBeUndefined()
+    expect(await currentPromise).toBe(false)
+    expect(await claimPromise).toBeUndefined()
+    expect(await readIdentityPromise).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

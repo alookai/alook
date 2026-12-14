@@ -122,4 +122,19 @@ describe("business document replacement", () => {
     expect(new URL(later).hash).toBe("#target")
     expect(new URL(later).searchParams.get("__alook_schema_update")).toBe(`${BUSINESS_SCHEMA_VERSION}:a-build`)
   })
+
+  it.each(["rejected", "sync-throw"] as const)("returns false when client.navigate fails (%s) in navigation completion mode", async mode => {
+    const target = client(BUSINESS_SCHEMA_VERSION - 1)
+    vi.mocked(target.navigate).mockImplementation(() => {
+      if (mode === "sync-throw") throw new TypeError("Cannot navigate")
+      return Promise.reject(new TypeError("Navigation aborted"))
+    })
+    expect(await upgradeBusinessWindow(target, "https://alook.test", true, false, "navigation")).toBe(false)
+    expect(target.navigate).toHaveBeenCalledOnce()
+    if (mode === "rejected") {
+      expect(await upgradeBusinessWindow(target, "https://alook.test", true, false, "request")).toBe(true)
+    } else {
+      expect(await upgradeBusinessWindow(target, "https://alook.test", true, false, "request")).toBe(false)
+    }
+  })
 })

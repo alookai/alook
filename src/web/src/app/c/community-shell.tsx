@@ -12,8 +12,9 @@ import { Button } from "@/components/ui/button"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
 
-import { useEffect, useLayoutEffect, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
+import { useBootGateTimeout } from "@/hooks/use-boot-gate-timeout"
 
 import { QueryProvider } from "./query-provider"
 import {
@@ -33,6 +34,8 @@ import { CommunityRestoreBoundary } from "@/components/community/shell/community
 import { CommunitySessionPendingFrame } from "@/components/community/shell/community-session-pending-frame"
 
 const canonicalSelfProfileSchema = CommunitySelfProfileReadSchema.strip()
+const SELF_PROFILE_FETCH_TIMEOUT_MS = 15_000
+const SELF_PROFILE_BOOT_STALL_TIMEOUT_MS = 20_000
 
 export function CommunityShell({
   currentUser,
@@ -89,36 +92,57 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const selfReady = projection.isReady && !projection.isError && projectedSelf.success && projectedSelf.data.id === viewerId
   const canonicalSelf = canonicalSelfProfileSchema.safeParse(registry?.collections.profiles.get(viewerId))
   const hasCanonicalSelf = canonicalSelf.success && canonicalSelf.data.id === viewerId
-  const { isSuccess, isFetching, isError, refetch } = useQuery({
+  const [stallRetry, setStallRetry] = useState(0)
+  const { isSuccess, isFetching, isError, fetchStatus, refetch } = useQuery({
     queryKey: communityKeys.selfProfile(),
     queryFn: async ({ signal }) => {
-      const profile = await loadAndSeedProfiles(
-      async origin => parseCommunitySelfProfileRead(await apiFetch<unknown>("/api/community/users/me/profile", { ...origin, signal }), viewerId),
-      (profile) => [{
-        id: profile.id,
-        identityAbout: {
-          name: profile.name,
-          discriminator: profile.discriminator,
-          aboutMe: profile.aboutMe,
-          bannerColor: profile.bannerColor,
-        },
-        avatar: {
-          avatar: profile.avatar,
-          avatarVersion: profile.avatarVersion,
-        },
-        status: {
-          statusEmoji: profile.statusEmoji,
-          statusText: profile.statusText,
-        },
-      }], registry, signal,
-      )
-      const published = canonicalSelfProfileSchema.parse(registry?.collections.profiles.get(viewerId))
-      if (published.id !== viewerId) throw new Error("Self profile publication mismatch")
-      return { id: profile.id }
+      const timeoutController = new AbortController()
+      let timedOut = false
+      const onSignalAbort = () => timeoutController.abort(signal.reason)
+      if (signal.aborted) timeoutController.abort(signal.reason)
+      else signal.addEventListener("abort", onSignalAbort, { once: true })
+      const timer = setTimeout(() => {
+        timedOut = true
+        timeoutController.abort(new DOMException("Timed out loading your profile", "TimeoutError"))
+      }, SELF_PROFILE_FETCH_TIMEOUT_MS)
+      try {
+        const profile = await loadAndSeedProfiles(
+          async origin => parseCommunitySelfProfileRead(await apiFetch<unknown>("/api/community/users/me/profile", { ...origin, signal: timeoutController.signal }), viewerId),
+          (profile) => [{
+            id: profile.id,
+            identityAbout: {
+              name: profile.name,
+              discriminator: profile.discriminator,
+              aboutMe: profile.aboutMe,
+              bannerColor: profile.bannerColor,
+            },
+            avatar: {
+              avatar: profile.avatar,
+              avatarVersion: profile.avatarVersion,
+            },
+            status: {
+              statusEmoji: profile.statusEmoji,
+              statusText: profile.statusText,
+            },
+          }], registry, timeoutController.signal,
+        )
+        const published = canonicalSelfProfileSchema.parse(registry?.collections.profiles.get(viewerId))
+        if (published.id !== viewerId) throw new Error("Self profile publication mismatch")
+        return { id: profile.id }
+      } catch (error) {
+        if (timedOut) throw new DOMException("Timed out loading your profile", "TimeoutError")
+        throw error
+      } finally {
+        clearTimeout(timer)
+        signal.removeEventListener("abort", onSignalAbort)
+      }
     },
     enabled: registry?.accountId === viewerId,
+    networkMode: "always",
+    retry: (failureCount, error) => failureCount < 1 && !(error instanceof DOMException && error.name === "TimeoutError"),
     staleTime: hasCanonicalSelf ? 5 * 60_000 : 0,
   })
+  const stalled = useBootGateTimeout(!selfReady && !projection.isError && !isError, SELF_PROFILE_BOOT_STALL_TIMEOUT_MS, stallRetry)
 
   useEffect(() => {
     if (projection.isReady && !projection.isError && !hasCanonicalSelf && isSuccess && !isFetching) {
@@ -127,14 +151,19 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   }, [projection.isReady, projection.isError, hasCanonicalSelf, isSuccess, isFetching, refetch])
 
   if (!selfReady) {
-    const failed = projection.isError || isError
+    const failed = projection.isError || isError || fetchStatus === "paused" || stalled
     return (
       <CommunitySessionPendingFrame pathname={pathname}>
         {failed ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8" role="alert">
           <p>Could not load your profile.</p>
           {projection.isError
             ? <Button size="lg" onClick={() => window.location.reload()}>Reload</Button>
-            : <Button size="lg" disabled={isFetching} onClick={() => { void refetch() }}>Try again</Button>}
+            : stalled && !isError
+              ? <div className="flex items-center gap-2">
+                  <Button size="lg" onClick={() => { setStallRetry(value => value + 1); void refetch() }}>Try again</Button>
+                  <Button size="lg" variant="outline" onClick={() => window.location.reload()}>Reload</Button>
+                </div>
+              : <Button size="lg" disabled={isFetching} onClick={() => { setStallRetry(value => value + 1); void refetch() }}>Try again</Button>}
         </div> : undefined}
       </CommunitySessionPendingFrame>
     )

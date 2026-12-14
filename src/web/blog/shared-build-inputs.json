@@ -11,6 +11,7 @@
     "src/app/_og/",
     "src/app/fonts.ts",
     "src/app/globals.css",
+    "src/components/brand/alook-loading/",
     "src/components/brand/blog-reading.css",
     "src/components/layout/error-content.tsx",
     "src/components/layout/not-found-content.tsx",
