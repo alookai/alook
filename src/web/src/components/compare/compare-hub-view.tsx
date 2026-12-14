@@ -87,7 +87,7 @@ export function CompareHubView() {
 
         <div className={shared.directoryGrid}>
           {COMPARE_PAGES.map((item) => (
-            <Link key={item.slug} href={`/compare/${item.slug}`} className={shared.cardLink}>
+            <Link key={item.slug} href={`/compare/${item.slug}`} className={`${shared.cardLink} stagger-enter`}>
               <Card className={shared.directoryCard}>
                 <div className={shared.directoryCardHead}>
                   <span className={shared.iconTile}>

@@ -29,7 +29,7 @@ const serwist = new Serwist({
   precacheEntries: entries,
   cacheId: publicWorkerCacheNames().cacheId,
   clientsClaim: false,
-  skipWaiting: true,
+  skipWaiting: false,
   runtimeCaching: createPublicRuntimeCaching(self.location.origin, {
     code: { maxEntries: 80, maxAgeSeconds: 30 * 24 * 60 * 60 },
     fonts: { maxEntries: 160, maxAgeSeconds: 30 * 24 * 60 * 60 },
@@ -75,15 +75,19 @@ self.addEventListener("message", event => {
   }
   if (event.data?.type !== CURRENT_DOCUMENT_REQUEST) return
   event.waitUntil((async () => {
-    const source = event.source
-    if (!source || !("id" in source) || event.data.schemaVersion !== BUSINESS_SCHEMA_VERSION
-      || event.data.buildId !== undefined && event.data.buildId !== WEB_BUILD_ID || !await serwist.matchPrecache(shellUrl)) {
+    try {
+      const source = event.source
+      if (!source || !("id" in source) || event.data.schemaVersion !== BUSINESS_SCHEMA_VERSION
+        || event.data.buildId !== undefined && event.data.buildId !== WEB_BUILD_ID || !await serwist.matchPrecache(shellUrl)) {
+        event.ports[0]?.postMessage({ navigating: false })
+        return
+      }
+      const client = (await self.clients.matchAll({ type: "window" })).find(client => client.id === source.id)
+      if (!client) { event.ports[0]?.postMessage({ navigating: false }); return }
+      const navigating = await upgradeBusinessWindow(client, self.location.origin, true, event.data.explicitRetry === true)
+      event.ports[0]?.postMessage({ navigating })
+    } catch {
       event.ports[0]?.postMessage({ navigating: false })
-      return
     }
-    const client = (await self.clients.matchAll({ type: "window" })).find(client => client.id === source.id)
-    if (!client) { event.ports[0]?.postMessage({ navigating: false }); return }
-    const navigating = await upgradeBusinessWindow(client, self.location.origin, true, event.data.explicitRetry === true)
-    event.ports[0]?.postMessage({ navigating })
   })())
 })

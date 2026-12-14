@@ -90,6 +90,39 @@ export async function resolveTargetForMember(
     if (!GROUP_DM_ID_RE.test(parsed.channel)) {
       return { error: 400, message: "invalid group ref, expected /.group/<8-char-id>" }
     }
+    const canSingleSql =
+      typeof (db as unknown as { select?: unknown })?.select === "function"
+      && typeof queries.communityRefResolve?.resolveGroupRefTargetForMember === "function"
+    if (canSingleSql) {
+      const resolved = await withD1Retry(
+        () =>
+          queries.communityRefResolve.resolveGroupRefTargetForMember(db, userId, {
+            groupId: parsed.channel,
+            threadRootSeq: parsed.threadRootSeq,
+          }),
+        { route: "community/resolve-ref:group-single" },
+      )
+      if (resolved.kind === "group_not_found") return { error: 404, message: "group not found" }
+      if (resolved.kind === "channel") return { kind: "channel", channelId: resolved.channelId }
+      if (resolved.kind === "root_message_not_found") {
+        return { error: 404, message: `no message with seq #${parsed.threadRootSeq} in this channel` }
+      }
+      if (!opts?.createThreadIfMissing) {
+        return { error: 404, message: "thread not found" }
+      }
+      const threadResult = await createThreadForUser(db, {
+        messageId: resolved.rootMessageId,
+        actorUserId: userId,
+      })
+      if (!threadResult.ok) {
+        const status = threadResult.status === 400 || threadResult.status === 403
+          ? threadResult.status
+          : 404
+        return { error: status, message: threadResult.error }
+      }
+      return { kind: "channel", channelId: threadResult.value.id }
+    }
+
     const group = await withD1Retry(
       () => queries.communityChannel.getChannel(db, parsed.channel),
       { route: "community/resolve-ref:group-dm" },
@@ -128,6 +161,46 @@ export async function resolveTargetForMember(
 
     const threadResult = await createThreadForUser(db, {
       messageId: rootMessage.id,
+      actorUserId: userId,
+    })
+    if (!threadResult.ok) {
+      const status = threadResult.status === 400 || threadResult.status === 403
+        ? threadResult.status
+        : 404
+      return { error: status, message: threadResult.error }
+    }
+    return { kind: "channel", channelId: threadResult.value.id }
+  }
+
+  const canSingleSql =
+    typeof (db as unknown as { select?: unknown })?.select === "function"
+    && typeof queries.communityRefResolve?.resolveServerRefTargetForMember === "function"
+  if (canSingleSql) {
+    const resolved = await withD1Retry(
+      () =>
+        queries.communityRefResolve.resolveServerRefTargetForMember(db, userId, {
+          serverRef: parsed.server,
+          channelName: parsed.channel,
+          threadRootSeq: parsed.threadRootSeq,
+        }),
+      { route: "community/resolve-ref:server-single" },
+    )
+    if (resolved.kind === "server_not_found") return { error: 404, message: "server not found" }
+    if (resolved.kind === "channel_not_found") {
+      return { error: 404, message: `channel not found: ${parsed.channel}` }
+    }
+    if (resolved.kind === "invalid_thread_parent") {
+      return { error: 400, message: "can't start a thread inside a thread or forum post" }
+    }
+    if (resolved.kind === "root_message_not_found") {
+      return { error: 404, message: `no message with seq #${parsed.threadRootSeq} in this channel` }
+    }
+    if (resolved.kind === "channel") return { kind: "channel", channelId: resolved.channelId }
+    if (!opts?.createThreadIfMissing) {
+      return { error: 404, message: "thread not found" }
+    }
+    const threadResult = await createThreadForUser(db, {
+      messageId: resolved.rootMessageId,
       actorUserId: userId,
     })
     if (!threadResult.ok) {

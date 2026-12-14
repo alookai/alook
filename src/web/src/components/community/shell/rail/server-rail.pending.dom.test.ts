@@ -207,8 +207,7 @@ describe("ServerRail one-in-flight structural guard", () => {
       view: "server",
       onHome: vi.fn(),
     }))
-    const homeIndicator = () => renderer.getByTestId(tid.homeButton)
-      .previousElementSibling as HTMLElement
+    const homeIndicator = () => renderer.getByTestId(tid.homeRailIndicator)
 
     expect(homeIndicator()).toHaveAttribute("data-slot", "community-server-rail-indicator")
     const serverClass = homeIndicator().className

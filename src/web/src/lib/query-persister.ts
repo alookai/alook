@@ -42,7 +42,7 @@ import {
   readEligibility,
   withEligiblePersister,
 } from "./persisted-account-store"
-import { cacheStore, cacheTransaction } from "./query-cache-store"
+import { cacheStore, cacheTransaction, IDB_RESTORE_TIMEOUT_MS, withIdbTimeout } from "./query-cache-store"
 import { clearVideoPreviewChannels, invalidateVideoMemoryDimensionsCache, isVideoPreviewCacheKey, videoPreviewSizeBytes } from "./community/media/video-preview-cache"
 import {
   clearHtmlPreviewHeightChannels,
@@ -537,7 +537,7 @@ export function formatBytes(bytes: number): string {
 }
 
 export async function readPersistedAccountIdentity(): Promise<PersistedAccountIdentity | undefined> {
-  return cacheTransaction("readonly", async store => {
+  return withIdbTimeout(cacheTransaction("readonly", async store => {
     const identity = await readPersistedAccountClaim(store)
     if (!identity) return undefined
     const key = blobKeyFor(identity.id)
@@ -550,7 +550,7 @@ export async function readPersistedAccountIdentity(): Promise<PersistedAccountId
     const self = CommunitySelfProfileReadSchema.strip().safeParse(restored.profiles?.rows.find(profile => profile.id === identity.id))
     if (!self.success || self.data.id !== identity.id) return undefined
     return { id: identity.id, email: identity.email }
-  })
+  }), IDB_RESTORE_TIMEOUT_MS, undefined)
 }
 
 export async function retirePersistedAccountIdentity(identity: AccountIdentityRecord, assertCurrent: () => void): Promise<void> {
@@ -656,6 +656,7 @@ export function createIdbPersister(
       return token
     },
   })
+  const isCurrent = () => withIdbTimeout(withEligiblePersister(key, userId, eligibility, "readonly", false, async () => true), IDB_RESTORE_TIMEOUT_MS, false)
   const persister: Persister = {
     persistClient: (client) => {
       if (!persisting) return
@@ -667,13 +668,19 @@ export function createIdbPersister(
     },
     restoreClient: async () => {
       try {
-        const input = await withEligiblePersister(key, userId, eligibility, "readwrite", undefined, async (store, current) => {
+        const read = withEligiblePersister(key, userId, eligibility, "readwrite", undefined, async (store, current) => {
           const raw = await promisifyRequest<unknown>(store.get(key))
           const decoded = initialSnapshot && initialSnapshot.raw === raw ? initialSnapshot.decoded : decodeDiskSnapshot(raw)
           discardInitialSnapshot()
           const expected = await eligibility
           if (!decoded || decoded.ownerEpochs.device !== expected.device || decoded.ownerEpochs.account !== expected.account) { store.delete(key); return undefined }
           return { ...decoded, retired: changedChannelFences(current, decoded.fences) }
+        })
+        const input = await withIdbTimeout(read, IDB_RESTORE_TIMEOUT_MS, undefined, () => {
+          void read.then(
+            () => isCurrent(),
+            () => isCurrent(),
+          ).catch(() => undefined)
         })
         if (!input) return undefined
         const snapshot = scrubDehydratedClient(input.snapshot, userId, input.retired, undefined, domain)
@@ -711,7 +718,7 @@ export function createIdbPersister(
         store.put({ id: identity.id, email: identity.email, version: PERSIST_VERSION, device, account, scope }, LAST_ACCOUNT_KEY)
       },
     ),
-    isCurrent: () => withEligiblePersister(key, userId, eligibility, "readonly", false, async () => true),
+    isCurrent,
     retireChannels: (ids: Iterable<string>, deleted = false) => {
       discardInitialSnapshot()
       return withEligiblePersister(key, userId, eligibility, "readwrite", undefined, (store, current) => retireChannelRows(store, key, userId, current, ids, deleted, domain))

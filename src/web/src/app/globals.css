@@ -117,7 +117,8 @@
   --app-safe-width: calc(100vw - var(--app-safe-area-left) - var(--app-safe-area-right));
   --app-safe-height: calc(100dvh - var(--app-safe-area-top) - var(--app-safe-area-bottom));
   --app-overlay-safe-height: max(0px, calc(100dvh - var(--app-safe-area-top) - max(var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px))));
-  --app-popup-user-bar-clearance: max(0px, calc(3.75rem - max(0px, calc(var(--alook-keyboard-bottom, 0px) - var(--app-safe-area-bottom)))));
+  --app-popup-user-bar-covered: max(0px, calc(var(--alook-keyboard-bottom, 0px) - var(--app-safe-area-bottom)));
+  --app-popup-user-bar-clearance: max(0px, calc(6rem - var(--app-popup-user-bar-covered)));
   --community-composer-inline-start: 0.75rem;
   --community-composer-inline-end: 0.75rem;
   --community-composer-top-radius: 1.5rem;
@@ -1171,9 +1172,16 @@
   }
 }
 
+@property --stagger-delay {
+  syntax: "<time>";
+  inherits: true;
+  initial-value: 0ms;
+}
+
 .animate-token-bar-rise {
   transform-origin: bottom;
-  animation: token-bar-rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: token-bar-rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation-delay: var(--stagger-delay, 0ms);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1314,12 +1322,20 @@
   will-change: transform, opacity;
 }
 
-.following-bots-working-bar:nth-child(2) {
-  animation-delay: 180ms;
+@supports (animation-delay: calc(sibling-index() * 1ms)) {
+  .following-bots-working-bar {
+    animation-delay: calc((sibling-index() - 1) * 180ms);
+  }
 }
 
-.following-bots-working-bar:nth-child(3) {
-  animation-delay: 360ms;
+@supports not (animation-delay: calc(sibling-index() * 1ms)) {
+  .following-bots-working-bar:nth-child(2) {
+    animation-delay: 180ms;
+  }
+
+  .following-bots-working-bar:nth-child(3) {
+    animation-delay: 360ms;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2359,7 +2375,8 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 
 @media (min-width: 640px) {
   html[data-alook-native-resize="true"] {
-    --app-popup-user-bar-clearance: max(0px, calc(3.75rem - max(0px, calc(var(--app-native-window-height) - var(--app-safe-area-top) - var(--app-native-window-safe-bottom) - var(--app-safe-height)), calc(var(--alook-keyboard-bottom, 0px) - var(--app-safe-area-bottom)))));
+    --app-popup-user-bar-covered: max(0px, calc(var(--app-native-window-height) - var(--app-safe-area-top) - var(--app-native-window-safe-bottom) - var(--app-safe-height)), calc(var(--alook-keyboard-bottom, 0px) - var(--app-safe-area-bottom)));
+    --app-popup-user-bar-clearance: max(0px, calc(6rem - var(--app-popup-user-bar-covered)));
   }
 
   html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] {
@@ -2848,6 +2865,46 @@ html[data-community-startup-active] body {
   }
 }
 
+@keyframes alook-stagger-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@utility stagger-enter {
+  animation: alook-stagger-enter var(--motion-regular, 180ms) var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) backwards;
+  animation-delay: 0ms;
+  @supports (animation-delay: calc(sibling-index() * 1ms)) {
+    animation-delay: min(calc((sibling-index() - 1) * var(--stagger-step, 24ms)), var(--stagger-max, 120ms));
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@utility stagger-fade {
+  animation: alook-menu-item-fade 140ms ease-out backwards;
+  animation-delay: 0ms;
+  @supports (animation-delay: calc(sibling-index() * 1ms)) {
+    animation-delay: min(calc((sibling-index() - 1) * var(--stagger-step, 18ms)), var(--stagger-max, 90ms));
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@utility stagger-token-bar {
+  --stagger-delay: 0ms;
+  @supports (animation-delay: calc(sibling-index() * 1ms)) {
+    --stagger-delay: min(calc((sibling-index() - 1) * 4ms), 80ms);
+  }
+}
+
 @keyframes alook-userbar-morph-out {
   from {
     opacity: 1;
@@ -3184,14 +3241,15 @@ html[data-community-startup-active] body {
 /* Opacity-only menu item stagger: zero vertical displacement guarantees
  * ScrollAreaViewport never measures spurious overflow or shows a phantom scrollbar. */
 [data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"] {
-  animation: alook-menu-item-fade 140ms ease-out both;
+  animation: alook-menu-item-fade 140ms ease-out backwards;
+  animation-delay: 0ms;
 }
-[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(1) { animation-delay: 0ms; }
-[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(2) { animation-delay: 18ms; }
-[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(3) { animation-delay: 36ms; }
-[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(4) { animation-delay: 54ms; }
-[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(5) { animation-delay: 72ms; }
-[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(n + 6) { animation-delay: 90ms; }
+
+@supports (animation-delay: calc(sibling-index() * 1ms)) {
+  [data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"] {
+    animation-delay: min(calc((sibling-index() - 1) * 18ms), 90ms);
+  }
+}
 
 [data-alook-userbar-popover][data-open] {
   animation: none;

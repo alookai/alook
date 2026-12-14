@@ -71,7 +71,7 @@ export function UserBarExtensionSlot({
       ? keyboardOpen
       : (keyboardOpen || (keyboard?.bottomInset ?? 0) > 0 || composerFocused)
   )
-  const popupClearance = `var(--app-popup-user-bar-clearance, ${COMMUNITY_USER_BAR_HEIGHT_CSS})`
+  const popupClearance = `var(--app-popup-user-bar-clearance, ${userBarHeightCss})`
   const effectiveKbProgress = overlayGpuKeyboard
     ? "max(var(--alook-keyboard-progress, 0px), var(--alook-kb-visual-progress, 0px))"
     : "var(--alook-keyboard-progress, 0px)"
@@ -184,6 +184,9 @@ export function UserBarExtensionSlot({
       )}
       style={{
         maxHeight: activeHeight,
+        ...(presentation === "popup" ? {
+          ["--app-popup-user-bar-clearance" as string]: `max(0px, calc(${userBarHeightCss} - var(--app-popup-user-bar-covered, 0px)))`,
+        } : {}),
         ...(active === "inbox" ? { ["--inbox-max-height" as string]: activeHeight } : {}),
       }}
     >

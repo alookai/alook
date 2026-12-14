@@ -1,13 +1,31 @@
-import { act, render, screen, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { BusinessSchemaUpdateOverlay } from "./business-schema-update-overlay"
 import { ServiceWorkerRegistration } from "./service-worker-registration"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { businessDocumentVersionBootstrapScript, CURRENT_DOCUMENT_REQUEST, DOCUMENT_VERSION_PROBE, WORKER_VERSION_PROBE } from "@/lib/service-worker/business-upgrade"
+import { businessDocumentVersionBootstrapScript, CURRENT_DOCUMENT_REQUEST, DOCUMENT_UPDATE_AVAILABLE, DOCUMENT_VERSION_PROBE, WORKER_VERSION_PROBE } from "@/lib/service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "@/lib/web-build"
 import { businessSchemaLifecycle, registerBusinessSchemaOwner, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { hasNativeBackOwner, requestNativeBack } from "@/components/ui/native-back-layer"
 
-beforeEach(() => businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })))
+beforeEach(() => {
+  businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
+  vi.stubGlobal("IntersectionObserver", class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => true,
+  }))
+})
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -38,10 +56,12 @@ it("keeps a compatible build visible without the full-screen update layer but re
     await act(async () => { requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION) })
     expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true")
     expect(screen.getByText("Updating…")).toBeVisible()
+    await waitFor(() => expect(screen.getByTestId("business-schema-update").querySelector('[style*="width: 192px"]')).not.toBeNull())
     expect(hasNativeBackOwner(document)).toBe(true)
     expect(requestNativeBack(document)).toBe("blocked")
     await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "failed", expectedVersion: BUSINESS_SCHEMA_VERSION, expectedBuildId: "next-build", preparing: true })))
     expect(screen.getByRole("alert")).toBeVisible()
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
     expect(screen.queryByText("Updating…")).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible()
     expect(hasNativeBackOwner(document)).toBe(true)
@@ -49,6 +69,21 @@ it("keeps a compatible build visible without the full-screen update layer but re
     await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })))
     expect(hasNativeBackOwner(document)).toBe(false)
     expect(requestNativeBack(document)).toBe("none")
+  } finally { view.unmount() }
+})
+
+it("renders the unified 192px BusinessSchemaUpdateOverlay in updating and failed states", () => {
+  const onRetry = vi.fn()
+  const view = render(<BusinessSchemaUpdateOverlay phase="updating" onRetry={onRetry} />)
+  try {
+    expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true")
+    expect(screen.getByText("Updating…")).toBeVisible()
+    expect(view.container.querySelector('[style*="width: 192px"]')).not.toBeNull()
+    view.rerender(<BusinessSchemaUpdateOverlay phase="failed" onRetry={onRetry} />)
+    expect(screen.getByRole("alert")).toBeVisible()
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    expect(onRetry).toHaveBeenCalledOnce()
   } finally { view.unmount() }
 })
 
@@ -156,16 +191,21 @@ describe("public asset service worker registration", () => {
     } finally { view.unmount(); unregister() }
   })
 
-  it.each(["focus", "pageshow", "visibilitychange"] as const)("checks once on %s and replaces a changed build through the existing lifecycle", async trigger => {
+  it.each(["focus", "pageshow", "visibilitychange"] as const)("checks once on %s and defers same-schema build updates without mid-session reload", async trigger => {
     vi.stubEnv("NODE_ENV", "production")
     let buildId = WEB_BUILD_ID
     const requests: string[] = []
-    const worker = { postMessage: (message: { type: string }, ports: MessagePort[]) => {
+    const waitingRequests: string[] = []
+    const waitingWorker = { postMessage: (message: { type: string }, ports?: MessagePort[]) => {
+      waitingRequests.push(message.type)
+      ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build" })
+    } }
+    const worker = { postMessage: (message: { type: string }, ports?: MessagePort[]) => {
       requests.push(message.type)
-      ports[0]?.postMessage(message.type === WORKER_VERSION_PROBE
+      ports?.[0]?.postMessage(message.type === WORKER_VERSION_PROBE
         ? { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId } : { navigating: true })
     } }
-    const registration = Object.assign(new EventTarget(), { active: worker, waiting: null, installing: null, update: vi.fn(async () => {}) })
+    const registration = Object.assign(new EventTarget(), { active: worker, waiting: null as typeof waitingWorker | null, installing: null, update: vi.fn(async () => {}) })
     const container = Object.assign(new EventTarget(), { controller: worker, register: vi.fn(async () => registration),
       getRegistration: vi.fn(async () => registration), startMessages: vi.fn() })
     vi.stubGlobal("navigator", { serviceWorker: container })
@@ -176,15 +216,19 @@ describe("public asset service worker registration", () => {
     sessionStorage.clear()
     const view = render(<ServiceWorkerRegistration />)
     await waitFor(() => expect(requests).toEqual([WORKER_VERSION_PROBE]))
+    registration.waiting = waitingWorker
     await act(async () => {
       if (trigger === "visibilitychange") document.dispatchEvent(new Event(trigger))
       else window.dispatchEvent(new Event(trigger))
     })
     await waitFor(() => expect(registration.update).toHaveBeenCalledOnce())
+    await waitFor(() => expect(waitingRequests).toEqual([WORKER_VERSION_PROBE]))
+    expect(waitingRequests).not.toContain("SKIP_WAITING")
     buildId = "next-build"
     await act(async () => container.dispatchEvent(new Event("controllerchange")))
-    await waitFor(() => expect(requests.filter(type => type === CURRENT_DOCUMENT_REQUEST)).toHaveLength(1))
-    expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", expectedBuildId: "next-build" })
+    await waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(2))
+    expect(requests.filter(type => type === CURRENT_DOCUMENT_REQUEST)).toEqual([])
+    expect(businessSchemaLifecycle.get().phase).toBe("current")
     new Function("navigator", businessDocumentVersionBootstrapScript)(navigator)
     const reply = vi.fn()
     container.dispatchEvent(new MessageEvent("message", { data: { type: DOCUMENT_VERSION_PROBE }, ports: [{ postMessage: reply } as unknown as MessagePort] }))
@@ -193,6 +237,86 @@ describe("public asset service worker registration", () => {
     const count = requests.length
     await act(async () => { window.dispatchEvent(new Event("focus")); container.dispatchEvent(new Event("controllerchange")) })
     expect(requests).toHaveLength(count)
+  })
+
+  it("inspects an already-waiting cross-schema worker on mount and triggers SKIP_WAITING handoff", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    const waitingMessages: string[] = []
+    const activeMessages: string[] = []
+    let activeSchema = BUSINESS_SCHEMA_VERSION
+    const activeWorker = { postMessage: (message: { type: string }, ports?: MessagePort[]) => {
+      activeMessages.push(message.type)
+      ports?.[0]?.postMessage(message.type === WORKER_VERSION_PROBE
+        ? { schemaVersion: activeSchema, buildId: activeSchema > BUSINESS_SCHEMA_VERSION ? "build-next" : WEB_BUILD_ID }
+        : { navigating: true })
+    } }
+    const waitingWorker = { postMessage: (message: { type: string }, ports?: MessagePort[]) => {
+      waitingMessages.push(message.type)
+      if (message.type === WORKER_VERSION_PROBE) {
+        ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-next" })
+      } else if (message.type === "SKIP_WAITING") {
+        activeSchema = BUSINESS_SCHEMA_VERSION + 1
+        registration.waiting = null
+        container.dispatchEvent(new Event("controllerchange"))
+      }
+    } }
+    const registration = Object.assign(new EventTarget(), {
+      active: activeWorker,
+      waiting: waitingWorker as typeof waitingWorker | null,
+      installing: null,
+      update: vi.fn(async () => {}),
+    })
+    const container = Object.assign(new EventTarget(), {
+      controller: activeWorker,
+      register: vi.fn(async () => registration),
+      getRegistration: vi.fn(async () => registration),
+    })
+    vi.stubGlobal("navigator", { serviceWorker: container })
+    const base = window
+    vi.stubGlobal("window", new Proxy(base, { get(target, key) {
+      return key === "location" ? { href: "https://alook.test/c/me", replace: vi.fn() } : Reflect.get(target, key, target)
+    } }))
+    sessionStorage.clear()
+    const view = render(<ServiceWorkerRegistration />)
+    try {
+      await waitFor(() => expect(waitingMessages).toContain("SKIP_WAITING"))
+      await waitFor(() => expect(activeMessages).toContain(CURRENT_DOCUMENT_REQUEST))
+      expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })
+    } finally { view.unmount() }
+  })
+
+  it.each(["controllerchange", "document-update-available"] as const)("auto-recovers from failed phase on %s when an eligible worker arrives", async trigger => {
+    vi.stubEnv("NODE_ENV", "production")
+    let schemaVersion = BUSINESS_SCHEMA_VERSION
+    let buildId = WEB_BUILD_ID
+    const requests: string[] = []
+    const worker = { postMessage: (message: { type: string }, ports?: MessagePort[]) => {
+      requests.push(message.type)
+      ports?.[0]?.postMessage(message.type === WORKER_VERSION_PROBE
+        ? { schemaVersion, buildId }
+        : { navigating: true })
+    } }
+    const registration = Object.assign(new EventTarget(), { active: worker, waiting: null, installing: null, update: vi.fn(async () => {}) })
+    const container = Object.assign(new EventTarget(), { controller: worker, register: vi.fn(async () => registration), getRegistration: vi.fn(async () => registration) })
+    vi.stubGlobal("navigator", { serviceWorker: container })
+    const base = window
+    vi.stubGlobal("window", new Proxy(base, { get(target, key) {
+      return key === "location" ? { href: "https://alook.test/c/me", replace: vi.fn() } : Reflect.get(target, key, target)
+    } }))
+    sessionStorage.clear()
+    const view = render(<ServiceWorkerRegistration />)
+    try {
+      await waitFor(() => expect(requests).toEqual([WORKER_VERSION_PROBE]))
+      await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "failed", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })))
+      schemaVersion = BUSINESS_SCHEMA_VERSION + 1
+      buildId = "build-recovered"
+      await act(async () => {
+        if (trigger === "controllerchange") container.dispatchEvent(new Event("controllerchange"))
+        else container.dispatchEvent(new MessageEvent("message", { data: { type: DOCUMENT_UPDATE_AVAILABLE }, source: worker as unknown as MessageEventSource }))
+      })
+      await waitFor(() => expect(requests).toContain(CURRENT_DOCUMENT_REQUEST))
+      expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })
+    } finally { view.unmount() }
   })
   it("answers before React mounts and retains one document responder across component remounts", async () => {
     vi.stubEnv("NODE_ENV", "production")

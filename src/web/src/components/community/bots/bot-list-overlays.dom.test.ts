@@ -142,9 +142,9 @@ describe("renderBotListOverlaySlots", () => {
     expect(Object.values(slots).filter((slot) => slot !== null).slice(0, 6).map((slot) =>
       (slot!.type as React.ComponentType).displayName)).toEqual([
       "Host(billing)",
-      "Host(create)",
+      "CreateBotSheet",
       "AgentHelpGallery",
-      "Host(edit)",
+      "EditBotSheet",
       "Host(activity)",
       "Host(bug)",
     ])

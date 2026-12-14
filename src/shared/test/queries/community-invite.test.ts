@@ -44,12 +44,13 @@ describe("community invite quota consumption", () => {
       .run("owner", "Owner", "owner@test.local", "0009");
     const first = await useInvite(db as never, "token1", "u1");
     expect(first).not.toBeNull();
+    if (!first || "alreadyMember" in first) throw new Error("expected joined result");
     const beforeMembers = sqlite.prepare("SELECT * FROM community_server_member ORDER BY id").all();
     const beforeEvents = sqlite.prepare("SELECT * FROM community_funnel_analytics_event ORDER BY id").all();
     expect(beforeMembers).toHaveLength(1);
     expect(beforeMembers[0]).toMatchObject({ server_id: "s1", user_id: "u1", role: "member" });
     const memberId = (beforeMembers[0] as { id: string }).id;
-    expect(first!.member.id).toBe(memberId);
+    expect(first.member.id).toBe(memberId);
     expect(beforeEvents).toHaveLength(1);
     expect(beforeEvents[0]).toMatchObject({
       owner_user_id: "owner", event_name: "invited_human_joined", source_id: memberId,
@@ -57,7 +58,8 @@ describe("community invite quota consumption", () => {
     expect(sqlite.prepare("SELECT uses FROM community_server_invite WHERE id='iv1'").get())
       .toEqual({ uses: 1 });
 
-    await expect(useInvite(db as never, "token1", "u1")).rejects.toThrow();
+    const duplicate = await useInvite(db as never, "token1", "u1");
+    expect(duplicate).toEqual({ alreadyMember: true });
     expect(sqlite.prepare("SELECT uses FROM community_server_invite WHERE id='iv1'").get())
       .toEqual({ uses: 1 });
     expect(sqlite.prepare("SELECT * FROM community_server_member ORDER BY id").all()).toEqual(beforeMembers);

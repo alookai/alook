@@ -1,0 +1,221 @@
+import { describe, expect, it, vi } from "vitest"
+import { fireEvent, render } from "@/test/react-dom-harness"
+import { tid } from "@/lib/community/testids"
+import { useInboxShortcut } from "@/hooks/community/use-inbox-shortcut"
+import {
+  COMMUNITY_USER_BAR_BASE_HEIGHT,
+  COMMUNITY_USER_BAR_INBOX_BAR_HEIGHT,
+  COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT,
+} from "../shell-frame-geometry"
+import { InboxDockTrigger } from "./inbox-dock-trigger"
+import { selectInboxPinnedDms } from "./use-shell-inbox-controller"
+
+function ShortcutHarness({ onToggle }: { onToggle: () => void }) {
+  useInboxShortcut(true, onToggle)
+  return (
+    <div>
+      <input data-testid="plain-input" />
+      <div data-testid="editable" contentEditable="true" suppressContentEditableWarning />
+    </div>
+  )
+}
+
+describe("InboxDockTrigger", () => {
+  it("renders calm idle bar with ⌘I hint and Inbox icon", () => {
+    const view = render(
+      <InboxDockTrigger breakpoint="desktop" hasUnread={false} unreadCount={0} todoCount={0} />,
+    )
+    const trigger = view.getByTestId(tid.inboxTrigger)
+    expect(trigger).toHaveAttribute("data-slot", "community-inbox-bar")
+    expect(trigger).toHaveAttribute("data-inbox-dock-state", "idle")
+    expect(trigger).toHaveAttribute("aria-label", "Inbox")
+    expect(trigger.textContent).toContain("Inbox")
+    expect(trigger.textContent).toContain("⌘I")
+    expect(view.container.querySelector('[data-slot="inbox-unread-circle"]')).toBeNull()
+    expect(view.container.querySelector('[data-slot="inbox-dock-question-cue"]')).toBeNull()
+  })
+
+  it("renders unread waiting state with small amber count pill and preserves Inbox label", () => {
+    const onOpenChange = vi.fn()
+    const view = render(
+      <InboxDockTrigger
+        breakpoint="desktop"
+        hasUnread
+        unreadCount={7}
+        todoCount={0}
+        onOpenChange={onOpenChange}
+      />,
+    )
+    const trigger = view.getByTestId(tid.inboxTrigger)
+    expect(trigger).toHaveAttribute("data-slot", "community-inbox-bar")
+    expect(trigger).toHaveAttribute("data-inbox-dock-state", "unread")
+    expect(trigger).toHaveAttribute("aria-label", "Inbox, 7 unread")
+    expect(view.container.querySelector('[data-slot="inbox-unread-circle"]')).not.toBeNull()
+    expect(view.container.querySelector('[data-slot="inbox-dock-question-cue"]')).toBeNull()
+    fireEvent.click(trigger)
+    expect(onOpenChange).toHaveBeenCalledWith(true)
+  })
+
+  it("renders pending questions cue and caps >99 unread counts at 99+", () => {
+    const view = render(
+      <InboxDockTrigger
+        breakpoint="desktop"
+        hasUnread
+        unreadCount={128}
+        todoCount={1}
+      />,
+    )
+    const trigger = view.getByTestId(tid.inboxTrigger)
+    expect(trigger).toHaveAttribute("data-slot", "community-inbox-bar")
+    expect(trigger).toHaveAttribute("data-inbox-dock-state", "questions")
+    expect(trigger).toHaveAttribute("aria-label", "Inbox, 1 question, 99+ unread")
+    expect(view.container.querySelector('[data-slot="inbox-dock-question-cue"]')?.textContent).toBe("· 1 question")
+    expect(view.container.querySelector('[data-slot="inbox-unread-circle"]')?.textContent).toBe("99+")
+  })
+
+  it("renders open state and toggles closed on click", () => {
+    const onOpenChange = vi.fn()
+    const onRequestFocus = vi.fn()
+    const view = render(
+      <InboxDockTrigger
+        breakpoint="desktop"
+        hasUnread
+        unreadCount={4}
+        todoCount={2}
+        open
+        onRequestFocus={onRequestFocus}
+        onOpenChange={onOpenChange}
+      />,
+    )
+    const trigger = view.getByTestId(tid.inboxTrigger)
+    expect(trigger).toHaveAttribute("data-slot", "community-inbox-bar")
+    expect(trigger).toHaveAttribute("data-inbox-dock-state", "open")
+    expect(trigger).toHaveAttribute("data-inbox-open", "true")
+    expect(trigger).toHaveAttribute("aria-expanded", "true")
+    expect(view.container.querySelector('[data-slot="inbox-unread-indicator"]')).toHaveAttribute("data-unread", "false")
+    fireEvent.click(trigger)
+    expect(onRequestFocus).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})
+
+describe("useInboxShortcut", () => {
+  it("toggles Inbox on Cmd+I / Ctrl+I and ignores editable inputs", () => {
+    const onToggle = vi.fn()
+    const view = render(<ShortcutHarness onToggle={onToggle} />)
+
+    fireEvent.keyDown(window, { key: "i", metaKey: true })
+    expect(onToggle).toHaveBeenCalledTimes(1)
+
+    fireEvent.keyDown(window, { key: "I", ctrlKey: true })
+    expect(onToggle).toHaveBeenCalledTimes(2)
+
+    fireEvent.keyDown(window, { key: "i", metaKey: true, shiftKey: true })
+    expect(onToggle).toHaveBeenCalledTimes(2)
+
+    fireEvent.keyDown(view.getByTestId("plain-input"), { key: "i", metaKey: true })
+    expect(onToggle).toHaveBeenCalledTimes(2)
+
+    fireEvent.keyDown(view.getByTestId("editable"), { key: "i", metaKey: true })
+    expect(onToggle).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe("unified 2-tier Inbox + UserBar geometry", () => {
+  it("accounts for the 36px joined Inbox bar cleanly", () => {
+    expect(COMMUNITY_USER_BAR_INBOX_BAR_HEIGHT).toBe(36)
+    expect(COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT).toBe(COMMUNITY_USER_BAR_BASE_HEIGHT + 36)
+  })
+})
+
+describe("selectInboxPinnedDms", () => {
+  it("orders pinned DMs newest-pinned first, attaches unread counts, and suppresses blocked 1:1 peers", () => {
+    const items = selectInboxPinnedDms(
+      [
+        {
+          id: "dm-unpinned",
+          userId: "u-unpinned",
+          name: "Unpinned",
+          discriminator: "0001",
+          avatar: "U",
+          avatarVersion: 0,
+          status: "online",
+          preview: "ignored",
+          pinnedAt: null,
+          unread: true,
+        },
+        {
+          id: "dm-older",
+          userId: "u-older",
+          name: "Liam",
+          discriminator: "2048",
+          avatar: "L",
+          avatarVersion: 0,
+          status: "online",
+          preview: "Latest review notes",
+          activityAt: "2026-12-14T11:50:00.000Z",
+          pinnedAt: "2026-12-14T08:00:00.000Z",
+          unread: true,
+        },
+        {
+          id: "dm-newer",
+          userId: "u-newer",
+          name: "Aria",
+          discriminator: "1024",
+          avatar: "A",
+          avatarVersion: 0,
+          status: "online",
+          preview: "Pinned tab ready",
+          activityAt: "2026-12-14T12:00:00.000Z",
+          pinnedAt: "2026-12-14T10:00:00.000Z",
+          unread: true,
+        },
+        {
+          id: "dm-blocked",
+          userId: "u-blocked",
+          name: "Blocked",
+          discriminator: "9999",
+          avatar: "B",
+          avatarVersion: 0,
+          status: "online",
+          preview: "Hidden status",
+          pinnedAt: "2026-12-14T07:00:00.000Z",
+          unread: true,
+        },
+      ],
+      [
+        {
+          channelId: "dm-newer",
+          otherUserId: "u-newer",
+          otherUserName: "Aria",
+          otherUserDiscriminator: "1024",
+          otherUserAvatar: "A",
+          otherUserAvatarVersion: 0,
+          unreadCount: 3,
+          lastMessageAt: "2026-12-14T12:00:00.000Z",
+        },
+      ],
+      new Set(["u-blocked"]),
+    )
+
+    expect(items.map((item) => item.channelId)).toEqual(["dm-newer", "dm-older", "dm-blocked"])
+    expect(items[0]).toMatchObject({
+      channelId: "dm-newer",
+      unread: true,
+      unreadCount: 3,
+      preview: "Pinned tab ready",
+      presence: "online",
+    })
+    expect(items[1]).toMatchObject({
+      channelId: "dm-older",
+      unread: true,
+      unreadCount: undefined,
+    })
+    expect(items[2]).toMatchObject({
+      channelId: "dm-blocked",
+      unread: false,
+      unreadCount: undefined,
+      presence: undefined,
+    })
+  })
+})

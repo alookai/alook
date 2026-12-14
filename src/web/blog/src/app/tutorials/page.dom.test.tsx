@@ -16,7 +16,9 @@ describe("Tutorials directory", () => {
     expect(cta).toHaveAttribute("data-variant", "default");
     expect(cta.closest(".alook-tn")).not.toBeNull();
     for (const guide of stepGuides) {
-      expect(screen.getByRole("link", { name: new RegExp(guide.title) })).toHaveAttribute("href", `/tutorials/${guide.slug}`);
+      const link = screen.getByRole("link", { name: new RegExp(guide.title) })
+      expect(link).toHaveAttribute("href", `/tutorials/${guide.slug}`)
+      expect(link).toHaveClass("stagger-enter")
     }
   });
 });

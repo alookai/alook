@@ -257,6 +257,7 @@ export {
   buildUnreadWakeCommandFromResolved,
   buildUnreadWakeCommand,
   runWakeTriggerAuditSafe,
+  runWakeTriggerAuditsBatchSafe,
   dispatchOneUnreadWake,
 } from "./community/wake-dispatch";
 export { parseAttemptedCountReceipt } from "./transport-receipt";

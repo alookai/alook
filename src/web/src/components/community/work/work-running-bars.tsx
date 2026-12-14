@@ -3,12 +3,32 @@
 import type { WorkSessionPhase, WorkSessionUsage, WorkThreadStatus } from "@alook/shared"
 import { cn } from "@/lib/utils"
 
-export function WorkRunningBars({ className, size = "sm" }: { className?: string; size?: "sm" | "md" }) {
+export function WorkRunningBars({
+  className,
+  size = "sm",
+  tone = "status",
+  align = "end",
+}: {
+  className?: string
+  size?: "sm" | "md"
+  tone?: "status" | "muted"
+  align?: "end" | "center"
+}) {
   return (
-    <span aria-hidden="true" className={cn("inline-flex items-end gap-0.5 text-(--status-online)", size === "sm" ? "h-3" : "h-3.5", className)}>
-      <span className="h-[45%] w-0.5 animate-pulse rounded-full bg-current" />
-      <span className="h-[85%] w-0.5 animate-pulse rounded-full bg-current delay-150" />
-      <span className="h-[60%] w-0.5 animate-pulse rounded-full bg-current delay-300" />
+    <span
+      data-slot="work-running-bars"
+      aria-hidden="true"
+      className={cn(
+        "inline-flex shrink-0 gap-0.5",
+        align === "center" ? "items-center" : "items-end",
+        tone === "muted" ? "text-muted-foreground" : "text-(--status-online)",
+        size === "sm" ? "h-3" : "h-3.5",
+        className,
+      )}
+    >
+      <span className={cn("w-0.5 animate-pulse rounded-full bg-current", align === "center" ? "h-[50%]" : "h-[45%]")} />
+      <span className={cn("w-0.5 animate-pulse rounded-full bg-current delay-150", align === "center" ? "h-[90%]" : "h-[85%]")} />
+      <span className={cn("w-0.5 animate-pulse rounded-full bg-current delay-300", align === "center" ? "h-[65%]" : "h-[60%]")} />
     </span>
   )
 }

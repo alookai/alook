@@ -39,6 +39,9 @@ describe("public worker activation", () => {
     let finish!: (value: unknown) => void, reject!: (error: Error) => void
     const navigation = new Promise<unknown>((resolve, fail) => { finish = resolve; reject = fail })
     const { worker, client, listeners } = await workerWithLegacyWindow(() => { started(); return navigation })
+    expect(worker.skipWaiting).not.toHaveBeenCalled()
+    for (const listener of listeners.get("message") ?? []) listener({ data: { type: "SKIP_WAITING" }, ports: [], waitUntil: () => {} } as never)
+    expect(worker.skipWaiting).toHaveBeenCalledOnce()
     const pending: Promise<unknown>[] = []
     for (const listener of listeners.get("activate") ?? []) listener({ waitUntil: promise => { pending.push(promise) } } as never)
     let activated = false
@@ -237,7 +240,7 @@ it.each(["completed", "refused"] as const)("holds the actual forced-update compl
   expect(reply).toHaveBeenCalledExactlyOnceWith({ navigating: outcome === "completed" })
 })
 
-it.each(["probe", "probe-no-port", "unrelated", "missing-source", "source-without-id", "wrong-version", "wrong-build", "missing-shell", "missing-client", "public-client", "current-marker", "navigate", "legacy-request", "retry-marker", "navigation-refused"])("handles the actual worker message lifecycle: %s", async scenario => {
+it.each(["probe", "probe-no-port", "unrelated", "missing-source", "source-without-id", "wrong-version", "wrong-build", "missing-shell", "missing-client", "public-client", "current-marker", "navigate", "legacy-request", "retry-marker", "navigation-refused", "navigation-rejected"])("handles the actual worker message lifecycle: %s", async scenario => {
   const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
   const { CURRENT_DOCUMENT_REQUEST, WORKER_VERSION_PROBE, businessUpdateUrl } = await import("../lib/service-worker/business-upgrade")
   const { WEB_BUILD_ID } = await import("../lib/web-build")
@@ -246,7 +249,10 @@ it.each(["probe", "probe-no-port", "unrelated", "missing-source", "source-withou
   const handlers: Array<(event: MessageEvent & { waitUntil: (value: Promise<unknown>) => void }) => void> = []
   const marker = scenario === "current-marker" || scenario === "retry-marker"
     ? new URL(businessUpdateUrl("https://example.test/c/me", BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)!).search : ""
-  const client = { id: "document", url: `https://example.test/${scenario === "public-client" ? "blog" : "c/me"}${marker}`, navigate: vi.fn(async () => scenario === "navigation-refused" ? null : ({ id: "new-document" })), postMessage: vi.fn() }
+  const client = { id: "document", url: `https://example.test/${scenario === "public-client" ? "blog" : "c/me"}${marker}`, navigate: vi.fn(async () => {
+    if (scenario === "navigation-rejected") throw new TypeError("WebView navigation rejected")
+    return scenario === "navigation-refused" ? null : ({ id: "new-document" })
+  }), postMessage: vi.fn() }
   const clients = { matchAll: vi.fn(async () => scenario === "missing-client" ? [] : [client]), claim: vi.fn() }
   vi.stubGlobal("location", location)
   vi.stubGlobal("self", { location, skipWaiting: vi.fn(async () => undefined), registration: { scope: "https://example.test/" }, clients, __SW_MANIFEST: [{ url: shellUrl, revision: null }], addEventListener: (type: string, handler: typeof handlers[number]) => { if (type === "message") handlers.push(handler) } })
@@ -271,7 +277,7 @@ it.each(["probe", "probe-no-port", "unrelated", "missing-source", "source-withou
     const navigates = scenario === "navigate" || scenario === "legacy-request" || scenario === "retry-marker"
     expect(reply).toHaveBeenCalledWith({ navigating: navigates })
     expect(pending).toHaveLength(1)
-    expect(client.navigate).toHaveBeenCalledTimes(navigates || scenario === "navigation-refused" ? 1 : 0)
+    expect(client.navigate).toHaveBeenCalledTimes(navigates || scenario === "navigation-refused" || scenario === "navigation-rejected" ? 1 : 0)
     if (navigates) expect(client.navigate).toHaveBeenCalledWith(businessUpdateUrl("https://example.test/c/me", BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID))
   }
 })

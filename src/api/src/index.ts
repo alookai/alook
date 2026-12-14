@@ -48,10 +48,17 @@ function clientClosedResponse(): Response {
 }
 
 function isLegacyDaemonPath(pathname: string): boolean {
-  return (
-    (pathname === "/api/daemon" || pathname.startsWith("/api/daemon/"))
-    && pathname !== DAEMON_LATEST_VERSION_PATH
-  )
+  const normalized = pathname.replace(/\/{2,}/g, "/")
+  if (normalized === "/api/ws/daemon" || normalized.startsWith("/api/ws/daemon/")) {
+    return true
+  }
+  if (normalized === "/api/daemon" || normalized.startsWith("/api/daemon/")) {
+    return (
+      normalized !== DAEMON_LATEST_VERSION_PATH
+      && normalized !== `${DAEMON_LATEST_VERSION_PATH}/`
+    )
+  }
+  return false
 }
 
 function isWsUpgradePath(pathname: string): boolean {

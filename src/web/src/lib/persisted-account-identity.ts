@@ -1,6 +1,6 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { promisifyRequest } from "idb-keyval"
-import { cacheTransaction } from "./query-cache-store"
+import { cacheTransaction, IDB_RESTORE_TIMEOUT_MS, withIdbTimeout } from "./query-cache-store"
 
 export const PERSIST_VERSION = BUSINESS_SCHEMA_VERSION
 export const PERSIST_BUSTER = String(PERSIST_VERSION)
@@ -48,5 +48,5 @@ export async function readPersistedAccountClaim(store: IDBObjectStore): Promise<
   return device === identity.device && account === identity.account && communityScopeEpoch(scope) === identity.scope ? identity : undefined
 }
 export function capturePersistedAccountIdentity(): Promise<AccountIdentityRecord | undefined> {
-  return cacheTransaction("readonly", readPersistedAccountClaim)
+  return withIdbTimeout(cacheTransaction("readonly", readPersistedAccountClaim), IDB_RESTORE_TIMEOUT_MS, undefined)
 }

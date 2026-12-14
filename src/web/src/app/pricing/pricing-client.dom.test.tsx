@@ -248,6 +248,8 @@ it("renders the pricing document even while search parameters suspend", () => {
   expect(document.querySelector('h1 [data-slot="hand-accent"]')?.textContent).toBe("space")
   expect(document.body.textContent).toContain("Does Alook charge extra for AI model usage?")
   expect(document.querySelectorAll("article")).toHaveLength(3)
+  expect(document.querySelectorAll("article.stagger-enter")).toHaveLength(3)
+  expect(document.querySelectorAll("ul li.stagger-enter")).toHaveLength(4)
   expect(document.querySelectorAll("button[data-testid^=\"pricing-choose-\"]:disabled")).toHaveLength(3)
   expect(state.checkout).not.toHaveBeenCalled()
 })

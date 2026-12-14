@@ -224,4 +224,20 @@ describe("WorkDraftThreadView submit races & retry params", () => {
     }))
     expect(onCreatedThread).toHaveBeenCalledWith("ch-retry-1")
   })
+
+  it("anchors the draft hero with scrollable mt-auto flex layout and zero height transitions", () => {
+    const view = render(<WorkDraftThreadView onMobileBack={vi.fn()} onCreatedThread={vi.fn()} />)
+    const canvas = view.getByTestId("work-draft-canvas")
+    const viewport = canvas.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    const content = canvas.querySelector<HTMLElement>('[data-slot="scroll-area-content"]')!
+    const hero = view.getByTestId("work-draft-hero")
+
+    expect(canvas).toHaveAttribute("data-slot", "work-draft-canvas")
+    expect(canvas).toHaveClass("min-h-0", "flex-1")
+    expect(viewport).toHaveClass("h-full", "overflow-y-auto")
+    expect(content).toHaveClass("flex", "min-h-full", "flex-col")
+    expect(hero).toHaveClass("mt-auto")
+    expect(hero.className).not.toMatch(/transition/)
+    expect(hero).toHaveTextContent("New thread")
+  })
 })

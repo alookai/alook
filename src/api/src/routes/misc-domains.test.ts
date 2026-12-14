@@ -208,6 +208,8 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
       userId: "u_owner",
       machineId: "m_1",
       agentId: "b_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: true },
     })
     mockGetUserInternal.mockResolvedValue({ id: "b_1", isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
@@ -295,6 +297,17 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
       env,
     )
     expect(joinRes.status).toBe(200)
+
+    mockUseInvite.mockResolvedValueOnce({ alreadyMember: true })
+    const raceJoinRes = await app.request(
+      "https://alook.ai/api/community/invites/tok123/join",
+      { method: "POST", headers: { Cookie: makeCookie(), ...CONTRACT } },
+      env,
+    )
+    expect(raceJoinRes.status).toBe(400)
+    await expect(raceJoinRes.json()).resolves.toMatchObject({
+      error: { code: "invalid_input", message: "Already a member" },
+    })
 
     mockGetMember.mockResolvedValue({ id: "mem_owner", role: "owner" })
     const revokeRes = await app.request(

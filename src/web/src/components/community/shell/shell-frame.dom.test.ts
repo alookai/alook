@@ -82,13 +82,6 @@ const mocks = vi.hoisted(() => {
       open: vi.fn(),
       request: vi.fn(),
     },
-    pinnedDms: {
-      items: [],
-      snapState: "expanded" as const,
-      setSnapState: vi.fn(),
-      toggleSnapState: vi.fn(),
-      onPickDm: vi.fn(),
-    },
     viewProps: { current: {} as Record<string, unknown> },
   }
 })
@@ -177,9 +170,6 @@ vi.mock("./inbox/use-shell-inbox-controller", () => ({
 }))
 vi.mock("./user-bar/use-shell-daemon-update-controller", () => ({
   useShellDaemonUpdateController: () => mocks.daemonUpdate,
-}))
-vi.mock("./user-bar/use-shell-pinned-dms-controller", () => ({
-  useShellPinnedDmsController: () => mocks.pinnedDms,
 }))
 vi.mock("./shell-frame-view", () => ({
   ShellFrameView: (props: Record<string, unknown>) => {

@@ -18,7 +18,7 @@
     "src/web/src/components/community/messages/markdown/message-markdown-blocks.tsx": 1012,
     "src/web/src/components/community/schedule/schedule-week-view.tsx": 1007,
     "src/web/src/components/community/settings/server-settings.tsx": 1117,
-    "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 2026,
+    "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1966,
     "src/web/src/components/community/social/bot-trigger-request-card.tsx": 1057,
     "src/web/src/components/home/landing-shell-motion.tsx": 1885,
     "src/web/src/hooks/community/use-conversation-scroll.ts": 1616,

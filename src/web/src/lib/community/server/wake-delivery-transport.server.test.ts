@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HostCommand } from "@alook/shared"
 
 const mockWsDoFetch = vi.fn()
-const mockRunWakeTriggerAuditSafe = vi.fn()
+const mockRunWakeTriggerAuditsBatchSafe = vi.fn()
 
 vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: () => ({ env: { WS_DO_WORKER: {} } }),
@@ -16,7 +16,7 @@ vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return {
     ...actual,
-    runWakeTriggerAuditSafe: (...args: unknown[]) => mockRunWakeTriggerAuditSafe(...args),
+    runWakeTriggerAuditsBatchSafe: (...args: unknown[]) => mockRunWakeTriggerAuditsBatchSafe(...args),
   }
 })
 
@@ -58,10 +58,10 @@ describe("wake-delivery-transport", () => {
     })
   })
 
-  it("runs direct wake audits with wsDoFetch-backed env and shares one sender lookup cache across bots", async () => {
-    mockRunWakeTriggerAuditSafe.mockResolvedValue(undefined)
+  it("runs direct wake audits in a single batch call with wsDoFetch-backed env and shares one sender lookup cache across bots", async () => {
+    mockRunWakeTriggerAuditsBatchSafe.mockResolvedValue(undefined)
     const sharedCache = new Map<string, Promise<string | null>>()
-    await recordDirectWakeAudits({} as never, [
+    const audits = [
       {
         botUserId: "bot_1",
         ownerUserId: "owner_1",
@@ -82,9 +82,10 @@ describe("wake-delivery-transport", () => {
         authorId: "author_1",
         isMention: false,
       },
-    ], sharedCache)
-    expect(mockRunWakeTriggerAuditSafe).toHaveBeenCalledTimes(2)
-    expect(mockRunWakeTriggerAuditSafe.mock.calls[0]![3]).toEqual({ senderHandleByAuthorId: sharedCache })
-    expect(mockRunWakeTriggerAuditSafe.mock.calls[1]![3]).toEqual({ senderHandleByAuthorId: sharedCache })
+    ]
+    await recordDirectWakeAudits({} as never, audits, sharedCache)
+    expect(mockRunWakeTriggerAuditsBatchSafe).toHaveBeenCalledTimes(1)
+    expect(mockRunWakeTriggerAuditsBatchSafe.mock.calls[0]![2]).toEqual(audits)
+    expect(mockRunWakeTriggerAuditsBatchSafe.mock.calls[0]![3]).toEqual({ senderHandleByAuthorId: sharedCache })
   })
 })

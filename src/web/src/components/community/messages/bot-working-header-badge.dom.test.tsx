@@ -163,6 +163,8 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(emojiEl).toHaveAttribute("aria-hidden", "true")
     expect(badge).toHaveTextContent("Thinking")
     expect(badge).toHaveTextContent("1")
+    expect(badge.textContent).not.toContain("·")
+    expect(badge.getAttribute("aria-label")).not.toContain("·")
 
     fireEvent.click(badge)
     const popover = screen.getByTestId(tid.botWorkingPopover("bot_evan"))
@@ -198,6 +200,8 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(badge.querySelector('[data-slot="bot-working-badge-emoji"]')).toHaveTextContent("🛠️")
     expect(badge).toHaveTextContent("Cooking")
     expect(badge).toHaveTextContent("2")
+    expect(badge.textContent).not.toContain("·")
+    expect(badge.getAttribute("aria-label")).not.toContain("·")
     expect(screen.getByTestId(tid.botWorkingPopover("bot_evan"))).toHaveTextContent("Polish Bot log layout")
 
     // Live WS transition to idle hides badge
@@ -386,10 +390,14 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(badges[0]!.querySelector('[data-slot="bot-working-badge-emoji"]')).toHaveTextContent("🧠")
     expect(badges[0]).toHaveTextContent("Thinking")
     expect(badges[0]).toHaveTextContent("3")
+    expect(badges[0]!.textContent).not.toContain("·")
+    expect(badges[0]!.getAttribute("aria-label")).not.toContain("·")
     expect(badges[1]!.tagName).toBe("BUTTON")
     expect(badges[1]).toHaveAttribute("data-interactive", "true")
     expect(badges[1]!.querySelector('[data-slot="bot-working-badge-led"]')).toBeNull()
     expect(badges[1]!.querySelector('[data-slot="bot-working-badge-emoji"]')).toHaveTextContent("🧠")
+    expect(badges[1]!.textContent).not.toContain("·")
+    expect(badges[1]!.getAttribute("aria-label")).not.toContain("·")
 
     // Non-owner bot DM row: static Cooking badge with live statusEmoji, zero count, zero chevron, zero folder
     const otherBadge = renderer.getByTestId(tid.botWorkingHeaderBadge("bot_other"))

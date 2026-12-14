@@ -7,21 +7,16 @@ export const COMMUNITY_SIDEBAR_DEFAULT_WIDTH = 317
 export const COMMUNITY_SIDEBAR_MIN_WIDTH = 152
 export const COMMUNITY_SIDEBAR_MAX_WIDTH = 360
 export const COMMUNITY_USER_BAR_BASE_HEIGHT = 60
-export const COMMUNITY_USER_BAR_PINNED_DM_EXPANDED_HEIGHT = 64
-export type UserBarPinnedDmDockMode = "hidden" | "collapsed" | "expanded"
-
-export function userBarClearanceHeight(
-  pinnedDockMode: UserBarPinnedDmDockMode = "hidden",
-): number {
-  if (pinnedDockMode === "expanded") {
-    return COMMUNITY_USER_BAR_BASE_HEIGHT + COMMUNITY_USER_BAR_PINNED_DM_EXPANDED_HEIGHT
-  }
-  return COMMUNITY_USER_BAR_BASE_HEIGHT
-}
+export const COMMUNITY_USER_BAR_INBOX_BAR_HEIGHT = 36
+export const COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT =
+  COMMUNITY_USER_BAR_BASE_HEIGHT + COMMUNITY_USER_BAR_INBOX_BAR_HEIGHT
 
 export const COMMUNITY_USER_BAR_HEIGHT_CSS =
   `${COMMUNITY_USER_BAR_BASE_HEIGHT}px`
+export const COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT_CSS =
+  `${COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT}px`
 export const COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS = "52px"
+export const COMMUNITY_USER_BAR_NATIVE_MOBILE_WITH_INBOX_HEIGHT_CSS = "88px"
 const COMMUNITY_LAYOUT_STORAGE_KEY = "react-resizable-panels:community-shell"
 export const COMMUNITY_LAYOUT_PREPAINT_ATTRIBUTE = "data-community-shell-layout"
 export const COMMUNITY_LAYOUT_PREPAINT_SIDEBAR_WIDTH = "--community-shell-prepaint-sidebar-width"

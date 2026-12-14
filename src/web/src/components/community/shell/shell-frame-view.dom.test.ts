@@ -486,7 +486,7 @@ describe("ShellFrameView", () => {
     expect(hostTypes.indexOf("app-surface")).toBeLessThan(hostTypes.indexOf("user-bar"))
     expect(hostTypes.indexOf("user-bar")).toBeLessThan(hostTypes.indexOf("shell-overlays"))
     expect(renderer.container.querySelectorAll("[data-shell-overlays]")).toHaveLength(1)
-    expect(latestProps(mocks.railProps).bottomInset).toBe(60)
+    expect(latestProps(mocks.railProps).bottomInset).toBe(96)
     expect(renderer.container.querySelectorAll("[data-community-rail].flex.min-h-0")).toHaveLength(1)
     const group = latestProps(mocks.groupProps)
     expect(group.id).toBe("community-shell")
@@ -529,7 +529,7 @@ describe("ShellFrameView", () => {
       '[data-slot="community-user-bar-underlay"]',
     )!
     expect(userBarUnderlay).toHaveAttribute("aria-hidden", "true")
-    expect(userBarUnderlay.style.height).toBe("60px")
+    expect(userBarUnderlay.style.height).toBe("96px")
     expect(userBarOverlay.style.getPropertyValue("--community-desktop-user-bar-width")).toBe(
       "375px",
     )
@@ -1639,5 +1639,33 @@ describe("ShellFrameView", () => {
     expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "s2" }, false, servers)).toBe(3)
     expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "unknown-server" }, false, servers)).toBe(-1)
     expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "unknown-server" }, false, undefined)).toBe(-1)
+  })
+
+  it("memoizes inboxBar passed to UserBar across unrelated renders and updates when inbox dock props change", () => {
+    const baseProps = {
+      ...extensionProps,
+      breakpoint: "desktop" as const,
+      checkpoint: committedCheckpoint("/c/me", "list"),
+      sidebar: () => createElement("sidebar-content"),
+      rail,
+      profile,
+      inbox: { ...inbox, hasUnread: true, unreadCount: 2, unreadCountPartial: false, todoCount: 0 },
+    }
+    const view = render(createElement(ShellFrameView, baseProps, createElement("main-a")))
+    const firstInboxBar = latestProps(mocks.userBarProps).inboxBar
+    expect(firstInboxBar).toBeTruthy()
+
+    view.rerender(createElement(ShellFrameView, baseProps, createElement("main-b")))
+    const secondInboxBar = latestProps(mocks.userBarProps).inboxBar
+    expect(Object.is(firstInboxBar, secondInboxBar)).toBe(true)
+
+    view.rerender(createElement(
+      ShellFrameView,
+      { ...baseProps, inbox: { ...baseProps.inbox, unreadCount: 5 } },
+      createElement("main-b"),
+    ))
+    const thirdInboxBar = latestProps(mocks.userBarProps).inboxBar
+    expect(Object.is(secondInboxBar, thirdInboxBar)).toBe(false)
+    view.unmount()
   })
 })

@@ -39,7 +39,7 @@ import { registerBusinessSchemaOwner } from "@/lib/business-schema-lifecycle"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { discardCommunityRestoreReplacements, restoreCommunityCollections } from "@/lib/community-db/sync"
 import { restoreConversationDisplayWindows } from "@/lib/community/navigation/restored-conversation-window"
-import { cacheTransaction } from "@/lib/query-cache-store"
+import { cacheTransaction, IDB_RESTORE_TIMEOUT_MS } from "@/lib/query-cache-store"
 import { warmHtmlPreviewMemoryHeights } from "@/lib/community/media/html-preview-height-cache"
 import { warmVideoMemoryDimensions } from "@/lib/community/media/video-preview-cache"
 
@@ -207,7 +207,7 @@ function ScopedQueryProvider({
               warmHtmlPreviewMemoryHeights(queryClient, userId, { store, isCurrent }),
               warmVideoMemoryDimensions(communityDb, userId, { store, isCurrent }),
             ])
-          })
+          }, { timeoutMs: IDB_RESTORE_TIMEOUT_MS })
         } catch {}
       }
     } finally {

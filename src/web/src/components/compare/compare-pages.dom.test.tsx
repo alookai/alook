@@ -30,6 +30,7 @@ describe("Compare marketing pages", () => {
     for (const item of COMPARE_PAGES) {
       const link = container.querySelector(`a[href="/compare/${item.slug}"]`)
       expect(link).not.toBeNull()
+      expect(link).toHaveClass("stagger-enter")
     }
     for (const href of ["/discord-alternative", "/multiplayer-ai", "/chatgpt-group-chat", "/claude-group-chat"]) {
       expect(container.querySelector(`nav[aria-label="Related Alook solutions"] a[href="${href}"]`)).not.toBeNull()

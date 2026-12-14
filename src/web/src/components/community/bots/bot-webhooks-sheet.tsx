@@ -613,7 +613,7 @@ function ProviderChooser({
                 variant="ghost"
                 data-testid={tid.botWebhookProviderSelect(provider)}
                 onClick={() => onSelect(provider)}
-                className="h-auto min-h-11 w-full justify-start gap-3 rounded-lg border border-border/50 px-3 py-2.5 text-left font-normal hover:border-foreground/20"
+                className="stagger-fade h-auto min-h-11 w-full justify-start gap-3 rounded-lg border border-border/50 px-3 py-2.5 text-left font-normal hover:border-foreground/20"
               >
                 <WebhookProviderIcon provider={provider} className="size-5 shrink-0" />
                 <span className="min-w-0 flex-1 whitespace-normal">
@@ -643,7 +643,7 @@ function ProviderChooser({
               variant="ghost"
               data-testid={tid.botWebhookProviderSelect(provider)}
               onClick={() => onSelect(provider)}
-              className="h-auto min-h-11 w-full justify-start gap-2 rounded-lg border border-border/50 px-3 py-2 text-left hover:border-foreground/20"
+              className="stagger-fade h-auto min-h-11 w-full justify-start gap-2 rounded-lg border border-border/50 px-3 py-2 text-left hover:border-foreground/20"
             >
               <WebhookProviderIcon provider={provider} className="size-4 shrink-0" />
               <span className="min-w-0 truncate">{meta.label}</span>

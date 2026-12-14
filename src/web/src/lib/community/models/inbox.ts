@@ -1,7 +1,7 @@
 import type { MentionKind, MentionType } from "@alook/shared"
 import type { EntityKind } from "./navigation"
 import type { FileAttachment, ImagePreview, Msg, RenderMsg, SendAttachment } from "./message"
-import type { GroupDmMemberPreview } from "./people"
+import type { GroupDmMemberPreview, Presence } from "./people"
 import type { AlookPageOpenTarget } from "../media/open-artifact"
 
 // ── Mentions / inbox ─────────────────────────────────────────────────────────
@@ -184,4 +184,21 @@ export type InboxTodo = {
   parentChannelId?: string | null
   createdAt: string
   m: Msg
+}
+
+export type InboxPinnedDm = {
+  channelId: string
+  kind: "dm" | "group_dm"
+  name: string
+  userId: string
+  discriminator?: string
+  avatar: string
+  presence?: Presence
+  memberCount?: number
+  memberPreviews?: GroupDmMemberPreview[]
+  preview?: string
+  activityAt?: string
+  pinnedAt?: string | null
+  unread: boolean
+  unreadCount?: number
 }

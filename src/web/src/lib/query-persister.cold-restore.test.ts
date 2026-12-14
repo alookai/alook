@@ -8,6 +8,8 @@ import { persistQueryClientRestore, type PersistedClient } from "@tanstack/react
 import { canonicalChannelRow } from "./community-db/schema"
 import { communityKeys } from "./query-keys"
 import * as persistence from "./query-persister"
+import * as cacheStoreModule from "./query-cache-store"
+import { capturePersistedAccountIdentity } from "./persisted-account-identity"
 import { createCommunityDbRegistry } from "./community-db/collections"
 import { markDecisionCardRespondedOptimistically } from "./community-db/sync"
 
@@ -27,7 +29,7 @@ function messages(value: PersistedClient | undefined) {
   return value?.clientState.queries.find(query => query.queryKey[3] === "messages")?.state.data
 }
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe("cold IDB snapshot processing", () => {
   it("restores only a confirmed answer after the original tab closes while its request is pending", async () => {
@@ -154,5 +156,69 @@ describe("cold IDB snapshot processing", () => {
     expect(await get(`alook:qc:v2:${user}:preference`)).toBe("preference")
     expect(await get(`${persistence.PERSIST_CACHE_PREFIX}:${user}:application:client`)).toBe("application")
     expect(messages(await reader.restoreClient())).toEqual([expect.objectContaining({ channelId: "b" })])
+  })
+
+  it("falls back cleanly to empty cache when IDB restore or boot identity transactions hang", async () => {
+    vi.useFakeTimers()
+    const never = new Promise<never>(() => {})
+    vi.spyOn(cacheStoreModule, "cacheTransaction").mockImplementation(() => never)
+    const reader = persistence.createIdbPersister("hung-user")
+    const restorePromise = reader.restoreClient()
+    const currentPromise = reader.isCurrent()
+    const claimPromise = capturePersistedAccountIdentity()
+    const readIdentityPromise = persistence.readPersistedAccountIdentity()
+    await vi.advanceTimersByTimeAsync(cacheStoreModule.IDB_RESTORE_TIMEOUT_MS)
+    expect(await restorePromise).toBeUndefined()
+    expect(await currentPromise).toBe(false)
+    expect(await claimPromise).toBeUndefined()
+    expect(await readIdentityPromise).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("unblocks restoreClient at 3s and still runs a post-read readonly eligibility check when the held IDB read settles late", async () => {
+    const user = "late-release-user"
+    const writer = persistence.createIdbPersister(user)
+    await writer.persistClient(snapshot(user, "Private Alice"))
+    writer.stopPersisting()
+
+    const originalTx = cacheStoreModule.cacheTransaction
+    let releaseHeldRead!: () => void
+    let heldReadStarted!: () => void
+    const readStarted = new Promise<void>(resolve => { heldReadStarted = resolve })
+    let heldOnce = false
+    const readonlyCallsAfterRelease: string[] = []
+    let released = false
+
+    const reader = persistence.createIdbPersister(user)
+    await reader.isCurrent()
+
+    vi.spyOn(cacheStoreModule, "cacheTransaction").mockImplementation((mode, operation, options) => {
+      if (mode === "readwrite" && !heldOnce) {
+        heldOnce = true
+        return new Promise<never>(resolve => {
+          heldReadStarted()
+          releaseHeldRead = () => resolve(undefined as never)
+        })
+      }
+      if (mode === "readonly" && released) {
+        readonlyCallsAfterRelease.push(mode)
+      }
+      return originalTx(mode, operation, options)
+    })
+
+    vi.useFakeTimers()
+    const restorePromise = reader.restoreClient()
+    await readStarted
+    await vi.advanceTimersByTimeAsync(cacheStoreModule.IDB_RESTORE_TIMEOUT_MS)
+    expect(await restorePromise).toBeUndefined()
+    expect(readonlyCallsAfterRelease).toEqual([])
+
+    vi.useRealTimers()
+    await persistence.clearPersistedCache(user)
+    released = true
+    releaseHeldRead()
+
+    await vi.waitFor(() => expect(readonlyCallsAfterRelease).toEqual(["readonly"]))
+    expect(await reader.isCurrent()).toBe(false)
   })
 })

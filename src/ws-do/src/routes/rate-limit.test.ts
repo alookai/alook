@@ -90,7 +90,7 @@ describe("ws-do router", () => {
         body: JSON.stringify({ name: "message", key: "user-1", windowMs: 12_345, max: 7 }),
       }), env as any)
 
-      expect(rateLimitMock.idFromName).toHaveBeenCalledWith("message:user-1")
+      expect(rateLimitMock.idFromName).toHaveBeenCalledWith("wnam:message:user-1")
       expect(rateLimitMock.get).toHaveBeenCalledWith("mock-do-id", { locationHint: "wnam" })
       const internal = rateLimitMock.stubFetch.mock.calls[0][0] as Request
       expect(internal.url).toBe("http://internal/check")
@@ -118,6 +118,19 @@ describe("ws-do router", () => {
         err: "Error: Network connection lost.",
       })
       expect(JSON.stringify(loggerMocks.warn.mock.calls)).not.toContain("private@example.com")
+    })
+
+    it("keeps automation: DO prefix unchanged on /rate-limit/automation while pinning wnam", async () => {
+      rateLimitMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ allowed: true }), { status: 200 }))
+      const res = await handler.fetch(new Request("http://localhost/rate-limit/automation", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "server.create", key: "code-123", period: "day", max: 10 }),
+      }), env as any)
+
+      expect(res.status).toBe(200)
+      expect(rateLimitMock.idFromName).toHaveBeenCalledWith("automation:server.create:code-123")
+      expect(rateLimitMock.get).toHaveBeenCalledWith("mock-do-id", { locationHint: "wnam" })
     })
 
     it("returns 503 and logs warn on /rate-limit/automation DO disconnect", async () => {

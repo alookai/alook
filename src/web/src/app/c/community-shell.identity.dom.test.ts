@@ -98,7 +98,7 @@ beforeEach(async () => {
   fixtures.attention.mockClear()
   registries.clear(); seen.length = 0
 })
-afterEach(async () => { await vi.dynamicImportSettled(); vi.unstubAllGlobals() })
+afterEach(async () => { vi.useRealTimers(); await vi.dynamicImportSettled(); vi.unstubAllGlobals() })
 
 describe("CommunityShell actual identity and bootstrap boundary", () => {
   it("remounts the native query boundary when the signed-in user changes", async () => {
@@ -355,4 +355,46 @@ it("restores the real cold entry from online-populated IDB before session confir
   await waitFor(async () => expect(await writer.isCurrent()).toBe(false))
   expect(restored.runtime.lifecycle.get().active).toBe(false)
   expect(await readPersistedAccountIdentity()).toBeUndefined()
+})
+
+it("times out a stalled self-profile request and offers Try again recovery", async () => {
+  const normal = fixtures.fetch.getMockImplementation()!
+  fixtures.fetch.mockImplementation((path: string, options: { signal?: AbortSignal }) => path === "/api/community/users/me/profile"
+    ? new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true })
+      })
+    : normal(path, options))
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const view = render(tree())
+  try {
+    await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    const retry = await waitFor(() => view.getByRole("button", { name: "Try again" }))
+    expect(view.getByRole("alert").textContent).toContain("Could not load your profile")
+    expect(selfProfileCalls()).toHaveLength(1)
+    fixtures.fetch.mockImplementation(normal)
+    fireEvent.click(retry)
+    await waitFor(() => expect(view.getByText("content")).toBeDefined())
+  } finally {
+    view.unmount()
+  }
+})
+
+it("surfaces Try again and Reload when the self-profile boot gate stalls beyond 20s", async () => {
+  const normal = fixtures.fetch.getMockImplementation()!
+  fixtures.fetch.mockImplementation((path: string, options: unknown) => path === "/api/community/users/me/profile"
+    ? new Promise(() => {})
+    : normal(path, options))
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const view = render(tree())
+  try {
+    await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+    const alert = await waitFor(() => view.getByRole("alert"))
+    expect(alert.textContent).toContain("Could not load your profile")
+    expect(view.getByRole("button", { name: "Try again" })).toBeEnabled()
+    expect(view.getByRole("button", { name: "Reload" })).toBeEnabled()
+  } finally {
+    view.unmount()
+  }
 })

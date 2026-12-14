@@ -123,6 +123,8 @@ describe("Hono community auth middleware", () => {
       userId: "owner_1",
       machineId: "machine_1",
       agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "machine_1", isActive: true },
     })
     mockFindActiveCredentialByBearer.mockResolvedValue({
       userId: "owner_1",
@@ -267,9 +269,97 @@ describe("Hono community auth middleware", () => {
     expect(transient503.headers.get("Retry-After")).toBe("1")
   })
 
+  it("resolves Bearer crk_ in strictly 1 D1 query without calling getUserInternal or getBotBinding and enforces joined failure cases", async () => {
+    const app = buildApp()
+
+    const ok = await app.request(
+      "https://alook.ai/api/community/dual",
+      { headers: { Authorization: "Bearer crk_valid" } },
+      testEnv,
+    )
+    expect(ok.status).toBe(200)
+    await expect(ok.json()).resolves.toEqual({
+      kind: "bot",
+      userId: "bot_1",
+      ownerUserId: "owner_1",
+      machineId: "machine_1",
+      isActive: true,
+    })
+    expect(mockFindActiveAgentRunnerKeyByBearer).toHaveBeenCalledTimes(1)
+    expect(mockGetUserInternal).not.toHaveBeenCalled()
+    expect(mockGetBotBinding).not.toHaveBeenCalled()
+
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValueOnce(null)
+    const revoked = await app.request(
+      "https://alook.ai/api/community/dual",
+      { headers: { Authorization: "Bearer crk_revoked" } },
+      testEnv,
+    )
+    expect(revoked.status).toBe(401)
+    await expect(revoked.json()).resolves.toEqual({ error: "runner key revoked or unrecognized" })
+
+    for (const botUser of [null, { isBot: false, deletedAt: null }, { isBot: true, deletedAt: "2026-12-01T00:00:00.000Z" }]) {
+      mockFindActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
+        userId: "owner_1",
+        machineId: "machine_1",
+        agentId: "bot_1",
+        botUser,
+        binding: null,
+      })
+      const res = await app.request(
+        "https://alook.ai/api/community/dual-inactive",
+        { headers: { Authorization: "Bearer crk_bad_bot" } },
+        testEnv,
+      )
+      expect(res.status).toBe(401)
+      await expect(res.json()).resolves.toEqual({ error: "bot not found or inactive" })
+    }
+
+    for (const binding of [null, { machineId: "machine_other", isActive: true }]) {
+      mockFindActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
+        userId: "owner_1",
+        machineId: "machine_1",
+        agentId: "bot_1",
+        botUser: { isBot: true, deletedAt: null },
+        binding,
+      })
+      const res = await app.request(
+        "https://alook.ai/api/community/dual-inactive",
+        { headers: { Authorization: "Bearer crk_bad_binding" } },
+        testEnv,
+      )
+      expect(res.status).toBe(401)
+      await expect(res.json()).resolves.toEqual({ error: "bot binding mismatch" })
+    }
+
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
+      userId: "owner_1",
+      machineId: "machine_1",
+      agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "machine_1", isActive: false },
+    })
+    const inactiveRejected = await app.request(
+      "https://alook.ai/api/community/dual",
+      { headers: { Authorization: "Bearer crk_inactive" } },
+      testEnv,
+    )
+    expect(inactiveRejected.status).toBe(401)
+    await expect(inactiveRejected.json()).resolves.toEqual({ error: "bot binding mismatch" })
+
+    expect(mockGetUserInternal).not.toHaveBeenCalled()
+    expect(mockGetBotBinding).not.toHaveBeenCalled()
+  })
+
   it("supports inactive bot opt-in and human X-Alook-Bot-Actor delegation", async () => {
     const app = buildApp()
-    mockGetBotBinding.mockResolvedValue({ machineId: "machine_1", isActive: false })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
+      userId: "owner_1",
+      machineId: "machine_1",
+      agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "machine_1", isActive: false },
+    })
 
     const rejectedInactive = await app.request(
       "https://alook.ai/api/community/dual",

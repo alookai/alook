@@ -783,10 +783,24 @@
     "examples": [],
     "reason": "Performance/trace lifecycle bootstrap is not visible UI and is not initialized by this isolated workbench."
   },
+  "src/web/src/components/runtime/business-schema-update-overlay.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-service-worker-update-overlay--updating",
+        "region": "Fullscreen updating overlay with unified 192px loading visual and status copy"
+      },
+      {
+        "story": "web-business-service-worker-update-overlay--failed",
+        "region": "Fullscreen failed update alert with paused 192px visual and Retry action"
+      }
+    ],
+    "reason": "The authored stories mount the pure BusinessSchemaUpdateOverlay visual component in updating and failed states."
+  },
   "src/web/src/components/runtime/service-worker-registration.tsx": {
     "kind": "nonvisual",
     "examples": [],
-    "reason": "Registers the application service worker; no visible UI. The workbench uses its own explicitly scoped MSW worker instead."
+    "reason": "Registers the application service worker and lazily delegates overlay presentation to BusinessSchemaUpdateOverlay; the workbench uses its own explicitly scoped MSW worker instead."
   },
   "src/web/src/components/runtime/signup-tracker.tsx": {
     "kind": "nonvisual",
@@ -3768,19 +3782,29 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/user-bar/user-bar-pinned-dms-drawer.tsx": {
+  "src/web/src/components/community/shell/inbox/inbox-dock-trigger.tsx": {
     "kind": "composition",
     "examples": [
       {
-        "story": "web-business-user-bar-pinned-dms--desktop-expanded",
-        "region": "Expanded horizontal avatar dock attached above UserBar with grabber, unread dot, presence, and active ring"
+        "story": "web-business-inboxdockandrailunread--desktop-light-unread-home",
+        "region": "Unified Inbox dock trigger bar joined above UserBar with unread badge and pending question cue"
       },
       {
-        "story": "web-business-user-bar-pinned-dms--desktop-collapsed",
-        "region": "Collapsed centered grabber pill inset inside top of UserBar"
+        "story": "web-business-inboxdockandrailunread--desktop-light-inbox-pinned",
+        "region": "Open Inbox popover anchored above the unified Inbox dock showing the Pinned tab"
       }
     ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    "reason": "The authored story mounts InboxDockTrigger inside the real CommunityShellLayout + UserBar stack."
+  },
+  "src/web/src/components/community/shell/inbox/inbox-pinned-tab.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-inboxdockandrailunread--desktop-light-inbox-pinned",
+        "region": "Pinned DMs tab inside the open Inbox popover card"
+      }
+    ],
+    "reason": "The authored story mounts InboxPinnedTab directly through InboxPopover on the Pinned tab."
   },
   "src/web/src/components/community/shell/user-bar/user-bar-popover.tsx": {
     "kind": "composition",

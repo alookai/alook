@@ -124,10 +124,13 @@ export async function useInvite(
 
   // Consume capacity and create membership in one D1 batch. The INSERT itself
   // re-checks expiry/quota inside the write transaction, so two users racing
-  // for the last use cannot both join. The UPDATE is gated on this request's
-  // freshly-minted member id; a zero-row INSERT therefore cannot burn a use.
-  // Conversely, a UNIQUE membership failure aborts the batch and rolls the
-  // counter back, preserving the route's "Already a member" branch.
+  // for the last use cannot both join, and uses ON CONFLICT DO NOTHING so an
+  // already-present member (or concurrent same-user race) is a clean no-op
+  // instead of a SQLITE_CONSTRAINT_UNIQUE error. Both incrementUse and
+  // recordJoin are gated on this request's freshly-minted member id, so a
+  // zero-row INSERT cannot burn a use or record a funnel event. A final
+  // indexed checkExistingMember read in the same batch distinguishes
+  // `{ alreadyMember: true }` from `null` (expired/maxed/banned).
   const memberId = nanoid();
   const joinedAt = now;
   const ownerUserId = options?.ownerUserId;
@@ -180,6 +183,9 @@ export async function useInvite(
           ),
         ),
     )
+    .onConflictDoNothing({
+      target: [communityServerMember.serverId, communityServerMember.userId],
+    })
     .returning();
   const incrementUse = db
     .update(communityServerInvite)
@@ -203,12 +209,28 @@ export async function useInvite(
         now,
       })
     : null;
+  const checkExistingMember = db
+    .select({ id: communityServerMember.id })
+    .from(communityServerMember)
+    .where(
+      and(
+        eq(communityServerMember.serverId, invite.serverId),
+        eq(communityServerMember.userId, userId),
+      ),
+    )
+    .limit(1);
   const statements = recordJoin
-    ? [insertMember, incrementUse, recordJoin]
-    : [insertMember, incrementUse];
+    ? [insertMember, incrementUse, recordJoin, checkExistingMember]
+    : [insertMember, incrementUse, checkExistingMember];
   const batchResults = (await db.batch(statements as any)) as any[];
   const insertedMember = (batchResults[0] as Array<typeof communityServerMember.$inferSelect>)[0];
-  if (!insertedMember) return null;
+  if (!insertedMember) {
+    const existingRows = batchResults[statements.length - 1] as Array<{ id: string }> | undefined;
+    if (existingRows && existingRows.length > 0) {
+      return { alreadyMember: true as const };
+    }
+    return null;
+  }
 
   return {
     invite,
