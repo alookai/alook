@@ -7,13 +7,17 @@ import { openMigratedDatabase } from '../analyzer/analyze.mjs'
 import { loadCorrelatedExistsRatchet } from '../analyzer/correlated-exists.mjs'
 import {
   computeInputFingerprint,
+  computeInventorySourcesHash,
   isStrictPassingReport,
   materializeCachedOutput,
   readValidCacheHit,
+  readVerifiedInventoryHandoff,
+  resolveDependencyVersions,
   resolveSqliteCliVersion,
   writeCacheEntry,
+  writeInventoryHandoff,
 } from './cache.mjs'
-import { inventoryQueries } from './inventory.mjs'
+import { inventoryQueriesAsync } from './inventory.mjs'
 import { buildReport, markdownReport } from './report.mjs'
 import { verifyWorkspacePackages } from './workspace.mjs'
 
@@ -50,7 +54,22 @@ function buildChildEnv(config, { capture, inventoryFile, filterEnabled, bench, b
   }
 }
 
-export function runDbQueryCheck(config, cliArgs = process.argv.slice(2)) {
+async function loadOrScanInventory(config, { handoffFile, dependencyVersions, writeHandoff = false }) {
+  const sourcesHash = handoffFile
+    ? computeInventorySourcesHash(config, { includeFixtures: true, dependencyVersions })
+    : null
+  if (handoffFile && !writeHandoff) {
+    const cached = readVerifiedInventoryHandoff(handoffFile, sourcesHash)
+    if (cached) return cached
+  }
+  const inventory = await inventoryQueriesAsync(config, undefined, { includeFixtures: true })
+  if (handoffFile && writeHandoff) {
+    writeInventoryHandoff(handoffFile, { sourcesHash, inventory })
+  }
+  return inventory
+}
+
+export async function runDbQueryCheck(config, cliArgs = process.argv.slice(2)) {
   const { root } = config
   if (cliArgs.includes('--help')) {
     console.log(
@@ -73,15 +92,18 @@ export function runDbQueryCheck(config, cliArgs = process.argv.slice(2)) {
   const ratchetPath = config.ratchets.correlatedExistsPath ? resolve(root, config.ratchets.correlatedExistsPath) : null
   const env = {
     cacheDir: process.env.DB_QUERY_CHECK_CACHE_DIR?.trim() || '',
+    inventoryFile: process.env.DB_QUERY_CHECK_INVENTORY_FILE?.trim() || '',
     forceFull: process.env.DB_QUERY_CHECK_FORCE_FULL === '1',
     disableFilter: process.env.DB_QUERY_CHECK_DISABLE_FILTER === '1',
     workers: process.env.DB_QUERY_CHECK_WORKERS?.trim() || '',
     ...(config.hooks?.resolveEnv ? config.hooks.resolveEnv(process.env) : {}),
   }
+  const handoffFile = env.inventoryFile ? resolve(root, env.inventoryFile) : ''
 
   if (printInputHash) {
     const workspaceDependencies = verifyWorkspacePackages(root)
-    const inventory = inventoryQueries(config, undefined, { includeFixtures: true })
+    const dependencyVersions = resolveDependencyVersions(root, config.cache?.dependencyManifests ?? [])
+    const inventory = await loadOrScanInventory(config, { handoffFile, dependencyVersions, writeHandoff: Boolean(handoffFile) })
     const queryFiles = [...new Set(inventory.sites.map(site => site.file))].sort()
     config.hooks?.assertIncludedQueryFiles?.(queryFiles)
     const fixtureFiles = [...new Set(inventory.fixtureSites.map(site => site.file))].sort()
@@ -93,6 +115,7 @@ export function runDbQueryCheck(config, cliArgs = process.argv.slice(2)) {
       workspaceDependencies,
       sqliteVersion: readSqliteVersion(SqliteCtor),
       sqliteCliVersion: resolveSqliteCliVersion(),
+      dependencyVersions,
     })
     console.log(fingerprint.inputHash)
     return 0
@@ -100,7 +123,8 @@ export function runDbQueryCheck(config, cliArgs = process.argv.slice(2)) {
 
   if (runBench) {
     const workspaceDependencies = verifyWorkspacePackages(root)
-    const inventory = inventoryQueries(config, undefined, { includeFixtures: true })
+    const dependencyVersions = resolveDependencyVersions(root, config.cache?.dependencyManifests ?? [])
+    const inventory = await loadOrScanInventory(config, { handoffFile, dependencyVersions })
     const output = resolve(root, config.outputDir)
     const capture = mkdtempSync(join(tmpdir(), 'db-query-check-bench-'))
     mkdirSync(output, { recursive: true })
@@ -153,11 +177,12 @@ export function runDbQueryCheck(config, cliArgs = process.argv.slice(2)) {
     const workspaceDependencies = verifyWorkspacePackages(root)
     const selfTests = discoverSelfTests(root, config.selfTestDirs)
     if (selfTests.length > 0) {
-      const selfTestArgs = ['--test', '--test-concurrency=1', ...(isCi ? ['--test-reporter=dot'] : []), ...selfTests]
+      const selfTestArgs = ['--test', ...(isCi ? ['--test-reporter=dot'] : []), ...selfTests]
       const checks = spawnSync(process.execPath, selfTestArgs, { cwd: root, stdio: 'inherit' })
       if (checks.error || checks.status !== 0) throw new Error('DB query checker self-tests failed', { cause: checks.error })
     }
-    const inventory = inventoryQueries(config, undefined, { includeFixtures: true })
+    const dependencyVersions = resolveDependencyVersions(root, config.cache?.dependencyManifests ?? [])
+    const inventory = await loadOrScanInventory(config, { handoffFile, dependencyVersions })
     const queryFiles = [...new Set(inventory.sites.map(site => site.file))].sort()
     config.hooks?.assertIncludedQueryFiles?.(queryFiles)
     const fixtureFiles = [...new Set(inventory.fixtureSites.map(site => site.file))].sort()
@@ -169,6 +194,7 @@ export function runDbQueryCheck(config, cliArgs = process.argv.slice(2)) {
       workspaceDependencies,
       sqliteVersion: readSqliteVersion(SqliteCtor),
       sqliteCliVersion: resolveSqliteCliVersion(),
+      dependencyVersions,
     })
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
     const cacheDir = env.cacheDir ? resolve(root, env.cacheDir) : ''

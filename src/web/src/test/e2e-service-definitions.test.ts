@@ -16,7 +16,9 @@ import {
   waitForServicesReady,
   wranglerLogEnvironment,
 } from "./e2e-ui/_setup/services"
-import { MACHINE_WS_URL, requiredE2EZones, resolveMachineWsUrl, resolveWsUrl, WEB_URL, WS_URL } from "./e2e-ui/_setup/paths"
+import { MACHINE_WS_URL, parsePortOffset, requiredE2EZones, resolveMachineWsUrl, resolveWsUrl, WEB_URL, WS_URL } from "./e2e-ui/_setup/paths"
+import { restorePreseededAuth } from "./e2e-ui/_setup/auth"
+import { USER_KEYS } from "./e2e-ui/_setup/users"
 
 const temporaryRoots: string[] = []
 
@@ -254,5 +256,45 @@ describe("UI E2E service definitions", () => {
     })
 
     expect(observedTimeouts).toEqual([undefined, undefined, undefined])
+  })
+
+  it("propagates positive port offsets to dev:zones:worker and validates pre-seeded storageState auth", () => {
+    expect(parsePortOffset(undefined)).toBe(0)
+    expect(parsePortOffset("100")).toBe(100)
+    expect(() => parsePortOffset("-1")).toThrow("Invalid E2E port offset")
+    const offsetDefs = serviceDefinitions(true, ["web", "api"], 100)
+    expect(offsetDefs[0]!.args).toContain("--port-offset")
+    expect(offsetDefs[0]!.args).toContain("100")
+
+    const cookies = [{
+      name: "better-auth.session_token",
+      value: "tok123",
+      domain: "localhost",
+      path: "/",
+      expires: -1,
+      httpOnly: true,
+      secure: false,
+      sameSite: "Lax",
+    }]
+
+    const root = mkdtempSync(resolve(tmpdir(), "alook-preseeded-auth-"))
+    temporaryRoots.push(root)
+    const preseededDir = resolve(root, "preseeded")
+    const authDir = resolve(root, "auth")
+    mkdirSync(preseededDir, { recursive: true })
+    const users = Object.fromEntries(
+      USER_KEYS.map((key) => {
+        const statePath = resolve(preseededDir, `${key}.json`)
+        writeFileSync(statePath, JSON.stringify({ cookies, origins: [] }))
+        return [key, { key, email: `e2e-${key}-preseeded@alook.test`, name: `e2e-${key}`, userId: `u_${key}`, storageState: statePath }]
+      }),
+    )
+    writeFileSync(resolve(preseededDir, "manifest.json"), JSON.stringify({ stamp: "preseeded", users }))
+
+    const restored = restorePreseededAuth(preseededDir, authDir)
+    expect(restored?.stamp).toBe("preseeded")
+    for (const key of USER_KEYS) {
+      expect(restored?.users[key].storageState).toBe(resolve(authDir, `${key}.json`))
+    }
   })
 })

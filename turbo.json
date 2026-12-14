@@ -29,7 +29,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/vitest.shared.mts",
-        "$TURBO_ROOT$/vitest.config.mts"
+        "$TURBO_ROOT$/vitest.config.mts",
+        "$TURBO_ROOT$/scripts/ci/vitest-isolate-cleanup.mjs"
       ],
       "outputs": []
     },
@@ -177,6 +178,7 @@
         "app-store-capture/**",
         "$TURBO_ROOT$/vitest.shared.mts",
         "$TURBO_ROOT$/vitest.config.mts",
+        "$TURBO_ROOT$/scripts/ci/vitest-isolate-cleanup.mjs",
         "$TURBO_ROOT$/assets/**",
         "$TURBO_ROOT$/README.md",
         "$TURBO_ROOT$/src/desktop/src-tauri/{tauri.conf.json,Cargo.toml}",

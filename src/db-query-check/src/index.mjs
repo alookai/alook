@@ -23,7 +23,7 @@ export {
   replacePositionalPlaceholders,
 } from './scaling-probe.mjs'
 
-export { inventoryQueries, sourceFrames } from './harness/inventory.mjs'
+export { inventoryQueries, inventoryQueriesAsync, sourceFrames } from './harness/inventory.mjs'
 export { compileSourceDrizzle } from './harness/source-compile.mjs'
 export { sourceHook, instrumentModule, registerQuerySource, querySource } from './harness/source-context.mjs'
 export { createCapture, instrumentDatabase, prepareBatchStatement } from './harness/capture.mjs'
@@ -35,12 +35,15 @@ export {
   collectBackendTestFiles,
   collectCheckerFiles,
   computeInputFingerprint,
+  computeInventorySourcesHash,
   fingerprintMatchesReport,
   isStrictPassingReport,
   materializeCachedOutput,
   readValidCacheHit,
+  readVerifiedInventoryHandoff,
   resolveDependencyVersions,
   writeCacheEntry,
+  writeInventoryHandoff,
 } from './harness/cache.mjs'
 export { buildReport, markdownReport } from './harness/report.mjs'
 export { discoverSelfTests, runDbQueryCheck } from './harness/runner.mjs'

@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -122,18 +122,16 @@ export function collectLocalChanges({ root = ROOT, base, stagedOnly = false } = 
   }
 }
 
-export function localCheckCommands(plan, { fast = false, changes = [], root = ROOT } = {}) {
+export function localCheckWaves(plan, { fast = false, changes = [], root = ROOT } = {}) {
+  const turboCmd = (tasks) => (tasks.length ? ["node", "scripts/ci/runners/run-turbo.mjs", "run", ...tasks] : null)
   if (fast) {
-    const commands = []
-    const turbo = (tasks) => {
-      if (tasks.length) commands.push(["node", "scripts/ci/runners/run-turbo.mjs", "run", ...tasks])
-    }
+    const wave1 = []
     const lintCommands = changedLintCommands(changes, { root })
     const testCommands = colocatedTestCommands(changes, { root })
     if (plan.full) {
       const changedPaths = changes.map((c) => (typeof c === "string" ? c : c?.path)).filter(Boolean)
       if (changedPaths.some((file) => TSCONFIG_FILE_RE.test(file))) {
-        commands.push(["pnpm", "typecheck"])
+        wave1.push(["pnpm", "typecheck"])
       } else {
         const sortedPackages = [...loadScopeManifest().packages]
           .filter((pkg) => pkg.static)
@@ -144,55 +142,98 @@ export function localCheckCommands(plan, { fast = false, changes = [], root = RO
             .filter(Boolean)
             .map((pkg) => `${pkg.name}#typecheck`),
         )].sort()
-        turbo(touchedTypechecks)
+        const cmd = turboCmd(touchedTypechecks)
+        if (cmd) wave1.push(cmd)
       }
-      commands.push(...lintCommands, ...testCommands)
-      return commands
+      wave1.push(...lintCommands, ...testCommands)
+      return wave1.length ? [wave1] : []
     }
-    turbo(plan.suites.static_tasks.filter((task) => task.split("#")[1].startsWith("typecheck")))
-    commands.push(...lintCommands)
+    const typecheckCmd = turboCmd(plan.suites.static_tasks.filter((task) => task.split("#")[1].startsWith("typecheck")))
+    const parallel = [...(typecheckCmd ? [typecheckCmd] : []), ...lintCommands, ...testCommands]
     if (testCommands.length) {
-      turbo(plan.suites.unit_build_tasks)
-      commands.push(...testCommands)
+      const buildCmd = turboCmd(plan.suites.unit_build_tasks)
+      if (buildCmd) return [[buildCmd], parallel]
     }
-    return commands
+    return parallel.length ? [parallel] : []
   }
-  if (plan.full) return ["typecheck", "lint", "test", "typegrep:ws", "typegrep:agent-driver", "knip"]
-    .map((script) => ["pnpm", script])
-  const commands = []
-  const turbo = (tasks) => {
-    if (tasks.length) commands.push(["node", "scripts/ci/runners/run-turbo.mjs", "run", ...tasks])
+  if (plan.full) {
+    return [
+      [["pnpm", "typecheck"]],
+      [["pnpm", "lint"]],
+      [["pnpm", "test"]],
+      [["pnpm", "typegrep:ws"], ["pnpm", "typegrep:agent-driver"], ["pnpm", "knip"]],
+    ]
   }
-  turbo(plan.suites.static_tasks.filter((task) => task.split("#")[1].startsWith("typecheck")))
-  turbo(plan.suites.static_tasks.filter((task) => task.split("#")[1].startsWith("lint")))
-  turbo(plan.suites.unit_build_tasks)
+  const waves = []
+  const buildCmd = turboCmd(plan.suites.unit_build_tasks)
+  if (buildCmd) waves.push([buildCmd])
+  const parallel = []
+  const staticAndKnip = [
+    ...plan.suites.static_tasks.filter((task) => task.split("#")[1].startsWith("typecheck")),
+    ...plan.suites.static_tasks.filter((task) => task.split("#")[1].startsWith("lint")),
+    ...plan.suites.knip_tasks,
+  ]
+  const staticCmd = turboCmd(staticAndKnip)
+  if (staticCmd) parallel.push(staticCmd)
   if (plan.suites.unit_tasks.length || plan.suites.ci_contracts?.length) {
-    commands.push(["node", "scripts/ci/runners/run-unit-tests.mjs", "--plan", ".ci/local-execution-plan.json"])
+    parallel.push(["node", "scripts/ci/runners/run-unit-tests.mjs", "--plan", ".ci/local-execution-plan.json"])
   }
   if (plan.suites.static.some((name) => ["@alook/web", "@alook/api", "@alook/shared", "@alook/ws-do"].includes(name))) {
-    commands.push(["pnpm", "typegrep:ws"])
+    parallel.push(["pnpm", "typegrep:ws"])
   }
   if (plan.suites.static.some((name) => ["@alook/agent-driver", "@alook/daemon"].includes(name))) {
-    commands.push(["pnpm", "typegrep:agent-driver"])
+    parallel.push(["pnpm", "typegrep:agent-driver"])
   }
-  turbo(plan.suites.knip_tasks)
-  return commands
+  if (parallel.length) waves.push(parallel)
+  return waves
 }
 
-export function runLocalChecks(plan, { root = ROOT, execute = spawnSync, fast = false, changes = [] } = {}) {
+export function localCheckCommands(plan, options = {}) {
+  return localCheckWaves(plan, options).flat()
+}
+
+function spawnCommandAsync(command, args, options) {
+  return new Promise((resolvePromise) => {
+    const child = spawn(command, args, options)
+    child.once("error", (error) => resolvePromise({ error, status: null, signal: null }))
+    child.once("close", (status, signal) => resolvePromise({ error: undefined, status, signal }))
+  })
+}
+
+export function runLocalChecks(plan, { root = ROOT, execute, executeAsync, fast = false, changes = [] } = {}) {
   if (!fast && !plan.full && (plan.suites.unit_tasks.length || plan.suites.ci_contracts?.length)) {
     const file = resolve(root, ".ci/local-execution-plan.json")
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, stablePlanJson(plan) + "\n")
   }
-  for (const [command, ...args] of localCheckCommands(plan, { fast, changes, root })) {
-    const result = execute(command, args, { cwd: root, stdio: "inherit", shell: process.platform === "win32" })
-    if (result.error) throw result.error
-    if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed (${result.signal || result.status})`)
+  const waves = localCheckWaves(plan, { fast, changes, root })
+  const spawnOptions = { cwd: root, stdio: "inherit", shell: process.platform === "win32" }
+  if (execute) {
+    for (const [command, ...args] of waves.flat()) {
+      const result = execute(command, args, spawnOptions)
+      if (result.error) throw result.error
+      if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed (${result.signal || result.status})`)
+    }
+    return
   }
+  const runAsync = executeAsync ?? spawnCommandAsync
+  return (async () => {
+    for (const wave of waves) {
+      const results = await Promise.all(
+        wave.map(async ([command, ...args]) => ({
+          label: `${command} ${args.join(" ")}`,
+          result: await runAsync(command, args, spawnOptions),
+        })),
+      )
+      for (const { label, result } of results) {
+        if (result.error) throw result.error
+        if (result.status !== 0) throw new Error(`${label} failed (${result.signal || result.status})`)
+      }
+    }
+  })()
 }
 
-export function runCli(argv = process.argv.slice(2)) {
+export async function runCli(argv = process.argv.slice(2)) {
   let base
   let forceFull = false
   let fast = process.env.ALOOK_CHECK_FAST === "1"
@@ -223,9 +264,18 @@ export function runCli(argv = process.argv.slice(2)) {
   if (plan.fallback_reason) {
     process.stderr.write(`[check-local] fallback reason: ${plan.fallback_reason}\n`)
   }
-  if (planOnly) process.stdout.write(`${JSON.stringify({ plan, commands: localCheckCommands(plan, { fast, changes }) }, null, 2)}\n`)
-  else runLocalChecks(plan, { fast, changes })
+  if (planOnly) {
+    const waves = localCheckWaves(plan, { fast, changes })
+    process.stdout.write(`${JSON.stringify({ plan, commands: waves.flat(), waves }, null, 2)}\n`)
+  } else {
+    await runLocalChecks(plan, { fast, changes })
+  }
   return plan
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) runCli()
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  runCli().catch((error) => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
+    process.exitCode = 1
+  })
+}

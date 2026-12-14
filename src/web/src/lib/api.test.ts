@@ -13,10 +13,7 @@ async function currentReply(status: number, body: unknown): Promise<Response> {
 }
 
 // Mock window globals needed by apiFetch
-Object.defineProperty(globalThis, "document", {
-  value: { cookie: "" },
-  writable: true,
-});
+vi.stubGlobal("document", { cookie: "" });
 
 // We need to mock fetch globally
 const mockFetch = vi.fn();
@@ -24,15 +21,12 @@ vi.stubGlobal("fetch", mockFetch);
 const locationAssignMock = vi.fn();
 
 // Prevent 401 redirect from blowing up
-Object.defineProperty(globalThis, "window", {
-  value: {
-    ...(globalThis.window || {}),
-    location: {
-      origin: "https://alook.test",
-      assign: locationAssignMock,
-    },
+vi.stubGlobal("window", {
+  ...(globalThis.window || {}),
+  location: {
+    origin: "https://alook.test",
+    assign: locationAssignMock,
   },
-  writable: true,
 });
 
 beforeEach(() => {

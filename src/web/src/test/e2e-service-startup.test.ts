@@ -16,6 +16,9 @@ vi.mock("./e2e-ui/_setup/paths", async (importOriginal) => {
   return {
     REPO_ROOT: transport.root,
     requiredE2EZones,
+    PORT_OFFSET: 0,
+    STATE_DIR: path.resolve(transport.root, "src/web/.wrangler/state"),
+    STATE_BACKUP_DIR: path.resolve(transport.root, "src/web/.wrangler/state.e2e-backup"),
     SERVICE_LOG_DIR: path.resolve(transport.root, "logs"),
     SERVICE_STATE_PATH: path.resolve(transport.root, "state.json"),
     resolveWsUrl: () => { throw new Error("Native startup must not resolve a split WS health URL") },

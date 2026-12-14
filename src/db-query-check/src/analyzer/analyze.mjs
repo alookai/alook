@@ -165,14 +165,59 @@ export function boundedIndexWork(bytecode, rootpage, params, seek) {
   return limits.length ? Math.max(...limits) : undefined
 }
 
-function unscopedSearches(db, sql, plan, schema, bytecode, params, roots, options = {}) {
+const dbSchemaCache = new WeakMap()
+
+function getDbSchemaSnapshot(db) {
+  const schemaVersion = db.pragma('schema_version', { simple: true })
+  const cached = dbSchemaCache.get(db)
+  if (cached && cached.schemaVersion === schemaVersion) return cached
+  const version = db.prepare('SELECT sqlite_version() AS version').get().version
+  const schema = db.prepare("SELECT type, name, tbl_name, rootpage, sql FROM sqlite_schema WHERE rootpage > 0 AND tbl_name NOT LIKE 'sqlite_%'").all()
+  const roots = new Map(schema.map(row => [row.rootpage, row]))
+  const indexByName = new Map(schema.filter(item => item.type === 'index').map(item => [item.name, item]))
+  const virtualTables = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND upper(sql) LIKE 'CREATE VIRTUAL TABLE%'").all()
+  const snapshot = {
+    schemaVersion,
+    version,
+    schema,
+    roots,
+    indexByName,
+    virtualTables,
+    virtualTablePointers: null,
+    fkListByTable: new Map(),
+  }
+  dbSchemaCache.set(db, snapshot)
+  return snapshot
+}
+
+function getVirtualTablePointers(db, snapshot) {
+  if (snapshot.virtualTablePointers) return snapshot.virtualTablePointers
+  const pointers = snapshot.virtualTables.map(({ name }) => {
+    const quoted = `"${name.replaceAll('"', '""')}"`
+    return {
+      name,
+      pointers: new Set(db.prepare(`EXPLAIN SELECT * FROM ${quoted} LIMIT 1`).all().filter(row => row.opcode === 'VOpen').map(row => row.p4)),
+    }
+  })
+  snapshot.virtualTablePointers = pointers
+  return pointers
+}
+
+function unscopedSearches(db, sql, plan, schema, bytecode, params, roots, options = {}, snapshot = null) {
   const quote = value => `"${value.replaceAll('"', '""')}"`
   const tenantRoots = new Set(options.tenantRootTables ?? ['user'])
+  const fkCache = snapshot?.fkListByTable
+  const getForeignKeys = table => {
+    if (fkCache?.has(table)) return fkCache.get(table)
+    const rows = db.prepare(`PRAGMA foreign_key_list(${quote(table)})`).all()
+    fkCache?.set(table, rows)
+    return rows
+  }
   function tenantOwned(table, seen = new Set()) {
     if (tenantRoots.has(table)) return true
     if (seen.has(table)) return false
     seen.add(table)
-    return db.prepare(`PRAGMA foreign_key_list(${quote(table)})`).all().some(fk => tenantOwned(fk.table, seen))
+    return getForeignKeys(table).some(fk => tenantOwned(fk.table, seen))
   }
   const lowCardinality = options.isLowCardinalityColumn ?? defaultLowCardinalityColumn
   const orderedStreamColumn = options.isOrderedStreamColumn ?? defaultOrderedStreamColumn
@@ -195,7 +240,7 @@ function unscopedSearches(db, sql, plan, schema, bytecode, params, roots, option
   const risks = plan.flatMap(row => {
     const match = /\bSEARCH .*? USING (?:COVERING )?INDEX (\S+) \(([^()]*)\)/.exec(row.detail)
     if (!match) return []
-    const source = schema.find(item => item.type === 'index' && item.name === match[1])
+    const source = snapshot ? snapshot.indexByName.get(match[1]) : schema.find(item => item.type === 'index' && item.name === match[1])
     if (!source) return []
     const constraints = match[2].split(' AND ').map(term => {
       const field = /^([a-zA-Z_][a-zA-Z_0-9]*)([=<>])/.exec(term)
@@ -256,7 +301,8 @@ export function analyzeQuery(
   options = {},
 ) {
   const expectedVersion = options.expectedSqliteVersion ?? DEFAULT_EXPECTED_SQLITE_VERSION
-  const version = db.prepare('SELECT sqlite_version() AS version').get().version
+  const snapshot = getDbSchemaSnapshot(db)
+  const { version, schema, roots } = snapshot
   if (expectedVersion && version !== expectedVersion) {
     return {
       sql: normalizedSql(sql),
@@ -268,20 +314,15 @@ export function analyzeQuery(
       error: `SQLite ${version} needs checker compatibility validation (validated: ${expectedVersion})`,
     }
   }
-  const schema = db.prepare("SELECT type, name, tbl_name, rootpage, sql FROM sqlite_schema WHERE rootpage > 0 AND tbl_name NOT LIKE 'sqlite_%'").all()
-  const roots = new Map(schema.map(row => [row.rootpage, row]))
   const result = { sql: normalizedSql(sql), bindShape: bindShape(params), plan: [], scans: [], unscopedSearches: [], correlatedExistsRisks: [] }
   try {
     result.plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params)
     const bytecode = db.prepare(`EXPLAIN ${sql}`).all(...params)
-    const virtualTables = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND upper(sql) LIKE 'CREATE VIRTUAL TABLE%'").all()
-    for (const { name } of virtualTables) {
-      const quoted = `"${name.replaceAll('"', '""')}"`
-      const pointers = db.prepare(`EXPLAIN SELECT * FROM ${quoted} LIMIT 1`).all().filter(row => row.opcode === 'VOpen').map(row => row.p4)
-      if (bytecode.some(row => row.opcode === 'VOpen' && pointers.includes(row.p4))) throw new Error(`Persisted virtual table ${name} requires explicit index-bound analysis`)
+    for (const { name, pointers } of getVirtualTablePointers(db, snapshot)) {
+      if (bytecode.some(row => row.opcode === 'VOpen' && pointers.has(row.p4))) throw new Error(`Persisted virtual table ${name} requires explicit index-bound analysis`)
     }
     if (haltsBeforeRowAccess(bytecode)) return { ...result, noAccessProof: 'constant guard halts before business row access' }
-    const prefixes = unscopedSearches(db, sql, result.plan, schema, bytecode, params, roots, options)
+    const prefixes = unscopedSearches(db, sql, result.plan, schema, bytecode, params, roots, options, snapshot)
     result.unscopedSearches = prefixes.risks
     if (prefixes.bounded.length) result.boundedSearches = prefixes.bounded
     result.correlatedExistsRisks = correlatedExistsInScanRisks(db, bytecode, roots, result.plan, params, {

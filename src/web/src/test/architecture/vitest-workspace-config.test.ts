@@ -22,9 +22,14 @@ describe("service test project ownership", () => {
       workersByGroup.get(project.group)!.add(project.maxWorkers)
     }
     for (const workers of workersByGroup.values()) expect(workers.size).toBe(1)
-    expect(projects.find(project => project.name === "daemon-node")?.maxWorkers).toBe(1)
+    expect(projects.find(project => project.name === "daemon-node")?.maxWorkers).toBeGreaterThanOrEqual(1)
+    expect(projects.find(project => project.name === "daemon-node")?.group).toBe(1)
+    expect(projects.find(project => project.name === "daemon-pack")?.group).toBe(2)
     expect(new Set(files.map(file => file.file)).size).toBe(files.length)
     expect(files).toEqual(expect.arrayContaining([
+      { project: "daemon-pack", file: "src/daemon/src/version.packed.test.ts" },
+      { project: "daemon-pack", file: "src/daemon/src/agent-driver-bundle.packed.test.ts" },
+      { project: "daemon-pack", file: "src/daemon/src/cli/daemon-self-update.real.test.ts" },
       { project: "web-node", file: "src/web/src/components/community/bots/bot-list-facade.contract.test.ts" },
       { project: "web-dom", file: "src/web/src/components/community/bots/bot-list-card.dom.test.ts" },
       { project: "web-contracts", file: "src/web/src/test/architecture/community-read-state-writer-contract.test.ts" },

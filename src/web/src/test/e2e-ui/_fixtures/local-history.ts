@@ -5,7 +5,7 @@ import { getPlatformProxy } from "wrangler"
 import type { CaseResources } from "./case-fixture"
 import { createDb } from "../../../../../shared/src/db/index"
 import { fillHistoricalProfile, type HistoricalActor, type HistoricalRow } from "./historical-profile"
-import { REPO_ROOT, SERVICE_STATE_PATH, WEB_URL } from "../_setup/paths"
+import { REPO_ROOT, SERVICE_STATE_PATH, STATE_DIR, WEB_URL } from "../_setup/paths"
 import { readLifecycleState } from "../_setup/service-lifecycle"
 
 export async function seedLocalHistory(input: {
@@ -20,7 +20,7 @@ export async function seedLocalHistory(input: {
 }) {
   const state = readLifecycleState(SERVICE_STATE_PATH)
   const web = new URL(WEB_URL)
-  const persistence = resolve(REPO_ROOT, "src/web/.wrangler/state/v3")
+  const persistence = resolve(STATE_DIR, "v3")
   const configPath = resolve(REPO_ROOT, "src/web/wrangler.toml")
   if (!["localhost", "127.0.0.1"].includes(web.hostname) || state?.status !== "healthy"
     || !state.services.some(service => service.name === "web-zones" && service.healthUrl === `${web.origin}/api/health`)

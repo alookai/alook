@@ -13,6 +13,10 @@ import { getLastWorkThreadId, lastWorkThreadKey, setLastWorkThreadId } from "./n
 describe("account-local-storage", () => {
   let backing: Map<string, string>
 
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   beforeEach(() => {
     vi.useFakeTimers()
     backing = new Map()

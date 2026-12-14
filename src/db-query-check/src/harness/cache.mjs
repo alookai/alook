@@ -2,9 +2,9 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { walkMatchingFiles } from '../config.mjs'
-import { productionFile } from './inventory.mjs'
+import { backendFiles, productionFile } from './inventory.mjs'
 
 export const CACHE_SCHEMA_VERSION = 'v1'
 
@@ -251,4 +251,103 @@ export function materializeCachedOutput(hit, { head, command, workspaceDependenc
   const banner = `> Cache hit: skipped full Vitest execution (input hash \`${fingerprint.inputHash}\`, cached from \`${cachedFromHead ?? 'unknown'}\`; workspace dependencies, checker self-tests, source inventory, and excluded-path guard were verified live).\n\n`
   const markdown = hit.markdown.startsWith('> Cache hit:') ? hit.markdown : `${banner}${hit.markdown}`
   return { report, markdown }
+}
+
+export const INVENTORY_HANDOFF_SCHEMA_VERSION = 1
+
+function collectTsconfigChain(root, relTsconfig, out, seen = new Set()) {
+  const abs = resolve(root, relTsconfig)
+  if (seen.has(abs) || !existsSync(abs)) return
+  seen.add(abs)
+  out.push(relative(root, abs).replaceAll('\\', '/'))
+  try {
+    const parsed = JSON.parse(readFileSync(abs, 'utf8'))
+    const rawExtends = parsed?.extends
+    const extendsList = Array.isArray(rawExtends) ? rawExtends : typeof rawExtends === 'string' ? [rawExtends] : []
+    for (const ext of extendsList) {
+      if (!ext.startsWith('.')) continue
+      const base = resolve(dirname(abs), ext)
+      const target = existsSync(base) ? base : existsSync(`${base}.json`) ? `${base}.json` : null
+      if (target) collectTsconfigChain(root, relative(root, target), out, seen)
+    }
+  } catch {
+    // Unparseable JSONC tsconfig still hashed as a raw file above.
+  }
+}
+
+function collectAmbientDtsFiles(root, projectDir, out) {
+  out.push(...walkMatchingFiles(root, projectDir, (_rel, name) => name.endsWith('.d.ts')))
+}
+
+function hashInventoryPayload(sourcesHash, inventory) {
+  return createHash('sha256')
+    .update(JSON.stringify({ schemaVersion: INVENTORY_HANDOFF_SCHEMA_VERSION, sourcesHash, inventory }))
+    .digest('hex')
+}
+
+export function computeInventorySourcesHash(config, { includeFixtures = true, dependencyVersions } = {}) {
+  const { root, inventory: invConfig } = config
+  const scannedRelFiles = backendFiles(config, includeFixtures)
+    .map(file => relative(root, file).replaceAll('\\', '/'))
+  const projects = new Set(scannedRelFiles.map(relPath => invConfig.resolveTsProject(relPath)))
+  const extraFiles = []
+  const seenTsconfigs = new Set()
+  for (const project of projects) {
+    collectTsconfigChain(root, `${project}/tsconfig.json`, extraFiles, seenTsconfigs)
+    collectAmbientDtsFiles(root, project, extraFiles)
+  }
+  collectTsconfigChain(root, 'tsconfig.json', extraFiles, seenTsconfigs)
+  for (const workerTypePath of [invConfig.workerTypePaths?.generated, invConfig.workerTypePaths?.workersTypes]) {
+    if (workerTypePath && existsSync(resolve(root, workerTypePath))) extraFiles.push(workerTypePath)
+  }
+  const checkerFiles = collectCheckerFiles(root, config.cache)
+  const deps = dependencyVersions ?? resolveDependencyVersions(root, config.cache?.dependencyManifests ?? [])
+  const sortedDeps = Object.fromEntries(Object.keys(deps).sort().map(key => [key, deps[key]]))
+  return createHash('sha256')
+    .update(JSON.stringify({
+      schemaVersion: INVENTORY_HANDOFF_SCHEMA_VERSION,
+      includeFixtures,
+      filesSha256: hashFiles(root, [...new Set([...scannedRelFiles, ...extraFiles, ...checkerFiles])]),
+      dependencyVersions: sortedDeps,
+    }))
+    .digest('hex')
+}
+
+export function writeInventoryHandoff(filePath, { sourcesHash, inventory }) {
+  if (!filePath) return false
+  mkdirSync(dirname(filePath), { recursive: true })
+  const inventorySha256 = hashInventoryPayload(sourcesHash, inventory)
+  writeFileSync(
+    filePath,
+    JSON.stringify({ schemaVersion: INVENTORY_HANDOFF_SCHEMA_VERSION, sourcesHash, inventorySha256, inventory }),
+    { mode: 0o600 },
+  )
+  return true
+}
+
+export function readVerifiedInventoryHandoff(filePath, expectedSourcesHash) {
+  if (!filePath || !existsSync(filePath)) return null
+  let parsed
+  try {
+    parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+  } catch {
+    return null
+  }
+  const inv = parsed?.inventory
+  if (
+    parsed?.schemaVersion !== INVENTORY_HANDOFF_SCHEMA_VERSION
+    || parsed?.sourcesHash !== expectedSourcesHash
+    || typeof parsed?.inventorySha256 !== 'string'
+    || !inv
+    || typeof inv !== 'object'
+    || typeof inv.filesScanned !== 'number'
+    || !Array.isArray(inv.sites)
+    || !Array.isArray(inv.fixtureSites)
+    || !Array.isArray(inv.sourceStatements)
+    || !Array.isArray(inv.sourceDrizzlePlans)
+    || parsed.inventorySha256 !== hashInventoryPayload(expectedSourcesHash, inv)
+  ) {
+    return null
+  }
+  return inv
 }

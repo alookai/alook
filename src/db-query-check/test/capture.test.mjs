@@ -14,6 +14,7 @@ import {
   instrumentDatabase,
   instrumentModule,
   inventoryQueries,
+  inventoryQueriesAsync,
   loadSqlite,
   prepareBatchStatement,
   querySource,
@@ -833,4 +834,53 @@ test('native insert-select retains both typed positions and leaves unused builde
   const failedMatch = buildReport(db, inventory, mismatchDirectory, 0)
   assert.deepEqual(failedMatch.observations.map(query => query.sites), [[unused.key]])
   assert.equal(failedMatch.inventory.find(site => site.key === unusedInsert.key).observed, false)
+})
+
+test('inventoryQueriesAsync matches synchronous inventoryQueries across multiple TS projects', async t => {
+  const { root, config } = makeSyntheticWorkspace(t)
+  writeFile(root, 'packages/core/src/db/queries/core-q.ts', `
+    import type { Database } from '..';
+    export function coreRead(db: Database) { return db.select().from({} as never); }
+  `)
+  writeFile(root, 'packages/app/src/worker-q.ts', `
+    import type { D1Database } from '@cloudflare/workers-types';
+    export function workerRead(db: D1Database) { return db.prepare('SELECT 1'); }
+  `)
+  writeFile(root, 'packages/core/test/fixture-q.test.ts', `
+    import type Sqlite from 'better-sqlite3';
+    export function fix(db: Sqlite.Database) { return db.prepare('SELECT 1'); }
+  `)
+  const syncResult = inventoryQueries(config, undefined, { includeFixtures: true })
+  const asyncResult = await inventoryQueriesAsync(config, undefined, { includeFixtures: true, concurrency: 2 })
+  assert.deepEqual(asyncResult, syncResult)
+  assert.equal(asyncResult.sites.length, 2)
+  assert.equal(asyncResult.fixtureSites.length, 1)
+})
+
+test('buildReport deduplicates equivalent binding cases in O(1) while preserving counts and order', t => {
+  const db = new Sqlite(':memory:')
+  db.exec('CREATE TABLE item(id TEXT PRIMARY KEY)')
+  const directory = mkdtempSync(join(tmpdir(), 'db-binding-cases-'))
+  t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }) })
+  const file = 'packages/core/src/db/queries/binding.ts'
+  const inventory = {
+    filesScanned: 1,
+    sites: [
+      { key: 's1', file, line: 10, endLine: 10 },
+      { key: 's2', file, line: 20, endLine: 20 },
+    ],
+  }
+  const records = [
+    { sql: 'SELECT * FROM item WHERE id = ?', params: ['a'], siteKey: 's1', frames: [{ file, line: 10, column: 1 }] },
+    { sql: 'SELECT * FROM item WHERE id = ?', params: ['b'], siteKey: 's1', frames: [{ file, line: 10, column: 1 }] },
+    { sql: 'SELECT * FROM item WHERE id = ?', params: ['c'], siteKey: 's2', frames: [{ file, line: 20, column: 1 }] },
+    { sql: 'SELECT * FROM item WHERE id = ?', params: ['d'], siteKey: 's1', frames: [{ file, line: 10, column: 1 }] },
+  ]
+  writeFileSync(join(directory, 'capture.json'), JSON.stringify({ records }))
+  const report = buildReport(db, inventory, directory, 0)
+  assert.equal(report.observations.length, 2)
+  assert.deepEqual(report.observations.map(o => [o.sites, o.bindingCases]), [
+    [['s1'], 3],
+    [['s2'], 1],
+  ])
 })

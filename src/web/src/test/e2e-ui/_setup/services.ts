@@ -4,7 +4,7 @@ import { createHash } from "node:crypto"
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs"
 import { dirname, resolve } from "path"
 import { assertPublicStaticWriteSeparation, canonicalPhasePath, readPhaseFile, readPublicStaticManifest } from "../../../../scripts/dev-zone-processes.mjs"
-import { API_URL, AUTH_DIR, QUEUE_URL, REPO_ROOT, requiredE2EZones, resolveWsUrl, SERVICE_LOG_DIR, SERVICE_STATE_PATH, SINGLE_RUNTIME, WEB_URL } from "./paths"
+import { API_URL, AUTH_DIR, PORT_OFFSET, QUEUE_URL, REPO_ROOT, requiredE2EZones, resolveWsUrl, SERVICE_LOG_DIR, SERVICE_STATE_PATH, SINGLE_RUNTIME, STATE_BACKUP_DIR as PATH_STATE_BACKUP_DIR, STATE_DIR as PATH_STATE_DIR, WEB_URL } from "./paths"
 import {
   addServiceProcess,
   applyHealthProbe,
@@ -179,13 +179,14 @@ export function readinessExitMessage(
 
 export { SINGLE_RUNTIME } from "./paths"
 
-const STATE_DIR = resolve(REPO_ROOT, "src/web/.wrangler/state")
-const STATE_BACKUP_DIR = resolve(REPO_ROOT, "src/web/.wrangler/state.e2e-backup")
+const EFFECTIVE_PORT_OFFSET = PORT_OFFSET ?? 0
+const STATE_DIR = PATH_STATE_DIR ?? resolve(REPO_ROOT, "src/web/.wrangler/state")
+const STATE_BACKUP_DIR = PATH_STATE_BACKUP_DIR ?? `${STATE_DIR}.e2e-backup`
 
 function backupState(): void {
   const state = readLifecycleState(SERVICE_STATE_PATH)
   if (!state) throw new Error("service lifecycle state was not initialized")
-  if (process.env.CI) return
+  if (process.env.CI || process.env.ALOOK_E2E_PREBUILT_DB === "1") return
   if (lstatSync(STATE_BACKUP_DIR, { throwIfNoEntry: false })) throw new Error(`unresolved E2E state backup: ${STATE_BACKUP_DIR}`)
   if (state.restorePending) throw new Error("E2E state restoration is already pending")
   const original = lstatSync(STATE_DIR, { throwIfNoEntry: false })
@@ -440,7 +441,7 @@ function killPortOrphans(ports: number[]): void {
   }
 }
 
-export function serviceDefinitions(singleRuntime = SINGLE_RUNTIME, zones = requiredE2EZones()): ServiceDefinition[] {
+export function serviceDefinitions(singleRuntime = SINGLE_RUNTIME, zones = requiredE2EZones(), portOffset = EFFECTIVE_PORT_OFFSET): ServiceDefinition[] {
   const webHealth = `${WEB_URL}/api/health`
   if (!singleRuntime) {
     const wsHealth = `${resolveWsUrl({
@@ -500,6 +501,7 @@ export function serviceDefinitions(singleRuntime = SINGLE_RUNTIME, zones = requi
       ...(zones.includes("api") && !phaseManifest ? ["--with-api"] : []),
       "--wrangler-entry",
       runtime.entry,
+      ...(portOffset > 0 ? ["--port-offset", String(portOffset)] : []),
       ...(!zones.includes("blog") ? ["--web-only"] : []),
       ...(phaseManifest ? ["--public-static-manifest", resolve(process.env.ALOOK_E2E_RELEASE_MANIFEST!), "--public-static-owner-root", AUTH_DIR] : []),
     ],
@@ -521,6 +523,7 @@ function startService(definition: ServiceDefinition): ManagedService {
       detached: true,
       env: {
         ...process.env,
+        ...(EFFECTIVE_PORT_OFFSET > 0 ? { ALOOK_E2E_PORT_OFFSET: String(EFFECTIVE_PORT_OFFSET), ALOOK_E2E_STATE_DIR: STATE_DIR } : {}),
         ...wranglerLogEnvironment(internalLogDirectory),
       },
     })
@@ -656,7 +659,7 @@ export async function startServices(): Promise<ManagedService[]> {
   // Starting fresh — clear any orphaned dev servers on our ports first so a
   // prior crashed run doesn't leave 3000/8789 occupied (or get reused).
   const ports = (SINGLE_RUNTIME
-    ? [portOf(WEB_URL), 3001, 3002, 8789, portOf(QUEUE_URL), portOf(API_URL)]
+    ? [portOf(WEB_URL), 3001 + EFFECTIVE_PORT_OFFSET, 3002 + EFFECTIVE_PORT_OFFSET, 8789 + EFFECTIVE_PORT_OFFSET, portOf(QUEUE_URL), portOf(API_URL)]
     : definitions.map(({ healthUrl }) => portOf(healthUrl)))
     .filter((p): p is number => p != null)
   killPortOrphans(ports)
@@ -708,10 +711,11 @@ async function waitForProcessesToStop(pids: number[], timeoutMs: number): Promis
   return pids.every((pid) => !processGroupIsAlive(pid))
 }
 
-export async function stopServicesAndRestore(): Promise<void> {
+export async function stopServicesAndRestore(options: { restore?: boolean } = {}): Promise<void> {
+  const shouldRestore = options.restore ?? true
   stopHealthSupervisor()
   const state = readLifecycleState(SERVICE_STATE_PATH)
-  if (!state || state.status === "stopped") return
+  if (!state || (state.status === "stopped" && (!shouldRestore || !state.restorePending))) return
   const stopping: ServiceLifecycleState = { ...state, status: "stopping" }
   writeLifecycleState(SERVICE_STATE_PATH, stopping)
   let forced = false
@@ -725,9 +729,9 @@ export async function stopServicesAndRestore(): Promise<void> {
       }
     },
     waitForStop: waitForProcessesToStop,
-    restore: restoreState,
+    restore: shouldRestore ? restoreState : () => {},
   }
-  if (process.env.ALOOK_E2E_PUBLIC_STATIC_FORENSICS === "1") {
+  if (shouldRestore && process.env.ALOOK_E2E_PUBLIC_STATIC_FORENSICS === "1") {
     await cleanupWithPublicStaticEvidence(stopping, {
       ...dependencies,
       capture: () => {
@@ -751,5 +755,8 @@ export async function stopServicesAndRestore(): Promise<void> {
     return
   }
   const stopped = await cleanupLifecycle(stopping, dependencies)
-  writeLifecycleState(SERVICE_STATE_PATH, stopped)
+  writeLifecycleState(
+    SERVICE_STATE_PATH,
+    shouldRestore ? stopped : { ...stopped, services: [], restorePending: stopping.restorePending },
+  )
 }

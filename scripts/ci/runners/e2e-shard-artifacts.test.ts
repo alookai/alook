@@ -469,6 +469,119 @@ describe("verifyArtifactClosure", () => {
       executedShards: new Set([1, 2]),
     })).toThrow(message)
   })
+
+  it("verifies multi-stack shard artifacts with exact stackCount zip closure and rejects missing/tampered stack counts or invalid stacks", () => {
+    const multiMatrix = {
+      include: [
+        {
+          shard: 1,
+          total: 1,
+          specs: ["src/test/e2e-ui/a.spec.ts", "src/test/e2e-ui/b.spec.ts"],
+          case_keys: [key("a.spec.ts"), key("b.spec.ts")],
+          stacks: [
+            { index: 0, port_offset: 0, specs: ["src/test/e2e-ui/a.spec.ts"], case_keys: [key("a.spec.ts")] },
+            { index: 1, port_offset: 100, specs: ["src/test/e2e-ui/b.spec.ts"], case_keys: [key("b.spec.ts")] },
+          ],
+        },
+      ],
+    }
+    expect(() => expectedMatrix({
+      include: [{
+        ...multiMatrix.include[0]!,
+        stacks: [
+          { index: 0, port_offset: 0, specs: ["src/test/e2e-ui/a.spec.ts"] },
+          { index: 1, port_offset: 0, specs: ["src/test/e2e-ui/b.spec.ts"] },
+        ],
+      }],
+    })).toThrow("duplicate stack port_offset")
+    expect(() => expectedMatrix({
+      include: [{
+        ...multiMatrix.include[0]!,
+        stacks: [{ index: 0, port_offset: 0, specs: ["src/test/e2e-ui/a.spec.ts"] }],
+      }],
+    })).toThrow("stack specs mismatch")
+    const root = mkdtempSync(join(tmpdir(), "alook-multi-stack-artifacts-"))
+    roots.push(root)
+    const artifact = join(root, "blob-report-run-9-1")
+    mkdirSync(join(artifact, "blob-report", "stack-0"), { recursive: true })
+    mkdirSync(join(artifact, "blob-report", "stack-1"), { recursive: true })
+    mkdirSync(join(artifact, "e2e-shard-manifest"), { recursive: true })
+    writeFileSync(join(artifact, "blob-report", "stack-0", "report-stack-0.zip"), "zip-stack-0")
+    writeFileSync(join(artifact, "blob-report", "stack-1", "report-stack-1.zip"), "zip-stack-1")
+    writeFileSync(join(artifact, "e2e-shard-manifest", "shard-manifest.json"), JSON.stringify(
+      createShardManifest({
+        runId: "run-9",
+        attempt: 1,
+        sha: "abc123",
+        shard: 1,
+        total: 1,
+        specs: multiMatrix.include[0]!.specs,
+        caseKeys: multiMatrix.include[0]!.case_keys,
+        stackCount: 2,
+      }),
+    ))
+
+    const outputRoot = mkdtempSync(join(tmpdir(), "alook-shard-multi-out-"))
+    roots.push(outputRoot)
+    const output = join(outputRoot, "verified")
+    const result = verifyArtifactClosure({
+      root,
+      output,
+      matrix: multiMatrix,
+      runId: "run-9",
+      attempt: 1,
+      sha: "abc123",
+      executedShards: new Set([1]),
+    })
+    expect(result.expectedSpecs).toEqual(["a.spec.ts", "b.spec.ts"])
+    expect(readFileSync(join(output, "shard-1-stack-1-report-stack-0.zip"), "utf8")).toBe("zip-stack-0")
+    expect(readFileSync(join(output, "shard-1-stack-2-report-stack-1.zip"), "utf8")).toBe("zip-stack-1")
+
+    writeFileSync(join(artifact, "e2e-shard-manifest", "shard-manifest.json"), JSON.stringify(
+      createShardManifest({
+        runId: "run-9",
+        attempt: 1,
+        sha: "abc123",
+        shard: 1,
+        total: 1,
+        specs: multiMatrix.include[0]!.specs,
+        caseKeys: multiMatrix.include[0]!.case_keys,
+        stackCount: 1,
+      }),
+    ))
+    expect(() => verifyArtifactClosure({
+      root,
+      output,
+      matrix: multiMatrix,
+      runId: "run-9",
+      attempt: 1,
+      sha: "abc123",
+      executedShards: new Set([1]),
+    })).toThrow("stackCount mismatch")
+
+    writeFileSync(join(artifact, "e2e-shard-manifest", "shard-manifest.json"), JSON.stringify(
+      createShardManifest({
+        runId: "run-9",
+        attempt: 1,
+        sha: "abc123",
+        shard: 1,
+        total: 1,
+        specs: multiMatrix.include[0]!.specs,
+        caseKeys: multiMatrix.include[0]!.case_keys,
+        stackCount: 2,
+      }),
+    ))
+    rmSync(join(artifact, "blob-report", "stack-1", "report-stack-1.zip"))
+    expect(() => verifyArtifactClosure({
+      root,
+      output,
+      matrix: multiMatrix,
+      runId: "run-9",
+      attempt: 1,
+      sha: "abc123",
+      executedShards: new Set([1]),
+    })).toThrow("shard 1 must contain exactly 2 blob zips (found 1)")
+  })
 })
 
 describe("runCli", () => {

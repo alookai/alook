@@ -38,10 +38,23 @@ describe("native unit selection boundary", () => {
       "src/daemon/src/agent-driver-bundle.packed.test.ts",
       "src/daemon/src/cli/daemon-self-update.real.test.ts",
     ]
+    const packed = new Set([
+      "src/daemon/src/version.packed.test.ts",
+      "src/daemon/src/agent-driver-bundle.packed.test.ts",
+      "src/daemon/src/cli/daemon-self-update.real.test.ts",
+    ])
     const ordinary = spec("daemon-node", "src/daemon/src/config.test.ts")
-    const all = [...files.map(file => spec(file.includes("agent-driver/src") ? "@alook/agent-driver" : "daemon-node", file)), ordinary]
+    const all = [
+      ...files.map(file => spec(
+        file.includes("agent-driver/src")
+          ? "@alook/agent-driver"
+          : packed.has(file) ? "daemon-pack" : "daemon-node",
+        file,
+      )),
+      ordinary,
+    ]
     const ctx = { globTestSpecifications: async () => all }
-    const scope = { projects: ["daemon-node", "@alook/agent-driver"], fullProjects: [], smoke: [] }
+    const scope = { projects: ["daemon-node", "daemon-pack", "@alook/agent-driver"], fullProjects: [], smoke: [] }
     const full = { ...plan("source.ts"), full: true }
     const selected = await selectUnitSpecifications(ctx, full, scope, { ci: true })
     expect(selected.specs).toEqual([ordinary])
@@ -75,12 +88,37 @@ describe("native unit selection boundary", () => {
     expect(result.receipt).toMatchObject({ mode: "project_full", fallback: { reason: "native_related_analysis_failed", detail: "MDX graph rejected" } })
   })
 
-  it.each(["A", "D", "R100"])("keeps project scope for %s rather than losing old/new paths", async status => {
+  it.each(["D", "R100"])("keeps project scope for %s rather than losing deleted/renamed paths", async status => {
     const ctx = { globTestSpecifications: async () => [spec("web-node", "a.test.ts")], getRelevantTestSpecifications: vi.fn() }
     const result = await selectUnitSpecifications(ctx, plan("source.ts", status), { projects: ["web-node"], fullProjects: [], smoke: [] })
-    expect(result.receipt.mode).toBe("added_deleted_or_renamed_input")
+    expect(result.receipt.mode).toBe("deleted_or_renamed_input")
     expect(result.specs).toHaveLength(1)
     expect(ctx.getRelevantTestSpecifications).not.toHaveBeenCalled()
+  })
+
+  it("uses native_related for added module and test files while keeping directly added tests", async () => {
+    const addedTest = spec("web-node", "src/web/src/lib/new-helper.test.ts")
+    const relatedTest = spec("web-node", "src/web/src/lib/consumer.test.ts")
+    const unrelatedTest = spec("web-node", "src/web/src/lib/unrelated.test.ts")
+    const ctx = {
+      globTestSpecifications: vi.fn(async () => [addedTest, relatedTest, unrelatedTest]),
+      getRelevantTestSpecifications: vi.fn(async () => [relatedTest]),
+    }
+    const addedPlan = {
+      full: false,
+      plan_hash: "added-fixture",
+      paths: ["src/web/src/lib/new-helper.ts", "src/web/src/lib/new-helper.test.ts"],
+      changes: [
+        { path: "src/web/src/lib/new-helper.ts", status: "A" },
+        { path: "src/web/src/lib/new-helper.test.ts", status: "A" },
+      ],
+      suites: { unit_tasks: ["@alook/web#test"], smoke: [] },
+    }
+    const result = await selectUnitSpecifications(ctx, addedPlan, { projects: ["web-node"], fullProjects: [], smoke: [] })
+    expect(result.receipt.mode).toBe("native_related")
+    expect(result.specs).toEqual(expect.arrayContaining([addedTest, relatedTest]))
+    expect(result.specs).not.toContain(unrelatedTest)
+    expect(ctx.getRelevantTestSpecifications).toHaveBeenCalledTimes(1)
   })
 
   it.each(["post.mdx", "migrations/001.sql", "vitest.shared.mts", "react-dom-setup.ts", "next.config.ts", ".env"])("keeps project scope for nonmodule/config input %s", path => {
@@ -146,16 +184,32 @@ describe("native unit selection boundary", () => {
     expect(relatedSelection.specs).not.toContain(slowUnrelatedContract)
     expect(relatedSelection.specs).not.toContain(unrelatedWebTest)
 
-    const addedPlan = { ...modifiedPlan, changes: [{ path: "src/web/src/components/community/new-card.tsx", status: "A" }] }
+    const addedPlan = {
+      ...modifiedPlan,
+      paths: ["src/web/src/components/community/new-card.tsx"],
+      changes: [{ path: "src/web/src/components/community/new-card.tsx", status: "A" }],
+    }
     const addedCtx = {
+      globTestSpecifications: vi.fn(async () => allDiscovered),
+      getRelevantTestSpecifications: vi.fn(async () => [relatedWebTest]),
+    }
+    const addedSelection = await selectUnitSpecifications(addedCtx, addedPlan, unitProjects(addedPlan))
+    expect(addedSelection.receipt.mode).toBe("native_related")
+    expect(addedSelection.specs).toEqual(expect.arrayContaining([webContract, communityContract, relatedWebTest]))
+    expect(addedSelection.specs).not.toContain(slowUnrelatedContract)
+    expect(addedSelection.specs).not.toContain(unrelatedWebTest)
+    expect(addedCtx.getRelevantTestSpecifications).toHaveBeenCalledTimes(1)
+
+    const deletedPlan = { ...modifiedPlan, changes: [{ path: "src/web/src/components/community/old-card.tsx", status: "D" }] }
+    const deletedCtx = {
       globTestSpecifications: vi.fn(async () => allDiscovered),
       getRelevantTestSpecifications: vi.fn(),
     }
-    const addedSelection = await selectUnitSpecifications(addedCtx, addedPlan, unitProjects(addedPlan))
-    expect(addedSelection.receipt.mode).toBe("added_deleted_or_renamed_input")
-    expect(addedSelection.specs).toEqual(expect.arrayContaining([webContract, communityContract, unrelatedWebTest, relatedWebTest]))
-    expect(addedSelection.specs).not.toContain(slowUnrelatedContract)
-    expect(addedCtx.getRelevantTestSpecifications).not.toHaveBeenCalled()
+    const deletedSelection = await selectUnitSpecifications(deletedCtx, deletedPlan, unitProjects(deletedPlan))
+    expect(deletedSelection.receipt.mode).toBe("deleted_or_renamed_input")
+    expect(deletedSelection.specs).toEqual(expect.arrayContaining([webContract, communityContract, unrelatedWebTest, relatedWebTest]))
+    expect(deletedSelection.specs).not.toContain(slowUnrelatedContract)
+    expect(deletedCtx.getRelevantTestSpecifications).not.toHaveBeenCalled()
 
     const desktopOnlyPlan = {
       ...plan("src/desktop/src-tauri/src/lib.rs", "M"),
@@ -185,7 +239,7 @@ describe("native unit selection boundary", () => {
       ...plan("src/daemon/src/config.ts", "M"),
       suites: { unit_tasks: ["@alook/daemon#test"], smoke: [], ci_contracts: [] },
     }
-    expect(unitProjects(unrelatedDaemon).projects).toEqual(["daemon-node"])
+    expect(unitProjects(unrelatedDaemon).projects).toEqual(["daemon-node", "daemon-pack"])
   })
 
   it("uses silent passed-only, minimal reporter, and text-summary coverage in CI while preserving json and blob", () => {
@@ -235,7 +289,7 @@ describe("native unit selection boundary", () => {
     expect(shardedSummary).toContain("shard 2/5 of 1600")
   })
 
-  it("parses --shard flags and partitions specs into a complete disjoint cover keeping runtime and daemon groups intact", () => {
+  it("parses --shard flags and partitions specs into a complete disjoint cover spreading daemon-node and isolating workerd runtime", () => {
     expect(parseUnitShard("2/5")).toEqual({ index: 2, total: 5 })
     expect(parseUnitShard(null)).toBeNull()
     expect(() => parseUnitShard("0/4")).toThrow("invalid --shard")
@@ -245,7 +299,7 @@ describe("native unit selection boundary", () => {
     const specs = [
       ...Array.from({ length: 12 }, (_, i) => spec("web-dom", `src/web/src/c${i}.dom.test.tsx`)),
       ...Array.from({ length: 12 }, (_, i) => spec("web-node", `src/web/src/n${i}.test.ts`)),
-      ...Array.from({ length: 4 }, (_, i) => spec("daemon-node", `src/daemon/src/d${i}.test.ts`)),
+      ...Array.from({ length: 8 }, (_, i) => spec("daemon-node", `src/daemon/src/d${i}.test.ts`)),
       ...Array.from({ length: 3 }, (_, i) => spec("web-runtime", `src/web/test-runtime/r${i}.runtime.test.ts`)),
       spec("ws-do-runtime", "src/ws-do/test-runtime/worker.runtime.test.ts"),
       spec("email-worker-runtime", "src/email-worker/test-runtime/worker.runtime.test.ts"),
@@ -267,8 +321,31 @@ describe("native unit selection boundary", () => {
       }
     }
     expect(seen.size).toBe(specs.length)
-    expect(daemonShards.size).toBe(1)
+    expect(daemonShards.size).toBeGreaterThan(1)
     expect(runtimeShards.size).toBe(1)
+
+    const splitSeen = new Set<string>()
+    for (let index = 1; index <= 5; index += 1) {
+      const part = partitionUnitSpecifications(specs, { index, total: 6 }, { runtimeSplit: "exclude" })
+      expect(part.totalSelected).toBe(specs.length)
+      for (const item of part.specs) {
+        expect(item.project.name.endsWith("-runtime")).toBe(false)
+        const key = `${item.project.name}:${item.moduleId}`
+        expect(splitSeen.has(key)).toBe(false)
+        splitSeen.add(key)
+      }
+    }
+    const runtimePart = partitionUnitSpecifications(specs, { index: 6, total: 6 }, { runtimeSplit: "only" })
+    expect(runtimePart.totalSelected).toBe(specs.length)
+    expect(runtimePart.specs).toHaveLength(5)
+    for (const item of runtimePart.specs) {
+      expect(item.project.name.endsWith("-runtime")).toBe(true)
+      const key = `${item.project.name}:${item.moduleId}`
+      expect(splitSeen.has(key)).toBe(false)
+      splitSeen.add(key)
+    }
+    expect(splitSeen.size).toBe(specs.length)
+    expect(() => partitionUnitSpecifications(specs, { index: 6, total: 6 }, { runtimeSplit: "exclude" })).toThrow("invalid --shard")
 
     const emptyShard = partitionUnitSpecifications([specs[0]!], { index: 2, total: 2 })
     expect(emptyShard.specs).toEqual([])

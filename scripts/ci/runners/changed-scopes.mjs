@@ -9,7 +9,7 @@ import {
 } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { createE2eMatrix, queryNativeUiFacts, resolvePlaywrightImage, validateNativeUiFacts } from "./e2e-shards.mjs"
+import { createE2eMatrix, queryNativeUiFacts, resolvePlaywrightVersion, validateNativeUiFacts } from "./e2e-shards.mjs"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 import { validateScopeManifest } from "./scope-manifest-validation.mjs"
 
@@ -49,8 +49,19 @@ const DB_QUERY_SKIP_DIRECTORIES = [
   "src/page-host", "src/ui-perf-check",
   "src/videos", "src/web/blog",
   "src/web/src/test/e2e",
+  "scripts/ui-perf-check",
+  "scripts/ci/contracts",
+  "scripts/ci/fixtures",
   ...FRONTEND_ONLY_WEB_DIRECTORIES,
 ]
+const SCOPED_FIXTURE_CONTRACTS = {
+  "scripts/ci/fixtures/d1-deprecated-columns.json": "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
+  "scripts/ci/fixtures/d1-dynamic-bind-sites.json": "scripts/ci/contracts/d1-dynamic-bind-contract.test.ts",
+  "scripts/ci/fixtures/exported-type-mirrors.json": "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+  "scripts/ci/fixtures/file-line-limit-ratchet.json": "scripts/ci/contracts/file-line-limit-contract.test.ts",
+  "scripts/ci/fixtures/filename-convention-allowlist.json": "scripts/ci/contracts/filename-convention-contract.test.ts",
+  "scripts/ci/fixtures/web-view-effect-ratchet.json": "scripts/ci/contracts/web-view-effect-contract.test.ts",
+}
 const DB_QUERY_SKIP_FILES = [
   /(?:^|\/)wrangler\.toml$/,
   /(?:^|\/)eslint\.config\.[cm]?[jt]s$/,
@@ -266,15 +277,35 @@ export function queryNativeTasks({ root = ROOT, baseSha, headSha, manifest = loa
   }
 }
 
+function scopedScriptContract(path, manifest) {
+  if (isMarkdown(path)) return null
+  const declared = new Set((manifest.ci_contract_tests || []).map((entry) => entry.file))
+  const pick = (candidate) => (declared.has(candidate) ? candidate : null)
+  if (pathWithin(path, "scripts/ui-perf-check")) return pick("scripts/ci/contracts/ui-perf-check-boundary-contract.test.ts")
+  if (pathWithin(path, "scripts/db-query-check")) return pick("scripts/ci/contracts/db-query-check-boundary-contract.test.ts")
+  if (Object.hasOwn(SCOPED_FIXTURE_CONTRACTS, path)) return pick(SCOPED_FIXTURE_CONTRACTS[path])
+  if (declared.has(path)) return path
+  if (path.startsWith("scripts/ci/contracts/") && path.endsWith(".ts") && !path.endsWith(".test.ts")) {
+    return pick(`${path.slice(0, -3)}.test.ts`)
+  }
+  return null
+}
+
+function isScopedScriptPath(path, manifest) {
+  return Boolean(scopedScriptContract(path, manifest))
+    || (isMarkdown(path) && (pathWithin(path, "scripts/ui-perf-check") || pathWithin(path, "scripts/db-query-check")))
+}
+
 export function matchedCiContractTests(paths, manifest = loadScopeManifest()) {
   if (!Array.isArray(paths) || paths.length === 0) return []
   const sourcePaths = paths.filter((path) => !isMarkdown(path))
   if (sourcePaths.length === 0) return []
-  return sorted(
-    (manifest.ci_contract_tests || [])
+  return sorted([
+    ...(manifest.ci_contract_tests || [])
       .filter((entry) => entry.prefixes.some((prefix) => sourcePaths.some((path) => path.startsWith(prefix))))
       .map((entry) => entry.file),
-  )
+    ...sourcePaths.map((path) => scopedScriptContract(path, manifest)),
+  ])
 }
 
 function findPackage(path, manifest) {
@@ -286,12 +317,13 @@ function findPackage(path, manifest) {
 function isKnownPath(path, manifest) {
   return isMarkdown(path)
     || GLOBAL_PATHS.has(path)
+    || isScopedScriptPath(path, manifest)
     || manifest.packages.some((entry) => pathWithin(path, entry.root))
     || manifest.path_suites.some((entry) => pathWithin(path, normalizePath(entry.root)))
     || KNOWN_PREFIXES.some((prefix) => path.startsWith(prefix))
 }
 
-function fullReason(paths, { forceFull, benchmarkOnly, fallbackReason }) {
+function fullReason(paths, { forceFull, benchmarkOnly, fallbackReason, manifest }) {
   if (fallbackReason) return "classifier_error"
   if (forceFull) return "forced"
   if (benchmarkOnly) return null
@@ -301,7 +333,9 @@ function fullReason(paths, { forceFull, benchmarkOnly, fallbackReason }) {
   if (!docsOnly && !blogOnly && paths.every((path) => isMarkdown(path) || isBlogContent(path))) {
     return "mixed_content"
   }
-  if (paths.some((path) => WORKFLOW.test(path) || GLOBAL_PATHS.has(path) || path.startsWith("scripts/") || (path.startsWith(".github/") && !isMarkdown(path)))) {
+  if (paths.some((path) => WORKFLOW.test(path) || GLOBAL_PATHS.has(path)
+    || (path.startsWith("scripts/") && !isScopedScriptPath(path, manifest))
+    || (path.startsWith(".github/") && !isMarkdown(path)))) {
     return "policy_change"
   }
   if (paths.some((path) => [".claude/", ".openai/", "docs/"]
@@ -408,7 +442,7 @@ export function buildExecutionPlan(inputChanges, options = {}) {
   const unknown = paths.some((path) => !isKnownPath(path, manifest))
   const nativeTasks = options.nativeTasks
   const nativeUnavailable = !nativeTasks && !docsOnly && !benchmarkOnly
-  const reason = fullReason(paths, { ...options, benchmarkOnly }) || (unknown ? "unknown_path" : null)
+  const reason = fullReason(paths, { ...options, benchmarkOnly, manifest }) || (unknown ? "unknown_path" : null)
     || (nativeUnavailable ? "native_tasks_unavailable" : nativeTasks?.reason || null)
   const full = reason !== null
   const executionMode = full ? "full" : options.mainSmoke === true ? "main-smoke" : "affected"
@@ -681,17 +715,23 @@ export function unitShardCount(plan) {
   const webSelected = plan.suites.unit_tasks.includes("@alook/web#test")
   if (webSelected && (
     plan.suites.unit_tasks.includes("@alook/shared#test")
-    || plan.changes.some((change) => !change.status.startsWith("M"))
+    || plan.changes.some((change) => !change.status.startsWith("M") && !change.status.startsWith("A"))
     || plan.paths.some((path) => !moduleUnitInput(path))
   )) return 5
   if (webSelected && plan.paths.length >= 25) return 2
   return 1
 }
 
+export function hasRuntimeUnitTasks(plan) {
+  if (!plan.jobs.test_linux || plan.suites.smoke.length > 0) return false
+  return Boolean(plan.full || plan.suites.unit_tasks.some((task) => task.endsWith(":runtime")))
+}
+
 export function createUnitMatrix(plan) {
-  const total = unitShardCount(plan)
+  const count = unitShardCount(plan)
+  const total = count + (hasRuntimeUnitTasks(plan) ? 1 : 0)
   return {
-    include: Array.from({ length: total }, (_, index) => ({
+    include: Array.from({ length: count }, (_, index) => ({
       shard: index + 1,
       total,
     })),
@@ -703,8 +743,17 @@ export function projectPlan(plan) {
   if (plan.jobs.ui_e2e && !plan.ui.native) throw new Error("UI execution requires native partitions")
   const e2eMatrix = plan.ui.native ? createE2eMatrix(plan.ui.native) : { include: [] }
   const unitMatrix = createUnitMatrix(plan)
+  const runLinuxRuntime = hasRuntimeUnitTasks(plan)
+  const unitTotalShards = unitMatrix.include.length + (runLinuxRuntime ? 1 : 0)
   const manifest = loadScopeManifest()
-  e2eMatrix.include = e2eMatrix.include.map(entry => ({ ...entry, zones: browserZonesForSpecs(entry.specs, manifest) }))
+  e2eMatrix.include = e2eMatrix.include.map(entry => ({
+    ...entry,
+    zones: browserZonesForSpecs(entry.specs, manifest),
+    stacks: entry.stacks.map(stack => ({
+      ...stack,
+      zones: browserZonesForSpecs(stack.specs, manifest),
+    })),
+  }))
   const projections = {
     plan_hash: plan.plan_hash,
     plan_schema_version: String(plan.schema_version),
@@ -719,11 +768,12 @@ export function projectPlan(plan) {
     run_worker_build: String(plan.jobs.worker_build),
     worker_zones: JSON.stringify(plan.artifacts.worker_zones),
     browser_zones: JSON.stringify(plan.ui.zones),
-    worker_build_image: resolvePlaywrightImage(),
+    playwright_version: resolvePlaywrightVersion(),
     run_code_checks: String(plan.jobs.static_checks || plan.jobs.test_linux),
     run_static_checks: String(plan.jobs.static_checks),
     run_storybook_audit: String(plan.jobs.storybook_audit),
     run_linux: String(plan.jobs.test_linux),
+    run_linux_runtime: String(runLinuxRuntime),
     run_linux_native: String(plan.jobs.test_linux && plan.suites.linux.length > 0),
     run_db_query_check: String(plan.jobs.db_query_check),
     run_windows: String(plan.jobs.test_windows),
@@ -743,7 +793,7 @@ export function projectPlan(plan) {
     build_packages: JSON.stringify(plan.suites.build),
     knip_packages: JSON.stringify(plan.suites.knip),
     unit_test_roots: JSON.stringify(plan.suites.unit),
-    unit_shard_count: String(unitMatrix.include.length),
+    unit_shard_count: String(unitTotalShards),
     unit_matrix: JSON.stringify(unitMatrix),
     ci_contract_tests: JSON.stringify(plan.suites.ci_contracts),
     smoke_test_files: JSON.stringify(plan.suites.smoke),

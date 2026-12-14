@@ -1,8 +1,11 @@
 import { defineConfig } from "vitest/config"
 import turbo from "./turbo.json" with { type: "json" }
+import { fsModuleCachePath } from "./vitest.shared.mts"
 
 export default defineConfig({
   test: {
+    fsModuleCache: true,
+    fsModuleCachePath,
     projects: [
       "src/shared",
       "src/web",
@@ -13,6 +16,7 @@ export default defineConfig({
       "src/web/auth/vitest.config.mts",
       "src/web/auth/vitest.runtime.config.mts",
       "src/daemon",
+      "src/daemon/vitest.packed.config.mts",
       "src/daemon/agent-driver",
       "src/email-worker",
       "src/ws-do",

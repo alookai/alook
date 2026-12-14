@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
+import { resolvePlaywrightVersion } from "../runners/e2e-shards.mjs"
 import { filterPlanGroupTasks, stripPlanGroupArgs } from "../runners/run-turbo.mjs"
 
 const workflowRoot = resolve(import.meta.dirname, "../../../.github/workflows")
@@ -437,24 +438,31 @@ describe("E2E UI workflow", () => {
     expect(ciJob("merge-reports")).not.toContain("oven-sh/setup-bun")
   })
 
-  it("runs shards in the lockfile-selected Playwright image without host installs", () => {
-    expect(workflow).toContain("image: ${{ matrix.image }}")
-    expect(workflow).toContain("options: --init --ipc=host --user 1001")
-    expect(workflow).toMatch(/defaults:\n      run:\n        shell: bash/)
-    expect(ciJob("e2e-ui")).not.toContain("playwright-browser-cache")
-    expect(ciJob("e2e-ui")).not.toContain("~/.cache/ms-playwright")
-    expect(ciJob("e2e-ui")).not.toContain("playwright install-deps")
-    expect(ciJob("e2e-ui")).not.toContain("playwright install chromium")
+  it("runs browser jobs natively on ubuntu-latest with lockfile-keyed Chromium cache and zero MCR container pulls", () => {
+    expect(workflow).toContain('SKIP_INSTALL_SIMPLE_GIT_HOOKS: "1"')
+    expect(workflow).not.toContain("container:")
+    expect(workflow).not.toContain("options: --init --ipc=host --user 1001")
+    expect(ciJob("scope")).toContain("playwright_version: ${{ steps.scope.outputs.playwright_version }}")
+    for (const job of ["e2e-ui", "resizable-panels-compat", "ui-perf-budget", "storybook-audit"]) {
+      const def = ciJob(job)
+      expect(def, job).toContain("runs-on: ubuntu-latest")
+      expect(def, job).toContain("path: ~/.cache/ms-playwright")
+      expect(def, job).toContain("key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}")
+      expect(def, job).toContain("steps.playwright-cache.outputs.cache-hit != 'true'")
+      expect(def, job).toContain("playwright install chromium")
+      expect(def, job).not.toContain("playwright install-deps")
+    }
+    expect(ciJob("blog-build")).not.toContain("ms-playwright")
+    expect(ciJob("ui-e2e-build")).not.toContain("ms-playwright")
   })
 
-  it("builds one exact-head OpenNext artifact and makes every shard verify it without fallback", () => {
+  it("builds one exact-head OpenNext artifact, pre-seeds E2E auth once, and makes every shard verify it without fallback", () => {
     const producer = ciJob("ui-e2e-build")
     const shard = ciJob("e2e-ui")
     const gate = ciJob("ui-e2e-gate")
     const devVars = "node scripts/ci/runners/write-ui-fixture-env.mjs"
 
-    expect(producer).toContain("image: ${{ needs.scope.outputs.worker_build_image }}")
-    expect(producer).toContain("options: --init --ipc=host --user 1001")
+    expect(producer).toContain("runs-on: ubuntu-latest")
     expect(producer).toContain("NEXT_PUBLIC_WS_DO_PORT: \"3000\"")
     expect(producer).toContain(devVars)
     expect(shard).toContain(devVars)
@@ -463,6 +471,8 @@ describe("E2E UI workflow", () => {
     expect(producer).toContain('node scripts/ci/runners/run-turbo.mjs run "${tasks[@]}" --concurrency=2')
     expect(producer).toContain("pnpm run db:reset > /dev/null &")
     expect(producer).toContain('"@alook/web#build:blog"')
+    expect(producer).toContain("pnpm --filter @alook/web exec tsx scripts/preseed-e2e-auth.ts")
+    expect(producer.indexOf("preseed-e2e-auth.ts")).toBeLessThan(producer.indexOf("ui-e2e-d1-state.tgz"))
     expect(producer).toContain("e2e-build-artifact.mjs create")
     expect(producer).toContain("name: ${{ steps.artifact_identity.outputs.artifact_name }}")
     expect(producer).toContain("ui-e2e-build-manifest.json")
@@ -481,21 +491,24 @@ describe("E2E UI workflow", () => {
     expect(shard).not.toContain("opennextjs-cloudflare build")
     expect(shard).not.toContain("pnpm --filter @alook/web build:blog")
     expect(shard.indexOf("e2e-build-artifact.mjs verify"))
-      .toBeLessThan(shard.indexOf("playwright test"))
+      .toBeLessThan(shard.indexOf("run-e2e-parallel-stacks.mjs"))
 
     expect(gate).toContain("needs: [scope, ui-e2e-build, e2e-ui, resizable-panels-compat, ui-perf-budget, merge-reports]")
     expect(gate).toContain('{"name":"ui-e2e-build"')
   })
 
-  it("enforces production UI performance structural ratchet budgets on UI and checker changes", () => {
+  it("enforces production UI performance structural ratchet budgets with pre-seeded D1 snapshot caching", () => {
     const scope = ciJob("scope")
     const perfJob = ciJob("ui-perf-budget")
     const gate = ciJob("ui-e2e-gate")
 
     expect(scope).toContain("run_ui_perf_budget: ${{ steps.scope.outputs.run_ui_perf_budget }}")
     expect(perfJob).toContain("needs.scope.outputs.run_ui_perf_budget == 'true'")
-    expect(perfJob).toContain("image: ${{ needs.scope.outputs.worker_build_image }}")
+    expect(perfJob).toContain("runs-on: ubuntu-latest")
     expect(perfJob).toContain("needs: [scope, ui-e2e-build]")
+    expect(perfJob).toContain("node scripts/ui-perf-check/seed-cache.mjs hash")
+    expect(perfJob).toContain("path: .ci/ui-perf-seed-cache")
+    expect(perfJob).toContain("ALOOK_UI_PERF_SEED_CACHE_DIR: .ci/ui-perf-seed-cache")
     expect(perfJob).toContain("e2e-build-artifact.mjs verify")
     expect(perfJob).toContain('ALOOK_E2E_PREBUILT: "1"')
     expect(perfJob).toContain("pnpm --filter @alook/web perf:ui:ci")
@@ -538,11 +551,12 @@ describe("E2E UI workflow", () => {
     expect(shard).not.toContain("name: ui-e2e-build-${{ github.run_id }}-${{ github.run_attempt }}")
   })
 
-  it("executes each balanced shard's exact file list with uniform timeout and no --shard slicing", () => {
+  it("executes each balanced shard's exact isolated stacks with uniform timeout and no --shard slicing", () => {
     const shard = ciJob("e2e-ui")
     expect(shard).toContain("timeout-minutes: 14")
-    expect(shard).toContain("E2E_SHARD_SPECS: ${{ toJSON(matrix.specs) }}")
-    expect(shard).toContain('pnpm --filter @alook/web exec playwright test "${specs[@]}"')
+    expect(shard).toContain("E2E_SHARD_STACKS: ${{ toJSON(matrix.stacks) }}")
+    expect(shard).toContain("node scripts/ci/runners/run-e2e-parallel-stacks.mjs")
+    expect(shard).toContain("node scripts/ci/runners/run-e2e-parallel-stacks.mjs --teardown-only")
     expect(shard).not.toContain("--shard=")
     expect(shard).not.toContain("--native-shard")
     expect(shard).not.toContain("55-history-reading-continuity.spec.ts")
@@ -557,7 +571,7 @@ describe("Bun workflow setup", () => {
   it("installs pinned Bun in every CI job that builds a daemon package fixture", () => {
     const selectedBun = ciJob("static-checks").match(/bun-version: (\d+\.\d+\.\d+)$/m)?.[1]
     expect(selectedBun).toMatch(/^\d+\.\d+\.\d+$/)
-    const bunJobs = ["static-checks", "test-linux-unit", "test-linux-native", ...windowsTestJobs, "app-packed-artifact"]
+    const bunJobs = ["static-checks", "test-linux-unit", "test-linux-runtime", "test-linux-native", ...windowsTestJobs, "app-packed-artifact"]
     expect(ciWorkflow.match(/oven-sh\/setup-bun/g)).toHaveLength(bunJobs.length)
     for (const job of bunJobs) {
       expect(ciJob(job)).toContain("oven-sh/setup-bun")
@@ -638,7 +652,7 @@ describe("CI workflow graph", () => {
     expect(scope).toContain("--plan-file .ci/execution-plan.json")
     expect(scope).toContain("name: execution-plan-${{ github.run_id }}-${{ github.run_attempt }}")
     for (const job of [
-      "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-native", "test-linux", ...windowsTestJobs,
+      "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
       "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "ui-perf-budget", "merge-reports",
       "ci-gate", "ui-e2e-gate",
@@ -718,13 +732,13 @@ describe("CI workflow graph", () => {
 
   it("gates the consolidated jobs under the stable CI Gate", () => {
     const gate = ciJob("ci-gate")
-    for (const job of ["auth-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-native", "test-linux", "app-packed-artifact"]) {
+    for (const job of ["auth-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", "app-packed-artifact"]) {
       expect(gate).toContain(`- ${job}\n`)
       expect(gate).toContain(`"name":"${job}"`)
     }
     const storybookAudit = ciJob("storybook-audit")
     expect(storybookAudit).toContain("if: needs.scope.outputs.run_storybook_audit == 'true'")
-    expect(storybookAudit).toContain("image: ${{ needs.scope.outputs.worker_build_image }}")
+    expect(storybookAudit).toContain("runs-on: ubuntu-latest")
     expect(storybookAudit).toContain("pnpm --filter @alook/storybook test")
     for (const [job, output] of [
       ["test-windows-agent-driver", "run_windows_agent_driver"],
@@ -775,14 +789,18 @@ describe("CI workflow graph", () => {
     expect(gate).toContain('"name":"db-query-check","expected":${{ needs.scope.outputs.run_db_query_check != \'false\' }},"result":"${{ needs.db-query-check.result }}"')
   })
 
-  it("gates the fail-closed exact-tarball app artifact check", () => {
+  it("gates the fail-closed exact-tarball app artifact check and reuses verified Web OpenNext builds", () => {
     const scope = ciJob("scope")
     const artifact = ciJob("app-packed-artifact")
     const gate = ciJob("ci-gate")
     expect(scope).toContain(
       "run_app_packed_artifact: ${{ steps.scope.outputs.run_app_packed_artifact }}",
     )
-    expect(artifact).toContain("if: needs.scope.outputs.run_app_packed_artifact == 'true'")
+    expect(artifact).toContain("needs: [scope, ui-e2e-build]")
+    expect(artifact).toContain("needs.scope.outputs.run_app_packed_artifact == 'true'")
+    expect(artifact).toContain("needs.scope.result == 'success'")
+    expect(artifact).toContain("e2e-build-artifact.mjs verify")
+    expect(artifact).toContain("ALOOK_BUNDLE_REUSE_WEB_OPEN_NEXT:")
     expect(artifact).toContain("timeout-minutes: 15")
     expect(artifact).toContain("node src/app/scripts/app-packed-artifact.mjs --output-dir")
     expect(artifact).toContain("if: ${{ !cancelled() }}")
@@ -1122,11 +1140,27 @@ describe("Native message external-link opener", () => {
 })
 
 describe("Turbo CI execution", () => {
-  const cachedJobs = ["auth-build", "blog-build", "static-checks", "test-linux-unit", "test-linux-native", "test-windows"]
+  const cachedJobs = [
+    "auth-build",
+    "blog-build",
+    "static-checks",
+    "test-linux-unit",
+    "test-linux-runtime",
+    "test-linux-native",
+    "test-windows",
+    "app-packed-artifact",
+    "ui-e2e-build",
+  ]
+  const playwrightCachedJobs = [
+    "e2e-ui",
+    "resizable-panels-compat",
+    "ui-perf-budget",
+    "storybook-audit",
+  ]
 
-  it("persists a task cache isolated by operating system, architecture, and job", () => {
+  it("isolates Turbo cache writes per job with cross-job restore fallback and caches Chromium + UI perf seeds", () => {
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length + 1)
+      .toHaveLength(cachedJobs.length + playwrightCachedJobs.length + 4)
     for (const job of cachedJobs) {
       const definition = ciJob(job)
       expect(definition).toContain("path: .turbo/cache")
@@ -1136,13 +1170,38 @@ describe("Turbo CI execution", () => {
       expect(definition).toContain(
         "turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-",
       )
+      expect(definition).toContain(
+        "turbo-${{ runner.os }}-${{ runner.arch }}-",
+      )
+    }
+    for (const job of ["test-linux-unit", "test-linux-runtime"]) {
+      const definition = ciJob(job)
+      expect(definition).toContain("path: node_modules/.cache/vitest-fs-cache")
+      expect(definition).toContain("key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-")
     }
     const buildJob = ciJob("ui-e2e-build")
     expect(buildJob).toContain("src/web/.next/cache")
     expect(buildJob).toContain("src/web/blog/.next/cache")
     expect(buildJob).toContain(
-      "key: next-e2e-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}",
+      "key: next-e2e-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}",
     )
+    const appPacked = ciJob("app-packed-artifact")
+    expect(appPacked.indexOf("oven-sh/setup-bun")).toBeGreaterThan(appPacked.indexOf("e2e-build-artifact.mjs verify"))
+    for (const job of playwrightCachedJobs) {
+      const definition = ciJob(job)
+      expect(definition).toContain("path: ~/.cache/ms-playwright")
+      expect(definition).toContain(
+        "key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}",
+      )
+    }
+    const storybookPkg = JSON.parse(readFileSync(resolve(repositoryRoot, "src/storybook/package.json"), "utf8")) as { devDependencies?: Record<string, string> }
+    expect(storybookPkg.devDependencies?.playwright?.replace(/^[^\d]*/, "")).toBe(resolvePlaywrightVersion())
+    const uiPerfJob = ciJob("ui-perf-budget")
+    expect(uiPerfJob).toContain("path: .ci/ui-perf-seed-cache")
+    expect(uiPerfJob).toContain(
+      "key: ui-perf-seed-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed-hash.outputs.hash }}",
+    )
+    expect(uiPerfJob.indexOf("seed-cache.mjs hash")).toBeGreaterThan(uiPerfJob.indexOf("pnpm install --frozen-lockfile"))
   })
 
   it("passes explicit validated manifest selections instead of re-running an affected classifier", () => {
@@ -1221,10 +1280,21 @@ describe("Turbo CI execution", () => {
     ).toEqual(["--concurrency=2"])
   })
 
-  it("isolates daemon process-authority tests in root workspace runs", () => {
+  it("runs daemon unit tests concurrently while dedicated real/packed suites stay serial", () => {
+    const daemonPackedVitestConfig = readFileSync(
+      resolve(repositoryRoot, "src/daemon/vitest.packed.config.mts"),
+      "utf8",
+    )
     expect(daemonVitestConfig).toContain('name: "daemon-node"')
-    expect(daemonVitestConfig).toContain("maxWorkers: 1")
-    expect(daemonVitestConfig).toContain("sequence: { groupOrder: 2 }")
+    expect(daemonVitestConfig).toContain("groupOrder: 1")
+    expect(daemonVitestConfig).toContain("exclude: [...DAEMON_PACKED_TESTS]")
+    expect(daemonVitestConfig).not.toContain("maxWorkers: 1")
+    expect(daemonPackedVitestConfig).toContain('name: "daemon-pack"')
+    expect(daemonPackedVitestConfig).toContain("fileParallelism: false")
+    expect(daemonPackedVitestConfig).toContain("groupOrder: 2")
+    expect(rootVitestConfig).toContain('"src/daemon/vitest.packed.config.mts"')
+    expect(daemonPackage.scripts["test:packed"]).toContain("--config vitest.packed.config.mts")
+    expect(daemonPackage.scripts["test:packed"]).toContain("--no-file-parallelism")
   })
 
   it("builds native unit prerequisites before unit shards and serial native/packed phases", () => {
@@ -1233,6 +1303,12 @@ describe("Turbo CI execution", () => {
     expect(unitBuildStart).toBeGreaterThan(-1)
     expect(linuxUnit).toContain("run: node scripts/ci/runners/run-turbo.mjs --plan-group unit_build_tasks")
     expect(linuxUnit.indexOf("- name: Run selected unit files")).toBeGreaterThan(unitBuildStart)
+
+    const linuxRuntime = ciJob("test-linux-runtime")
+    const runtimeBuildStart = linuxRuntime.indexOf("- name: Build native unit prerequisites")
+    expect(runtimeBuildStart).toBeGreaterThan(-1)
+    expect(linuxRuntime).toContain("run: node scripts/ci/runners/run-turbo.mjs --plan-group unit_build_tasks")
+    expect(linuxRuntime.indexOf("- name: Run selected workerd runtime tests")).toBeGreaterThan(runtimeBuildStart)
 
     const linuxNative = ciJob("test-linux-native")
     const nativeBuildStart = linuxNative.indexOf("- name: Build native unit prerequisites")
@@ -1345,8 +1421,13 @@ describe("Turbo CI execution", () => {
     expect(shardUpload).toContain("if: ${{ !cancelled() }}")
     expect(shardUpload).toContain("if-no-files-found: error")
 
+    const linuxRuntime = ciJob("test-linux-runtime")
+    expect(linuxRuntime).toContain("--runtime-split only")
+    expect(linuxRuntime).toContain('--shard "${RUNTIME_SHARD}/${RUNTIME_SHARD}"')
+    expect(linuxRuntime).toContain("if: needs.scope.outputs.run_linux_runtime == 'true'")
+
     const linux = ciJob("test-linux")
-    expect(linux).toContain("needs: [scope, test-linux-unit, test-linux-native]")
+    expect(linux).toContain("needs: [scope, test-linux-unit, test-linux-runtime, test-linux-native]")
     expect(linux).toContain("pattern: unit-shard-${{ github.run_id }}-*")
     expect(linux).not.toContain("pattern: unit-shard-${{ github.run_id }}-${{ github.run_attempt }}-*")
     expect(linux).toContain("node scripts/ci/runners/merge-unit-coverage.mjs")
@@ -1370,6 +1451,12 @@ describe("Turbo CI execution", () => {
     expect(linuxUnit).toContain("timeout-minutes: 20")
     expect(linuxUnit).toContain("RUN_COVERAGE: ${{ needs.scope.outputs.execution_mode != 'main-smoke' }}")
 
+    const linuxRuntime = ciJob("test-linux-runtime")
+    const runtimeBuildStart = linuxRuntime.indexOf("- name: Build native unit prerequisites")
+    expect(runtimeBuildStart).toBeGreaterThan(-1)
+    expect(linuxRuntime).toContain("run: node scripts/ci/runners/run-turbo.mjs --plan-group unit_build_tasks")
+    expect(linuxRuntime.indexOf("- name: Run selected workerd runtime tests")).toBeGreaterThan(runtimeBuildStart)
+
     const linuxNative = ciJob("test-linux-native")
     expect(linuxNative).toContain("timeout-minutes: 15")
     expect(linuxNative).toContain("if: needs.scope.outputs.run_linux_native == 'true'")
@@ -1378,7 +1465,7 @@ describe("Turbo CI execution", () => {
       expect(linuxNative.slice(linuxNative.indexOf("- name: Run selected daemon real-process tests"))).toContain(path)
     }
     expect(linuxNative).toContain("pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts")
-    expect(linuxNative).toContain("pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemon-self-update.real.test.ts")
+    expect(linuxNative).toContain("pnpm --filter @alook/daemon exec vitest run --config vitest.packed.config.mts --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemon-self-update.real.test.ts")
 
     const linux = ciJob("test-linux")
     expect(linux).toContain("timeout-minutes: 10")

@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { defineConfig } from "vitest/config"
@@ -7,9 +8,17 @@ import { StorybookAuditReporter } from "./audit/vitest-audit-reporter.ts"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const theme = process.env.STORYBOOK_THEME === "dark" ? "dark" : "light"
+const requestedWorkers = Number(process.env.STORYBOOK_MAX_WORKERS)
+const browserContextWorkers = Number.isInteger(requestedWorkers) && requestedWorkers > 0
+  ? requestedWorkers
+  : process.env.CI
+    ? availableParallelism()
+    : Math.min(8, Math.max(4, availableParallelism() - 1))
 
 export default defineConfig({
   test: {
+    fileParallelism: true,
+    maxWorkers: browserContextWorkers,
     reporters: [
       "default",
       new StorybookAuditReporter(resolve(here, ".audit-report")),
@@ -44,6 +53,7 @@ export default defineConfig({
         ],
         test: {
           name: theme === "dark" ? "storybook-dark" : "storybook",
+          isolate: false,
           testTimeout: 30_000,
           hookTimeout: 30_000,
           browser: {

@@ -1,11 +1,15 @@
 import { existsSync, readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   createDevZoneRouterConfig,
+  createPortOffsetWorkerConfigs,
   DEV_ZONE_HEADER,
   exactWorkerDevArgs,
   LOCAL_WORKER_ENDPOINTS,
   mainWorkerConfigPaths,
+  parseWorkerPortOffset,
+  resolveWorkerEndpoints,
   workerDevArgs,
 } from "./dev-zone-processes.mjs"
 
@@ -125,5 +129,48 @@ describe("development zone Worker processes", () => {
       router.cleanup()
     }
     expect(existsSync(router.dir)).toBe(false)
+  })
+
+  it("shifts request, inspector, and persistence endpoints cleanly for non-zero port offsets", () => {
+    expect(parseWorkerPortOffset(undefined)).toBe(0)
+    expect(parseWorkerPortOffset("100")).toBe(100)
+    expect(() => parseWorkerPortOffset("-1")).toThrow("Invalid E2E port offset")
+    expect(() => parseWorkerPortOffset("3.5")).toThrow("Invalid E2E port offset")
+
+    const offsetEndpoints = resolveWorkerEndpoints(100)
+    expect(offsetEndpoints.main).toEqual({
+      port: 3101,
+      inspectorPort: 9329,
+      persistTo: ".wrangler/state-e2e-100",
+    })
+    expect(offsetEndpoints.blog).toEqual({
+      port: 3102,
+      inspectorPort: 9331,
+      persistTo: "blog/.wrangler/state-e2e-100",
+    })
+    expect(offsetEndpoints.api).toEqual({
+      port: 8891,
+      inspectorPort: 9333,
+      persistTo: ".wrangler/state-e2e-100",
+    })
+
+    const configs = createPortOffsetWorkerConfigs({
+      webDir: resolve(import.meta.dirname, ".."),
+      apiDir: resolve(import.meta.dirname, "../../api"),
+      portOffset: 100,
+    })
+    try {
+      expect(existsSync(configs.webConfigPath)).toBe(true)
+      expect(existsSync(configs.apiConfigPath!)).toBe(true)
+      const webVars = readFileSync(resolve(configs.dir, "web/.dev.vars"), "utf8")
+      const apiVars = readFileSync(resolve(configs.dir, "api/.dev.vars"), "utf8")
+      expect(webVars).toContain("BETTER_AUTH_URL=http://localhost:3100")
+      expect(webVars).toContain("DEV_WS_DO_URL=http://localhost:3100")
+      expect(apiVars).toContain("BETTER_AUTH_URL=http://localhost:3100")
+      expect(apiVars).toContain("DEV_WS_DO_URL=http://localhost:3100")
+    } finally {
+      configs.cleanup()
+    }
+    expect(existsSync(configs.dir)).toBe(false)
   })
 })

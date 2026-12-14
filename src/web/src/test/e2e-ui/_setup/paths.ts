@@ -1,20 +1,37 @@
 import { resolve } from "path"
+import { parsePortOffset as parseIngressPortOffset } from "../../../../scripts/dev-zone-ingress.mjs"
 
-// Playwright's config/test loader transpiles to CommonJS, so `__dirname` is
-// available here (not `import.meta.dirname`).
-// This file lives at src/web/src/test/e2e-ui/_setup/paths.ts.
-// Six levels up reaches the monorepo root (…/alook).
+export function parsePortOffset(value = process.env.ALOOK_E2E_PORT_OFFSET): number {
+  return parseIngressPortOffset(value)
+}
+
+export const PORT_OFFSET = parsePortOffset()
 export const REPO_ROOT = resolve(__dirname, "../../../../../..")
-export const AUTH_DIR = resolve(__dirname, "../.auth")
+export const AUTH_DIR = process.env.ALOOK_E2E_AUTH_DIR
+  ? resolve(process.env.ALOOK_E2E_AUTH_DIR)
+  : PORT_OFFSET > 0
+    ? resolve(__dirname, `../.auth-e2e-${PORT_OFFSET}`)
+    : resolve(__dirname, "../.auth")
 export const MANIFEST_PATH = resolve(AUTH_DIR, "manifest.json")
-export const SERVICE_LOG_DIR = resolve(REPO_ROOT, "src/web/e2e-service-logs")
+export const SERVICE_LOG_DIR = process.env.ALOOK_E2E_SERVICE_LOG_DIR
+  ? resolve(process.env.ALOOK_E2E_SERVICE_LOG_DIR)
+  : process.env.ALOOK_E2E_PORT_OFFSET !== undefined
+    ? resolve(REPO_ROOT, `src/web/e2e-service-logs/stack-${PORT_OFFSET}`)
+    : resolve(REPO_ROOT, "src/web/e2e-service-logs")
 export const SERVICE_STATE_PATH = resolve(AUTH_DIR, "service-state.json")
 export const SERVICE_FAILURE_CLAIM_PATH = resolve(AUTH_DIR, "service-failure-claimed")
+export const STATE_DIR = process.env.ALOOK_E2E_STATE_DIR
+  ? resolve(process.env.ALOOK_E2E_STATE_DIR)
+  : PORT_OFFSET > 0
+    ? resolve(REPO_ROOT, `src/web/.wrangler/state-e2e-${PORT_OFFSET}`)
+    : resolve(REPO_ROOT, "src/web/.wrangler/state")
+export const STATE_BACKUP_DIR = `${STATE_DIR}.e2e-backup`
+export const PRESEEDED_AUTH_DIR_NAME = "e2e-preseeded-auth"
 
 export const SINGLE_RUNTIME = true
-export const WEB_URL = process.env.ALOOK_SERVER_URL || "http://localhost:3000"
-export const API_URL = process.env.DEV_API_URL || "http://localhost:8791"
-export const QUEUE_URL = "http://localhost:8790"
+export const WEB_URL = process.env.ALOOK_SERVER_URL || `http://localhost:${3000 + PORT_OFFSET}`
+export const API_URL = process.env.DEV_API_URL || `http://localhost:${8791 + PORT_OFFSET}`
+export const QUEUE_URL = `http://localhost:${8790 + PORT_OFFSET}`
 
 export function resolveWsUrl({
   webUrl,
@@ -31,7 +48,7 @@ export function resolveWsUrl({
     }
     return explicitWsUrl
   }
-  return singleRuntime ? webUrl : "http://localhost:8789"
+  return singleRuntime ? webUrl : `http://localhost:${8789 + PORT_OFFSET}`
 }
 
 export function resolveMachineWsUrl({

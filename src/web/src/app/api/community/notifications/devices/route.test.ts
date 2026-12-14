@@ -1,6 +1,6 @@
 import { decrypt } from "@alook/shared/crypto";
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   db: { primary: true },
@@ -65,6 +65,10 @@ function validBody(overrides: Record<string, unknown> = {}) {
 }
 
 describe("POST /api/community/notifications/devices", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();

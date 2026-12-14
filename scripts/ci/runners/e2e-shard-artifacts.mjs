@@ -66,7 +66,51 @@ export function expectedMatrix(matrixInput) {
       caseFiles.add(identity[0]); caseOwners.add(key)
     }
     assertEqualArray([...caseFiles].sort(), specs, "matrix case/file closure mismatch")
-    shards.set(shard, { shard, total: entryTotal, specs, caseKeys })
+    let stackCount = 1
+    if (entry.stacks !== undefined) {
+      if (!Array.isArray(entry.stacks) || entry.stacks.length === 0) {
+        throw new Error(`matrix shard ${shard} stacks must be a non-empty array`)
+      }
+      const stackSpecOwners = new Set()
+      const stackCaseOwners = new Set()
+      const stackOffsets = new Set()
+      let hasStackCaseKeys = false
+      for (const stack of entry.stacks) {
+        if (!stack || typeof stack !== "object" || !Number.isInteger(stack.port_offset) || stack.port_offset < 0) {
+          throw new Error(`matrix shard ${shard} stack has invalid port_offset`)
+        }
+        if (stackOffsets.has(stack.port_offset)) {
+          throw new Error(`matrix shard ${shard} has duplicate stack port_offset ${stack.port_offset}`)
+        }
+        stackOffsets.add(stack.port_offset)
+        if (!Array.isArray(stack.specs) || stack.specs.length === 0) {
+          throw new Error(`matrix shard ${shard} stack must contain specs`)
+        }
+        for (const rawSpec of stack.specs) {
+          const normalizedSpec = normalizeSpecPath(rawSpec)
+          if (stackSpecOwners.has(normalizedSpec)) {
+            throw new Error(`matrix shard ${shard} assigns spec ${normalizedSpec} to multiple stacks`)
+          }
+          stackSpecOwners.add(normalizedSpec)
+        }
+        if (stack.case_keys !== undefined) {
+          hasStackCaseKeys = true
+          if (!Array.isArray(stack.case_keys) || stack.case_keys.length === 0) {
+            throw new Error(`matrix shard ${shard} stack must contain case_keys`)
+          }
+          for (const key of stack.case_keys) {
+            if (stackCaseOwners.has(key)) throw new Error(`matrix shard ${shard} duplicates stack case_key`)
+            stackCaseOwners.add(key)
+          }
+        }
+      }
+      assertEqualArray([...stackSpecOwners].sort(), specs, `matrix shard ${shard} stack specs mismatch`)
+      if (hasStackCaseKeys) {
+        assertEqualArray([...stackCaseOwners].sort(), caseKeys, `matrix shard ${shard} stack case_keys mismatch`)
+      }
+      stackCount = entry.stacks.length
+    }
+    shards.set(shard, { shard, total: entryTotal, specs, caseKeys, stackCount })
   }
   if (shards.size !== total) throw new Error(`matrix declares ${total} shards but contains ${shards.size}`)
   for (let shard = 1; shard <= total; shard += 1) {
@@ -75,7 +119,7 @@ export function expectedMatrix(matrixInput) {
   return { total, shards, specs: [...owners.keys()].sort(), caseKeys: [...caseOwners].sort() }
 }
 
-export function createShardManifest({ runId, attempt, sha, shard, total, specs, caseKeys }) {
+export function createShardManifest({ runId, attempt, sha, shard, total, specs, caseKeys, stackCount }) {
   const manifest = {
     version: SHARD_MANIFEST_VERSION,
     runId: String(runId),
@@ -85,6 +129,7 @@ export function createShardManifest({ runId, attempt, sha, shard, total, specs, 
     total: parsePositiveInteger(total, "manifest total"),
     specs: specs.map(normalizeSpecPath).sort(),
     caseKeys: [...caseKeys].sort(),
+    ...(stackCount !== undefined ? { stackCount: parsePositiveInteger(stackCount, "manifest stackCount") } : {}),
   }
   if (!manifest.runId) throw new Error("manifest runId is required")
   if (!manifest.sha) throw new Error("manifest sha is required")
@@ -258,13 +303,26 @@ export function verifyArtifactClosure({
       : join(root, `${SHARD_ARTIFACT_PREFIX}-${runId}-${shard}`)
     const files = walkFiles(artifactDirectory)
     const manifestsFound = files.filter((path) => basename(path) === "shard-manifest.json")
-    const zips = files.filter((path) => path.endsWith(".zip"))
+    const zips = files.filter((path) => path.endsWith(".zip")).sort()
     if (manifestsFound.length !== 1) throw new Error(`shard ${shard} must contain exactly one manifest`)
-    if (zips.length !== 1) throw new Error(`shard ${shard} must contain exactly one blob zip`)
-    if (statSync(zips[0]).size === 0) throw new Error(`shard ${shard} blob zip is empty`)
 
-    const manifest = JSON.parse(readFileSync(manifestsFound[0], "utf8"))
     const expected = matrix.shards.get(shard)
+    const manifest = JSON.parse(readFileSync(manifestsFound[0], "utf8"))
+    const manifestStackCount = manifest.stackCount === undefined
+      ? 1
+      : parsePositiveInteger(manifest.stackCount, `shard ${shard} manifest stackCount`)
+    if (manifestStackCount !== expected.stackCount) {
+      throw new Error(`shard ${shard} stackCount mismatch: expected ${expected.stackCount}, got ${manifestStackCount}`)
+    }
+    if (zips.length !== expected.stackCount) {
+      throw new Error(expected.stackCount === 1
+        ? `shard ${shard} must contain exactly one blob zip`
+        : `shard ${shard} must contain exactly ${expected.stackCount} blob zips (found ${zips.length})`)
+    }
+    for (const zip of zips) {
+      if (statSync(zip).size === 0) throw new Error(`shard ${shard} blob zip is empty`)
+    }
+
     if (manifest.version !== SHARD_MANIFEST_VERSION) throw new Error(`shard ${shard} manifest version mismatch`)
     if (String(manifest.runId) !== String(runId)) throw new Error(`shard ${shard} run ID mismatch`)
     if (manifest.sha !== sha) throw new Error(`shard ${shard} SHA mismatch`)
@@ -283,7 +341,13 @@ export function verifyArtifactClosure({
       throw new Error(`shard ${shard} executed in attempt ${currentAttempt} but artifact is stale from attempt ${manifestAttempt}`)
     }
     manifests.push(manifest)
-    copyFileSync(zips[0], join(output, `shard-${shard}-${basename(zips[0])}`))
+    if (zips.length === 1) {
+      copyFileSync(zips[0], join(output, `shard-${shard}-${basename(zips[0])}`))
+    } else {
+      for (const [index, zip] of zips.entries()) {
+        copyFileSync(zip, join(output, `shard-${shard}-stack-${index + 1}-${basename(zip)}`))
+      }
+    }
   }
   return { manifests, expectedSpecs: matrix.specs }
 }
@@ -322,6 +386,11 @@ function resolveMatrixInput(args, env) {
 export async function runCli(argv, env = process.env) {
   const args = parseArgs(argv)
   if (args.command === "write-manifest") {
+    const stackCount = args.stacks !== undefined
+      ? args.stacks
+      : env.E2E_SHARD_STACKS
+        ? JSON.parse(env.E2E_SHARD_STACKS).length
+        : undefined
     const manifest = createShardManifest({
       runId: args.runId,
       attempt: args.attempt,
@@ -330,6 +399,7 @@ export async function runCli(argv, env = process.env) {
       total: args.total,
       specs: JSON.parse(env.E2E_SPECS ?? "[]"),
       caseKeys: JSON.parse(env.E2E_CASE_KEYS ?? "[]"),
+      ...(stackCount !== undefined ? { stackCount } : {}),
     })
     mkdirSync(resolve(args.output, ".."), { recursive: true })
     writeFileSync(args.output, `${JSON.stringify(manifest, null, 2)}\n`)

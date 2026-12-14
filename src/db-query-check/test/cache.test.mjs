@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import {
   collectCheckerFiles,
   computeInputFingerprint,
+  computeInventorySourcesHash,
   defineDbQueryCheckConfig,
   discoverSelfTests,
   fingerprintMatchesReport,
   isStrictPassingReport,
   materializeCachedOutput,
   readValidCacheHit,
+  readVerifiedInventoryHandoff,
   writeCacheEntry,
+  writeInventoryHandoff,
 } from '../src/index.mjs'
 
 function writeFixtureFile(root, relPath, content) {
@@ -245,6 +248,59 @@ test('modifying or deleting a non-raw-SQL backend coverage test or ratchet inval
     const mutatedRatchet = computeInputFingerprint(baseArgs)
     assert.notEqual(mutatedRatchet.checkerSha256, deleted.checkerSha256)
     assert.equal(fingerprintMatchesReport(report, mutatedRatchet), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('inventory handoff reuses verified inventory and fails closed on source edits or tampering', () => {
+  const { root, config } = makeTempProject()
+  const handoffConfig = defineDbQueryCheckConfig({
+    ...config,
+    inventory: {
+      backendRoots: ['packages/core/src', 'packages/app/src'],
+      fixtureRoots: ['packages/core/test'],
+      resolveTsProject: relPath => relPath.split('/').slice(0, 2).join('/'),
+    },
+  })
+  const handoffPath = join(root, '.cache', 'inventory-handoff.json')
+  try {
+    const sourcesHash = computeInventorySourcesHash(handoffConfig, { dependencyVersions: baseDeps })
+    const inventory = {
+      filesScanned: 3,
+      sites: [{ key: 's1', file: 'packages/core/src/db/queries/user.ts', line: 1 }],
+      fixtureSites: [],
+      sourceStatements: [],
+      sourceDrizzlePlans: [],
+    }
+    assert.equal(writeInventoryHandoff(handoffPath, { sourcesHash, inventory }), true)
+    assert.deepEqual(readVerifiedInventoryHandoff(handoffPath, sourcesHash), inventory)
+
+    writeFixtureFile(root, 'packages/core/src/db/queries/user.ts', 'export const findUser = () => "SELECT 2"\n')
+    const afterEditHash = computeInventorySourcesHash(handoffConfig, { dependencyVersions: baseDeps })
+    assert.notEqual(afterEditHash, sourcesHash)
+    assert.equal(readVerifiedInventoryHandoff(handoffPath, afterEditHash), null)
+
+    writeFixtureFile(root, 'packages/core/worker-configuration.d.ts', 'interface Env { DB: unknown }\n')
+    const afterDtsHash = computeInventorySourcesHash(handoffConfig, { dependencyVersions: baseDeps })
+    assert.notEqual(afterDtsHash, afterEditHash)
+
+    writeFixtureFile(root, 'tsconfig.base.json', '{"compilerOptions":{"strict":true}}\n')
+    writeFixtureFile(root, 'packages/core/tsconfig.json', '{"extends":"../../tsconfig.base.json"}\n')
+    const afterTsconfigHash = computeInventorySourcesHash(handoffConfig, { dependencyVersions: baseDeps })
+    assert.notEqual(afterTsconfigHash, afterDtsHash)
+    writeFixtureFile(root, 'tsconfig.base.json', '{"compilerOptions":{"strict":false}}\n')
+    assert.notEqual(computeInventorySourcesHash(handoffConfig, { dependencyVersions: baseDeps }), afterTsconfigHash)
+
+    const validRaw = JSON.parse(readFileSync(handoffPath, 'utf8'))
+    validRaw.inventory.sites = []
+    writeFileSync(handoffPath, JSON.stringify(validRaw))
+    assert.equal(readVerifiedInventoryHandoff(handoffPath, sourcesHash), null)
+
+    writeFileSync(handoffPath, '{corrupt-json')
+    assert.equal(readVerifiedInventoryHandoff(handoffPath, sourcesHash), null)
+    writeFileSync(handoffPath, JSON.stringify({ schemaVersion: 99, sourcesHash, inventory }))
+    assert.equal(readVerifiedInventoryHandoff(handoffPath, sourcesHash), null)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

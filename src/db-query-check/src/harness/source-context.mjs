@@ -125,6 +125,8 @@ export function instrumentModule(code, id, root, sites) {
   const query = new URLSearchParams(separator < 0 ? '' : id.slice(separator + 1))
   if (query.has('raw') || query.has('url')) return undefined
   const file = relative(root, separator < 0 ? id : id.slice(0, separator)).replaceAll('\\', '/')
-  const matches = sites.filter(site => site.file === file && site.instrumentation !== 'optional-chain-unverified')
+  const matches = sites instanceof Map
+    ? (sites.get(file) ?? [])
+    : sites.filter(site => site.file === file && site.instrumentation !== 'optional-chain-unverified')
   return matches.length ? instrumentSource(code, matches) : undefined
 }
