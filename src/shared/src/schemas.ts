@@ -2,6 +2,10 @@ import { AgentModelReportSchema } from "./models/model-observation";
 import { RuntimeModelDiscoveryRequestSchema, RuntimeModelDiscoveryErrorSchema } from "./models/runtime-models-contract";
 import { z } from "zod";
 import { BOT_MODEL_NAME_MAX_LENGTH } from "./community/bot-model";
+import {
+  RuntimeInstallMethodSchema,
+  RuntimeUpdateCapabilitySchema,
+} from "./contracts/runtime-update-contract";
 import { DiagnosticReportIdSchema } from "./contracts/diagnostics-contract";
 import { AGENT_EVENT_PROMPT_MAX_LENGTH, BOT_AUDIT_TEXT_MAX_BYTES } from "./community/cli-contract";
 import { DecisionCardInputSchema } from "./community/decision-card";
@@ -113,6 +117,8 @@ export const CommunityMachineRuntimeSchema = z.object({
   lastError: z.string().max(128).optional(),
   lastErrorAt: z.string().optional(),
   reasoning: RuntimeReasoningCatalogSchema.optional().catch(undefined),
+  installMethod: RuntimeInstallMethodSchema.optional().catch(undefined),
+  updateCapability: RuntimeUpdateCapabilitySchema.optional().catch(undefined),
 });
 export type CommunityMachineRuntime = z.infer<typeof CommunityMachineRuntimeSchema>;
 

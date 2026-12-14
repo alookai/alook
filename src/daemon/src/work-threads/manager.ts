@@ -53,7 +53,7 @@ export type { WorkThreadCliCredential } from "./session-helpers.js";
 export interface WorkThreadManagerOpts {
   sendFrame: (frame: WorkUplinkFrame) => void;
   scratchRootDir?: string; cliCredential?: WorkThreadCliCredential;
-  isRuntimeHealthy?: (backend: BuiltinBackendId) => boolean; openSession?: OpenWorkSessionFn;
+  isRuntimeHealthy?: (backend: BuiltinBackendId) => boolean; openSession?: OpenWorkSessionFn; onSessionLaunch?: (runtime: string) => void;
   onActivityChange?: (channelId: string, active: boolean, attribution?: WorkThreadRuntimeAttribution) => void;
   onTokenUsage?: (info: WorkThreadTokenUsageEvent) => void;
   maxSessions?: number; idleTimeoutMs?: number; stopGraceMs?: number; streamFlushMs?: number;
@@ -528,6 +528,7 @@ export class WorkThreadManager {
 
   private async openSession(channelId: string, spec: WorkSessionSpec, gitBranch: string | null, resumeSessionId?: string): Promise<{ ok: true; entry: ManagedThread } | { ok: false; error: string }> {
     try {
+      this.opts.onSessionLaunch?.(spec.runtime);
       const opened = await openWorkDriverSession({ channelId, spec, resumeSessionId, cliCredential: this.opts.cliCredential, openSession: this.opts.openSession });
       if (!opened.ok) return { ok: false, error: opened.error.message };
       return { ok: true, entry: { channelId, session: opened.session, spec, started: false, externalSessionId: resumeSessionId ?? null, resolvedModel: spec.model, gitBranch, activeTurn: null, lastActivityAt: this.now(), idleTimer: null, closing: false } };

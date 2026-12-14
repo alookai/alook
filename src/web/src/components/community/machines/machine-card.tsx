@@ -3,7 +3,6 @@
 import { PresenceStatus } from "../presence-status"
 import { useMemo, useState, type ReactNode } from "react"
 import { Check, Copy, Monitor, MoreVertical } from "@/components/icons/lucide";
-import type { MachineSummary } from "@/hooks/community/use-machines"
 import { isPresenceOnline } from "@alook/shared"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -22,6 +21,11 @@ import { machineName } from "@/lib/community/bots/machine-name"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
 import { tid } from "@/lib/community/testids"
+import type {
+  MachineWithOptionalCapabilities,
+  RuntimeUpdateStateMap,
+  RuntimeUpdateTarget,
+} from "@/lib/community/bots/runtime-updates"
 import { MachineRuntimes } from "./machine-runtimes"
 
 function MachineCardFrame({ children }: { children: ReactNode }) {
@@ -43,8 +47,12 @@ export function MachineCard({
   stopping = false,
   onRefresh,
   refreshing = false,
+  latestRuntimeVersions,
+  runtimeUpdateStates,
+  onTriggerRuntimeUpdate,
+  onClearCompletedRuntimeUpdate,
 }: {
-  machine: MachineSummary
+  machine: MachineWithOptionalCapabilities
   onDelete: () => void
   onReconnect: () => void
   onUpdate?: () => void
@@ -52,6 +60,10 @@ export function MachineCard({
   stopping?: boolean
   onRefresh?: () => void
   refreshing?: boolean
+  latestRuntimeVersions?: Readonly<Record<string, string | null>>
+  runtimeUpdateStates?: RuntimeUpdateStateMap
+  onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => void | Promise<void>
+  onClearCompletedRuntimeUpdate?: (machineId: string, runtimeId: string) => void
 }) {
   const [copiedFixPrompt, setCopiedFixPrompt] = useState(false)
   const isOnline = isPresenceOnline(machine.status)
@@ -118,7 +130,17 @@ export function MachineCard({
                 </TooltipContent>
               </Tooltip>
             </span>
-            <MachineRuntimes runtimes={machine.availableRuntimes} machineName={displayName} />
+            <MachineRuntimes
+              runtimes={machine.availableRuntimes}
+              machineId={machine.id}
+              machineName={displayName}
+              machineOnline={isOnline}
+              machineCapabilities={machine.capabilities}
+              latestVersions={latestRuntimeVersions}
+              updateStates={runtimeUpdateStates}
+              onTriggerRuntimeUpdate={onTriggerRuntimeUpdate}
+              onClearCompletedRuntimeUpdate={onClearCompletedRuntimeUpdate}
+            />
             {machine.lastRuntimeError && (
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/20 bg-destructive/5 p-2 text-xs text-destructive">
                 <div className="min-w-0 flex-1">

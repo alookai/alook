@@ -6,6 +6,7 @@ import {
   MACHINE_STOP_CAPABILITY,
   MACHINE_REFRESH_CAPABILITY,
   RUNTIME_MODEL_DISCOVERY_CAPABILITY,
+  RUNTIME_UPDATE_CAPABILITY,
   createDb,
   HostReadyMessageSchema,
   providerQuotaCapability,
@@ -44,6 +45,8 @@ function canonicalRuntimes(list: CommunityMachineRuntime[]): string {
       status: runtime.status ?? "healthy",
       ...(runtime.lastError !== undefined ? { lastError: runtime.lastError } : {}),
       ...(runtime.reasoning !== undefined ? { reasoning: runtime.reasoning } : {}),
+      ...(runtime.installMethod !== undefined ? { installMethod: runtime.installMethod } : {}),
+      ...(runtime.updateCapability !== undefined ? { updateCapability: runtime.updateCapability } : {}),
     }))
   )
 }
@@ -152,6 +155,7 @@ export async function handleReadyFrame(
       pii: ready.capabilities.includes(PII_CAPABILITY),
       imConnector: ready.capabilities.includes(IM_CONNECTOR_CAPABILITY),
       modelDiscovery: ready.capabilities.includes(RUNTIME_MODEL_DISCOVERY_CAPABILITY),
+      runtimeUpdate: ready.capabilities.includes(RUNTIME_UPDATE_CAPABILITY),
       machineStop: ready.capabilities.includes(MACHINE_STOP_CAPABILITY),
       machineRefresh: ready.capabilities.includes(MACHINE_REFRESH_CAPABILITY),
       ...(controlHeartbeat ? { lastHeartbeatAckAt: Date.now() } : {}),

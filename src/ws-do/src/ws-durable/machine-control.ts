@@ -7,6 +7,7 @@ import {
   ImCommandSchema,
   isValidCommunityUserTarget,
   MachineRefreshCommandSchema,
+  MachineUpdateRuntimeCommandSchema,
   createDb,
   PII_REQUEST_MAX_BYTES,
   PiiCommandSchema,
@@ -135,6 +136,13 @@ export async function handleMachineControlFetch(
     const command = MachineRefreshCommandSchema.safeParse(input.ok ? input.value : null)
     if (!command.success) return Response.json({ error: "invalid refresh request" }, { status: 400 })
     return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "machineRefresh"))
+  }
+
+  if (url.pathname === "/runtime-update" && request.method === "POST") {
+    const input = await readBoundedJsonRequest(request, 1024)
+    const command = MachineUpdateRuntimeCommandSchema.safeParse(input.ok ? input.value : null)
+    if (!command.success) return Response.json({ error: "invalid runtime update request" }, { status: 400 })
+    return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "runtimeUpdate"))
   }
 
   if (url.pathname === "/stop" && request.method === "POST") {
@@ -397,7 +405,7 @@ async function forceCloseCommunityMachine(
   return closed
 }
 
-function forwardToCommunityMachine(context: WsDurableContext, message: string, capability?: "modelDiscovery" | "machineStop" | "machineRefresh" | "pii" | "imConnector"): { sent: number; unsupported: number } {
+function forwardToCommunityMachine(context: WsDurableContext, message: string, capability?: "modelDiscovery" | "runtimeUpdate" | "machineStop" | "machineRefresh" | "pii" | "imConnector"): { sent: number; unsupported: number } {
   let sent = 0
   let unsupported = 0
   for (const ws of context.ctx.getWebSockets()) {

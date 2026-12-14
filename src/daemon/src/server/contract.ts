@@ -74,6 +74,8 @@ export type {
   HostAgentActivity,
   HostBotAuditEventFrame,
   HostRuntimeModelsFrame,
+  HostRuntimeUpdateStatusFrame,
+  MachineUpdateRuntimeCommand,
   BotAuditEventPayload,
   WebSocketLike,
   WebSocketFactory,
@@ -91,7 +93,11 @@ export type {
   DaemonImDeliveryReport,
 } from "@alook/shared/community-cli-contract";
 
-export { RUNTIME_MODEL_DISCOVERY_CAPABILITY, IM_CONNECTOR_CAPABILITY } from "@alook/shared/community-cli-contract";
+export {
+  RUNTIME_MODEL_DISCOVERY_CAPABILITY,
+  RUNTIME_UPDATE_CAPABILITY,
+  IM_CONNECTOR_CAPABILITY,
+} from "@alook/shared/community-cli-contract";
 
 export { isLocalRef, isLocalClonesRef } from "@alook/shared/community-local-clones-ref";
 export {

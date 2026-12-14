@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 418,
+    "composition": 419,
     "environment": 19,
     "direct": 192,
     "nonvisual": 33
@@ -3522,6 +3522,7 @@
       "source": "src/web/src/components/community/machines/machine-runtimes.tsx",
       "application": "Web",
       "candidates": [
+        "HealthyRuntimePopoverChip",
         "MachineRuntimes",
         "RuntimeBadge",
         "RuntimeChip",
@@ -3533,6 +3534,10 @@
         {
           "story": "web-business-product-compositions--onboarding-machines-and-billing",
           "region": "Machine dialogs, pair steps/diagram, list loading and machine capacity specimens"
+        },
+        {
+          "story": "web-business-machines-cli-updates--machines-desktop-light",
+          "region": "Healthy runtime pill and open one-click CLI update popover inside MachineCard"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -6412,6 +6417,26 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/rail/rail-runtime-updates-section.tsx",
+      "application": "Web",
+      "candidates": [
+        "RailRuntimeUpdatesHeader",
+        "RailRuntimeUpdatesSection"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-machines-cli-updates--server-rail-cli-updates-popover-light",
+          "region": "ServerRail bottom-left CLI update alert button and open popover listing upgradable runtimes"
+        },
+        {
+          "story": "web-business-machines-cli-updates--server-rail-combined-offline-and-updates",
+          "region": "Combined offline machines and CLI updates section below divider inside ServerRail alert popover"
+        }
+      ],
+      "reason": "The authored stories mount RailRuntimeUpdatesSection inside OfflineMachineRailAlert in both CLI-updates-only and combined offline-plus-updates ServerRail states."
     },
     {
       "source": "src/web/src/components/community/shell/rail/rail-server-icon.tsx",
@@ -11592,6 +11617,36 @@
       "title": "Web/Business/Loading and errors",
       "name": "Friends",
       "source": "src/storybook/stories/business/loading-and-errors.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-cli-updates--machines-desktop-light",
+      "title": "Web/Business/Machines CLI updates",
+      "name": "Machines Desktop Light",
+      "source": "src/storybook/stories/business/machines-cli-update.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-cli-updates--machines-desktop-dark",
+      "title": "Web/Business/Machines CLI updates",
+      "name": "Machines Desktop Dark",
+      "source": "src/storybook/stories/business/machines-cli-update.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-cli-updates--machines-mobile-dark",
+      "title": "Web/Business/Machines CLI updates",
+      "name": "Machines Mobile Dark",
+      "source": "src/storybook/stories/business/machines-cli-update.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-cli-updates--server-rail-cli-updates-popover-light",
+      "title": "Web/Business/Machines CLI updates",
+      "name": "Server Rail Cli Updates Popover Light",
+      "source": "src/storybook/stories/business/machines-cli-update.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-cli-updates--server-rail-combined-offline-and-updates",
+      "title": "Web/Business/Machines CLI updates",
+      "name": "Server Rail Combined Offline And Updates",
+      "source": "src/storybook/stories/business/machines-cli-update.stories.tsx"
     },
     {
       "id": "web-business-member-list--resting",

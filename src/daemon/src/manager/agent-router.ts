@@ -2,7 +2,7 @@ import { MEMORY_COMMIT_LOG_PREPARATION, MEMORY_REVIEW_STEPS } from "./memory-rev
 
 import type { HostCommand, HostControlChannel, HostReady, HostReadyRuntime, UnreadNotice, AgentSessionReport, SessionErrorFrame, AgentId, HostAgentActivity } from "../server/contract.js";
 import { IM_CONNECTOR_CAPABILITY, MACHINE_REFRESH_CAPABILITY, PII_CAPABILITY, type ProviderQuotaSnapshot } from "@alook/shared";
-import { CONTROL_HEARTBEAT_CAPABILITY, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY } from "../server/contract.js";
+import { CONTROL_HEARTBEAT_CAPABILITY, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY, RUNTIME_UPDATE_CAPABILITY } from "../server/contract.js";
 import { getDriver, type AgentBackend } from "../drivers/index.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
 import type { AgentProcessManager } from "./manager-runtime.js";
@@ -172,6 +172,7 @@ export class AgentRouter {
         CONTROL_HEARTBEAT_CAPABILITY,
         ...(this.opts.supportsMachineStop ? [MACHINE_STOP_CAPABILITY] : []),
         ...(this.opts.channel.reportRuntimeModels ? [RUNTIME_MODEL_DISCOVERY_CAPABILITY] : []),
+        ...(this.opts.channel.reportRuntimeUpdateStatus ? [RUNTIME_UPDATE_CAPABILITY] : []),
       ],
       runningAgents: [...this.running],
       hostname: this.opts.hostname,
@@ -223,6 +224,14 @@ export class AgentRouter {
     if (!this.machine.markRuntimeHealthy(id)) return;
     this.log.info("runtime marked healthy again", { runtimeId: id });
     this.scheduleReadyFrameResend();
+  }
+
+  applyRuntimeProbe(runtime: HostReadyRuntime, options?: { forceResend?: boolean }): boolean {
+    const changed = this.machine.applyRuntimeProbe(runtime);
+    if (changed || options?.forceResend) {
+      this.scheduleReadyFrameResend();
+    }
+    return changed;
   }
 
   /**

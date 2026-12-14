@@ -1,6 +1,11 @@
 import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
-import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
-import type { DiagnosticCollectCommand } from "@alook/shared";
+import type { BackendCapabilities, BackendProbe, BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
+import type {
+  DiagnosticCollectCommand,
+  MachineUpdateRuntimeCommand,
+  RuntimeInstallMethod,
+  RuntimeUpdateCapability,
+} from "@alook/shared";
 import type { AgentBackend } from "../drivers/index.js";
 import { syncWorkspaceGuides } from "../drivers/workspace-guides.js";
 import type { Logger } from "../logger.js";
@@ -90,6 +95,8 @@ export interface CreateDaemonOptions {
     lastError?: string;
     lastErrorAt?: string;
     reasoning?: import("@alook/shared").RuntimeReasoningCatalog;
+    installMethod?: RuntimeInstallMethod;
+    updateCapability?: RuntimeUpdateCapability;
   }>;
   /**
    * Per-agent runtime driver. `runtimeConfig` (server-pushed on
@@ -99,6 +106,8 @@ export interface CreateDaemonOptions {
   driverFor: (agentId: string, runtimeConfig?: RuntimeConfig) => AgentBackend;
   /** Public-session construction seam used by deterministic daemon tests. */
   sessionFactory?: SessionFactory;
+  /** Lightweight runtime re-probe seam for piggyback tests (defaults to non-blocking async `--version` + provenance probe). */
+  probeRuntime?: (runtimeId: BuiltinBackendId) => Promise<BackendProbe<BackendCapabilities>>;
   /** Work Thread session opener override used by deterministic daemon tests. */
   workThreadOpenSession?: OpenWorkSessionFn;
   /** Override whether `sessionFactory` executes `prepareDeliveryBatch` at dequeue time. */
@@ -158,6 +167,7 @@ export interface CreateDaemonOptions {
   /** Machine-level lifecycle command; consumed before bot observers/router. */
   handleRefresh?: () => Promise<void>;
   handleSelfUpdate?: () => void | Promise<void>;
+  handleRuntimeUpdate?: (command: MachineUpdateRuntimeCommand) => void | Promise<void>;
   onStopRequested?: () => void;
   /** Fixed-code failure callback used when diagnostics is not available. */
   reportDiagnosticFailure?: (failure: DiagnosticFailureReport) => void | Promise<void>;

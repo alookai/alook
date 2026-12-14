@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { Children, isValidElement } from "react"
-import { Badge } from "@/components/ui/badge"
-import { MachineRuntimes } from "./machine-runtimes"
+import { HealthyRuntimePopoverChip, MachineRuntimes } from "./machine-runtimes"
 
 function collectChips(tree: unknown): any[] {
   if (!tree || typeof tree !== "object") return []
@@ -23,11 +22,11 @@ describe("MachineRuntimes", () => {
       { id: "codex" }, { id: "codex-app" }, { id: "codex-cli" },
     ] }));
     expect(chips.map((chip) => chip.key)).toEqual([".$codex-app", ".$codex-cli"]);
-    const labels = chips.map((chip) => {
-      const badge = renderChip(chip);
-      return Children.toArray(badge.props.children.props.children)[1] as any;
-    }).map((label) => label.props.children);
-    expect(labels).toEqual(["Codex App", "Codex CLI"]);
+    const runtimeIds = chips.map((chip) => {
+      const rendered = renderChip(chip);
+      return rendered.props.runtime.id;
+    });
+    expect(runtimeIds).toEqual(["codex-app", "codex-cli"]);
   });
 
   it("returns null for an empty runtime list", () => {
@@ -52,47 +51,32 @@ describe("MachineRuntimes", () => {
     expect(chips[1].key).toBe(".$codex-cli")
   })
 
-  it("without a version and healthy, the chip is a plain span (no tooltip wrapper)", () => {
-    const tree = MachineRuntimes({ runtimes: [{ id: "codex-cli" }] })
-    const chips = collectChips(tree)
-    const rendered = renderChip(chips[0])
-    expect(rendered.type).toBe(Badge)
-    // React fragment wrapping children — collect deeply.
-    const fragment = rendered.props.children as any
-    const inner = Children.toArray(fragment.props.children) as any[]
-    // [0] logo, [1] id text
-    expect(inner).toHaveLength(2)
-    expect(inner[1].props.children).toBe("Codex CLI")
-  })
-
-  it("with a version, the chip is wrapped in a Tooltip carrying the version", () => {
+  it("renders healthy chips through HealthyRuntimePopoverChip with runtime metadata", () => {
     const tree = MachineRuntimes({
+      machineId: "m1",
+      machineOnline: true,
+      latestVersions: { claude: "2.0.1" },
       runtimes: [{ id: "claude", version: "2.0.0-canary-20260101-abcdef" }],
     })
     const chips = collectChips(tree)
     const rendered = renderChip(chips[0])
     expect(isValidElement(rendered)).toBe(true)
-    const tooltipChildren = Children.toArray(rendered.props.children) as any[]
-    // [0] = TooltipTrigger, [1] = TooltipContent
-    expect(tooltipChildren).toHaveLength(2)
-    expect(tooltipChildren[1].props.children).toBe("2.0.0-canary-20260101-abcdef")
-    // Trigger renders a button. aria-label surfaces the id + version.
-    const triggerRender = tooltipChildren[0].props.render
-    expect(triggerRender.type).toBe(Badge)
-    expect(triggerRender.props.render.type).toBe("button")
-    expect(triggerRender.props["aria-label"]).toBe(
-      "Claude 2.0.0-canary-20260101-abcdef"
-    )
+    expect(rendered.type).toBe(HealthyRuntimePopoverChip)
+    expect(rendered.props.machineId).toBe("m1")
+    expect(rendered.props.machineOnline).toBe(true)
+    expect(rendered.props.latestVersion).toBe("2.0.1")
+    expect(rendered.props.runtime).toEqual({
+      id: "claude",
+      version: "2.0.0-canary-20260101-abcdef",
+    })
   })
 
-  it("passes the runtime id through to ProviderLogo so unknown ids fall back to the generic icon", () => {
+  it("passes unknown healthy runtime ids through to HealthyRuntimePopoverChip", () => {
     const tree = MachineRuntimes({ runtimes: [{ id: "future-cli" }] })
     const chips = collectChips(tree)
     const rendered = renderChip(chips[0])
-    const fragment = rendered.props.children as any
-    const inner = Children.toArray(fragment.props.children) as any[]
-    // Healthy branch renders <ProviderLogo>; unhealthy renders <CircleAlert>.
-    expect(inner[0].props.provider).toBe("future-cli")
+    expect(rendered.type).toBe(HealthyRuntimePopoverChip)
+    expect(rendered.props.runtime).toEqual({ id: "future-cli" })
   })
 
   it("unhealthy runtimes render dimmed as an interactive Popover chip with fix guidance", () => {

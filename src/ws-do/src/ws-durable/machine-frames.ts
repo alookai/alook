@@ -1,6 +1,7 @@
 import { handlePiiResultFrame } from "./machine-pii"
 import { handleImStatusFrame } from "./machine-im"
 import { handleRuntimeModelsFrame } from "./machine-models"
+import { handleRuntimeUpdateStatusFrame } from "./machine-runtime-update"
 import { handleWorkUplinkFrame } from "./machine-work"
 import { IDENTITY_KEY } from "./internal"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
@@ -84,6 +85,9 @@ export async function handleCommunityMachineMessage(
       return
     case "runtime_models":
       await handleRuntimeModelsFrame(context, parsed, identity)
+      return
+    case "runtime_update_status":
+      await handleRuntimeUpdateStatusFrame(context, parsed, identity)
       return
     case "work:session":
     case "work:stream":

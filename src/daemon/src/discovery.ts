@@ -3,7 +3,11 @@ import * as path from "path";
 import * as fs from "fs";
 import { fileURLToPath } from "url";
 import { getDriver, listRuntimeIds, type RuntimeId } from "./drivers/index.js";
-import type { RuntimeReasoningCatalog } from "@alook/agent-driver";
+import type {
+  BackendInstallMethod,
+  BackendUpdateCapability,
+  RuntimeReasoningCatalog,
+} from "@alook/agent-driver";
 
 /**
  * Locate the Alook agent CLI entry point.
@@ -79,6 +83,8 @@ export interface RuntimeInfo {
   /** ISO-8601 timestamp of the last transition to unhealthy. */
   lastErrorAt?: string;
   reasoning?: RuntimeReasoningCatalog;
+  installMethod?: BackendInstallMethod;
+  updateCapability?: BackendUpdateCapability;
 }
 
 export async function detectRuntimes(): Promise<RuntimeInfo[]> {
@@ -96,6 +102,8 @@ export async function detectRuntimes(): Promise<RuntimeInfo[]> {
           status: "healthy",
           version: probe.version,
           reasoning: probe.reasoning,
+          ...(probe.installMethod !== undefined ? { installMethod: probe.installMethod } : {}),
+          ...(probe.updateCapability !== undefined ? { updateCapability: probe.updateCapability } : {}),
         });
       } else {
         results.push({
@@ -103,6 +111,8 @@ export async function detectRuntimes(): Promise<RuntimeInfo[]> {
           status: "unhealthy",
           lastError: probe.error.code ?? "probe_failed",
           lastErrorAt: nowIso,
+          ...(probe.installMethod !== undefined ? { installMethod: probe.installMethod } : {}),
+          ...(probe.updateCapability !== undefined ? { updateCapability: probe.updateCapability } : {}),
         });
       }
     } catch (err) {

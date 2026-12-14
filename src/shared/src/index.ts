@@ -350,6 +350,7 @@ export type {
   CommunityMachineCreated,
   CommunityMachineStatus,
   CommunityMachineUpdated,
+  CommunityRuntimeUpdateStatus,
   CommunityMachineRemoved,
   CommunityBotAuditEvent,
   CommunityBotClonesUpdate,
@@ -583,7 +584,17 @@ export type { FriendshipStatus } from "./lib/friendship";
 
 export { extractMentionedUserIds, MENTION_TYPES, isMentionType, isMentionStartBoundary, isMentionEndBoundary } from "./lib/community-mentions";
 export type { MentionType } from "./lib/community-mentions";
-export { compareVersions, parseReleaseVersion, parseStableSemver, releaseVersionGte } from "./semver";
+export {
+  compareSemver,
+  compareVersions,
+  hasNewerSemver,
+  parseReleaseVersion,
+  parseSemver,
+  parseStableSemver,
+  releaseVersionGte,
+  type ParsedSemver,
+  type ReleaseVersion,
+} from "./semver";
 
 export { resolveMode, cliCommand, cliPackageName, updateCommand, daemonCommand, isTauri, isDesktop, isMobile, getClientPlatform, tauriInvoke } from "./mode";
 export type { AlookMode } from "./mode";
@@ -630,6 +641,16 @@ export {
 export * from "./community/profile-reads"
 
 export * from "./contracts/machine-refresh-contract";
+export * from "./contracts/runtime-update-contract";
+export {
+  getRuntimeLatestVersions,
+  RUNTIME_LATEST_VERSIONS_KV_KEY,
+  RUNTIME_LATEST_VERSIONS_FRESH_TTL_MS,
+  RUNTIME_LATEST_VERSIONS_KV_TTL_SECONDS,
+  RUNTIME_LATEST_VERSIONS_FETCH_TIMEOUT_MS,
+  type GetRuntimeLatestVersionsOptions,
+  type RuntimeVersionKvCache,
+} from "./community/runtime-latest-versions";
 
 export { messagePreview, messagePreviewText } from "./lib/message-preview";
 

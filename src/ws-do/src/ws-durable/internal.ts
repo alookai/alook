@@ -41,6 +41,7 @@ export type ConnectionState =
     pii?: boolean
     imConnector?: boolean
     modelDiscovery?: boolean
+    runtimeUpdate?: boolean
     machineRefresh?: boolean
     machineStop?: boolean
     controlHeartbeat?: boolean

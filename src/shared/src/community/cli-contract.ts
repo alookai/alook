@@ -4,6 +4,14 @@ import type {
   SessionErrorFrame,
 } from "../schemas";
 import { MachineRefreshCommandSchema } from "../contracts/machine-refresh-contract";
+import {
+  MachineUpdateRuntimeCommandSchema,
+  type HostRuntimeUpdateStatusFrame,
+  type MachineUpdateRuntimeCommand,
+  type RuntimeInstallMethod,
+  type RuntimeUpdateCapability,
+} from "../contracts/runtime-update-contract";
+export * from "../contracts/runtime-update-contract";
 import { PiiCommandSchema, type PiiCommand, type PiiResultFrame } from "../contracts/pii-contract";
 import { WorkHostCommandSchema, type WorkHostCommand } from "./work-threads";
 export * from "./work-threads";
@@ -15,43 +23,7 @@ import {
   type ImCommand,
   type ImStatusFrame,
 } from "../contracts/im-contract";
-export {
-  IM_CONNECTOR_CAPABILITY,
-  BOT_IM_PROVIDERS,
-  BOT_DAEMON_IM_PROVIDERS,
-  BOT_IM_ACCESS_POLICIES,
-  BOT_IM_QR_STATUSES,
-  BOT_IM_DAEMON_STATUSES,
-  BOT_IM_STATUS_FRAME_STATUSES,
-  BOT_IM_MAX_ALLOWED_SENDERS,
-  BOT_IM_SENDER_ID_MAX_LENGTH,
-  BOT_IM_EXTERNAL_REF_MAX_LENGTH,
-  BOT_IM_EXTERNAL_SEND_MAX_BYTES,
-  ImQrStartCommandSchema,
-  ImConfigSyncCommandSchema,
-  ImCommandSchema,
-  ImStatusFrameSchema,
-  ExternalSendRequestSchema,
-  ExternalSendResponseSchema,
-  DaemonImTriggerConfigSchema,
-  DaemonImDeliveryReportSchema,
-} from "../contracts/im-contract";
-export type {
-  BotImProvider,
-  BotDaemonImProvider,
-  BotImAccessPolicy,
-  BotImQrStatus,
-  BotImDaemonStatus,
-  BotImStatusFrameStatus,
-  ImQrStartCommand,
-  ImConfigSyncCommand,
-  ImCommand,
-  ImStatusFrame,
-  ExternalSendRequest,
-  ExternalSendResponse,
-  DaemonImTriggerConfig,
-  DaemonImDeliveryReport,
-} from "../contracts/im-contract";
+export * from "../contracts/im-contract";
 import type { BotFeedbackInput } from "./feedback";
 import type { DecisionCardAgentPayload, DecisionCardInput } from "./decision-card";
 import type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./platform";
@@ -1049,6 +1021,7 @@ export type HostCommand =
    */
   | { type: "machine:reset_all"; resets: Array<{ agentId: AgentId; config: RuntimeConfig; launchId: string }> }
   | z.infer<typeof MachineRefreshCommandSchema>
+  | MachineUpdateRuntimeCommand
   | { type: "machine:update" }
   | { type: "machine:stop" }
   // ─── Bot lifecycle events (server → daemon) ────────────────────────────
@@ -1098,6 +1071,8 @@ export interface HostReadyRuntime {
   lastError?: string;
   lastErrorAt?: string;
   reasoning?: RuntimeReasoningCatalog;
+  installMethod?: RuntimeInstallMethod;
+  updateCapability?: RuntimeUpdateCapability;
 }
 
 /** What the host reports to the server on connect (the registration handshake). */
@@ -1182,6 +1157,7 @@ export interface HostControlChannel {
   /** Announce this host + its agents to the server (on connect AND on reconnect). */
   reportReady(ready: HostReady): Promise<void>;
   reportRuntimeModels?(frame: HostRuntimeModelsFrame): void;
+  reportRuntimeUpdateStatus?(frame: HostRuntimeUpdateStatusFrame): void;
   reportPiiResult?(frame: PiiResultFrame): void;
   reportImStatus?(frame: ImStatusFrame): void;
   /**
@@ -1750,6 +1726,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
     ),
   }),
   MachineRefreshCommandSchema,
+  MachineUpdateRuntimeCommandSchema,
   z.strictObject({
     type: z.literal("machine:update"),
   }),

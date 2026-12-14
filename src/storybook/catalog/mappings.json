@@ -1262,6 +1262,10 @@
       {
         "story": "web-business-product-compositions--onboarding-machines-and-billing",
         "region": "Machine dialogs, pair steps/diagram, list loading and machine capacity specimens"
+      },
+      {
+        "story": "web-business-machines-cli-updates--machines-desktop-light",
+        "region": "Healthy runtime pill and open one-click CLI update popover inside MachineCard"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -3721,6 +3725,20 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/shell/rail/rail-runtime-updates-section.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-machines-cli-updates--server-rail-cli-updates-popover-light",
+        "region": "ServerRail bottom-left CLI update alert button and open popover listing upgradable runtimes"
+      },
+      {
+        "story": "web-business-machines-cli-updates--server-rail-combined-offline-and-updates",
+        "region": "Combined offline machines and CLI updates section below divider inside ServerRail alert popover"
+      }
+    ],
+    "reason": "The authored stories mount RailRuntimeUpdatesSection inside OfflineMachineRailAlert in both CLI-updates-only and combined offline-plus-updates ServerRail states."
   },
   "src/web/src/components/community/shell/rail/rail-icon.tsx": {
     "kind": "composition",

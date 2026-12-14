@@ -9,6 +9,21 @@ export {
   type BuiltinProviderQuotaReader,
 } from "./provider-quota.js";
 export { scrubDriverErrorMessage as scrubAgentDriverDiagnosticText } from "./internal/errors.js";
+export {
+  captureBuiltinBackendBinaryFingerprint,
+  computeBinaryFingerprint,
+  detectRuntimeInstallProvenance,
+  inspectBuiltinBackendInstallProvenance,
+  isLightweightProbeableBackend,
+  probeBuiltinBackendLightweightAsync,
+  resolveBuiltinBackendExecutableNoSubprocess,
+  resolveBuiltinBackendExecutablePath,
+  type BinaryFingerprintSnapshot,
+  type BinaryProbeFs,
+  type InspectRuntimeInstallOptions,
+  type RuntimeInstallProvenance,
+  type RuntimeProvenanceDeps,
+} from "./runtime-install.js";
 export type {
   AgentDriverHost,
   CreateAgentDriverSdkOptions,

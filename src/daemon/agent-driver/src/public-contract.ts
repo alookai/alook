@@ -5,7 +5,7 @@ export const SESSION_FILE_DISCOVERY_CAPABILITIES = sessionFileDiscoveryCapabilit
 
 export type {
   InputReference, InputReturnEvidence, ExecutionOutcome, EventAttribution, SessionActivityObservation, SessionAcquisition, RuntimeConfigurationObservation, ModelObservation,
-  JsonPrimitive, JsonValue, JsonObject, BuiltinBackendId, ReasoningEffort, RuntimeReasoningCatalog,
+  JsonPrimitive, JsonValue, JsonObject, BuiltinBackendId, BackendInstallMethod, BackendUpdateCapability, ReasoningEffort, RuntimeReasoningCatalog,
   RuntimeSettingsUpdate, RuntimeSettingsUpdateResult, ModelSelection, DefaultProvider,
   AgyConfig, AgyCapabilities, ClaudeProvider, PiProvider, BaseBackendConfig, ClaudeConfig, CodexConfig, ModelBackendConfig, CursorConfig,
   GrokConfig, OpenCodeConfig, PiConfig, BackendCapabilities, ClaudeCapabilities, CodexCapabilities, CursorCapabilities,

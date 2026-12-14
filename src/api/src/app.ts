@@ -14,6 +14,7 @@ import { healthRoutes } from "./routes/health"
 import { internalRoutes } from "./routes/internal"
 import { invitesRoutes } from "./routes/invites"
 import { machinesRoutes } from "./routes/machines"
+import { runtimesRoutes } from "./routes/runtimes"
 import { newsletterRoutes, pricingRoutes, privacyRoutes } from "./routes/marketing"
 import { messagesRoutes } from "./routes/messages"
 import {
@@ -58,6 +59,7 @@ const app = new Hono<AppEnv>()
   .route("/community/bots", botsRoutes)
   .route("/community/daemon", daemonRoutes)
   .route("/community/machines", machinesRoutes)
+  .route("/community/runtimes", runtimesRoutes)
   .route("/community/automation", automationRoutes)
   .route("/community/invites", invitesRoutes)
   .route("/community/notifications", notificationsDevicesRoutes)

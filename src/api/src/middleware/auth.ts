@@ -19,16 +19,19 @@ import {
   varyPrivateResponseByCredentials,
 } from "./community-contract"
 
+const BEARER_TOKEN_RE = /^\s*Bearer\s+(\S+)/i
+
+function extractBearerToken(authHeader: string | null): string | null {
+  if (!authHeader) return null
+  return BEARER_TOKEN_RE.exec(authHeader)?.[1] ?? null
+}
+
 function isMachineKeyBearer(authHeader: string | null): boolean {
-  return Boolean(
-    authHeader?.startsWith("Bearer ") && authHeader.slice(7).trim().startsWith("cmk_"),
-  )
+  return Boolean(extractBearerToken(authHeader)?.startsWith("cmk_"))
 }
 
 function isRunnerKeyBearer(authHeader: string | null): boolean {
-  return Boolean(
-    authHeader?.startsWith("Bearer ") && authHeader.slice(7).trim().startsWith("crk_"),
-  )
+  return Boolean(extractBearerToken(authHeader)?.startsWith("crk_"))
 }
 
 function cookieHumanAuthError(error: string, status: number): Response {
@@ -177,7 +180,7 @@ export function requireCommunityActor(
           { status: 400 },
         )
       }
-      const rawToken = authHeader!.slice(7).trim()
+      const rawToken = extractBearerToken(authHeader)!
       const resolved = await resolveWorkThreadMachineActor(
         getPrimaryDb(c.env.DB),
         rawToken,
