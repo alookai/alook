@@ -174,6 +174,18 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     )
     expect(popover).toHaveTextContent("v1.0.5 · Up to date")
     expect(chip.querySelector('[data-slot="runtime-update-dot"]')).toBeNull()
+
+    // While latestVersions is unavailable (loading or failed), never falsely claim "Up to date".
+    view.rerender(
+      <MachineRuntimes
+        {...baseProps}
+        latestVersions={undefined}
+        runtimes={[{ ...baseProps.runtimes[0]!, version: "1.0.5" }]}
+        updateStates={new Map()}
+      />,
+    )
+    expect(popover).toHaveTextContent("v1.0.5")
+    expect(popover).not.toHaveTextContent("Up to date")
   })
 
   it("re-enables the update dot and Update button immediately when a newer latestVersion ships even with stale succeeded state", async () => {

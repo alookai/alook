@@ -220,11 +220,11 @@ export function extractWindowsShimTargets(
   }
   const dir = path.win32.dirname(shimPath);
   const out = new Set<string>();
-  const re = /"%(?:~dp0|dp0%)\\?([^"]+)"|%(?:~dp0|dp0%)\\?([^\s"']+)/gi;
+  const re = /"%(?:~dp0|dp0%)[\\/]?([^"]+)"|%(?:~dp0|dp0%)[\\/]?([^\s"']+)/gi;
   let match: RegExpExecArray | null;
   while ((match = re.exec(content)) !== null) {
-    const rel = (match[1] ?? match[2] ?? "").replace(/^\\+/, "").replace(/\\+/g, "\\");
-    if (rel && /\.(?:c?js|mjs|exe)$/i.test(rel)) {
+    const rel = (match[1] ?? match[2] ?? "").replace(/[\\/]+/g, "\\").replace(/^\\+/, "");
+    if (rel && (/\.(?:c?js|mjs|exe)$/i.test(rel) || /(?:^|\\)node_modules\\/i.test(rel))) {
       out.add(path.win32.resolve(dir, rel));
     }
   }

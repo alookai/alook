@@ -456,5 +456,15 @@ describe("Windows shim paths with spaces", () => {
       "C:\\Users\\Alook User\\AppData\\Roaming\\npm\\node.exe",
       "C:\\Users\\Alook User\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js",
     ]);
+
+    const opencodeCmd = "C:\\Users\\Alook User\\AppData\\Roaming\\npm\\opencode.cmd";
+    const opencodeShim = [
+      "@ECHO off",
+      '"%dp0%\\node_modules\\opencode-ai\\bin\\opencode" %*',
+      '"%dp0%/node_modules/opencode-ai/bin/opencode" %*',
+    ].join("\r\n");
+    expect(extractWindowsShimTargets(opencodeCmd, () => opencodeShim)).toEqual([
+      "C:\\Users\\Alook User\\AppData\\Roaming\\npm\\node_modules\\opencode-ai\\bin\\opencode",
+    ]);
   });
 });

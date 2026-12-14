@@ -140,10 +140,13 @@ export function resolveBrewCommand(options: {
 } = {}): string {
   const platform = options.platform ?? process.platform;
   const probe = options.probe ?? defaultFileProbe;
-  if (platform === "darwin") {
-    for (const candidate of ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]) {
-      if (probe.isFile(candidate) && probe.isExecutable(candidate)) return candidate;
-    }
+  const candidates = platform === "darwin"
+    ? ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
+    : platform === "linux"
+      ? ["/home/linuxbrew/.linuxbrew/bin/brew"]
+      : [];
+  for (const candidate of candidates) {
+    if (probe.isFile(candidate) && probe.isExecutable(candidate)) return candidate;
   }
   return "brew";
 }
@@ -233,16 +236,16 @@ export class RuntimeUpdater {
     this.inFlight.add(runtimeId);
     try {
       emit("queued");
+      const platform = this.deps.platform ?? process.platform;
+      const env = this.deps.env ?? process.env;
+      const nodePath = this.deps.nodePath ?? process.execPath;
       const probeFn = this.deps.probeRuntime ?? ((id) => getDriver(id).probe());
-      const detectFn = this.deps.detectInstall ?? ((id) => detectRuntimeInstallInfo(id));
+      const detectFn = this.deps.detectInstall ?? ((id) => detectRuntimeInstallInfo(id, { env, platform, nodePath }));
       const before = await probeFn(runtimeId);
       if (before.status === "healthy" && before.version) {
         previousVersion = clampVer(before.version) ?? previousVersion;
       }
 
-      const platform = this.deps.platform ?? process.platform;
-      const env = this.deps.env ?? process.env;
-      const nodePath = this.deps.nodePath ?? process.execPath;
       const pathApi = platform === "win32" ? path.win32 : path.posix;
       const npmEnv = env.npm_execpath
         && !/^npm(?:-cli)?(?:\.(?:c?js|mjs|cmd|exe))?$/i.test(pathApi.basename(env.npm_execpath))

@@ -67,6 +67,27 @@ describe("detectInstallMethod", () => {
       installMethod: "brew",
       updateCapability: "manual",
     });
+    // Homebrew std_npm_args formulae under Cellar/.../libexec/lib/node_modules classify as brew (not npm).
+    expect(
+      detectInstallMethod("codex-cli", "/opt/homebrew/bin/codex", {
+        nodePath: "/opt/homebrew/bin/node",
+        realpathSync: () =>
+          "/opt/homebrew/Cellar/codex/0.15.0/libexec/lib/node_modules/@openai/codex/bin/codex.js",
+      }),
+    ).toEqual({
+      installMethod: "brew",
+      updateCapability: "supported",
+    });
+    expect(
+      detectInstallMethod("pi", "/opt/homebrew/bin/pi", {
+        nodePath: "/opt/homebrew/bin/node",
+        realpathSync: () =>
+          "/opt/homebrew/Cellar/pi/1.0.0/libexec/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js",
+      }),
+    ).toEqual({
+      installMethod: "brew",
+      updateCapability: "manual",
+    });
   });
 
   it("detects pnpm global installs only when resolved target matches official package", () => {
@@ -128,6 +149,38 @@ describe("detectInstallMethod", () => {
       installMethod: "pnpm",
       updateCapability: "supported",
     });
+    // Linux default ~/.local/share/pnpm without PNPM_HOME set (systemd / non-login daemon).
+    expect(
+      detectInstallMethod("codex-cli", "/home/dev/.local/share/pnpm/codex", {
+        platform: "linux",
+        homeDir: "/home/dev",
+        env: {},
+        realpathSync: (p) => p,
+        readFileSync: () =>
+          [
+            "#!/bin/sh",
+            'basedir=$(dirname "$(echo "$0" | sed -e \'s,\\\\,/,g\')")',
+            'exec node "$basedir/global/5/node_modules/@openai/codex/bin/codex.js" "$@"',
+          ].join("\n"),
+      }),
+    ).toEqual({
+      installMethod: "pnpm",
+      updateCapability: "supported",
+    });
+    // Windows extensionless bin inside node_modules (e.g. opencode-ai).
+    expect(
+      detectInstallMethod("opencode", "C:\\Users\\dev\\AppData\\Roaming\\npm\\opencode.cmd", {
+        platform: "win32",
+        homeDir: "C:\\Users\\dev",
+        env: { APPDATA: "C:\\Users\\dev\\AppData\\Roaming" },
+        nodePath: "C:\\Program Files\\nodejs\\node.exe",
+        realpathSync: (p) => p,
+        readFileSync: () => '@ECHO off\r\n"%dp0%\\node_modules\\opencode-ai\\bin\\opencode" %*\r\n',
+      }),
+    ).toEqual({
+      installMethod: "npm",
+      updateCapability: "supported",
+    });
   });
 
   it("enforces strict homeDir anchoring for native claude and opencode installs (P0-1)", () => {
@@ -186,16 +239,66 @@ describe("detectInstallMethod", () => {
       }),
     ).toEqual({ installMethod: "unknown", updateCapability: "manual" });
 
-    // node_modules under ~/.local -> not native
+    // Symlink escape to arbitrary $HOME dir (~/Downloads/evil) -> fail closed
+    expect(
+      detectInstallMethod("claude", "/Users/dev/.local/bin/claude", {
+        homeDir: "/Users/dev",
+        realpathSync: (p) => (p === "/Users/dev" ? "/Users/dev" : "/Users/dev/Downloads/evil"),
+      }),
+    ).toEqual({ installMethod: "unknown", updateCapability: "manual" });
+
+    // Symlinked home directory (/home/dev -> /mnt/home/dev) stays allowed when both fall in allowed subdirs
+    expect(
+      detectInstallMethod("claude", "/home/dev/.local/bin/claude", {
+        platform: "linux",
+        homeDir: "/home/dev",
+        realpathSync: (p) =>
+          p === "/home/dev"
+            ? "/mnt/home/dev"
+            : "/mnt/home/dev/.local/share/claude/versions/2.1.0",
+      }),
+    ).toEqual({
+      installMethod: "native",
+      updateCapability: "supported",
+      executablePath: "/mnt/home/dev/.local/share/claude/versions/2.1.0",
+    });
+
+    // node_modules under ~/.local -> npm/manual without matching npm_config_prefix, npm/supported with it
     expect(
       detectInstallMethod("claude", "/Users/dev/.local/bin/claude", {
         homeDir: "/Users/dev",
         nodePath: "/usr/local/bin/node",
         realpathSync: () => "/Users/dev/.local/lib/node_modules/@anthropic-ai/claude-code/cli.js",
       }),
+    ).toEqual({ installMethod: "npm", updateCapability: "manual" });
+    expect(
+      detectInstallMethod("claude", "/Users/dev/.local/bin/claude", {
+        homeDir: "/Users/dev",
+        env: { npm_config_prefix: "/Users/dev/.local" },
+        nodePath: "/usr/local/bin/node",
+        realpathSync: () => "/Users/dev/.local/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+      }),
     ).toEqual({ installMethod: "npm", updateCapability: "supported" });
 
-    // Windows .cmd shim under ~/.local/bin -> fail closed for native
+    // Windows native requires .exe (rejects .cmd / .ps1 / extensionless)
+    expect(
+      detectInstallMethod("claude", "C:\\Users\\dev\\.local\\bin\\claude.exe", {
+        platform: "win32",
+        homeDir: "C:\\Users\\dev",
+        realpathSync: (p) => p,
+      }),
+    ).toEqual({
+      installMethod: "native",
+      updateCapability: "supported",
+      executablePath: "C:\\Users\\dev\\.local\\bin\\claude.exe",
+    });
+    expect(
+      detectInstallMethod("claude", "C:\\Users\\dev\\.local\\bin\\claude.ps1", {
+        platform: "win32",
+        homeDir: "C:\\Users\\dev",
+        realpathSync: (p) => p,
+      }),
+    ).toEqual({ installMethod: "unknown", updateCapability: "manual" });
     expect(
       detectInstallMethod("claude", "C:\\Users\\dev\\.local\\bin\\claude.cmd", {
         platform: "win32",
@@ -206,7 +309,53 @@ describe("detectInstallMethod", () => {
     ).toEqual({ installMethod: "unknown", updateCapability: "manual" });
   });
 
-  it("fails closed on standalone binaries, project-local node_modules/.bin, and mismatched version managers (P0-2)", () => {
+  it("fails closed on standalone binaries, Yarn/Bun globals, project-local installs, and mismatched Node prefixes (P0-2 / P1-7)", () => {
+    // Yarn & Bun global installs -> unknown/manual
+    expect(
+      detectInstallMethod("codex-cli", "/Users/dev/.bun/bin/codex", {
+        homeDir: "/Users/dev",
+        nodePath: "/usr/local/bin/node",
+        realpathSync: () => "/Users/dev/.bun/install/global/node_modules/@openai/codex/bin/codex.js",
+      }),
+    ).toEqual({ installMethod: "unknown", updateCapability: "manual" });
+    expect(
+      detectInstallMethod("codex-cli", "/Users/dev/.config/yarn/global/node_modules/.bin/codex", {
+        homeDir: "/Users/dev",
+        nodePath: "/usr/local/bin/node",
+        realpathSync: () => "/Users/dev/.config/yarn/global/node_modules/@openai/codex/bin/codex.js",
+      }),
+    ).toEqual({ installMethod: "unknown", updateCapability: "manual" });
+    expect(
+      detectInstallMethod("codex-cli", "/Users/dev/.yarn/bin/codex", {
+        homeDir: "/Users/dev",
+        nodePath: "/usr/local/bin/node",
+        realpathSync: () => "/Users/dev/.config/yarn/global/node_modules/@openai/codex/bin/codex.js",
+      }),
+    ).toEqual({ installMethod: "unknown", updateCapability: "manual" });
+
+    // Dual-Node prefix mismatches (/usr/bin/node vs /usr/local/lib/node_modules, /usr/local vs /opt/homebrew) -> npm/manual
+    expect(
+      detectInstallMethod("codex-cli", "/usr/local/bin/codex", {
+        homeDir: "/Users/dev",
+        nodePath: "/usr/bin/node",
+        realpathSync: () => "/usr/local/lib/node_modules/@openai/codex/bin/codex.js",
+      }),
+    ).toEqual({ installMethod: "npm", updateCapability: "manual" });
+    expect(
+      detectInstallMethod("codex-cli", "/opt/homebrew/bin/codex", {
+        homeDir: "/Users/dev",
+        nodePath: "/usr/local/bin/node",
+        realpathSync: () => "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+      }),
+    ).toEqual({ installMethod: "npm", updateCapability: "manual" });
+    // Symlink from ~/bin/claude into a project-local node_modules -> npm/manual
+    expect(
+      detectInstallMethod("claude", "/Users/dev/bin/claude", {
+        homeDir: "/Users/dev",
+        nodePath: "/usr/local/bin/node",
+        realpathSync: () => "/Users/dev/proj/node_modules/@anthropic-ai/claude-code/cli.js",
+      }),
+    ).toEqual({ installMethod: "npm", updateCapability: "manual" });
     // Standalone /usr/local/bin/claude without node_modules/<official-pkg>
     expect(
       detectInstallMethod("claude", "/usr/local/bin/claude", {

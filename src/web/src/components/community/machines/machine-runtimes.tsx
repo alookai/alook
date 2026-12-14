@@ -148,7 +148,7 @@ export function HealthyRuntimePopoverChip({
             ) : currentLabel ? (
               <p className="text-xs text-muted-foreground">
                 <span className="font-mono">{currentLabel}</span>
-                {supportsAuto ? <span> · Up to date</span> : null}
+                {supportsAuto && Boolean(latestLabel) ? <span> · Up to date</span> : null}
               </p>
             ) : (
               <p className="text-xs text-muted-foreground">

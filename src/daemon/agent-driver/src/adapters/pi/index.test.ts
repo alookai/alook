@@ -8,6 +8,7 @@ import {
   mapPiSdkEvent,
 } from "./index.js";
 import {
+  readPiSdkVersion,
   resolvePiSdkVersionFromPath,
   resolvePiSdkPackageDir,
   findPiSessionFile,
@@ -544,5 +545,25 @@ describe("resolvePiSdkVersionFromPath — globally-installed pi fallback detecti
     // Compare via realpath — on macOS, tmpdir() itself sits behind a
     // `/var` -> `/private/var` symlink unrelated to the thing under test.
     expect(dir && fs.realpathSync(dir)).toBe(fs.realpathSync(pkgDir));
+  });
+
+  it("readPiSdkVersion reads updated package.json from disk instead of stale require.cache", () => {
+    const pkgDir = path.join(tmpDir, "node_modules", "@earendil-works", "pi-coding-agent");
+    fs.mkdirSync(pkgDir, { recursive: true });
+    const pkgJsonPath = path.join(pkgDir, "package.json");
+    const entryPath = path.join(tmpDir, "entry.js");
+    fs.writeFileSync(entryPath, "");
+    fs.writeFileSync(
+      pkgJsonPath,
+      JSON.stringify({ name: "@earendil-works/pi-coding-agent", version: "0.80.3" }),
+    );
+
+    expect(readPiSdkVersion(entryPath)).toBe("0.80.3");
+
+    fs.writeFileSync(
+      pkgJsonPath,
+      JSON.stringify({ name: "@earendil-works/pi-coding-agent", version: "0.81.0" }),
+    );
+    expect(readPiSdkVersion(entryPath)).toBe("0.81.0");
   });
 });

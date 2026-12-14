@@ -6,6 +6,7 @@ import type { BackendCapabilities, BackendProbe } from "@alook/agent-driver";
 import {
   HostRuntimeUpdateStatusFrameSchema,
   RUNTIME_UPDATE_CAPABILITY,
+  RUNTIME_UPDATE_ERROR_MESSAGE_MAX,
   type HostControlChannel,
   type HostReadyRuntime,
   type HostRuntimeUpdateStatusFrame,
@@ -146,6 +147,15 @@ describe("RuntimeUpdater", () => {
     ).toBe("/usr/local/bin/brew");
     expect(
       resolveBrewCommand({
+        platform: "linux",
+        probe: {
+          isFile: (p) => p === "/home/linuxbrew/.linuxbrew/bin/brew",
+          isExecutable: (p) => p === "/home/linuxbrew/.linuxbrew/bin/brew",
+        },
+      }),
+    ).toBe("/home/linuxbrew/.linuxbrew/bin/brew");
+    expect(
+      resolveBrewCommand({
         platform: "darwin",
         probe: { isFile: () => false, isExecutable: () => false },
       }),
@@ -271,6 +281,37 @@ describe("RuntimeUpdater", () => {
     expect(redacted).not.toContain("cmk_secret123");
     expect(redacted).not.toContain("sk-abcdef123456");
     expect(redacted).not.toContain("/Users/alice");
+    const longError = sanitizeRuntimeUpdateError("x".repeat(RUNTIME_UPDATE_ERROR_MESSAGE_MAX + 200));
+    expect(longError.length).toBeLessThanOrEqual(RUNTIME_UPDATE_ERROR_MESSAGE_MAX);
+
+    const longPrev = `1.0.0-${"a".repeat(80)}`;
+    const longNew = `1.2.0-${"b".repeat(80)}`;
+    const clampFrames: HostRuntimeUpdateStatusFrame[] = [];
+    const clampUpdated: HostReadyRuntime[] = [];
+    const clampProbes = [healthyProbe(longPrev, "npm", "supported"), healthyProbe(longNew, "npm", "supported")];
+    const spawnFiles: string[] = [];
+    const clampUpdater = new RuntimeUpdater({
+      reportStatus: (f) => {
+        expect(HostRuntimeUpdateStatusFrameSchema.safeParse(f).success).toBe(true);
+        clampFrames.push(f);
+      },
+      onRuntimeUpdated: (r) => clampUpdated.push(r),
+      probeRuntime: async () => clampProbes.shift()!,
+      detectInstall: () => ({ installMethod: "npm", updateCapability: "supported" }),
+      // Non-npm npm_execpath (e.g. pnpm.cjs) must be stripped before resolving npm.
+      env: { ...process.env, npm_execpath: "/usr/local/bin/pnpm.cjs" },
+      spawnProcess: ((file: string) => {
+        spawnFiles.push(file);
+        const fake = createFakeChild();
+        queueMicrotask(() => fake.emitClose(0));
+        return fake.child;
+      }) as unknown as typeof spawn,
+    });
+    await clampUpdater.handleCommand({ type: "machine:update_runtime", requestId: "req-clamp", runtimeId: "claude" });
+    expect(clampFrames.at(-1)?.previousVersion?.length).toBe(64);
+    expect(clampFrames.at(-1)?.newVersion?.length).toBe(64);
+    expect(clampUpdated[0]?.version?.length).toBe(64);
+    expect(spawnFiles[0]).not.toContain("pnpm");
 
     const frames: HostRuntimeUpdateStatusFrame[] = [];
     const updated: HostReadyRuntime[] = [];

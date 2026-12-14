@@ -128,13 +128,16 @@ export function resolvePiSdkVersionFromPath(deps: ProbeDeps = {}): string | unde
  *      globally and only reachable via `PATH`, which is how most users
  *      actually install it.
  */
-export function readPiSdkVersion(): string | undefined {
+export function readPiSdkVersion(
+  resolveFrom: string | URL = import.meta.url,
+): string | undefined {
   try {
-    const req = createRequire(import.meta.url);
-    const pkg = req("@earendil-works/pi-coding-agent/package.json") as { version?: string };
+    const req = createRequire(resolveFrom);
+    const pkgPath = req.resolve(`${PI_SDK_PACKAGE_NAME}/package.json`);
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf-8")) as { version?: string };
     if (pkg.version) return pkg.version;
   } catch {
-
+    // Fall back to PATH-based lookup when Pi isn't resolvable from this tree.
   }
   return resolvePiSdkVersionFromPath();
 }
