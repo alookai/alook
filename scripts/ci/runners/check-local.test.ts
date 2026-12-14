@@ -187,7 +187,7 @@ describe("local canonical checks", () => {
       const fastCmds = localCheckCommands(plan, { fast: true, changes: input.changes, root: fixture.root })
       expect(fastCmds).toEqual([
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
-        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
+        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
         ["pnpm", "exec", "vitest", "run", "--passWithNoTests", siblingTest],
       ])
@@ -196,12 +196,25 @@ describe("local canonical checks", () => {
       const noTestCmds = localCheckCommands(plan, { fast: true, changes: [{ status: "M", path: noTestSource }], root: fixture.root })
       expect(noTestCmds).toEqual([
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
-        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", "src/drivers/no-sibling.ts"],
+        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/no-sibling.ts"],
       ])
 
       expect(colocatedTestCommands([{ status: "M", path: ciScriptTest }], { root: fixture.root })).toEqual([
         ["pnpm", "exec", "vitest", "run", "--passWithNoTests", ciScriptTest],
       ])
+
+      const e2eSpec = "src/web/src/test/e2e-ui/53-mobile-inbox-deck-and-navigation.spec.ts"
+      const domTest = "src/web/src/components/community/work/work-thread-view.dom.test.tsx"
+      mkdirSync(dirname(join(fixture.root, e2eSpec)), { recursive: true })
+      mkdirSync(dirname(join(fixture.root, domTest)), { recursive: true })
+      writeFileSync(join(fixture.root, e2eSpec), "export {}\n")
+      writeFileSync(join(fixture.root, domTest), "export {}\n")
+      expect(colocatedTestCommands([{ status: "M", path: e2eSpec }], { root: fixture.root })).toEqual([])
+      expect(colocatedTestCommands([{ status: "M", path: domTest }], { root: fixture.root })).toEqual([
+        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", domTest],
+      ])
+      rmSync(join(fixture.root, e2eSpec), { force: true })
+      rmSync(join(fixture.root, domTest), { force: true })
 
       const webFile = "src/web/src/components/sample.tsx"
       writeFileSync(join(fixture.root, "src/web/.oxlintrc.json"), "{}\n")
@@ -215,8 +228,8 @@ describe("local canonical checks", () => {
       })
       expect(webLintCmds).toEqual([
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/web#typecheck"],
-        ["pnpm", "--dir", "src/web", "exec", "oxlint", "--deny-warnings", "-c", ".oxlintrc.json", "src/components/sample.tsx"],
-        ["pnpm", "--dir", "src/web", "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", "src/components/sample.tsx"],
+        ["pnpm", "--dir", "src/web", "exec", "oxlint", "--type-aware", "--deny-warnings", "-c", ".oxlintrc.json", "src/components/sample.tsx"],
+        ["pnpm", "--dir", "src/web", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/components/sample.tsx"],
       ])
       rmSync(join(fixture.root, webFile), { force: true })
       rmSync(join(fixture.root, "src/web/.oxlintrc.json"), { force: true })
@@ -254,7 +267,7 @@ describe("local canonical checks", () => {
       expect(stagedPlan.full).toBe(false)
       expect(localCheckCommands(stagedPlan, { fast: true, changes: stagedInput.changes, root: fixture.root })).toEqual([
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
-        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
+        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
         ["pnpm", "exec", "vitest", "run", "--passWithNoTests", siblingTest],
       ])

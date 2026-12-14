@@ -47,10 +47,10 @@ export function changedLintCommands(changes = [], { root = ROOT, packages = load
   for (const [pkgRoot, files] of [...byPkgRoot.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const sortedFiles = [...files].sort()
     if (existsSync(resolve(root, pkgRoot, ".oxlintrc.json"))) {
-      commands.push(["pnpm", "--dir", pkgRoot, "exec", "oxlint", "--deny-warnings", "-c", ".oxlintrc.json", ...sortedFiles])
+      commands.push(["pnpm", "--dir", pkgRoot, "exec", "oxlint", "--type-aware", "--deny-warnings", "-c", ".oxlintrc.json", ...sortedFiles])
     }
     commands.push([
-      "pnpm", "--dir", pkgRoot, "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", ...sortedFiles,
+      "pnpm", "--dir", pkgRoot, "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", ...sortedFiles,
     ])
   }
   return commands
@@ -179,9 +179,8 @@ export function runLocalChecks(plan, { root = ROOT, execute = spawnSync, fast = 
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, stablePlanJson(plan) + "\n")
   }
-  const env = fast ? { ...process.env, ALOOK_CHECK_FAST: "1" } : process.env
   for (const [command, ...args] of localCheckCommands(plan, { fast, changes, root })) {
-    const result = execute(command, args, { cwd: root, stdio: "inherit", env, shell: process.platform === "win32" })
+    const result = execute(command, args, { cwd: root, stdio: "inherit", shell: process.platform === "win32" })
     if (result.error) throw result.error
     if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed (${result.signal || result.status})`)
   }

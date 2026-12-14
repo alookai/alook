@@ -72,43 +72,19 @@ export function parseCliArgs(argv) {
   return parseShardSpec(shardRaw)
 }
 
-export function runCli(argv = process.argv.slice(2)) {
-  const spec = parseCliArgs(argv)
-  const allFiles = discoverWebLintFiles()
-  if (allFiles.length === 0) throw new Error("No lintable files discovered in @alook/web")
-  const shardFiles = selectWebLintShard(allFiles, spec)
-  if (shardFiles.length === 0) {
-    throw new Error(`Shard ${spec.shard}/${spec.total} received 0 files out of ${allFiles.length}`)
-  }
-  console.log(`Linting @alook/web shard ${spec.shard}/${spec.total}: ${shardFiles.length}/${allFiles.length} files`)
-  const oxlintBin = join(ROOT, "node_modules/oxlint/bin/oxlint")
-  const oxlintResult = spawnSync(
+export function runWebLintShard(
+  shardFiles,
+  { execute = spawnSync, webDir = WEB_DIR, oxlintBin = join(ROOT, "node_modules/oxlint/bin/oxlint") } = {},
+) {
+  const oxlintResult = execute(
     process.execPath,
-    [
-      oxlintBin,
-      "--type-aware",
-      "--deny-warnings",
-      "-c",
-      ".oxlintrc.json",
-      "--tsconfig",
-      "./tsconfig.eslint.json",
-      ...shardFiles,
-    ],
-    {
-      cwd: WEB_DIR,
-      stdio: "inherit",
-    },
+    [oxlintBin, "--type-aware", "--deny-warnings", "-c", ".oxlintrc.json", ...shardFiles],
+    { cwd: webDir, stdio: "inherit" },
   )
   if (oxlintResult.error) throw oxlintResult.error
-  if (oxlintResult.signal) {
-    process.kill(process.pid, oxlintResult.signal)
-    return
-  }
-  if ((oxlintResult.status ?? 1) !== 0) {
-    process.exitCode = oxlintResult.status ?? 1
-    return
-  }
-  const result = spawnSync(
+  if (oxlintResult.signal) return { signal: oxlintResult.signal, status: null }
+  if ((oxlintResult.status ?? 1) !== 0) return { signal: null, status: oxlintResult.status ?? 1 }
+  const result = execute(
     process.execPath,
     [
       "--max-old-space-size=4096",
@@ -119,14 +95,25 @@ export function runCli(argv = process.argv.slice(2)) {
       "--no-warn-ignored",
       ...shardFiles,
     ],
-    {
-      cwd: WEB_DIR,
-      stdio: "inherit",
-    },
+    { cwd: webDir, stdio: "inherit" },
   )
   if (result.error) throw result.error
-  if (result.signal) process.kill(process.pid, result.signal)
-  else process.exitCode = result.status ?? 1
+  if (result.signal) return { signal: result.signal, status: null }
+  return { signal: null, status: result.status ?? 1 }
+}
+
+export function runCli(argv = process.argv.slice(2)) {
+  const spec = parseCliArgs(argv)
+  const allFiles = discoverWebLintFiles()
+  if (allFiles.length === 0) throw new Error("No lintable files discovered in @alook/web")
+  const shardFiles = selectWebLintShard(allFiles, spec)
+  if (shardFiles.length === 0) {
+    throw new Error(`Shard ${spec.shard}/${spec.total} received 0 files out of ${allFiles.length}`)
+  }
+  console.log(`Linting @alook/web shard ${spec.shard}/${spec.total}: ${shardFiles.length}/${allFiles.length} files`)
+  const outcome = runWebLintShard(shardFiles)
+  if (outcome.signal) process.kill(process.pid, outcome.signal)
+  else process.exitCode = outcome.status ?? 1
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) runCli()

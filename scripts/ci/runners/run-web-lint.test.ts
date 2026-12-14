@@ -1,11 +1,12 @@
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   discoverWebLintFiles,
   parseCliArgs,
   parseShardSpec,
+  runWebLintShard,
   selectWebLintShard,
   WEB_LINT_ROOTS,
 } from "./run-web-lint.mjs"
@@ -71,5 +72,36 @@ describe("run-web-lint", () => {
       }
     }
     expect(seen.size).toBe(realFiles.length)
+  })
+
+  it("runs oxlint --type-aware before eslint and short-circuits on oxlint failure or signal", () => {
+    const files = ["src/a.ts", "scripts/b.mjs"]
+    const executeOk = vi.fn().mockReturnValue({ status: 0, signal: null })
+    expect(runWebLintShard(files, { execute: executeOk, webDir: "/w", oxlintBin: "/bin/oxlint" })).toEqual({
+      signal: null,
+      status: 0,
+    })
+    expect(executeOk).toHaveBeenCalledTimes(2)
+    expect(executeOk.mock.calls[0]?.[1]).toEqual([
+      "/bin/oxlint", "--type-aware", "--deny-warnings", "-c", ".oxlintrc.json", ...files,
+    ])
+    expect(executeOk.mock.calls[1]?.[1]).toEqual([
+      "--max-old-space-size=4096", "node_modules/eslint/bin/eslint.js",
+      "--concurrency", "auto", "--max-warnings=0", "--no-warn-ignored", ...files,
+    ])
+
+    const executeFail = vi.fn().mockReturnValue({ status: 1, signal: null })
+    expect(runWebLintShard(files, { execute: executeFail, webDir: "/w", oxlintBin: "/bin/oxlint" })).toEqual({
+      signal: null,
+      status: 1,
+    })
+    expect(executeFail).toHaveBeenCalledTimes(1)
+
+    const executeSig = vi.fn().mockReturnValue({ status: null, signal: "SIGTERM" })
+    expect(runWebLintShard(files, { execute: executeSig, webDir: "/w", oxlintBin: "/bin/oxlint" })).toEqual({
+      signal: "SIGTERM",
+      status: null,
+    })
+    expect(executeSig).toHaveBeenCalledTimes(1)
   })
 })

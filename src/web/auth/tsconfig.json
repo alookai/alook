@@ -8,5 +8,6 @@
     "types": ["node"]
   },
   "include": ["index.ts"],
-  "exclude": ["node_modules", "**/*.test.ts", "test-runtime"]
+  "exclude": ["node_modules", "**/*.test.ts", "test-runtime"],
+  "references": [{ "path": "./tsconfig.lint-extra.json" }]
 }

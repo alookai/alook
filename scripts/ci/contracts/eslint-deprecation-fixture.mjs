@@ -5,12 +5,11 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 
-function runOxlintGroup(oxlintBin, packageRoot, group, targets, timeout) {
-  const tsconfig = group ? `./${group}/tsconfig.eslint.json` : "./tsconfig.eslint.json";
+function runOxlintGroup(oxlintBin, packageRoot, targets, timeout) {
   return new Promise((resolveRun, rejectRun) => {
     execFile(
       process.execPath,
-      [oxlintBin, "--type-aware", "--format", "json", "-c", ".oxlintrc.json", "--tsconfig", tsconfig, ...targets],
+      [oxlintBin, "--type-aware", "--format", "json", "-c", ".oxlintrc.json", ...targets],
       {
         cwd: packageRoot,
         timeout,
@@ -71,9 +70,6 @@ export async function verifyDeprecatedReferences(packageRoot, locations, existin
     join(packageRoot, directory, `eslint-deprecation-${token}-${index}-ok${extension}`),
   );
   const badPathSet = new Set(badPaths);
-  const localOnlyPathSet = new Set(
-    badPaths.filter((_, index) => Boolean(locations[index]?.localOnly)),
-  );
   const okPathSet = new Set(okPaths);
   const existingPaths = existing.map((path) => join(packageRoot, path));
   const groups = new Map([["", []]]);
@@ -115,7 +111,7 @@ export const dependencyResult = new URL("https://example.test/path");
         const timeout = Math.floor(deadline - performance.now());
         assert.ok(timeout > 0, "Lint phase exceeded 90 seconds");
         if (useOxlint) {
-          const result = await runOxlintGroup(oxlintBin, packageRoot, group, targets, timeout);
+          const result = await runOxlintGroup(oxlintBin, packageRoot, targets, timeout);
           assert.equal(result.signal, null, result.stderr);
           const expectedStatus = targets.some((target) => badPathSet.has(target)) ? 1 : 0;
           assert.equal(result.status, expectedStatus, result.stderr);
@@ -159,13 +155,10 @@ export const dependencyResult = new URL("https://example.test/path");
       }
       assert.ok(badPathSet.has(row.filePath), `unexpected lint row: ${row.filePath}`);
       const errors = row.messages.filter(({ severity }) => severity === 2);
-      const isLocalOnly = localOnlyPathSet.has(row.filePath);
-      assert.ok(errors.length >= (isLocalOnly ? 2 : 3), `${row.filePath}: ${JSON.stringify(row.messages)}`);
+      assert.ok(errors.length >= 3, `${row.filePath}: ${JSON.stringify(row.messages)}`);
       assert.ok(errors.every(({ ruleId }) => ruleId === "@typescript-eslint/no-deprecated"));
       assert.ok(errors.some(({ message }) => message.includes("legacyApi")));
-      if (!isLocalOnly) {
-        assert.ok(errors.some(({ message }) => message.includes("parse")));
-      }
+      assert.ok(errors.some(({ message }) => message.includes("parse")));
       assert.ok(errors.some(({ message }) => message.includes("caretRangeFromPoint")));
     }
   } finally {

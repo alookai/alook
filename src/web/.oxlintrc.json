@@ -86,12 +86,21 @@
         "**/*.test.*",
         "**/*.spec.*",
         "src/test/**",
-        "**/test-runtime/**",
-        "lib/db/test-utils.ts"
+        "**/test-runtime/**"
       ],
       "rules": {
         "typescript/no-floating-promises": "off",
-        "typescript/no-misused-promises": "off",
+        "typescript/no-misused-promises": "off"
+      }
+    },
+    {
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.integration.test.ts",
+        "lib/db/test-utils.ts"
+      ],
+      "rules": {
         "typescript/no-explicit-any": "off",
         "no-unused-vars": "off",
         "typescript/no-require-imports": "off",
