@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { fireEvent, render } from "@/test/react-dom-harness"
+import { formatLiveToolStatus } from "@/lib/community/work/work-turn-presentation"
 import { WorkTurnBlocks } from "./work-turn-blocks"
 import { WorkTurnRetryContext } from "./work-turn-retry-context"
 
@@ -524,5 +525,34 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     expect(editRow).toHaveTextContent("Edited")
     expect(editRow).toHaveTextContent("Edit")
     expect(editRow.querySelector("button")).toBeNull()
+  })
+
+  it("formats live tool status across read, edit, and search categories with and without targets", () => {
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "r1", name: "Read", category: "read", target: "/repo/src/a.ts", status: "running" }, "/repo"),
+    ).toBe("Reading src/a.ts")
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "r2", name: "Read", category: "read", status: "running" }),
+    ).toBe("Running Read")
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "r3", name: "", category: "read", status: "running" }),
+    ).toBe("Reading file")
+
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "e1", name: "Edit", category: "edit", target: "/repo/src/b.ts", status: "running" }, "/repo"),
+    ).toBe("Editing src/b.ts")
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "e2", name: "Edit", category: "edit", status: "running" }),
+    ).toBe("Running Edit")
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "e3", name: "", category: "edit", status: "running" }),
+    ).toBe("Editing file")
+
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "s1", name: "Grep", category: "search", status: "running" }),
+    ).toBe("Running Grep")
+    expect(
+      formatLiveToolStatus({ kind: "tool_call", callId: "s2", name: "", category: "search", status: "running" }),
+    ).toBe("Searching")
   })
 })

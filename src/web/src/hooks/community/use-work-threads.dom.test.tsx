@@ -39,6 +39,7 @@ import {
   isWorkTurnFinalized,
   resetWorkStreamStore,
   startOptimisticWorkLiveTurn,
+  useWorkLiveTurnOptimisticPending,
   workStreamStore,
 } from "@/stores/community/work-stream"
 import { useLocalWorkBridgeSubscription } from "./use-work-local-win"
@@ -52,6 +53,7 @@ import {
   useRespondWorkInput,
   useSendWorkTurn,
   useStopWorkThread,
+  useUpdateWorkProject,
   useUpdateWorkThread,
   useWorkLiveSnapshot,
   useWorkThreads,
@@ -2222,6 +2224,115 @@ describe("work prefs cache lifecycle invalidation (P1-1)", () => {
     })
     expect(window.localStorage.getItem("alook:work-threads:collapsed:user-b")).toBe(JSON.stringify({ proj_b: true }))
     expect(window.localStorage.getItem("alook:work-threads:collapsed:user-a")).toBeNull()
+
+    view.unmount()
+  })
+
+  it("updates cached project defaults via useUpdateWorkProject and handles useWorkLiveSnapshot activeTurnId rollovers and null optimistic selector", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const initialProject = {
+      id: "proj_1",
+      machineId: "m_1",
+      name: "alook",
+      cwd: "/repo/alook",
+      gitBranch: "main",
+      defaultRuntime: "claude",
+      defaultModel: "claude-sonnet-4-6",
+      defaultEffort: "medium",
+      createdAt: "2026-12-12T08:00:00.000Z",
+      updatedAt: "2026-12-12T08:00:00.000Z",
+    }
+    const updatedProject = {
+      ...initialProject,
+      defaultModel: "claude-opus-4-6",
+      defaultEffort: "high",
+      updatedAt: "2026-12-12T08:05:00.000Z",
+    }
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [initialProject],
+      threads: [],
+    })
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (path === "/api/work/projects/proj_1") return { project: updatedProject }
+      if (path.endsWith("/live")) {
+        return {
+          thread: makeThread({ status: "running", activeTurnId: "turn_roll_2" }),
+          live: {
+            channelId: "ch_wt_1",
+            turnId: "turn_roll_2",
+            runtime: "claude",
+            streamSeq: 0,
+            blocks: [{ kind: "text", text: "Rolled over" }],
+            startedAt: "2026-12-12T08:06:00.000Z",
+          },
+        }
+      }
+      return { projects: [updatedProject], threads: [] }
+    })
+
+    let captured!: {
+      mutateProject: ReturnType<typeof useUpdateWorkProject>["mutateAsync"]
+      nullOptimistic: boolean
+    }
+    function ProjectAndRolloverProbe({
+      thread,
+      onCapture,
+    }: {
+      thread: WorkThreadSummary
+      onCapture: (next: typeof captured) => void
+    }) {
+      const updateProject = useUpdateWorkProject()
+      const nullOptimistic = useWorkLiveTurnOptimisticPending(null)
+      onCapture({ mutateProject: updateProject.mutateAsync, nullOptimistic })
+      useWorkLiveSnapshot("ch_wt_1", thread, true, "u_owner")
+      return null
+    }
+
+    const onCapture = (next: typeof captured) => {
+      captured = next
+    }
+    const thread1 = makeThread({ status: "running", activeTurnId: "turn_roll_1" })
+    const view = render(
+      withQueryClient(queryClient, <ProjectAndRolloverProbe thread={thread1} onCapture={onCapture} />),
+    )
+    expect(captured.nullOptimistic).toBe(false)
+
+    await act(async () => {
+      await captured.mutateProject({ projectId: "proj_1", defaultModel: "claude-opus-4-6", defaultEffort: "high" })
+    })
+    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.projects[0]).toEqual(updatedProject)
+
+    await waitFor(() => {
+      expect(mocks.apiFetch.mock.calls.some(([p]) => String(p).endsWith("/live"))).toBe(true)
+    })
+    const liveCallsBeforeRollover = mocks.apiFetch.mock.calls.filter(([p]) => String(p).endsWith("/live")).length
+
+    // Rolling over to a turn already live & hydrated skips redundant /live refetch
+    startOptimisticWorkLiveTurn("ch_wt_1", "turn_roll_already")
+    view.rerender(
+      withQueryClient(
+        queryClient,
+        <ProjectAndRolloverProbe
+          thread={makeThread({ status: "running", activeTurnId: "turn_roll_already" })}
+          onCapture={onCapture}
+        />,
+      ),
+    )
+    expect(mocks.apiFetch.mock.calls.filter(([p]) => String(p).endsWith("/live")).length).toBe(liveCallsBeforeRollover)
+
+    // Rolling over to an unhydrated turn triggers /live refetch
+    view.rerender(
+      withQueryClient(
+        queryClient,
+        <ProjectAndRolloverProbe
+          thread={makeThread({ status: "running", activeTurnId: "turn_roll_2" })}
+          onCapture={onCapture}
+        />,
+      ),
+    )
+    await waitFor(() => {
+      expect(mocks.apiFetch.mock.calls.filter(([p]) => String(p).endsWith("/live")).length).toBeGreaterThan(liveCallsBeforeRollover)
+    })
 
     view.unmount()
   })

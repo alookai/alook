@@ -1249,10 +1249,19 @@ test.describe("mobile Inbox deck and navigation", () => {
       mobileBob.page.getByTestId(tid.inboxTabScroll("unreads")).getByTestId(tid.inboxUnreadDeck),
     ).toBeVisible()
 
-    // Tapping a visible channel row behind mobile Inbox dismisses Inbox WITHOUT navigating into that channel
-    const mobileOutsideChannel = mobileBob.page.getByTestId(tid.channelRow(homeId))
-    await expect(mobileOutsideChannel).toBeVisible()
-    const mobileOutsideBox = await mobileOutsideChannel.boundingBox()
+    // Tapping a visible uncovered channel row behind mobile Inbox dismisses Inbox WITHOUT navigating into that channel
+    const surfaceBox = await mobileSurface.boundingBox()
+    expect(surfaceBox).not.toBeNull()
+    let mobileOutsideBox: { x: number; y: number; width: number; height: number } | null = null
+    for (const candidateId of [homeId, otherChId, targetChId, markedChId]) {
+      const row = mobileBob.page.getByTestId(tid.channelRow(candidateId))
+      if (!(await row.isVisible())) continue
+      const box = await row.boundingBox()
+      if (box && box.y + box.height <= surfaceBox!.y - 4) {
+        mobileOutsideBox = box
+        break
+      }
+    }
     expect(mobileOutsideBox).not.toBeNull()
     await mobileBob.page.touchscreen.tap(
       mobileOutsideBox!.x + mobileOutsideBox!.width / 2,

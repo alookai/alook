@@ -10,7 +10,9 @@ import {
   isWorkTurnLocallyTerminal,
   markWorkLiveTurnCloudSynced,
   patchWorkLiveTurnMeta,
+  promoteOptimisticWorkLiveTurn,
   resetWorkStreamStore,
+  rollbackOptimisticWorkLiveTurn,
   startOptimisticWorkLiveTurn,
   waitForWorkTurnFinalized,
   workStreamStore,
@@ -514,5 +516,63 @@ describe("workStreamStore (Route B)", () => {
     expect(state?.needsHydration).toBe(false)
     expect(state?.streamSeq).toBe(1)
     expect(state?.blocks).toEqual([{ kind: "text", text: "Hello world" }])
+  })
+
+  it("handles promoteOptimisticWorkLiveTurn edge paths, rollback guards, and gapped patches on optimistic reading turns", () => {
+    // 1. Promoting into an already-finalized realTurnId rolls back the optimistic placeholder
+    clearWorkLiveTurn("ch_opt_ended", "turn_already_done")
+    startOptimisticWorkLiveTurn("ch_opt_ended", "tmp_1", {
+      optimisticPending: true,
+      sessionPhase: "reading",
+    })
+    promoteOptimisticWorkLiveTurn("ch_opt_ended", "tmp_1", "turn_already_done")
+    expect(workStreamStore.state.get("ch_opt_ended")).toBeUndefined()
+
+    // 2. Promoting on missing channel or mismatched tempTurnId is a safe no-op
+    promoteOptimisticWorkLiveTurn("ch_missing", "tmp_missing", "turn_real_missing")
+    expect(workStreamStore.state.get("ch_missing")).toBeUndefined()
+
+    startOptimisticWorkLiveTurn("ch_opt_match", "turn_real_1", {
+      optimisticPending: true,
+      sessionPhase: "reading",
+    })
+    // Rollback ignores empty or mismatched tempTurnId
+    rollbackOptimisticWorkLiveTurn("ch_opt_match", "")
+    rollbackOptimisticWorkLiveTurn("ch_opt_match", "tmp_other")
+    expect(workStreamStore.state.get("ch_opt_match")?.turnId).toBe("turn_real_1")
+
+    // When existing.turnId already equals realTurnId, promote clears optimisticPending & advances reading -> running
+    promoteOptimisticWorkLiveTurn("ch_opt_match", "tmp_old", "turn_real_1", "running")
+    expect(workStreamStore.state.get("ch_opt_match")).toMatchObject({
+      turnId: "turn_real_1",
+      optimisticPending: undefined,
+      sessionPhase: "running",
+    })
+    // Re-promoting an already settled entry is a no-op
+    promoteOptimisticWorkLiveTurn("ch_opt_match", "tmp_old", "turn_real_1", "running")
+    expect(workStreamStore.state.get("ch_opt_match")?.sessionPhase).toBe("running")
+
+    // Mismatched tempTurnId leaves existing turn untouched
+    promoteOptimisticWorkLiveTurn("ch_opt_match", "tmp_wrong", "turn_real_2", "running")
+    expect(workStreamStore.state.get("ch_opt_match")?.turnId).toBe("turn_real_1")
+
+    // 3. Gapped work:stream patch on an optimistic reading turn clears optimisticPending and advances phase to running
+    startOptimisticWorkLiveTurn("ch_opt_gap", "turn_gap_opt", {
+      optimisticPending: true,
+      sessionPhase: "reading",
+    })
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_opt_gap",
+      turnId: "turn_gap_opt",
+      streamSeq: 2,
+      patch: { op: "text_delta", blockIndex: 0, text: "late chunk" },
+    })
+    expect(workStreamStore.state.get("ch_opt_gap")).toMatchObject({
+      turnId: "turn_gap_opt",
+      needsHydration: true,
+      optimisticPending: undefined,
+      sessionPhase: "running",
+    })
   })
 })
