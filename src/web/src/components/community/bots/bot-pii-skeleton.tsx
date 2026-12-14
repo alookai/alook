@@ -1,0 +1,21 @@
+"use client"
+
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Skeleton } from "@/components/ui/skeleton"
+import { HomeMobileHeader } from "../home-mobile-header"
+import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
+
+export function BotPiiSkeleton({ reserveBackSlot = false }: { reserveBackSlot?: boolean } = {}) {
+  return (
+    <div role="status" aria-busy="true" aria-label="Loading privacy" className="flex min-h-0 flex-1 flex-col">
+      <HomeMobileHeader title="Privacy" reserveBackSlot={reserveBackSlot} />
+      <ScrollArea className="min-h-0 flex-1" viewportClassName="min-h-0 flex-1 scroll-fade-y scroll-fade-4" contentClassName="flex min-h-full flex-col p-4 sm:p-8">
+        <div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-1 flex-col gap-6 sm:gap-8`}>
+          <Skeleton className="hidden h-7 w-24 rounded sm:block" />
+          <Skeleton className="h-5 w-80 max-w-full rounded" />
+          <Skeleton className="h-12 w-full rounded-md sm:max-w-xs" />
+        </div>
+      </ScrollArea>
+    </div>
+  )
+}

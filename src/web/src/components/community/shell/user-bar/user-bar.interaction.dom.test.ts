@@ -650,4 +650,24 @@ describe("UserBar Inbox switching", () => {
     expect(slot.style.maxHeight).toContain("--app-popup-user-bar-clearance")
     view.unmount()
   })
+
+  it("prefetches the Inbox popover chunk on pointer enter and focus of the Inbox trigger", async () => {
+    const onInboxPrefetch = vi.fn()
+    const user = setupUser()
+    const view = render(createElement(UserBar, {
+      breakpoint: "desktop",
+      user: { id: "u1", name: "User", avatar: "U" },
+      inbox: true,
+      hasUnread: false,
+      inboxOpen: false,
+      onInboxPrefetch,
+    }))
+    const trigger = view.getByTestId(tid.inboxTrigger)
+
+    await user.hover(trigger)
+    expect(onInboxPrefetch).toHaveBeenCalledTimes(1)
+
+    act(() => { trigger.focus() })
+    expect(onInboxPrefetch).toHaveBeenCalledTimes(2)
+  })
 })

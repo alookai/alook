@@ -5,9 +5,17 @@ import { act } from "@/test/react-dom-harness"
 import { afterEach, expect, it, vi } from "vitest"
 
 vi.mock("@/hooks/community/use-me-route-memory", () => ({ useMeRouteMemory: () => {} }))
-vi.mock("../social/friends-route", () => ({ default: () => null }))
-vi.mock("../bots/me-bots-route", () => ({ default: () => null }))
-vi.mock("../machines/me-machines-route", () => ({ default: () => null }))
+vi.mock("./community-me-routes-bundle", () => ({
+  FriendsRoute: () => null,
+  BotsRoute: () => null,
+  MachinesRoute: () => null,
+  WorkThreadsRoute: () => null,
+  MessageRoute: () => null,
+  PrivacyRoute: () => null,
+  ScheduleRoute: () => null,
+  ServerSettingsRoute: () => null,
+  MeSidebar: () => null,
+}))
 vi.mock("./community-pending-frame", () => ({ CommunityPendingFrame: () => <div>Loading target</div> }))
 
 function conversationConsumer(useFrame: typeof import("./community-route-context").useCommunityRouteFrame) {
@@ -17,9 +25,9 @@ function conversationConsumer(useFrame: typeof import("./community-route-context
   }
 }
 
-function Application({ Route, Frame, href }: { Route: React.ComponentType<{ href: string; routeCommitted: boolean }>; Frame: typeof import("./community-route-context").CommunityRouteContext; href: string }) {
-  const breakpoint = React.useSyncExternalStore(() => () => {}, () => "desktop", () => "unknown")
-  return <Frame value={{ breakpoint } as never}><Route href={href} routeCommitted /></Frame>
+function Application({ Route, Frame, href, breakpoint }: { Route: React.ComponentType<{ href: string; routeCommitted: boolean }>; Frame: typeof import("./community-route-context").CommunityRouteContext; href: string; breakpoint: "unknown" | "desktop" }) {
+  const value = React.useMemo(() => ({ breakpoint }), [breakpoint])
+  return <Frame value={value as never}><Route href={href} routeCommitted /></Frame>
 }
 
 let root: Root | undefined
@@ -34,22 +42,22 @@ afterEach(async () => {
   root = undefined
   container = undefined
   clientRead = undefined
-  for (const path of ["../channels/server-conversation-route", "../social/friends-route", "../bots/me-bots-route", "../machines/me-machines-route"]) vi.doUnmock(path)
+  for (const path of ["../channels/server-conversation-route", "./community-me-routes-bundle"]) vi.doUnmock(path)
   vi.resetModules()
 })
 
 it.each([
   ["ordinary-thread", "/c/channels/server/ordinary-thread", "../channels/server-conversation-route", "ServerConversationRoute"],
   ["forum-child", "/c/channels/server/forum-child", "../channels/server-conversation-route", "ServerConversationRoute"],
-  ["friends", "/c/me/friends", "../social/friends-route", "default"],
-  ["bots", "/c/me/bots", "../bots/me-bots-route", "default"],
-  ["machines", "/c/me/machines", "../machines/me-machines-route", "default"],
+  ["friends", "/c/me/friends", "./community-me-routes-bundle", "FriendsRoute"],
+  ["bots", "/c/me/bots", "./community-me-routes-bundle", "BotsRoute"],
+  ["machines", "/c/me/machines", "./community-me-routes-bundle", "MachinesRoute"],
 ])("keeps the original %s SSR input while the client consumer module loads", async (_shape, href, path, exportName) => {
   vi.resetModules()
   const serverFrame = await import("./community-route-context")
   vi.doMock(path, () => ({ [exportName]: conversationConsumer(serverFrame.useCommunityRouteFrame) }))
   const server = await import("./community-module-route")
-  const stream = await renderToReadableStream(<Application Route={server.CommunityModuleRoute} Frame={serverFrame.CommunityRouteContext} href={href} />)
+  const stream = await renderToReadableStream(<Application Route={server.CommunityModuleRoute} Frame={serverFrame.CommunityRouteContext} href={href} breakpoint="unknown" />)
   await stream.allReady
   const html = await new Response(stream).text()
   container = document.createElement("div")
@@ -72,9 +80,11 @@ it.each([
     return { [exportName]: conversationConsumer(clientFrame.useCommunityRouteFrame) }
   })
   const recoveries: unknown[] = []
+  let clientModule!: typeof import("./community-module-route")
   clientRead = import("./community-module-route").then(module => {
+    clientModule = module
     act(() => {
-      root = hydrateRoot(container!, <Application Route={module.CommunityModuleRoute} Frame={clientFrame.CommunityRouteContext} href={href} />, {
+      root = hydrateRoot(container!, <Application Route={module.CommunityModuleRoute} Frame={clientFrame.CommunityRouteContext} href={href} breakpoint="unknown" />, {
         onRecoverableError: error => { recoveries.push(error) },
       })
     })
@@ -83,8 +93,12 @@ it.each([
   await act(async () => {})
   expect(container.querySelector("input")).toBe(composer)
   expect(composer.value).toBe("Early user draft")
-  await act(async () => { release(); await clientRead })
+  await act(async () => { release(); await clientRead; await Promise.resolve() })
+  await act(async () => {
+    root?.render(<Application Route={clientModule.CommunityModuleRoute} Frame={clientFrame.CommunityRouteContext} href={href} breakpoint="desktop" />)
+  })
   expect(container.querySelector("input")).toBe(composer)
   expect(composer.value).toBe("Early user draft")
+  expect(container.querySelector("main")).toHaveAttribute("data-breakpoint", "desktop")
   expect(recoveries).toEqual([])
 })

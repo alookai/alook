@@ -2,7 +2,7 @@ import { createElement, memo, type ReactNode } from "react"
 import { RUNNING_PRESETS } from "@alook/shared"
 import { DndProvider } from "react-dnd"
 import { HTML5Backend } from "react-dnd-html5-backend"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -134,6 +134,17 @@ vi.mock("./user-bar/user-bar", async (importOriginal) => {
     return createElement(Original, props)
   })
   return { ...actual, UserBar: Tracked }
+})
+
+vi.mock("./shell-overlays-bundle", async () => {
+  const mod = await import("../social/profile-card")
+  return {
+    ProfileCard: mod.ProfileCard,
+    ProfileRunningBotsCard: mod.ProfileRunningBotsCard,
+  }
+})
+beforeAll(async () => {
+  await import("./shell-overlays-bundle")
 })
 
 const VIEWER_USER = {

@@ -165,3 +165,47 @@ it("binds a community read to its account and cancels an explicit mismatch witho
     expect(assign).not.toHaveBeenCalled()
   } finally { vi.unstubAllGlobals() }
 })
+
+describe("registerCommunityReadDecoder", () => {
+  it("invokes the registered decoder synchronously without dynamic import fallback", async () => {
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
+    const { apiFetch, registerCommunityReadDecoder } = await import("./client")
+    const payload = { contractVersion: COMMUNITY_CONTRACT_VERSION, changed: true, targetSeq: 7, revision: 1 }
+    const decoder = vi.fn((_path, _method, _res, value) => ({ decoded: true, value }))
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      Response.json(payload, { status: 200, headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION) } }),
+    ))
+    registerCommunityReadDecoder(decoder)
+    try {
+      const result = await apiFetch("/api/community/channels/ch_1/read", { method: "PUT" })
+      expect(decoder).toHaveBeenCalledOnce()
+      expect(decoder).toHaveBeenCalledWith(
+        "/api/community/channels/ch_1/read",
+        "PUT",
+        expect.any(Response),
+        payload,
+        COMMUNITY_CONTRACT_VERSION,
+      )
+      expect(result).toEqual({ decoded: true, value: payload })
+    } finally {
+      registerCommunityReadDecoder(null)
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("falls back to dynamic decodeCommunityReadResponse when unregistered", async () => {
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared/community-contract")
+    const { apiFetch, registerCommunityReadDecoder } = await import("./client")
+    const payload = { contractVersion: COMMUNITY_CONTRACT_VERSION, channelId: "ch_1", changed: true, targetSeq: 9, revision: 2 }
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      Response.json(payload, { status: 200, headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION) } }),
+    ))
+    registerCommunityReadDecoder(null)
+    try {
+      const result = await apiFetch("/api/community/channels/ch_1/read", { method: "PUT" })
+      expect(result).toEqual({ changed: true, targetSeq: 9, revision: 2 })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})

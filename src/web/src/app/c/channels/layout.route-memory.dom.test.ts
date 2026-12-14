@@ -1,7 +1,7 @@
 import type { OwnerServerDeleteRouteToken } from "@/stores/community/server-eject-store"
 import { serverRailResponseFixture } from "@/test/community-resource-fixtures"
 import { createElement, useLayoutEffect } from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, waitFor } from "@/test/react-dom-harness"
 import { render as renderDom } from "@/test/react-dom-harness"
 import { QueryClient } from "@tanstack/react-query"
@@ -124,6 +124,13 @@ vi.mock("@/components/community/settings/server-settings", () => ({
   SettingsNotifications: () => null,
 }))
 vi.mock("@/components/community/image-crop-dialog", () => ({ ImageCropDialog: () => null }))
+vi.mock("@/components/community/shell/shell-overlays-bundle", async () => ({
+  ServerSettings: (await import("@/components/community/settings/server-settings")).ServerSettings,
+  ImageCropDialog: (await import("@/components/community/image-crop-dialog")).ImageCropDialog,
+}))
+beforeAll(async () => {
+  await import("@/components/community/shell/shell-overlays-bundle")
+})
 vi.mock("@/lib/community/media/image-crop", () => ({ validateIconSourceFile: () => ({ ok: true }) }))
 vi.mock("@alook/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@alook/shared")>(),
   canManageServer: () => mocks.canManageServer.current,

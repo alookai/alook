@@ -12,15 +12,14 @@ import { cn } from "@/lib/utils"
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop"
 import { previewSlug } from "@/lib/community/channels/slug-preview"
 import { tid } from "@/lib/community/testids"
-import dynamic from "next/dynamic"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { CreateDialogShell } from "./create-dialog-shell"
 import { SlugHint } from "./slug-hint"
 import { Input } from "@/components/ui/input"
 
-const ImageCropDialog = dynamic(
+const ImageCropDialog = createPreloadableLazy(
   () => import("../image-crop-dialog").then((m) => m.ImageCropDialog),
-  { loading: () => null },
-)
+).Component
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)"
 
