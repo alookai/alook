@@ -8,7 +8,7 @@ import { UserBarExtensionSlot } from "@/components/community/shell/user-bar/user
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
 import { InboxPopover, type InboxTab } from "@/components/community/shell/inbox/community-inbox-popover"
 import { InboxMessagePreview, InboxTodoReferenceRow } from "@/components/community/shell/inbox/inbox-message-preview"
-import { QuickSwitcherPalette } from "@/components/community/shell/quick-switcher-dialog"
+import { QuickSwitcherPalette } from "@/components/community/shell/quick-switcher-dialog-content"
 import { ImageLightbox } from "@/components/community/messages/media/image-lightbox"
 import type { InboxTodo, UnreadDm, UnreadServer, UnreadWorkThread } from "@/lib/community/models/inbox"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"

@@ -10,7 +10,7 @@ import {
 import { isAbortError } from "@/lib/errors"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { createElement, useCallback, useMemo, useRef, type ComponentProps } from "react"
+import { useCallback, useMemo, useRef, type ComponentProps } from "react"
 import { toast } from "sonner"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelHref, dmHref, workThreadHref } from "@/lib/community/navigation/community-route"
@@ -25,7 +25,6 @@ import { useInboxAttention, useInboxMarked } from "@/hooks/community/use-inbox"
 import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
 import { useRespondWorkInput, useSendWorkTurn } from "@/hooks/community/use-work-threads"
 import { patchWorkLiveTurnMeta } from "@/stores/community/work-stream"
-import { InboxUnreadMessages } from "./inbox-unread-messages"
 import { useMarkInboxChannelRead } from "@/hooks/community/use-inbox-channel-messages"
 import type { RequestNativeConversationDismissal } from "@/hooks/community/use-native-system-notifications"
 import { useInboxAutoCollapse } from "@/hooks/community/use-inbox-auto-collapse"
@@ -666,10 +665,6 @@ export function useShellInboxController({
     (channelId: string, throughSeq: number) => markChannelMutateAsync({ channelId, throughSeq }),
     [markChannelMutateAsync],
   )
-  const renderUnreadMessages = useCallback(
-    (input: Parameters<NonNullable<ComponentProps<typeof InboxPopover>["renderUnreadMessages"]>>[0]) => createElement(InboxUnreadMessages, input),
-    [],
-  )
   const onUnmark = useCallback((messageId: string) => unmarkMessageMutate({ messageId }), [unmarkMessageMutate])
 
   const popoverProps = useMemo<ComponentProps<typeof InboxPopover>>(() => ({
@@ -732,7 +727,7 @@ export function useShellInboxController({
     onPreviewAttachment,
     onOpenPage,
     channelReadActions: markChannelRead.actions,
-    renderUnreadMessages,
+    liveUnreadMessages: true,
     onUnmark,
   }), [
     activeTab,
@@ -783,7 +778,6 @@ export function useShellInboxController({
     pinnedError,
     pinnedLoading,
     openWorkThread,
-    renderUnreadMessages,
     replyChannel,
     replyTodo,
     respondWorkThreadInput,

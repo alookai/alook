@@ -13,6 +13,7 @@ export function createPreloadableLazy<P extends object>(
 ): {
   Component: ComponentType<P>
   preload: () => Promise<ComponentType<P>>
+  isLoaded: () => boolean
 } {
   let cached: ComponentType<P> | null = null
   let pending: Promise<ComponentType<P>> | null = null
@@ -61,5 +62,6 @@ export function createPreloadableLazy<P extends object>(
   return {
     Component: LazyComponent,
     preload,
+    isLoaded: () => cached !== null,
   }
 }

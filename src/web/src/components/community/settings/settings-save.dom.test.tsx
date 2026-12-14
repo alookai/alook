@@ -1,6 +1,6 @@
 
 import { IsRestoringProvider } from "@tanstack/react-query"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -26,6 +26,12 @@ vi.mock("@/hooks/community/use-bots", async original => ({ ...await original<typ
 vi.mock("@/hooks/community/use-billing", () => ({ useBilling: () => ({}) }))
 vi.mock("@/components/community/billing/billing-sheet", () => ({ BillingContent: () => null }))
 vi.mock("@/components/community/channels/sidebar/channel-sidebar-tree-owner", () => ({ ChannelSidebarRevealBoundary: ({ onOpenSettings }: { onOpenSettings?: () => void }) => <button onClick={() => onOpenSettings?.()}>Open server settings</button> }))
+vi.mock("../shell/shell-overlays-bundle", async () => ({
+  ServerSettings: (await import("./server-settings")).ServerSettings,
+}))
+beforeAll(async () => {
+  await import("../shell/shell-overlays-bundle")
+})
 
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (error: unknown) => void

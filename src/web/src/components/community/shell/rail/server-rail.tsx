@@ -36,8 +36,8 @@ import { serverRootHref, workThreadsHref } from "@/lib/community/navigation/comm
 import { SortableServer } from "./sortable-server"
 import { RailFolder } from "./rail-folder"
 import { ServerRailDragPreview } from "./server-rail-drag-preview"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { RailIndicator } from "./rail-indicator"
-import { CreateServerDialog } from "../../settings/create-server-dialog"
 import {
   cloneRailState,
   commitRailInstruction,
@@ -54,6 +54,10 @@ import { useServerRailActiveTab, type RailActiveTabGeometry } from "@/hooks/comm
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { NavigationServer, CommunityFolder } from "@/lib/community/models/navigation"
 import type { View } from "@/components/community/shell/shell-types"
+
+const CreateServerDialog = createPreloadableLazy(
+  () => import("../shell-overlays-bundle").then((m) => m.CreateServerDialog),
+).Component
 
 
 function ServerRailActiveTab({ geometry }: { geometry: RailActiveTabGeometry }) {

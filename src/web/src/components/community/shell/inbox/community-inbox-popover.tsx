@@ -21,6 +21,7 @@ import { InboxDeckCountPill } from "./inbox-unread-indicator"
 import { InboxUnreadsSkeleton } from "./inbox-deck-placeholders"
 import { buildInboxUnreadEntries, groupInboxTodos, type UnreadRowEntry } from "./inbox-unread-deck-entries"
 import { InboxWorkThreadCard } from "./inbox-work-thread-card"
+import { InboxUnreadMessages } from "./inbox-unread-messages"
 import type { ComposerHandle } from "../../messages/composer/composer"
 import { DecisionCard } from "../../messages/decision-card"
 import { MessageOverlayHostProvider } from "../../messages/message-overlay-host"
@@ -451,6 +452,7 @@ function UnreadsTab({
   onRespondWorkInput,
   onOpenProfile,
   renderUnreadMessages,
+  liveUnreadMessages,
   onMarkChannelRead,
   onReplyChannel,
   onToggleReactionMessage,
@@ -496,12 +498,11 @@ function UnreadsTab({
   onRespondWorkInput?: (channelId: string, payload: InboxWorkThreadRespondPayload) => Promise<unknown>
   onOpenProfile?: OpenProfile
   renderUnreadMessages?: (input: InboxUnreadMessagesInput) => ReactNode
+  liveUnreadMessages?: boolean
   onMarkChannelRead?: (channelId: string, throughSeq: number) => Promise<unknown>
   onReplyChannel?: (
     channelId: string,
-    content: string,
-    nonce: string,
-    options?: InboxChannelReplyOptions,
+    content: string, nonce: string, options?: InboxChannelReplyOptions,
   ) => Promise<unknown>
   onToggleReactionMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
   onReactMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
@@ -545,7 +546,9 @@ function UnreadsTab({
     }
     return map
   }, [mentions])
-  const renderMessages = renderUnreadMessages ?? ((input: InboxUnreadMessagesInput) => {
+  const renderMessages = renderUnreadMessages ?? (liveUnreadMessages
+    ? (input: InboxUnreadMessagesInput) => <InboxUnreadMessages {...input} />
+    : (input: InboxUnreadMessagesInput) => {
     const flattened = flattenMessageItems(input.mentions.map(mention => mention.m), undefined, false, false, false)
       .filter((item): item is Extract<ReturnType<typeof flattenMessageItems>[number], { kind: "message" }> => item.kind === "message")
     const mentionByMessageId = new Map(input.mentions.map(mention => [mention.m.id, mention]))
@@ -1555,6 +1558,7 @@ export const InboxPopover = memo(function InboxPopover({
   getScrollOffset,
   onScrollOffsetChange,
   renderUnreadMessages,
+  liveUnreadMessages,
   onMarkChannelRead,
   onReplyChannel,
   onToggleReactionMessage,
@@ -1619,7 +1623,6 @@ export const InboxPopover = memo(function InboxPopover({
   onOpenMarked?: (m: Marked) => void
   onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
   onUnmark?: (messageId: string) => void
-
   onPinnedTabSelected?: () => void
   onMarkedTabSelected?: () => void
   onMarkAllRead?: () => void
@@ -1628,13 +1631,9 @@ export const InboxPopover = memo(function InboxPopover({
   getScrollOffset?: (tab: InboxTab, cardKey?: string) => number
   onScrollOffsetChange?: (tab: InboxTab, scrollTop: number, cardKey?: string) => void
   renderUnreadMessages?: (input: InboxUnreadMessagesInput) => ReactNode
+  liveUnreadMessages?: boolean
   onMarkChannelRead?: (channelId: string, throughSeq: number) => Promise<unknown>
-  onReplyChannel?: (
-    channelId: string,
-    content: string,
-    nonce: string,
-    options?: InboxChannelReplyOptions,
-  ) => Promise<unknown>
+  onReplyChannel?: (channelId: string, content: string, nonce: string, options?: InboxChannelReplyOptions) => Promise<unknown>
   onToggleReactionMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
   onReactMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
   onCopyMessage?: (message: RenderMsg, selectedText?: string) => void
@@ -1745,6 +1744,7 @@ export const InboxPopover = memo(function InboxPopover({
           todosByMessageId={todosByMessageId}
           mentions={mentions}
           renderUnreadMessages={renderUnreadMessages}
+          liveUnreadMessages={liveUnreadMessages}
           onMarkChannelRead={onMarkChannelRead}
           onReplyChannel={onReplyChannel}
           onSendWorkTurn={onSendWorkTurn}

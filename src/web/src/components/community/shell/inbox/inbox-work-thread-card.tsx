@@ -1,18 +1,15 @@
 "use client"
 
-import { useRef, useState, type ReactNode } from "react"
-import { ClipboardCheck, ShieldAlert } from "lucide-react"
-import type {
-  WorkPendingInput,
-  WorkPendingInputOption,
-} from "@alook/shared"
+import type { ReactNode } from "react"
+import type { WorkPendingInput } from "@alook/shared"
 import { ArrowUpRight, Check, CircleHelp, LoaderCircle, Pointer } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
-import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
+import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
+import { WorkPendingInputBody } from "@/components/community/work/work-pending-input-card"
 import type { InboxChannelReadAction } from "@/hooks/community/use-inbox-channel-messages"
 import { useInboxCardScrollMemory } from "@/hooks/community/use-inbox-card-scroll-memory"
 import { useInboxWorkPendingInput } from "@/hooks/community/use-inbox-work-pending-input"
@@ -35,18 +32,6 @@ import styles from "./community-inbox-popover.module.css"
 
 const identityActionClassName = "group/inbox-identity inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
 const identityStickerStyle = { rotate: "-1deg" } as const
-const DENY_ID_RE = /^(deny|reject|decline|cancel|abort|no)(?:$|[_-])/i
-
-function inferOptionApproved(option: WorkPendingInputOption): boolean {
-  if (option.style === "danger" || DENY_ID_RE.test(option.id)) return false
-  return true
-}
-
-function optionButtonVariant(option: WorkPendingInputOption): "default" | "destructive" | "outline" {
-  if (option.style === "primary") return "default"
-  if (option.style === "danger") return "destructive"
-  return "outline"
-}
 
 function allowsFreeText(pendingInput: WorkPendingInput): boolean {
   return pendingInput.kind === "approval"
@@ -75,12 +60,6 @@ function InboxWorkPendingInputBody({
   onOpen?: () => void
   onRespond?: (payload: InboxWorkThreadRespondPayload) => Promise<unknown>
 }) {
-  const [selectedOptionIds, setSelectedOptionIds] = useState<string[]>([])
-  const [sendingActionId, setSendingActionId] = useState<string | null>(null)
-  const [submitted, setSubmitted] = useState(false)
-  const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const inFlightRef = useRef(false)
-
   if (loading) {
     return (
       <SkeletonGroup role="status" aria-label="Loading Workbench prompt" className="flex flex-col gap-3 py-1">
@@ -141,219 +120,19 @@ function InboxWorkPendingInputBody({
     )
   }
 
-  const busy = sendingActionId !== null || submitted
-  const controlsDisabled = !isActive || !onRespond || busy
-
-  const sendPayload = async (
-    partial: Omit<InboxWorkThreadRespondPayload, "requestId" | "turnId">,
-    actionId: string,
-  ) => {
-    if (controlsDisabled || inFlightRef.current || !onRespond) return
-    inFlightRef.current = true
-    setSendingActionId(actionId)
-    setErrorMessage(null)
-    try {
-      await onRespond({
-        requestId: pendingInput.requestId,
-        turnId: pendingInput.turnId,
-        ...partial,
-      })
-      setSubmitted(true)
-    } catch (error) {
-      setErrorMessage(
-        error instanceof Error && error.message.trim()
-          ? error.message
-          : "Couldn't send response — check your machine is online and retry.",
-      )
-    } finally {
-      inFlightRef.current = false
-      setSendingActionId(null)
-    }
-  }
-
-  const toggleQuestionOption = (optionId: string) => {
-    setSelectedOptionIds((prev) =>
-      prev.includes(optionId) ? prev.filter((id) => id !== optionId) : [...prev, optionId],
-    )
-  }
-
-  const submitQuestion = () => {
-    const selectedOptions = pendingInput.options.filter((opt) => selectedOptionIds.includes(opt.id))
-    if (selectedOptions.length === 0) return
-    void sendPayload(
-      {
-        optionId: selectedOptions[0]!.id,
-        text: selectedOptions.map((opt) => opt.label).join("\n"),
-      },
-      "__question__",
-    )
-  }
-
-  const kindMeta = pendingInput.kind === "plan"
-    ? { Icon: ClipboardCheck, label: "Plan ready" }
-    : pendingInput.kind === "approval"
-      ? { Icon: ShieldAlert, label: "Approval needed" }
-      : { Icon: CircleHelp, label: "Question" }
-
-  const effectiveOptions: readonly WorkPendingInputOption[] = pendingInput.options.length > 0
-    ? pendingInput.options
-    : pendingInput.kind === "plan"
-      ? [
-          { id: "approve", label: "Approve plan", style: "primary" },
-          { id: "reject", label: "Reject plan", style: "danger" },
-        ]
-      : pendingInput.kind === "approval"
-        ? [
-            { id: "approve", label: "Approve", style: "primary" },
-            { id: "deny", label: "Deny", style: "danger" },
-          ]
-        : []
-
-  const normalizedTitle = pendingInput.title.trim()
-  const normalizedDescription = pendingInput.description?.trim() ?? ""
-  const normalizedTarget = pendingInput.target?.trim() ?? ""
-  const showTarget = Boolean(
-    normalizedTarget
-    && normalizedTarget !== normalizedTitle
-    && normalizedTarget !== normalizedDescription,
-  )
-
   return (
-    <div
-      data-slot="inbox-work-pending-input"
-      data-kind={pendingInput.kind}
-      className="flex flex-col gap-1.5"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span
-            aria-hidden="true"
-            className="grid size-5 shrink-0 place-items-center rounded-md bg-warning/15 text-warning"
-          >
-            <kindMeta.Icon className="size-3" />
-          </span>
-          <span className="text-xs font-semibold text-foreground">{kindMeta.label}</span>
-          {pendingInput.toolName && (
-            <span className="inline-flex h-5 items-center rounded bg-muted px-1.5 font-mono text-xs text-muted-foreground">
-              {pendingInput.toolName}
-            </span>
-          )}
-        </div>
-        {submitted && (
-          <span className="text-xs text-muted-foreground">Response sent…</span>
-        )}
-      </div>
-
-      <div className="space-y-0.5">
-        <p className="text-sm font-medium leading-snug text-foreground">{pendingInput.title}</p>
-        {pendingInput.description && (
-          <p className="whitespace-pre-wrap wrap-break-word text-xs leading-relaxed text-muted-foreground">
-            {pendingInput.description}
-          </p>
-        )}
-        {showTarget && (
-          <ScrollArea className="max-h-24 rounded-lg border border-border/75 bg-muted/45">
-            <pre className="px-2.5 py-1.5 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-break-word text-foreground/90">
-              {pendingInput.target}
-            </pre>
-          </ScrollArea>
-        )}
-      </div>
-
-      {pendingInput.kind === "question" ? (
-        effectiveOptions.length > 0 ? (
-          <div className="flex flex-col gap-1.5">
-            <div className="flex flex-col gap-1.5" role="group" aria-label={pendingInput.title}>
-              {effectiveOptions.map((opt) => {
-                const selected = selectedOptionIds.includes(opt.id)
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    aria-pressed={selected}
-                    tabIndex={isActive ? undefined : -1}
-                    disabled={controlsDisabled}
-                    data-testid={`inbox-work-pending-option-${opt.id}`}
-                    onClick={() => toggleQuestionOption(opt.id)}
-                    className={cn(
-                      "flex min-h-11 w-full cursor-pointer items-start gap-2 rounded-xl border px-3 py-1.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-8",
-                      selected
-                        ? "border-primary/60 bg-primary/10 text-foreground"
-                        : "border-border/75 bg-foreground/2.5 text-foreground hover:bg-accent/55 dark:bg-white/3",
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border",
-                        selected
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-background/60",
-                      )}
-                    >
-                      {selected && <Check className="size-3" />}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-xs font-medium leading-snug">{opt.label}</span>
-                      {opt.description && (
-                        <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
-                          {opt.description}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-            <div className="flex items-center justify-end">
-              <Button
-                type="button"
-                size="sm"
-                tabIndex={isActive ? undefined : -1}
-                disabled={selectedOptionIds.length === 0 || controlsDisabled}
-                data-testid="inbox-work-pending-submit"
-                onClick={submitQuestion}
-                className="h-10 min-h-10 shrink-0 px-3 text-xs sm:h-8 sm:min-h-0"
-              >
-                {sendingActionId === "__question__" ? "Sending…" : "Send answer"}
-              </Button>
-            </div>
-          </div>
-        ) : null
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          {effectiveOptions.map((opt) => (
-            <Button
-              key={opt.id}
-              type="button"
-              size="sm"
-              tabIndex={isActive ? undefined : -1}
-              variant={optionButtonVariant(opt)}
-              disabled={controlsDisabled}
-              data-testid={`inbox-work-pending-option-${opt.id}`}
-              onClick={() => {
-                void sendPayload(
-                  {
-                    optionId: opt.id,
-                    approved: inferOptionApproved(opt),
-                  },
-                  opt.id,
-                )
-              }}
-              className="h-11 min-h-11 px-3 text-xs sm:h-8 sm:min-h-0"
-            >
-              {sendingActionId === opt.id ? "Sending…" : opt.label}
-            </Button>
-          ))}
-        </div>
-      )}
-
-      {errorMessage && (
-        <p role="alert" className="text-xs font-medium text-destructive">
-          {errorMessage}
-        </p>
-      )}
-    </div>
+    <WorkPendingInputBody
+      key={pendingInput.requestId}
+      pendingInput={pendingInput}
+      surface="inbox"
+      disabled={!isActive || !onRespond}
+      tabIndex={isActive ? undefined : -1}
+      optionTestIdPrefix="inbox-work-pending-option"
+      submitTestId="inbox-work-pending-submit"
+      showInlineError
+      dataSlot="inbox-work-pending-input"
+      onRespond={onRespond}
+    />
   )
 }
 

@@ -1,7 +1,7 @@
 import { createElement, useState, type ReactNode } from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { CommunityTestProvider as QueryClientProvider } from "@/test/community-owner-fixture"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import {
   isPublishedNonStructuralCommit,
@@ -55,6 +55,21 @@ vi.mock("./user-bar/user-bar", () => ({
   }, "Inbox"),
 }))
 vi.mock("./inbox/community-inbox-popover", () => ({ InboxPopover: () => null }))
+vi.mock("./shell-overlays-bundle", async () => ({
+  InboxPopover: (await import("./inbox/community-inbox-popover")).InboxPopover,
+}))
+vi.mock("./community-me-routes-bundle", async () => ({
+  FriendsRoute: () => null,
+  BotsRoute: () => null,
+  MachinesRoute: () => null,
+  MeSidebar: (await import("./me-sidebar")).MeSidebar,
+}))
+beforeAll(async () => {
+  await Promise.all([
+    import("./shell-overlays-bundle"),
+    import("./community-me-routes-bundle"),
+  ])
+})
 vi.mock("./shell-frame-overlays", () => ({ ShellFrameOverlays: () => null }))
 vi.mock("./community-pending-frame", () => ({
   CommunityPendingFrame: () => createElement("div", { role: "status" },
@@ -66,6 +81,8 @@ vi.mock("./community-pending-frame", () => ({
 vi.mock("@/components/community/channels/sidebar/channel-sidebar", () => ({ ChannelSidebarSkeleton: () => null }))
 vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
   DmSidebar: () => null,
+}))
+vi.mock("@/components/community/channels/dm/dm-sidebar-skeleton", () => ({
   DmSidebarSkeleton: () => null,
 }))
 vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({ id: "viewer" }) }))

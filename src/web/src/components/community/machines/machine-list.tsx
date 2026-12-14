@@ -21,14 +21,13 @@ import {
 } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Skeleton } from "@/components/ui/skeleton"
-import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getErrorMessage } from "@/lib/api/client"
 import { fetchLatestDaemonVersion } from "@/lib/api/config"
 import { getAppMode } from "@/lib/utils"
 import { machineName } from "@/lib/community/bots/machine-name"
-import { MachineCard, MachineCardFrame } from "./machine-card"
+import { MachineCard } from "./machine-card"
+import { MachineListSkeleton } from "./machine-list-skeleton"
 import { MachineRefreshDialog } from "./machine-refresh-dialog"
 import dynamic from "next/dynamic"
 import { PairMachineSheet, type PairMachineSheetMode } from "./pair-machine-sheet"
@@ -58,26 +57,7 @@ const MACHINE_LIST_HEADING_CLASS = "flex items-center justify-between gap-4"
 const MACHINE_LIST_HEADING_COPY_CLASS = "flex min-w-0 flex-1 flex-col gap-1"
 const MACHINE_LIST_HEADING_ACTION_CLASS = "w-fit shrink-0"
 
-// Loading placeholder shaped like a real MachineCard (size-10 rounded-xl icon +
-// name row + meta lines + trailing kebab slot) so the list doesn't reflow when
-// data lands — replaces the old structureless muted box.
-function MachineCardSkeleton() {
-  return (
-    <MachineCardFrame>
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
-          <Skeleton className="size-10 shrink-0 rounded-xl" />
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <Skeleton className="h-6 w-32 max-w-full rounded" />
-            <Skeleton className="h-4 w-44 max-w-full rounded" />
-            <Skeleton className="h-4 w-24 max-w-full rounded" />
-          </div>
-        </div>
-        <Skeleton className="size-8 shrink-0 rounded-md" />
-      </div>
-    </MachineCardFrame>
-  )
-}
+export { MachineListSkeleton }
 
 function MachineListContent({ heading, cards }: { heading: ReactNode; cards: ReactNode }) {
   return (
@@ -87,40 +67,6 @@ function MachineListContent({ heading, cards }: { heading: ReactNode; cards: Rea
         <div className="flex flex-col gap-3">{cards}</div>
       </div>
     </ScrollArea>
-  )
-}
-
-export function MachineListSkeleton({
-  onBack,
-  reserveBackSlot = false,
-}: {
-  onBack?: () => void
-  reserveBackSlot?: boolean
-} = {}) {
-  return (
-    <SkeletonGroup className="flex min-h-0 flex-1 flex-col">
-      <HomeMobileHeader title="Machines" reserveBackSlot={reserveBackSlot || Boolean(onBack)} titleTestId={tid.machineGuideIntroSource} />
-      <MachineListContent
-        heading={(
-          <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASS}>
-            <div data-slot="community-machines-heading-copy" className={MACHINE_LIST_HEADING_COPY_CLASS}>
-              <Skeleton className={onBack || reserveBackSlot ? "hidden h-7 w-24 rounded sm:block" : "h-7 w-24 rounded"} />
-              <Skeleton aria-hidden className="h-11 w-36 max-w-full rounded-sm sm:h-6" />
-            </div>
-            <div data-slot="community-machines-heading-action" className={MACHINE_LIST_HEADING_ACTION_CLASS}>
-              <Skeleton className="h-8 w-36 rounded-md" />
-            </div>
-          </header>
-        )}
-        cards={(
-          <>
-          <MachineCardSkeleton />
-          <MachineCardSkeleton />
-          <MachineCardSkeleton />
-          </>
-        )}
-      />
-    </SkeletonGroup>
   )
 }
 
