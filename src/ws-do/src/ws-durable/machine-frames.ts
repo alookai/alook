@@ -78,7 +78,12 @@ export async function handleCommunityMachineMessage(
   if (await handlePiiResultFrame(context, parsed, identity)) return
   if (await handleImStatusFrame(context, parsed, identity)) return
   if (await handleRuntimeModelsFrame(context, parsed, identity)) return
-  if (await handleRuntimeUpdateStatusFrame(context, parsed, identity)) return
+  if (
+    parsed
+    && typeof parsed === "object"
+    && (parsed as { type?: unknown }).type === "runtime_update_status"
+    && await handleRuntimeUpdateStatusFrame(context, parsed, identity)
+  ) return
   if (await handleWorkUplinkFrame(context, parsed, identity, ws)) return
   await handleReadyFrame(
     context,

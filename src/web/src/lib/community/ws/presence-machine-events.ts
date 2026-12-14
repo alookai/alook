@@ -5,6 +5,10 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
 import { replaceMachines, type MachinesResponse } from "@/lib/community/bots/machines"
 import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
+import {
+  applyRuntimeUpdateStatusEvent,
+  clearRuntimeUpdatesForMachine,
+} from "@/lib/community/bots/runtime-updates"
 import { assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import type {
   RuntimeModelDiscoveryResult,
@@ -189,6 +193,7 @@ export async function handleMachineRemoved(
   event: CommunityMachineRemoved,
   { queryClient }: PresenceMachineEventContext,
 ) {
+  clearRuntimeUpdatesForMachine(queryClient, event.machineId)
   await publishMachines(queryClient, captureMachinesPublication(queryClient),
     (prev) =>
       prev ? replaceMachines(prev, prev.machines.filter((m) => m.id !== event.machineId)) : prev,
@@ -196,12 +201,10 @@ export async function handleMachineRemoved(
 }
 
 export function handleRuntimeUpdateStatus(
-  _event: CommunityRuntimeUpdateStatus,
-  _context: PresenceMachineEventContext,
+  event: CommunityRuntimeUpdateStatus,
+  { queryClient }: PresenceMachineEventContext,
 ) {
-  // Intentionally wired as a thin WS dispatch seam; frontend Popover progress
-  // state binds here in Track 2 UI handoff while machine.updated carries
-  // persisted availableRuntimes version refreshes.
+  applyRuntimeUpdateStatusEvent(queryClient, event)
 }
 
 export async function handleRuntimeModels(event: Extract<CommunityWsEvent, { type: "community:runtime.models" }>, { queryClient }: PresenceMachineEventContext, transport: "ws" | "http" = "ws") {

@@ -188,6 +188,7 @@ const EXEMPT_COMMUNITY_KEY_FACTORIES: ReadonlySet<CommunityKeyFactoryName> = new
   "botPii",
   "billing",
   "bugReport",
+  "runtimeLatestVersions",
 ])
 
 async function createPopulatedReconnectClient() {
