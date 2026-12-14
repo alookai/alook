@@ -7,6 +7,10 @@ workers_dev = false
 preview_urls = false
 upload_source_maps = false
 
+[[routes]]
+pattern = "alook.ai/api/*"
+zone_name = "alook.ai"
+
 # Pin API execution to US West near WNAM D1 primary and R2 buckets.
 [placement]
 region = "aws:us-west-1"
