@@ -1929,7 +1929,7 @@ describe("PR hygiene workflow contract", () => {
   })
 })
 
-describe("alook-api staging-only Wrangler route contract", () => {
+describe("alook-api Wrangler route contract", () => {
   function readTomlTableEntries(toml: string, header: string): Array<Record<string, string>> {
     const entries: Array<Record<string, string>> = []
     let active: Record<string, string> | null = null
@@ -1952,7 +1952,7 @@ describe("alook-api staging-only Wrangler route contract", () => {
     return entries
   }
 
-  it("keeps production routes and crons empty while binding staging.alook.ai/api/* on env.staging", () => {
+  it("binds alook.ai/api/* in production and staging.alook.ai/api/* on env.staging while keeping crons empty", () => {
     const apiModule = directWorkerModules.find((module) => module.name === "api")
     expect(apiModule).toBeDefined()
     const wranglerConfig = apiModule!.wranglerConfig
@@ -1965,7 +1965,9 @@ describe("alook-api staging-only Wrangler route contract", () => {
     const prod = wranglerConfig.slice(0, stagingStart)
     const staging = nextEnv ? afterStart.slice(0, nextEnv.index) : afterStart
 
-    expect(readTomlTableEntries(prod, "[[routes]]")).toEqual([])
+    expect(readTomlTableEntries(prod, "[[routes]]")).toEqual([
+      { pattern: '"alook.ai/api/*"', zone_name: '"alook.ai"' },
+    ])
     expect(prod).not.toMatch(/^[ \t]*routes[ \t]*=/m)
     expect(readTomlTableEntries(prod, "[triggers]")).toEqual([
       { crons: "[]" },

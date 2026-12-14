@@ -260,6 +260,7 @@ describe("OpenNext and Wrangler refresh", () => {
       '"alook-queue-dlq"',
       '"alook-web"',
       '"alook-api"',
+      '"alook.ai/api/*"',
       '"alook-ws-do"',
       '"alook-queue-worker"',
       '"alook-blog"',
@@ -413,10 +414,12 @@ describe("OpenNext and Wrangler refresh", () => {
       ])
     })
 
-    it("isolates api [env.staging] with staging.alook.ai/api/*, staging resources, zero prod routes, multiplier=100, omitted optional bindings, and no cron", () => {
+    it("isolates api [env.staging] with staging.alook.ai/api/* while enforcing prod alook.ai/api/*, staging resources, multiplier=100, omitted optional bindings, and no cron", () => {
       const { prod, staging } = splitStagingSection(readRepositoryFile("src/api/wrangler.toml"))
       expect(prod).not.toContain("RATE_LIMIT_MAX_MULTIPLIER")
-      expect(readTableEntries(prod, "[[routes]]")).toEqual([])
+      expect(readTableEntries(prod, "[[routes]]")).toEqual([
+        { pattern: '"alook.ai/api/*"', zone_name: '"alook.ai"' },
+      ])
       expect(prod).not.toMatch(/^[ \t]*routes[ \t]*=/m)
       expect(readTableEntries(prod, "[triggers]")).toEqual([
         { crons: "[]" },
