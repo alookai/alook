@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import type { NextRequest } from "next/server"
-import { queries, withD1Retry } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"

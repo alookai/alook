@@ -12,8 +12,8 @@ vi.mock("@/lib/db", () => ({
   getPrimaryDb: vi.fn(() => ({ primary: true })),
 }));
 
-vi.mock("@alook/shared", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@alook/shared")>(),
+vi.mock("@alook/shared/db", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@alook/shared/db")>(),
   createDb: vi.fn(() => ({})),
   queries: {
     user: {
@@ -34,7 +34,8 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 import { humanAuthPolicy, cookieHumanAuthPolicy, optionalAuthPolicy } from "./auth";
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER, queries } from "@alook/shared";
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER } from "@alook/shared";
+import { queries } from "@alook/shared/db";
 import { communityActorPolicy, type CommunityActor } from "./community-actor";
 
 const mockGetUserInternal = queries.user.getUserInternal as ReturnType<typeof vi.fn>;

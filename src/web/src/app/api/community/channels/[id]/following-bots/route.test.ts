@@ -15,7 +15,7 @@ vi.mock("@/lib/community/server/permissions.server", () => ({
   requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args),
 }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityBotFollow: { listFollowingBotsForChannel: (...args: unknown[]) => mockListFollowingBotsForChannel(...args) },
 }))
 

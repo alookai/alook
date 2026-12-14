@@ -1,11 +1,5 @@
-import {
-  canonicalCommunityUserImage,
-  isUniqueConstraintError,
-  queries,
-  ROLES,
-  WS_EVENTS,
-  type CommunityMemberJoin,
-} from "@alook/shared"
+import { canonicalCommunityUserImage, isUniqueConstraintError, ROLES, WS_EVENTS, type CommunityMemberJoin } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import {
   optionalHumanAuth,

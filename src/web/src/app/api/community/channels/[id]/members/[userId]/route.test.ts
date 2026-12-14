@@ -18,6 +18,12 @@ vi.mock("@alook/shared", async () => {
   return {
     ...actual,
     parseRef: (...a: Parameters<typeof actual.parseRef>) => mockParseRef(...a),
+  }
+})
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  return {
+    ...actual,
     queries: {
       communityChannel: {
         resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a),

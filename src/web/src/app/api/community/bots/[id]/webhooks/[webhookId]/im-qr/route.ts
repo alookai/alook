@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server"
 import { nanoid } from "nanoid"
-import { computeBotTriggerConnectionStatus, queries } from "@alook/shared"
+import { computeBotTriggerConnectionStatus } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"

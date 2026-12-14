@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server"
 import { nanoid } from "nanoid"
-import { CheckWorkCwdSchema, queries } from "@alook/shared"
+import { CheckWorkCwdSchema } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"

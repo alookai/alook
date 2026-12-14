@@ -34,6 +34,12 @@ vi.mock("@alook/shared", async () => {
       info: vi.fn(),
       warn: (...args: unknown[]) => mockLogWarn(...args),
     }),
+  }
+})
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  return {
+    ...actual,
     withD1Retry: (run: () => Promise<unknown>) => run(),
     queries: {
       communityUserProfile: { getResourceProfiles: (...args: unknown[]) => mockGetResourceProfiles(...args) },

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { queries, PRESENCE_MEMBER_CAP, withD1Retry } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
+import { PRESENCE_MEMBER_CAP } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"

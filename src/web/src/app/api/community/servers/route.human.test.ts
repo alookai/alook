@@ -19,7 +19,7 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     } }) }),
   rejectBot: vi.fn(() => null),
 }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityServer: { listUserServers: (...args: unknown[]) => mocks.listUserServers(...args), listUnreadMentionSources: (...args: unknown[]) => mocks.listUnreadMentionSources(...args) },
   communityChannel: { listVisibleTopLevelChannelsForUser: (...args: unknown[]) => mocks.listVisibleTopLevelChannelsForUser(...args) },
   communityInbox: { listEligibleUnreadChannels: (...args: unknown[]) => mocks.listEligibleUnreadChannels(...args) },

@@ -1,4 +1,5 @@
-import { queries, withD1Retry, type CommunityAgentCursor, type CommunityCliAckResponse } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
+import type { CommunityAgentCursor, CommunityCliAckResponse } from "@alook/shared"
 import type { getDb } from "@/lib/db"
 import { resolveTargetForMember } from "./resolve-ref.server"
 import { isDmTarget } from "./message-handler.server"

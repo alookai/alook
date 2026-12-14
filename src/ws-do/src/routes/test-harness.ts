@@ -40,12 +40,11 @@ const sharedMocks = vi.hoisted(() => {
   }
 })
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   return {
     ...actual,
     createDb: (d1?: unknown) => sharedMocks.createDb(d1),
-    createLogger: () => sharedMocks.logger,
     withD1Retry: <T>(fn: () => Promise<T>, opts?: unknown): Promise<T> => (
       sharedMocks.withD1Retry(fn, opts) as Promise<T>
     ),
@@ -60,6 +59,13 @@ vi.mock("@alook/shared", async () => {
         ),
       },
     },
+  }
+})
+vi.mock("@alook/shared", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+  return {
+    ...actual,
+    createLogger: () => sharedMocks.logger,
   }
 })
 

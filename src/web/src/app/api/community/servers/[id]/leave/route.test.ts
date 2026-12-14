@@ -12,7 +12,7 @@ const mockBroadcastToUserSafe = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a), removeMemberAndOwnerBots: (...a: unknown[]) => mockRemoveMemberAndOwnerBots(...a), listOwnerBotsInServer: (...a: unknown[]) => mockListOwnerBotsInServer(...a) },
   communityServer: { resolveServerByNameForMember: (...a: unknown[]) => mockResolveServerByNameForMember(...a) },
 }))

@@ -4,7 +4,7 @@ import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({ machine: vi.fn(), dispatch: vi.fn(), bot: vi.fn() }))
 vi.mock("@/lib/db", () => ({ getDb: () => ({ authDb: true }), getPrimaryDb: () => ({ db: true }) }))
 vi.mock("@/lib/broadcast", () => ({ wsDoFetch: mocks.dispatch }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMachine: { getMachineByIdForUser: mocks.machine },
 }))
 vi.mock("@/lib/middleware/auth", () => ({

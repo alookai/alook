@@ -3,7 +3,8 @@ import { createRequire } from "node:module"
 import { readFileSync, readdirSync } from "node:fs"
 import type { SQLInputValue } from "node:sqlite"
 import { NextRequest } from "next/server"
-import { createDb, formatHandle, type Database } from "@alook/shared"
+import { createDb, type Database } from "@alook/shared/db"
+import { formatHandle } from "@alook/shared"
 import { prepareNativeD1BatchStatement } from "../../../../../shared/test/helpers/native-batch-prepare"
 
 const state = vi.hoisted(() => ({ db: null as unknown, loseServerReceipt: false }))

@@ -1,10 +1,5 @@
-import {
-  projectMachineBackends,
-  projectModelOptions,
-  queries,
-  WS_EVENTS,
-  type CommunityWsEvent,
-} from "@alook/shared"
+import { projectMachineBackends, projectModelOptions, WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"

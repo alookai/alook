@@ -3,7 +3,7 @@ import { NextRequest } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 import { resolveTargetForMember } from "@/lib/community/server/resolve-ref.server"
 

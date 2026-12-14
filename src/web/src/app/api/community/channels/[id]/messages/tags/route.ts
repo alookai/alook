@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 
 import { getDb } from "@/lib/db"
 import { requireChannelAccess } from "@/lib/community/server/permissions.server"

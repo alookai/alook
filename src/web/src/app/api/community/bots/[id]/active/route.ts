@@ -1,6 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
-import { CommunityBotActivationRequestSchema, queries } from "@alook/shared"
+import { CommunityBotActivationRequestSchema } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"

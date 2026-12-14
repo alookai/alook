@@ -1,5 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { queries, BotCreationSubmitSchema, BOT_CREATION_BODY_MAX_BYTES, readBoundedJsonRequest, formatHandle } from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { BotCreationSubmitSchema, BOT_CREATION_BODY_MAX_BYTES, readBoundedJsonRequest, formatHandle } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, requireBotOrWorkThread } from "@/lib/middleware/community-actor"
 import { writeJSON } from "@/lib/middleware/helpers"

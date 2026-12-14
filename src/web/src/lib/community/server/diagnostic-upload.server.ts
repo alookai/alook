@@ -1,11 +1,6 @@
 import { createHash } from "node:crypto";
-import {
-  DIAGNOSTIC_GZIP_MAX_BYTES,
-  queries,
-  withD1Retry,
-  type Database,
-  type DiagnosticReportFailureCode,
-} from "@alook/shared";
+import { DIAGNOSTIC_GZIP_MAX_BYTES, type DiagnosticReportFailureCode } from "@alook/shared";
+import { queries, withD1Retry, type Database } from "@alook/shared/db";
 
 type ReportRow = {
   id: string;

@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy, type AuthContext } from "@/lib/middleware/auth"

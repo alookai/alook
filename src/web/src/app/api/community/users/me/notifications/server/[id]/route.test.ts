@@ -18,7 +18,7 @@ vi.mock("@/lib/community/server/fanout.server", () => ({
 vi.mock("@/lib/community/server/permissions.server", () => ({
   requireServerMember: (...args: unknown[]) => requireServerMember(...args),
 }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityNotificationSetting: {
     setServerLevel: (...args: unknown[]) => setServerLevel(...args),
     removeServerOverride: (...args: unknown[]) => removeServerOverride(...args),

@@ -1,4 +1,4 @@
-import { queries, type Database } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import type Stripe from "stripe"
 import type { ApiEnv } from "../../types"
 import {

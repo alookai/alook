@@ -1,19 +1,5 @@
-import {
-  canSeePrivateChannel,
-  communityChannelResourceFromStorage,
-  CommunityMessageRefsSchema,
-  CommunityServerResourceSchema,
-  extractChannelRefsFromText,
-  formatRef,
-  isServerOwner,
-  queries,
-  withD1Retry,
-  type CommunityChannelResource,
-  type CommunityMessageRefs,
-  type CommunityResolvedChannelRef,
-  type CommunityServerResource,
-  type Database,
-} from "@alook/shared"
+import { canSeePrivateChannel, communityChannelResourceFromStorage, CommunityMessageRefsSchema, CommunityServerResourceSchema, extractChannelRefsFromText, formatRef, isServerOwner, type CommunityChannelResource, type CommunityMessageRefs, type CommunityResolvedChannelRef, type CommunityServerResource } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { parseChannelRefDestination, type ChannelRefResources, type ChannelRefTarget } from "../messages/channel-ref"
 import { requireChannelAccess } from "./permissions.server"
 import { resolveTargetForMember } from "./resolve-ref.server"

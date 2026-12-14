@@ -4,8 +4,8 @@ const mockGetUserInternal = vi.fn()
 const mockAreFriends = vi.fn()
 const mockIsBlocked = vi.fn()
 
-vi.mock("@alook/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@alook/shared/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/shared/db")>()
   return {
     ...actual,
     queries: {

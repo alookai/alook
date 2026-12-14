@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server"
-import { WS_EVENTS, queries } from "@alook/shared"
+import { WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"

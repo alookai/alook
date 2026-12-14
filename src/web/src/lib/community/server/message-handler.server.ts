@@ -1,23 +1,8 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import {
-  queries,
-  isMentionType,
-  DECISION_CARD_MESSAGE_TYPE,
-  MAX_MESSAGE_CONTENT_LENGTH,
-  WORK_TURN_PROMPT_MAX_LENGTH,
-  MAX_ATTACHMENTS_PER_MESSAGE,
-  PARTICIPANT_SOURCE,
-  MENTION_KIND,
-  createLogger,
-  isUniqueConstraintError,
-  withD1Retry,
-  reachIsParticipantSet,
-  WS_EVENTS,
-  CommunityResourceWsEventSchema,
-  communityChannelResourceFromStorage,
-} from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
+import { isMentionType, DECISION_CARD_MESSAGE_TYPE, MAX_MESSAGE_CONTENT_LENGTH, WORK_TURN_PROMPT_MAX_LENGTH, MAX_ATTACHMENTS_PER_MESSAGE, PARTICIPANT_SOURCE, MENTION_KIND, createLogger, isUniqueConstraintError, reachIsParticipantSet, WS_EVENTS, CommunityResourceWsEventSchema, communityChannelResourceFromStorage } from "@alook/shared"
 import type { CommunityResourceProfile, MentionType } from "@alook/shared"
-import type { Database } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 import { nanoid } from "nanoid"
 import { dispatchCommittedMessage, type CommittedMessageDispatchContext } from "./message-dispatcher.server"
 import { getInFlightCommittedDispatch } from "../messages/committed-dispatch-cache"

@@ -1,10 +1,5 @@
-import {
-  queries,
-  WS_EVENTS,
-  type BillingSubscription,
-  type Database,
-  type ResolvedProductPlan,
-} from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
+import { WS_EVENTS, type BillingSubscription, type ResolvedProductPlan } from "@alook/shared"
 import type Stripe from "stripe"
 import type { ApiEnv } from "../../types"
 import { pushBotEventToMachine } from "../bot-push"

@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/db", () => ({
   getPrimaryDb: (...args: unknown[]) => mocks.getPrimaryDb(...args),
 }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityReadState: { markAllDmsRead: (...args: unknown[]) => mocks.markAll(...args) },
 }))
 vi.mock("@/lib/community/server/fanout.server", () => ({

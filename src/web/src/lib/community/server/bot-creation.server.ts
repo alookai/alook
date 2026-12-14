@@ -1,11 +1,6 @@
 import { nanoid } from "nanoid"
-import {
-  formatHandle,
-  makeRuntimeConfig,
-  queries,
-  resolveModelConfig,
-  type Database,
-} from "@alook/shared"
+import { formatHandle, makeRuntimeConfig, resolveModelConfig } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { pushBotEventToMachine } from "../bots/bot-push"
 import { botGreetingWakePrompt } from "../bots/bot-greeting-prompt"
 

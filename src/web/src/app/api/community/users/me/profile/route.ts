@@ -1,13 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest, NextResponse } from "next/server"
-import {
-  queries, parseCommunitySelfProfileRead,
-  MAX_PROFILE_ABOUT_LENGTH,
-  MAX_STATUS_TEXT_LENGTH,
-  MAX_EMOJI_BYTES,
-  BANNER_COLOR_REGEX,
-  validateCommunityName,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { parseCommunitySelfProfileRead, MAX_PROFILE_ABOUT_LENGTH, MAX_STATUS_TEXT_LENGTH, MAX_EMOJI_BYTES, BANNER_COLOR_REGEX, validateCommunityName } from "@alook/shared"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { getAuth } from "@/lib/auth"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"

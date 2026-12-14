@@ -1,12 +1,5 @@
-import {
-  calendarDayKeyDaysAgo,
-  DAILY_QUOTA_HISTORY_WINDOW_DAYS,
-  dayKeyInTimeZone,
-  providerQuotaCapability,
-  queries,
-  utcDayKey,
-  type Database,
-} from "@alook/shared"
+import { calendarDayKeyDaysAgo, DAILY_QUOTA_HISTORY_WINDOW_DAYS, dayKeyInTimeZone, providerQuotaCapability, utcDayKey } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 
 function quotaHistoryDayWindow(now: Date, timeZone: string | null | undefined): Set<string> {
   let today = utcDayKey(now)

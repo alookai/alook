@@ -1,8 +1,5 @@
-import {
-  createLogger,
-  isUniqueConstraintError,
-  queries,
-} from "@alook/shared";
+import { createLogger, isUniqueConstraintError } from "@alook/shared";
+import { queries } from "@alook/shared/db";
 import { getPrimaryDb } from "@/lib/db";
 import { withEnv } from "@/lib/middleware/env";
 import {

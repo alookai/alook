@@ -4,15 +4,8 @@ import { resolve } from "node:path"
 import type { SQLInputValue } from "node:sqlite"
 import { NextRequest } from "next/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import {
-  BotWebhookCreateResponseSchema,
-  BotWebhookDeliveriesResponseSchema,
-  BotWebhookListResponseSchema,
-  BotWebhookTestResponseSchema,
-  BotWebhookUpdateResponseSchema,
-  createDb,
-  type Database,
-} from "@alook/shared"
+import { BotWebhookCreateResponseSchema, BotWebhookDeliveriesResponseSchema, BotWebhookListResponseSchema, BotWebhookTestResponseSchema, BotWebhookUpdateResponseSchema } from "@alook/shared"
+import { createDb, type Database } from "@alook/shared/db"
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite")
 

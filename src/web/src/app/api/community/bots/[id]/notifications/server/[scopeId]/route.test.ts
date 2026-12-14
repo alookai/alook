@@ -7,7 +7,7 @@ const removeServerOverride = vi.fn()
 const requireServerMember = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: () => ({}), getPrimaryDb: () => ({}) }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityBot: { getBotOwnedBy: (...args: unknown[]) => getBotOwnedBy(...args) },
   communityNotificationSetting: {
     getServerSetting: vi.fn(),

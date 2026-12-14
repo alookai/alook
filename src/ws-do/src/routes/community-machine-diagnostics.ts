@@ -1,10 +1,5 @@
-import {
-  createDb,
-  DiagnosticCollectCommandSchema,
-  DiagnosticCollectPayloadSchema,
-  parseAttemptedCountReceipt,
-  queries,
-} from "@alook/shared";
+import { createDb, queries } from "@alook/shared/db";
+import { DiagnosticCollectCommandSchema, DiagnosticCollectPayloadSchema, parseAttemptedCountReceipt } from "@alook/shared";
 import { decodePathSegment, type RouterContext } from "../router-context";
 
 export async function handleMachineDiagnostics(

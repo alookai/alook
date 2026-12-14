@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
-import { createLogger, queries, type Database } from "@alook/shared"
+import { createLogger } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { writeError } from "./helpers"
 
 const log = createLogger({ service: "api-idempotency" })

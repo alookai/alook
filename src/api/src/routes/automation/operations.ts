@@ -1,12 +1,5 @@
-import {
-  DEFAULT_MEMBERS_PAGE_SIZE,
-  formatCanonicalRef,
-  formatHandle,
-  parseNameAndTag,
-  projectMachineBackends,
-  projectModelOptions,
-  queries,
-} from "@alook/shared"
+import { DEFAULT_MEMBERS_PAGE_SIZE, formatCanonicalRef, formatHandle, parseNameAndTag, projectMachineBackends, projectModelOptions } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireAutomationAuth, requireAutomationSetupAuth } from "../../middleware/auth"
 import { inviteAutomationFriend } from "../../services/automation-invite"

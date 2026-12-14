@@ -63,6 +63,7 @@ describe("complete build shell and worker staging", () => {
     expect(options?.maximumFileSizeToCacheInBytes).toBe(10 * 1024 * 1024)
     expect(options?.esbuildOptions).toEqual({ format: "iife", sourcemap: false, minify: true, define: {
       "process.env.NODE_ENV": JSON.stringify("production"), "process.env.NEXT_PUBLIC_WEB_BUILD_ID": JSON.stringify("fixture-build"),
+      "self.__ALOOK_COMMUNITY_ENTRY_ASSETS": JSON.stringify([]),
     } })
   })
   it("retains only the current shell, core community boot assets, build manifests, and favicon while excluding non-boot and private assets", async () => {
@@ -147,6 +148,54 @@ describe("complete build shell and worker staging", () => {
     if (field === "type") mocks.type = "text/html"
     if (field === "empty-script") mocks.script = false
     await expect(stageServiceWorker(root)).rejects.toThrow()
+    expect(readFileSync(resolve(root, "public/sw.js"), "utf8")).toBe("old-worker")
+  })
+  it("derives core Wave 2 entry assets from the compiled loader chunk while excluding Wave 1 and lazy-feature chunks", async () => {
+    const root = fixture()
+    const chunksDir = resolve(root, ".next/static/chunks")
+    mkdirSync(chunksDir, { recursive: true })
+    writeFileSync(
+      resolve(chunksDir, "app-a.js"),
+      `function boot(a){return a.A(605205).then(m=>{return{Component:m.CommunityAuthenticatedEntry}})}
+      const mod=[605205,a=>{a.v(b=>Promise.all(["static/chunks/app-a.js","static/chunks/wave2-core-a.js","static/chunks/wave2-core-b.js","static/chunks/wave2-style.css","static/chunks/bad.html","https://other.test/static/chunks/x.js"].map(b)).then(()=>a(999)))}];`,
+    )
+    writeFileSync(resolve(chunksDir, "wave2-core-a.js"), "console.log('wave2-a')")
+    writeFileSync(resolve(chunksDir, "wave2-core-b.js"), "console.log('wave2-b')")
+    writeFileSync(resolve(chunksDir, "lazy-shiki.js"), "console.log('@shikijs')")
+    writeFileSync(resolve(chunksDir, "lazy-mermaid.js"), "console.log('mermaid')")
+    writeFileSync(resolve(chunksDir, "lazy-dialog.js"), "console.log('dialog')")
+
+    await stageServiceWorker(root)
+    const options = mocks.options as RouteOptions | null
+    const define = (options?.esbuildOptions as { define?: Record<string, string> } | undefined)?.define
+    const derived = JSON.parse(define?.["self.__ALOOK_COMMUNITY_ENTRY_ASSETS"] ?? "[]") as string[]
+    expect(derived).toEqual([
+      "/_next/static/chunks/wave2-core-a.js",
+      "/_next/static/chunks/wave2-core-b.js",
+      "/_next/static/chunks/wave2-style.css",
+    ])
+    expect(derived).not.toContain("/_next/static/chunks/app-a.js")
+    expect(derived).not.toContain("/_next/static/chunks/lazy-shiki.js")
+    expect(derived).not.toContain("/_next/static/chunks/lazy-mermaid.js")
+    expect(derived).not.toContain("/_next/static/chunks/lazy-dialog.js")
+
+    const shell = { url: `public/community-shell/${createHash("sha256").update(html).digest("hex")}`, revision: "shell" }
+    const manifestResult = await options!.manifestTransforms![0]([
+      { url: ".next/static/chunks/app-a.js", revision: "w1", size: 10 },
+      { url: ".next/static/chunks/wave2-core-a.js", revision: "w2", size: 10 },
+      shell,
+    ])
+    expect(manifestResult.manifest.map(entry => entry.url)).toEqual([
+      ".next/static/chunks/app-a.js",
+      shell.url,
+    ])
+  })
+  it("fails closed when compiled Wave 1 chunks exist on disk but the Wave 2 entry loader is missing", async () => {
+    const root = fixture()
+    const chunksDir = resolve(root, ".next/static/chunks")
+    mkdirSync(chunksDir, { recursive: true })
+    writeFileSync(resolve(chunksDir, "app-a.js"), "console.log('wave1 without entry loader')")
+    await expect(stageServiceWorker(root)).rejects.toThrow("Compiled community authenticated entry Wave 2 asset list is missing or empty")
     expect(readFileSync(resolve(root, "public/sw.js"), "utf8")).toBe("old-worker")
   })
 })

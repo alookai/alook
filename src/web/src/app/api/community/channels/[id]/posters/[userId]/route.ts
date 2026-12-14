@@ -3,15 +3,8 @@ import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
-import {
-  queries,
-  evaluateChannelCapability,
-  isGroupDm,
-  isThread,
-  resolveChannelPermission,
-  WS_EVENTS,
-  CommunityResourceWsEventSchema,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { evaluateChannelCapability, isGroupDm, isThread, resolveChannelPermission, WS_EVENTS, CommunityResourceWsEventSchema } from "@alook/shared"
 import { requireChannelAccess } from "@/lib/community/server/permissions.server"
 import { fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/server/fanout.server"
 

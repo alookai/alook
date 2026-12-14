@@ -1,9 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server";
-import {
-  DiagnosticReportCreateRequestSchema,
-  queries,
-} from "@alook/shared";
+import { DiagnosticReportCreateRequestSchema } from "@alook/shared";
+import { queries } from "@alook/shared/db";
 import { getPrimaryDb } from "@/lib/db";
 import { pushDiagnosticReportToMachine } from "@/lib/community/diagnostic-report-push";
 import {

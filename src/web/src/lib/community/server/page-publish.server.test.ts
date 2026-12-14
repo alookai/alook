@@ -1,14 +1,14 @@
 import { beforeEach, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({ owned: vi.fn(), binding: vi.fn(), resource: vi.fn(), create: vi.fn(), capacity: vi.fn() }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   return { ...actual, queries: { ...actual.queries,
     communityAttachment: { getOwnedAttachmentById: (...args: unknown[]) => mocks.owned(...args) },
     communityPage: { pageBindingStatement: (...args: unknown[]) => mocks.binding(...args), getReadableResource: (...args: unknown[]) => mocks.resource(...args), createPage: (...args: unknown[]) => mocks.create(...args) },
     productPlan: { ...actual.queries.productPlan, getPageCapacitySummary: (...args: unknown[]) => mocks.capacity(...args) },
   } }
 })
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { preparePagePublication, registerDocAttachment, registerPageArchive } from "@alook/shared/page-publish"
 const host = vi.fn(async (request: Request) => Response.json({ artifactId: new URL(request.url).pathname.split("/").at(-1), type: "page", title: "My Page" }))
 const media = vi.fn(async () => ({ body: new Blob(["archive"]).stream(), size: 7 }))

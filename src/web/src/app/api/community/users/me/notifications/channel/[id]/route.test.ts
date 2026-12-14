@@ -24,7 +24,7 @@ vi.mock("@/lib/community/server/resolve-ref.server", () => ({
   resolveErrorResponse: (res: { error: number; message: string }) =>
     Response.json({ error: res.message }, { status: res.error }),
 }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityNotificationSetting: {
     setChannelLevel: (...args: unknown[]) => setChannelLevel(...args),
     removeChannelOverride: (...args: unknown[]) => removeChannelOverride(...args),

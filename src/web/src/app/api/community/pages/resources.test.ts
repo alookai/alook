@@ -10,7 +10,7 @@ vi.mock("@alook/shared/page-publish", () => ({
   registerPageArchive: (...args: unknown[]) => mocks.register(...args),
   registerDocAttachment: (...args: unknown[]) => mocks.registerDoc(...args),
 }))
-vi.mock("@alook/shared", async () => { const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared"); return { ...actual, queries: { ...actual.queries, communityPage: { listOwnedPages: (...args: unknown[]) => mocks.list(...args), getOwnedPage: (...args: unknown[]) => mocks.own(...args), deleteOwnedPage: (...args: unknown[]) => mocks.remove(...args) } } } })
+vi.mock("@alook/shared/db", async () => { const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db"); return { ...actual, queries: { ...actual.queries, communityPage: { listOwnedPages: (...args: unknown[]) => mocks.list(...args), getOwnedPage: (...args: unknown[]) => mocks.own(...args), deleteOwnedPage: (...args: unknown[]) => mocks.remove(...args) } } } })
 import { GET, POST } from "./route"
 import { DELETE } from "./[id]/route"
 const context = { params: Promise.resolve({ id: "page_resource" }) }

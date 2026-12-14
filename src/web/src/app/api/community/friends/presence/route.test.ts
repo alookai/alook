@@ -9,7 +9,7 @@ const mockFetch = vi.fn<(...args: unknown[]) => Promise<Response>>()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityFriendship: { getFriendUserIds: (...a: unknown[]) => mockGetFriendUserIds(...a) },
   communityDm: { listDmPeerUserIds: (...a: unknown[]) => mockListDmPeerUserIds(...a) },
 }))

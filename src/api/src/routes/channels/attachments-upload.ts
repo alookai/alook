@@ -1,11 +1,5 @@
-import {
-  createLogger,
-  decodePiiAttachmentFiltersHeader,
-  PII_ATTACHMENT_FILTERS_HEADER,
-  queries,
-  serializePiiAttachmentFilters,
-  type Database,
-} from "@alook/shared"
+import { createLogger, decodePiiAttachmentFiltersHeader, PII_ATTACHMENT_FILTERS_HEADER, serializePiiAttachmentFilters } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
 import {

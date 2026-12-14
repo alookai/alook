@@ -1,5 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { queries, PRESENCE_MEMBER_CAP, readOrStale } from "@alook/shared"
+import { queries, readOrStale } from "@alook/shared/db"
+import { PRESENCE_MEMBER_CAP } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"

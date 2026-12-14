@@ -1,11 +1,5 @@
-import {
-  CommunityAgentFriendRequestSchema,
-  isBlocked,
-  parseNameAndTag,
-  queries,
-  WS_EVENTS,
-  type Database,
-} from "@alook/shared"
+import { CommunityAgentFriendRequestSchema, isBlocked, parseNameAndTag, WS_EVENTS } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import type { ApiBroadcastDeps } from "../../services/broadcast"

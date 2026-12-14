@@ -1,10 +1,5 @@
-import {
-  CheckWorkCwdSchema,
-  CreateWorkProjectSchema,
-  ListWorkDirsSchema,
-  queries,
-  UpdateWorkProjectSchema,
-} from "@alook/shared"
+import { CheckWorkCwdSchema, CreateWorkProjectSchema, ListWorkDirsSchema, UpdateWorkProjectSchema } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getPrimaryDb } from "../../services/db"

@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock("@alook/shared", () => ({
   createLogger: () => ({ warn: mocks.warn, error: mocks.error }),
+}))
+vi.mock("@alook/shared/db", () => ({
   queries: {
     accountDeletion: { listPendingAccountDeletions: mocks.pending },
     billing: { listBillingRecoveryPage: mocks.page, recordBillingRecoveryAttempt: mocks.touch },

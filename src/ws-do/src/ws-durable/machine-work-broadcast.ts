@@ -2,13 +2,13 @@ import {
   WS_EVENTS,
   clampWorkTurnEmbed,
   encodeCommunityBrowserEvent,
-  queries,
   truncateUtf8,
   type CommunityMessageCreate,
   type WorkAttachmentRef,
   type WorkThreadSummary,
   type WorkTurnEmbed,
 } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import type { WsDurableContext } from "./internal"
 import { notifyUserDO } from "./presence-typing"
 

@@ -1,6 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextResponse } from "next/server"
-import { queries, dispatchOneUnreadWake, withD1Retry } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
+import { dispatchOneUnreadWake } from "@alook/shared/wake-dispatch"
 import { getPrimaryDb } from "@/lib/db"
 import { wsDoFetch } from "@/lib/broadcast"
 import { log } from "@/lib/logger"

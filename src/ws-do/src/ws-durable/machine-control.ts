@@ -2,21 +2,20 @@ import { waitForModelDiscovery } from "./model-discovery-wait"
 import { getCachedImQrStatus, waitForImQrStart } from "./machine-im"
 import { handleMachineWorkFetch, clearWorkStateOnMachineOffline } from "./machine-work"
 import { parseAgentWakeBatchBody, readBoundedJsonRequest } from "../community-browser-event-ingress"
+import { AGENT_WAKE_BATCH_BODY_MAX_BYTES } from "@alook/shared/wake-dispatch"
 import {
-  AGENT_WAKE_BATCH_BODY_MAX_BYTES,
   ImCommandSchema,
   isValidCommunityUserTarget,
   MachineRefreshCommandSchema,
   MachineUpdateRuntimeCommandSchema,
-  createDb,
   PII_REQUEST_MAX_BYTES,
   PiiCommandSchema,
   DiagnosticCollectCommandSchema,
   RuntimeModelDiscoveryCommandSchema,
   RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER,
-  queries,
   WS_EVENTS,
 } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
 import { settleInBatches } from "../settle-in-batches"
 import { channelRoomDoName } from "./scope-room"
 import {

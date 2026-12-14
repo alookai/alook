@@ -1,25 +1,5 @@
-import {
-  queries,
-  evaluateChannelCapability,
-  evaluateServerCapability,
-  isChannelBotDefaultPermission,
-  isChannelPostingPolicy,
-  isChannelType,
-  normalizeServerPolicy,
-  channelCreation,
-  MAX_CHANNEL_NAME_LENGTH,
-  MAX_CHANNEL_TOPIC_LENGTH,
-  WS_EVENTS,
-  slugify,
-  PARTICIPANT_SOURCE,
-  CommunityResourceWsEventSchema,
-  communityChannelResourceFromStorage,
-  type ChannelBotDefaultPermission,
-  type ChannelPostingPolicy,
-  type ChannelType,
-  type StoredChannelType,
-  type Database,
-} from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
+import { evaluateChannelCapability, evaluateServerCapability, isChannelBotDefaultPermission, isChannelPostingPolicy, isChannelType, normalizeServerPolicy, channelCreation, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, WS_EVENTS, slugify, PARTICIPANT_SOURCE, CommunityResourceWsEventSchema, communityChannelResourceFromStorage, type ChannelBotDefaultPermission, type ChannelPostingPolicy, type ChannelType, type StoredChannelType } from "@alook/shared"
 import { fanOutToServerMembers, fanOutToChannel } from "@/lib/community/server/fanout.server"
 import { createWithCollisionPolicy } from "@/lib/community/channels/create-collision"
 import {

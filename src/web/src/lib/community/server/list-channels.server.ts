@@ -1,9 +1,5 @@
-import {
-  queries,
-  formatCanonicalRef,
-  formatHandle,
-  type StoredChannelType,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { formatCanonicalRef, formatHandle, type StoredChannelType } from "@alook/shared"
 import type {
   CommunityCliChannelGroup as ChannelGroup,
   ChannelListItem,

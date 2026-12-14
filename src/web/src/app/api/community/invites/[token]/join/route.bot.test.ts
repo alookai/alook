@@ -30,7 +30,7 @@ const mockGetServer = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
 const mockBroadcastToUserSafe = vi.fn()
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a), isBotOnline: vi.fn(async () => true) },
   user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
   communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },

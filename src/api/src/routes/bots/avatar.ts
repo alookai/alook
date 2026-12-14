@@ -1,10 +1,5 @@
-import {
-  CACHE_REVALIDATE,
-  communityBotAvatarUrl,
-  createLogger,
-  queries,
-  withD1Retry,
-} from "@alook/shared"
+import { CACHE_REVALIDATE, communityBotAvatarUrl, createLogger } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "../../services/attachment-media"

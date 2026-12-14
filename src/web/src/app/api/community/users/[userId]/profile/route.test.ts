@@ -6,7 +6,7 @@ const listMemberServerIds = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityUserProfile: { getPublicProfileForViewer: (...a: unknown[]) => getPublicProfileForViewer(...a) },
   communityMember: { listMemberServerIds: (...a: unknown[]) => listMemberServerIds(...a) },
 }))

@@ -7,7 +7,7 @@ vi.mock("@/lib/middleware/community-actor", async () => ({
   ...await vi.importActual<typeof import("@/lib/middleware/community-actor")>("@/lib/middleware/community-actor"),
   communityActorPolicy: () => ({ resolve: async () => mocks.unauthenticated ? NextResponse.json({ error: "unauthorized" }, { status: 401 }) : { context: { env: { DB: {} }, actor: mocks.actor } } }),
 }));
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityFeedback: { submitFeedback: (...args: unknown[]) => mocks.submit(...args) },
 }));
 import { POST } from "./route";

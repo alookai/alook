@@ -11,12 +11,12 @@ vi.mock("@/lib/community/diagnostic-report-push", () => ({
   pushDiagnosticReportToMachine: (...args: unknown[]) => pushDiagnostic(...args),
 }));
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "owner_1", email: "owner@example.test" }));
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityDiagnosticReport: { createOrGetPendingDiagnosticReport: (...args: unknown[]) => createOrGet(...args), failPendingDiagnosticReport: (...args: unknown[]) => failPending(...args), getDiagnosticReportForOwner: (...args: unknown[]) => getForOwner(...args) },
 }));
 
 import { POST } from "./route";
-import { queries } from "@alook/shared";
+import { queries } from "@alook/shared/db";
 
 const NOW = 1_700_086_400_000;
 const NONCE = "00000000-0000-4000-8000-000000000001";

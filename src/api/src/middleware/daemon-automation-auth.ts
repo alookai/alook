@@ -1,10 +1,5 @@
-import {
-  AUTOMATION_SETUP_PERMISSIONS,
-  AutomationPermissionPolicySchema,
-  queries,
-  withD1Retry,
-  type AutomationPermission,
-} from "@alook/shared"
+import { AUTOMATION_SETUP_PERMISSIONS, AutomationPermissionPolicySchema, type AutomationPermission } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
 import type { MiddlewareHandler } from "hono"
 import { hashAutomationSecret } from "../services/automation-crypto"
 import { getPrimaryDb } from "../services/db"

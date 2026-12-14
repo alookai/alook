@@ -1,12 +1,5 @@
-import {
-  BOT_WEBHOOK_SUMMARY_MAX_LENGTH,
-  ExternalSendRequestSchema,
-  isFeishuFamilyProvider,
-  MAX_ATTACHMENT_SIZE_BYTES,
-  parseImReplyRefPlatform,
-  queries,
-  resolveFeishuRegion,
-} from "@alook/shared"
+import { BOT_WEBHOOK_SUMMARY_MAX_LENGTH, ExternalSendRequestSchema, isFeishuFamilyProvider, MAX_ATTACHMENT_SIZE_BYTES, parseImReplyRefPlatform, resolveFeishuRegion } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
 import { authorizeAttachment } from "../../services/attachment-media"

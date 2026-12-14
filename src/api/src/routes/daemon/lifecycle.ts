@@ -1,14 +1,5 @@
-import {
-  CommunityDaemonActivateRequestSchema,
-  CommunityDaemonEnrollAgentRequestSchema,
-  createLogger,
-  queries,
-  withD1Retry,
-  WS_EVENTS,
-  type CommunityDaemonActivateResponse,
-  type CommunityDaemonEnrollAgentResponse,
-  type CommunityMachineCreated,
-} from "@alook/shared"
+import { CommunityDaemonActivateRequestSchema, CommunityDaemonEnrollAgentRequestSchema, createLogger, WS_EVENTS, type CommunityDaemonActivateResponse, type CommunityDaemonEnrollAgentResponse, type CommunityMachineCreated } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { flattenError } from "zod"
 import { requireDaemonAuth, requirePairingToken } from "../../middleware/auth"

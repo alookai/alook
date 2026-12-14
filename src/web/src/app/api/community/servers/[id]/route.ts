@@ -5,21 +5,8 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
-import {
-  queries,
-  isServerOwner,
-  isServerPolicyScope,
-  isServerDefaultNotificationLevel,
-  isValidServerTheme,
-  MAX_SERVER_NAME_LENGTH,
-  MAX_SERVER_DESCRIPTION_LENGTH,
-  WS_EVENTS,
-  slugify,
-  isReservedServerName,
-  type ServerCapability,
-  type ServerPolicyScope,
-  type ServerDefaultNotificationLevel,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { isServerOwner, isServerPolicyScope, isServerDefaultNotificationLevel, isValidServerTheme, MAX_SERVER_NAME_LENGTH, MAX_SERVER_DESCRIPTION_LENGTH, WS_EVENTS, slugify, isReservedServerName, type ServerCapability, type ServerPolicyScope, type ServerDefaultNotificationLevel } from "@alook/shared"
 import { broadcastDeliveriesSafe, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/server/fanout.server"
 import { requireServerCapabilities } from "@/lib/community/server/permissions.server"
 import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"

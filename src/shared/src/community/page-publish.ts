@@ -3,9 +3,8 @@ import {
   ALOOK_DOC_MAX_BYTES,
   AlookPageEmbedSchema,
   deriveDocTitle,
-  queries,
-  type Database,
 } from "../index"
+import { queries, type Database } from "../db/exports"
 import {
   deleteDocFromR2,
   headDocMetadataFromR2,

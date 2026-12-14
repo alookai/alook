@@ -7,8 +7,8 @@ vi.mock("@/lib/middleware/community-actor", async () => {
   const actual = await vi.importActual<typeof import("@/lib/middleware/community-actor")>("@/lib/middleware/community-actor")
   return { ...actual, communityActorPolicy: () => ({ resolve: async (req: NextRequest) => ({ context: { env: { DB: {} }, actor: mocks.actor } }) }) }
 })
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   return { ...actual, queries: { ...actual.queries, user: { ...actual.queries.user, getUserPublic: async () => ({ name: "Owner", discriminator: "0001" }) }, communityBotCreation: { ...actual.queries.communityBotCreation, submitCreationRequest: (...args: unknown[]) => mocks.submit(...args), getCreationRequest: (...args: unknown[]) => mocks.get(...args), decideCreationRequest: (...args: unknown[]) => mocks.decide(...args) } } }
 })
 vi.mock("@/lib/community/server/message-dispatcher.server", () => ({ dispatchCommittedMessage: (...args: unknown[]) => mocks.dispatch(...args) }))

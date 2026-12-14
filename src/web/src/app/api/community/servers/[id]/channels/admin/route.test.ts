@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: mocks.getPrimaryDb }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMember: { getMember: mocks.getMember },
   communityChannel: { listServerChannelDirectoryForAdmin: mocks.listDirectory },
 }))

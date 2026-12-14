@@ -1,12 +1,7 @@
-import {
-  createLogger,
-  createDb,
-  parseQueueTask,
-  parseQueueTaskBatch,
-  queries,
-  queueTaskIdentity,
-} from "@alook/shared"
-import type { AlookQueueTask, Database } from "@alook/shared"
+import { createLogger, parseQueueTask, parseQueueTaskBatch, queueTaskIdentity } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
+import type { AlookQueueTask } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 import { executeQueueTask } from "./task-handler"
 
 const log = createLogger({ service: "queue-worker" })

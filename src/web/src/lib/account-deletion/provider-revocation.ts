@@ -1,4 +1,4 @@
-import type { queries } from "@alook/shared"
+import type { queries } from "@alook/shared/db"
 import { generateAppleClientSecret, resolveAppleAuthConfig } from "@/lib/apple-auth"
 
 type Provider = queries.accountDeletion.AccountDeletionSnapshot["providers"][number]

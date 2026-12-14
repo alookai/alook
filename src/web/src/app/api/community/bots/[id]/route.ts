@@ -9,17 +9,8 @@ import {
   isOwnedBotAvatarObjectKey,
 } from "@/lib/community/storage"
 import { nanoid } from "nanoid"
-import {
-  queries,
-  CommunityBotPatchRequestSchema,
-  WS_EVENTS,
-  makeRuntimeConfig,
-  resolveModelConfig,
-  formatHandle,
-  createLogger,
-  resolveReasoningEffort,
-  requiresExplicitModel,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { CommunityBotPatchRequestSchema, WS_EVENTS, makeRuntimeConfig, resolveModelConfig, formatHandle, createLogger, resolveReasoningEffort, requiresExplicitModel } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError, parseBody } from "@/lib/middleware/helpers"

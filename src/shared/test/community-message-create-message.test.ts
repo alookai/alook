@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { getTableName } from "drizzle-orm";
-import { queries } from "../src";
-import type { Database } from "../src";
+import { queries } from "../src/db/exports";
+import type { Database } from "../src/db/exports";
 
 /**
  * Structural guard for the D1 write transaction. The seq reservation is not

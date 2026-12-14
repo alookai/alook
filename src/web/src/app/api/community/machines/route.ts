@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { readCommunityMachines, readCommunityMachineList, readCommunityMachineObservations } from "@/lib/community/server/machines.server"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { readPlatformMachines } from "@/lib/community/server/machine-options.server"

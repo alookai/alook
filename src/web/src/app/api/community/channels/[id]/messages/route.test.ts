@@ -1,4 +1,5 @@
-import { BUSINESS_SCHEMA_VERSION, queries } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
@@ -75,8 +76,8 @@ vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: (...a: unknown[]) => mockCheckMessageRateLimit(...a),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   return {
     ...actual,
     queries: {

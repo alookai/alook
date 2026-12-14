@@ -1,4 +1,4 @@
-import { queries, type Database } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { requireNotBlocked } from "./permissions"
 
 export type ApiGuardDmOpenResult =

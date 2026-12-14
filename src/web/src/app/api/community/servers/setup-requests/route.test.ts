@@ -16,7 +16,7 @@ vi.mock("@/lib/middleware/community-actor", async () => {
   const actual = await vi.importActual<typeof import("@/lib/middleware/community-actor")>("@/lib/middleware/community-actor")
   return { ...actual, communityActorPolicy: () => ({ resolve: async () => ({ context: { env: { DB: {} }, actor: mocks.actor } }) }) }
 })
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   user: { getUserPublic: async () => ({ name: "Owner", discriminator: "0001" }) },
   communityServerSetup: { submitServerSetupRequest: (...args: unknown[]) => mocks.submit(...args), getServerSetupRequest: (...args: unknown[]) => mocks.get(...args), decideServerSetupRequest: (...args: unknown[]) => mocks.decide(...args) },
 }))

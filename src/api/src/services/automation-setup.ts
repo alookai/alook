@@ -1,13 +1,5 @@
-import {
-  AutomationMessageSentSchema,
-  AutomationSetupInputSchema,
-  AutomationSetupResultSchema,
-  canonicalCommunityUserImage,
-  formatHandle,
-  queries,
-  ROLES,
-  WS_EVENTS,
-} from "@alook/shared"
+import { AutomationMessageSentSchema, AutomationSetupInputSchema, AutomationSetupResultSchema, canonicalCommunityUserImage, formatHandle, ROLES, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { z } from "zod"
 import type { ApiAutomationSetupPermission } from "../types"
 import { sendAutomationMessage, type ApiAutomationMessageEnv } from "./automation-message"

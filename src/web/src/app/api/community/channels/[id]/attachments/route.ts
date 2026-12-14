@@ -1,12 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextResponse, type NextRequest } from "next/server"
-import {
-  PII_ATTACHMENT_FILTERS_HEADER,
-  createLogger,
-  decodePiiAttachmentFiltersHeader,
-  queries,
-  serializePiiAttachmentFilters,
-} from "@alook/shared"
+import { PII_ATTACHMENT_FILTERS_HEADER, createLogger, decodePiiAttachmentFiltersHeader, serializePiiAttachmentFilters } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, requireBot, type CommunityActor } from "@/lib/middleware/community-actor"
 import { resolveTargetForMember, resolveErrorResponse } from "@/lib/community/server/resolve-ref.server"

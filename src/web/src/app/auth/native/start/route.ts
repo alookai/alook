@@ -1,4 +1,5 @@
-import { createLogger, queries } from "@alook/shared";
+import { createLogger } from "@alook/shared";
+import { queries } from "@alook/shared/db";
 import { getAuth } from "@/lib/auth";
 import { getPrimaryDb } from "@/lib/db";
 import { withEnv } from "@/lib/middleware/env";

@@ -1,11 +1,7 @@
-import {
-  formatHandle,
-  isUniqueConstraintError,
-  MAX_EMOJI_BYTES,
-  queries,
-  WS_EVENTS,
-} from "@alook/shared"
-import type { Database, MessagePropertyEmojiEntry } from "@alook/shared"
+import { formatHandle, isUniqueConstraintError, MAX_EMOJI_BYTES, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import type { Database } from "@alook/shared/db"
+import type { MessagePropertyEmojiEntry } from "@alook/shared"
 import type { CommunityOperationResult } from "@/lib/community/server/create-channels.server"
 import { fanOutToChannel, fanOutToDM } from "@/lib/community/server/fanout.server"
 import { authorizeReaction } from "@/lib/community/server/reaction-access.server"

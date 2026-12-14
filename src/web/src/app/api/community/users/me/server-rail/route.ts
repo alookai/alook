@@ -1,12 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { nanoid } from "nanoid"
-import {
-  MAX_SERVER_RAIL_REQUEST_BYTES,
-  WS_EVENTS,
-  projectServerRailCommit,
-  queries,
-  serverRailCommitRequestSchema,
-} from "@alook/shared"
+import { MAX_SERVER_RAIL_REQUEST_BYTES, WS_EVENTS, projectServerRailCommit, serverRailCommitRequestSchema } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"

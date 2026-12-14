@@ -1,5 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { parseCommunityUserCardRead, queries } from "@alook/shared"
+import { parseCommunityUserCardRead } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"

@@ -1,12 +1,5 @@
-import {
-  canonicalCommunityUserImage,
-  COMMUNITY_CONTRACT_VERSION,
-  communityReadSchemas,
-  CommunityResourceProfileSchema,
-  queries,
-  type CommunityContract,
-  type Database,
-} from "@alook/shared"
+import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_VERSION, communityReadSchemas, CommunityResourceProfileSchema, type CommunityContract } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { resourceProfile } from "./conversation-entry"
 import { requireMessageSurfaceAccess, type ApiMessageSurfaceAccess } from "./permissions"
 

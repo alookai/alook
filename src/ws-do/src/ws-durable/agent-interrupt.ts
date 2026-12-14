@@ -1,9 +1,5 @@
-import {
-  AgentInterruptRequestSchema,
-  createDb,
-  queries,
-  withD1Retry,
-} from "@alook/shared"
+import { AgentInterruptRequestSchema } from "@alook/shared"
+import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import type { UserConnectionState, WsDurableContext } from "./internal"
 
 export async function handleUserAgentInterrupt(

@@ -1,12 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import {
-  DECISION_CARD_EMBED_KIND,
-  DECISION_CARD_MESSAGE_TYPE,
-  extractDecisionCardFromEmbeds,
-  queries,
-  type Database,
-} from "@alook/shared"
+import { DECISION_CARD_EMBED_KIND, DECISION_CARD_MESSAGE_TYPE, extractDecisionCardFromEmbeds } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { communityWriteDb } from "../../../../../../../../shared/test/helpers/community-write-db"
 import { enrichMessages } from "@/lib/community/server/enrich-messages.server"
 

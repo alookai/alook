@@ -10,7 +10,7 @@ vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => ({})) }))
 vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastToUserSafe: (...args: unknown[]) => mockBroadcastToUserSafe(...args),
 }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityDmPin: {
     pinDmConversation: (...args: unknown[]) => mockPinDmConversation(...args),
     unpinDmConversation: (...args: unknown[]) => mockUnpinDmConversation(...args),

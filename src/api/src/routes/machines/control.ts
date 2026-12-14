@@ -2,11 +2,11 @@ import {
   formatHandle,
   isKnownRuntimeId,
   makeRuntimeConfig,
-  queries,
   releaseVersionGte,
   resolveModelConfig,
   SELF_UPDATE_MIN_DAEMON_VERSION,
 } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import {

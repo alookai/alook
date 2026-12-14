@@ -5,7 +5,7 @@ const mockGetMachineByIdForUser = vi.fn()
 const mockPushMachineRuntimeUpdate = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMachine: { getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args) },
 }))
 vi.mock("@/lib/community/bots/bot-push", () => ({

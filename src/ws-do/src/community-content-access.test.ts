@@ -4,8 +4,8 @@ import { communityWsEventFixtures } from "../../shared/test/community-ws-events.
 import { canDeliverCommunityContent, communityContentAccessKinds } from "./community-content-access"
 
 const { readable, messageScope } = vi.hoisted(() => ({ readable: vi.fn(), messageScope: vi.fn() }))
-vi.mock("@alook/shared", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@alook/shared")>(),
+vi.mock("@alook/shared/db", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@alook/shared/db")>(),
   queries: { communityChannel: { listReadableChannelsForUser: readable, getReadableMessageChannelId: messageScope } },
 }))
 beforeEach(() => {

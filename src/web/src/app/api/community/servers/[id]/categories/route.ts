@@ -5,12 +5,8 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import {
-  queries,
-  isUniqueConstraintError,
-  MAX_CATEGORY_NAME_LENGTH,
-  WS_EVENTS,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { isUniqueConstraintError, MAX_CATEGORY_NAME_LENGTH, WS_EVENTS } from "@alook/shared"
 import { fanOutToServerMembers } from "@/lib/community/server/fanout.server"
 import { requireServerAdmin, requireServerMember } from "@/lib/community/server/permissions.server"
 import { readCommunityServerCategoryRows } from "@/lib/community/server/server-directory.server"

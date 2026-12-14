@@ -36,7 +36,7 @@ vi.mock("@/lib/community/server/resolve-message-ref.server", () => ({
 vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToChannel: (...args: unknown[]) => mockFanOutToChannel(...args),
 }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityChannel: {
     getChannelType: (...args: unknown[]) => mockGetChannelType(...args),
     getChannel: (...args: unknown[]) => mockGetChannel(...args),

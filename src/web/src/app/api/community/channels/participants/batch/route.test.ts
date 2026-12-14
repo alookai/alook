@@ -7,7 +7,7 @@ const mockRequireMessageSurfaceAccess = vi.fn()
 const mockGetDirectChildThreadsByIds = vi.fn()
 const mockListParticipantsForChannels = vi.fn()
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityChannel: { getDirectChildThreadsByIds: (...args: unknown[]) => mockGetDirectChildThreadsByIds(...args) },
   communityThread: { listParticipantsForChannels: (...args: unknown[]) => mockListParticipantsForChannels(...args) },
 }))

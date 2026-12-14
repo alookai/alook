@@ -1,22 +1,5 @@
-import {
-  ALOOK_FORWARD_EMBED_KIND,
-  canonicalCommunityUserImage,
-  COMMUNITY_RESOURCE_CONTRACT_VERSION,
-  extractBotErrorFromEmbeds,
-  extractDecisionCardFromEmbeds,
-  extractForwardedMessageFromEmbeds,
-  formatHandle,
-  formatRef,
-  ForwardMessagesRequestSchema,
-  MAX_ATTACHMENTS_PER_MESSAGE,
-  MAX_FORWARDED_ITEM_CONTENT_LENGTH,
-  parsePiiAttachmentFiltersJson,
-  queries,
-  requestedCommunityContract,
-  type ForwardedMessageAttachmentSummary,
-  type ForwardedMessageEmbed,
-  type ForwardedMessageItem,
-} from "@alook/shared"
+import { ALOOK_FORWARD_EMBED_KIND, canonicalCommunityUserImage, COMMUNITY_RESOURCE_CONTRACT_VERSION, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, formatHandle, formatRef, ForwardMessagesRequestSchema, MAX_ATTACHMENTS_PER_MESSAGE, MAX_FORWARDED_ITEM_CONTENT_LENGTH, parsePiiAttachmentFiltersJson, requestedCommunityContract, type ForwardedMessageAttachmentSummary, type ForwardedMessageEmbed, type ForwardedMessageItem } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getPrimaryDb } from "../../services/db"

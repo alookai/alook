@@ -26,7 +26,7 @@ vi.mock("@/lib/middleware/auth", async () => {
   }
 })
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityInvite: {
     getInviteByToken: (...a: unknown[]) => mockGetInviteByToken(...a),
     useInvite: (...a: unknown[]) => mockUseInvite(...a),

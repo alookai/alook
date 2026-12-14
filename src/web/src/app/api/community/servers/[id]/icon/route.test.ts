@@ -41,6 +41,12 @@ vi.mock("@alook/shared", async () => {
   return {
     ...actual,
     createLogger: () => ({ warn }),
+  }
+})
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  return {
+    ...actual,
     queries: {
       communityServer: {
         getServer: (...a: unknown[]) => mockGetServer(...a),

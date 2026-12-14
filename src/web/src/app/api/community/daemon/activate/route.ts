@@ -1,14 +1,8 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { flattenError } from "zod"
 import { NextResponse } from "next/server"
-import {
-  queries,
-  createLogger,
-  CommunityDaemonActivateRequestSchema,
-  WS_EVENTS,
-  type CommunityDaemonActivateResponse,
-  type CommunityMachineCreated,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { createLogger, CommunityDaemonActivateRequestSchema, WS_EVENTS, type CommunityDaemonActivateResponse, type CommunityMachineCreated } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { broadcastToUser } from "@/lib/broadcast"
 import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/bots/machine-disconnect"

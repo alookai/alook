@@ -11,8 +11,8 @@ vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn(async () 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 vi.mock("./community-agent-runner-auth", () => ({ resolveBotActor: mocks.bot }))
 vi.mock("@/lib/auth", () => ({ getAuth: vi.fn(() => ({ api: { getSession: mocks.session, signOut: mocks.signOut } })) }))
-vi.mock("@alook/shared", async original => {
-  const actual = await original<typeof import("@alook/shared")>()
+vi.mock("@alook/shared/db", async original => {
+  const actual = await original<typeof import("@alook/shared/db")>()
   return { ...actual, createDb: vi.fn(() => ({})) }
 })
 

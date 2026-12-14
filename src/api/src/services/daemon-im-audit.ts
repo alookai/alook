@@ -1,9 +1,6 @@
-import {
-  resyncBotPrivateInboxForBots,
-  WS_EVENTS,
-  type BotAuditWakeBroadcastEvent,
-  type Database,
-} from "@alook/shared"
+import { resyncBotPrivateInboxForBots, type BotAuditWakeBroadcastEvent } from "@alook/shared/bot-private-inbox-dispatch"
+import { WS_EVENTS } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 import { pushBotEventToMachine } from "./bot-push"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 

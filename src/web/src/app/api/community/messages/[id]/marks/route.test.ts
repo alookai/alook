@@ -9,7 +9,7 @@ const mockRequireMessageSurfaceAccess = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMessageMark: { markMessage: (...args: unknown[]) => mockMarkMessage(...args), unmarkMessage: (...args: unknown[]) => mockUnmarkMessage(...args), isMessageMarked: (...args: unknown[]) => mockIsMessageMarked(...args) },
   communityMessage: { getMessage: (...args: unknown[]) => mockGetMessage(...args) },
 }))

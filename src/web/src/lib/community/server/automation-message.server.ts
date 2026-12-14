@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server"
-import { AutomationMessageSendSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION, queries } from "@alook/shared"
+import { AutomationMessageSendSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"
 import { resolveOwnedBotActor } from "@/lib/middleware/community-agent-runner-auth"

@@ -1,4 +1,5 @@
-import { MAX_ATTACHMENT_SIZE_BYTES, queries, type Database } from "@alook/shared"
+import { MAX_ATTACHMENT_SIZE_BYTES } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import type { ApiEnv } from "../../types"
 import { withR2Retry } from "../r2-retry"
 import { bytesToHex } from "../bot-webhook-crypto"

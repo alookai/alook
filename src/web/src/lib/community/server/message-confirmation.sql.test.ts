@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityMessagePostedSchema, queries } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityMessagePostedSchema } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import type { CommunityActorHandler } from "@/lib/middleware/community-actor"
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 import { projectPostedMessage } from "../messages/message-wire"

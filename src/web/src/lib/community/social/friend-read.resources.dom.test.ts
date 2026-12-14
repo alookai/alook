@@ -16,8 +16,9 @@ vi.mock("@/lib/middleware/community-actor", () => {
   }
 })
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => mocks.api(...args) }))
-vi.mock("@alook/shared", async original => {
-  const actual = await original<typeof import("@alook/shared")>()
+vi.mock("@alook/shared/db", async original => {
+  const actual = await original<typeof import("@alook/shared/db")>()
+  const shared = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return { ...actual, queries: { ...actual.queries,
     communityFriendship: { ...actual.queries.communityFriendship, listFriends: (...args: unknown[]) => mocks.accepted(...args), listBlocked: (...args: unknown[]) => mocks.blocked(...args), listPending: (...args: unknown[]) => mocks.pending(...args) },
     communityMessage: { ...actual.queries.communityMessage, getMessagesByIdsInChannels: vi.fn(async () => []) },
@@ -26,7 +27,7 @@ vi.mock("@alook/shared", async original => {
     communityUserProfile: { ...actual.queries.communityUserProfile, getProfilesByUserIds: (...args: unknown[]) => mocks.profiles(...args), getResourceProfiles: async (db: unknown, ids: string[]) => {
       const users = await mocks.users(db, ids)
       const rows = new Map((await mocks.profiles(db, users.map((row: { id: string }) => row.id))).map((row: { userId: string }) => [row.userId, row]))
-      return users.map((row: { id: string; name: string; discriminator: string; image: string | null; avatarVersion: number }) => actual.CommunityResourceProfileSchema.parse({ id: row.id, name: row.name, discriminator: row.discriminator, avatar: actual.canonicalCommunityUserImage(row.id, row.image, row.avatarVersion), avatarVersion: row.avatarVersion,
+      return users.map((row: { id: string; name: string; discriminator: string; image: string | null; avatarVersion: number }) => shared.CommunityResourceProfileSchema.parse({ id: row.id, name: row.name, discriminator: row.discriminator, avatar: shared.canonicalCommunityUserImage(row.id, row.image, row.avatarVersion), avatarVersion: row.avatarVersion,
         ...(rows.has(row.id) ? Object.fromEntries(Object.entries(rows.get(row.id) as object).filter(([key]) => key !== "userId")) : {}) }))
     } },
   } }

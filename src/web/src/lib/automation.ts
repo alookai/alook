@@ -1,6 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { NextRequest } from "next/server"
-import { AUTOMATION_SETUP_PERMISSIONS, AutomationPermissionPolicySchema, queries, type AutomationPermission } from "@alook/shared"
+import { AUTOMATION_SETUP_PERMISSIONS, AutomationPermissionPolicySchema, type AutomationPermission } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { wsDoFetch } from "@/lib/broadcast"
 import { writeError } from "@/lib/middleware/helpers"

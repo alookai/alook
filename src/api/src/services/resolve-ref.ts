@@ -1,17 +1,5 @@
-import {
-  communityChannelResourceFromStorage,
-  DM_SERVER,
-  FORUM_ARCHIVE_TAG,
-  GROUP_DM_ID_RE,
-  GROUP_SERVER,
-  isGroupDm,
-  parseNameAndTag,
-  parseRef,
-  queries,
-  withD1Retry,
-  type CommunityChannelResource,
-  type Database,
-} from "@alook/shared"
+import { communityChannelResourceFromStorage, DM_SERVER, FORUM_ARCHIVE_TAG, GROUP_DM_ID_RE, GROUP_SERVER, isGroupDm, parseNameAndTag, parseRef, type CommunityChannelResource } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { requireMessageBearingSurface } from "./channel-write-guard"
 import { createThreadForUser } from "./create-channels"
 import { guardDmOpen } from "./dm-guard"

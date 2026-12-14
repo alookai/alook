@@ -1,4 +1,5 @@
-import { queries, type Database, type BillingSubscription, type ResolvedProductPlan } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
+import type { BillingSubscription, ResolvedProductPlan } from "@alook/shared"
 import type Stripe from "stripe"
 import { assertStripeMode, BillingError, stripeId } from "./client"
 import { getCatalog } from "./catalog"

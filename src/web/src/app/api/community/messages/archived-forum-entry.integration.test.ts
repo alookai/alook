@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, queries } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { createMigratedDb } from "../../../../../../shared/test/helpers/migrated-db"
 import { seedCategories, seedChannelMembers, seedChannels, seedMessages, seedServerMembers, seedServers, seedUsers } from "../../../../../../shared/test/helpers/community-fixtures"
 import { resolveMessageTarget } from "@/lib/community/messages/message-door"

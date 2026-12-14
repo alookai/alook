@@ -1,6 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { nanoid } from "nanoid"
-import { queries, makeRuntimeConfig, resolveModelConfig, formatHandle } from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { makeRuntimeConfig, resolveModelConfig, formatHandle } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"

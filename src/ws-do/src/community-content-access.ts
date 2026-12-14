@@ -1,4 +1,5 @@
-import { queries, type CommunityWsEvent, type Database } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
+import type { CommunityWsEvent } from "@alook/shared"
 import type { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 
 type AccessKind = "channel" | "child-create" | "child-update" | "channel-create" | "mention" | "notification" | "control"

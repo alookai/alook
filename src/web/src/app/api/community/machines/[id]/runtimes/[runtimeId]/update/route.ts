@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
-import { isKnownRuntimeId, queries } from "@alook/shared"
+import { isKnownRuntimeId } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { getDb } from "@/lib/db"
 import { pushMachineRuntimeUpdate } from "@/lib/community/bots/bot-push"

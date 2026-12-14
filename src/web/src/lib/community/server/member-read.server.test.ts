@@ -2,7 +2,7 @@ import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({ access: vi.fn(), channel: vi.fn(), participants: vi.fn(), audience: vi.fn(), users: vi.fn(), usersInternal: vi.fn(), groupMembers: vi.fn(), serverMembers: vi.fn(), userProfiles: vi.fn(), resolve: vi.fn() }))
 vi.mock("./permissions.server", () => ({ requireMessageSurfaceAccess: mocks.access }))
-vi.mock("@alook/shared", async (original) => ({ ...await original<typeof import("@alook/shared")>(), queries: {
+vi.mock("@alook/shared/db", async (original) => ({ ...await original<typeof import("@alook/shared/db")>(), queries: {
   communityChannel: { getChannelForMember: mocks.channel, listChannelMemberUserIds: mocks.audience },
   communityGroupDm: { listGroupDmMembersWithMeta: mocks.groupMembers },
   communityThread: { listThreadParticipants: mocks.participants },

@@ -1,10 +1,5 @@
-import {
-  formatHandle,
-  MAX_ACTIVE_INVITES_PER_SERVER,
-  parseNameAndTag,
-  queries,
-  WS_EVENTS,
-} from "@alook/shared"
+import { formatHandle, MAX_ACTIVE_INVITES_PER_SERVER, parseNameAndTag, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { z } from "zod"
 import type { ApiAutomationMessageEnv } from "./automation-message"
 import { parseJsonWithSchema } from "./bot-creation"

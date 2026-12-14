@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({ machines: vi.fn(), friends: vi.fn(), servers: vi.fn(), friend: vi.fn(), server: vi.fn(), listInvites: vi.fn(), createInvite: vi.fn(), dm: vi.fn(), message: vi.fn(), rate: vi.fn(), fanout: vi.fn(), getBotOwnedBy: vi.fn(), addMember: vi.fn(), getMember: vi.fn(), isBotOnline: vi.fn(), findBannedUserIdInServer: vi.fn() }))
-vi.mock("@alook/shared", async (importOriginal) => { const actual = await importOriginal<typeof import("@alook/shared")>(); return { ...actual, queries: { ...actual.queries,
+vi.mock("@alook/shared/db", async (importOriginal) => { const actual = await importOriginal<typeof import("@alook/shared/db")>(); return { ...actual, queries: { ...actual.queries,
   automation: { listMachines: mocks.machines, listFriends: mocks.friends, getFriendByHandle: mocks.friend },
   communityBan: { findBannedUserIdInServer: mocks.findBannedUserIdInServer },
   communityBot: { ...actual.queries.communityBot, getBotOwnedBy: mocks.getBotOwnedBy },

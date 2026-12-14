@@ -1,11 +1,5 @@
-import {
-  COMMUNITY_RESOURCE_CONTRACT_VERSION,
-  LOCAL_MACHINE_ID_HEADER,
-  MAX_FORUM_TAG_LENGTH,
-  queries,
-  requestedCommunityContract,
-  requestsCommunityContract,
-} from "@alook/shared"
+import { COMMUNITY_RESOURCE_CONTRACT_VERSION, LOCAL_MACHINE_ID_HEADER, MAX_FORUM_TAG_LENGTH, requestedCommunityContract, requestsCommunityContract } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { readCommunityConversationEntry } from "../../services/conversation-entry"

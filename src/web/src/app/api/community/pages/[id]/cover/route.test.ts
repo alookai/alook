@@ -7,7 +7,7 @@ const primaryDb = { mode: "primary" }
 vi.mock("@/lib/db", () => ({ getDb: () => readDb, getPrimaryDb: () => primaryDb }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: async () => ({ context: { userId: "reader", env } }) } }))
 vi.mock("@/lib/middleware/community-actor", () => ({ communityActorPolicy: () => ({ resolve: async () => ({ context: { actor: m.actor, env } }) }), requireBot: (a: { kind: string }) => a.kind === "bot" ? { ok: true, bot: m.actor } : { ok: false, response: NextResponse.json({}, { status: 403 }) } }))
-vi.mock("@alook/shared", async () => { const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared"); return { ...actual, queries: { ...actual.queries, communityPage: { getReadablePage: (...a: unknown[]) => m.readable(...a), getOwnedPage: (...a: unknown[]) => m.own(...a) } } } })
+vi.mock("@alook/shared/db", async () => { const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db"); return { ...actual, queries: { ...actual.queries, communityPage: { getReadablePage: (...a: unknown[]) => m.readable(...a), getOwnedPage: (...a: unknown[]) => m.own(...a) } } } })
 import { GET, PUT } from "./route"
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=", "base64")
 const context = { params: Promise.resolve({ id: "page_cover" }) }

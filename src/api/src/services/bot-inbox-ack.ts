@@ -1,10 +1,5 @@
-import {
-  queries,
-  withD1Retry,
-  type CommunityAgentCursor,
-  type CommunityCliAckResponse,
-  type Database,
-} from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import type { CommunityAgentCursor, CommunityCliAckResponse } from "@alook/shared"
 import {
   requireChannelMember,
   requireDMAccess,

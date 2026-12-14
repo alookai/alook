@@ -14,7 +14,7 @@ vi.mock("@/lib/community/server/permissions.server", () => ({
 vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastToUserSafe: (...args: unknown[]) => mockBroadcastToUserSafe(...args),
 }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityThreadPin: {
     pinThreadConversation: (...args: unknown[]) => mockPinThreadConversation(...args),
     unpinThreadConversation: (...args: unknown[]) => mockUnpinThreadConversation(...args),

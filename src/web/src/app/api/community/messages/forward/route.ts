@@ -1,22 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
-import {
-  ALOOK_FORWARD_EMBED_KIND,
-  COMMUNITY_RESOURCE_CONTRACT_VERSION,
-  ForwardMessagesRequestSchema,
-  MAX_ATTACHMENTS_PER_MESSAGE,
-  MAX_FORWARDED_ITEM_CONTENT_LENGTH,
-  extractBotErrorFromEmbeds,
-  extractDecisionCardFromEmbeds,
-  extractForwardedMessageFromEmbeds,
-  formatHandle,
-  formatRef,
-  parsePiiAttachmentFiltersJson,
-  queries,
-  requestedCommunityContract,
-  type ForwardedMessageAttachmentSummary,
-  type ForwardedMessageEmbed,
-  type ForwardedMessageItem,
-} from "@alook/shared"
+import { ALOOK_FORWARD_EMBED_KIND, COMMUNITY_RESOURCE_CONTRACT_VERSION, ForwardMessagesRequestSchema, MAX_ATTACHMENTS_PER_MESSAGE, MAX_FORWARDED_ITEM_CONTENT_LENGTH, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, formatHandle, formatRef, parsePiiAttachmentFiltersJson, requestedCommunityContract, type ForwardedMessageAttachmentSummary, type ForwardedMessageEmbed, type ForwardedMessageItem } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError } from "@/lib/middleware/helpers"

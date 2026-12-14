@@ -3,13 +3,8 @@ import { NextResponse, type NextRequest } from "next/server"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import {
-  queries, parseCommunityServerMembersRead,
-  formatHandle,
-  parseNameAndTag,
-  DEFAULT_MEMBERS_PAGE_SIZE,
-  MAX_MEMBERS_PAGE_SIZE,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { parseCommunityServerMembersRead, formatHandle, parseNameAndTag, DEFAULT_MEMBERS_PAGE_SIZE, MAX_MEMBERS_PAGE_SIZE } from "@alook/shared"
 import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"
 import {
   annotateRestrictedPrivateChannelMembers,

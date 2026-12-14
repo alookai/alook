@@ -1,7 +1,7 @@
 import { createMigratedDb } from "../../../../../../shared/test/helpers/migrated-db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { queries, type Database } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 
 interface StoredR2Object {
   bytes: Uint8Array

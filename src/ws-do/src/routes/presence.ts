@@ -1,4 +1,5 @@
-import { createDb, isValidCommunityUserTarget, queries, readOrStale } from "@alook/shared"
+import { createDb, queries, readOrStale } from "@alook/shared/db"
+import { isValidCommunityUserTarget } from "@alook/shared"
 import type { RouterContext } from "../router-context"
 import { checkBatchPresenceTargetsWithRelay, serverRoomDoName } from "../ws-durable/scope-room"
 

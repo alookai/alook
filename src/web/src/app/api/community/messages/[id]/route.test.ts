@@ -64,7 +64,7 @@ vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastDeliveriesSafe: (...a: unknown[]) => mockBroadcastDeliveriesSafe(...a),
 }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
   communityUserProfile: { getResourceProfiles: async (_db: unknown, ids: string[]) => ids.map(id => ({ id, name: "Alice", discriminator: "0042", avatar: null, avatarVersion: 0 })) },
   communityChannel: { getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), getChannelType: (...a: unknown[]) => mockGetChannelType(...a), getChannel: (...a: unknown[]) => mockGetChannel(...a), getThreadChannelByParentMessage: (...a: unknown[]) => mockGetThreadChannelByParentMessage(...a), isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...a), isChannelMember: (...a: unknown[]) => mockIsChannelMember(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a) },

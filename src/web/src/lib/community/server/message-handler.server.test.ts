@@ -34,6 +34,12 @@ vi.mock("@alook/shared", async () => {
       debug: vi.fn(),
       error: (...a: unknown[]) => mockLogError(...a),
     }),
+  }
+})
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  return {
+    ...actual,
     queries: {
       communityMessage: {
         isMessageAttachmentConflict: actual.queries.communityMessage.isMessageAttachmentConflict,

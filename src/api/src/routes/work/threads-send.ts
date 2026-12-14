@@ -1,13 +1,5 @@
-import {
-  buildWorkThreadSystemPromptAppend,
-  queries,
-  SendWorkTurnSchema,
-  WORK_LOCAL_MACHINE_HEADER,
-  WORK_THREAD_TITLE_MAX_LENGTH,
-  WORK_TURN_NONCE_PREFIX,
-  WS_EVENTS,
-  type WorkAttachmentRef,
-} from "@alook/shared"
+import { buildWorkThreadSystemPromptAppend, SendWorkTurnSchema, WORK_LOCAL_MACHINE_HEADER, WORK_THREAD_TITLE_MAX_LENGTH, WORK_TURN_NONCE_PREFIX, WS_EVENTS, type WorkAttachmentRef } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getPrimaryDb } from "../../services/db"

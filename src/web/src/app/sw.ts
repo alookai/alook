@@ -1,41 +1,49 @@
 /// <reference lib="webworker" />
 import type { PrecacheEntry, SerwistGlobalConfig } from "serwist"
-import { NavigationRoute, Serwist } from "serwist"
+import { NavigationRoute, Serwist, Strategy } from "serwist"
 import { isPublicAssetResponse, publicFaviconQueryParameter, restrictPublicPrecacheRoutes } from "../lib/service-worker/public-cache"
-import { publicWorkerCacheNames } from "../lib/service-worker/cache-identity"
-import { createPublicRuntimeCaching } from "../lib/service-worker/public-cache-runtime"
+import { publicWorkerCacheNames, publicWorkerRuntimeCacheNames } from "../lib/service-worker/cache-identity"
+import { createPublicRuntimeCaching, warmPublicAssets } from "../lib/service-worker/public-cache-runtime"
 import { createPublicWorkerScriptResponsePlugin } from "../lib/service-worker/worker-script-response"
 
 import { clearOutdatedPublicWorkerCaches } from "../lib/service-worker/public-cache-storage"
 import { communityShellHash, isCommunityShellAssetRequest, isCommunityShellNavigation, isCommunityShellResponse } from "../lib/service-worker/community-shell"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
-import { CURRENT_DOCUMENT_REQUEST, WORKER_VERSION_PROBE, upgradeBusinessWindow } from "../lib/service-worker/business-upgrade"
+import { CURRENT_DOCUMENT_REQUEST, WARM_COMMUNITY_ENTRY_ASSETS, WORKER_VERSION_PROBE, upgradeBusinessWindow } from "../lib/service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "../lib/web-build"
 
 declare global {
   interface WorkerGlobalScope extends SerwistGlobalConfig {
     __SW_MANIFEST: (PrecacheEntry | string)[] | undefined
+    __ALOOK_COMMUNITY_ENTRY_ASSETS?: readonly string[]
   }
 }
 
 declare const self: ServiceWorkerGlobalScope
 
 const entries = self.__SW_MANIFEST ?? []
+const communityEntryAssets = Array.isArray(self.__ALOOK_COMMUNITY_ENTRY_ASSETS) ? self.__ALOOK_COMMUNITY_ENTRY_ASSETS : []
 const shells = entries.map(entry => typeof entry === "string" ? entry : entry.url).filter(url => communityShellHash(url))
 if (shells.length !== 1) throw new Error("A complete public community shell is required")
 const shellUrl = shells[0]
+
+const runtimeCaching = createPublicRuntimeCaching(self.location.origin, {
+  code: { maxEntries: 80, maxAgeSeconds: 30 * 24 * 60 * 60 },
+  fonts: { maxEntries: 160, maxAgeSeconds: 30 * 24 * 60 * 60 },
+  images: { maxEntries: 128, maxAgeSeconds: 7 * 24 * 60 * 60 },
+  assets: { maxEntries: 500, maxAgeSeconds: 30 * 24 * 60 * 60 },
+})
+const appAssetsCacheName = publicWorkerRuntimeCacheNames().assets
+const appAssetsHandler = runtimeCaching.find(
+  route => route.handler instanceof Strategy && route.handler.cacheName === appAssetsCacheName,
+)?.handler as Strategy | undefined
 
 const serwist = new Serwist({
   precacheEntries: entries,
   cacheId: publicWorkerCacheNames().cacheId,
   clientsClaim: false,
   skipWaiting: false,
-  runtimeCaching: createPublicRuntimeCaching(self.location.origin, {
-    code: { maxEntries: 80, maxAgeSeconds: 30 * 24 * 60 * 60 },
-    fonts: { maxEntries: 160, maxAgeSeconds: 30 * 24 * 60 * 60 },
-    images: { maxEntries: 128, maxAgeSeconds: 7 * 24 * 60 * 60 },
-    assets: { maxEntries: 500, maxAgeSeconds: 30 * 24 * 60 * 60 },
-  }),
+  runtimeCaching,
   precacheOptions: {
     cacheName: publicWorkerCacheNames().precache,
     cleanURLs: false,
@@ -71,6 +79,11 @@ self.addEventListener("activate", event => event.waitUntil((async () => {
 self.addEventListener("message", event => {
   if (event.data?.type === WORKER_VERSION_PROBE) {
     event.ports[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID })
+    return
+  }
+  if (event.data?.type === WARM_COMMUNITY_ENTRY_ASSETS) {
+    if (event.data.buildId !== WEB_BUILD_ID || !appAssetsHandler || communityEntryAssets.length === 0) return
+    event.waitUntil(warmPublicAssets(self.location.origin, communityEntryAssets, appAssetsHandler, event))
     return
   }
   if (event.data?.type !== CURRENT_DOCUMENT_REQUEST) return

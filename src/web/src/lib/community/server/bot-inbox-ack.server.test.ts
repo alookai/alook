@@ -6,7 +6,7 @@ const mockResolveTargetForMember = vi.fn()
 const mockRequireChannelMember = vi.fn()
 const mockRequireDMAccess = vi.fn()
 
-vi.mock("@alook/shared", () => ({
+vi.mock("@alook/shared/db", () => ({
   queries: {
     communityReadState: {
       bumpReadCursor: (...args: unknown[]) => mockBumpReadCursor(...args),

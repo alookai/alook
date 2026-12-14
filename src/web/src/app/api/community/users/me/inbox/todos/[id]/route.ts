@@ -1,5 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { DECISION_CARD_MESSAGE_TYPE, queries, WS_EVENTS } from "@alook/shared"
+import { DECISION_CARD_MESSAGE_TYPE, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"

@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { Database } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 
 const mocks = vi.hoisted(() => ({ access: vi.fn(), server: vi.fn(), channels: vi.fn(), categories: vi.fn() }))
 vi.mock("./permissions.server", () => ({ requireServerMember: mocks.access }))
-vi.mock("@alook/shared", async original => {
-  const shared = await original<typeof import("@alook/shared")>()
+vi.mock("@alook/shared/db", async original => {
+  const shared = await original<typeof import("@alook/shared/db")>()
   return { ...shared, queries: { ...shared.queries, communityServer: { ...shared.queries.communityServer, getServer: mocks.server }, communityChannel: { ...shared.queries.communityChannel, listServerChannelsForViewer: mocks.channels } } }
 })
 import { readCommunityServerDirectory } from "./server-directory.server"

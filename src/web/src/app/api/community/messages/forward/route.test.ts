@@ -20,7 +20,7 @@ vi.mock("@/lib/community/messages/message-door", () => ({
 vi.mock("@/lib/community/server/message-send.server", () => ({
   sendHumanForwardedMessage: (...args: unknown[]) => mockSendHumanForwardedMessage(...args),
 }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMessage: {
     getMessagesByIdsInScope: (...args: unknown[]) => mockGetMessagesByIdsInScope(...args),
   },

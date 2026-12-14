@@ -1,11 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import {
-  formatHandle,
-  queries,
-  readBoundedJsonRequest,
-  SERVER_SETUP_BODY_MAX_BYTES,
-  ServerSetupSubmitSchema,
-} from "@alook/shared"
+import { formatHandle, readBoundedJsonRequest, SERVER_SETUP_BODY_MAX_BYTES, ServerSetupSubmitSchema } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, requireBotOrWorkThread } from "@/lib/middleware/community-actor"
 import { writeJSON } from "@/lib/middleware/helpers"

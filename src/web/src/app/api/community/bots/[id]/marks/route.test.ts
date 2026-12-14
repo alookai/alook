@@ -8,7 +8,7 @@ const getChannelsByIds = vi.fn()
 const getServersByIds = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityBot: { getBotOwnedBy: (...args: unknown[]) => getBotOwnedBy(...args) },
   communityAgentInbox: { listAccessVisibleAnchorScopeForUser: (...args: unknown[]) => listAccessVisibleAnchorScopeForUser(...args) },
   communityMessageMark: { listMarksForUser: (...args: unknown[]) => listMarksForUser(...args) },

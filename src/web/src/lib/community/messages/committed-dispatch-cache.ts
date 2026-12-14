@@ -1,4 +1,4 @@
-import type { Database } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 
 /**
  * Request-scoped coordination cache keyed by `(db, messageId)`.

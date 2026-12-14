@@ -1,4 +1,5 @@
-import { COMMUNITY_CONVERSATION_ANCHOR_MISSING, queries, type CommunityContract, type Database } from "@alook/shared"
+import { COMMUNITY_CONVERSATION_ANCHOR_MISSING, type CommunityContract } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { buildAnchorResponse, buildPaginatedResponse, buildSinceResponse, type parseCommunityMessageWindow } from "../messages/messages"
 import { resolveMessagePageRefs } from "./channel-ref-target.server"
 import { enrichMessages } from "./enrich-messages.server"

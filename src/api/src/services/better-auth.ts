@@ -3,15 +3,8 @@ import { betterAuth } from "better-auth"
 import { emailOTP, lastLoginMethod, oneTimeToken } from "better-auth/plugins"
 import { nanoid } from "nanoid"
 import { z } from "zod"
-import {
-  COMMUNITY_BOT_EMAIL_DOMAIN,
-  createLogger,
-  DEV_EMAIL_WORKER_URL,
-  isValidEmail,
-  queries,
-  resolveMode,
-  sanitizeCommunityName,
-} from "@alook/shared"
+import { COMMUNITY_BOT_EMAIL_DOMAIN, createLogger, DEV_EMAIL_WORKER_URL, isValidEmail, resolveMode, sanitizeCommunityName } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getAuthOtpRateLimitPolicy } from "./account-deletion-challenge"
 import {
   generateAppleClientSecret,

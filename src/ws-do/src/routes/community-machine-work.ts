@@ -1,4 +1,5 @@
-import { WORK_COMMAND_MAX_BYTES, WorkHostCommandSchema, createDb, queries } from "@alook/shared"
+import { WORK_COMMAND_MAX_BYTES, WorkHostCommandSchema } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { decodePathSegment, type RouterContext } from "../router-context"
 

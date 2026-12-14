@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server"
-import { queries, withD1Retry } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeFollowingBotsByChannel } from "@/lib/middleware/route-guards"

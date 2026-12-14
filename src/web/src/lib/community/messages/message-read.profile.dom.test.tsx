@@ -88,7 +88,7 @@ it.each(["messages", "entry", "committed-ws"].flatMap(scenario => [false, true].
 })
 
 it.each(["initial", "bot-outbound", "two-hop"])("carries actual SQL approval author and stranger target through strict encoding and first native consumption (%s)", async scenario => {
-  const { queries } = await import("@alook/shared")
+  const { queries } = await import("@alook/shared/db")
   const store = createCommunitySqliteDb(); stores.push(store)
   const { sqlite, db } = store
   const stamp = "2026-10-28T00:00:00Z"
@@ -166,7 +166,7 @@ it.each(["initial", "bot-outbound", "two-hop"])("carries actual SQL approval aut
 })
 
 it.each([false, true])("keeps current actual DB profile facts on first native consumption of a retained old create (warm=%s)", async warm => {
-  const { queries } = await import("@alook/shared")
+  const { queries } = await import("@alook/shared/db")
   const store = createCommunitySqliteDb(); stores.push(store)
   const { sqlite, db } = store
   const stamp = "2026-10-28T00:00:00Z"

@@ -1,5 +1,5 @@
-import { queries } from "@alook/shared"
-import type { Database } from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import type { Database } from "@alook/shared/db"
 import {
   requireMessageSurfaceAccess,
   requireMessageSurfaceCommunicationAccess,

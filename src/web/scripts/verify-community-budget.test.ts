@@ -136,4 +136,41 @@ describe("verify-community-budget", () => {
     )
     expect(() => measureCommunityBuildOutput(nextDir)).toThrow(/client-reference manifest yielded 0 JS chunks/)
   })
+
+  it("rejects drizzle-orm and SQLiteTable leaks in both Wave 1 and Wave 2 /c compiled JS chunks", () => {
+    const wave1WithDrizzle = createMockCommunityNextDir({
+      chunks: {
+        "community.css": "body{margin:0}",
+        "c-shell.js": "const tracer = getTracer('drizzle-orm', '0.45.4');",
+      },
+    })
+    expect(() => assertCommunityBuildBudget(measureCommunityBuildOutput(wave1WithDrizzle))).toThrow(
+      /Lazy-only vendor marker "drizzle-orm" leaked into initial JS chunk c-shell\.js/,
+    )
+
+    const wave2WithDrizzle = createMockCommunityNextDir({
+      chunks: {
+        "community.css": "body{margin:0}",
+        "c-shell.js": `function boot(a){return a.A(605205).then(m=>{return{Component:m.CommunityAuthenticatedEntry}})} const m=[605205,a=>{a.v(b=>Promise.all(["static/chunks/w2-clean.js","static/chunks/w2-db.js"].map(b)).then(()=>a(1)))}];`,
+        "w2-clean.js": "console.log('clean')",
+        "w2-db.js": "const a = 'drizzle-orm'; const b = 'SQLiteTable';",
+      },
+    })
+    const metrics = measureCommunityBuildOutput(wave2WithDrizzle)
+    expect(metrics.authenticatedEntry?.jsChunkCount).toBe(2)
+    expect(() => assertCommunityBuildBudget(metrics)).toThrow(
+      /Forbidden vendor\/server marker "drizzle-orm" leaked into Wave 2 JS chunk w2-db\.js[\s\S]*Forbidden vendor\/server marker "SQLiteTable" leaked into Wave 2 JS chunk w2-db\.js/,
+    )
+
+    const wave2Clean = createMockCommunityNextDir({
+      chunks: {
+        "community.css": "body{margin:0}",
+        "c-shell.js": `function boot(a){return a.A(605205).then(m=>{return{Component:m.CommunityAuthenticatedEntry}})} const m=[605205,a=>{a.v(b=>Promise.all(["static/chunks/w2-clean.js"].map(b)).then(()=>a(1)))}];`,
+        "w2-clean.js": "console.log('clean authenticated entry')",
+      },
+    })
+    const cleanMetrics = measureCommunityBuildOutput(wave2Clean)
+    expect(cleanMetrics.authenticatedEntry?.jsChunkCount).toBe(1)
+    expect(() => assertCommunityBuildBudget(cleanMetrics)).not.toThrow()
+  })
 })

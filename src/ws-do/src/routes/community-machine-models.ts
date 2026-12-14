@@ -1,4 +1,5 @@
-import { createDb, queries, RuntimeModelDiscoveryRequestSchema, RuntimeModelDiscoveryResultSchema, RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
+import { RuntimeModelDiscoveryRequestSchema, RuntimeModelDiscoveryResultSchema, RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER } from "@alook/shared"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { decodePathSegment, type RouterContext } from "../router-context"
 

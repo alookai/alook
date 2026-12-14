@@ -1,11 +1,5 @@
-import {
-  createLogger,
-  DEV_EMAIL_WORKER_URL,
-  queries,
-  RATE_LIMITS,
-  resolveMode,
-  type Database,
-} from "@alook/shared"
+import { createLogger, DEV_EMAIL_WORKER_URL, RATE_LIMITS, resolveMode } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { checkRateLimit, type ApiRateLimitEnv } from "./rate-limit"
 import type { ApiFetcherLike } from "./ws-do-client"
 

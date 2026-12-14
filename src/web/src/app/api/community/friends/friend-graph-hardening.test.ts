@@ -14,7 +14,7 @@ const getUserPublic = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityFriendship: { getFriendship: (...a: unknown[]) => getFriendship(...a), sendRequest: vi.fn(), acceptRequest: vi.fn(), rejectRequest: vi.fn(), removeFriend: vi.fn(), block: vi.fn(), unblock: vi.fn(), ownerDecideOnRow: vi.fn(), isBlocked: vi.fn() },
   user: { getUserPublic: (...a: unknown[]) => getUserPublic(...a), getUserInternal: vi.fn() },
 }))

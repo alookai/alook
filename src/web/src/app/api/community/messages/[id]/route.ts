@@ -4,7 +4,8 @@ import { NextRequest } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { canManageServer, createLogger, queries, WS_EVENTS } from "@alook/shared"
+import { canManageServer, createLogger, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"
 import {
   requireChannelMember,

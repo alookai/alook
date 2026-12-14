@@ -7,7 +7,8 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
-import { queries, isServerOwner, parseNameAndTag, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { isServerOwner, parseNameAndTag, WS_EVENTS } from "@alook/shared"
 
 import { requireServerMember } from "@/lib/community/server/permissions.server"
 

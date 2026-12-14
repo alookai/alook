@@ -1,9 +1,5 @@
-import {
-  canonicalCommunityUserImage,
-  queries,
-  withD1Retry,
-  type Database,
-} from "@alook/shared"
+import { canonicalCommunityUserImage } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { parseAuditLogPayload } from "../../services/bot-lifecycle"

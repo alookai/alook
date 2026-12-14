@@ -1,13 +1,5 @@
-import {
-  BOT_WEBHOOK_PROVIDER_META,
-  formatHandle,
-  makeRuntimeConfig,
-  queries,
-  resolveModelConfig,
-  type BotTriggerRequestAction,
-  type BotTriggerStoredResult,
-  type Database,
-} from "@alook/shared"
+import { BOT_WEBHOOK_PROVIDER_META, formatHandle, makeRuntimeConfig, resolveModelConfig, type BotTriggerRequestAction, type BotTriggerStoredResult } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { nanoid } from "nanoid"
 import { pushBotEventToMachine } from "../bots/bot-push"
 

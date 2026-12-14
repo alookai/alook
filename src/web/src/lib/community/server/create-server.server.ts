@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server"
-import { queries, MAX_SERVER_NAME_LENGTH, MAX_SERVER_DESCRIPTION_LENGTH, ROLES, WS_EVENTS, slugify, isReservedServerName } from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { MAX_SERVER_NAME_LENGTH, MAX_SERVER_DESCRIPTION_LENGTH, ROLES, WS_EVENTS, slugify, isReservedServerName } from "@alook/shared"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
 import { fanOutToServerMembers } from "@/lib/community/server/fanout.server"

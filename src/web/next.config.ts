@@ -12,7 +12,15 @@ const nextConfig: NextConfig = {
     if (!buildId || !/^[a-zA-Z0-9_-]+$/.test(buildId)) throw new Error("Use pnpm build:next to produce the Web build identity");
     return buildId;
   },
-  experimental: { turbopackFileSystemCacheForDev: false },
+  experimental: {
+    turbopackFileSystemCacheForDev: false,
+    turbopackChunking: {
+      minChunkSize: 70_000,
+      maxMergeChunkSize: 220_000,
+      maxChunkCountPerGroup: 18,
+      maxChunkSize: 400_000,
+    },
+  },
   ...(process.env.ALOOK_CI_SKIP_NEXT_TYPECHECK === "1" ? { typescript: { ignoreBuildErrors: true } } : {}),
   async redirects() {
     return [
@@ -53,4 +61,4 @@ export default withSerwist(nextConfig);
 // Enable calling `getCloudflareContext()` in `next dev`.
 // See https://opennext.js.org/cloudflare/bindings#local-access-to-bindings.
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
-initOpenNextCloudflareForDev();
+void initOpenNextCloudflareForDev();

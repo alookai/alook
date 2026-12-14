@@ -12,8 +12,8 @@ vi.mock("@/lib/broadcast", () => ({
   wsDoFetch: (...args: unknown[]) => mockWsDoFetch(...args),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/wake-dispatch", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/wake-dispatch")>("@alook/shared/wake-dispatch")
   return {
     ...actual,
     runWakeTriggerAuditsBatchSafe: (...args: unknown[]) => mockRunWakeTriggerAuditsBatchSafe(...args),

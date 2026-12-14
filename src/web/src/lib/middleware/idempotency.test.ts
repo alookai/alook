@@ -247,7 +247,7 @@ describe("withIdempotency middleware (real SQLite)", () => {
   })
 
   it("still returns committed 201 without releasing placeholder when completeIdempotencyKey throws", async () => {
-    const shared = await import("@alook/shared")
+    const shared = await import("@alook/shared/db")
     const completeSpy = vi
       .spyOn(shared.queries.reliability, "completeIdempotencyKey")
       .mockRejectedValueOnce(new Error("transient D1 write error"))

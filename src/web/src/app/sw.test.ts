@@ -281,3 +281,115 @@ it.each(["probe", "probe-no-port", "unrelated", "missing-source", "source-withou
     if (navigates) expect(client.navigate).toHaveBeenCalledWith(businessUpdateUrl("https://example.test/c/me", BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID))
   }
 })
+
+it("handles WARM_COMMUNITY_ENTRY_ASSETS only on matching buildId, skipping cached hits and warming misses outside install/activate", async () => {
+  vi.stubEnv("NODE_ENV", "production")
+  const fakeIndexedDB = await import("fake-indexeddb")
+  for (const [name, value] of Object.entries(fakeIndexedDB)) if (name.startsWith("IDB")) vi.stubGlobal(name, value)
+  vi.stubGlobal("indexedDB", new fakeIndexedDB.IDBFactory())
+  class WorkerEvent extends Event {
+    pending: Promise<unknown>[] = []
+    waitUntil(promise: Promise<unknown>) { this.pending.push(promise) }
+  }
+  class WorkerFetchEvent extends WorkerEvent {}
+  vi.stubGlobal("ExtendableEvent", WorkerEvent)
+  vi.stubGlobal("FetchEvent", WorkerFetchEvent)
+  const { WARM_COMMUNITY_ENTRY_ASSETS } = await import("../lib/service-worker/business-upgrade")
+  const { WEB_BUILD_ID } = await import("../lib/web-build")
+  const location = new URL("https://example.test/sw.js")
+  const appAssetsCache = publicWorkerRuntimeCacheNames().assets
+  const stored = new Map<string, Map<string, Response>>()
+  const urlOf = (key: RequestInfo | URL) => typeof key === "string" ? new URL(key, location).href : key instanceof URL ? key.href : key.url
+  const existingUrl = `${location.origin}/_next/static/chunks/w2-hit.js`
+  const missUrl = `${location.origin}/_next/static/chunks/w2-miss.js`
+  const badUrl = `${location.origin}/_next/static/chunks/w2-bad.js`
+  stored.set(appAssetsCache, new Map([
+    [existingUrl, new Response("cached-hit", { headers: { "Content-Type": "application/javascript", "Cache-Control": "public, max-age=31536000, immutable" } })],
+  ]))
+
+  const storage = {
+    keys: vi.fn(async () => [...stored.keys()]),
+    delete: vi.fn(async (name: string) => stored.delete(name)),
+    match: async (key: RequestInfo | URL, opts?: MultiCacheQueryOptions) => {
+      if (opts?.cacheName) return stored.get(opts.cacheName)?.get(urlOf(key))?.clone()
+      for (const map of stored.values()) {
+        const found = map.get(urlOf(key))
+        if (found) return found.clone()
+      }
+      return undefined
+    },
+    open: async (name: string) => {
+      if (!stored.has(name)) stored.set(name, new Map())
+      const map = stored.get(name)!
+      return {
+        match: async (key: RequestInfo | URL) => map.get(urlOf(key))?.clone(),
+        put: async (key: RequestInfo | URL, value: Response) => { map.set(urlOf(key), value.clone()) },
+        delete: async (key: RequestInfo | URL) => map.delete(urlOf(key)),
+        keys: async () => [...map.keys()].map(url => new Request(url)),
+      }
+    },
+  }
+  const network = vi.fn<typeof fetch>(async input => {
+    const pathname = new URL(urlOf(input)).pathname
+    if (pathname.endsWith("w2-bad.js")) {
+      return new Response("<html>error</html>", { status: 200, headers: { "Content-Type": "text/html", "Cache-Control": "public, max-age=60" } })
+    }
+    return new Response("fresh-w2", { status: 200, headers: { "Content-Type": "application/javascript", "Cache-Control": "public, max-age=31536000, immutable" } })
+  })
+  const listeners = new Map<string, WorkerListener[]>()
+  vi.stubGlobal("fetch", network)
+  vi.stubGlobal("caches", storage)
+  vi.stubGlobal("location", location)
+  vi.stubGlobal("self", {
+    location,
+    caches: storage,
+    fetch: network,
+    skipWaiting: vi.fn(async () => undefined),
+    registration: { scope: `${location.origin}/` },
+    clients: { claim: vi.fn(async () => undefined), matchAll: vi.fn(async () => []) },
+    __SW_MANIFEST: [{ url: shellUrl, revision: null }],
+    __ALOOK_COMMUNITY_ENTRY_ASSETS: [
+      "/_next/static/chunks/w2-hit.js",
+      "/_next/static/chunks/w2-miss.js",
+      "/_next/static/chunks/w2-bad.js",
+    ],
+    addEventListener: (type: string, listener: WorkerListener) => {
+      listeners.set(type, [...listeners.get(type) ?? [], listener])
+    },
+  })
+  await import("./sw")
+
+  const mismatchEvent = Object.assign(new WorkerEvent("message"), {
+    data: { type: WARM_COMMUNITY_ENTRY_ASSETS, buildId: "different-build" },
+    ports: [],
+  })
+  for (const listener of listeners.get("message") ?? []) {
+    listener(mismatchEvent as never)
+  }
+  expect(mismatchEvent.pending).toHaveLength(0)
+  expect(network).not.toHaveBeenCalled()
+
+  const matchEvent = Object.assign(new WorkerEvent("message"), {
+    data: { type: WARM_COMMUNITY_ENTRY_ASSETS, buildId: WEB_BUILD_ID },
+    ports: [],
+  })
+  for (const listener of listeners.get("message") ?? []) {
+    listener(matchEvent as never)
+  }
+  expect(matchEvent.pending).toHaveLength(1)
+  while (matchEvent.pending.length > 0) {
+    const batch = matchEvent.pending.splice(0)
+    await Promise.all(batch)
+  }
+
+  expect(network).toHaveBeenCalledTimes(2)
+  const fetchedUrls = network.mock.calls.map(([input]) => urlOf(input))
+  expect(fetchedUrls).not.toContain(existingUrl)
+  expect(fetchedUrls).toContain(missUrl)
+  expect(fetchedUrls).toContain(badUrl)
+  for (const [, init] of network.mock.calls) {
+    expect(init).toMatchObject({ credentials: "omit", redirect: "error" })
+  }
+  expect(await stored.get(appAssetsCache)?.get(missUrl)?.clone().text()).toBe("fresh-w2")
+  expect(stored.get(appAssetsCache)?.has(badUrl)).toBe(false)
+})

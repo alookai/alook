@@ -4,7 +4,7 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 
 /**

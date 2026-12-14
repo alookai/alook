@@ -1,12 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import {
-  BOT_TRIGGER_REQUEST_BODY_MAX_BYTES,
-  BotTriggerRequestSubmitSchema,
-  findForbiddenBotSecretField,
-  formatHandle,
-  queries,
-  readBoundedJsonRequest,
-} from "@alook/shared"
+import { BOT_TRIGGER_REQUEST_BODY_MAX_BYTES, BotTriggerRequestSubmitSchema, findForbiddenBotSecretField, formatHandle, readBoundedJsonRequest } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { writeJSON } from "@/lib/middleware/helpers"

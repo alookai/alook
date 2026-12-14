@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { AttentionIncludedChannelSchema, type AccountAttentionProjection, type Database } from "@alook/shared"
+import { AttentionIncludedChannelSchema, type AccountAttentionProjection } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 import { channelResourceFixture } from "@/test/community-resource-fixtures"
 
 const mocks = vi.hoisted(() => ({ access: vi.fn(), memberships: vi.fn() }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   return { ...actual, queries: {
     ...actual.queries,
     communityMessage: { ...actual.queries.communityMessage, getMessagesByIdsInChannels: vi.fn(async () => []) },

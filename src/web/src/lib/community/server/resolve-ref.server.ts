@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
-import { queries, parseRef, DM_SERVER, GROUP_SERVER, GROUP_DM_ID_RE, isGroupDm, parseNameAndTag, withD1Retry } from "@alook/shared"
-import type { Database } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
+import { parseRef, DM_SERVER, GROUP_SERVER, GROUP_DM_ID_RE, isGroupDm, parseNameAndTag } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 import { guardDmOpen } from "./dm-guard.server"
 import { createThreadForUser } from "./create-channels.server"
 

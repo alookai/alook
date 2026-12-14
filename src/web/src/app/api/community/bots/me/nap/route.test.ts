@@ -8,7 +8,7 @@ const mockPushAgentNapToMachine = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityBot: { getBotWakeContext: (...a: unknown[]) => mockGetBotWakeContext(...a), touchBotRefreshContext: (...a: unknown[]) => mockTouchBotRefreshContext(...a) },
   communityBotAuditLog: { insertBotAuditNap: (...a: unknown[]) => mockInsertBotAuditNap(...a) },
 }))

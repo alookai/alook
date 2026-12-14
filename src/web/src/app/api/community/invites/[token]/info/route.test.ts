@@ -13,7 +13,7 @@ const mockGetUsersByIds = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityInvite: { getInviteByToken: (...a: unknown[]) => mockGetInviteByToken(...a) },
   communityServer: { getServer: (...a: unknown[]) => mockGetServer(...a) },
   communityMember: { countMembers: (...a: unknown[]) => mockCountMembers(...a), listMembers: (...a: unknown[]) => mockListMembers(...a) },

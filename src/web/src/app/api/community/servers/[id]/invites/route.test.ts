@@ -11,7 +11,7 @@ const { mockGetMember, mockGetServer, mockCreateInvite, mockFanOut } = vi.hoiste
 vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
 vi.mock("@/lib/community/server/fanout.server", () => ({ fanOutToServerMembers: mockFanOut }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMember: { getMember: mockGetMember },
   communityServer: { getServer: mockGetServer },
   communityInvite: { createInvite: mockCreateInvite },

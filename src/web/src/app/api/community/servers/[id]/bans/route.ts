@@ -4,13 +4,8 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import {
-  canManageServer,
-  isServerOwner,
-  MAX_SERVER_BAN_REASON_LENGTH,
-  queries,
-  WS_EVENTS,
-} from "@alook/shared"
+import { canManageServer, isServerOwner, MAX_SERVER_BAN_REASON_LENGTH, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { requireServerAdmin } from "@/lib/community/server/permissions.server"
 import {
   broadcastToUserSafe,

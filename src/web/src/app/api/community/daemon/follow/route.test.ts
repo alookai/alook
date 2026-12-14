@@ -14,15 +14,17 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => "primary-db" }))
-vi.mock("@alook/shared", () => ({
+vi.mock("@alook/shared/db", () => ({
   queries: {
     communityBotFollow: {
       listBotChannelFollowsForMachine: mocks.list,
       clearBotChannelFollowsForMachine: mocks.clear,
     },
   },
-  WS_EVENTS: { BOT_FOLLOW_UPDATE: "community:bot_follow.update" },
   withD1Retry: <T>(fn: () => Promise<T>) => fn(),
+}))
+vi.mock("@alook/shared", () => ({
+  WS_EVENTS: { BOT_FOLLOW_UPDATE: "community:bot_follow.update" },
 }))
 vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToChannel: mocks.fanOut,

@@ -1,4 +1,5 @@
-import { createLogger, queries, type Database } from "@alook/shared"
+import { createLogger } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import type { ApiExecutionContextLike } from "./broadcast"
 
 const log = createLogger({ service: "api-community-media-cleanup" })

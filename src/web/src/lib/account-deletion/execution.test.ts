@@ -22,6 +22,8 @@ vi.mock("@alook/shared", () => ({
     SERVER_DELETE: "server:delete",
     READ_STATE_ADVANCED: "read_state:advanced",
   },
+}))
+vi.mock("@alook/shared/db", () => ({
   queries: {
     accountDeletion: {
       getAccountDeletionSnapshot: mocks.getSnapshot,

@@ -1,12 +1,5 @@
-import {
-  CommunityGroupDmReadItemSchema,
-  CommunityResourceProfileSchema,
-  MAX_GROUP_DM_NAME_LENGTH,
-  communityChannelResourceFromStorage,
-  queries,
-  type CommunityGroupDmReadItem,
-  type Database,
-} from "@alook/shared"
+import { CommunityGroupDmReadItemSchema, CommunityResourceProfileSchema, MAX_GROUP_DM_NAME_LENGTH, communityChannelResourceFromStorage, type CommunityGroupDmReadItem } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { createCommunityMessage } from "./message-handler.server"
 import { canonicalUserImage } from "../storage"
 

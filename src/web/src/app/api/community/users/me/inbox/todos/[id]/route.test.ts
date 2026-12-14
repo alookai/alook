@@ -14,8 +14,8 @@ vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-har
 vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastToUserSafe: (...args: unknown[]) => mocks.broadcastToUserSafe(...args),
 }))
-vi.mock("@alook/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@alook/shared/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/shared/db")>()
   return {
     ...actual,
     queries: {

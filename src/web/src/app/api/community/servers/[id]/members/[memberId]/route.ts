@@ -10,14 +10,8 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
-import {
-  queries,
-  canManageServer,
-  isServerOwner,
-  isAssignableRole,
-  ASSIGNABLE_ROLES,
-  WS_EVENTS,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { canManageServer, isServerOwner, isAssignableRole, ASSIGNABLE_ROLES, WS_EVENTS } from "@alook/shared"
 import { requireServerAdmin } from "@/lib/community/server/permissions.server"
 
 export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {

@@ -5,6 +5,7 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isMainAppPublicAssetPath, isNextBuildManifestPath } from "../src/lib/service-worker/public-cache"
 import { communityShellDirectory, communityShellHash } from "../src/lib/service-worker/community-shell"
+import { extractCommunityAuthenticatedEntryAssets } from "./community-entry-assets"
 import { dedupeServerChunks } from "./dedupe-server-chunks"
 
 export function communityShellBootAssets(html: string): Set<string> {
@@ -41,6 +42,11 @@ export async function stageServiceWorker(webRoot: string): Promise<void> {
   const shellUrl = stageCommunityShell(webRoot)
   const buildId = readFileSync(resolve(webRoot, ".next/BUILD_ID"), "utf8").trim()
   const bootAssets = communityShellBootAssets(readFileSync(resolve(webRoot, ".next/server/app/c.html"), "utf8"))
+  const entryAssetsResult = extractCommunityAuthenticatedEntryAssets(resolve(webRoot, ".next"), bootAssets)
+  if (entryAssetsResult.scannedWave1JsFiles > 0 && entryAssetsResult.assets.length === 0) {
+    throw new Error("Compiled community authenticated entry Wave 2 asset list is missing or empty")
+  }
+  const communityEntryAssets = entryAssetsResult.assets
   const serviceWorker = createSerwistRoute({
     cwd: webRoot,
     swSrc: "src/app/sw.ts",
@@ -67,6 +73,7 @@ export async function stageServiceWorker(webRoot: string): Promise<void> {
     esbuildOptions: { format: "iife", sourcemap: false, minify: true, define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
       "process.env.NEXT_PUBLIC_WEB_BUILD_ID": JSON.stringify(buildId),
+      "self.__ALOOK_COMMUNITY_ENTRY_ASSETS": JSON.stringify(communityEntryAssets),
     } },
   })
   const response = await serviceWorker.GET(new Request("https://build.invalid/sw.js"), { params: Promise.resolve({ path: "sw.js" }) })

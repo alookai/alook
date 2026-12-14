@@ -2,7 +2,8 @@
 
 import { env, exports } from "cloudflare:workers"
 import { describe, expect, it } from "vitest"
-import { createDb, queries, type HostCommand } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
+import type { HostCommand } from "@alook/shared"
 import { communityMachine } from "../../shared/src/db/community-machine-schema"
 
 type RuntimeQueueMessage<T> = {

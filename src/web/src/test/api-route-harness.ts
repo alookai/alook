@@ -38,7 +38,7 @@ export async function mockSharedQueries(
   overrides: Record<string, Record<string, AnyFn>>,
   options?: { replace?: boolean },
 ) {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   if (options?.replace) {
     return { ...actual, queries: overrides }
   }

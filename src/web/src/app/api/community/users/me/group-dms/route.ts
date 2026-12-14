@@ -4,7 +4,8 @@ import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-acto
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
-import { MAX_GROUP_DM_MEMBERS, WS_EVENTS, queries } from "@alook/shared"
+import { MAX_GROUP_DM_MEMBERS, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 import {
   parseGroupDmName,

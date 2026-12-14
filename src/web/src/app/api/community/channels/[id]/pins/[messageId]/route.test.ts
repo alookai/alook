@@ -12,7 +12,7 @@ const { mockGetChannel, mockGetChannelForMember, mockGetMember, mockUnpinMessage
 vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb());
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ env: {} }));
 vi.mock("@/lib/community/server/fanout.server", () => ({ fanOutToChannel: mockFanOut }));
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityChannel: { getChannel: mockGetChannel, getChannelForMember: mockGetChannelForMember },
   communityMember: { getMember: mockGetMember },
   communityPin: { unpinMessage: mockUnpinMessage },

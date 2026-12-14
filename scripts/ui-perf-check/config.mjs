@@ -29,9 +29,9 @@ export const ALL_DECLARED_SURFACES = [
 ]
 
 export const COMMUNITY_BOOT_JS_BUDGET = {
-  maxJsChunkCount: 70,
-  maxJsDecodedBytes: 6050 * 1024,
-  maxSingleJsChunkDecodedBytes: 1100 * 1024,
+  maxJsChunkCount: 47,
+  maxJsDecodedBytes: 5550 * 1024,
+  maxSingleJsChunkDecodedBytes: 650 * 1024,
 }
 
 export const COMMUNITY_BOOT_BUNDLE_RULE_ID = 'runtime-community-initial-js-budget'

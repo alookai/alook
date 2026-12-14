@@ -1,19 +1,5 @@
-import {
-  BOT_IM_PAIRING_CODE_TTL_MS,
-  BOT_WEBHOOK_MAX_PER_BOT,
-  BOT_WEBHOOK_PROVIDER_META,
-  DEFAULT_BOT_IM_CONFIG,
-  defaultBotImAccessPolicy,
-  isFeishuFamilyProvider,
-  queries,
-  resolveFeishuRegion,
-  type BotImConfig,
-  type BotWebhookCreateInput,
-  type BotWebhookSummary,
-  type BotWebhookUpdateInput,
-  type Database,
-  type StoredBotWebhook,
-} from "@alook/shared"
+import { BOT_IM_PAIRING_CODE_TTL_MS, BOT_WEBHOOK_MAX_PER_BOT, BOT_WEBHOOK_PROVIDER_META, DEFAULT_BOT_IM_CONFIG, defaultBotImAccessPolicy, isFeishuFamilyProvider, resolveFeishuRegion, type BotImConfig, type BotWebhookCreateInput, type BotWebhookSummary, type BotWebhookUpdateInput, type StoredBotWebhook } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import type { ApiCommunityActor } from "../types"
 import {
   decryptOutboundImCreds,

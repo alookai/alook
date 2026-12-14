@@ -19,7 +19,7 @@ vi.mock("@opennextjs/cloudflare", () => ({
 
 vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a), listMemberUserIds: (...a: unknown[]) => mockListMemberUserIds(...a) },
   communityServer: { getServer: (...a: unknown[]) => mockGetServer(...a), updateServer: (...a: unknown[]) => mockUpdateServer(...a) },
   communityDeleteMedia: { deleteServerWithMedia: (...a: unknown[]) => mockDeleteServerWithMedia(...a) },

@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { cookieHumanAuthPolicy } from "@/lib/middleware/auth"
 import { readAnalyticsConsent } from "@/lib/analytics-consent"

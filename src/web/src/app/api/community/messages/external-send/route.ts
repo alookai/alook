@@ -1,13 +1,6 @@
 import type { NextRequest } from "next/server"
-import {
-  BOT_WEBHOOK_SUMMARY_MAX_LENGTH,
-  ExternalSendRequestSchema,
-  MAX_ATTACHMENT_SIZE_BYTES,
-  isFeishuFamilyProvider,
-  parseImReplyRefPlatform,
-  resolveFeishuRegion,
-  queries,
-} from "@alook/shared"
+import { BOT_WEBHOOK_SUMMARY_MAX_LENGTH, ExternalSendRequestSchema, MAX_ATTACHMENT_SIZE_BYTES, isFeishuFamilyProvider, parseImReplyRefPlatform, resolveFeishuRegion } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"

@@ -1,4 +1,5 @@
-import { createDb, ImCommandSchema, queries } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
+import { ImCommandSchema } from "@alook/shared"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { decodePathSegment, type RouterContext } from "../router-context"
 import { fanOutStrictGatedMachineCommand } from "./machine-command-forwarding"

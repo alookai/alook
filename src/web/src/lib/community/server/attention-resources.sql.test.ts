@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { queries, BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, AccountAttentionSnapshotSchema } from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, AccountAttentionSnapshotSchema } from "@alook/shared"
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 import { hydrateAttentionResources, readCommunityResourceBundle } from "./attention-resources.server"
 import { readCommunityServerDirectory } from "./server-directory.server"
@@ -155,7 +156,7 @@ it("returns opted-in category data only for the readable resource window", async
 })
 
 it("uses one scoped SQL statement for a deduplicated collection, without hiding fanout in batch", async () => {
-  const { queries } = await import("@alook/shared")
+  const { queries } = await import("@alook/shared/db")
   const { db, record, ids } = fixture(500)
   expect(await queries.communityChannel.listReadableMessageChannelsForUser(db, "viewer", [])).toEqual([])
   expect(record.statements).toHaveLength(0)

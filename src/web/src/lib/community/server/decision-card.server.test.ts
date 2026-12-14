@@ -1,10 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import {
-  DECISION_CARD_MESSAGE_TYPE,
-  DecisionCardInputSchema,
-  queries,
-} from "@alook/shared"
-import type { Database } from "@alook/shared"
+import { DECISION_CARD_MESSAGE_TYPE, DecisionCardInputSchema } from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import type { Database } from "@alook/shared/db"
 import { prepareBotDecisionCard } from "./decision-card.server"
 
 const readProfiles = vi.hoisted(() => vi.fn())

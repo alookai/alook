@@ -1,6 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest, NextResponse } from "next/server"
-import { parseNameAndTag, queries, WS_EVENTS } from "@alook/shared"
+import { parseNameAndTag, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, type BotActor, type CommunityActor } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"

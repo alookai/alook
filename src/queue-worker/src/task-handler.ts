@@ -1,9 +1,6 @@
-import {
-  createLogger,
-  dispatchOneUnreadWake,
-  type AlookQueueTask,
-  type Database,
-} from "@alook/shared"
+import { createLogger, type AlookQueueTask } from "@alook/shared"
+import { dispatchOneUnreadWake } from "@alook/shared/wake-dispatch"
+import type { Database } from "@alook/shared/db"
 import { processMobilePush } from "./mobile-push"
 
 const log = createLogger({ service: "queue-worker-task-handler" })
