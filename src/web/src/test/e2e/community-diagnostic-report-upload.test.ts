@@ -30,7 +30,7 @@ interface UploadModule {
 }
 
 async function loadSubject(): Promise<UploadModule> {
-  return vi.importActual<UploadModule>("../../lib/community/server/diagnostic-upload.server.js");
+  return vi.importActual<UploadModule>("@alook/api/services");
 }
 
 const NOW = 1_786_531_200_000;
