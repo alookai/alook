@@ -10,6 +10,10 @@ export function loadCorrelatedExistsRatchet(filePath) {
   return JSON.parse(readFileSync(filePath, 'utf8'))
 }
 
+function isZeroToleranceRisk(risk) {
+  return risk?.zeroTolerance === true || risk?.kind === 'uncorrelated-exists-semijoin-in-scan'
+}
+
 export function evaluateCorrelatedExistsRatchet(queries, ratchet, options = {}) {
   const {
     inventorySiteKeys = null,
@@ -54,22 +58,33 @@ export function evaluateCorrelatedExistsRatchet(queries, ratchet, options = {}) 
   const maxCountBySite = new Map()
   const queriesBySite = new Map()
   const unattributedQueries = []
+  const zeroToleranceQueries = []
 
   for (const query of queries) {
-    const count = query.correlatedExistsRisks?.length ?? 0
-    if (count === 0) continue
+    const risks = query.correlatedExistsRisks ?? []
+    if (risks.length === 0) continue
+    const zeroToleranceCount = risks.filter(isZeroToleranceRisk).length
+    const ratchetableCount = risks.length - zeroToleranceCount
     const siteKey = query.sites?.[0]
+    if (zeroToleranceCount > 0) {
+      const source = siteKey ?? (typeof query.source === 'string' ? query.source : `${query.source?.file ?? 'unknown'}:${query.source?.line ?? 0}`)
+      violations.push(
+        `Zero-tolerance uncorrelated semi-join EXISTS in outer scan at "${source}" (${zeroToleranceCount} uncorrelated semi-join EXISTS ${zeroToleranceCount === 1 ? 'subquery' : 'subqueries'}). Drive from the guard table first instead of ratcheting in ${ratchetLabel}.`,
+      )
+      zeroToleranceQueries.push(query)
+    }
+    if (ratchetableCount === 0) continue
     if (!siteKey) {
       unattributedQueries.push(query)
       continue
     }
     const prev = maxCountBySite.get(siteKey) ?? 0
-    if (count > prev) maxCountBySite.set(siteKey, count)
+    if (ratchetableCount > prev) maxCountBySite.set(siteKey, ratchetableCount)
     if (!queriesBySite.has(siteKey)) queriesBySite.set(siteKey, [])
     queriesBySite.get(siteKey).push(query)
   }
 
-  const unratchetedQueries = [...unattributedQueries]
+  const unratchetedQueries = [...zeroToleranceQueries, ...unattributedQueries]
   const ratchetedSites = {}
 
   for (const [siteKey, actual] of [...maxCountBySite.entries()].sort(([a], [b]) => compareCodePoint(a, b))) {
@@ -92,9 +107,10 @@ export function evaluateCorrelatedExistsRatchet(queries, ratchet, options = {}) 
   }
 
   for (const query of unattributedQueries) {
+    const ratchetableCount = (query.correlatedExistsRisks ?? []).filter(risk => !isZeroToleranceRisk(risk)).length
     const source = typeof query.source === 'string' ? query.source : `${query.source?.file ?? 'unknown'}:${query.source?.line ?? 0}`
     violations.push(
-      `Unattributed correlated EXISTS in unbounded scan at "${source}" (${query.correlatedExistsRisks.length} correlated EXISTS ${query.correlatedExistsRisks.length === 1 ? 'subquery' : 'subqueries'}).`,
+      `Unattributed correlated EXISTS in unbounded scan at "${source}" (${ratchetableCount} correlated EXISTS ${ratchetableCount === 1 ? 'subquery' : 'subqueries'}).`,
     )
   }
 
@@ -118,7 +134,7 @@ export function evaluateCorrelatedExistsRatchet(queries, ratchet, options = {}) 
   return {
     actualBySite: Object.fromEntries([...maxCountBySite.entries()].sort(([a], [b]) => compareCodePoint(a, b))),
     ratchetedSites,
-    unratchetedQueries,
+    unratchetedQueries: [...new Set(unratchetedQueries)],
     violations,
   }
 }

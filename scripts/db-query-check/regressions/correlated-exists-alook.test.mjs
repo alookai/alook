@@ -663,21 +663,18 @@ test('safe queries with PK/unique lookups, small streaming LIMIT, non-correlated
   assert.equal(nonCorrelated.error, undefined)
   assert.deepEqual(nonCorrelated.correlatedExistsRisks, [])
 
-  // 6. WHERE ... AND EXISTS(...) compiled as indexed semi-join (SEARCH ... EXISTS)
-  const whereSemiJoin = analyzeQuery(
+  // 6. Regular INNER JOIN on community_mention (not EXISTS) does not false-positive
+  const regularInnerJoin = analyzeQuery(
     db,
-    `SELECT c.id, MAX(m.seq), COUNT(*)
-     FROM community_channel c
-     LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
-     CROSS JOIN community_message m
-     WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
-       AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0)
-       AND EXISTS(SELECT 1 FROM community_mention WHERE user_id = ? AND message_id = m.id)
-     GROUP BY c.id`,
-    ['u1', '["c1"]', 'u1'],
+    `SELECT m.id
+     FROM community_message m
+     INNER JOIN community_mention cm ON cm.message_id = m.id AND cm.user_id = ?
+     WHERE m.channel_id = ?
+     ORDER BY m.seq DESC LIMIT 50`,
+    ['u1', 'c1'],
   )
-  assert.equal(whereSemiJoin.error, undefined)
-  assert.deepEqual(whereSemiJoin.correlatedExistsRisks, [])
+  assert.equal(regularInnerJoin.error, undefined)
+  assert.deepEqual(regularInnerJoin.correlatedExistsRisks, [])
 
   // 7. Safe extremum queries (plain MAX(seq) and MAX(seq) with post-AggFinal SELECT EXISTS)
   const safeMax = analyzeQuery(
@@ -1095,4 +1092,119 @@ test('PR #2008 R2 P2-1: IsTrue in projection does not break LIMIT 10 proof while
   assert.equal(filtered.error, undefined)
   assert.equal(filtered.correlatedExistsRisks.length, 1)
   assert.equal(filtered.correlatedExistsRisks[0].accessKind, 'range-scan')
+})
+
+test('PR #2039 regression: flags flattened semi-join EXISTS inside outer scan loops (zero-tolerance uncorrelated & ratcheted correlated)', t => {
+  const db = migratedDatabase(repoRoot)
+  t.after(() => db.close())
+
+  // Case 1: exact pre-fix PR #2039 members-resolver.ts getServerPresenceRoster SQL
+  // Uncorrelated EXISTS inside outer non-unique scan over community_server_member bypasses LIMIT 1001 for non-members
+  const preFixPr2039Sql = `
+    SELECT m.user_id, u."isBot", u."deletedAt", b.is_active, mc.status
+    FROM community_server_member m
+    LEFT JOIN user u ON u.id = m.user_id
+    LEFT JOIN community_bot_binding b ON b.user_id = m.user_id
+    LEFT JOIN community_machine mc ON mc.id = b.machine_id
+    WHERE m.server_id = ?
+      AND EXISTS (SELECT 1 FROM community_server_member cm WHERE cm.server_id = ? AND cm.user_id = ?)
+    LIMIT 1001
+  `
+  const preFixPr2039 = analyzeQuery(db, preFixPr2039Sql, ['s1', 's1', 'u1'])
+  assert.equal(preFixPr2039.error, undefined)
+  assert.equal(preFixPr2039.correlatedExistsRisks.length, 1)
+  assert.equal(preFixPr2039.correlatedExistsRisks[0].kind, 'uncorrelated-exists-semijoin-in-scan')
+  assert.equal(preFixPr2039.correlatedExistsRisks[0].zeroTolerance, true)
+  assert.equal(preFixPr2039.correlatedExistsRisks[0].table, 'community_server_member')
+  assert.deepEqual(preFixPr2039.correlatedExistsRisks[0].subqueryTables, ['community_server_member'])
+
+  // Negative control: exact post-fix PR #2039 caller-first INNER JOIN SQL passes cleanly
+  const postFixPr2039 = analyzeQuery(
+    db,
+    `SELECT m.user_id, u."isBot", u."deletedAt", b.is_active, mc.status
+     FROM community_server_member caller_membership
+     INNER JOIN community_server_member m ON m.server_id = caller_membership.server_id
+     LEFT JOIN user u ON u.id = m.user_id
+     LEFT JOIN community_bot_binding b ON b.user_id = m.user_id
+     LEFT JOIN community_machine mc ON mc.id = b.machine_id
+     WHERE caller_membership.server_id = ? AND caller_membership.user_id = ?
+     LIMIT 1001`,
+    ['s1', 'u1'],
+  )
+  assert.equal(postFixPr2039.error, undefined)
+  assert.deepEqual(postFixPr2039.correlatedExistsRisks, [])
+
+  // Case 2a: correlated flattened semi-join EXISTS WITH LIMIT 50
+  const corrSemiJoinLimit50Sql = `
+    SELECT m.id
+    FROM community_message m
+    WHERE m.channel_id = ?
+      AND EXISTS (SELECT 1 FROM community_mention cm WHERE cm.message_id = m.id AND cm.user_id = ?)
+    ORDER BY m.seq DESC LIMIT 50
+  `
+  const corrSemiJoinLimit50 = analyzeQuery(db, corrSemiJoinLimit50Sql, ['c1', 'u1'])
+  assert.equal(corrSemiJoinLimit50.error, undefined)
+  assert.equal(corrSemiJoinLimit50.correlatedExistsRisks.length, 1)
+  assert.equal(corrSemiJoinLimit50.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
+  assert.equal(corrSemiJoinLimit50.correlatedExistsRisks[0].zeroTolerance, false)
+  assert.equal(corrSemiJoinLimit50.correlatedExistsRisks[0].table, 'community_message')
+  assert.deepEqual(corrSemiJoinLimit50.correlatedExistsRisks[0].subqueryTables, ['community_mention'])
+
+  // Case 2b: correlated flattened semi-join EXISTS WITHOUT LIMIT
+  const corrSemiJoinNoLimit = analyzeQuery(
+    db,
+    `SELECT m.id
+     FROM community_message m
+     WHERE m.channel_id = ?
+       AND EXISTS (SELECT 1 FROM community_mention cm WHERE cm.message_id = m.id AND cm.user_id = ?)
+     ORDER BY m.seq DESC`,
+    ['c1', 'u1'],
+  )
+  assert.equal(corrSemiJoinNoLimit.error, undefined)
+  assert.equal(corrSemiJoinNoLimit.correlatedExistsRisks.length, 1)
+  assert.equal(corrSemiJoinNoLimit.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
+  assert.equal(corrSemiJoinNoLimit.correlatedExistsRisks[0].zeroTolerance, false)
+
+  // Case 2c: correlated flattened semi-join EXISTS inside GROUP BY range-aggregate-scan
+  const groupedSemiJoin = analyzeQuery(
+    db,
+    `SELECT c.id, MAX(m.seq), COUNT(*)
+     FROM community_channel c
+     LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+     CROSS JOIN community_message m
+     WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+       AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0)
+       AND EXISTS(SELECT 1 FROM community_mention WHERE user_id = ? AND message_id = m.id)
+     GROUP BY c.id`,
+    ['u1', '["c1"]', 'u1'],
+  )
+  assert.equal(groupedSemiJoin.error, undefined)
+  assert.equal(groupedSemiJoin.correlatedExistsRisks.length, 1)
+  assert.equal(groupedSemiJoin.correlatedExistsRisks[0].kind, 'correlated-exists-semijoin-in-scan')
+  assert.equal(groupedSemiJoin.correlatedExistsRisks[0].zeroTolerance, false)
+
+  // Zero-tolerance verification through buildReport: PR #2039 query cannot be ratcheted away
+  const site = { key: 'src/shared/src/db/queries/community/members-resolver.ts:getServerPresenceRoster:select:1', file: 'src/shared/src/db/queries/community/members-resolver.ts', line: 373, resolution: 'database-type' }
+  const dir = mkdtempSync(join(tmpdir(), 'alook-pr2039-semijoin-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(join(dir, 'capture.json'), JSON.stringify({
+    records: [{
+      siteKey: site.key,
+      composedSiteKeys: [],
+      sql: preFixPr2039Sql,
+      params: ['s1', 's1', 'u1'],
+      frames: [{ file: site.file, line: site.line }],
+    }],
+  }))
+  const report = buildReport(db, { filesScanned: 1, sites: [site], fixtureSites: [] }, dir, 0, {
+    correlatedExistsRatchet: {
+      schemaVersion: CORRELATED_EXISTS_RATCHET_SCHEMA_VERSION,
+      policy: 'monotonic_correlated_exists_in_scan_ratchet',
+      maxSubqueriesBySite: { [site.key]: 5 },
+    },
+    enforceRatchetTightening: false,
+  })
+  assert.equal(report.outcome, 'failed')
+  assert.equal(report.summary.hazards, 1)
+  assert.match(report.correlatedExistsRatchet.violations[0], /Zero-tolerance uncorrelated semi-join EXISTS/)
 })
