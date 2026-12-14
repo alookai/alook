@@ -6,7 +6,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { OfficialServerBadge } from "../../official-server-badge"
 import { channelHref } from "@/lib/community/navigation/community-route"
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, type ComponentProps } from "react"
+import { createElement, Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react"
 import { Link2, Settings, Users, Bell, Bot, ChevronDown, UserPlus, Plus, LogOut, Shield } from "@/components/icons/lucide";
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
 import { ChannelDndScope, ChannelDropContainer } from "./channel-dnd"
@@ -17,14 +17,10 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useSkeletonGroupRef } from "@/hooks/use-skeleton-group"
 import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { SortableCategory } from "./sortable-category"
 import { SortableChannel, PendingChannelRow } from "./sortable-channel"
-import { CreateChannelDialog } from "../../settings/create-channel-dialog"
-import { CreateCategoryDialog } from "../../settings/create-category-dialog"
-import { CategorySettingsDialog } from "../../settings/category-settings-dialog"
 import { projectChannelTreeDrop, type ChannelCategoryMove, type ChannelTree, type ChannelTreeDrop } from "./use-channel-tree"
-import { InviteDialog } from "../../social/invite-dialog"
-import { ChannelAddMembersDialog } from "../../members/channel-add-members-dialog"
 import type { NavigationChannel } from "@/lib/community/models/navigation"
 import type { SettingsSection } from "@/components/community/settings/settings-types"
 import type { ChannelBotDefaultPermission, ChannelPostingPolicy, ChannelType } from "@alook/shared"
@@ -43,6 +39,28 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 
 const CHANNEL_SIDEBAR_VIRTUALIZE_THRESHOLD = 60
+
+const loadShellOverlaysBundle = () => import("../../shell/shell-overlays-bundle")
+
+const createChannelDialogLazy = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((m) => m.CreateChannelDialog),
+)
+const createCategoryDialogLazy = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((m) => m.CreateCategoryDialog),
+)
+const categorySettingsDialogLazy = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((m) => m.CategorySettingsDialog),
+)
+const inviteDialogLazy = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((m) => m.InviteDialog),
+)
+const channelAddMembersDialogLazy = createPreloadableLazy(
+  () => loadShellOverlaysBundle().then((m) => m.ChannelAddMembersDialog),
+)
+
+function preloadChannelSidebarDialogs(): void {
+  void inviteDialogLazy.preload().catch(() => undefined)
+}
 
 function resolveEffectiveChannelMute({
   channelId,
@@ -164,6 +182,35 @@ function ChannelSidebarContent({
     else onReorderChannels?.(commit.channelIds, commit.move)
   }, [canReorder, onReorderCategories, onReorderChannels, tree])
   const [dialog, setDialog] = useAtom(useCreateAtom<Dialog>(null))
+  const closeDialog = useCallback(() => setDialog(null), [setDialog])
+  const inviteOpen = Boolean(onInvitePopoverOpenChange && invitePopoverOpen)
+  const [everOpenedInvite, setEverOpenedInvite] = useState(
+    () => inviteOpen && inviteDialogLazy.isLoaded(),
+  )
+  const shouldLoadInvite = inviteOpen || everOpenedInvite
+  const handleInviteLoadError = useCallback(() => {
+    onInvitePopoverOpenChange?.(false)
+  }, [onInvitePopoverOpenChange])
+  const LoadedInviteDialog = inviteDialogLazy.useLoad(shouldLoadInvite, handleInviteLoadError)
+  if (inviteOpen && LoadedInviteDialog && !everOpenedInvite) {
+    setEverOpenedInvite(true)
+  }
+  const LoadedCreateChannelDialog = createChannelDialogLazy.useLoad(
+    dialog?.kind === "create-channel" || dialog?.kind === "edit-channel",
+    closeDialog,
+  )
+  const LoadedCreateCategoryDialog = createCategoryDialogLazy.useLoad(
+    dialog?.kind === "create-category",
+    closeDialog,
+  )
+  const LoadedCategorySettingsDialog = categorySettingsDialogLazy.useLoad(
+    dialog?.kind === "category-settings",
+    closeDialog,
+  )
+  const LoadedChannelAddMembersDialog = channelAddMembersDialogLazy.useLoad(
+    dialog?.kind === "manage-members" && Boolean(serverId),
+    closeDialog,
+  )
   const hasActiveSidebarThread = useMemo(() => (
     !!activeThreadId && Object.values(forumThreadsByParent)
       .some((threads) => threads.some((thread) => thread.id === activeThreadId))
@@ -566,6 +613,8 @@ function ChannelSidebarContent({
           {serverId && canInvite && (
             <div className="ml-auto shrink-0">
               <IconButton variant="ghost" size="icon"
+                onPointerEnter={preloadChannelSidebarDialogs}
+                onFocus={preloadChannelSidebarDialogs}
                 onClick={() => onInvitePopoverOpenChange?.(true)}
                 disabled={!onInvitePopoverOpenChange}
                 className="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground sm:size-7 enabled:hover:bg-accent enabled:hover:text-foreground disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -573,14 +622,12 @@ function ChannelSidebarContent({
               >
                 <UserPlus className="size-4" />
               </IconButton>
-              {onInvitePopoverOpenChange && (
-                <InviteDialog
-                  open={!!invitePopoverOpen}
-                  onOpenChange={onInvitePopoverOpenChange}
-                  serverId={serverId}
-                  serverName={serverName}
-                />
-              )}
+              {onInvitePopoverOpenChange && shouldLoadInvite && LoadedInviteDialog && createElement(LoadedInviteDialog, {
+                open: !!invitePopoverOpen,
+                onOpenChange: onInvitePopoverOpenChange,
+                serverId,
+                serverName,
+              })}
             </div>
           )}
         </header>
@@ -610,53 +657,43 @@ function ChannelSidebarContent({
         <ScrollBar orientation="vertical" />
       </ScrollAreaRoot>
 
-      {dialog?.kind === "create-channel" && (
-        <CreateChannelDialog
-          category={catNames[dialog.categoryId] ?? ""}
-          canEditPostingPolicy={isAdmin}
-          onClose={() => setDialog(null)}
-          onCreate={(ch) => createChannel(dialog.categoryId, ch)}
-        />
-      )}
-      {dialog?.kind === "edit-channel" && (
-        <CreateChannelDialog
-          category={catNames[dialog.categoryId] ?? ""}
-          initial={{ name: dialog.name, type: dialog.type, postingPolicy: dialog.postingPolicy, botDefaultPermission: dialog.botDefaultPermission }}
-          canEditPostingPolicy={isAdmin}
-          onClose={() => setDialog(null)}
-          onCreate={({ name, postingPolicy, botDefaultPermission }) => {
-            const opts = postingPolicy || botDefaultPermission
-              ? { ...(postingPolicy ? { postingPolicy } : {}), ...(botDefaultPermission ? { botDefaultPermission } : {}) }
-              : undefined
-            onRenameChannel?.(dialog.id, name, opts)
-          }}
-        />
-      )}
-      {dialog?.kind === "create-category" && (
-        <CreateCategoryDialog
-          onClose={() => setDialog(null)}
-          onCreate={(name, opts) => { void onCreateCategory?.(name, opts) }}
-          canTogglePrivate={isAdmin}
-        />
-      )}
-      {dialog?.kind === "category-settings" && (
-        <CategorySettingsDialog
-          name={catNames[dialog.categoryId] ?? ""}
-          isPrivate={!!catPrivate[dialog.categoryId]}
-          onClose={() => setDialog(null)}
-          onSave={(nextName) => {
-            onUpdateCategory?.(dialog.categoryId, { name: nextName })
-          }}
-        />
-      )}
-      {dialog?.kind === "manage-members" && serverId && (
-        <ChannelAddMembersDialog
-          serverId={serverId}
-          channelId={dialog.channelId}
-          channelName={dialog.channelName}
-          onClose={() => setDialog(null)}
-        />
-      )}
+      {dialog?.kind === "create-channel" && LoadedCreateChannelDialog && createElement(LoadedCreateChannelDialog, {
+        category: catNames[dialog.categoryId] ?? "",
+        canEditPostingPolicy: isAdmin,
+        onClose: closeDialog,
+        onCreate: (ch) => { void createChannel(dialog.categoryId, ch) },
+      })}
+      {dialog?.kind === "edit-channel" && LoadedCreateChannelDialog && createElement(LoadedCreateChannelDialog, {
+        category: catNames[dialog.categoryId] ?? "",
+        initial: { name: dialog.name, type: dialog.type, postingPolicy: dialog.postingPolicy, botDefaultPermission: dialog.botDefaultPermission },
+        canEditPostingPolicy: isAdmin,
+        onClose: closeDialog,
+        onCreate: ({ name, postingPolicy, botDefaultPermission }) => {
+          const opts = postingPolicy || botDefaultPermission
+            ? { ...(postingPolicy ? { postingPolicy } : {}), ...(botDefaultPermission ? { botDefaultPermission } : {}) }
+            : undefined
+          onRenameChannel?.(dialog.id, name, opts)
+        },
+      })}
+      {dialog?.kind === "create-category" && LoadedCreateCategoryDialog && createElement(LoadedCreateCategoryDialog, {
+        onClose: closeDialog,
+        onCreate: (name, opts) => { void onCreateCategory?.(name, opts) },
+        canTogglePrivate: isAdmin,
+      })}
+      {dialog?.kind === "category-settings" && LoadedCategorySettingsDialog && createElement(LoadedCategorySettingsDialog, {
+        name: catNames[dialog.categoryId] ?? "",
+        isPrivate: !!catPrivate[dialog.categoryId],
+        onClose: closeDialog,
+        onSave: (nextName) => {
+          onUpdateCategory?.(dialog.categoryId, { name: nextName })
+        },
+      })}
+      {dialog?.kind === "manage-members" && serverId && LoadedChannelAddMembersDialog && createElement(LoadedChannelAddMembersDialog, {
+        serverId,
+        channelId: dialog.channelId,
+        channelName: dialog.channelName,
+        onClose: closeDialog,
+      })}
       {dialog?.kind === "delete-channel" && (
         <ConfirmDialog
           open

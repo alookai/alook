@@ -12,28 +12,28 @@ import { usePathname } from "next/navigation"
 
 import {
   advanceCommunityOnboarding,
-  completeCommunityOnboarding,
   finishCommunityOnboardingAgentSetup,
   readCommunityOnboardingState,
   recoverCommunityOnboardingHarness,
   skipCommunityOnboarding,
+  startCommunityOnboarding,
   switchCommunityOnboardingHarness,
   switchCommunityOnboardingSetup,
   trackCommunityOnboardingPromptCopied,
   updateCommunityOnboardingInitialization,
   useCommunityOnboarding,
+  useCommunityOnboardingCompletion,
+  type CommunityOnboardingState,
 } from "@/lib/community-onboarding"
 
 import { IconButton } from "@/components/ui/icon-button"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Monitor, X } from "@/components/icons/lucide"
-import { Dialog as SetupDialog } from "@base-ui/react/dialog"
-import { AppEdgeFade, appBackdropClassName } from "@/components/ui/app-edge-fade"
 import { StepSlide } from "@/components/ui/step-slide"
 import { OnboardingSurface } from "./onboarding-surface"
+import { OnboardingDesktopConnect } from "./onboarding-desktop-connect"
 import { OnboardingAgentDialog, type OnboardingAgentConnectedResult } from "./onboarding-agent-dialog"
 import { OnboardingMachineDialog } from "./onboarding-machine-dialog"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
@@ -49,19 +49,34 @@ import { tid } from "@/lib/community/testids"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { OnboardingSelectDialog } from "./onboarding-select-dialog"
 import { OnboardingStatusDialog } from "./onboarding-status-dialog"
-import { requiresExplicitModel } from "@alook/shared"
+import { isDesktop, isTauri, requiresExplicitModel } from "@alook/shared"
 import { useMachines } from "@/hooks/community/use-machines"
 import { OnboardingModelDialog } from "./onboarding-model-dialog"
+import { cn } from "@/lib/utils"
+
+const DEFAULT_HARNESS_STATE: CommunityOnboardingState = { status: "active", stage: "harness" }
 
 function harnessLabel(value?: string) {
   return ONBOARDING_HARNESSES.find((option) => option.value === value)?.label ?? "your AI agent"
 }
 
 function CommunityOnboardingSteps({
+  state,
+  dismissible,
+  desktopNative,
+  remoteSetup,
+  onToggleRemoteSetup,
+  onLimitReached,
   exploreMode,
   onExploreDemo,
   onReturnToConnect,
 }: {
+  state: CommunityOnboardingState
+  dismissible: boolean
+  desktopNative: boolean
+  remoteSetup: boolean
+  onToggleRemoteSetup: (remote: boolean) => void
+  onLimitReached?: () => void
   exploreMode: boolean
   onExploreDemo: () => void
   onReturnToConnect: () => void
@@ -69,19 +84,18 @@ function CommunityOnboardingSteps({
   const communityRuntime = useCommunityRuntime()
   const pathname = usePathname()
   const currentUser = useCurrentUser()
-  const state = useCommunityOnboarding()
   const queryClient = useQueryClient()
   const origin = useCommunityMutationOrigin()
   const createOrGetDm = useCreateOrGetDm()
-  const journeyIdentity = JSON.stringify([state?.machineId, state?.harness, state?.model])
-  const source = useCommunityViewSource(`onboarding:${journeyIdentity}`, state?.stage === "initializing")
+  const journeyIdentity = JSON.stringify([state.machineId, state.harness, state.model])
+  const source = useCommunityViewSource(`onboarding:${journeyIdentity}`, state.stage === "initializing")
   const [harness, setHarness] = useAtom(useCreateAtom(""))
   const [model, setModel] = useAtom(useCreateAtom<string | null>(null))
-  const requiredModel = requiresExplicitModel(state?.harness)
+  const requiredModel = requiresExplicitModel(state.harness)
   const totalSteps = requiredModel ? 4 : 3
-  const { machines } = useMachines({ enabled: state?.stage === "model" })
-  const selectedRuntime = machines.find((machine) => machine.id === state?.machineId)?.availableRuntimes?.find((runtime) => runtime.id === state?.harness)
-  useEffect(() => { setModel(null) }, [state?.machineId, state?.harness, setModel])
+  const { machines } = useMachines({ enabled: state.stage === "model" })
+  const selectedRuntime = machines.find((machine) => machine.id === state.machineId)?.availableRuntimes?.find((runtime) => runtime.id === state.harness)
+  useEffect(() => { setModel(null) }, [state.machineId, state.harness, setModel])
   const openInitializedButlerDm = useCallback((result: { dmChannelId: string }) => {
     const destination = `/c/me/${result.dmChannelId}`
     const assert = source.capture()
@@ -140,24 +154,20 @@ function CommunityOnboardingSteps({
       return result
     },
   })
-  const protocol = state?.initialization
+  const protocol = state.initialization
   const initializationCheckpoint = protocol?.checkpoint ?? {}
   const initializationStep = protocol?.step ?? "creating-butler"
   const initializationResult = protocol?.result ?? null
   const currentError = initialization.variables?.assert.signal === source.signal ? initialization.error : null
   const initializationError = currentError instanceof Error ? currentError.message : "We couldn’t finish setting up your butler."
   const initializationStatus = initializationResult ? "success" : pending.length ? "loading" : currentError && !(currentError instanceof DOMException && currentError.name === "AbortError") ? "error" : "idle"
-  useEffect(() => {
-    const pendingDestination = protocol?.pendingDestination
-    if (!pendingDestination || pathname !== pendingDestination) return
-    completeCommunityOnboarding(communityRuntime, pathname)
-  }, [pathname, protocol?.pendingDestination, communityRuntime])
+  useCommunityOnboardingCompletion(pathname)
 
   const mutateInitialization = initialization.mutateAsync
   const runInitialization = useCallback(async () => {
     if (
       pending.length ||
-      state?.stage !== "initializing" ||
+      state.stage !== "initializing" ||
       !state.machineId ||
       !state.harness
     ) return
@@ -175,12 +185,10 @@ function CommunityOnboardingSteps({
   }, [pending.length, state, origin, source, mutateInitialization])
 
   useEffect(() => {
-    if (state?.stage === "initializing" && initializationStatus === "idle") {
+    if (state.stage === "initializing" && initializationStatus === "idle") {
       void runInitialization()
     }
-  }, [initializationStatus, journeyIdentity, state?.stage, source.signal, runInitialization])
-
-  if (!state) return null
+  }, [initializationStatus, journeyIdentity, state.stage, source.signal, runInitialization])
 
   if (exploreMode) {
     return (
@@ -200,16 +208,21 @@ function CommunityOnboardingSteps({
             className="block h-80 w-full border-0 sm:h-112"
           />
         </Card>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-10 text-muted-foreground hover:text-foreground sm:h-9"
-            onClick={() => skipCommunityOnboarding(communityRuntime)}
-          >
-            Enter Alook
-          </Button>
+        <div className={cn("flex flex-col gap-2 sm:flex-row sm:items-center", dismissible ? "sm:justify-between" : "sm:justify-end")}>
+          {dismissible ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-10 text-muted-foreground hover:text-foreground sm:h-9"
+              onClick={() => {
+                onReturnToConnect()
+                skipCommunityOnboarding(communityRuntime)
+              }}
+            >
+              Enter Alook
+            </Button>
+          ) : null}
           <Button
             type="button"
             size="sm"
@@ -225,22 +238,56 @@ function CommunityOnboardingSteps({
   }
 
   if (state.stage === "harness") {
+    if (desktopNative && !remoteSetup) {
+      return (
+        <OnboardingDesktopConnect
+          onChooseAnotherComputer={() => onToggleRemoteSetup(true)}
+          onConnectStart={() => {
+            if (!readCommunityOnboardingState(communityRuntime)) {
+              startCommunityOnboarding(communityRuntime)
+            }
+          }}
+          onConnected={() => {
+            if (!readCommunityOnboardingState(communityRuntime)) {
+              startCommunityOnboarding(communityRuntime)
+            }
+            onToggleRemoteSetup(true)
+          }}
+          onLimitReached={onLimitReached}
+        />
+      )
+    }
     return (
       <OnboardingSelectDialog
         open
         onOpenChange={(open) => { if (!open) skipCommunityOnboarding(communityRuntime) }}
         step={{ current: 1, total: 2 }}
         dismissible
-        title="Which AI agent do you use?"
-        description="Connect an AI agent on your computer so it can chat and work with you in Alook."
+        title="Connect your first computer"
+        description="Pick an AI agent to link your machine and wake your butler."
         options={[...ONBOARDING_HARNESSES]}
         value={harness}
         onValueChange={setHarness}
         advanceOnSelect
         submitLabel="Continue"
         secondaryLabel="On mobile? Explore demo first"
+        secondaryMobileOnly
         onSecondaryAction={onExploreDemo}
+        footerNote={desktopNative ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="-ml-2 h-11 w-fit px-2 text-xs text-muted-foreground hover:text-foreground sm:h-8"
+            onClick={() => onToggleRemoteSetup(false)}
+          >
+            Or connect this computer
+          </Button>
+        ) : undefined}
         onSubmit={(value) => {
+          if (!readCommunityOnboardingState(communityRuntime)) {
+            startCommunityOnboarding(communityRuntime)
+          }
           advanceCommunityOnboarding(communityRuntime, "harness", "machine", { harness: value, setupMode: supportsAgentSetup(value) ? "agent" : "manual" })
         }}
         testId={tid.onboardingHarnessDialog}
@@ -356,44 +403,115 @@ function CommunityOnboardingSteps({
   return null
 }
 
-export function CommunityOnboardingForm() {
+export function CommunityOnboardingForm({
+  dismissible = false,
+  onLimitReached,
+}: {
+  dismissible?: boolean
+  onLimitReached?: () => void
+} = {}) {
   const runtime = useCommunityRuntime()
-  const state = useCommunityOnboarding()
+  const rawState = useCommunityOnboarding()
   const [exploreMode, setExploreMode] = useAtom(useCreateAtom(false))
+  const [remoteSetup, setRemoteSetup] = useAtom(useCreateAtom(false))
+  const state = rawState ?? (dismissible ? null : DEFAULT_HARNESS_STATE)
   if (!state) return null
+  const desktopNative = isTauri() && isDesktop()
   const selected = Boolean(state.harness)
   const agentSetup = supportsAgentSetup(state.harness)
   const mode = state.setupMode === "agent" && agentSetup ? "agent" : "manual"
-  const switching = !exploreMode && selected && ["machine", "model"].includes(state.stage)
-  return <SetupDialog.Root open onOpenChange={(_open, details) => details.cancel()}>
-    <SetupDialog.Portal>
-    <SetupDialog.Backdrop data-slot="onboarding-backdrop" className={`fixed inset-0 z-50 ${appBackdropClassName}`}><AppEdgeFade /></SetupDialog.Backdrop>
-    <div className="app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport pointer-events-none fixed z-50">
-    <SetupDialog.Popup aria-label="Set up Alook" data-testid="onboarding-surface" data-alook="onboarding-surface" className={`pointer-events-auto fixed left-1/2 z-50 flex w-[calc(100%-2rem)] -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-popover text-foreground text-popover-foreground shadow-(--e2) outline-none ${exploreMode ? "top-[max(1rem,6%)] max-h-[calc(100%-max(1rem,6%)-1rem)] max-w-4xl" : "top-[max(1rem,12%)] max-h-[calc(100%-max(1rem,12%)-1rem)] max-w-xl"}`}>
-    <OnboardingSurface>
-      {/* Title, mode switch and close live inside the card, on its top edge (QA #4). */}
-      <header data-slot="onboarding-card-header" className="flex shrink-0 items-center justify-between gap-4 px-4 pt-2 sm:px-6">
-        {selected && !exploreMode ? <Tabs value={mode} onValueChange={(value) => {
-          if (switching && (value === "manual" || (value === "agent" && agentSetup)) && mode !== value) switchCommunityOnboardingSetup(runtime, value)
-        }}>
-          <TabsList aria-label="Setup method" className="scrollbar-none">
-            {(["agent", "manual"] as const).map((value) => <TabsTrigger key={value} value={value} data-testid={`onboarding-mode-${value}`} disabled={!switching || (value === "agent" && !agentSetup)}>{value === "agent" ? "With agent" : "Manual"}</TabsTrigger>)}
-          </TabsList>
-        </Tabs> : <span className="text-sm text-muted-foreground">{exploreMode ? "Interactive preview" : "Set up your first bot"}</span>}
-        <IconButton type="button" variant="ghost" size="icon" tooltip="Exit setup" className="size-11 text-foreground" onClick={() => skipCommunityOnboarding(runtime)}><X aria-hidden className="size-4" /></IconButton>
-      </header>
-      <ScrollArea className="flex min-h-0 flex-1 flex-col" viewportClassName="min-h-0 flex-1">
-        <StepSlide testId="onboarding-step-transition" step={exploreMode ? "explore" : `${state.stage}-${mode}`} order={exploreMode ? 9 : ["harness", "machine", "model", "initializing"].indexOf(state.stage) * 2 + (mode === "manual" ? 1 : 0)}>
-          <CommunityOnboardingSteps
-            exploreMode={exploreMode}
-            onExploreDemo={() => setExploreMode(true)}
-            onReturnToConnect={() => setExploreMode(false)}
-          />
-        </StepSlide>
-      </ScrollArea>
-    </OnboardingSurface>
-    </SetupDialog.Popup>
-    </div>
-    </SetupDialog.Portal>
-  </SetupDialog.Root>
+  const showModeTabs = !exploreMode && selected && ["machine", "model"].includes(state.stage)
+  const showHeader = exploreMode || showModeTabs || dismissible
+  const desktopConnectStep = desktopNative && !remoteSetup && state.stage === "harness" && !exploreMode
+  const stepKey = exploreMode
+    ? "explore"
+    : desktopConnectStep
+      ? "desktop-connect"
+      : `${state.stage}-${mode}`
+  const stepOrder = exploreMode
+    ? 9
+    : desktopConnectStep
+      ? -1
+      : ["harness", "machine", "model", "initializing"].indexOf(state.stage) * 2 + (mode === "manual" ? 1 : 0)
+
+  return (
+    <section
+      aria-label="Set up Alook"
+      data-testid="onboarding-surface"
+      data-alook="onboarding-surface"
+      className={cn(
+        "relative flex w-full min-w-0 flex-col rounded-xl bg-popover text-foreground text-popover-foreground shadow-(--e1) ring-1 ring-border/60 outline-none",
+        exploreMode ? "max-w-4xl" : "max-w-xl",
+      )}
+    >
+      <OnboardingSurface>
+        {showHeader ? (
+          <header
+            data-slot="onboarding-card-header"
+            className={cn(
+              "flex shrink-0 items-center gap-4 px-4 pt-4 sm:px-6 sm:pt-6",
+              showModeTabs || exploreMode ? "justify-between" : "justify-end",
+            )}
+          >
+            {showModeTabs ? (
+              <Tabs
+                value={mode}
+                onValueChange={(value) => {
+                  if ((value === "manual" || (value === "agent" && agentSetup)) && mode !== value) {
+                    switchCommunityOnboardingSetup(runtime, value)
+                  }
+                }}
+              >
+                <TabsList aria-label="Setup method" className="scrollbar-none">
+                  {(["agent", "manual"] as const).map((value) => (
+                    <TabsTrigger
+                      key={value}
+                      value={value}
+                      data-testid={`onboarding-mode-${value}`}
+                      disabled={value === "agent" && !agentSetup}
+                    >
+                      {value === "agent" ? "With agent" : "Manual"}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+            ) : exploreMode ? (
+              <span className="text-sm text-muted-foreground">Interactive preview</span>
+            ) : null}
+            {dismissible ? (
+              <IconButton
+                type="button"
+                variant="ghost"
+                size="icon"
+                tooltip="Exit setup"
+                className="size-11 text-foreground"
+                onClick={() => {
+                  setExploreMode(false)
+                  setRemoteSetup(false)
+                  skipCommunityOnboarding(runtime)
+                }}
+              >
+                <X aria-hidden className="size-4" />
+              </IconButton>
+            ) : null}
+          </header>
+        ) : null}
+        <div className="min-w-0 overflow-hidden rounded-xl">
+          <StepSlide testId="onboarding-step-transition" step={stepKey} order={stepOrder}>
+            <CommunityOnboardingSteps
+              state={state}
+              dismissible={dismissible}
+              desktopNative={desktopNative}
+              remoteSetup={remoteSetup}
+              onToggleRemoteSetup={setRemoteSetup}
+              onLimitReached={onLimitReached}
+              exploreMode={exploreMode}
+              onExploreDemo={() => setExploreMode(true)}
+              onReturnToConnect={() => setExploreMode(false)}
+            />
+          </StepSlide>
+        </div>
+      </OnboardingSurface>
+    </section>
+  )
 }

@@ -53,3 +53,42 @@ it("commits the exact read target and only that viewer's bounded mention clear",
     sqlite.close()
   }
 })
+
+it("allows the work_thread owner to advance last_read_seq and rejects non-owners with opaque 404", async () => {
+  const { db, sqlite } = createCommunitySqliteDb()
+  try {
+    state.db = db
+    sqlite.exec(`
+      INSERT INTO user (id,name,email,discriminator,"avatarVersion","isBot")
+        VALUES ('reader','Reader','reader@example.test','0001',0,0),('other','Other','other@example.test','0002',0,0);
+      INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,creator_id,created_at) VALUES
+        ('wt-owned',NULL,'Owned Work','work_thread','',0,0,2,'reader','2026-09-07T06:00:00Z'),
+        ('wt-other',NULL,'Other Work','work_thread','',0,0,1,'other','2026-09-07T06:00:00Z');
+      INSERT INTO community_message (id,author_id,channel_id,seq,client_nonce,created_at,content,type) VALUES
+        ('wt-u1','reader','wt-owned',1,'user-1','2026-09-07T06:01:00Z','prompt','default'),
+        ('wt-a2','reader','wt-owned',2,'srv:work-turn:t1','2026-09-07T06:02:00Z','reply','default'),
+        ('wt-o1','other','wt-other',1,'srv:work-turn:t2','2026-09-07T06:02:00Z','other reply','default');
+    `)
+
+    // Owner can advance read state on own work_thread
+    const okRes = await PUT(new NextRequest("http://localhost/api/community/channels/wt-owned/read", {
+      method: "PUT",
+      headers: { "x-alook-community-contract": String(BUSINESS_SCHEMA_VERSION), "Content-Type": "application/json" },
+      body: JSON.stringify({ lastReadMessageId: "wt-a2" }),
+    }), { params: { id: "wt-owned" } } as never)
+    expect(okRes.status).toBe(200)
+    expect(await okRes.json()).toMatchObject({ changed: true, targetSeq: 2, revision: 1 })
+    expect(sqlite.prepare("SELECT last_read_message_id, last_read_seq FROM community_read_state WHERE user_id=? AND channel_id=?").get("reader", "wt-owned"))
+      .toMatchObject({ last_read_message_id: "wt-a2", last_read_seq: 2 })
+
+    // Non-owner gets opaque 404
+    const deniedRes = await PUT(new NextRequest("http://localhost/api/community/channels/wt-other/read", {
+      method: "PUT",
+      headers: { "x-alook-community-contract": String(BUSINESS_SCHEMA_VERSION), "Content-Type": "application/json" },
+      body: JSON.stringify({ lastReadMessageId: "wt-o1" }),
+    }), { params: { id: "wt-other" } } as never)
+    expect(deniedRes.status).toBe(404)
+  } finally {
+    sqlite.close()
+  }
+})

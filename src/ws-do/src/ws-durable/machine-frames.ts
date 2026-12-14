@@ -22,73 +22,86 @@ import {
   handleMachineTelemetryFrame,
 } from "./machine-telemetry"
 
+async function getMachineIdentity(
+  context: WsDurableContext,
+): Promise<CommunityMachineIdentity | undefined> {
+  if (context.machineIdentityCache?.value) {
+    return context.machineIdentityCache.value
+  }
+  const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
+  if (identity && context.machineIdentityCache) {
+    context.machineIdentityCache.value = identity
+  }
+  return identity
+}
+
 export async function handleCommunityMachineMessage(
   context: WsDurableContext,
   ws: WebSocket,
   parsed: unknown,
   hooks: MachineRestartHooks,
 ): Promise<void> {
-  const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
+  const identity = await getMachineIdentity(context)
   if (!identity) {
     context.log.warn("community machine message with no cached identity")
     return
   }
 
-  if (await handleMachineHeartbeatAck(context, ws, parsed, identity)) return
-  if (handleDiagnosticCommandAck(context, ws, parsed, identity)) return
+  if (!parsed || typeof parsed !== "object") return
+  const frameType = (parsed as { type?: unknown }).type
+  if (typeof frameType !== "string") return
 
-  // The router is intentionally first-match. Keep identity before every
-  // frame and preserve ack → session error → activity → agent session
-  // → audit → strict ready. A recognized frame is consumed
-  // even when its handler drops it for binding, persistence, or payload state.
-  if (await handleAgentCommandAck(
-    context,
-    parsed,
-    identity,
-    hooks,
-  )) return
-  if (await handleSessionErrorFrame(
-    context,
-    parsed,
-    identity,
-    hooks,
-  )) return
-  if (await handleActivityFrame(
-    context,
-    parsed,
-    identity,
-  )) return
-  if (await handleMachineTelemetryFrame(
-    context,
-    parsed,
-    identity,
-  )) return
-  if (await handleAgentSessionFrame(
-    context,
-    parsed,
-    identity,
-    hooks,
-  )) return
-  if (await handleAuditFrame(
-    context,
-    ws,
-    parsed,
-    identity,
-  )) return
-  if (await handlePiiResultFrame(context, parsed, identity)) return
-  if (await handleImStatusFrame(context, parsed, identity)) return
-  if (await handleRuntimeModelsFrame(context, parsed, identity)) return
-  if (
-    parsed
-    && typeof parsed === "object"
-    && (parsed as { type?: unknown }).type === "runtime_update_status"
-    && await handleRuntimeUpdateStatusFrame(context, parsed, identity)
-  ) return
-  if (await handleWorkUplinkFrame(context, parsed, identity, ws)) return
-  await handleReadyFrame(
-    context,
-    parsed,
-    identity,
-    ws,
-  )
+  switch (frameType) {
+    case "machine_heartbeat_ack":
+      await handleMachineHeartbeatAck(context, ws, parsed, identity)
+      return
+    case "diagnostics_ack":
+      handleDiagnosticCommandAck(context, ws, parsed, identity)
+      return
+    case "agent_wake_ack":
+    case "agent_stopped_ack":
+      await handleAgentCommandAck(context, parsed, identity, hooks)
+      return
+    case "session.error":
+      await handleSessionErrorFrame(context, parsed, identity, hooks)
+      return
+    case "agent_activity":
+      await handleActivityFrame(context, parsed, identity)
+      return
+    case "machine_telemetry":
+      await handleMachineTelemetryFrame(context, parsed, identity)
+      return
+    case "agent_session":
+      await handleAgentSessionFrame(context, parsed, identity, hooks)
+      return
+    case "bot_audit_event":
+      await handleAuditFrame(context, ws, parsed, identity)
+      return
+    case "pii_result":
+      await handlePiiResultFrame(context, parsed, identity)
+      return
+    case "im_status":
+      await handleImStatusFrame(context, parsed, identity)
+      return
+    case "runtime_models":
+      await handleRuntimeModelsFrame(context, parsed, identity)
+      return
+    case "runtime_update_status":
+      await handleRuntimeUpdateStatusFrame(context, parsed, identity)
+      return
+    case "work:session":
+    case "work:stream":
+    case "work:waiting_input":
+    case "work:reconcile":
+    case "work:turn_done":
+    case "work:check_cwd_result":
+    case "work:list_dirs_result":
+      await handleWorkUplinkFrame(context, parsed, identity, ws)
+      return
+    case "ready":
+      await handleReadyFrame(context, parsed, identity, ws)
+      return
+    default:
+      return
+  }
 }

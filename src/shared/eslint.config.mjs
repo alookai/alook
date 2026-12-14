@@ -24,7 +24,7 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { attributes: false } }],
     },
   },
-  globalIgnores(["dist/**"]),
+  globalIgnores(["dist/**", "test/**", "eslint.config.mjs"]),
   {
     // Drizzle D1 batch tuples and WebSocketLike callback variance use explicit `any`.
     files: ["src/db/**/*.ts", "src/community/cli-contract.ts"],

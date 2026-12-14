@@ -244,4 +244,105 @@ describe("ChannelAccessCache TTL and jitter", () => {
     expect(cache.getReadable("u-1", "th-a", baseNow)).toBeUndefined()
     expect(cache.getReadable("u-1", "ch-other", baseNow)).toBeDefined()
   })
+
+  it("caches typing write-scope entries and invalidates on poster/permission/block events", () => {
+    const baseNow = 4_000_000
+    const cache = new ChannelAccessCache({ jitterMs: 0 })
+    cache.setTypingWritable("u-1", { id: "ch-a", serverId: "srv-1", parentChannelId: null, type: "text" }, baseNow)
+    cache.setTypingWritable("u-1", { id: "th-a", serverId: "srv-1", parentChannelId: "ch-a", type: "thread" }, baseNow)
+    cache.setTypingWritable("u-1", { id: "dm-1", serverId: null, parentChannelId: null, type: "dm" }, baseNow)
+
+    expect(cache.getTypingWritable("u-1", "ch-a", baseNow)).toEqual({ serverId: "srv-1", parentChannelId: null, type: "text" })
+    expect(cache.getTypingWritable("u-1", "th-a", baseNow)).toEqual({ serverId: "srv-1", parentChannelId: "ch-a", type: "thread" })
+    expect(cache.getTypingWritable("u-1", "dm-1", baseNow)).toEqual({ serverId: null, parentChannelId: null, type: "dm" })
+
+    cache.invalidateForControlEvent("u-1", {
+      type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
+      serverId: "srv-1",
+      channelId: "ch-a",
+      userId: "u-1",
+      present: false,
+    })
+    expect(cache.getTypingWritable("u-1", "ch-a", baseNow)).toBeUndefined()
+    expect(cache.getTypingWritable("u-1", "th-a", baseNow)).toBeUndefined()
+    expect(cache.getTypingWritable("u-1", "dm-1", baseNow)).toBeDefined()
+
+    cache.invalidateForControlEvent("u-1", {
+      type: WS_EVENTS.FRIEND_BLOCK,
+      userId: "u-1",
+      blockedByViewer: true,
+    })
+    expect(cache.getTypingWritable("u-1", "dm-1", baseNow)).toBeUndefined()
+  })
+
+  it("invalidates server read & typing caches on role demotion and ownership transfer, and enforces short 20s typing TTL (P0-2)", () => {
+    const cache = new ChannelAccessCache({ jitterMs: 0, typingJitterMs: 0 })
+    const baseNow = 10_000
+
+    // Seed both read (`byUser`) and typing (`typingByUser`) caches on srv-1 and srv-2
+    const seed = () => {
+      cache.setReadable("u-1", [
+        { id: "ch-1", serverId: "srv-1", parentChannelId: null },
+        { id: "ch-2", serverId: "srv-2", parentChannelId: null },
+      ], baseNow)
+      cache.setTypingWritable("u-1", { id: "ch-1", serverId: "srv-1", parentChannelId: null, type: "text" }, baseNow)
+      cache.setTypingWritable("u-1", { id: "ch-2", serverId: "srv-2", parentChannelId: null, type: "text" }, baseNow)
+    }
+
+    // 1. Role demotion (matching userId) invalidates srv-1 (read & typing), leaves srv-2 intact
+    seed()
+    cache.invalidateForControlEvent("u-1", {
+      type: WS_EVENTS.MEMBER_UPDATE,
+      serverId: "srv-1",
+      memberId: "m-1",
+      userId: "u-1",
+      changes: { role: "member" },
+    })
+    expect(cache.getReadable("u-1", "ch-1", baseNow)).toBeUndefined()
+    expect(cache.getTypingWritable("u-1", "ch-1", baseNow)).toBeUndefined()
+    expect(cache.getReadable("u-1", "ch-2", baseNow)).toBeDefined()
+    expect(cache.getTypingWritable("u-1", "ch-2", baseNow)).toBeDefined()
+
+    // 2. Role update with omitted userId fails closed and invalidates srv-1; nickname-only update does not invalidate
+    seed()
+    cache.invalidateForControlEvent("u-1", {
+      type: WS_EVENTS.MEMBER_UPDATE,
+      serverId: "srv-1",
+      memberId: "m-1",
+      userId: "u-1",
+      changes: { nickname: "NewNick" },
+    })
+    expect(cache.getTypingWritable("u-1", "ch-1", baseNow)).toBeDefined()
+    cache.invalidateForControlEvent("u-1", {
+      type: WS_EVENTS.MEMBER_UPDATE,
+      serverId: "srv-1",
+      memberId: "m-1",
+      changes: { role: "member" },
+    })
+    expect(cache.getReadable("u-1", "ch-1", baseNow)).toBeUndefined()
+    expect(cache.getTypingWritable("u-1", "ch-1", baseNow)).toBeUndefined()
+
+    // 3. Server ownership transfer invalidates srv-1 (read & typing), name-only update does not
+    seed()
+    cache.invalidateForControlEvent("u-1", {
+      type: WS_EVENTS.SERVER_UPDATE,
+      serverId: "srv-1",
+      changes: { name: "Renamed" },
+    })
+    expect(cache.getTypingWritable("u-1", "ch-1", baseNow)).toBeDefined()
+    cache.invalidateForControlEvent("u-1", {
+      type: WS_EVENTS.SERVER_UPDATE,
+      serverId: "srv-1",
+      changes: { ownerId: "u-2" },
+    })
+    expect(cache.getReadable("u-1", "ch-1", baseNow)).toBeUndefined()
+    expect(cache.getTypingWritable("u-1", "ch-1", baseNow)).toBeUndefined()
+    expect(cache.getTypingWritable("u-1", "ch-2", baseNow)).toBeDefined()
+
+    // 4. Short 20s default typing TTL (while read cache stays 180s)
+    seed()
+    expect(cache.getTypingWritable("u-1", "ch-1", baseNow + 19_999)).toBeDefined()
+    expect(cache.getTypingWritable("u-1", "ch-1", baseNow + 20_000)).toBeUndefined()
+    expect(cache.getReadable("u-1", "ch-1", baseNow + 20_000)).toBeDefined()
+  })
 })

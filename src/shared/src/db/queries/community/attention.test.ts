@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   listUnreadForumOpeners: vi.fn(),
   listThreadOpenersByChildIds: vi.fn(),
   loadUserNotificationSettingLookup: vi.fn(),
+  listAttentionWorkThreadsForOwner: vi.fn(),
 }))
 
 vi.mock("./channel", () => ({
@@ -55,6 +56,13 @@ vi.mock("./mention", () => ({
   listUnreadMentions: mocks.listUnreadMentions,
 }))
 vi.mock("./server", () => ({ getServersByIds: mocks.getServersByIds }))
+vi.mock("./work-thread-attention", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./work-thread-attention")>()
+  return {
+    ...actual,
+    listAttentionWorkThreadsForOwner: mocks.listAttentionWorkThreadsForOwner,
+  }
+})
 
 import { DEFAULT_ATTENTION_ITEM_LIMIT, getAccountAttentionProjection } from "./attention"
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../../community/decision-card"
@@ -89,6 +97,7 @@ beforeEach(() => {
   mocks.listEligibleUnreadGroupDms.mockResolvedValue([])
   mocks.listEligibleUnreadGroupDmThreads.mockResolvedValue([])
   mocks.loadUserNotificationSettingLookup.mockResolvedValue({ byChannelId: new Map(), byServerId: new Map() })
+  mocks.listAttentionWorkThreadsForOwner.mockResolvedValue([])
 })
 
 describe("getAccountAttentionProjection", () => {

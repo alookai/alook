@@ -17,6 +17,9 @@ async function assertNoSurfaceOverflow(page: Page, stage: string) {
     if (!surface) return ["missing onboarding-surface"]
     const surfaceRect = surface.getBoundingClientRect()
     const issues: string[] = []
+    if (document.querySelector('[data-slot="onboarding-backdrop"]')) {
+      issues.push("unexpected blocking onboarding-backdrop")
+    }
     const viewport = surface.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
     if (viewport && viewport.scrollWidth > viewport.clientWidth + 1) {
       issues.push(`scroll-area-viewport horizontal overflow: scrollWidth=${viewport.scrollWidth} > clientWidth=${viewport.clientWidth}`)

@@ -18,7 +18,6 @@ function render(node: React.ReactNode) {
 const mocks = vi.hoisted(() => ({
   pathname: "/c/me/machines",
   selectedHarness: "codex",
-  complete: vi.fn(),
   capture: vi.fn(async () => {}),
   enter: vi.fn(),
   navigate: vi.fn(),
@@ -46,7 +45,6 @@ vi.mock("@/lib/community-onboarding", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/community-onboarding")>()
   return {
     ...actual,
-    completeCommunityOnboarding: (...args: Parameters<typeof actual.completeCommunityOnboarding>) => { mocks.complete(...args); return actual.completeCommunityOnboarding(...args) },
     recoverCommunityOnboardingHarness: (...args: Parameters<typeof actual.recoverCommunityOnboardingHarness>) => { mocks.recoverHarness(...args); return actual.recoverCommunityOnboardingHarness(...args) },
   }
 })
@@ -81,18 +79,37 @@ vi.mock("./onboarding-agent-dialog", () => ({
     createElement("button", { onClick: onExit }, "Exit agent")),
 }))
 vi.mock("./onboarding-select-dialog", () => ({
-  OnboardingSelectDialog: ({ value, onValueChange, onSubmit, advanceOnSelect, secondaryLabel, onSecondaryAction }: {
+  OnboardingSelectDialog: ({ title, value, onValueChange, onSubmit, advanceOnSelect, secondaryLabel, onSecondaryAction, footerNote }: {
+    title?: string
     advanceOnSelect?: boolean
     value: string
     onValueChange: (value: string) => void
     onSubmit: (value: string) => void
     secondaryLabel?: string
     onSecondaryAction?: () => void
-  }) => createElement("div", {}, createElement("button", {
+    footerNote?: React.ReactNode
+  }) => createElement("div", {}, title ? createElement("h2", {}, title) : null, createElement("button", {
     "data-testid": "select-harness",
     "data-value": value,
     onClick: () => { onValueChange(mocks.selectedHarness); if (advanceOnSelect) onSubmit(mocks.selectedHarness) },
-  }), secondaryLabel && onSecondaryAction ? createElement("button", { onClick: onSecondaryAction }, secondaryLabel) : null, advanceOnSelect ? null : createElement("button", { onClick: () => onSubmit("developer") }, "Finish setup")),
+  }), secondaryLabel && onSecondaryAction ? createElement("button", { onClick: onSecondaryAction }, secondaryLabel) : null, advanceOnSelect ? null : createElement("button", { onClick: () => onSubmit("developer") }, "Finish setup"), footerNote ?? null),
+}))
+vi.mock("./onboarding-desktop-connect", () => ({
+  OnboardingDesktopConnect: ({
+    onChooseAnotherComputer,
+    onConnectStart,
+    onConnected,
+  }: {
+    onChooseAnotherComputer: () => void
+    onConnectStart?: () => void
+    onConnected?: (machine: { id: string; hostname: string }) => void
+  }) => createElement("div", { "data-testid": "onboarding-desktop-connect" },
+    createElement("button", {
+      "data-testid": "machine-pair-desktop-connect",
+      onClick: () => onConnectStart?.(),
+    }, "Connect this computer"),
+    createElement("button", { onClick: () => onConnected?.({ id: "machine-1", hostname: "Studio Mac" }) }, "Simulate desktop connected"),
+    createElement("button", { onClick: onChooseAnotherComputer }, "Or connect another computer")),
 }))
 vi.mock("@/hooks/community/use-machines", () => ({ useMachines: () => ({ machines: [] }) }))
 vi.mock("../bots/model-field", () => ({ ModelField: ({ value, onChange }: { value: string | null; onChange: (value: string | null) => void }) => createElement("input", { "aria-label": "Model", value: value ?? "", onChange: (event: React.ChangeEvent<HTMLInputElement>) => onChange(event.target.value || null) }) }))
@@ -121,7 +138,6 @@ describe("CommunityOnboardingForm room navigation", () => {
     }
     mocks.enter.mockReset()
     mocks.capture.mockReset().mockResolvedValue(undefined)
-    mocks.complete.mockClear()
     mocks.navigate.mockClear()
     mocks.navigatePath.mockClear()
     mocks.apiFetch.mockReset().mockResolvedValue({ conversation: { id: "dm-butler" } })
@@ -143,10 +159,13 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(owner.runtime.ui.get().onboardingState).toMatchObject({ stage: "initializing" })
   })
 
-  it.each(["harness", "machine"])("ignores outside clicks and Escape during %s until Exit setup is clicked", async (stage) => {
+  it.each(["harness", "machine"])("renders in-place without a blocking backdrop during %s and exits cleanly via Exit setup when dismissible", async (stage) => {
     mocks.state = { status: "active", stage, ...(stage === "machine" ? { harness: "codex", setupMode: "manual" } : {}) }
-    render(createElement(CommunityOnboardingForm))
+    render(createElement(CommunityOnboardingForm, { dismissible: true }))
     const surface = screen.getByTestId("onboarding-surface")
+    expect(document.querySelector('[data-slot="onboarding-backdrop"]')).toBeNull()
+    expect(surface.className).not.toContain("fixed")
+    expect(surface.className).not.toContain("inset-0")
     await act(async () => {})
     fireEvent.mouseDown(document.body)
     fireEvent.mouseUp(document.body)
@@ -164,7 +183,7 @@ describe("CommunityOnboardingForm room navigation", () => {
   it("defaults to Agent Setup and supports Manual and exit without creating a butler", async () => {
     mocks.state = { status: "active", stage: "harness" }
     render(createElement(CommunityOnboardingForm))
-    expect(screen.getByText("Set up your first bot")).toBeInTheDocument()
+    expect(screen.getByText("Connect your first computer")).toBeInTheDocument()
     fireEvent.click(screen.getByTestId("select-harness"))
     expect(screen.getByText("Agent Setup")).toBeInTheDocument()
     expect(mocks.initialize).not.toHaveBeenCalled()
@@ -173,6 +192,77 @@ describe("CommunityOnboardingForm room navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Exit manual" }))
     expect(owner.runtime.ui.get().onboardingState).toBeNull()
     expect(mocks.initialize).not.toHaveBeenCalled()
+  })
+
+  it("renders Step 1 in-place when idle onboarding state is non-dismissible and starts lazily on selection", () => {
+    mocks.state = null as unknown as Record<string, unknown>
+    render(createElement(CommunityOnboardingForm))
+    expect(owner.runtime.ui.get().onboardingState).toBeNull()
+    expect(screen.getByTestId("onboarding-surface")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Exit setup" })).toBeNull()
+    fireEvent.click(screen.getByTestId("select-harness"))
+    expect(owner.runtime.ui.get().onboardingState).toMatchObject({
+      status: "active",
+      stage: "machine",
+      harness: "codex",
+      setupMode: "agent",
+    })
+    expect(screen.getByText("Agent Setup")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Exit setup" })).toBeNull()
+  })
+
+  it("surfaces 1-click Connect this computer on Tauri desktop with a toggle for another computer and advances when the desktop machine connects", () => {
+    Object.defineProperty(window, "__TAURI__", { configurable: true, value: {} })
+    try {
+      mocks.state = { status: "active", stage: "harness" }
+      render(createElement(CommunityOnboardingForm))
+      expect(screen.getByTestId("onboarding-desktop-connect")).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Connect this computer" })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole("button", { name: "Or connect another computer" }))
+      expect(screen.getByTestId("select-harness")).toBeInTheDocument()
+      fireEvent.click(screen.getByRole("button", { name: "Or connect this computer" }))
+      expect(screen.getByTestId("onboarding-desktop-connect")).toBeInTheDocument()
+      fireEvent.click(screen.getByRole("button", { name: "Simulate desktop connected" }))
+      expect(screen.queryByTestId("onboarding-desktop-connect")).not.toBeInTheDocument()
+      expect(screen.getByTestId("select-harness")).toBeInTheDocument()
+    } finally {
+      Reflect.deleteProperty(window, "__TAURI__")
+    }
+  })
+
+  it("activates onboarding on Tauri 1-click connect when onboardingState is null so 0 -> 1 keeps setup mounted and advances into agent setup", () => {
+    Object.defineProperty(window, "__TAURI__", { configurable: true, value: {} })
+    try {
+      mocks.state = null as unknown as Record<string, unknown>
+      const view = render(createElement(CommunityOnboardingForm, { dismissible: false }))
+      expect(owner.runtime.ui.get().onboardingState).toBeNull()
+      expect(screen.getByTestId("onboarding-desktop-connect")).toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId("machine-pair-desktop-connect"))
+      expect(owner.runtime.ui.get().onboardingState).toEqual({
+        status: "active",
+        stage: "harness",
+      })
+
+      view.rerender(createElement(CommunityOnboardingForm, { dismissible: true }))
+      expect(screen.getByTestId("onboarding-surface")).toBeInTheDocument()
+      expect(screen.getByTestId("onboarding-desktop-connect")).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole("button", { name: "Simulate desktop connected" }))
+      expect(screen.queryByTestId("onboarding-desktop-connect")).not.toBeInTheDocument()
+      expect(screen.getByTestId("select-harness")).toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId("select-harness"))
+      expect(owner.runtime.ui.get().onboardingState).toMatchObject({
+        status: "active",
+        stage: "machine",
+        harness: "codex",
+        setupMode: "agent",
+      })
+      expect(screen.getByText("Agent Setup")).toBeInTheDocument()
+    } finally {
+      Reflect.deleteProperty(window, "__TAURI__")
+    }
   })
 
   it("allows the same agent to be selected again after returning", () => {
@@ -188,7 +278,7 @@ describe("CommunityOnboardingForm room navigation", () => {
 
   it.each(["machine", "model"])("keeps outer mode controls available from manual %s", (stage) => {
     mocks.state = { status: "active", stage, harness: "opencode", setupMode: "manual", machineId: "machine-1" }
-    render(createElement(CommunityOnboardingForm))
+    render(createElement(CommunityOnboardingForm, { dismissible: true }))
     const agent = screen.getByTestId("onboarding-mode-agent")
     expect(agent).toBeEnabled()
     fireEvent.click(agent)
@@ -213,11 +303,11 @@ describe("CommunityOnboardingForm room navigation", () => {
 
     await waitFor(() => expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/dm-butler"))
     expect(mocks.capture).toHaveBeenCalledWith({ event: "onboarding_enter_clicked", serverId: "dm-butler", setupMode: "manual", harness: "codex" })
-    expect(mocks.complete).not.toHaveBeenCalled()
+    expect(owner.runtime.ui.get().onboardingState).toMatchObject({ stage: "initializing" })
 
     mocks.pathname = "/c/me/dm-butler"
     rendered.rerender(createElement(CommunityOnboardingForm))
-    expect(mocks.complete).toHaveBeenCalledTimes(1)
+    expect(owner.runtime.ui.get().onboardingState).toBeNull()
     expect(mocks.capture).toHaveBeenCalledWith({ event: "community_onboarding_completed", setupMode: "manual", harness: "codex" })
     rendered.rerender(createElement(CommunityOnboardingForm))
     expect(mocks.capture.mock.calls.filter(([input]) => input.event === "community_onboarding_completed")).toHaveLength(1)
@@ -234,7 +324,7 @@ describe("CommunityOnboardingForm room navigation", () => {
     await waitFor(() => expect(screen.getByTestId("onboarding-status-dialog")).toHaveAttribute("data-status", "success"))
     await waitFor(() => expect(mocks.capture).toHaveBeenCalledWith({ event: "onboarding_enter_clicked", serverId: "dm-butler", setupMode: "manual", harness: "codex" }))
     expect(mocks.navigatePath).not.toHaveBeenCalled()
-    expect(mocks.complete).not.toHaveBeenCalled()
+    expect(owner.runtime.ui.get().onboardingState).toMatchObject({ stage: "initializing" })
   })
 
   it("clears the local harness choice when recovering from the machine limit", async () => {
@@ -374,11 +464,24 @@ describe("CommunityOnboardingForm room navigation", () => {
     const resolvedProd = new URL(iframeSrc!, "https://alook.ai")
     expect(contract.onboardingDemo.allowedProduction).toContain(resolvedProd.href)
     expect(isNativeAllowedAppPath(resolvedProd.pathname)).toBe(true)
-    expect(screen.getByRole("button", { name: "Enter Alook" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Enter Alook" })).toBeNull()
 
     fireEvent.click(screen.getByRole("button", { name: "Connect my computer" }))
     expect(screen.queryByTestId("onboarding-explore-preview")).not.toBeInTheDocument()
     expect(screen.getByTestId("select-harness")).toBeInTheDocument()
+  })
+
+  it("shows Enter Alook in Explore demo when dismissible and exits onboarding on click", () => {
+    mocks.state = { status: "active", stage: "harness" }
+    render(createElement(CommunityOnboardingForm, { dismissible: true }))
+
+    fireEvent.click(screen.getByRole("button", { name: "On mobile? Explore demo first" }))
+    const enterButton = screen.getByRole("button", { name: "Enter Alook" })
+    expect(enterButton).toBeInTheDocument()
+
+    fireEvent.click(enterButton)
+    expect(owner.runtime.ui.get().onboardingState).toBeNull()
+    expect(screen.queryByTestId("onboarding-surface")).toBeNull()
   })
 
 })

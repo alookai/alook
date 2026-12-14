@@ -50,6 +50,18 @@ async function authorizeTypingSender(
   channelId: string,
   options: { label: string; routePrefix: string; checkThreadParticipant: boolean },
 ): Promise<boolean> {
+  const cached = context.channelAccessCache.getTypingWritable(senderUserId, channelId)
+  if (cached) {
+    if (!options.checkThreadParticipant || cached.type !== "thread") {
+      return true
+    }
+    const db = createPrimaryDb(context.env.DB)
+    return withD1Retry(
+      () => queries.communityThread.isThreadParticipant(db, channelId, senderUserId),
+      { route: `${options.routePrefix}-participation` },
+    )
+  }
+
   const db = createPrimaryDb(context.env.DB)
   const membership = await withD1Retry(
     () => queries.communityChannel.getChannelForMember(db, channelId, senderUserId),
@@ -74,10 +86,19 @@ async function authorizeTypingSender(
       { route: `${options.routePrefix}-participation` },
     )
   ) return false
-  return withD1Retry(
+  const canCommunicate = await withD1Retry(
     () => canCommunicateInTypingScope(db, membership.type, channelId, senderUserId),
     { route: `${options.routePrefix}-communication` },
   )
+  if (canCommunicate && !visibilityIsDmParticipant(membership.type)) {
+    context.channelAccessCache.setTypingWritable(senderUserId, {
+      id: channelId,
+      serverId: membership.serverId ?? null,
+      parentChannelId: "parentChannelId" in membership ? (membership.parentChannelId ?? null) : null,
+      type: membership.type,
+    })
+  }
+  return canCommunicate
 }
 
 async function serializeTypingFanOut(

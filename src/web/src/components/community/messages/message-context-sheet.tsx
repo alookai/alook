@@ -14,13 +14,9 @@ import { useCommunityRouter } from "@/contexts/community/module-route"
 import { toast } from "sonner"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { CommunityMessageResourcesSchema, CommunityResourceProfileSchema, communityMessageProfileIds, deriveThreadName } from "@alook/shared"
-import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { MessageRow } from "./message-row"
-
-const MessageShareDialog = createPreloadableLazy(
-  () => import("../shell/shell-overlays-bundle").then((m) => m.MessageShareDialog),
-).Component
+import { MessageShareDialog } from "./message-share-dialog"
 import { ChannelIcon } from "../channels/channel-icon"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toastApiError } from "@/lib/api/client"

@@ -14,7 +14,7 @@ import { pruneChannelRefPointersAgainstDb } from "@/lib/community/messages/chann
 import { clearTypingIndicator } from "@/lib/community/messages/typing"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { channelMembershipKey, serverMembershipKey, communityCollectionSchemas, type CommunityCollectionRows, type ChannelRow, type MessageRow, type ProfileRow, type ServerMembershipRow } from "./schema"
-import { communityRowData, writeCommunityCollectionRows, writeCommunityCollectionChanges, readCommunityCollectionRow, withCommunityCollectionWrites, afterCommunityCollectionWrites, parseCommunityCollectionRows } from "./write"
+import { writeCommunityCollectionRows, writeCommunityCollectionChanges, readCommunityCollectionRow, readCommunityCollectionRows, withCommunityCollectionWrites, afterCommunityCollectionWrites, parseCommunityCollectionRows } from "./write"
 import { canonicalChannelMessages } from "./resources"
 import type { CommunityRestoredCollections } from "@/lib/query-persister"
 import { directoryWindowComplete, directoryWindowProfileIds, projectDirectoryWindow, readLiveDirectoryWindow } from "@/lib/community/directory-window-persistence"
@@ -291,13 +291,7 @@ function collectionSchema<N extends CollectionName>(name: N) {
 }
 
 export function collectionRows<N extends CollectionName>(registry: CommunityDbRegistry, name: N): CommunityCollectionRows[N][] {
-  const schema = collectionSchema(name)
-  const values = registry.queryClient.getQueryData<unknown[]>(communityKeys.communityDbCollection(registry.scopeId, name))
-    ?? Array.from<unknown>(registry.collections[name].values())
-  return values.flatMap((row) => {
-    const parsed = schema.safeParse(communityRowData(row))
-    return parsed.success ? [parsed.data] : []
-  })
+  return readCommunityCollectionRows(registry, name)
 }
 
 function collectionKey<N extends CollectionName>(registry: CommunityDbRegistry, name: N) {

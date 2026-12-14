@@ -513,7 +513,7 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
       }),
     };
   };
-  const humanRevision = authorIsHuman
+  const humanRevision = authorIsHuman && !data.skipAuthorWatermark
     ? db
         .insert(communityReadStateRevision)
         .values({ userId: data.authorId, revision: 1 })
@@ -549,7 +549,7 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
     .slice(participantStart, participantStart + participantStatements.length)
     .flatMap((rows: Array<{ userId: string }>) => rows.map((row) => row.userId));
   const createdThread = data.forumThread ? { id: data.forumThread.id, name: data.forumThread.name, createdAt: now } : undefined;
-  if (!authorIsHuman) {
+  if (!humanRevision) {
     const results = (await db.batch(baseStatements as any)) as any[];
     const authorProfile = authorProfileIndex >= 0
       ? parseAuthorProfile(results[authorProfileIndex] as AuthorProfileRow[] | undefined)

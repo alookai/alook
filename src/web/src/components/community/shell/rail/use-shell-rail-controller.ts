@@ -33,6 +33,7 @@ import type { CommunityNavigationController } from "../use-community-navigation-
 import type { QueryClient } from "@tanstack/react-query"
 import { useHomeRailAttentionProjection } from "@/lib/community-db/home-rail-projection"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { useWorkbenchRailBadge } from "@/lib/community-db/work-thread-attention"
 
 import { communityServerLandingHref, useCommunityRailHrefs } from "./use-community-rail-hrefs"
 
@@ -70,6 +71,7 @@ export function useShellRailController({
   const serversQuery = useServers()
   const foldersQuery = useFolders()
   const homeAttention = useHomeRailAttentionProjection()
+  const workbenchBadge = useWorkbenchRailBadge()
   const servers = serversQuery.servers
   const folders = foldersQuery.folders
   const hasLiveServers = servers.length > 0 || serversQuery.data !== undefined || !accountId
@@ -244,6 +246,8 @@ export function useShellRailController({
       activeServerId: projectedActiveServerId,
       serversLoading,
       view: projectedView,
+      workbenchUnreadCount: workbenchBadge.unreadCount,
+      workbenchNeedsInputCount: workbenchBadge.needsInputCount,
       onHome,
       onThreads,
       onServerNavigate,

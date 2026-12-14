@@ -304,7 +304,7 @@ export function publishCommunityResourceBundle(queryClient: QueryClient, resourc
 export function ingestCommunityResources(registry: CommunityDbRegistry, input: CommunityResourceBundle) {
   const resources = CommunityResourceBundleSchema.parse(input)
   if (resources.viewerId !== registry.accountId) throw new Error("Attention account mismatch")
-  validateCommunityMessagePublication(registry, resources.messages, resources.profiles)
+  validateCommunityMessagePublication(registry, resources.messages, resources.profiles, { alreadyValidated: true })
   for (const server of resources.servers) registry.runtime.ws.actions.grantServerAccess(server.id)
   for (const channel of resources.channels) registry.runtime.ws.actions.rememberChannelAccess(channel.serverId, channel.id, channel.parentChannelId ?? undefined)
   upsertRows(
@@ -323,7 +323,20 @@ export function ingestCommunityResources(registry: CommunityDbRegistry, input: C
     ...(resources.dmPeers ?? []).map(row => canonicalChannelMembershipRow(row.channelId, row.userId, "access", { source: "added" })),
   ])
   void writeCanonicalProfilePatches(registry, resources.profiles.map(row => communityUserProfilePatch(row.id, row)))
-  for (const channel of resources.channels) ingestMessages(registry, channel.id, resources.messages.filter(row => row.channelId === channel.id), resources.profiles)
+  if (resources.messages.length > 0) {
+    const messagesByChannel = new Map<string, typeof resources.messages>()
+    for (const row of resources.messages) {
+      let bucket = messagesByChannel.get(row.channelId)
+      if (!bucket) { bucket = []; messagesByChannel.set(row.channelId, bucket) }
+      bucket.push(row)
+    }
+    for (const channel of resources.channels) {
+      const channelMessages = messagesByChannel.get(channel.id)
+      if (channelMessages?.length) {
+        ingestMessages(registry, channel.id, channelMessages, resources.profiles, { alreadyValidated: true })
+      }
+    }
+  }
 }
 
 export function publishCommunityMembersSnapshot(queryClient: QueryClient, serverId: string, members: readonly { id: string; userId: string; role: string }[], proof: CommunityFreshQueryProof) {

@@ -189,7 +189,7 @@ describe("local canonical checks", () => {
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
         ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
-        ["pnpm", "--dir", "src/daemon", "exec", "vitest", "run", "src/drivers/system-prompt.test.ts"],
+        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", siblingTest],
       ])
       expect(fastCmds.some((cmd) => cmd.includes("run-unit-tests.mjs") || cmd.includes("knip") || cmd.includes("typegrep:agent-driver"))).toBe(false)
 
@@ -200,8 +200,21 @@ describe("local canonical checks", () => {
       ])
 
       expect(colocatedTestCommands([{ status: "M", path: ciScriptTest }], { root: fixture.root })).toEqual([
-        ["pnpm", "exec", "vitest", "run", "--project", "ci-scripts", ciScriptTest],
+        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", ciScriptTest],
       ])
+
+      const e2eSpec = "src/web/src/test/e2e-ui/53-mobile-inbox-deck-and-navigation.spec.ts"
+      const domTest = "src/web/src/components/community/work/work-thread-view.dom.test.tsx"
+      mkdirSync(dirname(join(fixture.root, e2eSpec)), { recursive: true })
+      mkdirSync(dirname(join(fixture.root, domTest)), { recursive: true })
+      writeFileSync(join(fixture.root, e2eSpec), "export {}\n")
+      writeFileSync(join(fixture.root, domTest), "export {}\n")
+      expect(colocatedTestCommands([{ status: "M", path: e2eSpec }], { root: fixture.root })).toEqual([])
+      expect(colocatedTestCommands([{ status: "M", path: domTest }], { root: fixture.root })).toEqual([
+        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", domTest],
+      ])
+      rmSync(join(fixture.root, e2eSpec), { force: true })
+      rmSync(join(fixture.root, domTest), { force: true })
 
       const fullFastCmds = localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
         fast: true,
@@ -209,7 +222,7 @@ describe("local canonical checks", () => {
         root: fixture.root,
       })
       expect(fullFastCmds).toEqual([
-        ["pnpm", "exec", "vitest", "run", "--project", "ci-scripts", ciScriptTest],
+        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", ciScriptTest],
       ])
 
       const tsconfigFastCmds = localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
@@ -237,7 +250,7 @@ describe("local canonical checks", () => {
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
         ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
-        ["pnpm", "--dir", "src/daemon", "exec", "vitest", "run", "src/drivers/system-prompt.test.ts"],
+        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", siblingTest],
       ])
     } finally {
       rmSync(fixture.root, { recursive: true, force: true })

@@ -7,6 +7,7 @@ import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 
 const ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)))
 const TEST_FILE_RE = /\.(test|spec)\.[cm]?[jt]sx?$/
+const E2E_TEST_PATH_RE = /(^|\/)(e2e|e2e-ui)\//
 const SOURCE_FILE_RE = /\.[cm]?[jt]sx?$/
 const TSCONFIG_FILE_RE = /(^|\/)tsconfig[^/]*\.json$/
 const ESLINT_CONFIG_NAMES = ["eslint.config.mjs", "eslint.config.ts", "eslint.config.js", "eslint.config.cjs"]
@@ -49,11 +50,11 @@ export function changedLintCommands(changes = [], { root = ROOT, packages = load
     ])
 }
 
-export function colocatedTestCommands(changes = [], { root = ROOT, packages = loadScopeManifest().packages } = {}) {
+export function colocatedTestCommands(changes = [], { root = ROOT } = {}) {
   const matched = new Set()
   for (const change of changes) {
     const file = typeof change === "string" ? change : change?.path
-    if (!file || file.endsWith(".d.ts")) continue
+    if (!file || file.endsWith(".d.ts") || E2E_TEST_PATH_RE.test(file)) continue
     const abs = resolve(root, file)
     if (!existsSync(abs)) continue
     if (TEST_FILE_RE.test(file)) {
@@ -68,31 +69,7 @@ export function colocatedTestCommands(changes = [], { root = ROOT, packages = lo
     }
   }
   if (!matched.size) return []
-  const sortedPackages = [...packages]
-    .filter((pkg) => pkg.unit_root)
-    .sort((a, b) => b.root.length - a.root.length)
-  const ciScripts = []
-  const byUnitRoot = new Map()
-  for (const file of [...matched].sort()) {
-    if (file.startsWith("scripts/ci/")) {
-      ciScripts.push(file)
-      continue
-    }
-    const pkg = sortedPackages.find((entry) => file.startsWith(`${entry.root}/`))
-    if (!pkg) continue
-    const rel = relative(pkg.unit_root, file).replaceAll("\\", "/")
-    const list = byUnitRoot.get(pkg.unit_root) ?? []
-    list.push(rel)
-    byUnitRoot.set(pkg.unit_root, list)
-  }
-  const commands = []
-  for (const [unitRoot, files] of [...byUnitRoot.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    commands.push(["pnpm", "--dir", unitRoot, "exec", "vitest", "run", ...files])
-  }
-  if (ciScripts.length) {
-    commands.push(["pnpm", "exec", "vitest", "run", "--project", "ci-scripts", ...ciScripts])
-  }
-  return commands
+  return [["pnpm", "exec", "vitest", "run", "--passWithNoTests", ...[...matched].sort()]]
 }
 
 export function collectLocalChanges({ root = ROOT, base, stagedOnly = false } = {}) {

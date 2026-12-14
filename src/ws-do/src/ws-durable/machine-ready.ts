@@ -91,6 +91,7 @@ async function recoverClosedReady(
     })
     if (!hasLiveMachineSocket(context, identity.userId, identity.machineId)) {
       await context.ctx.storage.put(IDENTITY_KEY, identity)
+      if (context.machineIdentityCache) context.machineIdentityCache.value = identity
       await context.ctx.storage.setAlarm(Date.now() + COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS)
     }
     await scheduleHeartbeatAlarm(context)
@@ -118,16 +119,15 @@ async function summaryWithOverlay(
  * Every write-side failure is classified and swallowed so the live socket
  * remains available for the next heartbeat.
  */
+const HostReadyBaseSchema = HostReadyMessageSchema.omit({ providerQuotas: true }).loose()
+
 export async function handleReadyFrame(
   context: WsDurableContext,
   parsed: unknown,
   identity: CommunityMachineIdentity,
   ws: WebSocket,
 ): Promise<boolean> {
-  const readyParse = HostReadyMessageSchema
-    .omit({ providerQuotas: true })
-    .loose()
-    .safeParse(parsed)
+  const readyParse = HostReadyBaseSchema.safeParse(parsed)
   if (!readyParse.success) return false
   const ready = readyParse.data
   const raw = parsed as Record<string, unknown>

@@ -610,7 +610,7 @@ async function resolveAgentDeliverableChannelsByPolicy(
     const allIds: string[] = [];
     const mentionsIds: string[] = [];
     for (const ch of typeRows) {
-      if (narrowSet.has(ch.id) && !notifiedChannelIds.has(ch.id)) continue;
+      if (ch.type === "work_thread" || (narrowSet.has(ch.id) && !notifiedChannelIds.has(ch.id))) continue;
       const level = resolveEffectiveNotificationLevel(settings, ch);
       if (level === "all") allIds.push(ch.id);
       else if (level === "mentions") mentionsIds.push(ch.id);

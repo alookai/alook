@@ -3,7 +3,7 @@ import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { isFailedMessageRepair, reconcileConversationLanding } from "@/lib/community/messages/message-reconcile"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { hashKey, notifyManager, queryOptions, type InfiniteData, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
-import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, type CommunityConversationEntryRead, type CommunityReadStateResource, type CommunityMessageResources } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, hasWorkTurnEmbed, type CommunityConversationEntryRead, type CommunityReadStateResource, type CommunityMessageResources } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { communityRequestOptions } from "../account-cache-lifecycle"
@@ -285,7 +285,7 @@ export type LocalConversationNewBoundary = {
   tailComplete: boolean
 }
 
-type ContiguousTailRow = { id: string; seq: number; authorId: string }
+type ContiguousTailRow = { id: string; seq: number; authorId: string; embeds?: readonly unknown[] }
 
 function computeContiguousWindowTail(
   registry: NonNullable<ReturnType<typeof getCommunityDbRegistry>>,
@@ -305,7 +305,7 @@ function computeContiguousWindowTail(
     if (knownIds?.has(id)) return []
     const row = messages.get(id)
     return row && row.channelId === target.channelId && Number.isSafeInteger(row.seq) && row.seq > windowMaxSeq
-      ? [{ id: row.id, seq: row.seq, authorId: row.authorId }]
+      ? [{ id: row.id, seq: row.seq, authorId: row.authorId, embeds: row.embeds }]
       : []
   }).sort((left, right) => left.seq - right.seq)
   let contiguousSeq = windowMaxSeq
@@ -355,7 +355,7 @@ export function deriveLocalConversationNewBoundary(
       const row = messages.get(ref.id)
       if (!row || row.channelId !== target.channelId || !Number.isSafeInteger(row.seq) || row.seq < 0
         || (ref.seq !== undefined && row.seq !== ref.seq)) return
-      byId.set(row.id, { id: row.id, seq: row.seq, authorId: row.authorId })
+      byId.set(row.id, { id: row.id, seq: row.seq, authorId: row.authorId, embeds: row.embeds })
     }
   }
   const windowRows = [...byId.values()].sort((left, right) => left.seq - right.seq)
@@ -367,7 +367,9 @@ export function deriveLocalConversationNewBoundary(
   const contiguousSeq = tail.latestSeq
   const contiguousRows = tail.contiguousLiveRows.length > 0 ? [...windowRows, ...tail.contiguousLiveRows] : windowRows
   if (afterSeq > contiguousSeq) return
-  const firstPeer = contiguousRows.find(row => row.seq > afterSeq && row.authorId && row.authorId !== viewerId)
+  const firstPeer = channel.type === "work_thread"
+    ? contiguousRows.find(row => row.seq > afterSeq && hasWorkTurnEmbed(row.embeds))
+    : contiguousRows.find(row => row.seq > afterSeq && row.authorId && row.authorId !== viewerId)
   const repairTarget = client.getQueryData<number>([...windowKey, "reconcile-target"]) ?? 0
   const tailComplete = !tail.liveGap
     && repairTarget <= contiguousSeq

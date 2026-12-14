@@ -1,15 +1,18 @@
 import { z } from "zod"
 import { CommunityResourceBundleSchema, CommunityServerResourceSchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema, CommunityResourceProfileSchema } from "./resources"
+import { WorkThreadStatusSchema } from "./work-threads"
 
 const id = z.string().min(1)
 
 export const AttentionScopeSchema = z.strictObject({
   scopeId: id,
   channelId: id,
+  kind: z.literal("work_thread").optional(),
   serverId: id.nullable().optional(),
   parentChannelId: id.nullable().optional(),
   ordinaryUnread: z.boolean(),
   passiveUnread: z.boolean().optional(),
+  needsInput: z.boolean().optional(),
   lastUnreadSeq: z.number().int().nonnegative(),
   unreadCount: z.number().int().nonnegative().optional(),
   lastAttentionSeq: z.number().int().nonnegative().nullable().optional(),
@@ -95,6 +98,25 @@ export const AttentionIncludedGroupDmSchema = z.strictObject({
   lastUnreadSeq: z.number().int().nonnegative(),
 })
 
+export const AttentionIncludedWorkThreadPendingInputSchema = z.strictObject({
+  requestId: z.string().min(1).max(128),
+  turnId: z.string().min(1).max(128),
+  kind: z.enum(["approval", "question", "plan"]),
+  title: z.string().min(1).max(200),
+})
+
+export const AttentionIncludedWorkThreadSchema = z.strictObject({
+  channelId: id,
+  projectId: id.nullable(),
+  machineId: id.nullable(),
+  title: z.string(),
+  status: WorkThreadStatusSchema,
+  lastMessageAt: z.string().nullable(),
+  lastUnreadSeq: z.number().int().nonnegative(),
+  unreadCount: z.number().int().nonnegative(),
+  pendingInput: AttentionIncludedWorkThreadPendingInputSchema.nullable(),
+})
+
 export const AttentionIncludedProfileSchema = z.strictObject({
   userId: CommunityResourceProfileSchema.shape.id,
   ...CommunityResourceProfileSchema.pick({ name: true, discriminator: true, avatar: true, avatarVersion: true }).shape,
@@ -111,6 +133,7 @@ export const AttentionIncludedSchema = z.strictObject({
   channels: z.array(AttentionIncludedChannelSchema),
   dms: z.array(AttentionIncludedDmSchema),
   groupDms: z.array(AttentionIncludedGroupDmSchema).optional(),
+  workThreads: z.array(AttentionIncludedWorkThreadSchema).optional(),
   profiles: z.array(AttentionIncludedProfileSchema),
   messages: z.array(AttentionIncludedMessageSchema),
 })
@@ -129,24 +152,35 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
 }).superRefine((snapshot, ctx) => {
   const resources = snapshot.resources
   const groupDms = snapshot.included.groupDms ?? []
-  if (snapshot.included.servers.some(summary => !resources.servers.some(row => row.id === summary.id))
-    || [...snapshot.included.channels, ...snapshot.included.dms, ...groupDms].some(summary => !resources.channels.some(row => row.id === summary.id))
-    || snapshot.included.profiles.some(summary => !resources.profiles.some(row => row.id === summary.userId))
-    || snapshot.included.messages.some(summary => !resources.messages.some(row => row.id === summary.id && row.channelId === summary.channelId))
-    || resources.memberships.some(row => row.userId !== resources.viewerId || row.relation !== "access" || !resources.channels.some(channel => channel.id === row.channelId))
-    || resources.serverMemberships.some(row => row.userId !== resources.viewerId || !resources.servers.some(server => server.id === row.serverId))) ctx.addIssue({ code: "custom", message: "Attention resource closure mismatch" })
-  const scopeIds = new Set<string>()
+  const workThreads = snapshot.included.workThreads ?? []
+  const resourceServerIds = new Set(resources.servers.map((row) => row.id))
+  const resourceChannelIds = new Set(resources.channels.map((row) => row.id))
+  const resourceWorkThreadChannelIds = new Set(
+    resources.channels.filter((row) => row.type === "work_thread").map((row) => row.id),
+  )
+  const resourceProfileIds = new Set(resources.profiles.map((row) => row.id))
+  const resourceMessageChannelById = new Map(resources.messages.map((row) => [row.id, row.channelId]))
+  if (snapshot.included.servers.some(summary => !resourceServerIds.has(summary.id))
+    || [...snapshot.included.channels, ...snapshot.included.dms, ...groupDms].some(summary => !resourceChannelIds.has(summary.id))
+    || workThreads.some(summary => !resourceWorkThreadChannelIds.has(summary.channelId))
+    || snapshot.included.profiles.some(summary => !resourceProfileIds.has(summary.userId))
+    || snapshot.included.messages.some(summary => resourceMessageChannelById.get(summary.id) !== summary.channelId)
+    || resources.memberships.some(row => row.userId !== resources.viewerId || row.relation !== "access" || !resourceChannelIds.has(row.channelId))
+    || resources.serverMemberships.some(row => row.userId !== resources.viewerId || !resourceServerIds.has(row.serverId))) ctx.addIssue({ code: "custom", message: "Attention resource closure mismatch" })
+  const scopeById = new Map<string, AttentionScope>()
   for (const scope of snapshot.scopes) {
-    if (scopeIds.has(scope.scopeId)) {
+    if (scopeById.has(scope.scopeId)) {
       ctx.addIssue({ code: "custom", message: `duplicate attention scope: ${scope.scopeId}` })
+    } else {
+      scopeById.set(scope.scopeId, scope)
     }
-    scopeIds.add(scope.scopeId)
   }
   const itemIds = new Set<string>()
   const serverById = new Map(snapshot.included.servers.map((server) => [server.id, server]))
   const channelById = new Map(snapshot.included.channels.map((channel) => [channel.id, channel]))
   const dmById = new Map(snapshot.included.dms.map((dm) => [dm.id, dm]))
   const groupDmById = new Map(groupDms.map((group) => [group.id, group]))
+  const workThreadById = new Map(workThreads.map((thread) => [thread.channelId, thread]))
   const profileById = new Map(snapshot.included.profiles.map((profile) => [profile.userId, profile]))
   const messageById = new Map(snapshot.included.messages.map((message) => [message.id, message]))
   const rejectDuplicates = (values: string[], kind: string) => {
@@ -160,6 +194,7 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
   rejectDuplicates(snapshot.included.channels.map((channel) => channel.id), "channel")
   rejectDuplicates(snapshot.included.dms.map((dm) => dm.id), "dm")
   rejectDuplicates(groupDms.map((group) => group.id), "group_dm")
+  rejectDuplicates(workThreads.map((thread) => thread.channelId), "work_thread")
   rejectDuplicates(snapshot.included.profiles.map((profile) => profile.userId), "profile")
   rejectDuplicates(snapshot.included.messages.map((message) => message.id), "message")
   for (const group of groupDms) {
@@ -170,6 +205,11 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
       ctx.addIssue({ code: "custom", message: `included group DM references missing preview profile: ${group.id}` })
     }
   }
+  for (const thread of workThreads) {
+    if (dmById.has(thread.channelId) || groupDmById.has(thread.channelId) || channelById.has(thread.channelId)) {
+      ctx.addIssue({ code: "custom", message: `duplicate included work thread channel: ${thread.channelId}` })
+    }
+  }
   for (const channel of snapshot.included.channels) {
     if (channel.serverId === null) {
       if (channel.type !== "thread" || !channel.parentChannelId || !groupDmById.has(channel.parentChannelId)) {
@@ -178,6 +218,21 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
     }
   }
   for (const scope of snapshot.scopes) {
+    if (scope.kind === "work_thread") {
+      const workThread = workThreadById.get(scope.channelId)
+      if (
+        scope.serverId != null
+        || scope.parentChannelId != null
+        || !workThread
+        || (scope.needsInput === true && workThread.status !== "waiting_input")
+      ) {
+        ctx.addIssue({ code: "custom", message: `attention scope references missing work thread owner: ${scope.scopeId}` })
+      }
+      continue
+    }
+    if (scope.needsInput) {
+      ctx.addIssue({ code: "custom", message: `non-work-thread attention scope cannot set needsInput: ${scope.scopeId}` })
+    }
     if (scope.serverId) {
       const channel = channelById.get(scope.channelId)
       if (!serverById.has(scope.serverId) || !channel || channel.serverId !== scope.serverId) {
@@ -244,7 +299,7 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
       ctx.addIssue({ code: "custom", message: `duplicate attention item: ${item.id}` })
     }
     itemIds.add(item.id)
-    if (item.kind !== "question" && item.scopeId && !scopeIds.has(item.scopeId)) {
+    if (item.kind !== "question" && item.scopeId && !scopeById.has(item.scopeId)) {
       ctx.addIssue({ code: "custom", message: `attention item references missing scope: ${item.scopeId}` })
     }
     if (item.kind === "friend_request") {
@@ -285,9 +340,7 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
       }
       continue
     }
-    const scope = item.scopeId
-      ? snapshot.scopes.find((candidate) => candidate.scopeId === item.scopeId)
-      : undefined
+    const scope = item.scopeId ? scopeById.get(item.scopeId) : undefined
     const message = item.messageId ? messageById.get(item.messageId) : undefined
     if (!scope || !message) {
       ctx.addIssue({ code: "custom", message: `attention item references missing message: ${item.id}` })
@@ -322,5 +375,7 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
 
 export type AttentionScope = z.infer<typeof AttentionScopeSchema>
 export type AttentionItem = z.infer<typeof AttentionItemSchema>
+export type AttentionIncludedWorkThreadPendingInput = z.infer<typeof AttentionIncludedWorkThreadPendingInputSchema>
+export type AttentionIncludedWorkThread = z.infer<typeof AttentionIncludedWorkThreadSchema>
 export type AccountAttentionProjection = z.infer<typeof AccountAttentionProjectionSchema>
 export type AccountAttentionSnapshot = z.infer<typeof AccountAttentionSnapshotSchema>

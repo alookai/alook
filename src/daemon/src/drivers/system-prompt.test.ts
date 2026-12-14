@@ -126,4 +126,17 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).not.toContain("commit -h");
     expect(mainRendered).not.toContain("$ALOOK_CLI commit");
   });
+
+  it("instructs local clones to gather Alook and memory context proactively and states no 1 KiB body cap in /.local/clones", () => {
+    const mainRendered = buildCliSystemPrompt(baseConfig);
+    expect(mainRendered).toContain("no 1 KiB body cap");
+    const cloneRendered = buildCliSystemPrompt(baseConfig, {
+      clone: { cloneHandle: "Nova#7392#0261", parentHandle: "Nova#7392", purpose: "Investigate issue" },
+    });
+    expect(cloneRendered).toContain("no 1 KiB body cap");
+    expect(cloneRendered).toContain("channel history --around");
+    expect(cloneRendered).toContain("message mark list");
+    expect(cloneRendered).toContain(".context_timeline/");
+    expect(cloneRendered).toContain("clone list");
+  });
 });

@@ -929,4 +929,125 @@ describe("Hono /api/work/* routes", () => {
       )
     }
   })
+
+  it("emits non-passive community:unread.bump on archive, unarchive, delete, local respond, and offline waiting_input stop", async () => {
+    // 1. PATCH title only -> does NOT emit UNREAD_BUMP
+    mocks.updateWorkThreadMeta.mockResolvedValueOnce({ ok: true, thread: { ...sampleThread, title: "Renamed" }, runtimeChanged: false })
+    const titleRes = await app.request(
+      "https://alook.ai/api/work/threads/wt-1",
+      {
+        method: "PATCH",
+        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Renamed" }),
+      },
+      testEnv,
+    )
+    expect(titleRes.status).toBe(200)
+    expect(mocks.broadcastToUserSafe).not.toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+      expect.objectContaining({ type: WS_EVENTS.UNREAD_BUMP }),
+    )
+
+    // 2. PATCH archived: true -> emits non-passive UNREAD_BUMP
+    mocks.broadcastToUserSafe.mockClear()
+    mocks.updateWorkThreadMeta.mockResolvedValueOnce({
+      ok: true,
+      thread: { ...sampleThread, archivedAt: "2026-01-01T00:00:00.000Z" },
+      runtimeChanged: false,
+    })
+    const archiveRes = await app.request(
+      "https://alook.ai/api/work/threads/wt-1",
+      {
+        method: "PATCH",
+        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ archived: true }),
+      },
+      testEnv,
+    )
+    expect(archiveRes.status).toBe(200)
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+      { type: WS_EVENTS.UNREAD_BUMP, userId: "owner-1", channelId: "wt-1" },
+    )
+
+    // 3. DELETE thread -> emits non-passive UNREAD_BUMP
+    mocks.broadcastToUserSafe.mockClear()
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(sampleThread)
+    mocks.deleteChannelWithMedia.mockResolvedValueOnce({ deleted: true, readStateRevisions: [] })
+    const deleteRes = await app.request(
+      "https://alook.ai/api/work/threads/wt-1",
+      { method: "DELETE", headers: AUTH_HEADERS },
+      testEnv,
+    )
+    expect(deleteRes.status).toBe(204)
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+      { type: WS_EVENTS.UNREAD_BUMP, userId: "owner-1", channelId: "wt-1" },
+    )
+
+    // 4. POST /respond with localDispatched: true -> emits non-passive UNREAD_BUMP
+    mocks.broadcastToUserSafe.mockClear()
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({
+      ...sampleThread,
+      status: "waiting_input" as const,
+      activeTurnId: "turn-w1",
+    })
+    mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({
+      ...sampleThread,
+      status: "running" as const,
+      activeTurnId: "turn-w1",
+    })
+    const localRespondRes = await app.request(
+      "https://alook.ai/api/work/threads/wt-1/respond",
+      {
+        method: "POST",
+        headers: {
+          ...AUTH_HEADERS,
+          "Content-Type": "application/json",
+          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
+        },
+        body: JSON.stringify({
+          requestId: "req-1",
+          turnId: "turn-w1",
+          decision: "allow",
+          localDispatched: true,
+        }),
+      },
+      testEnv,
+    )
+    expect(localRespondRes.status).toBe(200)
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+      { type: WS_EVENTS.UNREAD_BUMP, userId: "owner-1", channelId: "wt-1" },
+    )
+
+    // 5. POST /stop on offline waiting_input thread -> emits non-passive UNREAD_BUMP
+    mocks.broadcastToUserSafe.mockClear()
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({
+      ...sampleThread,
+      status: "waiting_input" as const,
+      activeTurnId: "turn-w2",
+    })
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 0, unsupported: 0 } })
+    mocks.failWorkTurn.mockResolvedValueOnce({
+      ...sampleThread,
+      status: "failed" as const,
+      activeTurnId: null,
+    })
+    const offlineStopRes = await app.request(
+      "https://alook.ai/api/work/threads/wt-1/stop",
+      { method: "POST", headers: AUTH_HEADERS },
+      testEnv,
+    )
+    expect(offlineStopRes.status).toBe(200)
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+      { type: WS_EVENTS.UNREAD_BUMP, userId: "owner-1", channelId: "wt-1" },
+    )
+  })
 })

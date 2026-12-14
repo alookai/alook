@@ -12,7 +12,7 @@ import { FriendApprovalPayloadSchema } from "./friend-approval"
 import { BotCreationPayloadSchema } from "./bot-creation"
 import { ServerSetupPayloadSchema } from "./server-setup"
 import { BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
-import { CommunityServerResourceSchema, CommunityCategoryResourceSchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, CommunityMemberRelationSchema, CommunityResourceProfileSchema } from "./resources"
+import { CommunityServerResourceSchema, CommunityCategoryResourceSchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, CommunityMemberRelationSchema, CommunityResourceProfileSchema, validateMessageProfileGraph } from "./resources"
 import { WorkStreamPatchSchema, WorkThreadSummarySchema } from "./work-threads"
 
 export { FriendApprovalPayloadSchema } from "./friend-approval"
@@ -34,8 +34,7 @@ const communityMessageCreateSchema = z.strictObject({
   if (event.relatedMessages?.some(message => message.channelId !== event.channelId || message.id !== event.message.replyToId)) ctx.addIssue({ code: "custom", path: ["relatedMessages"], message: "Reply resource scope mismatch" })
   const messages = [event.message, ...(event.relatedMessages ?? [])]
   if (new Set(messages.map(message => message.id)).size !== messages.length) ctx.addIssue({ code: "custom", path: ["relatedMessages"], message: "Duplicated message resource" })
-  const graph = CommunityMessageResourcesSchema.safeParse({ messages, profiles: event.profiles })
-  if (!graph.success) for (const issue of graph.error.issues) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
+  validateMessageProfileGraph(messages, event.profiles, ctx)
 })
 
 const communityMessageUpdatedSchema = z.strictObject({

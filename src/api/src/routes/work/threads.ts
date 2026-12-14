@@ -131,11 +131,19 @@ export const workThreadsRoutes = new Hono<AppEnv>()
     }
 
     const summary = queries.communityWorkThread.toWorkThreadSummary(updated)
-    await broadcastToUserSafe(makeFanoutDeps(c, db), userId, {
+    const fanoutDeps = makeFanoutDeps(c, db)
+    await broadcastToUserSafe(fanoutDeps, userId, {
       type: WS_EVENTS.WORK_THREAD_UPDATED,
       channelId: summary.channelId,
       thread: summary,
     })
+    if (parsed.data.archived !== undefined) {
+      await broadcastToUserSafe(fanoutDeps, userId, {
+        type: WS_EVENTS.UNREAD_BUMP,
+        userId,
+        channelId: summary.channelId,
+      })
+    }
     return c.json({ thread: summary }, 200)
   })
   .delete("/:id", requireHumanAuth(), async (c) => {
@@ -164,6 +172,11 @@ export const workThreadsRoutes = new Hono<AppEnv>()
         channelId,
         thread: null,
         deleted: true,
+      }),
+      broadcastToUserSafe(fanoutDeps, userId, {
+        type: WS_EVENTS.UNREAD_BUMP,
+        userId,
+        channelId,
       }),
     ])
     return new Response(null, { status: 204 })
@@ -255,7 +268,8 @@ export const workThreadsRoutes = new Hono<AppEnv>()
           ...(parsed.data.approved !== undefined ? { approved: parsed.data.approved } : {}),
           skipDaemonForward: true,
         })
-        await broadcastToUserSafe(makeFanoutDeps(c, db), userId, {
+        const fanoutDeps = makeFanoutDeps(c, db)
+        await broadcastToUserSafe(fanoutDeps, userId, {
           type: WS_EVENTS.WORK_THREAD_UPDATED,
           channelId,
           thread: {
@@ -263,6 +277,11 @@ export const workThreadsRoutes = new Hono<AppEnv>()
             pendingInput: null,
             sessionPhase: "running",
           },
+        })
+        await broadcastToUserSafe(fanoutDeps, userId, {
+          type: WS_EVENTS.UNREAD_BUMP,
+          userId,
+          channelId,
         })
         return c.json({ ok: true, localDispatched: true }, 200)
       }
@@ -303,11 +322,19 @@ export const workThreadsRoutes = new Hono<AppEnv>()
         error: "Stopped",
       })
       if (failed) {
-        await broadcastToUserSafe(makeFanoutDeps(c, db), userId, {
+        const fanoutDeps = makeFanoutDeps(c, db)
+        await broadcastToUserSafe(fanoutDeps, userId, {
           type: WS_EVENTS.WORK_THREAD_UPDATED,
           channelId,
           thread: queries.communityWorkThread.toWorkThreadSummary(failed),
         })
+        if (thread.status === "waiting_input") {
+          await broadcastToUserSafe(fanoutDeps, userId, {
+            type: WS_EVENTS.UNREAD_BUMP,
+            userId,
+            channelId,
+          })
+        }
       }
       return c.json(
         {
@@ -331,11 +358,19 @@ export const workThreadsRoutes = new Hono<AppEnv>()
         error: "Stopped while machine offline",
       })
       if (failed) {
-        await broadcastToUserSafe(makeFanoutDeps(c, db), userId, {
+        const fanoutDeps = makeFanoutDeps(c, db)
+        await broadcastToUserSafe(fanoutDeps, userId, {
           type: WS_EVENTS.WORK_THREAD_UPDATED,
           channelId,
           thread: queries.communityWorkThread.toWorkThreadSummary(failed),
         })
+        if (thread.status === "waiting_input") {
+          await broadcastToUserSafe(fanoutDeps, userId, {
+            type: WS_EVENTS.UNREAD_BUMP,
+            userId,
+            channelId,
+          })
+        }
       }
       return c.json(
         {

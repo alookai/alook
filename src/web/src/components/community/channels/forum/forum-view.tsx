@@ -7,8 +7,6 @@ import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
-import { SkeletonGroup } from "@/components/ui/skeleton-group"
-import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { CreateForumThread, type NewForumThread } from "./create-forum-thread"
 import type { ComposerProps } from "../../messages/composer/composer"
 import { PostTagDialog } from "./post-tag-dialog"
@@ -20,20 +18,23 @@ import type { CommunityProfile, Member } from "@/lib/community/models/people"
 import { tagColorClassName, tagColorStyle } from "@/lib/community/channels/tag-color"
 import { cn } from "@/lib/utils"
 import { FORUM_ARCHIVE_TAG, getClientPlatform } from "@alook/shared"
-import { FORUM_LIST_SPACING_CLASS, ForumPostList, ForumPostListItem } from "./forum-post-list"
+import { ForumPostList } from "./forum-post-list"
+import {
+  FORUM_CONTROLS_CLASS,
+  FORUM_SEARCH_FIELD_CLASS,
+  FORUM_TAG_RAIL_WRAP_CLASS,
+  FORUM_TOOLBAR_CLASS,
+  FORUM_TOOLBAR_CONTAINER_CLASS,
+  ForumListSkeleton,
+} from "./forum-view-skeleton"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
 import { useHorizontalOverflowRail } from "@/components/layout/horizontal-overflow-rail"
 
-const FORUM_TOOLBAR_CONTAINER_CLASS = "@container/forum-toolbar min-w-0 shrink-0 overflow-hidden border-b border-border"
-const FORUM_TOOLBAR_CLASS = "flex min-w-0 flex-col gap-2 px-4 py-2 @min-[560px]/forum-toolbar:flex-row @min-[560px]/forum-toolbar:items-center"
-const FORUM_TAG_RAIL_WRAP_CLASS = "relative order-2 -mx-4 min-w-0 overflow-x-clip @min-[560px]/forum-toolbar:order-1 @min-[560px]/forum-toolbar:mx-0 @min-[560px]/forum-toolbar:flex-1"
-const FORUM_CONTROLS_CLASS = "order-1 flex w-full min-w-0 items-center gap-1.5 @min-[560px]/forum-toolbar:order-2 @min-[560px]/forum-toolbar:w-auto @min-[560px]/forum-toolbar:shrink-0"
-const FORUM_SEARCH_FIELD_CLASS = "relative min-w-0 flex-1 @min-[560px]/forum-toolbar:w-36 @min-[560px]/forum-toolbar:flex-none @min-[768px]/forum-toolbar:w-44"
+export { ForumPostSkeleton, ForumViewSkeleton } from "./forum-view-skeleton"
 
 const POST_ACTION_CLASS = "grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
-const POST_ROW_CLASS = "px-4 py-0"
 
 export function toggleForumArchivedStatus(tags: string[]): string[] {
   const ordinaryTags = tags.filter((tag) => tag !== FORUM_ARCHIVE_TAG)
@@ -452,82 +453,6 @@ export function ForumView({
           onConfirm={() => { const post = deletingFor; setDeletingFor(null); onDeletePost?.(post) }}
         />
       )}
-    </>
-  )
-}
-
-export function ForumPostSkeleton({ postId }: { postId?: string }) {
-  return (
-    <SkeletonGroup
-      data-slot="community-forum-post-skeleton"
-      data-testid={postId === undefined ? undefined : tid.forumThreadCard(postId)}
-      role="status"
-      aria-busy="true"
-      aria-label="Loading post"
-      className={cn("flex flex-col", POST_ROW_CLASS)}
-    >
-      <div className="flex min-h-8 items-center"><Skeleton className="h-4 w-2/3 rounded" /></div>
-      <div className="mb-2 space-y-2">
-        <Skeleton className="h-3 w-full rounded" />
-        <Skeleton className="h-3 w-4/5 rounded" />
-      </div>
-      <div className="flex items-center gap-2">
-        <Skeleton className="size-5 rounded-full" />
-        <Skeleton className="h-3 w-28 rounded" />
-        <Skeleton className="ml-auto h-3 w-10 rounded" />
-      </div>
-    </SkeletonGroup>
-  )
-}
-
-function ForumListSkeleton() {
-  return (
-    <div className="flex flex-col">
-      {Array.from({ length: 3 }).map((_, i) => <ForumPostListItem key={i} first={i === 0}><ForumPostSkeleton /></ForumPostListItem>)}
-    </div>
-  )
-}
-
-// Full-body loading placeholder for the forum route — the filter bar + card
-// list mirror <ForumView>'s outer frame so the header + filter bar don't shift
-// when the real posts arrive. Used while the channel is still hydrating (i.e.
-// before ForumView itself mounts).
-export function ForumViewSkeleton() {
-  return (
-    <>
-      <SkeletonGroup
-        data-testid={tid.forumFilterBar}
-        className={FORUM_TOOLBAR_CONTAINER_CLASS}
-      >
-        <div className={FORUM_TOOLBAR_CLASS}>
-          <div className={FORUM_TAG_RAIL_WRAP_CLASS}>
-            <div
-              aria-hidden
-              className="pointer-events-none flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain scroll-fade-x scroll-fade-4 scroll-px-4 px-4 thin-scrollbar scrollbar-none"
-            >
-              <Skeleton className="h-7 w-10 shrink-0 rounded-lg" />
-              <Skeleton className="h-7 w-16 shrink-0 rounded-lg" />
-              <Skeleton className="h-7 w-14 shrink-0 rounded-lg" />
-              <Skeleton className="h-7 w-20 shrink-0 rounded-lg" />
-            </div>
-          </div>
-          <div className={FORUM_CONTROLS_CLASS}>
-            <Skeleton className={cn(FORUM_SEARCH_FIELD_CLASS, "h-8 rounded-md")} />
-            <Skeleton className="h-8 w-25 shrink-0 rounded-md" />
-          </div>
-        </div>
-      </SkeletonGroup>
-      <ScrollAreaRoot className="relative flex min-h-0 flex-1 flex-col">
-        <ScrollAreaViewport
-          render={<main />}
-          className={`min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 ${FORUM_LIST_SPACING_CLASS}`}
-        >
-          <ScrollAreaContent>
-            <ForumListSkeleton />
-          </ScrollAreaContent>
-        </ScrollAreaViewport>
-        <ScrollBar orientation="vertical" />
-      </ScrollAreaRoot>
     </>
   )
 }

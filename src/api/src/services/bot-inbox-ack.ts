@@ -157,7 +157,41 @@ export async function applyBotAckCursors(
   }
   const channelResolutionByKey = new Map<string, ChannelAuthResolution>()
 
-  await runWithConcurrency([...uniqueTargets.entries()], ACK_CONCURRENCY, async ([key, target]) => {
+  const canBatchDb = typeof (db as unknown as { select?: unknown })?.select === "function"
+  const idTargets: Array<[string, { channel: string; channelId: string }]> = []
+  const refTargets: Array<[string, { channel: string; channelId?: string }]> = []
+  for (const [key, target] of uniqueTargets.entries()) {
+    if (target.channelId) idTargets.push([key, { channel: target.channel, channelId: target.channelId }])
+    else refTargets.push([key, target])
+  }
+
+  let unresolvedIdTargets: Array<[string, { channel: string; channelId?: string }]> = idTargets
+  if (canBatchDb && idTargets.length > 1) {
+    try {
+      const uniqueIds = idTargets.map(([, target]) => target.channelId)
+      const readableRows = await withD1Retry(
+        () => queries.communityChannel.listReadableMessageChannelsForUser(db, botUserId, uniqueIds),
+        { route: "community/users/me/inbox/ack:auth-batch" },
+      )
+      const readableIds = new Set(readableRows.map((row) => row.id))
+      const remaining: Array<[string, { channel: string; channelId?: string }]> = []
+      for (const [key, target] of idTargets) {
+        if (readableIds.has(target.channelId)) {
+          channelResolutionByKey.set(key, { ok: true, channelId: target.channelId })
+        } else {
+          // Denied targets fall through to resolveTargetAuth -> requireMessageSurfaceAccess
+          // to preserve exact 404/403 existence-hiding and blocked-DM error parity.
+          remaining.push([key, target])
+        }
+      }
+      unresolvedIdTargets = remaining
+    } catch (err) {
+      if (!isolateTransientErrors) throw err
+    }
+  }
+
+  const serialAuthTargets = [...unresolvedIdTargets, ...refTargets]
+  await runWithConcurrency(serialAuthTargets, ACK_CONCURRENCY, async ([key, target]) => {
     channelResolutionByKey.set(
       key,
       await resolveTargetAuth(db, botUserId, target, isolateTransientErrors),
@@ -170,6 +204,7 @@ export async function applyBotAckCursors(
     Array<{ index: number; channel: string; seq: number }>
   >()
 
+  let authorizedCursorCount = 0
   for (let index = 0; index < cursors.length; index += 1) {
     const cursor = cursors[index]!
     const resolution = channelResolutionByKey.get(resolutionKeyFor(cursor))!
@@ -180,37 +215,99 @@ export async function applyBotAckCursors(
     const group = cursorsByChannelId.get(resolution.channelId) ?? []
     group.push({ index, channel: cursor.channel, seq: cursor.seq })
     cursorsByChannelId.set(resolution.channelId, group)
+    authorizedCursorCount += 1
   }
 
-  await runWithConcurrency(
-    [...cursorsByChannelId.entries()],
-    ACK_CONCURRENCY,
-    async ([channelId, group]) => {
-      const scopeTarget = { channelId }
-      for (const entry of group) {
-        try {
-          const bumped = await withD1Retry(
-            () => queries.communityReadState.bumpReadCursor(db, botUserId, scopeTarget, entry.seq),
-            { route: "community/users/me/inbox/ack:bump" },
-          )
-          outcomes[entry.index] = bumped
-            ? { ok: true, channel: entry.channel, channelId, seq: entry.seq }
-            : failOutcome(
+  let batchedBumpDone = false
+  if (canBatchDb && authorizedCursorCount > 1) {
+    try {
+      const pairs: Array<{ channelId: string; seq: number }> = []
+      for (const [channelId, group] of cursorsByChannelId.entries()) {
+        for (const entry of group) pairs.push({ channelId, seq: entry.seq })
+      }
+      const foundRows = await withD1Retry(
+        () => queries.communityReadState.listMessagesByChannelAndSeqPairs(db, pairs),
+        { route: "community/users/me/inbox/ack:lookup-batch" },
+      )
+      const foundByKey = new Map(
+        foundRows.map((row) => [`${row.channelId}\0${row.seq}`, row] as const),
+      )
+      const maxMessageByChannel = new Map<
+        string,
+        { id: string; channelId: string; createdAt: string; seq: number }
+      >()
+      const pendingOutcomes: Array<{ index: number; outcome: AckCursorOutcome }> = []
+      for (const [channelId, group] of cursorsByChannelId.entries()) {
+        for (const entry of group) {
+          const found = foundByKey.get(`${channelId}\0${entry.seq}`)
+          if (!found) {
+            pendingOutcomes.push({
+              index: entry.index,
+              outcome: failOutcome(
                 { ...entry, channelId },
                 "no_such_seq",
                 `no message with seq #${entry.seq} in ${entry.channel}`,
-              )
-        } catch (err) {
-          if (!isolateTransientErrors) throw err
-          outcomes[entry.index] = failOutcome(
-            { ...entry, channelId },
-            "transient_error",
-            err instanceof Error ? err.message : String(err),
-          )
+              ),
+            })
+            continue
+          }
+          pendingOutcomes.push({
+            index: entry.index,
+            outcome: { ok: true, channel: entry.channel, channelId, seq: entry.seq },
+          })
+          const prev = maxMessageByChannel.get(channelId)
+          if (!prev || found.seq > prev.seq) maxMessageByChannel.set(channelId, found)
         }
       }
-    },
-  )
+      if (maxMessageByChannel.size > 0) {
+        await withD1Retry(
+          () =>
+            queries.communityReadState.bumpReadCursorsBatch(
+              db,
+              botUserId,
+              [...maxMessageByChannel.values()],
+            ),
+          { route: "community/users/me/inbox/ack:bump-batch" },
+        )
+      }
+      for (const item of pendingOutcomes) outcomes[item.index] = item.outcome
+      batchedBumpDone = true
+    } catch (err) {
+      if (!isolateTransientErrors) throw err
+    }
+  }
+
+  if (!batchedBumpDone) {
+    await runWithConcurrency(
+      [...cursorsByChannelId.entries()],
+      ACK_CONCURRENCY,
+      async ([channelId, group]) => {
+        const scopeTarget = { channelId }
+        for (const entry of group) {
+          try {
+            const bumped = await withD1Retry(
+              () => queries.communityReadState.bumpReadCursor(db, botUserId, scopeTarget, entry.seq),
+              { route: "community/users/me/inbox/ack:bump" },
+            )
+            outcomes[entry.index] = bumped
+              ? { ok: true, channel: entry.channel, channelId, seq: entry.seq }
+              : failOutcome(
+                  { ...entry, channelId },
+                  "no_such_seq",
+                  `no message with seq #${entry.seq} in ${entry.channel}`,
+                )
+          } catch (err) {
+            if (!isolateTransientErrors) throw err
+            outcomes[entry.index] = failOutcome(
+              { ...entry, channelId },
+              "transient_error",
+              err instanceof Error ? err.message : String(err),
+            )
+          }
+        }
+      },
+    )
+  }
 
   const applied: CommunityAgentCursor[] = []
   const failed: InboxAckFailure[] = []

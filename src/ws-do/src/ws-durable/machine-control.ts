@@ -364,6 +364,7 @@ export async function acceptCommunityMachineWebSocket(
     credentialHash: auth.credentialHash,
   }
   await context.ctx.storage.put(IDENTITY_KEY, identity)
+  if (context.machineIdentityCache) context.machineIdentityCache.value = identity
   await context.ctx.storage.put<CommunityMachineHandle>(HANDLE_KEY, {
     userId: auth.userId,
     machineId: auth.machineId,
@@ -393,6 +394,7 @@ async function forceCloseCommunityMachine(
     await clearWorkStateOnMachineOffline(context, identity)
   }
   await context.ctx.storage.delete(IDENTITY_KEY)
+  if (context.machineIdentityCache) context.machineIdentityCache.value = undefined
   await context.ctx.storage.delete(HANDLE_KEY)
   const hadError = (await context.ctx.storage.get(RUNTIME_ERROR_KEY)) !== undefined
   await context.ctx.storage.delete(RUNTIME_ERROR_KEY)

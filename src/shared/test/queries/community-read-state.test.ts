@@ -407,8 +407,10 @@ describe("markAllServerChannelsRead", () => {
     const db = makeMassMarkDbMock(13);
     const dmModule = await import("../../src/db/queries/community/dm");
     const groupDmModule = await import("../../src/db/queries/community/group-dm");
+    const wtAttentionModule = await import("../../src/db/queries/community/work-thread-attention");
     const dmSpy = vi.spyOn(dmModule, "listDMs").mockResolvedValue([]);
     const groupSpy = vi.spyOn(groupDmModule, "listGroupDmChannelIdsForUser").mockResolvedValue([]);
+    const wtSpy = vi.spyOn(wtAttentionModule, "listActiveWorkThreadChannelIdsForOwner").mockResolvedValue([]);
 
     await expect(readStateQueries.markAllDmsRead(db, "u_1")).resolves.toEqual({
       count: 0,
@@ -417,6 +419,7 @@ describe("markAllServerChannelsRead", () => {
     });
     dmSpy.mockRestore();
     groupSpy.mockRestore();
+    wtSpy.mockRestore();
   });
 
   it("includes group_dm channels and participating group_dm side threads in markAllDmsRead", async () => {
@@ -425,8 +428,10 @@ describe("markAllServerChannelsRead", () => {
     const groupDmModule = await import("../../src/db/queries/community/group-dm");
     const threadModule = await import("../../src/db/queries/community/thread");
     const messageModule = await import("../../src/db/queries/community/message");
+    const wtAttentionModule = await import("../../src/db/queries/community/work-thread-attention");
     const dmSpy = vi.spyOn(dmModule, "listDMs").mockResolvedValue([]);
     const groupSpy = vi.spyOn(groupDmModule, "listGroupDmChannelIdsForUser").mockResolvedValue(["grp12345"]);
+    const wtSpy = vi.spyOn(wtAttentionModule, "listActiveWorkThreadChannelIdsForOwner").mockResolvedValue([]);
     const threadSpy = vi
       .spyOn(threadModule, "listParticipatingThreadIdsByParentIds")
       .mockResolvedValue(["grp_thread_1"]);
@@ -444,6 +449,7 @@ describe("markAllServerChannelsRead", () => {
     expect(latestSpy).toHaveBeenCalledWith(db, ["grp12345", "grp_thread_1"]);
     dmSpy.mockRestore();
     groupSpy.mockRestore();
+    wtSpy.mockRestore();
     threadSpy.mockRestore();
     latestSpy.mockRestore();
   });
@@ -531,6 +537,72 @@ describe("markAllServerChannelsRead", () => {
         mode: "delta",
         readStates: [],
       });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("batches channel/seq message pair lookups with index SEARCH and upserts monotone read cursors", async () => {
+    const { sqlite, db } = createMigratedDb();
+    try {
+      const botId = "u_bot_batch";
+      await db.insert(user).values({
+        id: botId,
+        name: "Bot",
+        email: "bot-batch@example.com",
+        discriminator: "1234",
+        isBot: true,
+        emailVerified: true,
+        createdAt: "2026-09-07T00:00:00.000Z",
+        updatedAt: "2026-09-07T00:00:00.000Z",
+      });
+      await db.insert(communityChannel).values([
+        { id: "bc1", type: "dm", createdAt: "2026-09-07T00:00:00.000Z" },
+        { id: "bc2", type: "dm", createdAt: "2026-09-07T00:00:00.000Z" },
+      ]);
+      await db.insert(communityMessage).values([
+        { id: "bm1", channelId: "bc1", authorId: botId, content: "a", seq: 1, createdAt: "2026-09-07T01:00:00.000Z" },
+        { id: "bm2", channelId: "bc1", authorId: botId, content: "b", seq: 2, createdAt: "2026-09-07T02:00:00.000Z" },
+        { id: "bm3", channelId: "bc2", authorId: botId, content: "c", seq: 5, createdAt: "2026-09-07T03:00:00.000Z" },
+      ]);
+
+      const found = await readStateQueries.listMessagesByChannelAndSeqPairs(db, [
+        { channelId: "bc1", seq: 1 },
+        { channelId: "bc1", seq: 2 },
+        { channelId: "bc2", seq: 5 },
+        { channelId: "bc2", seq: 99 },
+      ]);
+      expect(found.map((row) => `${row.channelId}:${row.seq}:${row.id}`).sort()).toEqual([
+        "bc1:1:bm1",
+        "bc1:2:bm2",
+        "bc2:5:bm3",
+      ]);
+
+      const encoded = JSON.stringify([["bc1", 2], ["bc2", 5]]);
+      const plan = sqlite
+        .prepare(
+          `EXPLAIN QUERY PLAN SELECT community_message.id FROM json_each(?) AS msg_pair INNER JOIN community_message ON community_message.channel_id = CAST(json_extract(msg_pair.value, '$[0]') AS TEXT) AND community_message.seq = CAST(json_extract(msg_pair.value, '$[1]') AS INTEGER)`,
+        )
+        .all(encoded)
+        .map((row) => String((row as { detail?: unknown }).detail ?? ""))
+        .join(" | ");
+      expect(plan).toContain("SEARCH community_message USING INDEX");
+      expect(plan).not.toContain("SCAN community_message");
+
+      await readStateQueries.bumpReadCursorsBatch(db, botId, [
+        { id: "bm2", channelId: "bc1", createdAt: "2026-09-07T02:00:00.000Z", seq: 2 },
+        { id: "bm3", channelId: "bc2", createdAt: "2026-09-07T03:00:00.000Z", seq: 5 },
+      ]);
+      // Attempting to write an older seq for bc1 must be a monotone no-op.
+      await readStateQueries.bumpReadCursorsBatch(db, botId, [
+        { id: "bm1", channelId: "bc1", createdAt: "2026-09-07T01:00:00.000Z", seq: 1 },
+      ]);
+
+      const rows = await db.select().from(communityReadState);
+      expect(rows.map((r) => ({ channelId: r.channelId, id: r.lastReadMessageId, at: r.lastReadAt, seq: r.lastReadSeq })).sort((a, b) => a.channelId.localeCompare(b.channelId))).toEqual([
+        { channelId: "bc1", id: "bm2", at: "2026-09-07T02:00:00.000Z", seq: 2 },
+        { channelId: "bc2", id: "bm3", at: "2026-09-07T03:00:00.000Z", seq: 5 },
+      ]);
     } finally {
       sqlite.close();
     }

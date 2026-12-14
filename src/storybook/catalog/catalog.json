@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 413,
+    "composition": 419,
     "environment": 19,
     "direct": 192,
     "nonvisual": 33
@@ -896,6 +896,7 @@
         "AppOnboardingSpecimens",
         "BillingSpecimens",
         "BoardOnboardingForm",
+        "BoardOnboardingGuard",
         "FailedConnection",
         "MachineDialogLaunchers",
         "MachineDialogsSpecimen",
@@ -1086,7 +1087,6 @@
       "candidates": [
         "CommunityBootstrap",
         "CommunityShell",
-        "LazyCommunityOnboardingForm",
         "ProfileAccountBoundary"
       ],
       "kind": "environment",
@@ -2616,6 +2616,9 @@
         "ChannelRouteLayer",
         "ChannelTargetPane",
         "DeferredSplitParentMount",
+        "ForumSurfaceFallback",
+        "LazyForumChannelSurface",
+        "LazyThreadSplitParentSurface",
         "QualifiedThreadSurface",
         "SplitParentChannelGuard"
       ],
@@ -2962,14 +2965,28 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/forum/forum-view.tsx",
+      "source": "src/web/src/components/community/channels/forum/forum-view-skeleton.tsx",
       "application": "Web",
       "candidates": [
         "ForumListSkeleton",
         "ForumPostSkeleton",
-        "ForumView",
-        "ForumViewPostRow",
         "ForumViewSkeleton"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--channels-messages-and-composer",
+          "region": "Standalone Forum loading skeleton used by ForumView, ChannelRoute, ThreadSplitParentSurface, ConversationResolutionPendingFrame, and InboxUnreadMessages"
+        }
+      ],
+      "reason": "Extracted standalone loading skeleton for ForumView and pending forum route frames with identical toolbar and post-card geometry."
+    },
+    {
+      "source": "src/web/src/components/community/channels/forum/forum-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "ForumView",
+        "ForumViewPostRow"
       ],
       "kind": "composition",
       "examples": [
@@ -3089,7 +3106,12 @@
       "candidates": [
         "ChannelSidebar",
         "ChannelSidebarContent",
-        "ChannelSidebarSkeleton"
+        "ChannelSidebarSkeleton",
+        "LoadedCategorySettingsDialog",
+        "LoadedChannelAddMembersDialog",
+        "LoadedCreateCategoryDialog",
+        "LoadedCreateChannelDialog",
+        "LoadedInviteDialog"
       ],
       "kind": "composition",
       "examples": [
@@ -3399,21 +3421,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/machines/guide-me-avatar-motion.tsx",
-      "application": "Web",
-      "candidates": [
-        "GuideMeAvatarMotion"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-product-compositions--onboarding-machines-and-billing",
-          "region": "Machine dialogs, pair steps/diagram, list loading and machine capacity specimens"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/community/machines/machine-capacity.tsx",
       "application": "Web",
       "candidates": [
@@ -3465,9 +3472,7 @@
       "source": "src/web/src/components/community/machines/machine-list.tsx",
       "application": "Web",
       "candidates": [
-        "ConnectTile",
         "MachineList",
-        "MachineListContent",
         "MachineUpdateDialog"
       ],
       "kind": "composition",
@@ -4477,6 +4482,23 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/messages/media/markdown-block-sheets-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyCodeBlockSheet",
+        "LazyTableBlockSheet",
+        "Loaded"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-embedded-message-blocks--all-blocks",
+          "region": "Preloadable lazy loader wrapper for CodeBlockSheet and TableBlockSheet"
+        }
+      ],
+      "reason": "Thin dynamic-import wrapper around CodeBlockSheet and TableBlockSheet with no standalone UI surface."
+    },
+    {
       "source": "src/web/src/components/community/messages/media/media-attachment-block.tsx",
       "application": "Web",
       "candidates": [
@@ -4660,14 +4682,29 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/messages/message-context-sheet-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyMessageContextSheet",
+        "Loaded"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-message-tools--context",
+          "region": "Preloadable lazy loader wrapper for MessageContextSheet"
+        }
+      ],
+      "reason": "Thin dynamic-import wrapper around MessageContextSheet with no standalone UI surface."
+    },
+    {
       "source": "src/web/src/components/community/messages/message-context-sheet.tsx",
       "application": "Web",
       "candidates": [
         "ContextRows",
         "ContextSkeleton",
         "MessageContextSheet",
-        "MessageContextSheetContent",
-        "MessageShareDialog"
+        "MessageContextSheetContent"
       ],
       "kind": "composition",
       "examples": [
@@ -4777,6 +4814,22 @@
         }
       ],
       "reason": "The story mounts the original Message component with a referenced-message reply fixture. Pending/deleted branches, jump behavior and backend acceptance require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/message-rich-blocks-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyBotTriggerRequestCard",
+        "LazyWorkTurnBlocks"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-work-threads--turn-blocks-and-indicators",
+          "region": "Preloadable lazy loader wrapper for WorkTurnBlocks and BotTriggerRequestCard"
+        }
+      ],
+      "reason": "Thin dynamic-import wrapper around WorkTurnBlocks and BotTriggerRequestCard with no standalone UI surface."
     },
     {
       "source": "src/web/src/components/community/messages/message-route.tsx",
@@ -5113,6 +5166,21 @@
       "candidates": [
         "MachinePairMessageDiagram",
         "OnboardingAgentDialog"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--onboarding-machines-and-billing",
+          "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/onboarding/onboarding-desktop-connect.tsx",
+      "application": "Web",
+      "candidates": [
+        "OnboardingDesktopConnect"
       ],
       "kind": "composition",
       "examples": [
@@ -6032,13 +6100,11 @@
       "source": "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx",
       "application": "Web",
       "candidates": [
-        "InboxDeckCountPill",
         "InboxDmCardIdentity",
         "InboxIconAction",
         "InboxPopover",
         "InboxServerCardIdentity",
         "InboxUnreadMessagesSlot",
-        "InboxUnreadsSkeleton",
         "MarkedDeckCard",
         "MarkedTab",
         "UnreadDeckCard",
@@ -6049,6 +6115,22 @@
         {
           "story": "web-business-shell-details--user-bar-inbox-extension",
           "region": "Actual empty inbox tabs in UserBar extension"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/inbox/inbox-deck-placeholders.tsx",
+      "application": "Web",
+      "candidates": [
+        "InboxUnreadsSkeleton",
+        "LazyInboxWorkThreadCard"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-shell-details--user-bar-inbox-extension",
+          "region": "Inbox empty, error, and loading deck placeholders"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -6147,6 +6229,7 @@
       "source": "src/web/src/components/community/shell/inbox/inbox-unread-indicator.tsx",
       "application": "Web",
       "candidates": [
+        "InboxDeckCountPill",
         "InboxUnreadIndicator",
         "InboxUnreadOverflowIcon"
       ],
@@ -6168,6 +6251,26 @@
       "kind": "environment",
       "examples": [],
       "reason": "Authenticated Inbox preview requires the original account-qualified read-state snapshot, channel-access lifecycle and canonical message/profile collections. Isolated workbench stories mount the empty Inbox with local inputs and do not mount this connected preview; its loading, message, pagination, retry and access branches require real application QA."
+    },
+    {
+      "source": "src/web/src/components/community/shell/inbox/inbox-work-thread-card.tsx",
+      "application": "Web",
+      "candidates": [
+        "InboxWorkPendingInputBody",
+        "InboxWorkThreadCard"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-shell-details--workbench-unreads-desktop",
+          "region": "Workbench Needs input and completed unread cards inside Inbox Unreads deck"
+        },
+        {
+          "story": "web-business-shell-details--workbench-unreads-mobile",
+          "region": "Mobile Workbench Needs input and completed unread cards inside Inbox Unreads deck"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/shell/me-root-route.tsx",
@@ -6496,6 +6599,7 @@
       "source": "src/web/src/components/community/shell/shell-frame-view.tsx",
       "application": "Web",
       "candidates": [
+        "LazyDmRoute",
         "ShellFrameView"
       ],
       "kind": "composition",
@@ -6987,6 +7091,7 @@
       "source": "src/web/src/components/community/work/work-pending-input-card.tsx",
       "application": "Web",
       "candidates": [
+        "WorkPendingInputBody",
         "WorkPendingInputCard"
       ],
       "kind": "direct",
@@ -12015,6 +12120,18 @@
       "id": "web-business-shell-details--inbox-unreads-mobile",
       "title": "Web/Business/Shell details",
       "name": "Inbox Unreads Mobile",
+      "source": "src/storybook/stories/business/shell-details.stories.tsx"
+    },
+    {
+      "id": "web-business-shell-details--workbench-unreads-desktop",
+      "title": "Web/Business/Shell details",
+      "name": "Workbench Unreads Desktop",
+      "source": "src/storybook/stories/business/shell-details.stories.tsx"
+    },
+    {
+      "id": "web-business-shell-details--workbench-unreads-mobile",
+      "title": "Web/Business/Shell details",
+      "name": "Workbench Unreads Mobile",
       "source": "src/storybook/stories/business/shell-details.stories.tsx"
     },
     {
