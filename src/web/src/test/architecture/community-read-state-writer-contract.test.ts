@@ -26,6 +26,8 @@ describe("human account read-state writer contract", () => {
   it("has no sparse authority in production schema, snapshot, transport, or producer code", () => {
     const productionFiles = [
       ...walkTypeScript(resolve(repositoryRoot, "src/shared/src")),
+      ...walkTypeScript(resolve(repositoryRoot, "src/api/src"))
+        .filter((path) => !path.endsWith(".test.ts")),
       ...walkTypeScript(resolve(repositoryRoot, "src/web/src"))
         .filter((path) => !path.includes("/test/") && !path.endsWith(".test.ts")),
     ]
@@ -115,12 +117,17 @@ describe("human account read-state writer contract", () => {
   })
 
   it("keeps type-specific access in the adapter and the post-auth read effect generic", () => {
-    const route = source("src/web/src/app/api/community/channels/[id]/read/route.ts")
-    const postAuthorization = route.slice(route.indexOf("if (!auth.ok)"))
+    const itemFile = source("src/api/src/routes/channels/item.ts")
+    const readStart = itemFile.indexOf('.put("/:id/read"')
+    const readEnd = itemFile.indexOf('.get("/:id/threads"', readStart)
+    expect(readStart).toBeGreaterThan(-1)
+    expect(readEnd).toBeGreaterThan(readStart)
+    const readHandler = itemFile.slice(readStart, readEnd)
+    const postAuthorization = readHandler.slice(readHandler.indexOf("if (!auth.ok)"))
     expect(postAuthorization).not.toMatch(/channel\.type|visibilityIsDmParticipant|surface ===/)
-    expect(route).not.toContain("getLatestMessage")
-    expect(route).toContain('Object.keys(body).length !== 1')
-    expect(route).toContain('typeof body.lastReadMessageId !== "string"')
+    expect(readHandler).not.toContain("getLatestMessage")
+    expect(itemFile).toContain('Object.keys(body).length !== 1')
+    expect(itemFile).toContain('typeof body.lastReadMessageId !== "string"')
   })
 
   it("adapts forum cards into generic message rows and leaves navigation write-free", () => {
@@ -138,12 +145,13 @@ describe("human account read-state writer contract", () => {
   })
 
   it("makes every production message door state the author kind explicitly", () => {
-    const route = source("src/web/src/app/api/community/channels/[id]/messages/route.ts")
-    expect(route).toContain("return handleBotSend(db, ctx.actor.userId, ctx.env, raw)")
-    expect(route).toContain("return handleHumanSend(db, ctx.actor.userId, ctx.env, { id: pathId }, raw,")
-    const sender = source("src/web/src/lib/community/server/message-send.server.ts")
-    expect(sender.match(/authorKind: "human"/g)).toHaveLength(3)
-    expect(sender.match(/authorKind: "bot"/g)).toHaveLength(2)
+    const route = source("src/api/src/routes/channels/messages.ts")
+    expect(route).toContain("handleBotSend(sendDeps, actor.userId, raw")
+    expect(route).toContain("return handleHumanSend(")
+    const humanSender = source("src/api/src/services/message-send.ts")
+    expect(humanSender.match(/authorKind: "human"/g)).toHaveLength(3)
+    const botSender = source("src/api/src/services/message-send-bot.ts")
+    expect(botSender.match(/authorKind: "bot"/g)).toHaveLength(2)
 
     const friendship = source("src/shared/src/db/queries/community/friendship.ts")
     expect(friendship.match(/authorKind: "bot"/g)).toHaveLength(2)

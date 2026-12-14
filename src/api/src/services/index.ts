@@ -45,6 +45,10 @@ export {
   type ApiParsedByteRange,
 } from "./attachment-media"
 export {
+  handleAttachmentUpload,
+  type ApiAttachmentUploadResult,
+} from "./attachment-upload"
+export {
   hydrateAttentionResources,
   readCommunityResourceBundle,
   type ApiPrefetchedBundleChannel,
@@ -267,6 +271,14 @@ export {
   type ApiCommittedMessageStructuralOutcome,
   type ApiWakeCandidateRow,
 } from "./message-dispatcher-core"
+export {
+  readCommunityConversationEntry,
+} from "./conversation-entry"
+export {
+  communityMessagesReadFromPage,
+  parseCommunityMessageWindow,
+  readCommunityMessageWindow,
+} from "./message-window"
 export {
   loadApiMessageContext,
   mapMessageForApi,

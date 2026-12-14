@@ -1,26 +1,20 @@
 import {
   nativeOauthAttemptIdSchema,
   nativeOauthExchangeSchema,
-  nativeOauthProofSchema,
   nativeOauthRegistrationSchema,
-  nativeOauthStatusRequestSchema,
   type NativeOauthFailureCode,
   type NativeOauthPlatform,
-  type NativeOauthProvider,
 } from "@alook/shared";
-import { formatLastLoginMethodSetCookie } from "@/lib/last-login-method";
 export {
   nativeOauthExchangeSchema,
-  nativeOauthProofSchema,
   nativeOauthRegistrationSchema,
-  nativeOauthStatusRequestSchema,
 };
-export type { NativeOauthPlatform, NativeOauthProvider };
+export type { NativeOauthPlatform };
 
 const MAX_JSON_BODY_BYTES = 4096;
 const NATIVE_OAUTH_RETURN_ORIGIN = "https://auth.alook.ai";
 const NATIVE_OAUTH_RETURN_PATH = "/auth/native/return";
-export const nativeOauthSecurityHeaders = {
+const nativeOauthSecurityHeaders = {
   "Cache-Control": "no-store, max-age=0",
   Pragma: "no-cache",
   "Referrer-Policy": "no-referrer",
@@ -64,7 +58,7 @@ export function nativeOauthRedirect(
   return new Response(null, { status: 302, headers });
 }
 
-export function copySetCookieHeaders(source: Headers, target: Headers): void {
+function copySetCookieHeaders(source: Headers, target: Headers): void {
   for (const cookie of source.getSetCookie()) target.append("Set-Cookie", cookie);
 }
 
@@ -191,12 +185,6 @@ export async function pkceChallenge(verifier: string): Promise<string> {
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
-export function nativeOauthStartUrl(baseUrl: string, attemptId: string): string {
-  const url = new URL("/auth/native/start", baseUrl);
-  url.searchParams.set("attempt", attemptId);
-  return url.toString();
-}
-
 export function nativeOauthCallbackUrls(baseUrl: string, attemptId: string) {
   const create = (kind: "signin" | "signup" | "error") => {
     const url = new URL("/auth/native/callback", baseUrl);
@@ -243,18 +231,6 @@ export function expireBrowserAnalyticsCookies(headers: Headers, secure: boolean)
   const suffix = `Max-Age=0; Path=/; SameSite=Lax${secure ? "; Secure" : ""}`;
   headers.append("Set-Cookie", `is_new_signup=; ${suffix}`);
   headers.append("Set-Cookie", `is_sign_in=; ${suffix}`);
-}
-
-export function setWebViewAnalyticsCookie(
-  headers: Headers,
-  authKind: "signin" | "signup",
-  provider: NativeOauthProvider,
-  secure: boolean,
-): void {
-  const name = authKind === "signup" ? "is_new_signup" : "is_sign_in";
-  const suffix = `Max-Age=60; Path=/; SameSite=Lax${secure ? "; Secure" : ""}`;
-  headers.append("Set-Cookie", `${name}=${provider}; ${suffix}`);
-  headers.append("Set-Cookie", formatLastLoginMethodSetCookie(provider, secure));
 }
 
 export function isNativeOauthAttemptId(value: string | null): value is string {

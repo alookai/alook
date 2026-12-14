@@ -38,28 +38,6 @@ const NON_D1_WRITE_MUTATION_ALLOWLIST: Readonly<Record<string, string>> = {
     "Zero-write direct-open read uses getDb(); legacy ticket fallback writes via explicit writeDb: getPrimaryDb()",
   "src/api/src/routes/pages.ts:POST:/public-resolve":
     "Service-key pure-read lookup of public share metadata for alook-page-host edge cache backfill (zero D1 writes)",
-  "src/web/src/app/api/community/bots/[id]/reset-session/route.ts:POST":
-    "Reads bot wake context and dispatches WS agent:reset (zero D1 writes)",
-  "src/web/src/app/api/community/bots/me/nap/route.ts:POST":
-    "Reads bot wake context and dispatches WS agent:nap (zero D1 writes)",
-  "src/web/src/app/api/community/channels/participants/batch/route.ts:POST":
-    "Hot UI pure-read batch lookup for thread participants",
-  "src/web/src/app/api/community/machines/[id]/refresh/route.ts:POST":
-    "Reads machine status and dispatches WS machine:refresh (zero D1 writes)",
-  "src/web/src/app/api/community/machines/[id]/reset-agents/route.ts:POST":
-    "Reads machine/bots and dispatches WS batch reset (zero D1 writes)",
-  "src/web/src/app/api/community/machines/[id]/runtimes/[runtimeId]/update/route.ts:POST":
-    "Reads machine ownership/status and dispatches WS machine:update_runtime (zero D1 writes)",
-  "src/web/src/app/api/community/machines/[id]/stop/route.ts:POST":
-    "Reads machine status and dispatches WS machine:stop (zero D1 writes)",
-  "src/web/src/app/api/community/machines/[id]/update/route.ts:POST":
-    "Reads machine status and dispatches WS machine:update (zero D1 writes)",
-  "src/web/src/app/api/community/messages/batch/route.ts:POST":
-    "Hot UI pure-read batch lookup for messages and thread openers",
-  "src/web/src/app/api/community/messages/tags/batch/route.ts:POST":
-    "Hot UI pure-read batch lookup for forum message tags",
-  "src/web/src/app/api/community/pages/[id]/viewer-token/route.ts:POST":
-    "Zero-write direct-open read uses getDb(); legacy ticket fallback writes via explicit writeDb: getPrimaryDb()",
   "src/web/src/app/api/community/pages/public-resolve/route.ts:POST":
     "Service-key pure-read lookup of public share metadata for alook-page-host edge cache backfill (zero D1 writes)",
 }
@@ -318,40 +296,6 @@ const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
     "Immediate post-create/send work threads list requires primary so replica lag never triggers useWorkThreadDeletedSync eviction",
   "src/api/src/routes/work/threads.ts:GET:/:id/live":
     "Immediate post-create/send live work-turn poll requires primary so replica lag never 404s or skips running turn recovery",
-  "src/web/src/app/api/community/automation/access-codes/route.ts:GET":
-    "Primary-authoritative security credential listing after access-code create/revoke",
-  "src/web/src/app/api/community/billing/route.ts:GET":
-    "Calls getBillingSummary -> reconcileBilling(), which writes reconciled Stripe state to D1",
-  "src/web/src/app/api/community/channels/[id]/attachments/[attachmentId]/route.ts:GET":
-    "Live primary attachment authorization + immediate post-upload download",
-  "src/web/src/app/api/community/channels/[id]/attachments/[attachmentId]/thumbnail/route.ts:GET":
-    "Live primary attachment authorization + immediate post-upload thumbnail download",
-  "src/web/src/app/api/community/daemon/bots/route.ts:GET":
-    "Uses getDb() on normal polls; switches to getPrimaryDb() only when ?includeInactive=true",
-  "src/web/src/app/api/community/daemon/follow/route.ts:GET":
-    "Daemon follow-state reconciliation immediately after follow/unfollow writes requires primary",
-  "src/web/src/app/api/community/pages/[id]/cover/route.ts:GET":
-    "Reads getDb() first and uses getPrimaryDb() only as a conditional miss-fallback for newly published covers",
-  "src/web/src/app/api/community/pages/[id]/doc/route.ts:GET":
-    "Reads getDb() first and uses getPrimaryDb() only as a conditional miss-fallback inside resolveDocAccess",
-  "src/web/src/app/api/community/pages/[id]/share/route.ts:GET":
-    "Owner-only bearer share-token credential read must use primary so revoked shareUrl is never returned",
-  "src/web/src/app/api/community/servers/[id]/channels/admin/route.ts:GET":
-    "Live primary requireServerAdmin authorization for privileged private-channel directory",
-  "src/web/src/app/api/community/servers/route.ts:GET":
-    "Primary-authoritative stateless server list + unread/mention badges immediately after writes",
-  "src/web/src/app/api/community/users/me/attention/route.ts:GET":
-    "Primary-authoritative stateless unread/attention snapshot after PUT /read and POST /inbox/ack",
-  "src/web/src/app/api/community/users/me/dms/route.ts:GET":
-    "Primary-authoritative stateless DM/Group-DM unread & block state immediately after writes",
-  "src/web/src/app/api/community/users/me/read-state/route.ts:GET":
-    "Monotonic sinceRevision read-state delta sync requires primary to prevent unread regression",
-  "src/web/src/app/api/work/projects/route.ts:GET":
-    "Immediate post-create/delete work project sidebar snapshot requires primary to avoid replica-lag omission",
-  "src/web/src/app/api/work/threads/[id]/live/route.ts:GET":
-    "Immediate post-create/send live work-turn poll requires primary so replica lag never 404s or skips running turn recovery",
-  "src/web/src/app/api/work/threads/route.ts:GET":
-    "Immediate post-create/send work threads list requires primary so replica lag never triggers useWorkThreadDeletedSync eviction",
 }
 
 describe("D1 read-only GET session contract", () => {

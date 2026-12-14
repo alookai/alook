@@ -1,3 +1,4 @@
+// Kept on alook-web until alook-page-host switches its ALOOK_WEB Service Binding to alook-api.
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { AlookPagePublicTokenSchema, readBoundedJsonRequest } from "@alook/shared"
 import { queries } from "@alook/shared/db"

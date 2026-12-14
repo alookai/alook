@@ -7,15 +7,14 @@ const source = (path: string) => readFileSync(resolve(root, path), "utf8")
 
 describe("minimal account deletion architecture", () => {
   it("adds exactly two cookie-authenticated user APIs", () => {
-    const apiRoot = resolve(root, "src/app/api/community/users/me/account-deletion")
-    expect(readdirSync(apiRoot, { recursive: true })
-      .filter((entry) => String(entry).endsWith("route.ts"))
-      .sort()).toEqual(["code/route.ts", "route.ts"])
-    for (const route of [
-      "src/app/api/community/users/me/account-deletion/code/route.ts",
-      "src/app/api/community/users/me/account-deletion/route.ts",
-    ]) {
-      expect(source(route)).toContain("withAuth(cookieHumanAuthPolicy,")
+    const apiRoute = source("../api/src/routes/users/account-deletion.ts")
+    const registrations = [...apiRoute.matchAll(/\.(?:get|post|put|patch|delete|all|on)\(\s*"([^"]+)"\s*,([^\n]+)/g)]
+    expect(registrations.map((match) => match[1]).sort()).toEqual([
+      "/me/account-deletion",
+      "/me/account-deletion/code",
+    ])
+    for (const [, path, rest] of registrations) {
+      expect(rest, `route ${path} must enforce requireCookieHumanAuth()`).toContain("requireCookieHumanAuth()")
     }
   })
 
@@ -23,7 +22,8 @@ describe("minimal account deletion architecture", () => {
     const migrations = readdirSync(resolve(root, "migrations"))
     expect(migrations.some((file) => file.includes("account_deletion"))).toBe(false)
     const files = [
-      "src/lib/account-deletion/challenge.ts",
+      "../api/src/services/account-deletion-challenge.ts",
+      "../api/src/services/account-deletion.ts",
       "src/lib/account-deletion/storage.ts",
       "src/lib/account-deletion/execution.ts",
       "../shared/src/db/queries/account-deletion.ts",

@@ -102,10 +102,11 @@ describe("UI E2E service definitions", () => {
     expect(serviceBuildCommands(true, false, root, ["web"]).map(build => build.name)).toEqual(["web worker"])
     expect(serviceBuildCommands(true, false, root, ["web", "api"]).map(build => build.name)).toEqual(["web worker"])
     expect(serviceDefinitions(true, ["web"])[0].args).toContain("--web-only")
-    expect(serviceDefinitions(true, ["web"])[0].args).not.toContain("--with-api")
+    expect(serviceDefinitions(true, ["web"])[0].args).toContain("--with-api")
     expect(serviceDefinitions(true, ["web", "api"])[0].args).toContain("--web-only")
     expect(serviceDefinitions(true, ["web", "api"])[0].args).toContain("--with-api")
     expect(serviceDefinitions(true, ["web", "blog"])[0].args).not.toContain("--web-only")
+    expect(serviceDefinitions(true, ["web", "blog"])[0].args).toContain("--with-api")
     expect(serviceDefinitions(true, ["web", "blog", "api"])[0].args).toContain("--with-api")
   })
 

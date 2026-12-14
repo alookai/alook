@@ -1,0 +1,403 @@
+import { eq } from "drizzle-orm"
+import { describe, expect, it } from "vitest"
+import { DECISION_CARD_MESSAGE_TYPE } from "../../src/community/decision-card"
+import {
+  communityChannelMember,
+  communityMention,
+  communityNotificationSetting,
+  communityQuestionTodo,
+  communityReadState,
+} from "../../src/db/community-schema"
+import { batchReadResourceBundle } from "../../src/db/queries/community/batch-reads"
+import {
+  getPrivateChannelAudienceUserIds,
+  getThreadChannelByParentMessage,
+} from "../../src/db/queries/community/channel"
+import { listDismissedQuestionMessageIdsForUser } from "../../src/db/queries/community/inbox"
+import {
+  findServerMembersByHandles,
+  setAllowBotInPrivateWithoutOwner,
+} from "../../src/db/queries/community/member"
+import { markChannelMentionsReadBuilder } from "../../src/db/queries/community/mention"
+import {
+  createMessage,
+  listMessagesByChannelAndSeqs,
+  listReplierUserIdsByReplyTargets,
+} from "../../src/db/queries/community/message"
+import { removeServerOverride } from "../../src/db/queries/community/notification-setting"
+import { pinMessage, unpinMessage } from "../../src/db/queries/community/pin"
+import { resolveServerByNameForMember } from "../../src/db/queries/community/server"
+import {
+  seedCategories,
+  seedChannelMembers,
+  seedChannels,
+  seedMessages,
+  seedReadStates,
+  seedServerMembers,
+  seedServers,
+  seedUsers,
+} from "../helpers/community-fixtures"
+import { createMigratedDb } from "../helpers/migrated-db"
+
+describe("community query contracts", () => {
+  it("batchReadResourceBundle resolves DM access peers excluding viewer and non-access relations", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      await seedUsers(db, [{ id: "viewer" }, { id: "peer" }, { id: "notify-only" }])
+      await seedChannels(db, [{ id: "dm-1", type: "dm" }])
+      await seedChannelMembers(db, [
+        { id: "cm-1", channelId: "dm-1", userId: "viewer", relation: "access" },
+        { id: "cm-2", channelId: "dm-1", userId: "peer", relation: "access" },
+        { id: "cm-3", channelId: "dm-1", userId: "notify-only", relation: "notify" },
+      ])
+
+      const result = await batchReadResourceBundle(db, {
+        viewerId: "viewer",
+        allowedChannelIds: ["dm-1"],
+        messageIdsToFetch: [],
+        serverIds: [],
+        categoryIds: [],
+        dmIds: ["dm-1"],
+        initialProfileIds: [],
+      })
+
+      expect(result.dmPeerRows).toEqual([{ channelId: "dm-1", userId: "peer" }])
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("getThreadChannelByParentMessage and getPrivateChannelAudienceUserIds resolve anchor rosters", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      await seedUsers(db, [{ id: "owner" }, { id: "member" }, { id: "thread-only" }])
+      await seedServers(db, [{ id: "srv-1", ownerId: "owner" }])
+      await seedCategories(db, [{ id: "cat-priv", serverId: "srv-1", private: 1 }])
+      await seedChannels(db, [
+        { id: "ch-priv", serverId: "srv-1", categoryId: "cat-priv", creatorId: "owner", type: "text" },
+      ])
+      await seedMessages(db, [
+        { id: "msg-root", channelId: "ch-priv", authorId: "owner", seq: 1 },
+      ])
+      await seedChannels(db, [
+        {
+          id: "th-1",
+          serverId: "srv-1",
+          parentChannelId: "ch-priv",
+          parentMessageId: "msg-root",
+          creatorId: "member",
+          type: "thread",
+        },
+      ])
+      await seedChannelMembers(db, [
+        { id: "cm-priv-member", channelId: "ch-priv", userId: "member", relation: "access" },
+        { id: "cm-th-only", channelId: "th-1", userId: "thread-only", relation: "notify" },
+      ])
+
+      const thread = await getThreadChannelByParentMessage(db, "ch-priv", "msg-root")
+      expect(thread?.id).toBe("th-1")
+      await expect(getThreadChannelByParentMessage(db, "ch-priv", "missing")).resolves.toBeNull()
+
+      const channelAudience = await getPrivateChannelAudienceUserIds(db, "ch-priv")
+      const threadAudience = await getPrivateChannelAudienceUserIds(db, "th-1")
+      expect(channelAudience.toSorted()).toEqual(["member", "owner"])
+      expect(threadAudience.toSorted()).toEqual(["member", "owner"])
+      await expect(getPrivateChannelAudienceUserIds(db, "missing")).resolves.toEqual([])
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("listDismissedQuestionMessageIdsForUser returns only dismissed todos for the requested user", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      await seedUsers(db, [{ id: "u-1" }, { id: "u-2" }])
+      await seedChannels(db, [{ id: "ch-1" }])
+      await seedMessages(db, [
+        { id: "q-dismissed", channelId: "ch-1", authorId: "u-2", seq: 1, type: DECISION_CARD_MESSAGE_TYPE },
+        { id: "q-active", channelId: "ch-1", authorId: "u-2", seq: 2, type: DECISION_CARD_MESSAGE_TYPE },
+      ])
+      await db.insert(communityQuestionTodo).values([
+        { userId: "u-1", messageId: "q-dismissed", channelId: "ch-1", dismissedAt: "2026-01-02T00:00:00Z" },
+        { userId: "u-1", messageId: "q-active", channelId: "ch-1", dismissedAt: null },
+        { userId: "u-2", messageId: "q-active", channelId: "ch-1", dismissedAt: "2026-01-02T00:00:00Z" },
+      ])
+
+      const dismissed = await listDismissedQuestionMessageIdsForUser(db, "u-1", ["q-dismissed", "q-active"])
+      expect([...dismissed]).toEqual(["q-dismissed"])
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("findServerMembersByHandles matches case-insensitively within the target server only", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      await seedUsers(db, [
+        { id: "u-alice", name: "Alice", discriminator: "1234" },
+        { id: "u-deleted", name: "Ghost", discriminator: "1234", deletedAt: "2026-01-02T00:00:00Z" },
+        { id: "u-outsider", name: "Bob", discriminator: "5678" },
+      ])
+      await seedServers(db, [{ id: "srv-1", ownerId: "u-alice" }])
+      await seedServerMembers(db, [
+        { id: "sm-1", serverId: "srv-1", userId: "u-alice" },
+        { id: "sm-2", serverId: "srv-1", userId: "u-deleted" },
+      ])
+
+      const found = await findServerMembersByHandles(db, "srv-1", [
+        { name: "alice", discriminator: "1234" },
+        { name: "ghost", discriminator: "1234" },
+        { name: "bob", discriminator: "5678" },
+      ])
+      expect(found).toEqual([{ userId: "u-alice", userName: "Alice", discriminator: "1234" }])
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("setAllowBotInPrivateWithoutOwner toggles preference and auto-joins owner to unattended private bot channels", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      await seedUsers(db, [
+        { id: "owner" },
+        { id: "creator" },
+        { id: "bot-1", isBot: true, ownerUserId: "owner" },
+      ])
+      await seedServers(db, [{ id: "srv-1", ownerId: "creator" }])
+      await seedServerMembers(db, [
+        { id: "sm-owner", serverId: "srv-1", userId: "owner" },
+        { id: "sm-creator", serverId: "srv-1", userId: "creator" },
+        { id: "sm-bot", serverId: "srv-1", userId: "bot-1" },
+      ])
+      await seedCategories(db, [{ id: "cat-priv", serverId: "srv-1", private: 1 }])
+      await seedChannels(db, [
+        { id: "ch-priv", serverId: "srv-1", categoryId: "cat-priv", name: "secret", creatorId: "creator" },
+      ])
+      await seedChannelMembers(db, [
+        { id: "cm-bot", channelId: "ch-priv", userId: "bot-1", relation: "access" },
+      ])
+
+      const allowed = await setAllowBotInPrivateWithoutOwner(db, {
+        serverId: "srv-1",
+        userId: "owner",
+        allow: true,
+      })
+      expect(allowed).toEqual({ allowBotInPrivateWithoutOwner: true, joinedChannels: [] })
+
+      const disallowed = await setAllowBotInPrivateWithoutOwner(db, {
+        serverId: "srv-1",
+        userId: "owner",
+        allow: false,
+      })
+      expect(disallowed?.allowBotInPrivateWithoutOwner).toBe(false)
+      expect(disallowed?.joinedChannels.map((c) => c.channelId)).toEqual(["ch-priv"])
+
+      const ownerMemberships = await db
+        .select()
+        .from(communityChannelMember)
+        .where(eq(communityChannelMember.userId, "owner"))
+      expect(ownerMemberships.map((m) => m.channelId)).toEqual(["ch-priv"])
+
+      await expect(
+        setAllowBotInPrivateWithoutOwner(db, { serverId: "srv-1", userId: "missing", allow: true }),
+      ).resolves.toBeNull()
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("markChannelMentionsReadBuilder marks unread mentions through targetSeq in the target channel", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      await seedUsers(db, [{ id: "author" }, { id: "target" }])
+      await seedChannels(db, [{ id: "ch-1" }, { id: "ch-2" }])
+      await seedMessages(db, [
+        { id: "m-1", channelId: "ch-1", authorId: "author", seq: 1 },
+        { id: "m-2", channelId: "ch-1", authorId: "author", seq: 2 },
+        { id: "m-other", channelId: "ch-2", authorId: "author", seq: 1 },
+      ])
+      await db.insert(communityMention).values([
+        { id: "mn-1", messageId: "m-1", userId: "target", kind: "mention", read: 0 },
+        { id: "mn-2", messageId: "m-2", userId: "target", kind: "mention", read: 0 },
+        { id: "mn-other", messageId: "m-other", userId: "target", kind: "mention", read: 0 },
+      ])
+
+      await markChannelMentionsReadBuilder(db, "target", "ch-1", 1)
+
+      const rows = await db
+        .select({ id: communityMention.id, read: communityMention.read })
+        .from(communityMention)
+        .where(eq(communityMention.userId, "target"))
+      const byId = new Map(rows.map((r) => [r.id, r.read]))
+      expect(byId.get("mn-1")).toBe(1)
+      expect(byId.get("mn-2")).toBe(0)
+      expect(byId.get("mn-other")).toBe(0)
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("createMessage preserves author unread watermark for server/DM replies, marks reply mentions read, and creates question todos", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      await seedUsers(db, [{ id: "alice" }, { id: "bob" }, { id: "carol" }])
+      await seedServers(db, [{ id: "srv-1", ownerId: "alice" }])
+      await seedServerMembers(db, [
+        { id: "sm-alice", serverId: "srv-1", userId: "alice", joinedAt: "2026-01-01T00:00:00Z" },
+        { id: "sm-bob", serverId: "srv-1", userId: "bob", joinedAt: "2026-01-01T00:00:00Z" },
+      ])
+      await seedChannels(db, [
+        { id: "ch-srv", serverId: "srv-1", type: "text" },
+        { id: "ch-dm", type: "dm" },
+      ])
+      await seedChannelMembers(db, [
+        { id: "cm-dm-a", channelId: "ch-dm", userId: "alice", relation: "access" },
+        { id: "cm-dm-b", channelId: "ch-dm", userId: "bob", relation: "access" },
+      ])
+
+      // Server channel: bob posts question (seq 1) and follow-up (seq 2); alice has unread seq 2
+      const srvQuestion = await createMessage(db, {
+        channelId: "ch-srv",
+        authorId: "bob",
+        authorKind: "human",
+        content: "Pick one?",
+        type: DECISION_CARD_MESSAGE_TYPE,
+        questionAssigneeUserIds: ["alice", "bob", "carol"],
+      })
+      const todos = await db
+        .select({ userId: communityQuestionTodo.userId })
+        .from(communityQuestionTodo)
+        .where(eq(communityQuestionTodo.messageId, srvQuestion.id))
+      expect(todos.map((t) => t.userId).toSorted()).toEqual(["alice", "carol"])
+
+      await db.insert(communityMention).values({
+        id: "mn-srv-q",
+        messageId: srvQuestion.id,
+        userId: "alice",
+        kind: "mention",
+        read: 0,
+      })
+
+      await createMessage(db, {
+        channelId: "ch-srv",
+        authorId: "bob",
+        authorKind: "human",
+        content: "Unread follow-up",
+      })
+      await seedReadStates(db, [{ id: "rs-srv", userId: "alice", channelId: "ch-srv", lastReadSeq: 0 }])
+
+      await createMessage(db, {
+        channelId: "ch-srv",
+        authorId: "alice",
+        authorKind: "human",
+        content: "Answering question",
+        replyToId: srvQuestion.id,
+        markReplyMentionRead: true,
+        preserveReadStateWhenOtherUnread: { serverId: "srv-1" },
+      })
+
+      const [srvReadState] = await db
+        .select({ lastReadSeq: communityReadState.lastReadSeq })
+        .from(communityReadState)
+        .where(eq(communityReadState.id, "rs-srv"))
+      expect(srvReadState?.lastReadSeq).toBe(0)
+
+      const [replyMention] = await db
+        .select({ read: communityMention.read })
+        .from(communityMention)
+        .where(eq(communityMention.id, "mn-srv-q"))
+      expect(replyMention?.read).toBe(1)
+
+      // DM channel (serverId: null): bob posts msg 1 (question), alice replies while caught up -> watermark advances
+      const dmRoot = await createMessage(db, {
+        channelId: "ch-dm",
+        authorId: "bob",
+        authorKind: "human",
+        content: "DM prompt",
+      })
+      await seedReadStates(db, [{ id: "rs-dm", userId: "alice", channelId: "ch-dm", lastReadSeq: 0 }])
+
+      const dmReply = await createMessage(db, {
+        channelId: "ch-dm",
+        authorId: "alice",
+        authorKind: "human",
+        content: "DM answer",
+        replyToId: dmRoot.id,
+        preserveReadStateWhenOtherUnread: { serverId: null },
+      })
+
+      const [dmReadState] = await db
+        .select({ lastReadSeq: communityReadState.lastReadSeq })
+        .from(communityReadState)
+        .where(eq(communityReadState.id, "rs-dm"))
+      expect(dmReadState?.lastReadSeq).toBe(dmReply.seq)
+
+      // Verify listMessagesByChannelAndSeqs and listReplierUserIdsByReplyTargets
+      const bySeqs = await listMessagesByChannelAndSeqs(db, "ch-srv", [1, 3, 99, 0])
+      expect(bySeqs.map((m) => m.seq).toSorted((a, b) => a - b)).toEqual([1, 3])
+
+      const repliers = await listReplierUserIdsByReplyTargets(db, "ch-srv", [srvQuestion.id])
+      expect(repliers.get(srvQuestion.id)).toEqual(["alice"])
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("removeServerOverride deletes only the server-level notification override", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      await seedUsers(db, [{ id: "u-1" }])
+      await seedServers(db, [{ id: "srv-1", ownerId: "u-1" }])
+      await seedServerMembers(db, [{ id: "sm-1", serverId: "srv-1", userId: "u-1", role: "owner" }])
+      await seedChannels(db, [
+        { id: "ch-1", serverId: "srv-1" },
+        { id: "ch-2", serverId: "srv-1" },
+      ])
+      await db.insert(communityNotificationSetting).values([
+        { id: "ns-srv", userId: "u-1", serverId: "srv-1", channelId: null, level: "mentions" },
+        { id: "ns-ch", userId: "u-1", serverId: null, channelId: "ch-1", level: "none" },
+      ])
+
+      const removed = await removeServerOverride(db, {
+        userId: "u-1",
+        serverId: "srv-1",
+        actorKind: "human",
+      })
+      expect(removed.setting?.id).toBe("ns-srv")
+      expect(removed.readStateRevision).toBeGreaterThan(0)
+
+      const remaining = await db
+        .select({ id: communityNotificationSetting.id })
+        .from(communityNotificationSetting)
+        .where(eq(communityNotificationSetting.userId, "u-1"))
+      expect(remaining.map((r) => r.id)).toEqual(["ns-ch"])
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("pinMessage and unpinMessage manage channel pins and resolveServerByNameForMember scopes by membership", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      await seedUsers(db, [{ id: "member" }, { id: "outsider" }])
+      await seedServers(db, [{ id: "srv-1", name: "Alook", discriminator: "5620", ownerId: "member" }])
+      await seedServerMembers(db, [{ id: "sm-1", serverId: "srv-1", userId: "member" }])
+      await seedChannels(db, [{ id: "ch-1", serverId: "srv-1" }])
+      await seedMessages(db, [{ id: "msg-1", channelId: "ch-1", authorId: "member", seq: 1 }])
+
+      const pinned = await pinMessage(db, { channelId: "ch-1", messageId: "msg-1", pinnedBy: "member" })
+      expect(pinned.messageId).toBe("msg-1")
+
+      const unpinned = await unpinMessage(db, { channelId: "ch-1", messageId: "msg-1" })
+      expect(unpinned?.id).toBe(pinned.id)
+      await expect(unpinMessage(db, { channelId: "ch-1", messageId: "msg-1" })).resolves.toBeNull()
+
+      const resolved = await resolveServerByNameForMember(db, "member", "alook#5620")
+      expect(resolved).toEqual([{ id: "srv-1", name: "Alook", discriminator: "5620" }])
+      await expect(resolveServerByNameForMember(db, "outsider", "alook#5620")).resolves.toEqual([])
+      await expect(resolveServerByNameForMember(db, "member", "alook")).resolves.toEqual([])
+    } finally {
+      sqlite.close()
+    }
+  })
+})

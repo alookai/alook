@@ -474,16 +474,14 @@ export function serviceDefinitions(singleRuntime = SINGLE_RUNTIME, zones = requi
         expectedStatus: 200,
         expectedBody: { status: "ok" },
       },
-      ...(zones.includes("api")
-        ? [{
-            name: "api",
-            command: "pnpm",
-            args: ["--filter", "@alook/api", "dev"],
-            healthUrl: `${API_URL}/api/health`,
-            expectedStatus: 200,
-            expectedBody: { status: "ok" as const },
-          }]
-        : []),
+      {
+        name: "api",
+        command: "pnpm",
+        args: ["--filter", "@alook/api", "dev"],
+        healthUrl: `${API_URL}/api/health`,
+        expectedStatus: 200,
+        expectedBody: { status: "ok" as const },
+      },
     ]
   }
 
@@ -498,7 +496,7 @@ export function serviceDefinitions(singleRuntime = SINGLE_RUNTIME, zones = requi
       "@alook/web",
       "dev:zones:worker",
       "--with-ws-do",
-      ...(zones.includes("api") && !phaseManifest ? ["--with-api"] : []),
+      ...(!phaseManifest ? ["--with-api"] : []),
       "--wrangler-entry",
       runtime.entry,
       ...(portOffset > 0 ? ["--port-offset", String(portOffset)] : []),

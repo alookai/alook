@@ -398,7 +398,7 @@
           "src/web/src/hooks/community/use-work-threads.ts",
           "src/web/src/stores/community/work-stream.ts",
           "src/web/src/lib/community/ws/work-events.ts",
-          "src/web/src/app/api/work/"
+          "src/api/src/routes/work/"
         ],
         "specs": [
           "71-work-threads.spec.ts"
@@ -492,8 +492,7 @@
           "src/web/src/components/community/channels/forum/",
           "src/web/src/hooks/community/use-forum-",
           "src/web/src/lib/community/forum-",
-          "src/web/src/lib/community/channels/forum-",
-          "src/web/src/lib/community/server/forum-"
+          "src/web/src/lib/community/channels/forum-"
         ],
         "specs": [
           "09-forum-thread.spec.ts",
@@ -507,8 +506,8 @@
         "name": "messages",
         "prefixes": [
           "src/web/src/components/community/messages/",
-          "src/web/src/app/api/community/channels/[id]/messages/",
-          "src/web/src/app/api/community/messages/"
+          "src/api/src/routes/channels/messages.ts",
+          "src/api/src/routes/messages/"
         ],
         "specs": [
           "02-server-channel-message.spec.ts",
@@ -538,8 +537,8 @@
     "full_prefixes": [
       "src/web/src/components/community/messages/list/message-list",
       "src/web/src/components/community/messages/list/message-channel-controller",
-      "src/web/src/app/api/community/channels/[id]/messages/",
-      "src/web/src/app/api/community/messages/"
+      "src/api/src/routes/channels/messages.ts",
+      "src/api/src/routes/messages/"
     ]
   },
   "codecov_targets": {
@@ -596,7 +595,7 @@
   "smoke_tests": [
     "scripts/ci/runners/assert-gate.test.ts",
     "src/shared/test/queries/session-identity.test.ts",
-    "src/web/src/app/api/community/channels/[id]/messages/route.atomic-replay.test.ts",
+    "src/api/src/routes/messages/messages-core.test.ts",
     "src/web/src/lib/session.test.ts",
     "src/web/src/test/e2e-service-lifecycle.test.ts"
   ],
@@ -913,7 +912,7 @@
         "src/web/wrangler.toml",
         "src/web/auth/",
         "src/web/src/app/.well-known/",
-        "src/web/src/app/api/desktop/update/",
+        "src/api/src/routes/releases.ts",
         "src/web/src/lib/native-oauth.ts",
         "src/web/src/lib/worker-runtime.ts",
         "src/shared/src/lib/release-manifest.ts",

@@ -1,20 +1,34 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { NextRequest } from "next/server"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 import { membersPageQueryFn } from "./use-server-members"
 
 const state = vi.hoisted(() => ({ db: null as unknown, wire: null as unknown }))
-vi.mock("@/lib/db", () => ({ getDb: () => state.db }))
-vi.mock("@/lib/middleware/community-actor", () => ({ communityActorPolicy: () => ({ resolve: async (req: NextRequest) => ({ context: { env: {}, actor: { kind: "human", userId: "viewer" } } }) }) }))
+vi.mock("../../../../api/src/services/db", () => ({ getDb: () => state.db, getPrimaryDb: () => state.db }))
+vi.mock("../../../../api/src/middleware/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../../api/src/middleware/auth")>()
+  return {
+    ...actual,
+    requireCommunityActor: () => async (c: { set: (k: string, v: unknown) => void }, next: () => Promise<void>) => {
+      c.set("actor", { kind: "human", userId: "viewer", email: "viewer@example.test" })
+      await next()
+    },
+  }
+})
 vi.mock("@/lib/api/client", () => ({ apiFetch: async () => {
-  const response = await GET(new NextRequest("https://app.example.test/api/community/servers/server/members"), { params: { id: "server" } })
+  const response = await app.fetch(
+    new Request("https://app.example.test/api/community/servers/server/members", {
+      headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+    }),
+    { DB: {} } as never,
+  )
   if (!response.ok) throw new Error(`Actual member producer refused ${response.status}`)
   state.wire = await response.json()
   return state.wire
 }, toastApiError: vi.fn() }))
-import { GET } from "@/app/api/community/servers/[id]/members/route"
+import { app } from "../../../../api/src/app"
 
 const fixtures: ReturnType<typeof createCommunitySqliteDb>[] = []
 afterEach(() => { for (const fixture of fixtures) fixture.sqlite.close(); fixtures.length = 0 })

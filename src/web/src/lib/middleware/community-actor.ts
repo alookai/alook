@@ -206,19 +206,6 @@ export function rejectBot(actor: CommunityActor): NextResponse | null {
   return null
 }
 
-export type BotOrWorkThreadActor =
-  | { kind: "bot"; userId: string; ownerUserId: string; machineId: string }
-  | { kind: "work_thread_machine"; userId: string; ownerUserId: string; machineId: string; workThreadId: string }
-
-export function requireBotOrWorkThread(
-  actor: CommunityActor,
-): { ok: true; actor: BotOrWorkThreadActor } | { ok: false; response: NextResponse } {
-  if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
-    return { ok: true, actor }
-  }
-  return { ok: false, response: NextResponse.json({ error: "forbidden: bot or work thread required" }, { status: 403 }) }
-}
-
 /** The bot arm of {@link CommunityActor}, with `ownerUserId`/`machineId`. */
 export type BotActor = Extract<CommunityActor, { kind: "bot" }>
 

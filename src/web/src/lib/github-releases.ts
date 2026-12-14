@@ -1,7 +1,6 @@
 export { compareVersions, parseStableSemver } from "@alook/shared"
 
 export const ALOOK_RELEASES_URL = "https://github.com/alookai/alook/releases"
-export const RELEASE_CACHE_SECONDS = 300
 
 export interface GitHubAsset {
   name: string

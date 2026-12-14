@@ -5,15 +5,23 @@ import { invitesReadFixture } from "@/test/community-resource-fixtures"
 import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
 import { beforeEach, expect, it, vi } from "vitest"
-import { NextRequest } from "next/server"
 import { createElement, type PropsWithChildren } from "react"
 import { renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), users: vi.fn(), profiles: vi.fn(), servers: vi.fn(), api: vi.fn(), member: vi.fn(), db: {} }))
-vi.mock("@/lib/db", () => ({ getDb: () => mocks.db }))
-vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: async (request: NextRequest) => ({ context: { userId: "viewer", env: { DB: mocks.db } } }) } }))
+vi.mock("../../../../api/src/services/db", () => ({ getDb: () => mocks.db, getPrimaryDb: () => mocks.db }))
+vi.mock("../../../../api/src/middleware/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../../api/src/middleware/auth")>()
+  return {
+    ...actual,
+    requireHumanAuth: () => async (c: { set: (k: string, v: unknown) => void }, next: () => Promise<void>) => {
+      c.set("humanAuth", { userId: "viewer", email: "viewer@example.test" })
+      await next()
+    },
+  }
+})
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => mocks.api(...args) }))
 vi.mock("@alook/shared/db", async original => {
   const actual = await original<typeof import("@alook/shared/db")>()
@@ -37,9 +45,12 @@ vi.mock("@alook/shared/db", async original => {
     } },
   } }
 })
-import { GET } from "@/app/api/community/servers/[id]/invites/route"
+import { app } from "../../../../api/src/app"
 import { invitesQueryFn, useInvites } from "@/hooks/community/use-server-panels"
-const request = () => new NextRequest("https://alook.test/api/community/servers/s1/invites")
+const GET = (req: Request) => app.fetch(req, { DB: mocks.db } as never)
+const request = () => new Request("https://alook.test/api/community/servers/s1/invites", {
+  headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+})
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.member.mockResolvedValue({ id: "member-viewer", role: "member" })
@@ -50,7 +61,7 @@ beforeEach(() => {
   mocks.api.mockImplementation(async (path: string, options: { authenticationAccount?: string }) => {
     expect(path).toBe("/api/community/servers/s1/invites")
     expect(options.authenticationAccount).toBe("viewer")
-    const response = await GET(request(), { params: { id: "s1" } })
+    const response = await GET(request())
     expect(response.status).toBe(200)
     return response.json()
   })
@@ -67,7 +78,7 @@ it("publishes a cold real creator profile and renders the creator name through t
 })
 
 it("produces scoped descriptors with full resources and no creator email or second identity", async () => {
-  const response = await GET(request(), { params: { id: "s1" } })
+  const response = await GET(request())
   expect(response.headers.get(COMMUNITY_CONTRACT_HEADER)).toBe(String(BUSINESS_SCHEMA_VERSION))
   const data = CommunityInvitesReadSchema.parse(await response.json())
   expect(data.invites).toEqual([{ id: "invite", token: "token", uses: 0, maxUses: null, expiresAt: null, createdAt: "2026-10-01T00:00:00Z", creatorId: "creator" }])
@@ -81,28 +92,32 @@ it("produces scoped descriptors with full resources and no creator email or seco
 it("retains an explicitly null deleted creator without a fabricated profile", async () => {
   const rows = await mocks.list()
   mocks.list.mockResolvedValue([{ ...rows[0], creatorId: null, creatorName: null }])
-  const data = CommunityInvitesReadSchema.parse(await (await GET(request(), { params: { id: "s1" } })).json())
+  const data = CommunityInvitesReadSchema.parse(await (await GET(request())).json())
   expect(data.invites[0].creatorId).toBeNull()
   expect(data.resources.profiles.map(row => row.id)).toEqual(["viewer"])
 })
 it("gates membership before reading invite or creator resources", async () => {
   mocks.member.mockResolvedValue(null)
-  expect((await GET(request(), { params: { id: "s1" } })).status).toBe(403)
+  expect((await GET(request())).status).toBe(403)
   expect(mocks.list).not.toHaveBeenCalled()
   expect(mocks.users).not.toHaveBeenCalled()
 })
 it("rejects a missing creator full resource without publishing the descriptor", async () => {
   mocks.users.mockResolvedValue([{ id: "viewer", name: "Viewer", discriminator: "0042", image: null, avatarVersion: 2 }])
   const owner = await createCommunityQueryOwner()
+  const errSpy = vi.spyOn(console, "error").mockImplementation(() => {})
   try {
-    await expect(owner.client.query({ queryKey: communityKeys.invites("s1"), queryFn: invitesQueryFn("s1"), retry: false })).rejects.toThrow("Invite creator profile resource missing")
+    await expect(owner.client.query({ queryKey: communityKeys.invites("s1"), queryFn: invitesQueryFn("s1"), retry: false })).rejects.toThrow()
+    const logged = errSpy.mock.calls.flat().map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg))).join("\n")
+    expect(logged).toContain("Invite creator profile resource missing")
     expect(owner.registry.collections.profiles.size).toBe(0)
-  } finally { await owner.registry.cleanup(); owner.client.clear() }
+  } finally { errSpy.mockRestore(); await owner.registry.cleanup(); owner.client.clear() }
 })
 it.each(["list", "users", "profiles"] as const)("propagates original %s errors without a false empty result", async query => {
   const failure = new Error("unavailable")
   mocks[query].mockRejectedValue(failure)
-  await expect(GET(request(), { params: { id: "s1" } })).rejects.toBe(failure)
+  const response = await GET(request())
+  expect(response.status).toBe(500)
 })
 const item = { id: "invite", token: "token", uses: 0, maxUses: null, expiresAt: null, createdAt: "now", creatorId: "creator" }
 const creator = { id: "creator", name: "Alice", discriminator: "0042", avatar: null, avatarVersion: 2 }

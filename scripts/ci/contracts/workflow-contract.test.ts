@@ -212,7 +212,7 @@ const desktopDevConfig = JSON.parse(readFileSync(
 }
 const bumpScript = readFileSync(resolve(import.meta.dirname, "../../bump-version.mjs"), "utf8")
 const desktopUpdateRoute = readFileSync(
-  resolve(import.meta.dirname, "../../../src/web/src/app/api/desktop/update/[target]/[arch]/[current_version]/route.ts"),
+  resolve(import.meta.dirname, "../../../src/api/src/routes/releases.ts"),
   "utf8",
 )
 const releaseManifestLib = readFileSync(

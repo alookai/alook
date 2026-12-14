@@ -4,7 +4,7 @@ import { env } from "cloudflare:workers"
 import { afterEach, describe, expect, it } from "vitest"
 import { createDb, queries } from "@alook/shared/db"
 import { deleteCommunityMediaObjects } from "../src/lib/community/server/community-media-cleanup.server"
-import { persistUploadedBotAvatar } from "../src/lib/community/server/bot-avatar-persistence.server"
+import { persistUploadedBotAvatar } from "@alook/api/services"
 import {
   buildBotAvatarKey,
   buildBotAvatarObjectKey,

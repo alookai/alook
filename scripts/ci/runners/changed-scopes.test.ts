@@ -481,7 +481,7 @@ describe("canonical execution plan", () => {
       "src/web/src/test/e2e-ui/community-cache-first-warm-reload.journey.ts",
       "src/web/src/lib/community/community-db/sync.ts",
       "src/web/src/components/community/messages/list/message-list.tsx",
-      "src/web/src/app/api/community/channels/[id]/messages/route.ts",
+      "src/api/src/routes/channels/messages.ts",
       "src/web/src/app/globals.css",
       "src/shared/src/schema.ts",
     ]) expect(uiPlan(modified(path)).ui.specs, path).toEqual(["all"])
