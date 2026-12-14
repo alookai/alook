@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { runInNewContext } from "node:vm"
 import { gzipSync } from "node:zlib"
 
 export type LandingBuildBudget = {
@@ -242,6 +243,42 @@ function extractHtmlAssets(html: string): { scriptUrls: string[]; styleUrls: str
   return { scriptUrls, styleUrls }
 }
 
+function extractClientReferenceManifestAssets(
+  nextDir: string,
+  sourcePath: string,
+  text: string,
+): { scriptUrls: string[]; styleUrls: string[] } {
+  const sandbox: { globalThis: Record<string, unknown> } = { globalThis: {} }
+  runInNewContext(text, sandbox, { timeout: 1_000 })
+  const manifest = sandbox.globalThis.__RSC_MANIFEST
+  const scriptUrls = new Set<string>()
+  const styleUrls = new Set<string>()
+  const seen = new WeakSet<object>()
+  const visit = (value: unknown): void => {
+    if (typeof value === "string") {
+      const normalized = value.replace(/^\/_next\//, "")
+      if (normalized.startsWith("static/chunks/") && existsSync(join(nextDir, normalized))) {
+        if (normalized.endsWith(".js")) scriptUrls.add(normalized)
+        else if (normalized.endsWith(".css")) styleUrls.add(normalized)
+      }
+      return
+    }
+    if (!value || typeof value !== "object") return
+    if (seen.has(value)) return
+    seen.add(value)
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item)
+      return
+    }
+    for (const item of Object.values(value)) visit(item)
+  }
+  visit(manifest)
+  if (scriptUrls.size === 0) {
+    throw new Error(`Public route budget check failed: client-reference manifest yielded 0 JS chunks: ${sourcePath}`)
+  }
+  return { scriptUrls: [...scriptUrls], styleUrls: [...styleUrls] }
+}
+
 export function measurePublicRouteOutput(
   nextDir: string,
   entry: (typeof PUBLIC_ROUTE_BUDGETS)[number],
@@ -261,10 +298,7 @@ export function measurePublicRouteOutput(
   if (entry.kind === "html") {
     ;({ scriptUrls, styleUrls } = extractHtmlAssets(text))
   } else {
-    scriptUrls = [...new Set([...text.matchAll(/static\/chunks\/[^"'\\]+\.js/g)].map((m) => m[0]))]
-      .filter((rel) => existsSync(join(nextDir, rel)))
-    styleUrls = [...new Set([...text.matchAll(/static\/chunks\/[^"'\\]+\.css/g)].map((m) => m[0]))]
-      .filter((rel) => existsSync(join(nextDir, rel)))
+    ;({ scriptUrls, styleUrls } = extractClientReferenceManifestAssets(nextDir, sourcePath, text))
   }
 
   const js = measureStaticAssets(nextDir, scriptUrls, entry.forbiddenInitialJsSubstrings)

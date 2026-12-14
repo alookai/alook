@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { runInNewContext } from "node:vm"
 import { gzipSync } from "node:zlib"
 
 export type CommunityBuildBudget = {
@@ -135,6 +136,40 @@ function measureStaticChunks(
   return { rawBytes, gzipBytes, maxSingleName, maxSingleRawBytes, forbiddenHits }
 }
 
+function extractClientReferenceManifestJsChunks(
+  nextDir: string,
+  manifestPath: string,
+  text: string,
+): string[] {
+  const sandbox: { globalThis: Record<string, unknown> } = { globalThis: {} }
+  runInNewContext(text, sandbox, { timeout: 1_000 })
+  const manifest = sandbox.globalThis.__RSC_MANIFEST
+  const chunks = new Set<string>()
+  const seen = new WeakSet<object>()
+  const visit = (value: unknown): void => {
+    if (typeof value === "string") {
+      const normalized = value.replace(/^\/_next\//, "")
+      if (normalized.startsWith("static/chunks/") && normalized.endsWith(".js") && existsSync(join(nextDir, normalized))) {
+        chunks.add(normalized)
+      }
+      return
+    }
+    if (!value || typeof value !== "object") return
+    if (seen.has(value)) return
+    seen.add(value)
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item)
+      return
+    }
+    for (const item of Object.values(value)) visit(item)
+  }
+  visit(manifest)
+  if (chunks.size === 0) {
+    throw new Error(`Community (/c) budget check failed: client-reference manifest yielded 0 JS chunks: ${manifestPath}`)
+  }
+  return [...chunks]
+}
+
 export function measureCommunityBuildOutput(
   nextDir: string,
   budget: Pick<CommunityBuildBudget, "forbiddenInitialJsSubstrings"> = COMMUNITY_BUILD_BUDGET,
@@ -178,9 +213,7 @@ export function measureCommunityBuildOutput(
     const manifestPath = join(nextDir, manifestRel)
     if (!existsSync(manifestPath)) continue
     const text = readFileSync(manifestPath, "utf8")
-    const chunks = [...new Set(
-      [...text.matchAll(/static\/chunks\/[^"'\\]+\.js/g)].map((m) => m[0]),
-    )].filter((chunkRel) => existsSync(join(nextDir, chunkRel)))
+    const chunks = extractClientReferenceManifestJsChunks(nextDir, manifestPath, text)
     const js = measureStaticChunks(nextDir, chunks)
     clientManifests.push({
       manifestPath: manifestRel,

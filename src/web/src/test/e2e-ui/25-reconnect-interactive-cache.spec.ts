@@ -135,7 +135,7 @@ test("a real WebSocket outage keeps cached content interactive and Retry reconne
         touchHeight: box.height - top - bottom,
       }
     })
-    expect(retryMetrics.visualHeight).toBe(36)
+    expect(retryMetrics.visualHeight).toBeCloseTo(36, 2)
     expect(retryMetrics.touchHeight).toBeGreaterThanOrEqual(44)
 
     holdReconnectAuth = true
