@@ -1928,3 +1928,61 @@ describe("PR hygiene workflow contract", () => {
     )
   })
 })
+
+describe("alook-api staging-only Wrangler route contract", () => {
+  function readTomlTableEntries(toml: string, header: string): Array<Record<string, string>> {
+    const entries: Array<Record<string, string>> = []
+    let active: Record<string, string> | null = null
+    for (const rawLine of toml.split(/\r?\n/)) {
+      const line = rawLine.replace(/#.*$/, "").trim()
+      if (!line) continue
+      if (line.startsWith("[")) {
+        if (line === header) {
+          active = {}
+          entries.push(active)
+        } else {
+          active = null
+        }
+        continue
+      }
+      if (!active) continue
+      const kv = /^([A-Za-z0-9_]+)\s*=\s*(.+)$/.exec(line)
+      if (kv) active[kv[1]] = kv[2].trim()
+    }
+    return entries
+  }
+
+  it("keeps production routes and crons empty while binding staging.alook.ai/api/* on env.staging", () => {
+    const apiModule = directWorkerModules.find((module) => module.name === "api")
+    expect(apiModule).toBeDefined()
+    const wranglerConfig = apiModule!.wranglerConfig
+
+    const stagingMatch = /^[ \t]*\[env\.staging\]/m.exec(wranglerConfig)
+    expect(stagingMatch).not.toBeNull()
+    const stagingStart = stagingMatch!.index
+    const afterStart = wranglerConfig.slice(stagingStart)
+    const nextEnv = /^[ \t]*\[(?:\[)?env\.(?!staging(?:\.|\]))/m.exec(afterStart)
+    const prod = wranglerConfig.slice(0, stagingStart)
+    const staging = nextEnv ? afterStart.slice(0, nextEnv.index) : afterStart
+
+    expect(readTomlTableEntries(prod, "[[routes]]")).toEqual([])
+    expect(prod).not.toMatch(/^[ \t]*routes[ \t]*=/m)
+    expect(readTomlTableEntries(prod, "[triggers]")).toEqual([
+      { crons: "[]" },
+    ])
+
+    expect(readTomlTableEntries(staging, "[env.staging]")).toEqual([
+      {
+        name: '"alook-api-staging"',
+        workers_dev: "false",
+        preview_urls: "false",
+      },
+    ])
+    expect(readTomlTableEntries(staging, "[[env.staging.routes]]")).toEqual([
+      { pattern: '"staging.alook.ai/api/*"', zone_name: '"alook.ai"' },
+    ])
+    expect(readTomlTableEntries(staging, "[env.staging.triggers]")).toEqual([
+      { crons: "[]" },
+    ])
+  })
+})
