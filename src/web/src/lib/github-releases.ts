@@ -17,12 +17,4 @@ export interface GitHubRelease {
   published_at: string | null
 }
 
-export function parseStableSemver(version: string): [number, number, number] | null {
-  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(version)
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
-}
-
-export function compareVersions(a: [number, number, number], b: [number, number, number]): number {
-  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i]
-  return 0
-}
+export { compareSemverTuples as compareVersions, parseStableSemver } from "@alook/shared"

@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, type CSSProperties } from "react"
-import type { CommunityMachineRuntime } from "@alook/shared"
+import { hasNewerSemver, type CommunityMachineRuntime } from "@alook/shared"
 import { ArrowUp, Check, ChevronDown, CircleAlert, Copy, Loader2 } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
@@ -13,12 +13,9 @@ import { cn } from "@/lib/utils"
 import { runtimeLabel, visibleRuntimes } from "@/lib/community/bots/runtime-label"
 import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
 import {
+  canTriggerOneClickRuntimeUpdate,
   formatInstallMethodLabel,
   formatRuntimeVersion,
-  hasNewerRuntimeVersion,
-} from "@/lib/community/bots/runtime-version"
-import {
-  canTriggerOneClickRuntimeUpdate,
   getRuntimeUpdateEntry,
   type RuntimeUpdateEntry,
   type RuntimeUpdateStateMap,
@@ -59,7 +56,7 @@ export function HealthyRuntimePopoverChip({
     machineOnline,
     capabilities: machineCapabilities,
   })
-  const hasUpdate = supportsAutoUpdate && hasNewerRuntimeVersion(runtime.version, latestVersion)
+  const hasUpdate = supportsAutoUpdate && hasNewerSemver(runtime.version, latestVersion)
   const status = supportsAutoUpdate ? (updateState?.status ?? "idle") : "idle"
   const isQueued = status === "queued"
   const isUpdating = status === "updating"

@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { inspectBuiltinBackendInstallProvenance } from "../runtime-install.js";
 import { detectRuntimeInstallProvenance } from "./runtime-provenance.js";
 
 const tempDirs: string[] = [];
@@ -402,6 +403,77 @@ describe("detectRuntimeInstallProvenance", () => {
     ).toEqual({
       installMethod: "unknown",
       updateCapability: "manual",
+    });
+  });
+
+  it("keeps inspectBuiltinBackendInstallProvenance aligned with piggyback for Windows pnpm pi.cmd and ~/.claude/local/claude", () => {
+    // Case A: Windows pnpm global pi.cmd shim -> inspectBuiltinBackendInstallProvenance resolves package via shim target.
+    const pnpmHome = "C:\\Users\\alice\\AppData\\Local\\pnpm";
+    const piCmd = `${pnpmHome}\\pi.cmd`;
+    const piPkgJson = `${pnpmHome}\\global\\5\\node_modules\\@earendil-works\\pi-coding-agent\\package.json`;
+    let whichCalls = 0;
+    const piProvenance = inspectBuiltinBackendInstallProvenance("pi", {
+      platform: "win32",
+      homeDir: "C:\\Users\\alice",
+      env: { PNPM_HOME: pnpmHome },
+      which: (cmd) => {
+        whichCalls += 1;
+        return cmd === "pi" ? piCmd : null;
+      },
+      realpathSync: (p) => p,
+      existsSync: (p) => p === piPkgJson,
+      readFileSync: (p) => {
+        if (p === piCmd) {
+          return `@ECHO off\r\n"%~dp0\\global\\5\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js" %*\r\n`;
+        }
+        if (p === piPkgJson) {
+          return JSON.stringify({ name: "@earendil-works/pi-coding-agent", version: "0.92.0" });
+        }
+        return "";
+      },
+    });
+    expect(whichCalls).toBe(1);
+    expect(piProvenance).toEqual({
+      installMethod: "pnpm",
+      updateCapability: "supported",
+    });
+
+    // Case B: ~/.claude/local/claude native install resolves cleanly without PATH.
+    if (process.platform !== "win32") {
+      const home = mkTmp();
+      const claudeLocalDir = path.join(home, ".claude", "local");
+      fs.mkdirSync(claudeLocalDir, { recursive: true });
+      const claudeLocalBin = path.join(claudeLocalDir, "claude");
+      fs.writeFileSync(claudeLocalBin, "#!/bin/sh\n", { mode: 0o755 });
+
+      const claudeProvenance = inspectBuiltinBackendInstallProvenance("claude", {
+        platform: process.platform,
+        homeDir: home,
+        env: { PATH: "" },
+        which: () => null,
+      });
+      expect(claudeProvenance).toEqual({
+        installMethod: "native",
+        updateCapability: "supported",
+        verifiedNativeExecutablePath: fs.realpathSync(claudeLocalBin),
+      });
+    }
+
+    // Case C: cross-platform claude fallback honors options.platform and injected fs hooks.
+    const winClaudeExe = "C:\\Users\\alice\\.local\\bin\\claude.exe";
+    const winClaudeProvenance = inspectBuiltinBackendInstallProvenance("claude", {
+      platform: "win32",
+      homeDir: "C:\\Users\\alice",
+      env: {},
+      which: () => null,
+      realpathSync: (p) => p,
+      existsSync: (p) => p === winClaudeExe,
+      statSync: () => ({ isFile: () => true }),
+    });
+    expect(winClaudeProvenance).toEqual({
+      installMethod: "native",
+      updateCapability: "supported",
+      verifiedNativeExecutablePath: winClaudeExe,
     });
   });
 });

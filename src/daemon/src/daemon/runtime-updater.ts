@@ -237,51 +237,23 @@ export function resolveAllowlistedUpdateSpawnSpec(
     };
   }
 
-  if (provenance.installMethod === "npm") {
+  if (provenance.installMethod === "npm" || provenance.installMethod === "pnpm") {
     const pkg = ALLOWED_NPM_PACKAGE_BY_RUNTIME[runtimeId];
     if (!pkg) {
       return {
         ok: false,
         errorCode: "update_not_supported",
-        errorMessage: `No verified npm package is allowlisted for ${runtimeId}.`,
+        errorMessage: `No verified ${provenance.installMethod} package is allowlisted for ${runtimeId}.`,
       };
     }
     try {
-      const npmLaunch = resolvers.resolveNpmCommand();
-      return {
-        ok: true,
-        spec: {
-          file: npmLaunch.file,
-          args: [...npmLaunch.prefixArgs, "install", "-g", "--no-audit", "--no-fund", `${pkg}@latest`],
-        },
-      };
-    } catch (error) {
-      return {
-        ok: false,
-        errorCode: "package_manager_unavailable",
-        errorMessage: sanitizeRuntimeUpdateError(error instanceof Error ? error.message : String(error)),
-      };
-    }
-  }
-
-  if (provenance.installMethod === "pnpm") {
-    const pkg = ALLOWED_NPM_PACKAGE_BY_RUNTIME[runtimeId];
-    if (!pkg) {
-      return {
-        ok: false,
-        errorCode: "update_not_supported",
-        errorMessage: `No verified pnpm package is allowlisted for ${runtimeId}.`,
-      };
-    }
-    try {
-      const pnpmLaunch = resolvers.resolvePnpmCommand();
-      return {
-        ok: true,
-        spec: {
-          file: pnpmLaunch.file,
-          args: [...pnpmLaunch.prefixArgs, "add", "-g", `${pkg}@latest`],
-        },
-      };
+      const launch = provenance.installMethod === "npm"
+        ? resolvers.resolveNpmCommand()
+        : resolvers.resolvePnpmCommand();
+      const pmArgs = provenance.installMethod === "npm"
+        ? ["install", "-g", "--no-audit", "--no-fund", `${pkg}@latest`]
+        : ["add", "-g", `${pkg}@latest`];
+      return { ok: true, spec: { file: launch.file, args: [...launch.prefixArgs, ...pmArgs] } };
     } catch (error) {
       return {
         ok: false,
@@ -328,16 +300,23 @@ export class RuntimeUpdater {
 
   async handleCommand(command: MachineUpdateRuntimeCommand): Promise<void> {
     const { requestId, runtimeId } = command;
-    const knownBefore = this.deps.getKnownRuntime?.(runtimeId);
-    const knownVersion = clampVersion(knownBefore?.version);
-
-    if (this.inFlightByRuntime.has(runtimeId)) {
+    let previousVersion = clampVersion(this.deps.getKnownRuntime?.(runtimeId)?.version);
+    const emit = (
+      status: HostRuntimeUpdateStatusFrame["status"],
+      extra: Partial<Pick<HostRuntimeUpdateStatusFrame, "newVersion" | "errorCode" | "errorMessage">> = {},
+    ) => {
       this.deps.reportStatus({
         type: "runtime_update_status",
         requestId,
         runtimeId,
-        status: "failed",
-        ...(knownVersion ? { previousVersion: knownVersion } : {}),
+        status,
+        ...(previousVersion ? { previousVersion } : {}),
+        ...extra,
+      });
+    };
+
+    if (this.inFlightByRuntime.has(runtimeId)) {
+      emit("failed", {
         errorCode: "update_already_in_progress",
         errorMessage: "An update is already in progress for this runtime.",
       });
@@ -345,16 +324,8 @@ export class RuntimeUpdater {
     }
 
     this.inFlightByRuntime.add(runtimeId);
-    let previousVersion = knownVersion;
-
     try {
-      this.deps.reportStatus({
-        type: "runtime_update_status",
-        requestId,
-        runtimeId,
-        status: "queued",
-        ...(previousVersion ? { previousVersion } : {}),
-      });
+      emit("queued");
 
       const probeFn = this.deps.probeRuntime ?? ((id) => getDriver(id).probe());
       const inspectFn = this.deps.inspectProvenance ?? ((id) => inspectBuiltinBackendInstallProvenance(id));
@@ -375,39 +346,16 @@ export class RuntimeUpdater {
           ?? (() => resolveNpmLaunchCommand({ env: sanitizeNpmResolverEnv(env, platform), platform, nodePath })),
         resolvePnpmCommand: this.deps.resolvePnpmCommand ?? (() => resolvePnpmLaunchCommand({ env, platform, nodePath })),
       });
-
       if (!resolved.ok) {
-        this.deps.reportStatus({
-          type: "runtime_update_status",
-          requestId,
-          runtimeId,
-          status: "failed",
-          ...(previousVersion ? { previousVersion } : {}),
-          errorCode: resolved.errorCode,
-          errorMessage: sanitizeRuntimeUpdateError(resolved.errorMessage),
-        });
+        emit("failed", { errorCode: resolved.errorCode, errorMessage: sanitizeRuntimeUpdateError(resolved.errorMessage) });
         return;
       }
 
-      this.deps.reportStatus({
-        type: "runtime_update_status",
-        requestId,
-        runtimeId,
-        status: "updating",
-        ...(previousVersion ? { previousVersion } : {}),
-      });
+      emit("updating");
 
       const execResult = await this.executeAllowlisted(resolved.spec, env, nodePath, platform);
       if (!execResult.ok) {
-        this.deps.reportStatus({
-          type: "runtime_update_status",
-          requestId,
-          runtimeId,
-          status: "failed",
-          ...(previousVersion ? { previousVersion } : {}),
-          errorCode: execResult.errorCode,
-          errorMessage: sanitizeRuntimeUpdateError(execResult.errorMessage),
-        });
+        emit("failed", { errorCode: execResult.errorCode, errorMessage: sanitizeRuntimeUpdateError(execResult.errorMessage) });
         return;
       }
 
@@ -416,45 +364,29 @@ export class RuntimeUpdater {
         refreshed.installMethod !== undefined && refreshed.updateCapability !== undefined
           ? { installMethod: refreshed.installMethod, updateCapability: refreshed.updateCapability }
           : inspectFn(runtimeId);
+      const provenanceFields = {
+        installMethod: refreshed.installMethod ?? refreshedProvenance.installMethod,
+        updateCapability: refreshed.updateCapability ?? refreshedProvenance.updateCapability,
+      };
       if (refreshed.status === "healthy") {
         const newVersion = clampVersion(refreshed.version);
-        const nextRuntime: HostReadyRuntime = {
+        this.deps.onRuntimeUpdated({
           id: runtimeId,
           status: "healthy",
           ...(newVersion ? { version: newVersion } : {}),
-          installMethod: refreshed.installMethod ?? refreshedProvenance.installMethod,
-          updateCapability: refreshed.updateCapability ?? refreshedProvenance.updateCapability,
-        };
-        this.deps.onRuntimeUpdated(nextRuntime);
-        this.deps.reportStatus({
-          type: "runtime_update_status",
-          requestId,
-          runtimeId,
-          status: "succeeded",
-          ...(previousVersion ? { previousVersion } : {}),
-          ...(newVersion ? { newVersion } : {}),
+          ...provenanceFields,
         });
-        this.deps.logger?.info("runtime updated", {
-          runtimeId,
-          previousVersion,
-          newVersion,
-        });
+        emit("succeeded", newVersion ? { newVersion } : {});
+        this.deps.logger?.info("runtime updated", { runtimeId, previousVersion, newVersion });
       } else {
-        const nextRuntime: HostReadyRuntime = {
+        this.deps.onRuntimeUpdated({
           id: runtimeId,
           status: "unhealthy",
           lastError: refreshed.error.code,
           lastErrorAt: new Date().toISOString(),
-          installMethod: refreshed.installMethod ?? refreshedProvenance.installMethod,
-          updateCapability: refreshed.updateCapability ?? refreshedProvenance.updateCapability,
-        };
-        this.deps.onRuntimeUpdated(nextRuntime);
-        this.deps.reportStatus({
-          type: "runtime_update_status",
-          requestId,
-          runtimeId,
-          status: "failed",
-          ...(previousVersion ? { previousVersion } : {}),
+          ...provenanceFields,
+        });
+        emit("failed", {
           errorCode: "post_update_probe_failed",
           errorMessage: sanitizeRuntimeUpdateError(
             `Update completed but ${runtimeId} health check failed (${refreshed.error.code}).`,
@@ -462,19 +394,9 @@ export class RuntimeUpdater {
         });
       }
     } catch (error) {
-      this.deps.logger?.warn("runtime update threw", {
-        runtimeId,
-        error: sanitizeRuntimeUpdateError(error instanceof Error ? error.message : String(error)),
-      });
-      this.deps.reportStatus({
-        type: "runtime_update_status",
-        requestId,
-        runtimeId,
-        status: "failed",
-        ...(previousVersion ? { previousVersion } : {}),
-        errorCode: "update_failed",
-        errorMessage: sanitizeRuntimeUpdateError(error instanceof Error ? error.message : String(error)),
-      });
+      const sanitized = sanitizeRuntimeUpdateError(error instanceof Error ? error.message : String(error));
+      this.deps.logger?.warn("runtime update threw", { runtimeId, error: sanitized });
+      emit("failed", { errorCode: "update_failed", errorMessage: sanitized });
     } finally {
       this.inFlightByRuntime.delete(runtimeId);
     }
@@ -489,10 +411,9 @@ export class RuntimeUpdater {
     const timeoutMs = this.deps.timeoutMs ?? DEFAULT_RUNTIME_UPDATE_TIMEOUT_MS;
     const killGraceMs = this.deps.killGraceMs ?? KILL_GRACE_MS;
     const spawnFn = this.deps.spawnProcess ?? spawn;
-    const childEnv = {
-      ...envWithNodeDirOnPath(baseEnv, nodePath, platform),
-      CI: "1",
-    };
+    const childEnv = { ...envWithNodeDirOnPath(baseEnv, nodePath, platform), CI: "1" };
+    const cancelledResult = { ok: false as const, errorCode: "update_cancelled", errorMessage: "Runtime update cancelled because daemon is stopping." };
+    const timeoutResult = { ok: false as const, errorCode: "update_timeout", errorMessage: `Runtime update timed out after ${Math.round(timeoutMs / 1000)}s.` };
 
     return new Promise((resolve) => {
       let settled = false;
@@ -500,142 +421,84 @@ export class RuntimeUpdater {
       let aborted = false;
       let stderrTail = "";
       let stdoutTail = "";
+      let child: ChildProcess | null = null;
       const cancelTimers: Array<ReturnType<typeof setTimeout>> = [];
       const killTimers: Array<ReturnType<typeof setTimeout>> = [];
-      const clearKillTimers = () => {
-        for (const timer of killTimers) clearTimeout(timer);
-        killTimers.length = 0;
+      const schedule = (list: Array<ReturnType<typeof setTimeout>>, fn: () => void, ms: number) => {
+        const handle = setTimeout(fn, ms);
+        handle.unref?.();
+        list.push(handle);
       };
-
+      const clearAll = (list: Array<ReturnType<typeof setTimeout>>) => {
+        for (const t of list) clearTimeout(t);
+        list.length = 0;
+      };
       const finish = (result: { ok: true } | { ok: false; errorCode: string; errorMessage: string }) => {
         if (settled) return;
         settled = true;
-        for (const timer of cancelTimers) clearTimeout(timer);
-        cancelTimers.length = 0;
+        clearAll(cancelTimers);
         this.deps.stopSignal?.removeEventListener("abort", onAbort);
         resolve(result);
       };
-
-      let child: ChildProcess | null = null;
       const terminateChild = (forceSettleOnTimeout = false) => {
         if (!child || child.exitCode !== null || child.signalCode !== null) return;
-        try {
-          child.kill("SIGTERM");
-        } catch {
-          // Ignore already-exited child.
-        }
-        const killHandle = setTimeout(() => {
+        try { child.kill("SIGTERM"); } catch { /* exited */ }
+        schedule(killTimers, () => {
           if (child && child.exitCode === null && child.signalCode === null) {
-            try {
-              child.kill("SIGKILL");
-            } catch {
-              // Ignore already-exited child.
-            }
+            try { child.kill("SIGKILL"); } catch { /* exited */ }
           }
           if (forceSettleOnTimeout && !settled) {
-            const settleAfterKill = setTimeout(() => {
-              finish({
-                ok: false,
-                errorCode: "update_timeout",
-                errorMessage: `Runtime update timed out after ${Math.round(timeoutMs / 1000)}s.`,
-              });
-            }, Math.min(killGraceMs, 1_000));
-            settleAfterKill.unref?.();
-            cancelTimers.push(settleAfterKill);
+            schedule(cancelTimers, () => finish(timeoutResult), Math.min(killGraceMs, 1_000));
           }
         }, killGraceMs);
-        killHandle.unref?.();
-        killTimers.push(killHandle);
       };
-
       const onAbort = () => {
         aborted = true;
         terminateChild(false);
-        finish({ ok: false, errorCode: "update_cancelled", errorMessage: "Runtime update cancelled because daemon is stopping." });
+        finish(cancelledResult);
       };
 
       if (this.deps.stopSignal?.aborted) {
-        finish({ ok: false, errorCode: "update_cancelled", errorMessage: "Runtime update cancelled because daemon is stopping." });
+        finish(cancelledResult);
         return;
       }
-
       try {
         // Hard security invariant: ALWAYS shell: false.
-        child = spawnFn(spec.file, [...spec.args], {
-          env: childEnv,
-          shell: false,
-          stdio: ["ignore", "pipe", "pipe"],
-        });
+        child = spawnFn(spec.file, [...spec.args], { env: childEnv, shell: false, stdio: ["ignore", "pipe", "pipe"] });
       } catch (error) {
-        finish({
-          ok: false,
-          errorCode: "spawn_failed",
-          errorMessage: error instanceof Error ? error.message : String(error),
-        });
+        finish({ ok: false, errorCode: "spawn_failed", errorMessage: error instanceof Error ? error.message : String(error) });
         return;
       }
 
       this.deps.stopSignal?.addEventListener("abort", onAbort, { once: true });
-
-      child.stdout?.on("data", (chunk: Buffer | string) => {
-        stdoutTail = appendTail(stdoutTail, String(chunk));
-      });
-      child.stderr?.on("data", (chunk: Buffer | string) => {
-        stderrTail = appendTail(stderrTail, String(chunk));
-      });
-
-      const timeoutHandle = setTimeout(() => {
-        timedOut = true;
-        terminateChild(true);
-      }, timeoutMs);
-      timeoutHandle.unref?.();
-      cancelTimers.push(timeoutHandle);
+      child.stdout?.on("data", (chunk: Buffer | string) => { stdoutTail = appendTail(stdoutTail, String(chunk)); });
+      child.stderr?.on("data", (chunk: Buffer | string) => { stderrTail = appendTail(stderrTail, String(chunk)); });
+      schedule(cancelTimers, () => { timedOut = true; terminateChild(true); }, timeoutMs);
 
       const completeFromExit = (code: number | null, signal: NodeJS.Signals | null) => {
-        if (aborted) {
-          finish({ ok: false, errorCode: "update_cancelled", errorMessage: "Runtime update cancelled because daemon is stopping." });
-          return;
-        }
-        if (timedOut) {
-          finish({ ok: false, errorCode: "update_timeout", errorMessage: `Runtime update timed out after ${Math.round(timeoutMs / 1000)}s.` });
-          return;
-        }
-        if (code === 0) {
-          finish({ ok: true });
-          return;
-        }
-        const detail = (stderrTail.trim() || stdoutTail.trim());
+        if (aborted) return finish(cancelledResult);
+        if (timedOut) return finish(timeoutResult);
+        if (code === 0) return finish({ ok: true });
+        const detail = stderrTail.trim() || stdoutTail.trim();
         const suffix = detail ? `: ${detail}` : "";
         finish({
           ok: false,
           errorCode: "update_failed",
-          errorMessage: signal
-            ? `Updater terminated by ${signal}${suffix}`
-            : `Updater exited with code ${code ?? "unknown"}${suffix}`,
+          errorMessage: signal ? `Updater terminated by ${signal}${suffix}` : `Updater exited with code ${code ?? "unknown"}${suffix}`,
         });
       };
 
       child.once("error", (error) => {
-        clearKillTimers();
-        finish({
-          ok: false,
-          errorCode: "spawn_failed",
-          errorMessage: error instanceof Error ? error.message : String(error),
-        });
+        clearAll(killTimers);
+        finish({ ok: false, errorCode: "spawn_failed", errorMessage: error instanceof Error ? error.message : String(error) });
       });
-
       child.once("exit", (code, signal) => {
-        clearKillTimers();
-        if (settled) return;
-        const exitGrace = setTimeout(() => {
-          completeFromExit(code, signal);
-        }, Math.min(killGraceMs, 1_000));
-        exitGrace.unref?.();
-        cancelTimers.push(exitGrace);
+        clearAll(killTimers);
+        clearAll(cancelTimers);
+        if (!settled) schedule(cancelTimers, () => completeFromExit(code, signal), Math.min(killGraceMs, 1_000));
       });
-
       child.once("close", (code, signal) => {
-        clearKillTimers();
+        clearAll(killTimers);
         completeFromExit(code, signal);
       });
     });

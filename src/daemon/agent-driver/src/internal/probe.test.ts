@@ -128,7 +128,7 @@ describe("resolveClaudeCommand", () => {
     }
   });
 
-  it("uses the macOS per-user app fallback when PATH has no Claude binary", () => {
+  it.skipIf(process.platform === "win32")("uses the macOS per-user app fallback when PATH has no Claude binary", () => {
     const homeDir = mkdtempSync(join(tmpdir(), "claude-probe-home-"));
     const platform = vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
     try {
@@ -138,6 +138,7 @@ describe("resolveClaudeCommand", () => {
       );
       mkdirSync(join(executable, ".."), { recursive: true });
       writeFileSync(executable, "");
+      chmodSync(executable, 0o755);
       expect(resolveClaudeCommand({
         homeDir,
         which: () => null,

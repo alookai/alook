@@ -6,8 +6,8 @@ import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { machineName } from "@/lib/community/bots/machine-name"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
-import { formatRuntimeVersion } from "@/lib/community/bots/runtime-version"
 import {
+  formatRuntimeVersion,
   getRuntimeUpdateEntry,
   type RuntimeUpdateStateMap,
   type RuntimeUpdateTarget,

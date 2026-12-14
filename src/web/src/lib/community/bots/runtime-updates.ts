@@ -5,11 +5,14 @@ import { queryOptions, useQueryClient, type QueryClient } from "@tanstack/react-
 import { createStore, type Store } from "@tanstack/store"
 import { useSelector } from "@tanstack/react-store"
 import {
+  hasNewerSemver,
   isPresenceOnline,
+  parseSemver,
   RUNTIME_UPDATE_CAPABILITY,
   RuntimeLatestVersionsResponseSchema,
   type CommunityMachineRuntime,
   type CommunityRuntimeUpdateStatus,
+  type RuntimeInstallMethod,
   type RuntimeLatestVersionsResponse,
   type RuntimeUpdateStatus,
 } from "@alook/shared"
@@ -22,7 +25,31 @@ import { communityKeys } from "@/lib/query-keys"
 import { machineName } from "./machine-name"
 import type { MachineSummary } from "./machines"
 import { visibleRuntimes } from "./runtime-label"
-import { hasNewerRuntimeVersion } from "./runtime-version"
+
+const INSTALL_METHOD_LABELS: Partial<Readonly<Record<RuntimeInstallMethod, string>>> = {
+  npm: "Installed via npm",
+  pnpm: "Installed via pnpm",
+  brew: "Installed via Homebrew",
+  native: "Installed natively",
+  app_managed: "Managed by its desktop app",
+}
+
+export function formatRuntimeVersion(version: string | null | undefined): string | null {
+  const trimmed = version?.trim()
+  if (!trimmed) return null
+  const parsed = parseSemver(trimmed)
+  if (parsed) {
+    const base = `v${parsed.major}.${parsed.minor}.${parsed.patch}`
+    return parsed.prerelease.length > 0 ? `${base}-${parsed.prerelease.join(".")}` : base
+  }
+  return /^v\d/i.test(trimmed) ? `v${trimmed.slice(1)}` : /^\d/.test(trimmed) ? `v${trimmed}` : trimmed
+}
+
+export function formatInstallMethodLabel(
+  installMethod: RuntimeInstallMethod | null | undefined,
+): string | null {
+  return installMethod ? (INSTALL_METHOD_LABELS[installMethod] ?? null) : null
+}
 
 const LATEST_VERSIONS_STALE_MS = 20 * 60_000
 const STATUS_RANK: Readonly<Record<RuntimeUpdateStatus, number>> = {
@@ -98,8 +125,8 @@ export function applyRuntimeUpdateStatusEvent(
   const key = runtimeUpdateKey(event.machineId, event.runtimeId)
   getRuntimeUpdateStore(queryClient).setState((current) => {
     const existing = current.get(key)
+    const sameRequest = existing !== undefined && existing.requestId !== null && existing.requestId === event.requestId
     if (existing) {
-      const sameRequest = existing.requestId !== null && existing.requestId === event.requestId
       if (sameRequest && STATUS_RANK[event.status] < STATUS_RANK[existing.status]) return current
       if (
         !sameRequest
@@ -111,12 +138,16 @@ export function applyRuntimeUpdateStatusEvent(
         return current
       }
     }
+    const isNewRequest =
+      existing !== undefined
+      && !sameRequest
+      && (existing.requestId !== null || (event.status === "queued" && existing.status !== "queued"))
     const next = new Map(current)
     next.set(key, {
       status: event.status,
       requestId: event.requestId ?? (event.status === "queued" ? null : (existing?.requestId ?? null)),
-      previousVersion: event.previousVersion ?? existing?.previousVersion,
-      newVersion: event.newVersion ?? existing?.newVersion,
+      previousVersion: isNewRequest ? event.previousVersion : (event.previousVersion ?? existing?.previousVersion),
+      newVersion: isNewRequest ? event.newVersion : (event.newVersion ?? existing?.newVersion),
       errorCode: event.errorCode,
       errorMessage: event.errorMessage,
     })
@@ -193,7 +224,7 @@ export function selectUpgradableMachineRuntimes(
         return []
       }
       const latestVersion = latestVersions[runtime.id]
-      return latestVersion && hasNewerRuntimeVersion(runtime.version, latestVersion)
+      return latestVersion && hasNewerSemver(runtime.version, latestVersion)
         ? [{ runtime, latestVersion }]
         : []
     })

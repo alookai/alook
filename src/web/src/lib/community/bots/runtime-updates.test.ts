@@ -6,6 +6,8 @@ import {
   canTriggerOneClickRuntimeUpdate,
   clearRuntimeUpdateEntry,
   countUpgradableRuntimes,
+  formatInstallMethodLabel,
+  formatRuntimeVersion,
   getRuntimeUpdateEntry,
   getRuntimeUpdateStore,
   hasOnlineMachineWithRuntimes,
@@ -154,6 +156,30 @@ describe("runtime-update-store & WS status dispatch", () => {
     expect(getRuntimeUpdateEntry(store.get(), "m1", "opencode")?.errorMessage).toBe(
       "npm exited with code 1",
     )
+
+    // A new requestId arriving directly at "updating" (missed "queued") clears stale version fields.
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m1",
+      runtimeId: "opencode",
+      requestId: "req-2",
+      status: "succeeded",
+      newVersion: "1.2.0",
+    })
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m1",
+      runtimeId: "opencode",
+      requestId: "req-3",
+      status: "updating",
+      previousVersion: "1.2.0",
+    })
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "opencode")).toEqual({
+      status: "updating",
+      requestId: "req-3",
+      previousVersion: "1.2.0",
+      newVersion: undefined,
+      errorCode: undefined,
+      errorMessage: undefined,
+    })
   })
 })
 
@@ -304,5 +330,22 @@ describe("runtime-updates selectors", () => {
       { machineId: "m2", runtimeId: "opencode", previousVersion: "1.1.0" },
       { machineId: "m1", runtimeId: "claude", previousVersion: "1.0.2" },
     ])
+  })
+
+  it("formats runtime versions and install method labels cleanly", () => {
+    expect(formatRuntimeVersion("1.0.2")).toBe("v1.0.2")
+    expect(formatRuntimeVersion("v1.0.2")).toBe("v1.0.2")
+    expect(formatRuntimeVersion("V1.0.2-beta.1")).toBe("v1.0.2-beta.1")
+    expect(formatRuntimeVersion("1.0.2 (Claude Code)")).toBe("v1.0.2")
+    expect(formatRuntimeVersion("")).toBeNull()
+    expect(formatRuntimeVersion(null)).toBeNull()
+
+    expect(formatInstallMethodLabel("npm")).toBe("Installed via npm")
+    expect(formatInstallMethodLabel("pnpm")).toBe("Installed via pnpm")
+    expect(formatInstallMethodLabel("brew")).toBe("Installed via Homebrew")
+    expect(formatInstallMethodLabel("native")).toBe("Installed natively")
+    expect(formatInstallMethodLabel("app_managed")).toBe("Managed by its desktop app")
+    expect(formatInstallMethodLabel("unknown")).toBeNull()
+    expect(formatInstallMethodLabel(undefined)).toBeNull()
   })
 })

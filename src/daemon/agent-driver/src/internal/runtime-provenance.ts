@@ -106,6 +106,21 @@ function readPackageName(
   }
 }
 
+export function findWindowsShimTargetPaths(
+  shimPath: string,
+  readFileSyncFn: (p: string, enc: "utf8") => string = (p, enc) => fs.readFileSync(p, enc),
+): string[] {
+  if (!/\.(cmd|bat|ps1)$/i.test(shimPath)) return [];
+  const shimDir = path.win32.dirname(shimPath);
+  try {
+    const content = readFileSyncFn(shimPath, "utf8").slice(0, MAX_SHIM_BYTES);
+    const relMatches = content.match(/(?:global[\\/][^"'\s\r\n]+?[\\/])?node_modules[\\/][^"'\s\r\n]+/gi) ?? [];
+    return relMatches.map((rel) => path.win32.resolve(shimDir, rel));
+  } catch {
+    return [];
+  }
+}
+
 function findNodeModulesPackageDir(
   startPath: string,
   expectedPackageName: string,
@@ -133,24 +148,16 @@ function findNodeModulesPackageDir(
     current = parent;
   }
 
-  if (platform === "win32" && /\.(cmd|bat|ps1)$/i.test(startPath)) {
-    const shimDir = pathApi.dirname(startPath);
-    try {
-      const content = readFileSyncFn(startPath, "utf8").slice(0, MAX_SHIM_BYTES);
-      const relMatches = content.match(/(?:global[\\/][^"'\s\r\n]+?[\\/])?node_modules[\\/][^"'\s\r\n]+/gi) ?? [];
-      for (const rel of relMatches) {
-        const joined = pathApi.resolve(shimDir, rel);
-        let dir = pathApi.dirname(joined);
-        for (let depth = 0; depth < 6; depth += 1) {
-          const hit = inspectDir(dir);
-          if (hit) return hit;
-          const parent = pathApi.dirname(dir);
-          if (parent === dir) break;
-          dir = parent;
-        }
+  if (platform === "win32") {
+    for (const joined of findWindowsShimTargetPaths(startPath, readFileSyncFn)) {
+      let dir = pathApi.dirname(joined);
+      for (let depth = 0; depth < 6; depth += 1) {
+        const hit = inspectDir(dir);
+        if (hit) return hit;
+        const parent = pathApi.dirname(dir);
+        if (parent === dir) break;
+        dir = parent;
       }
-    } catch {
-      // Unreadable shim fails closed below.
     }
   }
 

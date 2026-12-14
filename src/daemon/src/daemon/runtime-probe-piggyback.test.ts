@@ -2,16 +2,16 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { BackendCapabilities, BackendProbe, BuiltinBackendId } from "@alook/agent-driver";
+import {
+  probeBuiltinBackendLightweightAsync as probeRuntimeLightweightAsync,
+  resolveBuiltinBackendExecutableNoSubprocess as resolveRuntimeBinaryNoSubprocess,
+} from "@alook/agent-driver/host";
 import type { HostControlChannel, HostReadyRuntime } from "@alook/shared/community-cli-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentRouter } from "../manager/agent-router.js";
 import type { AgentProcessManager } from "../manager/index.js";
 import { LocalMachineService } from "./local-machine-service.js";
-import {
-  probeRuntimeLightweightAsync,
-  resolveRuntimeBinaryNoSubprocess,
-  RuntimeProbePiggyback,
-} from "./runtime-probe-piggyback.js";
+import { RuntimeProbePiggyback } from "./runtime-probe-piggyback.js";
 
 const STUB_CAPS: BackendCapabilities = {
   modelSelection: "launchable",
