@@ -6,6 +6,7 @@ import {
   fingerprintRuntimeModelCatalog,
   SELF_UPDATE_MIN_DAEMON_VERSION,
   WORK_THREAD_HEADER,
+  WS_EVENTS,
 } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../../types"
@@ -280,8 +281,11 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
 
   it("handles DELETE /machines/:id cascade, fail-closed 500 without ExecutionContext, and 409 MACHINE_HAS_BOTS", async () => {
     const mediaDelete = vi.fn(async () => undefined)
+    const wsFetch = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
+      Response.json({ sent: 1, unsupported: 0 }),
+    )
     const waitUntil = vi.fn()
-    const env = makeEnv({ mediaDelete })
+    const env = makeEnv({ mediaDelete, wsFetch })
     const execCtx = { waitUntil } as unknown as ExecutionContext
 
     mockGetMachineByIdForUser.mockResolvedValue({ id: "m_1", userId: "u_owner" })
@@ -339,6 +343,16 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     expect(waitUntil).toHaveBeenCalled()
     await Promise.all(waitUntil.mock.calls.map(([p]) => p))
     expect(mediaDelete).toHaveBeenCalledWith(["bot-avatar/b1/objects/obj1", "bot-avatar/b1"])
+    const broadcastBodies = wsFetch.mock.calls
+      .map(([, init]) => (typeof init?.body === "string" ? JSON.parse(init.body) : null))
+      .filter(Boolean)
+    expect(broadcastBodies).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.BOT_CLONES_UPDATE,
+        botId: "b1",
+        clones: [],
+      }),
+    )
   })
 
   it("handles discover-models (async 202 + sync wait/cache + 4096-byte bound) and control routes (reconnect, refresh, reset-agents, stop, update)", async () => {

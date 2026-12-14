@@ -481,7 +481,9 @@ describe("community bots core routes", () => {
     expect(noCtx.status).toBe(500)
     expect(mockSoftDeleteBot).not.toHaveBeenCalled()
 
-    const wsFetch = vi.fn(async () => Response.json({ sent: 1 }))
+    const wsFetch = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
+      Response.json({ sent: 1 }),
+    )
     const env = makeEnv(wsFetch)
     const { ctx, flush } = makeExecutionCtx()
     const deleted = await app.request(
@@ -503,6 +505,16 @@ describe("community bots core routes", () => {
       "bot-avatar/bot-1",
     ])
     expect(wsFetch).toHaveBeenCalled()
+    const deleteBodies = wsFetch.mock.calls
+      .map(([, init]) => (typeof init?.body === "string" ? JSON.parse(init.body) : null))
+      .filter(Boolean)
+    expect(deleteBodies).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.BOT_CLONES_UPDATE,
+        botId: "bot-1",
+        clones: [],
+      }),
+    )
   })
 
   it("handles PATCH /bots/:id/active capacity 409 and deactivation presence push", async () => {
@@ -562,6 +574,16 @@ describe("community bots core routes", () => {
     })
     const bodies = wsFetch.mock.calls.map(([, init]) => String(init?.body ?? ""))
     expect(bodies.some((text) => text.includes(WS_EVENTS.PRESENCE_UPDATE))).toBe(true)
+    const parsedBodies = wsFetch.mock.calls
+      .map(([, init]) => (typeof init?.body === "string" ? JSON.parse(init.body) : null))
+      .filter(Boolean)
+    expect(parsedBodies).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.BOT_CLONES_UPDATE,
+        botId: "bot-1",
+        clones: [],
+      }),
+    )
   })
 
   it("honors allowWorkThreadMachine on GET /api/community/bots and fails closed on POST /api/community/bots", async () => {

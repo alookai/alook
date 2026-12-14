@@ -701,15 +701,21 @@ export async function notifyUserDO(
   context: WsDurableContext,
   userId: string,
   payload: unknown,
-): Promise<void> {
+): Promise<boolean> {
   const normalized = normalizeBrowserPayload(context, payload)
-  if (!normalized.ok) return
+  if (!normalized.ok) return false
   try {
     const userDoId = context.env.WS_DO.idFromName("user:" + userId)
     const userStub = context.env.WS_DO.get(userDoId)
-    await userStub.fetch(createInternalBrowserBroadcastRequest(userId, normalized.payload))
+    const resp = await userStub.fetch(createInternalBrowserBroadcastRequest(userId, normalized.payload))
+    if (!resp.ok) {
+      context.log.warn("notifyUserDO: owner notify non-ok response", { userId, status: resp.status })
+      return false
+    }
+    return true
   } catch (err) {
     context.log.error("notifyUserDO: owner notify failed", { err: String(err), userId })
+    return false
   }
 }
 

@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { calendarDayKeyDaysAgo, dayKeyInTimeZone } from "@alook/shared"
 import { createMockWebSocket } from "../__mocks__/cf"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
+import { CLONE_FINGERPRINT_TTL_MS } from "./telemetry-cache"
 import {
+  CFResponse,
   cleanupHarness,
   createDO,
   flushAsyncWork,
@@ -2065,6 +2067,95 @@ describe("WebSocketDurableObject", () => {
       expect(clears[0]!.body.clones).toEqual([])
 
       mockStubFetch.mockClear()
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "running",
+        clones: [],
+      }))
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(0)
+    })
+
+    it("does not poison cloneFingerprints when notifyUserDO fails with 503 or throws, retrying on next identical frame", async () => {
+      const { durable } = createMachineDO()
+      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
+      mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Working on it" })
+      const ws = createMachineSocket({ userId: "u_owner" })
+      const cloneFrame = JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "running",
+        clones: [{
+          handle: "Evan You#6524#4202",
+          purpose: "Retry after failed delivery",
+          status: "working",
+          createdAt: "2026-12-15T01:00:00.000Z",
+          workingSince: "2026-12-15T01:01:00.000Z",
+        }],
+      })
+
+      mockStubFetch.mockResolvedValueOnce(new CFResponse(JSON.stringify({ error: "unavailable" }), { status: 503 }))
+      await durable.webSocketMessage(ws as any, cloneFrame)
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(1)
+
+      mockStubFetch.mockClear()
+      mockStubFetch.mockRejectedValueOnce(new Error("DO unreachable"))
+      await durable.webSocketMessage(ws as any, cloneFrame)
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(1)
+
+      mockStubFetch.mockClear()
+      await durable.webSocketMessage(ws as any, cloneFrame)
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(1)
+
+      mockStubFetch.mockClear()
+      await durable.webSocketMessage(ws as any, cloneFrame)
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(0)
+    })
+
+    it("re-forwards identical non-empty clones after CLONE_FINGERPRINT_TTL_MS elapses without re-sending confirmed empty clears", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-12-15T02:00:00.000Z"))
+      const { durable } = createMachineDO()
+      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
+      mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Working on it" })
+      const ws = createMachineSocket({ userId: "u_owner" })
+      const cloneFrame = JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "running",
+        clones: [{
+          handle: "Evan You#6524#4202",
+          purpose: "Self-heal after TTL",
+          status: "working",
+          createdAt: "2026-12-15T01:00:00.000Z",
+        }],
+      })
+
+      await durable.webSocketMessage(ws as any, cloneFrame)
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(1)
+
+      mockStubFetch.mockClear()
+      vi.advanceTimersByTime(CLONE_FINGERPRINT_TTL_MS - 1_000)
+      await durable.webSocketMessage(ws as any, cloneFrame)
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(0)
+
+      vi.advanceTimersByTime(1_000)
+      await durable.webSocketMessage(ws as any, cloneFrame)
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(1)
+
+      mockStubFetch.mockClear()
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "running",
+        clones: [],
+      }))
+      const clears = (await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")
+      expect(clears).toHaveLength(1)
+      expect(clears[0]!.body.clones).toEqual([])
+
+      mockStubFetch.mockClear()
+      vi.advanceTimersByTime(CLONE_FINGERPRINT_TTL_MS + 30_000)
       await durable.webSocketMessage(ws as any, JSON.stringify({
         type: "agent_activity",
         agentId: "bot_1",
