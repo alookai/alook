@@ -1,4 +1,4 @@
-import { withR2Retry } from "./r2-retry"
+import { withR2Retry } from "@alook/shared/r2-retry"
 
 function isInvalidConditionalEtagError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)

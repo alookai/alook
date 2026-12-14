@@ -6,7 +6,7 @@ vi.mock("@/lib/middleware/community-actor", () => ({
   communityActorPolicy: () => ({ resolve: async () => ({ context: { actor: mocks.actor, env: mocks.env } }) }),
   requireBot: (actor: { kind: string }) => actor.kind === "bot" ? { ok: true, bot: mocks.actor } : { ok: false, response: NextResponse.json({ error: "forbidden" }, { status: 403 }) },
 }))
-vi.mock("@/lib/community/server/page-publish.server", () => ({
+vi.mock("@alook/shared/page-publish", () => ({
   registerPageArchive: (...args: unknown[]) => mocks.register(...args),
   registerDocAttachment: (...args: unknown[]) => mocks.registerDoc(...args),
 }))

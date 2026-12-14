@@ -3,7 +3,7 @@ import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { issuePageViewer, pageHostOrigin } from "@/lib/community/server/page-viewer.server"
+import { issuePageViewer, pageHostOrigin } from "@alook/shared/page-viewer"
 import { checkRateLimit } from "@/lib/rate-limit"
 
 export const POST = withAuth(humanAuthPolicy, async (req, ctx) => {

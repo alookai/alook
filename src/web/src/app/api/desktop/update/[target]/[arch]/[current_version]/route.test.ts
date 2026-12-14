@@ -3,7 +3,7 @@ import {
   RELEASE_MANIFEST_KV_KEY,
   type DesktopUpdaterPlatformKey,
   type ReleaseManifest,
-} from "@/lib/release-manifest"
+} from "@alook/shared/release-manifest"
 
 const mocks = vi.hoisted(() => ({
   getCloudflareContext: vi.fn(),

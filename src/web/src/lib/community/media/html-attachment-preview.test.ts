@@ -1,6 +1,6 @@
 import { JSDOM } from "jsdom"
 import { describe, expect, it, vi } from "vitest"
-import { HTML_PREVIEW_CSP, HtmlPreviewValidationError, prepareHtmlPreview, readHtmlPreview } from "./html-attachment-preview"
+import { HTML_PREVIEW_CSP, HtmlPreviewValidationError, prepareHtmlPreview, readHtmlPreview } from "@alook/shared/html-attachment-preview"
 import { MAX_HTML_PREVIEW_BYTES } from "./html-preview-policy"
 import { MAX_SELECTION_QUOTE_CHARS } from "../messages/message-selection-quote"
 

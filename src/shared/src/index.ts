@@ -583,7 +583,7 @@ export type { FriendshipStatus } from "./lib/friendship";
 
 export { extractMentionedUserIds, MENTION_TYPES, isMentionType, isMentionStartBoundary, isMentionEndBoundary } from "./lib/community-mentions";
 export type { MentionType } from "./lib/community-mentions";
-export { parseReleaseVersion, releaseVersionGte } from "./semver";
+export { compareVersions, parseReleaseVersion, parseStableSemver, releaseVersionGte } from "./semver";
 
 export { resolveMode, cliCommand, cliPackageName, updateCommand, daemonCommand, isTauri, isDesktop, isMobile, getClientPlatform, tauriInvoke } from "./mode";
 export type { AlookMode } from "./mode";

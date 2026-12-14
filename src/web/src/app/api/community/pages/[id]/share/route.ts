@@ -4,8 +4,8 @@ import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { getPrimaryDb } from "@/lib/db"
-import { purgePublicDocEdgeCache } from "@/lib/community/server/doc-storage.server"
-import { buildPublicShareUrl, invalidatePageHostAccess, syncPageHostPublicShare } from "@/lib/community/server/page-viewer.server"
+import { purgePublicDocEdgeCache } from "@alook/shared/doc-storage"
+import { buildPublicShareUrl, invalidatePageHostAccess, syncPageHostPublicShare } from "@alook/shared/page-viewer"
 
 const headers = { "Cache-Control": "private, no-store" }
 

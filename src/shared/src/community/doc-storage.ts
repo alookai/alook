@@ -5,8 +5,8 @@ import {
   extractDocExcerpt,
   queries,
   type Database,
-} from "@alook/shared"
-import { requireMessageSurfaceCommunicationAccess } from "./permissions.server"
+} from "../index"
+import { requireMessageSurfaceCommunicationAccess } from "./permissions"
 
 export interface StoredDocContent {
   markdown: string
@@ -16,6 +16,39 @@ export interface StoredDocContent {
   updatedAt?: string
   updatedBy?: string
 }
+
+export interface DocStorageBucket {
+  get(key: string): Promise<{
+    text(): Promise<string>
+    etag?: string
+    httpEtag?: string
+    customMetadata?: Record<string, string>
+  } | null>
+  head(key: string): Promise<{
+    etag?: string
+    httpEtag?: string
+    customMetadata?: Record<string, string>
+  } | null>
+  put(
+    key: string,
+    value: Uint8Array,
+    options?: {
+      httpMetadata?: { contentType?: string }
+      customMetadata?: Record<string, string>
+      onlyIf?: { etagMatches?: string }
+    },
+  ): Promise<{ etag?: string; httpEtag?: string } | null>
+  delete(key: string): Promise<void>
+}
+
+export interface DocStorageEnv {
+  COMMUNITY_MEDIA?: DocStorageBucket
+}
+
+export type DocAccessActor =
+  | { kind: "human"; userId: string }
+  | { kind: "bot"; userId: string; ownerUserId: string }
+  | { kind: "work_thread_machine"; userId?: string; ownerUserId?: string; machineId?: string; workThreadId?: string }
 
 function docContentKey(pageId: string): string {
   return `docs/${pageId}/content.md`
@@ -30,7 +63,7 @@ function computeDocSha256(bytes: Uint8Array): string {
 }
 
 export async function readDocFromR2(
-  env: Pick<RuntimeEnv, "COMMUNITY_MEDIA">,
+  env: DocStorageEnv,
   pageId: string,
 ): Promise<StoredDocContent | null> {
   if (!env.COMMUNITY_MEDIA) return null
@@ -50,7 +83,7 @@ export async function readDocFromR2(
 }
 
 export async function headDocMetadataFromR2(
-  env: Pick<RuntimeEnv, "COMMUNITY_MEDIA">,
+  env: DocStorageEnv,
   pageId: string,
 ): Promise<{ etag: string; excerpt?: string; title?: string; updatedAt?: string; updatedBy?: string } | null> {
   if (!env.COMMUNITY_MEDIA) return null
@@ -67,7 +100,7 @@ export async function headDocMetadataFromR2(
 }
 
 export async function writeDocToR2(
-  env: Pick<RuntimeEnv, "COMMUNITY_MEDIA">,
+  env: DocStorageEnv,
   input: {
     pageId: string
     ownerUserId: string
@@ -133,7 +166,7 @@ export async function writeDocToR2(
 }
 
 export async function deleteDocFromR2(
-  env: Pick<RuntimeEnv, "COMMUNITY_MEDIA">,
+  env: DocStorageEnv,
   pageId: string,
 ): Promise<void> {
   if (!env.COMMUNITY_MEDIA) return
@@ -208,10 +241,11 @@ export async function purgePublicDocEdgeCache(token: string | null | undefined, 
 export async function resolveDocAccess(
   db: Database,
   pageId: string,
-  actor: { kind: "human"; userId: string } | { kind: "bot"; userId: string; ownerUserId: string },
+  actor: DocAccessActor,
   sourceMessageId?: string,
   fallbackDb?: Database,
 ) {
+  if (actor.kind === "work_thread_machine") return null
   const find = async (targetDb: Database) => {
     if (sourceMessageId) {
       const linked = await queries.communityPage.getReadablePage(targetDb, pageId, actor.userId, sourceMessageId)

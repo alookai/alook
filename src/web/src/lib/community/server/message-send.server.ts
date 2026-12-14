@@ -10,7 +10,7 @@ import { buildLocalMachineWakeCommands } from "./message-dispatcher.server"
 import { createMessageWithThread } from "./create-channels.server"
 import { resolveMessageTarget, type MessageTargetDescriptor } from "../messages/message-door"
 import { fanOutToUsers } from "./fanout.server"
-import { preparePagePublication } from "./page-publish.server"
+import { preparePagePublication } from "@alook/shared/page-publish"
 import { prepareBotDecisionCard } from "./decision-card.server"
 
 const log = createLogger({ service: "community-message-send" })

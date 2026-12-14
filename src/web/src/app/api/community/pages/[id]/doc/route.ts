@@ -14,14 +14,14 @@ import {
   extractDocHeadings,
   markdownToDocJson,
   stripLeadingMatchingTitleHeading,
-} from "@/lib/community/doc/doc-markdown"
+} from "@alook/shared/doc-markdown"
 import {
   normalizeDocEtag,
   purgePublicDocEdgeCache,
   readDocFromR2,
   resolveDocAccess,
   writeDocToR2,
-} from "@/lib/community/server/doc-storage.server"
+} from "@alook/shared/doc-storage"
 
 function buildHumanDocAst(
   actor: { kind: "human" | "bot" },

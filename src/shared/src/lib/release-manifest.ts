@@ -1,14 +1,15 @@
-export const API_RELEASE_CACHE_SECONDS = 300
-export const API_RELEASE_MANIFEST_KV_KEY = "public:releases:manifest:v1"
-export const API_RELEASE_MANIFEST_MAX_BYTES = 512 * 1024
-const API_RELEASE_NOTES_MAX_CHARS = 64 * 1024
+import { parseStableSemver } from "../semver"
 
+export const RELEASE_CACHE_SECONDS = 300
+export const RELEASE_MANIFEST_KV_KEY = "public:releases:manifest:v1"
+export const RELEASE_MANIFEST_MAX_BYTES = 512 * 1024
+export const RELEASE_NOTES_MAX_CHARS = 64 * 1024
 const RELEASE_SIGNATURE_MAX_CHARS = 8 * 1024
 const GITHUB_RELEASE_DOWNLOAD_PREFIX = "/alookai/alook/releases/download/"
 const ISO_8601_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
 const SAFE_ERROR_KINDS = new Set(["AbortError", "TimeoutError", "TypeError", "SyntaxError", "RangeError"])
 
-const DOWNLOAD_TARGETS = [
+const RELEASE_DOWNLOAD_TARGETS = [
   { id: "mac-arm", suffix: "_aarch64.dmg" },
   { id: "mac-intel", suffix: "_x64.dmg" },
   { id: "windows-exe", suffix: "_x64-setup.exe" },
@@ -19,8 +20,8 @@ const DOWNLOAD_TARGETS = [
   { id: "android-apk", suffix: "_android.apk" },
 ] as const
 
-type ApiDownloadTargetId = (typeof DOWNLOAD_TARGETS)[number]["id"]
-type ApiDownloadInstaller = { id: ApiDownloadTargetId; version: string; url: string; bytes: number }
+export type DownloadTargetId = (typeof RELEASE_DOWNLOAD_TARGETS)[number]["id"]
+export type DownloadInstaller = { id: DownloadTargetId; version: string; url: string; bytes: number }
 
 interface DesktopUpdaterPlatformSpec {
   suffix: string
@@ -78,7 +79,7 @@ const DESKTOP_UPDATER_PLATFORM_MAP = {
   },
 } as const satisfies Record<string, DesktopUpdaterPlatformSpec>
 
-export type ApiDesktopUpdaterPlatformKey = keyof typeof DESKTOP_UPDATER_PLATFORM_MAP
+export type DesktopUpdaterPlatformKey = keyof typeof DESKTOP_UPDATER_PLATFORM_MAP
 
 interface DesktopUpdaterPlatformEntry {
   url: string
@@ -89,39 +90,33 @@ interface DesktopUpdaterManifest {
   version: string
   notes: string
   pub_date: string | null
-  platforms: Partial<Record<ApiDesktopUpdaterPlatformKey, DesktopUpdaterPlatformEntry>>
+  platforms: Partial<Record<DesktopUpdaterPlatformKey, DesktopUpdaterPlatformEntry>>
 }
 
-interface ApiReleaseManifest {
+export interface ReleaseManifest {
   schemaVersion: 1
   syncedAt: string
-  installers: ApiDownloadInstaller[]
+  installers: DownloadInstaller[]
   desktopUpdater: DesktopUpdaterManifest | null
 }
 
-export type ApiReleaseManifestValidationResult =
-  | { ok: true; manifest: ApiReleaseManifest }
+export type ReleaseManifestValidationResult =
+  | { ok: true; manifest: ReleaseManifest }
   | { ok: false; error: string }
 
-export type ApiReleaseManifestKvReadResult =
-  | { status: "ok"; manifest: ApiReleaseManifest }
+export type ReleaseManifestKvReadResult =
+  | { status: "ok"; manifest: ReleaseManifest }
   | { status: "missing" }
   | { status: "corrupt"; reason: string }
   | { status: "error"; errorKind: string }
 
-const DOWNLOAD_TARGET_BY_ID = new Map(DOWNLOAD_TARGETS.map((target) => [target.id, target]))
-
-export function parseStableSemver(version: string): [number, number, number] | null {
-  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(version)
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
+export interface ReleaseManifestKvReader {
+  get(key: string, type: "text"): Promise<string | null>
 }
 
-export function compareVersions(a: [number, number, number], b: [number, number, number]): number {
-  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i]
-  return 0
-}
+const DOWNLOAD_TARGET_BY_ID = new Map(RELEASE_DOWNLOAD_TARGETS.map((target) => [target.id, target]))
 
-export function isDesktopUpdaterPlatformKey(value: string): value is ApiDesktopUpdaterPlatformKey {
+export function isDesktopUpdaterPlatformKey(value: string): value is DesktopUpdaterPlatformKey {
   return Object.prototype.hasOwnProperty.call(DESKTOP_UPDATER_PLATFORM_MAP, value)
 }
 
@@ -168,7 +163,7 @@ function parseGitHubReleaseDownloadUrl(rawUrl: unknown, expectedVersion: string)
   return { href: parsed.href, assetName }
 }
 
-function matchesInstallerAssetName(targetId: ApiDownloadTargetId, version: string, assetName: string): boolean {
+function matchesInstallerAssetName(targetId: DownloadTargetId, version: string, assetName: string): boolean {
   const target = DOWNLOAD_TARGET_BY_ID.get(targetId)
   if (!target) return false
   if (targetId === "linux-rpm") {
@@ -178,21 +173,21 @@ function matchesInstallerAssetName(targetId: ApiDownloadTargetId, version: strin
   return assetName === `Alook_${version}${target.suffix}`
 }
 
-function matchesUpdaterAssetName(platformKey: ApiDesktopUpdaterPlatformKey, assetName: string): boolean {
+function matchesUpdaterAssetName(platformKey: DesktopUpdaterPlatformKey, assetName: string): boolean {
   const spec = DESKTOP_UPDATER_PLATFORM_MAP[platformKey]
   return !assetName.endsWith(".sig") && assetName.endsWith(spec.suffix) && spec.architecture.test(assetName)
 }
 
 function validateInstallerEntry(
   entry: unknown,
-  seenIds: Set<ApiDownloadTargetId>,
-): { ok: true; installer: ApiDownloadInstaller } | { ok: false; error: string } {
+  seenIds: Set<DownloadTargetId>,
+): { ok: true; installer: DownloadInstaller } | { ok: false; error: string } {
   if (!isPlainRecord(entry)) return { ok: false, error: "Installer entry must be an object" }
   const { id, version, url, bytes } = entry
-  if (typeof id !== "string" || !DOWNLOAD_TARGET_BY_ID.has(id as ApiDownloadTargetId)) {
+  if (typeof id !== "string" || !DOWNLOAD_TARGET_BY_ID.has(id as DownloadTargetId)) {
     return { ok: false, error: "Installer entry has unsupported target id" }
   }
-  const targetId = id as ApiDownloadTargetId
+  const targetId = id as DownloadTargetId
   if (seenIds.has(targetId)) {
     return { ok: false, error: `Duplicate installer id: ${targetId}` }
   }
@@ -228,7 +223,7 @@ function validateDesktopUpdater(
   if (typeof version !== "string" || !parseStableSemver(version)) {
     return { ok: false, error: "desktopUpdater.version must be a stable semver string" }
   }
-  if (typeof notes !== "string" || notes.length > API_RELEASE_NOTES_MAX_CHARS) {
+  if (typeof notes !== "string" || notes.length > RELEASE_NOTES_MAX_CHARS) {
     return { ok: false, error: "desktopUpdater.notes must be a string within length limit" }
   }
   if (pub_date !== null && !isIsoTimestamp(pub_date)) {
@@ -242,7 +237,7 @@ function validateDesktopUpdater(
     return { ok: false, error: "desktopUpdater.platforms must include at least one platform" }
   }
 
-  const normalizedPlatforms: Partial<Record<ApiDesktopUpdaterPlatformKey, DesktopUpdaterPlatformEntry>> = {}
+  const normalizedPlatforms: Partial<Record<DesktopUpdaterPlatformKey, DesktopUpdaterPlatformEntry>> = {}
   for (const key of platformKeys) {
     if (!isDesktopUpdaterPlatformKey(key)) {
       return { ok: false, error: `Unsupported desktopUpdater platform key: ${key}` }
@@ -279,7 +274,7 @@ function validateDesktopUpdater(
   }
 }
 
-export function validateReleaseManifest(input: unknown): ApiReleaseManifestValidationResult {
+export function validateReleaseManifest(input: unknown): ReleaseManifestValidationResult {
   if (!isPlainRecord(input)) {
     return { ok: false, error: "Manifest must be a JSON object" }
   }
@@ -289,12 +284,12 @@ export function validateReleaseManifest(input: unknown): ApiReleaseManifestValid
   if (!isIsoTimestamp(input.syncedAt)) {
     return { ok: false, error: "Manifest syncedAt must be an ISO-8601 timestamp" }
   }
-  if (!Array.isArray(input.installers) || input.installers.length > DOWNLOAD_TARGETS.length) {
+  if (!Array.isArray(input.installers) || input.installers.length > RELEASE_DOWNLOAD_TARGETS.length) {
     return { ok: false, error: "Manifest installers must be a valid array" }
   }
 
-  const seenIds = new Set<ApiDownloadTargetId>()
-  const installers: ApiDownloadInstaller[] = []
+  const seenIds = new Set<DownloadTargetId>()
+  const installers: DownloadInstaller[] = []
   for (const entry of input.installers) {
     const validated = validateInstallerEntry(entry, seenIds)
     if (!validated.ok) return validated
@@ -326,17 +321,17 @@ function safeErrorKind(error: unknown): string {
   return "Error"
 }
 
-export async function readReleaseManifestFromKv(kv: KVNamespace): Promise<ApiReleaseManifestKvReadResult> {
+export async function readReleaseManifestFromKv(kv: ReleaseManifestKvReader): Promise<ReleaseManifestKvReadResult> {
   let raw: string | null
   try {
-    raw = await kv.get(API_RELEASE_MANIFEST_KV_KEY, "text")
+    raw = await kv.get(RELEASE_MANIFEST_KV_KEY, "text")
   } catch (error) {
     return { status: "error", errorKind: safeErrorKind(error) }
   }
   if (raw === null) {
     return { status: "missing" }
   }
-  if (new TextEncoder().encode(raw).byteLength > API_RELEASE_MANIFEST_MAX_BYTES) {
+  if (new TextEncoder().encode(raw).byteLength > RELEASE_MANIFEST_MAX_BYTES) {
     return { status: "corrupt", reason: "payload_too_large" }
   }
   let parsed: unknown

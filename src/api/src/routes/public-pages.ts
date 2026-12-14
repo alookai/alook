@@ -1,7 +1,7 @@
 import { AlookPagePublicTokenSchema, queries } from "@alook/shared"
 import { Hono } from "hono"
 import { getPrimaryDb } from "../services/db"
-import { issuePublicPageViewer, pageHostOrigin } from "../services/pages/page-viewer"
+import { issuePublicPageViewer, pageHostOrigin } from "@alook/shared/page-viewer"
 import { checkRateLimit } from "../services/rate-limit"
 import { resolveClientIp } from "../services/request-security"
 import type { AppEnv } from "../types"

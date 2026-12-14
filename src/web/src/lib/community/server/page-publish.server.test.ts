@@ -9,7 +9,7 @@ vi.mock("@alook/shared", async () => {
   } }
 })
 import { queries } from "@alook/shared"
-import { preparePagePublication, registerDocAttachment, registerPageArchive } from "./page-publish.server"
+import { preparePagePublication, registerDocAttachment, registerPageArchive } from "@alook/shared/page-publish"
 const host = vi.fn(async (request: Request) => Response.json({ artifactId: new URL(request.url).pathname.split("/").at(-1), type: "page", title: "My Page" }))
 const media = vi.fn(async () => ({ body: new Blob(["archive"]).stream(), size: 7 }))
 const env = { ALOOK_PAGE_ORIGIN: "https://pages.invalid", ALOOK_PAGE_SERVICE_KEY: "test-key-that-is-at-least-32-bytes", ALOOK_PAGE_HOST: { fetch: host }, COMMUNITY_MEDIA: { get: media } } as unknown as RuntimeEnv

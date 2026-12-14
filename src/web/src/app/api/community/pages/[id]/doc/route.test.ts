@@ -30,8 +30,8 @@ vi.mock("@alook/shared", async (importOriginal) => {
     },
   }
 })
-vi.mock("@/lib/community/server/doc-storage.server", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/community/server/doc-storage.server")>()
+vi.mock("@alook/shared/doc-storage", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/shared/doc-storage")>()
   return {
     ...actual,
     resolveDocAccess,
