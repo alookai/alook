@@ -449,7 +449,7 @@ export async function handleActivityFrame(
   if (boundActivityBinding && validClones !== undefined) {
     const activeBinding = boundActivityBinding as { isActive: boolean }
     const effectiveClones = activeBinding.isActive ? validClones : []
-    if (!context.telemetryCache?.shouldSkipClones(identity.machineId, agentId, effectiveClones, validClones.length, frameNowMs)) {
+    if (!context.telemetryCache?.shouldSkipClones(identity.machineId, agentId, effectiveClones, frameNowMs)) {
       try {
         const clones = effectiveClones.length > 0
           ? await sanitizeCloneSnapshots(agentId, effectiveClones)

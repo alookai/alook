@@ -2010,25 +2010,46 @@ describe("WebSocketDurableObject", () => {
       expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
     })
 
-    it("skips D1 lookups and User DO notifies when clones are empty-never-reported or unchanged across heartbeats", async () => {
+    it("skips User DO notifies when clones are omitted or unchanged across heartbeats, while forwarding cold explicit clears once", async () => {
       const { durable } = createMachineDO()
       mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
       mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Working on it" })
 
       const ws = createMachineSocket({ userId: "u_owner" })
 
-      // 1. Empty clones when never reported -> only 1 getBotBinding read, 0 getBotBindingWithOwner, 0 BOT_CLONES_UPDATE RPC
+      // 1a. Omitted clones field -> 1 getBotBinding read, 0 getBotBindingWithOwner, 0 BOT_CLONES_UPDATE RPC
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "running",
+      }))
+      expect(mockGetBotBinding).toHaveBeenCalledTimes(1)
+      expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(0)
+
+      // 1b. Cold explicit empty clear (e.g. after Machine DO hibernation wake) -> forwards 1 clear RPC, then skips duplicates
+      mockStubFetch.mockClear()
       await durable.webSocketMessage(ws as any, JSON.stringify({
         type: "agent_activity",
         agentId: "bot_1",
         state: "running",
         clones: [],
       }))
-      expect(mockGetBotBinding).toHaveBeenCalledTimes(1)
-      expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
+      const coldClears = (await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")
+      expect(coldClears).toHaveLength(1)
+      expect(coldClears[0]!.body.clones).toEqual([])
+
+      mockStubFetch.mockClear()
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "running",
+        clones: [],
+      }))
       expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(0)
 
       // 2. First non-empty clones snapshot -> 0 additional D1 binding lookups (cached) + 1 BOT_CLONES_UPDATE
+      mockStubFetch.mockClear()
       const cloneFrame = JSON.stringify({
         type: "agent_activity",
         agentId: "bot_1",
@@ -2163,6 +2184,66 @@ describe("WebSocketDurableObject", () => {
         clones: [],
       }))
       expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(0)
+    })
+
+    it("forwards one-shot clones: [] after 90s TTL expiry on an idle clone and after cold Machine DO wake without creating ghost clones", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-12-15T03:00:00.000Z"))
+      const { durable } = createMachineDO()
+      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
+      mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
+      const ws = createMachineSocket({ userId: "u_owner" })
+
+      // 1. Idle clone reported once, then no activityReassert for > CLONE_FINGERPRINT_TTL_MS (e.g. 15m)
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "idle",
+        clones: [{
+          handle: "Evan You#6524#4202",
+          purpose: "Idle clone deleted later",
+          status: "idle",
+          createdAt: "2026-12-15T02:45:00.000Z",
+        }],
+      }))
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(1)
+
+      // 2. After 15 minutes (past 90s TTL), clone is deleted -> daemon sends one-shot clones: [] -> MUST be forwarded
+      mockStubFetch.mockClear()
+      vi.advanceTimersByTime(15 * 60_000)
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "idle",
+        clones: [],
+      }))
+      const expiredClears = (await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")
+      expect(expiredClears).toHaveLength(1)
+      expect(expiredClears[0]!.body.clones).toEqual([])
+
+      // Duplicate empty clear is suppressed after confirmed delivery
+      mockStubFetch.mockClear()
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "idle",
+        clones: [],
+      }))
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(0)
+
+      // 3. Cold Machine DO instance waking from hibernation with empty cache receives one-shot clones: [] -> MUST be forwarded
+      mockStubFetch.mockClear()
+      const { durable: coldMachineDurable } = createMachineDO()
+      const coldWs = createMachineSocket({ userId: "u_owner" })
+      await coldMachineDurable.webSocketMessage(coldWs as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "idle",
+        clones: [],
+      }))
+      const coldWakeClears = (await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")
+      expect(coldWakeClears).toHaveLength(1)
+      expect(coldWakeClears[0]!.body.clones).toEqual([])
     })
   })
 

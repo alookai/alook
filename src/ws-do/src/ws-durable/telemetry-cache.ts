@@ -203,14 +203,11 @@ export class MachineTelemetryCache {
     machineId: string,
     agentId: string,
     clones: readonly HostAgentCloneSnapshot[],
-    rawClonesCount = clones.length,
     nowMs = Date.now(),
   ): boolean {
     const key = `${machineId}\u0000${agentId}`
     const cached = getUnexpiredEntry(this.cloneFingerprints, key, nowMs)
-    if (!cached.hit) {
-      return clones.length === 0 && rawClonesCount === 0
-    }
+    if (!cached.hit) return false
     return cached.value === buildCloneFingerprint(clones)
   }
 
