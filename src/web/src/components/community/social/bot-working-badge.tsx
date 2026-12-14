@@ -13,6 +13,7 @@ export type BotWorkingBadgeViewProps = {
   botId: string
   authorName: string
   isWorking: boolean
+  statusEmoji?: string | null
   statusLabel?: string
   tasks: readonly BotCloneSummary[]
   ownedByViewer: boolean
@@ -28,6 +29,7 @@ export function BotWorkingBadgeView({
   botId,
   authorName,
   isWorking,
+  statusEmoji,
   statusLabel = "Working",
   tasks,
   ownedByViewer,
@@ -40,6 +42,7 @@ export function BotWorkingBadgeView({
 }: BotWorkingBadgeViewProps) {
   if (!isWorking) return null
 
+  const emoji = statusEmoji?.trim() || null
   const label = statusLabel.trim() || "Working"
   const activeTaskCount = ownedByViewer
     ? tasks.reduce((count, task) => (task.status === "working" ? count + 1 : count), 0)
@@ -58,13 +61,15 @@ export function BotWorkingBadgeView({
     className,
   )
 
-  const led = (
+  const emojiNode = emoji ? (
     <span
-      data-slot="bot-working-badge-led"
+      data-slot="bot-working-badge-emoji"
       aria-hidden="true"
-      className="inline-block size-1.5 shrink-0 rounded-full bg-status-online"
-    />
-  )
+      className="shrink-0 leading-none"
+    >
+      {emoji}
+    </span>
+  ) : null
 
   if (!interactive) {
     return (
@@ -83,7 +88,7 @@ export function BotWorkingBadgeView({
         }
         className={badgeClasses}
       >
-        {led}
+        {emojiNode}
         <span
           data-slot="bot-working-badge-label"
           className={cn(
@@ -131,7 +136,7 @@ export function BotWorkingBadgeView({
           />
         }
       >
-        {led}
+        {emojiNode}
         <span data-slot="bot-working-badge-label" className="max-w-32 truncate leading-normal">{label}</span>
         <span aria-hidden="true" className="shrink-0 font-normal opacity-45">·</span>
         <span className="shrink-0 font-mono text-xs font-semibold leading-normal text-foreground/85 tabular-nums">{activeTaskCount}</span>
@@ -184,13 +189,14 @@ export function BotWorkingBadge({
   align?: "start" | "center" | "end"
   className?: string
 }) {
-  const { isWorking, statusLabel, ownedByViewer, tasks } = useBotWorkingBadgeState(userId, viewerUserId)
+  const { isWorking, statusEmoji, statusLabel, ownedByViewer, tasks } = useBotWorkingBadgeState(userId, viewerUserId)
   if (!userId || !isWorking) return null
   return (
     <BotWorkingBadgeView
       botId={userId}
       authorName={authorName}
       isWorking={isWorking}
+      statusEmoji={statusEmoji}
       statusLabel={statusLabel}
       tasks={tasks}
       ownedByViewer={ownedByViewer}

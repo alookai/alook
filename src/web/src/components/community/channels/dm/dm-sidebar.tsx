@@ -86,7 +86,6 @@ const DmSidebarRow = memo(function DmSidebarRow({
         onActivate={handleActivate}
         className={cn(
           "flex w-full items-center rounded-md px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-          canExpandTasks && "pr-9",
           active
             ? "bg-sidebar-accent text-foreground"
             : "text-muted-foreground hover:bg-sidebar-accent/60 group-hover/dm-row:bg-sidebar-accent/60 hover:text-foreground group-hover/dm-row:text-foreground",
@@ -112,6 +111,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
                 botId={dm.userId}
                 authorName={dm.name}
                 isWorking={botBadgeState.isWorking}
+                statusEmoji={botBadgeState.statusEmoji}
                 statusLabel={botBadgeState.statusLabel}
                 tasks={botBadgeState.tasks}
                 ownedByViewer={botBadgeState.ownedByViewer}
@@ -151,31 +151,40 @@ const DmSidebarRow = memo(function DmSidebarRow({
               />
             </span>
           )}
+          {canExpandTasks && dm.userId && (
+            <span
+              aria-hidden="true"
+              data-slot="dm-sidebar-tasks-toggle-spacer"
+              className={DM_SIDEBAR_TRAILING_SLOT_CLASS}
+            />
+          )}
         </span>
       </CommunityNavigationLink>
       {canExpandTasks && dm.userId && (
-        <IconButton
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          data-slot="dm-bot-tasks-toggle"
-          data-testid={tid.dmBotTasksToggle(dm.userId)}
-          tooltip={isTasksExpanded ? "Collapse parallel tasks" : "Expand parallel tasks"}
-          aria-expanded={isTasksExpanded}
-          aria-controls={isTasksExpanded ? tid.dmBotTasksFolder(dm.userId) : undefined}
-          className="absolute top-1/2 right-1.5 z-10 size-6 -translate-y-1/2 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-          onClick={(event) => {
-            event.stopPropagation()
-            setTasksExpanded((prev) => !prev)
-          }}
-        >
-          <ChevronRight
-            className={cn(
-              "size-3.5 transition-transform duration-150 motion-reduce:transition-none",
-              isTasksExpanded && "rotate-90",
-            )}
-          />
-        </IconButton>
+        <span className="pointer-events-none absolute inset-y-0 right-2 z-10 flex items-center">
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-slot="dm-bot-tasks-toggle"
+            data-testid={tid.dmBotTasksToggle(dm.userId)}
+            tooltip={isTasksExpanded ? "Collapse parallel tasks" : "Expand parallel tasks"}
+            aria-expanded={isTasksExpanded}
+            aria-controls={isTasksExpanded ? tid.dmBotTasksFolder(dm.userId) : undefined}
+            className="pointer-events-auto rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground sm:size-6"
+            onClick={(event) => {
+              event.stopPropagation()
+              setTasksExpanded((prev) => !prev)
+            }}
+          >
+            <ChevronRight
+              className={cn(
+                "size-3.5 transition-transform duration-150 motion-reduce:transition-none",
+                isTasksExpanded && "rotate-90",
+              )}
+            />
+          </IconButton>
+        </span>
       )}
     </div>
   )

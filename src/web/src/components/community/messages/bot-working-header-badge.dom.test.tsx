@@ -43,8 +43,8 @@ function createRegistryWithBot({
   viewerId: string
   ownerId: string
   working: boolean
-  statusEmoji?: string
-  statusText?: string
+  statusEmoji?: string | null
+  statusText?: string | null
   clones?: Array<{
     id: string
     purpose: string
@@ -157,6 +157,10 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     const badge = renderer.getByTestId(tid.botWorkingHeaderBadge("bot_evan"))
     expect(badge.tagName).toBe("BUTTON")
     expect(badge).toHaveAttribute("data-interactive", "true")
+    expect(badge.querySelector('[data-slot="bot-working-badge-led"]')).toBeNull()
+    const emojiEl = badge.querySelector('[data-slot="bot-working-badge-emoji"]')
+    expect(emojiEl).toHaveTextContent("🧠")
+    expect(emojiEl).toHaveAttribute("aria-hidden", "true")
     expect(badge).toHaveTextContent("Thinking")
     expect(badge).toHaveTextContent("1")
 
@@ -191,6 +195,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
         },
       ])
     })
+    expect(badge.querySelector('[data-slot="bot-working-badge-emoji"]')).toHaveTextContent("🛠️")
     expect(badge).toHaveTextContent("Cooking")
     expect(badge).toHaveTextContent("2")
     expect(screen.getByTestId(tid.botWorkingPopover("bot_evan"))).toHaveTextContent("Polish Bot log layout")
@@ -237,7 +242,10 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     const badge = renderer.getByTestId(tid.botWorkingHeaderBadge("bot_evan"))
     expect(badge.tagName).toBe("SPAN")
     expect(badge).toHaveAttribute("data-interactive", "false")
-    expect(badge.textContent).toBe("Cooking")
+    expect(badge.querySelector('[data-slot="bot-working-badge-led"]')).toBeNull()
+    expect(badge.querySelector('[data-slot="bot-working-badge-emoji"]')).toHaveTextContent("🛠️")
+    expect(badge.querySelector('[data-slot="bot-working-badge-label"]')).toHaveTextContent("Cooking")
+    expect(badge.textContent).toBe("🛠️Cooking")
     expect(badge.textContent).not.toContain("1")
     fireEvent.click(badge)
     expect(screen.queryByTestId(tid.botWorkingPopover("bot_evan"))).toBeNull()
@@ -374,15 +382,21 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(badges).toHaveLength(2)
     expect(badges[0]!.tagName).toBe("SPAN")
     expect(badges[0]).toHaveAttribute("data-interactive", "false")
+    expect(badges[0]!.querySelector('[data-slot="bot-working-badge-led"]')).toBeNull()
+    expect(badges[0]!.querySelector('[data-slot="bot-working-badge-emoji"]')).toHaveTextContent("🧠")
     expect(badges[0]).toHaveTextContent("Thinking")
     expect(badges[0]).toHaveTextContent("3")
     expect(badges[1]!.tagName).toBe("BUTTON")
     expect(badges[1]).toHaveAttribute("data-interactive", "true")
+    expect(badges[1]!.querySelector('[data-slot="bot-working-badge-led"]')).toBeNull()
+    expect(badges[1]!.querySelector('[data-slot="bot-working-badge-emoji"]')).toHaveTextContent("🧠")
 
-    // Non-owner bot DM row: static Cooking badge, zero count, zero chevron, zero folder
+    // Non-owner bot DM row: static Cooking badge with live statusEmoji, zero count, zero chevron, zero folder
     const otherBadge = renderer.getByTestId(tid.botWorkingHeaderBadge("bot_other"))
     expect(otherBadge.tagName).toBe("SPAN")
-    expect(otherBadge.textContent).toBe("Cooking")
+    expect(otherBadge.querySelector('[data-slot="bot-working-badge-led"]')).toBeNull()
+    expect(otherBadge.querySelector('[data-slot="bot-working-badge-emoji"]')).toHaveTextContent("🛠️")
+    expect(otherBadge.textContent).toBe("🛠️Cooking")
     expect(renderer.queryByTestId(tid.dmBotTasksToggle("bot_other"))).toBeNull()
     expect(renderer.queryByTestId(tid.dmBotTasksFolder("bot_other"))).toBeNull()
 
@@ -439,6 +453,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
         botId="bot_evan"
         authorName="Evan You"
         isWorking={true}
+        statusEmoji="   "
         statusLabel="   "
         tasks={[]}
         ownedByViewer={true}
@@ -446,11 +461,167 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     )
     const badge = fallbackRenderer.getByTestId(tid.botWorkingHeaderBadge("bot_evan"))
     expect(badge.tagName).toBe("SPAN")
+    expect(badge.querySelector('[data-slot="bot-working-badge-led"]')).toBeNull()
+    expect(badge.querySelector('[data-slot="bot-working-badge-emoji"]')).toBeNull()
     expect(badge.textContent).toBe("Working")
     expect(badge).toHaveClass("leading-normal")
     expect(badge).not.toHaveClass("leading-none")
     const label = badge.querySelector('[data-slot="bot-working-badge-label"]')!
     expect(label).toHaveClass("leading-normal")
+  })
+
+  it("renders label-only when statusEmoji is absent across DmSidebar and DmHeader and updates when WS clears statusEmoji", () => {
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: false,
+      statusEmoji: null,
+      statusText: null,
+      clones: [{
+        id: "c_noemoji000000001",
+        purpose: "Background verification task",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+      }],
+    })
+    const botDm: DM = {
+      id: "dm_evan",
+      userId: "bot_evan",
+      peerKind: "bot",
+      name: "Evan You",
+      discriminator: "6524",
+      avatar: "E",
+      avatarVersion: 1,
+      status: "online",
+      preview: "Idle preview",
+    }
+
+    const renderer = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <DmSidebar
+          dms={[botDm]}
+          activeDm={null}
+          onPickDm={vi.fn()}
+          onShowFriends={vi.fn()}
+        />
+        <DmHeader dm={botDm} titleState="ready" />
+      </CommunityDbProvider>,
+    )
+
+    const badges = renderer.getAllByTestId(tid.botWorkingHeaderBadge("bot_evan"))
+    expect(badges).toHaveLength(2)
+    for (const badge of badges) {
+      expect(badge.querySelector('[data-slot="bot-working-badge-led"]')).toBeNull()
+      expect(badge.querySelector('[data-slot="bot-working-badge-emoji"]')).toBeNull()
+      expect(badge.querySelector('[data-slot="bot-working-badge-label"]')).toHaveTextContent("Working")
+      expect(badge).toHaveTextContent("1")
+    }
+
+    // Live WS adds emoji then clears emoji while parallel task remains active
+    act(() => {
+      registry.runtime.ws.actions.setBotActivity("bot_evan", "🚀", "Building")
+    })
+    for (const badge of renderer.getAllByTestId(tid.botWorkingHeaderBadge("bot_evan"))) {
+      expect(badge.querySelector('[data-slot="bot-working-badge-emoji"]')).toHaveTextContent("🚀")
+      expect(badge.querySelector('[data-slot="bot-working-badge-label"]')).toHaveTextContent("Building")
+    }
+
+    act(() => {
+      registry.runtime.ws.actions.setBotActivity("bot_evan", null, null)
+    })
+    for (const badge of renderer.getAllByTestId(tid.botWorkingHeaderBadge("bot_evan"))) {
+      expect(badge.querySelector('[data-slot="bot-working-badge-emoji"]')).toBeNull()
+      expect(badge.querySelector('[data-slot="bot-working-badge-led"]')).toBeNull()
+      expect(badge.querySelector('[data-slot="bot-working-badge-label"]')).toHaveTextContent("Working")
+    }
+  })
+
+  it("aligns dm-bot-tasks-toggle on the shared px-2 w-7 sm:w-6 right rail without translate positioning and coexists cleanly with pinned and unread indicators", () => {
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: true,
+      statusEmoji: "🧠",
+      statusText: "Thinking",
+      clones: [{
+        id: "c_pinned0000000001",
+        purpose: "Coexist with pinned badge",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+      }],
+    })
+    const onPickDm = vi.fn()
+    const pinnedBotDm: DM = {
+      id: "dm_evan",
+      userId: "bot_evan",
+      peerKind: "bot",
+      name: "Evan You",
+      discriminator: "6524",
+      avatar: "E",
+      avatarVersion: 1,
+      status: "online",
+      preview: "Old preview",
+      pinnedAt: "2026-12-13T09:00:00.000Z",
+      unread: true,
+    }
+    const pinnedHumanDm: DM = {
+      id: "dm_maya",
+      userId: "u_maya",
+      peerKind: "human",
+      name: "Maya",
+      discriminator: "2048",
+      avatar: "M",
+      avatarVersion: 1,
+      status: "online",
+      preview: "Pinned human",
+      pinnedAt: "2026-12-13T08:00:00.000Z",
+    }
+
+    const renderer = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <DmSidebar
+          dms={[pinnedBotDm, pinnedHumanDm]}
+          activeDm={null}
+          onPickDm={onPickDm}
+          onCreateGroupDm={vi.fn()}
+          onTogglePinDm={vi.fn()}
+          onShowFriends={vi.fn()}
+        />
+      </CommunityDbProvider>,
+    )
+
+    const botRow = renderer.getByTestId(tid.dmRow("dm_evan"))
+    expect(botRow).toHaveClass("px-2")
+    expect(botRow).not.toHaveClass("pr-9")
+    expect(botRow.querySelector("button")).toBeNull()
+
+    const unreadSlot = botRow.querySelector<HTMLElement>('[data-slot="dm-sidebar-unread-indicator"]')
+    const pinnedSlot = botRow.querySelector<HTMLElement>('[data-slot="dm-sidebar-pinned-indicator"]')
+    const toggleSpacer = botRow.querySelector<HTMLElement>('[data-slot="dm-sidebar-tasks-toggle-spacer"]')
+    expect(unreadSlot).not.toBeNull()
+    expect(pinnedSlot).not.toBeNull()
+    expect(toggleSpacer).not.toBeNull()
+    expect(toggleSpacer).toHaveAttribute("aria-hidden", "true")
+    expect(toggleSpacer).toHaveClass("w-7", "sm:w-6")
+    expect(pinnedSlot!.nextElementSibling).toBe(toggleSpacer)
+
+    const toggle = renderer.getByTestId(tid.dmBotTasksToggle("bot_evan"))
+    expect(toggle).toHaveClass("size-7", "sm:size-6")
+    expect(toggle).not.toHaveClass("-translate-y-1/2", "top-1/2", "right-1.5")
+    expect(toggle.parentElement).toHaveClass("absolute", "inset-y-0", "right-2", "flex", "items-center")
+
+    // Clicking the pinned indicator inside the row activates the DM without toggling tasks
+    const pinnedBadge = renderer.getByTestId(tid.dmPinnedBadge("dm_evan"))
+    fireEvent.click(pinnedBadge)
+    expect(onPickDm).toHaveBeenCalledExactlyOnceWith("dm_evan")
+    expect(renderer.queryByTestId(tid.dmBotTasksFolder("bot_evan"))).toBeNull()
+
+    // Clicking the tasks toggle opens and closes the folder without activating the DM
+    fireEvent.click(toggle)
+    expect(onPickDm).toHaveBeenCalledTimes(1)
+    expect(renderer.getByTestId(tid.dmBotTasksFolder("bot_evan"))).toHaveTextContent("Coexist with pinned badge")
+    fireEvent.click(toggle)
+    expect(renderer.queryByTestId(tid.dmBotTasksFolder("bot_evan"))).toBeNull()
   })
 
   it("never subscribes to registry.runtime.ws when useCanonicalBotClones receives null", () => {

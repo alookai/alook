@@ -97,6 +97,17 @@ const IDLE_BOT_TASKS = [
   },
 ]
 
+const NO_EMOJI_BOT_TASKS = [
+  {
+    id: "c_noemoji000000001",
+    purpose: "Verify label-only working badge when statusEmoji is absent",
+    status: "working" as const,
+    createdAt: minsAgo(5),
+    workingSince: minsAgo(3),
+    model: null,
+  },
+]
+
 const SAMPLE_MARKS = [
   {
     id: "mark-1",
@@ -185,6 +196,20 @@ const SHOWCASE_PROFILES: ReadonlyMap<string, CommunityProfile> = new Map([
     statusEmoji: "🛠️",
     statusText: "Cooking",
   }],
+  ["bot_no_emoji", {
+    id: "bot_no_emoji",
+    name: "Build Runner",
+    discriminator: "5102",
+    avatar: null,
+    avatarVersion: 1,
+    kind: "bot",
+    ownerUserId: "u_gus",
+    ownedByViewer: true,
+    botRuntime: "codex",
+    presence: "online",
+    statusEmoji: null,
+    statusText: null,
+  }],
   ["bot_idle", {
     id: "bot_idle",
     name: "Review Bot",
@@ -212,6 +237,32 @@ const SHOWCASE_DMS: DM[] = [
     avatarVersion: 1,
     status: "online",
     preview: "Collapsible DM sidebar folder ready for visual QA",
+    pinnedAt: minsAgo(60),
+  },
+  {
+    id: "dm_no_emoji",
+    userId: "bot_no_emoji",
+    peerKind: "bot",
+    name: "Build Runner",
+    discriminator: "5102",
+    avatar: "B",
+    avatarVersion: 1,
+    status: "online",
+    preview: "Running queued build tasks",
+    pinnedAt: minsAgo(75),
+    unread: true,
+  },
+  {
+    id: "dm_maya",
+    userId: "u_maya",
+    peerKind: "human",
+    name: "Maya",
+    discriminator: "2048",
+    avatar: "M",
+    avatarVersion: 1,
+    status: "online",
+    preview: "Looks clean on both themes",
+    pinnedAt: minsAgo(90),
   },
   {
     id: "dm_idle",
@@ -234,17 +285,6 @@ const SHOWCASE_DMS: DM[] = [
     avatarVersion: 1,
     status: "online",
     preview: "Checking dark mode contrast",
-  },
-  {
-    id: "dm_maya",
-    userId: "u_maya",
-    peerKind: "human",
-    name: "Maya",
-    discriminator: "2048",
-    avatar: "M",
-    avatarVersion: 1,
-    status: "online",
-    preview: "Looks clean on both themes",
   },
 ]
 
@@ -297,6 +337,7 @@ function SeedBotClones({ children }: { children: ReactNode }) {
   const registry = useOptionalCommunityDbRegistry()
   useEffect(() => {
     registry?.runtime.ws.actions.setBotClones("bot_evan", SAMPLE_PARALLEL_TASKS)
+    registry?.runtime.ws.actions.setBotClones("bot_no_emoji", NO_EMOJI_BOT_TASKS)
     registry?.runtime.ws.actions.setBotClones("bot_idle", IDLE_BOT_TASKS)
   }, [registry])
   return <>{children}</>
@@ -330,6 +371,7 @@ const meta = {
     botId: "bot_evan",
     authorName: "Evan You",
     isWorking: true,
+    statusEmoji: "🧠",
     statusLabel: "Thinking",
     tasks: SAMPLE_PARALLEL_TASKS,
     ownedByViewer: true,
@@ -345,6 +387,7 @@ export const OwnerWithParallelTasks: Story = {}
 export const NonOwnerWorking: Story = {
   args: {
     ownedByViewer: false,
+    statusEmoji: "🛠️",
     statusLabel: "Cooking",
   },
 }
@@ -352,6 +395,7 @@ export const NonOwnerWorking: Story = {
 export const OwnerWorkingZeroTasks: Story = {
   args: {
     ownedByViewer: true,
+    statusEmoji: "🌙",
     statusLabel: "Wrapping up",
     tasks: [],
   },
@@ -396,11 +440,13 @@ export const AllLiveSurfacesShowcase: Story = {
               dms={SHOWCASE_DMS}
               activeDm="dm_evan"
               onPickDm={fn()}
+              onCreateGroupDm={fn()}
+              onTogglePinDm={fn()}
               onShowFriends={fn()}
             />
           </div>
 
-          {/* Live Surface 2: DM Header (owner clickable Ghost badge + non-owner comparison) & clean messages */}
+          {/* Live Surface 2: DM Header (owner with statusEmoji, owner without statusEmoji, non-owner with statusEmoji) & clean messages */}
           <div className="flex min-w-0 flex-col bg-background">
             <DmHeader dm={SHOWCASE_DMS[0]!} titleState="ready" />
             <div className="flex flex-1 flex-col gap-1 px-2 py-4">
@@ -415,9 +461,15 @@ export const AllLiveSurfacesShowcase: Story = {
             </div>
             <div className="border-t border-border">
               <div className="px-4 pt-2 font-mono text-[11px] text-muted-foreground">
-                Non-owner DM Header comparison (static Ghost status, zero count)
+                Owner DM Header without statusEmoji (label-only fallback + count)
               </div>
-              <DmHeader dm={SHOWCASE_DMS[2]!} titleState="ready" />
+              <DmHeader dm={SHOWCASE_DMS[1]!} titleState="ready" />
+            </div>
+            <div className="border-t border-border">
+              <div className="px-4 pt-2 font-mono text-[11px] text-muted-foreground">
+                Non-owner DM Header comparison (static statusEmoji + label, zero count)
+              </div>
+              <DmHeader dm={SHOWCASE_DMS[4]!} titleState="ready" />
             </div>
           </div>
         </div>
@@ -470,16 +522,65 @@ export const AllLiveSurfacesShowcase: Story = {
       await expect(document.querySelector(`[data-testid="${tid.botWorkingPopover("bot_evan")}"]`)).toBeNull()
     })
 
-    // Assert 0px height delta between working bot DM rows and normal DM rows
+    // Zero hardcoded green LED dots; emoji renders when present and omits slot when absent
+    await expect(canvasElement.querySelectorAll('[data-slot="bot-working-badge-led"]')).toHaveLength(0)
+    const evanBadges = canvasElement.querySelectorAll<HTMLElement>(`[data-testid="${tid.botWorkingHeaderBadge("bot_evan")}"]`)
+    await expect(evanBadges).toHaveLength(2)
+    for (const badge of evanBadges) {
+      await expect(badge.querySelector('[data-slot="bot-working-badge-emoji"]')?.textContent).toBe("🧠")
+    }
+    const noEmojiBadges = canvasElement.querySelectorAll<HTMLElement>(`[data-testid="${tid.botWorkingHeaderBadge("bot_no_emoji")}"]`)
+    await expect(noEmojiBadges).toHaveLength(2)
+    for (const badge of noEmojiBadges) {
+      await expect(badge.querySelector('[data-slot="bot-working-badge-emoji"]')).toBeNull()
+      await expect(badge.querySelector('[data-slot="bot-working-badge-label"]')?.textContent).toBe("Working")
+    }
+
+    // Shared right-rail alignment across +, Pin-only row, and > tasks toggles (including pinned + unread + tasks)
+    const plusButton = canvasElement.querySelector<HTMLButtonElement>(`[data-testid="${tid.groupDmCreateOpen}"]`)
+    const mayaPinSlot = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_maya")}"] [data-slot="dm-sidebar-pinned-indicator"]`)
+    const evanPinSlot = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_evan")}"] [data-slot="dm-sidebar-pinned-indicator"]`)
+    const noEmojiPinSlot = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_no_emoji")}"] [data-slot="dm-sidebar-pinned-indicator"]`)
+    const noEmojiUnreadSlot = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_no_emoji")}"] [data-slot="dm-sidebar-unread-indicator"]`)
+    const noEmojiToggle = canvasElement.querySelector<HTMLButtonElement>(`[data-testid="${tid.dmBotTasksToggle("bot_no_emoji")}"]`)
+    const idleToggle = canvasElement.querySelector<HTMLButtonElement>(`[data-testid="${tid.dmBotTasksToggle("bot_idle")}"]`)
+    await expect(plusButton).not.toBeNull()
+    await expect(mayaPinSlot).not.toBeNull()
+    await expect(evanPinSlot).not.toBeNull()
+    await expect(noEmojiPinSlot).not.toBeNull()
+    await expect(noEmojiUnreadSlot).not.toBeNull()
+    await expect(noEmojiToggle).not.toBeNull()
+    await expect(idleToggle).not.toBeNull()
+
+    const plusRect = plusButton!.getBoundingClientRect()
+    const railCenter = plusRect.left + plusRect.width / 2
+    for (const rightAligned of [mayaPinSlot!, button, noEmojiToggle!, idleToggle!]) {
+      const rect = rightAligned.getBoundingClientRect()
+      await expect(Math.abs(rect.right - plusRect.right)).toBeLessThanOrEqual(0.5)
+      await expect(Math.abs(rect.width - plusRect.width)).toBeLessThanOrEqual(0.5)
+      await expect(Math.abs(rect.left + rect.width / 2 - railCenter)).toBeLessThanOrEqual(0.5)
+    }
+    const evanPinRect = evanPinSlot!.getBoundingClientRect()
+    await expect(Math.abs(evanPinRect.left + evanPinRect.width / 2 - (railCenter - (plusRect.width + 2)))).toBeLessThanOrEqual(0.5)
+    const noEmojiPinRect = noEmojiPinSlot!.getBoundingClientRect()
+    await expect(Math.abs(noEmojiPinRect.left + noEmojiPinRect.width / 2 - (railCenter - (plusRect.width + 2)))).toBeLessThanOrEqual(0.5)
+    const noEmojiUnreadRect = noEmojiUnreadSlot!.getBoundingClientRect()
+    await expect(Math.abs(noEmojiUnreadRect.left + noEmojiUnreadRect.width / 2 - (railCenter - 2 * (plusRect.width + 2)))).toBeLessThanOrEqual(0.5)
+
+    // Assert 0px height delta between working bot DM rows and normal DM rows + zero horizontal overflow
     const workingOwnerRow = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_evan")}"]`)
+    const workingNoEmojiRow = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_no_emoji")}"]`)
     const workingNonOwnerRow = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_alli")}"]`)
     const normalRow = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_maya")}"]`)
     await expect(workingOwnerRow).not.toBeNull()
+    await expect(workingNoEmojiRow).not.toBeNull()
     await expect(workingNonOwnerRow).not.toBeNull()
     await expect(normalRow).not.toBeNull()
     const normalHeight = normalRow!.getBoundingClientRect().height
-    await expect(Math.abs(workingOwnerRow!.getBoundingClientRect().height - normalHeight)).toBeLessThanOrEqual(0.5)
-    await expect(Math.abs(workingNonOwnerRow!.getBoundingClientRect().height - normalHeight)).toBeLessThanOrEqual(0.5)
+    for (const row of [workingOwnerRow!, workingNoEmojiRow!, workingNonOwnerRow!, normalRow!]) {
+      await expect(Math.abs(row.getBoundingClientRect().height - normalHeight)).toBeLessThanOrEqual(0.5)
+      await expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth)
+    }
 
     // Assert zero descender clipping on compact sidebar badges and folder task purposes
     const checkedLabels = canvasElement.querySelectorAll<HTMLElement>(
@@ -557,11 +658,13 @@ export const MobileShowcase: Story = {
           <div className="px-3 pt-2 font-mono text-[11px] text-muted-foreground">
             DM Sidebar · owner bot folder
           </div>
-          <div className="h-84">
+          <div className="h-96">
             <DmSidebar
               dms={SHOWCASE_DMS}
               activeDm="dm_evan"
               onPickDm={fn()}
+              onCreateGroupDm={fn()}
+              onTogglePinDm={fn()}
               onShowFriends={fn()}
             />
           </div>
@@ -610,12 +713,13 @@ export const DescenderAuditShowcase: Story = {
             </div>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
               {[
-                { id: "p_think", label: "Thinking", owner: true },
-                { id: "p_cook", label: "Cooking", owner: false },
-                { id: "p_build", label: "Building", owner: true },
-                { id: "p_craft", label: "Crafting", owner: false },
-                { id: "p_tinker", label: "Tinkering", owner: true },
-                { id: "p_wrap", label: "Wrapping up", owner: false },
+                { id: "p_think", emoji: "🧠", label: "Thinking", owner: true },
+                { id: "p_cook", emoji: "🛠️", label: "Cooking", owner: false },
+                { id: "p_build", emoji: "🚀", label: "Building", owner: true },
+                { id: "p_craft", emoji: "🔥", label: "Crafting", owner: false },
+                { id: "p_tinker", emoji: "🔧", label: "Tinkering", owner: true },
+                { id: "p_wrap", emoji: "🌙", label: "Wrapping up", owner: false },
+                { id: "p_fallback", emoji: null, label: "Working", owner: true },
               ].map((item) => (
                 <div key={item.id} className="inline-flex items-baseline gap-2">
                   <span className="text-sm font-semibold text-foreground">Evan You</span>
@@ -623,6 +727,7 @@ export const DescenderAuditShowcase: Story = {
                     botId={item.id}
                     authorName="Evan You"
                     isWorking={true}
+                    statusEmoji={item.emoji}
                     statusLabel={item.label}
                     tasks={item.owner ? SAMPLE_PARALLEL_TASKS : []}
                     ownedByViewer={item.owner}
@@ -642,6 +747,8 @@ export const DescenderAuditShowcase: Story = {
                 dms={SHOWCASE_DMS}
                 activeDm="dm_evan"
                 onPickDm={fn()}
+                onCreateGroupDm={fn()}
+                onTogglePinDm={fn()}
                 onShowFriends={fn()}
               />
             </div>
@@ -696,6 +803,7 @@ export const BadgeAndRedesignedBotLog: Story = {
           botId="bot_evan"
           authorName="Evan You"
           isWorking={true}
+          statusEmoji="🧠"
           statusLabel="Thinking"
           tasks={SAMPLE_PARALLEL_TASKS.slice(0, 4)}
           ownedByViewer={true}
