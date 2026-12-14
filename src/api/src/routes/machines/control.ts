@@ -177,27 +177,44 @@ export const machineControlRoutes = new Hono<AppEnv>()
     requireHumanAuth(),
     async (c) => {
       const human = c.get("humanAuth")!
-      if (human.user.isBot) return c.json({ error: "forbidden: bots cannot update runtimes" }, 403)
+      if (human.user.isBot) {
+        return c.json({ error: "forbidden: bots cannot update runtimes" }, 403)
+      }
       const machineId = c.req.param("id")
       const runtimeId = c.req.param("runtimeId")
       if (!machineId) return c.json({ error: "machine id is required" }, 400)
-      if (!runtimeId || !isKnownRuntimeId(runtimeId)) return c.json({ error: "unsupported runtime", code: "UNSUPPORTED_RUNTIME" }, 400)
+      if (!runtimeId || !isKnownRuntimeId(runtimeId)) {
+        return c.json({ error: "unsupported runtime", code: "UNSUPPORTED_RUNTIME" }, 400)
+      }
 
-      const machine = await queries.communityMachine.getMachineByIdForUser(getDb(c.env.DB), human.userId, machineId)
+      const machine = await queries.communityMachine.getMachineByIdForUser(
+        getDb(c.env.DB),
+        human.userId,
+        machineId,
+      )
       if (!machine) return c.json({ error: "machine not found" }, 404)
-      if (machine.status !== "online") return c.json({ error: "machine is offline — bring its daemon online before updating" }, 409)
-      const runtime = machine.availableRuntimes.find((e) => e.id === runtimeId)
-      if (!runtime) return c.json({ error: "runtime not found on machine", code: "RUNTIME_NOT_FOUND" }, 404)
+      if (machine.status !== "online") {
+        return c.json({ error: "machine is offline — bring its daemon online before updating" }, 409)
+      }
+      const runtime = machine.availableRuntimes.find((entry) => entry.id === runtimeId)
+      if (!runtime) {
+        return c.json({ error: "runtime not found on machine", code: "RUNTIME_NOT_FOUND" }, 404)
+      }
       if (runtime.updateCapability && runtime.updateCapability !== "supported") {
         return c.json({ error: "runtime cannot be updated automatically", code: "RUNTIME_UPDATE_UNSUPPORTED" }, 409)
       }
 
       const requestId = generateApiId()
       const result = await pushMachineRuntimeUpdate(c.env, machineId, { requestId, runtimeId })
-      if (result.deliveryError) return c.json({ error: "could not deliver the runtime update command" }, 503)
+      if (result.deliveryError) {
+        return c.json({ error: "could not deliver the runtime update command" }, 503)
+      }
       if (result.sent === 0) {
         return result.unsupported > 0
-          ? c.json({ error: "update this daemon before remote runtime updates are available", code: "DAEMON_UPDATE_REQUIRED" }, 409)
+          ? c.json(
+              { error: "update this daemon before remote runtime updates are available", code: "DAEMON_UPDATE_REQUIRED" },
+              409,
+            )
           : c.json({ error: "machine is offline — bring its daemon online before updating" }, 409)
       }
       return c.json({ dispatched: true, requestId, machineId, runtimeId }, 202)

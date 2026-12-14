@@ -12,10 +12,7 @@ import {
   selectOfflineMachinesWithActiveBots,
 } from "@/hooks/community/use-offline-machines-with-active-bots"
 import { CommunityPreviewNavigation } from "../community-preview-navigation"
-import {
-  applyRuntimeUpdateStatusEvent,
-  getRuntimeUpdateStore,
-} from "@/lib/community/bots/runtime-updates"
+import { applyRuntimeUpdateStatusEvent } from "@/lib/community/bots/runtime-updates"
 import { OfflineMachineRailAlert } from "./offline-machine-rail-alert"
 
 const mocks = vi.hoisted(() => ({
@@ -494,7 +491,7 @@ describe("OfflineMachineRailAlert", () => {
     expect(manualOnlyView.queryByTestId(tid.serverRailOfflineMachines)).toBeNull()
   })
 
-  it("re-enables Update and Update all when 1.0.6 ships after 1.0.5 succeeded, and clears succeeded entries immediately", async () => {
+  it("re-enables Update and Update all when 1.0.6 ships after 1.0.5 succeeded, while holding non-stale succeeded cleanly", async () => {
     const onTriggerRuntimeUpdate = vi.fn()
     const { getByTestId, client } = renderWithState(
       [
@@ -512,9 +509,8 @@ describe("OfflineMachineRailAlert", () => {
       <OfflineMachineRailAlert onOpenMachines={vi.fn()} onTriggerRuntimeUpdate={onTriggerRuntimeUpdate} />,
       { claude: "1.0.6", "codex-cli": "0.15.2" },
       (qc) => {
-        applyRuntimeUpdateStatusEvent(qc, { machineId: "m_online", runtimeId: "claude", status: "updating" })
-        applyRuntimeUpdateStatusEvent(qc, { machineId: "m_online", runtimeId: "claude", status: "succeeded" })
-        applyRuntimeUpdateStatusEvent(qc, { machineId: "m_online", runtimeId: "codex-cli", status: "updating" })
+        applyRuntimeUpdateStatusEvent(qc, { machineId: "m_online", runtimeId: "claude", requestId: "req-1", status: "succeeded", newVersion: "1.0.5" })
+        applyRuntimeUpdateStatusEvent(qc, { machineId: "m_online", runtimeId: "codex-cli", requestId: "req-2", status: "updating" })
       },
     )
 
@@ -535,7 +531,18 @@ describe("OfflineMachineRailAlert", () => {
       expect(onTriggerRuntimeUpdate).toHaveBeenCalledWith({ machineId: "m_online", runtimeId: "claude" }),
     )
 
-    expect(getRuntimeUpdateStore(client).get().get("m_online:claude")).toBeUndefined()
-    expect(getRuntimeUpdateStore(client).get().get("m_online:codex-cli")?.status).toBe("updating")
+    // Non-stale succeeded holds until community:machine.updated arrives so UI does not flash back to Update.
+    act(() => {
+      applyRuntimeUpdateStatusEvent(client, {
+        machineId: "m_online",
+        runtimeId: "codex-cli",
+        requestId: "req-2",
+        status: "succeeded",
+        newVersion: "0.15.2",
+      })
+    })
+    const codexRow = getByTestId(tid.serverRailRuntimeUpdateRow("m_online", "codex-cli"))
+    expect(codexRow).toHaveTextContent("Updated to v0.15.2")
+    expect(codexRow.querySelector("button")).toBeNull()
   })
 })

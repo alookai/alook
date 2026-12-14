@@ -16,6 +16,7 @@ import type { AgentProcessManager } from "../manager/index.js";
 import { LocalMachineService } from "./local-machine-service.js";
 import {
   resolveAllowlistedUpdateSpawnSpec,
+  resolvePnpmLaunchCommand,
   RuntimeUpdater,
   sanitizeRuntimeUpdateError,
 } from "./runtime-updater.js";
@@ -120,20 +121,72 @@ describe("RuntimeUpdater", () => {
     ]);
   });
 
-  it("resolves allowlisted brew, pnpm, and native update specs and rejects unsupported backends", () => {
+  it("resolves allowlisted brew, pnpm (including Windows pnpm.cmd -> node + pnpm.cjs), and native specs", () => {
     const resolveNpmCommand = () => ({ file: "/usr/bin/npm", prefixArgs: [] });
+    const resolvePnpmCommand = () => ({ file: "/usr/local/bin/pnpm", prefixArgs: [] });
 
     expect(resolveAllowlistedUpdateSpawnSpec("claude", { installMethod: "brew", updateCapability: "supported" }, { resolveNpmCommand }))
       .toEqual({ ok: true, spec: { file: "brew", args: ["upgrade", "claude-code"] } });
-    expect(resolveAllowlistedUpdateSpawnSpec("codex-cli", { installMethod: "pnpm", updateCapability: "supported" }, { resolveNpmCommand, platform: "darwin" }))
-      .toEqual({ ok: true, spec: { file: "pnpm", args: ["add", "-g", "@openai/codex@latest"] } });
-    expect(resolveAllowlistedUpdateSpawnSpec("claude", { installMethod: "native", updateCapability: "supported", executablePath: "/Users/dev/.local/bin/claude" }, { resolveNpmCommand }))
-      .toEqual({ ok: true, spec: { file: "/Users/dev/.local/bin/claude", args: ["update"] } });
-    expect(resolveAllowlistedUpdateSpawnSpec("opencode", { installMethod: "native", updateCapability: "supported", executablePath: "/Users/dev/.opencode/bin/opencode" }, { resolveNpmCommand }))
-      .toEqual({ ok: true, spec: { file: "/Users/dev/.opencode/bin/opencode", args: ["upgrade"] } });
+    expect(
+      resolveAllowlistedUpdateSpawnSpec(
+        "codex-cli",
+        { installMethod: "pnpm", updateCapability: "supported" },
+        { resolveNpmCommand, resolvePnpmCommand, platform: "darwin" },
+      ),
+    ).toEqual({ ok: true, spec: { file: "/usr/local/bin/pnpm", args: ["add", "-g", "@openai/codex@latest"] } });
+
+    const winPnpm = resolvePnpmLaunchCommand({
+      platform: "win32",
+      nodePath: "C:\\Program Files\\nodejs\\node.exe",
+      env: { Path: "C:\\Users\\dev\\AppData\\Roaming\\npm" },
+      probe: {
+        isFile: (p) =>
+          p === "C:\\Users\\dev\\AppData\\Roaming\\npm\\pnpm.cmd"
+          || p === "C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\pnpm\\bin\\pnpm.cjs",
+        isExecutable: () => false,
+      },
+    });
+    expect(winPnpm).toEqual({
+      file: "C:\\Program Files\\nodejs\\node.exe",
+      prefixArgs: ["C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\pnpm\\bin\\pnpm.cjs"],
+    });
+    expect(
+      resolveAllowlistedUpdateSpawnSpec(
+        "pi",
+        { installMethod: "pnpm", updateCapability: "supported" },
+        { resolveNpmCommand, resolvePnpmCommand: () => winPnpm, platform: "win32" },
+      ),
+    ).toEqual({
+      ok: true,
+      spec: {
+        file: "C:\\Program Files\\nodejs\\node.exe",
+        args: [
+          "C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\pnpm\\bin\\pnpm.cjs",
+          "add",
+          "-g",
+          "@earendil-works/pi-coding-agent@latest",
+        ],
+      },
+    });
+
+    expect(
+      resolveAllowlistedUpdateSpawnSpec(
+        "claude",
+        { installMethod: "native", updateCapability: "supported", executablePath: "/Users/dev/.local/bin/claude" },
+        { resolveNpmCommand },
+      ),
+    ).toEqual({ ok: true, spec: { file: "/Users/dev/.local/bin/claude", args: ["update"] } });
+    expect(
+      resolveAllowlistedUpdateSpawnSpec(
+        "opencode",
+        { installMethod: "native", updateCapability: "supported", executablePath: "/Users/dev/.opencode/bin/opencode" },
+        { resolveNpmCommand },
+      ),
+    ).toEqual({ ok: true, spec: { file: "/Users/dev/.opencode/bin/opencode", args: ["upgrade"] } });
 
     expect(resolveAllowlistedUpdateSpawnSpec("agy", { installMethod: "app_managed", updateCapability: "app_managed" }, { resolveNpmCommand }).ok).toBe(false);
     expect(resolveAllowlistedUpdateSpawnSpec("claude", { installMethod: "native", updateCapability: "supported", executablePath: "relative/claude" }, { resolveNpmCommand }).ok).toBe(false);
+    expect(resolveAllowlistedUpdateSpawnSpec("claude", { installMethod: "native", updateCapability: "supported", executablePath: "C:\\Users\\dev\\.local\\bin\\claude.cmd" }, { resolveNpmCommand, platform: "win32" }).ok).toBe(false);
     expect(resolveAllowlistedUpdateSpawnSpec("pi", { installMethod: "brew", updateCapability: "supported" }, { resolveNpmCommand }).ok).toBe(false);
   });
 
@@ -213,27 +266,47 @@ describe("RuntimeUpdater", () => {
     expect(frames.at(-1)).toMatchObject({ status: "failed", errorCode: "post_update_probe_failed" });
   });
 
-  it("cancels cleanly on stopSignal abort and times out hung subprocesses", async () => {
+  it("escalates SIGTERM to SIGKILL on both stopSignal abort and hung timeout (P1-1)", async () => {
+    // 1) stopSignal abort keeps killTimers armed after handleCommand resolves.
     const abortController = new AbortController();
-    const frames: HostRuntimeUpdateStatusFrame[] = [];
-    const fake = createFakeChild();
-    const updater = new RuntimeUpdater({
-      reportStatus: (f) => frames.push(f),
+    const abortFrames: HostRuntimeUpdateStatusFrame[] = [];
+    const abortFake = createFakeChild();
+    const abortUpdater = new RuntimeUpdater({
+      reportStatus: (f) => abortFrames.push(f),
       onRuntimeUpdated: vi.fn(),
       probeRuntime: async () => healthyProbe("1.0.0", "npm", "supported"),
       detectInstall: () => ({ installMethod: "npm", updateCapability: "supported" }),
       resolveNpmCommand: () => ({ file: "/usr/bin/npm", prefixArgs: [] }),
-      spawnProcess: (() => fake.child) as unknown as typeof spawn,
+      spawnProcess: (() => abortFake.child) as unknown as typeof spawn,
       stopSignal: abortController.signal,
-      killGraceMs: 10,
+      killGraceMs: 25,
     });
 
-    const running = updater.handleCommand({ type: "machine:update_runtime", requestId: "req-stop", runtimeId: "claude" });
-    await vi.waitFor(() => expect(frames.some((f) => f.status === "updating")).toBe(true));
+    const running = abortUpdater.handleCommand({ type: "machine:update_runtime", requestId: "req-stop", runtimeId: "claude" });
+    await vi.waitFor(() => expect(abortFrames.some((f) => f.status === "updating")).toBe(true));
     abortController.abort();
     await running;
-    expect(fake.killCalls).toContain("SIGTERM");
-    expect(frames.at(-1)).toMatchObject({ status: "failed", errorCode: "update_cancelled" });
+    expect(abortFake.killCalls).toEqual(["SIGTERM"]);
+    expect(abortFrames.at(-1)).toMatchObject({ status: "failed", errorCode: "update_cancelled" });
+    await vi.waitFor(() => expect(abortFake.killCalls).toEqual(["SIGTERM", "SIGKILL"]));
+
+    // 2) Timeout sends SIGTERM -> SIGKILL and settles as update_timeout.
+    const timeoutFrames: HostRuntimeUpdateStatusFrame[] = [];
+    const timeoutFake = createFakeChild();
+    const timeoutUpdater = new RuntimeUpdater({
+      reportStatus: (f) => timeoutFrames.push(f),
+      onRuntimeUpdated: vi.fn(),
+      probeRuntime: async () => healthyProbe("1.0.0", "npm", "supported"),
+      detectInstall: () => ({ installMethod: "npm", updateCapability: "supported" }),
+      resolveNpmCommand: () => ({ file: "/usr/bin/npm", prefixArgs: [] }),
+      spawnProcess: (() => timeoutFake.child) as unknown as typeof spawn,
+      timeoutMs: 20,
+      killGraceMs: 20,
+    });
+
+    await timeoutUpdater.handleCommand({ type: "machine:update_runtime", requestId: "req-to", runtimeId: "claude" });
+    expect(timeoutFake.killCalls).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(timeoutFrames.at(-1)).toMatchObject({ status: "failed", errorCode: "update_timeout" });
   });
 
   it("advertises runtime-update-v1 capability and resends ready frame on applyRuntimeProbe", async () => {

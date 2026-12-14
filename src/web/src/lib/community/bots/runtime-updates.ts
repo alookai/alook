@@ -4,7 +4,17 @@ import { useCallback } from "react"
 import { queryOptions, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { createStore, type Store } from "@tanstack/store"
 import { useSelector } from "@tanstack/react-store"
-import { hasNewerSemver, isPresenceOnline, parseSemver, RUNTIME_UPDATE_CAPABILITY, RuntimeLatestVersionsResponseSchema, type CommunityMachineRuntime, type RuntimeInstallMethod, type RuntimeLatestVersionsResponse, type RuntimeUpdateStatus } from "@alook/shared"
+import {
+  hasNewerSemver,
+  isPresenceOnline,
+  parseSemver,
+  RUNTIME_UPDATE_CAPABILITY,
+  RuntimeLatestVersionsResponseSchema,
+  type CommunityMachineRuntime,
+  type RuntimeInstallMethod,
+  type RuntimeLatestVersionsResponse,
+  type RuntimeUpdateStatus,
+} from "@alook/shared"
 import { apiFetch, getErrorMessage } from "@/lib/api/client"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -15,62 +25,187 @@ import type { MachineSummary } from "./machines"
 import { visibleRuntimes } from "./runtime-label"
 
 const INSTALL_LABELS: Partial<Record<RuntimeInstallMethod, string>> = {
-  npm: "Installed via npm", pnpm: "Installed via pnpm", brew: "Installed via Homebrew", native: "Installed natively", app_managed: "Managed by its desktop app",
-}
-export const formatInstallMethodLabel = (m: RuntimeInstallMethod | null | undefined) => (m ? INSTALL_LABELS[m] ?? null : null)
-export function formatRuntimeVersion(version: string | null | undefined): string | null {
-  const t = version?.trim()
-  if (!t) return null
-  const p = parseSemver(t)
-  return p ? `v${p.major}.${p.minor}.${p.patch}${p.prerelease.length ? `-${p.prerelease.join(".")}` : ""}` : /^v\d/i.test(t) ? `v${t.slice(1)}` : /^\d/.test(t) ? `v${t}` : t
+  npm: "Installed via npm",
+  pnpm: "Installed via pnpm",
+  brew: "Installed via Homebrew",
+  native: "Installed natively",
+  app_managed: "Managed by its desktop app",
 }
 
-export interface RuntimeUpdateEntry { readonly status: "queued" | "updating" | "failed"; readonly errorMessage?: string }
+const STATUS_RANK: Readonly<Record<RuntimeUpdateStatus, number>> = {
+  queued: 1,
+  updating: 2,
+  succeeded: 3,
+  failed: 3,
+}
+
+export function formatInstallMethodLabel(method: RuntimeInstallMethod | null | undefined): string | null {
+  return method ? (INSTALL_LABELS[method] ?? null) : null
+}
+
+export function formatRuntimeVersion(version: string | null | undefined): string | null {
+  const trimmed = version?.trim()
+  if (!trimmed) return null
+  const parsed = parseSemver(trimmed)
+  if (parsed) {
+    const base = `v${parsed.major}.${parsed.minor}.${parsed.patch}`
+    return parsed.prerelease.length > 0 ? `${base}-${parsed.prerelease.join(".")}` : base
+  }
+  return /^v\d/i.test(trimmed) ? `v${trimmed.slice(1)}` : /^\d/.test(trimmed) ? `v${trimmed}` : trimmed
+}
+
+/** Transient client status; server `machine.availableRuntimes` remains the source of truth for versions. */
+export interface RuntimeUpdateEntry {
+  readonly status: RuntimeUpdateStatus
+  readonly requestId: string | null
+  readonly newVersion?: string
+  readonly errorMessage?: string
+}
+
 export type RuntimeUpdateStateMap = ReadonlyMap<string, RuntimeUpdateEntry>
-export interface MachineWithOptionalCapabilities extends MachineSummary { readonly capabilities?: readonly string[] }
-export interface UpgradableMachineRuntimes { readonly machine: MachineWithOptionalCapabilities; readonly runtimes: readonly { readonly runtime: CommunityMachineRuntime; readonly latestVersion: string }[] }
-export interface RuntimeUpdateTarget { readonly machineId: string; readonly runtimeId: string }
+
+export interface MachineWithOptionalCapabilities extends MachineSummary {
+  readonly capabilities?: readonly string[]
+}
+
+export interface UpgradableMachineRuntimes {
+  readonly machine: MachineWithOptionalCapabilities
+  readonly runtimes: readonly {
+    readonly runtime: CommunityMachineRuntime
+    readonly latestVersion: string
+  }[]
+}
+
+export interface RuntimeUpdateTarget {
+  readonly machineId: string
+  readonly runtimeId: string
+}
 
 const storesByClient = new WeakMap<QueryClient, Store<RuntimeUpdateStateMap>>()
-export const runtimeUpdateKey = (machineId: string, runtimeId: string) => `${machineId}:${runtimeId}`
+
+export function runtimeUpdateKey(machineId: string, runtimeId: string): string {
+  return `${machineId}:${runtimeId}`
+}
+
 export function getRuntimeUpdateStore(client: QueryClient): Store<RuntimeUpdateStateMap> {
-  let s = storesByClient.get(client)
-  if (!s) storesByClient.set(client, (s = createStore<RuntimeUpdateStateMap>(new Map())))
-  return s
+  let store = storesByClient.get(client)
+  if (!store) {
+    store = createStore<RuntimeUpdateStateMap>(new Map())
+    storesByClient.set(client, store)
+  }
+  return store
+}
+
+export function isEntryStaleSucceeded(
+  entry: RuntimeUpdateEntry | undefined,
+  latestVersion?: string | null,
+): boolean {
+  return (
+    entry?.status === "succeeded"
+    && Boolean(entry.newVersion)
+    && Boolean(latestVersion)
+    && hasNewerSemver(entry.newVersion, latestVersion)
+  )
+}
+
+export function getRuntimeUpdateEntry(
+  states: RuntimeUpdateStateMap | undefined,
+  machineId: string | undefined,
+  runtimeId: string,
+  latestVersion?: string | null,
+): RuntimeUpdateEntry | undefined {
+  const entry = states && machineId ? states.get(runtimeUpdateKey(machineId, runtimeId)) : undefined
+  return isEntryStaleSucceeded(entry, latestVersion) ? undefined : entry
 }
 
 function pruneStore(client: QueryClient, drop: (key: string) => boolean): void {
-  getRuntimeUpdateStore(client).setState((cur) => {
+  getRuntimeUpdateStore(client).setState((current) => {
     let next: Map<string, RuntimeUpdateEntry> | null = null
-    for (const key of cur.keys()) if (drop(key)) (next ??= new Map(cur)).delete(key)
-    return next ?? cur
+    for (const key of current.keys()) {
+      if (!drop(key)) continue
+      next ??= new Map(current)
+      next.delete(key)
+    }
+    return next ?? current
   })
 }
 
 export function applyRuntimeUpdateStatusEvent(
   client: QueryClient,
-  { machineId, runtimeId, status, errorMessage }: { readonly machineId: string; readonly runtimeId: string; readonly status: RuntimeUpdateStatus; readonly errorMessage?: string },
+  event: {
+    readonly machineId: string
+    readonly runtimeId: string
+    readonly requestId?: string | null
+    readonly status: RuntimeUpdateStatus
+    readonly newVersion?: string
+    readonly errorMessage?: string
+  },
 ): void {
-  const key = runtimeUpdateKey(machineId, runtimeId)
-  if (status === "succeeded") return pruneStore(client, (k) => k === key)
-  getRuntimeUpdateStore(client).setState((cur) => new Map(cur).set(key, { status, ...(errorMessage ? { errorMessage } : {}) }))
+  const key = runtimeUpdateKey(event.machineId, event.runtimeId)
+  const incomingRequestId = event.requestId ?? null
+  getRuntimeUpdateStore(client).setState((current) => {
+    const existing = current.get(key)
+    if (existing) {
+      const sameRequest = existing.requestId !== null && existing.requestId === incomingRequestId
+      if (sameRequest && STATUS_RANK[event.status] < STATUS_RANK[existing.status]) {
+        return current
+      }
+      if (
+        !sameRequest
+        && existing.requestId !== null
+        && incomingRequestId !== null
+        && (existing.status === "queued" || existing.status === "updating")
+        && (event.status === "succeeded" || event.status === "failed")
+      ) {
+        return current
+      }
+    }
+    const next = new Map(current)
+    next.set(key, {
+      status: event.status,
+      requestId: incomingRequestId ?? (event.status === "queued" ? null : (existing?.requestId ?? null)),
+      ...(event.newVersion ? { newVersion: event.newVersion } : {}),
+      ...(event.errorMessage ? { errorMessage: event.errorMessage } : {}),
+    })
+    return next
+  })
 }
 
-export const clearRuntimeUpdatesForMachine = (client: QueryClient, machineId: string) => pruneStore(client, (k) => k.startsWith(`${machineId}:`))
+export function clearRuntimeUpdatesForMachine(client: QueryClient, machineId: string): void {
+  pruneStore(client, (key) => key.startsWith(`${machineId}:`))
+}
 
 export function reconcileRuntimeUpdatesFromMachine(
   client: QueryClient,
-  machine: { readonly id: string; readonly status?: string | null; readonly availableRuntimes?: readonly (string | CommunityMachineRuntime)[] },
+  machine: {
+    readonly id: string
+    readonly status?: string | null
+    readonly availableRuntimes?: readonly (string | CommunityMachineRuntime)[]
+  },
 ): void {
-  if (!isPresenceOnline(machine.status)) return clearRuntimeUpdatesForMachine(client, machine.id)
-  const latestVersions = client.getQueryData<RuntimeLatestVersionsResponse>(communityKeys.runtimeLatestVersions())?.versions
-  const byId = new Map((machine.availableRuntimes ?? []).filter((r): r is CommunityMachineRuntime => typeof r !== "string").map((r) => [r.id, r]))
+  if (!isPresenceOnline(machine.status)) {
+    clearRuntimeUpdatesForMachine(client, machine.id)
+    return
+  }
+  const latestVersions = client.getQueryData<RuntimeLatestVersionsResponse>(
+    communityKeys.runtimeLatestVersions(),
+  )?.versions
+  const byId = new Map(
+    (machine.availableRuntimes ?? [])
+      .filter((r): r is CommunityMachineRuntime => typeof r !== "string")
+      .map((r) => [r.id, r]),
+  )
   const prefix = `${machine.id}:`
   pruneStore(client, (key) => {
     if (!key.startsWith(prefix)) return false
     const rt = byId.get(key.slice(prefix.length))
     const latest = rt ? latestVersions?.[rt.id] : null
-    return !rt || rt.status === "unhealthy" || (rt.updateCapability !== undefined && rt.updateCapability !== "supported") || (Boolean(latest) && !hasNewerSemver(rt.version, latest))
+    return (
+      !rt
+      || rt.status === "unhealthy"
+      || (rt.updateCapability !== undefined && rt.updateCapability !== "supported")
+      || (Boolean(latest) && !hasNewerSemver(rt.version, latest))
+    )
   })
 }
 
@@ -78,8 +213,12 @@ export const latestRuntimeVersionsOptions = () =>
   queryOptions<RuntimeLatestVersionsResponse>({
     queryKey: communityKeys.runtimeLatestVersions(),
     queryFn: async ({ client, signal }) => {
-      const opts = getCommunityDbRegistry(client) ? communityRequestOptions(client, captureCommunityLiveSnapshotToken(client), signal) : { signal }
-      const parsed = RuntimeLatestVersionsResponseSchema.safeParse(await apiFetch<unknown>("/api/community/runtimes/latest-versions", opts))
+      const opts = getCommunityDbRegistry(client)
+        ? communityRequestOptions(client, captureCommunityLiveSnapshotToken(client), signal)
+        : { signal }
+      const parsed = RuntimeLatestVersionsResponseSchema.safeParse(
+        await apiFetch<unknown>("/api/community/runtimes/latest-versions", opts),
+      )
       return parsed.success ? parsed.data : { versions: {}, fetchedAt: new Date().toISOString() }
     },
     staleTime: 20 * 60_000,
@@ -87,65 +226,120 @@ export const latestRuntimeVersionsOptions = () =>
     retry: 1,
   })
 
-export const canTriggerOneClickRuntimeUpdate = (rt: CommunityMachineRuntime, opts: { readonly machineOnline: boolean; readonly capabilities?: readonly string[] }) =>
-  opts.machineOnline && rt.status !== "unhealthy" && rt.updateCapability === "supported" && (opts.capabilities === undefined || opts.capabilities.includes(RUNTIME_UPDATE_CAPABILITY))
-
-export const hasOnlineMachineWithRuntimes = (machines: readonly MachineWithOptionalCapabilities[]) =>
-  machines.some((m) => isPresenceOnline(m.status) && (m.availableRuntimes?.some((r) => canTriggerOneClickRuntimeUpdate(r, { machineOnline: true, capabilities: m.capabilities })) ?? false))
-
-export function selectUpgradableMachineRuntimes(machines: readonly MachineWithOptionalCapabilities[], latestVersions: Readonly<Record<string, string | null>> | undefined): UpgradableMachineRuntimes[] {
-  if (!latestVersions) return []
-  return machines.filter((m) => isPresenceOnline(m.status)).flatMap((machine) => {
-    const runtimes = visibleRuntimes(machine.availableRuntimes ?? []).flatMap((rt) => {
-      const latest = latestVersions[rt.id]
-      return canTriggerOneClickRuntimeUpdate(rt, { machineOnline: true, capabilities: machine.capabilities }) && latest && hasNewerSemver(rt.version, latest)
-        ? [{ runtime: rt, latestVersion: latest }]
-        : []
-    })
-    return runtimes.length > 0 ? [{ machine, runtimes }] : []
-  }).sort((a, b) => machineName(a.machine).localeCompare(machineName(b.machine)))
+export function canTriggerOneClickRuntimeUpdate(
+  runtime: CommunityMachineRuntime,
+  opts: { readonly machineOnline: boolean; readonly capabilities?: readonly string[] },
+): boolean {
+  return (
+    opts.machineOnline
+    && runtime.status !== "unhealthy"
+    && runtime.updateCapability === "supported"
+    && (opts.capabilities === undefined || opts.capabilities.includes(RUNTIME_UPDATE_CAPABILITY))
+  )
 }
 
-export function selectBatchUpgradableRuntimes(entries: readonly UpgradableMachineRuntimes[], states?: RuntimeUpdateStateMap) {
+export function hasOnlineMachineWithRuntimes(machines: readonly MachineWithOptionalCapabilities[]): boolean {
+  return machines.some(
+    (machine) =>
+      isPresenceOnline(machine.status)
+      && (machine.availableRuntimes?.some((runtime) =>
+        canTriggerOneClickRuntimeUpdate(runtime, { machineOnline: true, capabilities: machine.capabilities }),
+      ) ?? false),
+  )
+}
+
+export function selectUpgradableMachineRuntimes(
+  machines: readonly MachineWithOptionalCapabilities[],
+  latestVersions: Readonly<Record<string, string | null>> | undefined,
+): UpgradableMachineRuntimes[] {
+  if (!latestVersions) return []
+  return machines
+    .filter((machine) => isPresenceOnline(machine.status))
+    .flatMap((machine) => {
+      const runtimes = visibleRuntimes(machine.availableRuntimes ?? []).flatMap((runtime) => {
+        const latest = latestVersions[runtime.id]
+        return canTriggerOneClickRuntimeUpdate(runtime, { machineOnline: true, capabilities: machine.capabilities })
+          && latest
+          && hasNewerSemver(runtime.version, latest)
+          ? [{ runtime, latestVersion: latest }]
+          : []
+      })
+      return runtimes.length > 0 ? [{ machine, runtimes }] : []
+    })
+    .sort((a, b) => machineName(a.machine).localeCompare(machineName(b.machine)))
+}
+
+export function selectBatchUpgradableRuntimes(
+  entries: readonly UpgradableMachineRuntimes[],
+  states?: RuntimeUpdateStateMap,
+): { readonly targets: readonly RuntimeUpdateTarget[]; readonly inFlightCount: number } {
   const targets: RuntimeUpdateTarget[] = []
   let inFlightCount = 0
   for (const { machine, runtimes } of entries) {
-    for (const { runtime } of runtimes) {
-      const st = states?.get(runtimeUpdateKey(machine.id, runtime.id))?.status
-      if (st === "queued" || st === "updating") inFlightCount += 1
-      else targets.push({ machineId: machine.id, runtimeId: runtime.id })
+    for (const { runtime, latestVersion } of runtimes) {
+      const status = getRuntimeUpdateEntry(states, machine.id, runtime.id, latestVersion)?.status
+      if (status === "queued" || status === "updating") inFlightCount += 1
+      else if (status !== "succeeded") targets.push({ machineId: machine.id, runtimeId: runtime.id })
     }
   }
   return { targets, inFlightCount }
 }
 
-export const useRuntimeUpdateStates = (): RuntimeUpdateStateMap => useSelector(getRuntimeUpdateStore(useQueryClient()), (s) => s)
+export function useRuntimeUpdateStates(): RuntimeUpdateStateMap {
+  return useSelector(getRuntimeUpdateStore(useQueryClient()), (state) => state)
+}
 
 export function useTriggerRuntimeUpdate() {
   const client = useQueryClient()
+
   const triggerUpdate = useCallback(async (input: RuntimeUpdateTarget) => {
     const existing = getRuntimeUpdateStore(client).get().get(runtimeUpdateKey(input.machineId, input.runtimeId))
     if (existing?.status === "queued" || existing?.status === "updating") return
-    applyRuntimeUpdateStatusEvent(client, { ...input, status: "queued" })
+    applyRuntimeUpdateStatusEvent(client, { ...input, requestId: null, status: "queued" })
     try {
-      const opts = getCommunityDbRegistry(client) ? communityRequestOptions(client, captureCommunityLiveSnapshotToken(client)) : {}
-      await apiFetch(`/api/community/machines/${encodeURIComponent(input.machineId)}/runtimes/${encodeURIComponent(input.runtimeId)}/update`, { ...opts, method: "POST" })
+      const opts = getCommunityDbRegistry(client)
+        ? communityRequestOptions(client, captureCommunityLiveSnapshotToken(client))
+        : {}
+      const result = await apiFetch<{ readonly requestId?: string }>(
+        `/api/community/machines/${encodeURIComponent(input.machineId)}/runtimes/${encodeURIComponent(input.runtimeId)}/update`,
+        { ...opts, method: "POST" },
+      )
+      applyRuntimeUpdateStatusEvent(client, {
+        ...input,
+        requestId: result?.requestId ?? null,
+        status: "queued",
+      })
     } catch (error) {
-      applyRuntimeUpdateStatusEvent(client, { ...input, status: "failed", errorMessage: getErrorMessage(error, "Couldn’t start the update — check this machine is online and try again.") })
+      applyRuntimeUpdateStatusEvent(client, {
+        ...input,
+        requestId: null,
+        status: "failed",
+        errorMessage: getErrorMessage(error, "Couldn’t start the update — check this machine is online and try again."),
+      })
     }
   }, [client])
 
   const triggerAllUpdates = useCallback(async (targets: readonly RuntimeUpdateTarget[]) => {
     const state = getRuntimeUpdateStore(client).get()
+    const latestVersions = client.getQueryData<RuntimeLatestVersionsResponse>(
+      communityKeys.runtimeLatestVersions(),
+    )?.versions
     const seen = new Set<string>()
-    const eligible = targets.filter((t) => {
-      const key = runtimeUpdateKey(t.machineId, t.runtimeId)
+    const eligible = targets.filter((target) => {
+      const key = runtimeUpdateKey(target.machineId, target.runtimeId)
       if (seen.has(key)) return false
       seen.add(key)
-      const st = state.get(key)?.status
-      return st !== "queued" && st !== "updating"
+      const status = getRuntimeUpdateEntry(
+        state,
+        target.machineId,
+        target.runtimeId,
+        latestVersions?.[target.runtimeId],
+      )?.status
+      return status !== "queued" && status !== "updating" && status !== "succeeded"
     })
-    if (eligible.length > 0) await Promise.allSettled(eligible.map((t) => triggerUpdate(t)))
+    if (eligible.length > 0) {
+      await Promise.allSettled(eligible.map((target) => triggerUpdate(target)))
+    }
   }, [client, triggerUpdate])
 
   return { triggerUpdate, triggerAllUpdates }

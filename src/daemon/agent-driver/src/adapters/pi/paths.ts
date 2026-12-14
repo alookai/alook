@@ -2,7 +2,11 @@ import { createRequire } from "module";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "fs";
 import { homedir } from "os";
 import * as path from "path";
-import { resolveCommandOnPath, type ProbeDeps } from "../../internal/probe.js";
+import {
+  extractWindowsShimTargets,
+  resolveCommandOnPath,
+  type ProbeDeps,
+} from "../../internal/probe.js";
 
 const PI_SDK_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
 
@@ -16,24 +20,40 @@ function isPiSdkPackageJson(pkgJsonPath: string): boolean {
   }
 }
 
-export function resolvePiSdkPackageDir(deps: ProbeDeps = {}): string | undefined {
+export function resolvePiSdkPackageDir(
+  deps: ProbeDeps = {},
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
   const binPath = resolveCommandOnPath("pi", deps);
   if (!binPath) return undefined;
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
 
-  try {
-    let dir = path.dirname(realpathSync(binPath));
-    const MAX_DEPTH = 8;
-    for (let i = 0; i < MAX_DEPTH; i++) {
-      if (isPiSdkPackageJson(path.join(dir, "package.json"))) return dir;
-
-      const siblingDir = path.join(dir, "node_modules", PI_SDK_PACKAGE_NAME);
-      if (isPiSdkPackageJson(path.join(siblingDir, "package.json"))) return siblingDir;
-
-      const parent = path.dirname(dir);
+  const walkFrom = (target: string): string | undefined => {
+    let resolved = target;
+    try {
+      resolved = realpathSync(target);
+    } catch {
+      // Keep target when realpath fails on non-existent mock paths.
+    }
+    let dir = pathApi.dirname(resolved);
+    for (let i = 0; i < 8; i++) {
+      if (isPiSdkPackageJson(pathApi.join(dir, "package.json"))) return dir;
+      const siblingDir = pathApi.join(dir, "node_modules", ...PI_SDK_PACKAGE_NAME.split("/"));
+      if (isPiSdkPackageJson(pathApi.join(siblingDir, "package.json"))) return siblingDir;
+      const parent = pathApi.dirname(dir);
       if (parent === dir) break;
       dir = parent;
     }
-  } catch {
+    return undefined;
+  };
+
+  const direct = walkFrom(binPath);
+  if (direct) return direct;
+  if (platform === "win32") {
+    for (const shimTarget of extractWindowsShimTargets(binPath)) {
+      const hit = walkFrom(shimTarget);
+      if (hit) return hit;
+    }
   }
   return undefined;
 }

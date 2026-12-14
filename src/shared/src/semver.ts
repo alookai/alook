@@ -1,24 +1,45 @@
 export type ReleaseVersion = readonly [major: number, minor: number, patch: number];
-export interface ParsedSemver { readonly major: number; readonly minor: number; readonly patch: number; readonly prerelease: readonly string[] }
+
+export interface ParsedSemver {
+  readonly major: number;
+  readonly minor: number;
+  readonly patch: number;
+  readonly prerelease: readonly string[];
+}
 
 const RELEASE_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const STABLE_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const SEMVER_RE = /^(?:[A-Za-z][A-Za-z0-9._-]*\s+)?v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\s+\([^)]+\))?$/i;
+const STABLE_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const SEMVER_RE =
+  /^(?:[A-Za-z][A-Za-z0-9._-]*\s+)?v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\s+\([^)]+\))?$/i;
 const NUM_RE = /^(0|[1-9]\d*)$/;
 
-const toTuple = (m: RegExpExecArray | null): [number, number, number] | null => {
-  if (!m) return null;
-  const t: [number, number, number] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  return t.every(Number.isSafeInteger) ? t : null;
-};
+function toTuple(match: RegExpExecArray | null): [number, number, number] | null {
+  if (!match) return null;
+  const tuple: [number, number, number] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  return tuple.every(Number.isSafeInteger) ? tuple : null;
+}
 
-export const parseReleaseVersion = (v: string): ReleaseVersion | null => toTuple(RELEASE_RE.exec(v));
-export const parseStableSemver = (v: string): [number, number, number] | null => toTuple(STABLE_RE.exec(v));
+export function parseReleaseVersion(value: string): ReleaseVersion | null {
+  return toTuple(RELEASE_RE.exec(value));
+}
+
+export function parseStableSemver(version: string): [number, number, number] | null {
+  return toTuple(STABLE_RE.exec(version));
+}
 
 export function parseSemver(raw: string | null | undefined): ParsedSemver | null {
-  const m = raw?.trim() ? SEMVER_RE.exec(raw.trim()) : null;
-  const core = toTuple(m);
-  return core ? { major: core[0], minor: core[1], patch: core[2], prerelease: m![4] ? m![4].split(".") : [] } : null;
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const match = SEMVER_RE.exec(trimmed);
+  const core = toTuple(match);
+  if (!core || !match) return null;
+  return {
+    major: core[0],
+    minor: core[1],
+    patch: core[2],
+    prerelease: match[4] ? match[4].split(".") : [],
+  };
 }
 
 export function compareVersions(a: ReleaseVersion, b: ReleaseVersion): number {
@@ -26,28 +47,42 @@ export function compareVersions(a: ReleaseVersion, b: ReleaseVersion): number {
 }
 
 export function releaseVersionGte(a: string, b: string): boolean {
-  const pa = parseReleaseVersion(a), pb = parseReleaseVersion(b);
-  return pa !== null && pb !== null && compareVersions(pa, pb) >= 0;
+  const parsedA = parseReleaseVersion(a);
+  const parsedB = parseReleaseVersion(b);
+  return parsedA !== null && parsedB !== null && compareVersions(parsedA, parsedB) >= 0;
 }
 
 export function compareSemver(a: ParsedSemver, b: ParsedSemver): number {
   const core = compareVersions([a.major, a.minor, a.patch], [b.major, b.minor, b.patch]);
   if (core !== 0) return Math.sign(core);
-  if (a.prerelease.length === 0 || b.prerelease.length === 0) return b.prerelease.length - a.prerelease.length === 0 ? 0 : a.prerelease.length === 0 ? 1 : -1;
-  for (let i = 0; i < Math.max(a.prerelease.length, b.prerelease.length); i += 1) {
-    const ap = a.prerelease[i], bp = b.prerelease[i];
-    if (ap === undefined) return -1;
-    if (bp === undefined) return 1;
-    if (ap === bp) continue;
-    const an = NUM_RE.test(ap), bn = NUM_RE.test(bp);
-    if (an && bn) return ap.length !== bp.length ? (ap.length > bp.length ? 1 : -1) : (ap > bp ? 1 : -1);
-    return an !== bn ? (an ? -1 : 1) : (ap > bp ? 1 : -1);
+  if (a.prerelease.length === 0 && b.prerelease.length === 0) return 0;
+  if (a.prerelease.length === 0) return 1;
+  if (b.prerelease.length === 0) return -1;
+  const maxLen = Math.max(a.prerelease.length, b.prerelease.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const aPart = a.prerelease[i];
+    const bPart = b.prerelease[i];
+    if (aPart === undefined) return -1;
+    if (bPart === undefined) return 1;
+    if (aPart === bPart) continue;
+    const aNum = NUM_RE.test(aPart);
+    const bNum = NUM_RE.test(bPart);
+    if (aNum && bNum) {
+      if (aPart.length !== bPart.length) return aPart.length > bPart.length ? 1 : -1;
+      return aPart > bPart ? 1 : -1;
+    }
+    if (aNum !== bNum) return aNum ? -1 : 1;
+    return aPart > bPart ? 1 : -1;
   }
   return 0;
 }
 
-export function hasNewerSemver(current: string | null | undefined, latest: string | null | undefined): boolean {
+export function hasNewerSemver(
+  current: string | null | undefined,
+  latest: string | null | undefined,
+): boolean {
   if (latest == null) return false;
-  const c = parseSemver(current), l = parseSemver(latest);
-  return c !== null && l !== null && compareSemver(l, c) > 0;
+  const parsedCurrent = parseSemver(current);
+  const parsedLatest = parseSemver(latest);
+  return parsedCurrent !== null && parsedLatest !== null && compareSemver(parsedLatest, parsedCurrent) > 0;
 }

@@ -9,6 +9,7 @@ import {
   clearRuntimeUpdatesForMachine,
   formatInstallMethodLabel,
   formatRuntimeVersion,
+  getRuntimeUpdateEntry,
   getRuntimeUpdateStore,
   hasOnlineMachineWithRuntimes,
   reconcileRuntimeUpdatesFromMachine,
@@ -18,7 +19,9 @@ import {
   type MachineWithOptionalCapabilities,
 } from "./runtime-updates"
 
-function makeMachine(overrides: Partial<MachineWithOptionalCapabilities> & { id: string }): MachineWithOptionalCapabilities {
+function makeMachine(
+  overrides: Partial<MachineWithOptionalCapabilities> & { id: string },
+): MachineWithOptionalCapabilities {
   return {
     hostname: `${overrides.id}.local`,
     displayName: overrides.displayName ?? overrides.id,
@@ -36,31 +39,46 @@ function makeMachine(overrides: Partial<MachineWithOptionalCapabilities> & { id:
 }
 
 describe("runtime-updates store & reconciliation", () => {
-  it("tracks queued -> updating -> failed and clears on succeeded so server state stays single source of truth", () => {
+  it("guards monotonic status transitions, ignores stale requestId terminal frames, and holds succeeded until server catches up (P1-4)", () => {
     const client = new QueryClient()
     const store = getRuntimeUpdateStore(client)
     const key = runtimeUpdateKey("m1", "claude")
 
-    applyRuntimeUpdateStatusEvent(client, { machineId: "m1", runtimeId: "claude", status: "queued" })
-    expect(store.get().get(key)).toEqual({ status: "queued" })
+    applyRuntimeUpdateStatusEvent(client, { machineId: "m1", runtimeId: "claude", requestId: "req-1", status: "queued" })
+    expect(store.get().get(key)).toEqual({ status: "queued", requestId: "req-1" })
 
     handleRuntimeUpdateStatus(
       { type: WS_EVENTS.RUNTIME_UPDATE_STATUS, requestId: "req-1", machineId: "m1", runtimeId: "claude", status: "updating" },
       { queryClient: client },
     )
-    expect(store.get().get(key)).toEqual({ status: "updating" })
+    expect(store.get().get(key)).toEqual({ status: "updating", requestId: "req-1" })
 
+    // Out-of-order queued frame for same requestId must not regress updating.
     handleRuntimeUpdateStatus(
-      { type: WS_EVENTS.RUNTIME_UPDATE_STATUS, requestId: "req-1", machineId: "m1", runtimeId: "claude", status: "failed", errorMessage: "npm exit 1" },
+      { type: WS_EVENTS.RUNTIME_UPDATE_STATUS, requestId: "req-1", machineId: "m1", runtimeId: "claude", status: "queued" },
       { queryClient: client },
     )
-    expect(store.get().get(key)).toEqual({ status: "failed", errorMessage: "npm exit 1" })
+    expect(store.get().get(key)?.status).toBe("updating")
 
+    // Stale failed frame from an older requestId must not clobber active req-1.
     handleRuntimeUpdateStatus(
-      { type: WS_EVENTS.RUNTIME_UPDATE_STATUS, requestId: "req-2", machineId: "m1", runtimeId: "claude", status: "succeeded", newVersion: "1.0.5" },
+      { type: WS_EVENTS.RUNTIME_UPDATE_STATUS, requestId: "req-old", machineId: "m1", runtimeId: "claude", status: "failed", errorMessage: "stale error" },
       { queryClient: client },
     )
-    expect(store.get().get(key)).toBeUndefined()
+    expect(store.get().get(key)?.status).toBe("updating")
+
+    // Succeeded holds briefly so UI does not flash back to "Update" before community:machine.updated lands.
+    handleRuntimeUpdateStatus(
+      { type: WS_EVENTS.RUNTIME_UPDATE_STATUS, requestId: "req-1", machineId: "m1", runtimeId: "claude", status: "succeeded", newVersion: "1.0.5" },
+      { queryClient: client },
+    )
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "claude", "1.0.5")).toEqual({
+      status: "succeeded",
+      requestId: "req-1",
+      newVersion: "1.0.5",
+    })
+    // If a newer latestVersion (1.0.6) ships later, stale succeeded auto-expires.
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "claude", "1.0.6")).toBeUndefined()
   })
 
   it("clears entries when machine goes offline, runtime catches up to latest, disappears, or becomes unhealthy", () => {
@@ -71,10 +89,10 @@ describe("runtime-updates store & reconciliation", () => {
       fetchedAt: "2026-12-14T10:00:00.000Z",
     })
 
-    applyRuntimeUpdateStatusEvent(client, { machineId: "m1", runtimeId: "claude", status: "updating" })
-    applyRuntimeUpdateStatusEvent(client, { machineId: "m1", runtimeId: "codex-cli", status: "queued" })
-    applyRuntimeUpdateStatusEvent(client, { machineId: "m1", runtimeId: "opencode", status: "updating" })
-    applyRuntimeUpdateStatusEvent(client, { machineId: "m2", runtimeId: "claude", status: "updating" })
+    applyRuntimeUpdateStatusEvent(client, { machineId: "m1", runtimeId: "claude", requestId: "req-1", status: "succeeded", newVersion: "1.0.5" })
+    applyRuntimeUpdateStatusEvent(client, { machineId: "m1", runtimeId: "codex-cli", requestId: "req-2", status: "queued" })
+    applyRuntimeUpdateStatusEvent(client, { machineId: "m1", runtimeId: "opencode", requestId: "req-3", status: "updating" })
+    applyRuntimeUpdateStatusEvent(client, { machineId: "m2", runtimeId: "claude", requestId: "req-4", status: "updating" })
 
     reconcileRuntimeUpdatesFromMachine(client, {
       id: "m1",
@@ -108,7 +126,7 @@ describe("runtime-updates selectors & formatters", () => {
     expect(formatInstallMethodLabel("unknown")).toBeNull()
   })
 
-  it("selects only online, healthy, supported, outdated runtimes and skips in-flight entries in batch selection", () => {
+  it("selects only online, healthy, supported, outdated runtimes and skips in-flight/succeeded entries in batch selection", () => {
     const online = makeMachine({
       id: "m1",
       displayName: "Work MacBook",
@@ -147,9 +165,12 @@ describe("runtime-updates selectors & formatters", () => {
     expect(upgradable).toHaveLength(1)
     expect(upgradable[0]!.runtimes.map((r) => r.runtime.id)).toEqual(["claude", "codex-cli"])
 
-    const states = new Map([["m1:codex-cli", { status: "updating" as const }]])
+    const states = new Map([
+      ["m1:codex-cli", { status: "updating" as const, requestId: "r1" }],
+      ["m1:claude", { status: "succeeded" as const, requestId: "r2", newVersion: "1.0.5" }],
+    ])
     expect(selectBatchUpgradableRuntimes(upgradable, states)).toEqual({
-      targets: [{ machineId: "m1", runtimeId: "claude" }],
+      targets: [],
       inFlightCount: 1,
     })
   })

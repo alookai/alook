@@ -207,20 +207,57 @@ interface SpawnSpec {
  * specific binary and we respect that; otherwise it's still a bare name that
  * needs PATH resolution.
  */
-function resolveUserLocalCliFallback(
+export function extractWindowsShimTargets(
+  shimPath: string,
+  readFileSyncFn: (p: string, enc: "utf8") => string = (p, enc) => fs.readFileSync(p, enc),
+): string[] {
+  if (!/\.(?:cmd|bat)$/i.test(shimPath)) return [];
+  let content: string;
+  try {
+    content = readFileSyncFn(shimPath, "utf8").slice(0, 4_096);
+  } catch {
+    return [];
+  }
+  const dir = path.win32.dirname(shimPath);
+  const out = new Set<string>();
+  const re = /"%~?dp0\\([^"]+)"|%~?dp0\\([^\s"']+)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(content)) !== null) {
+    const rel = (match[1] ?? match[2] ?? "").replace(/\\+/g, "\\");
+    if (rel && /\.(?:c?js|mjs|exe)$/i.test(rel)) {
+      out.add(path.win32.resolve(dir, rel));
+    }
+  }
+  return [...out];
+}
+
+export function resolveUserLocalCliFallback(
   binary: string,
   deps: ProbeDeps = {},
   platform: NodeJS.Platform = process.platform,
 ): string | null {
-  if (platform === "win32") return null;
-  const home = deps.homeDir || process.env.HOME || homedir();
-  const candidates = binary === "opencode"
-    ? [path.join(home, ".opencode", "bin", "opencode"), path.join(home, ".local", "bin", "opencode")]
-    : binary === "cursor-agent"
-      ? [path.join(home, ".local", "bin", "cursor-agent")]
-      : [];
+  const home = deps.homeDir || (platform === "win32" ? process.env.USERPROFILE || process.env.HOME : process.env.HOME) || homedir();
+  if (platform === "win32") {
+    if (binary === "claude") {
+      return firstExistingPath([path.join(home, ".local", "bin", "claude.exe")]);
+    }
+    return null;
+  }
+  const candidates = binary === "claude"
+    ? [path.join(home, ".local", "bin", "claude"), path.join(home, ".claude", "local", "claude")]
+    : binary === "opencode"
+      ? [path.join(home, ".opencode", "bin", "opencode"), path.join(home, ".local", "bin", "opencode")]
+      : binary === "cursor-agent"
+        ? [path.join(home, ".local", "bin", "cursor-agent")]
+        : [];
   for (const candidate of candidates) {
     if (isRunnablePosixFile(candidate)) return candidate;
+  }
+  if (binary === "claude" && platform === "darwin") {
+    return firstExistingPath([
+      resolveHomePath("Applications/Claude Code URL Handler.app/Contents/MacOS/claude", deps),
+      "/Applications/Claude Code URL Handler.app/Contents/MacOS/claude",
+    ]);
   }
   return null;
 }
@@ -242,21 +279,7 @@ export function resolveSpawnSpec(
 }
 
 export function resolveClaudeCommand(deps: ProbeDeps = {}): string | null {
-  const onPath = resolveCommandOnPath("claude", deps);
-  if (onPath) return onPath;
-  if (process.platform === "win32") {
-    const home = deps.homeDir || process.env.USERPROFILE || process.env.HOME || homedir();
-    return firstExistingPath([path.join(home, ".local", "bin", "claude.exe")]);
-  }
-  const userLocal = resolveHomePath(".local/bin/claude", deps);
-  if (isRunnablePosixFile(userLocal)) return userLocal;
-  if (process.platform === "darwin") {
-    return firstExistingPath([
-      resolveHomePath("Applications/Claude Code URL Handler.app/Contents/MacOS/claude", deps),
-      "/Applications/Claude Code URL Handler.app/Contents/MacOS/claude",
-    ]);
-  }
-  return null;
+  return resolveCommandOnPath("claude", deps) ?? resolveUserLocalCliFallback("claude", deps, process.platform);
 }
 
 export function probeClaude(deps: ProbeDeps = {}): ProbeResult {
