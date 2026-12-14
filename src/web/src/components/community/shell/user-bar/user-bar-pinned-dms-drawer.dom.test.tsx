@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { UserBar } from "./user-bar"
 import { UserBarPinnedDmsDrawer } from "./user-bar-pinned-dms-drawer"
+import { resolveUserBarPinnedDmsSwipeTarget } from "./use-user-bar-pinned-dms-swipe"
 import type {
   UserBarPinnedDmItem,
   UserBarPinnedDmSnapState,
@@ -465,5 +466,405 @@ describe("UserBarPinnedDmsDrawer", () => {
     expect(collapsedDock).toHaveAttribute("data-state", "collapsed")
     expect(base).toHaveAttribute("data-pinned-dock-mounted", "true")
     expect(base).not.toHaveAttribute("data-pinned-dock-joined")
+  })
+})
+
+describe("Mobile UserBar base swipe for Pinned DMs drawer", () => {
+  function renderMobileBar({
+    breakpoint = "mobile",
+    snapState = "collapsed",
+    items = SAMPLE_ITEMS,
+    activeExtension = "none",
+    inboxOpening = false,
+  }: {
+    breakpoint?: "mobile" | "desktop"
+    snapState?: UserBarPinnedDmSnapState
+    items?: readonly UserBarPinnedDmItem[]
+    activeExtension?: UserBarExtensionKind
+    inboxOpening?: boolean
+  } = {}) {
+    const onSnapStateChange = vi.fn()
+    const onPickDm = vi.fn()
+    const onOpenProfile = vi.fn()
+    const onEditProfile = vi.fn()
+    const onInboxOpenChange = vi.fn()
+    const onOpenUpdate = vi.fn()
+    const onDismiss = vi.fn()
+
+    const view = render(
+      <UserBar
+        breakpoint={breakpoint}
+        user={USER}
+        hasUnread={false}
+        inbox={<div>Inbox</div>}
+        inboxOpen={activeExtension === "inbox"}
+        inboxOpening={inboxOpening}
+        onInboxOpenChange={onInboxOpenChange}
+        onOpenProfile={onOpenProfile}
+        onEditProfile={onEditProfile}
+        extension={{
+          active: activeExtension,
+          inbox: <div>Inbox panel</div>,
+          profile: <div>Profile panel</div>,
+          update: activeExtension === "update" ? {
+            phase: "expanded",
+            targetMachineIds: ["m1"],
+            acceptedMachineIds: [],
+            failedMachineIds: [],
+            pendingMachineIds: [],
+          } : null,
+          updateBadgePhase: activeExtension === "none" ? "collapsedBadge" : null,
+          eligibleMachines: [],
+          onOpenUpdate,
+          onRequestUpdate: vi.fn(),
+          onDismiss,
+        }}
+        pinnedDms={{
+          items,
+          snapState,
+          onSnapStateChange,
+          onPickDm,
+        }}
+      />,
+    )
+
+    const base = view.container.querySelector<HTMLElement>('[data-slot="community-user-bar-base"]')!
+    return {
+      view,
+      base,
+      onSnapStateChange,
+      onPickDm,
+      onOpenProfile,
+      onEditProfile,
+      onInboxOpenChange,
+      onOpenUpdate,
+      onDismiss,
+    }
+  }
+
+  function dispatchPointer(
+    target: HTMLElement,
+    type: "pointerdown" | "pointermove" | "pointerup" | "pointercancel",
+    {
+      clientX = 0,
+      clientY = 0,
+      pointerId = 1,
+      pointerType = "touch",
+      isPrimary = true,
+      button = 0,
+    }: {
+      clientX?: number
+      clientY?: number
+      pointerId?: number
+      pointerType?: string
+      isPrimary?: boolean
+      button?: number
+    } = {},
+  ) {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperties(event, {
+      pointerId: { value: pointerId },
+      pointerType: { value: pointerType },
+      isPrimary: { value: isPrimary },
+      button: { value: button },
+      clientX: { value: clientX },
+      clientY: { value: clientY },
+    })
+    fireEvent(target, event)
+  }
+
+  function swipeElement(
+    target: HTMLElement,
+    {
+      dx = 0,
+      dy,
+      pointerId = 1,
+      pointerType = "touch",
+      isPrimary = true,
+      emitMove = true,
+      emitClick = false,
+      holdMs = 0,
+    }: {
+      dx?: number
+      dy: number
+      pointerId?: number
+      pointerType?: string
+      isPrimary?: boolean
+      emitMove?: boolean
+      emitClick?: boolean
+      holdMs?: number
+    },
+  ) {
+    const startX = 120
+    const startY = 500
+    const baseInit = {
+      pointerId,
+      pointerType,
+      isPrimary,
+      button: 0,
+    }
+    dispatchPointer(target, "pointerdown", { ...baseInit, clientX: startX, clientY: startY })
+    if (emitMove) {
+      dispatchPointer(target, "pointermove", { ...baseInit, clientX: startX + dx, clientY: startY + dy })
+    }
+    if (holdMs > 0) {
+      act(() => {
+        vi.advanceTimersByTime(holdMs)
+      })
+    }
+    dispatchPointer(target, "pointerup", { ...baseInit, clientX: startX + dx, clientY: startY + dy })
+    if (emitClick) {
+      fireEvent.click(target)
+    }
+  }
+
+  it("enforces exact expand/collapse thresholds, vertical dominance (> 1.25x), and directional no-ops", () => {
+    expect(resolveUserBarPinnedDmsSwipeTarget({ dx: 0, dy: -16, snapState: "collapsed" })).toBe("expanded")
+    expect(resolveUserBarPinnedDmsSwipeTarget({ dx: 0, dy: -15, snapState: "collapsed" })).toBeNull()
+    expect(resolveUserBarPinnedDmsSwipeTarget({ dx: 0, dy: 18, snapState: "expanded" })).toBe("collapsed")
+    expect(resolveUserBarPinnedDmsSwipeTarget({ dx: 0, dy: 17, snapState: "expanded" })).toBeNull()
+
+    expect(resolveUserBarPinnedDmsSwipeTarget({ dx: 16, dy: -20, snapState: "collapsed" })).toBeNull()
+    expect(resolveUserBarPinnedDmsSwipeTarget({ dx: 15, dy: -20, snapState: "collapsed" })).toBe("expanded")
+    expect(resolveUserBarPinnedDmsSwipeTarget({ dx: 14, dy: 18, snapState: "expanded" })).toBe("collapsed")
+    expect(resolveUserBarPinnedDmsSwipeTarget({ dx: 15, dy: 18, snapState: "expanded" })).toBeNull()
+
+    expect(resolveUserBarPinnedDmsSwipeTarget({ dx: 0, dy: -24, snapState: "expanded" })).toBeNull()
+    expect(resolveUserBarPinnedDmsSwipeTarget({ dx: 0, dy: 24, snapState: "collapsed" })).toBeNull()
+  })
+
+  it.each([
+    "blank",
+    "name",
+    "avatar",
+    "update",
+    "inbox",
+    "settings",
+  ] as const)("expands from collapsed and collapses from expanded on touch swipe from %s while suppressing trailing click", (spot) => {
+    const getTarget = (ctx: ReturnType<typeof renderMobileBar>) => {
+      switch (spot) {
+        case "blank":
+          return ctx.base
+        case "name":
+          return ctx.view.getByTestId(tid.userBarName)
+        case "avatar":
+          return ctx.view.getByRole("button", { name: "Open profile" })
+        case "update":
+          return ctx.view.getByTestId(tid.daemonUpdateBadge)
+        case "inbox":
+          return ctx.view.getByTestId(tid.inboxTrigger)
+        case "settings":
+          return ctx.view.getByTestId(tid.userSettingsOpen)
+      }
+    }
+
+    const collapsedCtx = renderMobileBar({ snapState: "collapsed" })
+    swipeElement(getTarget(collapsedCtx), { dy: -20, dx: 4, pointerId: 10, emitClick: true })
+    expect(collapsedCtx.onSnapStateChange).toHaveBeenCalledExactlyOnceWith("expanded")
+    expect(collapsedCtx.onOpenProfile).not.toHaveBeenCalled()
+    expect(collapsedCtx.onOpenUpdate).not.toHaveBeenCalled()
+    expect(collapsedCtx.onInboxOpenChange).not.toHaveBeenCalled()
+    expect(collapsedCtx.onEditProfile).not.toHaveBeenCalled()
+    collapsedCtx.view.unmount()
+
+    const expandedCtx = renderMobileBar({ snapState: "expanded" })
+    swipeElement(getTarget(expandedCtx), { dy: 22, dx: -5, pointerId: 11, emitClick: true })
+    expect(expandedCtx.onSnapStateChange).toHaveBeenCalledExactlyOnceWith("collapsed")
+    expect(expandedCtx.onOpenProfile).not.toHaveBeenCalled()
+    expect(expandedCtx.onOpenUpdate).not.toHaveBeenCalled()
+    expect(expandedCtx.onInboxOpenChange).not.toHaveBeenCalled()
+    expect(expandedCtx.onEditProfile).not.toHaveBeenCalled()
+    expandedCtx.view.unmount()
+  })
+
+  it("suppresses trailing click after slow held swipe and fast flick, prevents double-toggle, and resets cleanly for next tap or keyboard activation", () => {
+    const ctx = renderMobileBar({ snapState: "collapsed" })
+    const avatar = ctx.view.getByRole("button", { name: "Open profile" })
+    const settings = ctx.view.getByTestId(tid.userSettingsOpen)
+    const inbox = ctx.view.getByTestId(tid.inboxTrigger)
+
+    // Slow held swipe (> 400ms between trigger in pointermove and pointerup) still suppresses trailing click.
+    swipeElement(avatar, { dy: -24, pointerId: 1, holdMs: 650, emitClick: true })
+    expect(ctx.onSnapStateChange).toHaveBeenCalledExactlyOnceWith("expanded")
+    expect(ctx.onOpenProfile).not.toHaveBeenCalled()
+
+    // Fast flick (pointerdown -> pointerup with no intermediate pointermove) triggers and suppresses trailing click.
+    ctx.onSnapStateChange.mockClear()
+    swipeElement(settings, { dy: -20, pointerId: 2, emitMove: false, emitClick: true })
+    expect(ctx.onSnapStateChange).toHaveBeenCalledExactlyOnceWith("expanded")
+    expect(ctx.onEditProfile).not.toHaveBeenCalled()
+
+    // Single continuous drag crossing expand threshold then reversing downward cannot double-toggle.
+    ctx.onSnapStateChange.mockClear()
+    dispatchPointer(inbox, "pointerdown", { pointerId: 3, pointerType: "touch", clientX: 120, clientY: 500 })
+    dispatchPointer(inbox, "pointermove", { pointerId: 3, pointerType: "touch", clientX: 120, clientY: 478 })
+    dispatchPointer(inbox, "pointermove", { pointerId: 3, pointerType: "touch", clientX: 120, clientY: 540 })
+    dispatchPointer(inbox, "pointerup", { pointerId: 3, pointerType: "touch", clientX: 120, clientY: 540 })
+    fireEvent.click(inbox)
+    expect(ctx.onSnapStateChange).toHaveBeenCalledExactlyOnceWith("expanded")
+    expect(ctx.onInboxOpenChange).not.toHaveBeenCalled()
+
+    // When browser emits no trailing click after swipe, the very next normal touch tap fires immediately.
+    ctx.onSnapStateChange.mockClear()
+    swipeElement(avatar, { dy: -20, pointerId: 4, emitClick: false })
+    expect(ctx.onSnapStateChange).toHaveBeenCalledExactlyOnceWith("expanded")
+    act(() => {
+      vi.advanceTimersByTime(10)
+    })
+    dispatchPointer(avatar, "pointerdown", { pointerId: 5, pointerType: "touch", clientX: 40, clientY: 500 })
+    dispatchPointer(avatar, "pointerup", { pointerId: 5, pointerType: "touch", clientX: 40, clientY: 500 })
+    fireEvent.click(avatar)
+    expect(ctx.onOpenProfile).toHaveBeenCalledOnce()
+
+    // When browser emits no trailing click after swipe, immediate keyboard activation still fires.
+    ctx.onSnapStateChange.mockClear()
+    swipeElement(settings, { dy: -20, pointerId: 6, emitClick: false })
+    expect(ctx.onSnapStateChange).toHaveBeenCalledExactlyOnceWith("expanded")
+    fireEvent.keyDown(settings, { key: "Enter" })
+    fireEvent.click(settings)
+    expect(ctx.onEditProfile).toHaveBeenCalledOnce()
+
+    // Programmatic click without pointerdown/keydown still fires once suppression window expires.
+    ctx.onSnapStateChange.mockClear()
+    ctx.onInboxOpenChange.mockClear()
+    swipeElement(inbox, { dy: -20, pointerId: 7, emitClick: false })
+    expect(ctx.onSnapStateChange).toHaveBeenCalledExactlyOnceWith("expanded")
+    act(() => {
+      vi.advanceTimersByTime(450)
+    })
+    fireEvent.click(inbox)
+    expect(ctx.onInboxOpenChange).toHaveBeenCalledExactlyOnceWith(true)
+  })
+
+  it("handles pointercancel, multi-touch, horizontal drags, short jitter, and wrong-direction no-ops without suppressing clicks", () => {
+    const ctx = renderMobileBar({ snapState: "collapsed" })
+    const settings = ctx.view.getByTestId(tid.userSettingsOpen)
+    const avatar = ctx.view.getByRole("button", { name: "Open profile" })
+
+    // pointercancel mid-gesture does not trigger or suppress.
+    dispatchPointer(settings, "pointerdown", { pointerId: 1, pointerType: "touch", clientX: 120, clientY: 500 })
+    dispatchPointer(settings, "pointermove", { pointerId: 1, pointerType: "touch", clientX: 120, clientY: 490 })
+    dispatchPointer(settings, "pointercancel", { pointerId: 1, pointerType: "touch" })
+    fireEvent.click(settings)
+    expect(ctx.onSnapStateChange).not.toHaveBeenCalled()
+    expect(ctx.onEditProfile).toHaveBeenCalledOnce()
+
+    // Secondary touch (isPrimary: false) cancels active tracking so multi-touch never triggers.
+    dispatchPointer(avatar, "pointerdown", { pointerId: 2, pointerType: "touch", isPrimary: true, clientX: 120, clientY: 500 })
+    dispatchPointer(avatar, "pointerdown", { pointerId: 3, pointerType: "touch", isPrimary: false, clientX: 180, clientY: 500 })
+    dispatchPointer(avatar, "pointermove", { pointerId: 2, pointerType: "touch", isPrimary: true, clientX: 120, clientY: 460 })
+    dispatchPointer(avatar, "pointerup", { pointerId: 2, pointerType: "touch", isPrimary: true, clientX: 120, clientY: 460 })
+    expect(ctx.onSnapStateChange).not.toHaveBeenCalled()
+
+    // Horizontal-dominant drag does not trigger or suppress click.
+    ctx.onOpenProfile.mockClear()
+    swipeElement(avatar, { dx: 40, dy: -20, pointerId: 4, emitClick: true })
+    expect(ctx.onSnapStateChange).not.toHaveBeenCalled()
+    expect(ctx.onOpenProfile).toHaveBeenCalledOnce()
+
+    // Short vertical jitter does not trigger or suppress click.
+    ctx.onOpenProfile.mockClear()
+    swipeElement(avatar, { dx: 0, dy: -10, pointerId: 5, emitClick: true })
+    expect(ctx.onSnapStateChange).not.toHaveBeenCalled()
+    expect(ctx.onOpenProfile).toHaveBeenCalledOnce()
+
+    // Wrong-direction swipe (swipe down when already collapsed) is a no-op and does not suppress click.
+    ctx.onEditProfile.mockClear()
+    swipeElement(settings, { dy: 28, pointerId: 6, emitClick: true })
+    expect(ctx.onSnapStateChange).not.toHaveBeenCalled()
+    expect(ctx.onEditProfile).toHaveBeenCalledOnce()
+    ctx.view.unmount()
+
+    // Wrong-direction swipe (swipe up when already expanded) is a no-op and does not suppress click.
+    const expandedCtx = renderMobileBar({ snapState: "expanded" })
+    const expandedSettings = expandedCtx.view.getByTestId(tid.userSettingsOpen)
+    swipeElement(expandedSettings, { dy: -28, pointerId: 7, emitClick: true })
+    expect(expandedCtx.onSnapStateChange).not.toHaveBeenCalled()
+    expect(expandedCtx.onEditProfile).toHaveBeenCalledOnce()
+  })
+
+  it("keeps desktop and mouse pointers completely unaffected and scopes touch-pan-x strictly to mobile with hasPinnedDock", () => {
+    // Desktop: no touch-pan-x, neither touch nor mouse vertical drag triggers or suppresses clicks.
+    const desktopCtx = renderMobileBar({ breakpoint: "desktop", snapState: "collapsed" })
+    const desktopSettings = desktopCtx.view.getByTestId(tid.userSettingsOpen)
+    expect(desktopCtx.base).not.toHaveClass("touch-pan-x")
+    swipeElement(desktopSettings, { dy: -28, pointerId: 1, pointerType: "touch", emitClick: true })
+    swipeElement(desktopSettings, { dy: -28, pointerId: 2, pointerType: "mouse", emitClick: true })
+    expect(desktopCtx.onSnapStateChange).not.toHaveBeenCalled()
+    expect(desktopCtx.onEditProfile).toHaveBeenCalledTimes(2)
+    desktopCtx.view.unmount()
+
+    // Mobile with hasPinnedDock: touch-pan-x present in both collapsed and expanded, mouse drag ignored.
+    const mobileCtx = renderMobileBar({ breakpoint: "mobile", snapState: "collapsed" })
+    const mobileSettings = mobileCtx.view.getByTestId(tid.userSettingsOpen)
+    expect(mobileCtx.base).toHaveClass("touch-pan-x")
+    swipeElement(mobileSettings, { dy: -28, pointerId: 3, pointerType: "mouse", emitClick: true })
+    expect(mobileCtx.onSnapStateChange).not.toHaveBeenCalled()
+    expect(mobileCtx.onEditProfile).toHaveBeenCalledOnce()
+    mobileCtx.view.unmount()
+
+    const mobileExpandedCtx = renderMobileBar({ breakpoint: "mobile", snapState: "expanded" })
+    expect(mobileExpandedCtx.base).toHaveClass("touch-pan-x")
+    mobileExpandedCtx.view.unmount()
+
+    // Mobile with zero pinned items: no touch-pan-x and no swipe.
+    const emptyCtx = renderMobileBar({ breakpoint: "mobile", snapState: "collapsed", items: [] })
+    expect(emptyCtx.base).not.toHaveClass("touch-pan-x")
+    swipeElement(emptyCtx.base, { dy: -28, pointerId: 4 })
+    expect(emptyCtx.onSnapStateChange).not.toHaveBeenCalled()
+    emptyCtx.view.unmount()
+
+    // Mobile with open extension (Inbox, Profile, Update) or inboxOpening: no touch-pan-x and extension dismissal intact.
+    for (const activeExtension of ["inbox", "profile", "update"] as const) {
+      const extCtx = renderMobileBar({ breakpoint: "mobile", snapState: "collapsed", activeExtension })
+      expect(extCtx.base).not.toHaveClass("touch-pan-x")
+      const avatar = extCtx.view.getByRole("button", { name: "Open profile" })
+      swipeElement(avatar, { dy: -28, pointerId: 5, emitClick: true })
+      expect(extCtx.onSnapStateChange).not.toHaveBeenCalled()
+      expect(extCtx.onDismiss).toHaveBeenCalledOnce()
+      expect(extCtx.onOpenProfile).not.toHaveBeenCalled()
+      extCtx.view.unmount()
+    }
+
+    const openingCtx = renderMobileBar({ breakpoint: "mobile", snapState: "collapsed", inboxOpening: true })
+    expect(openingCtx.base).not.toHaveClass("touch-pan-x")
+    const openingAvatar = openingCtx.view.getByRole("button", { name: "Open profile" })
+    swipeElement(openingAvatar, { dy: -28, pointerId: 6, emitClick: true })
+    expect(openingCtx.onSnapStateChange).not.toHaveBeenCalled()
+    expect(openingCtx.onInboxOpenChange).toHaveBeenCalledExactlyOnceWith(false)
+    expect(openingCtx.onOpenProfile).not.toHaveBeenCalled()
+  })
+
+  it("keeps normal mobile taps, grabber swipe/click, and strip swipe intact alongside base swipe", () => {
+    const ctx = renderMobileBar({ breakpoint: "mobile", snapState: "expanded" })
+    const handle = ctx.view.getByTestId(tid.userBarPinnedDmsToggle)
+    const panel = ctx.view.container.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-panel"]')!
+    const avatar = ctx.view.getByRole("button", { name: "Open profile" })
+    const name = ctx.view.getByTestId(tid.userBarName)
+    const update = ctx.view.getByTestId(tid.daemonUpdateBadge)
+    const inbox = ctx.view.getByTestId(tid.inboxTrigger)
+    const settings = ctx.view.getByTestId(tid.userSettingsOpen)
+
+    // Normal taps fire all interactive controls.
+    fireEvent.click(avatar)
+    fireEvent.click(name)
+    fireEvent.click(update)
+    fireEvent.click(inbox)
+    fireEvent.click(settings)
+    expect(ctx.onOpenProfile).toHaveBeenCalledTimes(2)
+    expect(ctx.onOpenUpdate).toHaveBeenCalledOnce()
+    expect(ctx.onInboxOpenChange).toHaveBeenCalledExactlyOnceWith(true)
+    expect(ctx.onEditProfile).toHaveBeenCalledOnce()
+
+    // Strip vertical swipe still collapses without interfering with base swipe.
+    swipeElement(panel, { dy: 30, dx: 4, pointerId: 20 })
+    expect(ctx.onSnapStateChange).toHaveBeenCalledExactlyOnceWith("collapsed")
+
+    // Grabber tap still toggles cleanly.
+    ctx.onSnapStateChange.mockClear()
+    dispatchPointer(handle, "pointerdown", { pointerId: 21, pointerType: "touch", clientX: 120, clientY: 440 })
+    dispatchPointer(handle, "pointerup", { pointerId: 21, pointerType: "touch", clientX: 120, clientY: 440 })
+    fireEvent.click(handle)
+    expect(ctx.onSnapStateChange).toHaveBeenCalledExactlyOnceWith("collapsed")
   })
 })
