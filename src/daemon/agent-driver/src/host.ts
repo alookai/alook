@@ -9,11 +9,7 @@ export {
   type BuiltinProviderQuotaReader,
 } from "./provider-quota.js";
 export { scrubDriverErrorMessage as scrubAgentDriverDiagnosticText } from "./internal/errors.js";
-export {
-  detectInstallMethod,
-  detectRuntimeInstallInfo,
-  type RuntimeInstallInfo,
-} from "./runtime-install.js";
+export { detectInstallMethod, detectRuntimeInstallInfo, type RuntimeInstallInfo } from "./sdk.js";
 export type {
   AgentDriverHost,
   CreateAgentDriverSdkOptions,

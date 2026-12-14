@@ -46,14 +46,7 @@ import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useCommunityPreviewNavigation } from "../shell/community-preview-navigation"
-import {
-  hasOnlineMachineWithRuntimes,
-  latestRuntimeVersionsOptions,
-  selectBatchUpgradableRuntimes,
-  selectUpgradableMachineRuntimes,
-  useRuntimeUpdateStates,
-  useTriggerRuntimeUpdate,
-} from "@/lib/community/bots/runtime-updates"
+import { hasOnlineMachineWithRuntimes, latestRuntimeVersionsOptions, selectBatchUpgradableRuntimes, selectUpgradableMachineRuntimes, useRuntimeUpdateStates, useTriggerRuntimeUpdate } from "@/lib/community/bots/runtime-updates"
 
 const EMPTY_RUNTIME_VERSIONS: Readonly<Record<string, string | null>> = Object.freeze({})
 const MACHINE_LIST_HEADING_CLASS = "flex items-center justify-between gap-4"
@@ -145,20 +138,13 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     staleTime: 300_000, queryFn: ({ signal }) => origin.run((options) => fetchLatestDaemonVersion({ ...options, signal })),
   })
   const latestVersion = versionQuery.data?.version ?? null
-  const latestRuntimeVersionsEnabled =
-    !isPreview && hydratedClient && hasOnlineMachineWithRuntimes(machines)
-  const latestRuntimeVersionsQuery = useQuery({
-    ...latestRuntimeVersionsOptions(),
-    enabled: latestRuntimeVersionsEnabled,
-  })
-  const latestRuntimeVersions = latestRuntimeVersionsEnabled
-    ? (latestRuntimeVersionsQuery.data?.versions ?? EMPTY_RUNTIME_VERSIONS)
-    : EMPTY_RUNTIME_VERSIONS
+  const latestRuntimeVersionsEnabled = !isPreview && hydratedClient && hasOnlineMachineWithRuntimes(machines)
+  const latestRuntimeVersions = useQuery({ ...latestRuntimeVersionsOptions(), enabled: latestRuntimeVersionsEnabled }).data?.versions ?? EMPTY_RUNTIME_VERSIONS
   const runtimeUpdateStates = useRuntimeUpdateStates()
   const { triggerUpdate: triggerRuntimeUpdate, triggerAllUpdates: triggerAllRuntimeUpdates } = useTriggerRuntimeUpdate()
   const batchRuntimeUpdates = useMemo(
-    () => selectBatchUpgradableRuntimes(selectUpgradableMachineRuntimes(machines, latestRuntimeVersions), runtimeUpdateStates),
-    [machines, latestRuntimeVersions, runtimeUpdateStates],
+    () => (latestRuntimeVersionsEnabled ? selectBatchUpgradableRuntimes(selectUpgradableMachineRuntimes(machines, latestRuntimeVersions), runtimeUpdateStates) : { targets: [], inFlightCount: 0 }),
+    [latestRuntimeVersionsEnabled, machines, latestRuntimeVersions, runtimeUpdateStates],
   )
   const showUpdateAllRuntimes = batchRuntimeUpdates.targets.length > 0 || batchRuntimeUpdates.inFlightCount > 0
   const batchUpdatingRuntimes = batchRuntimeUpdates.targets.length === 0 && batchRuntimeUpdates.inFlightCount > 0
@@ -329,14 +315,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const showOnboarding = isEmpty || onboardingState !== null
 
   const updateAllRuntimesButton = showUpdateAllRuntimes ? (
-    <Button
-      type="button"
-      variant="secondary"
-      disabled={batchUpdatingRuntimes}
-      data-testid={tid.machinesUpdateAllRuntimes}
-      onClick={() => void triggerAllRuntimeUpdates(batchRuntimeUpdates.targets)}
-      className={cn("gap-1.5 whitespace-nowrap", isMobile && "w-full justify-center")}
-    >
+    <Button type="button" variant="secondary" disabled={batchUpdatingRuntimes} data-testid={tid.machinesUpdateAllRuntimes} onClick={() => void triggerAllRuntimeUpdates(batchRuntimeUpdates.targets)} className={cn("gap-1.5 whitespace-nowrap", isMobile && "w-full justify-center")}>
       {batchUpdatingRuntimes ? <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden /> : <ArrowUp className="size-3.5 shrink-0" aria-hidden />}
       <span>{batchUpdatingRuntimes ? "Updating…" : batchRuntimeUpdates.targets.length > 1 ? `Update all (${batchRuntimeUpdates.targets.length})` : "Update all"}</span>
     </Button>

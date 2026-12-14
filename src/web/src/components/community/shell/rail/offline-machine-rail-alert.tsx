@@ -14,17 +14,7 @@ import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { machineName } from "@/lib/community/bots/machine-name"
 import { machinesOptions, type MachineSummary } from "@/lib/community/bots/machines"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
-import {
-  formatRuntimeVersion,
-  hasOnlineMachineWithRuntimes,
-  latestRuntimeVersionsOptions,
-  runtimeUpdateKey,
-  selectBatchUpgradableRuntimes,
-  selectUpgradableMachineRuntimes,
-  useRuntimeUpdateStates,
-  useTriggerRuntimeUpdate,
-  type RuntimeUpdateTarget,
-} from "@/lib/community/bots/runtime-updates"
+import { formatRuntimeVersion, hasOnlineMachineWithRuntimes, latestRuntimeVersionsOptions, runtimeUpdateKey, selectBatchUpgradableRuntimes, selectUpgradableMachineRuntimes, useRuntimeUpdateStates, useTriggerRuntimeUpdate, type RuntimeUpdateTarget } from "@/lib/community/bots/runtime-updates"
 import { tid } from "@/lib/community/testids"
 import { timeAgo } from "@/lib/time"
 import { useCommunityPreviewNavigation } from "../community-preview-navigation"
@@ -32,11 +22,7 @@ import { useCommunityPreviewNavigation } from "../community-preview-navigation"
 const EMPTY_MACHINES: readonly MachineSummary[] = Object.freeze([])
 const EMPTY_VERSIONS: Readonly<Record<string, string | null>> = Object.freeze({})
 
-export function OfflineMachineRailAlert({
-  onOpenMachines,
-  onTriggerRuntimeUpdate,
-  onTriggerAllRuntimeUpdates,
-}: {
+export function OfflineMachineRailAlert({ onOpenMachines, onTriggerRuntimeUpdate, onTriggerAllRuntimeUpdates }: {
   onOpenMachines?: () => void
   onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => void | Promise<void>
   onTriggerAllRuntimeUpdates?: (targets: readonly RuntimeUpdateTarget[]) => void | Promise<void>
@@ -59,10 +45,7 @@ export function OfflineMachineRailAlert({
     ? async (targets: readonly RuntimeUpdateTarget[]) => { await Promise.allSettled(targets.map((t) => onTriggerRuntimeUpdate(t))) }
     : defaults.triggerAllUpdates)
 
-  const upgradable = useMemo(
-    () => (latestEnabled ? selectUpgradableMachineRuntimes(machines, latestVersions) : []),
-    [latestEnabled, machines, latestVersions],
-  )
+  const upgradable = useMemo(() => (latestEnabled ? selectUpgradableMachineRuntimes(machines, latestVersions) : []), [latestEnabled, machines, latestVersions])
   const upgradableCount = upgradable.reduce((sum, e) => sum + e.runtimes.length, 0)
   const batch = useMemo(() => selectBatchUpgradableRuntimes(upgradable, updateStates), [upgradable, updateStates])
   const showUpdateAll = batch.targets.length > 0 || batch.inFlightCount > 0
@@ -73,9 +56,7 @@ export function OfflineMachineRailAlert({
 
   const offlineCount = affected.length
   const badgeCount = hasOffline ? offlineCount : upgradableCount
-  const label = hasOffline
-    ? `${offlineCount} offline ${offlineCount === 1 ? "machine" : "machines"} with active bots`
-    : `${upgradableCount} CLI ${upgradableCount === 1 ? "update" : "updates"} available`
+  const label = hasOffline ? `${offlineCount} offline ${offlineCount === 1 ? "machine" : "machines"} with active bots` : `${upgradableCount} CLI ${upgradableCount === 1 ? "update" : "updates"} available`
   const handleOpenMachines = () => { setOpen(false); onOpenMachines?.() }
 
   const updatesHeader = (divider: boolean, openIcon: boolean) => (
@@ -85,16 +66,10 @@ export function OfflineMachineRailAlert({
         <span className="truncate text-xs font-semibold text-foreground">CLI updates available</span>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        <span className="rounded-full bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning">
-          {upgradableCount === 1 ? "1 update" : `${upgradableCount} updates`}
-        </span>
+        <span className="rounded-full bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning">{upgradableCount === 1 ? "1 update" : `${upgradableCount} updates`}</span>
         {openIcon && onOpenMachines ? (
           <Tooltip>
-            <TooltipTrigger render={
-              <Button type="button" variant="ghost" size="icon-xs" data-testid={tid.serverRailOfflineMachinesOpen} aria-label="Open Machines" onClick={handleOpenMachines} className="text-muted-foreground hover:text-foreground">
-                <ArrowUpRight className="size-3.5" aria-hidden />
-              </Button>
-            } />
+            <TooltipTrigger render={<Button type="button" variant="ghost" size="icon-xs" data-testid={tid.serverRailOfflineMachinesOpen} aria-label="Open Machines" onClick={handleOpenMachines} className="text-muted-foreground hover:text-foreground"><ArrowUpRight className="size-3.5" aria-hidden /></Button>} />
             <TooltipContent side="top" sideOffset={4}>Open Machines</TooltipContent>
           </Tooltip>
         ) : null}
@@ -108,18 +83,9 @@ export function OfflineMachineRailAlert({
         <TooltipTrigger render={
           <div className="relative flex w-full justify-center">
             <PopoverTrigger render={
-              <button
-                type="button"
-                data-testid={hasOffline ? tid.serverRailOfflineMachines : tid.serverRailRuntimeUpdates}
-                aria-label={label}
-                className={hasOffline
-                  ? "relative grid size-10 shrink-0 place-items-center rounded-full bg-destructive text-background shadow-md ring-2 ring-destructive/30 transition-colors duration-150 hover:rounded-2xl hover:bg-destructive/90 hover:ring-destructive/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                  : "relative grid size-10 shrink-0 place-items-center rounded-full border border-warning/45 bg-card text-warning shadow-sm ring-1 ring-warning/20 transition-colors duration-150 hover:rounded-2xl hover:bg-accent hover:ring-warning/35 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"}
-              >
+              <button type="button" data-testid={hasOffline ? tid.serverRailOfflineMachines : tid.serverRailRuntimeUpdates} aria-label={label} className={hasOffline ? "relative grid size-10 shrink-0 place-items-center rounded-full bg-destructive text-background shadow-md ring-2 ring-destructive/30 transition-colors duration-150 hover:rounded-2xl hover:bg-destructive/90 hover:ring-destructive/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" : "relative grid size-10 shrink-0 place-items-center rounded-full border border-warning/45 bg-card text-warning shadow-sm ring-1 ring-warning/20 transition-colors duration-150 hover:rounded-2xl hover:bg-accent hover:ring-warning/35 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"}>
                 {hasOffline ? <TriangleAlertIcon size={20} className="shrink-0" /> : <ArrowUp size={18} className="shrink-0" />}
-                <span aria-hidden className={`pointer-events-none absolute -top-1 -right-1 grid min-w-4 place-items-center rounded-full px-1 text-xs font-bold leading-4 text-background ring-2 ring-background ${hasOffline ? "bg-foreground" : "bg-warning"}`}>
-                  {badgeCount > 9 ? "9+" : badgeCount}
-                </span>
+                <span aria-hidden className={`pointer-events-none absolute -top-1 -right-1 grid min-w-4 place-items-center rounded-full px-1 text-xs font-bold leading-4 text-background ring-2 ring-background ${hasOffline ? "bg-foreground" : "bg-warning"}`}>{badgeCount > 9 ? "9+" : badgeCount}</span>
               </button>
             } />
           </div>
@@ -162,10 +128,7 @@ export function OfflineMachineRailAlert({
               <div className="divide-y divide-border/50 p-2">
                 {upgradable.map(({ machine, runtimes }) => (
                   <div key={machine.id} className="py-1.5 first:pt-0 last:pb-0">
-                    <div className="mb-1 flex items-center gap-1.5 px-1">
-                      <Monitor size={13} className="shrink-0 text-muted-foreground" />
-                      <span className="truncate text-xs font-medium text-muted-foreground">{machineName(machine)}</span>
-                    </div>
+                    <div className="mb-1 flex items-center gap-1.5 px-1"><Monitor size={13} className="shrink-0 text-muted-foreground" /><span className="truncate text-xs font-medium text-muted-foreground">{machineName(machine)}</span></div>
                     <div className="flex flex-col gap-1">
                       {runtimes.map(({ runtime, latestVersion }) => {
                         const state = updateStates.get(runtimeUpdateKey(machine.id, runtime.id))
@@ -177,14 +140,8 @@ export function OfflineMachineRailAlert({
                               <ProviderLogo provider={runtime.id} className="mt-0.5 size-3.5 shrink-0" />
                               <div className="min-w-0 flex-1">
                                 <p className="truncate text-sm font-medium leading-tight text-foreground">{runtimeLabel(runtime.id)}</p>
-                                {isFailed ? (
-                                  <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-destructive">{state?.errorMessage || "Couldn’t complete the update."}</p>
-                                ) : (
-                                  <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                                    <span>{formatRuntimeVersion(runtime.version)}</span>
-                                    <span aria-hidden className="mx-1 text-warning">→</span>
-                                    <span className="font-medium text-foreground">{formatRuntimeVersion(latestVersion)}</span>
-                                  </p>
+                                {isFailed ? <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-destructive">{state?.errorMessage || "Couldn’t complete the update."}</p> : (
+                                  <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground"><span>{formatRuntimeVersion(runtime.version)}</span><span aria-hidden className="mx-1 text-warning">→</span><span className="font-medium text-foreground">{formatRuntimeVersion(latestVersion)}</span></p>
                                 )}
                               </div>
                             </div>
@@ -212,8 +169,7 @@ export function OfflineMachineRailAlert({
             ) : null}
             {hasOffline ? (
               <Button type="button" variant="secondary" size="sm" data-testid={tid.serverRailOfflineMachinesOpen} onClick={handleOpenMachines} className={showUpdateAll ? "shrink-0 gap-1.5 whitespace-nowrap" : "w-full justify-between"}>
-                <span>Open Machines</span>
-                <ArrowRight size={14} />
+                <span>Open Machines</span><ArrowRight size={14} />
               </Button>
             ) : null}
           </div>

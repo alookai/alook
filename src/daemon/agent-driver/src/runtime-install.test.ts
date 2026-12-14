@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectInstallMethod } from "./runtime-install.js";
+import { detectInstallMethod } from "./sdk.js";
 
 describe("detectInstallMethod", () => {
   it("marks app-managed backends regardless of executable path", () => {
