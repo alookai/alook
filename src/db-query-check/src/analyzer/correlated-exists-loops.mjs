@@ -213,7 +213,24 @@ function seekRegisterGuardedNonNull(bytecode, seekOffset, targetReg) {
 export function isUniqueExactSeek(db, bytecode, offset, source, uniqueIndexCache) {
   const row = bytecode[offset]
   if (row.opcode === 'SeekRowid') return true
-  if (source.type !== 'index' || !['SeekGE', 'SeekLE'].includes(row.opcode)) return false
+  if (!['SeekGE', 'SeekLE'].includes(row.opcode)) return false
+  if (source.type === 'table') {
+    if (Number(row.p4) <= 0) return false
+    const end = bytecode[offset + 1]
+    const exactEquality = end?.addr === row.addr + 1 &&
+      end.opcode === (row.opcode === 'SeekGE' ? 'IdxGT' : 'IdxLT') &&
+      end.p1 === row.p1 && end.p2 === row.p2 && end.p3 === row.p3 && end.p4 === row.p4
+    if (!exactEquality) return false
+    const key = `pk:${source.tbl_name}`
+    if (!uniqueIndexCache.has(key)) {
+      const quoted = `"${source.tbl_name.replaceAll('"', '""')}"`
+      const pkCols = db.prepare(`PRAGMA table_info(${quoted})`).all().filter(col => col.pk > 0)
+      uniqueIndexCache.set(key, pkCols.length)
+    }
+    const pkColCount = uniqueIndexCache.get(key)
+    return pkColCount > 0 && Number(row.p4) >= pkColCount
+  }
+  if (source.type !== 'index') return false
   const end = bytecode[offset + 1]
   const exactEquality = end?.addr === row.addr + 1 &&
     end.opcode === (row.opcode === 'SeekGE' ? 'IdxGT' : 'IdxLT') &&
@@ -275,8 +292,9 @@ export function findIndexLoops(db, bytecode, roots, uniqueIndexCache) {
       else ephemeralCursors.delete(row.p1)
       continue
     }
-    const active = indexCursors.get(row.p1)
+    const active = indexCursors.get(row.p1) ?? tableCursors.get(row.p1)
     if (!active || !['SeekGE', 'SeekGT', 'SeekLE', 'SeekLT'].includes(row.opcode)) continue
+    const isRowidRange = active.source.type === 'table' && Number(row.p4) === 0
     const stepOpcode = ['SeekGE', 'SeekGT'].includes(row.opcode) ? 'Next' : 'Prev'
     const end = bytecode[offset + 1]
     const exactEquality = ['SeekGE', 'SeekLE'].includes(row.opcode) &&
@@ -298,7 +316,10 @@ export function findIndexLoops(db, bytecode, roots, uniqueIndexCache) {
            (stepOpcode === 'Prev' && ['IdxLT', 'IdxLE'].includes(candidate.opcode)))) {
         stopOp = candidate
       }
-      if (candidate.opcode === stepOpcode && candidate.p1 === row.p1 && candidate.p2 > row.addr && candidate.p2 <= (stopOp?.addr ?? row.addr + 1)) {
+      const validBackTarget = isRowidRange
+        ? candidate.p2 > row.addr && candidate.p2 < candidate.addr
+        : candidate.p2 > row.addr && candidate.p2 <= (stopOp?.addr ?? row.addr + 1)
+      if (candidate.opcode === stepOpcode && candidate.p1 === row.p1 && validBackTarget) {
         stepOffset = i
         break
       }

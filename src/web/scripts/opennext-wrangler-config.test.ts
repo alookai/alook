@@ -259,6 +259,7 @@ describe("OpenNext and Wrangler refresh", () => {
       '"alook-queue"',
       '"alook-queue-dlq"',
       '"alook-web"',
+      '"alook-api"',
       '"alook-ws-do"',
       '"alook-queue-worker"',
       '"alook-blog"',
@@ -272,6 +273,7 @@ describe("OpenNext and Wrangler refresh", () => {
         "src/ws-do/wrangler.toml",
         "src/queue-worker/wrangler.toml",
         "src/web/wrangler.toml",
+        "src/api/wrangler.toml",
       ]) {
         const { staging } = splitStagingSection(readRepositoryFile(path))
         for (const forbidden of FORBIDDEN_PROD_LITERALS) {
@@ -403,6 +405,70 @@ describe("OpenNext and Wrangler refresh", () => {
       expect(stagingVars).toHaveLength(1)
       expect(stagingVars[0]).toMatchObject({
         BLOG_DISCOVERY_REQUIRED: '"false"',
+        RATE_LIMIT_MAX_MULTIPLIER: '"100"',
+      })
+      expect(stagingVars[0]).not.toHaveProperty("ALOOK_PUBLIC_SHARE_ORIGIN")
+      expect(readTableEntries(staging, "[env.staging.triggers]")).toEqual([
+        { crons: "[]" },
+      ])
+    })
+
+    it("isolates api [env.staging] with staging.alook.ai/api/*, staging resources, zero prod routes, multiplier=100, omitted optional bindings, and no cron", () => {
+      const { prod, staging } = splitStagingSection(readRepositoryFile("src/api/wrangler.toml"))
+      expect(prod).not.toContain("RATE_LIMIT_MAX_MULTIPLIER")
+      expect(readTableEntries(prod, "[[routes]]")).toEqual([])
+      expect(prod).not.toMatch(/^[ \t]*routes[ \t]*=/m)
+      expect(readTableEntries(prod, "[triggers]")).toEqual([
+        { crons: "[]" },
+      ])
+
+      expect(readTableEntries(staging, "[env.staging]")).toEqual([
+        {
+          name: '"alook-api-staging"',
+          workers_dev: "false",
+          preview_urls: "false",
+        },
+      ])
+      expect(readTableEntries(staging, "[[env.staging.routes]]")).toEqual([
+        { pattern: '"staging.alook.ai/api/*"', zone_name: '"alook.ai"' },
+      ])
+      expect(readTableEntries(staging, "[env.staging.placement]")).toEqual([
+        { region: '"aws:us-west-1"' },
+      ])
+      expect(readTableEntries(staging, "[env.staging.version_metadata]")).toEqual([
+        { binding: '"CF_VERSION_METADATA"' },
+      ])
+      expect(readTableEntries(staging, "[[env.staging.d1_databases]]")).toEqual([
+        {
+          binding: '"DB"',
+          database_id: '"e0740361-1859-494d-8b21-9e0279e549c2"',
+          database_name: '"alook-app-staging"',
+        },
+      ])
+      expect(readTableEntries(staging, "[[env.staging.r2_buckets]]")).toEqual([
+        { binding: '"EMAIL_BUCKET"', bucket_name: '"alook-emails-staging"' },
+        { binding: '"COMMUNITY_MEDIA"', bucket_name: '"alook-community-media-staging"' },
+        { binding: '"BUG_REPORTS"', bucket_name: '"alook-bug-reports-staging"' },
+      ])
+      expect(readTableEntries(staging, "[[env.staging.services]]")).toEqual([
+        { binding: '"WS_DO_WORKER"', service: '"alook-ws-do-staging"' },
+        { binding: '"QUEUE_WORKER"', service: '"alook-queue-worker-staging"' },
+      ])
+      for (const omitted of ["EMAIL_WORKER", "ALOOK_PAGE_HOST"]) {
+        expect(staging).not.toContain(omitted)
+      }
+      expect(readTableEntries(staging, "[[env.staging.queues.producers]]")).toEqual([
+        { binding: '"TASK_QUEUE"', queue: '"alook-queue-staging"' },
+      ])
+      expect(readTableEntries(staging, "[[env.staging.kv_namespaces]]")).toEqual([
+        {
+          binding: '"CACHE_KV"',
+          id: '"7d61a5184cc64cb4b43f7f9770470f19"',
+        },
+      ])
+      const stagingVars = readTableEntries(staging, "[env.staging.vars]")
+      expect(stagingVars).toHaveLength(1)
+      expect(stagingVars[0]).toMatchObject({
         RATE_LIMIT_MAX_MULTIPLIER: '"100"',
       })
       expect(stagingVars[0]).not.toHaveProperty("ALOOK_PUBLIC_SHARE_ORIGIN")

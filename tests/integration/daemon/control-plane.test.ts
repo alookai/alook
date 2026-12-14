@@ -36,6 +36,7 @@ import { nanoid, seedPairedBot, cleanupPairedBot, type DaemonItFixture } from ".
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000"
 const WS_DO_URL = process.env.WS_DO_URL ?? "ws://localhost:8789"
+const TEST_DAEMON_VERSION = "0.1.7"
 
 // Assert a response is ok, but on failure surface the STATUS + body — a bare
 // `expect(res.ok).toBe(true)` only tells you "false", which is undiagnosable in
@@ -98,6 +99,36 @@ async function waitForChannelReply(
   }, timeoutMs)
 }
 
+async function waitForMachineOnline(
+  machineId: string,
+  ownerCookie: string,
+  expectedDaemonVersion: string,
+  activeChannel: WsControlChannel,
+  timeoutMs = 15_000,
+): Promise<void> {
+  const outcome = await waitForAsync<"online" | "closed">(async () => {
+    if (activeChannel.status === "closed") return "closed"
+    const res = await sessionRequest("/api/community/machines?view=list", ownerCookie)
+    const raw = await res.text()
+    if (!res.ok) {
+      throw new Error(`machine list read failed status=${res.status} body=${raw.slice(0, 200)}`)
+    }
+    if (!raw.trim()) {
+      throw new Error("machine list read returned empty body")
+    }
+    const body = JSON.parse(raw) as {
+      machines: Array<{ id: string; status: string; daemonVersion: string }>
+    }
+    const machine = body.machines.find((m) => m.id === machineId)
+    return machine?.status === "online" && machine.daemonVersion === expectedDaemonVersion
+      ? "online"
+      : undefined
+  }, timeoutMs, 50)
+  if (outcome === "closed") {
+    throw new Error("control channel closed before machine reached online status")
+  }
+}
+
 let seed: TestSeed
 let cookie: string
 let fixture: DaemonItFixture
@@ -131,20 +162,17 @@ describe("daemon control plane — real ws-do wake round-trip", () => {
       ready: {
         runtimeReport: [{ id: "claude" }],
         runningAgents: [],
-        daemonVersion: "0.1.7",
+        daemonVersion: TEST_DAEMON_VERSION,
         capabilities: ["control-heartbeat-v1"],
       },
       sessions: [],
       activities: [],
     }))
 
-    // Step: connect and wait for the daemon's `ready` handshake to actually
-    // be sent — a wake with no ready daemon on the other end is recorded
-    // `delivered_nowhere` and step below would hang waiting for a frame
-    // that's never sent.
     const opened = new Promise<void>((resolve) => channel!.onOpen(resolve))
     channel.connect()
     await opened
+    await waitForMachineOnline(fixture.paired.machineId, cookie, TEST_DAEMON_VERSION, channel)
 
     // Human owner posts a real message — exercises the real wake-producer
     // path (committed dispatcher → wake producer → dev HTTP transport →

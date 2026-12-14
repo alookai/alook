@@ -18,6 +18,7 @@ import {
   mockStubFetch,
   mockUpdateProfile,
   mockUpsertMachineByMachineId,
+  mockWithD1Retry,
   resetHarness,
   createMachineDO,
   createMachineSocket,
@@ -1015,6 +1016,61 @@ describe("WebSocketDurableObject", () => {
             machineId: "cm_1",
           }),
         )
+      })
+
+      it("retries transient SQLITE_BUSY_SNAPSHOT on ready and completes the online transition", async () => {
+        const { withD1Retry } = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+        mockWithD1Retry.mockImplementation(async <T>(fn: () => Promise<T>, opts?: { route?: string }): Promise<T> =>
+          withD1Retry(fn, { ...opts, baseDelayMs: 0 }))
+
+        const { durable, store, storage, getWebSockets } = createDO()
+        seedIdentity(store)
+        const machine = {
+          id: "cm_1",
+          hostname: "host",
+          daemonVersion: "0.1.7",
+          availableRuntimes: [{ id: "claude" }],
+          status: "online",
+          lastSeenAt: "2026-11-02T00:00:00.000Z",
+        }
+        mockUpsertMachineByMachineId
+          .mockRejectedValueOnce(new Error("D1_ERROR: database is locked: SQLITE_BUSY (extended: SQLITE_BUSY_SNAPSHOT)"))
+          .mockResolvedValueOnce({
+            machine,
+            priorAvailableRuntimes: [],
+            priorDaemonVersion: "",
+            priorStatus: "offline",
+          })
+        mockListBotsForMachine.mockResolvedValue([])
+
+        const ws = machineWs()
+        getWebSockets.mockReturnValue([ws])
+        await durable.webSocketMessage(
+          ws as WebSocket,
+          JSON.stringify({
+            type: "ready",
+            runtimeReport: [{ id: "claude" }],
+            capabilities: ["control-heartbeat-v1"],
+            runningAgents: [],
+            daemonVersion: "0.1.7",
+          }),
+        )
+
+        expect(mockWithD1Retry).toHaveBeenCalledWith(expect.any(Function), { route: "ws-do:machine-ready" })
+        expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(2)
+        const bodies = await Promise.all(
+          mockStubFetch.mock.calls.map(async ([request]) => await (request as Request).clone().json() as {
+            type: string
+            machine?: { id: string; status: string; daemonVersion: string }
+          }),
+        )
+        expect(bodies).toContainEqual(expect.objectContaining({
+          type: "community:machine.updated",
+          machine: expect.objectContaining({ id: "cm_1", status: "online", daemonVersion: "0.1.7" }),
+        }))
+        expect(storage.setAlarm).toHaveBeenCalledTimes(1)
+        expect(ws.close).not.toHaveBeenCalled()
+        expect(mockLogWarn).not.toHaveBeenCalledWith("ws_frame_dropped", expect.anything())
       })
 
       it.each([

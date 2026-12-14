@@ -90,6 +90,10 @@ name = "alook-api-staging"
 workers_dev = false
 preview_urls = false
 
+[[env.staging.routes]]
+pattern = "staging.alook.ai/api/*"
+zone_name = "alook.ai"
+
 [env.staging.placement]
 region = "aws:us-west-1"
 

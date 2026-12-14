@@ -1,4 +1,9 @@
 import {
+  buildFlattenedExistsContext,
+  collectFlattenedExistsInLoop,
+  hasFlattenedExistsPlan,
+} from './flattened-exists.mjs'
+import {
   buildProgramAddrMap,
   controlTransferOpcodes,
   cursorReplacements,
@@ -107,6 +112,14 @@ function inspectExistsSubroutine(bytecode, range, roots, ranges, addrToOffset) {
 function findGosubBodyRange(bytecode, programEnd, retReg, targetAddr, rangeByStart, addrToOffset) {
   const start = addrToOffset.get(targetAddr) ?? -1
   if (start < 0 || bytecode[start].opcode === 'BeginSubrtn') return null
+  if (start > 0 && bytecode[start - 1]?.opcode === 'BeginSubrtn' && bytecode[start - 1].p2 === retReg) {
+    const sub = rangeByStart.get(start - 1)
+    if (sub && sub.entryAddr === targetAddr) {
+      const firstOp = bytecode.slice(sub.start + 1, sub.end).find(op => op.opcode !== 'Noop')
+      if (firstOp?.opcode === 'Once' && firstOp.p2 === sub.endAddr) return null
+      return { start, end: sub.end }
+    }
+  }
 
   const leadsToOwnReturn = (fromIdx) => {
     for (let j = fromIdx; j < programEnd; j++) {
@@ -116,8 +129,21 @@ function findGosubBodyRange(bytecode, programEnd, retReg, targetAddr, rangeBySta
         if (sub) j = sub.end
         continue
       }
+      if (op.opcode === 'InitCoroutine' && op.p2 > op.addr) {
+        const jumpOff = addrToOffset.get(op.p2)
+        if (jumpOff !== undefined && jumpOff > j) {
+          j = jumpOff - 1
+          continue
+        }
+      }
       if (op.opcode === 'Halt' || op.opcode === 'EndCoroutine') return false
-      if (op.opcode === 'Return' && op.p3 === 0) return op.p1 === retReg
+      if (op.opcode === 'Return' && op.p3 === 0) {
+        if (op.p1 !== retReg) {
+          if (op.p2 > 0 && (addrToOffset.get(op.p2) ?? -1) >= start) continue
+          return false
+        }
+        return true
+      }
     }
     return false
   }
@@ -138,9 +164,19 @@ function findGosubBodyRange(bytecode, programEnd, retReg, targetAddr, rangeBySta
       if (sub) end = sub.end
       continue
     }
+    if (op.opcode === 'InitCoroutine' && op.p2 > op.addr) {
+      const jumpOff = addrToOffset.get(op.p2)
+      if (jumpOff !== undefined && jumpOff > end) {
+        end = jumpOff - 1
+        continue
+      }
+    }
     if (op.opcode === 'Halt' || op.opcode === 'EndCoroutine') return null
     if (op.opcode === 'Return' && op.p3 === 0) {
-      if (op.p1 !== retReg) return null
+      if (op.p1 !== retReg) {
+        if (op.p2 > 0 && (addrToOffset.get(op.p2) ?? -1) >= start) continue
+        return null
+      }
       if (end >= maxReach) return { start, end }
       continue
     }
@@ -423,9 +459,11 @@ function choosePreferredFeeder(feeders) {
 
 export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params, options = {}) {
   const maxStreamLimit = options.maxStreamLimit ?? MAX_CORRELATED_EXISTS_STREAM_LIMIT
-  if (!plan.some(row => /^CORRELATED\b/.test(row.detail))) return []
+  const hasCorrelatedPlan = plan.some(row => /^CORRELATED\b/.test(row.detail))
+  const hasFlattenedPlan = hasFlattenedExistsPlan(plan)
+  if (!hasCorrelatedPlan && !hasFlattenedPlan) return []
   const ranges = findSubroutineRanges(bytecode)
-  if (!ranges.length) return []
+  if (!hasFlattenedPlan && !ranges.length) return []
   const rangeByStart = new Map(ranges.map(range => [range.start, range]))
   const uniqueIndexCache = new Map()
   const persistedLoops = [
@@ -447,6 +485,9 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params, o
   for (let i = 0; i < bytecode.length; i++) {
     if (bytecode[i].addr === 0) ensureProgramInfo(i)
   }
+  const flattenedContext = hasFlattenedPlan
+    ? buildFlattenedExistsContext(bytecode, roots, plan, ranges, addrMapByProgram)
+    : null
 
   const sorterLoops = findSorterScanLoops(bytecode, ranges)
   const sorterByProgramCursor = new Map(sorterLoops.map(sorter => [`${sorter.programStart}:${sorter.cursor}`, sorter]))
@@ -496,15 +537,40 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params, o
     })
   }
 
+  const pushFlattenedHit = (programStart, hit, feederLoop, accessKind) => {
+    const dedupeKey = `${programStart}:semijoin:${hit.seekAddr}`
+    if (reportedSubroutines.has(dedupeKey)) return
+    reportedSubroutines.add(dedupeKey)
+    const zeroTolerance = !hit.correlated
+    risks.push({
+      kind: hit.correlated ? 'correlated-exists-semijoin-in-scan' : 'uncorrelated-exists-semijoin-in-scan',
+      zeroTolerance,
+      table: feederLoop.source.tbl_name,
+      index: feederLoop.source.type === 'index' ? feederLoop.source.name : null,
+      accessKind,
+      outerCursor: feederLoop.cursor,
+      outerOpcode: feederLoop.opcode,
+      outerAddress: feederLoop.addr,
+      subqueryAddress: hit.seekAddr,
+      subqueryTables: [hit.table],
+      detail: `${hit.correlated ? 'correlated' : 'uncorrelated'} semi-join EXISTS on (${hit.table}) at bytecode address ${hit.seekAddr} inside ${accessKind} on ${feederLoop.source.tbl_name}${feederLoop.source.type === 'index' ? ` (${feederLoop.source.name})` : ''} at address ${feederLoop.addr}`,
+      reason: hit.correlated
+        ? `flattened semi-join EXISTS on ${hit.table} executes once per row inside ${accessKind} on ${feederLoop.source.tbl_name} and bypasses LIMIT on miss; drive from the selective side or pre-filter`
+        : `uncorrelated constant-bound semi-join EXISTS on ${hit.table} executes once per row inside ${accessKind} on ${feederLoop.source.tbl_name} and bypasses LIMIT on miss; drive from the guard table first (caller-first INNER JOIN) or check once before scanning`,
+    })
+  }
+
   const sorterFeeders = new Map()
   const ephemeralFeeders = new Map()
   const coroutineFeeders = new Map()
   const queuedDerived = new Set()
   const worklist = []
+  const nonUniqueLoopStepOffsets = new Set()
 
   for (const loop of persistedLoops) {
     if (loop.uniqueExact) continue
     const { programStart, programEnd } = ensureProgramInfo(loop.offset)
+    if (programStart === 0) nonUniqueLoopStepOffsets.add(loop.stepOffset)
     worklist.push({
       ...loop,
       kind: 'persisted',
@@ -520,6 +586,7 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params, o
     if (queuedDerived.has(derivedKey)) return
     queuedDerived.add(derivedKey)
     for (const target of targetLoops) {
+      if (target.programStart === 0) nonUniqueLoopStepOffsets.add(target.stepOffset)
       worklist.push({ ...target, derivedKey, feedersMap })
     }
   }
@@ -626,6 +693,8 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params, o
       }
     }
   }
+
+  const flattenedCandidates = []
 
   for (let idx = 0; idx < worklist.length; idx++) {
     const loop = worklist[idx]
@@ -737,10 +806,39 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params, o
       accessKind = feedsAggregate ? 'materialized-aggregate-scan' : 'materialized-scan'
     }
 
-    const hits = collectCorrelatedExistsInSegments(bytecode, segments, ranges, rangeByStart, roots, programStart, programEnd, addrToOffset)
-    for (const hit of hits) {
-      if (isSiteBounded(hit.segment, hit.afterOffset)) continue
-      pushHit(programStart, hit, feederLoop, accessKind)
+    if (hasCorrelatedPlan && ranges.length) {
+      const hits = collectCorrelatedExistsInSegments(bytecode, segments, ranges, rangeByStart, roots, programStart, programEnd, addrToOffset)
+      for (const hit of hits) {
+        if (isSiteBounded(hit.segment, hit.afterOffset)) continue
+        pushHit(programStart, hit, feederLoop, accessKind)
+      }
+    }
+
+    if (flattenedContext && programStart === 0) {
+      flattenedCandidates.push({
+        loop,
+        feederLoop,
+        accessKind,
+        segments,
+        programStart,
+        addrToOffset,
+      })
+    }
+  }
+
+  for (const cand of flattenedCandidates) {
+    const flattenedHits = collectFlattenedExistsInLoop({
+      bytecode,
+      loop: cand.loop,
+      segments: cand.segments,
+      ranges,
+      programStart: cand.programStart,
+      addrToOffset: cand.addrToOffset,
+      flattenedContext,
+      nonUniqueLoopStepOffsets,
+    })
+    for (const hit of flattenedHits) {
+      pushFlattenedHit(cand.programStart, hit, cand.feederLoop, cand.accessKind)
     }
   }
 
