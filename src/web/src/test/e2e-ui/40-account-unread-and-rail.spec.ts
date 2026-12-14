@@ -93,7 +93,7 @@ test.describe("server rail unread", () => {
       .locator('xpath=preceding-sibling::*[@data-slot="community-server-rail-indicator"][1]')
     const foregroundIndicator = page.getByTestId(tid.serverRailIndicator(foregroundServer))
     const homeButton = page.getByTestId(tid.homeButton)
-    const homeIndicator = indicatorBefore(tid.homeButton)
+    const homeIndicator = page.getByTestId(tid.homeRailIndicator)
     const addButton = page.getByTestId(tid.serverAdd)
     const addIndicator = indicatorBefore(tid.serverAdd)
     await expectIndicatorHeight(foregroundIndicator, 32)
@@ -382,7 +382,7 @@ test.describe("server rail unread", () => {
     await gotoAfterUserWsAuth(page, `/c/channels/${serverId}`)
     const home = page.getByTestId(tid.homeButton)
     const server = page.getByTestId(tid.serverIcon(serverId))
-    const homeIndicator = home.locator("xpath=preceding-sibling::*[@data-slot='community-server-rail-indicator']")
+    const homeIndicator = page.getByTestId(tid.homeRailIndicator)
     await home.tap()
     await expect(page).toHaveURL(/\/c\/me$/)
     await expect(home).toHaveAttribute("aria-current", "page")
@@ -985,6 +985,74 @@ test.describe("account unread projection", () => {
       await page.unroute("**/api/community/users/me/inbox/dms/read-all")
       await page.getByRole("button", { name: "Mark all read" }).click()
       await expect(page.getByText("Caught up", { exact: true })).toBeVisible({ timeout: 20_000 })
+    })
+
+    test("shows DM unread count badge on Server Rail Home and manages pinned DMs inside the Inbox Pinned tab", async ({ caseActors }) => {
+      const actors = await caseActors(["alice", "bob"])
+      const { asUser, userId } = actors
+      const { seedChannel, seedDm, seedDmMessage, seedJoinServer, seedServer } = actors.seed
+
+      const stamp = Date.now()
+      const serverId = await seedServer("alice", `Home rail DM badge ${stamp}`)
+      const channelId = await seedChannel("alice", serverId, `general-${stamp}`)
+      await seedJoinServer("alice", "bob", serverId)
+      const dmId = await seedDm("alice", userId("bob"))
+
+      const { page } = await asUser("bob")
+      await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+      const homeBadge = page.getByTestId(tid.homeRailUnreadBadge)
+      await expect(homeBadge).toHaveCount(0)
+
+      const firstDmBody = `Pinned DM preview ${stamp}`
+      await seedDmMessage("alice", dmId, firstDmBody)
+      await expect(homeBadge).toBeVisible({ timeout: 20_000 })
+      const readHomeBadgeDigits = () => homeBadge.evaluate((element) => {
+        const flow = element.querySelector("number-flow-react")
+        if (!flow?.shadowRoot) return element.textContent?.trim() ?? ""
+        const chars = [...flow.shadowRoot.querySelectorAll<HTMLElement>(
+          '[part~="integer"] > [part~="digit"]:not([inert]) .digit__num:not([inert])',
+        )]
+        return chars.map((char) => char.textContent).join("")
+      })
+      await expect.poll(readHomeBadgeDigits).toBe("1")
+
+      const secondDmBody = `Second DM message ${stamp}`
+      await seedDmMessage("alice", dmId, secondDmBody)
+      await expect.poll(readHomeBadgeDigits).toBe("2")
+
+      // Pin the DM and inspect it inside the Inbox Pinned tab
+      const pinResponse = await page.request.put(`/api/community/users/me/dms/${dmId}/pin`, {
+        headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      })
+      expect(pinResponse.status()).toBe(200)
+
+      await page.getByTestId(tid.inboxTrigger).click()
+      const pinnedTab = page.getByTestId(tid.inboxTabList).getByRole("tab", { name: /^Pinned/ })
+      await expect(pinnedTab).toBeVisible()
+      await pinnedTab.click()
+
+      const pinnedRow = page.getByTestId(tid.inboxPinnedRow(dmId))
+      await expect(pinnedRow).toBeVisible({ timeout: 20_000 })
+      await expect(pinnedRow).toContainText("2")
+      await expect(pinnedRow).toContainText("Direct message")
+
+      // Unpin from inside Inbox Pinned tab and verify empty state
+      await pinnedRow.hover()
+      await page.getByTestId(tid.inboxPinnedUnpin(dmId)).click()
+      await expect(pinnedRow).toHaveCount(0)
+      await expect(page.getByText("No pinned chats", { exact: true })).toBeVisible()
+      await page.keyboard.press("Escape")
+
+      // Verify badge stays visible on mobile list view, then clears when DM is opened
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.getByRole("banner").getByRole("button", { name: "Back" }).click()
+      await expect(homeBadge).toBeVisible()
+      await expect.poll(readHomeBadgeDigits).toBe("2")
+
+      await gotoAfterUserWsAuth(page, `/c/me/${dmId}`)
+      await expect(page.getByText(secondDmBody, { exact: true })).toBeVisible({ timeout: 20_000 })
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await expect(homeBadge).toHaveCount(0, { timeout: 20_000 })
     })
   })
 })

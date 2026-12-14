@@ -177,4 +177,63 @@ describe("ConversationSurface", () => {
       else Reflect.deleteProperty(window, "__TAURI__")
     }
   })
+
+  it("wraps bodyOverride inside community-message-list-keyboard-layer so draft heroes glide with overlay-gpu keyboards", async () => {
+    const originalWebkit = Object.getOwnPropertyDescriptor(window, "webkit")
+    const originalTauri = Object.getOwnPropertyDescriptor(window, "__TAURI__")
+    Object.defineProperty(window, "__TAURI__", { configurable: true, value: {} })
+    Object.defineProperty(window, "webkit", {
+      configurable: true,
+      value: {
+        messageHandlers: {
+          alookKeyboard: {
+            postMessage: async () => ({
+              mode: "overlay-gpu",
+              targetInset: 300,
+              viewportWidth: 390,
+              durationMs: 250,
+              easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+              phase: "animating",
+              sequence: 1,
+            }),
+          },
+        },
+      },
+    })
+    const tree = (presented: boolean) => (
+      <ConversationPresentationContext value={presented}>
+        <ConversationSurface
+          channelId="new"
+          subtype="dm"
+          header={<header data-testid="draft-header">New thread</header>}
+          bodyOverride={<div data-testid="draft-body-override">New thread hero</div>}
+          footer={<ComposerActivityProbe />}
+        />
+      </ConversationPresentationContext>
+    )
+    const view = render(tree(true))
+    try {
+      const listClip = view.container.querySelector<HTMLElement>('[data-slot="community-message-list-clip"]')!
+      const listLayer = view.container.querySelector<HTMLElement>('[data-slot="community-message-list-keyboard-layer"]')!
+      expect(listClip).toContainElement(listLayer)
+      expect(listLayer).toContainElement(screen.getByTestId("draft-body-override"))
+      await waitFor(() => expect(listLayer).toHaveAttribute("data-alook-kb-gpu-layer", "true"))
+      expect(listLayer).toHaveClass("alook-kb-gpu-layer")
+
+      view.rerender(tree(false))
+      expect(listLayer).not.toHaveAttribute("data-alook-kb-gpu-layer")
+      expect(listLayer).not.toHaveClass("alook-kb-gpu-layer")
+    } finally {
+      view.unmount()
+      document.documentElement.style.removeProperty("--alook-keyboard-progress")
+      document.documentElement.style.removeProperty("--alook-keyboard-bottom")
+      document.documentElement.style.removeProperty("--alook-kb-translate-y")
+      document.documentElement.style.removeProperty("--alook-kb-transition")
+      document.documentElement.removeAttribute("data-alook-kb-animating")
+      if (originalWebkit) Object.defineProperty(window, "webkit", originalWebkit)
+      else Reflect.deleteProperty(window, "webkit")
+      if (originalTauri) Object.defineProperty(window, "__TAURI__", originalTauri)
+      else Reflect.deleteProperty(window, "__TAURI__")
+    }
+  })
 })

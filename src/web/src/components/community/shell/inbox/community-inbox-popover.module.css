@@ -24,6 +24,12 @@
     padding-right: 4px;
   }
 
+  .inboxHeader[data-header-title-hidden="true"] {
+    gap: 4px;
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
   .headerTabs :global([data-slot="tabs-trigger"]) {
     padding-inline: 10px !important;
     font-size: 0.8125rem;
@@ -37,10 +43,26 @@
     padding-right: 4px;
   }
 
+  .inboxHeader[data-header-title-hidden="true"] {
+    gap: 4px;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+
   .headerTabs :global([data-slot="tabs-trigger"]) {
     padding-inline: 8px !important;
     font-size: 0.75rem;
   }
+}
+
+.pinnedRowBody {
+  transition: padding-right 150ms ease;
+}
+
+.pinnedUnreadBadge {
+  font-size: 0.6875rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 .cardSurface {

@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 402,
+    "composition": 403,
     "environment": 19,
     "direct": 191,
     "nonvisual": 33
@@ -5934,7 +5934,6 @@
         "AttentionLoadError",
         "InboxDeckCountPill",
         "InboxDmCardIdentity",
-        "InboxEmptyCard",
         "InboxIconAction",
         "InboxPopover",
         "InboxServerCardIdentity",
@@ -5953,6 +5952,25 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/inbox/inbox-dock-trigger.tsx",
+      "application": "Web",
+      "candidates": [
+        "InboxDockTrigger"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-inboxdockandrailunread--desktop-light-unread-home",
+          "region": "Unified Inbox dock trigger bar joined above UserBar with unread badge and pending question cue"
+        },
+        {
+          "story": "web-business-inboxdockandrailunread--desktop-light-inbox-pinned",
+          "region": "Open Inbox popover anchored above the unified Inbox dock showing the Pinned tab"
+        }
+      ],
+      "reason": "The authored story mounts InboxDockTrigger inside the real CommunityShellLayout + UserBar stack."
     },
     {
       "source": "src/web/src/components/community/shell/inbox/inbox-inline-reply.tsx",
@@ -5974,6 +5992,22 @@
       "kind": "environment",
       "examples": [],
       "reason": "Expanded Inbox cards use the canonical conversation message renderer with stored message and profile data. The current Inbox story mounts an empty shell. Actual unread and saved rows require account-backed Web QA."
+    },
+    {
+      "source": "src/web/src/components/community/shell/inbox/inbox-pinned-tab.tsx",
+      "application": "Web",
+      "candidates": [
+        "InboxEmptyCard",
+        "InboxPinnedTab"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-inboxdockandrailunread--desktop-light-inbox-pinned",
+          "region": "Pinned DMs tab inside the open Inbox popover card"
+        }
+      ],
+      "reason": "The authored story mounts InboxPinnedTab directly through InboxPopover on the Pinned tab."
     },
     {
       "source": "src/web/src/components/community/shell/inbox/inbox-reply-composer.tsx",
@@ -6412,26 +6446,6 @@
         {
           "story": "web-business-user-bar-machine-update--available",
           "region": "Actual update panel: available, updating and retry examples in this group"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/shell/user-bar/user-bar-pinned-dms-drawer.tsx",
-      "application": "Web",
-      "candidates": [
-        "PinnedDmAvatarItem",
-        "UserBarPinnedDmsDrawer"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-user-bar-pinned-dms--desktop-expanded",
-          "region": "Expanded horizontal avatar dock attached above UserBar with grabber, unread dot, presence, and active ring"
-        },
-        {
-          "story": "web-business-user-bar-pinned-dms--desktop-collapsed",
-          "region": "Collapsed centered grabber pill inset inside top of UserBar"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -11178,6 +11192,54 @@
       "source": "src/storybook/stories/business/image-crop.stories.tsx"
     },
     {
+      "id": "web-business-inboxdockandrailunread--desktop-light-unread-home",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Desktop Light Unread Home",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
+      "id": "web-business-inboxdockandrailunread--desktop-dark-unread-server",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Desktop Dark Unread Server",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
+      "id": "web-business-inboxdockandrailunread--desktop-light-idle-server",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Desktop Light Idle Server",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
+      "id": "web-business-inboxdockandrailunread--desktop-light-inbox-unreads",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Desktop Light Inbox Unreads",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
+      "id": "web-business-inboxdockandrailunread--desktop-light-inbox-pinned",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Desktop Light Inbox Pinned",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
+      "id": "web-business-inboxdockandrailunread--desktop-dark-inbox-pinned",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Desktop Dark Inbox Pinned",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
+      "id": "web-business-inboxdockandrailunread--mobile-light-inbox-pinned",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Mobile Light Inbox Pinned",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
+      "id": "web-business-inboxdockandrailunread--mobile-dark-unread",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Mobile Dark Unread",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
       "id": "web-business-invite-dialog--existing-local-invite",
       "title": "Web/Business/Invite dialog",
       "name": "Existing Local Invite",
@@ -11778,72 +11840,6 @@
       "source": "src/storybook/stories/business/update-notice.stories.tsx"
     },
     {
-      "id": "web-business-user-bar-pinned-dms--desktop-expanded",
-      "title": "Web/Business/User bar pinned DMs",
-      "name": "Desktop Expanded",
-      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
-    },
-    {
-      "id": "web-business-user-bar-pinned-dms--desktop-collapsed",
-      "title": "Web/Business/User bar pinned DMs",
-      "name": "Desktop Collapsed",
-      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
-    },
-    {
-      "id": "web-business-user-bar-pinned-dms--desktop-overflow",
-      "title": "Web/Business/User bar pinned DMs",
-      "name": "Desktop Overflow",
-      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
-    },
-    {
-      "id": "web-business-user-bar-pinned-dms--mobile-expanded",
-      "title": "Web/Business/User bar pinned DMs",
-      "name": "Mobile Expanded",
-      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
-    },
-    {
-      "id": "web-business-user-bar-pinned-dms--mobile-collapsed",
-      "title": "Web/Business/User bar pinned DMs",
-      "name": "Mobile Collapsed",
-      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
-    },
-    {
-      "id": "web-business-user-bar-pinned-dms--technostalgia-light-expanded",
-      "title": "Web/Business/User bar pinned DMs",
-      "name": "Technostalgia Light Expanded",
-      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
-    },
-    {
-      "id": "web-business-user-bar-pinned-dms--technostalgia-light-collapsed",
-      "title": "Web/Business/User bar pinned DMs",
-      "name": "Technostalgia Light Collapsed",
-      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
-    },
-    {
-      "id": "web-business-user-bar-pinned-dms--technostalgia-dark-expanded",
-      "title": "Web/Business/User bar pinned DMs",
-      "name": "Technostalgia Dark Expanded",
-      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
-    },
-    {
-      "id": "web-business-user-bar-pinned-dms--technostalgia-dark-collapsed",
-      "title": "Web/Business/User bar pinned DMs",
-      "name": "Technostalgia Dark Collapsed",
-      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
-    },
-    {
-      "id": "web-business-user-bar-pinned-dms--shipmas-expanded",
-      "title": "Web/Business/User bar pinned DMs",
-      "name": "Shipmas Expanded",
-      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
-    },
-    {
-      "id": "web-business-user-bar-pinned-dms--shipmas-collapsed",
-      "title": "Web/Business/User bar pinned DMs",
-      "name": "Shipmas Collapsed",
-      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
-    },
-    {
       "id": "web-business-user-bar-machine-update--available",
       "title": "Web/Business/User bar machine update",
       "name": "Available",
@@ -11889,6 +11885,18 @@
       "id": "web-business-work-threads--pending-input-and-queue",
       "title": "Web/Business/Work Threads",
       "name": "Pending Input And Queue",
+      "source": "src/storybook/stories/business/work-threads.stories.tsx"
+    },
+    {
+      "id": "web-business-work-threads--live-working-header-showcase",
+      "title": "Web/Business/Work Threads",
+      "name": "Live Working Header Showcase",
+      "source": "src/storybook/stories/business/work-threads.stories.tsx"
+    },
+    {
+      "id": "web-business-work-threads--draft-mobile-keyboard-showcase",
+      "title": "Web/Business/Work Threads",
+      "name": "Draft Mobile Keyboard Showcase",
       "source": "src/storybook/stories/business/work-threads.stories.tsx"
     },
     {

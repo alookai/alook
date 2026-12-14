@@ -3,6 +3,8 @@
 import { IconButton } from "@/components/ui/icon-button"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import {
+  cloneElement,
+  isValidElement,
   memo,
   useId,
   useRef,
@@ -25,16 +27,12 @@ import { cn } from "@/lib/utils"
 import {
   COMMUNITY_USER_BAR_HEIGHT_CSS,
   COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS,
+  COMMUNITY_USER_BAR_NATIVE_MOBILE_WITH_INBOX_HEIGHT_CSS,
+  COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT_CSS,
 } from "../shell-frame-geometry"
 import { UserBarExtensionDrawer } from "./user-bar-extension-drawer"
 import { UserBarExtensionSlot } from "./user-bar-extension-slot"
-import { UserBarPinnedDmsDrawer } from "./user-bar-pinned-dms-drawer"
 import { UserBarPopover } from "./user-bar-popover"
-import { useUserBarPinnedDmsSwipe } from "./use-user-bar-pinned-dms-swipe"
-import type {
-  UserBarPinnedDmItem,
-  UserBarPinnedDmSnapState,
-} from "./use-shell-pinned-dms-controller"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import styles from "./user-bar.module.css"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
@@ -58,19 +56,13 @@ type UserBarExtension = {
   dismissSuspended?: boolean
 }
 
-type UserBarPinnedDms = {
-  items: readonly UserBarPinnedDmItem[]
-  snapState: UserBarPinnedDmSnapState
-  onSnapStateChange: (next: UserBarPinnedDmSnapState) => void
-  onPickDm: (dmId: string) => void
-}
-
-export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, onEditProfile, inbox, hasUnread, unreadCount, unreadCountPartial, inboxOpen, inboxOpening = false, onInboxOpenChange, extension, pinnedDms }: {
+export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, onEditProfile, inbox, inboxBar, hasUnread, unreadCount, unreadCountPartial, inboxOpen, inboxOpening = false, onInboxOpenChange, extension }: {
   breakpoint: Breakpoint
   user: { id: string; name: string; avatar: string; presence?: Presence; runningBotCount?: number }
   onOpenProfile?: OpenProfile
   onEditProfile?: () => void
   inbox?: ReactNode
+  inboxBar?: ReactNode
   hasUnread: boolean
   unreadCount?: number
   unreadCountPartial?: boolean
@@ -78,18 +70,23 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
   inboxOpening?: boolean
   onInboxOpenChange?: (open: boolean) => void
   extension?: UserBarExtension
-  pinnedDms?: UserBarPinnedDms
 }) {
   const nativeMobile = useHydratedClient() && isMobile()
+  const hasInboxBar = Boolean(inboxBar)
   const userBarHeightCss = nativeMobile
-    ? COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS
-    : COMMUNITY_USER_BAR_HEIGHT_CSS
+    ? hasInboxBar
+      ? COMMUNITY_USER_BAR_NATIVE_MOBILE_WITH_INBOX_HEIGHT_CSS
+      : COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS
+    : hasInboxBar
+      ? COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT_CSS
+      : COMMUNITY_USER_BAR_HEIGHT_CSS
   const extensionId = useId()
   const profileTriggerRef = useRef<HTMLButtonElement>(null)
   const profileNameTriggerRef = useRef<HTMLButtonElement>(null)
   const lastProfileTriggerRef = useRef<HTMLButtonElement | null>(null)
   const inboxTriggerRef = useRef<HTMLButtonElement>(null)
   const updateBadgeRef = useRef<HTMLButtonElement>(null)
+  const stackRef = useRef<HTMLDivElement>(null)
   const baseRef = useRef<HTMLDivElement>(null)
   const [pendingExtensionFocus, setPendingExtensionFocus] = useAtom(useCreateAtom<UserBarExtensionKind>("none"))
   const [popoverDismissNonce, setPopoverDismissNonce] = useState(0)
@@ -103,21 +100,6 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
     inboxOpen
     || inboxOpening
     || (extension && extension.active !== "none"),
-  )
-  const hasPinnedDock = Boolean(
-    pinnedDms
-    && pinnedDms.items.length > 0
-    && !hasOpenExtension,
-  )
-  const canSwipePinnedDock = mobile && hasPinnedDock
-  const pinnedDockSwipeHandlers = useUserBarPinnedDmsSwipe({
-    enabled: canSwipePinnedDock,
-    snapState: pinnedDms?.snapState,
-    onSnapStateChange: pinnedDms?.onSnapStateChange,
-  })
-  const joinedPinnedDock = Boolean(
-    hasPinnedDock
-    && pinnedDms?.snapState === "expanded",
   )
   const dismissOpenSlot = () => {
     setPendingExtensionFocus("none")
@@ -133,7 +115,12 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
     const active = extension.active
     extension.onDismiss()
     globalThis.requestAnimationFrame(() => {
-      if (active === "inbox") inboxTriggerRef.current?.focus()
+      if (active === "inbox") {
+        const trigger = inboxTriggerRef.current
+          ?? stackRef.current?.querySelector<HTMLButtonElement>(`[data-testid='${tid.inboxTrigger}']`)
+          ?? null
+        trigger?.focus()
+      }
       else if (active === "profile") {
         const trigger = lastProfileTriggerRef.current
         const style = trigger ? getComputedStyle(trigger) : null
@@ -189,7 +176,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
         : extension && (
           <UserBarPopover
             open={Boolean(extensionContent)}
-            anchor={baseRef}
+            anchor={hasInboxBar ? stackRef : baseRef}
             inbox={extension.active === "inbox"}
             modeKey={extension.active}
             dismissNonce={popoverDismissNonce}
@@ -201,25 +188,31 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
             {extensionContent}
           </UserBarPopover>
         )}
-      <div className="relative w-full">
+      <div ref={stackRef} className="relative flex w-full flex-col">
+        {isValidElement<{
+          ariaControls?: string
+          onRequestFocus?: () => void
+        }>(inboxBar)
+          ? cloneElement(inboxBar, {
+            ariaControls: extensionId,
+            onRequestFocus: () => {
+              if (!inboxOpen && !inboxOpening) setPendingExtensionFocus("inbox")
+              else if (inboxOpening) setPendingExtensionFocus("none")
+            },
+          })
+          : inboxBar}
         <div
           ref={baseRef}
           data-slot="community-user-bar-base"
-          data-pinned-dock-mounted={hasPinnedDock ? "true" : undefined}
-          data-pinned-dock-joined={joinedPinnedDock ? "true" : undefined}
-          onPointerDown={pinnedDockSwipeHandlers.onPointerDown}
-          onPointerMove={pinnedDockSwipeHandlers.onPointerMove}
-          onPointerUp={pinnedDockSwipeHandlers.onPointerUp}
-          onPointerCancel={pinnedDockSwipeHandlers.onPointerCancel}
-          onClickCapture={pinnedDockSwipeHandlers.onClickCapture}
-          onKeyDownCapture={pinnedDockSwipeHandlers.onKeyDownCapture}
+          data-inbox-dock-joined={hasInboxBar ? "true" : undefined}
           className={cn(
             styles.base,
             "flex items-center gap-3 border border-border/40 bg-muted px-2",
-            canSwipePinnedDock && "touch-pan-x",
-            joinedMobileExtension || joinedPinnedDock
-              ? "rounded-b-xl"
-              : "rounded-xl",
+            hasInboxBar
+              ? "rounded-b-xl border-t-0"
+              : joinedMobileExtension
+                ? "rounded-b-xl"
+                : "rounded-xl",
           )}
         >
           <Inner
@@ -249,30 +242,35 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
             extension={extension}
           />
         </div>
-        {pinnedDms && (
-          <UserBarPinnedDmsDrawer
-            items={pinnedDms.items}
-            snapState={pinnedDms.snapState}
-            onSnapStateChange={pinnedDms.onSnapStateChange}
-            onPickDm={pinnedDms.onPickDm}
-            yielded={hasOpenExtension}
-          />
-        )}
       </div>
     </div>
   )
 })
 
-export function UserBarSkeleton() {
+export function UserBarSkeleton({ showInboxBar = false }: { showInboxBar?: boolean } = {}) {
   const nativeMobile = useHydratedClient() && isMobile()
   return (
     <div
       data-testid={tid.initialUserBarPending}
       style={nativeMobile ? { paddingBottom: "0.25rem" } : undefined}
       aria-hidden
-      className="@container/user-bar w-full min-w-0 max-w-full shrink-0 overflow-x-clip px-3 pb-3 pt-0 sm:px-2 sm:pb-3"
+      className="@container/user-bar flex w-full min-w-0 max-w-full shrink-0 flex-col overflow-x-clip px-3 pb-3 pt-0 sm:px-2 sm:pb-3"
     >
-      <SkeletonGroup className={cn(styles.base, "flex items-center gap-3 rounded-xl border border-border/40 bg-muted px-2")}>
+      {showInboxBar && (
+        <SkeletonGroup className="flex h-9 w-full items-center justify-between rounded-t-xl border border-border/40 bg-muted px-3">
+          <div className="flex items-center gap-2">
+            <Skeleton className="size-4 rounded" />
+            <Skeleton className="h-3.5 w-11 rounded" />
+          </div>
+          <Skeleton className="h-3.5 w-8 rounded" />
+        </SkeletonGroup>
+      )}
+      <SkeletonGroup className={cn(
+        styles.base,
+        showInboxBar
+          ? "flex items-center gap-3 rounded-b-xl border border-t-0 border-border/40 bg-muted px-2"
+          : "flex items-center gap-3 rounded-xl border border-border/40 bg-muted px-2",
+      )}>
         <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
           <div className={styles.target}><Skeleton className={cn(styles.visual, "rounded-full")} /></div>
           <div className={cn(styles.name, "flex min-w-0 flex-1 items-center sm:@max-[156px]/user-bar:hidden")}>
@@ -280,7 +278,9 @@ export function UserBarSkeleton() {
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <div className={cn(styles.target, styles.actionTarget)}><Skeleton className={cn(styles.visual, "rounded-lg")} /></div>
-            <div className={cn(styles.target, styles.actionTarget)}><Skeleton className={cn(styles.visual, "rounded-lg")} /></div>
+            {!showInboxBar && (
+              <div className={cn(styles.target, styles.actionTarget)}><Skeleton className={cn(styles.visual, "rounded-lg")} /></div>
+            )}
           </div>
         </div>
       </SkeletonGroup>

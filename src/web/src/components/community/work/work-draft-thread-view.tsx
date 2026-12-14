@@ -14,6 +14,7 @@ import { ProviderLogo } from "@/components/brand/provider-logo"
 import { ConversationSurface } from "@/components/community/channels/conversation-surface"
 import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/channels/message-header"
 import { Composer, type ComposerHandle, type SendAttachment } from "@/components/community/messages/composer/composer"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useBreakpoint } from "@/hooks/use-mobile"
@@ -398,12 +399,18 @@ export function WorkDraftThreadView({
         />
       }
       bodyOverride={
-        <div
+        <ScrollArea
           data-slot="work-draft-canvas"
           data-testid="work-draft-canvas"
-          className="flex min-h-0 flex-1 flex-col justify-end pb-4 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)"
+          className="min-h-0 flex-1"
+          viewportClassName="h-full overflow-x-clip overflow-y-auto overscroll-contain [overflow-anchor:none]"
+          contentClassName="flex min-h-full flex-col pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)"
         >
-          <div className="alook-fade-in flex flex-col items-start gap-2 py-4">
+          <div
+            data-slot="work-draft-hero"
+            data-testid="work-draft-hero"
+            className="alook-fade-in mt-auto flex flex-col items-start gap-2 pt-4 pb-6"
+          >
             <div
               data-slot="work-empty-icon"
               data-testid="work-draft-empty-icon"
@@ -426,7 +433,7 @@ export function WorkDraftThreadView({
                   : "Connect a machine in Home → Machines to run sessions."}
             </p>
           </div>
-        </div>
+        </ScrollArea>
       }
       footer={
         <>

@@ -310,7 +310,7 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
     authorName: "Evan You",
     authorAvatar: "E",
     type: "chat",
-    content: "Done — expand **Evan You** in the DM sidebar to inspect spinning working rings and muted idle dots, or click `Thinking · 3 ›` in the DM header for the 2-line **Parallel tasks** popover.",
+    content: "Done — expand **Evan You** in the DM sidebar to inspect spinning working rings and muted idle dots, or click `Thinking 3 ›` in the DM header for the 2-line **Parallel tasks** popover.",
     createdAt: minsAgo(6),
     grouped: false,
     reactions: [],
@@ -713,13 +713,13 @@ export const DescenderAuditShowcase: Story = {
             </div>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
               {[
-                { id: "p_think", emoji: "🧠", label: "Thinking", owner: true },
-                { id: "p_cook", emoji: "🛠️", label: "Cooking", owner: false },
-                { id: "p_build", emoji: "🚀", label: "Building", owner: true },
-                { id: "p_craft", emoji: "🔥", label: "Crafting", owner: false },
-                { id: "p_tinker", emoji: "🔧", label: "Tinkering", owner: true },
-                { id: "p_wrap", emoji: "🌙", label: "Wrapping up", owner: false },
-                { id: "p_fallback", emoji: null, label: "Working", owner: true },
+                { id: "p_think", emoji: "🧠", label: "Thinking", owner: true, tasks: SAMPLE_PARALLEL_TASKS },
+                { id: "p_cook", emoji: "🛠️", label: "Cooking", owner: false, tasks: [] },
+                { id: "p_build", emoji: "🚀", label: "Building", owner: true, tasks: SAMPLE_PARALLEL_TASKS },
+                { id: "p_craft", emoji: "🔥", label: "Crafting", owner: false, tasks: [] },
+                { id: "p_tinker", emoji: "🔧", label: "Tinkering", owner: true, tasks: SAMPLE_PARALLEL_TASKS },
+                { id: "p_wrap", emoji: "🌙", label: "Wrapping up", owner: false, tasks: [] },
+                { id: "p_fallback", emoji: null, label: "Working", owner: true, tasks: SAMPLE_PARALLEL_TASKS.slice(0, 2) },
               ].map((item) => (
                 <div key={item.id} className="inline-flex items-baseline gap-2">
                   <span className="text-sm font-semibold text-foreground">Evan You</span>
@@ -729,7 +729,7 @@ export const DescenderAuditShowcase: Story = {
                     isWorking={true}
                     statusEmoji={item.emoji}
                     statusLabel={item.label}
-                    tasks={item.owner ? SAMPLE_PARALLEL_TASKS : []}
+                    tasks={item.tasks}
                     ownedByViewer={item.owner}
                     nowMs={SHOWCASE_NOW_MS}
                   />

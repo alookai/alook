@@ -1,5 +1,5 @@
 "use client"
-import type { CommunityMessageRead } from "@alook/shared"
+import { compareAsciiSqliteBinary, type CommunityMessageRead } from "@alook/shared"
 import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
@@ -11,8 +11,13 @@ import { isAbortError } from "@/lib/errors"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { createElement, useCallback, useMemo, useRef, type ComponentProps } from "react"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { channelHref } from "@/lib/community/navigation/community-route"
-import type { InboxChannelReplyOptions, InboxReplyJumpTarget, InboxTodo, Marked, UnreadChannel, UnreadChild, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
+import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
+import type { InboxChannelReplyOptions, InboxPinnedDm, InboxReplyJumpTarget, InboxTodo, Marked, UnreadChannel, UnreadChild, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
+import type { DM } from "@/lib/community/models/people"
+import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
+import { useDms } from "@/hooks/community/use-dms"
+import { useFriends } from "@/hooks/community/use-friends"
+import { usePinDm } from "@/hooks/community/mutations/dm"
 import { dmSummaryFromInbox } from "@/lib/community/channels/dm-cache"
 import { useInboxAttention, useInboxMarked } from "@/hooks/community/use-inbox"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
@@ -68,6 +73,57 @@ type Options = {
   onOpenPage?: (page: AlookPageOpenTarget) => void
 }
 
+const EMPTY_PINNED_DMS: InboxPinnedDm[] = []
+
+export function selectInboxPinnedDms(
+  dms: readonly DM[],
+  unreadDms: readonly UnreadDm[],
+  blockedUserIds?: ReadonlySet<string>,
+): InboxPinnedDm[] {
+  const pinned = dms.filter((dm) => Boolean(dm.pinnedAt))
+  if (pinned.length === 0) return EMPTY_PINNED_DMS
+
+  const unreadByChannel = new Map<string, UnreadDm>()
+  for (const item of unreadDms) {
+    if (!item.parentChannelId) unreadByChannel.set(item.channelId, item)
+  }
+
+  const sorted = [...pinned].sort((left, right) => {
+    const pinnedOrder = (right.pinnedAt ?? "").localeCompare(left.pinnedAt ?? "")
+    if (pinnedOrder !== 0) return pinnedOrder
+    const activityOrder = (right.activityAt ?? "").localeCompare(left.activityAt ?? "")
+    if (activityOrder !== 0) return activityOrder
+    return compareAsciiSqliteBinary(left.id, right.id)
+  })
+
+  return sorted.map((dm) => {
+    const isGroup = dm.kind === "group_dm"
+    const isBlocked = !isGroup && Boolean(blockedUserIds?.has(dm.userId))
+    const unreadEntry = unreadByChannel.get(dm.id)
+    const unread = selectUnreadPresentation({
+      accountUnread: dm.unread === true || Boolean(unreadEntry),
+      suppressed: isBlocked,
+    }).showDot
+
+    return {
+      channelId: dm.id,
+      kind: isGroup ? "group_dm" : "dm",
+      name: dm.name,
+      userId: dm.userId,
+      discriminator: isGroup ? undefined : dm.discriminator,
+      avatar: dm.avatar,
+      presence: isGroup || isBlocked ? undefined : dm.status,
+      memberCount: isGroup ? dm.memberCount : undefined,
+      memberPreviews: isGroup ? dm.memberPreviews : undefined,
+      preview: dm.preview,
+      activityAt: dm.activityAt ?? unreadEntry?.lastMessageAt,
+      pinnedAt: dm.pinnedAt,
+      unread,
+      unreadCount: unread ? unreadEntry?.unreadCount : undefined,
+    }
+  })
+}
+
 export function useShellInboxController({
   router,
   queryClient,
@@ -92,12 +148,25 @@ export function useShellInboxController({
   const todos = attention.todos
   const loading = attention.isLoading
   const [markedTabOpened, setMarkedTabOpened] = useAtom(useCreateAtom(false))
+  const [pinnedTabOpened, setPinnedTabOpened] = useAtom(useCreateAtom(false))
   const [activeTab, setActiveTab] = useAtom(useCreateAtom<InboxTab>("unreads"))
   const scrollOffsetsRef = useRef<Record<string, number>>({
     unreads: 0,
+    pinned: 0,
     marked: 0,
   })
   const inboxMarked = useInboxMarked(markedTabOpened)
+  const { dms } = useDms(pinnedTabOpened, true)
+  const { blocked } = useFriends({ enabled: false })
+  const pinDm = usePinDm()
+  const blockedUserIds = useMemo(() => {
+    if (blocked.length === 0) return undefined
+    return new Set(blocked.map((entry) => entry.userId ?? entry.id))
+  }, [blocked])
+  const pinnedDms = useMemo(
+    () => selectInboxPinnedDms(dms, unreadDms, blockedUserIds),
+    [blockedUserIds, dms, unreadDms],
+  )
   const { mutate: unmarkMessageMutate } = useUnmarkMessage()
   const markAllInboxRead = useMarkAllInboxRead()
   const markChannelRead = useMarkInboxChannelRead(dismissNativeConversation)
@@ -118,7 +187,8 @@ export function useShellInboxController({
   const changeActiveTab = useCallback((tab: InboxTab) => {
     setActiveTab(tab)
     if (tab === "marked") setMarkedTabOpened(true)
-  }, [setActiveTab, setMarkedTabOpened])
+    if (tab === "pinned") setPinnedTabOpened(true)
+  }, [setActiveTab, setMarkedTabOpened, setPinnedTabOpened])
   const getScrollOffset = useCallback((tab: InboxTab, cardKey?: string) => (
     scrollOffsetsRef.current[cardKey ? `${tab}:${cardKey}` : tab] ?? 0
   ), [])
@@ -494,6 +564,33 @@ export function useShellInboxController({
     [friendRequestRetry],
   )
   const onMarkedTabSelected = useCallback(() => setMarkedTabOpened(true), [setMarkedTabOpened])
+  const onPinnedTabSelected = useCallback(() => setPinnedTabOpened(true), [setPinnedTabOpened])
+  const openPinnedDm = useCallback((item: InboxPinnedDm) => {
+    replyJumpGuard.invalidate()
+    const previousOpen = inbox.closeWithoutProjection()
+    cancelPendingNavigation()
+    clearThreadOpenerReadHandoff(queryClient)
+    const href = dmHref(item.channelId)
+    try {
+      pushInboxHref(href, () => {
+        void startConversationNavigationWarmup(queryClient, {
+          href,
+          viewerId,
+          channelId: item.channelId,
+          scopeKind: "dm",
+          expectedSurfaceKind: "dm",
+        })
+      })
+    } catch (error) {
+      cancelPendingNavigation()
+      inbox.onOpenChange(previousOpen)
+      throw error
+    }
+  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+  const pinDmMutate = pinDm.mutate
+  const onUnpinDm = useCallback((channelId: string) => {
+    pinDmMutate({ channelId, pinned: false })
+  }, [pinDmMutate])
   const markAllMutate = markAllInboxRead.mutate
   const onMarkAllRead = useCallback(() => { markAllMutate() }, [markAllMutate])
   const markChannelMutateAsync = markChannelRead.mutateAsync
@@ -514,6 +611,7 @@ export function useShellInboxController({
     mentions,
     todos,
     todosTruncated: attention.todosTruncated,
+    pinnedDms,
     marked: inboxMarked.marked,
     markedLoading: !inboxMarked.isDisplayReady && !inboxMarked.isInitialError,
     markedError: inboxMarked.isInitialError,
@@ -529,6 +627,8 @@ export function useShellInboxController({
     onOpenChannel: openServerChannel,
     onOpenThread: openThread,
     onOpenDm: openDm,
+    onOpenPinnedDm: openPinnedDm,
+    onUnpinDm,
     onOpenTodo: openTodo,
     onSubmitTodo: submitTodo,
     onReplyTodo: replyTodo,
@@ -541,6 +641,7 @@ export function useShellInboxController({
     onRetryFriendRequest,
     activeTab,
     onActiveTabChange: changeActiveTab,
+    onPinnedTabSelected,
     onMarkedTabSelected,
     getScrollOffset,
     onScrollOffsetChange: setScrollOffset,
@@ -579,6 +680,7 @@ export function useShellInboxController({
     onMarkChannelRead,
     onMarkedTabSelected,
     onOpenPage,
+    onPinnedTabSelected,
     onPreviewAttachment,
     onPreviewImage,
     onReactMessage,
@@ -588,13 +690,16 @@ export function useShellInboxController({
     onRetryMarked,
     onToggleReactionMessage,
     onUnmark,
+    onUnpinDm,
     openDm,
     openFriendRequests,
     openMarked,
+    openPinnedDm,
     openReplyTarget,
     openServerChannel,
     openThread,
     openTodo,
+    pinnedDms,
     renderUnreadMessages,
     replyChannel,
     replyTodo,
@@ -613,12 +718,14 @@ export function useShellInboxController({
     inboxOnOpenChange(open)
   }, [inboxOnOpenChange, setActiveTab])
 
+  const todoCount = todos.length
   return useMemo(() => ({
     popoverProps,
     unreadCount,
     unreadCountPartial: attention.todosTruncated,
+    todoCount,
     hasUnread: unreadCount > 0,
     open: inbox.open,
     onOpenChange: handleOpenChange,
-  }), [attention.todosTruncated, handleOpenChange, inbox.open, popoverProps, unreadCount])
+  }), [attention.todosTruncated, handleOpenChange, inbox.open, popoverProps, todoCount, unreadCount])
 }
