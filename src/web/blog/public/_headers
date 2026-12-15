@@ -28,5 +28,10 @@
 /manifest.json
   Cache-Control: public, max-age=300, must-revalidate
 
+/blog/*.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Content-Type-Options: nosniff
+  X-Robots-Tag: noindex
+
 /blog/claude-code-memory/test-record.md
   Content-Type: text/markdown; charset=utf-8

@@ -1,0 +1,103 @@
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { AGENT_RUNTIME_PAGES } from "@/lib/agents";
+import { COMPARE_PAGES } from "@/lib/compare";
+import { PRICING_FAQS } from "@/app/pricing/pricing-faqs";
+import { SECURITY_FAQS } from "@/app/security/security-content";
+import { GET as getAgentsMd } from "@/app/agents.md/route";
+import { GET as getIndexMd } from "@/app/index.md/route";
+import { GET as getPricingMd } from "@/app/pricing.md/route";
+import { GET as getSecurityMd } from "@/app/security.md/route";
+import { GET as getSlackCompareMd } from "@/app/compare/alook-vs-slack.md/route";
+import { GET as getClaudeAgentMd } from "@/app/agents/claude-code.md/route";
+import {
+  buildAgentRuntimeMd,
+  buildAgentsMd,
+  buildCompareMd,
+  buildIndexMd,
+  buildPricingMd,
+  buildSecurityMd,
+  createAgentRuntimeMarkdownResponse,
+  createCompareMarkdownResponse,
+  createMarkdownResponse,
+} from "./markdown-mirrors";
+
+const appDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../app");
+
+describe("markdown mirror builders and static-export routes", () => {
+  it("sets text/markdown, cache, nosniff, noindex, and canonical Link headers", async () => {
+    const res = createMarkdownResponse("# Hello\n", "https://alook.ai/pricing");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+    expect(res.headers.get("Cache-Control")).toBe("public, max-age=3600");
+    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(res.headers.get("X-Robots-Tag")).toBe("noindex");
+    expect(res.headers.get("Link")).toBe('<https://alook.ai/pricing>; rel="canonical"');
+    expect(await res.text()).toBe("# Hello\n");
+  });
+
+  it("renders /agents.md with all runtimes, self-host commands, and guardrails", async () => {
+    const res = getAgentsMd();
+    const body = await res.text();
+    expect(body).toContain("# Alook for AI Agents");
+    expect(body).toContain("npx @alook/app onboard");
+    expect(body).toContain("private local settings");
+    expect(body).toContain("plans charge only for more AI agents or machines, with zero token markup");
+    for (const agent of AGENT_RUNTIME_PAGES) {
+      expect(body).toContain(`https://alook.ai/agents/${agent.slug}.md`);
+    }
+    expect(buildAgentsMd("http://localhost:3000")).toContain("http://localhost:3000/agents.md");
+  });
+
+  it("renders /index.md, /pricing.md, and /security.md with full FAQ parity", async () => {
+    const indexBody = await getIndexMd().text();
+    expect(indexBody).toContain("# Alook");
+    expect(indexBody).toContain("https://alook.ai/agents.md");
+    expect(buildIndexMd("http://localhost:3000")).toContain("http://localhost:3000/pricing.md");
+
+    const pricingBody = await getPricingMd().text();
+    expect(pricingBody).toContain("# Pricing — Free, Studio & House Plans — Alook");
+    for (const faq of PRICING_FAQS) {
+      expect(pricingBody).toContain(`### ${faq.question}`);
+      expect(pricingBody).toContain(faq.answer);
+    }
+    expect(buildPricingMd("http://localhost:3000")).toContain("http://localhost:3000/pricing");
+
+    const securityBody = await getSecurityMd().text();
+    expect(securityBody).toContain("# Security & Self-Hosting — Alook");
+    for (const faq of SECURITY_FAQS) {
+      expect(securityBody).toContain(`### ${faq.question}`);
+      expect(securityBody).toContain(faq.answer);
+    }
+    expect(buildSecurityMd("http://localhost:3000")).toContain("http://localhost:3000/security");
+  });
+
+  it("covers every compare and agent runtime page with a force-static .md route and 404s unknown slugs", async () => {
+    for (const page of COMPARE_PAGES) {
+      expect(existsSync(resolve(appDir, `compare/${page.slug}.md/route.ts`))).toBe(true);
+      const md = buildCompareMd(page);
+      expect(md).toContain(`# Alook vs ${page.competitorName}`);
+      expect(md).toContain(`| Factor | Alook | ${page.competitorName} |`);
+      expect(md).toContain(page.faqs[0].question);
+    }
+
+    const slackRes = getSlackCompareMd();
+    expect(slackRes.status).toBe(200);
+    expect(await slackRes.text()).toContain("# Alook vs Slack AI Agents");
+    expect(createCompareMarkdownResponse("unknown").status).toBe(404);
+
+    for (const agent of AGENT_RUNTIME_PAGES) {
+      expect(existsSync(resolve(appDir, `agents/${agent.slug}.md/route.ts`))).toBe(true);
+      const md = buildAgentRuntimeMd(agent);
+      expect(md).toContain(`# ${agent.name} in Alook`);
+      expect(md).toContain("| Capability | Details |");
+    }
+
+    const claudeRes = getClaudeAgentMd();
+    expect(claudeRes.status).toBe(200);
+    expect(await claudeRes.text()).toContain("# Claude Code in Alook");
+    expect(createAgentRuntimeMarkdownResponse("unknown").status).toBe(404);
+  });
+});

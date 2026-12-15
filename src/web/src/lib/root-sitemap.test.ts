@@ -62,6 +62,7 @@ describe("sitemap", () => {
     expect(urls).toContain("https://alook.ai/blog/revised");
     expect(urls).not.toContain("https://alook.ai/sign-in");
     expect(urls).not.toContain("https://alook.ai/llms.txt");
+    expect(urls.every((url) => !url.endsWith(".md"))).toBe(true);
   });
 
   it("uses content metadata for stable blog modification dates", async () => {
