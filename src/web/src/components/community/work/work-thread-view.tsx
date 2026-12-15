@@ -262,10 +262,20 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   useClearPersistedLocalTerminalTurn(channelId, persistedLocalTerminalKey)
 
   const lastRetryableUserMessage = useMemo<RetryableWorkUserMessage | null>(() => {
+    if (dmOverlay.outboxByNonce.size > 0) return null
     for (let i = dmFeed.messages.length - 1; i >= 0; i -= 1) {
       const msg = dmFeed.messages[i]!
-      if (msg.workTurn || msg.deletedAt || msg.type === "system" || msg.failed || optimisticTempIds.has(msg.id)) {
+      if (msg.workTurn || msg.deletedAt || msg.type === "system") {
         continue
+      }
+      if (
+        !msg.id
+        || msg.failed
+        || optimisticTempIds.has(msg.id)
+        || msg.id.startsWith("opt:")
+        || msg.id.startsWith("optimistic:")
+      ) {
+        return null
       }
       const text = (msg.content ?? "").trim()
       const attachments = toWorkAttachmentRefs(msg.attachments)
@@ -278,9 +288,10 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
           ...(attachments?.length ? { attachments } : {}),
         }
       }
+      return null
     }
     return null
-  }, [dmFeed.messages, optimisticTempIds])
+  }, [dmFeed.messages, dmOverlay.outboxByNonce.size, optimisticTempIds])
 
   const failedTurnMessageIdsAfterRetryable = useMemo(() => {
     if (!lastRetryableUserMessage) return EMPTY_STRING_ARRAY

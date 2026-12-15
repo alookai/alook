@@ -2196,7 +2196,7 @@ describe("work threads on migrated SQLite", () => {
     expect(failedDone && !failedDone.isDuplicate).toBe(true);
     const failedMsgId = failedDone && !failedDone.isDuplicate ? failedDone.message.id : "";
 
-    // Scoped retry lookup hydrates attachments and rejects wrong channel / wrong author
+    // Scoped retry lookup hydrates attachments, tracks hasNewerHumanMessage, and rejects wrong channel / wrong author
     const retryTarget = await workThread.getWorkThreadMessageForRetry(db, {
       channelId: thread.channelId,
       messageId: u2.id,
@@ -2206,10 +2206,18 @@ describe("work threads on migrated SQLite", () => {
       id: u2.id,
       seq: u2.seq,
       content: "",
+      hasNewerHumanMessage: false,
       attachments: [
         { id: att.id, filename: "retry-spec.png", contentType: "image/png", size: 512 },
       ],
     });
+    // Older human message u1 reports hasNewerHumanMessage: true while u2 is live
+    const olderTarget = await workThread.getWorkThreadMessageForRetry(db, {
+      channelId: thread.channelId,
+      messageId: u1.id,
+      authorId: "owner",
+    });
+    expect(olderTarget?.hasNewerHumanMessage).toBe(true);
     expect(
       await workThread.getWorkThreadMessageForRetry(db, {
         channelId: otherThread.channelId,
@@ -2225,33 +2233,71 @@ describe("work threads on migrated SQLite", () => {
       }),
     ).toBeNull();
 
-    // listFailedWorkTurnMessagesAfterSeq returns ONLY failed turn after u2 (skips interrupted, ignores u1's completed)
-    const failedAfterU2 = await workThread.listFailedWorkTurnMessagesAfterSeq(db, {
+    // P1-1a: fast-failing retry turn with matching excludeTurnId is NOT returned while older failed turn IS returned
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_retry_fast_fail_4",
+      requireFailedStatus: true,
+    });
+    const fastFailDone = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_retry_fast_fail_4",
+      status: "failed",
+      finalText: "",
+      blocks: [],
+      error: "Fast fail on new retry",
+    });
+    expect(fastFailDone && !fastFailDone.isDuplicate).toBe(true);
+    const fastFailMsgId = fastFailDone && !fastFailDone.isDuplicate ? fastFailDone.message.id : "";
+
+    const failedExcludingNew = await workThread.listFailedWorkTurnMessagesAfterSeq(db, {
       channelId: thread.channelId,
       afterSeq: u2.seq,
+      excludeTurnId: "turn_retry_fast_fail_4",
     });
-    expect(failedAfterU2.map((r) => r.id)).toEqual([failedMsgId]);
+    expect(failedExcludingNew.map((r) => r.id)).toEqual([failedMsgId]);
+    expect(failedExcludingNew.map((r) => r.id)).not.toContain(fastFailMsgId);
 
-    // Scanning from u1 stops at human message u2 so u2's failed turn is never deleted when retrying u1
+    // Scanning from u1 stops at human message u2 so u2's failed turns are never deleted when retrying u1
     const failedAfterU1 = await workThread.listFailedWorkTurnMessagesAfterSeq(db, {
       channelId: thread.channelId,
       afterSeq: u1.seq,
     });
     expect(failedAfterU1).toEqual([]);
 
-    // Verify SQLite uses idx_message_channel_seq for the range scan
-    const plan = sqlite
+    // P1-2: soft-deleting u2 allows u1 to become the latest non-deleted human message again
+    await db
+      .update(communityMessage)
+      .set({ deletedAt: new Date().toISOString(), content: "" })
+      .where(eq(communityMessage.id, u2.id));
+    const u1AfterU2Deleted = await workThread.getWorkThreadMessageForRetry(db, {
+      channelId: thread.channelId,
+      messageId: u1.id,
+      authorId: "owner",
+    });
+    expect(u1AfterU2Deleted?.hasNewerHumanMessage).toBe(false);
+
+    // Verify SQLite uses idx_message_channel_seq for both ASC and DESC range scans
+    const ascPlan = sqlite
       .prepare(
         "EXPLAIN QUERY PLAN SELECT id, seq, embeds, client_nonce FROM community_message WHERE channel_id = ? AND seq > ? AND deleted_at IS NULL ORDER BY seq ASC LIMIT 20",
       )
       .all(thread.channelId, u2.seq) as Array<{ detail: string }>;
-    expect(plan.some((step) => step.detail.includes("idx_message_channel_seq"))).toBe(true);
+    expect(ascPlan.some((step) => step.detail.includes("idx_message_channel_seq"))).toBe(true);
+    const descPlan = sqlite
+      .prepare(
+        "EXPLAIN QUERY PLAN SELECT type, embeds, client_nonce FROM community_message WHERE channel_id = ? AND seq > ? AND deleted_at IS NULL ORDER BY seq DESC LIMIT 20",
+      )
+      .all(thread.channelId, u1.seq) as Array<{ detail: string }>;
+    expect(descPlan.some((step) => step.detail.includes("idx_message_channel_seq"))).toBe(true);
 
     // requireFailedStatus succeeds atomically on failed thread
     const claimedRetry = await workThread.startWorkTurn(db, {
       channelId: thread.channelId,
       ownerUserId: "owner",
-      turnId: "turn_retry_ok_4",
+      turnId: "turn_retry_ok_5",
       requireFailedStatus: true,
     });
     expect(claimedRetry && "thread" in claimedRetry && claimedRetry.thread.status).toBe("running");

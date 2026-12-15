@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, gt, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type { Database } from "../..";
 import { communityChannel, communityMessage } from "../../community-schema";
@@ -12,6 +12,7 @@ import {
   WorkSessionUsageSchema,
   WorkTurnEmbedSchema,
   clampWorkTurnEmbed,
+  hasWorkTurnEmbed,
   stripWorkTurnBlocksDetails,
   truncateUtf8,
   type WorkAttachmentRef,
@@ -565,6 +566,18 @@ export interface RetryableWorkThreadMessageRow {
   createdAt: string;
   deletedAt: string | null;
   attachments: WorkAttachmentRef[];
+  hasNewerHumanMessage: boolean;
+}
+
+function isWorkTurnMessageRow(row: { clientNonce: string | null; embeds: string | null }): boolean {
+  if (row.clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX)) return true;
+  if (!row.embeds) return false;
+  try {
+    const parsed = JSON.parse(row.embeds) as unknown;
+    return Array.isArray(parsed) && hasWorkTurnEmbed(parsed);
+  } catch {
+    return false;
+  }
 }
 
 export async function getWorkThreadMessageForRetry(
@@ -607,13 +620,34 @@ export async function getWorkThreadMessageForRetry(
       parsedEmbeds = undefined;
     }
   }
-  const attRows = await listByMessageIds(db, [row.id]);
+  const [attRows, newerRows] = await Promise.all([
+    listByMessageIds(db, [row.id]),
+    db
+      .select({
+        type: communityMessage.type,
+        embeds: communityMessage.embeds,
+        clientNonce: communityMessage.clientNonce,
+      })
+      .from(communityMessage)
+      .where(
+        and(
+          eq(communityMessage.channelId, input.channelId),
+          gt(communityMessage.seq, row.seq),
+          isNull(communityMessage.deletedAt),
+        ),
+      )
+      .orderBy(desc(communityMessage.seq))
+      .limit(20),
+  ]);
   const attachments: WorkAttachmentRef[] = attRows.map((att) => ({
     id: att.id,
     filename: att.filename,
     contentType: att.contentType ?? "application/octet-stream",
     size: att.size ?? 0,
   }));
+  const hasNewerHumanMessage = newerRows.some(
+    (candidate) => candidate.type === "default" && !isWorkTurnMessageRow(candidate),
+  );
   return {
     id: row.id,
     channelId: row.channelId,
@@ -626,10 +660,11 @@ export async function getWorkThreadMessageForRetry(
     createdAt: row.createdAt,
     deletedAt: row.deletedAt,
     attachments,
+    hasNewerHumanMessage,
   };
 }
 
-function isFailedWorkTurnEmbed(rawEmbeds: string | null): boolean {
+function isFailedWorkTurnEmbed(rawEmbeds: string | null, excludeTurnId?: string): boolean {
   if (!rawEmbeds) return false;
   let parsed: unknown;
   try {
@@ -640,7 +675,11 @@ function isFailedWorkTurnEmbed(rawEmbeds: string | null): boolean {
   if (!Array.isArray(parsed)) return false;
   return parsed.some((entry) => {
     const res = WorkTurnEmbedSchema.safeParse(entry);
-    return res.success && res.data.status === "failed";
+    return (
+      res.success
+      && res.data.status === "failed"
+      && (!excludeTurnId || res.data.turnId !== excludeTurnId)
+    );
   });
 }
 
@@ -649,6 +688,7 @@ export async function listFailedWorkTurnMessagesAfterSeq(
   input: {
     channelId: string;
     afterSeq: number;
+    excludeTurnId?: string;
     limit?: number;
   },
 ): Promise<Array<{ id: string; seq: number }>> {
@@ -670,12 +710,18 @@ export async function listFailedWorkTurnMessagesAfterSeq(
     .orderBy(asc(communityMessage.seq))
     .limit(input.limit ?? 20);
 
+  const excludedNonce = input.excludeTurnId
+    ? `${WORK_TURN_NONCE_PREFIX}${input.excludeTurnId}`
+    : null;
   const failed: Array<{ id: string; seq: number }> = [];
   for (const row of rows) {
     if (!row.clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX)) {
       break;
     }
-    if (isFailedWorkTurnEmbed(row.embeds)) {
+    if (excludedNonce && row.clientNonce === excludedNonce) {
+      continue;
+    }
+    if (isFailedWorkTurnEmbed(row.embeds, input.excludeTurnId)) {
       failed.push({ id: row.id, seq: row.seq });
     }
   }

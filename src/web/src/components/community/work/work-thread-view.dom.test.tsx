@@ -44,6 +44,8 @@ const mocks = vi.hoisted(() => ({
     id: string
     seq?: number
     content?: string
+    failed?: boolean
+    type?: string
     deletedAt?: string | null
     clientNonce?: string
     attachments?: Array<{ id?: string; name: string; url: string; contentType?: string; sizeBytes?: number; kind: "file" | "image"; size?: string }>
@@ -2046,5 +2048,37 @@ describe("WorkThreadView (Route B)", () => {
     })
     expect(view.getByText("Local daemon error")).toBeInTheDocument()
     expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("t_local_fail")
+  })
+
+  it("P2-2: hides Retry instead of falling back to an older persisted prompt when the newest human message is unpersisted or failed", () => {
+    mocks.threads = [runningThread({ status: "failed", activeTurnId: null, lastError: "Send failed" })]
+
+    // 1. Newest human message is failed -> must NOT fall back to older persisted m_u_old
+    mocks.messages = [
+      { id: "m_u_old", seq: 1, content: "Older persisted prompt" },
+      { id: "m_u_failed", content: "Unsent failed prompt", failed: true },
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("work-thread-error-banner")).toBeInTheDocument()
+    expect(view.queryByTestId("work-turn-retry-button")).toBeNull()
+
+    // 2. Newest human message is an optimistic temp message -> must NOT fall back to m_u_old
+    mocks.messages = [
+      { id: "m_u_old", seq: 1, content: "Older persisted prompt" },
+      { id: "opt:temp_1", content: "Still sending prompt" },
+      { id: "m_err_2", seq: 2, content: "", workTurn: { turnId: "t_err", runtime: "codex", status: "failed", error: "Send failed", blocks: [] } },
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.queryByTestId("mock-persisted-retry-m_err_2")).toBeNull()
+    expect(view.queryByTestId("work-turn-retry-button")).toBeNull()
+
+    // 3. Once the newest human message is persisted (no failed/optimistic flag), Retry is enabled for it
+    mocks.messages = [
+      { id: "m_u_old", seq: 1, content: "Older persisted prompt" },
+      { id: "m_u_new", seq: 2, content: "Persisted newest prompt" },
+      { id: "m_err_3", seq: 3, content: "", workTurn: { turnId: "t_err", runtime: "codex", status: "failed", error: "Send failed", blocks: [] } },
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("mock-persisted-retry-m_err_3")).not.toBeDisabled()
   })
 })

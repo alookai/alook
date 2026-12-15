@@ -1146,6 +1146,7 @@ describe("Hono /api/work/* routes", () => {
       createdAt: "2026-01-01T00:00:08.000Z",
       deletedAt: null,
       attachments: [retryAttachment],
+      hasNewerHumanMessage: false,
     }
 
     mocks.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
@@ -1312,7 +1313,7 @@ describe("Hono /api/work/* routes", () => {
     )
     expect(mocks.listFailedWorkTurnMessagesAfterSeq).toHaveBeenCalledWith(
       expect.anything(),
-      { channelId: "wt-1", afterSeq: 3 },
+      { channelId: "wt-1", afterSeq: 3, excludeTurnId: "t-retry-ok" },
     )
     expect(mocks.softDeleteMessage).toHaveBeenCalledWith(
       expect.anything(),
@@ -1405,5 +1406,172 @@ describe("Hono /api/work/* routes", () => {
         seq: 5,
       }),
     )
+
+    // 8. P1-2: Rejects retrying an older historical human message when a newer non-deleted human message exists (409)
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(failedThread)
+    mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce({
+      ...humanRetryMsg,
+      id: "m-user-old",
+      seq: 1,
+      content: "Older prompt",
+      hasNewerHumanMessage: true,
+    })
+    const staleMsgRetry = await app.request(
+      "https://alook.ai/api/work/threads/wt-1/send",
+      {
+        method: "POST",
+        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ content: "", retryMessageId: "m-user-old" }),
+      },
+      testEnv,
+    )
+    expect(staleMsgRetry.status).toBe(409)
+    await expect(staleMsgRetry.json()).resolves.toEqual({
+      error: "Only the latest user message can be retried",
+    })
+
+    // 9. P1-1b: priorTurnReplay during localDispatched retry still clears old failed bubbles (excluding replayed turnId) and returns clearedMessageIds
+    mocks.broadcastToUserSafe.mockClear()
+    mocks.softDeleteMessage.mockClear()
+    mocks.listFailedWorkTurnMessagesAfterSeq.mockClear()
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({ ...sampleThread, status: "idle", activeTurnId: null })
+    mocks.getCommunityMessageReplay.mockResolvedValueOnce({
+      ok: true,
+      deduped: true,
+      row: { id: "m-turn-new", seq: 6, channelId: "wt-1", createdAt: "2026-01-01T00:02:10.000Z" },
+      attachments: [],
+    })
+    mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce({
+      ...humanRetryMsg,
+      content: "Fast local retry",
+      attachments: [],
+      hasNewerHumanMessage: false,
+    })
+    mocks.listFailedWorkTurnMessagesAfterSeq.mockResolvedValueOnce([{ id: "m-err-old", seq: 4 }])
+    mocks.softDeleteMessage.mockResolvedValueOnce({
+      deleted: true,
+      deletedAt: "2026-01-01T00:02:11.000Z",
+      lastMessageAt: "2026-01-01T00:02:10.000Z",
+      wasPinned: false,
+      deletedThreadId: null,
+      readStateRevisions: [],
+      orphanedR2Keys: [],
+    })
+    const priorReplayRetryRes = await app.request(
+      "https://alook.ai/api/work/threads/wt-1/send",
+      {
+        method: "POST",
+        headers: {
+          ...AUTH_HEADERS,
+          "Content-Type": "application/json",
+          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
+        },
+        body: JSON.stringify({
+          content: "Fast local retry",
+          retryMessageId: "m-user-1",
+          turnId: "wt_local_fast_1",
+          localDispatched: true,
+        }),
+      },
+      testEnv,
+    )
+    expect(priorReplayRetryRes.status).toBe(200)
+    await expect(priorReplayRetryRes.json()).resolves.toMatchObject({
+      deduped: true,
+      localDispatched: true,
+      turnId: "wt_local_fast_1",
+      clearedMessageIds: ["m-err-old"],
+    })
+    expect(mocks.listFailedWorkTurnMessagesAfterSeq).toHaveBeenCalledWith(
+      expect.anything(),
+      { channelId: "wt-1", afterSeq: 3, excludeTurnId: "wt_local_fast_1" },
+    )
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+      expect.objectContaining({
+        type: WS_EVENTS.MESSAGE_DELETE,
+        channelId: "wt-1",
+        messageId: "m-err-old",
+        seq: 4,
+      }),
+    )
+
+    // 10. P2-1 + resilience: retry response ALWAYS includes clearedMessageIds: [] when zero failed bubbles exist or cleanup fails safely
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(failedThread)
+    mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce(humanRetryMsg)
+    mocks.startWorkTurn.mockResolvedValueOnce({
+      thread: { ...failedThread, status: "running", activeTurnId: "t-retry-empty", lastError: null },
+      previous: {
+        status: "failed",
+        lastError: "Rate limited",
+        runtime: failedThread.runtime,
+        model: failedThread.model,
+        effort: failedThread.effort,
+        externalSessionId: null,
+      },
+    })
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 1, unsupported: 0 } })
+    mocks.listFailedWorkTurnMessagesAfterSeq.mockResolvedValueOnce([])
+    const emptyClearRes = await app.request(
+      "https://alook.ai/api/work/threads/wt-1/send",
+      {
+        method: "POST",
+        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ content: "", retryMessageId: "m-user-1", turnId: "t-retry-empty" }),
+      },
+      testEnv,
+    )
+    expect(emptyClearRes.status).toBe(201)
+    await expect(emptyClearRes.json()).resolves.toMatchObject({
+      turnId: "t-retry-empty",
+      clearedMessageIds: [],
+    })
+
+    // Cleanup error resilience: list/delete failure never aborts an already-dispatched retry
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(failedThread)
+    mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce(humanRetryMsg)
+    mocks.startWorkTurn.mockResolvedValueOnce({
+      thread: { ...failedThread, status: "running", activeTurnId: "t-retry-resil", lastError: null },
+      previous: {
+        status: "failed",
+        lastError: "Rate limited",
+        runtime: failedThread.runtime,
+        model: failedThread.model,
+        effort: failedThread.effort,
+        externalSessionId: null,
+      },
+    })
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 1, unsupported: 0 } })
+    mocks.listFailedWorkTurnMessagesAfterSeq.mockRejectedValueOnce(new Error("transient d1 error"))
+    const resilRes = await app.request(
+      "https://alook.ai/api/work/threads/wt-1/send",
+      {
+        method: "POST",
+        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ content: "", retryMessageId: "m-user-1", turnId: "t-retry-resil" }),
+      },
+      testEnv,
+    )
+    expect(resilRes.status).toBe(201)
+    await expect(resilRes.json()).resolves.toMatchObject({
+      turnId: "t-retry-resil",
+      clearedMessageIds: [],
+    })
+
+    // Claim race on cloud retry (startWorkTurn returns null) returns 409
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(failedThread)
+    mocks.getWorkThreadMessageForRetry.mockResolvedValueOnce(humanRetryMsg)
+    mocks.startWorkTurn.mockResolvedValueOnce(null)
+    const claimRaceRes = await app.request(
+      "https://alook.ai/api/work/threads/wt-1/send",
+      {
+        method: "POST",
+        headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ content: "", retryMessageId: "m-user-1", turnId: "t-retry-race" }),
+      },
+      testEnv,
+    )
+    expect(claimRaceRes.status).toBe(409)
   })
 })

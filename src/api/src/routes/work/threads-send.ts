@@ -40,17 +40,34 @@ type ResolvedWorkUserMessage = {
   deduped?: boolean
 }
 
+function isValidRetryCandidateMessage(candidate: {
+  type: string
+  content: string
+  embeds: unknown
+  clientNonce: string | null
+  deletedAt: string | null
+  attachments: readonly unknown[]
+}): boolean {
+  if (candidate.deletedAt || candidate.type !== "default") return false
+  const isWorkTurnMessage =
+    Boolean(candidate.clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX))
+    || hasWorkTurnEmbed(Array.isArray(candidate.embeds) ? candidate.embeds : undefined)
+  if (isWorkTurnMessage) return false
+  return Boolean(candidate.content.trim() || candidate.attachments.length > 0)
+}
+
 async function clearFailedWorkTurnMessagesAfterRetry(
   c: Context<AppEnv>,
   db: Database,
   fanoutDeps: ReturnType<typeof makeFanoutDeps>,
-  params: { channelId: string; userId: string; afterSeq: number },
+  params: { channelId: string; userId: string; afterSeq: number; excludeTurnId?: string },
 ): Promise<string[]> {
   let candidates: Array<{ id: string; seq: number }>
   try {
     candidates = await queries.communityWorkThread.listFailedWorkTurnMessagesAfterSeq(db, {
       channelId: params.channelId,
       afterSeq: params.afterSeq,
+      ...(params.excludeTurnId ? { excludeTurnId: params.excludeTurnId } : {}),
     })
   } catch (err) {
     log.warn("work_retry_list_failed_turns_failed", {
@@ -326,6 +343,21 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       (replay && (thread.status !== "failed" || isVerifiedLocalDispatch))
       || (isVerifiedLocalDispatch && priorTurnReplay)
     ) {
+      const replayTurnId = isVerifiedLocalDispatch
+        ? (parsed.data.turnId ?? thread.activeTurnId)
+        : thread.activeTurnId
+      const clearedMessageIds =
+        retryMessageId
+        && retryCandidate
+        && isValidRetryCandidateMessage(retryCandidate)
+        && !retryCandidate.hasNewerHumanMessage
+          ? await clearFailedWorkTurnMessagesAfterRetry(c, db, fanoutDeps, {
+              channelId,
+              userId,
+              afterSeq: retryCandidate.seq,
+              ...(replayTurnId ? { excludeTurnId: replayTurnId } : {}),
+            })
+          : []
       const reusedSummary = replay
         ? {
             id: replay.row.id,
@@ -345,11 +377,10 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         {
           message: reusedSummary,
           thread: queries.communityWorkThread.toWorkThreadSummary(thread),
-          turnId: isVerifiedLocalDispatch
-            ? (parsed.data.turnId ?? thread.activeTurnId)
-            : thread.activeTurnId,
+          turnId: replayTurnId,
           deduped: true,
           localDispatched: isVerifiedLocalDispatch,
+          ...(retryMessageId ? { clearedMessageIds } : {}),
         },
         200,
       )
@@ -370,15 +401,11 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       if (!retryCandidate || retryCandidate.deletedAt) {
         return c.json({ error: "Message not found" }, 404)
       }
-      const isWorkTurnMessage =
-        Boolean(retryCandidate.clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX))
-        || hasWorkTurnEmbed(Array.isArray(retryCandidate.embeds) ? retryCandidate.embeds : undefined)
-      if (
-        retryCandidate.type !== "default"
-        || isWorkTurnMessage
-        || (!retryCandidate.content.trim() && retryCandidate.attachments.length === 0)
-      ) {
+      if (!isValidRetryCandidateMessage(retryCandidate)) {
         return c.json({ error: "Message cannot be retried" }, 400)
+      }
+      if (retryCandidate.hasNewerHumanMessage) {
+        return c.json({ error: "Only the latest user message can be retried" }, 409)
       }
       retryMsgResult = {
         row: {
@@ -441,6 +468,14 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId),
         ])
         if (completedTurn || (msgResult.deduped && refreshed?.activeTurnId === turnId)) {
+          const clearedMessageIds = retryMessageId
+            ? await clearFailedWorkTurnMessagesAfterRetry(c, db, fanoutDeps, {
+                channelId,
+                userId,
+                afterSeq: msgResult.row.seq,
+                excludeTurnId: turnId,
+              })
+            : []
           return c.json(
             {
               message: {
@@ -453,6 +488,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
               turnId,
               deduped: true,
               localDispatched: true,
+              ...(retryMessageId ? { clearedMessageIds } : {}),
             },
             200,
           )
@@ -510,6 +546,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
             channelId,
             userId,
             afterSeq: msgResult.row.seq,
+            excludeTurnId: turnId,
           })
         : []
       return c.json(
@@ -523,7 +560,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           thread: queries.communityWorkThread.toWorkThreadSummary(updated),
           turnId,
           localDispatched: true,
-          ...(clearedMessageIds.length > 0 ? { clearedMessageIds } : {}),
+          ...(retryMessageId ? { clearedMessageIds } : {}),
         },
         201,
       )
@@ -702,6 +739,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           channelId,
           userId,
           afterSeq: msgResult.row.seq,
+          excludeTurnId: turnId,
         })
       : []
 
@@ -716,7 +754,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         thread: queries.communityWorkThread.toWorkThreadSummary(updated),
         turnId,
         localDispatched: false,
-        ...(clearedMessageIds.length > 0 ? { clearedMessageIds } : {}),
+        ...(retryMessageId ? { clearedMessageIds } : {}),
       },
       201,
     )
