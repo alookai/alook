@@ -543,7 +543,7 @@ function MobileKeyboardOpenShowcase() {
         className="flex h-14.75 shrink-0 items-center justify-between px-6 pt-2 text-xs font-semibold"
       >
         <span>9:41</span>
-        <span className="h-7 w-28 rounded-full bg-black dark:ring-1 dark:ring-white/15" />
+        <span className="h-7 w-28 rounded-full bg-black ring-1 ring-transparent dark:ring-white/15" />
         <span className="flex items-center gap-1.5 text-muted-foreground">
           <span>5G</span>
           <span className="inline-block h-3 w-5 rounded-xs border border-current p-0.5">

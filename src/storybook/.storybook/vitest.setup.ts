@@ -251,6 +251,12 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
           `dark theme keyboard focus geometry (${report.themeParity.darkKeyboardFocusViolations.length}): ${formatKeyboardFocusViolationSample(sample)}`,
         )
       }
+      if (report.themeParity.parityViolations.length > 0) {
+        const sample = report.themeParity.parityViolations[0]!
+        hardFailures.push(
+          `light-vs-dark parity (${report.themeParity.parityViolations.length}): [${sample.kind}] ${sample.selector} ${sample.property} light=${sample.lightValue} dark=${sample.darkValue} (${sample.detail})`,
+        )
+      }
     }
 
     lastStoryAuditReport = report

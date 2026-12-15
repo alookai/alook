@@ -123,6 +123,34 @@ const STUDIO_LINUX: MachineSummary = {
   updatedAt: minsAgo(2),
 }
 
+const ERROR_MACBOOK: MachineSummary = {
+  ...WORK_MACBOOK,
+  id: "m-error-mbp",
+  displayName: "Build MacBook",
+  lastRuntimeError: {
+    requested: "claude",
+    available: ["codex-cli"],
+    at: minsAgo(3),
+  },
+  availableRuntimes: [
+    {
+      id: "claude",
+      version: "1.0.2",
+      status: "unhealthy",
+      lastError: "claude CLI exited with status 1",
+      installMethod: "native",
+      updateCapability: "supported",
+    },
+    {
+      id: "codex-cli",
+      version: "0.126.0",
+      status: "healthy",
+      installMethod: "npm",
+      updateCapability: "supported",
+    },
+  ],
+}
+
 type CommunityQueryClient = NonNullable<ReturnType<typeof useOptionalCommunityDbRegistry>>["queryClient"]
 
 function seedRuntimeUpdateFixtures(
@@ -179,12 +207,18 @@ function SeededScope({
   return <>{children}</>
 }
 
-function MachinesCliUpdateSurface({ mobile = false }: { mobile?: boolean }) {
+function MachinesCliUpdateSurface({
+  mobile = false,
+  machines = [WORK_MACBOOK, STUDIO_LINUX],
+}: {
+  mobile?: boolean
+  machines?: MachineSummary[]
+}) {
   return (
     <Fixtures accountId={STORY_USER.id}>
       <CurrentUserProvider initialUser={STORY_USER}>
         <CommunityPreviewNavigation value={false}>
-          <SeededScope machines={[WORK_MACBOOK, STUDIO_LINUX]} capacity={HOUSE_CAPACITY}>
+          <SeededScope machines={machines} capacity={HOUSE_CAPACITY}>
             <AppSurface
               className={
                 mobile
@@ -281,6 +315,16 @@ export const MachinesMobileDark: Story = {
         `[data-testid="${tid.machineRuntimePopover(WORK_MACBOOK.id, "claude")}"]`,
       )
       await expect(popover).not.toBeNull()
+    })
+  },
+}
+
+export const MachineRuntimeError: Story = {
+  render: () => <MachinesCliUpdateSurface machines={[ERROR_MACBOOK, STUDIO_LINUX]} />,
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      await expect(canvasElement.textContent).toContain("AI agent not ready")
+      await expect(canvasElement.textContent).toContain("Copy fix prompt")
     })
   },
 }

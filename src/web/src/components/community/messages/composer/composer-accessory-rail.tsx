@@ -156,7 +156,7 @@ function ComposerAccessoryRailView({
                 aria-busy={newPending}
                 disabled={newPending}
                 onClick={onNew}
-                className="alook-fade-in pointer-events-auto h-full min-w-11 max-w-full gap-1.5 rounded-full border-destructive bg-popover px-2 text-xs font-medium text-destructive shadow-(--e2) hover:bg-muted hover:text-destructive dark:bg-popover dark:hover:bg-accent"
+                className="alook-fade-in pointer-events-auto h-full min-w-11 max-w-full gap-1.5 rounded-full border-destructive bg-popover px-2 text-xs font-medium text-destructive shadow-(--e2) hover:bg-muted hover:text-destructive"
               >
                 {newPending ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
                   : <ArrowUp aria-hidden="true" className="size-3.5 shrink-0" />}
@@ -307,7 +307,7 @@ function ScrollControl({
       onClick={onClick}
       aria-label={error ? "Could not load recent messages. Retry" : aria}
       className={cn(
-        "pointer-events-auto h-full min-w-11 gap-1.5 justify-self-center rounded-full bg-popover text-xs font-medium shadow-(--e2) hover:bg-muted dark:bg-popover dark:hover:bg-accent",
+        "pointer-events-auto h-full min-w-11 gap-1.5 justify-self-center rounded-full bg-popover text-xs font-medium shadow-(--e2) hover:bg-muted",
         mode === "jump" && !error ? "px-2" : "pl-2 pr-3",
       )}
     >

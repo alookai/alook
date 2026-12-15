@@ -102,7 +102,7 @@ describe("ComposerAccessoryRail", () => {
     expect(source).not.toMatch(/max-w-\[calc\([^\]]*vw/)
   })
 
-  it("renders floating scroll and Jump to New pills on opaque surfaces in light and dark mode", () => {
+  it("renders floating scroll and Jump to New pills on opaque surfaces without dark:* border/background clobbering", () => {
     const renderer = render(React.createElement(ComposerAccessoryRail, {
       ...baseProps,
       newVisible: true,
@@ -110,13 +110,15 @@ describe("ComposerAccessoryRail", () => {
     }))
     for (const testId of [tid.scrollToPresent, tid.scrollToNew]) {
       const pill = renderer.getByTestId(testId)
-      expect(pill).toHaveClass("bg-popover", "dark:bg-popover", "shadow-(--e2)")
+      expect(pill).toHaveClass("bg-popover", "shadow-(--e2)", "hover:bg-muted")
+      expect(pill.className).not.toMatch(/\bdark:(?:border|bg|hover):/)
     }
-    const darkOutlineBlock = technostalgiaCssSource.match(
-      /\.alook-tn\[data-tn-mode="dark"\][^{]*\[data-variant="outline"\][^{]*\{[^}]*\}/,
+    expect(renderer.getByTestId(tid.scrollToNew)).toHaveClass("border-destructive", "text-destructive")
+    const darkTokenBlock = technostalgiaCssSource.match(
+      /\.alook-tn\[data-tn-mode="dark"\],\s*\[data-tn-mode="dark"\] \.alook-tn:not\(\[data-tn-mode="light"\]\)\s*\{[^}]*\}/,
     )?.[0]
-    expect(darkOutlineBlock).toBeDefined()
-    expect(darkOutlineBlock).not.toContain("background: transparent")
+    expect(darkTokenBlock).toBeDefined()
+    expect(darkTokenBlock).toContain("--control-outline-bg: var(--card)")
   })
 
   it("places a trailing accessory on the same horizontal row as typing (edges) and alongside Jump to New (centered)", () => {

@@ -73,4 +73,51 @@ describe("Button", () => {
       expect(button.className).not.toContain("translate-y-px")
     }
   })
+
+  it("lets caller semantic borders, surfaces, and hover fills replace outline and ghost defaults without dark:* leakage", () => {
+    render(
+      <div>
+        <Button
+          variant="outline"
+          className="border-destructive bg-popover hover:bg-muted"
+        >
+          Jump to New
+        </Button>
+        <Button
+          variant="outline"
+          className="border-destructive/30 bg-background/80 hover:bg-background"
+        >
+          Copy fix prompt
+        </Button>
+        <Button
+          variant="ghost"
+          className="text-destructive hover:bg-destructive/10"
+        >
+          Stop
+        </Button>
+        <Button
+          variant="ghost"
+          className="hover:bg-accent"
+        >
+          Neutral ghost
+        </Button>
+      </div>,
+    )
+
+    const jump = screen.getByRole("button", { name: "Jump to New" })
+    expect(jump).toHaveClass("border-destructive", "bg-popover", "hover:bg-muted")
+    expect(jump.className).not.toMatch(/\bdark:(?:border|bg|hover):/)
+
+    const copyFix = screen.getByRole("button", { name: "Copy fix prompt" })
+    expect(copyFix).toHaveClass("border-destructive/30", "bg-background/80", "hover:bg-background")
+    expect(copyFix.className).not.toMatch(/\bdark:(?:border|bg|hover):/)
+
+    const stop = screen.getByRole("button", { name: "Stop" })
+    expect(stop).toHaveClass("hover:bg-destructive/10")
+    expect(stop.className).not.toMatch(/\bdark:hover:/)
+
+    const neutral = screen.getByRole("button", { name: "Neutral ghost" })
+    expect(neutral).toHaveClass("hover:bg-accent")
+    expect(neutral.className).not.toMatch(/\bdark:hover:/)
+  })
 })

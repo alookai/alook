@@ -4,12 +4,24 @@ import {
   type KeyboardFocusGeometryViolationKind,
   type KeyboardFocusPrimer,
 } from "./focus-geometry-audit"
+import {
+  captureThemeParitySnapshot,
+  compareThemeParitySnapshots,
+  installThemeParityTransitionFreeze,
+  type ThemeParityViolation,
+  type ThemeParityViolationKind,
+} from "./theme-parity-audit"
 
 export {
   checkKeyboardFocusGeometry,
   type KeyboardFocusGeometryViolation,
   type KeyboardFocusGeometryViolationKind,
   type KeyboardFocusPrimer,
+  captureThemeParitySnapshot,
+  compareThemeParitySnapshots,
+  installThemeParityTransitionFreeze,
+  type ThemeParityViolation,
+  type ThemeParityViolationKind,
 }
 
 export type VirtualRowOverlapViolation = {
@@ -102,6 +114,7 @@ export type ThemeParityResult = {
   darkHorizontalOverflows: HorizontalOverflowViolation[]
   darkLucideIconBorderRadiusViolations: LucideIconBorderRadiusViolation[]
   darkKeyboardFocusViolations: KeyboardFocusGeometryViolation[]
+  parityViolations: ThemeParityViolation[]
 }
 
 export type UniversalStoryAuditReport = {
@@ -837,6 +850,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
     darkHorizontalOverflows: [],
     darkLucideIconBorderRadiusViolations: [],
     darkKeyboardFocusViolations: [],
+    parityViolations: [],
   }
 
   if (!options.skipThemeParity) {
@@ -850,10 +864,25 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       themeParity.missingLightTokens = readMissingThemeTokens(surface)
       themeParity.lightTokensResolved = themeParity.missingLightTokens.length === 0
 
-      docEl.classList.add("dark")
-      docEl.setAttribute("data-theme-mode", "dark")
-      docEl.setAttribute("data-tn-mode", "dark")
-      await waitAnimationFrames(2)
+      let lightParitySnapshot: ReturnType<typeof captureThemeParitySnapshot> | null = null
+      let darkParitySnapshot: ReturnType<typeof captureThemeParitySnapshot> | null = null
+      let initialParityViolations: ThemeParityViolation[] = []
+
+      const releaseFreeze = installThemeParityTransitionFreeze()
+      try {
+        await waitAnimationFrames(1)
+        lightParitySnapshot = captureThemeParitySnapshot(root, surface)
+
+        docEl.classList.add("dark")
+        docEl.setAttribute("data-theme-mode", "dark")
+        docEl.setAttribute("data-tn-mode", "dark")
+        await waitAnimationFrames(2)
+
+        darkParitySnapshot = captureThemeParitySnapshot(root, surface)
+        initialParityViolations = compareThemeParitySnapshots(lightParitySnapshot, darkParitySnapshot)
+      } finally {
+        releaseFreeze()
+      }
 
       themeParity.missingDarkTokens = readMissingThemeTokens(surface)
       themeParity.darkTokensResolved = themeParity.missingDarkTokens.length === 0
@@ -874,12 +903,31 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
         if (darkOverflow) themeParity.darkHorizontalOverflows.push(darkOverflow)
       }
 
-      docEl.classList.remove("dark")
-      if (prevThemeMode === null) docEl.removeAttribute("data-theme-mode")
-      else docEl.setAttribute("data-theme-mode", prevThemeMode)
-      if (prevTnMode === null) docEl.removeAttribute("data-tn-mode")
-      else docEl.setAttribute("data-tn-mode", prevTnMode)
-      await waitAnimationFrames(1)
+      const needsReversibilityCheck = initialParityViolations.some(
+        (v) => v.kind === "layout-size" || v.kind === "opacity",
+      )
+      const releaseRestoreFreeze = needsReversibilityCheck ? installThemeParityTransitionFreeze() : null
+      try {
+        docEl.classList.remove("dark")
+        if (prevThemeMode === null) docEl.removeAttribute("data-theme-mode")
+        else docEl.setAttribute("data-theme-mode", prevThemeMode)
+        if (prevTnMode === null) docEl.removeAttribute("data-tn-mode")
+        else docEl.setAttribute("data-tn-mode", prevTnMode)
+        await waitAnimationFrames(needsReversibilityCheck ? 2 : 1)
+
+        if (needsReversibilityCheck && lightParitySnapshot && darkParitySnapshot) {
+          const lightAfterRestore = captureThemeParitySnapshot(root, surface)
+          themeParity.parityViolations = compareThemeParitySnapshots(
+            lightParitySnapshot,
+            darkParitySnapshot,
+            lightAfterRestore,
+          )
+        } else {
+          themeParity.parityViolations = initialParityViolations
+        }
+      } finally {
+        releaseRestoreFreeze?.()
+      }
     } else {
       themeParity.missingDarkTokens = readMissingThemeTokens(surface)
       themeParity.darkTokensResolved = themeParity.missingDarkTokens.length === 0

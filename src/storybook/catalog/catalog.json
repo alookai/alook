@@ -3483,6 +3483,10 @@
         {
           "story": "web-business-product-compositions--channels-messages-and-composer",
           "region": "Machines and dialogs: online/offline machine cards"
+        },
+        {
+          "story": "web-business-machines-cli-updates--machine-runtime-error",
+          "region": "MachineCard runtime error banner with semantic destructive Copy fix prompt button"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -3755,6 +3759,10 @@
         {
           "story": "web-business-conversation-surfaces--text-channel",
           "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
+        },
+        {
+          "story": "web-business-composer-accessory-rail--new-jump-and-scroll-controls",
+          "region": "Deterministic ComposerAccessoryRail with Jump to New semantic pill and scroll control"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -11402,6 +11410,12 @@
       "source": "src/storybook/stories/business/channel-following-bots.stories.tsx"
     },
     {
+      "id": "web-business-composer-accessory-rail--new-jump-and-scroll-controls",
+      "title": "Web/Business/Composer accessory rail",
+      "name": "New Jump And Scroll Controls",
+      "source": "src/storybook/stories/business/composer-accessory-rail.stories.tsx"
+    },
+    {
       "id": "web-business-composer-attachments--pending-image-thumbnails",
       "title": "Web/Business/Composer attachments",
       "name": "Pending Image Thumbnails",
@@ -11885,6 +11899,12 @@
       "id": "web-business-machines-cli-updates--machines-mobile-dark",
       "title": "Web/Business/Machines CLI updates",
       "name": "Machines Mobile Dark",
+      "source": "src/storybook/stories/business/machines-cli-update.stories.tsx"
+    },
+    {
+      "id": "web-business-machines-cli-updates--machine-runtime-error",
+      "title": "Web/Business/Machines CLI updates",
+      "name": "Machine Runtime Error",
       "source": "src/storybook/stories/business/machines-cli-update.stories.tsx"
     },
     {
