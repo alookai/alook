@@ -475,50 +475,72 @@ function isLiteralNullReg(bytecode, programStart, beforeOffset, register) {
   return false
 }
 
-function isBypassedInLoop(bytecode, bodyStart, opOffset, stepAddr, ranges) {
-  const opAddr = bytecode[opOffset].addr
-  const bypasses = target => target > opAddr && target < stepAddr
+function hasForwardJumpInLoop(bytecode, bodyStart, opOffset, matches, ranges) {
   for (let i = bodyStart; i < opOffset; i++) {
     if (insideNestedSubroutine(i, bodyStart - 1, opOffset, ranges)) continue
     const prev = bytecode[i]
     if (prev.opcode === 'Gosub') continue
     if (COMPARISON_BRANCH_OPCODES.has(prev.opcode) && (prev.p5 & SQLITE_STOREP2_FLAG) !== 0) continue
     if (prev.opcode === 'Jump') {
-      if (bypasses(prev.p1) || bypasses(prev.p2) || bypasses(prev.p3)) return true
+      if (matches(prev.addr, prev.p1) || matches(prev.addr, prev.p2) || matches(prev.addr, prev.p3)) return true
       continue
     }
-    if (controlTransferOpcodes.has(prev.opcode) && prev.p2 > 0 && bypasses(prev.p2)) {
+    if (controlTransferOpcodes.has(prev.opcode) && prev.p2 > 0 && matches(prev.addr, prev.p2)) {
       return true
     }
   }
   return false
 }
 
-function updateInvariantRegs(op, invariantRegs) {
-  if (INVARIANT_LITERAL_OPCODES.has(op.opcode)) {
-    if (op.opcode === 'Null') {
-      for (let reg = op.p2; reg <= Math.max(op.p2, op.p3); reg++) invariantRegs.add(reg)
-    } else {
-      invariantRegs.add(op.p2)
-    }
-    return
-  }
+function isBypassedInLoop(bytecode, bodyStart, opOffset, stepAddr, ranges) {
+  const opAddr = bytecode[opOffset].addr
+  return hasForwardJumpInLoop(bytecode, bodyStart, opOffset, (_prevAddr, target) => target > opAddr && target < stepAddr, ranges)
+}
+
+function isDefBypassedInLoop(bytecode, bodyStart, opOffset, defAddr, ranges) {
+  if (defAddr < 0) return false
+  const opAddr = bytecode[opOffset].addr
+  return hasForwardJumpInLoop(bytecode, bodyStart, opOffset, (prevAddr, target) => prevAddr < defAddr && target > defAddr && target <= opAddr, ranges)
+}
+
+function copyOrMoveRegDefMap(op, regMap, targetDefAddr, isSourceValid) {
   if (op.opcode === 'Copy' || op.opcode === 'SCopy' || op.opcode === 'IntCopy') {
     const count = op.opcode === 'Copy' ? (op.p3 ?? 0) + 1 : 1
+    const snapshot = Array.from({ length: count }, (_, slot) => {
+      const srcDef = regMap.get(op.p1 + slot)
+      return srcDef !== undefined && isSourceValid(srcDef) ? (targetDefAddr >= 0 ? targetDefAddr : srcDef) : undefined
+    })
     for (let slot = 0; slot < count; slot++) {
-      if (invariantRegs.has(op.p1 + slot)) invariantRegs.add(op.p2 + slot)
-      else invariantRegs.delete(op.p2 + slot)
+      if (snapshot[slot] !== undefined) regMap.set(op.p2 + slot, snapshot[slot])
+      else regMap.delete(op.p2 + slot)
     }
-    return
+    return true
   }
   if (op.opcode === 'Move') {
+    const snapshot = Array.from({ length: op.p3 }, (_, slot) => {
+      const srcDef = regMap.get(op.p1 + slot)
+      return srcDef !== undefined && isSourceValid(srcDef) ? (targetDefAddr >= 0 ? targetDefAddr : srcDef) : undefined
+    })
+    for (let slot = 0; slot < op.p3; slot++) regMap.delete(op.p1 + slot)
     for (let slot = 0; slot < op.p3; slot++) {
-      if (invariantRegs.has(op.p1 + slot)) invariantRegs.add(op.p2 + slot)
-      else invariantRegs.delete(op.p2 + slot)
-      invariantRegs.delete(op.p1 + slot)
+      if (snapshot[slot] !== undefined) regMap.set(op.p2 + slot, snapshot[slot])
+      else regMap.delete(op.p2 + slot)
+    }
+    return true
+  }
+  return false
+}
+
+function updateInvariantRegs(op, invariantRegs, defAddr, isSourceValid = () => true) {
+  if (INVARIANT_LITERAL_OPCODES.has(op.opcode)) {
+    if (op.opcode === 'Null') {
+      for (let reg = op.p2; reg <= Math.max(op.p2, op.p3); reg++) invariantRegs.set(reg, defAddr)
+    } else {
+      invariantRegs.set(op.p2, defAddr)
     }
     return
   }
+  if (copyOrMoveRegDefMap(op, invariantRegs, defAddr, isSourceValid)) return
   if (op.opcode === 'Affinity' || op.opcode === 'RealAffinity' || op.opcode === 'MustBeInt') return
   for (const reg of writtenRegisters(op)) invariantRegs.delete(reg)
 }
@@ -555,25 +577,26 @@ function findRedundantRangeFilterColumn(bytecode, loop, indexColumns, ranges) {
   }
   if (!hasLowerBound && !hasUpperBound) return null
 
-  const invariantRegs = new Set()
+  const invariantRegs = new Map()
   const initTarget = bytecode[programStart]?.opcode === 'Init' ? bytecode[programStart].p2 : -1
   const epilogueStart = initTarget > 0
     ? bytecode.findIndex((row, idx) => idx > programStart && idx < programEnd && row.addr === initTarget)
     : -1
   if (epilogueStart > 0) {
-    for (let i = epilogueStart; i < programEnd; i++) updateInvariantRegs(bytecode[i], invariantRegs)
+    for (let i = epilogueStart; i < programEnd; i++) updateInvariantRegs(bytecode[i], invariantRegs, -1)
   }
-  for (let i = programStart; i < bodyStart; i++) updateInvariantRegs(bytecode[i], invariantRegs)
+  for (let i = programStart; i < bodyStart; i++) updateInvariantRegs(bytecode[i], invariantRegs, -1)
 
   const stepAddr = bytecode[loop.stepOffset].addr
-  const rangeColRegs = new Set()
+  const rangeColRegs = new Map()
   for (let i = bodyStart; i < loop.stepOffset; i++) {
     if (insideNestedSubroutine(i, loop.offset, loop.stepOffset, ranges)) continue
     const op = bytecode[i]
+    const isSourceValid = srcDef => !isDefBypassedInLoop(bytecode, bodyStart, i, srcDef, ranges)
     if (op.opcode === 'Column') {
       const isRangeIndexCol = op.p1 === loop.cursor && op.p2 === rangeColIdx
       const isRangeTableCol = loop.companionTableCursor !== undefined && op.p1 === loop.companionTableCursor && rangeCol.cid >= 0 && op.p2 === rangeCol.cid
-      if (isRangeIndexCol || isRangeTableCol) rangeColRegs.add(op.p3)
+      if (isRangeIndexCol || isRangeTableCol) rangeColRegs.set(op.p3, op.addr)
       else rangeColRegs.delete(op.p3)
       invariantRegs.delete(op.p3)
       continue
@@ -582,41 +605,38 @@ function findRedundantRangeFilterColumn(bytecode, loop, indexColumns, ranges) {
       rangeColRegs.delete(op.p1)
       continue
     }
-    if (op.opcode === 'Copy' || op.opcode === 'SCopy' || op.opcode === 'IntCopy') {
-      const count = op.opcode === 'Copy' ? (op.p3 ?? 0) + 1 : 1
-      for (let slot = 0; slot < count; slot++) {
-        if (rangeColRegs.has(op.p1 + slot)) rangeColRegs.add(op.p2 + slot)
-        else rangeColRegs.delete(op.p2 + slot)
-      }
-      updateInvariantRegs(op, invariantRegs)
-      continue
-    }
-    if (op.opcode === 'Move') {
-      for (let slot = 0; slot < op.p3; slot++) {
-        if (rangeColRegs.has(op.p1 + slot)) rangeColRegs.add(op.p2 + slot)
-        else rangeColRegs.delete(op.p2 + slot)
-        rangeColRegs.delete(op.p1 + slot)
-      }
-      updateInvariantRegs(op, invariantRegs)
+    if (copyOrMoveRegDefMap(op, rangeColRegs, op.addr, isSourceValid)) {
+      updateInvariantRegs(op, invariantRegs, op.addr, isSourceValid)
       continue
     }
     if (op.opcode === 'Affinity' || op.opcode === 'RealAffinity' || op.opcode === 'MustBeInt') continue
     if (['Lt', 'Le', 'Gt', 'Ge'].includes(op.opcode) && (op.p5 & SQLITE_STOREP2_FLAG) === 0 && op.p2 === stepAddr) {
       let isLowerFilter = false
       let isUpperFilter = false
+      let colDefAddr
+      let boundDefAddr
       if (rangeColRegs.has(op.p3) && invariantRegs.has(op.p1)) {
+        colDefAddr = rangeColRegs.get(op.p3)
+        boundDefAddr = invariantRegs.get(op.p1)
         if (op.opcode === 'Lt' || op.opcode === 'Le') isLowerFilter = true
         else isUpperFilter = true
       } else if (rangeColRegs.has(op.p1) && invariantRegs.has(op.p3)) {
+        colDefAddr = rangeColRegs.get(op.p1)
+        boundDefAddr = invariantRegs.get(op.p3)
         if (op.opcode === 'Gt' || op.opcode === 'Ge') isLowerFilter = true
         else isUpperFilter = true
       }
-      if (((isLowerFilter && hasLowerBound) || (isUpperFilter && hasUpperBound)) && !isBypassedInLoop(bytecode, bodyStart, i, stepAddr, ranges)) {
+      if (
+        ((isLowerFilter && hasLowerBound) || (isUpperFilter && hasUpperBound)) &&
+        !isDefBypassedInLoop(bytecode, bodyStart, i, colDefAddr, ranges) &&
+        !isDefBypassedInLoop(bytecode, bodyStart, i, boundDefAddr, ranges) &&
+        !isBypassedInLoop(bytecode, bodyStart, i, stepAddr, ranges)
+      ) {
         return { rangeCol, boundColumns: indexColumns.slice(0, maxCols).map(col => col.name) }
       }
     }
     for (const reg of writtenRegisters(op)) rangeColRegs.delete(reg)
-    updateInvariantRegs(op, invariantRegs)
+    updateInvariantRegs(op, invariantRegs, op.addr, isSourceValid)
   }
   return null
 }
