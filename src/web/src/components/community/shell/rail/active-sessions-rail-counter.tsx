@@ -2,10 +2,7 @@
 
 import { Suspense } from "react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import {
-  useActiveSessions,
-  useActiveSessionsMeterInteraction,
-} from "@/hooks/community/use-active-sessions"
+import { useActiveSessions, useActiveSessionsMeterInteraction } from "@/hooks/community/use-active-sessions"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -23,70 +20,44 @@ const LazyPopoverBody = createPreloadableLazy(() =>
   import("./active-sessions-popover-content").then((m) => m.ActiveSessionsPopoverBody),
 )
 
-const DOT_MATRIX_GLYPHS: Readonly<Record<string, readonly string[]>> = {
-  "0": [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
-  "1": [".#.", "##.", ".#.", ".#.", ".#.", ".#.", "###"],
-  "2": [".###.", "#...#", "....#", "..##.", ".#...", "#....", "#####"],
-  "3": [".###.", "#...#", "....#", "..##.", "....#", "#...#", ".###."],
-  "4": ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
-  "5": ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
-  "6": [".###.", "#....", "####.", "#...#", "#...#", "#...#", ".###."],
-  "7": ["#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."],
-  "8": [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
-  "9": [".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."],
-  "+": ["...", "...", ".#.", "###", ".#.", "...", "..."],
+const DOT_GLYPHS: Readonly<Record<string, string>> = {
+  "0": "01110/10001/10001/10001/10001/10001/01110",
+  "1": "010/110/010/010/010/010/111",
+  "2": "01110/10001/00001/00110/01000/10000/11111",
+  "3": "01110/10001/00001/00110/00001/10001/01110",
+  "4": "00010/00110/01010/10010/11111/00010/00010",
+  "5": "11111/10000/11110/00001/00001/10001/01110",
+  "6": "01110/10000/11110/10001/10001/10001/01110",
+  "7": "11111/00001/00010/00100/01000/01000/01000",
+  "8": "01110/10001/10001/01110/10001/10001/01110",
+  "9": "01110/10001/10001/01111/00001/00010/01100",
+  "+": "000/000/010/111/010/000/000",
 }
 
-function DotMatrixNumeral({
-  text,
-  tier,
-}: {
-  text: string
-  tier: ActiveSessionsHeatTier
-}) {
+function DotMatrixNumeral({ text, tier }: { text: string; tier: ActiveSessionsHeatTier }) {
   const isCap = text.length >= 3
-  const isTwoDigit = text.length === 2
-  const pitch = isCap ? 2.25 : isTwoDigit ? 2.75 : 3.25
-  const baseRadius = isCap ? 0.86 : isTwoDigit ? 1.06 : 1.24
-  const radius = tier === "overdrive" ? baseRadius * 1.08 : baseRadius
-  const gapCols = isCap ? 1 : 1.25
-
+  const pitch = isCap ? 2.25 : text.length === 2 ? 2.75 : 3.25
+  const r = (isCap ? 0.86 : text.length === 2 ? 1.06 : 1.24) * (tier === "overdrive" ? 1.08 : 1)
+  const gap = isCap ? 1 : 1.25
   const dots: Array<{ key: string; cx: number; cy: number }> = []
   let colOffset = 0
-  const chars = [...text]
-  for (let i = 0; i < chars.length; i++) {
-    const rows = DOT_MATRIX_GLYPHS[chars[i]!]
+
+  for (const [i, ch] of [...text].entries()) {
+    const rows = DOT_GLYPHS[ch]?.split("/")
     if (!rows) continue
-    for (let r = 0; r < rows.length; r++) {
-      const row = rows[r]!
-      for (let c = 0; c < row.length; c++) {
-        if (row[c] === "#") {
-          dots.push({
-            key: `${i}-${r}-${c}`,
-            cx: (colOffset + c) * pitch + radius,
-            cy: r * pitch + radius,
-          })
-        }
+    rows.forEach((row, ry) => {
+      for (let cx = 0; cx < row.length; cx++) {
+        if (row[cx] === "1") dots.push({ key: `${i}-${ry}-${cx}`, cx: (colOffset + cx) * pitch + r, cy: ry * pitch + r })
       }
-    }
-    colOffset += (rows[0]?.length ?? 0) + (i < chars.length - 1 ? gapCols : 0)
+    })
+    colOffset += (rows[0]?.length ?? 0) + (i < text.length - 1 ? gap : 0)
   }
 
-  const width = (Math.max(1, colOffset) - 1) * pitch + radius * 2
-  const height = 6 * pitch + radius * 2
-
+  const width = (Math.max(1, colOffset) - 1) * pitch + r * 2
+  const height = 6 * pitch + r * 2
   return (
-    <svg
-      data-slot="active-sessions-dot-matrix"
-      width={width}
-      height={height}
-      viewBox={`0 0 ${width} ${height}`}
-      aria-hidden="true"
-      className="block overflow-visible"
-    >
-      {dots.map((dot) => (
-        <circle key={dot.key} cx={dot.cx} cy={dot.cy} r={radius} fill="currentColor" />
-      ))}
+    <svg data-slot="active-sessions-dot-matrix" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true" className="block overflow-visible">
+      {dots.map((d) => <circle key={d.key} cx={d.cx} cy={d.cy} r={r} fill="currentColor" />)}
     </svg>
   )
 }
@@ -100,31 +71,21 @@ export function ActiveSessionsRailCounterView({
 }) {
   const isMobile = useIsMobile()
   const hoverCapable = useHoverCapable()
-  const {
-    open,
-    popping,
-    handlePointerEnter,
-    handlePointerLeave,
-    handleOpenChange,
-  } = useActiveSessionsMeterInteraction({
+  const { open, popping, handlePointerEnter, handlePointerLeave, handleOpenChange } = useActiveSessionsMeterInteraction({
     total: snapshot.total,
     enableHover: hoverCapable && !isMobile,
     initialOpen,
   })
 
   if (snapshot.total <= 0) return null
-
   const displayCount = formatActiveSessionsCount(snapshot.total)
-  const ariaLabel = `${displayCount} running`
+  const preload = () => { void LazyPopoverBody.preload().catch(() => undefined) }
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <div
         className="relative flex w-full justify-center"
-        onPointerEnter={() => {
-          void LazyPopoverBody.preload().catch(() => undefined)
-          handlePointerEnter()
-        }}
+        onPointerEnter={() => { preload(); handlePointerEnter() }}
         onPointerLeave={handlePointerLeave}
       >
         <PopoverTrigger
@@ -136,8 +97,8 @@ export function ActiveSessionsRailCounterView({
               data-heat-tier={snapshot.tier}
               data-pop={popping ? "true" : undefined}
               data-open={open ? "true" : undefined}
-              aria-label={ariaLabel}
-              onFocus={() => { void LazyPopoverBody.preload().catch(() => undefined) }}
+              aria-label={`${displayCount} running`}
+              onFocus={preload}
               className="relative grid size-11 shrink-0 place-items-center rounded-lg border-0 bg-transparent p-0 transition-colors duration-150 hover:bg-sidebar-accent/70 data-[open=true]:bg-sidebar-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:size-10"
             >
               <span
@@ -191,7 +152,5 @@ export function ActiveSessionsRailCounter({
   const registry = useOptionalCommunityDbRegistry()
   const enabled = !isPreview && hydratedClient && Boolean(registry)
   const snapshot = useActiveSessions({ enabled, isWorkThreadsRoute, eagerWorkThreads })
-
-  if (!enabled || snapshot.total <= 0) return null
-  return <ActiveSessionsRailCounterView snapshot={snapshot} />
+  return enabled && snapshot.total > 0 ? <ActiveSessionsRailCounterView snapshot={snapshot} /> : null
 }

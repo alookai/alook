@@ -6401,7 +6401,8 @@
       "source": "src/web/src/components/community/shell/rail/active-sessions-popover-content.tsx",
       "application": "Web",
       "candidates": [
-        "ActiveSessionsPopoverBody"
+        "ActiveSessionsPopoverBody",
+        "SectionHeading"
       ],
       "kind": "composition",
       "examples": [
