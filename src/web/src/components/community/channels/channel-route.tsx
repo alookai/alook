@@ -1,7 +1,7 @@
 "use client"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react"
+import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSearchParams } from "next/navigation"
 import { toastApiError } from "@/lib/api/client"
@@ -28,6 +28,7 @@ import { resolveChannelDisplayName } from "@/lib/community/channels/channel-disp
 import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
 import { useCurrentChannelId, useUiHandlers } from "@/stores/community"
 import { useCurrentUser } from "@/contexts/community/current-user"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import { useChannelRouteModel } from "@/hooks/community/use-channel-route-model"
 import { useForumOpenerHint } from "@/hooks/community/use-forum-opener-hint"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
@@ -300,10 +301,11 @@ function ChannelRouteFrame(target: RouteTarget) {
   const channelRefCandidates = useMemo(() => server?.categories
     .flatMap((category) => category.channels)
     .map((channel) => toChannelRefCandidate(server, channel)) ?? [], [server])
+  const splitRef = useLatestRef(split)
   const enterThread = useCallback((id: string) => {
-    if (split) navigation.push(channelHref(serverParam, id), { scroll: false })
+    if (splitRef.current) navigation.push(channelHref(serverParam, id), { scroll: false })
     else navigation.push(channelHref(serverParam, id))
-  }, [navigation, serverParam, split])
+  }, [navigation, serverParam, splitRef])
   const navigateServerRoot = useCallback(() => {
     uiHandlers.goBackMobile(serverRootHref(serverParam))
   }, [serverParam, uiHandlers])
@@ -311,11 +313,18 @@ function ChannelRouteFrame(target: RouteTarget) {
     uiHandlers.openProfile?.(name, event, discriminator, userId)
   }, [uiHandlers])
   const targetHref = `${channelHref(serverParam, channelId)}${searchParams.size ? `?${searchParams}` : ""}`
+  const returningToRetainedParent = Boolean(
+    primaryInParent && presented && breakpoint === "desktop"
+    && retainedDesktopParent?.viewerId === currentUser.id
+    && retainedDesktopParent.serverId === serverId
+    && retainedDesktopParent.channelId === channelId,
+  )
+  const parentRouteActive = useConversationActivity()
+  const parentActivityActive = preserveMountedParent || returningToRetainedParent ? true : parentRouteActive
   const shareServerMembers = Boolean(
-    server
-    && routeModel.routeLifecycle === "ready"
-    && !resolvingParent
-    && (target.routeCommitted || (target.resume && routeModel.isForum && routeModel.routeHydrated)),
+    server && routeModel.routeLifecycle === "ready" && !resolvingParent
+    && (target.routeCommitted || preserveMountedParent || returningToRetainedParent
+      || (target.resume && routeModel.isForum && routeModel.routeHydrated)),
   )
   const [splitParentRetryNonce, setSplitParentRetryNonce] = useState(0)
   const handleSplitParentChunkRetry = useCallback(() => {
@@ -340,43 +349,37 @@ function ChannelRouteFrame(target: RouteTarget) {
       </Suspense>
     </CommunityChunkErrorBoundary>
   ), [channelRefCandidates, currentUser, enterThread, handleSplitParentChunkRetry, navigateServerRoot, onParentIdentity, openProfile, server, serverId, serverParam, splitParentRetryNonce, uiHandlers])
-  const parentSlot = primaryInParent ? (
+  const mountedParentPane = primaryInParent ? (
     <ChannelTargetPane
       key={JSON.stringify([currentUser.id, serverId, channelId])}
       {...target}
-      split={false}
-      layoutPending={false}
-      resolvingParent={false}
-      onOpenChild={enterThread}
-      splitRole="primary"
+      split={false} layoutPending={false} resolvingParent={false}
+      onOpenChild={enterThread} splitRole="primary"
     />
   ) : preserveMountedParent && parent && retainedDesktopParent ? (
     <ChannelTargetPane
       key={JSON.stringify([currentUser.id, serverId, parent.id])}
       {...target}
-      channelId={parent.id}
-      anchorSeq={null}
-      split={split}
-      layoutPending={layoutPending}
-      resolvingParent={false}
-      onOpenChild={enterThread}
-      splitRole="parent"
-      splitParentHint={parent}
-      splitParentFallback={retainedDesktopParent}
+      channelId={parent.id} anchorSeq={null}
+      split={split} layoutPending={layoutPending} resolvingParent={false}
+      onOpenChild={enterThread} splitRole="parent"
+      splitParentHint={parent} splitParentFallback={retainedDesktopParent}
       onParentIdentity={onParentIdentity}
     />
+  ) : null
+  const parentSlot = mountedParentPane ? (
+    <ConversationActivityContext value={parentActivityActive}>{mountedParentPane}</ConversationActivityContext>
   ) : splitParentChannel ? (
     <DeferredSplitParentMount parent={splitParentChannel} renderParent={renderSplitParent} />
   ) : null
-  const threadSlot = primaryInParent ? null : (
+  const threadSlot = primaryInParent ? null : preserveMountedParent && split && !target.routeCommitted ? (
+    <ConversationResolutionPendingFrame subtype="thread" embedded compactActions />
+  ) : (
     <ChannelTargetPane
       key={JSON.stringify([currentUser.id, serverId, channelId])}
       {...target}
-      split={split}
-      layoutPending={layoutPending}
-      resolvingParent={resolvingParent}
-      onOpenChild={enterThread}
-      splitRole="thread"
+      split={split} layoutPending={layoutPending} resolvingParent={resolvingParent}
+      onOpenChild={enterThread} splitRole="thread"
     />
   )
   return <div data-community-target-href={targetHref} className="flex min-h-0 min-w-0 flex-1 flex-col max-sm:fixed max-sm:inset-0 max-sm:z-20 max-sm:bg-background">
@@ -422,9 +425,7 @@ function QualifiedThreadSurface({ routeLifecycle, serverId, serverParam, ...prop
   return <ThreadChannelSurface {...props} serverId={serverId} serverParam={serverParam} threadOpenerHandoff={threadOpenerHandoff} />
 }
 
-function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, routeCommitted,
-  routeModel, anchorSeq, currentUser, split, layoutPending, resolvingParent, onOpenChild,
-  splitRole = "thread", splitParentHint, splitParentFallback, onParentIdentity }: RouteTarget & {
+type ChannelTargetPaneProps = RouteTarget & {
   split: boolean
   layoutPending: boolean
   resolvingParent: boolean
@@ -433,7 +434,11 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
   splitParentHint?: NavigationChannel
   splitParentFallback?: RetainedDesktopParent
   onParentIdentity?: (parentId: string, confirmed: boolean) => void
-}) {
+}
+
+const ChannelTargetPane = memo(function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, routeCommitted,
+  routeModel, anchorSeq, currentUser, split, layoutPending, resolvingParent, onOpenChild,
+  splitRole = "thread", splitParentHint, splitParentFallback, onParentIdentity }: ChannelTargetPaneProps) {
   const isSplitParent = splitRole === "parent"
   const active = useConversationActivity()
   const presented = useConversationPresentation()
@@ -708,8 +713,9 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
       const splitSubtype = isForum ? "forum" : "text"
       return (
         <PendingSkeletonHost
-          scopeKey={`split-parent:${serverId}:${channelId}:${splitSubtype}`}
+          scopeKey={`${splitSubtype}:${serverId}:${channelId}`}
           hydrated={splitParentCanRead}
+          contentReady={splitParentCanRead}
           pendingFallback={<ConversationResolutionPendingFrame subtype={splitSubtype} embedded />}
         >
           {({ suppressSuspenseFallback, settleOnError, wrapHydrated }) => (
@@ -980,4 +986,11 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
       </ConversationResourceProvider>
     </>
   )
-}
+}, (prev, next) => prev.splitRole === "parent" && next.splitRole === "parent"
+  && prev.serverId === next.serverId && prev.serverParam === next.serverParam
+  && prev.channelId === next.channelId && prev.currentUser === next.currentUser
+  && prev.split === next.split && prev.layoutPending === next.layoutPending
+  && prev.onOpenChild === next.onOpenChild && prev.splitParentHint === next.splitParentHint
+  && prev.splitParentFallback === next.splitParentFallback
+  && prev.onParentIdentity === next.onParentIdentity
+  && prev.routeModel.server === next.routeModel.server)

@@ -74,6 +74,38 @@ type DragState = {
   maxScroll: number
 }
 
+type ScrollAreaGeometrySnapshot = {
+  scrollHeight: number; scrollWidth: number; clientHeight: number; clientWidth: number
+  scrollTop: number; scrollLeft: number; trackHeight: number; trackWidth: number
+}
+type ScrollAreaSyncTask = { read: () => ScrollAreaGeometrySnapshot | null; write: (snapshot: ScrollAreaGeometrySnapshot) => void }
+
+const pendingScrollAreaTasks = new Set<ScrollAreaSyncTask>()
+let scrollAreaBatchScheduled = false
+
+function flushPendingScrollAreaTasks() {
+  scrollAreaBatchScheduled = false
+  const tasks = Array.from(pendingScrollAreaTasks)
+  pendingScrollAreaTasks.clear()
+  const snapshots = tasks.map((task) => task.read())
+  for (let i = 0; i < tasks.length; i += 1) {
+    const snap = snapshots[i]
+    if (snap) tasks[i]!.write(snap)
+  }
+}
+
+function scheduleScrollAreaTask(task: ScrollAreaSyncTask) {
+  pendingScrollAreaTasks.add(task)
+  if (!scrollAreaBatchScheduled) {
+    scrollAreaBatchScheduled = true
+    queueMicrotask(flushPendingScrollAreaTasks)
+  }
+}
+
+function cancelScrollAreaTask(task: ScrollAreaSyncTask) {
+  pendingScrollAreaTasks.delete(task)
+}
+
 export function useScrollAreaController(): ScrollAreaContextValue {
   const viewportRef = React.useRef<HTMLDivElement | null>(null)
   const scrollbarYRef = React.useRef<HTMLDivElement | null>(null)
@@ -82,7 +114,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
   const thumbXRef = React.useRef<HTMLDivElement | null>(null)
   const dragRef = React.useRef<DragState | null>(null)
   const scrollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
-  const scrollFrameRef = React.useRef<number | null>(null)
+  const syncTaskRef = React.useRef<ScrollAreaSyncTask | null>(null)
 
   const [hiddenState, setHiddenState] = React.useState<ScrollAreaHiddenState>({ x: true, y: true })
   const [overflowEdges, setOverflowEdges] = React.useState<ScrollAreaOverflowEdges>({
@@ -101,38 +133,32 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     }
   }, [])
 
-  const clearScrollFrame = React.useCallback(() => {
-    if (scrollFrameRef.current !== null) {
-      window.cancelAnimationFrame(scrollFrameRef.current)
-      scrollFrameRef.current = null
+  React.useEffect(() => () => {
+    clearScrollTimer()
+    if (syncTaskRef.current) {
+      cancelScrollAreaTask(syncTaskRef.current)
+    }
+  }, [clearScrollTimer])
+
+  const readThumbGeometry = React.useCallback((): ScrollAreaGeometrySnapshot | null => {
+    const viewport = viewportRef.current
+    if (!viewport) return null
+    const { scrollHeight, scrollWidth } = viewport
+    if (scrollHeight === 0 || scrollWidth === 0) return null
+    const { clientHeight, clientWidth, scrollTop, scrollLeft } = viewport
+    return {
+      scrollHeight, scrollWidth, clientHeight, clientWidth, scrollTop, scrollLeft,
+      trackHeight: scrollbarYRef.current ? (scrollbarYRef.current.offsetHeight || clientHeight) : 0,
+      trackWidth: scrollbarXRef.current ? (scrollbarXRef.current.offsetWidth || clientWidth) : 0,
     }
   }, [])
 
-  React.useEffect(() => () => {
-    clearScrollTimer()
-    clearScrollFrame()
-  }, [clearScrollFrame, clearScrollTimer])
-
-  const computeThumbPosition = React.useCallback(() => {
-    const viewport = viewportRef.current
-    if (!viewport) return
-
+  const applyThumbGeometry = React.useCallback((snap: ScrollAreaGeometrySnapshot) => {
+    const { scrollHeight, scrollWidth, clientHeight, clientWidth, scrollTop, scrollLeft, trackHeight, trackWidth } = snap
     const scrollbarY = scrollbarYRef.current
     const thumbY = thumbYRef.current
     const scrollbarX = scrollbarXRef.current
     const thumbX = thumbXRef.current
-
-    const scrollHeight = viewport.scrollHeight
-    const scrollWidth = viewport.scrollWidth
-    const clientHeight = viewport.clientHeight
-    const clientWidth = viewport.clientWidth
-    const scrollTop = viewport.scrollTop
-    const scrollLeft = viewport.scrollLeft
-
-    if (scrollHeight === 0 || scrollWidth === 0) return
-
-    const trackHeight = scrollbarY ? (scrollbarY.offsetHeight || clientHeight) : 0
-    const trackWidth = scrollbarX ? (scrollbarX.offsetWidth || clientWidth) : 0
 
     const hiddenY = clientHeight >= scrollHeight - OVERFLOW_EPSILON_PX
     const hiddenX = clientWidth >= scrollWidth - OVERFLOW_EPSILON_PX
@@ -185,22 +211,33 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     ))
   }, [])
 
+  const syncThumbPositionNow = React.useCallback(() => {
+    const snap = readThumbGeometry()
+    if (snap) applyThumbGeometry(snap)
+  }, [applyThumbGeometry, readThumbGeometry])
+
+  const computeThumbPosition = React.useCallback(() => {
+    if (typeof ResizeObserver === "undefined") {
+      syncThumbPositionNow()
+      return
+    }
+    let task = syncTaskRef.current
+    if (!task) {
+      task = { read: readThumbGeometry, write: applyThumbGeometry }
+      syncTaskRef.current = task
+    }
+    scheduleScrollAreaTask(task)
+  }, [applyThumbGeometry, readThumbGeometry, syncThumbPositionNow])
+
   React.useEffect(() => {
     if (hiddenState.x && hiddenState.y) return
     if (typeof ResizeObserver === "undefined") {
-      queueMicrotask(computeThumbPosition)
+      queueMicrotask(syncThumbPositionNow)
     }
-  }, [computeThumbPosition, hiddenState.x, hiddenState.y])
+  }, [hiddenState.x, hiddenState.y, syncThumbPositionNow])
 
   const onViewportScroll = React.useCallback(() => {
-    if (typeof ResizeObserver === "undefined") {
-      computeThumbPosition()
-    } else if (scrollFrameRef.current === null) {
-      scrollFrameRef.current = window.requestAnimationFrame(() => {
-        scrollFrameRef.current = null
-        computeThumbPosition()
-      })
-    }
+    computeThumbPosition()
     setScrolling(true)
     clearScrollTimer()
     scrollTimerRef.current = setTimeout(() => {
@@ -263,9 +300,9 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       } else {
         viewport.scrollLeft = nextScroll
       }
-      computeThumbPosition()
+      syncThumbPositionNow()
     },
-    [computeThumbPosition],
+    [syncThumbPositionNow],
   )
 
   const onThumbPointerUp = React.useCallback(
@@ -309,9 +346,9 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       } else {
         viewport.scrollLeft = ratio * maxScroll
       }
-      computeThumbPosition()
+      syncThumbPositionNow()
     },
-    [computeThumbPosition],
+    [syncThumbPositionNow],
   )
 
   return React.useMemo(

@@ -8,8 +8,9 @@ import { Plus } from "@/components/icons/lucide"
 import type { useMachines } from "@/hooks/community/use-machines"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
-  measureCommunityVirtualizerElement,
+  measureCommunityVirtualizerElementFromResizeObserver,
   observeCommunityVirtualizerRect,
+  useDeferredVirtualizerScrollElement,
   useVirtualizerOrderMeasure,
 } from "@/hooks/community/virtualizer-react-options"
 import { useWorkSidebarDragZoneVisibility } from "@/hooks/community/use-work-threads-dnd"
@@ -172,18 +173,20 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
     [draggedIndex],
   )
 
+  const getScrollElement = useDeferredVirtualizerScrollElement(props.scrollViewportRef)
+
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer({
     ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
     enabled: flatItems.length > 0,
     count: flatItems.length,
-    getScrollElement: () => props.scrollViewportRef.current,
+    getScrollElement,
     getItemKey,
     estimateSize,
     rangeExtractor,
     overscan: 6,
     initialRect: { width: 240, height: 600 },
-    measureElement: measureCommunityVirtualizerElement,
+    measureElement: measureCommunityVirtualizerElementFromResizeObserver,
     observeElementRect: observeCommunityVirtualizerRect,
   })
   useVirtualizerOrderMeasure(virtualizer, orderKey)

@@ -3,6 +3,7 @@ import type { Virtualizer } from "@tanstack/react-virtual"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElement,
+  measureCommunityVirtualizerElementFromResizeObserver,
   measureCommunityVirtualizerElementWithStatus,
   observeCommunityVirtualizerRect,
 } from "./virtualizer-react-options"
@@ -68,6 +69,32 @@ describe("measureCommunityVirtualizerElementWithStatus", () => {
       size: 212,
       measured: true,
     })
+  })
+
+  it("avoids synchronous offsetHeight reads in measureCommunityVirtualizerElementFromResizeObserver when ResizeObserver exists", () => {
+    const originalRo = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class {} as unknown as typeof ResizeObserver
+    try {
+      let offsetHeightReads = 0
+      const el = {
+        get offsetHeight() {
+          offsetHeightReads += 1
+          return 184
+        },
+        offsetWidth: 320,
+        getAttribute: (name: string) => (name === "data-index" ? "0" : null),
+      } as unknown as HTMLElement
+
+      const entry = {
+        borderBoxSize: [{ inlineSize: 320, blockSize: 64.4 }],
+      } as unknown as ResizeObserverEntry
+      expect(measureCommunityVirtualizerElementFromResizeObserver(el, entry, makeInstance(40))).toBe(64)
+      expect(measureCommunityVirtualizerElementFromResizeObserver(el, undefined, makeInstance(40, 52))).toBe(52)
+      expect(measureCommunityVirtualizerElementFromResizeObserver(el, undefined, makeInstance(40))).toBe(40)
+      expect(offsetHeightReads).toBe(0)
+    } finally {
+      globalThis.ResizeObserver = originalRo
+    }
   })
 })
 

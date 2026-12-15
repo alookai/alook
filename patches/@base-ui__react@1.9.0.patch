@@ -74,6 +74,68 @@ index 014516e7ea01c271ee3c8806d79a5b89b03bd2eb..256c75dde42b05b7a16be5c980aacd75
        ref: forwardedRef,
        ...portalProps,
        children: [mounted && modal === true && /*#__PURE__*/_jsx(InternalBackdrop, {
+diff --git a/drawer/popup/DrawerPopup.js b/drawer/popup/DrawerPopup.js
+index 7e0247ed635a933b5e795ddbd7045452a46dfa1c..a39800769eeb42c432ed4e403174187f44d97ab3 100644
+--- a/drawer/popup/DrawerPopup.js
++++ b/drawer/popup/DrawerPopup.js
+@@ -179,12 +179,14 @@ const DrawerPopup = exports.DrawerPopup = /*#__PURE__*/React.forwardRef(function
+       (0, _error.error)(`${message}${ownerStackMessage}`);
+     }, [swipe]);
+   }
+-  const measureHeight = (0, _useStableCallback.useStableCallback)(() => {
++  const measureHeight = (0, _useStableCallback.useStableCallback)(entries => {
+     const popupElement = popupRef.current;
+     if (!popupElement) {
+       return;
+     }
+-    const offsetHeight = popupElement.offsetHeight;
++    const entry = Array.isArray(entries) ? entries[0] : undefined;
++    const borderBox = entry?.borderBoxSize ? (Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize) : undefined;
++    const offsetHeight = borderBox ? Math.round(borderBox.blockSize) : popupElement.offsetHeight;
+ 
+     // Only skip while the element is still actually stretched beyond its last measured height.
+     if (popupHeightRef.current > 0 && frontmostHeight > popupHeightRef.current && offsetHeight > popupHeightRef.current) {
+@@ -217,8 +219,8 @@ const DrawerPopup = exports.DrawerPopup = /*#__PURE__*/React.forwardRef(function
+       return undefined;
+     }
+     removeCSSVariableInheritance();
+-    measureHeight();
+     if (typeof ResizeObserver !== 'function') {
++      measureHeight();
+       return undefined;
+     }
+     const resizeObserver = new ResizeObserver(measureHeight);
+diff --git a/drawer/popup/DrawerPopup.mjs b/drawer/popup/DrawerPopup.mjs
+index 388efbb32bd6257a1767b3588e05a3a1acd45fa4..3a93884aebea722dc2bcd05a9d5fd054ce7a25c2 100644
+--- a/drawer/popup/DrawerPopup.mjs
++++ b/drawer/popup/DrawerPopup.mjs
+@@ -174,12 +174,14 @@ export const DrawerPopup = /*#__PURE__*/React.forwardRef(function DrawerPopup(co
+       error(`${message}${ownerStackMessage}`);
+     }, [swipe]);
+   }
+-  const measureHeight = useStableCallback(() => {
++  const measureHeight = useStableCallback(entries => {
+     const popupElement = popupRef.current;
+     if (!popupElement) {
+       return;
+     }
+-    const offsetHeight = popupElement.offsetHeight;
++    const entry = Array.isArray(entries) ? entries[0] : undefined;
++    const borderBox = entry?.borderBoxSize ? (Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize) : undefined;
++    const offsetHeight = borderBox ? Math.round(borderBox.blockSize) : popupElement.offsetHeight;
+ 
+     // Only skip while the element is still actually stretched beyond its last measured height.
+     if (popupHeightRef.current > 0 && frontmostHeight > popupHeightRef.current && offsetHeight > popupHeightRef.current) {
+@@ -212,8 +214,8 @@ export const DrawerPopup = /*#__PURE__*/React.forwardRef(function DrawerPopup(co
+       return undefined;
+     }
+     removeCSSVariableInheritance();
+-    measureHeight();
+     if (typeof ResizeObserver !== 'function') {
++      measureHeight();
+       return undefined;
+     }
+     const resizeObserver = new ResizeObserver(measureHeight);
 diff --git a/drawer/portal/DrawerPortal.d.mts b/drawer/portal/DrawerPortal.d.mts
 index a0b67c78622dbbcf5ac27d9e83a0cf82a8ddf95d..653a7c74f510614d2815596e486e574a84367cab 100644
 --- a/drawer/portal/DrawerPortal.d.mts

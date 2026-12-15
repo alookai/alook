@@ -393,7 +393,7 @@ export function ThreadChannelSurface({
                 replyingTo={controller.replyTo ?? undefined}
                 onCancelReply={() => controller.setReplyTo(null)}
                 autoFocus={breakpoint === "desktop"}
-                deferEditorMount={breakpoint === "mobile"}
+                deferEditorMount={breakpoint === "mobile" || Boolean(splitActions)}
                 draftKey={`${serverId ?? "dm"}/${channelId}`}
               />
           ) : (
