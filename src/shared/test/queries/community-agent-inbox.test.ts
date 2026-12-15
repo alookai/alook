@@ -575,12 +575,14 @@ describe("listUnreadMessagesForAgent", () => {
   //  4. `listReadableDmAndGroupAnchorChannelsForUser` → DM/group_dm access channels
   //  5. `loadUserNotificationSettingLookup` → preloaded notification settings
   //  6. `loadUserNotificationSettingLookup` → server default notification levels
-  //  7. `filterChannelIdsWithPotentialUnread` → non-thread unread candidate IDs
-  //  8. `listParticipatingUnreadCandidateThreads` → participating unread thread metadata
-  //  9. The messages SQL itself
+  //  7. `loadUserNotificationSettingLookup` → channel default notification levels
+  //  8. `filterChannelIdsWithPotentialUnread` → non-thread unread candidate IDs
+  //  9. `listParticipatingUnreadCandidateThreads` → participating unread thread metadata
+  // 10. The messages SQL itself
   it("strips the internal lastReadSeq column before returning rows", async () => {
     const db = createSequentialDb([
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
       [],
       [],
       [],
@@ -603,6 +605,7 @@ describe("listUnreadMessagesForAgent", () => {
       [],
       [],
       [],
+      [],
       [{ channelId: "ch_1" }],
       [],
       [],
@@ -617,6 +620,7 @@ describe("listUnreadMessagesForAgent", () => {
   it("joins read-state + channel + channel-member + server-member on the messages SQL (visibility & participation are pre-narrowed)", async () => {
     const db = createSequentialDb([
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
       [],
       [],
       [],
@@ -649,6 +653,7 @@ describe("listUnreadMessagesForAgent", () => {
       [],
       [],
       [],
+      [],
       [{ channelId: "ch_a" }],
       [], // bot is not a participant of any thread
       [{ ...rawMsg({ id: "m_a", channelId: "ch_a" }), lastReadSeq: 0 }],
@@ -667,19 +672,21 @@ describe("listUnreadMessagesForAgent", () => {
       [{ id: "thread_visible_unnotified", type: "thread", serverId: "srv_1", parentChannelId: "ch_parent" }],
       [], // preloaded notification settings
       [], // server default notification levels
+      [], // channel default notification levels
       [], // listParticipatingThreadIds: not participating → returns early without querying messages
     ]);
     await expect(agentInbox.listUnreadMessagesForAgent(unreadDb, "bot_1", {
       max: 50,
       visibleChannelIds,
     })).resolves.toEqual([]);
-    // 1 channel metadata + 1 jsonTextSet subquery + 2 settings/defaults + 1 participant check = 5 select calls, 0 message queries
-    expect(unreadDb.select).toHaveBeenCalledTimes(5);
+    // 1 channel metadata + 1 jsonTextSet subquery + 3 settings/defaults + 1 participant check = 6 select calls, 0 message queries
+    expect(unreadDb.select).toHaveBeenCalledTimes(6);
   });
 
   it("keeps thread channels when the bot IS a participant", async () => {
     const db = createSequentialDb([
       [{ id: "ch_a", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
       [],
       [],
       [],
@@ -701,6 +708,7 @@ describe("listUnreadMessagesForAgent", () => {
       [],
       [],
       [],
+      [],
     ]);
     const result = await agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 50 });
     expect(result).toEqual([]);
@@ -711,6 +719,7 @@ describe("getLatestUnreadMessageForAgent", () => {
   it("returns null when there's no unread anywhere", async () => {
     const db = createSequentialDb([
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
       [],
       [],
       [],
@@ -732,6 +741,7 @@ describe("getLatestUnreadMessageForAgent", () => {
       [],
       [],
       [],
+      [],
       [{ channelId: "ch_1" }],
       [],
       [{ id: "m_latest", createdAt: "2026-07-01T00:00:00.000Z" }],
@@ -743,6 +753,7 @@ describe("getLatestUnreadMessageForAgent", () => {
   it("excludes thread channels the bot isn't a participant of from the messages SQL entirely", async () => {
     const db = createSequentialDb([
       [{ id: "ch_text", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
       [],
       [],
       [],
@@ -764,6 +775,7 @@ describe("getLatestUnreadMessageForAgent", () => {
       [],
       [],
       [],
+      [],
       [{ channelId: "ch_1" }],
       [],
       [],
@@ -779,6 +791,7 @@ describe("getLatestUnreadMessageForAgent", () => {
   it("joins read-state + channel + channel-member + server-member on the messages SQL (visibility & participation are pre-narrowed)", async () => {
     const db = createSequentialDb([
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
       [],
       [],
       [],
@@ -888,6 +901,7 @@ describe("getInboxSnapshotForAgent", () => {
       [],
       [],
       [],
+      [],
       [{ channelId: "ch_1" }],
       [],
       [],
@@ -905,7 +919,7 @@ describe("getInboxSnapshotForAgent", () => {
         id: `sender_${i}`, name: `Sender${i}`, discriminator: String(i).padStart(4, "0"),
       },
     }));
-    const db = createSequentialDb([channelTypes, [], [], [], joined]);
+    const db = createSequentialDb([channelTypes, [], [], [], [], joined]);
     const out = await agentInbox.getInboxSnapshotForAgent(db, "bot_1", {
       accessVisibleChannelIds: channelTypes.map(({ id }) => id),
     });
@@ -926,6 +940,7 @@ describe("getInboxSnapshotForAgent", () => {
       ],
       [], // preloaded notification settings
       [], // server default notification levels
+      [], // channel default notification levels
       [], // grouped subquery slot
       [
         { channelId: "ch_1", pendingCount: 3, firstPendingSeq: 5, latestSeq: 7,
@@ -953,6 +968,7 @@ describe("getInboxSnapshotForAgent", () => {
       [],
       [],
       [],
+      [],
       [], // no non-thread candidates
       [], // no participating thread candidates
     ]);
@@ -963,6 +979,7 @@ describe("getInboxSnapshotForAgent", () => {
   it("joins read-state + channel + channel-member + server-member on the aggregation SQL (visibility & participation are pre-narrowed)", async () => {
     const db = createSequentialDb([
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
       [],
       [],
       [],
@@ -1164,6 +1181,7 @@ describe("hasDeliverableUnreadForAgentScope", () => {
       [{ id: "c1", type: "text", serverId: "srv_1", parentChannelId: null }],
       [], // preloaded notification settings
       [], // server default notification levels
+      [], // channel default notification levels
       [{ seq: 7 }],
     ]);
     const result = await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "c1", 3);
@@ -1175,6 +1193,7 @@ describe("hasDeliverableUnreadForAgentScope", () => {
       [{ id: "c1", type: "text", serverId: "srv_1", parentChannelId: null }],
       [], // preloaded notification settings
       [], // server default notification levels
+      [], // channel default notification levels
       [],
     ]);
     const result = await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "c1", 0);
@@ -1186,11 +1205,12 @@ describe("hasDeliverableUnreadForAgentScope", () => {
       [{ id: "c1", type: "text", serverId: "srv_1", parentChannelId: null }],
       [], // preloaded notification settings
       [], // server default notification levels
+      [], // channel default notification levels
       [],
     ]);
     await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "c1", 0);
-    // The existence scan is the 4th select (metadata, settings, server defaults, scan).
-    const chainResult = db.select.mock.results[3]!.value;
+    // The existence scan is the 5th select (metadata, settings, server defaults, channel defaults, scan).
+    const chainResult = db.select.mock.results[4]!.value;
     expect(chainResult.limit).toHaveBeenCalledWith(1);
   });
 
@@ -1199,11 +1219,12 @@ describe("hasDeliverableUnreadForAgentScope", () => {
       [{ id: "thread_x", type: "thread", serverId: "srv_1", parentChannelId: "c1" }],
       [], // preloaded notification settings
       [], // server default notification levels
+      [], // channel default notification levels
       [], // listParticipatingThreadIds returns [] (not a participant)
     ]);
     const result = await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "thread_x", 0);
     expect(result).toBe(false);
-    expect(db.select).toHaveBeenCalledTimes(4);
+    expect(db.select).toHaveBeenCalledTimes(5);
   });
 
   it("returns true for a participated thread with a deliverable message (mention isn't dropped)", async () => {
@@ -1211,12 +1232,13 @@ describe("hasDeliverableUnreadForAgentScope", () => {
       [{ id: "thread_x", type: "thread", serverId: "srv_1", parentChannelId: "c1" }],
       [], // preloaded notification settings
       [], // server default notification levels
+      [], // channel default notification levels
       [{ channelId: "thread_x" }], // participation row exists
       [{ seq: 4 }],
     ]);
     const result = await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "thread_x", 0);
     expect(result).toBe(true);
-    expect(db.select).toHaveBeenCalledTimes(5);
+    expect(db.select).toHaveBeenCalledTimes(6);
   });
 
   it("applies server default_notification_level='mentions' to bots across pull, snapshot, latest, alignment, and batched resync lookup", async () => {

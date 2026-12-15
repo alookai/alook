@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 import {
   communityMention,
@@ -13,6 +13,10 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
 import type { NotificationLevelValue } from "../../../constants/community";
+import {
+  isChannelDefaultNotificationLevel,
+  resolveEffectiveNotificationLevelWithSource,
+} from "../../../community/notification-level";
 import { jsonTextSet } from "../json-set";
 import { channelCanWriteSql, channelReadableSql } from "./channel";
 
@@ -22,6 +26,7 @@ export type NotificationChannelSql = {
   id: SQLWrapper;
   serverId: SQLWrapper;
   parentChannelId: SQLWrapper;
+  defaultNotificationLevel?: SQLWrapper;
 };
 
 export type NotificationMessageSql = {
@@ -32,6 +37,7 @@ export type NotificationSettingLookup = {
   byChannelId: Map<string, NotificationLevelValue>;
   byServerId: Map<string, NotificationLevelValue>;
   serverDefaultByServerId?: Map<string, NotificationLevelValue>;
+  channelDefaultByChannelId?: Map<string, NotificationLevelValue>;
 };
 
 export async function loadUserNotificationSettingLookup(
@@ -47,7 +53,7 @@ export async function loadUserNotificationSettingLookup(
     })
     .from(communityNotificationSetting)
     .where(eq(communityNotificationSetting.userId, userId));
-  const [rows, serverDefaultRows] = opts?.includeServerDefaults
+  const [rows, serverDefaultRows, channelDefaultRows] = opts?.includeServerDefaults
     ? await runBatch(db, [
         settingsQuery,
         db
@@ -58,11 +64,27 @@ export async function loadUserNotificationSettingLookup(
           .from(communityServerMember)
           .innerJoin(communityServer, eq(communityServer.id, communityServerMember.serverId))
           .where(eq(communityServerMember.userId, userId)),
+        db
+          .select({
+            channelId: communityChannel.id,
+            defaultNotificationLevel: communityChannel.defaultNotificationLevel,
+          })
+          .from(communityServerMember)
+          .crossJoin(communityChannel)
+          .where(
+            and(
+              eq(communityServerMember.userId, userId),
+              eq(communityChannel.serverId, communityServerMember.serverId),
+              isNull(communityChannel.parentChannelId),
+              isNotNull(communityChannel.defaultNotificationLevel),
+            ),
+          ),
       ])
-    : [await settingsQuery, []];
+    : [await settingsQuery, [], []];
   const byChannelId = new Map<string, NotificationLevelValue>();
   const byServerId = new Map<string, NotificationLevelValue>();
   const serverDefaultByServerId = new Map<string, NotificationLevelValue>();
+  const channelDefaultByChannelId = new Map<string, NotificationLevelValue>();
   for (const row of rows) {
     const level = row.level as NotificationLevelValue;
     if (row.channelId) byChannelId.set(row.channelId, level);
@@ -73,10 +95,16 @@ export async function loadUserNotificationSettingLookup(
       serverDefaultByServerId.set(row.serverId, row.defaultNotificationLevel);
     }
   }
+  for (const row of channelDefaultRows) {
+    if (isChannelDefaultNotificationLevel(row.defaultNotificationLevel)) {
+      channelDefaultByChannelId.set(row.channelId, row.defaultNotificationLevel);
+    }
+  }
   return {
     byChannelId,
     byServerId,
     ...(serverDefaultByServerId.size > 0 ? { serverDefaultByServerId } : {}),
+    ...(channelDefaultByChannelId.size > 0 ? { channelDefaultByChannelId } : {}),
   };
 }
 
@@ -100,7 +128,7 @@ export async function loadNotificationSettingLookupsForUsers(
     })
     .from(communityNotificationSetting)
     .where(inArray(communityNotificationSetting.userId, jsonTextSet(db, uniqueUserIds)));
-  const [rows, serverDefaultRows] = opts?.includeServerDefaults
+  const [rows, serverDefaultRows, channelDefaultRows] = opts?.includeServerDefaults
     ? await runBatch(db, [
         settingsQuery,
         db
@@ -112,8 +140,24 @@ export async function loadNotificationSettingLookupsForUsers(
           .from(communityServerMember)
           .innerJoin(communityServer, eq(communityServer.id, communityServerMember.serverId))
           .where(inArray(communityServerMember.userId, jsonTextSet(db, uniqueUserIds))),
+        db
+          .select({
+            userId: communityServerMember.userId,
+            channelId: communityChannel.id,
+            defaultNotificationLevel: communityChannel.defaultNotificationLevel,
+          })
+          .from(communityServerMember)
+          .crossJoin(communityChannel)
+          .where(
+            and(
+              inArray(communityServerMember.userId, jsonTextSet(db, uniqueUserIds)),
+              eq(communityChannel.serverId, communityServerMember.serverId),
+              isNull(communityChannel.parentChannelId),
+              isNotNull(communityChannel.defaultNotificationLevel),
+            ),
+          ),
       ])
-    : [await settingsQuery, []];
+    : [await settingsQuery, [], []];
   for (const row of rows) {
     const lookup = result.get(row.userId);
     if (!lookup) continue;
@@ -131,20 +175,46 @@ export async function loadNotificationSettingLookupsForUsers(
       lookup.serverDefaultByServerId.set(row.serverId, row.defaultNotificationLevel);
     }
   }
+  for (const row of channelDefaultRows) {
+    const lookup = result.get(row.userId);
+    if (!lookup) continue;
+    if (isChannelDefaultNotificationLevel(row.defaultNotificationLevel)) {
+      if (!lookup.channelDefaultByChannelId) {
+        lookup.channelDefaultByChannelId = new Map();
+      }
+      lookup.channelDefaultByChannelId.set(row.channelId, row.defaultNotificationLevel);
+    }
+  }
   return result;
 }
 
 export function resolveEffectiveNotificationLevel(
   lookup: NotificationSettingLookup,
-  channel: { id: string; serverId: string | null; parentChannelId: string | null },
+  channel: {
+    id: string;
+    serverId: string | null;
+    parentChannelId: string | null;
+    defaultNotificationLevel?: string | null;
+  },
 ): NotificationLevelValue {
-  return (
-    lookup.byChannelId.get(channel.id)
-    ?? (channel.parentChannelId ? lookup.byChannelId.get(channel.parentChannelId) : undefined)
-    ?? (channel.serverId ? lookup.byServerId.get(channel.serverId) : undefined)
-    ?? (channel.serverId ? lookup.serverDefaultByServerId?.get(channel.serverId) : undefined)
-    ?? "all"
-  );
+  const directChannelDefault = isChannelDefaultNotificationLevel(channel.defaultNotificationLevel)
+    ? channel.defaultNotificationLevel
+    : lookup.channelDefaultByChannelId?.get(channel.id);
+  const parentChannelDefault = channel.parentChannelId
+    ? lookup.channelDefaultByChannelId?.get(channel.parentChannelId)
+    : undefined;
+  return resolveEffectiveNotificationLevelWithSource({
+    userChannelLevel: lookup.byChannelId.get(channel.id),
+    userParentLevel: channel.parentChannelId
+      ? lookup.byChannelId.get(channel.parentChannelId)
+      : undefined,
+    userServerLevel: channel.serverId ? lookup.byServerId.get(channel.serverId) : undefined,
+    channelDefaultLevel: directChannelDefault,
+    parentDefaultLevel: parentChannelDefault,
+    serverDefaultLevel: channel.serverId
+      ? lookup.serverDefaultByServerId?.get(channel.serverId)
+      : undefined,
+  }).level;
 }
 
 export function notificationLevelAllowsMentions(
@@ -162,6 +232,11 @@ export function hasSuppressedNotificationSetting(
   for (const level of lookup.byServerId.values()) {
     if (!notificationLevelAllowsMentions(level)) return true;
   }
+  if (lookup.channelDefaultByChannelId) {
+    for (const level of lookup.channelDefaultByChannelId.values()) {
+      if (!notificationLevelAllowsMentions(level)) return true;
+    }
+  }
   return false;
 }
 
@@ -171,6 +246,17 @@ export function mentionNotificationEligibleSql(
 ) {
   const level = currentEffectiveLevelSql(userId, channel);
   return sql<boolean>`${level} in ('all', 'mentions')`;
+}
+
+export function channelDefaultLevelSql(channelId: SQLWrapper) {
+  return sql<NotificationLevelValue>`case
+    when ${channelId} is not null then (
+      select notif_ch.default_notification_level
+      from ${communityChannel} as notif_ch
+      where notif_ch.id = ${channelId}
+      limit 1
+    )
+  end`;
 }
 
 export function serverDefaultLevelSql(serverId: SQLWrapper) {
@@ -188,6 +274,7 @@ export function currentEffectiveLevelSql(
   userId: SqlValue,
   channel: NotificationChannelSql,
 ) {
+  const channelDefaultSql = channel.defaultNotificationLevel ?? channelDefaultLevelSql(channel.id);
   return sql<NotificationLevelValue>`coalesce(
     (select ${communityNotificationSetting.level}
       from ${communityNotificationSetting}
@@ -205,6 +292,8 @@ export function currentEffectiveLevelSql(
         and ${communityNotificationSetting.serverId} = ${channel.serverId}
         and ${communityNotificationSetting.channelId} is null
       limit 1),
+    ${channelDefaultSql},
+    ${channelDefaultLevelSql(channel.parentChannelId)},
     ${serverDefaultLevelSql(channel.serverId)},
     'all'
   )`;
@@ -278,6 +367,7 @@ export async function resolveNotificationEligibilityForUsers(
     id: communityChannel.id,
     serverId: communityChannel.serverId,
     parentChannelId: communityChannel.parentChannelId,
+    defaultNotificationLevel: communityChannel.defaultNotificationLevel,
   };
   const attention = hasAttentionSql(user.id, communityMessage.id);
   const rows = await db

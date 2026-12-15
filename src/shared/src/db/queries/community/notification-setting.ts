@@ -1,6 +1,7 @@
 import { channelReadableSql } from "./channel";
 import { eq, and, asc, gt, or, isNull, isNotNull, exists, notExists, sql } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { nanoid } from "nanoid";
 import { communityNotificationSetting, communityChannel, communityServerMember } from "../../community-schema"
 import { user } from "../../schema";
@@ -11,7 +12,11 @@ import {
 } from "./read-state";
 import { advanceReadStateRevisionsForUsersBuilder } from "./read-state-revision";
 import type { NotificationLevelValue } from "../../../constants/community";
-import { currentEffectiveLevelSql, serverDefaultLevelSql } from "./notification-eligibility";
+import {
+  channelDefaultLevelSql,
+  currentEffectiveLevelSql,
+  serverDefaultLevelSql,
+} from "./notification-eligibility";
 
 
 export function policyAllows(
@@ -126,6 +131,8 @@ function nextEffectiveLevelSql(userId: string, change: SettingChange) {
     return sql<NotificationLevelValue>`coalesce(
       ${settingLevelForChannelSql(userId, communityChannel.id)},
       ${settingLevelForChannelSql(userId, communityChannel.parentChannelId)},
+      ${communityChannel.defaultNotificationLevel},
+      ${channelDefaultLevelSql(communityChannel.parentChannelId)},
       ${serverDefaultLevelSql(communityChannel.serverId)},
       'all'
     )`;
@@ -157,6 +164,8 @@ function nextEffectiveLevelSql(userId: string, change: SettingChange) {
       sql`${communityChannel.parentChannelId} <> ${change.id}`,
     )},
     ${serverLevelSql(userId)},
+    ${communityChannel.defaultNotificationLevel},
+    ${channelDefaultLevelSql(communityChannel.parentChannelId)},
     ${serverDefaultLevelSql(communityChannel.serverId)},
     'all'
   )`;
@@ -174,6 +183,7 @@ function effectivePolicyChangesCondition(
     id: communityChannel.id,
     serverId: communityChannel.serverId,
     parentChannelId: communityChannel.parentChannelId,
+    defaultNotificationLevel: communityChannel.defaultNotificationLevel,
   };
   return exists(db
     .select({ one: sql<number>`1` })
@@ -359,6 +369,77 @@ export async function advanceReadStateRevisionsForServerDefaultNotificationChang
                 ),
               ),
           ),
+        ),
+      )
+      .orderBy(asc(communityServerMember.userId))
+      .limit(SERVER_DEFAULT_REVISION_BATCH_SIZE);
+
+    if (rows.length === 0) break;
+    const batchUserIds = rows.map((row) => row.userId);
+    const updated = await advanceReadStateRevisionsForUsersBuilder(
+      db,
+      batchUserIds,
+      sql<boolean>`1 = 1`,
+    );
+    revisions.push(...updated);
+    if (rows.length < SERVER_DEFAULT_REVISION_BATCH_SIZE) break;
+    cursorUserId = batchUserIds[batchUserIds.length - 1]!;
+  }
+
+  return revisions;
+}
+
+/**
+ * Advance account read-state revisions for human server members whose effective
+ * notification level on `channelId` (or its child threads) may change when an
+ * admin updates `community_channel.default_notification_level`.
+ *
+ * Users who already set a personal server-level override or a personal override
+ * on `channelId` are unaffected (`user_channel` / `user_parent` / `user_server`
+ * all take precedence over `channel_default` and `parent_default`) and skipped
+ * via indexed LEFT JOIN anti-joins.
+ */
+export async function advanceReadStateRevisionsForChannelDefaultNotificationChange(
+  db: Database,
+  serverId: string,
+  channelId: string,
+): Promise<Array<{ userId: string; revision: number }>> {
+  const serverOverride = alias(communityNotificationSetting, "cns_ch_default_srv");
+  const channelOverride = alias(communityNotificationSetting, "cns_ch_default_ch");
+  const revisions: Array<{ userId: string; revision: number }> = [];
+  let cursorUserId: string | null = null;
+
+  for (;;) {
+    const rows = await db
+      .select({ userId: communityServerMember.userId })
+      .from(communityServerMember)
+      .crossJoin(user)
+      .leftJoin(
+        serverOverride,
+        and(
+          eq(serverOverride.userId, communityServerMember.userId),
+          eq(serverOverride.serverId, serverId),
+          isNotNull(serverOverride.serverId),
+          isNull(serverOverride.channelId),
+        ),
+      )
+      .leftJoin(
+        channelOverride,
+        and(
+          eq(channelOverride.userId, communityServerMember.userId),
+          eq(channelOverride.channelId, channelId),
+          isNotNull(channelOverride.channelId),
+        ),
+      )
+      .where(
+        and(
+          eq(communityServerMember.serverId, serverId),
+          ...(cursorUserId ? [gt(communityServerMember.userId, cursorUserId)] : []),
+          eq(user.id, communityServerMember.userId),
+          sql`+${user.isBot} = 0`,
+          sql`+${user.deletedAt} IS NULL`,
+          isNull(serverOverride.id),
+          isNull(channelOverride.id),
         ),
       )
       .orderBy(asc(communityServerMember.userId))

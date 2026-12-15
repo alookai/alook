@@ -1,4 +1,4 @@
-import { canManageServer, canonicalCommunityUserImage, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityReadSchemas, CommunityResourceWsEventSchema, evaluateChannelCapability, FORUM_ARCHIVE_TAG, isChannelBotDefaultPermission, isChannelPostingPolicy, isForum, isGroupDm, isThread, isUniqueConstraintError, isWorkThread, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, MAX_FORUM_TAG_LENGTH, normalizeChannelBotDefaultPermission, PRESENCE_MEMBER_CAP, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelPostingPolicy } from "@alook/shared"
+import { canManageServer, canonicalCommunityUserImage, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityReadSchemas, CommunityResourceWsEventSchema, evaluateChannelCapability, FORUM_ARCHIVE_TAG, isChannelBotDefaultPermission, isChannelPostingPolicy, isForum, isGroupDm, isNullableChannelDefaultNotificationLevel, isThread, isUniqueConstraintError, isWorkThread, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, MAX_FORUM_TAG_LENGTH, normalizeChannelBotDefaultPermission, PRESENCE_MEMBER_CAP, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy } from "@alook/shared"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -148,6 +148,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       categoryId?: string | null
       postingPolicy?: unknown
       botDefaultPermission?: unknown
+      defaultNotificationLevel?: unknown
     }>(c.req.raw)
     if (bodyErr) return bodyErr
     if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -172,6 +173,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       categoryId?: string | null
       postingPolicy?: ChannelPostingPolicy
       botDefaultPermission?: ChannelBotDefaultPermission
+      defaultNotificationLevel?: ChannelDefaultNotificationLevel | null
     } = {}
     if (body.name !== undefined) {
       if (isGroup) {
@@ -259,10 +261,48 @@ export const channelItemRoutes = new Hono<AppEnv>()
       if (!canManagePolicy) return c.json({ error: "admin permission required" }, 403)
       changes.botDefaultPermission = body.botDefaultPermission
     }
+    if (body.defaultNotificationLevel !== undefined) {
+      if (
+        isGroup
+        || isThread(channel.type)
+        || !channel.serverId
+        || channel.parentChannelId
+        || (channel.type !== "text" && channel.type !== "forum")
+      ) {
+        return c.json(
+          { error: "defaultNotificationLevel is only supported on top-level server channels" },
+          400,
+        )
+      }
+      if (!isNullableChannelDefaultNotificationLevel(body.defaultNotificationLevel)) {
+        return c.json(
+          { error: "defaultNotificationLevel must be 'all', 'mentions', 'nothing', or null" },
+          400,
+        )
+      }
+      const canManagePolicy = evaluateChannelCapability(
+        { userId, role: access.value.member.role },
+        "channel.manage_posting_policy",
+        {
+          isPrivate: access.value.isPrivate,
+          isCreator: access.value.isCreator,
+          isChannelMember: true,
+          postingPolicy: channel.postingPolicy,
+        },
+      )
+      if (!canManagePolicy) return c.json({ error: "admin permission required" }, 403)
+      changes.defaultNotificationLevel = body.defaultNotificationLevel
+    }
 
     if (Object.keys(changes).length === 0) {
       return c.json({ error: "no changes provided" }, 400)
     }
+
+    const previousDefaultNotif = channel.defaultNotificationLevel ?? null
+    const shouldAdvanceChannelDefaultNotif =
+      changes.defaultNotificationLevel !== undefined
+      && changes.defaultNotificationLevel !== previousDefaultNotif
+      && Boolean(channel.serverId)
 
     const previousBotDefault = normalizeChannelBotDefaultPermission(channel.botDefaultPermission)
     const shouldTransitionBotDefault =
@@ -304,6 +344,28 @@ export const channelItemRoutes = new Hono<AppEnv>()
       throw err
     }
     if (!updated) return c.json({ error: "channel not found" }, 404)
+
+    if (shouldAdvanceChannelDefaultNotif && channel.serverId) {
+      const revisions =
+        await queries.communityNotificationSetting.advanceReadStateRevisionsForChannelDefaultNotificationChange(
+          db,
+          channel.serverId,
+          channelId,
+        )
+      if (revisions.length > 0) {
+        await broadcastDeliveriesSafe(
+          fanoutDeps,
+          revisions.map((revision) => ({
+            userId: revision.userId,
+            event: {
+              type: WS_EVENTS.READ_STATE_ADVANCED,
+              revision: revision.revision,
+              inboxChanged: true,
+            },
+          })),
+        )
+      }
+    }
 
     if (isGroup && changes.name !== undefined) {
       await postGroupDmSystemMessage(makeDispatchDeps(c, db), {

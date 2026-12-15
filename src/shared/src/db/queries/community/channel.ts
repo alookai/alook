@@ -59,6 +59,7 @@ export const CHANNEL_COLUMNS = {
   archived: communityChannel.archived,
   postingPolicy: communityChannel.postingPolicy,
   botDefaultPermission: communityChannel.botDefaultPermission,
+  defaultNotificationLevel: communityChannel.defaultNotificationLevel,
   parentMessageId: communityChannel.parentMessageId,
   lastMessageAt: communityChannel.lastMessageAt,
   createdAt: communityChannel.createdAt,
@@ -394,8 +395,7 @@ export async function createChannel(
     name: string;
     type?: string;
     topic?: string;
-    postingPolicy?: string;
-    botDefaultPermission?: string;
+    postingPolicy?: string; botDefaultPermission?: string; defaultNotificationLevel?: string | null;
     parentChannelId?: string | null;
     creatorId?: string | null;
     parentMessageId?: string | null;
@@ -414,6 +414,7 @@ export async function createChannel(
       topic: data.topic ?? "",
       ...(data.postingPolicy ? { postingPolicy: data.postingPolicy } : {}),
       ...(data.botDefaultPermission ? { botDefaultPermission: data.botDefaultPermission } : {}),
+      ...(data.defaultNotificationLevel !== undefined ? { defaultNotificationLevel: data.defaultNotificationLevel } : {}),
       parentChannelId: data.parentChannelId ?? null,
       creatorId: data.creatorId ?? null,
       parentMessageId: data.parentMessageId ?? null,
@@ -543,7 +544,7 @@ export async function getMessageSurfaceAccessContext(
     id: parentChannel.id, serverId: parentChannel.serverId, categoryId: parentChannel.categoryId, name: parentChannel.name,
     type: parentChannel.type, topic: parentChannel.topic, position: parentChannel.position, parentChannelId: parentChannel.parentChannelId,
     creatorId: parentChannel.creatorId, messageCount: parentChannel.messageCount, archived: parentChannel.archived,
-    postingPolicy: parentChannel.postingPolicy, botDefaultPermission: parentChannel.botDefaultPermission,
+    postingPolicy: parentChannel.postingPolicy, botDefaultPermission: parentChannel.botDefaultPermission, defaultNotificationLevel: parentChannel.defaultNotificationLevel,
     parentMessageId: parentChannel.parentMessageId, lastMessageAt: parentChannel.lastMessageAt, createdAt: parentChannel.createdAt,
   } as const;
 
@@ -732,8 +733,7 @@ export async function updateChannel(
     topic?: string;
     categoryId?: string | null;
     archived?: number;
-    postingPolicy?: string;
-    botDefaultPermission?: string;
+    postingPolicy?: string; botDefaultPermission?: string; defaultNotificationLevel?: string | null;
     lastMessageAt?: string;
     messageCount?: number;
   }

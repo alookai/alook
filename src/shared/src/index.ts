@@ -94,7 +94,18 @@ export {
   MENTION_KIND,
   CACHE_REVALIDATE,
 } from "./constants/community";
-export type { NotifLevel, ParticipantSource, MentionKind } from "./constants/community";
+export type { NotificationLevelValue, NotifLevel, ParticipantSource, MentionKind } from "./constants/community";
+export {
+  isChannelDefaultNotificationLevel,
+  isNullableChannelDefaultNotificationLevel,
+  resolveEffectiveNotificationLevelWithSource,
+} from "./community/notification-level";
+export type {
+  ChannelDefaultNotificationLevel,
+  NotificationLevelSource,
+  EffectiveNotificationLevelInput,
+  EffectiveNotificationLevelResolution,
+} from "./community/notification-level";
 export * from "./models/provider-telemetry";
 export * from "./models/model-pricing";
 export * from "./billing/product-entitlements";

@@ -1,4 +1,4 @@
-import { channelCreation, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, evaluateChannelCapability, evaluateServerCapability, isChannelBotDefaultPermission, isChannelPostingPolicy, isChannelType, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, normalizeServerPolicy, PARTICIPANT_SOURCE, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelPostingPolicy, type ChannelType, type StoredChannelType } from "@alook/shared"
+import { channelCreation, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, evaluateChannelCapability, evaluateServerCapability, isChannelBotDefaultPermission, isChannelPostingPolicy, isChannelType, isNullableChannelDefaultNotificationLevel, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, normalizeServerPolicy, PARTICIPANT_SOURCE, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy, type ChannelType, type StoredChannelType } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { createWithCollisionPolicy, requireMessageBearingSurface } from "./channel-write-guard"
 import { guardDmOpen } from "./dm-guard"
@@ -31,6 +31,7 @@ export async function createServerChannelForUser(
     topic?: unknown
     postingPolicy?: unknown
     botDefaultPermission?: unknown
+    defaultNotificationLevel?: unknown
     memberIds?: unknown
   },
 ): Promise<ApiCommunityOperationResult<ReturnType<typeof communityChannelResourceFromStorage>>> {
@@ -95,6 +96,17 @@ export async function createServerChannelForUser(
     }
     botDefaultPermission = params.botDefaultPermission
   }
+  let defaultNotificationLevel: ChannelDefaultNotificationLevel | null | undefined
+  if (params.defaultNotificationLevel !== undefined) {
+    if (!isNullableChannelDefaultNotificationLevel(params.defaultNotificationLevel)) {
+      return {
+        ok: false,
+        status: 400,
+        error: "defaultNotificationLevel must be 'all', 'mentions', 'nothing', or null",
+      }
+    }
+    defaultNotificationLevel = params.defaultNotificationLevel
+  }
   const categoryId = typeof params.categoryId === "string" ? params.categoryId : undefined
   let initialMemberIds: string[] = []
   if (params.memberIds !== undefined) {
@@ -137,6 +149,7 @@ export async function createServerChannelForUser(
   if (
     postingPolicy === "admins_only"
     || (botDefaultPermission !== undefined && botDefaultPermission !== "write")
+    || (defaultNotificationLevel !== undefined && defaultNotificationLevel !== null)
   ) {
     const canSetPolicy = evaluateChannelCapability(
       { userId: actorUserId, role: member.role },
@@ -194,6 +207,7 @@ export async function createServerChannelForUser(
         topic,
         ...(postingPolicy ? { postingPolicy } : {}),
         ...(botDefaultPermission ? { botDefaultPermission } : {}),
+        ...(defaultNotificationLevel !== undefined ? { defaultNotificationLevel } : {}),
         creatorId: actorUserId,
       }),
     onReject: () => ({ status: 409, error: "a channel with this name already exists" }),

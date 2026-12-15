@@ -97,6 +97,7 @@ export const communityChannel: SQLiteTableWithColumns<any> = sqliteTable(
     createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
     postingPolicy: text("posting_policy").notNull().default("everyone"),
     botDefaultPermission: text("bot_default_permission").notNull().default("write"),
+    defaultNotificationLevel: text("default_notification_level"),
   },
   (t) => [
     index("idx_community_channel_creator_id_lookup").on(t.creatorId),

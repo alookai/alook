@@ -57,6 +57,7 @@ describe("listUnreadForumOpeners — scoped forum projection", () => {
       [{ id: "forum_1", serverId: "srv_1", parentChannelId: null, type: "forum", archived: 0 }],
       [],
       [],
+      [],
       [raw()],
     ]);
     const result = await inboxQueries.listUnreadForumOpeners(db, "u1", ["forum_1"]);
@@ -73,6 +74,7 @@ describe("listUnreadForumOpeners — scoped forum projection", () => {
   it("falls back to the derived child name only when opener content is blank", async () => {
     const db = createForumOpenerMock([
       [{ id: "forum_1", serverId: "srv_1", parentChannelId: null, type: "forum", archived: 0 }],
+      [],
       [],
       [],
       [
@@ -101,6 +103,7 @@ describe("listUnreadForumOpeners — scoped forum projection", () => {
       ids.map((id) => ({ id, serverId: "srv_1", parentChannelId: null, type: "forum", archived: 0 })),
       [],
       [],
+      [],
       [...firstChunk, ...secondChunk],
     ]);
     const result = await inboxQueries.listUnreadForumOpeners(db, "u1", ids);
@@ -121,6 +124,7 @@ describe("listThreadOpenersByChildIds — child projection mapping", () => {
     const chain: any = {};
     chain.select = vi.fn((fields: any) => fields?.value ? createDb({} as any).select(fields) : chain);
     chain.from = vi.fn(() => chain);
+    chain.crossJoin = vi.fn(() => chain);
     chain.innerJoin = vi.fn(() => chain);
     chain.leftJoin = vi.fn(() => chain);
     chain.where = vi.fn(() => Promise.resolve(responseSets[call++] ?? []));

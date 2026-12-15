@@ -82,6 +82,7 @@ export async function listPinnedThreadsInParent(
       archived: communityChannel.archived,
       postingPolicy: communityChannel.postingPolicy,
       botDefaultPermission: communityChannel.botDefaultPermission,
+      defaultNotificationLevel: communityChannel.defaultNotificationLevel,
       lastMessageAt: communityChannel.lastMessageAt,
       createdAt: communityChannel.createdAt,
       pinnedAt: communityChannelPin.pinnedAt,

@@ -444,7 +444,7 @@ export interface NotificationSettingResult {
   scope: "server" | "channel";
   override: "all" | "mentions" | "nothing" | null;
   effective: "all" | "mentions" | "nothing";
-  serverDefault?: "all" | "mentions";
+  channelDefault?: "all" | "mentions" | "nothing"; serverDefault?: "all" | "mentions";
 }
 
 export interface ChannelFollowSyncDelta {

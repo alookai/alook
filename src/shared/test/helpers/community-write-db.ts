@@ -22,7 +22,8 @@ export function communityWriteDb() {
       message_count INTEGER DEFAULT 0, archived INTEGER DEFAULT 0,
       parent_message_id TEXT REFERENCES community_message(id), last_message_at TEXT, created_at TEXT NOT NULL,
       posting_policy TEXT NOT NULL DEFAULT 'everyone',
-      bot_default_permission TEXT NOT NULL DEFAULT 'write'
+      bot_default_permission TEXT NOT NULL DEFAULT 'write',
+      default_notification_level TEXT
     );
     CREATE UNIQUE INDEX thread_anchor ON community_channel(parent_channel_id, parent_message_id) WHERE parent_message_id IS NOT NULL;
     CREATE TABLE community_channel_member (
