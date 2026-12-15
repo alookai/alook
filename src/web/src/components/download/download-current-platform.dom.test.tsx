@@ -75,15 +75,47 @@ it("retires a pending hints response before it can change a newer environment", 
   expect(screen.queryByRole("link", { name: /Apple Silicon/ })).toBeNull()
 })
 
-it("detects platform from navigator.userAgent when initialEnvironment and Client Hints are absent", async () => {
+it("keeps explicit unknown initialEnvironment deterministic even when navigator.userAgent reports Linux", () => {
   const originalUa = navigator.userAgent
   Object.defineProperty(navigator, "userAgent", {
     configurable: true,
-    value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    value: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+  })
+  try {
+    render(<DownloadCurrentPlatform installers={installers} initialEnvironment={{ platform: "unknown", architecture: "unknown" }} />)
+    expect(screen.getByRole("link", { name: "Choose your platform" })).toHaveAttribute("href", "#desktop")
+  } finally {
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: originalUa })
+  }
+})
+
+it.each([
+  ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", "Download for Windows", "windows-exe"],
+  ["Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36", "Download for Linux", "linux-appimage"],
+] as const)("detects %s from navigator.userAgent when initialEnvironment and Client Hints are absent", async (ua, label, id) => {
+  const originalUa = navigator.userAgent
+  Object.defineProperty(navigator, "userAgent", {
+    configurable: true,
+    value: ua,
   })
   try {
     render(<DownloadCurrentPlatform installers={installers} />)
-    await waitFor(() => expect(screen.getByRole("link", { name: "Download for Windows" })).toHaveAttribute("href", installers.find(item => item.id === "windows-exe")!.url))
+    await waitFor(() => expect(screen.getByRole("link", { name: label })).toHaveAttribute("href", installers.find(item => item.id === id)!.url))
+  } finally {
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: originalUa })
+  }
+})
+
+it("offers both Mac chip choices from navigator.userAgent when initialEnvironment and Client Hints are absent", async () => {
+  const originalUa = navigator.userAgent
+  Object.defineProperty(navigator, "userAgent", {
+    configurable: true,
+    value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
+  })
+  try {
+    render(<DownloadCurrentPlatform installers={installers} />)
+    await waitFor(() => expect(screen.getByRole("link", { name: /Apple Silicon/ })).toHaveAttribute("href", installers[0].url))
+    expect(screen.getByRole("link", { name: /Intel/ })).toHaveAttribute("href", installers[1].url)
   } finally {
     Object.defineProperty(navigator, "userAgent", { configurable: true, value: originalUa })
   }

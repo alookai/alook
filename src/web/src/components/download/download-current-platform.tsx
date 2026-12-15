@@ -25,13 +25,11 @@ const LABELS = {
   "android-apk": "Download for Android",
 } as const
 
-export function DownloadCurrentPlatform({ installers, initialEnvironment = UNKNOWN_DOWNLOAD_ENVIRONMENT }: { installers: DownloadInstaller[]; initialEnvironment?: DownloadEnvironment }) {
-  const [environment, setEnvironment] = useAtom(useCreateAtom(initialEnvironment))
+export function DownloadCurrentPlatform({ installers, initialEnvironment }: { installers: DownloadInstaller[]; initialEnvironment?: DownloadEnvironment }) {
+  const [environment, setEnvironment] = useAtom(useCreateAtom(initialEnvironment ?? UNKNOWN_DOWNLOAD_ENVIRONMENT))
   useEffect(() => {
     let current = true
-    const baseEnvironment = initialEnvironment.platform === "unknown"
-      ? detectDownloadEnvironmentFromUserAgent(navigator.userAgent)
-      : initialEnvironment
+    const baseEnvironment = initialEnvironment ?? detectDownloadEnvironmentFromUserAgent(navigator.userAgent)
     const hints = (navigator as Navigator & { userAgentData?: ClientHints }).userAgentData
     const hintedPlatform = downloadPlatformFromOS(hints?.platform)
     const platform = baseEnvironment.platform === "macos" && navigator.maxTouchPoints > 1
