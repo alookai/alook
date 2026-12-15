@@ -7,6 +7,7 @@ export interface WebWorkerEnv {
   ASSETS?: Fetcher
   BLOG_WORKER?: Fetcher
   BLOG_DISCOVERY_REQUIRED?: string
+  DEV_API_URL?: string
   CF_VERSION_METADATA?: WorkerVersionMetadata
 }
 
@@ -14,6 +15,7 @@ const PRIVATE_DOCUMENT_CACHE_CONTROL = "private, no-cache, no-store, max-age=0, 
 const PUBLIC_DISCOVERY_CACHE_CONTROL = "public, max-age=3600"
 const INVITE_TOKEN_PATH_PATTERN = /^\/c\/invite\/[^/]+\/?$/
 const BLOG_WORKER_PREFIXES = ["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"] as const
+const DEV_API_SUBPATH_PREFIXES = ["/p/", "/auth/native/", "/c/preview/"] as const
 
 function isLocalHostname(hostname: string): boolean {
   return hostname === "localhost" || hostname.endsWith(".localhost") || hostname.startsWith("127.")
@@ -21,6 +23,26 @@ function isLocalHostname(hostname: string): boolean {
 
 function isBlogWorkerPath(pathname: string): boolean {
   return BLOG_WORKER_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
+}
+
+function isDevApiProxyPath(pathname: string): boolean {
+  return (
+    pathname === "/api"
+    || pathname.startsWith("/api/")
+    || DEV_API_SUBPATH_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+  )
+}
+
+async function proxyToDevApi(request: Request, url: URL, devApiUrl: string): Promise<Response> {
+  const target = new URL(`${url.pathname}${url.search}`, devApiUrl)
+  const headers = new Headers(request.headers)
+  headers.set("X-Forwarded-Host", url.host)
+  headers.set("X-Forwarded-Proto", url.protocol.replace(/:$/, ""))
+  const forwarded = new Request(new Request(target.toString(), request), {
+    headers,
+    redirect: "manual",
+  })
+  return await fetch(forwarded)
 }
 
 function buildAssetSubrequest(request: Request, pathname: string): Request {
@@ -145,6 +167,10 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
         return await env.BLOG_WORKER.fetch(sanitized)
       }
 
+      if (isLocalHostname(hostname) && env.DEV_API_URL && isDevApiProxyPath(url.pathname)) {
+        return await proxyToDevApi(sanitized, url, env.DEV_API_URL)
+      }
+
       const method = sanitized.method.toUpperCase()
       if (method !== "GET" && method !== "HEAD") {
         return new Response(null, {
@@ -163,7 +189,7 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
         return await serveDiscoverySurface(sanitized, env, "llms.txt")
       }
 
-      if (url.pathname === "/c/demo" && env.ASSETS) {
+      if ((url.pathname === "/c/demo" || url.pathname === "/c/demo/") && env.ASSETS) {
         const demo = await fetchHtmlAsset(sanitized, env.ASSETS, "/demo", 200, {
           "Cache-Control": PRIVATE_DOCUMENT_CACHE_CONTROL,
           "X-Robots-Tag": "noindex, nofollow",

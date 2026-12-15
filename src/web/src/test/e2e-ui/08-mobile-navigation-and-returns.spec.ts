@@ -1,6 +1,5 @@
 import type { Page, Request, Route } from "@playwright/test"
 import { type CaseResources, expect, test } from "./_fixtures/case-fixture"
-import { expectPublicCommunityDocument } from "./_fixtures/community-ssr-frame"
 import { tid } from "./_fixtures/testids"
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, confirmCommunityFixtureApiResponse } from "./_fixtures/business-contract"
 import { expectNoWrongMeConversationLoading, installMeLoadingProbe, prepareCase1 } from "./08-mobile.helpers"
@@ -20,8 +19,8 @@ test.describe("mobile layout navigation", () => {
     const response = await page.goto(
       `/c/channels/${serverId}/${channelId}/${childChannelId}`,
     )
-    expect(response?.status()).toBe(200)
-    expectPublicCommunityDocument(await response!.text())
+    expect(response?.status()).toBe(404)
+    expect(await response!.text()).not.toMatch(/initialSeed|viewerId|sessionToken/)
     await expect(page.getByText("Undeliverable — page not found", { exact: false })).toBeVisible()
     await expect(page.getByTestId(tid.composerInput)).toHaveCount(0)
 

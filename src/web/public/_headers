@@ -57,15 +57,19 @@
 
 /c
   Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate
+  X-Robots-Tag: noindex, nofollow
 
 /c/me
   Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate
+  X-Robots-Tag: noindex, nofollow
 
 /c/me/bots
   Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate
+  X-Robots-Tag: noindex, nofollow
 
 /c/me/machines
   Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate
+  X-Robots-Tag: noindex, nofollow
 
 /c/invite-shell
   Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate

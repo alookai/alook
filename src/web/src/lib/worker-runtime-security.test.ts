@@ -85,7 +85,19 @@ describe("thin edge Worker runtime", () => {
       {} as ExecutionContext,
     )
     expect(demo.status).toBe(200)
+    expect(demo.headers.get("Cache-Control")).toBe("private, no-cache, no-store, max-age=0, must-revalidate")
+    expect(demo.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
     expect(await demo.text()).toContain("demo")
+
+    const demoSlash = await handler.fetch!(
+      new Request("https://alook.ai/c/demo/"),
+      { ASSETS: assets },
+      {} as ExecutionContext,
+    )
+    expect(demoSlash.status).toBe(200)
+    expect(demoSlash.headers.get("Cache-Control")).toBe("private, no-cache, no-store, max-age=0, must-revalidate")
+    expect(demoSlash.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await demoSlash.text()).toContain("demo")
 
     const bogus = await handler.fetch!(
       new Request("https://alook.ai/c/nonexistent/deep"),
@@ -98,7 +110,7 @@ describe("thin edge Worker runtime", () => {
     expect(await bogus.text()).toContain("404")
 
     const fetchedPaths = vi.mocked(assets.fetch).mock.calls.map(([req]) => new URL((req as Request).url).pathname)
-    expect(fetchedPaths).toEqual(["/c", "/c/invite-shell", "/demo", "/404"])
+    expect(fetchedPaths).toEqual(["/c", "/c/invite-shell", "/demo", "/demo", "/404"])
     expect(fetchedPaths.every((p) => !p.endsWith(".html"))).toBe(true)
   })
 
@@ -169,5 +181,212 @@ describe("thin edge Worker runtime", () => {
     )
     expect(response.status).toBe(405)
     expect(response.headers.get("Allow")).toBe("GET, HEAD")
+  })
+
+  it("proxies local /api/*, /p/*, /auth/native/*, /c/preview/* and WebSocket upgrades to DEV_API_URL", async () => {
+    const seen: Array<{
+      url: string
+      method: string
+      body: string
+      upgrade: string | null
+      internal: string | null
+      forwardedHost: string | null
+      forwardedProto: string | null
+      redirect: RequestRedirect
+    }> = []
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const req = input as Request
+      seen.push({
+        url: req.url,
+        method: req.method,
+        body: req.method === "GET" || req.method === "HEAD" ? "" : await req.text(),
+        upgrade: req.headers.get("Upgrade"),
+        internal: req.headers.get("X-Alook-Internal"),
+        forwardedHost: req.headers.get("X-Forwarded-Host"),
+        forwardedProto: req.headers.get("X-Forwarded-Proto"),
+        redirect: req.redirect,
+      })
+      return new Response("api-proxied", { status: 200 })
+    })
+    const env: WebWorkerEnv = { DEV_API_URL: "http://localhost:15214" }
+
+    try {
+      const getRes = await handler.fetch!(
+        new Request("http://localhost:3000/api/health?check=1", { headers: { "X-Alook-Internal": "1" } }),
+        env,
+        {} as ExecutionContext,
+      )
+      expect(getRes.status).toBe(200)
+      expect(await getRes.text()).toBe("api-proxied")
+
+      const postRes = await handler.fetch!(
+        new Request("http://127.0.0.1:3000/api/auth/sign-in/email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "local@example.test" }),
+        }),
+        env,
+        {} as ExecutionContext,
+      )
+      expect(postRes.status).toBe(200)
+
+      const putRes = await handler.fetch!(
+        new Request("http://localhost:3000/api/community/users/me/profile", {
+          method: "PUT",
+          body: '{"name":"Livia"}',
+        }),
+        env,
+        {} as ExecutionContext,
+      )
+      expect(putRes.status).toBe(200)
+
+      const deleteRes = await handler.fetch!(
+        new Request("http://localhost:3000/api/community/messages/m1", { method: "DELETE" }),
+        env,
+        {} as ExecutionContext,
+      )
+      expect(deleteRes.status).toBe(200)
+
+      const wsRes = await handler.fetch!(
+        new Request("http://localhost:3000/api/ws/user?token=abc", {
+          headers: { Upgrade: "websocket", Connection: "Upgrade" },
+        }),
+        env,
+        {} as ExecutionContext,
+      )
+      expect(wsRes.status).toBe(200)
+
+      for (const path of ["/p/share-token", "/auth/native/callback?code=1", "/c/preview/demo"]) {
+        const subRes = await handler.fetch!(
+          new Request(`http://app.localhost:3000${path}`),
+          env,
+          {} as ExecutionContext,
+        )
+        expect(subRes.status).toBe(200)
+      }
+
+      expect(seen).toEqual([
+        {
+          url: "http://localhost:15214/api/health?check=1",
+          method: "GET",
+          body: "",
+          upgrade: null,
+          internal: null,
+          forwardedHost: "localhost:3000",
+          forwardedProto: "http",
+          redirect: "manual",
+        },
+        {
+          url: "http://localhost:15214/api/auth/sign-in/email",
+          method: "POST",
+          body: JSON.stringify({ email: "local@example.test" }),
+          upgrade: null,
+          internal: null,
+          forwardedHost: "127.0.0.1:3000",
+          forwardedProto: "http",
+          redirect: "manual",
+        },
+        {
+          url: "http://localhost:15214/api/community/users/me/profile",
+          method: "PUT",
+          body: '{"name":"Livia"}',
+          upgrade: null,
+          internal: null,
+          forwardedHost: "localhost:3000",
+          forwardedProto: "http",
+          redirect: "manual",
+        },
+        {
+          url: "http://localhost:15214/api/community/messages/m1",
+          method: "DELETE",
+          body: "",
+          upgrade: null,
+          internal: null,
+          forwardedHost: "localhost:3000",
+          forwardedProto: "http",
+          redirect: "manual",
+        },
+        {
+          url: "http://localhost:15214/api/ws/user?token=abc",
+          method: "GET",
+          body: "",
+          upgrade: "websocket",
+          internal: null,
+          forwardedHost: "localhost:3000",
+          forwardedProto: "http",
+          redirect: "manual",
+        },
+        {
+          url: "http://localhost:15214/p/share-token",
+          method: "GET",
+          body: "",
+          upgrade: null,
+          internal: null,
+          forwardedHost: "app.localhost:3000",
+          forwardedProto: "http",
+          redirect: "manual",
+        },
+        {
+          url: "http://localhost:15214/auth/native/callback?code=1",
+          method: "GET",
+          body: "",
+          upgrade: null,
+          internal: null,
+          forwardedHost: "app.localhost:3000",
+          forwardedProto: "http",
+          redirect: "manual",
+        },
+        {
+          url: "http://localhost:15214/c/preview/demo",
+          method: "GET",
+          body: "",
+          upgrade: null,
+          internal: null,
+          forwardedHost: "app.localhost:3000",
+          forwardedProto: "http",
+          redirect: "manual",
+        },
+      ])
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it("never proxies DEV_API_URL on non-local hosts and preserves 404/405 when DEV_API_URL is absent", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+    const assets = makeAssets({ "/404": "<main>404</main>" })
+    try {
+      const prodGet = await handler.fetch!(
+        new Request("https://alook.ai/api/health"),
+        { ASSETS: assets, DEV_API_URL: "http://localhost:15214" },
+        {} as ExecutionContext,
+      )
+      expect(prodGet.status).toBe(404)
+
+      const prodPost = await handler.fetch!(
+        new Request("https://alook.ai/api/auth/sign-in/email", { method: "POST" }),
+        { ASSETS: assets, DEV_API_URL: "http://localhost:15214" },
+        {} as ExecutionContext,
+      )
+      expect(prodPost.status).toBe(405)
+
+      const localGetNoEnv = await handler.fetch!(
+        new Request("http://localhost:3000/api/health"),
+        { ASSETS: assets },
+        {} as ExecutionContext,
+      )
+      expect(localGetNoEnv.status).toBe(404)
+
+      const localPostNoEnv = await handler.fetch!(
+        new Request("http://localhost:3000/api/auth/sign-in/email", { method: "POST" }),
+        { ASSETS: assets },
+        {} as ExecutionContext,
+      )
+      expect(localPostNoEnv.status).toBe(405)
+
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 })

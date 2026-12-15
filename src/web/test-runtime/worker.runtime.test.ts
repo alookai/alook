@@ -38,9 +38,12 @@ describe("Web thin edge Worker workerd runtime", () => {
     expect(await response.text()).toContain("invite-shell-fixture")
   })
 
-  it("rewrites /c/demo to /demo", async () => {
-    const response = await worker.fetch(new Request("https://alook.ai/c/demo"))
+  it.each(["/c/demo", "/c/demo/"])("rewrites %s to /demo with private no-store and noindex headers", async (pathname) => {
+    const response = await worker.fetch(new Request(`https://alook.ai${pathname}`))
     expect(response.status).toBe(200)
+    expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8")
+    expect(response.headers.get("Cache-Control")).toBe("private, no-cache, no-store, max-age=0, must-revalidate")
+    expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
     expect(await response.text()).toContain("demo-fixture")
   })
 
@@ -72,7 +75,7 @@ describe("Web thin edge Worker workerd runtime", () => {
     expect(llmsTxt).toContain("[Why We Built Alook](https://alook.ai/blog/why-we-built-alook)")
   })
 
-  it.each(["/unknown-page", "/c/not-a-real-route/deep", "/og", "/c/invite"])(
+  it.each(["/unknown-page", "/c/not-a-real-route/deep", "/c/channels/server-1/channel-1/nested-child", "/og", "/c/invite"])(
     "returns true HTTP 404 with styled 404 HTML for unknown path %s",
     async (pathname) => {
       const response = await worker.fetch(new Request(`https://alook.ai${pathname}`))
@@ -94,5 +97,14 @@ describe("Web thin edge Worker workerd runtime", () => {
     }))
     expect(response.status).toBe(301)
     expect(response.headers.get("Location")).toBe("https://alook.ai/unknown")
+  })
+
+  it("rejects unconfigured /api/* requests with 404 on GET and 405 on POST", async () => {
+    const getRes = await worker.fetch(new Request("http://localhost:3000/api/health"))
+    expect(getRes.status).toBe(404)
+
+    const postRes = await worker.fetch(new Request("http://localhost:3000/api/health", { method: "POST" }))
+    expect(postRes.status).toBe(405)
+    expect(postRes.headers.get("Allow")).toBe("GET, HEAD")
   })
 })
