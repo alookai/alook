@@ -1,6 +1,11 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import ChangelogPage from "@/app/changelog/page"
+import ToolsHubPage from "@/app/tools/page"
+import AgentsMdGeneratorPage from "@/app/tools/agents-md-generator/page"
+import ClaudeCodeSessionViewerPage from "@/app/tools/claude-code-session-viewer/page"
+import McpConfigConverterPage from "@/app/tools/mcp-config-converter/page"
+import SkillMdGeneratorPage from "@/app/tools/skill-md-generator/page"
 import ContactPage from "@/app/contact/page"
 import SecurityPage from "@/app/security/page"
 import HomePage from "@/app/(home)/page"
@@ -21,6 +26,11 @@ export const CommunityDemo: Story = { render: () => <DemoPage /> }
 export const Contact: Story = { render: () => <ContactPage /> }
 export const Security: Story = { render: () => <SecurityPage /> }
 export const Changelog: Story = { render: () => <ChangelogPage /> }
+export const ToolsHub: Story = { render: () => <ToolsHubPage /> }
+export const AgentsMdGenerator: Story = { render: () => <AgentsMdGeneratorPage /> }
+export const ClaudeCodeSessionViewer: Story = { render: () => <ClaudeCodeSessionViewerPage /> }
+export const McpConfigConverter: Story = { render: () => <McpConfigConverterPage /> }
+export const SkillMdGenerator: Story = { render: () => <SkillMdGeneratorPage /> }
 export const Privacy: Story = { render: () => <PrivacyLayout><PrivacyPage /></PrivacyLayout> }
 export const Terms: Story = { render: () => <TermsLayout><TermsPage /></TermsLayout> }
 export const DownloadsUnavailable: Story = { render: () => <DownloadPageView catalog={{ installers: [], unavailable: true }} /> }

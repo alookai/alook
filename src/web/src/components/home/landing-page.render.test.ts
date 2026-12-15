@@ -85,6 +85,7 @@ describe("landing identity profile preview", () => {
           { name: "Tutorials", href: "/tutorials" },
           { name: "Blog", href: "/blog" },
           { name: "Compare", href: "/compare" },
+          { name: "Free Tools", href: "/tools" },
           { name: "Contact", href: "/contact" },
           { name: "Privacy Policy", href: "/privacy" },
           { name: "Terms of Service", href: "/terms" },

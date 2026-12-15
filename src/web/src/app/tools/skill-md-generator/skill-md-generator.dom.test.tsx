@@ -1,0 +1,78 @@
+import type { ComponentProps } from "react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
+import { SKILL_MD_FAQS } from "@/lib/tools/skill-md-guide"
+import SkillMdGeneratorPage, { metadata } from "./page"
+
+vi.mock("@/components/home/public-site-header", () => ({
+  PublicSiteHeader: ({ currentPath }: { currentPath: string }) => (
+    <header data-testid="mock-public-header" data-path={currentPath} />
+  ),
+}))
+vi.mock("@/components/home/landing-footer", () => ({
+  LandingFooter: () => <footer data-testid="mock-landing-footer" />,
+}))
+vi.mock("next/link", () => ({
+  default: ({ href, children, prefetch: _prefetch, ...props }: ComponentProps<"a"> & { prefetch?: boolean }) => (
+    <a href={typeof href === "string" ? href : String(href)} {...props}>
+      {children}
+    </a>
+  ),
+}))
+
+afterEach(() => {
+  window.history.replaceState({}, "", "/")
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe("SkillMdGeneratorPage", () => {
+  it("exports canonical SEO metadata for /tools/skill-md-generator", () => {
+    expect(metadata.alternates?.canonical).toBe("https://alook.ai/tools/skill-md-generator")
+    expect(String(metadata.description).length).toBeLessThanOrEqual(155)
+  })
+
+  it("renders hero stamp, templates, output tabs, Validate & Lint auto-fix, 6 FAQs, and 3-level BreadcrumbList JSON-LD", async () => {
+    const { container } = render(<SkillMdGeneratorPage />)
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("SKILL.md generator")
+    expect(container.querySelector('[data-slot="tool-local-free-stamp"]')).toHaveTextContent("100% LOCAL & FREE")
+    expect(container.querySelector(".uppercase")).toBeNull()
+
+    expect(screen.getByTestId("skill-output-path")).toHaveTextContent(".claude/skills/code-review-gate/SKILL.md")
+    expect(screen.getByTestId("skill-output-preview").textContent).toContain("name: code-review-gate")
+
+    fireEvent.click(screen.getByTestId("skill-templates-trigger"))
+    expect(await screen.findAllByRole("menuitem")).toHaveLength(6)
+    fireEvent.click(screen.getByRole("menuitem", { name: /Release & Deploy Checklist/i }))
+    expect(screen.getByTestId("skill-output-path")).toHaveTextContent(".claude/skills/release-deploy-checklist/SKILL.md")
+
+    fireEvent.click(screen.getByRole("tab", { name: "Directory tree" }))
+    expect(screen.getByTestId("skill-output-preview").textContent).toContain("├── references/")
+
+    fireEvent.click(screen.getByRole("tab", { name: "Setup CLI script" }))
+    expect(screen.getByTestId("skill-output-preview").textContent).toContain("mkdir -p .claude/skills/release-deploy-checklist")
+
+    // Switch to Validate & Lint and test 1-click Auto-Fix
+    fireEvent.click(screen.getByRole("tab", { name: "Validate & Lint" }))
+    expect(screen.getByTestId("audit-grade")).toHaveTextContent("Grade F")
+    fireEvent.click(screen.getByTestId("skill-autofix-btn"))
+    await waitFor(() => expect(screen.queryByTestId("skill-autofix-btn")).toBeNull())
+
+    for (const faq of SKILL_MD_FAQS) expect(screen.getByText(faq.question)).toBeInTheDocument()
+
+    const parsed = JSON.parse(container.querySelector('script[type="application/ld+json"]')!.textContent ?? "{}") as {
+      "@graph": Array<Record<string, unknown>>
+    }
+    expect(parsed["@graph"].map((n) => n["@type"])).toEqual(["WebApplication", "BreadcrumbList", "FAQPage"])
+    expect((parsed["@graph"][1] as { itemListElement: unknown[] }).itemListElement).toHaveLength(3)
+  })
+
+  it("hides site chrome and guide in ?embed=1 mode", () => {
+    window.history.replaceState({}, "", "/tools/skill-md-generator?embed=1")
+    const { container } = render(<SkillMdGeneratorPage />)
+    expect(container.querySelector('[data-embed-mode="true"]')).not.toBeNull()
+    expect(screen.queryByTestId("mock-public-header")).toBeNull()
+    expect(screen.queryByTestId("mock-landing-footer")).toBeNull()
+  })
+})

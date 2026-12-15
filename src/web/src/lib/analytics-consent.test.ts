@@ -83,7 +83,7 @@ describe("analytics consent browser contract", () => {
     expect(Reflect.get(browser, "ga-disable-G-STBCL8F4ZY")).toBe(true)
   })
 
-  it.each(["/", "/download", "/pricing", "/security", "/changelog", "/contact", "/privacy", "/discord-alternative", "/multiplayer-ai", "/chatgpt-group-chat", "/claude-group-chat", "/usecases", "/usecases/public", "/blog", "/blog/public/child"])("retains public path %s", path => {
+  it.each(["/", "/download", "/pricing", "/security", "/changelog", "/tools", "/tools/agents-md-generator", "/tools/claude-code-session-viewer", "/tools/mcp-config-converter", "/tools/skill-md-generator", "/contact", "/privacy", "/discord-alternative", "/multiplayer-ai", "/chatgpt-group-chat", "/claude-group-chat", "/usecases", "/usecases/public", "/blog", "/blog/public/child"])("retains public path %s", path => {
     expect(isPublicAnalyticsPath(path)).toBe(true)
   })
 

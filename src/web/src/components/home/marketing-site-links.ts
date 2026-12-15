@@ -40,6 +40,7 @@ export const MARKETING_FOOTER_COLUMNS = [
       { href: "/tutorials", label: "Tutorials", usesDocumentNavigation: true },
       { href: "/blog", label: "Blog", usesDocumentNavigation: true },
       { href: "/compare", label: "Compare", usesDocumentNavigation: false },
+      { href: "/tools", label: "Free Tools", usesDocumentNavigation: false, mainOnly: true },
     ],
   },
   {

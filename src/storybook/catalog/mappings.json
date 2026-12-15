@@ -4202,6 +4202,116 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/app/tools/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--tools-hub",
+        "region": "Free local developer tools index hub showcasing live browser-local utilities"
+      }
+    ],
+    "reason": "The authored story mounts ToolsHubPage directly; static links and metadata are covered by DOM tests."
+  },
+  "src/web/src/app/tools/agents-md-generator/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--agents-md-generator",
+        "region": "Original AGENTS.md and CLAUDE.md generator page with SSR guide and FAQ"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/app/tools/claude-code-session-viewer/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--claude-code-session-viewer",
+        "region": "Claude Code and Codex JSONL session viewer and secret redactor page with SSR guide and FAQ"
+      }
+    ],
+    "reason": "The authored story mounts ClaudeCodeSessionViewerPage directly, which renders the interactive workbench in standard mode; ?embed=1 mode and export/redaction interactions are verified in DOM tests."
+  },
+  "src/web/src/components/tools/session-viewer-tool.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--claude-code-session-viewer",
+        "region": "Interactive Inspect & Redact and Export for Team workbench inside ClaudeCodeSessionViewerPage"
+      }
+    ],
+    "reason": "Mounted directly by ClaudeCodeSessionViewerPage with built-in sample 1 preloaded; filter pills, redaction toggles, sample switcher, export tabs, and ?embed=1 mode are covered by DOM tests."
+  },
+  "src/web/src/app/tools/mcp-config-converter/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--mcp-config-converter",
+        "region": "MCP config converter and validator page with SSR guide and FAQ"
+      }
+    ],
+    "reason": "The authored story mounts McpConfigConverterPage directly; format tabs, preset picker, Audit & Sanitize, and ?embed=1 mode are covered by DOM tests."
+  },
+  "src/web/src/components/tools/mcp-config-converter-tool.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--mcp-config-converter",
+        "region": "Interactive Convert & Sync and Audit & Sanitize workbench inside McpConfigConverterPage"
+      }
+    ],
+    "reason": "Mounted directly by McpConfigConverterPage; conversion formats, 12 presets, 1-click secret sanitization, and ?embed=1 mode are verified in DOM and unit tests."
+  },
+  "src/web/src/app/tools/skill-md-generator/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--skill-md-generator",
+        "region": "SKILL.md generator and frontmatter linter page with SSR guide and FAQ"
+      }
+    ],
+    "reason": "The authored story mounts SkillMdGeneratorPage directly; template switching, lint scoring, Auto-Fix, and ?embed=1 mode are covered by DOM tests."
+  },
+  "src/web/src/components/tools/skill-md-generator-tool.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--skill-md-generator",
+        "region": "Interactive Generate Skill and Validate & Lint workbench inside SkillMdGeneratorPage"
+      }
+    ],
+    "reason": "Mounted directly by SkillMdGeneratorPage; YAML frontmatter builder, CLI scaffold, 0-100 linter, and Auto-Fix are verified in DOM and unit tests."
+  },
+  "src/web/src/components/tools/tool-page-shell.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--mcp-config-converter",
+        "region": "Shared ToolPageFrame, ToolWorkbenchSection, ToolTextInputCard, ToolOutputPanel, and ToolAuditScoreCard primitives"
+      }
+    ],
+    "reason": "Shared client chrome and input/output primitives mounted across all four /tools/* interactive pages."
+  },
+  "src/web/src/components/tools/tool-guide-sections.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--mcp-config-converter",
+        "region": "Shared server-only ToolRoutePage, ToolHeroHeader, ToolLocalFreeStamp, guide bands, and cross-tool link strip"
+      }
+    ],
+    "reason": "Shared server-only hero, stamp, and SSR guide primitives mounted across /tools and all four /tools/* pages."
+  },
+  "src/web/src/components/tools/agents-md-generator-tool.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--agents-md-generator",
+        "region": "Interactive AGENTS.md and CLAUDE.md generator and auditor workbench inside the public tool page"
+      }
+    ],
+    "reason": "The authored story mounts AgentsMdGeneratorPage directly, which renders the interactive workbench in standard mode; Audit Existing tab, ?embed=1 mode, and clipboard/download interactions are verified in DOM tests."
+  },
   "src/web/src/app/demo/demo-page-client.tsx": {
     "kind": "composition",
     "examples": [

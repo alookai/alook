@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 421,
+    "composition": 431,
     "environment": 20,
     "direct": 196,
     "nonvisual": 31
@@ -1547,6 +1547,81 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/app/tools/agents-md-generator/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "AgentsMdGeneratorPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--agents-md-generator",
+          "region": "Original AGENTS.md and CLAUDE.md generator page with SSR guide and FAQ"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/app/tools/claude-code-session-viewer/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "ClaudeCodeSessionViewerPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--claude-code-session-viewer",
+          "region": "Claude Code and Codex JSONL session viewer and secret redactor page with SSR guide and FAQ"
+        }
+      ],
+      "reason": "The authored story mounts ClaudeCodeSessionViewerPage directly, which renders the interactive workbench in standard mode; ?embed=1 mode and export/redaction interactions are verified in DOM tests."
+    },
+    {
+      "source": "src/web/src/app/tools/mcp-config-converter/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "McpConfigConverterPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--mcp-config-converter",
+          "region": "MCP config converter and validator page with SSR guide and FAQ"
+        }
+      ],
+      "reason": "The authored story mounts McpConfigConverterPage directly; format tabs, preset picker, Audit & Sanitize, and ?embed=1 mode are covered by DOM tests."
+    },
+    {
+      "source": "src/web/src/app/tools/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "ToolsHubPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--tools-hub",
+          "region": "Free local developer tools index hub showcasing live browser-local utilities"
+        }
+      ],
+      "reason": "The authored story mounts ToolsHubPage directly; static links and metadata are covered by DOM tests."
+    },
+    {
+      "source": "src/web/src/app/tools/skill-md-generator/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "SkillMdGeneratorPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--skill-md-generator",
+          "region": "SKILL.md generator and frontmatter linter page with SSR guide and FAQ"
+        }
+      ],
+      "reason": "The authored story mounts SkillMdGeneratorPage directly; template switching, lint scoring, Auto-Fix, and ?embed=1 mode are covered by DOM tests."
     },
     {
       "source": "src/web/src/components/agents/agent-detail-view.tsx",
@@ -10152,6 +10227,106 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/tools/agents-md-generator-tool.tsx",
+      "application": "Web",
+      "candidates": [
+        "AgentsMdGeneratorWorkbench"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--agents-md-generator",
+          "region": "Interactive AGENTS.md and CLAUDE.md generator and auditor workbench inside the public tool page"
+        }
+      ],
+      "reason": "The authored story mounts AgentsMdGeneratorPage directly, which renders the interactive workbench in standard mode; Audit Existing tab, ?embed=1 mode, and clipboard/download interactions are verified in DOM tests."
+    },
+    {
+      "source": "src/web/src/components/tools/mcp-config-converter-tool.tsx",
+      "application": "Web",
+      "candidates": [
+        "McpConfigWorkbench"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--mcp-config-converter",
+          "region": "Interactive Convert & Sync and Audit & Sanitize workbench inside McpConfigConverterPage"
+        }
+      ],
+      "reason": "Mounted directly by McpConfigConverterPage; conversion formats, 12 presets, 1-click secret sanitization, and ?embed=1 mode are verified in DOM and unit tests."
+    },
+    {
+      "source": "src/web/src/components/tools/session-viewer-tool.tsx",
+      "application": "Web",
+      "candidates": [
+        "RedactedText",
+        "SessionTurnCard",
+        "SessionViewerWorkbench"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--claude-code-session-viewer",
+          "region": "Interactive Inspect & Redact and Export for Team workbench inside ClaudeCodeSessionViewerPage"
+        }
+      ],
+      "reason": "Mounted directly by ClaudeCodeSessionViewerPage with built-in sample 1 preloaded; filter pills, redaction toggles, sample switcher, export tabs, and ?embed=1 mode are covered by DOM tests."
+    },
+    {
+      "source": "src/web/src/components/tools/skill-md-generator-tool.tsx",
+      "application": "Web",
+      "candidates": [
+        "SkillMdWorkbench"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--skill-md-generator",
+          "region": "Interactive Generate Skill and Validate & Lint workbench inside SkillMdGeneratorPage"
+        }
+      ],
+      "reason": "Mounted directly by SkillMdGeneratorPage; YAML frontmatter builder, CLI scaffold, 0-100 linter, and Auto-Fix are verified in DOM and unit tests."
+    },
+    {
+      "source": "src/web/src/components/tools/tool-guide-sections.tsx",
+      "application": "Web",
+      "candidates": [
+        "GuideBand",
+        "ToolHeroHeader",
+        "ToolLocalFreeStamp",
+        "ToolRoutePage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--mcp-config-converter",
+          "region": "Shared server-only ToolRoutePage, ToolHeroHeader, ToolLocalFreeStamp, guide bands, and cross-tool link strip"
+        }
+      ],
+      "reason": "Shared server-only hero, stamp, and SSR guide primitives mounted across /tools and all four /tools/* pages."
+    },
+    {
+      "source": "src/web/src/components/tools/tool-page-shell.tsx",
+      "application": "Web",
+      "candidates": [
+        "ToolAuditScoreCard",
+        "ToolOutputPanel",
+        "ToolPageFrame",
+        "ToolPresetMenu",
+        "ToolTextInputCard",
+        "ToolWorkbenchSection"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--mcp-config-converter",
+          "region": "Shared ToolPageFrame, ToolWorkbenchSection, ToolTextInputCard, ToolOutputPanel, and ToolAuditScoreCard primitives"
+        }
+      ],
+      "reason": "Shared client chrome and input/output primitives mounted across all four /tools/* interactive pages."
+    },
+    {
       "source": "src/web/src/components/ui/alert-dialog.tsx",
       "application": "Web",
       "candidates": [
@@ -13323,6 +13498,36 @@
       "id": "web-pages-public-pages--changelog",
       "title": "Web/Pages/Public pages",
       "name": "Changelog",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
+      "id": "web-pages-public-pages--tools-hub",
+      "title": "Web/Pages/Public pages",
+      "name": "Tools Hub",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
+      "id": "web-pages-public-pages--agents-md-generator",
+      "title": "Web/Pages/Public pages",
+      "name": "Agents Md Generator",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
+      "id": "web-pages-public-pages--claude-code-session-viewer",
+      "title": "Web/Pages/Public pages",
+      "name": "Claude Code Session Viewer",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
+      "id": "web-pages-public-pages--mcp-config-converter",
+      "title": "Web/Pages/Public pages",
+      "name": "Mcp Config Converter",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
+      "id": "web-pages-public-pages--skill-md-generator",
+      "title": "Web/Pages/Public pages",
+      "name": "Skill Md Generator",
       "source": "src/storybook/stories/pages/public.stories.tsx"
     },
     {
