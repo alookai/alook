@@ -52,6 +52,7 @@ export function TextChannelSurface({
   onLeaveChannel,
   notificationLevel,
   inheritedNotificationLevel,
+  defaultNotificationHint,
   onSetNotificationLevel,
   composerMembers,
   composerMentionCandidates,
@@ -83,6 +84,7 @@ export function TextChannelSurface({
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
   inheritedNotificationLevel?: NotifLevel
+  defaultNotificationHint?: string
   onSetNotificationLevel: (level: ChannelNotifLevel) => void
   composerMembers: ComponentProps<typeof Composer>["members"]
   composerMentionCandidates: ComponentProps<typeof Composer>["mentionCandidates"]
@@ -169,6 +171,7 @@ export function TextChannelSurface({
               extraActions={followingBots.toggle}
               notifLevel={notificationLevel}
               inheritedNotifLevel={inheritedNotificationLevel}
+              defaultNotifHint={defaultNotificationHint}
               onSetNotifLevel={onSetNotificationLevel}
               mobileBack={onNavigateParent}
               isPrivate={isPrivate}

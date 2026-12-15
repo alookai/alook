@@ -10,7 +10,7 @@
     "server-output": 4,
     "composition": 421,
     "environment": 20,
-    "direct": 194,
+    "direct": 195,
     "nonvisual": 31
   },
   "entries": [
@@ -2558,6 +2558,7 @@
         "ChannelNotifDropdown",
         "ChannelOverflowMenu",
         "HeaderRenameDialog",
+        "NotifBellGlyph",
         "ServerCrumb"
       ],
       "kind": "composition",
@@ -3134,6 +3135,27 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/channels/sidebar/channel-tree-primitives.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChannelCategoryChevron",
+        "ChannelCategoryIcon",
+        "ChannelRowIcon"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-navigation--admin",
+          "region": "Shared ChannelSidebar category header icons/chevrons and channel row icons reused across ChannelSidebar and ServerSettingsChannels."
+        },
+        {
+          "story": "web-business-server-settings-channels--desktop-light",
+          "region": "Server Settings → Channels groups and rows reusing the same category header and channel icon primitives."
+        }
+      ],
+      "reason": "Presentational primitives shared by ChannelSidebar and ServerSettingsChannels; rendered directly inside both parent surfaces."
     },
     {
       "source": "src/web/src/components/community/channels/sidebar/channel-unread-indicator.tsx",
@@ -5725,10 +5747,15 @@
       "application": "Web",
       "candidates": [
         "ServerSettingsChannels",
-        "ServerSettingsChannelsSkeleton"
+        "ServerSettingsChannelsSkeleton",
+        "ServerSettingsChannelsView"
       ],
-      "kind": "composition",
+      "kind": "direct",
       "examples": [
+        {
+          "story": "web-business-server-settings-channels--desktop-light",
+          "region": "Server Settings → Channels panel reusing ChannelSidebar category headers and channel rows with inline 4-level default notification selectors and server default baseline."
+        },
         {
           "story": "web-business-product-compositions--user-and-server-settings",
           "region": "UserSettings/ServerSettings tabs; launch category/new-category/create-server dialogs. Account and automation commands remain local fixture failures."
@@ -12255,6 +12282,30 @@
       "title": "Web/Business/Schedule",
       "name": "Loading Skeleton",
       "source": "src/storybook/stories/business/schedule.stories.tsx"
+    },
+    {
+      "id": "web-business-server-settings-channels--desktop-light",
+      "title": "Web/Business/Server Settings Channels",
+      "name": "Desktop Light",
+      "source": "src/storybook/stories/business/server-settings-channels.stories.tsx"
+    },
+    {
+      "id": "web-business-server-settings-channels--desktop-dark",
+      "title": "Web/Business/Server Settings Channels",
+      "name": "Desktop Dark",
+      "source": "src/storybook/stories/business/server-settings-channels.stories.tsx"
+    },
+    {
+      "id": "web-business-server-settings-channels--mobile-light-390",
+      "title": "Web/Business/Server Settings Channels",
+      "name": "Mobile Light 390",
+      "source": "src/storybook/stories/business/server-settings-channels.stories.tsx"
+    },
+    {
+      "id": "web-business-server-settings-channels--member-bell-menu-channel-default",
+      "title": "Web/Business/Server Settings Channels",
+      "name": "Member Bell Menu Channel Default",
+      "source": "src/storybook/stories/business/server-settings-channels.stories.tsx"
     },
     {
       "id": "web-business-service-worker-update-overlay--updating",

@@ -6,7 +6,8 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { createCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider, useServerTreeProjection, useChannelRefDirectoryProjection } from "@/lib/community-db/projections"
-import { captureCommunityLiveSnapshotToken, publishCommunityLiveSnapshot } from "@/lib/community-db/sync"
+import { captureCommunityLiveSnapshotToken, projectCommunityWsEventToDb, publishCommunityLiveSnapshot } from "@/lib/community-db/sync"
+import { handleChannelEvent } from "@/lib/community/ws/structure-tree-events"
 import { communityKeys } from "@/lib/query-keys"
 import { UNCATEGORIZED_CATEGORY_ID } from "@alook/shared"
 import * as commands from "./channels"
@@ -261,5 +262,89 @@ describe("canonical category commands and channel deletion", () => {
     await act(async () => { await rendered.result.current.command.mutateAsync({ serverId: "s1", categoryId: "cat_1", name: "Renamed" }) })
     expect(api).toHaveBeenCalledWith("/api/community/servers/s1/categories/cat_1", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ name: "Renamed" }) }))
     expect(registry.collections.categories.get("cat_1")?.name).toBe("Renamed")
+  })
+
+  it("sends defaultNotificationLevel on create and PATCH, and syncs WS CHANNEL_UPDATE into community-db and adminChannels", async () => {
+    await seed()
+    client.setQueryData(communityKeys.adminChannels("s1"), {
+      observed: true,
+      channels: [
+        {
+          id: "c1",
+          name: "general",
+          type: "text",
+          category: { id: "cat_1", name: "General", private: false },
+          creator: null,
+          createdAt: "2026-10-01T00:00:00.000Z",
+          defaultNotificationLevel: null,
+        },
+      ],
+    })
+
+    api.mockResolvedValueOnce({
+      channel: channelResourceFixture({
+        id: "c_ann",
+        serverId: "s1",
+        categoryId: "cat_1",
+        name: "announcements",
+        defaultNotificationLevel: "all",
+      }),
+    })
+    const createMounted = mount(commands.useCreateChannel)
+    await act(async () => {
+      await createMounted.result.current.command.mutateAsync({
+        ...create,
+        name: "announcements",
+        defaultNotificationLevel: "all",
+      })
+    })
+    expect(api).toHaveBeenCalledWith(
+      "/api/community/channels",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          type: "text",
+          serverId: "s1",
+          categoryId: "cat_1",
+          name: "announcements",
+          defaultNotificationLevel: "all",
+        }),
+      }),
+    )
+    expect(registry.collections.channels.get("c_ann")?.defaultNotificationLevel).toBe("all")
+
+    api.mockResolvedValueOnce({ id: "c1", name: "general", defaultNotificationLevel: "nothing" })
+    const renameMounted = mount(commands.useRenameChannel)
+    await act(async () => {
+      await renameMounted.result.current.command.mutateAsync({
+        serverId: "s1",
+        channelId: "c1",
+        defaultNotificationLevel: "nothing",
+      })
+    })
+    expect(registry.collections.channels.get("c1")?.defaultNotificationLevel).toBe("nothing")
+    expect(
+      (client.getQueryData(communityKeys.adminChannels("s1")) as { channels: Array<{ id: string; defaultNotificationLevel?: string | null }> })
+        .channels[0]?.defaultNotificationLevel,
+    ).toBe("nothing")
+
+    const wsEvent = {
+      type: "community:channel.update" as const,
+      serverId: "s1",
+      channelId: "c1",
+      changes: { defaultNotificationLevel: "all" as const },
+    }
+    act(() => {
+      projectCommunityWsEventToDb(client, wsEvent)
+      handleChannelEvent(wsEvent, {
+        queryClient: client,
+        projection: { invalidate: vi.fn(), fence: vi.fn() } as unknown as Parameters<typeof handleChannelEvent>[1]["projection"],
+      })
+    })
+    expect(registry.collections.channels.get("c1")?.defaultNotificationLevel).toBe("all")
+    expect(
+      (client.getQueryData(communityKeys.adminChannels("s1")) as { channels: Array<{ id: string; defaultNotificationLevel?: string | null }> })
+        .channels[0]?.defaultNotificationLevel,
+    ).toBe("all")
   })
 })

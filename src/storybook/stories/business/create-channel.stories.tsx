@@ -1,13 +1,20 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
-import type { ChannelBotDefaultPermission, ChannelPostingPolicy, ChannelType } from "@alook/shared"
+import type {
+  ChannelBotDefaultPermission,
+  ChannelDefaultNotificationLevel,
+  ChannelPostingPolicy,
+  ChannelType,
+  ServerDefaultNotificationLevel,
+} from "@alook/shared"
 import { Button } from "../../../web/src/components/ui/button"
 import { CreateChannelDialog } from "../../../web/src/components/community/settings/create-channel-dialog"
 
 type CreateChannelStoryArgs = {
   category: string
   defaultOpen?: boolean
+  serverDefaultNotificationLevel?: ServerDefaultNotificationLevel
   canEditPostingPolicy?: boolean
   canEditBotDefaultPermission?: boolean
   initial?: {
@@ -15,18 +22,21 @@ type CreateChannelStoryArgs = {
     type: ChannelType
     postingPolicy?: ChannelPostingPolicy
     botDefaultPermission?: ChannelBotDefaultPermission
+    defaultNotificationLevel?: ChannelDefaultNotificationLevel | null
   }
   onCreate: (value: {
     name: string
     type: ChannelType
     postingPolicy?: ChannelPostingPolicy
     botDefaultPermission?: ChannelBotDefaultPermission
+    defaultNotificationLevel?: ChannelDefaultNotificationLevel | null
   }) => void
 }
 
 function CreateChannelExample({
   category,
   defaultOpen = false,
+  serverDefaultNotificationLevel = "mentions",
   canEditPostingPolicy = false,
   canEditBotDefaultPermission = canEditPostingPolicy,
   initial,
@@ -40,6 +50,7 @@ function CreateChannelExample({
     {open && (
       <CreateChannelDialog
         category={category}
+        serverDefaultNotificationLevel={serverDefaultNotificationLevel}
         initial={initial}
         canEditPostingPolicy={canEditPostingPolicy}
         canEditBotDefaultPermission={canEditBotDefaultPermission}

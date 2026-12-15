@@ -1,5 +1,6 @@
 import { refreshForumPostCounts } from "@/hooks/community/use-forum-post-counts"
 import { scheduleWarmForumFeedRefresh } from "@/hooks/community/use-forum-feed"
+import { patchCachedAdminChannel } from "@/hooks/community/use-server-admin-channels"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import type {
   CommunityCategoryCreate,
@@ -161,6 +162,12 @@ export function handleChannelEvent(
   { queryClient, projection }: StructureTreeEventContext,
 ) {
   invalidateChannelRefDirectory(projection, { serverId: event.serverId, channelId: event.type === "community:channel.create" ? event.channel.id : "channelId" in event ? event.channelId : undefined })
+  if (event.type === "community:channel.update" && event.serverId && (event.changes.defaultNotificationLevel !== undefined || typeof event.changes.name === "string")) {
+    patchCachedAdminChannel(queryClient, event.serverId, event.channelId, {
+      ...(typeof event.changes.name === "string" ? { name: event.changes.name } : {}),
+      ...(event.changes.defaultNotificationLevel !== undefined ? { defaultNotificationLevel: event.changes.defaultNotificationLevel } : {}),
+    })
+  }
   if (
     event.type === "community:channel.update"
     && (event.changes.postingPolicy !== undefined || event.changes.botDefaultPermission !== undefined)

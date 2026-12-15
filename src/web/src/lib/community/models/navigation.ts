@@ -1,5 +1,6 @@
 import type {
   ChannelBotDefaultPermission,
+  ChannelDefaultNotificationLevel,
   ChannelPostingPolicy,
   ChannelType,
   CommunityRole,
@@ -63,6 +64,7 @@ export type NavigationChannel = {
   creatorId?: string | null
   postingPolicy?: ChannelPostingPolicy
   botDefaultPermission?: ChannelBotDefaultPermission
+  defaultNotificationLevel?: ChannelDefaultNotificationLevel | null
   // Optimistic placeholder row — non-interactive until the create resolves.
   pending?: boolean
 }

@@ -1,16 +1,41 @@
 "use client"
 
-import { useMemo } from "react"
+import { useCallback, useMemo } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { ChevronDown, Hash, Lock, MessageSquareLock } from "@/components/icons/lucide";
+import { Bell, Hash, Lock } from "@/components/icons/lucide"
+import type { ChannelDefaultNotificationLevel, ServerDefaultNotificationLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
-import { EntityIcon } from "../entity-icon"
-import { EmptyState } from "../empty-state"
-import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
-import { MentionPill } from "../messages/markdown/inline-marks"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { cn } from "@/lib/utils"
+import { toastApiError } from "@/lib/api/client"
+import { useRenameChannel } from "@/hooks/community/mutations"
 import { useServerAdminChannels, type AdminChannel } from "@/hooks/community/use-server-admin-channels"
+import {
+  CHANNEL_DEFAULT_NOTIFICATION_INHERIT,
+  fromChannelDefaultNotificationSelectValue,
+  getChannelDefaultNotificationOptions,
+  serverDefaultNotificationLabel,
+} from "@/lib/community/channels/default-notification-options"
 import { tid } from "@/lib/community/testids"
+import { EmptyState } from "../empty-state"
+import { NotifBellGlyph } from "../channels/channel-header"
+import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
+import {
+  CHANNEL_CATEGORY_HEADER_CLASS,
+  ChannelCategoryChevron,
+  ChannelCategoryIcon,
+  ChannelRowIcon,
+} from "../channels/sidebar/channel-tree-primitives"
+import { MentionPill } from "../messages/markdown/inline-marks"
 
 const channelCreatedAtFormat = new Intl.DateTimeFormat(undefined, {
   year: "numeric",
@@ -27,70 +52,185 @@ function groupChannels(channels: AdminChannel[]) {
   for (const channel of channels) {
     const key = channel.category?.id ?? "__uncategorized__"
     const group = groups.get(key) ?? { name: channel.category?.name ?? "Uncategorized", private: channel.category?.private ?? false, channels: [] }
-    const timestamp = new Date(channel.createdAt)
-    const createdAtLabel = Number.isNaN(timestamp.getTime()) ? channel.createdAt : channelCreatedAtFormat.format(timestamp)
-    group.channels.push({ ...channel, createdAtLabel })
+    const ts = new Date(channel.createdAt)
+    group.channels.push({ ...channel, createdAtLabel: Number.isNaN(ts.getTime()) ? channel.createdAt : channelCreatedAtFormat.format(ts) })
     groups.set(key, group)
   }
   return [...groups.entries()]
 }
 
-export function ServerSettingsChannels({ serverId }: { serverId: string }) {
+export function ServerSettingsChannelsView({
+  channels,
+  isError = false,
+  isFetching = false,
+  forbidden = false,
+  onRetry,
+  serverDefaultNotificationLevel = "all",
+  pendingByChannelId,
+  onSetChannelDefaultNotificationLevel,
+}: {
+  channels?: AdminChannel[]
+  isError?: boolean
+  isFetching?: boolean
+  forbidden?: boolean
+  onRetry?: () => void
+  serverDefaultNotificationLevel?: ServerDefaultNotificationLevel
+  pendingByChannelId?: ReadonlyMap<string, ChannelDefaultNotificationLevel | null>
+  onSetChannelDefaultNotificationLevel?: (channelId: string, level: ChannelDefaultNotificationLevel | null) => void
+}) {
   const [collapsed, setCollapsed] = useAtom(useCreateAtom<Set<string>>(new Set<string>()))
-  const { channels, isError, isFetching, refetch, forbidden } = useServerAdminChannels(serverId, true)
-  const groupedChannels = useMemo(() => channels ? groupChannels(channels) : null, [channels])
-  const retry = () => { void refetch() }
+  const hoverCapable = useHoverCapable()
+  const groupedChannels = useMemo(() => (channels ? groupChannels(channels) : null), [channels])
+  const notifOptions = useMemo(() => getChannelDefaultNotificationOptions(serverDefaultNotificationLevel), [serverDefaultNotificationLevel])
+  const serverDefaultDisplay = serverDefaultNotificationLabel(serverDefaultNotificationLevel)
+
   if (forbidden) return <div role="alert" className="flex flex-1 flex-col"><EmptyState icon={Lock} label="Only server administrators can view channels." /></div>
-  if (isError && !channels) return <ConversationResolutionErrorFrame as="div" title="Couldn’t load channels." retrying={isFetching} onRetry={retry} />
+  if (isError && !channels) return <ConversationResolutionErrorFrame as="div" title="Couldn’t load channels." retrying={isFetching} onRetry={onRetry ?? (() => undefined)} />
 
   return (
     <div data-testid={tid.settingsChannels} className={channels?.length === 0 ? "flex flex-1 flex-col gap-4" : "space-y-4"}>
       {isError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
           <p>Couldn’t refresh channels.</p>
-          <Button variant="ghost" size="sm" className="h-11 sm:h-8" onClick={retry} disabled={isFetching}>Retry</Button>
+          <Button variant="ghost" size="sm" className="h-11 sm:h-8" onClick={onRetry} disabled={isFetching}>Retry</Button>
         </div>
       )}
       {!channels && !isError && <ServerSettingsChannelsSkeleton />}
       {channels?.length === 0 && <EmptyState icon={Hash} label="No channels yet." />}
-      {groupedChannels && groupedChannels.map(([id, group]) => (
-        <section key={id} aria-label={`Group: ${group.name}`} className="mb-4">
-          <button
-            type="button" aria-label={`Group: ${group.name}`} aria-expanded={!collapsed.has(id)}
-            className="group flex min-h-11 w-full cursor-pointer touch-manipulation items-center gap-1 rounded px-1 py-1 text-xs font-semibold text-muted-foreground/80 select-none hover:text-foreground sm:min-h-0"
-            onClick={() => setCollapsed((current) => {
-              const next = new Set(current)
-              if (next.has(id)) next.delete(id); else next.add(id)
-              return next
-            })}
-          >
-            {group.private ? <MessageSquareLock aria-label="Private group" className="size-3 shrink-0" /> : <span className="size-3 shrink-0" aria-hidden="true" />}
-            <span className="flex-1 truncate text-left">{group.name}</span>
-            <ChevronDown className={`size-3 shrink-0 transition-transform ${collapsed.has(id) ? "-rotate-90" : ""}`} />
-          </button>
-          {!collapsed.has(id) && <ul className="space-y-1 rounded-md">
-            {group.channels.map((channel) => (
-              <li key={channel.id} data-testid={tid.settingsChannel(channel.id)}>
-                <div className="group relative flex min-h-8 w-full flex-wrap items-center gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground">
-                  <span className="grid size-5 shrink-0 place-items-center opacity-70"><EntityIcon kind={channel.type} className="size-4" /></span>
-                  <span title={channel.name} className="min-w-0 flex-1 font-semibold wrap-anywhere">{channel.name}</span>
-                  <div className="flex w-full min-w-0 items-center gap-2 pl-7 text-xs sm:w-auto sm:pl-0">
-                    <span className="sr-only">Creator: </span>
-                    <span className="min-w-0 flex-1 truncate sm:max-w-40 sm:flex-initial">
-                      {channel.creator ? <MentionPill label={`@${channel.creator.handle}`}>@{channel.creator.handle}</MentionPill> : "Deleted user"}
-                    </span>
-                    <time dateTime={channel.createdAt} title={channel.createdAt} className="shrink-0 whitespace-nowrap tabular-nums">
-                      <span className="sr-only">Created: </span>
-                      {channel.createdAtLabel}
-                    </time>
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ul>}
-        </section>
-      ))}
+      {channels && channels.length > 0 && (
+        <div data-testid={tid.settingsChannelsServerDefault} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg border border-border/50 bg-muted/35 px-3 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <Bell className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="text-muted-foreground">Server default:</span>
+            <span className="font-medium text-foreground">{serverDefaultDisplay}</span>
+          </div>
+          <span className="text-muted-foreground">Override per channel below</span>
+        </div>
+      )}
+      {groupedChannels && groupedChannels.map(([id, group]) => {
+        const open = !collapsed.has(id)
+        return (
+          <section key={id} aria-label={`Group: ${group.name}`} className="mb-4">
+            <button
+              type="button"
+              data-slot="channel-category-header"
+              aria-label={`Group: ${group.name}`}
+              aria-expanded={open}
+              className={cn(CHANNEL_CATEGORY_HEADER_CLASS, "min-h-11 cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-0")}
+              onClick={() => setCollapsed((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next })}
+            >
+              <ChannelCategoryIcon isPrivate={group.private} privateLabel="Private group" />
+              <span className="pointer-events-none flex-1 truncate text-left">{group.name}</span>
+              <ChannelCategoryChevron open={open} />
+            </button>
+            {open && (
+              <ul className="mt-1 space-y-1 rounded-md">
+                {group.channels.map((channel) => {
+                  const isPending = pendingByChannelId?.has(channel.id) ?? false
+                  const level: ChannelDefaultNotificationLevel | null = isPending
+                    ? (pendingByChannelId?.get(channel.id) ?? null)
+                    : (channel.defaultNotificationLevel ?? null)
+                  const bellState = level === "nothing" ? "muted" : level === "mentions" ? "mentions" : "all"
+                  const stateClass = level === "nothing"
+                    ? "bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive"
+                    : level ? "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary" : "text-muted-foreground/55 hover:text-foreground"
+                  const tooltip = level === null
+                    ? `Default: Server default (${serverDefaultDisplay})`
+                    : `Channel default: ${notifOptions.find((o) => o.value === level)?.label ?? level}`
+                  const trigger = (
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={isPending || !onSetChannelDefaultNotificationLevel}
+                      data-testid={tid.settingsChannelNotifSelect(channel.id)}
+                      data-notif-level={level ?? "inherit"}
+                      aria-label={`Default notifications for ${channel.name}`}
+                      className={cn("size-10 shrink-0 sm:size-7", stateClass, isPending && "opacity-50")}
+                    />
+                  )
+                  return (
+                    <li key={channel.id} data-testid={tid.settingsChannel(channel.id)}>
+                      <div data-slot="settings-channel-row" className="group relative flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors duration-150 hover:bg-sidebar-accent/60">
+                        <div className="flex min-w-0 flex-1 items-start gap-2">
+                          <ChannelRowIcon kind={channel.type} className="mt-0.5" />
+                          <div className="min-w-0 flex-1">
+                            <span title={channel.name} className="block text-sm font-semibold leading-5 text-foreground wrap-anywhere">{channel.name}</span>
+                            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground/80">
+                              <span className="sr-only">Creator: </span>
+                              <span className="min-w-0 max-w-44 truncate">
+                                {channel.creator ? <MentionPill label={`@${channel.creator.handle}`}>@{channel.creator.handle}</MentionPill> : "Deleted user"}
+                              </span>
+                              <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
+                              <time dateTime={channel.createdAt} title={channel.createdAt} className="shrink-0 whitespace-nowrap tabular-nums">
+                                <span className="sr-only">Created: </span>
+                                {channel.createdAtLabel}
+                              </time>
+                            </div>
+                          </div>
+                        </div>
+                        <DropdownMenu>
+                          {hoverCapable ? (
+                            <Tooltip>
+                              <DropdownMenuTrigger render={<TooltipTrigger render={trigger} />}><NotifBellGlyph state={bellState} /></DropdownMenuTrigger>
+                              <TooltipContent>{tooltip}</TooltipContent>
+                            </Tooltip>
+                          ) : (
+                            <DropdownMenuTrigger render={trigger}><NotifBellGlyph state={bellState} /></DropdownMenuTrigger>
+                          )}
+                          <DropdownMenuContent align="end" className="w-64">
+                            <DropdownMenuRadioGroup
+                              value={level ?? CHANNEL_DEFAULT_NOTIFICATION_INHERIT}
+                              onValueChange={(v) => {
+                                if (!v || !onSetChannelDefaultNotificationLevel) return
+                                const next = fromChannelDefaultNotificationSelectValue(v)
+                                if (next !== level) onSetChannelDefaultNotificationLevel(channel.id, next)
+                              }}
+                            >
+                              {notifOptions.map((o) => (
+                                <DropdownMenuRadioItem key={o.value} value={o.value} closeOnClick data-testid={tid.settingsChannelNotifOption(channel.id, o.value)}>
+                                  <span className="flex min-w-0 flex-1 flex-col">
+                                    <span className="text-sm">{o.value === CHANNEL_DEFAULT_NOTIFICATION_INHERIT ? "Server default" : o.label}</span>
+                                    <span className="text-xs text-muted-foreground">{o.desc}</span>
+                                  </span>
+                                </DropdownMenuRadioItem>
+                              ))}
+                            </DropdownMenuRadioGroup>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+        )
+      })}
     </div>
+  )
+}
+
+export function ServerSettingsChannels({ serverId, serverDefaultNotificationLevel = "all" }: { serverId: string; serverDefaultNotificationLevel?: ServerDefaultNotificationLevel }) {
+  const { channels, isError, isFetching, refetch, forbidden } = useServerAdminChannels(serverId, true)
+  const renameChannel = useRenameChannel()
+  const [pendingByChannelId, setPendingByChannelId] = useAtom(useCreateAtom<Map<string, ChannelDefaultNotificationLevel | null>>(new Map()))
+  const onSetDefault = useCallback((channelId: string, level: ChannelDefaultNotificationLevel | null) => {
+    setPendingByChannelId((cur) => new Map(cur).set(channelId, level))
+    void renameChannel.mutateAsync({ serverId, channelId, defaultNotificationLevel: level })
+      .catch((error) => toastApiError(error, "Failed to update channel notifications"))
+      .finally(() => setPendingByChannelId((cur) => { if (!cur.has(channelId)) return cur; const next = new Map(cur); next.delete(channelId); return next }))
+  }, [renameChannel, serverId, setPendingByChannelId])
+  return (
+    <ServerSettingsChannelsView
+      channels={channels}
+      isError={isError}
+      isFetching={isFetching}
+      forbidden={forbidden}
+      onRetry={() => { void refetch() }}
+      serverDefaultNotificationLevel={serverDefaultNotificationLevel}
+      pendingByChannelId={pendingByChannelId}
+      onSetChannelDefaultNotificationLevel={onSetDefault}
+    />
   )
 }
 
@@ -103,24 +243,33 @@ function ServerSettingsChannelsSkeleton() {
   return (
     <div role="status" aria-label="Loading channels" aria-busy="true" className="space-y-4">
       <span className="sr-only">Loading channels…</span>
+      <div aria-hidden="true" className="flex items-center justify-between gap-3 rounded-lg border border-border/50 bg-muted/35 px-3 py-2">
+        <Skeleton className="h-3.5 w-44 rounded" />
+        <Skeleton className="hidden h-3 w-36 rounded sm:block" />
+      </div>
       {CHANNEL_SKELETON_GROUPS.map((group, groupIndex) => (
         <div key={groupIndex} aria-hidden="true" className="mb-4">
           <div className="flex min-h-11 w-full items-center gap-1 rounded px-1 py-1 sm:min-h-0">
             <Skeleton className="size-3 shrink-0 rounded-sm" />
-            <Skeleton className={`h-3.5 ${group.headerWidth} rounded`} />
+            <Skeleton className={`h-4 ${group.headerWidth} rounded`} />
             <div className="flex-1" />
             <Skeleton className="size-3 shrink-0 rounded-sm" />
           </div>
-          <ul className="space-y-1 rounded-md">
+          <ul className="mt-1 space-y-1 rounded-md">
             {group.rows.map((nameWidth, rowIndex) => (
               <li key={rowIndex}>
-                <div className="flex min-h-8 w-full flex-wrap items-center gap-2 rounded-md px-2 py-1">
-                  <Skeleton className="size-5 shrink-0 rounded" />
-                  <Skeleton className={`h-4 ${nameWidth} rounded`} />
-                  <div className="flex w-full min-w-0 items-center gap-2 pl-7 sm:ml-auto sm:w-auto sm:pl-0">
-                    <Skeleton className="h-5 w-24 rounded-full" />
-                    <Skeleton className="h-3.5 w-28 shrink-0 rounded" />
+                <div className="flex w-full items-center gap-2 rounded-md px-2 py-1.5">
+                  <div className="flex min-w-0 flex-1 items-start gap-2">
+                    <Skeleton className="mt-0.5 size-5 shrink-0 rounded" />
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <Skeleton className={`h-4 ${nameWidth} rounded`} />
+                      <div className="flex items-center gap-1.5">
+                        <Skeleton className="h-4 w-20 rounded-full" />
+                        <Skeleton className="h-3 w-24 rounded" />
+                      </div>
+                    </div>
                   </div>
+                  <Skeleton className="size-10 shrink-0 rounded-md sm:size-7" />
                 </div>
               </li>
             ))}

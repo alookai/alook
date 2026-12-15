@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { ConversationActivityContext } from "@/contexts/view-activity"
 import { tid } from "@/lib/community/testids"
+import { resolveChannelInheritedNotification } from "@/lib/community/channels/default-notification-options"
 import { ChannelHeader } from "./channel-header"
 
 function renderHeader(overrides: Record<string, unknown> = {}) {
@@ -487,5 +488,56 @@ describe("ChannelHeader — notification bell state and mentions copy", () => {
     }))
     expect(screen.getByRole("button", { name: "Channel notifications" })).toHaveAttribute("data-notif-state", "muted")
     view.unmount()
+  })
+
+  it("renders Use default subtitle from shared SSOT for channel default, parent default, server override, and server default", async () => {
+    const cases = [
+      {
+        label: "channel default",
+        input: { channelDefaultLevel: "all" as const, serverDefaultLevel: "mentions" as const },
+        expectedHint: "Channel default (All)",
+        expectedState: "all",
+      },
+      {
+        label: "parent channel default",
+        input: { parentDefaultLevel: "all" as const, serverDefaultLevel: "mentions" as const },
+        expectedHint: "Parent channel default (All)",
+        expectedState: "all",
+      },
+      {
+        label: "server override",
+        input: { userServerLevel: "Nothing", channelDefaultLevel: "all" as const, serverDefaultLevel: "mentions" as const },
+        expectedHint: "Server override (Nothing)",
+        expectedState: "muted",
+      },
+      {
+        label: "server default",
+        input: { channelDefaultLevel: null, serverDefaultLevel: "mentions" as const },
+        expectedHint: "Server default (Mentions)",
+        expectedState: "mentions",
+      },
+    ]
+
+    for (const testCase of cases) {
+      const inherited = resolveChannelInheritedNotification(testCase.input)
+      const view = render(React.createElement(ChannelHeader, {
+        channel: "announcements",
+        kind: "text",
+        rightPanel: null,
+        onToggle: vi.fn(),
+        notifLevel: "Use Server Default",
+        inheritedNotifLevel: inherited.level,
+        defaultNotifHint: inherited.defaultHint,
+        onSetNotifLevel: vi.fn(),
+      }))
+
+      const trigger = screen.getByRole("button", { name: "Channel notifications" })
+      expect(trigger).toHaveAttribute("data-notif-state", testCase.expectedState)
+      fireEvent.click(trigger)
+      const useDefaultItem = await screen.findByRole("menuitemradio", { name: /Use default/ })
+      expect(useDefaultItem).toHaveAttribute("aria-checked", "true")
+      expect(useDefaultItem).toHaveTextContent(testCase.expectedHint)
+      view.unmount()
+    }
   })
 })

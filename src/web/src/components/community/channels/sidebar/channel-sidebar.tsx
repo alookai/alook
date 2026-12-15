@@ -23,7 +23,8 @@ import { SortableChannel, PendingChannelRow } from "./sortable-channel"
 import { projectChannelTreeDrop, type ChannelCategoryMove, type ChannelTree, type ChannelTreeDrop } from "./use-channel-tree"
 import type { NavigationChannel } from "@/lib/community/models/navigation"
 import type { SettingsSection } from "@/components/community/settings/settings-types"
-import type { ChannelBotDefaultPermission, ChannelPostingPolicy, ChannelType } from "@alook/shared"
+import type { ChannelBotDefaultPermission, ChannelDefaultNotificationLevel, ChannelPostingPolicy, ChannelType, NotifLevel, ServerDefaultNotificationLevel } from "@alook/shared"
+import { resolveChannelInheritedNotification } from "@/lib/community/channels/default-notification-options"
 import { tid } from "@/lib/community/testids"
 import type { ForumSidebarThread } from "@/hooks/community/use-forum-sidebar-threads"
 import { ForumPostCountsStatus } from "../forum/forum-post-count"
@@ -62,49 +63,37 @@ function preloadChannelSidebarDialogs(): void {
   void inviteDialogLazy.preload().catch(() => undefined)
 }
 
-function resolveEffectiveChannelMute({
-  channelId,
-  channelMuted,
-  mutedChannels,
-  serverMuted,
-}: {
-  channelId: string
-  channelMuted?: boolean
-  mutedChannels?: Readonly<Record<string, boolean>>
-  serverMuted?: boolean
-}): boolean {
-  if (mutedChannels && channelId in mutedChannels) return Boolean(mutedChannels[channelId])
-  return Boolean(serverMuted || channelMuted)
+type ChannelPolicyOpts = { postingPolicy?: ChannelPostingPolicy; botDefaultPermission?: ChannelBotDefaultPermission; defaultNotificationLevel?: ChannelDefaultNotificationLevel | null }
+
+function pickChannelPolicyOpts({ postingPolicy, botDefaultPermission, defaultNotificationLevel }: ChannelPolicyOpts): ChannelPolicyOpts | undefined {
+  if (!postingPolicy && !botDefaultPermission && defaultNotificationLevel === undefined) return undefined
+  return { ...(postingPolicy ? { postingPolicy } : {}), ...(botDefaultPermission ? { botDefaultPermission } : {}), ...(defaultNotificationLevel !== undefined ? { defaultNotificationLevel } : {}) }
 }
 
-function resolveEffectiveThreadMute({
-  threadId,
-  parentId,
-  mutedChannels,
-  parentMuted,
-  serverMuted,
-}: {
-  threadId: string
-  parentId: string
-  mutedChannels?: Readonly<Record<string, boolean>>
-  parentMuted?: boolean
-  serverMuted?: boolean
+function resolveEffectiveMute(opts: {
+  id: string; parentId?: string; fallbackMuted?: boolean
+  channelDefaultLevel?: ChannelDefaultNotificationLevel | null; parentDefaultLevel?: ChannelDefaultNotificationLevel | null
+  mutedChannels?: Readonly<Record<string, boolean>>; userServerNotifLevel?: NotifLevel
+  serverDefaultNotificationLevel?: ServerDefaultNotificationLevel; serverMuted?: boolean
 }): boolean {
-  if (mutedChannels && threadId in mutedChannels) return Boolean(mutedChannels[threadId])
-  if (mutedChannels && parentId in mutedChannels) return Boolean(mutedChannels[parentId])
-  return Boolean(serverMuted || parentMuted)
+  if (opts.mutedChannels && opts.id in opts.mutedChannels) return Boolean(opts.mutedChannels[opts.id])
+  if (opts.parentId && opts.mutedChannels && opts.parentId in opts.mutedChannels) return Boolean(opts.mutedChannels[opts.parentId])
+  if (opts.channelDefaultLevel !== undefined || opts.parentDefaultLevel !== undefined || opts.userServerNotifLevel !== undefined) {
+    return resolveChannelInheritedNotification({ userServerLevel: opts.userServerNotifLevel, channelDefaultLevel: opts.channelDefaultLevel, parentDefaultLevel: opts.parentDefaultLevel, serverDefaultLevel: opts.serverDefaultNotificationLevel }).value === "nothing" || Boolean(opts.fallbackMuted)
+  }
+  return Boolean(opts.serverMuted || opts.fallbackMuted)
 }
 
 type SidebarVirtualEntry =
   | { kind: "category-header"; key: string; id: string; name: string; open: boolean; isPrivate: boolean; pending: boolean; hasChannels: boolean; canCreate: boolean }
   | { kind: "channel"; key: string; channel: NavigationChannel; categoryId: string; isPrivate: boolean }
   | { kind: "pending-channel"; key: string; channel: NavigationChannel }
-  | { kind: "forum-threads"; key: string; parentId: string; parentMuted?: boolean; threads: ForumSidebarThread[] }
+  | { kind: "forum-threads"; key: string; parentId: string; parentMuted?: boolean; parentDefaultLevel?: ChannelDefaultNotificationLevel | null; threads: ForumSidebarThread[] }
   | { kind: "drop-end"; key: string; categoryId: string; before: boolean; lastRowId?: string }
 
 type Dialog =
   | { kind: "create-channel"; categoryId: string }
-  | { kind: "edit-channel"; id: string; categoryId: string; name: string; type: ChannelType; postingPolicy?: ChannelPostingPolicy; botDefaultPermission?: ChannelBotDefaultPermission }
+  | ({ kind: "edit-channel"; id: string; categoryId: string; name: string; type: ChannelType } & ChannelPolicyOpts)
   | { kind: "create-category" }
   | { kind: "category-settings"; categoryId: string }
   | { kind: "manage-members"; channelId: string; channelName: string }
@@ -131,12 +120,14 @@ export type ChannelSidebarProps = {
   onBlockedCreate?: () => void
   mutedChannels?: Record<string, boolean>
   serverMuted?: boolean
-  onCreateChannel?: (categoryId: string, name: string, type: ChannelType, opts?: { postingPolicy?: ChannelPostingPolicy; botDefaultPermission?: ChannelBotDefaultPermission }) => Promise<string | null> | void
+  userServerNotifLevel?: NotifLevel
+  serverDefaultNotificationLevel?: ServerDefaultNotificationLevel
+  onCreateChannel?: (categoryId: string, name: string, type: ChannelType, opts?: ChannelPolicyOpts) => Promise<string | null> | void
   onCreateCategory?: (name: string, opts?: { private?: boolean }) => Promise<string | null> | void
   onDeleteChannel?: (channelId: string) => void
   onDeleteCategory?: (categoryId: string) => void
   onUpdateCategory?: (categoryId: string, opts: { name?: string }) => void
-  onRenameChannel?: (channelId: string, name: string, opts?: { postingPolicy?: ChannelPostingPolicy; botDefaultPermission?: ChannelBotDefaultPermission }) => void
+  onRenameChannel?: (channelId: string, name: string, opts?: ChannelPolicyOpts) => void
   onReorderCategories?: (categoryIds: string[]) => void
   onReorderChannels?: (channelIds: string[], move?: ChannelCategoryMove) => void
   serverId?: string
@@ -151,7 +142,7 @@ export type ChannelSidebarProps = {
 
 function ChannelSidebarContent({
   tree, serverName, official, activeChannel, setActiveChannel, noHeader, onOpenSettings, onOpenNotifications, onLeaveServer,
-  isAdmin = true, canInvite = true, canCreatePrivateChannel = true, reorderPending = false, currentUserId, onBlockedCreate, mutedChannels, serverMuted,
+  isAdmin = true, canInvite = true, canCreatePrivateChannel = true, reorderPending = false, currentUserId, onBlockedCreate, mutedChannels, serverMuted, userServerNotifLevel, serverDefaultNotificationLevel,
   onCreateChannel, onCreateCategory, onDeleteChannel, onDeleteCategory,
   onUpdateCategory, onRenameChannel, onReorderCategories, onReorderChannels,
   serverId, invitePopoverOpen, onInvitePopoverOpenChange,
@@ -238,14 +229,8 @@ function ChannelSidebarContent({
     setDialog({ kind: "create-channel", categoryId })
   }, [canCreateInCategory, onBlockedCreate, setDialog])
 
-  const createChannel = useCallback(async (
-    categoryId: string,
-    { name, type, postingPolicy, botDefaultPermission }: { name: string; type: ChannelType; postingPolicy?: ChannelPostingPolicy; botDefaultPermission?: ChannelBotDefaultPermission },
-  ) => {
-    const opts = postingPolicy || botDefaultPermission
-      ? { ...(postingPolicy ? { postingPolicy } : {}), ...(botDefaultPermission ? { botDefaultPermission } : {}) }
-      : undefined
-    const id = await onCreateChannel?.(categoryId, name, type, opts)
+  const createChannel = useCallback(async (categoryId: string, ch: { name: string; type: ChannelType } & ChannelPolicyOpts) => {
+    const id = await onCreateChannel?.(categoryId, ch.name, ch.type, pickChannelPolicyOpts(ch))
     if (id) setActiveChannel(id)
   }, [onCreateChannel, setActiveChannel])
 
@@ -258,6 +243,7 @@ function ChannelSidebarContent({
       type: ch.type ?? "text",
       postingPolicy: ch.postingPolicy,
       botDefaultPermission: ch.botDefaultPermission,
+      defaultNotificationLevel: ch.defaultNotificationLevel,
     })
   }, [setDialog])
   const handleRequestDeleteChannel = useCallback((ch: NavigationChannel) => {
@@ -284,7 +270,7 @@ function ChannelSidebarContent({
           entries.push({ kind: "channel", key: `ch:${ch.id}`, channel: ch, categoryId: noneCatId, isPrivate: false })
           const threads = forumThreadsByParent[ch.id]
           if (threads && threads.length > 0) {
-            entries.push({ kind: "forum-threads", key: `threads:${ch.id}`, parentId: ch.id, parentMuted: ch.muted, threads })
+            entries.push({ kind: "forum-threads", key: `threads:${ch.id}`, parentId: ch.id, parentMuted: ch.muted, parentDefaultLevel: ch.defaultNotificationLevel, threads })
           }
         }
       }
@@ -318,7 +304,7 @@ function ChannelSidebarContent({
             entries.push({ kind: "channel", key: `ch:${ch.id}`, channel: ch, categoryId: id, isPrivate: !!catPrivate[id] })
             const threads = forumThreadsByParent[ch.id]
             if (threads && threads.length > 0) {
-              entries.push({ kind: "forum-threads", key: `threads:${ch.id}`, parentId: ch.id, parentMuted: ch.muted, threads })
+              entries.push({ kind: "forum-threads", key: `threads:${ch.id}`, parentId: ch.id, parentMuted: ch.muted, parentDefaultLevel: ch.defaultNotificationLevel, threads })
             }
           }
         }
@@ -356,7 +342,7 @@ function ChannelSidebarContent({
   })
   const virtualEntries = shouldVirtualize ? sidebarVirtualizer.getVirtualItems() : []
 
-  const renderForumThreads = (parentId: string, threads: ForumSidebarThread[], parentMuted?: boolean) => {
+  const renderForumThreads = (parentId: string, threads: ForumSidebarThread[], parentMuted?: boolean, parentDefaultLevel?: ChannelDefaultNotificationLevel | null) => {
     if (threads.length === 0) return null
     return (
       <SidebarThreadBranch count={threads.length}>
@@ -367,13 +353,7 @@ function ChannelSidebarContent({
             thread={thread}
             href={serverId ? channelHref(serverId, thread.id) : undefined}
             active={thread.id === activeThreadId}
-            muted={resolveEffectiveThreadMute({
-              threadId: thread.id,
-              parentId,
-              mutedChannels,
-              parentMuted,
-              serverMuted,
-            })}
+            muted={resolveEffectiveMute({ id: thread.id, parentId, fallbackMuted: parentMuted, parentDefaultLevel, mutedChannels, userServerNotifLevel, serverDefaultNotificationLevel, serverMuted })}
             onSelectForumThread={onSelectForumThread}
             onTogglePinThread={onTogglePinThread}
             onLeaveThread={onLeaveThread}
@@ -422,12 +402,7 @@ function ChannelSidebarContent({
                   const canManageChannel = entry.categoryId === noneCatId
                     ? isAdmin
                     : isAdmin || (entry.isPrivate && ch.creatorId === currentUserId)
-                  const resolvedMuted = resolveEffectiveChannelMute({
-                    channelId: ch.id,
-                    channelMuted: ch.muted,
-                    mutedChannels,
-                    serverMuted,
-                  })
+                  const resolvedMuted = resolveEffectiveMute({ id: ch.id, fallbackMuted: ch.muted, channelDefaultLevel: ch.defaultNotificationLevel, mutedChannels, userServerNotifLevel, serverDefaultNotificationLevel, serverMuted })
                   return (
                     <div className="pb-1">
                       <SortableChannel
@@ -445,7 +420,7 @@ function ChannelSidebarContent({
                     </div>
                   )
                 })() : entry.kind === "forum-threads" ? (
-                  renderForumThreads(entry.parentId, entry.threads, entry.parentMuted)
+                  renderForumThreads(entry.parentId, entry.threads, entry.parentMuted, entry.parentDefaultLevel)
                 ) : (
                   <div className="pb-3">
                     <ChannelDropContainer id={entry.categoryId} before={entry.before} lastRowId={entry.lastRowId} />
@@ -463,12 +438,7 @@ function ChannelSidebarContent({
               <div className="space-y-1">
                 {order[noneCatId].map((ch) => {
                   if (ch.pending) return <PendingChannelRow key={ch.id} ch={ch} />
-                  const resolvedMuted = resolveEffectiveChannelMute({
-                    channelId: ch.id,
-                    channelMuted: ch.muted,
-                    mutedChannels,
-                    serverMuted,
-                  })
+                  const resolvedMuted = resolveEffectiveMute({ id: ch.id, fallbackMuted: ch.muted, channelDefaultLevel: ch.defaultNotificationLevel, mutedChannels, userServerNotifLevel, serverDefaultNotificationLevel, serverMuted })
                   const threads = forumThreadsByParent[ch.id]
                   return (
                     <Fragment key={ch.id}>
@@ -483,7 +453,7 @@ function ChannelSidebarContent({
                         onEdit={isAdmin ? handleEditChannel : undefined}
                         onRequestDelete={isAdmin ? handleRequestDeleteChannel : undefined}
                       />
-                      {threads && threads.length > 0 ? renderForumThreads(ch.id, threads, ch.muted) : null}
+                      {threads && threads.length > 0 ? renderForumThreads(ch.id, threads, ch.muted, ch.defaultNotificationLevel) : null}
                     </Fragment>
                   )
                 })}
@@ -516,12 +486,7 @@ function ChannelSidebarContent({
                   //   - private category: the channel creator too
                   // Public-category channels are admin-managed only.
                   const canManageChannel = isAdmin || (!!catPrivate[id] && ch.creatorId === currentUserId)
-                  const resolvedMuted = resolveEffectiveChannelMute({
-                    channelId: ch.id,
-                    channelMuted: ch.muted,
-                    mutedChannels,
-                    serverMuted,
-                  })
+                  const resolvedMuted = resolveEffectiveMute({ id: ch.id, fallbackMuted: ch.muted, channelDefaultLevel: ch.defaultNotificationLevel, mutedChannels, userServerNotifLevel, serverDefaultNotificationLevel, serverMuted })
                   const threads = forumThreadsByParent[ch.id]
                   return (
                     <Fragment key={ch.id}>
@@ -537,7 +502,7 @@ function ChannelSidebarContent({
                         onRequestDelete={canManageChannel ? handleRequestDeleteChannel : undefined}
                         onManageMembers={(catPrivate[id] && canManageChannel) ? handleManageChannelMembers : undefined}
                       />
-                      {threads && threads.length > 0 ? renderForumThreads(ch.id, threads, ch.muted) : null}
+                      {threads && threads.length > 0 ? renderForumThreads(ch.id, threads, ch.muted, ch.defaultNotificationLevel) : null}
                     </Fragment>
                   )
                 })}
@@ -661,21 +626,18 @@ function ChannelSidebarContent({
 
       {dialog?.kind === "create-channel" && LoadedCreateChannelDialog && createElement(LoadedCreateChannelDialog, {
         category: catNames[dialog.categoryId] ?? "",
+        serverDefaultNotificationLevel,
         canEditPostingPolicy: isAdmin,
         onClose: closeDialog,
         onCreate: (ch) => { void createChannel(dialog.categoryId, ch) },
       })}
       {dialog?.kind === "edit-channel" && LoadedCreateChannelDialog && createElement(LoadedCreateChannelDialog, {
         category: catNames[dialog.categoryId] ?? "",
-        initial: { name: dialog.name, type: dialog.type, postingPolicy: dialog.postingPolicy, botDefaultPermission: dialog.botDefaultPermission },
+        serverDefaultNotificationLevel,
+        initial: { name: dialog.name, type: dialog.type, postingPolicy: dialog.postingPolicy, botDefaultPermission: dialog.botDefaultPermission, defaultNotificationLevel: dialog.defaultNotificationLevel },
         canEditPostingPolicy: isAdmin,
         onClose: closeDialog,
-        onCreate: ({ name, postingPolicy, botDefaultPermission }) => {
-          const opts = postingPolicy || botDefaultPermission
-            ? { ...(postingPolicy ? { postingPolicy } : {}), ...(botDefaultPermission ? { botDefaultPermission } : {}) }
-            : undefined
-          onRenameChannel?.(dialog.id, name, opts)
-        },
+        onCreate: (ch) => onRenameChannel?.(dialog.id, ch.name, pickChannelPolicyOpts(ch)),
       })}
       {dialog?.kind === "create-category" && LoadedCreateCategoryDialog && createElement(LoadedCreateCategoryDialog, {
         onClose: closeDialog,

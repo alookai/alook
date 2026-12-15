@@ -43,6 +43,7 @@ export function ForumChannelSurface({
   onLeaveChannel,
   notificationLevel,
   inheritedNotificationLevel,
+  defaultNotificationHint,
   onSetNotificationLevel,
   composerMembers,
   composerMentionCandidates,
@@ -69,6 +70,7 @@ export function ForumChannelSurface({
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
   inheritedNotificationLevel?: NotifLevel
+  defaultNotificationHint?: string
   onSetNotificationLevel: (level: ChannelNotifLevel) => void
   composerMembers: Member[]
   composerMentionCandidates?: ComposerProps["mentionCandidates"]
@@ -134,6 +136,7 @@ export function ForumChannelSurface({
           onToggle={togglePanel}
           notifLevel={notificationLevel}
           inheritedNotifLevel={inheritedNotificationLevel}
+          defaultNotifHint={defaultNotificationHint}
           onSetNotifLevel={onSetNotificationLevel}
           mobileBack={onNavigateParent}
           tools={{ threads: false, pinned: false }}

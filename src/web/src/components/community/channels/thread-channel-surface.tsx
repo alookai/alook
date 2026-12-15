@@ -78,6 +78,7 @@ export function ThreadChannelSurface({
   onLeaveChannel,
   notificationLevel,
   inheritedNotificationLevel,
+  defaultNotificationHint,
   onSetNotificationLevel,
   composerMembers,
   composerMentionCandidates,
@@ -117,6 +118,7 @@ export function ThreadChannelSurface({
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
   inheritedNotificationLevel?: NotifLevel
+  defaultNotificationHint?: string
   onSetNotificationLevel: (level: ChannelNotifLevel) => void
   composerMembers: ComponentProps<typeof Composer>["members"]
   composerMentionCandidates: ComponentProps<typeof Composer>["mentionCandidates"]
@@ -305,6 +307,7 @@ export function ThreadChannelSurface({
               defaultNotifLabel={serverId === null && parentChannelId !== null ? "Use group default" : undefined}
               notifLevel={notificationLevel}
               inheritedNotifLevel={inheritedNotificationLevel}
+              defaultNotifHint={defaultNotificationHint}
               onSetNotifLevel={onSetNotificationLevel}
               mobileBack={compactActions ? undefined : onNavigateParent}
               mobileBackDisplay="always"

@@ -1,7 +1,8 @@
 "use client"
 
 import { useLayoutEffect } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
+import type { ChannelDefaultNotificationLevel } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { fetchBotDirectory } from "@/lib/community/bots/bot-directory-read"
 import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
@@ -16,6 +17,19 @@ export type AdminChannel = {
   category: { id: string; name: string; private: boolean } | null
   creator: { name: string; handle: string } | null
   createdAt: string
+  defaultNotificationLevel?: ChannelDefaultNotificationLevel | null
+}
+
+export function patchCachedAdminChannel(
+  queryClient: QueryClient,
+  serverId: string,
+  channelId: string,
+  patch: Partial<Pick<AdminChannel, "name" | "defaultNotificationLevel">>,
+) {
+  queryClient.setQueryData<{ channels: AdminChannel[]; observed?: boolean }>(communityKeys.adminChannels(serverId), (current) => {
+    if (!current?.channels.some((c) => c.id === channelId)) return current
+    return { ...current, channels: current.channels.map((c) => (c.id === channelId ? { ...c, ...patch } : c)) }
+  })
 }
 
 export function useServerAdminChannels(serverId: string | null, isAdmin: boolean) {

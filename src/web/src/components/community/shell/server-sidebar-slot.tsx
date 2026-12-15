@@ -48,8 +48,10 @@ import {
   isServerOwner,
   notifLevelDisplay,
   type ChannelBotDefaultPermission,
+  type ChannelDefaultNotificationLevel,
   type ChannelPostingPolicy,
   type ChannelType,
+  type NotifLevel,
   type ServerDefaultNotificationLevel,
   type ServerPolicyScope,
 } from "@alook/shared"
@@ -480,17 +482,10 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     categoryId: string,
     name: string,
     type: ChannelType,
-    opts?: { postingPolicy?: ChannelPostingPolicy; botDefaultPermission?: ChannelBotDefaultPermission },
+    opts?: { postingPolicy?: ChannelPostingPolicy; botDefaultPermission?: ChannelBotDefaultPermission; defaultNotificationLevel?: ChannelDefaultNotificationLevel | null },
   ) => {
     try {
-      const res = await createChannelMut.mutateAsync({
-        serverId,
-        categoryId,
-        name,
-        type,
-        ...(opts?.postingPolicy ? { postingPolicy: opts.postingPolicy } : {}),
-        ...(opts?.botDefaultPermission ? { botDefaultPermission: opts.botDefaultPermission } : {}),
-      })
+      const res = await createChannelMut.mutateAsync({ serverId, categoryId, name, type, ...opts })
       return res.channel.id
     } catch (e) {
       toastApiError(e, "Failed to create channel")
@@ -503,17 +498,8 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
       { onError: (e) => toastApiError(e, "Failed to create category") },
     )
   }, [createCategoryMut, serverId])
-  const onRenameChannel = useCallback((channelId: string, name: string, opts?: { postingPolicy?: ChannelPostingPolicy; botDefaultPermission?: ChannelBotDefaultPermission }) => {
-    renameChannelMut.mutate(
-      {
-        serverId,
-        channelId,
-        name,
-        ...(opts?.postingPolicy ? { postingPolicy: opts.postingPolicy } : {}),
-        ...(opts?.botDefaultPermission ? { botDefaultPermission: opts.botDefaultPermission } : {}),
-      },
-      { onError: (e) => toastApiError(e, "Failed to update channel") },
-    )
+  const onRenameChannel = useCallback((channelId: string, name: string, opts?: { postingPolicy?: ChannelPostingPolicy; botDefaultPermission?: ChannelBotDefaultPermission; defaultNotificationLevel?: ChannelDefaultNotificationLevel | null }) => {
+    renameChannelMut.mutate({ serverId, channelId, name, ...opts }, { onError: (e) => toastApiError(e, "Failed to update channel") })
   }, [renameChannelMut, serverId])
   const onDeleteChannelInSidebar = useCallback((channelId: string) => {
     deleteChannelMut.mutate({ serverId, channelId }, { onError: (e) => toastApiError(e, "Failed to delete channel") })
@@ -568,6 +554,8 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     onBlockedCreate,
     mutedChannels,
     serverMuted,
+    userServerNotifLevel: notifs.server[serverId] as NotifLevel | undefined,
+    serverDefaultNotificationLevel: currentServer?.defaultNotificationLevel ?? "all",
     onCreateChannel: sidebarHintOnly ? undefined : onCreateChannelInSidebar,
     onCreateCategory: sidebarHintOnly ? undefined : onCreateCategoryInSidebar,
     onRenameChannel: sidebarHintOnly ? undefined : onRenameChannel,
@@ -579,7 +567,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     serverId,
     invitePopoverOpen: canInvite && invitePopoverOpen,
     onInvitePopoverOpenChange: sidebarHintOnly || !canInvite ? undefined : setInvitePopoverOpen,
-  }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, hasServerRole, canInvite, canCreatePrivateChannel, isOwner, role, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, onTogglePinThreadInSidebar, onLeaveThreadInSidebar, sidebarHintOnly, onSidebarOpenSettings, onSidebarOpenNotifications, onSidebarLeaveServer, onBlockedCreate, mutedChannels, serverMuted, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
+  }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, hasServerRole, canInvite, canCreatePrivateChannel, isOwner, role, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, onTogglePinThreadInSidebar, onLeaveThreadInSidebar, sidebarHintOnly, onSidebarOpenSettings, onSidebarOpenNotifications, onSidebarLeaveServer, onBlockedCreate, mutedChannels, serverMuted, notifs.server, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
 
   const openProfile = (name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => {
 

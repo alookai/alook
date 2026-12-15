@@ -9,8 +9,8 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { BellOff, BotOff, Loader2, Pencil, PencilOff, Trash2, Users } from "@/components/icons/lucide";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { EntityIcon } from "../../entity-icon"
 import { ChannelDndBinding, useChannelDndRow } from "./channel-dnd"
+import { ChannelRowIcon } from "./channel-tree-primitives"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, isKeyboardContextMenu } from "@/components/ui/context-menu"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { DropLine } from "../../drop-line"
@@ -144,9 +144,7 @@ export const SortableChannel = memo(function SortableChannel({
     <>
       {showLine && <DropLine side={lineSide} />}
       <ChannelUnreadIndicator visible={unread.showDot} hidden={isDragging} />
-      <span className="pointer-events-none grid size-5 shrink-0 place-items-center opacity-70">
-      <EntityIcon kind={ch.type} className="size-4" />
-      </span>
+      <ChannelRowIcon kind={ch.type} />
       <span className="flex h-5 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden">
         <span className="pointer-events-none max-w-full shrink-0 truncate font-semibold">{ch.name}</span>
         {ch.type === "forum" ? <ForumPostCount channelId={ch.id} previewCount={ch.unarchivedPostCount} /> : null}

@@ -5,9 +5,14 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import type React from "react"
 import { memo, useCallback, useId, useRef } from "react"
-import { ChevronDown, Plus, Settings, MessagesSquare, MessageSquareLock, Trash2 } from "@/components/icons/lucide";
+import { Plus, Settings, Trash2 } from "@/components/icons/lucide";
 import { useExpandRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { ChannelDndBinding, useChannelDndRow } from "./channel-dnd"
+import {
+  CHANNEL_CATEGORY_HEADER_CLASS,
+  ChannelCategoryChevron,
+  ChannelCategoryIcon,
+} from "./channel-tree-primitives"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, isKeyboardContextMenu } from "@/components/ui/context-menu"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { tid } from "@/lib/community/testids"
@@ -103,7 +108,7 @@ export const SortableCategory = memo(function SortableCategory({
       if (target?.closest("button")) return
       handleToggle()
     },
-    className: `group flex w-full touch-manipulation items-center gap-1 rounded px-1 py-1 text-xs font-semibold text-muted-foreground/80 select-none hover:text-foreground ${placement === "append" ? "bg-primary/5 ring-1 ring-primary" : ""} ${canReorder ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`,
+    className: `${CHANNEL_CATEGORY_HEADER_CLASS} ${placement === "append" ? "bg-primary/5 ring-1 ring-primary" : ""} ${canReorder ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`,
   }
   const headerInner = (
     <>
@@ -116,7 +121,7 @@ export const SortableCategory = memo(function SortableCategory({
         onClick={handleToggle}
         className={`flex min-w-0 flex-1 items-center gap-1 rounded text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${canReorder ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`}
       >
-        {isPrivate ? <MessageSquareLock className="pointer-events-none size-3 shrink-0" aria-hidden="true" /> : <MessagesSquare className="pointer-events-none size-3 shrink-0" aria-hidden="true" />}
+        <ChannelCategoryIcon isPrivate={isPrivate} />
         <span className="pointer-events-none flex-1 truncate text-left">{name}</span>
       </button>
       <span id={descriptionId} className="sr-only">
@@ -148,7 +153,7 @@ export const SortableCategory = memo(function SortableCategory({
         <Plus className="size-3" />
       </IconButton>
       )}
-      {hasChannels && <ChevronDown className={`pointer-events-none size-3 shrink-0 transition-transform duration-180 ease-out motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} aria-hidden="true" />}
+      {hasChannels && <ChannelCategoryChevron open={open} />}
     </>
   )
   const canDelete = Boolean(onRequestDelete || onDelete)

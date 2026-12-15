@@ -1,15 +1,16 @@
 import { describe, expect, it, vi } from "vitest"
 import { render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
+import { CHANNEL_DEFAULT_NOTIFICATION_INHERIT } from "@/lib/community/channels/default-notification-options"
 import { CreateChannelDialog } from "./create-channel-dialog"
 
-async function chooseBotPermissionOption(
+async function chooseSelectOption(
   user: ReturnType<typeof setupUser>,
   selectTrigger: HTMLElement,
-  value: "write" | "read" | "none",
+  optionTestId: string,
 ) {
   await user.click(selectTrigger)
-  const option = await screen.findByTestId(tid.channelBotPermissionOption(value))
+  const option = await screen.findByTestId(optionTestId)
   await waitFor(() => {
     expect(option).toBeVisible()
     expect(getComputedStyle(option).pointerEvents).not.toBe("none")
@@ -19,6 +20,14 @@ async function chooseBotPermissionOption(
     }
   })
   await user.click(option)
+}
+
+function chooseBotPermissionOption(
+  user: ReturnType<typeof setupUser>,
+  selectTrigger: HTMLElement,
+  value: "write" | "read" | "none",
+) {
+  return chooseSelectOption(user, selectTrigger, tid.channelBotPermissionOption(value))
 }
 
 describe("CreateChannelDialog bot permissions", () => {
@@ -157,5 +166,76 @@ describe("CreateChannelDialog bot permissions", () => {
     expect(screen.queryByTestId(tid.createChannelAdvancedToggle)).toBeNull()
     expect(screen.queryByTestId(tid.channelReadOnlySwitch)).toBeNull()
     expect(screen.queryByTestId(tid.channelBotPermissionSelect)).toBeNull()
+    expect(screen.queryByTestId(tid.channelDefaultNotifSelect)).toBeNull()
+  })
+
+  it("configures defaultNotificationLevel in create and edit modes including resetting to Server default", async () => {
+    const user = setupUser()
+    const onCreate = vi.fn()
+
+    const createView = render(
+      <CreateChannelDialog
+        category="Public"
+        serverDefaultNotificationLevel="mentions"
+        canEditPostingPolicy
+        onClose={vi.fn()}
+        onCreate={onCreate}
+      />,
+    )
+
+    const advancedToggle = screen.getByTestId(tid.createChannelAdvancedToggle)
+    await user.click(advancedToggle)
+    const notifTrigger = screen.getByTestId(tid.channelDefaultNotifSelect)
+    expect(notifTrigger).toHaveTextContent("Server default (Mentions)")
+
+    await chooseSelectOption(user, notifTrigger, tid.channelDefaultNotifOption("all"))
+    expect(notifTrigger).toHaveTextContent("All messages")
+
+    await user.click(advancedToggle)
+    expect(advancedToggle).toHaveTextContent("Notifications: All")
+
+    await user.type(screen.getByLabelText("Channel name"), "announcements")
+    await user.click(screen.getByTestId(tid.createChannelSubmit))
+    expect(onCreate).toHaveBeenCalledWith({
+      name: "announcements",
+      type: "text",
+      postingPolicy: "everyone",
+      botDefaultPermission: "write",
+      defaultNotificationLevel: "all",
+    })
+    createView.unmount()
+
+    const onEdit = vi.fn()
+    render(
+      <CreateChannelDialog
+        category="Public"
+        serverDefaultNotificationLevel="mentions"
+        initial={{
+          name: "announcements",
+          type: "text",
+          postingPolicy: "everyone",
+          botDefaultPermission: "write",
+          defaultNotificationLevel: "all",
+        }}
+        canEditPostingPolicy
+        onClose={vi.fn()}
+        onCreate={onEdit}
+      />,
+    )
+    const editTrigger = screen.getByTestId(tid.channelDefaultNotifSelect)
+    expect(editTrigger).toHaveTextContent("All messages")
+    await chooseSelectOption(
+      user,
+      editTrigger,
+      tid.channelDefaultNotifOption(CHANNEL_DEFAULT_NOTIFICATION_INHERIT),
+    )
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    expect(onEdit).toHaveBeenCalledWith({
+      name: "announcements",
+      type: "text",
+      postingPolicy: "everyone",
+      botDefaultPermission: "write",
+      defaultNotificationLevel: null,
+    })
   })
 })
