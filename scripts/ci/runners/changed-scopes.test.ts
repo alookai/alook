@@ -1786,6 +1786,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
+        "scripts/ci/contracts/work-thread-machine-route-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
@@ -1808,6 +1809,20 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(result.full).toBe(false)
     expect(result.suites.ci_contracts).toEqual(expectedContracts)
     expect(projectPlan(result).ci_contract_tests).toBe(JSON.stringify(expectedContracts))
+  })
+
+  it.each([
+    "src/api/src/app.ts",
+    "src/api/src/middleware/auth.ts",
+    "src/api/src/routes/bots/webhooks.ts",
+    "src/api/src/services/bot-webhook-mutations.ts",
+    "src/daemon/src/credentials/route-policy.ts",
+    "scripts/ci/contracts/work-thread-machine-route-contract.ts",
+    "scripts/ci/contracts/work-thread-machine-route-contract.test.ts",
+  ])("selects work-thread-machine-route-contract in affected mode for single-file change %s", (path) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/work-thread-machine-route-contract.test.ts")
   })
 
   it.each([
