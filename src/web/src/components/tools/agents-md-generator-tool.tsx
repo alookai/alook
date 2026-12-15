@@ -1,8 +1,8 @@
 "use client"
 
-import { useMemo, useRef, useState, type ReactNode } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import Link from "next/link"
-import { ArrowRight, ArrowUpRight, Check, ChevronDown, Code2Icon, Copy, Download, FileText, Link2, RotateCcw, Upload } from "@/components/icons/lucide"
+import { ArrowRight, ArrowUpRight, Check, ChevronDown, Code2Icon, Copy, Download, FileText, Link2, RotateCcw } from "@/components/icons/lucide"
 import technostalgia from "@/components/brand/technostalgia"
 import landing from "@/components/home/landing-page.module.css"
 import { Badge } from "@/components/ui/badge"
@@ -40,12 +40,10 @@ import {
   type OutputFormat,
   type TechStackId,
 } from "@/lib/tools/agents-md-generator"
-import { fetchGitHubRepoManifest, parseLocalManifest, type ParsedRepoManifest } from "@/lib/tools/repo-manifest-parser"
 import { AgentsMdAuditorPanel } from "./agents-md-auditor-panel"
 import styles from "./agents-md-generator.module.css"
 
 const EMBED_SNIPPET = buildAgentsMdEmbedCode()
-const EXAMPLE_GITHUB_REPOS = ["alookai/alook", "vercel/next.js", "fastapi/fastapi"] as const
 
 function classifyMarkdownLines(content: string) {
   let inCodeBlock = false
@@ -94,13 +92,6 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
   const [activePresetId, setActivePresetId] = useState<string | null>(null)
   const [activeFileId, setActiveFileId] = useState<GeneratedArtifactId>("agents-md")
   const [copiedState, setCopiedState] = useTransientState<"markdown" | "embed" | "share">(2000)
-  const [repoInput, setRepoInput] = useState("")
-  const [importing, setImporting] = useState(false)
-  const [importError, setImportError] = useState<string | null>(null)
-  const [importedSummary, setImportedSummary] = useState<string | null>(null)
-  const [pasteOpen, setPasteOpen] = useState(false)
-  const [pastedManifest, setPastedManifest] = useState("")
-  const manifestInputRef = useRef<HTMLInputElement>(null)
 
   const config = useMemo(() => userConfig ?? decodeConfigFromHash(urlHash) ?? DEFAULT_GENERATOR_CONFIG, [userConfig, urlHash])
   const generated = useMemo(() => generateAgentsMd(config), [config])
@@ -108,29 +99,6 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
   const activePreset = STARTER_PRESETS.find((preset) => preset.id === activePresetId) ?? null
   const stackSpec = getTechStackSpec(config.stack)
   const updateConfig = (fn: (prev: GeneratorConfig) => GeneratorConfig) => setUserConfig((prev) => fn(prev ?? decodeConfigFromHash(urlHash) ?? DEFAULT_GENERATOR_CONFIG))
-
-  function applyImportedManifest(parsed: ParsedRepoManifest) {
-    updateConfig((prev) => ({ ...prev, stack: parsed.stack, projectName: parsed.projectName ?? prev.projectName, buildCommand: parsed.buildCommand, testCommand: parsed.testCommand, lintCommand: parsed.lintCommand, doNotTouch: parsed.doNotTouch.join(", ") }))
-    setActivePresetId(null)
-    setImportedSummary(`Imported from ${[parsed.sourceLabel, parsed.packageManager, ...parsed.frameworks.slice(0, 3)].join(" · ")}`)
-    setImportError(null)
-    setPasteOpen(false)
-  }
-
-  async function handleGitHubImport(targetRepo?: string) {
-    setImporting(true); setImportError(null)
-    const result = await fetchGitHubRepoManifest(targetRepo ?? repoInput)
-    setImporting(false)
-    if (!result.ok) setImportError(result.error)
-    else applyImportedManifest(result.data)
-  }
-
-  async function handleManifestFile(file: File | null | undefined) {
-    if (!file) return
-    const parsed = parseLocalManifest(file.name, await file.text())
-    if (!parsed) setImportError("Unrecognized manifest. Drop package.json, pyproject.toml, Cargo.toml, or go.mod.")
-    else applyImportedManifest(parsed)
-  }
 
   function handleStackChange(nextStackId: TechStackId) {
     updateConfig((prev) => {
@@ -141,7 +109,7 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
   }
 
   function handleReset() {
-    setUserConfig(DEFAULT_GENERATOR_CONFIG); setActivePresetId(null); setImportedSummary(null); setImportError(null); setRepoInput(""); setActiveFileId("agents-md")
+    setUserConfig(DEFAULT_GENERATOR_CONFIG); setActivePresetId(null); setActiveFileId("agents-md")
     if (typeof window !== "undefined" && window.location.hash.includes("cfg=")) window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`)
   }
 
@@ -174,52 +142,7 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
         {mode === "audit" ? (
           <AgentsMdAuditorPanel isEmbed={isEmbed} />
         ) : (
-          <>
-            <Card className={`${styles.panelCard} mb-5 gap-3 p-4`} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void handleManifestFile(e.dataTransfer.files?.[0]) }}>
-              <Label htmlFor="github-repo-import" className="font-heading text-sm font-semibold">Auto-fill from your repo</Label>
-              <div className="flex flex-wrap items-center gap-2">
-                <Input id="github-repo-import" value={repoInput} onChange={(e) => setRepoInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void handleGitHubImport() } }} placeholder="GitHub owner/repo or URL — or drop package.json / pyproject.toml / Cargo.toml / go.mod" className="h-9 min-w-56 flex-1 font-mono text-sm" />
-                <Button type="button" variant="secondary" size="sm" className="h-9 px-3" disabled={importing || !repoInput.trim()} onClick={() => void handleGitHubImport()}>{importing ? "Auto-filling…" : "Auto-fill"}</Button>
-                <input ref={manifestInputRef} type="file" accept=".json,.toml,.mod,text/plain,application/json" className="sr-only" aria-label="Upload local repo manifest" onChange={(e) => { void handleManifestFile(e.target.files?.[0]); e.target.value = "" }} />
-                <Button type="button" variant="outline" size="sm" className="h-9 px-3" onClick={() => manifestInputRef.current?.click()}><Upload className="size-3.5" aria-hidden="true" />Upload local manifest</Button>
-                <Button type="button" variant="ghost" size="sm" className="h-9 px-2.5 text-xs" onClick={() => setPasteOpen((v) => !v)}>Paste manifest</Button>
-              </div>
-              {pasteOpen ? (
-                <div className="flex flex-col gap-2">
-                  <Textarea value={pastedManifest} onChange={(e) => setPastedManifest(e.target.value)} placeholder="Paste package.json, pyproject.toml, Cargo.toml, or go.mod contents here..." className="min-h-24 font-mono text-xs" aria-label="Paste local manifest" />
-                  <div>
-                    <Button type="button" variant="secondary" size="sm" onClick={() => { const p = parseLocalManifest("", pastedManifest); if (!p) setImportError("Could not parse pasted text as package.json, pyproject.toml, Cargo.toml, or go.mod."); else applyImportedManifest(p) }}>Parse pasted manifest</Button>
-                  </div>
-                </div>
-              ) : null}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-                  <span>Reads package.json, pyproject.toml, Cargo.toml, or go.mod to prefill stack &amp; build/test commands. Local manifests never leave your browser.</span>
-                  <span className="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label="Example GitHub repositories">
-                    <span>Try:</span>
-                    {EXAMPLE_GITHUB_REPOS.map((repo, index) => (
-                      <span key={repo} className="inline-flex items-center gap-1.5">
-                        <Button
-                          type="button"
-                          variant="link"
-                          size="xs"
-                          disabled={importing}
-                          className="h-auto px-0.5 font-mono text-xs text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
-                          onClick={() => { setRepoInput(repo); void handleGitHubImport(repo) }}
-                        >
-                          {repo}
-                        </Button>
-                        {index < EXAMPLE_GITHUB_REPOS.length - 1 ? <span aria-hidden="true">·</span> : null}
-                      </span>
-                    ))}
-                  </span>
-                </div>
-                {importedSummary ? <div className="flex items-center gap-2" data-testid="repo-import-summary"><Badge variant="secondary" className="font-mono text-xs">{importedSummary}</Badge><Button type="button" variant="ghost" size="xs" onClick={handleReset}>Clear</Button></div> : null}
-              </div>
-              {importError ? <p role="alert" className="m-0 text-xs text-destructive">{importError}</p> : null}
-            </Card>
-
-            <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.06fr)]">
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.06fr)]">
               <Card className={`${styles.panelCard} gap-5 p-4 sm:p-5`}>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3.5">
                   <div className="flex flex-wrap items-center gap-2">
@@ -241,7 +164,7 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
                               <DropdownMenuItem
                                 key={preset.id}
                                 className="flex-col items-start gap-0.5 py-2"
-                                onClick={() => { setUserConfig(preset.config); setActivePresetId(preset.id); setImportedSummary(null); setImportError(null) }}
+                                onClick={() => { setUserConfig(preset.config); setActivePresetId(preset.id) }}
                               >
                                 <span className="flex w-full items-center justify-between gap-2 text-sm font-medium leading-snug">
                                   <span>{preset.label}</span>
@@ -395,8 +318,7 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
                   </>
                 ) : null}
               </Card>
-            </div>
-          </>
+          </div>
         )}
       </div>
     </section>

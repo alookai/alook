@@ -93,11 +93,9 @@ function AgentsMdPracticalGuide() {
           <p className="mt-4 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">
             When Claude Code, Codex, Cursor, and Copilot all edit the same repository, choose the{" "}
             <strong className="font-semibold text-foreground">Multi-tool bundle</strong> format
-            above—or auto-fill real commands from your GitHub repo or local{" "}
-            <code>package.json</code>, <code>pyproject.toml</code>, <code>Cargo.toml</code>, or{" "}
-            <code>go.mod</code>. Commit your real rules in <code>AGENTS.md</code> and keep{" "}
-            <code>CLAUDE.md</code> as a two-line pointer starting with <code>@AGENTS.md</code>.
-            Already have a file? Switch to the{" "}
+            above—or start from one of the 8 ready-made stack templates. Commit your real rules in{" "}
+            <code>AGENTS.md</code> and keep <code>CLAUDE.md</code> as a two-line pointer starting
+            with <code>@AGENTS.md</code>. Already have a file? Switch to the{" "}
             <strong className="font-semibold text-foreground">Audit Existing</strong> tab to score
             token efficiency, secret leaks, and shell guardrails locally in your browser.
           </p>
@@ -228,13 +226,13 @@ export default function AgentsMdGeneratorPage() {
         hero={
           <div className={CONTAINER_CLASS}>
             <header className={`${styles.hero} mx-auto max-w-190 pt-6 pb-5 text-center sm:pt-9 sm:pb-7`}>
-              <p className="m-0 font-mono text-xs font-medium text-muted-foreground">Free developer tool · Zero login</p>
+              <p className="m-0 font-mono text-xs font-medium text-muted-foreground">Free developer tool · 100% local · Zero login</p>
               <h1 className="mx-auto mt-3">
                 AGENTS.md &amp; CLAUDE.md <HandAccent>generator</HandAccent>
               </h1>
               <p className="mx-auto mt-3 max-w-[58ch] text-base leading-relaxed text-muted-foreground text-balance">
-                Import your repo, generate multi-agent instructions, or audit an existing file in
-                seconds.
+                Generate clean multi-agent instructions from stack presets, or audit an existing
+                file locally in seconds.
               </p>
             </header>
           </div>

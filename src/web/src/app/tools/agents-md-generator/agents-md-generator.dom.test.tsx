@@ -100,56 +100,10 @@ describe("AgentsMdGeneratorPage v2", () => {
     expect(screen.getByTestId("agents-md-preview").textContent).toContain("# AGENTS.md — my-nextjs-app")
   })
 
-  it("clicks an inline Try repo example and imports its manifest client-side", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL) => {
-        const url = String(input)
-        if (url === "https://api.github.com/repos/fastapi/fastapi") {
-          return new Response(JSON.stringify({ full_name: "fastapi/fastapi" }), { status: 200 })
-        }
-        if (url.endsWith("/contents/pyproject.toml")) {
-          return new Response('[project]\nname = "fastapi"\ndependencies = ["pydantic>=2"]\n[tool.pytest.ini_options]\n', { status: 200 })
-        }
-        return new Response("Not Found", { status: 404 })
-      }),
-    )
-
-    render(<AgentsMdGeneratorPage />)
-    expect(screen.getByRole("button", { name: "Auto-fill" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Upload local manifest" })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole("button", { name: "fastapi/fastapi" }))
-
-    expect((screen.getByLabelText("Auto-fill from your repo") as HTMLInputElement).value).toBe("fastapi/fastapi")
-    await waitFor(() => expect(screen.getByTestId("repo-import-summary")).toHaveTextContent("fastapi/fastapi"))
-    expect(screen.getByTestId("agents-md-preview").textContent).toContain("# AGENTS.md — fastapi")
-  })
-
-  it("imports a pasted local manifest and updates commands and summary badge", () => {
-    render(<AgentsMdGeneratorPage />)
-
-    fireEvent.click(screen.getByRole("button", { name: "Paste manifest" }))
-    fireEvent.change(screen.getByLabelText("Paste local manifest"), {
-      target: {
-        value: JSON.stringify({
-          name: "@acme/billing",
-          packageManager: "pnpm@10",
-          scripts: { build: "next build", test: "vitest run", lint: "oxlint" },
-          dependencies: { next: "16", "drizzle-orm": "0.40" },
-          devDependencies: { vitest: "5" },
-        }),
-      },
-    })
-    fireEvent.click(screen.getByRole("button", { name: "Parse pasted manifest" }))
-
-    expect(screen.getByTestId("repo-import-summary")).toHaveTextContent("pnpm")
-    expect(screen.getByTestId("agents-md-preview").textContent).toContain("# AGENTS.md — billing")
-    expect(screen.getByTestId("agents-md-preview").textContent).toContain("`migrations/`")
-  })
-
   it("switches to Audit Existing tab and loads samples from the expandable dropdown", async () => {
     render(<AgentsMdGeneratorPage />)
-    expect(screen.getByText("Reads package.json, pyproject.toml, Cargo.toml, or go.mod to prefill stack & build/test commands. Local manifests never leave your browser.")).toBeInTheDocument()
+    expect(screen.queryByLabelText("Public GitHub repo")).toBeNull()
+    expect(screen.getByTestId("generator-templates-trigger")).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole("tab", { name: "Audit Existing" }))
     expect(screen.queryByRole("button", { name: "Try risky sample" })).toBeNull()
