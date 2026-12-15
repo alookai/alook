@@ -2024,25 +2024,16 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(unitShardCount({ ...base, suites: { ...base.suites, smoke: ["src/shared/src/refs.test.ts"] } })).toBe(1)
     expect(unitShardCount(base)).toBe(1)
     expect(unitShardCount({ ...base, changes: [{ status: "A", path: "src/web/src/lib/new.ts" }] })).toBe(1)
-    expect(unitShardCount({ ...base, changes: [{ status: "D", path: "src/web/src/lib/old.ts" }] })).toBe(8)
-    expect(unitShardCount({ ...base, changes: [{ status: "R100", old_path: "src/web/src/lib/a.ts", path: "src/web/src/lib/b.ts" }] })).toBe(8)
-    expect(unitShardCount({ ...base, paths: ["src/web/vitest.dom.config.mts"], changes: [{ status: "M", path: "src/web/vitest.dom.config.mts" }] })).toBe(8)
-    expect(unitShardCount({ ...base, full: true })).toBe(8)
+    expect(unitShardCount({ ...base, changes: [{ status: "D", path: "src/web/src/lib/old.ts" }] })).toBe(12)
+    expect(unitShardCount({ ...base, changes: [{ status: "R100", old_path: "src/web/src/lib/a.ts", path: "src/web/src/lib/b.ts" }] })).toBe(12)
+    expect(unitShardCount({ ...base, paths: ["src/web/vitest.dom.config.mts"], changes: [{ status: "M", path: "src/web/vitest.dom.config.mts" }] })).toBe(12)
+    expect(unitShardCount({ ...base, full: true })).toBe(12)
     expect(hasRuntimeUnitTasks({ ...base, full: true })).toBe(true)
     expect(hasRuntimeUnitTasks(base)).toBe(false)
     expect(hasRuntimeUnitTasks({ ...base, suites: { ...base.suites, smoke: ["src/shared/src/refs.test.ts"] }, full: true })).toBe(false)
     expect(hasRuntimeUnitTasks({ ...base, suites: { ...base.suites, unit_tasks: ["@alook/ws-do#test:runtime"] } })).toBe(true)
     expect(createUnitMatrix({ ...base, full: true })).toEqual({
-      include: [
-        { shard: 1, total: 9 },
-        { shard: 2, total: 9 },
-        { shard: 3, total: 9 },
-        { shard: 4, total: 9 },
-        { shard: 5, total: 9 },
-        { shard: 6, total: 9 },
-        { shard: 7, total: 9 },
-        { shard: 8, total: 9 },
-      ],
+      include: Array.from({ length: 12 }, (_, index) => ({ shard: index + 1, total: 13 })),
     })
     const manyWebPaths = Array.from({ length: 25 }, (_, i) => `src/web/src/lib/f${i}.ts`)
     expect(unitShardCount({
@@ -2057,8 +2048,8 @@ describe("compatibility and CLI fail-closed behavior", () => {
       changes: [{ status: "M", path: "src/shared/src/community-capabilities.ts" }],
       suites: { smoke: [], unit_tasks: ["@alook/shared#test", "@alook/web#test"], linux: [] },
     }
-    expect(unitShardCount(sharedFanOutPlan)).toBe(8)
-    expect(createUnitMatrix(sharedFanOutPlan).include).toHaveLength(8)
+    expect(unitShardCount(sharedFanOutPlan)).toBe(12)
+    expect(createUnitMatrix(sharedFanOutPlan).include).toHaveLength(12)
 
     // @alook/shared#test without @alook/web#test does not fan out into web coverage shards.
     expect(unitShardCount({
@@ -2067,13 +2058,13 @@ describe("compatibility and CLI fail-closed behavior", () => {
     })).toBe(1)
   })
 
-  it("projects 8 unit shards end-to-end when M-only src/shared changes fan out to @alook/web#test while keeping narrow M-only web changes at 1 shard", () => {
+  it("projects 12 unit shards end-to-end when M-only src/shared changes fan out to @alook/web#test while keeping narrow M-only web changes at 1 shard", () => {
     const sharedPlan = plan(["src/shared/src/community-capabilities.ts"])
     expect(sharedPlan.full).toBe(false)
     expect(sharedPlan.suites.unit_tasks).toContain("@alook/shared#test")
     expect(sharedPlan.suites.unit_tasks).toContain("@alook/web#test")
-    expect(unitShardCount(sharedPlan)).toBe(8)
-    expect(JSON.parse(projectPlan(sharedPlan).unit_matrix).include).toHaveLength(8)
+    expect(unitShardCount(sharedPlan)).toBe(12)
+    expect(JSON.parse(projectPlan(sharedPlan).unit_matrix).include).toHaveLength(12)
 
     const narrowWebPlan = plan(["src/web/src/app/page.tsx"])
     expect(narrowWebPlan.full).toBe(false)
@@ -2093,7 +2084,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
 
     const fullProj = projectPlan(plan([], { forceFull: true }))
     expect(fullProj.run_linux_runtime).toBe("true")
-    expect(fullProj.unit_shard_count).toBe("9")
-    expect(JSON.parse(fullProj.unit_matrix).include).toHaveLength(8)
+    expect(fullProj.unit_shard_count).toBe("13")
+    expect(JSON.parse(fullProj.unit_matrix).include).toHaveLength(12)
   })
 })

@@ -134,31 +134,34 @@ jobs:
           fetch-tags: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
-      - name: Restore Change Scope node_modules cache
-        id: scope-nm-cache
+          node-version: "22.23.5"
+      - name: Restore Web workspace node_modules cache
+        id: web-nm-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             node_modules
             src/web/node_modules
+            src/ws-do/node_modules
+            src/queue-worker/node_modules
             src/shared/node_modules
             src/api/node_modules
+            src/ui-perf-check/node_modules
             tests/utils/node_modules
-          key: scope-nm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Check Change Scope cached binaries
-        id: scope-nm-check
+          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Check Web workspace cache readiness
+        id: web-nm-check
         run: |
-          if [[ -x node_modules/.bin/turbo && -x src/web/node_modules/.bin/playwright ]]; then
+          if node scripts/ci/runners/check-web-nm-cache.mjs >/dev/null 2>&1; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
-      - if: steps.scope-nm-check.outputs.ready != 'true'
+      - if: steps.web-nm-check.outputs.ready != 'true'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - name: Install Change Scope dependencies
-        if: steps.scope-nm-check.outputs.ready != 'true'
-        run: pnpm install --filter . --filter @alook/web... --frozen-lockfile --ignore-scripts
+      - name: Install Web workspace dependencies
+        if: steps.web-nm-check.outputs.ready != 'true'
+        run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
       - id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -306,7 +309,28 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22.23.5"
-          cache: pnpm
+      - name: Restore Web workspace node_modules cache
+        id: web-nm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            src/web/node_modules
+            src/ws-do/node_modules
+            src/queue-worker/node_modules
+            src/shared/node_modules
+            src/api/node_modules
+            src/ui-perf-check/node_modules
+            tests/utils/node_modules
+          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Check Web workspace cache readiness
+        id: web-nm-check
+        run: |
+          if node scripts/ci/runners/check-web-nm-cache.mjs >/dev/null 2>&1; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
@@ -314,7 +338,9 @@ jobs:
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
             turbo-${{ runner.os }}-${{ runner.arch }}-
-      - run: pnpm install --frozen-lockfile
+      - name: Install Web workspace dependencies
+        if: steps.web-nm-check.outputs.ready != 'true'
+        run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
       - run: pnpm --filter @alook/web validate:blog
       - run: node scripts/ci/runners/write-ui-fixture-env.mjs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -1326,15 +1352,31 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22.23.5"
-          cache: pnpm
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Web workspace node_modules cache
+        id: web-nm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .turbo/cache
-          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
-          restore-keys: |
-            turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
-            turbo-${{ runner.os }}-${{ runner.arch }}-
-      - run: pnpm install --frozen-lockfile
+          path: |
+            node_modules
+            src/web/node_modules
+            src/ws-do/node_modules
+            src/queue-worker/node_modules
+            src/shared/node_modules
+            src/api/node_modules
+            src/ui-perf-check/node_modules
+            tests/utils/node_modules
+          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Check Web workspace cache readiness
+        id: web-nm-check
+        run: |
+          if node scripts/ci/runners/check-web-nm-cache.mjs >/dev/null 2>&1; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install Web workspace dependencies
+        if: steps.web-nm-check.outputs.ready != 'true'
+        run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
       - name: Record build artifact identity
         id: artifact_identity
         run: |
@@ -1354,33 +1396,72 @@ jobs:
         if: contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'blog')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: src/web/blog/.next/cache
-          key: next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          path: |
+            src/web/blog/.next/cache
+            src/web/blog/public/blog/_generated
+          key: next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'src/web/blog/scripts/prepare-images.mjs') }}-${{ github.sha }}
           restore-keys: |
-            next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
-            next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-
-      - name: Build selected OpenNext workers once
+            next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'src/web/blog/scripts/prepare-images.mjs') }}-
+      - name: Restore pristine migrated D1 state cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci/d1-migrated-state
+          key: d1-migrated-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/web/migrations/**', 'src/web/wrangler.toml', 'package.json', 'pnpm-lock.yaml') }}
+      - name: Build selected OpenNext workers and pre-seed E2E auth
         env:
           ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}
-        run: |
-          mapfile -t zones < <(node -e 'for (const value of JSON.parse(process.env.WORKER_ZONES)) console.log(value)')
-          tasks=(); for zone in "${zones[@]}"; do
-            if [[ "$zone" == web ]]; then tasks+=("@alook/web#build"); else tasks+=("@alook/web#build:blog"); fi
-          done
-          pnpm run db:reset > /dev/null &
-          db_reset_pid=$!
-          build_status=0
-          node scripts/ci/runners/run-turbo.mjs run "${tasks[@]}" --concurrency=2 || build_status=$?
-          db_status=0
-          wait "$db_reset_pid" || db_status=$?
-          if [[ "$build_status" -ne 0 || "$db_status" -ne 0 ]]; then exit 1; fi
-          if [[ "$WORKER_ZONES" == '["web","blog"]' ]]; then pnpm --filter @alook/web verify:zone-output; fi
-      - name: Pre-seed E2E auth users and storageState once
-        if: contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'web')
-        env:
           BETTER_AUTH_SECRET: ci-e2e-ui-secret
           BETTER_AUTH_URL: http://localhost:3000
-        run: pnpm --filter @alook/web exec tsx scripts/preseed-e2e-auth.ts
+        run: |
+          set -euo pipefail
+          has_web=0
+          has_blog=0
+          for zone in $(node -e 'for (const value of JSON.parse(process.env.WORKER_ZONES)) console.log(value)'); do
+            if [[ "$zone" == web ]]; then has_web=1; fi
+            if [[ "$zone" == blog ]]; then has_blog=1; fi
+          done
+          (
+            if [[ -d .ci/d1-migrated-state/v3/d1 ]] && find .ci/d1-migrated-state/v3/d1 -name '*.sqlite' -size +0c -print -quit | grep -q .; then
+              rm -rf src/web/.wrangler/state
+              mkdir -p src/web/.wrangler
+              cp -a .ci/d1-migrated-state src/web/.wrangler/state
+            else
+              pnpm run db:reset > /dev/null
+              rm -rf .ci/d1-migrated-state
+              mkdir -p .ci
+              cp -a src/web/.wrangler/state .ci/d1-migrated-state
+            fi
+          ) &
+          db_reset_pid=$!
+          web_pid=""
+          blog_pid=""
+          if [[ "$has_web" -eq 1 ]]; then
+            node scripts/ci/runners/run-turbo.mjs run "@alook/web#build" --no-cache &
+            web_pid=$!
+          fi
+          if [[ "$has_blog" -eq 1 ]]; then
+            node scripts/ci/runners/run-turbo.mjs run "@alook/web#build:blog" --no-cache &
+            blog_pid=$!
+          fi
+          db_status=0
+          web_status=0
+          preseed_status=0
+          blog_status=0
+          wait "$db_reset_pid" || db_status=$?
+          if [[ -n "$web_pid" ]]; then wait "$web_pid" || web_status=$?; fi
+          if [[ "$has_web" -eq 1 && "$db_status" -eq 0 && "$web_status" -eq 0 ]]; then
+            pnpm --filter @alook/web exec tsx scripts/preseed-e2e-auth.ts || preseed_status=$?
+            if [[ "$preseed_status" -ne 0 && -f src/web/e2e-service-logs/web-zones.log ]]; then
+              tail -n 80 src/web/e2e-service-logs/web-zones.log >&2
+            fi
+          fi
+          if [[ -n "$blog_pid" ]]; then wait "$blog_pid" || blog_status=$?; fi
+          if [[ "$db_status" -ne 0 || "$web_status" -ne 0 || "$preseed_status" -ne 0 || "$blog_status" -ne 0 ]]; then
+            exit 1
+          fi
+          if [[ "$has_web" -eq 1 && "$has_blog" -eq 1 ]]; then
+            pnpm --filter @alook/web verify:zone-output
+          fi
       - name: Create exact-head build artifact
         run: |
           zones=$(node -e 'console.log(JSON.parse(process.env.WORKER_ZONES).join(","))')
@@ -1453,14 +1534,37 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22.23.5"
-          cache: pnpm
+      - name: Restore Web workspace node_modules cache
+        id: web-nm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            src/web/node_modules
+            src/ws-do/node_modules
+            src/queue-worker/node_modules
+            src/shared/node_modules
+            src/api/node_modules
+            src/ui-perf-check/node_modules
+            tests/utils/node_modules
+          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Check Web workspace cache readiness
+        id: web-nm-check
+        run: |
+          if node scripts/ci/runners/check-web-nm-cache.mjs >/dev/null 2>&1; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore Playwright Chromium cache
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}
-      - run: pnpm install --frozen-lockfile
+      - name: Install Web workspace dependencies
+        if: steps.web-nm-check.outputs.ready != 'true'
+        run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
       - name: Install Playwright Chromium
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm --filter @alook/web exec playwright install chromium
@@ -1549,14 +1653,37 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22.23.5"
-          cache: pnpm
+      - name: Restore Web workspace node_modules cache
+        id: web-nm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            src/web/node_modules
+            src/ws-do/node_modules
+            src/queue-worker/node_modules
+            src/shared/node_modules
+            src/api/node_modules
+            src/ui-perf-check/node_modules
+            tests/utils/node_modules
+          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Check Web workspace cache readiness
+        id: web-nm-check
+        run: |
+          if node scripts/ci/runners/check-web-nm-cache.mjs >/dev/null 2>&1; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore Playwright Chromium cache
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}
-      - run: pnpm install --frozen-lockfile
+      - name: Install Web workspace dependencies
+        if: steps.web-nm-check.outputs.ready != 'true'
+        run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
       - name: Install Playwright Chromium
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm --filter @alook/web exec playwright install chromium
@@ -1634,14 +1761,37 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22.23.5"
-          cache: pnpm
+      - name: Restore Web workspace node_modules cache
+        id: web-nm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            src/web/node_modules
+            src/ws-do/node_modules
+            src/queue-worker/node_modules
+            src/shared/node_modules
+            src/api/node_modules
+            src/ui-perf-check/node_modules
+            tests/utils/node_modules
+          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Check Web workspace cache readiness
+        id: web-nm-check
+        run: |
+          if node scripts/ci/runners/check-web-nm-cache.mjs >/dev/null 2>&1; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore Playwright Chromium cache
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}
-      - run: pnpm install --frozen-lockfile
+      - name: Install Web workspace dependencies
+        if: steps.web-nm-check.outputs.ready != 'true'
+        run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
       - name: Compute UI perf seed snapshot key
         id: seed-hash
         run: printf 'hash=%s\n' "$(node scripts/ui-perf-check/seed-cache.mjs hash)" >> "$GITHUB_OUTPUT"
