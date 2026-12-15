@@ -2690,7 +2690,10 @@
       "source": "src/web/src/components/community/channels/conversation-resolution-pending-frame.tsx",
       "application": "Web",
       "candidates": [
-        "ConversationResolutionPendingFrame"
+        "Body",
+        "ConversationResolutionPendingFrame",
+        "HydratedSettlementBoundary",
+        "PendingSkeletonHost"
       ],
       "kind": "composition",
       "examples": [
@@ -3009,6 +3012,7 @@
       "source": "src/web/src/components/community/channels/forum/forum-view-skeleton.tsx",
       "application": "Web",
       "candidates": [
+        "Container",
         "ForumListSkeleton",
         "ForumPostSkeleton",
         "ForumViewSkeleton"

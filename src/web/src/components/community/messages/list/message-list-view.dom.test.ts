@@ -244,7 +244,7 @@ describe("renderMessageListView", () => {
     expect(mockedRail).toHaveBeenCalled()
   })
 
-  it.each([[undefined, 0], [40, 40]] as const)("reserves the supplied capsule input %s as %ipx in the standalone skeleton", (capsuleHeight, expectedHeight) => {
+  it.each([[undefined, 40], [0, 0], [40, 40]] as const)("reserves the supplied capsule input %s as %ipx in the standalone skeleton", (capsuleHeight, expectedHeight) => {
     const renderer = render(React.createElement(MessageListSkeleton, { capsuleHeight }))
     expect(renderer.getByTestId("community-message-scroller")).toHaveAttribute("data-composer-occlusion", String(expectedHeight))
     const content = renderer.container.querySelector<HTMLElement>("[data-message-list-content]")!

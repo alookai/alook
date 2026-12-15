@@ -4,6 +4,20 @@ import { useCallback, type Ref, type RefCallback } from "react"
 
 const SKELETON_BAR_SELECTOR = '[data-slot="skeleton"], [data-skeleton-shimmer="true"]'
 const SKELETON_GROUP_SELECTOR = "[data-skeleton-group]"
+const SKELETON_SWEEP_PERIOD_MS = 1800
+
+function computeGlobalSkeletonPhaseDelayMs(): number {
+  const rawTime =
+    typeof document !== "undefined" && typeof document.timeline?.currentTime === "number"
+      ? document.timeline.currentTime
+      : typeof performance !== "undefined" && typeof performance.now === "function"
+        ? performance.now()
+        : 0
+  if (!Number.isFinite(rawTime)) return 0
+  const phase = ((rawTime % SKELETON_SWEEP_PERIOD_MS) + SKELETON_SWEEP_PERIOD_MS) % SKELETON_SWEEP_PERIOD_MS
+  const rounded = Math.round(phase)
+  return rounded === 0 || rounded >= SKELETON_SWEEP_PERIOD_MS ? 0 : -rounded
+}
 
 function roundPx(value: number): number {
   return Math.round(value * 100) / 100
@@ -51,6 +65,7 @@ export function useSkeletonGroupRef<T extends HTMLElement = HTMLDivElement>(
   return useCallback((node: T | null) => {
     if (!node) return
     const detachExternal = attachExternalRef(externalRef, node)
+    node.style.setProperty("--skeleton-phase-delay", `${computeGlobalSkeletonPhaseDelayMs()}ms`)
 
     let rafId: number | null = null
     const scheduleSync = () => {
@@ -89,6 +104,7 @@ export function useSkeletonGroupRef<T extends HTMLElement = HTMLDivElement>(
       resizeObserver?.disconnect()
       mutationObserver?.disconnect()
       node.style.removeProperty("--skeleton-sweep-width")
+      node.style.removeProperty("--skeleton-phase-delay")
       detachExternal?.()
     }
   }, [externalRef])

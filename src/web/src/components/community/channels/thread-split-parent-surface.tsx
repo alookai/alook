@@ -15,10 +15,11 @@ import type { OpenProfile } from "@/components/community/social/profile-types"
 import { ForumChannelSurface } from "@/components/community/channels/forum/forum-channel-surface"
 import { TextChannelSurface } from "@/components/community/channels/text-channel-surface"
 import type { ChannelNotifLevel } from "@/components/community/channels/channel-header"
-import { ChannelHeaderSkeleton } from "@/components/community/channels/channel-header"
-import { MessageListSkeleton } from "@/components/community/messages/list/message-list-view"
-import { ForumViewSkeleton } from "@/components/community/channels/forum/forum-view-skeleton"
 import { ConversationResolutionErrorFrame } from "@/components/community/channels/conversation-resolution-error-frame"
+import {
+  ConversationResolutionPendingFrame,
+  PendingSkeletonHost,
+} from "@/components/community/channels/conversation-resolution-pending-frame"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import { useCommunityRuntime } from "@/stores/community/runtime"
@@ -133,81 +134,83 @@ export function ThreadSplitParentSurface({
     [members.memberPanelProps, readOnlyPosters],
   )
 
-  if (!metadata.canRead) {
-    if (metadata.status === "retryable-error") return <ConversationResolutionErrorFrame
+  if (!metadata.canRead && metadata.status === "retryable-error") {
+    return <ConversationResolutionErrorFrame
       retrying={metadata.retrying} onRetry={() => { void metadata.retry() }} />
-    return <>
-      <ChannelHeaderSkeleton kind={isForum(channel.type) ? "forum" : "text"} />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {isForum(channel.type) ? <ForumViewSkeleton /> : <MessageListSkeleton />}
-      </div>
-    </>
   }
 
-  if (isForum(channel.type)) {
-    return (
-      <ConversationResourceProvider value={metadata.sharedResource}>
-        <ForumChannelSurface
-          serverId={serverId}
-          channelId={channel.id}
-          channelName={channel.name}
-          channelTitleState={!metadata.canonical ? "pending" : metadata.canonical.name === null ? "unavailable" : "ready"}
-          viewer={viewer}
-          viewerRole={members.myRole}
-          onNavigateParent={onNavigateParent}
-          isPrivate={members.isPrivate}
-          isReadOnly={isReadOnlyChannel}
-          canPost={canPostInChannel}
-          canManagePosters={canManagePosters}
-          canShowLeaveChannel={members.canShowLeaveChannel}
-          onLeaveChannel={members.onLeaveChannel}
-          notificationLevel={notificationLevel}
-          inheritedNotificationLevel={inheritedNotificationLevel}
-          onSetNotificationLevel={setNotificationLevel}
-          composerMembers={composerMembers}
-          composerMentionCandidates={members.composerMentionCandidates}
-          memberPanelProps={resolvedMemberPanelProps}
-          manageMembersDialog={members.manageMembersDialog}
-          onOpenPost={onOpenChild}
-          onOpenProfile={onOpenProfile}
-          embedded
-        />
-      </ConversationResourceProvider>
-    )
-  }
+  const splitSubtype = isForum(channel.type) ? "forum" : "text"
 
   return (
-    <ConversationResourceProvider value={metadata.sharedResource}>
-      <TextChannelSurface
-        channelId={channel.id}
-        serverId={serverId}
-        serverParam={serverParam}
-        channelName={channel.name}
-        channelTitleState={!metadata.canonical ? "pending" : metadata.canonical.name === null ? "unavailable" : "ready"}
-        viewer={viewer}
-        canManagePins={canManageServer(members.myRole)}
-        anchorSeq={null}
-        onNavigateParent={onNavigateParent}
-        isPrivate={members.isPrivate}
-        isReadOnly={isReadOnlyChannel}
-        canPost={canPostInChannel}
-        canManagePosters={canManagePosters}
-        canShowLeaveChannel={members.canShowLeaveChannel}
-        onLeaveChannel={members.onLeaveChannel}
-        notificationLevel={notificationLevel}
-        inheritedNotificationLevel={inheritedNotificationLevel}
-        onSetNotificationLevel={setNotificationLevel}
-        composerMembers={members.composerMembers}
-        composerMentionCandidates={members.composerMentionCandidates}
-        channelRefCandidates={channelRefCandidates}
-        memberPanelProps={resolvedMemberPanelProps}
-        manageMembersDialog={members.manageMembersDialog}
-        uiHandlers={uiHandlers}
-        onOpenThread={onOpenChild}
-        onOpenProfile={onOpenProfile}
-        resolveUserName={members.resolveUserName}
-        embedded
-      />
-    </ConversationResourceProvider>
+    <PendingSkeletonHost
+      scopeKey={`split-parent-surface:${serverId}:${channel.id}:${splitSubtype}`}
+      hydrated={metadata.canRead}
+      pendingFallback={<ConversationResolutionPendingFrame subtype={splitSubtype} embedded />}
+    >
+      {({ wrapHydrated }) => wrapHydrated(
+        isForum(channel.type) ? (
+          <ConversationResourceProvider value={metadata.sharedResource}>
+            <ForumChannelSurface
+              serverId={serverId}
+              channelId={channel.id}
+              channelName={channel.name}
+              channelTitleState={!metadata.canonical ? "pending" : metadata.canonical.name === null ? "unavailable" : "ready"}
+              viewer={viewer}
+              viewerRole={members.myRole}
+              onNavigateParent={onNavigateParent}
+              isPrivate={members.isPrivate}
+              isReadOnly={isReadOnlyChannel}
+              canPost={canPostInChannel}
+              canManagePosters={canManagePosters}
+              canShowLeaveChannel={members.canShowLeaveChannel}
+              onLeaveChannel={members.onLeaveChannel}
+              notificationLevel={notificationLevel}
+              inheritedNotificationLevel={inheritedNotificationLevel}
+              onSetNotificationLevel={setNotificationLevel}
+              composerMembers={composerMembers}
+              composerMentionCandidates={members.composerMentionCandidates}
+              memberPanelProps={resolvedMemberPanelProps}
+              manageMembersDialog={members.manageMembersDialog}
+              onOpenPost={onOpenChild}
+              onOpenProfile={onOpenProfile}
+              embedded
+            />
+          </ConversationResourceProvider>
+        ) : (
+          <ConversationResourceProvider value={metadata.sharedResource}>
+            <TextChannelSurface
+              channelId={channel.id}
+              serverId={serverId}
+              serverParam={serverParam}
+              channelName={channel.name}
+              channelTitleState={!metadata.canonical ? "pending" : metadata.canonical.name === null ? "unavailable" : "ready"}
+              viewer={viewer}
+              canManagePins={canManageServer(members.myRole)}
+              anchorSeq={null}
+              onNavigateParent={onNavigateParent}
+              isPrivate={members.isPrivate}
+              isReadOnly={isReadOnlyChannel}
+              canPost={canPostInChannel}
+              canManagePosters={canManagePosters}
+              canShowLeaveChannel={members.canShowLeaveChannel}
+              onLeaveChannel={members.onLeaveChannel}
+              notificationLevel={notificationLevel}
+              inheritedNotificationLevel={inheritedNotificationLevel}
+              onSetNotificationLevel={setNotificationLevel}
+              composerMembers={members.composerMembers}
+              composerMentionCandidates={members.composerMentionCandidates}
+              channelRefCandidates={channelRefCandidates}
+              memberPanelProps={resolvedMemberPanelProps}
+              manageMembersDialog={members.manageMembersDialog}
+              uiHandlers={uiHandlers}
+              onOpenThread={onOpenChild}
+              onOpenProfile={onOpenProfile}
+              resolveUserName={members.resolveUserName}
+              embedded
+            />
+          </ConversationResourceProvider>
+        ),
+      )}
+    </PendingSkeletonHost>
   )
 }

@@ -4,6 +4,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useContext, useEffect, type ComponentProps, type ReactNode } from "react"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useBreakpoint } from "@/hooks/use-mobile"
+import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
 import type { NotifLevel } from "@alook/shared"
 import { ChannelHeader, type ChannelNotifLevel } from "@/components/community/channels/channel-header"
@@ -116,6 +117,7 @@ export function TextChannelSurface({
     anchorSeq,
     threadsEnabled: rightPanel === "threads",
   })
+  useReportSkeletonVisibility(feed.messages.length === 0 && !feed.initialLoadError && Boolean(feed.isLoading))
   useEffect(() => {
     setRightPanel(null)
   }, [channelId, setRightPanel])

@@ -8,6 +8,7 @@ import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigati
 import { DmView } from "./dm-view"
 import { DmRouteErrorFrame } from "./dm-route-error-frame"
 import { DmLoadingFrame } from "./dm-loading-frame"
+import { PendingSkeletonHost } from "../conversation-resolution-pending-frame"
 import { ThreadChannelSurface } from "../thread-channel-surface"
 import { ThreadSplitView } from "../thread-split-view"
 import { MobilePage } from "@/components/community/shell/mobile-page"
@@ -15,6 +16,7 @@ import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { ConversationActivityContext, ConversationPresentationContext } from "@/contexts/view-activity"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
+import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import { useChannelMemberViewModel } from "@/components/community/members/channel-member-view-model"
 import { useGroupDmThreadRouteLifecycle } from "@/hooks/community/use-group-dm-thread-route"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
@@ -250,11 +252,9 @@ export function DmRoute({
       <DmRouteErrorFrame onRetry={verification.retry} retrying={verification.retrying} reserveBackSlot />,
     )
   }
-  if (!blocked && !verification.identityKnown && !knownDm && verification.status !== "readable") {
-    return wrapMobilePage(<DmLoadingFrame reserveBackSlot />)
-  }
+  const dmReady = blocked || verification.identityKnown || knownDm || verification.status === "readable"
 
-  if (isGroupDmThread && parentGroupDmId) {
+  if (dmReady && isGroupDmThread && parentGroupDmId) {
     const threadName = routeChannel?.name ?? verification.data?.name ?? "Thread"
     const parentMessageId = routeChannel?.parentMessageId ?? verification.data?.parentMessageId ?? null
     const creatorId = routeChannel?.creatorId ?? verification.data?.creatorId ?? null
@@ -311,12 +311,22 @@ export function DmRoute({
   }
 
   return wrapMobilePage(
-    <DmView
-      key={`${currentUser.id}/${dmId}`}
-      dmId={dmId}
-      routeCommitted={routeCommitted}
-      onOpenThread={enterThread}
-      onExitGroupDm={() => router.replace(ME_ROOT)}
-    />,
+    <PendingSkeletonHost
+      scopeKey={`${currentUser.id}/${dmId}`}
+      hydrated={dmReady}
+      pendingFallback={<DmLoadingFrame reserveBackSlot />}
+    >
+      {({ wrapHydrated }) => wrapHydrated(
+        <ConversationResourceProvider value={verification.sharedResource}>
+          <DmView
+            key={`${currentUser.id}/${dmId}`}
+            dmId={dmId}
+            routeCommitted={routeCommitted}
+            onOpenThread={enterThread}
+            onExitGroupDm={() => router.replace(ME_ROOT)}
+          />
+        </ConversationResourceProvider>,
+      )}
+    </PendingSkeletonHost>,
   )
 }

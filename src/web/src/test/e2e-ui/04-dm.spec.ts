@@ -3,6 +3,11 @@ import { currentCommunityFixtureError, CURRENT_COMMUNITY_FIXTURE_HEADERS } from 
 import type { Frame } from "@playwright/test"
 import { test, expect } from "./_fixtures/case-fixture"
 import { tid } from "./_fixtures/testids"
+import {
+  expectSkeletonContinuity,
+  finishSkeletonContinuityObserver,
+  startSkeletonContinuityObserver,
+} from "./_fixtures/skeleton-continuity-observer"
 import { sendMessage } from "./_fixtures/actions"
 import { proxyCommunityWebSockets } from "./_fixtures/community-ws-proxy"
 
@@ -135,6 +140,9 @@ test.describe("direct messages", () => {
     try {
       const requested = alice.page.waitForRequest(request => request.method() === "GET" && entryPattern(new URL(request.url())))
       const entryResponse = alice.page.waitForResponse(response => response.request().method() === "GET" && entryPattern(new URL(response.url())))
+      const dmSkeletonProbe = await startSkeletonContinuityObserver(alice.page, {
+        scrollerSelector: `[data-testid="${tid.messageScroller}"]`,
+      })
       await alice.page.getByTestId(tid.dmRow(dmId)).click()
       await requested
       const dmHeader = alice.page.getByTestId(tid.dmHeader)
@@ -163,6 +171,11 @@ test.describe("direct messages", () => {
       await expect(alice.page.getByTestId(tid.composerInput)).toBeVisible()
       await expect(alice.page.getByTestId(tid.message(messageId))).toHaveCount(1)
       await expect(alice.page.getByText(body, { exact: false }).first()).toBeVisible({ timeout: 20_000 })
+      const dmSkeletonReport = await finishSkeletonContinuityObserver(alice.page, dmSkeletonProbe)
+      expectSkeletonContinuity(dmSkeletonReport, "cold DM switch from Home", {
+        minMounts: 1,
+        requirePhaseDelay: true,
+      })
       expect(targetGets.filter(url => entryPattern(new URL(url)))).toHaveLength(1)
       expect(targetGets.filter(url => {
         const path = new URL(url).pathname

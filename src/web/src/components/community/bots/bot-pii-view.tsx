@@ -16,6 +16,7 @@ import { ConversationResolutionErrorFrame } from "../channels/conversation-resol
 import { Skeleton } from "@/components/ui/skeleton"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { BotPiiPanel, BotPiiWorkspace } from "./bot-pii-panel"
+import { BotPiiSkeleton } from "./bot-pii-skeleton"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { useUiHandlers } from "@/stores/community"
 import { BotPiiList } from "./bot-pii-list"
@@ -89,7 +90,7 @@ export function BotPiiView({
     setDismissedFilterKey(null)
   }
   const selected = bots.bots.find(bot => bot.id === chosenId) ?? bots.bots[0]
-  if (bots.isPending || bots.profilesPending) return <div role="status" aria-label="Loading bots" className="p-4 sm:p-8"><div data-slot="home-tab-column" className={HOME_TAB_COLUMN_CLASS}><Skeleton className="h-8 w-48" /></div></div>
+  if (bots.isPending || bots.profilesPending) return <BotPiiSkeleton includeHeader={false} label="Loading bots" />
   if (bots.isError && !bots.data) return <div className="flex min-h-0 flex-1 flex-col p-6"><div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex min-h-0 flex-1 flex-col`}><ConversationResolutionErrorFrame as="div" title="Could not load your bots." retrying={bots.isFetching} onRetry={() => { void bots.refetch() }} /></div></div>
   const machine = machines.machines.find(item => item.id === selected?.machineId)
   const matchesRequestedBot = Boolean(selected && (!requestedBotId || selected.id === requestedBotId))

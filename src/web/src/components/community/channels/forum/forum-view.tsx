@@ -28,6 +28,7 @@ import {
   ForumListSkeleton,
 } from "./forum-view-skeleton"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { useSuppressHydratedSkeleton } from "@/hooks/use-pending-skeleton-host"
 import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
 import { useHorizontalOverflowRail } from "@/components/layout/horizontal-overflow-rail"
@@ -201,6 +202,7 @@ export function ForumView({
   onScrollRoot?: (node: HTMLDivElement | null) => void
 }) {
   const desktopActions = useHydratedClient() && getClientPlatform() === "desktop"
+  const suppressSkeleton = useSuppressHydratedSkeleton()
   const postActionsClassName = cn(
     "col-start-2 row-start-1 z-10 flex self-center items-center gap-0.5",
     desktopActions && "opacity-0 group-focus-within/card:opacity-100 group-hover/card:opacity-100 has-data-popup-open:opacity-100",
@@ -295,14 +297,14 @@ export function ForumView({
         />
       ) : (
         <div
-          data-testid={tid.forumFilterBar}
+          data-testid={suppressSkeleton ? undefined : tid.forumFilterBar}
           className={FORUM_TOOLBAR_CONTAINER_CLASS}
         >
           <div className={FORUM_TOOLBAR_CLASS}>
             <div className={FORUM_TAG_RAIL_WRAP_CLASS}>
               <div
                 ref={tagScrollerRef}
-                data-testid={tid.forumTagScroller}
+                data-testid={suppressSkeleton ? undefined : tid.forumTagScroller}
                 role="region"
                 aria-label="Forum tag filters"
                 tabIndex={0}

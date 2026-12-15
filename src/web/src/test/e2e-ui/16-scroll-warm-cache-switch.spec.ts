@@ -19,6 +19,11 @@ import {
   tracedAsUser,
 } from "./_fixtures/message-scroll-characterization"
 import { tid } from "./_fixtures/testids"
+import {
+  expectSkeletonContinuity,
+  finishSkeletonContinuityObserver,
+  startSkeletonContinuityObserver,
+} from "./_fixtures/skeleton-continuity-observer"
 
 
 test("cold skeleton geometry, async image load, and warm cache channel switch remain observable", async ({ caseActors }, testInfo) => {
@@ -43,6 +48,9 @@ test("cold skeleton geometry, async image load, and warm cache channel switch re
     () => true,
   )
   await alice.page.goto(`/c/channels/${serverId}`, { waitUntil: "commit" })
+  const desktopSkeletonProbe = await startSkeletonContinuityObserver(alice.page, {
+    scrollerSelector: `[data-testid="${tid.messageScroller}"]`,
+  })
   await alice.page.getByTestId(tid.channelRow(coldChannelId)).click()
   const initialUrl = await initialMessages.matched
   expect(initialUrl.searchParams.has("anchor")).toBe(false)
@@ -71,6 +79,11 @@ test("cold skeleton geometry, async image load, and warm cache channel switch re
   initialMessages.release()
   await image.matched
   await expect(alice.page.getByTestId(tid.message(coldProfile.ids.at(-1)!))).toBeVisible({ timeout: 30_000 })
+  const desktopSkeletonReport = await finishSkeletonContinuityObserver(alice.page, desktopSkeletonProbe)
+  expectSkeletonContinuity(desktopSkeletonReport, "desktop cold text channel switch", {
+    minMounts: 1,
+    requirePhaseDelay: true,
+  })
   await markScrollTrace(alice.page, "async-image-release", {
     detail: { position: "tail", asset: "local-fixture" },
   })
@@ -91,6 +104,9 @@ test("cold skeleton geometry, async image load, and warm cache channel switch re
     () => true,
   )
   await mobile.page.goto(`/c/channels/${serverId}`, { waitUntil: "commit" })
+  const mobileSkeletonProbe = await startSkeletonContinuityObserver(mobile.page, {
+    scrollerSelector: `[data-testid="${tid.messageScroller}"]`,
+  })
   await mobile.page.getByTestId(tid.channelRow(coldChannelId)).click()
   await mobileInitialMessages.matched
   await expect(mobile.page.getByTestId(tid.messageScroller)
@@ -99,6 +115,11 @@ test("cold skeleton geometry, async image load, and warm cache channel switch re
   mobileInitialMessages.release()
   await expect(mobile.page.getByTestId(tid.message(coldProfile.ids.at(-1)!)))
     .toBeVisible({ timeout: 30_000 })
+  const mobileSkeletonReport = await finishSkeletonContinuityObserver(mobile.page, mobileSkeletonProbe)
+  expectSkeletonContinuity(mobileSkeletonReport, "mobile cold text channel switch", {
+    minMounts: 1,
+    requirePhaseDelay: true,
+  })
   await mobileInitialMessages.dispose()
 
   await installScrollTraceInCurrentDocument(alice.page)

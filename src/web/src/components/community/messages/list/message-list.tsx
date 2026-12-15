@@ -22,6 +22,7 @@ import {
 } from "@/hooks/community/use-message-list-virtualizer"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
+import { useSuppressHydratedSkeleton } from "@/hooks/use-pending-skeleton-host"
 import { useConversationFooterSlot } from "../composer/conversation-footer-shell"
 import type { MessageListProps, ResolvedMessageListProps } from "./message-list-types"
 import {
@@ -263,6 +264,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     positioningActive: conversationPresented && (props.positioningActive ?? props.active) !== false,
   }
   const footerSlot = useConversationFooterSlot()
+  const suppressSkeleton = useSuppressHydratedSkeleton()
   const capsuleHeight = footerSlot?.capsuleHeight ?? 0
   const [virtualizerBridgeProxy] = useState(createVirtualizerBridgeProxy)
   const controller = useMessageListController(resolvedProps, capsuleHeight, virtualizerBridgeProxy)
@@ -325,5 +327,5 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
         </MessageOverlayHostProvider>
       </MessageSelectionQuoteHostContext.Provider>
     </MessageUpdateMotionContext.Provider>
-  ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState)
+  ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState, suppressSkeleton)
 }

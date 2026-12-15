@@ -14,6 +14,7 @@ import { isAbortError } from "@/lib/errors"
 import { useRenameChannel } from "@/hooks/community/mutations"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useBreakpoint } from "@/hooks/use-mobile"
+import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
 import { useToggleReactionApi } from "@/hooks/community/mutations"
 import { ChannelHeader, type ChannelNotifLevel } from "@/components/community/channels/channel-header"
@@ -177,6 +178,7 @@ export function ThreadChannelSurface({
     anchorSeq,
     threadsEnabled: rightPanel === "threads",
   })
+  useReportSkeletonVisibility(feed.messages.length === 0 && !feed.initialLoadError && Boolean(feed.isLoading))
   const displayName = channelName
   const routeActive = useConversationActivity()
   const canWrite = canPost

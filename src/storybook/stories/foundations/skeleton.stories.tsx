@@ -114,6 +114,7 @@ export const Showcase: Story = {
     await expect(bars.length).toBeGreaterThan(5)
     await waitFor(async () => {
       await expect(group!.style.getPropertyValue("--skeleton-sweep-width")).not.toBe("")
+      await expect(group!.style.getPropertyValue("--skeleton-phase-delay")).toMatch(/^(?:-\d+ms|0ms)$/)
       const offsets = new Set(Array.from(bars, (bar) => bar.style.getPropertyValue("--skeleton-offset-x")))
       await expect(offsets.size).toBeGreaterThan(1)
     })

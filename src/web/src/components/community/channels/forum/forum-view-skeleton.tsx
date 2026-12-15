@@ -14,9 +14,10 @@ export const FORUM_CONTROLS_CLASS = "order-1 flex w-full min-w-0 items-center ga
 export const FORUM_SEARCH_FIELD_CLASS = "relative min-w-0 flex-1 @min-[560px]/forum-toolbar:w-36 @min-[560px]/forum-toolbar:flex-none @min-[768px]/forum-toolbar:w-44"
 const POST_ROW_CLASS = "px-4 py-0"
 
-export function ForumPostSkeleton({ postId }: { postId?: string }) {
+export function ForumPostSkeleton({ postId, grouped = true }: { postId?: string; grouped?: boolean }) {
+  const Container = grouped ? SkeletonGroup : "div"
   return (
-    <SkeletonGroup
+    <Container
       data-slot="community-forum-post-skeleton"
       data-testid={postId === undefined ? undefined : tid.forumThreadCard(postId)}
       role="status"
@@ -34,13 +35,13 @@ export function ForumPostSkeleton({ postId }: { postId?: string }) {
         <Skeleton className="h-3 w-28 rounded" />
         <Skeleton className="ml-auto h-3 w-10 rounded" />
       </div>
-    </SkeletonGroup>
+    </Container>
   )
 }
 
 export function ForumListSkeleton() {
   return (
-    <div className="flex flex-col">
+    <SkeletonGroup className="flex flex-col">
       {Array.from({ length: 3 }).map((_, i) => (
         <div key={i} data-slot="community-forum-list-item" className="flow-root">
           {i !== 0 && <Separator aria-hidden="true" className="bg-border/50" />}
@@ -49,11 +50,11 @@ export function ForumListSkeleton() {
             style={{ paddingBlock: "6.6px" }}
             className="group/card flow-root rounded transition-colors has-data-page-swipe-navigation-row:cursor-pointer has-data-page-swipe-navigation-row:hover:bg-accent/45"
           >
-            <ForumPostSkeleton />
+            <ForumPostSkeleton grouped={false} />
           </div>
         </div>
       ))}
-    </div>
+    </SkeletonGroup>
   )
 }
 
@@ -85,6 +86,7 @@ export function ForumViewSkeleton() {
       <ScrollAreaRoot className="relative flex min-h-0 flex-1 flex-col">
         <ScrollAreaViewport
           render={<main />}
+          data-testid={tid.forumPostList}
           className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 p-0"
         >
           <ScrollAreaContent>

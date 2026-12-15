@@ -11,14 +11,14 @@ import { dmConversationEntryFixture, seedConversationEntry } from "@/test/conver
 import { communityRowData } from "@/lib/community-db/write"
 import { profileSchema } from "@/lib/community-db/schema"
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(), list: vi.fn(), positionEntry: null as object | null, failed: true, breakpoint: "mobile", identity: true, identityName: "Peer", identityError: false, identitySettled: false, blocked: false, windowBlocked: false }))
+const mocks = vi.hoisted(() => ({ api: vi.fn(), list: vi.fn(), positionEntry: null as object | null, failed: true, breakpoint: "mobile", identity: true, identityName: "Peer", identityError: false, identitySettled: false, blocked: false, windowBlocked: false, dmsLoading: false, messagesLoading: false, canRead: true, initialDisplayReady: true }))
 vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api, toastApiError: vi.fn() }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => mocks.breakpoint }))
 vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({ id: "u_me", name: "Me", avatar: "M" }) }))
-vi.mock("@/hooks/community/use-dms", () => ({ useDms: () => ({ dms: mocks.identity ? ["dm_1", "dm_2"].map(id => ({ id, userId: "peer", name: mocks.identityName, avatar: "P" })) : [], isLoading: false, isFetching: false, isError: mocks.identityError, isSuccess: mocks.identitySettled }) }))
+vi.mock("@/hooks/community/use-dms", () => ({ useDms: () => ({ dms: mocks.identity ? ["dm_1", "dm_2"].map(id => ({ id, userId: "peer", name: mocks.identityName, avatar: "P" })) : [], isLoading: mocks.dmsLoading, isFetching: mocks.dmsLoading, isError: mocks.identityError, isSuccess: mocks.identitySettled, refetch: vi.fn() }) }))
 vi.mock("@/hooks/community/use-friends", () => ({ useFriends: () => ({ friends: [], blocked: mocks.blocked ? [{ id: "peer", userId: "peer" }] : [] }) }))
-vi.mock("@/hooks/community/use-messages", () => ({ useDmMessages: () => ({ messages: mocks.failed ? [{ id: "failed", clientNonce: "retry_nonce", authorId: "u_me", type: "chat", content: "retry" }] : [], positionEntry: mocks.positionEntry, initialDisplayReady: true, readSnapshotFetching: mocks.windowBlocked, positionDataState: mocks.windowBlocked ? "pending" : "ready", isLoading: false, isPending: false, isError: false, latestSeq: 0, navigationBlocked: mocks.windowBlocked }) }))
-vi.mock("@/hooks/community/use-channel-metadata", () => ({ useChannelMetadata: () => ({ canRead: true, status: "readable" }) }))
+vi.mock("@/hooks/community/use-messages", () => ({ useDmMessages: () => ({ messages: mocks.failed ? [{ id: "failed", clientNonce: "retry_nonce", authorId: "u_me", type: "chat", content: "retry" }] : [], positionEntry: mocks.positionEntry, initialDisplayReady: mocks.initialDisplayReady, readSnapshotFetching: mocks.windowBlocked, positionDataState: mocks.windowBlocked ? "pending" : "ready", isLoading: mocks.messagesLoading, isPending: mocks.messagesLoading, isError: false, latestSeq: 0, navigationBlocked: mocks.windowBlocked }) }))
+vi.mock("@/hooks/community/use-channel-metadata", () => ({ useChannelMetadata: () => ({ canRead: mocks.canRead, status: mocks.canRead ? "readable" : "pending", denied: false, revoked: false }) }))
 vi.mock("@/hooks/community/use-channel-following-bots", async importOriginal => ({
   ...await importOriginal<typeof import("@/hooks/community/use-channel-following-bots")>(),
   useChannelFollowingBots: () => ({ bots: [], runningCount: 0, isPending: false, isError: false, data: { bots: [] }, refetch: vi.fn() }),
@@ -47,7 +47,7 @@ vi.mock("@/components/community/messages/list/message-list", () => ({ MessageLis
   return React.createElement("button", { onClick: () => props.onRetry?.("failed") }, "Retry")
 } }))
 
-beforeEach(() => { mocks.api.mockReset(); mocks.list.mockReset(); mocks.positionEntry = null; mocks.failed = true; mocks.breakpoint = "mobile"; mocks.identity = true; mocks.identityName = "Peer"; mocks.identityError = false; mocks.identitySettled = false; mocks.blocked = false; mocks.windowBlocked = false })
+beforeEach(() => { mocks.api.mockReset(); mocks.list.mockReset(); mocks.positionEntry = null; mocks.failed = true; mocks.breakpoint = "mobile"; mocks.identity = true; mocks.identityName = "Peer"; mocks.identityError = false; mocks.identitySettled = false; mocks.blocked = false; mocks.windowBlocked = false; mocks.dmsLoading = false; mocks.messagesLoading = false; mocks.canRead = true; mocks.initialDisplayReady = true })
 
 function posted(body: { content: string; nonce: string }) {
   return { profiles: messageProfilesFixture([messageResourceFixture({ id: "confirmed", channelId: "dm_1", authorId: "u_me", authorName: "Me", authorAvatarVersion: 0, seq: 9, content: body.content, clientNonce: body.nonce, createdAt: "2026-10-09T00:00:00Z", embeds: [] })]), deduped: false, message: messageResourceFixture({ id: "confirmed", channelId: "dm_1", authorId: "u_me", authorName: "Me", authorAvatarVersion: 0, seq: 9, content: body.content, clientNonce: body.nonce, createdAt: "2026-10-09T00:00:00Z", embeds: [] }) }
@@ -321,5 +321,86 @@ describe("DM initial responsive Back admission", () => {
     const view = render(React.createElement(DmView, { dmId: "dm_1" }), { wrapper })
     expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument()
     view.unmount()
+  })
+})
+
+describe("DM unified loading ownership", () => {
+  it("keeps ConversationSurface in loading skeleton during dmIdentityPending without flashing error or composer", async () => {
+    const owner = await createDmOwner()
+    mocks.identity = false
+    mocks.failed = false
+    mocks.initialDisplayReady = false
+    mocks.windowBlocked = true
+    mocks.canRead = false
+    const wrapper = ({ children }: PropsWithChildren) => React.createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "u_me", retainOwner: true }, children)
+    const view = render(React.createElement(DmView, { dmId: "dm_unknown" }), { wrapper })
+    try {
+      const surface = view.container.querySelector('[data-slot="community-conversation-surface"]')
+      expect(surface).not.toBeNull()
+      expect(surface).toHaveAttribute("aria-busy", "true")
+      expect(screen.getByTestId("pending-peer")).toBeInTheDocument()
+      expect(screen.getByTestId("composer-pending")).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "Send" })).toBeNull()
+      expect(mocks.list.mock.lastCall?.[0]).toMatchObject({ loading: true })
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("keeps ConversationSurface in loading skeleton during dmFullFramePending while dms are loading", async () => {
+    const owner = await createDmOwner()
+    mocks.identity = false
+    mocks.dmsLoading = true
+    mocks.failed = false
+    mocks.initialDisplayReady = false
+    mocks.windowBlocked = false
+    mocks.canRead = false
+    const wrapper = ({ children }: PropsWithChildren) => React.createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "u_me", retainOwner: true }, children)
+    const view = render(React.createElement(DmView, { dmId: "dm_unknown" }), { wrapper })
+    try {
+      const surface = view.container.querySelector('[data-slot="community-conversation-surface"]')
+      expect(surface).not.toBeNull()
+      expect(surface).toHaveAttribute("aria-busy", "true")
+      expect(screen.getByTestId("pending-peer")).toBeInTheDocument()
+      expect(screen.getByTestId("composer-pending")).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "Send" })).toBeNull()
+      expect(mocks.list.mock.lastCall?.[0]).toMatchObject({ loading: true })
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("keeps MessageList in loading state across !historyAllowed and messageBodyLoading on the same ConversationSurface", async () => {
+    const owner = await createDmOwner()
+    mocks.identity = true
+    mocks.failed = false
+    mocks.initialDisplayReady = false
+    mocks.canRead = false
+    mocks.messagesLoading = true
+    const wrapper = ({ children }: PropsWithChildren) => React.createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "u_me", retainOwner: true }, children)
+    const view = render(React.createElement(DmView, { dmId: "dm_1" }), { wrapper })
+    try {
+      const surface = view.container.querySelector('[data-slot="community-conversation-surface"]')!
+      expect(surface).toHaveAttribute("aria-busy", "true")
+      expect(screen.getByTestId("resolved-peer-title")).toHaveTextContent("Peer")
+      expect(screen.getByTestId("composer-pending")).toBeInTheDocument()
+      expect(mocks.list.mock.lastCall?.[0]).toMatchObject({ loading: true })
+
+      mocks.canRead = true
+      view.rerender(React.createElement(DmView, { dmId: "dm_1" }))
+      expect(view.container.querySelector('[data-slot="community-conversation-surface"]')).toBe(surface)
+      expect(surface).toHaveAttribute("aria-busy", "true")
+      expect(mocks.list.mock.lastCall?.[0]).toMatchObject({ loading: true })
+
+      mocks.messagesLoading = false
+      mocks.initialDisplayReady = true
+      view.rerender(React.createElement(DmView, { dmId: "dm_1" }))
+      expect(view.container.querySelector('[data-slot="community-conversation-surface"]')).toBe(surface)
+      expect(surface).not.toHaveAttribute("aria-busy")
+      expect(mocks.list.mock.lastCall?.[0]).toMatchObject({ loading: false })
+      expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument()
+    } finally {
+      view.unmount()
+    }
   })
 })
