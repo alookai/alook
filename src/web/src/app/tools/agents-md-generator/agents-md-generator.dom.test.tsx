@@ -49,6 +49,10 @@ describe("AgentsMdGeneratorPage v2", () => {
     const heading = screen.getByRole("heading", { level: 1 })
     expect(heading).toHaveTextContent("AGENTS.md & CLAUDE.md generator")
     expect(heading.querySelectorAll('[data-slot="hand-accent"]')).toHaveLength(1)
+    const stamp = container.querySelector('[data-slot="tool-local-free-stamp"]')
+    expect(stamp).not.toBeNull()
+    expect(stamp).toHaveTextContent("100% LOCAL & FREE")
+    expect(stamp).toHaveTextContent("IN BROWSER · ZERO UPLOAD")
 
     const sublineWords = (container.querySelector("header.hero p:nth-of-type(2)")?.textContent ?? "")
       .trim()
@@ -156,6 +160,7 @@ describe("AgentsMdGeneratorPage v2", () => {
     const { container } = render(<AgentsMdGeneratorPage />)
 
     expect(container.querySelector('[data-embed-mode="true"]')).not.toBeNull()
+    expect(container.querySelector('[data-slot="tool-local-free-stamp"]')).toBeNull()
     expect(screen.queryByTestId("mock-public-header")).toBeNull()
     expect(screen.queryByTestId("mock-landing-footer")).toBeNull()
     expect(screen.getByRole("link", { name: /Powered by Alook AGENTS\.md Generator/i })).toHaveAttribute(

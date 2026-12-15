@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 424,
+    "composition": 426,
     "environment": 20,
     "direct": 196,
     "nonvisual": 31
@@ -10224,6 +10224,21 @@
         }
       ],
       "reason": "The authored story mounts AgentsMdGeneratorPage directly, which renders the interactive workbench in standard mode; ?embed=1 mode and clipboard/download interactions are verified in DOM tests."
+    },
+    {
+      "source": "src/web/src/components/tools/tool-local-free-stamp.tsx",
+      "application": "Web",
+      "candidates": [
+        "ToolLocalFreeStamp"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--agents-md-generator",
+          "region": "Top-right tactile rubber-stamp seal in the AgentsMdGeneratorPage hero header"
+        }
+      ],
+      "reason": "Mounted inside the public tool page hero header and reused across offline browser-local /tools/* pages."
     },
     {
       "source": "src/web/src/components/ui/alert-dialog.tsx",

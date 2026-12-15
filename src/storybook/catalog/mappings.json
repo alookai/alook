@@ -4244,6 +4244,16 @@
     ],
     "reason": "Rendered inside AgentsMdGeneratorPage when switching to the Audit Existing tab; scoring diagnostics and sample presets are covered by unit and DOM tests."
   },
+  "src/web/src/components/tools/tool-local-free-stamp.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--agents-md-generator",
+        "region": "Top-right tactile rubber-stamp seal in the AgentsMdGeneratorPage hero header"
+      }
+    ],
+    "reason": "Mounted inside the public tool page hero header and reused across offline browser-local /tools/* pages."
+  },
   "src/web/src/app/demo/demo-page-client.tsx": {
     "kind": "composition",
     "examples": [

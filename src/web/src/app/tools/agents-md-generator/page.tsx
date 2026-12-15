@@ -5,6 +5,7 @@ import { PublicSiteHeader } from "@/components/home/public-site-header"
 import { ZoneLink } from "@/components/layout/public-layout"
 import { DirectoryFaqSection } from "@/components/marketing/directory-shell"
 import { AgentsMdGeneratorPageShell } from "@/components/tools/agents-md-generator-tool"
+import { ToolLocalFreeStamp } from "@/components/tools/tool-local-free-stamp"
 import { Card } from "@/components/ui/card"
 import { buildBreadcrumbSchema, buildFaqSchema, serializeJsonLd } from "@/lib/seo/json-ld"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
@@ -224,9 +225,12 @@ export default function AgentsMdGeneratorPage() {
       <AgentsMdGeneratorPageShell
         header={<PublicSiteHeader currentPath="/tools/agents-md-generator" />}
         hero={
-          <div className={CONTAINER_CLASS}>
+          <div className={`${CONTAINER_CLASS} relative`}>
             <header className={`${styles.hero} mx-auto max-w-190 pt-6 pb-5 text-center sm:pt-9 sm:pb-7`}>
-              <p className="m-0 font-mono text-xs font-medium text-muted-foreground">Free developer tool · 100% local · Zero login</p>
+              <div className="mb-3 flex justify-end pr-1.5 lg:mb-0 lg:block lg:pr-0">
+                <ToolLocalFreeStamp className="lg:absolute lg:top-8 lg:right-2" />
+              </div>
+              <p className="m-0 font-mono text-xs font-medium text-muted-foreground">Developer tool · Zero login</p>
               <h1 className="mx-auto mt-3">
                 AGENTS.md &amp; CLAUDE.md <HandAccent>generator</HandAccent>
               </h1>
