@@ -1,10 +1,11 @@
 "use client"
 
 import { useRef, useState } from "react"
-import type { CommunityMemeResource } from "@alook/shared"
-import { LoaderCircle, Plus, Sticker, Trash2, X } from "@/components/icons/lucide"
+import { BUILTIN_MEMES, type BuiltinMemeResource, type CommunityMemeResource } from "@alook/shared"
+import { LoaderCircle, Plus, Trash2 } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
+import { Popover, PopoverPopup, PopoverPortal, PopoverPositioner } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { isAnimatedMeme, useMemesPanel, useTouchLongPress } from "@/hooks/community/use-memes"
@@ -13,19 +14,21 @@ import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 
+export type SelectedMeme = CommunityMemeResource | (BuiltinMemeResource & { file: File })
+
 export type MemesPopoverContentProps = {
-  onSelectMeme: (meme: CommunityMemeResource) => void
+  onSelectMeme: (meme: SelectedMeme) => void
   onClose: () => void
 }
 
 export function MemesPopoverContent({ onSelectMeme, onClose }: MemesPopoverContentProps) {
   const hoverCapable = useHoverCapable()
   const reducedMotion = useReducedMotion()
-  const { query: memesQuery, upload, remove, markUsedLocally } = useMemesPanel(true)
+  const { query: memesQuery, upload, remove, markUsedLocally, sendingBuiltinSlug, sendBuiltin } = useMemesPanel(true)
 
   const [dragging, setDragging] = useState(false)
   const [activeTileId, setActiveTileId] = useState<string | null>(null)
-  const [touchSelected, setTouchSelected] = useState<CommunityMemeResource | null>(null)
+  const [touchSelected, setTouchSelected] = useState<{ meme: CommunityMemeResource; anchor: HTMLElement } | null>(null)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const longPress = useTouchLongPress()
@@ -38,7 +41,7 @@ export function MemesPopoverContent({ onSelectMeme, onClose }: MemesPopoverConte
     }
   }
   const handleDelete = (meme: CommunityMemeResource) => {
-    if (touchSelected?.id === meme.id) setTouchSelected(null)
+    if (touchSelected?.meme.id === meme.id) setTouchSelected(null)
     remove.mutate(meme.id)
   }
 
@@ -46,7 +49,7 @@ export function MemesPopoverContent({ onSelectMeme, onClose }: MemesPopoverConte
     <div
       data-testid={tid.memesPopover}
       data-slot="memes-popover-panel"
-      className="relative flex min-h-0 w-80 max-w-full flex-col overflow-hidden"
+      className="relative flex min-h-0 w-[calc(100vw-1.5rem)] max-w-full flex-col overflow-hidden sm:w-80"
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return
         e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = "copy"; setDragging(true)
@@ -71,24 +74,19 @@ export function MemesPopoverContent({ onSelectMeme, onClose }: MemesPopoverConte
         </IconButton>
       </div>
 
-      <ScrollArea className="flex min-h-0 flex-col" viewportClassName="min-h-0 max-h-64">
-        <div className="px-2.5 pb-2.5">
+      <ScrollArea className="flex min-h-0 flex-col" viewportClassName="min-h-0 max-h-68 rounded-b-2xl">
+        <div className="space-y-2 px-2.5 pb-2.5">
+          {memesQuery.isError && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 px-2.5 py-2">
+              <p className="text-xs text-muted-foreground">Couldn’t load saved memes.</p>
+              <Button variant="outline" size="sm" type="button" className="h-7 px-2 text-xs" onClick={() => void memesQuery.refetch()}>
+                Retry
+              </Button>
+            </div>
+          )}
           {memesQuery.isLoading ? (
             <div role="status" aria-label="Loading memes" className="grid grid-cols-4 gap-1.5">
               {Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="aspect-square rounded-lg" />)}
-            </div>
-          ) : memesQuery.isError || memes.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 px-4 py-8 text-center">
-              {!memesQuery.isError && <Sticker aria-hidden="true" className="size-6 text-muted-foreground/70" />}
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {memesQuery.isError ? "Couldn’t load memes." : "No memes yet — upload one or save any image in chat."}
-              </p>
-              <Button
-                variant="outline" size="sm" type="button"
-                onClick={memesQuery.isError ? () => void memesQuery.refetch() : () => fileInputRef.current?.click()}
-              >
-                {memesQuery.isError ? "Retry" : "Upload sticker"}
-              </Button>
             </div>
           ) : (
             <div data-testid={tid.memesGrid} className="grid grid-cols-4 gap-1.5">
@@ -99,7 +97,7 @@ export function MemesPopoverContent({ onSelectMeme, onClose }: MemesPopoverConte
                 return (
                   <div
                     key={meme.id} data-slot="meme-tile-wrapper"
-                    className={cn("group/tile relative aspect-square rounded-lg transition-colors", touchSelected?.id === meme.id && "ring-2 ring-ring")}
+                    className={cn("group/tile relative aspect-square rounded-lg transition-colors", touchSelected?.meme.id === meme.id && "ring-2 ring-inset ring-ring")}
                     onPointerEnter={hoverCapable ? () => setHover(true) : undefined}
                     onPointerLeave={hoverCapable ? () => setHover(false) : undefined}
                   >
@@ -107,7 +105,12 @@ export function MemesPopoverContent({ onSelectMeme, onClose }: MemesPopoverConte
                       type="button" data-testid={tid.memeTile(meme.id)} aria-label="Send sticker"
                       onFocus={hoverCapable ? () => setHover(true) : undefined}
                       onBlur={hoverCapable ? () => setHover(false) : undefined}
-                      onPointerDown={(e) => { if (!hoverCapable && e.pointerType !== "mouse") longPress.start(() => setTouchSelected(meme)) }}
+                      onPointerDown={(e) => {
+                        if (!hoverCapable && e.pointerType !== "mouse") {
+                          const anchor = e.currentTarget
+                          longPress.start(() => setTouchSelected({ meme, anchor }))
+                        }
+                      }}
                       onPointerUp={longPress.clear} onPointerCancel={longPress.clear} onPointerMove={longPress.clear}
                       onClick={() => {
                         if (longPress.consumeFired()) return
@@ -138,21 +141,49 @@ export function MemesPopoverContent({ onSelectMeme, onClose }: MemesPopoverConte
                   </div>
                 )
               })}
+              {BUILTIN_MEMES.map((meme) => (
+                <button
+                  key={meme.slug} type="button" data-testid={tid.memeTile(meme.slug)}
+                  aria-label={`Send ${meme.label} sticker`} title={meme.label}
+                  disabled={sendingBuiltinSlug !== null} aria-busy={sendingBuiltinSlug === meme.slug || undefined}
+                  onClick={() => void sendBuiltin(meme, (file) => { onSelectMeme({ ...meme, file }); onClose() })}
+                  className="flex aspect-square cursor-pointer items-center justify-center overflow-hidden rounded-lg p-0.5 transition-colors hover:bg-accent/70 active:scale-[0.97] disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+                >
+                  <img
+                    src={meme.url} alt={meme.label} width={meme.width} height={meme.height}
+                    loading="lazy" decoding="async" draggable={false} className="max-h-full max-w-full object-contain select-none"
+                  />
+                </button>
+              ))}
             </div>
           )}
         </div>
       </ScrollArea>
 
-      {touchSelected && (
-        <div data-slot="meme-touch-actions" className="flex shrink-0 items-center justify-between gap-1.5 border-t border-border/60 px-2.5 py-1.5">
-          <Button type="button" variant="ghost" size="sm" className="h-9 gap-1.5 px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => handleDelete(touchSelected)}>
-            <Trash2 className="size-3.5" />Remove
-          </Button>
-          <IconButton type="button" variant="ghost" size="icon" className="size-9" tooltip="Cancel" aria-label="Cancel selection" onClick={() => setTouchSelected(null)}>
-            <X className="size-3.5" />
-          </IconButton>
-        </div>
-      )}
+      <Popover
+        open={touchSelected !== null}
+        onOpenChange={(open, details) => {
+          if (open) return
+          if (details.reason === "outside-press" && details.event?.type === "click" && touchSelected?.anchor.contains(details.event.target as Node | null)) return
+          setTouchSelected(null)
+        }}
+      >
+        <PopoverPortal>
+          <PopoverPositioner anchor={touchSelected?.anchor} side="top" align="center" sideOffset={6} collisionPadding={8} style={{ zIndex: 70 }}>
+            <PopoverPopup initialFocus={false} finalFocus={false} className="w-auto rounded-xl p-1 shadow-md">
+              <div data-slot="meme-touch-actions">
+                <Button
+                  type="button" variant="ghost" size="sm"
+                  className="h-8 gap-1.5 rounded-lg px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => { if (touchSelected) handleDelete(touchSelected.meme) }}
+                >
+                  <Trash2 className="size-3.5" />Remove
+                </Button>
+              </div>
+            </PopoverPopup>
+          </PopoverPositioner>
+        </PopoverPortal>
+      </Popover>
 
       {dragging && (
         <div data-slot="memes-drop-overlay" className="pointer-events-none absolute inset-1.5 z-10 grid place-items-center rounded-xl border-2 border-dashed border-ring bg-background/85">

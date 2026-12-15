@@ -40,6 +40,19 @@ export type CommunityMemesListResponse = { memes: CommunityMemeResource[] };
 export type CommunityMemeCreateResponse = { meme: CommunityMemeResource; deduped: boolean };
 export type CommunityMemeDeleteResponse = { deleted: true; id: string };
 
+export const BUILTIN_MEMES = [
+  { slug: "alook-cooking", label: "Cooking", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-cooking" },
+  { slug: "alook-lgtm", label: "LGTM", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-lgtm" },
+  { slug: "alook-sip-tea", label: "Sip Tea", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-sip-tea" },
+  { slug: "alook-thinking", label: "Thinking", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-thinking" },
+  { slug: "alook-ship-it", label: "Ship It", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-ship-it" },
+  { slug: "alook-party", label: "Party", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-party" },
+] as const;
+
+export type BuiltinMemeResource = (typeof BUILTIN_MEMES)[number];
+export type BuiltinMemeSlug = BuiltinMemeResource["slug"];
+export const BUILTIN_MEME_SLUGS: ReadonlySet<string> = new Set(BUILTIN_MEMES.map((m) => m.slug));
+
 export const CollectMemeBodySchema = z.strictObject({
   sourceAttachmentId: z.string().trim().min(1).max(128),
 });

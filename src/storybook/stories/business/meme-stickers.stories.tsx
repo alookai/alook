@@ -1,15 +1,15 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { expect, userEvent, waitFor } from "storybook/test"
-import { http } from "msw"
+import { http, HttpResponse } from "msw"
 import { useLayoutEffect, useRef, useState } from "react"
-import type { CommunityMemeResource } from "@alook/shared"
+import { BUILTIN_MEMES, type CommunityMemeResource } from "@alook/shared"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { communityJson } from "../../preview/community-response"
 import { previewNetworkHandlers } from "../../preview/network"
 import { Button } from "@/components/ui/button"
 import { ComposerView, type ComposerViewProps } from "@/components/community/messages/composer/composer-view"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "@/components/community/messages/composer/conversation-footer-shell"
-import { MemesPopoverContent } from "@/components/community/messages/composer/memes-popover-content"
+import { MemesPopoverContent, type SelectedMeme } from "@/components/community/messages/composer/memes-popover-content"
 import { ImageLightbox } from "@/components/community/messages/media/image-lightbox"
 import { Message } from "@/components/community/messages/message"
 import { EMPTY_CHANNEL_REF_STATE } from "@/lib/community/messages/channel-ref-extension"
@@ -17,8 +17,8 @@ import { EMPTY_MENTION_STATE } from "@/lib/community/messages/mention-extension"
 import type { ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 
-function stickerSvg(accent: string, badge: string, eyeOffset = 0): string {
-  const svg =
+function stickerSvgMarkup(accent: string, badge: string, eyeOffset = 0): string {
+  return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320"><g>` +
     `<circle cx="160" cy="172" r="112" fill="#FFFDF8" stroke="#E2D7C3" stroke-width="6"/>` +
     `<circle cx="160" cy="172" r="96" fill="${accent}" stroke="#1F1A15" stroke-width="8"/>` +
@@ -29,7 +29,20 @@ function stickerSvg(accent: string, badge: string, eyeOffset = 0): string {
     `<rect x="92" y="34" width="136" height="44" rx="22" fill="#FFFDF8" stroke="#1F1A15" stroke-width="6"/>` +
     `<text x="160" y="64" text-anchor="middle" font-family="ui-sans-serif,system-ui,sans-serif" font-size="22" font-weight="800" fill="#1F1A15">${badge}</text>` +
     `</g></svg>`
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+  )
+}
+
+function stickerSvg(accent: string, badge: string, eyeOffset = 0): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stickerSvgMarkup(accent, badge, eyeOffset))}`
+}
+
+const BUILTIN_STORY_PREVIEWS: Record<string, { accent: string; badge: string; eyeOffset: number }> = {
+  "alook-cooking": { accent: "#FF9915", badge: "COOKING", eyeOffset: 2 },
+  "alook-lgtm": { accent: "#6F9A72", badge: "LGTM", eyeOffset: 1 },
+  "alook-sip-tea": { accent: "#3D67A8", badge: "SIP TEA", eyeOffset: -1 },
+  "alook-thinking": { accent: "#E6A23C", badge: "THINK", eyeOffset: 3 },
+  "alook-ship-it": { accent: "#C44D3B", badge: "SHIP IT", eyeOffset: 2 },
+  "alook-party": { accent: "#9A6BB7", badge: "PARTY", eyeOffset: 0 },
 }
 
 function makeMeme(
@@ -75,32 +88,42 @@ const MOBILE_KEYBOARD_MEMES: CommunityMemeResource[] = [
   makeMeme("cheers", "#845EA3", "CHEERS", false, -1, 11),
 ]
 
-const memeToMsg = (id: string, authorName: string, meme: CommunityMemeResource): RenderMsg => ({
-  id,
-  type: "chat",
-  authorName,
-  content: "",
-  grouped: false,
-  attachments: [{
-    id: meme.attachmentId,
-    kind: "image",
-    name: `${meme.id}.gif`,
-    url: meme.url,
-    thumbnailUrl: meme.thumbnailUrl ?? undefined,
-    contentType: meme.contentType,
-    width: meme.width ?? 320,
-    height: meme.height ?? 320,
-    displayMode: "sticker",
-  }],
-})
+const memeToMsg = (id: string, authorName: string, meme: SelectedMeme): RenderMsg => {
+  const isPersonal = "attachmentId" in meme
+  const key = isPersonal ? meme.id : meme.slug
+  return {
+    id,
+    type: "chat",
+    authorName,
+    content: "",
+    grouped: false,
+    attachments: [{
+      id: isPersonal ? meme.attachmentId : `att-${meme.slug}`,
+      kind: "image",
+      name: `${key}.gif`,
+      url: meme.url,
+      thumbnailUrl: isPersonal ? (meme.thumbnailUrl ?? undefined) : undefined,
+      contentType: meme.contentType,
+      width: meme.width ?? 320,
+      height: meme.height ?? 320,
+      displayMode: "sticker",
+    }],
+  }
+}
 
 const INITIAL_MESSAGES: RenderMsg[] = [
   { id: "sb-msg-1", type: "chat", authorName: "Cecilia", content: "Backend contract locked — ready to ship!", grouped: false },
-  memeToMsg("sb-msg-2", "Alli", STORY_MEMES[0]!),
+  memeToMsg("sb-msg-2", "Alli", { ...BUILTIN_MEMES[0], file: new File([], "alook-cooking.gif", { type: "image/gif" }) }),
 ]
 
 function createMemeMswHandlers(memes: CommunityMemeResource[]) {
   return [
+    http.get("*/api/community/memes/builtin/:slug", ({ params }) => {
+      const match = BUILTIN_STORY_PREVIEWS[String(params.slug ?? "")] ?? BUILTIN_STORY_PREVIEWS["alook-cooking"]!
+      return new HttpResponse(stickerSvgMarkup(match.accent, match.badge, match.eyeOffset), {
+        headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=31536000, immutable" },
+      })
+    }),
     http.get("*/api/community/memes", () => communityJson({ memes })),
     http.post("*/api/community/memes", async ({ request }) => {
       const isJson = (request.headers.get("content-type") ?? "").includes("application/json")
@@ -174,7 +197,7 @@ function MemesPopoverSurfaceShowcase() {
   return (
     <div className="mx-auto flex max-w-md flex-col items-end gap-3 p-6">
       <div data-slot="popover-content" className="w-auto overflow-hidden rounded-[20px] border border-border shadow-(--e2)">
-        <MemesPopoverContent onSelectMeme={(meme) => setLastPicked(meme.id)} onClose={noop} />
+        <MemesPopoverContent onSelectMeme={(meme) => setLastPicked("id" in meme ? meme.id : meme.slug)} onClose={noop} />
       </div>
       {lastPicked && <p className="text-xs text-muted-foreground">Sent sticker: #{lastPicked}</p>}
     </div>

@@ -1,4 +1,4 @@
-import { CollectMemeBodySchema, createLogger, MAX_USER_MEMES } from "@alook/shared"
+import { BUILTIN_MEME_SLUGS, CollectMemeBodySchema, createLogger, MAX_USER_MEMES } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { requireHumanAuth } from "../middleware/auth"
@@ -9,6 +9,7 @@ import {
 } from "../services/attachment-upload"
 import { getDb, getPrimaryDb } from "../services/db"
 import { scheduleCommunityMediaCleanup } from "../services/media-cleanup"
+import { getConditionalMediaResponse } from "../services/r2-conditional-media"
 import { checkRateLimit } from "../services/rate-limit"
 import type { AppEnv } from "../types"
 import { parseJsonBody, tryGetExecutionCtx } from "./route-helpers"
@@ -21,6 +22,26 @@ function internalError(c: Context<AppEnv>, event: string, fields: Record<string,
 }
 
 export const memesRoutes = new Hono<AppEnv>()
+  .get("/builtin/:slug", async (c) => {
+    const slug = c.req.param("slug")
+    if (!BUILTIN_MEME_SLUGS.has(slug)) return c.json({ error: "builtin meme not found" }, 404)
+    try {
+      const res = await getConditionalMediaResponse(
+        c.env.COMMUNITY_MEDIA,
+        `builtin-memes/${slug}.gif`,
+        c.req.raw,
+        { cacheControl: "public, max-age=31536000, immutable", defaultContentType: "image/gif" },
+      )
+      if (!res) return c.json({ error: "builtin meme not found" }, 404)
+      res.headers.set("Content-Type", "image/gif")
+      res.headers.set("Content-Disposition", "inline")
+      res.headers.set("Content-Security-Policy", "sandbox; default-src 'none'")
+      res.headers.set("X-Content-Type-Options", "nosniff")
+      return res
+    } catch (err) {
+      return internalError(c, "memes_builtin_read_failed", { slug }, err)
+    }
+  })
   .get("/", requireHumanAuth(), async (c) => {
     const userId = c.get("humanAuth")!.userId
     try {

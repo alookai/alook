@@ -16,6 +16,7 @@ export type UploadFileArgs = {
   thumbnailBlob?: Blob
   width?: number
   height?: number
+  displayMode?: "sticker" | null
 }
 
 // Uploads create pending attachments; sending reserves their IDs.
@@ -57,12 +58,14 @@ export function buildAttachmentUploadFormData({
   thumbnailBlob,
   width,
   height,
-}: Pick<UploadFileArgs, "file" | "thumbnailBlob" | "width" | "height">): FormData {
+  displayMode,
+}: Pick<UploadFileArgs, "file" | "thumbnailBlob" | "width" | "height" | "displayMode">): FormData {
   const formData = new FormData()
   formData.append("file", file)
   appendGeneratedThumbnail(formData, file.type, thumbnailBlob)
   if (width !== undefined) formData.append("width", String(width))
   if (height !== undefined) formData.append("height", String(height))
+  if (displayMode) formData.append("displayMode", displayMode)
   return formData
 }
 

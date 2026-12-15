@@ -414,6 +414,7 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
                   thumbnailBlob: attachment.thumbnailBlob,
                   width: attachment.width,
                   height: attachment.height,
+                  ...(attachment.displayMode != null ? { displayMode: attachment.displayMode } : {}),
                 }),
               })
             )),

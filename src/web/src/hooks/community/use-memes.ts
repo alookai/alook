@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import {
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
   MAX_USER_MEMES,
+  type BuiltinMemeResource,
   type CommunityMemeCreateResponse,
   type CommunityMemeDeleteResponse,
   type CommunityMemeResource,
@@ -96,7 +97,32 @@ export function useMemesPanel(enabled: boolean) {
     })
   }, [setMemes])
 
-  return { query, upload, remove, markUsedLocally }
+  const [sendingBuiltinSlug, setSendingBuiltinSlug] = useState<string | null>(null)
+  const builtinAbortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => { builtinAbortRef.current?.abort() }, [])
+
+  const sendBuiltin = useCallback(async (meme: BuiltinMemeResource, onReady: (file: File) => void) => {
+    if (builtinAbortRef.current) return
+    const controller = new AbortController()
+    builtinAbortRef.current = controller
+    setSendingBuiltinSlug(meme.slug)
+    try {
+      const res = await fetch(meme.url, { signal: controller.signal })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const bytes = await res.arrayBuffer()
+      if (bytes.byteLength === 0) throw new Error("Empty sticker")
+      onReady(new File([bytes], `${meme.slug}.gif`, { type: meme.contentType }))
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error("Couldn’t send sticker")
+    } finally {
+      if (builtinAbortRef.current === controller) {
+        builtinAbortRef.current = null
+        setSendingBuiltinSlug(null)
+      }
+    }
+  }, [])
+
+  return { query, upload, remove, markUsedLocally, sendingBuiltinSlug, sendBuiltin }
 }
 
 export function useSaveAttachmentToMemes(attachmentId: string | undefined) {

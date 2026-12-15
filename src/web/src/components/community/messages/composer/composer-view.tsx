@@ -12,7 +12,7 @@ import {
 } from "react"
 import { EditorContent, type Editor } from "@tiptap/react"
 import { Camera, FileIcon, ImageIcon, LoaderCircle, PlusCircle, Sticker, X } from "@/components/icons/lucide";
-import { isMobile, type CommunityMemeResource } from "@alook/shared"
+import { isMobile } from "@alook/shared"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -44,6 +44,7 @@ import {
 } from "./composer-suggestion-popups"
 import type { ComposerReplyTarget, MentionCandidateSource } from "./composer-types"
 import { ComposerSendButton } from "./composer-send-button"
+import type { SelectedMeme } from "./memes-popover-content"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 
 const COMPOSER_OUTER_CLASS =
@@ -199,7 +200,7 @@ export type ComposerViewProps = {
   outerClassName?: string
   onSend: () => void
   onUploadFile: () => void
-  onSelectMeme?: (meme: CommunityMemeResource) => void
+  onSelectMeme?: (meme: SelectedMeme) => void
 }
 
 export function ComposerView({
@@ -522,12 +523,13 @@ export function ComposerView({
             <PopoverContent
               side="top"
               align="end"
+              alignOffset={-56}
               sideOffset={16}
               collisionPadding={{ top: 8, bottom: 8, left: 12, right: 12 }}
               collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }}
               initialFocus={(openType) => openType === "keyboard"}
               aria-label="Memes"
-              className="flex max-h-[min(22rem,var(--available-height,calc(100dvh-var(--app-safe-area-top,0px)-6rem)))] w-auto max-w-[min(20rem,var(--available-width,calc(100vw-1.5rem)))] flex-col overflow-hidden p-0"
+              className="flex max-h-[min(22rem,var(--available-height,calc(100dvh-var(--app-safe-area-top,0px)-6rem)))] w-auto max-w-[min(24rem,var(--available-width,calc(100vw-1.5rem)))] flex-col overflow-hidden p-0 sm:max-w-[min(20rem,var(--available-width,calc(100vw-1.5rem)))]"
             >
               {memesOpen && <memesPopoverLazy.Component onSelectMeme={onSelectMeme} onClose={() => setMemesOpen(false)} />}
             </PopoverContent>
