@@ -10,6 +10,7 @@ type MarketingSiteLink = {
   readonly href: string
   readonly label: string
   readonly usesDocumentNavigation: boolean
+  readonly mainOnly?: boolean
 }
 
 export const MARKETING_FOOTER_COLUMNS = [
@@ -20,6 +21,7 @@ export const MARKETING_FOOTER_COLUMNS = [
       { href: "/pricing", label: "Pricing", usesDocumentNavigation: false },
       { href: "/agents", label: "Agents", usesDocumentNavigation: false },
       { href: "/security", label: "Security", usesDocumentNavigation: false },
+      { href: "/changelog", label: "Changelog", usesDocumentNavigation: false, mainOnly: true },
     ],
   },
   {
@@ -53,6 +55,13 @@ export const MARKETING_FOOTER_COLUMNS = [
 export const MARKETING_FOOTER_LINKS: readonly MarketingSiteLink[] = MARKETING_FOOTER_COLUMNS.flatMap(
   (column): readonly MarketingSiteLink[] => column.links,
 )
+
+export function getMarketingFooterColumns(zone: "main" | "blog" = "main") {
+  return MARKETING_FOOTER_COLUMNS.map((column) => ({
+    title: column.title,
+    links: column.links.filter((link) => zone === "main" || !("mainOnly" in link && link.mainOnly)),
+  }))
+}
 
 export const MARKETING_SITE_LINK_CLASS_NAME = "whitespace-nowrap px-3 py-2 text-sm transition-opacity duration-150 hover:opacity-70 aria-[current=page]:underline aria-[current=page]:underline-offset-6"
 

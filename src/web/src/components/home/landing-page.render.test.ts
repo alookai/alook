@@ -76,6 +76,7 @@ describe("landing identity profile preview", () => {
           { name: "Pricing", href: "/pricing" },
           { name: "Agents", href: "/agents" },
           { name: "Security", href: "/security" },
+          { name: "Changelog", href: "/changelog" },
           { name: "Multiplayer AI", href: "/multiplayer-ai" },
           { name: "ChatGPT Group Chat", href: "/chatgpt-group-chat" },
           { name: "Claude Group Chat", href: "/claude-group-chat" },
