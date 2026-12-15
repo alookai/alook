@@ -43,4 +43,36 @@ describe("Blog image preparation", () => {
     } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
   });
 
+  it("skips re-encoding unchanged hashed variants and regenerates when source or encoding params change", async () => {
+    const root = await mkdtemp(join(tmpdir(), "blog-images-cache-"));
+    try {
+      await mkdir(join(root, "src/content"), { recursive: true });
+      await mkdir(join(root, "public/blog/example"), { recursive: true });
+      const heroPath = join(root, "public/blog/example/hero.png");
+      await sharp({ create: { width: 1200, height: 800, channels: 3, background: "white" } }).png().toFile(heroPath);
+      await writeFile(join(root, "src/content/example.mdx"), '![Example](/blog/example/hero.png)');
+
+      const toFileSpy = vi.spyOn(sharp.prototype, "toFile");
+      const first = await prepareBlogImages(root);
+      expect(toFileSpy).toHaveBeenCalledTimes(2);
+
+      toFileSpy.mockClear();
+      const second = await prepareBlogImages(root);
+      expect(second).toEqual(first);
+      expect(toFileSpy).not.toHaveBeenCalled();
+
+      toFileSpy.mockClear();
+      const higherQuality = await prepareBlogImages(root, { quality: 90 });
+      expect(higherQuality["/blog/example/hero.png"].srcSet).not.toBe(first["/blog/example/hero.png"].srcSet);
+      expect(toFileSpy).toHaveBeenCalledTimes(2);
+
+      toFileSpy.mockClear();
+      await sharp({ create: { width: 1200, height: 800, channels: 3, background: "black" } }).png().toFile(heroPath);
+      toFileSpy.mockClear();
+      const updatedSource = await prepareBlogImages(root);
+      expect(updatedSource["/blog/example/hero.png"].srcSet).not.toBe(first["/blog/example/hero.png"].srcSet);
+      expect(toFileSpy).toHaveBeenCalledTimes(2);
+    } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
+  });
+
 });
