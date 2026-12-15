@@ -219,20 +219,14 @@ export async function getAccountAttentionProjectionWithChannels(
     })
   }
   const mentionOnlyRows = mentionScopeRows.filter((row) => !scopesById.has(row.channelId))
-  const mentionOnlyTails = mentionOnlyRows.length > 0
-    ? await listUnreadChannelTailsByIds(db, userId, mentionOnlyRows.map((row) => row.channelId))
-    : []
-  const mentionOnlyTailByChannelId = new Map(mentionOnlyTails.map((row) => [row.channelId, row]))
   for (const row of mentionOnlyRows) {
-    const tail = mentionOnlyTailByChannelId.get(row.channelId)
     scopesById.set(row.channelId, {
       scopeId: row.channelId,
       channelId: row.channelId,
       serverId: row.serverId,
       parentChannelId: row.parentChannelId,
       ordinaryUnread: false,
-      lastUnreadSeq: Math.max(row.lastAttentionSeq, tail?.lastUnreadSeq ?? 0),
-      ...(tail && tail.unreadCount > 0 ? { unreadCount: tail.unreadCount } : {}),
+      lastUnreadSeq: row.lastAttentionSeq,
       lastAttentionSeq: row.lastAttentionSeq,
       attentionCount: row.attentionCount,
     })
@@ -347,6 +341,7 @@ export async function getAccountAttentionProjectionWithChannels(
     extraQuestionDmRows,
     groupDmSummaries,
     preliminaryOwners,
+    mentionOnlyTails,
   ] = await Promise.all([
     listUnreadForumOpeners(db, userId, forumParentIds, {
       limit: limit + 1,
@@ -369,7 +364,16 @@ export async function getAccountAttentionProjectionWithChannels(
       ? listGroupDmSummariesByChannelIds(db, referencedGroupDmIds)
       : Promise.resolve([]),
     batchPreliminaryOwners(),
+    mentionOnlyRows.length > 0
+      ? listUnreadChannelTailsByIds(db, userId, mentionOnlyRows.map((row) => row.channelId))
+      : Promise.resolve([]),
   ])
+  for (const tail of mentionOnlyTails) {
+    const scope = scopesById.get(tail.channelId)
+    if (!scope) continue
+    scope.lastUnreadSeq = Math.max(scope.lastUnreadSeq, tail.lastUnreadSeq)
+    if (tail.unreadCount > 0) scope.unreadCount = tail.unreadCount
+  }
   const { prefetchedChannelOwners, prefetchedServerOwners } = preliminaryOwners
   const forumOpenersTruncated = allForumOpeners.length > limit
   const displayedForumOpeners = allForumOpeners.slice(0, limit)

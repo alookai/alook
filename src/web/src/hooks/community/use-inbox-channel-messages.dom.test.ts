@@ -850,6 +850,51 @@ describe("exact Inbox channel check", () => {
       }))
       await waitFor(() => expect(view.getByText("Adjacent mention 70")).toBeVisible())
       expect(view.container.querySelector('[data-slot="inbox-mention-gap-banner"]')).toBeNull()
+
+      // Active Decision Card todo mentions and multiple non-adjacent pre-window mentions
+      // both preserve their omitted-messages gap separators.
+      const todoMention = {
+        ...olderMention,
+        id: "att-20",
+        m: {
+          ...messageResourceFixture({
+            id: "m20",
+            channelId: "parent",
+            seq: 20,
+            authorId: "bot",
+            createdAt: "2026-10-01T00:00:20.000Z",
+            content: "Pick deployment window",
+          }),
+          decisionCard: {
+            kind: "question" as const,
+            summary: "Pick deployment window",
+            questions: [{
+              id: "q1",
+              question: "Pick deployment window",
+              options: [{ label: "Now" }],
+            }],
+          },
+        },
+      }
+      view.rerender(createElement(InboxUnreadMessages, {
+        channelId: "parent",
+        throughSeq: 100,
+        mentions: [olderMention, todoMention],
+        activeTodosByMessageId: new Map([["m20", {
+          id: "todo-20",
+          messageId: "m20",
+          channelId: "parent",
+          serverId: "s1",
+          server: "S1",
+          channel: "general",
+          createdAt: "2026-10-01T00:00:20.000Z",
+          m: todoMention.m,
+        }]]),
+        onOpenChannel,
+      }))
+      await waitFor(() => {
+        expect(view.container.querySelectorAll('[data-slot="inbox-mention-gap-banner"]')).toHaveLength(2)
+      })
     } finally {
       view.unmount()
     }
