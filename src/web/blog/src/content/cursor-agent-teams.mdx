@@ -1,10 +1,11 @@
 export const metadata = {
   "slug": "cursor-agent-teams",
-  "title": "Cursor Agent Teams: Subagents, Parallel Agents, or Projects?",
+  "title": "Cursor Agent Teams (Now Grok Build): Subagents, Parallel Agents, or Projects?",
   "date": "2026-11-24",
+  "dateModified": "2026-12-15",
   "author": "Alook Team",
-  "excerpt": "Choose between Cursor subagents, parallel agents, and Projects based on the task, the changes you need to review, and who picks up the work next.",
-  "readingTime": "6 min read",
+  "excerpt": "Compare Cursor subagents, parallel agents, Projects, and Multiplayer Projects in Grok Build by task scope, local vs cloud execution, pricing, and team handoff.",
+  "readingTime": "9 min read",
   "image": "/blog/cursor-agent-teams/hero.webp"
 };
 
@@ -14,141 +15,220 @@ export const jsonLd = [
     "@type": "FAQPage",
     "mainEntity": [
       {
+        "@context": "https://schema.org",
         "@type": "Question",
-        "name": "Is Cursor Agent Teams an official feature?",
+        "name": "Is Cursor Agent Teams an official feature after the Grok Build rebrand?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Not by that name. The phrase refers to different setups: a parent delegating tasks, separate sessions producing alternatives, or a Project carrying context across a longer effort."
+          "text": "Not under that exact name. Even after the November 30, 2026 rename to Grok Build, the phrase still covers four native setups: subagents inside one conversation, parallel agent sessions in isolated worktrees, cloud Projects led by a coordinator, and Multiplayer Projects shared inside a team account."
         }
       },
       {
+        "@context": "https://schema.org",
         "@type": "Question",
-        "name": "Can Cursor subagents work in parallel?",
+        "name": "Can Cursor subagents work in parallel in Grok Build?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. Independent subagents may run at the same time, each in its own context, and report back to their parent. For separate changes you want to assess yourself, use individual agent sessions."
+          "text": "Yes. Independent subagents can run at the same time, each in its own context window, and return results to the parent agent. You can also trigger parallel plan steps with Build in Parallel or async runs with /multitask. When you want separate branches to review yourself, start individual parallel agent sessions."
         }
       },
       {
+        "@context": "https://schema.org",
         "@type": "Question",
-        "name": "Can someone outside my Cursor team join a shared Project?",
+        "name": "Can someone outside my Grok Build team join a shared Multiplayer Project?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. Sharing is limited to members of the same Cursor team, and each participant also needs access to the repository."
+          "text": "No. Multiplayer Projects require a Grok Build team account, version 3.26.13 or later, a plan with Cloud Agents, and repository access for each participant. Someone on a personal account or another team cannot join."
         }
       },
       {
+        "@context": "https://schema.org",
         "@type": "Question",
         "name": "Does a subagent see my entire conversation?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "A new subagent starts fresh, so its parent needs to include the relevant details in the assignment. Resume an earlier subagent to continue with the context it already has."
+          "text": "No. A new subagent starts with a fresh context window, so the parent agent needs to pass the key constraints and target files in the assignment. Resume an earlier subagent when you want to continue with the context it already gathered."
+        }
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "Question",
+        "name": "Which Grok Build plans include Projects and Cloud Agents?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Projects run on Cloud Agents, which are available on Premium ($30/month) and higher tiers under The X Subscription, plus Teams, Enterprise (with opt-in on Grok Build 3.21.9 or later), and legacy paid Cursor plans. Free, Plus ($8/month), and legacy Hobby plans do not include Cloud Agents or Projects."
         }
       }
     ]
   }
 ];
 
-![Three diagrams show a parent with subagents, separate parallel agents, and a project coordinator with workers.](/blog/cursor-agent-teams/hero.webp)
+![Three diagrams comparing Cursor agent teams patterns in Grok Build: a parent delegating to subagents, independent parallel agents, and a project coordinator managing workers.](/blog/cursor-agent-teams/hero.webp)
 
-In Cursor, an agent team could mean helpers inside one conversation, separate agents making changes, or a Project that continues across sessions. Which setup fits depends on what you need back and who needs to pick it up next. We’d start with one well-defined task and add coordination when it needs to change hands.
+Cursor became the Grok Build desktop app on November 30, 2026, with the desktop editor carrying over into the new release.
+
+Whether you still call it Cursor agent teams or Grok Build agent teams, the phrase can mean helper subagents inside one chat, parallel agents editing separate worktrees, or a cloud Project carrying context across weeks. Two questions settle the pick: what output you need from the run, and who takes the work next. One clear task is the easiest place to start. Add heavier coordination once the work outgrows a single thread or needs to change hands.
 
 <div className="overflow-x-auto thin-scrollbar">
-  <table style={{ minWidth: "640px" }}>
-    <thead><tr><th>Your work</th><th>A good starting point</th><th>What comes back</th></tr></thead>
+  <table style={{ minWidth: "600px" }}>
+    <thead>
+      <tr>
+        <th>Your work</th>
+        <th>Starting setup</th>
+        <th>What comes back</th>
+      </tr>
+    </thead>
     <tbody>
-      <tr><td>One task needs focused investigation or review</td><td>Subagents</td><td>Results return to the parent agent</td></tr>
-      <tr><td>Independent tasks or competing approaches</td><td>Parallel agents</td><td>Separate changes and agent conversations to review</td></tr>
-      <tr><td>A feature or migration spans several stages</td><td>Projects</td><td>A coordinator tracks work and delegates to workers</td></tr>
-      <tr><td>Teammates need to work on the same ongoing project</td><td>Multiplayer Projects</td><td>A shared task board and project context, with a coordinator for each person</td></tr>
+      <tr>
+        <td>Focused codebase research, test runs, or review inside one task</td>
+        <td>Subagents</td>
+        <td>Focused summaries or branch edits returned to the parent agent</td>
+      </tr>
+      <tr>
+        <td>Independent tasks or competing implementations to judge yourself</td>
+        <td>Parallel agents</td>
+        <td>Separate conversations and Git worktree diffs you inspect and merge</td>
+      </tr>
+      <tr>
+        <td>A multi-stage feature, migration, or recurring repo workflow</td>
+        <td>Projects</td>
+        <td>A cloud coordinator tracking tasks, shared context, and delegated workers</td>
+      </tr>
+      <tr>
+        <td>Teammates on the same Grok Build team sharing ongoing work</td>
+        <td>Multiplayer Projects</td>
+        <td>One task board and shared project context, with each person running their own coordinator</td>
+      </tr>
     </tbody>
   </table>
 </div>
 
-These setups overlap. A Project coordinates agents, and those agents may delegate to subagents as well.
+These setups stack. A Project coordinator delegates coding to worker agents, and those workers can spin up subagents for focused exploration.
 
 ## Does Cursor Have Agent Teams?
 
-Yes. “Cursor agent teams” describes several ways to coordinate agents, though Cursor doesn’t use that name for one particular feature. A search for the phrase also turns up Cursor team accounts, which handle people and billing, and an independent community project with a similar name. The team account matters here when colleagues share a Project.
+Yes, though there's no single menu item named "Agent Teams" under either the old Cursor name or Grok Build. That phrase usually points to one of three things: multi-agent workflows inside the Agents Window, a Grok Build Teams subscription for seats and billing, or community wrapper scripts.
 
-## Use Subagents to Give One Task More Focus
+The Teams subscription still matters here. Multiplayer Projects only unlock inside a shared team account. For solo work, you're picking between subagents, parallel sessions, and single-user Projects.
 
-Ask an agent to explore a large codebase and it may turn up more detail than the main conversation needs. A subagent does that exploration in its own context and sends the findings back to its parent. You can define specialized subagents for a project, too.
+## Use Cursor Subagents in Grok Build to Keep One Task Focused
 
-A new subagent starts without the earlier conversation. Its parent needs to pass on the important requirement, such as preserving an API or looking for a regression. “Looks good” on its own tells the parent very little.
+Asking a main coding agent to explore a large repo dumps dozens of file reads into your active thread. [Grok Build subagents](https://docs.grok.com/build/agents-window/subagents) keep that legwork in a fresh context window and send a concise summary back to the parent agent. You can also commit custom project subagents in `.cursor/agents/` so they load across the editor, the legacy `cursor-agent` CLI, and Cloud Agents.
 
-Subagents share their parent's checkout by default. Two agents editing the same file may overwrite each other. For independent changes, ask for isolation. Each subagent gets a branch in a worktree or cloud environment, and the parent merges the changes. Read-only research has no competing edits, so we’d leave it in the parent’s checkout. When agents need to change the same files, isolation gives each one its own copy.
+A new subagent doesn't see your earlier chat history. Vague prompts waste the run. Give it the exact constraint that shapes the answer, like preserving a public API signature or hunting for a specific regression. File paths and real test output help the parent act. A vague "looks good" tells it nothing.
+
+### Shared Checkout vs Isolated Subagents
+
+By default, subagents share their parent's working directory. That's fine for read-only codebase searches or code reviews where nothing competes for disk writes. When two subagents edit the same file in one checkout, they'll overwrite each other.
+
+Isolation fixes that conflict. Ask for isolated subagents whenever helpers make independent edits. Each one gets its own branch, either in a local Git worktree or a dedicated cloud environment, and the parent agent merges the finished changes back together.
 
 <picture>
   <source media="(max-width: 640px)" srcSet="/blog/cursor-agent-teams/checkout-mobile.svg" />
-  <img src="/blog/cursor-agent-teams/checkout.svg" alt="Two subagents share one checkout by default; isolated subagents work on separate branches or environments." width={1200} height={600} />
+  <img src="/blog/cursor-agent-teams/checkout.svg" alt="Two Grok Build (Cursor) subagents share one checkout by default. Isolated subagents work on separate branches or cloud environments." width={1200} height={600} />
 </picture>
 
-With a plan in place, **Build in Parallel** runs independent steps together and keeps dependent steps in order. The `/multitask` command starts asynchronous subagents instead of queuing requests.
+### Build Locally vs Build in Parallel
 
-One user reported that a finished subagent sometimes failed to notify the main agent, leaving the parent looking at stale output. It’s one report, but the finding and the files behind it tell you more than a “done” status.
+With an implementation plan ready, picking **Build Locally** or **Build in Parallel** comes down to whether later steps rely on earlier ones.
 
-## Use Parallel Agents for Work You Want to Review Separately
+- **Build Locally** runs steps in sequence inside your current workspace. It's the safer pick when step two depends on step one's schema, types, or local database state, or when edits touch the same files.
+- **Build in Parallel** sends independent plan steps to concurrent subagents and keeps dependent steps in order. You can also run `/multitask` in chat to kick off async subagents without queuing prompts one by one.
 
-Separate agent runs are useful when you want several approaches to the same problem or distinct tasks moving at once. In the Agents Window, each run has its own conversation and changes. You decide which changes to combine.
+A subagent's completion message is a checkpoint, not final proof. Read the returned file paths, diff, and test output before the parent moves on.
 
-Worktrees put agents in separate Git checkouts, so their edits stay apart. Someone still has to read each branch and make sure the pieces fit. For competing solutions, we’d look at the diffs and tests before picking one. The first agent to finish hasn’t necessarily found the best answer.
+## Use Parallel Agents When You Want to Compare Diffs Yourself
 
-In the IDE, `/best-of-n` runs the same task across multiple models in separate worktrees. The command produces candidates but doesn’t merge a winner automatically. After picking one, you apply its changes to the main checkout or commit from its worktree. Combining pieces from different runs creates a new change that needs its own test run.
+Subagents report to a parent agent. Parallel agents in the Agents Window report straight to you. That difference pays off when you're steering two unrelated features at once or testing competing fixes for a gnarly bug. You see every trade-off firsthand, with no coordinator filtering the picture.
 
-## Use Projects When the Work Needs Continuity
+Each run gets its own conversation. Turn on worktrees, and it also gets an isolated Git checkout so edits never collide on disk. In the IDE, `/worktree` isolates one task, and `/best-of-n` runs the same prompt across several models in separate worktrees. Grok Build won't auto-merge a winner. Inspect each diff and test run before applying a branch with `/apply-worktree`. Rerun the full test suite whenever you mix pieces from two runs.
 
-A feature or migration often takes more than one conversation. In a Cursor Project, the context carries forward as agents add research and learn about the codebase. You talk to a coordinator that plans tasks and delegates coding to workers. Open a worker to follow its progress or speak to it directly.
+Weighing Grok Build's parallel workflow against OpenAI's app and CLI? Our [Codex vs Cursor (now Grok Build) comparison](/blog/codex-vs-cursor) breaks down how both handle multi-task execution and billing resets.
 
-In his [first-day Projects video](https://www.youtube.com/watch?v=aj9LNTMtCo0), Ray Fernando describes building an API for his transcription app’s first customer. He [later reported](https://x.com/RayFernando1337/status/2114432370149327300) more than 40 releases over two weeks from one Project, with a release rule and agents testing in cloud environments. His advice: “Write the rule before you leave.” Cursor provided him research credits for that work.
+## Use Grok Build Projects When Work Spans Days or Weeks
 
-A coordinator still needs direction when agents get stuck. One user described two agents in a Project deferring to each other for a full round. The user broke the loop by directing one to go first. In a separate post, the same user described agents repeatedly overwriting a file. Before handing off the next stage, we’d look at who took each task and what remains open.
+Big migrations and customer-facing features rarely finish in one prompt. [Grok Build Projects](https://docs.grok.com/build/agents-window/agent/projects) keep context alive across weeks or months in the left sidebar of the Agents Window. The Project's coordinator doesn't write code itself. It plans the backlog, launches cloud workers in parallel, and brings finished changes back for your review. You can open any worker thread to watch progress or steer it directly.
 
-Projects run on Cloud Agents by default. The coordinator can start a local agent when a test needs a tool or service installed on your machine. The cloud environment may not have that same setup.
+In his [first-day Projects video](https://www.youtube.com/watch?v=aj9LNTMtCo0), Ray Fernando built an API for his transcription app's first customer. He [later reported](https://x.com/RayFernando1337/status/2114432370149327300) shipping over 40 releases in two weeks from one Project using a release rule and cloud-tested agents. His takeaway was simple: "Write the rule before you leave." Cursor provided research credits for that run.
 
-## Use Multiplayer Projects When Teammates Share the Work
+Projects also respond to outside events through **Subscriptions**. Point the coordinator at a Slack channel, pull requests, CI runs on a branch, or a daily schedule. As soon as a Project watches at least one trigger, a **Listening** pill shows up above the chat input. Click it anytime to check or remove active subscriptions.
 
-A shared Project gives the next teammate a place to pick up the thread without reconstructing it from a long chat. Members work from one task board and one project context. Each teammate has their own coordinator and workers, and each person's chat runs and bills as that person.
+Long runs still need clear ownership. Before kicking off a new phase, check which worker owns each task and which files overlap so two agents don't stall on each other or clobber shared modules. Projects run on Cloud Agents by default. When a test depends on a local service missing from the cloud image, the coordinator launches a local agent to run it there.
 
-Project context holds notes for all members’ agents. A personal store is a separate set of your own preferences and skills, available to your agents across Projects. The next teammate gets the project notes without inheriting your personal preferences. Those notes need upkeep. A stale requirement can mislead several agents instead of one.
+## Use Multiplayer Projects When Teammates Share the Same Repo
+
+Multiplayer Projects cut down handoff friction inside one Grok Build team. Everyone invited shares a single task board and one **Context** store. Meanwhile, each engineer keeps their own coordinator, workers, chat history, and seat billing.
+
+Grok Build splits shared project memory from personal habits across two stores:
+
+- **Project store at `/cursor/stores/self`**: holds shared project notes, architecture decisions, and working instructions that every member's agents read and update.
+- **Personal user store at `/cursor/stores/user`**: carries your own preferences and skills across Projects without exposing them to teammates' agents.
+
+Keep those shared notes current. It's easy for one outdated rule in `/cursor/stores/self` to throw off every teammate's agents at once.
 
 <picture>
   <source media="(max-width: 640px)" srcSet="/blog/cursor-agent-teams/context-mobile.svg" />
-  <img src="/blog/cursor-agent-teams/context.svg" alt="Two project members’ agents share project context while each member has a separate personal store." width={1200} height={600} />
+  <img src="/blog/cursor-agent-teams/context.svg" alt="Two Grok Build (Cursor) project members share one project context store while each keeps a separate personal store." width={1200} height={600} />
 </picture>
 
-When one coordinator asks another for information, the receiving agent answers through a side chat and treats the request as agent input. Cursor says the agent asks before sharing personal files or connector data.
+### How Coordinator Side Chats Work
 
-Cursor describes an on-call handoff in which the incoming engineer's coordinator picked up the work already in progress. The incoming person could see the tasks and notes that needed attention before taking over.
+When your coordinator needs context from a colleague's work, it messages their coordinator directly. You don't have to copy-paste chat logs across Slack. Grok Build puts that exchange in a forked side chat labeled **Chat with \{name\}'s agent** so your main thread stays uncluttered.
 
-## Check Access, Runtime, and Usage Before You Commit
+Those side chats follow strict guardrails:
 
-Projects require a plan with Cloud Agents. Sharing one also requires a Cursor team account, a supported version, and access to the repository. Each teammate joins the Project with their own account. Someone on another Cursor team or a personal account can't join that shared Project. Projects are unavailable with Legacy Privacy Mode because Cloud Agents store code in the cloud while they run. Teammates also cannot join an archived Project or one running on a self-hosted machine. These limits matter when collaborators belong to different organizations.
+- Incoming agent messages arrive labeled as untrusted agent input, never as instructions from the human owner.
+- Side chats are read-only answer channels. You can read, stop, or archive them, but you can't type into them. They can't edit the task board, request access, or share secrets, credentials, or tokens.
+- The receiving coordinator asks before sharing personal files or connector data.
 
-A local worktree and a cloud Project have different access to files and services. A task tied to a locally available service needs an environment that can reach it.
+That's handy during an on-call handoff inside one team. The incoming engineer's coordinator reads the live task board and shared context, checks what's in flight, and pulls together open blockers before the shift starts.
 
-Pricing changes, so we’d check the current plan when choosing a setup. Current paid plans include a weekly pool for Cursor models. On Premium and above, eligible third-party models draw from prepaid credit at their listed API prices. Teams and Enterprise also have a Cursor Token Rate for eligible third-party requests. Legacy plans use different pools.
+## Check Access, Runtime, and Pricing Limits Before You Commit
 
-## When Is It Time to Change Your Setup?
+Multiplayer Projects come with firm account and runtime boundaries that are easy to hit mid-sprint:
 
-When a parent keeps losing track of what its helpers returned, start by tightening the task and the expected result. A Project adds setup and context to maintain, so we’d make that move when an effort needs to continue across conversations or pass to another teammate. For a short investigation, another coordinator and a shared context may add more overhead than the task needs.
+- **Same team account only**: sharing requires a Grok Build team account, Grok Build `3.26.13` or later, and repository access for every member. A contractor on a personal plan or a partner on another Grok Build team can't join.
+- **Cloud Agents required**: Projects run on Cloud Agents, so they aren't available under **Privacy Mode (Legacy)**, on self-hosted machines, or on archived Projects.
+- **Single-tool boundary**: everyone has to work inside Grok Build. Local Claude Code or Codex sessions stay outside that Project board.
 
-Who picks up a long-running effort next, and what will they know when they do? Our guide to [what happens when teammates bring their own agents](https://alook.ai/blog/human-agent-collaboration) explores that handoff.
+Grok Build is now sold as part of [The X Subscription](https://docs.grok.com/build/agents-window/models-and-pricing), sharing one weekly usage pool across Grok Build and Grok chat:
+
+- **Free and Plus at $8/month**: no Cloud Agents or Projects. Plus covers Grok Build's own models, including Grok 4.7, Grok 4.6, Grok 4.5, and Composer 2.5, at fixed settings.
+- **Premium at $30/month, Super at $100/month, and Ultra at $200/month**: include Cloud Agents and Projects, plus third-party models billed at API list price from prepaid credit.
+- **Teams at $30, $100, or $200 per seat/month and Enterprise**: unlock Multiplayer Projects, with Enterprise requiring opt-in on Grok Build `3.21.9` or later. Eligible third-party requests on business seats add the $0.25 per million token Grok Build Token Rate on top of API list price. Legacy paid Cursor plans keep their existing terms and Projects access, and legacy Hobby doesn't.
+
+For solo workflows comparing Anthropic's CLI with the editor, read our [Cursor vs Claude Code breakdown](/blog/cursor-vs-claude-code). Teams working mainly in the terminal can see how Anthropic handles parallel sessions in our [Claude Code Agent Teams guide](/blog/claude-agent-teams).
+
+## When Your Team Crosses Accounts or Mixes Agents
+
+Grok Build Multiplayer Projects work smoothly when everyone shares one Grok Build team subscription, works in the same repo, and accepts cloud execution. Friction starts the moment a teammate prefers Claude Code or Codex on their own laptop, or when an external collaborator needs to join the thread without sitting on your billing seat.
+
+In those mixed setups, Alook gives teams [multi agent collaboration with your teammates](https://alook.ai) inside shared rooms, without forcing everyone onto one vendor's cloud IDE. Each person connects their own local runtime, whether that's Claude Code, Codex, or Grok Build, straight from their machine. They keep control of local files and credentials, and humans and agents see decisions in one shared thread as they happen. Our guide to [what happens when teammates bring their own agents](/blog/human-agent-collaboration) shows how that handoff plays out in practice.
+
+## When Is It Time to Upgrade Your Setup?
+
+Subagents are enough as long as one thread holds the decision trail. When the parent agent starts losing the plot, tighten the task scope before adding another layer.
+
+Parallel agents pay off when you're comparing competing diffs yourself. Projects pay back their setup when work needs to span days, watch PR or Slack events, or pass to a colleague on your Grok Build team. When collaborators work across separate accounts or coding tools, a shared multi-agent room brings them together without forcing a single vendor on everyone.
 
 ## Frequently Asked Questions
 
-### Is Cursor Agent Teams an official feature?
+### Is Cursor Agent Teams an official feature after the Grok Build rebrand?
 
-Not by that name. The phrase refers to different setups: a parent delegating tasks, separate sessions producing alternatives, or a Project carrying context across a longer effort.
+Not under that exact name. Even after the November 30, 2026 rename to Grok Build, the phrase still covers four native setups: subagents inside one conversation, parallel agent sessions in isolated worktrees, cloud Projects led by a coordinator, and Multiplayer Projects shared inside a team account.
 
-### Can Cursor subagents work in parallel?
+### Can Cursor subagents work in parallel in Grok Build?
 
-Yes. Independent subagents may run at the same time, each in its own context, and report back to their parent. For separate changes you want to assess yourself, use individual agent sessions.
+Yes. Independent subagents can run at the same time, each in its own context window, and return results to the parent agent. You can also trigger parallel plan steps with Build in Parallel or async runs with /multitask. When you want separate branches to review yourself, start individual parallel agent sessions.
 
-### Can someone outside my Cursor team join a shared Project?
+### Can someone outside my Grok Build team join a shared Multiplayer Project?
 
-No. Sharing is limited to members of the same Cursor team, and each participant also needs access to the repository.
+No. Multiplayer Projects require a Grok Build team account, version 3.26.13 or later, a plan with Cloud Agents, and repository access for each participant. Someone on a personal account or another team cannot join.
 
 ### Does a subagent see my entire conversation?
 
-A new subagent starts fresh, so its parent needs to include the relevant details in the assignment. Resume an earlier subagent to continue with the context it already has.
+No. A new subagent starts with a fresh context window, so the parent agent needs to pass the key constraints and target files in the assignment. Resume an earlier subagent when you want to continue with the context it already gathered.
+
+### Which Grok Build plans include Projects and Cloud Agents?
+
+Projects run on Cloud Agents, which are available on Premium ($30/month) and higher tiers under The X Subscription, plus Teams, Enterprise (with opt-in on Grok Build 3.21.9 or later), and legacy paid Cursor plans. Free, Plus ($8/month), and legacy Hobby plans do not include Cloud Agents or Projects.
