@@ -1,0 +1,139 @@
+name: Staging Route Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: High-cardinality dataset scale preset (must be pre-seeded locally on alook-app-staging)
+        type: choice
+        required: true
+        default: full
+        options:
+          - full
+          - medium
+          - small
+      routes:
+        description: Route surfaces to benchmark (all or a single route surface)
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - server
+          - text
+          - forum
+          - post
+          - dm
+          - thread
+      cold_samples:
+        description: Cold switch samples per route type (1-20)
+        type: number
+        required: true
+        default: 5
+      warm_samples:
+        description: Warm switch samples per route type (1-50)
+        type: number
+        required: true
+        default: 10
+      timeout_ms:
+        description: Per-switch readiness timeout in milliseconds (3000-120000)
+        type: number
+        required: true
+        default: 30000
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-loadtest
+  cancel-in-progress: false
+
+jobs:
+  route-benchmark:
+    name: Staging route benchmark (${{ inputs.scale }} / ${{ inputs.routes }})
+    runs-on: ubuntu-latest
+    environment: staging-loadtest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Validate workflow inputs
+        env:
+          BENCH_SCALE: ${{ inputs.scale }}
+          BENCH_ROUTES: ${{ inputs.routes }}
+          BENCH_COLD_SAMPLES: ${{ inputs.cold_samples }}
+          BENCH_WARM_SAMPLES: ${{ inputs.warm_samples }}
+          BENCH_TIMEOUT_MS: ${{ inputs.timeout_ms }}
+        run: |
+          set -euo pipefail
+          case "$BENCH_SCALE" in
+            small|medium|full) ;;
+            *) echo "Invalid scale: $BENCH_SCALE" >&2; exit 1 ;;
+          esac
+          case "$BENCH_ROUTES" in
+            all|server|text|forum|post|dm|thread) ;;
+            *) echo "Invalid routes: $BENCH_ROUTES" >&2; exit 1 ;;
+          esac
+          if ! [[ "$BENCH_COLD_SAMPLES" =~ ^[0-9]+$ ]] || [ "$BENCH_COLD_SAMPLES" -lt 1 ] || [ "$BENCH_COLD_SAMPLES" -gt 20 ]; then
+            echo "Invalid cold_samples (expected 1-20): $BENCH_COLD_SAMPLES" >&2
+            exit 1
+          fi
+          if ! [[ "$BENCH_WARM_SAMPLES" =~ ^[0-9]+$ ]] || [ "$BENCH_WARM_SAMPLES" -lt 1 ] || [ "$BENCH_WARM_SAMPLES" -gt 50 ]; then
+            echo "Invalid warm_samples (expected 1-50): $BENCH_WARM_SAMPLES" >&2
+            exit 1
+          fi
+          if ! [[ "$BENCH_TIMEOUT_MS" =~ ^[0-9]+$ ]] || [ "$BENCH_TIMEOUT_MS" -lt 3000 ] || [ "$BENCH_TIMEOUT_MS" -gt 120000 ]; then
+            echo "Invalid timeout_ms (expected 3000-120000): $BENCH_TIMEOUT_MS" >&2
+            exit 1
+          fi
+
+      - name: Install benchmark dependencies and Chromium
+        run: |
+          pnpm install --frozen-lockfile --filter @alook/benchmark...
+          pnpm --filter @alook/benchmark exec playwright install --with-deps chromium
+
+      - name: Run high-cardinality route-switch benchmark
+        env:
+          LOADTEST_SESSION_SEED: ${{ secrets.LOADTEST_SESSION_SEED }}
+          STAGING_BETTER_AUTH_SECRET: ${{ secrets.STAGING_BETTER_AUTH_SECRET }}
+          LOADTEST_BASE_URL: ${{ vars.LOADTEST_BASE_URL || 'https://staging.alook.ai' }}
+          BENCH_SCALE: ${{ inputs.scale }}
+          BENCH_ROUTES: ${{ inputs.routes }}
+          BENCH_COLD_SAMPLES: ${{ inputs.cold_samples }}
+          BENCH_WARM_SAMPLES: ${{ inputs.warm_samples }}
+          BENCH_TIMEOUT_MS: ${{ inputs.timeout_ms }}
+          OUT_DIR: src/benchmark/artifacts/route-bench-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          pnpm --filter @alook/benchmark exec tsx src/cli.mjs route-bench \
+            --base-url "$LOADTEST_BASE_URL" \
+            --scale "$BENCH_SCALE" \
+            --routes "$BENCH_ROUTES" \
+            --cold-samples "$BENCH_COLD_SAMPLES" \
+            --warm-samples "$BENCH_WARM_SAMPLES" \
+            --timeout-ms "$BENCH_TIMEOUT_MS" \
+            --out-dir "$GITHUB_WORKSPACE/$OUT_DIR"
+
+      - name: Publish step summary
+        if: always()
+        env:
+          OUT_DIR: src/benchmark/artifacts/route-bench-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          if [ -f "$OUT_DIR/summary.md" ]; then
+            cat "$OUT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload route benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: staging-route-benchmark-${{ inputs.scale }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: src/benchmark/artifacts/route-bench-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 30

@@ -1,0 +1,119 @@
+import os from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { prepareRunDirectory } from '../run-directory.mjs'
+import { DEFAULT_LOADTEST_BASE_URL, assertAllowedLoadtestTarget } from '../loadtest/auth.mjs'
+import {
+  assertNoSecretLeak,
+  buildRouteBenchAccounts,
+  collectSecretRedactionValues,
+  resolveRouteBenchAuthConfig,
+  verifyRouteBenchSession,
+} from './auth.mjs'
+import { validateRouteBenchRunOptions } from './cli-args.mjs'
+import { buildScaleTopology } from './topology.mjs'
+import { runRouteBenchBrowser, verifyFixturePresent } from './browser-probe.mjs'
+import { routeBenchMarkdown, summarizeRouteBench } from './report.mjs'
+
+export async function runRouteBench(rawOptions = {}, { executeBrowserProbe, verifySession, verifyFixture } = {}) {
+  const options = validateRouteBenchRunOptions(rawOptions)
+  const baseUrlInput = options.baseUrl ?? process.env.LOADTEST_BASE_URL ?? DEFAULT_LOADTEST_BASE_URL
+  const { baseUrl } = assertAllowedLoadtestTarget(baseUrlInput)
+  const authCfg = resolveRouteBenchAuthConfig(options, process.env, { baseUrl })
+  const topology = buildScaleTopology(options.scale)
+  const accounts = buildRouteBenchAccounts({
+    baseUrl,
+    count: topology.users.length,
+    sessionSeed: authCfg.sessionSeed,
+    betterAuthSecret: authCfg.betterAuthSecret,
+  })
+  const viewerAccount = accounts[0]
+  const secretValues = collectSecretRedactionValues({
+    sessionSeed: authCfg.sessionSeed,
+    betterAuthSecret: authCfg.betterAuthSecret,
+    accounts,
+  })
+
+  await (verifySession ?? verifyRouteBenchSession)(baseUrl, viewerAccount, options.timeoutMs)
+  const preflight = await (verifyFixture ?? verifyFixturePresent)({
+    baseUrl,
+    viewerAccount,
+    topology,
+    timeoutMs: options.timeoutMs,
+  })
+
+  const runId = randomUUID()
+  const outDir = resolve(options.outDir ?? `artifacts/route-bench-${options.scale}-${runId.slice(0, 8)}`)
+  await prepareRunDirectory(outDir)
+
+  const startedMs = performance.now()
+  const startedAt = new Date().toISOString()
+  const outcome = await (executeBrowserProbe ?? runRouteBenchBrowser)({
+    baseUrl,
+    viewerAccount,
+    topology,
+    routes: options.routes,
+    coldSamples: options.coldSamples,
+    warmSamples: options.warmSamples,
+    timeoutMs: options.timeoutMs,
+    headless: options.headless,
+    executablePath: options.executablePath ?? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  })
+  const finishedAt = new Date().toISOString()
+  const elapsedMs = Math.max(1, Math.round(performance.now() - startedMs))
+
+  const metadata = {
+    schemaVersion: 1,
+    kind: 'high-cardinality-route-bench',
+    runId,
+    startedAt,
+    finishedAt,
+    elapsedMs,
+    pageErrors: outcome.pageErrors ?? 0,
+    config: {
+      baseUrl,
+      scale: options.scale,
+      routes: options.routes,
+      coldSamples: options.coldSamples,
+      warmSamples: options.warmSamples,
+      timeoutMs: options.timeoutMs,
+      viewerUserId: viewerAccount.userId,
+    },
+    dataset: {
+      ...topology.summaryCounts,
+      hotMessagesPerTarget: topology.preset.hotMessagesPerTarget,
+      observedServerCount: preflight?.serverCount ?? topology.summaryCounts.servers,
+    },
+    runner: {
+      node: process.version,
+      platform: process.platform,
+      arch: process.arch,
+      cpus: os.cpus().length,
+      browser: outcome.browserVersion ?? null,
+    },
+  }
+
+  const report = summarizeRouteBench({
+    metadata,
+    samples: outcome.samples,
+    peaks: outcome.peaks,
+  })
+
+  const metadataJson = `${JSON.stringify(metadata, null, 2)}\n`
+  const samplesJsonl = outcome.samples.map(item => JSON.stringify(item)).join('\n') + (outcome.samples.length ? '\n' : '')
+  const reportJson = `${JSON.stringify(report, null, 2)}\n`
+  const summaryMd = routeBenchMarkdown(report)
+
+  assertNoSecretLeak(metadataJson, secretValues, 'metadata.json')
+  assertNoSecretLeak(samplesJsonl, secretValues, 'samples.jsonl')
+  assertNoSecretLeak(reportJson, secretValues, 'report.json')
+  assertNoSecretLeak(summaryMd, secretValues, 'summary.md')
+
+  await writeFile(`${outDir}/metadata.json`, metadataJson)
+  await writeFile(`${outDir}/samples.jsonl`, samplesJsonl)
+  await writeFile(`${outDir}/report.json`, reportJson)
+  await writeFile(`${outDir}/summary.md`, summaryMd)
+
+  return { report, summaryMd, outDir }
+}

@@ -170,3 +170,38 @@ LOADTEST_SESSION_SEED="..." STAGING_BETTER_AUTH_SECRET="..." \
 Pass `--seed-if-missing` to `load` to ensure the staging server/channel/memberships exist before running. Scenarios are registered in `src/loadtest/scenarios/index.mjs`; add new load scenarios by registering another module with `{ id, version, description, defaults, validate, run }`.
 
 In GitHub Actions, run `.github/workflows/staging-loadtest.yml` via `workflow_dispatch` (gated by the `staging-loadtest` environment and a global concurrency lock; requires only `LOADTEST_SESSION_SEED` and `STAGING_BETTER_AUTH_SECRET`).
+
+## High-cardinality frontend route-switch benchmark
+
+Measures **Cold** and **Warm** route switches across all 6 community surfaces (`server`, `text`, `forum`, `post`, `dm`, `thread`) under high cardinality (`250` servers, `100` channels in 1 hot server + `3`/server across `249` servers, `250` posts in 1 hot forum + `4 x 25` posts in 4 other forums, `20` DMs, `10` side threads, and `1,000` messages per measured hot target in `--scale full`).
+
+- **Isolated identity & prefix**: uses strictly `lt_scale_*` IDs and a dedicated static-session HMAC domain (`alook-staging-route-bench-session:${index}`), preventing any collision with `lt_u_*` load-test accounts.
+- **Hard DB & host guards**: `--target staging` requires remote `alook-app-staging` (`e0740361-1859-494d-8b21-9e0279e549c2`), hard-refuses production `alook-app` (`1593b87c-d8a8-4cdf-b6c0-c80d94442654`), and hard-rejects `--persist-to`. `--target local` requires `--local --persist-to` and hard-rejects `--remote`. Teardown and 0-row verification exclusively use SQLite `GLOB 'lt_scale_*'`.
+- **Metrics (`report.json` + `summary.md`)**: P50/P95 **API/D1 TTFB**, **Click->Paint**, **INP** (`event` entries filtered to `startTime >= clickTs`), **LoAF** (`long-animation-frame` filtered to `startTime >= clickTs`), **Click->Interactive**, and **JS Heap & DOM Node Count** (pre/post/delta/peak). Zero cookies, raw tokens, seeds, or auth secrets are allowed in any output file.
+
+```sh
+# 1. One-time local seed against staging D1 (never run in GitHub Actions)
+LOADTEST_SESSION_SEED="..." STAGING_BETTER_AUTH_SECRET="..." \
+  pnpm --filter @alook/benchmark exec tsx src/cli.mjs seed-route-bench \
+    --target staging --scale full
+
+# 2. Run benchmark against staging (or via .github/workflows/staging-route-benchmark.yml)
+LOADTEST_SESSION_SEED="..." STAGING_BETTER_AUTH_SECRET="..." \
+  pnpm --filter @alook/benchmark exec tsx src/cli.mjs route-bench \
+    --base-url https://staging.alook.ai --scale full --out-dir artifacts/route-bench-staging
+
+# 3. Clean teardown of all lt_scale_* rows (with 0-row verification)
+pnpm --filter @alook/benchmark exec tsx src/cli.mjs teardown-route-bench --target staging
+
+# Local mode (explicit local stack e.g. pnpm --filter @alook/web dev:zones:worker)
+LOADTEST_SESSION_SEED="local-seed" BETTER_AUTH_SECRET="..." \
+  pnpm --filter @alook/benchmark exec tsx src/cli.mjs seed-route-bench \
+    --target local --scale small --persist-to src/web/.wrangler/state
+
+LOADTEST_SESSION_SEED="local-seed" BETTER_AUTH_SECRET="..." \
+  pnpm --filter @alook/benchmark exec tsx src/cli.mjs route-bench \
+    --base-url http://localhost:3000 --scale small --out-dir artifacts/route-bench-local
+
+pnpm --filter @alook/benchmark exec tsx src/cli.mjs teardown-route-bench \
+  --target local --persist-to src/web/.wrangler/state
+```

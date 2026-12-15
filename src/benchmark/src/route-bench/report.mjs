@@ -1,0 +1,154 @@
+import { distribution } from '../report.mjs'
+import { ROUTE_TYPES } from './constants.mjs'
+
+function finiteNumbers(values) {
+  return values.filter(value => typeof value === 'number' && Number.isFinite(value))
+}
+
+function summarizeMetric(values) {
+  const clean = finiteNumbers(values)
+  const dist = distribution(clean)
+  const mean = clean.length > 0
+    ? clean.reduce((sum, v) => sum + v, 0) / clean.length
+    : null
+  return {
+    n: dist.n,
+    min: dist.min,
+    p50: dist.p50,
+    p95: dist.p95,
+    max: dist.max,
+    mean,
+  }
+}
+
+function fmtPair(dist, decimals = 1) {
+  if (!dist || dist.n === 0 || !Number.isFinite(dist.p50) || !Number.isFinite(dist.p95)) return 'n/a'
+  return `${dist.p50.toFixed(decimals)} / ${dist.p95.toFixed(decimals)}`
+}
+
+function fmtNum(value, decimals = 1) {
+  return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(decimals) : 'n/a'
+}
+
+export function summarizeRouteBench({ metadata, samples, peaks }) {
+  const byRouteAndMode = {}
+  const activeRouteTypes = metadata.config?.routes ?? ROUTE_TYPES
+  const modes = ['cold', 'warm']
+
+  for (const routeType of activeRouteTypes) {
+    byRouteAndMode[routeType] = {}
+    for (const mode of modes) {
+      const group = samples.filter(s => s.routeType === routeType && s.mode === mode)
+      const ok = group.filter(s => s.ok)
+      const failed = group.length - ok.length
+
+      const allApiTtfbs = []
+      const criticalApiTtfbs = []
+      for (const sample of ok) {
+        if (typeof sample.apiTtfbMaxMs === 'number' && Number.isFinite(sample.apiTtfbMaxMs)) {
+          criticalApiTtfbs.push(sample.apiTtfbMaxMs)
+        }
+        for (const req of sample.apiRequests ?? []) {
+          if (typeof req.ttfbMs === 'number' && Number.isFinite(req.ttfbMs)) {
+            allApiTtfbs.push(req.ttfbMs)
+          }
+        }
+      }
+
+      byRouteAndMode[routeType][mode] = {
+        attempted: group.length,
+        succeeded: ok.length,
+        failed,
+        apiTtfbMs: summarizeMetric(criticalApiTtfbs),
+        apiRequestTtfbMs: summarizeMetric(allApiTtfbs),
+        apiRequestCount: summarizeMetric(ok.map(s => (s.apiRequests ?? []).length)),
+        clickToPaintMs: summarizeMetric(ok.map(s => s.clickToPaintMs)),
+        inpMs: summarizeMetric(ok.map(s => s.inpMs)),
+        loafMaxMs: summarizeMetric(ok.map(s => s.loafMaxMs)),
+        loafBlockingMs: summarizeMetric(ok.map(s => s.loafBlockingMs)),
+        clickToInteractiveMs: summarizeMetric(ok.map(s => s.clickToInteractiveMs)),
+        jsHeapUsedMb: summarizeMetric(ok.map(s => s.afterMetrics?.jsHeapUsedMb)),
+        jsHeapDeltaMb: summarizeMetric(ok.map(s => s.heapDeltaMb)),
+        domNodes: summarizeMetric(ok.map(s => s.afterMetrics?.domNodes)),
+        domNodesDelta: summarizeMetric(ok.map(s => s.domNodesDelta)),
+      }
+    }
+  }
+
+  const allOk = samples.filter(s => s.ok)
+  const peakJsHeapUsedMb = peaks?.peakJsHeapUsedMb
+    ?? (finiteNumbers(allOk.map(s => s.afterMetrics?.jsHeapUsedMb)).length
+      ? Math.max(...finiteNumbers(allOk.map(s => s.afterMetrics?.jsHeapUsedMb)))
+      : null)
+  const peakDomNodes = peaks?.peakDomNodes
+    ?? (finiteNumbers(allOk.map(s => s.afterMetrics?.domNodes)).length
+      ? Math.max(...finiteNumbers(allOk.map(s => s.afterMetrics?.domNodes)))
+      : null)
+  const peakCdpNodes = peaks?.peakCdpNodes
+    ?? (finiteNumbers(allOk.map(s => s.afterMetrics?.cdpNodes)).length
+      ? Math.max(...finiteNumbers(allOk.map(s => s.afterMetrics?.cdpNodes)))
+      : null)
+
+  return {
+    schemaVersion: 1,
+    kind: 'high-cardinality-route-bench',
+    runId: metadata.runId,
+    startedAt: metadata.startedAt,
+    finishedAt: metadata.finishedAt,
+    elapsedMs: metadata.elapsedMs,
+    config: metadata.config,
+    dataset: metadata.dataset,
+    runner: metadata.runner,
+    totals: {
+      attempted: samples.length,
+      succeeded: allOk.length,
+      failed: samples.length - allOk.length,
+      pageErrors: metadata.pageErrors ?? 0,
+    },
+    resources: {
+      peakJsHeapUsedMb,
+      peakDomNodes,
+      peakCdpNodes,
+      initialJsHeapUsedMb: peaks?.initialJsHeapUsedMb ?? null,
+      finalJsHeapUsedMb: peaks?.finalJsHeapUsedMb ?? null,
+      initialDomNodes: peaks?.initialDomNodes ?? null,
+      finalDomNodes: peaks?.finalDomNodes ?? null,
+    },
+    byRouteAndMode,
+  }
+}
+
+export function routeBenchMarkdown(report) {
+  const routes = report.config?.routes ?? Object.keys(report.byRouteAndMode ?? {})
+  const lines = [
+    '# High-Cardinality Route-Switch Benchmark',
+    '',
+    `- **Target**: \`${report.config.baseUrl}\` | **Scale**: \`${report.config.scale}\` | **Run ID**: \`${report.runId}\``,
+    `- **Dataset**: ${report.dataset.servers} servers, ${report.dataset.hotServerChannels} hot-server channels, ${report.dataset.hotForumPosts} hot-forum posts (${report.dataset.channelsAndPostsTotal} channels+posts), ${report.dataset.dms} DMs, ${report.dataset.textThreads} threads, ${report.dataset.hotMessagesPerTarget} msgs/hot target`,
+    `- **Samples**: ${report.totals.succeeded}/${report.totals.attempted} passed (${report.totals.failed} failed, ${report.totals.pageErrors} page errors) | **Duration**: ${(report.elapsedMs / 1000).toFixed(1)}s`,
+    `- **Peak Resources**: JS Heap ${fmtNum(report.resources.peakJsHeapUsedMb, 1)} MB (init ${fmtNum(report.resources.initialJsHeapUsedMb, 1)} -> final ${fmtNum(report.resources.finalJsHeapUsedMb, 1)} MB) | DOM Nodes ${fmtNum(report.resources.peakDomNodes, 0)} (CDP Nodes peak ${fmtNum(report.resources.peakCdpNodes, 0)})`,
+    '',
+    '## Route-Switch Latency & Responsiveness (P50 / P95)',
+    '',
+    '| Route | Mode | N | API/D1 TTFB (ms) | Click->Paint (ms) | INP (ms) | LoAF Max (ms) | Click->Interactive (ms) | JS Heap (MB) | DOM Nodes |',
+    '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|',
+  ]
+
+  for (const routeType of routes) {
+    for (const mode of ['cold', 'warm']) {
+      const cell = report.byRouteAndMode?.[routeType]?.[mode]
+      if (!cell || cell.attempted === 0) continue
+      lines.push(
+        `| \`${routeType}\` | ${mode} | ${cell.succeeded}/${cell.attempted} | ${fmtPair(cell.apiTtfbMs)} | ${fmtPair(cell.clickToPaintMs)} | ${fmtPair(cell.inpMs)} | ${fmtPair(cell.loafMaxMs)} | ${fmtPair(cell.clickToInteractiveMs)} | ${fmtPair(cell.jsHeapUsedMb)} | ${fmtPair(cell.domNodes, 0)} |`,
+      )
+    }
+  }
+
+  lines.push(
+    '',
+    'Percentiles use nearest-rank over successful samples. Event Timing (INP) and LoAF entries are filtered strictly to `entry.startTime >= clickTs` per switch.',
+    '',
+  )
+
+  return lines.join('\n')
+}
