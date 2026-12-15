@@ -711,13 +711,13 @@ function moduleUnitInput(path) {
 export function unitShardCount(plan) {
   if (!plan.jobs.test_linux) return 0
   if (plan.suites.smoke.length > 0) return 1
-  if (plan.full) return 8
+  if (plan.full) return 12
   const webSelected = plan.suites.unit_tasks.includes("@alook/web#test")
   if (webSelected && (
     plan.suites.unit_tasks.includes("@alook/shared#test")
     || plan.changes.some((change) => !change.status.startsWith("M") && !change.status.startsWith("A"))
     || plan.paths.some((path) => !moduleUnitInput(path))
-  )) return 8
+  )) return 12
   if (webSelected && plan.paths.length >= 25) return 2
   return 1
 }

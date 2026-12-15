@@ -425,7 +425,7 @@ describe("E2E UI workflow", () => {
     expect(workflow).toContain("--reporter html,json")
     expect(workflow).not.toContain("playwright-merge-runtime")
     expect(workflow).not.toMatch(/^  merge-reports:/m)
-    expect(ciJob("e2e-ui").match(/pnpm install --frozen-lockfile/g)).toHaveLength(1)
+    expect(ciJob("e2e-ui").match(/pnpm install --filter \. --filter @alook\/web\.\.\. --filter @alook\/ws-do\.\.\. --filter @alook\/api\.\.\. --frozen-lockfile/g)).toHaveLength(1)
     expect(ciJob("ui-e2e-gate")).not.toContain("pnpm install")
     expect(ciJob("ui-e2e-gate")).toContain("pw-merge-cli-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}")
     expect(ciJob("ui-e2e-gate")).toContain("PLAYWRIGHT_VERSION: ${{ needs.scope.outputs.playwright_version }}")
@@ -473,7 +473,8 @@ describe("E2E UI workflow", () => {
     expect(shard).toContain(devVars)
     expect(producer).toContain("run_worker_build == 'true'")
     expect(producer).toContain("ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}")
-    expect(producer).toContain('node scripts/ci/runners/run-turbo.mjs run "${tasks[@]}" --concurrency=2')
+    expect(producer).toContain('node scripts/ci/runners/run-turbo.mjs run "@alook/web#build" --no-cache &')
+    expect(producer).toContain('node scripts/ci/runners/run-turbo.mjs run "@alook/web#build:blog" --no-cache &')
     expect(producer).toContain("pnpm run db:reset > /dev/null &")
     expect(producer).toContain('"@alook/web#build:blog"')
     expect(producer).toContain("pnpm --filter @alook/web exec tsx scripts/preseed-e2e-auth.ts")
@@ -1163,7 +1164,14 @@ describe("Turbo CI execution", () => {
     "test-linux-native",
     "test-windows",
     "app-packed-artifact",
+  ]
+  const webNmCachedJobs = [
+    "scope",
+    "blog-build",
     "ui-e2e-build",
+    "e2e-ui",
+    "resizable-panels-compat",
+    "ui-perf-budget",
   ]
   const playwrightCachedJobs = [
     "e2e-ui",
@@ -1172,10 +1180,10 @@ describe("Turbo CI execution", () => {
     "storybook-audit",
   ]
 
-  it("isolates Turbo cache writes per job, splits zone Next caches, and caches Chromium, tsc, scope-nm, and merge CLIs", () => {
-    // 9 turbo + 4 chromium + 1 vitest-fs + 2 next-e2e (web/blog) + 1 ui-perf-seed + 1 scope-nm + 1 tsc-buildinfo + 1 ci-ts + 1 pw-merge-cli = 21
+  it("isolates Turbo cache writes per job, splits zone Next caches, and caches Chromium, tsc, web-nm, and merge CLIs", () => {
+    // 8 turbo + 4 chromium + 6 web-nm + 1 vitest-fs + 2 next-e2e (web/blog) + 1 ui-perf-seed + 1 tsc-buildinfo + 1 ci-ts + 1 pw-merge-cli = 25
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length + playwrightCachedJobs.length + 8)
+      .toHaveLength(cachedJobs.length + playwrightCachedJobs.length + webNmCachedJobs.length + 7)
     for (const job of cachedJobs) {
       const definition = ciJob(job)
       expect(definition).toContain("path: .turbo/cache")
@@ -1200,20 +1208,27 @@ describe("Turbo CI execution", () => {
     expect(ciJob("static-checks")).toContain("src/web/node_modules/.cache/tsc")
     expect(ciJob("static-checks")).toContain("src/daemon/agent-driver/node_modules/.cache/tsc")
     expect(ciJob("static-checks")).toContain("key: tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-")
-    expect(ciJob("scope")).toContain("key: scope-nm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}")
-    expect(ciJob("scope")).toContain("if [[ -x node_modules/.bin/turbo && -x src/web/node_modules/.bin/playwright ]]; then")
+    for (const job of webNmCachedJobs) {
+      const definition = ciJob(job)
+      expect(definition, job).toContain("key: web-nm-v1-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}")
+      expect(definition, job).toContain("node scripts/ci/runners/check-web-nm-cache.mjs")
+      expect(definition, job).not.toContain("cache: pnpm")
+    }
+    expect(ciJob("storybook-audit")).not.toContain("web-nm-v1-")
     expect(ciJob("test-linux-unit")).toContain("path: node_modules/.cache/vitest-fs-cache")
     expect(ciJob("test-linux-unit")).toContain("key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-")
     expect(ciJob("test-linux-runtime")).not.toContain("node_modules/.cache/vitest-fs-cache")
     expect(ciJob("test-linux-unit")).toContain("execution_mode == 'main-smoke' && 'smoke' || 'full'")
     const buildJob = ciJob("ui-e2e-build")
+    expect(buildJob).not.toContain("path: .turbo/cache")
     expect(buildJob).toContain("path: src/web/.next/cache")
-    expect(buildJob).toContain("path: src/web/blog/.next/cache")
+    expect(buildJob).toContain("src/web/blog/.next/cache")
+    expect(buildJob).toContain("src/web/blog/public/blog/_generated")
     expect(buildJob).toContain(
       "key: next-e2e-web-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}",
     )
     expect(buildJob).toContain(
-      "key: next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}",
+      "key: next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'src/web/blog/scripts/prepare-images.mjs') }}-${{ github.sha }}",
     )
     expect(ciWorkflow).not.toContain('node-version: "22.23.4"')
     expect(ciJob("desktop-apple")).toContain("pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts")
@@ -1236,7 +1251,7 @@ describe("Turbo CI execution", () => {
     expect(uiPerfJob).toContain(
       "key: ui-perf-seed-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed-hash.outputs.hash }}",
     )
-    expect(uiPerfJob.indexOf("seed-cache.mjs hash")).toBeGreaterThan(uiPerfJob.indexOf("pnpm install --frozen-lockfile"))
+    expect(uiPerfJob.indexOf("seed-cache.mjs hash")).toBeGreaterThan(uiPerfJob.indexOf("Install Web workspace dependencies"))
   })
 
   it("passes explicit validated manifest selections instead of re-running an affected classifier", () => {
