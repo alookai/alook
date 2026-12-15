@@ -328,6 +328,12 @@
   }
 }
 
+:global([data-presentation="popup"]) .deckDotsRow,
+:global([data-presentation="popup"]) .deckContainer,
+:global([data-presentation="popup"]) .deckViewport {
+  transition: none;
+}
+
 :global(.dark) .deckViewport {
   --fan-b1: 0.86;
   --fan-b2: 0.74;
