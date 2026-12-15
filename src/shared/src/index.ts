@@ -338,7 +338,6 @@ export type {
   CommunityMachineCreated,
   CommunityMachineStatus,
   CommunityMachineUpdated,
-  CommunityRuntimeUpdateStatus,
   CommunityMachineRemoved,
   CommunityBotAuditEvent,
   CommunityBotClonesUpdate,

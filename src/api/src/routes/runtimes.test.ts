@@ -248,7 +248,7 @@ describe("Runtime latest-versions & one-click runtime update API routes", () => 
       })
     })
 
-    it("forwards strict { requestId, runtimeId } to WS-DO and returns 202 on success", async () => {
+    it("forwards strict { runtimeId } to WS-DO and returns 200 dispatched on success", async () => {
       let capturedUrl = ""
       let capturedBody: unknown = null
       const wsSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -272,19 +272,10 @@ describe("Runtime latest-versions & one-click runtime update API routes", () => 
         }),
         env,
       )
-      expect(res.status).toBe(202)
-      const json = (await res.json()) as { dispatched: boolean; requestId: string; machineId: string; runtimeId: string }
-      expect(json).toMatchObject({
-        dispatched: true,
-        machineId: "cm_1",
-        runtimeId: "claude",
-      })
-      expect(json.requestId.length).toBeGreaterThan(0)
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ dispatched: true })
       expect(capturedUrl).toContain("/community-machine/by-id/cm_1/forward-runtime-update")
-      expect(capturedBody).toEqual({
-        requestId: json.requestId,
-        runtimeId: "claude",
-      })
+      expect(capturedBody).toEqual({ runtimeId: "claude" })
     })
   })
 })

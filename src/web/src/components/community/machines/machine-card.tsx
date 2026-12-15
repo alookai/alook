@@ -23,7 +23,6 @@ import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
 import { tid } from "@/lib/community/testids"
 import type {
   MachineWithOptionalCapabilities,
-  RuntimeUpdateStateMap,
   RuntimeUpdateTarget,
 } from "@/lib/community/bots/runtime-updates"
 import { MachineRuntimes } from "./machine-runtimes"
@@ -48,7 +47,6 @@ export function MachineCard({
   onRefresh,
   refreshing = false,
   latestRuntimeVersions,
-  runtimeUpdateStates,
   onTriggerRuntimeUpdate,
 }: {
   machine: MachineWithOptionalCapabilities
@@ -60,8 +58,7 @@ export function MachineCard({
   onRefresh?: () => void
   refreshing?: boolean
   latestRuntimeVersions?: Readonly<Record<string, string | null>>
-  runtimeUpdateStates?: RuntimeUpdateStateMap
-  onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => void | Promise<void>
+  onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
 }) {
   const [copiedFixPrompt, setCopiedFixPrompt] = useState(false)
   const isOnline = isPresenceOnline(machine.status)
@@ -135,7 +132,6 @@ export function MachineCard({
               machineOnline={isOnline}
               machineCapabilities={machine.capabilities}
               latestVersions={latestRuntimeVersions}
-              updateStates={runtimeUpdateStates}
               onTriggerRuntimeUpdate={onTriggerRuntimeUpdate}
             />
             {machine.lastRuntimeError && (

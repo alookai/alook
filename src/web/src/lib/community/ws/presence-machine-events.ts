@@ -5,14 +5,8 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
 import { replaceMachines, type MachinesResponse } from "@/lib/community/bots/machines"
 import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
-import {
-  applyRuntimeUpdateStatusEvent,
-  clearRuntimeUpdatesForMachine,
-  reconcileRuntimeUpdatesFromMachine,
-} from "@/lib/community/bots/runtime-updates"
 import { assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import {
-  isPresenceOnline,
   type RuntimeModelDiscoveryResult,
   type CommunityBotAuditEvent,
   type CommunityBotClonesUpdate,
@@ -22,7 +16,6 @@ import {
   type CommunityMachineUpdated,
   type CommunityPresenceSnapshot,
   type CommunityPresenceUpdate,
-  type CommunityRuntimeUpdateStatus,
   type CommunityWsEvent,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
@@ -154,7 +147,7 @@ export async function handleMachineStatus(
   event: CommunityMachineStatus,
   { queryClient }: PresenceMachineEventContext,
 ) {
-  const published = await publishMachines(queryClient, captureMachinesPublication(queryClient),
+  await publishMachines(queryClient, captureMachinesPublication(queryClient),
     (prev) =>
       prev
         ? replaceMachines(prev, prev.machines.map((m) =>
@@ -164,9 +157,6 @@ export async function handleMachineStatus(
           ))
         : prev,
   )
-  if (published && !isPresenceOnline(event.status)) {
-    clearRuntimeUpdatesForMachine(queryClient, event.machineId)
-  }
 }
 
 export async function handleMachineUpdated(
@@ -189,7 +179,6 @@ export async function handleMachineUpdated(
   if (!published) return
   assertCommunityLiveSnapshotTokenCurrent(queryClient, original.token, undefined)
   if (queryClient.getQueryCache().get(original.query.queryHash) !== original.query) return
-  reconcileRuntimeUpdatesFromMachine(queryClient, event.machine)
   if (becameOnline) onMachineOnline?.()
   const current = queryClient.getQueryData<MachinesResponse>(original.query.queryKey)
   if (current?.complete === false || current?.observed === false) void queryClient.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
@@ -199,18 +188,10 @@ export async function handleMachineRemoved(
   event: CommunityMachineRemoved,
   { queryClient }: PresenceMachineEventContext,
 ) {
-  clearRuntimeUpdatesForMachine(queryClient, event.machineId)
   await publishMachines(queryClient, captureMachinesPublication(queryClient),
     (prev) =>
       prev ? replaceMachines(prev, prev.machines.filter((m) => m.id !== event.machineId)) : prev,
   )
-}
-
-export function handleRuntimeUpdateStatus(
-  event: CommunityRuntimeUpdateStatus,
-  { queryClient }: PresenceMachineEventContext,
-) {
-  applyRuntimeUpdateStatusEvent(queryClient, event)
 }
 
 export async function handleRuntimeModels(event: Extract<CommunityWsEvent, { type: "community:runtime.models" }>, { queryClient }: PresenceMachineEventContext, transport: "ws" | "http" = "ws") {

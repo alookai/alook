@@ -204,8 +204,7 @@ export const machineControlRoutes = new Hono<AppEnv>()
         return c.json({ error: "runtime cannot be updated automatically", code: "RUNTIME_UPDATE_UNSUPPORTED" }, 409)
       }
 
-      const requestId = generateApiId()
-      const result = await pushMachineRuntimeUpdate(c.env, machineId, { requestId, runtimeId })
+      const result = await pushMachineRuntimeUpdate(c.env, machineId, runtimeId)
       if (result.deliveryError) {
         return c.json({ error: "could not deliver the runtime update command" }, 503)
       }
@@ -217,6 +216,6 @@ export const machineControlRoutes = new Hono<AppEnv>()
             )
           : c.json({ error: "machine is offline — bring its daemon online before updating" }, 409)
       }
-      return c.json({ dispatched: true, requestId, machineId, runtimeId }, 202)
+      return c.json({ dispatched: true }, 200)
     },
   )

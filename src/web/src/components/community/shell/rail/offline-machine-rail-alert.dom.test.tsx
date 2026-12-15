@@ -12,14 +12,12 @@ import {
   selectOfflineMachinesWithActiveBots,
 } from "@/hooks/community/use-offline-machines-with-active-bots"
 import { CommunityPreviewNavigation } from "../community-preview-navigation"
-import { applyRuntimeUpdateStatusEvent } from "@/lib/community/bots/runtime-updates"
 import { OfflineMachineRailAlert } from "./offline-machine-rail-alert"
 
 const mocks = vi.hoisted(() => ({
   hydrated: true,
   registry: { accountId: "u_owner" } as { accountId: string } | null,
   botsFetchSpy: vi.fn(),
-  latestVersionsFetchSpy: vi.fn(),
   popoverOpenChange: undefined as ((open: boolean) => void) | undefined,
   popoverOpen: false,
 }))
@@ -40,22 +38,6 @@ vi.mock("@/lib/community/bots/bots", async (importOriginal) => {
         mocks.botsFetchSpy()
         return { bots: [] } as BotsResourceResponse
       },
-    }),
-  }
-})
-vi.mock("@/lib/community/bots/runtime-updates", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/community/bots/runtime-updates")>()
-  return {
-    ...actual,
-    latestRuntimeVersionsOptions: () => ({
-      queryKey: communityKeys.runtimeLatestVersions(),
-      queryFn: async () => {
-        mocks.latestVersionsFetchSpy()
-        return { versions: {}, fetchedAt: "2026-12-14T10:00:00.000Z" }
-      },
-      staleTime: 20 * 60_000,
-      refetchOnWindowFocus: false,
-      retry: 1,
     }),
   }
 })
@@ -117,8 +99,6 @@ function renderWithState(
   machines: MachineSummary[],
   bots: ReturnType<typeof makeBot>[] | undefined,
   ui: ReactNode,
-  latestVersions?: Record<string, string | null>,
-  setupClient?: (client: QueryClient) => void,
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -128,21 +108,11 @@ function renderWithState(
   if (bots !== undefined) {
     client.setQueryData<BotsResourceResponse>(communityKeys.bots(), { bots })
   }
-  if (latestVersions !== undefined) {
-    client.setQueryData(communityKeys.runtimeLatestVersions(), {
-      versions: latestVersions,
-      fetchedAt: "2026-12-14T10:00:00.000Z",
-    })
-  }
-  setupClient?.(client)
-  return {
-    client,
-    ...render(
-      <QueryClientProvider client={client}>
-        {ui}
-      </QueryClientProvider>,
-    ),
-  }
+  return render(
+    <QueryClientProvider client={client}>
+      {ui}
+    </QueryClientProvider>,
+  )
 }
 
 describe("selectOfflineMachinesWithActiveBots", () => {
@@ -179,7 +149,6 @@ describe("OfflineMachineRailAlert", () => {
     mocks.hydrated = true
     mocks.registry = { accountId: "u_owner" }
     mocks.botsFetchSpy.mockReset()
-    mocks.latestVersionsFetchSpy.mockReset()
     mocks.popoverOpen = false
     mocks.popoverOpenChange = undefined
   })
@@ -266,283 +235,5 @@ describe("OfflineMachineRailAlert", () => {
     )
 
     expect(queryByTestId(tid.serverRailOfflineMachines)).toBeNull()
-    expect(queryByTestId(tid.serverRailRuntimeUpdates)).toBeNull()
-    expect(mocks.latestVersionsFetchSpy).not.toHaveBeenCalled()
-  })
-
-  it("renders calm CLI update rail alert strictly for supported CLIs, excluding manual/app_managed", () => {
-    const onOpenMachines = vi.fn()
-    const onTriggerRuntimeUpdate = vi.fn()
-
-    const { getByTestId, queryByTestId } = renderWithState(
-      [
-        makeMachine({
-          id: "m_online",
-          displayName: "Work MacBook",
-          status: "online",
-          availableRuntimes: [
-            {
-              id: "claude",
-              version: "1.0.2",
-              status: "healthy",
-              installMethod: "npm",
-              updateCapability: "supported",
-            },
-            {
-              id: "opencode",
-              version: "1.2.0",
-              status: "healthy",
-              installMethod: "brew",
-              updateCapability: "manual",
-            },
-            {
-              id: "cursor",
-              version: "0.48.0",
-              status: "healthy",
-              installMethod: "app_managed",
-              updateCapability: "app_managed",
-            },
-          ],
-        }),
-      ],
-      [],
-      <OfflineMachineRailAlert
-        onOpenMachines={onOpenMachines}
-        onTriggerRuntimeUpdate={onTriggerRuntimeUpdate}
-      />,
-      { claude: "1.0.5", opencode: "1.3.1", cursor: "0.50.0" },
-    )
-
-    expect(queryByTestId(tid.serverRailOfflineMachines)).toBeNull()
-    const trigger = getByTestId(tid.serverRailRuntimeUpdates)
-    expect(trigger).toHaveAttribute("aria-label", "1 CLI update available")
-
-    fireEvent.click(trigger)
-    const popover = getByTestId(tid.serverRailRuntimeUpdatesPopover)
-    expect(popover).toHaveTextContent("CLI updates available")
-    expect(popover).toHaveTextContent("1 update")
-    expect(popover).toHaveTextContent("Work MacBook")
-    expect(popover).toHaveTextContent("Claude")
-    expect(popover).toHaveTextContent("v1.0.2")
-    expect(popover).toHaveTextContent("v1.0.5")
-    expect(popover).not.toHaveTextContent("OpenCode")
-    expect(popover).not.toHaveTextContent("Cursor")
-    expect(popover).not.toHaveTextContent("Copy")
-    expect(queryByTestId(tid.serverRailRuntimeUpdateRow("m_online", "opencode"))).toBeNull()
-
-    const claudeRow = getByTestId(tid.serverRailRuntimeUpdateRow("m_online", "claude"))
-    const updateButton = claudeRow.querySelector("button")
-    expect(updateButton).not.toBeNull()
-    expect(updateButton).toHaveTextContent("Update")
-    fireEvent.click(updateButton!)
-    expect(onTriggerRuntimeUpdate).toHaveBeenCalledWith({
-      machineId: "m_online",
-      runtimeId: "claude",
-    })
-
-    const headerJumpBtn = getByTestId(tid.serverRailOfflineMachinesOpen)
-    expect(headerJumpBtn).toHaveAttribute("aria-label", "Open Machines")
-    fireEvent.click(headerJumpBtn)
-    expect(onOpenMachines).toHaveBeenCalledTimes(1)
-  })
-
-  it("keeps offline alert priority when both offline machines and online CLI updates exist, showing both sections in one popover", () => {
-    const { getByTestId, queryByTestId } = renderWithState(
-      [
-        makeMachine({
-          id: "m_offline",
-          displayName: "Render Mini",
-          status: "offline",
-          lastSeenAt: "2026-12-07T07:00:00.000Z",
-        }),
-        makeMachine({
-          id: "m_online",
-          displayName: "Work MacBook",
-          status: "online",
-          availableRuntimes: [
-            {
-              id: "claude",
-              version: "1.0.2",
-              status: "healthy",
-              installMethod: "npm",
-              updateCapability: "supported",
-            },
-          ],
-        }),
-      ],
-      [makeBot({ id: "b1", machineId: "m_offline", isActive: true })],
-      <OfflineMachineRailAlert onOpenMachines={vi.fn()} onTriggerRuntimeUpdate={vi.fn()} />,
-      { claude: "1.0.5" },
-    )
-
-    // Single slot keeps offline priority trigger and never stacks a second rail icon.
-    expect(queryByTestId(tid.serverRailRuntimeUpdates)).toBeNull()
-    const trigger = getByTestId(tid.serverRailOfflineMachines)
-    fireEvent.click(trigger)
-
-    const popover = getByTestId(tid.serverRailOfflineMachinesPopover)
-    expect(popover).toHaveTextContent("Offline machines")
-    expect(popover).toHaveTextContent("Render Mini")
-    expect(getByTestId(tid.serverRailRuntimeUpdatesSection)).toHaveTextContent("CLI updates available")
-    expect(popover).toHaveTextContent("Work MacBook")
-    expect(popover).toHaveTextContent("Claude")
-  })
-
-  it("dispatches Update all across eligible supported CLIs via Promise.allSettled and stays hidden when only manual/app_managed CLIs are outdated", async () => {
-    const dispatched: Array<{ machineId: string; runtimeId: string }> = []
-    const onTriggerRuntimeUpdate = vi.fn(async (input: { machineId: string; runtimeId: string }) => {
-      dispatched.push({ machineId: input.machineId, runtimeId: input.runtimeId })
-      if (input.runtimeId === "opencode") {
-        throw new Error("partial failure")
-      }
-    })
-
-    const { getByTestId, client, unmount } = renderWithState(
-      [
-        makeMachine({
-          id: "m_work",
-          displayName: "Work MacBook",
-          status: "online",
-          availableRuntimes: [
-            { id: "claude", version: "1.0.2", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-            { id: "codex-cli", version: "0.14.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-            { id: "pi", version: "2.3.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
-            { id: "cursor", version: "0.48.0", status: "healthy", installMethod: "app_managed", updateCapability: "app_managed" },
-          ],
-        }),
-        makeMachine({
-          id: "m_studio",
-          displayName: "Studio Linux",
-          status: "online",
-          availableRuntimes: [
-            { id: "opencode", version: "1.1.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-          ],
-        }),
-      ],
-      [],
-      <OfflineMachineRailAlert
-        onOpenMachines={vi.fn()}
-        onTriggerRuntimeUpdate={onTriggerRuntimeUpdate}
-      />,
-      { claude: "1.0.5", "codex-cli": "0.15.2", opencode: "1.3.1", pi: "2.4.0", cursor: "0.50.0" },
-      (qc) => {
-        applyRuntimeUpdateStatusEvent(qc, {
-          machineId: "m_work",
-          runtimeId: "codex-cli",
-          status: "updating",
-        })
-      },
-    )
-
-    const trigger = getByTestId(tid.serverRailRuntimeUpdates)
-    expect(trigger).toHaveAttribute("aria-label", "3 CLI updates available")
-    fireEvent.click(trigger)
-    const updateAllBtn = getByTestId(tid.serverRailRuntimeUpdatesAll)
-    expect(updateAllBtn).toHaveTextContent("Update all (2)")
-    expect(updateAllBtn).not.toBeDisabled()
-
-    fireEvent.click(updateAllBtn)
-    await vi.waitFor(() => expect(onTriggerRuntimeUpdate).toHaveBeenCalledTimes(2))
-    expect(dispatched).toEqual([
-      { machineId: "m_studio", runtimeId: "opencode" },
-      { machineId: "m_work", runtimeId: "claude" },
-    ])
-
-    // Once all supported runtimes are in-flight, Update all switches to disabled Updating…
-    act(() => {
-      applyRuntimeUpdateStatusEvent(client, {
-        machineId: "m_work",
-        runtimeId: "claude",
-        status: "queued",
-      })
-      applyRuntimeUpdateStatusEvent(client, {
-        machineId: "m_studio",
-        runtimeId: "opencode",
-        status: "updating",
-      })
-    })
-    expect(getByTestId(tid.serverRailRuntimeUpdatesAll)).toHaveTextContent("Updating…")
-    expect(getByTestId(tid.serverRailRuntimeUpdatesAll)).toBeDisabled()
-
-    unmount()
-    mocks.popoverOpen = false
-
-    // Manual-only and app_managed outdated runtimes stay completely hidden from the rail alert.
-    const manualOnlyView = renderWithState(
-      [
-        makeMachine({
-          id: "m_manual",
-          displayName: "Manual Host",
-          status: "online",
-          availableRuntimes: [
-            { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
-            { id: "cursor", version: "0.48.0", status: "healthy", installMethod: "app_managed", updateCapability: "app_managed" },
-          ],
-        }),
-      ],
-      [],
-      <OfflineMachineRailAlert
-        onOpenMachines={vi.fn()}
-        onTriggerRuntimeUpdate={vi.fn()}
-      />,
-      { opencode: "1.3.1", cursor: "0.50.0" },
-    )
-    expect(manualOnlyView.queryByTestId(tid.serverRailRuntimeUpdates)).toBeNull()
-    expect(manualOnlyView.queryByTestId(tid.serverRailOfflineMachines)).toBeNull()
-  })
-
-  it("re-enables Update and Update all when 1.0.6 ships after 1.0.5 succeeded, while holding non-stale succeeded cleanly", async () => {
-    const onTriggerRuntimeUpdate = vi.fn()
-    const { getByTestId, client } = renderWithState(
-      [
-        makeMachine({
-          id: "m_online",
-          displayName: "Work MacBook",
-          status: "online",
-          availableRuntimes: [
-            { id: "claude", version: "1.0.5", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-            { id: "codex-cli", version: "0.14.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-          ],
-        }),
-      ],
-      [],
-      <OfflineMachineRailAlert onOpenMachines={vi.fn()} onTriggerRuntimeUpdate={onTriggerRuntimeUpdate} />,
-      { claude: "1.0.6", "codex-cli": "0.15.2" },
-      (qc) => {
-        applyRuntimeUpdateStatusEvent(qc, { machineId: "m_online", runtimeId: "claude", requestId: "req-1", status: "succeeded", newVersion: "1.0.5" })
-        applyRuntimeUpdateStatusEvent(qc, { machineId: "m_online", runtimeId: "codex-cli", requestId: "req-2", status: "updating" })
-      },
-    )
-
-    const trigger = getByTestId(tid.serverRailRuntimeUpdates)
-    expect(trigger).toHaveAttribute("aria-label", "2 CLI updates available")
-    fireEvent.click(trigger)
-
-    const claudeRow = getByTestId(tid.serverRailRuntimeUpdateRow("m_online", "claude"))
-    expect(claudeRow).toHaveTextContent("v1.0.5")
-    expect(claudeRow).toHaveTextContent("v1.0.6")
-    expect(claudeRow.querySelector("button")).toHaveTextContent("Update")
-
-    const updateAllBtn = getByTestId(tid.serverRailRuntimeUpdatesAll)
-    expect(updateAllBtn).toHaveTextContent("Update all")
-    expect(updateAllBtn).not.toBeDisabled()
-    fireEvent.click(updateAllBtn)
-    await vi.waitFor(() =>
-      expect(onTriggerRuntimeUpdate).toHaveBeenCalledWith({ machineId: "m_online", runtimeId: "claude" }),
-    )
-
-    // Non-stale succeeded holds until community:machine.updated arrives so UI does not flash back to Update.
-    act(() => {
-      applyRuntimeUpdateStatusEvent(client, {
-        machineId: "m_online",
-        runtimeId: "codex-cli",
-        requestId: "req-2",
-        status: "succeeded",
-        newVersion: "0.15.2",
-      })
-    })
-    const codexRow = getByTestId(tid.serverRailRuntimeUpdateRow("m_online", "codex-cli"))
-    expect(codexRow).toHaveTextContent("Updated to v0.15.2")
-    expect(codexRow.querySelector("button")).toBeNull()
   })
 })

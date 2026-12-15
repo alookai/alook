@@ -571,100 +571,7 @@ describe("machine daemon update UI", () => {
     }
   })
 
-  it("shows Update all in the Machines header for eligible supported CLIs, skips manual/app_managed/updating, and isolates partial failures", async () => {
-    const { communityKeys } = await import("@/lib/query-keys")
-    const { applyRuntimeUpdateStatusEvent, getRuntimeUpdateStore } = await import(
-      "@/lib/community/bots/runtime-updates"
-    )
-
-    mocks.apiFetch.mockReset()
-    mocks.machinesLoading.current = false
-    mocks.machinesError.current = false
-    mocks.capacityPending.current = false
-    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.95", package: "@alook/daemon" })
-
-    const workMac = machine({
-      id: "m-work",
-      displayName: "Work MacBook",
-      status: "online",
-      availableRuntimes: [
-        { id: "claude", version: "1.0.2", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-        { id: "codex-cli", version: "0.14.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-        { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
-        { id: "cursor", version: "0.48.0", status: "healthy", installMethod: "app_managed", updateCapability: "app_managed" },
-      ],
-    })
-    const studioLinux = machine({
-      id: "m-studio",
-      displayName: "Studio Linux",
-      status: "online",
-      availableRuntimes: [
-        { id: "opencode", version: "1.1.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-      ],
-    })
-    mocks.machines.current = [workMac, studioLinux]
-
-    const owner = await createCommunityQueryOwner()
-    owner.client.setQueryData(communityKeys.runtimeLatestVersions(), {
-      versions: {
-        claude: "1.0.5",
-        "codex-cli": "0.15.2",
-        opencode: "1.3.1",
-        cursor: "0.50.0",
-      },
-      fetchedAt: "2026-12-14T10:00:00.000Z",
-    })
-    applyRuntimeUpdateStatusEvent(owner.client, {
-      machineId: "m-work",
-      runtimeId: "codex-cli",
-      status: "updating",
-    })
-
-    const postedPaths: string[] = []
-    mocks.apiFetch.mockImplementation(async (path: string) => {
-      postedPaths.push(path)
-      if (path.includes("/m-studio/runtimes/opencode/update")) {
-        throw new Error("EACCES permission denied")
-      }
-      return {
-        dispatched: true,
-        requestId: "req-claude",
-        machineId: "m-work",
-        runtimeId: "claude",
-      }
-    })
-
-    const view = renderNative(
-      React.createElement(
-        CommunityTestProvider,
-        { client: owner.client, registry: owner.registry, retainOwner: true },
-        React.createElement(MachineList),
-      ),
-    )
-    const updateAllBtn = await view.findByTestId(tid.machinesUpdateAllRuntimes)
-    expect(updateAllBtn).toHaveTextContent("Update all (2)")
-    expect(updateAllBtn).not.toBeDisabled()
-
-    fireEvent.click(updateAllBtn)
-    await waitFor(() => expect(postedPaths).toHaveLength(2))
-    expect(postedPaths).toEqual([
-      "/api/community/machines/m-studio/runtimes/opencode/update",
-      "/api/community/machines/m-work/runtimes/claude/update",
-    ])
-
-    // Claude succeeded dispatch (queued) while Studio opencode recorded its isolated failure.
-    await waitFor(() => {
-      const states = getRuntimeUpdateStore(owner.client).get()
-      expect(states.get("m-work:claude")?.status).toBe("queued")
-      expect(states.get("m-studio:opencode")?.status).toBe("failed")
-    })
-    const finalStates = getRuntimeUpdateStore(owner.client).get()
-    expect(finalStates.get("m-studio:opencode")?.errorMessage).toBe("EACCES permission denied")
-    expect(finalStates.get("m-work:opencode")).toBeUndefined()
-    expect(finalStates.get("m-work:cursor")).toBeUndefined()
-  })
-
-  it("fetches runtime latest-versions for manual-only online machines on /c/me/machines without showing Update all", async () => {
+  it("fetches runtime latest-versions for manual-only online machines on /c/me/machines", async () => {
     mocks.apiFetch.mockReset()
     mocks.machinesLoading.current = false
     mocks.machinesError.current = false
@@ -687,7 +594,7 @@ describe("machine daemon update UI", () => {
       fetchedAt: "2026-12-14T10:00:00.000Z",
     })
 
-    const view = renderNative(
+    renderNative(
       React.createElement(
         CommunityTestProvider,
         { client: owner.client, registry: owner.registry, retainOwner: true },
@@ -701,6 +608,5 @@ describe("machine daemon update UI", () => {
         expect.any(Object),
       ),
     )
-    expect(view.queryByTestId(tid.machinesUpdateAllRuntimes)).toBeNull()
   })
 })

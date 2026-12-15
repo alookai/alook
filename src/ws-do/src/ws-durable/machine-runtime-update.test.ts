@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, CONTROL_HEARTBEAT_CAPABILITY, RUNTIME_UPDATE_CAPABILITY } from "@alook/shared"
+import { CONTROL_HEARTBEAT_CAPABILITY, RUNTIME_UPDATE_CAPABILITY } from "@alook/shared"
 import { createMockWebSocket } from "../__mocks__/cf"
 import {
   cleanupHarness,
@@ -59,19 +59,19 @@ describe("machine runtime update WS-DO control and uplink broadcast", () => {
     const res1 = await supported.durable.fetch(new Request("http://internal/runtime-update", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type: "machine:update_runtime", requestId: "req_1", runtimeId: "claude" }),
+      body: JSON.stringify({ type: "machine:update_runtime", runtimeId: "claude" }),
     }))
     expect(res1.status).toBe(200)
     expect(await res1.json()).toEqual({ sent: 1, unsupported: 0 })
     expect(supported.socket.send).toHaveBeenCalledWith(
-      JSON.stringify({ type: "machine:update_runtime", requestId: "req_1", runtimeId: "claude" }),
+      JSON.stringify({ type: "machine:update_runtime", runtimeId: "claude" }),
     )
 
     const legacy = setup({ runtimeUpdate: false })
     const res2 = await legacy.durable.fetch(new Request("http://internal/runtime-update", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type: "machine:update_runtime", requestId: "req_2", runtimeId: "claude" }),
+      body: JSON.stringify({ type: "machine:update_runtime", runtimeId: "claude" }),
     }))
     expect(res2.status).toBe(200)
     expect(await res2.json()).toEqual({ sent: 0, unsupported: 1 })
@@ -81,9 +81,9 @@ describe("machine runtime update WS-DO control and uplink broadcast", () => {
   it("rejects malformed or extra-field /runtime-update payloads with 400", async () => {
     const { durable } = setup({ runtimeUpdate: true })
     for (const payload of [
-      { type: "machine:update_runtime", requestId: "req_1", runtimeId: "claude", command: "evil" },
-      { type: "machine:update_runtime", requestId: "req_1", runtimeId: "unknown-runtime" },
-      { type: "machine:update_runtime", requestId: "", runtimeId: "claude" },
+      { type: "machine:update_runtime", runtimeId: "claude", command: "evil" },
+      { type: "machine:update_runtime", runtimeId: "unknown-runtime" },
+      { type: "machine:update_runtime", requestId: "req_1", runtimeId: "claude" },
     ]) {
       const res = await durable.fetch(new Request("http://internal/runtime-update", {
         method: "POST",
@@ -92,53 +92,6 @@ describe("machine runtime update WS-DO control and uplink broadcast", () => {
       }))
       expect(res.status).toBe(400)
     }
-  })
-
-  it("broadcasts valid runtime_update_status uplink frames with authenticated machineId to owner only", async () => {
-    const { durable, socket, env } = setup({ runtimeUpdate: true })
-    await durable.webSocketMessage(socket as any, JSON.stringify({
-      type: "runtime_update_status",
-      requestId: "req_1",
-      runtimeId: "claude",
-      status: "succeeded",
-      previousVersion: "2.0.0",
-      newVersion: "2.1.0",
-    }))
-    expect(mockTouchMachineHeartbeat).toHaveBeenCalledWith(expect.anything(), "owner", "machine-1", identity.credentialHash)
-    expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:owner")
-    expect(mockStubFetch).toHaveBeenCalledTimes(1)
-    const request = mockStubFetch.mock.calls[0][0] as Request
-    expect(await request.json()).toEqual({
-      type: "community:runtime.update_status",
-      schemaVersion: BUSINESS_SCHEMA_VERSION,
-      requestId: "req_1",
-      machineId: "machine-1",
-      runtimeId: "claude",
-      status: "succeeded",
-      previousVersion: "2.0.0",
-      newVersion: "2.1.0",
-    })
-  })
-
-  it("drops runtime_update_status frames from stale epochs or with malformed/oversized payloads", async () => {
-    mockTouchMachineHeartbeat.mockResolvedValueOnce(null)
-    const { durable, socket } = setup({ runtimeUpdate: true })
-    await durable.webSocketMessage(socket as any, JSON.stringify({
-      type: "runtime_update_status",
-      requestId: "req_stale",
-      runtimeId: "claude",
-      status: "updating",
-    }))
-    expect(mockStubFetch).not.toHaveBeenCalled()
-
-    await durable.webSocketMessage(socket as any, JSON.stringify({
-      type: "runtime_update_status",
-      requestId: "req_bad",
-      runtimeId: "claude",
-      status: "failed",
-      errorMessage: "x".repeat(301),
-    }))
-    expect(mockStubFetch).not.toHaveBeenCalled()
   })
 
   it("records runtimeUpdate capability and publishes MACHINE_UPDATED when installMethod/updateCapability change on ready", async () => {

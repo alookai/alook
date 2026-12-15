@@ -11657,18 +11657,6 @@
       "source": "src/storybook/stories/business/machines-cli-update.stories.tsx"
     },
     {
-      "id": "web-business-machines-cli-updates--server-rail-cli-updates-popover-light",
-      "title": "Web/Business/Machines CLI updates",
-      "name": "Server Rail Cli Updates Popover Light",
-      "source": "src/storybook/stories/business/machines-cli-update.stories.tsx"
-    },
-    {
-      "id": "web-business-machines-cli-updates--server-rail-combined-offline-and-updates",
-      "title": "Web/Business/Machines CLI updates",
-      "name": "Server Rail Combined Offline And Updates",
-      "source": "src/storybook/stories/business/machines-cli-update.stories.tsx"
-    },
-    {
       "id": "web-business-member-list--resting",
       "title": "Web/Business/Member list",
       "name": "Resting",

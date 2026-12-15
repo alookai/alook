@@ -64,18 +64,18 @@ describe("ws-do router", () => {
 
       const okReq = new Request("http://localhost/community-machine/by-id/machine-1/forward-runtime-update", {
         method: "POST",
-        body: JSON.stringify({ requestId: "req_1", runtimeId: "claude" }),
+        body: JSON.stringify({ runtimeId: "claude" }),
       })
       const okRes = await handler.fetch(okReq, env as any)
       expect(okRes.status).toBe(200)
       expect(await okRes.json()).toEqual({ sent: 1, unsupported: 0 })
       const forwarded = doMock.stubFetch.mock.calls[0]![0] as Request
       expect(forwarded.url).toBe("http://internal/runtime-update")
-      expect(await forwarded.json()).toEqual({ type: "machine:update_runtime", requestId: "req_1", runtimeId: "claude" })
+      expect(await forwarded.json()).toEqual({ type: "machine:update_runtime", runtimeId: "claude" })
 
       const badReq = new Request("http://localhost/community-machine/by-id/machine-1/forward-runtime-update", {
         method: "POST",
-        body: JSON.stringify({ requestId: "req_2", runtimeId: "claude", command: "rm -rf /" }),
+        body: JSON.stringify({ runtimeId: "claude", command: "rm -rf /" }),
       })
       expect((await handler.fetch(badReq, env as any)).status).toBe(400)
     })

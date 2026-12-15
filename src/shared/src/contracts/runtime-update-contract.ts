@@ -17,12 +17,6 @@ export const RUNTIME_UPDATE_CAPABILITIES = ["supported", "manual", "app_managed"
 export const RuntimeUpdateCapabilitySchema = z.enum(RUNTIME_UPDATE_CAPABILITIES);
 export type RuntimeUpdateCapability = z.infer<typeof RuntimeUpdateCapabilitySchema>;
 
-export const RUNTIME_UPDATE_STATUSES = ["queued", "updating", "succeeded", "failed"] as const;
-export const RuntimeUpdateStatusSchema = z.enum(RUNTIME_UPDATE_STATUSES);
-export type RuntimeUpdateStatus = z.infer<typeof RuntimeUpdateStatusSchema>;
-
-export const RUNTIME_UPDATE_ERROR_MESSAGE_MAX = 300;
-
 export const KNOWN_RUNTIME_IDS = [
   "claude",
   "codex-app",
@@ -48,22 +42,9 @@ export function isKnownRuntimeId(value: string): value is KnownRuntimeId {
 
 export const MachineUpdateRuntimeCommandSchema = z.strictObject({
   type: z.literal("machine:update_runtime"),
-  requestId: z.string().min(1).max(128),
   runtimeId: KnownRuntimeIdSchema,
 });
 export type MachineUpdateRuntimeCommand = z.infer<typeof MachineUpdateRuntimeCommandSchema>;
-
-export const HostRuntimeUpdateStatusFrameSchema = z.strictObject({
-  type: z.literal("runtime_update_status"),
-  requestId: z.string().min(1).max(128),
-  runtimeId: KnownRuntimeIdSchema,
-  status: RuntimeUpdateStatusSchema,
-  previousVersion: z.string().max(64).optional(),
-  newVersion: z.string().max(64).optional(),
-  errorCode: z.string().min(1).max(64).optional(),
-  errorMessage: z.string().max(RUNTIME_UPDATE_ERROR_MESSAGE_MAX).optional(),
-});
-export type HostRuntimeUpdateStatusFrame = z.infer<typeof HostRuntimeUpdateStatusFrameSchema>;
 
 export type RuntimeLatestVersionSource =
   | { readonly kind: "npm"; readonly packageName: string }

@@ -19,11 +19,6 @@ import {
   formatInstallMethodLabel,
   formatRuntimeVersion,
   getManualRuntimeUpdateCommand,
-  getRuntimeUpdateEntry,
-  isEntryStaleInFlight,
-  isEntryStaleSucceeded,
-  type RuntimeUpdateEntry,
-  type RuntimeUpdateStateMap,
   type RuntimeUpdateTarget,
 } from "@/lib/community/bots/runtime-updates"
 import { tid } from "@/lib/community/testids"
@@ -37,7 +32,6 @@ export function HealthyRuntimePopoverChip({
   machineOnline = false,
   machineCapabilities,
   latestVersion,
-  updateState,
   stickerStyle,
   onTriggerUpdate,
 }: {
@@ -47,10 +41,11 @@ export function HealthyRuntimePopoverChip({
   machineOnline?: boolean
   machineCapabilities?: readonly string[]
   latestVersion?: string | null
-  updateState?: RuntimeUpdateEntry
   stickerStyle: CSSProperties
-  onTriggerUpdate?: (input: RuntimeUpdateTarget) => void | Promise<void>
+  onTriggerUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
 }) {
+  const [open, setOpen] = useState(false)
+  const [isPending, setIsPending] = useState(false)
   const [copiedCmd, setCopiedCmd] = useState(false)
   const label = runtimeLabel(runtime.id)
   const currentLabel = formatRuntimeVersion(runtime.version)
@@ -60,22 +55,13 @@ export function HealthyRuntimePopoverChip({
     machineOnline,
     capabilities: machineCapabilities,
   })
-  const activeState = isEntryStaleInFlight(updateState) || isEntryStaleSucceeded(updateState, latestVersion)
-    ? undefined
-    : updateState
   const hasUpdate = supportsAuto && hasNewerSemver(runtime.version, latestVersion)
   const manualCommand = canShowManualRuntimeUpdate(runtime, { machineOnline })
     ? getManualRuntimeUpdateCommand(runtime.id, runtime.installMethod)
     : null
   const hasManualUpdate = Boolean(manualCommand) && hasNewerSemver(runtime.version, latestVersion)
-  const status = supportsAuto ? (activeState?.status ?? "idle") : "idle"
-  const isBusy = status === "queued" || status === "updating"
-  const isSucceeded = status === "succeeded"
-  const isFailed = status === "failed"
-  const showDot = hasUpdate && !isBusy && !isSucceeded && !isFailed
   const canClick = supportsAuto && Boolean(machineId) && Boolean(onTriggerUpdate)
   const methodCaption = !isAppManaged ? formatInstallMethodLabel(runtime.installMethod) : null
-  const updatedLabel = formatRuntimeVersion(activeState?.newVersion ?? runtime.version ?? latestVersion)
 
   const copyManualCommand = async () => {
     if (!manualCommand) return
@@ -88,25 +74,32 @@ export function HealthyRuntimePopoverChip({
     }
   }
 
-  const ariaLabel = isBusy
-    ? `${label} — ${status === "queued" ? "update queued" : "updating"}`
-    : isFailed
-      ? `${label} — update failed`
-      : showDot && latestLabel
-        ? `${label}${currentLabel ? ` ${currentLabel}` : ""} — update available to ${latestLabel}`
-        : currentLabel
-          ? `${label} ${currentLabel}`
-          : label
+  const ariaLabel = hasUpdate && latestLabel
+    ? `${label}${currentLabel ? ` ${currentLabel}` : ""} — update available to ${latestLabel}`
+    : currentLabel
+      ? `${label} ${currentLabel}`
+      : label
 
-  const handleTrigger = () => {
-    if (machineId && onTriggerUpdate && !isBusy) {
-      void onTriggerUpdate({ machineId, runtimeId: runtime.id })
+  const handleTrigger = async () => {
+    if (!machineId || !onTriggerUpdate || isPending) return
+    setIsPending(true)
+    try {
+      const result = await onTriggerUpdate({ machineId, runtimeId: runtime.id })
+      if (result !== false) setOpen(false)
+    } finally {
+      setIsPending(false)
     }
   }
   const btnTestId = machineId ? tid.machineRuntimeUpdateButton(machineId, runtime.id) : undefined
 
   return (
-    <Popover onOpenChange={(open) => { if (!open) setCopiedCmd(false) }}>
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen)
+        if (!nextOpen) setCopiedCmd(false)
+      }}
+    >
       <PopoverTrigger
         data-slot="badge"
         render={
@@ -125,11 +118,7 @@ export function HealthyRuntimePopoverChip({
           >
             <ProviderLogo provider={runtime.id} className="size-3.5 shrink-0" />
             <span className="truncate font-medium">{label}</span>
-            {isBusy ? (
-              <Loader2 className="size-3 shrink-0 animate-spin text-muted-foreground" aria-hidden />
-            ) : isFailed ? (
-              <CircleAlert className="size-3 shrink-0 text-destructive" aria-hidden />
-            ) : showDot ? (
+            {hasUpdate ? (
               <span
                 aria-hidden
                 data-slot="runtime-update-dot"
@@ -153,12 +142,7 @@ export function HealthyRuntimePopoverChip({
                 {label}
               </PopoverTitle>
             </div>
-            {isSucceeded ? (
-              <p className="inline-flex items-center gap-1.5 text-xs font-medium text-(--approval-pass)">
-                <Check className="size-3.5 shrink-0" aria-hidden />
-                <span>{updatedLabel ? `Updated to ${updatedLabel}` : "Updated"}</span>
-              </p>
-            ) : (hasUpdate || hasManualUpdate) && currentLabel && latestLabel ? (
+            {(hasUpdate || hasManualUpdate) && currentLabel && latestLabel ? (
               <p className="font-mono text-xs text-muted-foreground">
                 <span>{currentLabel}</span>
                 <span aria-hidden className="mx-1.5 text-warning">→</span>
@@ -179,35 +163,19 @@ export function HealthyRuntimePopoverChip({
             ) : null}
           </div>
 
-          {isBusy ? (
-            <Button type="button" size="sm" disabled className="w-full gap-1.5" data-testid={btnTestId}>
-              <Loader2 className="size-3.5 animate-spin" aria-hidden />
-              {status === "queued" ? "Queued…" : "Updating…"}
-            </Button>
-          ) : isFailed ? (
-            <div className="flex flex-col gap-2">
-              <p className="rounded-md border border-destructive/20 bg-destructive/5 px-2.5 py-2 text-xs leading-relaxed wrap-anywhere text-destructive">
-                {activeState?.errorMessage || "Couldn’t complete the update."}
-              </p>
-              {canClick ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  className="w-full"
-                  data-testid={btnTestId}
-                  onClick={handleTrigger}
-                >
-                  Try again
-                </Button>
-              ) : null}
-            </div>
-          ) : isAppManaged ? (
+          {isAppManaged ? (
             <p className="text-xs text-muted-foreground">Managed by its desktop app</p>
-          ) : hasUpdate && !isSucceeded && canClick ? (
-            <Button type="button" size="sm" className="w-full gap-1.5" data-testid={btnTestId} onClick={handleTrigger}>
-              <ArrowUp className="size-3.5" aria-hidden />
-              Update
+          ) : hasUpdate && canClick ? (
+            <Button
+              type="button"
+              size="sm"
+              disabled={isPending}
+              className="w-full gap-1.5"
+              data-testid={btnTestId}
+              onClick={() => void handleTrigger()}
+            >
+              {isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ArrowUp className="size-3.5" aria-hidden />}
+              {isPending ? "Requesting…" : "Update"}
             </Button>
           ) : hasManualUpdate && manualCommand ? (
             <div className="flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2.5 py-1.5">
@@ -261,7 +229,6 @@ export function MachineRuntimes({
   machineOnline,
   machineCapabilities,
   latestVersions,
-  updateStates,
   onTriggerRuntimeUpdate,
 }: {
   runtimes: CommunityMachineRuntime[] | undefined
@@ -270,8 +237,7 @@ export function MachineRuntimes({
   machineOnline?: boolean
   machineCapabilities?: readonly string[]
   latestVersions?: Readonly<Record<string, string | null>>
-  updateStates?: RuntimeUpdateStateMap
-  onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => void | Promise<void>
+  onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
 }) {
   const list = visibleRuntimes(runtimes ?? [])
   if (list.length === 0) return null
@@ -290,7 +256,6 @@ export function MachineRuntimes({
             machineOnline={machineOnline}
             machineCapabilities={machineCapabilities}
             latestVersion={latestVersions?.[runtime.id]}
-            updateState={getRuntimeUpdateEntry(updateStates, machineId, runtime.id, latestVersions?.[runtime.id])}
             onTriggerRuntimeUpdate={onTriggerRuntimeUpdate}
           />
         )),
@@ -419,8 +384,7 @@ function RuntimeChip(props: {
   machineOnline?: boolean
   machineCapabilities?: readonly string[]
   latestVersion?: string | null
-  updateState?: RuntimeUpdateEntry
-  onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => void | Promise<void>
+  onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
 }) {
   const stickerStyle = runtimeStickerTilt(runtimeLabel(props.runtime.id))
   if (props.runtime.status === "unhealthy") {

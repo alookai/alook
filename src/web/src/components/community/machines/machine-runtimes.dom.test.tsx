@@ -1,10 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { RUNTIME_UPDATE_CAPABILITY } from "@alook/shared"
 import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
-import {
-  runtimeUpdateKey,
-  type RuntimeUpdateEntry,
-} from "@/lib/community/bots/runtime-updates"
 import { tid } from "@/lib/community/testids"
 import { MachineRuntimes } from "./machine-runtimes"
 
@@ -93,8 +89,9 @@ describe("MachineRuntimes unavailable disclosure", () => {
 })
 
 describe("MachineRuntimes healthy CLI update popover", () => {
-  it("supports one-click update for supported online runtimes and shows queued, updating, failed retry, and server-updated states", async () => {
-    const onTrigger = vi.fn()
+  it("dispatches one-click update with pending lock, closes popover on success, and reflects server-updated version", async () => {
+    let resolveTrigger!: (ok: boolean) => void
+    const onTrigger = vi.fn(() => new Promise<boolean>((resolve) => { resolveTrigger = resolve }))
     const baseProps = {
       machineId: "m1",
       machineName: "Work MacBook",
@@ -106,7 +103,7 @@ describe("MachineRuntimes healthy CLI update popover", () => {
           id: "claude",
           version: "1.0.2",
           status: "healthy" as const,
-          installMethod: "npm" as const,
+          installMethod: "native" as const,
           updateCapability: "supported" as const,
         },
       ],
@@ -123,108 +120,44 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     const popover = await view.findByTestId(tid.machineRuntimePopover("m1", "claude"))
     expect(popover).toHaveTextContent("v1.0.2")
     expect(popover).toHaveTextContent("v1.0.5")
-    expect(popover).toHaveTextContent("Installed via npm")
+    expect(popover).toHaveTextContent("Installed natively")
 
     const updateBtn = view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))
     expect(updateBtn).toHaveTextContent("Update")
     fireEvent.click(updateBtn)
+    expect(onTrigger).toHaveBeenCalledTimes(1)
     expect(onTrigger).toHaveBeenCalledWith({ machineId: "m1", runtimeId: "claude" })
+    await waitFor(() => expect(view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))).toBeDisabled())
 
-    const now = Date.now()
-    const queuedMap = new Map<string, RuntimeUpdateEntry>([
-      [runtimeUpdateKey("m1", "claude"), { status: "queued", requestId: "req-1", updatedAt: now }],
-    ])
-    view.rerender(<MachineRuntimes {...baseProps} updateStates={queuedMap} />)
-    expect(view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))).toHaveTextContent("Queued…")
-    expect(view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))).toBeDisabled()
+    // Double-click while request is pending does not dispatch a second request.
+    fireEvent.click(view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude")))
+    expect(onTrigger).toHaveBeenCalledTimes(1)
 
-    const updatingMap = new Map<string, RuntimeUpdateEntry>([
-      [runtimeUpdateKey("m1", "claude"), { status: "updating", requestId: "req-1", updatedAt: now }],
-    ])
-    view.rerender(<MachineRuntimes {...baseProps} updateStates={updatingMap} />)
-    expect(view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))).toHaveTextContent("Updating…")
-    expect(view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))).toBeDisabled()
+    resolveTrigger(true)
+    await waitFor(() => expect(view.queryByTestId(tid.machineRuntimePopover("m1", "claude"))).toBeNull())
 
-    const failedMap = new Map<string, RuntimeUpdateEntry>([
-      [runtimeUpdateKey("m1", "claude"), { status: "failed", requestId: "req-1", updatedAt: now, errorMessage: "npm exited with code 1" }],
-    ])
-    view.rerender(<MachineRuntimes {...baseProps} updateStates={failedMap} />)
-    expect(popover).toHaveTextContent("npm exited with code 1")
-    const retryBtn = view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))
-    expect(retryBtn).toHaveTextContent("Try again")
-    fireEvent.click(retryBtn)
-    expect(onTrigger).toHaveBeenCalledTimes(2)
-
-    // Brief succeeded hold prevents flashing back to "Update" before community:machine.updated arrives.
-    const succeededMap = new Map<string, RuntimeUpdateEntry>([
-      [runtimeUpdateKey("m1", "claude"), { status: "succeeded", requestId: "req-2", updatedAt: now, newVersion: "1.0.5" }],
-    ])
-    view.rerender(<MachineRuntimes {...baseProps} updateStates={succeededMap} />)
-    expect(popover).toHaveTextContent("Updated to v1.0.5")
-    expect(chip.querySelector('[data-slot="runtime-update-dot"]')).toBeNull()
-    expect(view.queryByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))).toBeNull()
-
-    // Once server state reports v1.0.5 and transient client state clears, chip reflects Up to date cleanly.
+    // Once server state reports v1.0.5, chip dot clears and popover shows Up to date.
     view.rerender(
       <MachineRuntimes
         {...baseProps}
         runtimes={[{ ...baseProps.runtimes[0]!, version: "1.0.5" }]}
-        updateStates={new Map()}
       />,
     )
-    expect(popover).toHaveTextContent("v1.0.5 · Up to date")
     expect(chip.querySelector('[data-slot="runtime-update-dot"]')).toBeNull()
+    fireEvent.click(chip)
+    const refreshedPopover = await view.findByTestId(tid.machineRuntimePopover("m1", "claude"))
+    expect(refreshedPopover).toHaveTextContent("v1.0.5 · Up to date")
 
-    // While latestVersions is unavailable (loading or failed), never falsely claim "Up to date".
+    // While latestVersions is unavailable, never falsely claim "Up to date".
     view.rerender(
       <MachineRuntimes
         {...baseProps}
         latestVersions={undefined}
         runtimes={[{ ...baseProps.runtimes[0]!, version: "1.0.5" }]}
-        updateStates={new Map()}
       />,
     )
-    expect(popover).toHaveTextContent("v1.0.5")
-    expect(popover).not.toHaveTextContent("Up to date")
-  })
-
-  it("re-enables the update dot and Update button immediately when a newer latestVersion ships even with stale succeeded state", async () => {
-    const onTrigger = vi.fn()
-    const baseProps = {
-      machineId: "m1",
-      machineName: "Work MacBook",
-      machineOnline: true,
-      machineCapabilities: [RUNTIME_UPDATE_CAPABILITY],
-      runtimes: [
-        {
-          id: "claude",
-          version: "1.0.5",
-          status: "healthy" as const,
-          installMethod: "npm" as const,
-          updateCapability: "supported" as const,
-        },
-      ],
-      updateStates: new Map<string, RuntimeUpdateEntry>([
-        [runtimeUpdateKey("m1", "claude"), { status: "succeeded", requestId: "req-1", updatedAt: Date.now(), newVersion: "1.0.5" }],
-      ]),
-      onTriggerRuntimeUpdate: onTrigger,
-    }
-
-    const view = render(<MachineRuntimes {...baseProps} latestVersions={{ claude: "1.0.5" }} />)
-    const chip = view.getByTestId(tid.machineRuntimeChip("m1", "claude"))
-    expect(chip.querySelector('[data-slot="runtime-update-dot"]')).toBeNull()
-
-    view.rerender(<MachineRuntimes {...baseProps} latestVersions={{ claude: "1.0.6" }} />)
-    expect(chip.querySelector('[data-slot="runtime-update-dot"]')).not.toBeNull()
-
-    fireEvent.click(chip)
-    const popover = await view.findByTestId(tid.machineRuntimePopover("m1", "claude"))
-    expect(popover).toHaveTextContent("v1.0.5")
-    expect(popover).toHaveTextContent("v1.0.6")
-    const updateBtn = view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))
-    expect(updateBtn).toHaveTextContent("Update")
-    fireEvent.click(updateBtn)
-    expect(onTrigger).toHaveBeenCalledWith({ machineId: "m1", runtimeId: "claude" })
+    expect(refreshedPopover).toHaveTextContent("v1.0.5")
+    expect(refreshedPopover).not.toHaveTextContent("Up to date")
   })
 
   it("shows one-line copyable manual command for outdated manual runtimes while keeping chip calm and hiding updates for app_managed or capability-missing runtimes", async () => {
@@ -291,7 +224,6 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     const piPopover = await view.findByTestId(tid.machineRuntimePopover("m1", "pi"))
     expect(piPopover).toHaveTextContent("npm install -g @earendil-works/pi-coding-agent@latest")
 
-    // Supported runtime on an older daemon without runtime-update-v1 does not surface update UI.
     const claudeChip = view.getByTestId(tid.machineRuntimeChip("m1", "claude"))
     expect(claudeChip.querySelector('[data-slot="runtime-update-dot"]')).toBeNull()
     fireEvent.click(claudeChip)
@@ -300,38 +232,11 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     expect(claudePopover).not.toHaveTextContent("v1.0.5")
     expect(view.queryByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))).toBeNull()
 
-    // App-managed runtime shows calm info without an update dot.
     const cursorChip = view.getByTestId(tid.machineRuntimeChip("m1", "cursor"))
     expect(cursorChip.querySelector('[data-slot="runtime-update-dot"]')).toBeNull()
     fireEvent.click(cursorChip)
     const cursorPopover = await view.findByTestId(tid.machineRuntimePopover("m1", "cursor"))
     expect(cursorPopover).toHaveTextContent("Managed by its desktop app")
     expect(cursorPopover).not.toHaveTextContent("v0.50.0")
-  })
-
-  it("shows tidy up-to-date status popover for supported runtimes already on latest", async () => {
-    const view = render(
-      <MachineRuntimes
-        machineId="m1"
-        machineOnline
-        latestVersions={{ pi: "2.4.0" }}
-        runtimes={[
-          {
-            id: "pi",
-            version: "2.4.0",
-            status: "healthy",
-            installMethod: "pnpm",
-            updateCapability: "supported",
-          },
-        ]}
-      />,
-    )
-
-    const piChip = view.getByTestId(tid.machineRuntimeChip("m1", "pi"))
-    expect(piChip.querySelector('[data-slot="runtime-update-dot"]')).toBeNull()
-    fireEvent.click(piChip)
-    const piPopover = await view.findByTestId(tid.machineRuntimePopover("m1", "pi"))
-    expect(piPopover).toHaveTextContent("v2.4.0 · Up to date")
-    expect(piPopover).toHaveTextContent("Installed via pnpm")
   })
 })

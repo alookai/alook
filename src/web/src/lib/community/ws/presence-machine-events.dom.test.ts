@@ -17,10 +17,6 @@ import type {
 import { communityKeys } from "@/lib/query-keys"
 import type { MachinesResponse } from "@/hooks/community/use-machines"
 import {
-  applyRuntimeUpdateStatusEvent,
-  getRuntimeUpdateStore,
-} from "@/lib/community/bots/runtime-updates"
-import {
   capturedOnMessage,
   capturedQueryClient,
   cleanupCommunityWsHarness,
@@ -775,56 +771,5 @@ describe("useCommunityWs — machines", () => {
     )
     expect(cache?.machines[0].status).toBe("offline")
     expect(cache?.machines[0].lastSeenAt).toBe("2026-07-03T00:00:00.000Z")
-  })
-
-  it("reconciles runtimeUpdateStore on machine.status offline and machine.updated runtime version changes", async () => {
-    await mountHook()
-    const store = getRuntimeUpdateStore(capturedQueryClient)
-    capturedQueryClient.setQueryData(communityKeys.runtimeLatestVersions(), {
-      versions: { claude: "1.0.5", "codex-cli": "0.15.2", opencode: "1.3.1" },
-      fetchedAt: "2026-12-14T10:00:00.000Z",
-    })
-    capturedQueryClient.setQueryData(communityKeys.machines(), {
-      machines: [
-        {
-          ...machine("m_1", "online"),
-          availableRuntimes: [
-            { id: "claude", version: "1.0.2", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-            { id: "codex-cli", version: "0.14.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-            { id: "opencode", version: "1.1.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-          ],
-        },
-      ],
-    })
-
-    applyRuntimeUpdateStatusEvent(capturedQueryClient, { machineId: "m_1", runtimeId: "claude", status: "updating" })
-    applyRuntimeUpdateStatusEvent(capturedQueryClient, { machineId: "m_1", runtimeId: "codex-cli", status: "queued" })
-    applyRuntimeUpdateStatusEvent(capturedQueryClient, { machineId: "m_1", runtimeId: "opencode", status: "updating" })
-    applyRuntimeUpdateStatusEvent(capturedQueryClient, { machineId: "m_2", runtimeId: "claude", status: "updating" })
-
-    await dispatchMachine({
-      type: "community:machine.updated",
-      machine: {
-        ...machine("m_1", "online"),
-        availableRuntimes: [
-          { id: "claude", version: "1.0.5", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-          { id: "codex-cli", version: "0.14.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-        ],
-      },
-    } satisfies CommunityMachineUpdated)
-
-    expect(store.get().get("m_1:claude")).toBeUndefined()
-    expect(store.get().get("m_1:codex-cli")?.status).toBe("queued")
-    expect(store.get().get("m_1:opencode")).toBeUndefined()
-
-    await dispatchMachine({
-      type: "community:machine.status",
-      machineId: "m_1",
-      status: "offline",
-      lastSeenAt: "2026-07-03T01:00:00.000Z",
-    } satisfies CommunityMachineStatus)
-
-    expect(store.get().get("m_1:codex-cli")).toBeUndefined()
-    expect(store.get().get("m_2:claude")?.status).toBe("updating")
   })
 })

@@ -1,20 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
-  HostRuntimeUpdateStatusFrameSchema,
   isKnownRuntimeId,
   KNOWN_RUNTIME_IDS,
   MachineUpdateRuntimeCommandSchema,
   RUNTIME_LATEST_VERSION_SOURCES,
-  RUNTIME_UPDATE_ERROR_MESSAGE_MAX,
   RuntimeLatestVersionsResponseSchema,
 } from "./runtime-update-contract";
 import { HostCommandSchema } from "../community/cli-contract";
 
 describe("runtime-update-contract", () => {
-  it("strictly validates machine:update_runtime and rejects extra fields like command/path/version", () => {
+  it("strictly validates machine:update_runtime and rejects extra fields like command/path/version/requestId", () => {
     const valid = {
       type: "machine:update_runtime" as const,
-      requestId: "req_123",
       runtimeId: "claude" as const,
     };
     expect(MachineUpdateRuntimeCommandSchema.parse(valid)).toEqual(valid);
@@ -24,45 +21,12 @@ describe("runtime-update-contract", () => {
       { ...valid, command: "rm -rf /" },
       { ...valid, path: "/usr/local/bin/claude" },
       { ...valid, version: "9.9.9" },
-      { type: "machine:update_runtime", requestId: "req_123", runtimeId: "unknown-cli" },
-      { type: "machine:update_runtime", requestId: "", runtimeId: "claude" },
+      { ...valid, requestId: "req_123" },
+      { type: "machine:update_runtime", runtimeId: "unknown-cli" },
     ]) {
       expect(MachineUpdateRuntimeCommandSchema.safeParse(bad).success).toBe(false);
       expect(HostCommandSchema.safeParse(bad).success).toBe(false);
     }
-  });
-
-  it("validates runtime_update_status uplink frames and bounds errorMessage length", () => {
-    const okFrame = {
-      type: "runtime_update_status" as const,
-      requestId: "req_123",
-      runtimeId: "codex-cli" as const,
-      status: "succeeded" as const,
-      previousVersion: "0.10.0",
-      newVersion: "0.11.0",
-    };
-    expect(HostRuntimeUpdateStatusFrameSchema.parse(okFrame)).toEqual(okFrame);
-
-    const failedFrame = {
-      type: "runtime_update_status" as const,
-      requestId: "req_123",
-      runtimeId: "claude" as const,
-      status: "failed" as const,
-      previousVersion: "1.0.0",
-      errorCode: "update_failed",
-      errorMessage: "x".repeat(RUNTIME_UPDATE_ERROR_MESSAGE_MAX),
-    };
-    expect(HostRuntimeUpdateStatusFrameSchema.parse(failedFrame)).toEqual(failedFrame);
-
-    expect(HostRuntimeUpdateStatusFrameSchema.safeParse({
-      ...failedFrame,
-      errorMessage: "x".repeat(RUNTIME_UPDATE_ERROR_MESSAGE_MAX + 1),
-    }).success).toBe(false);
-
-    expect(HostRuntimeUpdateStatusFrameSchema.safeParse({
-      ...okFrame,
-      machineId: "spoofed_machine",
-    }).success).toBe(false);
   });
 
   it("covers every known runtime in RUNTIME_LATEST_VERSION_SOURCES and marks non-updatable runtimes as none", () => {

@@ -416,13 +416,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
 
   const runtimeUpdater = new RuntimeUpdater({
-    reportStatus: (frame) => {
-      channelRef?.reportRuntimeUpdateStatus?.(frame);
-    },
     onRuntimeUpdated: (runtime) => {
       router?.applyRuntimeProbe(runtime, { forceResend: true });
     },
-    getKnownRuntime: (runtimeId) => localMachineService.getRuntime(runtimeId),
     stopSignal: stopAbort.signal,
     logger: log.child("runtime-updater"),
   });
