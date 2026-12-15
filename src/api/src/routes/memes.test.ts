@@ -557,4 +557,42 @@ describe("community/memes routes", () => {
       expect.any(Number),
     )
   })
+
+  it("serves allowlisted builtin Alook GIFs with immutable public cache, 304 ETag, and rejects unknown slugs", async () => {
+    const unknown = await app.request(
+      "https://alook.ai/api/community/memes/builtin/not-real",
+      { method: "GET" },
+      makeEnv(),
+    )
+    expect(unknown.status).toBe(404)
+    expect(mockR2Get).not.toHaveBeenCalled()
+
+    const gif = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
+    mockR2Get.mockResolvedValueOnce({
+      body: new Response(gif).body,
+      httpEtag: '"etag-cooking"',
+      httpMetadata: { contentType: "image/gif" },
+    })
+    const okRes = await app.request(
+      "https://alook.ai/api/community/memes/builtin/alook-cooking",
+      { method: "GET" },
+      makeEnv(),
+    )
+    expect(okRes.status).toBe(200)
+    expect(okRes.headers.get("content-type")).toBe("image/gif")
+    expect(okRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
+    expect(okRes.headers.get("etag")).toBe('"etag-cooking"')
+    expect(okRes.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'")
+    expect(okRes.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(mockR2Get).toHaveBeenCalledWith("builtin-memes/alook-cooking.gif")
+
+    mockR2Get.mockResolvedValueOnce({ httpEtag: '"etag-cooking"' })
+    const notMod = await app.request(
+      "https://alook.ai/api/community/memes/builtin/alook-cooking",
+      { method: "GET", headers: { "if-none-match": '"etag-cooking"' } },
+      makeEnv(),
+    )
+    expect(notMod.status).toBe(304)
+    expect(notMod.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
+  })
 })
