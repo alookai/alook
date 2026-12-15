@@ -704,6 +704,7 @@ test("a warm channel reload shows entry-qualified cached content while browser r
   await expect(page.getByTestId(tid.channelRow(channelId))).toBeVisible({ timeout: 20_000 })
   await expectPersistedClosure(page, userId("alice"), [
     { key: ["community", "servers", serverId], containsId: channelId },
+    { key: ["community", "servers", serverId, "forum-sidebar-base"] },
     { key: ["community", "db", userId("alice"), "servers"], containsId: serverId },
     { key: ["community", "db", userId("alice"), "folders"] },
     { key: ["community", "db", userId("alice"), "categories"] },
@@ -977,6 +978,7 @@ test("a warm desktop thread reload qualifies its child and independently reconci
   await expect(page.getByTestId(tid.channelRow(channelId))).toBeVisible({ timeout: 20_000 })
   await expectPersistedClosure(page, userId("alice"), [
     { key: ["community", "servers", serverId], containsId: channelId },
+    { key: ["community", "servers", serverId, "forum-sidebar-base"] },
     { key: ["community", "db", userId("alice"), "servers"], containsId: serverId },
     { key: ["community", "db", userId("alice"), "folders"] },
     { key: ["community", "db", userId("alice"), "categories"] },

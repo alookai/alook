@@ -470,7 +470,7 @@ async function forceReloadDocument(expectedVersion: number, expectedBuildId?: st
         const worker = navigator.serviceWorker.controller ?? registration.active
         const identity = worker ? await probeBusinessIdentity(worker, WORKER_VERSION_PROBE, 500) : null
         if (currentAttempt !== attempt || !isCurrentBusinessDocument()) return
-        if (!identity || identity.schemaVersion < expectedVersion) {
+        if (!identity || identity.schemaVersion < expectedVersion || (Boolean(expectedBuildId) && identity.buildId !== expectedBuildId)) {
           await withDeadline(registration.unregister(), MANUAL_RELOAD_SW_TIMEOUT_MS).catch(() => undefined)
         }
       }

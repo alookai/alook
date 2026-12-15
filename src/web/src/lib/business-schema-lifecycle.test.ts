@@ -969,3 +969,63 @@ it("reloadBusinessSchemaUpdate keeps an already-current worker registered when f
   h.windowEvents.dispatchEvent(new Event("pagehide"))
   expect(vi.getTimerCount()).toBe(0)
 })
+
+it("reloadBusinessSchemaUpdate unregisters a worker with a mismatched buildId on a same-schema update", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+  const unregister = vi.fn(async () => true)
+  Object.assign(h.registration, { unregister })
+  businessSchemaLifecycle.setState(() => ({
+    phase: "updating",
+    expectedVersion: BUSINESS_SCHEMA_VERSION,
+    expectedBuildId: "next-build",
+  }))
+
+  reloadBusinessSchemaUpdate()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(unregister).toHaveBeenCalledOnce()
+  expect(window.location.replace).toHaveBeenCalledExactlyOnceWith(
+    `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}%3Anext-build`,
+  )
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it("reloadBusinessSchemaUpdate unregisters a worker missing buildId when expectedBuildId is set", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION, undefined)
+  const unregister = vi.fn(async () => true)
+  Object.assign(h.registration, { unregister })
+  businessSchemaLifecycle.setState(() => ({
+    phase: "updating",
+    expectedVersion: BUSINESS_SCHEMA_VERSION,
+    expectedBuildId: "next-build",
+  }))
+
+  reloadBusinessSchemaUpdate()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(unregister).toHaveBeenCalledOnce()
+  expect(window.location.replace).toHaveBeenCalledExactlyOnceWith(
+    `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}%3Anext-build`,
+  )
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it("reloadBusinessSchemaUpdate keeps a worker registered when schemaVersion and expectedBuildId both match", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION, "next-build")
+  const unregister = vi.fn(async () => true)
+  Object.assign(h.registration, { unregister })
+  businessSchemaLifecycle.setState(() => ({
+    phase: "updating",
+    expectedVersion: BUSINESS_SCHEMA_VERSION,
+    expectedBuildId: "next-build",
+  }))
+
+  reloadBusinessSchemaUpdate()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(unregister).not.toHaveBeenCalled()
+  expect(window.location.replace).toHaveBeenCalledExactlyOnceWith(
+    `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}%3Anext-build`,
+  )
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
+  expect(vi.getTimerCount()).toBe(0)
+})
