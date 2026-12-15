@@ -12,6 +12,7 @@ import { CommunityPendingFrame } from "./community-pending-frame"
 import { CommunityModuleRoute } from "./community-module-route"
 import { resolveCommunityModulePlan, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { ServerRail } from "./rail/server-rail"
+import { ActiveSessionsRailCounter } from "./rail/active-sessions-rail-counter"
 import { OfflineMachineRailAlert } from "./rail/offline-machine-rail-alert"
 import { UserBar } from "./user-bar/user-bar"
 import { LazyInboxPopover, preloadInboxPopover } from "./inbox/community-inbox-popover-lazy"
@@ -400,7 +401,12 @@ export function ShellFrameView({
         <ServerRail
           {...rail.railProps}
           bottomInset={userBarClearancePx}
-          footer={<OfflineMachineRailAlert onOpenMachines={rail.onOpenMachines} />}
+          footer={(
+            <>
+              <ActiveSessionsRailCounter isWorkThreadsRoute={isThreadsSidebar} />
+              <OfflineMachineRailAlert onOpenMachines={rail.onOpenMachines} />
+            </>
+          )}
         />
       )}
       preserveHiddenMobileModules

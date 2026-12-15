@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 418,
+    "composition": 419,
     "environment": 19,
-    "direct": 193,
+    "direct": 194,
     "nonvisual": 33
   },
   "entries": [
@@ -6398,6 +6398,43 @@
       "reason": "Thin shortcut host preserving the QuickSwitcherDialog export path while lazily loading QuickSwitcherDialogContent on open."
     },
     {
+      "source": "src/web/src/components/community/shell/rail/active-sessions-popover-content.tsx",
+      "application": "Web",
+      "candidates": [
+        "ActiveSessionsPopoverBody"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-railactivesessionscounter--desktop-light-popover",
+          "region": "Lazy-loaded read-only Agents and Workbench popover body reusing BotWorkingBadgeView, DmSidebarBotTasksFolder, and WorkRunningBars"
+        }
+      ],
+      "reason": "Mounted lazily inside ActiveSessionsRailCounterView when the ServerRail bottom-left active sessions popover opens."
+    },
+    {
+      "source": "src/web/src/components/community/shell/rail/active-sessions-rail-counter.tsx",
+      "application": "Web",
+      "candidates": [
+        "ActiveSessionsRailCounter",
+        "ActiveSessionsRailCounterView",
+        "DotMatrixNumeral",
+        "LazyPopoverBody"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-railactivesessionscounter--desktop-light-popover",
+          "region": "ServerRail bottom-left concurrency meter and read-only grouped popover"
+        },
+        {
+          "story": "web-business-railactivesessionscounter--tiers-showcase-light-dark",
+          "region": "Light and dark comparison across 0 hidden, Warm, Charged, Overdrive, and 99+ cap"
+        }
+      ],
+      "reason": "Direct specimen stories mount ActiveSessionsRailCounterView inside realistic desktop and mobile ServerRail shells plus a Light/Dark heat-tier comparison board; live query/WS hydration and /c cold-boot isolation are covered by DOM unit tests."
+    },
+    {
       "source": "src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx",
       "application": "Web",
       "candidates": [
@@ -12063,6 +12100,36 @@
       "title": "Web/Business/Presence",
       "name": "Status Pills",
       "source": "src/storybook/stories/business/presence.stories.tsx"
+    },
+    {
+      "id": "web-business-railactivesessionscounter--desktop-light-popover",
+      "title": "Web/Business/RailActiveSessionsCounter",
+      "name": "Desktop Light Popover",
+      "source": "src/storybook/stories/business/rail-active-sessions-counter.stories.tsx"
+    },
+    {
+      "id": "web-business-railactivesessionscounter--desktop-dark-popover",
+      "title": "Web/Business/RailActiveSessionsCounter",
+      "name": "Desktop Dark Popover",
+      "source": "src/storybook/stories/business/rail-active-sessions-counter.stories.tsx"
+    },
+    {
+      "id": "web-business-railactivesessionscounter--tiers-showcase-light-dark",
+      "title": "Web/Business/RailActiveSessionsCounter",
+      "name": "Tiers Showcase Light Dark",
+      "source": "src/storybook/stories/business/rail-active-sessions-counter.stories.tsx"
+    },
+    {
+      "id": "web-business-railactivesessionscounter--mobile-light-popover",
+      "title": "Web/Business/RailActiveSessionsCounter",
+      "name": "Mobile Light Popover",
+      "source": "src/storybook/stories/business/rail-active-sessions-counter.stories.tsx"
+    },
+    {
+      "id": "web-business-railactivesessionscounter--mobile-dark-popover",
+      "title": "Web/Business/RailActiveSessionsCounter",
+      "name": "Mobile Dark Popover",
+      "source": "src/storybook/stories/business/rail-active-sessions-counter.stories.tsx"
     },
     {
       "id": "web-business-reference-links--channel",

@@ -85,6 +85,11 @@ export const tid = {
   serverRailOfflineMachinesPopover: "community-server-rail-offline-machines-popover",
   serverRailOfflineMachineRow: (id: string) => `community-server-rail-offline-machine-${id}`,
   serverRailOfflineMachinesOpen: "community-server-rail-offline-machines-open",
+  serverRailActiveSessions: "community-server-rail-active-sessions",
+  serverRailActiveSessionsPopover: "community-server-rail-active-sessions-popover",
+  serverRailActiveSessionsBotGroup: (botId: string) => `community-server-rail-active-sessions-bot-${botId}`,
+  serverRailActiveSessionsProjectGroup: (projectId: string) => `community-server-rail-active-sessions-project-${projectId}`,
+  serverRailActiveSessionsThreadRow: (channelId: string) => `community-server-rail-active-sessions-thread-${channelId}`,
   machineRuntimeChip: (machineId: string, runtimeId: string) =>
     `community-machine-runtime-${machineId}-${runtimeId}`,
   machineRuntimePopover: (machineId: string, runtimeId: string) =>

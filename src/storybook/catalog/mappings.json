@@ -3740,6 +3740,30 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/shell/rail/active-sessions-popover-content.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-railactivesessionscounter--desktop-light-popover",
+        "region": "Lazy-loaded read-only Agents and Workbench popover body reusing BotWorkingBadgeView, DmSidebarBotTasksFolder, and WorkRunningBars"
+      }
+    ],
+    "reason": "Mounted lazily inside ActiveSessionsRailCounterView when the ServerRail bottom-left active sessions popover opens."
+  },
+  "src/web/src/components/community/shell/rail/active-sessions-rail-counter.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-railactivesessionscounter--desktop-light-popover",
+        "region": "ServerRail bottom-left concurrency meter and read-only grouped popover"
+      },
+      {
+        "story": "web-business-railactivesessionscounter--tiers-showcase-light-dark",
+        "region": "Light and dark comparison across 0 hidden, Warm, Charged, Overdrive, and 99+ cap"
+      }
+    ],
+    "reason": "Direct specimen stories mount ActiveSessionsRailCounterView inside realistic desktop and mobile ServerRail shells plus a Light/Dark heat-tier comparison board; live query/WS hydration and /c cold-boot isolation are covered by DOM unit tests."
+  },
   "src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx": {
     "kind": "environment",
     "examples": [],
