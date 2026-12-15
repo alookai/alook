@@ -446,7 +446,7 @@ describe("HTTP account attention muted mention suppression", () => {
         ordinaryUnread: true,
         passiveUnread: true,
         lastUnreadSeq: 4,
-        unreadCount: 1,
+        unreadCount: 4,
         lastAttentionSeq: 2,
         attentionCount: 1,
       });
@@ -539,14 +539,24 @@ describe("HTTP account attention muted mention suppression", () => {
         parentMessageId: "m_opener",
         createdAt: "2026-01-02T00:00:00.000Z",
       }).run();
-      await db.insert(communityMessage).values({
-        id: "m_ping",
-        channelId: "th_non_part",
-        authorId: "author",
-        content: "ping @Viewer#0001",
-        seq: 1,
-        createdAt: "2026-01-02T00:01:00.000Z",
-      }).run();
+      await db.insert(communityMessage).values([
+        {
+          id: "m_ping",
+          channelId: "th_non_part",
+          authorId: "author",
+          content: "ping @Viewer#0001",
+          seq: 1,
+          createdAt: "2026-01-02T00:01:00.000Z",
+        },
+        {
+          id: "m_followup",
+          channelId: "th_non_part",
+          authorId: "author",
+          content: "follow-up context after mention",
+          seq: 2,
+          createdAt: "2026-01-02T00:02:00.000Z",
+        },
+      ]).run();
       await db.insert(communityMention).values({
         id: "men_non_part",
         messageId: "m_ping",
@@ -564,7 +574,8 @@ describe("HTTP account attention muted mention suppression", () => {
         serverId: "srv_1",
         parentChannelId: "ch_parent",
         ordinaryUnread: false,
-        lastUnreadSeq: 1,
+        lastUnreadSeq: 2,
+        unreadCount: 2,
         lastAttentionSeq: 1,
         attentionCount: 1,
       });

@@ -238,3 +238,51 @@ it("reconciles passive unread.bump on read->unread transition, absorbs subsequen
   })
   await waitFor(() => expect(attentionCalls()).toBe(4))
 })
+
+it("reconciles passive unread.bump on an active mentions-only Inbox scope even without paired message evidence", async () => {
+  await mountHook({ viewerUserId: "u_me" })
+  let nextSeq = 10
+  let nextUnread = 2
+  transport(() => {
+    const activeMentionSnapshot = attention(nextSeq, "text")
+    activeMentionSnapshot.scopes = [{
+      ...activeMentionSnapshot.scopes[0]!,
+      ordinaryUnread: true,
+      passiveUnread: true,
+      unreadCount: nextUnread,
+      lastAttentionSeq: 10,
+      attentionCount: 1,
+    }]
+    return Promise.resolve(activeMentionSnapshot)
+  })
+  const attentionCalls = () => getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/attention").length
+
+  // Initial mention activates the mentions-only scope in Inbox.
+  await act(async () => {
+    await capturedOnMessage!(currentCommunityEventFixture(unreadBump("c1", "u_me", { serverId: "s1", isMention: true })))
+  })
+  await waitFor(() => expect(canonicalRegistry!.collections.attentionScopes.get("c1")).toMatchObject({
+    ordinaryUnread: true,
+    lastUnreadSeq: 10,
+    unreadCount: 2,
+    attentionCount: 1,
+  }))
+  expect(attentionCalls()).toBe(1)
+
+  // Follow-up non-mention passive bump WITHOUT paired message.create (e.g. multi-message WS batch) must NOT be swallowed.
+  nextSeq = 12
+  nextUnread = 4
+  await act(async () => {
+    await capturedOnMessage!(currentCommunityEventFixture({
+      ...unreadBump("c1", "u_me", { serverId: "s1", railChannelId: "c1" }),
+      passive: true,
+    }))
+  })
+  await waitFor(() => expect(canonicalRegistry!.collections.attentionScopes.get("c1")).toMatchObject({
+    ordinaryUnread: true,
+    lastUnreadSeq: 12,
+    unreadCount: 4,
+    attentionCount: 1,
+  }))
+  expect(attentionCalls()).toBe(2)
+})

@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { createElement, type PropsWithChildren } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render, renderHook, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { channelResourceFixture, fullResourceBundleFixture, messageReadPageFixture, messageResourceFixture, resourceBundleFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
@@ -738,5 +738,120 @@ describe("exact Inbox channel check", () => {
     expect(view.getByText("Unread 100")).toBeVisible()
     expect(view.getByText("Unread 71")).toBeVisible()
     expect(view.queryByText("Unread 70")).toBeNull()
+  })
+
+  it("shows a compact loading indicator while hydrating unread context alongside a hydrated mention", async () => {
+    const owner = await setup()
+    let release!: (value: unknown) => void
+    const held = new Promise((resolve) => { release = resolve })
+    mocks.api.mockReturnValueOnce(held)
+    const mentionMsg = row(4)
+    const view = render(
+      createElement(InboxUnreadMessages, {
+        channelId: "parent",
+        throughSeq: 5,
+        mentions: [{ id: "att-4", channelId: "parent", channelName: "general", serverId: "s1", serverName: "S1", m: mentionMsg }],
+      }),
+      { wrapper: owner.wrapper },
+    )
+    try {
+      expect(view.getByText("Body 4")).toBeVisible()
+      expect(view.container.querySelector('[data-slot="inbox-context-loading"]')).not.toBeNull()
+      await act(async () => {
+        release(messageReadPageFixture({ messages: [row(3), row(4), row(5)], hasMore: false }))
+        await held
+      })
+      await waitFor(() => {
+        expect(view.container.querySelector('[data-slot="inbox-context-loading"]')).toBeNull()
+      })
+      expect(view.getByText("Body 3")).toBeVisible()
+      expect(view.getByText("Body 5")).toBeVisible()
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("makes the earlier-unread and mention-gap banners jump to the channel when onOpenChannel is provided", async () => {
+    const owner = await setup()
+    const makeRows = (start: number, end: number) => Array.from({ length: end - start + 1 }, (_, index) => {
+      const seq = start + index
+      const minute = Math.floor(seq / 60)
+      const second = seq % 60
+      return messageResourceFixture({
+        id: `m${seq}`,
+        channelId: "parent",
+        seq,
+        authorId: "peer",
+        createdAt: `2026-10-01T00:${String(minute).padStart(2, "0")}:${String(second).padStart(2, "0")}.000Z`,
+        content: `Unread ${seq}`,
+      })
+    })
+    mocks.api.mockResolvedValueOnce(messageReadPageFixture({
+      messages: makeRows(61, 100),
+      hasMore: true,
+      cursor: "cursor-61",
+    }))
+    const onOpenChannel = vi.fn()
+    const olderMention = {
+      id: "att-5",
+      channelId: "parent",
+      channelName: "general",
+      serverId: "s1",
+      serverName: "S1",
+      m: messageResourceFixture({
+        id: "m5",
+        channelId: "parent",
+        seq: 5,
+        authorId: "peer",
+        createdAt: "2026-10-01T00:00:05.000Z",
+        content: "Older mention 5",
+      }),
+    }
+    const view = render(
+      createElement(InboxUnreadMessages, {
+        channelId: "parent",
+        throughSeq: 100,
+        mentions: [olderMention],
+        onOpenChannel,
+      }),
+      { wrapper: owner.wrapper },
+    )
+    try {
+      await waitFor(() => {
+        expect(view.container.querySelector('[data-slot="inbox-earlier-unread-banner"]')).not.toBeNull()
+        expect(view.container.querySelector('[data-slot="inbox-mention-gap-banner"]')).not.toBeNull()
+      })
+      const topBanner = view.container.querySelector('button[data-slot="inbox-earlier-unread-banner"]')
+      const gapBanner = view.container.querySelector('button[data-slot="inbox-mention-gap-banner"]')
+      expect(topBanner).not.toBeNull()
+      expect(gapBanner).not.toBeNull()
+      fireEvent.click(topBanner!)
+      fireEvent.click(gapBanner!)
+      expect(onOpenChannel).toHaveBeenCalledTimes(2)
+
+      // When the hydrated mention is immediately adjacent (seq 70 before window start seq 71),
+      // no omitted-messages gap separator should render between them.
+      view.rerender(createElement(InboxUnreadMessages, {
+        channelId: "parent",
+        throughSeq: 100,
+        mentions: [{
+          ...olderMention,
+          id: "att-70",
+          m: messageResourceFixture({
+            id: "m70",
+            channelId: "parent",
+            seq: 70,
+            authorId: "peer",
+            createdAt: "2026-10-01T00:01:10.000Z",
+            content: "Adjacent mention 70",
+          }),
+        }],
+        onOpenChannel,
+      }))
+      await waitFor(() => expect(view.getByText("Adjacent mention 70")).toBeVisible())
+      expect(view.container.querySelector('[data-slot="inbox-mention-gap-banner"]')).toBeNull()
+    } finally {
+      view.unmount()
+    }
   })
 })

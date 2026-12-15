@@ -27,6 +27,7 @@ import {
   listUnreadForumOpeners,
   type PendingQuestionRow,
 } from "./inbox"
+import { listUnreadChannelTailsByIds } from "./inbox-unread-helpers"
 import { loadUserNotificationSettingLookup } from "./notification-eligibility"
 import {
   buildUnreadMentionScopesAnchorScopedQuery,
@@ -217,15 +218,21 @@ export async function getAccountAttentionProjectionWithChannels(
       attentionCount: attention?.attentionCount ?? 0,
     })
   }
-  for (const row of mentionScopeRows) {
-    if (scopesById.has(row.channelId)) continue
+  const mentionOnlyRows = mentionScopeRows.filter((row) => !scopesById.has(row.channelId))
+  const mentionOnlyTails = mentionOnlyRows.length > 0
+    ? await listUnreadChannelTailsByIds(db, userId, mentionOnlyRows.map((row) => row.channelId))
+    : []
+  const mentionOnlyTailByChannelId = new Map(mentionOnlyTails.map((row) => [row.channelId, row]))
+  for (const row of mentionOnlyRows) {
+    const tail = mentionOnlyTailByChannelId.get(row.channelId)
     scopesById.set(row.channelId, {
       scopeId: row.channelId,
       channelId: row.channelId,
       serverId: row.serverId,
       parentChannelId: row.parentChannelId,
       ordinaryUnread: false,
-      lastUnreadSeq: row.lastAttentionSeq,
+      lastUnreadSeq: Math.max(row.lastAttentionSeq, tail?.lastUnreadSeq ?? 0),
+      ...(tail && tail.unreadCount > 0 ? { unreadCount: tail.unreadCount } : {}),
       lastAttentionSeq: row.lastAttentionSeq,
       attentionCount: row.attentionCount,
     })

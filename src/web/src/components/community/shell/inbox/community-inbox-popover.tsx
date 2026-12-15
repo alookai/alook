@@ -381,7 +381,7 @@ function UnreadDeckCard({
                   channelId={channelId}
                   channelType={channelType}
                   throughSeq={throughSeq}
-                  mentions={mentions}
+                  mentions={mentions} onOpenChannel={onOpen}
                   onToggleReaction={onToggleReaction}
                   onReact={onReact}
                   onCopyMessage={onCopyMessage}

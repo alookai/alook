@@ -1,7 +1,8 @@
 "use client"
 
-import { useCallback, useMemo, useRef } from "react"
+import { Fragment, useCallback, useMemo, useRef } from "react"
 import { FORUM_ARCHIVE_TAG, messagePreviewText } from "@alook/shared"
+import { LoaderCircle } from "@/components/icons/lucide"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
@@ -21,6 +22,37 @@ import styles from "./community-inbox-popover.module.css"
 
 const noopOpenForumPost = () => {}
 
+function InboxJumpBanner({
+  slot,
+  label,
+  onOpenChannel,
+  className,
+}: {
+  slot: string
+  label: string
+  onOpenChannel?: () => void
+  className?: string
+}) {
+  const baseClass = cn(
+    "rounded-lg bg-muted/60 px-2.5 text-center text-xs font-medium text-muted-foreground",
+    className,
+  )
+  return onOpenChannel ? (
+    <button
+      type="button"
+      data-slot={slot}
+      onClick={onOpenChannel}
+      className={cn(baseClass, "w-full cursor-pointer transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none")}
+    >
+      {label}
+    </button>
+  ) : (
+    <div data-slot={slot} className={baseClass}>
+      {label}
+    </div>
+  )
+}
+
 export function InboxUnreadMessages({
   channelId,
   channelType,
@@ -39,6 +71,7 @@ export function InboxUnreadMessages({
   onPreviewImage,
   onPreviewAttachment,
   onOpenPage,
+  onOpenChannel,
   activeTodosByMessageId,
   onSelectTodo,
 }: InboxUnreadMessagesInput) {
@@ -46,6 +79,7 @@ export function InboxUnreadMessages({
   const mentionById = useMemo(() => new Map(mentions.map(mention => [mention.m.id, mention])), [mentions])
   const messages = useMemo(() => [...new Map([...query.messages, ...mentions.map(mention => mention.m)].map(message => [message.id, message])).values()]
     .sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0)), [mentions, query.messages])
+  const firstWindowSeq = query.messages[0]?.seq
   const channelIds = useMemo(() => {
     const ids = new Set<string>([channelId])
     for (const message of messages) {
@@ -152,13 +186,23 @@ export function InboxUnreadMessages({
               </div>
             </SkeletonGroup>
     )}
-    {query.hasEarlierUnread && (
+    {query.loading && messages.length > 0 && !isForumSkeleton && (
       <div
-        data-slot="inbox-earlier-unread-banner"
-        className="cursor-pointer rounded-lg bg-muted/60 px-2.5 py-1.5 text-center text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
+        role="status"
+        data-slot="inbox-context-loading"
+        className="flex items-center justify-center gap-1.5 rounded-lg bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground"
       >
-        Jump to channel for earlier unread messages
+        <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        <span>Loading unread messages…</span>
       </div>
+    )}
+    {query.hasEarlierUnread && (
+      <InboxJumpBanner
+        slot="inbox-earlier-unread-banner"
+        label="Jump to channel for earlier unread messages"
+        onOpenChannel={onOpenChannel}
+        className="py-1.5"
+      />
     )}
     {flattened.length > 0 && (
         <MessageOverlayHostProvider>
@@ -239,7 +283,25 @@ export function InboxUnreadMessages({
               const resolvedAuthorName = (item.m.authorId ? profiles.get(item.m.authorId)?.name : undefined)
                 ?? item.m.authorName
                 ?? "Unknown user"
-              return <InboxMessagePreview key={item.key} rowKey={item.key} message={item.m} continuation={continuation}
+              const nextItem = flattened[index + 1]
+              const hasGapAfter = Boolean(
+                query.hasEarlierUnread
+                && firstWindowSeq !== undefined
+                && item.m.seq !== undefined
+                && item.m.seq < firstWindowSeq
+                && nextItem?.m.seq !== undefined
+                && nextItem.m.seq >= firstWindowSeq
+                && nextItem.m.seq > item.m.seq + 1,
+              )
+              const gapBanner = hasGapAfter ? (
+                <InboxJumpBanner
+                  slot="inbox-mention-gap-banner"
+                  label="Earlier messages omitted — Jump to channel"
+                  onOpenChannel={onOpenChannel}
+                  className="my-1 py-1"
+                />
+              ) : null
+              return <Fragment key={item.key}><InboxMessagePreview rowKey={item.key} message={item.m} continuation={continuation}
                 first={index === 0}
                 testId={mention ? tid.inboxMention(mention.id) : undefined}
                 onOpenThread={openForumPost}
@@ -264,7 +326,7 @@ export function InboxUnreadMessages({
                 onOpenPage={onOpenPage}
                 resolveUserName={resolveUserName}
                 paddingTop={item.paddingTop}
-                paddingBottom={item.paddingBottom} />
+                paddingBottom={item.paddingBottom} />{gapBanner}</Fragment>
             })}
           </div>
         </MessageOverlayHostProvider>

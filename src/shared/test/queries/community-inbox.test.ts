@@ -273,7 +273,10 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
         { settings },
       );
       expect(channels.map((row) => row.channelId).sort()).toEqual(["ch_all", "ch_mentions", "forum_1"]);
-      expect(channels.find((row) => row.channelId === "ch_mentions")?.unreadCount).toBe(1);
+      expect(channels.find((row) => row.channelId === "ch_mentions")).toMatchObject({
+        unreadCount: 2,
+        mentionCount: 1,
+      });
 
       const dms = await inboxQueries.listEligibleUnreadDms(db, "viewer", { settings });
       expect(dms.map((row) => row.channelId)).toEqual(["dm_all"]);

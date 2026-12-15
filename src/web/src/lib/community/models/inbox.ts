@@ -75,6 +75,7 @@ export type InboxUnreadMessagesInput = {
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
+  onOpenChannel?: () => void
   activeTodosByMessageId?: ReadonlyMap<string, InboxTodo>
   onSelectTodo?: (todoId: string) => void
 }
