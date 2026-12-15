@@ -99,6 +99,59 @@ let revision = 0;
 let appliedRevision = -1;
 let appliedLiveSignature = "";
 
+const activeMermaidScratchCounts = new Map<string, number>();
+let mermaidScratchStyle: HTMLStyleElement | null = null;
+
+function formatScratchSelector(elementId: string): string {
+  const escaped = elementId.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `body > [id="${escaped}"]`;
+}
+
+function syncMermaidScratchStyle(): void {
+  if (typeof document === "undefined" || !document.head) return;
+  if (activeMermaidScratchCounts.size === 0) {
+    mermaidScratchStyle?.remove();
+    mermaidScratchStyle = null;
+    return;
+  }
+  if (!mermaidScratchStyle || !mermaidScratchStyle.isConnected) {
+    mermaidScratchStyle = document.createElement("style");
+    mermaidScratchStyle.setAttribute("data-alook-mermaid-scratch", "");
+    document.head.appendChild(mermaidScratchStyle);
+  }
+  const selectors = Array.from(activeMermaidScratchCounts.keys(), formatScratchSelector).join(", ");
+  mermaidScratchStyle.textContent = `${selectors} { position: fixed !important; left: 0 !important; top: 0 !important; width: 100vw !important; visibility: hidden !important; pointer-events: none !important; z-index: -1 !important; }`;
+}
+
+// @streamdown/mermaid forwards only (id, source) to mermaid.render, which appends
+// an in-flow <div id="d<id>"><svg width="100%"> (150px default SVG height) directly
+// to document.body. Pinning that scratch host fixed+hidden keeps renders out of
+// document flow in production and Storybook, and removes any leftover node on error.
+async function withOffFlowMermaidRender<T>(id: string, run: () => Promise<T>): Promise<T> {
+  if (typeof document === "undefined") {
+    return run();
+  }
+  const scratchIds = [`d${id}`, `i${id}`];
+  for (const scratchId of scratchIds) {
+    activeMermaidScratchCounts.set(scratchId, (activeMermaidScratchCounts.get(scratchId) ?? 0) + 1);
+  }
+  syncMermaidScratchStyle();
+  try {
+    return await run();
+  } finally {
+    for (const scratchId of scratchIds) {
+      const remaining = (activeMermaidScratchCounts.get(scratchId) ?? 1) - 1;
+      if (remaining <= 0) {
+        activeMermaidScratchCounts.delete(scratchId);
+        document.getElementById(scratchId)?.remove();
+      } else {
+        activeMermaidScratchCounts.set(scratchId, remaining);
+      }
+    }
+    syncMermaidScratchStyle();
+  }
+}
+
 const instance: MermaidInstance = {
   initialize(next) {
     configuration = next;
@@ -129,7 +182,7 @@ const instance: MermaidInstance = {
         appliedLiveSignature = signature;
       }
     }
-    return renderer.render(id, source);
+    return withOffFlowMermaidRender(id, () => renderer.render(id, source));
   },
 };
 
@@ -149,7 +202,7 @@ export async function renderMermaidForShare(id: string, source: string) {
   )
   appliedRevision = -1
   appliedLiveSignature = ""
-  return renderer.render(id, source)
+  return withOffFlowMermaidRender(id, () => renderer.render(id, source))
 }
 
 export const mermaid: DiagramPlugin = {

@@ -752,6 +752,10 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
   }
 
   const perturbationStart = performance.now()
+  const fontsReady = typeof document !== "undefined" ? (document.fonts as FontFaceSet | undefined)?.ready : undefined
+  if (fontsReady !== undefined) {
+    await fontsReady.catch(() => undefined)
+  }
   await waitAnimationFrames(2)
   await inspectStage("baseline", true)
 

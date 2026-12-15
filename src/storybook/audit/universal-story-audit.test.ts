@@ -9,6 +9,7 @@ import {
   checkRootHorizontalOverflow,
   checkVirtualRowOverlaps,
   createRuntimeHygieneCollector,
+  runUniversalStoryAudit,
 } from "./universal-story-audit"
 
 async function primeKeyboardFocusVisible(): Promise<void> {
@@ -375,5 +376,44 @@ describe("universal-story-audit probe", () => {
       kind: "focus-ring-clipped-by-overflow",
       targetTestId: "fixed-in-translate",
     })
+  })
+
+  it("awaits document.fonts.ready before inspecting baseline virtual row geometry", async () => {
+    const host = createHost()
+    host.innerHTML = `
+      <div data-message-rows style="position: relative; width: 400px; height: 200px;">
+        <div data-index="0" style="position: absolute; top: 0; left: 0; width: 100%; height: 60px;">row 0</div>
+        <div data-index="1" style="position: absolute; top: 55px; left: 0; width: 100%; height: 60px;">row 1</div>
+      </div>
+    `
+    const originalFonts = Object.getOwnPropertyDescriptor(Document.prototype, "fonts")
+      ?? Object.getOwnPropertyDescriptor(document, "fonts")
+    const readyGate = Promise.withResolvers<FontFaceSet>()
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      get: () => ({ ready: readyGate.promise }),
+    })
+    try {
+      const auditPromise = runUniversalStoryAudit({
+        storyId: "fonts-ready-test",
+        root: host,
+        skipViewportPerturbations: true,
+        skipThemeParity: true,
+        skipKeyboardFocusGeometryCheck: true,
+        skipBrokenImageCheck: true,
+      })
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      const second = host.querySelector<HTMLElement>('[data-index="1"]')!
+      second.style.top = "60px"
+      readyGate.resolve({} as FontFaceSet)
+      const report = await auditPromise
+      expect(report.geometry.virtualRowOverlaps).toEqual([])
+    } finally {
+      if (originalFonts) {
+        Object.defineProperty(document, "fonts", originalFonts)
+      } else {
+        delete (document as unknown as Record<string, unknown>).fonts
+      }
+    }
   })
 })

@@ -858,10 +858,13 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
 
     // Close share popover and verify Mobile 390x844 layout & touch target
     await page.keyboard.press("Escape")
+    await expect(shareSwitch).toBeHidden({ timeout: 10_000 })
     await page.setViewportSize(MOBILE_VIEWPORT)
     await expect(page.getByTestId(tid.docReader)).toBeVisible()
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
-    expect(overflow).toBeLessThanOrEqual(1)
+    await expect.poll(
+      () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+      { timeout: 10_000 },
+    ).toBeLessThanOrEqual(1)
     const editBox = await page.getByTestId(tid.docEditButton).boundingBox()
     expect(editBox?.height ?? 0).toBeGreaterThanOrEqual(44)
   })

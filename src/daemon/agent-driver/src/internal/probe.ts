@@ -6,13 +6,18 @@ import { homedir } from "os";
 import type { ProbeResult } from "./adapter.js";
 
 /**
- * Wall-clock cap for every `--version`/`where`/`which` probe. Kept short: a
- * healthy CLI answers in tens of milliseconds, and each unresponsive driver
- * blocks daemon startup this long — with ~9 runtimes probed sequentially,
- * every second here is a second of user-visible wait.
+ * Wall-clock cap for every `--version`/`where`/`which` probe. Kept short on
+ * POSIX (5s) since healthy CLIs answer in tens of milliseconds, with a 10s
+ * ceiling on Windows so cold Defender real-time scanning on first execution
+ * does not report a healthy binary as ETIMEDOUT.
  */
-const PROBE_TIMEOUT_MS = 5000;
+const POSIX_PROBE_TIMEOUT_MS = 5000;
+const WINDOWS_PROBE_TIMEOUT_MS = 10_000;
 const PROBE_OUTPUT_MAX_BYTES = 1024 * 1024;
+
+function probeTimeoutMs(platform: NodeJS.Platform = process.platform): number {
+  return platform === "win32" ? WINDOWS_PROBE_TIMEOUT_MS : POSIX_PROBE_TIMEOUT_MS;
+}
 
 export interface ProbeDeps {
   homeDir?: string;
@@ -50,12 +55,12 @@ export function resolveCommandOnPath(command: string, deps: ProbeDeps = {}): str
       // `powershell -Command` here instead cost 1-3s of interpreter cold-start
       // PER call — with ~9 runtimes probed sequentially at daemon startup /
       // in `detectRuntimes()` tests, that added up to 30s+ wall time.
-      const out = execFileSync("where", [command], { encoding: "utf8", timeout: PROBE_TIMEOUT_MS });
+      const out = execFileSync("where", [command], { encoding: "utf8", timeout: probeTimeoutMs("win32") });
       const first = out.split(/\r?\n/).map((line) => line.trim())
         .find((line) => /\.(exe|com|cmd|bat)$/i.test(line));
       return first || null;
     }
-    const out = execFileSync("which", [command], { encoding: "utf8", timeout: PROBE_TIMEOUT_MS });
+    const out = execFileSync("which", [command], { encoding: "utf8", timeout: probeTimeoutMs(process.platform) });
     return out.trim() || null;
   } catch (err) {
     if (process.platform !== "win32" && (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
@@ -142,7 +147,7 @@ export function probeCommandVersion(
     // `looksLikeVersion` validation below.
     const out = execFileSync(quoteWindowsShimCommand(command, platform), [...args, "--version"], {
       encoding: "utf8",
-      timeout: PROBE_TIMEOUT_MS,
+      timeout: probeTimeoutMs(platform),
       shell,
       input: "",
       env: { ...process.env, CI: "1", ...deps.env },
@@ -168,7 +173,7 @@ export function probeCommandOutput(
   try {
     const output = execFileSync(quoteWindowsShimCommand(command, platform), args, {
       encoding: "utf8",
-      timeout: PROBE_TIMEOUT_MS,
+      timeout: probeTimeoutMs(platform),
       maxBuffer: PROBE_OUTPUT_MAX_BYTES,
       shell: needsWindowsShimShell(command, platform),
       stdio: ["pipe", "pipe", "ignore"],
