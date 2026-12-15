@@ -103,7 +103,10 @@ const activeMermaidScratchCounts = new Map<string, number>();
 let mermaidScratchStyle: HTMLStyleElement | null = null;
 
 function formatScratchSelector(elementId: string): string {
-  const escaped = elementId.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  const escaped = elementId
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/[\r\n\f]/g, (ch) => `\\${ch.codePointAt(0)!.toString(16)} `);
   return `body > [id="${escaped}"]`;
 }
 
@@ -143,7 +146,10 @@ async function withOffFlowMermaidRender<T>(id: string, run: () => Promise<T>): P
       const remaining = (activeMermaidScratchCounts.get(scratchId) ?? 1) - 1;
       if (remaining <= 0) {
         activeMermaidScratchCounts.delete(scratchId);
-        document.getElementById(scratchId)?.remove();
+        const scratchEl = document.getElementById(scratchId);
+        if (scratchEl?.parentElement === document.body) {
+          scratchEl.remove();
+        }
       } else {
         activeMermaidScratchCounts.set(scratchId, remaining);
       }

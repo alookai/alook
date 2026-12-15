@@ -386,8 +386,7 @@ describe("universal-story-audit probe", () => {
         <div data-index="1" style="position: absolute; top: 55px; left: 0; width: 100%; height: 60px;">row 1</div>
       </div>
     `
-    const originalFonts = Object.getOwnPropertyDescriptor(Document.prototype, "fonts")
-      ?? Object.getOwnPropertyDescriptor(document, "fonts")
+    const originalOwnFonts = Object.getOwnPropertyDescriptor(document, "fonts")
     const readyGate = Promise.withResolvers<FontFaceSet>()
     Object.defineProperty(document, "fonts", {
       configurable: true,
@@ -409,8 +408,8 @@ describe("universal-story-audit probe", () => {
       const report = await auditPromise
       expect(report.geometry.virtualRowOverlaps).toEqual([])
     } finally {
-      if (originalFonts) {
-        Object.defineProperty(document, "fonts", originalFonts)
+      if (originalOwnFonts) {
+        Object.defineProperty(document, "fonts", originalOwnFonts)
       } else {
         delete (document as unknown as Record<string, unknown>).fonts
       }

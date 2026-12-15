@@ -16,6 +16,31 @@ export const WORKERD_RUNTIME_PROJECTS = new Set([
   "auth-runtime",
   "api-runtime",
 ])
+// Pure static TS-AST / repo-invariant contract tests in `ci-scripts` that import
+// zero covered `src/` or `.mjs` modules. Running them under V8 coverage profiles
+// `node_modules/typescript` across 1,500+ files (8.5x slower, causing 60s shard
+// timeouts) while contributing 0% coverage.
+export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
+  "scripts/ci/contracts/cli-cold-start-contract.test.ts",
+  "scripts/ci/contracts/community-architecture-contract.test.ts",
+  "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
+  "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
+  "scripts/ci/contracts/d1-dynamic-bind-contract.test.ts",
+  "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
+  "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+  "scripts/ci/contracts/file-line-limit-contract.test.ts",
+  "scripts/ci/contracts/filename-convention-contract.test.ts",
+  "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
+  "scripts/ci/contracts/shared-extensionless-import-contract.test.ts",
+  "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
+  "scripts/ci/contracts/web-view-effect-contract.test.ts",
+  "scripts/ci/contracts/worker-cron-contract.test.ts",
+])
+
+export function isNoCoverageCiContractSpec(spec, root = ROOT) {
+  return spec.project.name === "ci-scripts"
+    && NO_COVERAGE_CI_CONTRACT_SPECS.has(relative(root, spec.moduleId).replaceAll("\\", "/"))
+}
 const PROJECT_FILE_WEIGHTS = {
   "web-runtime": 7.5,
   "web-db-runtime": 7.5,
@@ -235,13 +260,14 @@ export async function selectUnitSpecifications(ctx, plan, scope, { ci = false } 
   }
 }
 
-export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = false, coverageProvider = "v8", fsModuleCache, shard = null, blobFile, coverageDir } = {}) {
+export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = false, coverageProvider = "v8", fsModuleCache, shard = null, blobFile, emitBlob = false, coverageDir } = {}) {
   const defaultBlob = shard ? `.vitest-reports/unit-shard-${shard.index}.blob` : ".vitest-reports/unit.blob"
+  const writeBlob = (coverage || emitBlob) && blobFile !== null
   return {
     root: ROOT,
     watch: false,
     project: coverage ? undefined : scope.projects,
-    passWithNoTests: coverage || Boolean(shard),
+    passWithNoTests: coverage || emitBlob || Boolean(shard),
     related: plan.full || scope.smoke.length ? undefined : plan.paths.map((path) => resolve(ROOT, path)),
     ...(fsModuleCache === undefined ? {} : { fsModuleCache }),
     ...(ci ? { silent: "passed-only" } : {}),
@@ -254,8 +280,10 @@ export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = fal
         reportOnFailure: true,
         ...(coverageDir ? { reportsDirectory: resolve(ROOT, coverageDir) } : {}),
       },
-      reporters: [ci ? "minimal" : "default", ...(blobFile === null ? [] : ["blob"])],
-      ...(blobFile === null ? {} : { outputFile: { blob: resolve(ROOT, blobFile || defaultBlob) } }),
+    } : {}),
+    ...(writeBlob ? {
+      reporters: [ci ? "minimal" : "default", "blob"],
+      outputFile: { blob: resolve(ROOT, blobFile || defaultBlob) },
     } : ci ? {
       reporters: ["minimal"],
     } : {}),
@@ -326,22 +354,46 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
     const runtimeSpecs = coverage && primaryProvider === "v8"
       ? activeSpecs.filter((spec) => WORKERD_RUNTIME_PROJECTS.has(spec.project.name))
       : []
-    const primarySpecs = runtimeSpecs.length > 0
-      ? activeSpecs.filter((spec) => !WORKERD_RUNTIME_PROJECTS.has(spec.project.name))
+    const noCoverageSpecs = coverage && primaryProvider === "v8"
+      ? activeSpecs.filter((spec) => isNoCoverageCiContractSpec(spec))
+      : []
+    const primarySpecs = (runtimeSpecs.length > 0 || noCoverageSpecs.length > 0)
+      ? activeSpecs.filter((spec) => !WORKERD_RUNTIME_PROJECTS.has(spec.project.name) && !isNoCoverageCiContractSpec(spec))
       : activeSpecs
 
     const testModules = []
     let unhandledErrors = 0
+    let wroteBlob = false
     const reportDir = resolve(ROOT, coverageDir || "coverage")
     const reportPath = resolve(reportDir, "coverage-final.json")
 
-    if (primarySpecs.length > 0 || (coverage && runtimeSpecs.length === 0)) {
+    if (primarySpecs.length > 0 || (coverage && runtimeSpecs.length === 0 && noCoverageSpecs.length === 0)) {
       const result = await ctx.runTestSpecifications(primarySpecs, true)
       unhandledErrors += result.unhandledErrors.length
       testModules.push(...result.testModules)
+      if (coverage && blobFile !== null) wroteBlob = true
       if (coverage && primaryProvider === "v8" && existsSync(reportPath)) {
         const sanitized = sanitizeV8CoverageReport(JSON.parse(readFileSync(reportPath, "utf8")))
         writeFileSync(reportPath, JSON.stringify(sanitized))
+      }
+    }
+
+    const runSecondaryPass = async (specs, passScope, passOptions) => {
+      await closePrimary()
+      const ids = new Set(specs.map((spec) => JSON.stringify([spec.project.name, spec.moduleId])))
+      const passCtx = await createVitest(buildUnitVitestOptions(plan, passScope, passOptions))
+      try {
+        await passCtx.standalone()
+        const discovered = await passCtx.globTestSpecifications(scope.smoke)
+        const matched = discovered
+          .filter((spec) => ids.has(JSON.stringify([spec.project.name, spec.moduleId])))
+          .sort((left, right) => JSON.stringify([left.project.name, left.moduleId]).localeCompare(JSON.stringify([right.project.name, right.moduleId])))
+        const passResult = await passCtx.runTestSpecifications(matched, true)
+        unhandledErrors += passResult.unhandledErrors.length
+        testModules.push(...passResult.testModules)
+        if ((passOptions.coverage || passOptions.emitBlob) && passOptions.blobFile !== null) wroteBlob = true
+      } finally {
+        await passCtx.close()
       }
     }
 
@@ -349,30 +401,16 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
       const v8Report = primarySpecs.length > 0 && existsSync(reportPath)
         ? JSON.parse(readFileSync(reportPath, "utf8"))
         : null
-      await closePrimary()
-      const runtimeIds = new Set(runtimeSpecs.map((spec) => JSON.stringify([spec.project.name, spec.moduleId])))
       const runtimeCoverageDir = resolve(reportDir, ".workerd-istanbul")
-      const runtimeCtx = await createVitest(buildUnitVitestOptions(plan, scope, {
+      await runSecondaryPass(runtimeSpecs, scope, {
         ci,
         coverage: true,
         coverageProvider: "istanbul",
         fsModuleCache: false,
         shard,
-        blobFile: primarySpecs.length > 0 ? null : blobFile,
+        blobFile: wroteBlob ? null : blobFile,
         coverageDir: runtimeCoverageDir,
-      }))
-      try {
-        await runtimeCtx.standalone()
-        const runtimeDiscovered = await runtimeCtx.globTestSpecifications(scope.smoke)
-        const runtimeMatched = runtimeDiscovered
-          .filter((spec) => runtimeIds.has(JSON.stringify([spec.project.name, spec.moduleId])))
-          .sort((left, right) => JSON.stringify([left.project.name, left.moduleId]).localeCompare(JSON.stringify([right.project.name, right.moduleId])))
-        const runtimeResult = await runtimeCtx.runTestSpecifications(runtimeMatched, true)
-        unhandledErrors += runtimeResult.unhandledErrors.length
-        testModules.push(...runtimeResult.testModules)
-      } finally {
-        await runtimeCtx.close()
-      }
+      })
       const runtimeReportPath = resolve(runtimeCoverageDir, "coverage-final.json")
       const runtimeReport = existsSync(runtimeReportPath)
         ? JSON.parse(readFileSync(runtimeReportPath, "utf8"))
@@ -385,6 +423,16 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
       rmSync(runtimeCoverageDir, { recursive: true, force: true })
     }
 
+    if (noCoverageSpecs.length > 0) {
+      await runSecondaryPass(noCoverageSpecs, { ...scope, projects: ["ci-scripts"] }, {
+        ci,
+        coverage: false,
+        shard,
+        emitBlob: !wroteBlob && blobFile !== null,
+        blobFile: wroteBlob ? null : blobFile,
+      })
+    }
+
     selected.receipt.execution = {
       unhandled_errors: unhandledErrors,
       files: testModules.map((module) => ({
@@ -395,7 +443,7 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
       })),
     }
     if (receiptFile) writeFileSync(receiptFile, JSON.stringify(selected.receipt, null, 2) + "\n")
-    if (coverage && activeSpecs.length === 0 && !existsSync(reportPath)) {
+    if (coverage && primarySpecs.length === 0 && runtimeSpecs.length === 0 && !existsSync(reportPath)) {
       mkdirSync(dirname(reportPath), { recursive: true })
       writeFileSync(reportPath, "{}")
     }
