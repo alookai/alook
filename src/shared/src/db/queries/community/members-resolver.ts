@@ -62,6 +62,12 @@ export type PreloadedChannelScope = {
   parentChannelId: string | null;
   creatorId: string | null;
   botDefaultPermission?: string | null;
+  isPrivate?: boolean;
+  anchorScope?: {
+    isPrivate: boolean;
+    creatorId: string | null;
+    botDefaultPermission: string | null;
+  };
 };
 
 export async function resolveChannelNotificationRecipientUserIds(
@@ -121,13 +127,21 @@ export async function resolveChannelContentRecipientUserIds(
     let anchorBotDefaultPermission: string | null | undefined = preloadedChannel.botDefaultPermission;
     if (preloadedChannel.parentChannelId) {
       anchorId = preloadedChannel.parentChannelId;
-      const anchor = await runQuery(
-        "scope-members",
-        () => getChannelAnchorScope(db, preloadedChannel.parentChannelId!),
-      );
-      isPrivate = anchor?.isPrivate ?? false;
-      anchorCreatorId = anchor?.creatorId ?? null;
-      anchorBotDefaultPermission = anchor?.botDefaultPermission ?? "write";
+      if (preloadedChannel.anchorScope) {
+        isPrivate = preloadedChannel.anchorScope.isPrivate;
+        anchorCreatorId = preloadedChannel.anchorScope.creatorId;
+        anchorBotDefaultPermission = preloadedChannel.anchorScope.botDefaultPermission ?? "write";
+      } else {
+        const anchor = await runQuery(
+          "scope-members",
+          () => getChannelAnchorScope(db, preloadedChannel.parentChannelId!),
+        );
+        isPrivate = anchor?.isPrivate ?? false;
+        anchorCreatorId = anchor?.creatorId ?? null;
+        anchorBotDefaultPermission = anchor?.botDefaultPermission ?? "write";
+      }
+    } else if (preloadedChannel.isPrivate !== undefined) {
+      isPrivate = preloadedChannel.isPrivate;
     } else if (preloadedChannel.categoryId) {
       isPrivate = await runQuery(
         "scope-members",

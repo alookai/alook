@@ -66,7 +66,7 @@ describe("single-SQL community ref target resolution", () => {
       serverRef: "alook#5620",
       channelName: "general",
     });
-    expect(ch).toEqual({ kind: "channel", channelId: "ch_gen" });
+    expect(ch).toEqual({ kind: "channel", channelId: "ch_gen", canonicalRef: "/Alook#5620/general" });
     expect(prepareSpy).toHaveBeenCalledTimes(1);
 
     prepareSpy.mockClear();
@@ -75,7 +75,7 @@ describe("single-SQL community ref target resolution", () => {
       channelName: "general",
       threadRootSeq: 5,
     });
-    expect(th).toEqual({ kind: "channel", channelId: "th_5" });
+    expect(th).toEqual({ kind: "channel", channelId: "th_5", canonicalRef: "/Alook#5620/general/#5" });
     expect(prepareSpy).toHaveBeenCalledTimes(1);
 
     prepareSpy.mockClear();
@@ -88,6 +88,7 @@ describe("single-SQL community ref target resolution", () => {
       kind: "thread_not_found",
       parentChannelId: "ch_gen",
       rootMessageId: "msg_6",
+      canonicalRef: "/Alook#5620/general/#6",
     });
     expect(prepareSpy).toHaveBeenCalledTimes(1);
   });
@@ -141,7 +142,7 @@ describe("single-SQL community ref target resolution", () => {
         serverRef: "Alook#5620",
         channelName: "general",
       }),
-    ).toEqual({ kind: "channel", channelId: "ch_gen" });
+    ).toEqual({ kind: "channel", channelId: "ch_gen", canonicalRef: "/Alook#5620/general" });
 
     // bot_default_permission='none' hides channel from bot until explicit perm_read/poster override
     expect(
@@ -155,7 +156,7 @@ describe("single-SQL community ref target resolution", () => {
         serverRef: "Alook#5620",
         channelName: "humans-only",
       }),
-    ).toEqual({ kind: "channel", channelId: "ch_nobot" });
+    ).toEqual({ kind: "channel", channelId: "ch_nobot", canonicalRef: "/Alook#5620/humans-only" });
 
     sqlite.exec(`
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
@@ -169,7 +170,7 @@ describe("single-SQL community ref target resolution", () => {
         serverRef: "Alook#5620",
         channelName: "humans-only",
       }),
-    ).toEqual({ kind: "channel", channelId: "ch_nobot" });
+    ).toEqual({ kind: "channel", channelId: "ch_nobot", canonicalRef: "/Alook#5620/humans-only" });
   });
 
   it("resolves group DM and group thread in strictly 1 SQL query and rejects non-members", async () => {
@@ -177,7 +178,7 @@ describe("single-SQL community ref target resolution", () => {
 
     expect(
       await resolveGroupRefTargetForMember(db, "human_1", { groupId: "gdm_1" }),
-    ).toEqual({ kind: "channel", channelId: "gdm_1" });
+    ).toEqual({ kind: "channel", channelId: "gdm_1", canonicalRef: "/.group/gdm_1" });
     expect(prepareSpy).toHaveBeenCalledTimes(1);
 
     prepareSpy.mockClear();
@@ -186,7 +187,7 @@ describe("single-SQL community ref target resolution", () => {
         groupId: "gdm_1",
         threadRootSeq: 3,
       }),
-    ).toEqual({ kind: "channel", channelId: "gth_3" });
+    ).toEqual({ kind: "channel", channelId: "gth_3", canonicalRef: "/.group/gdm_1/#3" });
     expect(prepareSpy).toHaveBeenCalledTimes(1);
 
     expect(
@@ -198,6 +199,7 @@ describe("single-SQL community ref target resolution", () => {
       kind: "thread_not_found",
       parentChannelId: "gdm_1",
       rootMessageId: "gmsg_4",
+      canonicalRef: "/.group/gdm_1/#4",
     });
 
     expect(

@@ -1,4 +1,4 @@
-import { buildPiiRedactionsEmbed, CommunityAgentSendRequestSchema, createLogger, PARTICIPANT_SOURCE, WS_EVENTS, type CommunityAgentCursor, type CommunityCliAckResponse } from "@alook/shared"
+import { buildPiiRedactionsEmbed, CommunityAgentSendRequestSchema, createLogger, formatHandle, formatSeq, PARTICIPANT_SOURCE, WS_EVENTS, type CommunityAgentCursor, type CommunityCliAckResponse } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { flattenError } from "zod"
 import { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack"
@@ -27,7 +27,11 @@ export async function handleBotSend(
   deps: ApiMessageSendDeps,
   botUserId: string,
   raw: unknown,
-  options: { requireAlignment?: boolean; localMachineId?: string } = {},
+  options: {
+    requireAlignment?: boolean
+    localMachineId?: string
+    verifiedBotBinding?: { machineId: string; isActive: boolean }
+  } = {},
 ): Promise<Response> {
   const { db, env } = deps
   const requireAlignment = options.requireAlignment !== false
@@ -157,6 +161,8 @@ export async function handleBotSend(
     })
 
   const resolvedChannel = resolved.value.access.channel
+  const resolvedChannelAccess =
+    resolved.value.access.surface === "channel" ? resolved.value.access : undefined
   const prefetchedChannels = resolvedChannel
     ? new Map([
         [
@@ -172,6 +178,36 @@ export async function handleBotSend(
         ],
       ])
     : undefined
+  const prefetchedScopeRefs = resolved.value.canonicalRef
+    ? new Map([[channelId, { ref: resolved.value.canonicalRef, isThread: target.kind === "thread", isDm: target.kind === "dm", isForum: target.kind === "forum" }]])
+    : undefined
+  const buildAgentMessageOpts = (
+    authorProfile?: { name: string; discriminator: string },
+    replyRef?: { key: string; seq: string; sender: string },
+  ) => {
+    const prefetchedUsers = authorProfile
+      ? new Map([[botUserId, { id: botUserId, name: authorProfile.name, discriminator: authorProfile.discriminator }]])
+      : undefined
+    const prefetchedReplyRefs = replyRef ? new Map([[replyRef.key, { seq: replyRef.seq, sender: replyRef.sender }]]) : undefined
+    return prefetchedScopeRefs || prefetchedUsers || prefetchedReplyRefs
+      ? { ...(prefetchedScopeRefs ? { prefetchedScopeRefs } : {}), ...(prefetchedUsers ? { prefetchedUsers } : {}), ...(prefetchedReplyRefs ? { prefetchedReplyRefs } : {}) }
+      : undefined
+  }
+  const fanoutThreadAutoJoin = () => {
+    const event = {
+      type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+      relation: "notify",
+      present: true,
+      serverId: target.kind === "thread" ? target.serverId : null,
+      channelId,
+      userId: botUserId,
+    } as const
+    const work = queries.communityThread
+      .listThreadParticipantUserIds(db, channelId)
+      .then((recipients) => fanOutToUsers(deps, [...new Set(recipients)], event))
+      .catch((err) => log.warn("bot_thread_auto_join_fanout_failed", { botUserId, channelId, err: String(err) }))
+    deps.executionCtx?.waitUntil(work)
+  }
 
   const formatReplayResponse = async (
     replay: NonNullable<Awaited<ReturnType<typeof getCommunityMessageReplay>>>,
@@ -208,6 +244,7 @@ export async function handleBotSend(
         botUserId,
         orderedAttachments,
         prefetchedChannels,
+        buildAgentMessageOpts(),
       ),
       applyPiggybackedAcks(replay.row.seq ?? null, true),
     ])
@@ -227,128 +264,107 @@ export async function handleBotSend(
 
   const scopeTarget = { channelId }
   const isRealDb = typeof (db as unknown as { select?: unknown })?.select === "function"
+  const canBatchPreflight =
+    isRealDb
+    && typeof (db as unknown as { $client?: { batch?: unknown } })?.$client?.batch === "function"
+    && typeof queries.communityBatchReads?.batchBotSendPreflight === "function"
   let latestSeq: number | undefined
   let seen = 0
   let prefetchedReplyTarget:
-    | Awaited<ReturnType<typeof queries.communityMessage.getMessageByChannelAndSeq>>
+    | (NonNullable<Awaited<ReturnType<typeof queries.communityMessage.getMessageByChannelAndSeq>>> & {
+        authorName?: string | null
+        authorDiscriminator?: string | null
+      })
+    | null
     | undefined
   let hasPrefetchedReplyTarget = false
 
+  let currentLatestSeq: number | undefined
+  let readState: { lastReadSeq: number } | null = null
+
   if (isRealDb) {
     const shouldPrefetchReply = body.replyToSeq !== undefined && target.kind !== "forum"
-    const [initialReplay, currentLatestSeq, readState, replyTargetRow] = await Promise.all([
-      getCommunityMessageReplay({
-        db,
-        authorId: botUserId,
-        channelId,
-        clientNonce: body.nonce,
-      }),
-      requireAlignment
-        ? withD1Retry(() => queries.communityAgentInbox.getLatestSeqForScope(db, channelId), {
-            route: "community/messages:latest-seq",
-          })
-        : Promise.resolve(undefined),
-      requireAlignment
-        ? withD1Retry(
-            () => queries.communityReadState.getReadState(db, { userId: botUserId, ...scopeTarget }),
-            { route: "community/messages:read-state" },
-          )
-        : Promise.resolve(null),
-      shouldPrefetchReply
-        ? withD1Retry(
-            () =>
-              queries.communityMessage.getMessageByChannelAndSeq(db, scopeTarget, body.replyToSeq!),
-            { route: "community/messages:reply-lookup" },
-          )
-        : Promise.resolve(undefined),
-    ])
+    let initialReplay: Awaited<ReturnType<typeof getCommunityMessageReplay>> = null
+    let replyTargetRow: typeof prefetchedReplyTarget
+
+    if (canBatchPreflight) {
+      const preflight = await withD1Retry(
+        () =>
+          queries.communityBatchReads.batchBotSendPreflight(db, {
+            authorId: botUserId,
+            channelId,
+            clientNonce: body.nonce,
+            requireAlignment,
+            replyToSeq: shouldPrefetchReply ? body.replyToSeq : undefined,
+          }),
+        { route: "community/messages:bot-preflight" },
+      )
+      currentLatestSeq = preflight.latestSeq
+      readState = preflight.readState
+      replyTargetRow = preflight.replyTarget
+      if (preflight.replayRow && preflight.replayRow.channelId === channelId) {
+        const storedAtts = await queries.communityAttachment.listByMessageIds(db, [preflight.replayRow.id])
+        initialReplay = {
+          ok: true,
+          row: preflight.replayRow,
+          attachments: storedAtts.map((a) => ({ id: a.id, filename: a.filename, url: "", contentType: a.contentType, size: a.size, width: a.width, height: a.height })),
+          deduped: true,
+        }
+      }
+    } else {
+      ;[initialReplay, currentLatestSeq, readState, replyTargetRow] = await Promise.all([
+        getCommunityMessageReplay({
+          db,
+          authorId: botUserId,
+          channelId,
+          clientNonce: body.nonce,
+        }),
+        requireAlignment
+          ? withD1Retry(() => queries.communityAgentInbox.getLatestSeqForScope(db, channelId), {
+              route: "community/messages:latest-seq",
+            })
+          : Promise.resolve(undefined),
+        requireAlignment
+          ? withD1Retry(
+              () => queries.communityReadState.getReadState(db, { userId: botUserId, ...scopeTarget }),
+              { route: "community/messages:read-state" },
+            )
+          : Promise.resolve(null),
+        shouldPrefetchReply
+          ? withD1Retry(
+              () =>
+                queries.communityMessage.getMessageByChannelAndSeq(db, scopeTarget, body.replyToSeq!),
+              { route: "community/messages:reply-lookup" },
+            )
+          : Promise.resolve(undefined),
+      ])
+    }
     if (initialReplay) return formatReplayResponse(initialReplay)
     if (shouldPrefetchReply) {
       prefetchedReplyTarget = replyTargetRow
       hasPrefetchedReplyTarget = true
     }
-
-    if (target.kind === "thread") {
-      const created = await withD1Retry(
-        () =>
-          queries.communityThread.addThreadParticipant(db, {
-            threadChannelId: channelId,
-            userId: botUserId,
-            source: PARTICIPANT_SOURCE.ADDED,
-          }),
-        { route: "community/messages:thread-auto-join" },
-      )
-      if (created) {
-        const event = {
-          type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
-          relation: "notify",
-          present: true,
-          serverId: target.serverId,
-          channelId,
-          userId: botUserId,
-        } as const
-        const recipients = await queries.communityThread.listThreadParticipantUserIds(db, channelId)
-        void fanOutToUsers(deps, [...new Set(recipients)], event)
-      }
-    }
-
-    if (requireAlignment && currentLatestSeq !== undefined) {
-      latestSeq = currentLatestSeq
-      seen = Math.max(readState?.lastReadSeq ?? 0, body.seenUpToSeq ?? 0, targetAckSeq)
-      const hasUnread =
-        latestSeq > seen
-          ? await withD1Retry(
-              () =>
-                queries.communityAgentInbox.hasDeliverableUnreadForAgentScope(
-                  db,
-                  botUserId,
-                  channelId,
-                  seen,
-                ),
-              { route: "community/messages:has-unread" },
-            )
-          : false
-      if (hasUnread) {
-        const replay = await replayResponse()
-        if (replay) return replay
-        return Response.json({
-          state: "blocked",
-          reason: "unaligned",
-          unreadCount: Math.max(0, latestSeq - seen),
-          latestSeq,
-        })
-      }
-    }
   } else {
     const replay = await replayResponse()
     if (replay) return replay
+  }
 
-    if (target.kind === "thread") {
-      const created = await withD1Retry(
-        () =>
-          queries.communityThread.addThreadParticipant(db, {
-            threadChannelId: channelId,
-            userId: botUserId,
-            source: PARTICIPANT_SOURCE.ADDED,
-          }),
-        { route: "community/messages:thread-auto-join" },
-      )
-      if (created) {
-        const event = {
-          type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
-          relation: "notify",
-          present: true,
-          serverId: target.serverId,
-          channelId,
+  if (target.kind === "thread") {
+    const created = await withD1Retry(
+      () =>
+        queries.communityThread.addThreadParticipant(db, {
+          threadChannelId: channelId,
           userId: botUserId,
-        } as const
-        const recipients = await queries.communityThread.listThreadParticipantUserIds(db, channelId)
-        void fanOutToUsers(deps, [...new Set(recipients)], event)
-      }
-    }
+          source: PARTICIPANT_SOURCE.ADDED,
+        }),
+      { route: "community/messages:thread-auto-join" },
+    )
+    if (created) fanoutThreadAutoJoin()
+  }
 
-    if (requireAlignment) {
-      const [currentLatestSeq, readState] = await Promise.all([
+  if (requireAlignment) {
+    if (!isRealDb) {
+      ;[currentLatestSeq, readState] = await Promise.all([
         withD1Retry(() => queries.communityAgentInbox.getLatestSeqForScope(db, channelId), {
           route: "community/messages:latest-seq",
         }),
@@ -357,6 +373,8 @@ export async function handleBotSend(
           { route: "community/messages:read-state" },
         ),
       ])
+    }
+    if (currentLatestSeq !== undefined) {
       latestSeq = currentLatestSeq
       seen = Math.max(readState?.lastReadSeq ?? 0, body.seenUpToSeq ?? 0, targetAckSeq)
       const hasUnread =
@@ -425,6 +443,9 @@ export async function handleBotSend(
       }
       return Response.json({ error: created.error }, { status: created.status })
     }
+    const forumAgentMsgOpts = buildAgentMessageOpts(
+      created.deduped ? undefined : created.authorResourceProfile,
+    )
     const [message, localWakes, piggybackAck] = await Promise.all([
       queries.communityAgentInbox.toAgentMessage(
         db,
@@ -432,10 +453,17 @@ export async function handleBotSend(
         botUserId,
         undefined,
         prefetchedChannels,
+        forumAgentMsgOpts,
       ),
       created.deduped
         ? Promise.resolve(undefined)
-        : resolveBotLocalWakes(db, botUserId, created.message.id, options.localMachineId),
+        : resolveBotLocalWakes(
+            db,
+            botUserId,
+            created.message.id,
+            options.localMachineId,
+            options.verifiedBotBinding,
+          ),
       applyPiggybackedAcks(created.message.seq ?? null, created.deduped === true),
     ])
     return botSentResponse(message, {
@@ -479,6 +507,15 @@ export async function handleBotSend(
     body: { content: effectiveContent, replyToId },
     source: "cli",
     ...(resolvedChannel ? { resolvedChannel } : {}),
+    ...(resolvedChannelAccess?.isPrivate !== undefined
+      ? { resolvedChannelIsPrivate: resolvedChannelAccess.isPrivate }
+      : {}),
+    ...(resolvedChannelAccess?.parentChannel !== undefined
+      ? { resolvedParentChannel: resolvedChannelAccess.parentChannel }
+      : {}),
+    ...(target.kind !== "dm" && resolved.value.canonicalRef
+      ? { resolvedChannelRef: resolved.value.canonicalRef }
+      : {}),
     ...(latestSeq !== undefined ? { expectedSeq: latestSeq } : {}),
     attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
     clientNonce: body.nonce,
@@ -516,6 +553,24 @@ export async function handleBotSend(
     contentType: a.contentType,
     size: a.size,
   }))
+  const prefetchedReplyRef =
+    replyToId
+    && prefetchedReplyTarget
+    && prefetchedReplyTarget.id === replyToId
+    && !prefetchedReplyTarget.deletedAt
+    && prefetchedReplyTarget.seq > 0
+    && typeof prefetchedReplyTarget.authorName === "string"
+    && typeof prefetchedReplyTarget.authorDiscriminator === "string"
+      ? {
+          key: `${channelId}\u0000${replyToId}`,
+          seq: formatSeq(prefetchedReplyTarget.seq),
+          sender: `@${formatHandle(prefetchedReplyTarget.authorName, prefetchedReplyTarget.authorDiscriminator)}`,
+        }
+      : undefined
+  const agentMsgOpts = buildAgentMessageOpts(
+    result.deduped ? undefined : result.authorResourceProfile,
+    prefetchedReplyRef,
+  )
   const [message, localWakes, piggybackAck] = await Promise.all([
     queries.communityAgentInbox.toAgentMessage(
       db,
@@ -523,10 +578,17 @@ export async function handleBotSend(
       botUserId,
       orderedAttachments,
       prefetchedChannels,
+      agentMsgOpts,
     ),
     result.deduped
       ? Promise.resolve(undefined)
-      : resolveBotLocalWakes(db, botUserId, result.row.id, options.localMachineId),
+      : resolveBotLocalWakes(
+          db,
+          botUserId,
+          result.row.id,
+          options.localMachineId,
+          options.verifiedBotBinding,
+        ),
     applyPiggybackedAcks(result.row.seq ?? null, result.deduped === true),
   ])
   return botSentResponse(message, { deduped: result.deduped, localWakes, piggybackAck })

@@ -281,6 +281,9 @@ function createCommittedMessageDispatchHandle(
   const sharedChannelRefPromise = corePromise.then(
     (core): Promise<SharedChannelRefOutcome | null> | null => {
       if (core.channel.type === "dm" || core.notificationUserIds.length === 0) return null
+      if (committed?.channelRef) {
+        return Promise.resolve({ ok: true, ref: committed.channelRef })
+      }
       return withD1Retry(
         () =>
           queries.communityAgentInbox.resolveUnreadNoticeChannel(db, {

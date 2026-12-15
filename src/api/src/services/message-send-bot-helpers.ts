@@ -207,10 +207,11 @@ export async function resolveBotLocalWakes(
   botUserId: string,
   messageId: string,
   localMachineId?: string,
+  verifiedBotBinding?: { machineId: string; isActive: boolean },
 ): Promise<AgentWakeCommand[] | undefined> {
   if (!localMachineId) return undefined
   try {
-    const binding = await queries.communityBot.getBotBinding(db, botUserId)
+    const binding = verifiedBotBinding ?? (await queries.communityBot.getBotBinding(db, botUserId))
     if (!binding || !binding.isActive || binding.machineId !== localMachineId) return undefined
     const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId)
     return wakes.length > 0 ? wakes : undefined

@@ -17,12 +17,17 @@ import {
 import { user } from "../../schema";
 import { nanoid } from "nanoid";
 import type { Database } from "../..";
+import type { CommunityMessagePosition } from "../../../community/resources";
 import {
-  CommunityResourceProfileSchema,
-  canonicalCommunityUserImage,
-  type CommunityMessagePosition,
-  type CommunityResourceProfile,
-} from "../../../community/resources";
+  isMessageAttachmentConflict,
+  isMessageSeqConflict,
+  parseInsertedAuthorProfile,
+  parseUpdatedChannelMetrics,
+  type AuthorProfileQueryRow,
+  type InsertedMessageAuthorProfile,
+} from "./message-insert-helpers";
+
+export { isMessageAttachmentConflict, type InsertedMessageAuthorProfile };
 import { DECISION_CARD_MESSAGE_TYPE } from "../../../community/decision-card";
 import { attachmentReadableSql } from "./attachment";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "../../../constants/community";
@@ -42,38 +47,6 @@ export async function getIssuedSeq(db: Database, channelId: string): Promise<num
     .from(communityMessageSeq)
     .where(eq(communityMessageSeq.channelId, channelId));
   return rows[0]?.nextSeq ?? 0;
-}
-
-function errorChainMessages(error: unknown): string[] {
-  const messages: string[] = [];
-  const visited = new Set<unknown>();
-  let current = error;
-  while (current && !visited.has(current)) {
-    visited.add(current);
-    if (current instanceof Error) {
-      messages.push(current.message);
-      current = current.cause;
-      continue;
-    }
-    messages.push(String(current));
-    break;
-  }
-  return messages;
-}
-
-function isMessageSeqConflict(error: unknown): boolean {
-  return errorChainMessages(error).some((message) =>
-    /not null constraint failed: community_message_seq.next_seq/i.test(message) ||
-    (/unique constraint failed/i.test(message) &&
-      ((message.includes("community_message.channel_id") && message.includes("community_message.seq")) ||
-        message.includes("uq_community_message_channel_seq")))
-  );
-}
-
-export function isMessageAttachmentConflict(error: unknown): boolean {
-  return errorChainMessages(error).some((message) =>
-    /not null constraint failed: community_message.content/i.test(message)
-  );
 }
 
 const DEFAULT_LIMIT = 50;
@@ -165,14 +138,6 @@ export type CreateMessageData = {
   skipAuthorWatermark?: boolean;
 };
 
-export type InsertedMessageAuthorProfile = {
-  name: string;
-  email: string;
-  image: string | null;
-  avatarVersion: number;
-  resourceProfile: CommunityResourceProfile;
-};
-
 export async function createMessage(
   db: Database,
   data: CreateMessageData & { expectedSeq?: undefined; initialSeq?: number }
@@ -257,13 +222,20 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
     })
     .returning();
 
-  const scopeUpdate = db
+  const scopeUpdateBase = db
     .update(communityChannel)
     .set({
       lastMessageAt: now,
       messageCount: sql`${communityChannel.messageCount} + 1`,
     })
     .where(eq(communityChannel.id, data.channelId));
+  const scopeUpdate =
+    typeof (scopeUpdateBase as { returning?: unknown }).returning === "function"
+      ? scopeUpdateBase.returning({
+          messageCount: communityChannel.messageCount,
+          lastMessageAt: communityChannel.lastMessageAt,
+        })
+      : scopeUpdateBase;
 
   type InsertedMessage = Awaited<typeof insertMsg>[number];
   const buildAuthorWatermark = () => {
@@ -486,33 +458,6 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
         .where(eq(user.id, data.authorId))
         .limit(1)
     : null;
-  type AuthorProfileRow = NonNullable<Awaited<NonNullable<typeof selectAuthorProfile>>>[number];
-  const parseAuthorProfile = (rows: AuthorProfileRow[] | undefined): InsertedMessageAuthorProfile | undefined => {
-    const author = rows?.[0];
-    if (!author || typeof author.id !== "string" || typeof author.name !== "string") return undefined;
-    return {
-      name: author.name,
-      email: author.email,
-      image: author.image,
-      avatarVersion: author.avatarVersion,
-      resourceProfile: CommunityResourceProfileSchema.parse({
-        id: author.id,
-        name: author.name,
-        discriminator: author.discriminator,
-        ...(author.profileUserId !== null
-          ? {
-              aboutMe: author.aboutMe,
-              bannerColor: author.bannerColor,
-              statusEmoji: author.statusEmoji,
-              statusText: author.statusText,
-            }
-          : {}),
-        avatar: canonicalCommunityUserImage(author.id, author.image, author.avatarVersion),
-        avatarVersion: author.avatarVersion,
-        ...(author.isBot ? { kind: "bot" as const, ownerUserId: author.ownerUserId ?? null } : {}),
-      }),
-    };
-  };
   const humanRevision = authorIsHuman && !data.skipAuthorWatermark
     ? db
         .insert(communityReadStateRevision)
@@ -551,21 +496,23 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
   const createdThread = data.forumThread ? { id: data.forumThread.id, name: data.forumThread.name, createdAt: now } : undefined;
   if (!humanRevision) {
     const results = (await db.batch(baseStatements as any)) as any[];
+    const updatedChannelMetrics = parseUpdatedChannelMetrics(results[2]);
     const authorProfile = authorProfileIndex >= 0
-      ? parseAuthorProfile(results[authorProfileIndex] as AuthorProfileRow[] | undefined)
+      ? parseInsertedAuthorProfile(results[authorProfileIndex] as AuthorProfileQueryRow[] | undefined)
       : undefined;
-    return { ...(results[1] as InsertedMessage[])[0]!, ...(authorProfile ? { authorProfile } : {}), joinedParticipantUserIds: joinedParticipants(results), createdThread };
+    return { ...(results[1] as InsertedMessage[])[0]!, ...(authorProfile ? { authorProfile } : {}), ...(updatedChannelMetrics ? { updatedChannelMetrics } : {}), joinedParticipantUserIds: joinedParticipants(results), createdThread };
   }
 
   const results = (await db.batch(baseStatements as any)) as any[];
   const msg = (results[1] as InsertedMessage[])[0]!;
+  const updatedChannelMetrics = parseUpdatedChannelMetrics(results[2]);
   const authorProfile = authorProfileIndex >= 0
-    ? parseAuthorProfile(results[authorProfileIndex] as AuthorProfileRow[] | undefined)
+    ? parseInsertedAuthorProfile(results[authorProfileIndex] as AuthorProfileQueryRow[] | undefined)
     : undefined;
   const revisionRows = results[humanRevisionIndex] as Array<{ revision: number }> | undefined;
   const revision = revisionRows?.[0]?.revision;
   if (revision === undefined) throw new Error("human author read-state revision missing");
-  return { ...msg, readStateRevision: revision, ...(authorProfile ? { authorProfile } : {}), joinedParticipantUserIds: joinedParticipants(results), createdThread };
+  return { ...msg, readStateRevision: revision, ...(authorProfile ? { authorProfile } : {}), ...(updatedChannelMetrics ? { updatedChannelMetrics } : {}), joinedParticipantUserIds: joinedParticipants(results), createdThread };
 }
 
 const messageProjection = {

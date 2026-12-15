@@ -3,11 +3,12 @@ import { readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, LOCAL_MACHINE_ID_HEADER, WS_EVENTS } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
 import { prepareNativeD1BatchStatement } from "../../shared/test/helpers/native-batch-prepare"
 import { app } from "./app"
 import { hashBotWebhookToken } from "./services/bot-webhook-crypto"
+import { requireMessageSurfaceAccess } from "./services/permissions"
 import type { ApiEnv } from "./types"
 
 const TEST_SECRET = "wave3-budget-gate-secret-364"
@@ -16,6 +17,7 @@ const MIGRATIONS_DIR = resolve(import.meta.dirname, "../../web/migrations")
 interface Wave3Counters {
   d1Waves: number
   d1Rpcs: number
+  d1Batches: number
   d1Queries: number
   maxParallelD1Burst: number
   sqlLog: string[]
@@ -25,6 +27,7 @@ function createBudgetedD1(sqlite: DatabaseSync) {
   const counters: Wave3Counters = {
     d1Waves: 0,
     d1Rpcs: 0,
+    d1Batches: 0,
     d1Queries: 0,
     maxParallelD1Burst: 0,
     sqlLog: [],
@@ -112,6 +115,7 @@ function createBudgetedD1(sqlite: DatabaseSync) {
       return stmt
     },
     async batch(stmts: Array<{ _execBatchSync: () => unknown }>) {
+      counters.d1Batches += 1
       return enterRpc(() => stmts.map((s) => s._execBatchSync()))
     },
     async exec(sqlText: string) {
@@ -127,6 +131,7 @@ function createBudgetedD1(sqlite: DatabaseSync) {
   const reset = () => {
     counters.d1Waves = 0
     counters.d1Rpcs = 0
+    counters.d1Batches = 0
     counters.d1Queries = 0
     counters.maxParallelD1Burst = 0
     counters.sqlLog.length = 0
@@ -168,6 +173,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   let wsDoCalls: string[] = []
   let wsDoPayloads: Array<{ url: string; body: string }> = []
   let wsDoCompleted = 0
+  let queueBatches: unknown[][] = []
 
   const nowMs = Date.now()
   const nowIso = new Date(nowMs).toISOString()
@@ -196,6 +202,12 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       await slowDoGate.promise
     }
     wsDoCompleted += 1
+    if (url.includes("/broadcast/community/message-delivery")) {
+      return new Response(JSON.stringify({ failedUserIds: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    }
     return new Response(
       JSON.stringify({ delivered: true, attempted: 1, sent: 1, allowed: true, remaining: 99, resetAt: Date.now() + 60_000 }),
       { status: 200, headers: { "content-type": "application/json" } },
@@ -532,6 +544,12 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       WS_DO_WORKER: {
         fetch: vi.fn(defaultWsDoFetch),
       },
+      TASK_QUEUE: {
+        sendBatch: vi.fn(async (batch: Array<{ body: unknown }>) => {
+          if (slowDoGate) await slowDoGate.promise
+          queueBatches.push(batch.map((item) => item.body))
+        }),
+      },
     } as unknown as ApiEnv
   })
 
@@ -549,6 +567,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     wsDoCalls = []
     wsDoPayloads = []
     wsDoCompleted = 0
+    queueBatches = []
     waitUntilPromises.length = 0
     waitUntilMock.mockClear()
     ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(defaultWsDoFetch)
@@ -799,8 +818,66 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
   })
 
-  it("3C: POST /channels/resolve/messages (bot reply) batches preflight and skips post-write channel re-read", async () => {
-    const res = await callApi("/api/community/channels/resolve/messages", {
+  const isStandaloneSelectFrom = (sql: string, table: string) =>
+    new RegExp(`^select\\s+[\\w\\s,".\\*]+\\s+from\\s+"${table}"`, "i").test(sql.trim())
+
+  it("3C: POST /channels/resolve/messages (bot reply) batches preflight, skips post-write re-reads, and defers fanout to waitUntil", async () => {
+    sqlite
+      .prepare(
+        `INSERT INTO community_push_device (id, user_id, installation_id, platform, provider_environment, provider_token_encrypted, provider_token_hash, last_seen_at, created_at, updated_at)
+         VALUES ('cpd-alice-1', 'u-alice', 'inst-alice-1', 'ios', 'production', 'enc-tok', ?, ?, ?, ?)`,
+      )
+      .run("a".repeat(64), oldIso, oldIso, oldIso)
+    slowDoGate = createDeferred()
+    try {
+      const res = await callApi("/api/community/channels/resolve/messages", {
+        method: "POST",
+        headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          channel: "/studio#0042/general",
+          content: { text: "Wave 3 bot reply" },
+          replyToSeq: 1,
+          seenUpToSeq: 4,
+          ackCursors: [{ channel: "/studio#0042/general", seq: 4 }],
+          nonce: "w3-bot-reply-nonce-1",
+        }),
+      })
+      expect(res.status).toBe(200)
+      expect(wsDoCompleted).toBe(0)
+      expect(queueBatches).toHaveLength(0)
+      expect(waitUntilMock).toHaveBeenCalled()
+      const syncWaves = budgeted.counters.d1Waves
+      const syncRpcs = budgeted.counters.d1Rpcs
+      const syncBatches = budgeted.counters.d1Batches
+      const body = (await res.json()) as {
+        state: string
+        deduped?: boolean
+        ackApplied?: Array<{ channel: string; seq: number }>
+        message: { channel: string; sender: string; content: { replyTo?: { seq: string; sender: string } } }
+      }
+      expect(body.state).toBe("sent")
+      expect(body.message.channel).toBe("/studio#0042/general")
+      expect(body.message.sender).toBe("@mainbot#2001")
+      expect(body.message.content.replyTo).toEqual({ seq: "#1", sender: "@alice#1001" })
+      expect(body.ackApplied).toEqual([expect.objectContaining({ channel: "/studio#0042/general", seq: 4 })])
+      expect(syncBatches).toBeGreaterThanOrEqual(2)
+      expect(syncWaves).toBeLessThanOrEqual(9)
+      expect(syncRpcs).toBeLessThanOrEqual(11)
+      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+      expect(budgeted.counters.sqlLog.filter((s) => isStandaloneSelectFrom(s, "community_server"))).toHaveLength(1)
+      expect(budgeted.counters.sqlLog.some((s) => isStandaloneSelectFrom(s, "community_mention"))).toBe(false)
+      expect(budgeted.counters.sqlLog.some((s) => isStandaloneSelectFrom(s, "community_category"))).toBe(false)
+    } finally {
+      slowDoGate?.resolve()
+      slowDoGate = null
+      await flushWaitUntil()
+      sqlite.prepare(`DELETE FROM community_push_device WHERE id = 'cpd-alice-1'`).run()
+    }
+    expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
+    expect(wsDoCalls.some((u) => u.includes("/broadcast/community/message-delivery"))).toBe(true)
+    expect(queueBatches.flat().some((task) => (task as { kind?: string }).kind === "mobile-push")).toBe(true)
+
+    const replayRes = await callApi("/api/community/channels/resolve/messages", {
       method: "POST",
       headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
       body: JSON.stringify({
@@ -811,14 +888,551 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         nonce: "w3-bot-reply-nonce-1",
       }),
     })
-    expect(res.status).toBe(200)
-    const body = (await res.json()) as { state: string; message: { channel: string; content: { replyTo?: { seq: string } } } }
-    expect(body.state).toBe("sent")
-    expect(body.message.channel).toBe("/studio#0042/general")
-    expect(body.message.content.replyTo?.seq).toBe("#1")
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(12)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
-    await flushWaitUntil()
+    expect(replayRes.status).toBe(200)
+    const replayBody = (await replayRes.json()) as { state: string; deduped?: boolean }
+    expect(replayBody.state).toBe("sent")
+    expect(replayBody.deduped).toBe(true)
+  })
+
+  it("3C: POST /channels/resolve/messages with localMachineId + mention returns localWakes synchronously and defers WS/wake fanout", async () => {
+    sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at)
+         VALUES ('b-peer', 'mach-1', 'claude', 1, ?)`,
+      )
+      .run(oldIso)
+    const latestSeq = (
+      sqlite.prepare(`SELECT COALESCE(next_seq, 0) AS s FROM community_message_seq WHERE channel_id = 'ch-gen'`).get() as { s: number }
+    ).s
+    slowDoGate = createDeferred()
+
+    try {
+      const res = await callApi("/api/community/channels/resolve/messages", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${botBearer}`,
+          "content-type": "application/json",
+          [LOCAL_MACHINE_ID_HEADER]: "mach-1",
+        },
+        body: JSON.stringify({
+          channel: "/studio#0042/general",
+          content: { text: "Hey @peerbot#2002 please check" },
+          seenUpToSeq: latestSeq,
+          nonce: "w3-bot-local-wake-1",
+        }),
+      })
+      expect(res.status).toBe(200)
+      expect(wsDoCompleted).toBe(0)
+      const body = (await res.json()) as {
+        state: string
+        localWakes?: Array<{ type: string; agentId: string }>
+      }
+      expect(body.state).toBe("sent")
+      expect(body.localWakes?.some((w) => w.type === "agent:wake" && w.agentId === "b-peer")).toBe(true)
+      expect(budgeted.counters.d1Batches).toBeGreaterThanOrEqual(2)
+      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(12)
+      expect(budgeted.counters.sqlLog.some((s) => isStandaloneSelectFrom(s, "community_mention"))).toBe(false)
+      expect(budgeted.counters.sqlLog.some((s) => isStandaloneSelectFrom(s, "community_category"))).toBe(false)
+      expect(budgeted.counters.sqlLog.filter((s) => isStandaloneSelectFrom(s, "community_server"))).toHaveLength(1)
+    } finally {
+      slowDoGate?.resolve()
+      slowDoGate = null
+      await flushWaitUntil()
+      sqlite.prepare(`DELETE FROM community_bot_binding WHERE user_id = 'b-peer'`).run()
+    }
+    expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
+  })
+
+  it("3C: POST /channels/resolve/messages thread reply defers auto-join CHANNEL_MEMBERSHIP_CHANGE & dispatch fanout to waitUntil and preserves private-category visibility", async () => {
+    slowDoGate = createDeferred()
+    try {
+      const res = await callApi("/api/community/channels/resolve/messages", {
+        method: "POST",
+        headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          channel: "/studio#0042/general/#1",
+          content: { text: "Wave 3 thread reply" },
+          seenUpToSeq: 1,
+          nonce: "w3-bot-thread-1",
+        }),
+      })
+      expect(res.status).toBe(200)
+      expect(wsDoCompleted).toBe(0)
+      expect(waitUntilMock).toHaveBeenCalled()
+      const body = (await res.json()) as { state: string; message: { channel: string } }
+      expect(body.state).toBe("sent")
+      expect(body.message.channel).toBe("/studio#0042/general/#1")
+      expect(budgeted.counters.d1Batches).toBeGreaterThanOrEqual(2)
+      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(10)
+    } finally {
+      slowDoGate?.resolve()
+      slowDoGate = null
+      await flushWaitUntil()
+    }
+    expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
+    const membershipEvents = wsDoPayloads
+      .filter((p) => p.body.includes(WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE))
+      .map((p) => JSON.parse(p.body) as { message?: Record<string, unknown>; event?: Record<string, unknown>; type?: string })
+    expect(membershipEvents.length).toBeGreaterThanOrEqual(1)
+    expect(
+      membershipEvents.some((payload) => {
+        const evt = (payload.message ?? payload.event ?? payload) as Record<string, unknown>
+        return (
+          evt.type === WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE
+          && evt.relation === "notify"
+          && evt.present === true
+          && evt.serverId === "srv-1"
+          && evt.channelId === "ch-thread-1"
+          && evt.userId === "b-main"
+        )
+      }),
+    ).toBe(true)
+
+    // Private-category channel + thread visibility: u-alice & b-main have access on ch-priv,
+    // while server member u-bob does NOT — verify mention + delivery never leak to u-bob,
+    // and group DM side threads report isPrivate: true.
+    sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+         VALUES ('cm-priv-bmain', 'ch-priv', 'b-main', 'access', 'added', ?, 0)`,
+      )
+      .run(oldIso)
+    sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO community_message (id, channel_id, author_id, content, type, mention_type, reply_to_id, embeds, created_at, seq)
+         VALUES ('msg-priv-1', 'ch-priv', 'u-alice', 'Secret opener', 'default', NULL, NULL, NULL, ?, 1)`,
+      )
+      .run(oldIso)
+    sqlite.prepare(`INSERT OR REPLACE INTO community_message_seq (channel_id, next_seq) VALUES ('ch-priv', 1)`).run()
+    sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at, posting_policy, bot_default_permission)
+         VALUES ('ch-priv-thread', 'srv-1', 'cat-priv', 'priv-thread', 'thread', '', 0, 'ch-priv', 'u-alice', 1, 0, 'msg-priv-1', ?, ?, 'everyone', 'write')`,
+      )
+      .run(oldIso, oldIso)
+    sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO community_message (id, channel_id, author_id, content, type, mention_type, reply_to_id, embeds, created_at, seq)
+         VALUES ('msg-priv-t1', 'ch-priv-thread', 'u-alice', 'Inside secret thread', 'default', NULL, NULL, NULL, ?, 1)`,
+      )
+      .run(oldIso)
+    sqlite.prepare(`INSERT OR REPLACE INTO community_message_seq (channel_id, next_seq) VALUES ('ch-priv-thread', 1)`).run()
+
+    try {
+      budgeted.reset()
+      wsDoCalls = []
+      wsDoPayloads = []
+      wsDoCompleted = 0
+      waitUntilPromises.length = 0
+      const privRes = await callApi("/api/community/channels/resolve/messages", {
+        method: "POST",
+        headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          channel: "/studio#0042/secret",
+          content: { text: "Private ping @alice#1001 and @bob#1002" },
+          seenUpToSeq: 1,
+          nonce: "w3-priv-channel-vis-1",
+        }),
+      })
+      expect(privRes.status).toBe(200)
+      const privSyncSql = [...budgeted.counters.sqlLog]
+      await flushWaitUntil()
+
+      expect(privSyncSql.some((s) => isStandaloneSelectFrom(s, "community_category"))).toBe(false)
+      const privMentions = sqlite
+        .prepare(
+          `SELECT m.user_id FROM community_mention m
+           INNER JOIN community_message msg ON msg.id = m.message_id
+           WHERE msg.client_nonce = 'w3-priv-channel-vis-1'`,
+        )
+        .all() as Array<{ user_id: string }>
+      expect(privMentions.map((r) => r.user_id)).toEqual(["u-alice"])
+
+      const privDeliveryPayloads = wsDoPayloads
+        .filter((p) => p.url.includes("/broadcast/community/message-delivery"))
+        .map(
+          (p) =>
+            JSON.parse(p.body) as {
+              contentUserIds?: string[]
+              mentionUserIds?: string[]
+              unreadMentionUserIds?: string[]
+            },
+        )
+      const privRecipients = privDeliveryPayloads.flatMap((p) => [
+        ...(p.contentUserIds ?? []),
+        ...(p.mentionUserIds ?? []),
+        ...(p.unreadMentionUserIds ?? []),
+      ])
+      expect(privRecipients).toContain("u-alice")
+      expect(privRecipients).not.toContain("u-bob")
+
+      // Private-category thread reply: auto-join CHANNEL_MEMBERSHIP_CHANGE + private delivery boundary.
+      wsDoPayloads = []
+      waitUntilPromises.length = 0
+      const privThreadRes = await callApi("/api/community/channels/resolve/messages", {
+        method: "POST",
+        headers: { authorization: `Bearer ${botBearer}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          channel: "/studio#0042/secret/#1",
+          content: { text: "Secret thread reply @alice#1001 @bob#1002" },
+          seenUpToSeq: 1,
+          nonce: "w3-priv-thread-vis-1",
+        }),
+      })
+      expect(privThreadRes.status).toBe(200)
+      await flushWaitUntil()
+
+      const privThreadDeliveryRecipients = wsDoPayloads
+        .filter((p) => p.url.includes("/broadcast/community/message-delivery"))
+        .map(
+          (p) =>
+            JSON.parse(p.body) as {
+              contentUserIds?: string[]
+              mentionUserIds?: string[]
+              unreadMentionUserIds?: string[]
+            },
+        )
+        .flatMap((p) => [
+          ...(p.contentUserIds ?? []),
+          ...(p.mentionUserIds ?? []),
+          ...(p.unreadMentionUserIds ?? []),
+        ])
+      expect(privThreadDeliveryRecipients).toContain("u-alice")
+      expect(privThreadDeliveryRecipients).not.toContain("u-bob")
+      expect(
+        wsDoPayloads.some(
+          (p) => p.body.includes(WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE) && p.body.includes("ch-priv-thread"),
+        ),
+      ).toBe(true)
+
+      // P2 #1: group DM side thread reports isPrivate: true.
+      const gdmThreadAccess = await requireMessageSurfaceAccess(createDb(budgeted.d1), "ch-gdm-thread", "u-alice")
+      expect(gdmThreadAccess.ok).toBe(true)
+      if (gdmThreadAccess.ok && gdmThreadAccess.value.surface === "channel") {
+        expect(gdmThreadAccess.value.isPrivate).toBe(true)
+      } else {
+        throw new Error("expected channel surface for group DM side thread")
+      }
+    } finally {
+      sqlite.prepare(`DELETE FROM community_channel WHERE id = 'ch-priv-thread'`).run()
+      sqlite.prepare(`DELETE FROM community_message WHERE id = 'msg-priv-1' OR client_nonce = 'w3-priv-channel-vis-1'`).run()
+      sqlite.prepare(`DELETE FROM community_channel_member WHERE id = 'cm-priv-bmain'`).run()
+    }
+  })
+
+  it("3C: DM send does not leak sender canonicalRef into recipient wakes", async () => {
+    sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO community_friendship (id, requester_id, addressee_id, status, needs_owner_approval, blocker_id, created_at, updated_at, resolved_at)
+         VALUES ('fr-bots-dm', 'b-main', 'b-peer', 'accepted', NULL, NULL, ?, ?, ?)`,
+      )
+      .run(oldIso, oldIso, oldIso)
+    sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at)
+         VALUES ('b-peer', 'mach-1', 'claude', 1, ?)`,
+      )
+      .run(oldIso)
+    sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at, posting_policy, bot_default_permission)
+         VALUES ('ch-dm-bots', NULL, NULL, NULL, 'dm', '', 0, NULL, 'b-main', 0, 0, NULL, NULL, ?, 'everyone', 'write')`,
+      )
+      .run(oldIso)
+    sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+         VALUES ('cm-dm-b1', 'ch-dm-bots', 'b-main', 'access', 'added', ?, 0),
+                ('cm-dm-b2', 'ch-dm-bots', 'b-peer', 'access', 'added', ?, 0)`,
+      )
+      .run(oldIso, oldIso)
+    sqlite.prepare(`INSERT OR REPLACE INTO community_message_seq (channel_id, next_seq) VALUES ('ch-dm-bots', 0)`).run()
+    try {
+      const res = await callApi("/api/community/channels/resolve/messages", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${botBearer}`,
+          "content-type": "application/json",
+          [LOCAL_MACHINE_ID_HEADER]: "mach-1",
+        },
+        body: JSON.stringify({
+          channel: "/.dm/peerbot#2002",
+          content: { text: "Direct ping to peerbot" },
+          seenUpToSeq: 0,
+          nonce: "w3-dm-ref-perspective-1",
+        }),
+      })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        state: string
+        message: { channel: string }
+        localWakes?: Array<{ type: string; agentId: string; unreadNotice?: { channel?: string } }>
+      }
+      expect(body.state).toBe("sent")
+      expect(body.message.channel).toBe("/.dm/peerbot#2002")
+      const peerWake = body.localWakes?.find((w) => w.type === "agent:wake" && w.agentId === "b-peer")
+      expect(peerWake?.unreadNotice?.channel).toBe("/.dm/mainbot#2001")
+      await flushWaitUntil()
+    } finally {
+      sqlite.prepare(`DELETE FROM community_channel WHERE id = 'ch-dm-bots'`).run()
+      sqlite.prepare(`DELETE FROM community_bot_binding WHERE user_id = 'b-peer'`).run()
+      sqlite.prepare(`DELETE FROM community_friendship WHERE id = 'fr-bots-dm'`).run()
+    }
+  })
+
+  it("3C: POST /channels/:id/messages gives 429 priority on early exits and short-circuits heavy reads when already rate-limited", async () => {
+    // Seed a replay message so we can test replay-vs-429 priority cleanly.
+    sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO community_message (id, channel_id, author_id, content, type, mention_type, reply_to_id, embeds, created_at, seq, client_nonce)
+         VALUES ('msg-rl-replay', 'ch-gen', 'u-alice', 'Already sent', 'default', NULL, NULL, NULL, ?, 99, 'w3-rl-replay-nonce')`,
+      )
+      .run(oldIso)
+
+    let retryAfter = 19
+    ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        if (url.includes("/rate-limit/check")) {
+          return new Response(
+            JSON.stringify({ allowed: false, retryAfterSec: retryAfter }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          )
+        }
+        return defaultWsDoFetch(input, init)
+      },
+    )
+
+    try {
+      // 1) Nonexistent channel -> 429 (not 404)
+      const missingRes = await callApi("/api/community/channels/ch-nonexistent/messages", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+        body: JSON.stringify({ content: "Hello" }),
+      })
+      expect(missingRes.status).toBe(429)
+      expect(missingRes.headers.get("Retry-After")).toBe("19")
+
+      // 2) Forbidden private channel -> 429 (not 403)
+      const forbiddenRes = await callApi("/api/community/channels/ch-priv/messages", {
+        method: "POST",
+        headers: humanHeaders("tok-bob", { "content-type": "application/json" }),
+        body: JSON.stringify({ content: "Hello" }),
+      })
+      expect(forbiddenRes.status).toBe(429)
+      expect(forbiddenRes.headers.get("Retry-After")).toBe("19")
+
+      // 3) Replay nonce -> 429 (not 200 replay)
+      const replayRes = await callApi("/api/community/channels/ch-gen/messages", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+        body: JSON.stringify({ content: "Already sent", nonce: "w3-rl-replay-nonce" }),
+      })
+      expect(replayRes.status).toBe(429)
+      expect(replayRes.headers.get("Retry-After")).toBe("19")
+
+      // 4) preserveReadState missing reply target -> 429 (not 404)
+      const preserveRes = await callApi("/api/community/channels/ch-gen/messages", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+        body: JSON.stringify({ content: "Answer", replyToId: "msg-missing", preserveReadState: true }),
+      })
+      expect(preserveRes.status).toBe(429)
+      expect(preserveRes.headers.get("Retry-After")).toBe("19")
+
+      // 5) Validation error (empty content) -> 429 (not 400)
+      const emptyRes = await callApi("/api/community/channels/ch-gen/messages", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+        body: JSON.stringify({ content: "   " }),
+      })
+      expect(emptyRes.status).toBe(429)
+      expect(emptyRes.headers.get("Retry-After")).toBe("19")
+
+      // 6) Short-circuit Wave 1 (@everyone listMemberUserIds) + Wave 2 filters when rate limit already rejected
+      retryAfter = 23
+      budgeted.reset()
+      const listMembersSpy = vi.spyOn(queries.communityMember, "listMemberUserIds")
+      const filterVisibleSpy = vi.spyOn(queries.communityChannel, "filterChannelVisibleUserIds")
+      const filterBulkWakeSpy = vi.spyOn(queries.communityChannel, "filterChannelBulkWakeUserIds")
+      try {
+        const everyoneRes = await callApi("/api/community/channels/ch-gen/messages", {
+          method: "POST",
+          headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+          body: JSON.stringify({
+            content: "@everyone @bob#1002",
+            mentionType: "everyone",
+            replyToId: "msg-1",
+            nonce: "w3-rl-shortcircuit-wave1",
+          }),
+        })
+        expect(everyoneRes.status).toBe(429)
+        expect(everyoneRes.headers.get("Retry-After")).toBe("23")
+        expect(listMembersSpy).not.toHaveBeenCalled()
+        expect(filterVisibleSpy).not.toHaveBeenCalled()
+        expect(filterBulkWakeSpy).not.toHaveBeenCalled()
+        expect(budgeted.counters.sqlLog.some((s) => s.toUpperCase().includes('INSERT INTO "COMMUNITY_MESSAGE"'))).toBe(false)
+      } finally {
+        listMembersSpy.mockRestore()
+        filterVisibleSpy.mockRestore()
+        filterBulkWakeSpy.mockRestore()
+      }
+
+      // 7) Short-circuit Wave 2 filters when rate limit rejects during Wave 1
+      retryAfter = 29
+      budgeted.reset()
+      const rateGate = createDeferred()
+      const wave1Started = createDeferred()
+      const wave1Resume = createDeferred()
+      const origFindByHandles = queries.communityMember.findServerMembersByHandles
+      const findHandlesSpy = vi
+        .spyOn(queries.communityMember, "findServerMembersByHandles")
+        .mockImplementation(async (...args) => {
+          wave1Started.resolve()
+          await wave1Resume.promise
+          return origFindByHandles(...args)
+        })
+      const filterVisibleSpy2 = vi.spyOn(queries.communityChannel, "filterChannelVisibleUserIds")
+      const filterBulkWakeSpy2 = vi.spyOn(queries.communityChannel, "filterChannelBulkWakeUserIds")
+      ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+          if (url.includes("/rate-limit/check")) {
+            await rateGate.promise
+            return new Response(
+              JSON.stringify({ allowed: false, retryAfterSec: 29 }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            )
+          }
+          return defaultWsDoFetch(input, init)
+        },
+      )
+      try {
+        const wave2Promise = callApi("/api/community/channels/ch-gen/messages", {
+          method: "POST",
+          headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+          body: JSON.stringify({
+            content: "Wave 2 skip @bob#1002",
+            replyToId: "msg-1",
+            nonce: "w3-rl-shortcircuit-wave2",
+          }),
+        })
+        await wave1Started.promise
+        rateGate.resolve()
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        wave1Resume.resolve()
+        const wave2Res = await wave2Promise
+        expect(wave2Res.status).toBe(429)
+        expect(wave2Res.headers.get("Retry-After")).toBe("29")
+        expect(findHandlesSpy).toHaveBeenCalledTimes(1)
+        expect(filterVisibleSpy2).not.toHaveBeenCalled()
+        expect(filterBulkWakeSpy2).not.toHaveBeenCalled()
+        expect(budgeted.counters.sqlLog.some((s) => s.toUpperCase().includes('INSERT INTO "COMMUNITY_MESSAGE"'))).toBe(false)
+      } finally {
+        rateGate.resolve()
+        wave1Resume.resolve()
+        findHandlesSpy.mockRestore()
+        filterVisibleSpy2.mockRestore()
+        filterBulkWakeSpy2.mockRestore()
+      }
+    } finally {
+      sqlite.prepare(`DELETE FROM community_message WHERE id = 'msg-rl-replay'`).run()
+    }
+  })
+
+  it("3C: POST /channels/:id/messages overlaps /rate-limit/check with read-only prechecks and enforces 429 before any D1 write", async () => {
+    const rateCalled = createDeferred()
+    const rateGate = createDeferred()
+    let rateAllowed = false
+    let rateCallCount = 0
+    ;(env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        wsDoCalls.push(url)
+        wsDoPayloads.push({ url, body: typeof init?.body === "string" ? init.body : "" })
+        if (url.includes("/rate-limit/check")) {
+          rateCallCount += 1
+          rateCalled.resolve()
+          await rateGate.promise
+          return new Response(
+            JSON.stringify(
+              rateAllowed
+                ? { allowed: true, remaining: 99, resetAt: Date.now() + 60_000 }
+                : { allowed: false, retryAfterSec: 17 },
+            ),
+            { status: 200, headers: { "content-type": "application/json" } },
+          )
+        }
+        return defaultWsDoFetch(input, init)
+      },
+    )
+
+    const countBefore = (
+      sqlite.prepare(`SELECT COUNT(*) AS c FROM community_message WHERE channel_id = 'ch-gen'`).get() as { c: number }
+    ).c
+
+    try {
+      const limitedPromise = callApi("/api/community/channels/ch-gen/messages", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+        body: JSON.stringify({
+          content: "Rate-limited reply to @bob#1002",
+          replyToId: "msg-1",
+          nonce: "w3-human-rl-429",
+        }),
+      })
+
+      await rateCalled.promise
+      // Let all read-only prechecks (target access + replay + seq + reply lookup + mention lookup + filter)
+      // complete while /rate-limit/check is still pending.
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      expect(rateCallCount).toBe(1)
+      expect(budgeted.counters.d1Queries).toBeGreaterThanOrEqual(5)
+      expect(budgeted.counters.sqlLog.some((s) => s.toUpperCase().includes('INSERT INTO "COMMUNITY_MESSAGE"'))).toBe(false)
+
+      rateGate.resolve()
+      const limitedRes = await limitedPromise
+      expect(limitedRes.status).toBe(429)
+      expect(limitedRes.headers.get("Retry-After")).toBe("17")
+      const countAfter429 = (
+        sqlite.prepare(`SELECT COUNT(*) AS c FROM community_message WHERE channel_id = 'ch-gen'`).get() as { c: number }
+      ).c
+      expect(countAfter429).toBe(countBefore)
+    } finally {
+      rateGate.resolve()
+    }
+
+    // Happy path with slow WS-DO: 201 returns before slow DO/queue fanout resolves.
+    budgeted.reset()
+    wsDoCompleted = 0
+    waitUntilPromises.length = 0
+    waitUntilMock.mockClear()
+    rateAllowed = true
+    slowDoGate = createDeferred()
+
+    try {
+      const okRes = await callApi("/api/community/channels/ch-gen/messages", {
+        method: "POST",
+        headers: humanHeaders("tok-alice", { "content-type": "application/json" }),
+        body: JSON.stringify({
+          content: "Wave 3 human reply @bob#1002",
+          replyToId: "msg-1",
+          nonce: "w3-human-ok-201",
+        }),
+      })
+      expect(okRes.status).toBe(201)
+      expect(wsDoCompleted).toBe(0)
+      expect(waitUntilMock).toHaveBeenCalled()
+      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(10)
+      expect(budgeted.counters.sqlLog.some((s) => isStandaloneSelectFrom(s, "community_mention"))).toBe(false)
+      expect(budgeted.counters.sqlLog.some((s) => isStandaloneSelectFrom(s, "community_category"))).toBe(false)
+      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+    } finally {
+      slowDoGate?.resolve()
+      slowDoGate = null
+      await flushWaitUntil()
+    }
+    expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
   })
 
   it("3C O(1) scaling: GET /schedule/events uses identical O(1) D1 waves & RPCs for N=1 vs N=10 distinct channels", async () => {

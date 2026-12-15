@@ -9,6 +9,8 @@ import {
   communityForumPostCount,
   communityMessage,
   communityMessageAttachment,
+  communityMessageSeq,
+  communityReadState,
   communityServer,
   communityServerMember,
 } from "../../community-schema";
@@ -869,4 +871,82 @@ export async function resolveChannelRefsBatch(
   }
 
   return out;
+}
+
+function buildNonceReplayQuery(db: Database, authorId: string, clientNonce: string) {
+  return db
+    .select({
+      id: communityMessage.id, authorId: communityMessage.authorId, content: communityMessage.content,
+      type: communityMessage.type, mentionType: communityMessage.mentionType, replyToId: communityMessage.replyToId,
+      embeds: communityMessage.embeds, createdAt: communityMessage.createdAt, deletedAt: communityMessage.deletedAt,
+      channelId: communityMessage.channelId, authorName: user.name, authorImage: user.image,
+      authorAvatarVersion: user.avatarVersion, authorOwnerUserId: user.ownerUserId,
+      seq: communityMessage.seq, clientNonce: communityMessage.clientNonce, authorEmail: user.email,
+    })
+    .from(communityMessage)
+    .innerJoin(user, eq(communityMessage.authorId, user.id))
+    .where(and(eq(communityMessage.authorId, authorId), eq(communityMessage.clientNonce, clientNonce)))
+    .limit(1);
+}
+
+function buildReplyTargetBySeqQuery(db: Database, channelId: string, seq: number) {
+  return db
+    .select({
+      id: communityMessage.id, authorId: communityMessage.authorId, content: communityMessage.content,
+      createdAt: communityMessage.createdAt, channelId: communityMessage.channelId, seq: communityMessage.seq,
+      replyToId: communityMessage.replyToId, type: communityMessage.type, embeds: communityMessage.embeds,
+      deletedAt: communityMessage.deletedAt, authorName: user.name, authorDiscriminator: user.discriminator,
+    })
+    .from(communityMessage)
+    .leftJoin(user, eq(communityMessage.authorId, user.id))
+    .where(and(eq(communityMessage.channelId, channelId), eq(communityMessage.seq, seq)))
+    .limit(1);
+}
+
+export async function batchBotSendPreflight(
+  db: Database,
+  input: {
+    authorId: string;
+    channelId: string;
+    clientNonce?: string;
+    requireAlignment: boolean;
+    replyToSeq?: number;
+  },
+) {
+  const statements: BatchItem<"sqlite">[] = [];
+  let replayIdx = -1;
+  let seqIdx = -1;
+  let readStateIdx = -1;
+  let replyIdx = -1;
+
+  if (input.clientNonce !== undefined) {
+    replayIdx = statements.length;
+    statements.push(buildNonceReplayQuery(db, input.authorId, input.clientNonce));
+  }
+  if (input.requireAlignment) {
+    seqIdx = statements.length;
+    statements.push(
+      db.select({ nextSeq: communityMessageSeq.nextSeq }).from(communityMessageSeq).where(eq(communityMessageSeq.channelId, input.channelId)).limit(1),
+    );
+    readStateIdx = statements.length;
+    statements.push(
+      db.select({ lastReadSeq: communityReadState.lastReadSeq }).from(communityReadState)
+        .where(and(eq(communityReadState.userId, input.authorId), eq(communityReadState.channelId, input.channelId)))
+        .limit(1),
+    );
+  }
+  if (input.replyToSeq !== undefined) {
+    replyIdx = statements.length;
+    statements.push(buildReplyTargetBySeqQuery(db, input.channelId, input.replyToSeq));
+  }
+
+  const results = await runBatchDynamic(db, statements);
+  type RawReplay = Awaited<ReturnType<typeof buildNonceReplayQuery>>[number];
+  type RawReply = Awaited<ReturnType<typeof buildReplyTargetBySeqQuery>>[number];
+  const rawReplay = replayIdx >= 0 ? ((results[replayIdx] as RawReplay[])[0] ?? null) : null;
+  const replayRow = rawReplay ? { ...rawReplay, embeds: safeParseEmbeds(rawReplay.embeds, rawReplay.id) } : null;
+  const latestSeq = seqIdx >= 0 ? ((results[seqIdx] as Array<{ nextSeq: number }>)[0]?.nextSeq ?? 0) : undefined;
+  const readState = readStateIdx >= 0 ? ((results[readStateIdx] as Array<{ lastReadSeq: number }>)[0] ?? null) : null;
+  const replyTarget = replyIdx >= 0 ? ((results[replyIdx] as RawReply[])[0] ?? null) : undefined;
+  return { replayRow, latestSeq, readState, replyTarget };
 }

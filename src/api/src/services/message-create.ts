@@ -49,8 +49,9 @@ export type ApiCreateMessageResult =
     }
   | {
       ok: false
-      status: 400 | 404 | 409
+      status: 400 | 404 | 409 | 429
       error: string
+      retryAfterSec?: number
     }
 
 function isDmTarget(target: ApiMessageTarget): target is Extract<ApiMessageTarget, { kind: "dm" }> {
@@ -115,6 +116,11 @@ export async function createCommunityMessage(
     skipNoncePrecheck?: boolean
     resolvedReplyMessage?: { id: string; authorId?: string | null; type?: string | null }
     resolvedChannel?: ApiCommittedMessageDispatchContext["channel"]
+    resolvedChannelIsPrivate?: boolean
+    resolvedParentChannel?: ApiCommittedMessageDispatchContext["parentChannel"]
+    resolvedChannelRef?: string
+    beforeHeavyReads?: () => Extract<ApiCreateMessageResult, { ok: false }> | null
+    beforeWrite?: () => Promise<Extract<ApiCreateMessageResult, { ok: false }> | null>
     extraStatementsForMessage?: (messageId: string) => unknown[]
     forumThread?: Parameters<typeof queries.communityMessage.createMessage>[1]["forumThread"]
     type?: string
@@ -139,6 +145,11 @@ export async function createCommunityMessage(
     skipNoncePrecheck,
     resolvedReplyMessage,
     resolvedChannel,
+    resolvedChannelIsPrivate,
+    resolvedParentChannel,
+    resolvedChannelRef,
+    beforeHeavyReads,
+    beforeWrite,
     extraStatementsForMessage,
     type,
     embeds,
@@ -147,63 +158,89 @@ export async function createCommunityMessage(
     preserveReadState,
   } = params
 
+  const finishEarlyError = async (
+    errResult: Extract<ApiCreateMessageResult, { ok: false }>,
+  ): Promise<ApiCreateMessageResult> =>
+    beforeWrite ? ((await beforeWrite()) ?? errResult) : errResult
+
   const content = typeof body.content === "string" ? body.content : ""
   const maxContentLength =
     target.kind === "work_thread" ? WORK_TURN_PROMPT_MAX_LENGTH : MAX_MESSAGE_CONTENT_LENGTH
   if (content.length > maxContentLength) {
-    return {
+    return finishEarlyError({
       ok: false,
       status: 400,
       error: `content must be ≤ ${maxContentLength} characters`,
-    }
+    })
   }
 
   const attachmentIdCount = Array.isArray(attachmentIds) ? attachmentIds.length : 0
   if (attachmentIdCount > MAX_ATTACHMENTS_PER_MESSAGE) {
-    return {
+    return finishEarlyError({
       ok: false,
       status: 400,
       error: `too many attachments (max ${MAX_ATTACHMENTS_PER_MESSAGE})`,
-    }
+    })
   }
 
   const hasAttachments = attachmentIdCount > 0
   if (content.trim().length === 0 && !hasAttachments && !allowEmbedOnly) {
-    return { ok: false, status: 400, error: "content or attachments required" }
+    return finishEarlyError({ ok: false, status: 400, error: "content or attachments required" })
   }
 
   if (clientNonce !== undefined && !skipNoncePrecheck) {
+    const preReplayBlocked = beforeHeavyReads?.()
+    if (preReplayBlocked) return preReplayBlocked
     const replay = await getCommunityMessageReplay({
       db,
       authorId,
       channelId: target.channelId,
       clientNonce,
     })
-    if (replay) return replay
+    if (replay) {
+      if (beforeWrite) {
+        const blocked = await beforeWrite()
+        if (blocked) return blocked
+      }
+      return replay
+    }
   }
 
   const rawReplyToId = typeof body.replyToId === "string" ? body.replyToId : undefined
   let replyToId = rawReplyToId
-  let resolvedReplyMsg: {
-    id: string
-    authorId?: string | null
-    type?: string | null
-    deletedAt?: string | null
-  } | null = null
-  if (rawReplyToId !== undefined) {
-    resolvedReplyMsg =
-      resolvedReplyMessage && resolvedReplyMessage.id === rawReplyToId
-        ? resolvedReplyMessage
-        : await withD1Retry(
+  const skipMentions = isDmTarget(target) || target.kind === "work_thread"
+  const mentionType: MentionType | undefined =
+    explicitMentionedUserIds === undefined && !skipMentions && isMentionType(body.mentionType)
+      ? body.mentionType
+      : undefined
+
+  const resolveReplyLookup = () =>
+    rawReplyToId === undefined
+      ? Promise.resolve(null)
+      : resolvedReplyMessage && resolvedReplyMessage.id === rawReplyToId
+        ? Promise.resolve(resolvedReplyMessage)
+        : withD1Retry(
             () =>
               queries.communityMessage.getMessageInScope(db, rawReplyToId, {
                 channelId: target.channelId,
               }),
             { route: "message-handler:reply-scope" },
           )
-    if (!resolvedReplyMsg || resolvedReplyMsg.deletedAt) {
+
+  const validateReplyMsg = (
+    fetched: {
+      id: string
+      authorId?: string | null
+      type?: string | null
+      deletedAt?: string | null
+    } | null,
+  ):
+    | { ok: true; msg: typeof fetched }
+    | { ok: false; result: Extract<ApiCreateMessageResult, { ok: false }> } => {
+    let msg = fetched
+    if (rawReplyToId !== undefined && (!msg || msg.deletedAt)) {
       if (preserveReadState && authorKind === "human") {
-        return { ok: false, status: 404, error: "question message not found" }
+        return { ok: false, result: { ok: false, status: 404, error: "question message not found" } }
       }
       log.warn("reply_to_out_of_scope_dropped", {
         authorId,
@@ -212,32 +249,41 @@ export async function createCommunityMessage(
         source: source ?? "web",
       })
       replyToId = undefined
-      resolvedReplyMsg = null
+      msg = null
     }
-  }
-  if (
-    preserveReadState
-    && authorKind === "human"
-    && (!resolvedReplyMsg || resolvedReplyMsg.type !== DECISION_CARD_MESSAGE_TYPE)
-  ) {
-    return { ok: false, status: 404, error: "question message not found" }
+    if (
+      preserveReadState
+      && authorKind === "human"
+      && (!msg || msg.type !== DECISION_CARD_MESSAGE_TYPE)
+    ) {
+      return { ok: false, result: { ok: false, status: 404, error: "question message not found" } }
+    }
+    return { ok: true, msg }
   }
 
-  const skipMentions = isDmTarget(target) || target.kind === "work_thread"
-  const mentionType: MentionType | undefined =
-    explicitMentionedUserIds === undefined && !skipMentions && isMentionType(body.mentionType)
-      ? body.mentionType
-      : undefined
-
+  let resolvedReplyMsg: {
+    id: string
+    authorId?: string | null
+    type?: string | null
+    deletedAt?: string | null
+  } | null = null
   const replyTargets = new Set<string>()
-  if (replyToId && resolvedReplyMsg?.authorId && resolvedReplyMsg.authorId !== authorId) {
-    replyTargets.add(resolvedReplyMsg.authorId)
-  }
-
   const mentionTargets = new Set<string>()
   const explicitMentionTargets = new Set<string>()
-  if (!skipMentions) {
-    if (explicitMentionedUserIds !== undefined) {
+
+  const preReadBlocked = beforeHeavyReads?.()
+  if (preReadBlocked) return preReadBlocked
+
+  if (skipMentions || explicitMentionedUserIds !== undefined) {
+    const validated = validateReplyMsg(await resolveReplyLookup())
+    if (!validated.ok) return finishEarlyError(validated.result)
+    resolvedReplyMsg = validated.msg
+    if (replyToId && resolvedReplyMsg?.authorId && resolvedReplyMsg.authorId !== authorId) {
+      replyTargets.add(resolvedReplyMsg.authorId)
+    }
+    if (!skipMentions && explicitMentionedUserIds !== undefined) {
+      const preFilterBlocked = beforeHeavyReads?.()
+      if (preFilterBlocked) return preFilterBlocked
       const candidatesToCheck = [...new Set([...explicitMentionedUserIds, ...replyTargets])].filter(
         (uid) => uid !== authorId,
       )
@@ -261,23 +307,32 @@ export async function createCommunityMessage(
       for (const id of [...replyTargets]) {
         if (!visibleIds.has(id)) replyTargets.delete(id)
       }
-    } else {
-      const mentionedHandles = content.includes("@") ? extractChatMentionHandles(content) : []
-      const needsPrivacyScope =
-        mentionedHandles.length > 0 || mentionType === "everyone" || replyTargets.size > 0
-      const isGroupScoped =
-        target.kind === "group_dm" || (target.kind === "thread" && target.serverId === null)
-      const groupAnchorId = target.kind === "thread" ? target.parentChannelId : target.channelId
-      const serverIdForEveryone =
-        mentionType === "everyone" && !isGroupScoped
-          ? target.serverId
-          : null
-      const [audienceIds, matchedMembers, serverMemberIds] = await Promise.all([
-        needsPrivacyScope
-          ? isGroupScoped
+    }
+  } else {
+    const mentionedHandles = content.includes("@") ? extractChatMentionHandles(content) : []
+    const needsPrivacyScope =
+      mentionedHandles.length > 0 || mentionType === "everyone" || rawReplyToId !== undefined
+    const isGroupScoped =
+      target.kind === "group_dm" || (target.kind === "thread" && target.serverId === null)
+    const groupAnchorId = target.kind === "thread" ? target.parentChannelId : target.channelId
+    const serverIdForEveryone =
+      mentionType === "everyone" && !isGroupScoped
+        ? target.serverId
+        : null
+    const audiencePromise = !needsPrivacyScope
+      ? Promise.resolve(null)
+      : isGroupScoped
+        ? withD1Retry(
+            () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, groupAnchorId),
+            { route: "message-handler:group-dm-audience" },
+          ).then((ids) => new Set(ids))
+        : resolvedChannelIsPrivate === false
+          ? Promise.resolve(null)
+          : resolvedChannelIsPrivate === true
             ? withD1Retry(
-                () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, groupAnchorId),
-                { route: "message-handler:group-dm-audience" },
+                () =>
+                  queries.communityChannel.getPrivateChannelAudienceUserIds(db, target.channelId),
+                { route: "message-handler:private-audience" },
               ).then((ids) => new Set(ids))
             : withD1Retry(() => queries.communityChannel.isChannelPrivate(db, target.channelId), {
                 route: "message-handler:is-private",
@@ -295,101 +350,112 @@ export async function createCommunityMessage(
                     )
                   : null,
               )
-          : Promise.resolve(null),
-        mentionedHandles.length > 0
-          ? isGroupScoped
-            ? withD1Retry(
-                () =>
-                  queries.communityGroupDm.findGroupDmMembersByHandles(
-                    db,
-                    groupAnchorId,
-                    mentionedHandles,
-                  ),
-                { route: "message-handler:find-group-members-by-handles" },
-              )
-            : withD1Retry(
-                () =>
-                  queries.communityMember.findServerMembersByHandles(
-                    db,
-                    target.serverId!,
-                    mentionedHandles,
-                  ),
-                { route: "message-handler:find-members-by-handles" },
-              )
-          : Promise.resolve([]),
-        serverIdForEveryone
-          ? withD1Retry(() => queries.communityMember.listMemberUserIds(db, serverIdForEveryone), {
-              route: "message-handler:list-member-ids",
-            })
-          : Promise.resolve([] as string[]),
-      ])
-      const matchedCandidateIds = matchedMembers
-        .map((member) => member.userId)
-        .filter((uid) => uid !== authorId && (!audienceIds || audienceIds.has(uid)))
-      const rawEveryoneIds =
-        mentionType === "everyone"
-          ? audienceIds
-            ? [...audienceIds]
-            : serverMemberIds
-          : []
-      const replyCandidateIds =
-        replyTargets.size > 0
-          ? [...replyTargets].filter((id) => !audienceIds || audienceIds.has(id))
-          : []
-      const bulkWakeCandidates =
-        !isGroupScoped && (rawEveryoneIds.length > 0 || replyCandidateIds.length > 0)
-          ? [...new Set([...rawEveryoneIds, ...replyCandidateIds])]
-          : []
-      const canFilterBulkWake =
-        bulkWakeCandidates.length > 0
-        && typeof queries.communityChannel.filterChannelBulkWakeUserIds === "function"
-
-      const [readableMentionIds, allowedBulkWakeIds] = await Promise.all([
-        matchedCandidateIds.length > 0
-          ? isGroupScoped
-            ? Promise.resolve(new Set(matchedCandidateIds))
-            : withD1Retry(
-                () =>
-                  queries.communityChannel.filterChannelVisibleUserIds(
-                    db,
-                    target.channelId,
-                    matchedCandidateIds,
-                  ),
-                { route: "message-handler:filter-explicit-mentions" },
-              )
-          : Promise.resolve(new Set<string>()),
-        canFilterBulkWake
+    const [fetchedReplyMsg, audienceIds, matchedMembers, serverMemberIds] = await Promise.all([
+      resolveReplyLookup(),
+      audiencePromise,
+      mentionedHandles.length > 0
+        ? isGroupScoped
           ? withD1Retry(
               () =>
-                queries.communityChannel.filterChannelBulkWakeUserIds(
+                queries.communityGroupDm.findGroupDmMembersByHandles(
+                  db,
+                  groupAnchorId,
+                  mentionedHandles,
+                ),
+              { route: "message-handler:find-group-members-by-handles" },
+            )
+          : withD1Retry(
+              () =>
+                queries.communityMember.findServerMembersByHandles(
+                  db,
+                  target.serverId!,
+                  mentionedHandles,
+                ),
+              { route: "message-handler:find-members-by-handles" },
+            )
+        : Promise.resolve([]),
+      serverIdForEveryone
+        ? withD1Retry(() => queries.communityMember.listMemberUserIds(db, serverIdForEveryone), {
+            route: "message-handler:list-member-ids",
+          })
+        : Promise.resolve([] as string[]),
+    ])
+    const validated = validateReplyMsg(fetchedReplyMsg)
+    if (!validated.ok) return finishEarlyError(validated.result)
+    resolvedReplyMsg = validated.msg
+    if (replyToId && resolvedReplyMsg?.authorId && resolvedReplyMsg.authorId !== authorId) {
+      replyTargets.add(resolvedReplyMsg.authorId)
+    }
+
+    const matchedCandidateIds = matchedMembers
+      .map((member) => member.userId)
+      .filter((uid) => uid !== authorId && (!audienceIds || audienceIds.has(uid)))
+    const rawEveryoneIds =
+      mentionType === "everyone"
+        ? audienceIds
+          ? [...audienceIds]
+          : serverMemberIds
+        : []
+    const replyCandidateIds =
+      replyTargets.size > 0
+        ? [...replyTargets].filter((id) => !audienceIds || audienceIds.has(id))
+        : []
+    const bulkWakeCandidates =
+      !isGroupScoped && (rawEveryoneIds.length > 0 || replyCandidateIds.length > 0)
+        ? [...new Set([...rawEveryoneIds, ...replyCandidateIds])]
+        : []
+    const canFilterBulkWake =
+      bulkWakeCandidates.length > 0
+      && typeof queries.communityChannel.filterChannelBulkWakeUserIds === "function"
+
+    const wave2Blocked = beforeHeavyReads?.()
+    if (wave2Blocked) return wave2Blocked
+
+    const [readableMentionIds, allowedBulkWakeIds] = await Promise.all([
+      matchedCandidateIds.length > 0
+        ? isGroupScoped
+          ? Promise.resolve(new Set(matchedCandidateIds))
+          : withD1Retry(
+              () =>
+                queries.communityChannel.filterChannelVisibleUserIds(
                   db,
                   target.channelId,
-                  bulkWakeCandidates,
+                  matchedCandidateIds,
                 ),
-              { route: "message-handler:filter-bulk-wake" },
-            ).then((ids) => new Set(ids))
-          : Promise.resolve(null as Set<string> | null),
-      ])
+              { route: "message-handler:filter-explicit-mentions" },
+            )
+        : Promise.resolve(new Set<string>()),
+      canFilterBulkWake
+        ? withD1Retry(
+            () =>
+              queries.communityChannel.filterChannelBulkWakeUserIds(
+                db,
+                target.channelId,
+                bulkWakeCandidates,
+              ),
+            { route: "message-handler:filter-bulk-wake" },
+          ).then((ids) => new Set(ids))
+        : Promise.resolve(null as Set<string> | null),
+    ])
 
-      for (const uid of matchedCandidateIds) {
-        if (!readableMentionIds.has(uid)) continue
+    for (const uid of matchedCandidateIds) {
+      if (!readableMentionIds.has(uid)) continue
+      mentionTargets.add(uid)
+      explicitMentionTargets.add(uid)
+    }
+    if (mentionType === "everyone") {
+      for (const uid of rawEveryoneIds) {
+        if (uid === authorId) continue
+        if (allowedBulkWakeIds && !allowedBulkWakeIds.has(uid)) continue
         mentionTargets.add(uid)
-        explicitMentionTargets.add(uid)
       }
-      if (mentionType === "everyone") {
-        for (const uid of rawEveryoneIds) {
-          if (uid === authorId) continue
-          if (allowedBulkWakeIds && !allowedBulkWakeIds.has(uid)) continue
-          mentionTargets.add(uid)
-        }
-      }
-      if (replyTargets.size > 0) {
-        const allowedReplyIds = allowedBulkWakeIds
-          ? new Set(replyCandidateIds.filter((id) => allowedBulkWakeIds.has(id)))
-          : new Set(replyCandidateIds)
-        for (const id of [...replyTargets]) {
-          if (!allowedReplyIds.has(id)) replyTargets.delete(id)
-        }
+    }
+    if (replyTargets.size > 0) {
+      const allowedReplyIds = allowedBulkWakeIds
+        ? new Set(replyCandidateIds.filter((id) => allowedBulkWakeIds.has(id)))
+        : new Set(replyCandidateIds)
+      for (const id of [...replyTargets]) {
+        if (!allowedReplyIds.has(id)) replyTargets.delete(id)
       }
     }
   }
@@ -485,6 +551,11 @@ export async function createCommunityMessage(
       : {}),
   }
 
+  if (beforeWrite) {
+    const blocked = await beforeWrite()
+    if (blocked) return blocked
+  }
+
   let created: Awaited<ReturnType<typeof queries.communityMessage.createMessage>>
   try {
     created =
@@ -570,11 +641,36 @@ export async function createCommunityMessage(
     }
   })()
 
+  const updatedChannelMetrics = (
+    created as typeof created & {
+      updatedChannelMetrics?: { messageCount: number; lastMessageAt: string | null }
+    }
+  ).updatedChannelMetrics
+  const dispatchChannel =
+    resolvedChannel && resolvedChannel.id === target.channelId
+      ? !resolvedChannel.parentChannelId
+        ? resolvedChannel
+        : updatedChannelMetrics
+          ? {
+              ...resolvedChannel,
+              messageCount: updatedChannelMetrics.messageCount,
+              lastMessageAt: updatedChannelMetrics.lastMessageAt,
+            }
+          : undefined
+      : undefined
+  const committedAttentionIds = [...new Set([...mentionTargets, ...replyTargets])].filter(
+    (id) => id !== authorId,
+  )
+
   const committedContext: ApiCommittedMessageDispatchContext = {
     ...(inlineRow ? { message: inlineRow } : {}),
-    ...(resolvedChannel && resolvedChannel.id === target.channelId && !resolvedChannel.parentChannelId
-      ? { channel: resolvedChannel }
+    ...(dispatchChannel ? { channel: dispatchChannel } : {}),
+    ...(resolvedChannelIsPrivate !== undefined
+      ? { channelIsPrivate: resolvedChannelIsPrivate }
       : {}),
+    ...(resolvedParentChannel !== undefined ? { parentChannel: resolvedParentChannel } : {}),
+    ...(target.kind !== "dm" && resolvedChannelRef ? { channelRef: resolvedChannelRef } : {}),
+    attentionIds: committedAttentionIds,
     ...(!hasAttachments ? { attachments: [] } : {}),
     ...(created.clientNonce !== undefined ? { clientNonce: created.clientNonce } : {}),
     ...(createdAuthorProfile?.resourceProfile

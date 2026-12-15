@@ -21,7 +21,6 @@ import {
   type MessageContent,
   type ReplyRef,
   type Seq,
-  type ChannelRef,
 } from "../../../community/cli-contract";
 import {
   DECISION_CARD_MESSAGE_TYPE,
@@ -59,13 +58,22 @@ import {
   type NotificationSettingLookup,
 } from "./notification-eligibility";
 
-export type PrefetchedScopeChannel = {
-  id: string;
-  name: string | null;
-  type: string | null;
-  serverId: string | null;
-  parentChannelId: string | null;
-  parentMessageId: string | null;
+import {
+  resolveUnreadNoticeChannel,
+  type PrefetchedAgentUser,
+  type PrefetchedScopeChannel,
+  type PrefetchedScopeInfo,
+  type ToAgentMessageOptions,
+  type UnreadNoticeChannelHint,
+} from "./agent-notice-ref";
+
+export {
+  resolveUnreadNoticeChannel,
+  type PrefetchedAgentUser,
+  type PrefetchedScopeChannel,
+  type PrefetchedScopeInfo,
+  type ToAgentMessageOptions,
+  type UnreadNoticeChannelHint,
 };
 
 type RawAgentMessage = {
@@ -92,12 +100,7 @@ const AGENT_MESSAGE_COLUMNS = {
   embeds: communityMessage.embeds,
 } as const;
 
-type ScopeInfo = {
-  ref: string;
-  isThread: boolean;
-  isDm: boolean;
-  isForum: boolean;
-};
+type ScopeInfo = PrefetchedScopeInfo;
 
 /**
  * Batch-resolve a set of channel ids into their `ChannelRef` path strings —
@@ -299,27 +302,52 @@ export async function toAgentMessages(
   rows: RawAgentMessage[],
   viewerId: string,
   attachmentsByMessageId?: Map<string, AgentAttachmentRef[]> | Promise<Map<string, AgentAttachmentRef[]>>,
-  opts?: { prefetchedChannels?: ReadonlyMap<string, PrefetchedScopeChannel> },
+  opts?: ToAgentMessageOptions,
 ): Promise<Message[]> {
   if (rows.length === 0) return [];
 
+  const missingScopes = opts?.prefetchedScopeRefs
+    ? rows.filter((r) => !opts.prefetchedScopeRefs!.has(r.channelId))
+    : rows;
   const authorIds = [...new Set(rows.map((r) => r.authorId))];
-  const [refs, users, replyByMessageId, resolvedAttachments] = await Promise.all([
-    resolveScopeRefs(db, rows, viewerId, opts?.prefetchedChannels),
+  const missingAuthorIds = opts?.prefetchedUsers
+    ? authorIds.filter((id) => !opts.prefetchedUsers!.has(id))
+    : authorIds;
+  const missingReplyRows = opts?.prefetchedReplyRefs
+    ? rows.filter((r) => r.replyToId && !opts.prefetchedReplyRefs!.has(`${r.channelId}\u0000${r.replyToId}`))
+    : rows;
+  const [fetchedRefs, fetchedUsers, fetchedReplyByMessageId, resolvedAttachments] = await Promise.all([
+    missingScopes.length > 0
+      ? resolveScopeRefs(db, missingScopes, viewerId, opts?.prefetchedChannels)
+      : Promise.resolve(new Map<string, ScopeInfo>()),
     // Chunk the `inArray` for D1's 100-param limit — a page of up to 201 agent
     // messages can carry >100 distinct authors; no order/limit → concat.
-    Promise.all(
-      chunk(authorIds, D1_MAX_IN_PARAMS).map((ids) =>
-        db
-          .select({ id: user.id, name: user.name, discriminator: user.discriminator })
-          .from(user)
-          .where(inArray(user.id, ids))
-      )
-    ).then((r) => r.flat()),
-    resolveReplyRefs(db, rows),
+    missingAuthorIds.length > 0
+      ? Promise.all(
+          chunk(missingAuthorIds, D1_MAX_IN_PARAMS).map((ids) =>
+            db
+              .select({ id: user.id, name: user.name, discriminator: user.discriminator })
+              .from(user)
+              .where(inArray(user.id, ids))
+          )
+        ).then((r) => r.flat())
+      : Promise.resolve([]),
+    missingReplyRows.some((r) => r.replyToId)
+      ? resolveReplyRefs(db, missingReplyRows)
+      : Promise.resolve(new Map<string, ReplyRef>()),
     attachmentsByMessageId ? Promise.resolve(attachmentsByMessageId) : Promise.resolve(undefined),
   ]);
-  const userById = new Map(users.map((u) => [u.id, u]));
+  const refs = new Map<string, ScopeInfo>(opts?.prefetchedScopeRefs);
+  for (const [k, v] of fetchedRefs) refs.set(k, v);
+  const userById = new Map<string, PrefetchedAgentUser>(opts?.prefetchedUsers);
+  for (const u of fetchedUsers) userById.set(u.id, u);
+  const replyByMessageId = new Map<string, ReplyRef>();
+  if (opts?.prefetchedReplyRefs) {
+    for (const [k, v] of opts.prefetchedReplyRefs) {
+      if (v) replyByMessageId.set(k, v);
+    }
+  }
+  for (const [k, v] of fetchedReplyByMessageId) replyByMessageId.set(k, v);
 
   return rows.map((r) => {
     const scope = refs.get(scopeRefKey(r));
@@ -400,121 +428,16 @@ async function resolveReplyRefs(
   return out;
 }
 
-/**
- * Strict single-scope ref resolver for `UnreadNotice.channel`
- * (`buildUnreadWakeCommand`, minimal-wake-queue-unread-notice plan §4).
- * A wake command's notice channel must NEVER be a placeholder — a missing
- * channel, missing DM, missing parent
- * channel, or missing parent message for a thread all resolve to `null` so
- * the caller treats it as `notice_channel_unresolvable` (ack/skip) rather
- * than waking an agent with a bogus ref it can't `inboxPull` against.
- */
-export type UnreadNoticeChannelHint = PrefetchedScopeChannel;
-
-export async function resolveUnreadNoticeChannel(
-  db: Database,
-  scope: { channelId: string; channel?: UnreadNoticeChannelHint },
-  botUserId?: string
-): Promise<ChannelRef | null> {
-  const ch = scope.channel && scope.channel.id === scope.channelId
-    ? scope.channel
-    : (await db
-        .select({
-          id: communityChannel.id,
-          name: communityChannel.name,
-          type: communityChannel.type,
-          serverId: communityChannel.serverId,
-          parentChannelId: communityChannel.parentChannelId,
-          parentMessageId: communityChannel.parentMessageId,
-        })
-        .from(communityChannel)
-        .where(eq(communityChannel.id, scope.channelId))
-        .limit(1))[0];
-  if (!ch) return null;
-
-  // Same single canonical-ref emitter as `resolveScopeRefs` (B1): this function
-  // does the I/O to gather the addressing context (DM peer, thread parent+root,
-  // forum parent, server name), then hands it to `formatCanonicalRef` to pick
-  // the ref SHAPE from the addressing trait. Its stricter no-placeholder
-  // contract (see doc comment: a missing field is `notice_channel_unresolvable`,
-  // never a bogus ref) matches the emitter's `null`-on-missing-field return —
-  // so any unresolved piece below returns null exactly as before.
-  const storedType = (ch.type ?? "text") as StoredChannelType;
-
-  // DM channel — the notice ref is `/.dm/<peer#0042>`, the OTHER access member.
-  if (storedType === "dm") {
-    if (!botUserId) return null;
-    const peerRows = await db
-      .select({ name: user.name, discriminator: user.discriminator })
-      .from(communityChannelMember)
-      .innerJoin(user, eq(user.id, communityChannelMember.userId))
-      .where(
-        and(
-          eq(communityChannelMember.channelId, ch.id),
-          eq(communityChannelMember.relation, "access"),
-          ne(communityChannelMember.userId, botUserId)
-        )
-      )
-      .limit(1);
-    const peer = peerRows[0];
-    if (!peer) return null;
-    return formatCanonicalRef({ type: "dm", peerSegment: formatHandle(peer.name, peer.discriminator) });
-  }
-
-  if (storedType === "group_dm") {
-    return formatCanonicalRef({ type: "group_dm", groupId: ch.id });
-  }
-
-  if (ch.parentChannelId && ch.parentMessageId) {
-    const [parentRows, rootRows, prefetchedServerHandle] = await Promise.all([
-      db
-        .select({ id: communityChannel.id, type: communityChannel.type, name: communityChannel.name, serverId: communityChannel.serverId })
-        .from(communityChannel)
-        .where(eq(communityChannel.id, ch.parentChannelId))
-        .limit(1),
-      db
-        .select({ seq: communityMessage.seq })
-        .from(communityMessage)
-        .where(eq(communityMessage.id, ch.parentMessageId))
-        .limit(1),
-      ch.serverId ? getServerHandle(db, ch.serverId) : Promise.resolve(null),
-    ]);
-    const parent = parentRows[0];
-    const root = rootRows[0];
-    if (!parent || !root) return null;
-    if (parent.type === "group_dm") {
-      return formatCanonicalRef({ type: "thread", groupId: parent.id, rootSeq: root.seq });
-    }
-    if (!parent.serverId) return null;
-    const serverHandle = parent.serverId === ch.serverId
-      ? prefetchedServerHandle
-      : await getServerHandle(db, parent.serverId);
-    if (!serverHandle) return null;
-    return formatCanonicalRef({ type: "thread", serverHandle, parentName: parent.name, rootSeq: root.seq });
-  }
-
-  if (!ch.serverId) return null;
-  const serverHandle = await getServerHandle(db, ch.serverId);
-  if (!serverHandle) return null;
-  return formatCanonicalRef({ type: storedType, serverHandle, name: ch.name ?? undefined });
-}
-
-async function getServerHandle(db: Database, serverId: string): Promise<string | null> {
-  const rows = await db
-    .select({ name: communityServer.name, discriminator: communityServer.discriminator })
-    .from(communityServer)
-    .where(eq(communityServer.id, serverId))
-    .limit(1);
-  return rows[0] ? formatHandle(rows[0].name, rows[0].discriminator) : null;
-}
-
 export async function toAgentMessage(
   db: Database, row: RawAgentMessage, viewerId: string,
   attachments?: AgentAttachmentRef[],
   prefetchedChannels?: ReadonlyMap<string, PrefetchedScopeChannel>,
+  opts?: Omit<ToAgentMessageOptions, "prefetchedChannels">,
 ): Promise<Message> {
   const map = attachments && attachments.length > 0 ? new Map([[row.id, attachments]]) : undefined;
-  const [msg] = await toAgentMessages(db, [row], viewerId, map, prefetchedChannels ? { prefetchedChannels } : undefined);
+  const mergedOpts: ToAgentMessageOptions | undefined =
+    prefetchedChannels || opts ? { ...opts, ...(prefetchedChannels ? { prefetchedChannels } : {}) } : undefined;
+  const [msg] = await toAgentMessages(db, [row], viewerId, map, mergedOpts);
   return msg!;
 }
 
