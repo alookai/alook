@@ -451,7 +451,7 @@ function DigitMotionBoard() {
           type="button"
           data-testid="dot-motion-dec"
           onClick={() => setCount((c) => Math.max(1, c - 1))}
-          className="rounded-md border border-border bg-card px-3 py-1.5 font-mono text-xs text-foreground hover:bg-accent"
+          className="rounded-md border border-border bg-card px-3 py-1.5 font-mono text-xs text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           -1
         </button>
@@ -459,7 +459,7 @@ function DigitMotionBoard() {
           type="button"
           data-testid="dot-motion-inc"
           onClick={() => setCount((c) => c + 1)}
-          className="rounded-md border border-border bg-card px-3 py-1.5 font-mono text-xs text-foreground hover:bg-accent"
+          className="rounded-md border border-border bg-card px-3 py-1.5 font-mono text-xs text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           +1
         </button>
@@ -477,7 +477,7 @@ function DigitMotionBoard() {
             type="button"
             data-testid={`dot-motion-set-${target.value}`}
             onClick={() => setCount(target.value)}
-            className="rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs text-foreground hover:bg-accent"
+            className="rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             {target.label}
           </button>
