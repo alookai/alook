@@ -1002,7 +1002,7 @@ export function useMessageListVirtualizer({
         const next = keys.length === 0 ? EMPTY_KEYS : [...keys]
         setExplicitTransientPins((prev) => (areStringArraysEqual(prev, next) ? prev : next))
       },
-      hasWarmObservedRect: () => initialObserved.hasObserved && typeof ResizeObserver !== "undefined",
+      hasWarmObservedRect: () => (initialObserved.hasObserved || hasObservedInitialRectRef.current) && typeof ResizeObserver !== "undefined",
       syncObservedRect: (width, height) => {
         if (width <= 0 || height <= 0) return
         heightCacheRef.current.recordObservedScrollRect?.(scopeKeyRef.current, width, height)

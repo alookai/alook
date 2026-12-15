@@ -51,6 +51,31 @@ export function measureCommunityVirtualizerElement<TScrollElement extends Elemen
   return measureCommunityVirtualizerElementWithStatus(element, entry, instance).size
 }
 
+export function measureCommunityVirtualizerElementFromResizeObserver<
+  TScrollElement extends Element,
+  TItemElement extends Element,
+>(
+  element: TItemElement,
+  entry: ResizeObserverEntry | undefined,
+  instance: Virtualizer<TScrollElement, TItemElement>,
+): number {
+  const horizontal = Boolean(instance.options.horizontal)
+  const box = entry?.borderBoxSize?.[0]
+  if (box) {
+    const live = Math.round(box[horizontal ? "inlineSize" : "blockSize"])
+    if (live > 0) return live
+  }
+  if (typeof ResizeObserver !== "undefined") {
+    const index = Number(element.getAttribute(instance.options.indexAttribute))
+    if (Number.isFinite(index)) {
+      const cached = instance.itemSizeCache.get(instance.options.getItemKey(index))
+      if (cached !== undefined && cached > 0) return cached
+      return instance.options.estimateSize(index)
+    }
+  }
+  return measureCommunityVirtualizerElement(element, entry, instance)
+}
+
 export function observeCommunityVirtualizerRect<TScrollElement extends Element, TItemElement extends Element>(
   instance: Virtualizer<TScrollElement, TItemElement>,
   cb: (rect: Rect) => void,
@@ -79,11 +104,12 @@ export function observeCommunityVirtualizerRect<TScrollElement extends Element, 
 export function useDeferredVirtualizerScrollElement<T extends Element>(
   scrollRef: RefObject<T | null>,
 ): () => T | null {
-  const [ready, setReady] = useState(false)
+  const [ready, setReady] = useState(() => typeof ResizeObserver === "undefined")
   useEffect(() => {
+    if (ready) return
     const id = requestAnimationFrame(() => setReady(true))
     return () => cancelAnimationFrame(id)
-  }, [])
+  }, [ready])
   return useCallback(() => (ready ? scrollRef.current : null), [ready, scrollRef])
 }
 

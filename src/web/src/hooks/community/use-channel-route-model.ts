@@ -65,8 +65,9 @@ export function useChannelRouteModel(
   accountId: string,
   anchorSeq?: number | null,
   tag?: string | null,
+  routeCommitted = true,
 ) {
-  const active = useConversationActivity()
+  const active = useConversationActivity() && routeCommitted
   const ownedChannel = useRef(channelId)
   useLayoutEffect(() => { ownedChannel.current = channelId }, [channelId])
   const router = useRouter()

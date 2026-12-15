@@ -1,9 +1,8 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useCallback, useContext, useEffect, useMemo, type ComponentProps, type ReactNode } from "react"
-import { CommunityRouteContext } from "@/contexts/community/route-frame"
-import { useBreakpoint } from "@/hooks/use-mobile"
+import { useCallback, useEffect, useMemo, type ComponentProps, type ReactNode } from "react"
+import { useBreakpoint, type Breakpoint } from "@/hooks/use-mobile"
 import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
 import type { NotifLevel } from "@alook/shared"
@@ -64,6 +63,7 @@ export function TextChannelSurface({
   onOpenThread,
   onOpenProfile,
   resolveUserName,
+  breakpoint: breakpointProp,
   embedded = false,
   secondary = false,
 }: {
@@ -100,12 +100,12 @@ export function TextChannelSurface({
   onOpenThread: (threadId: string) => void
   onOpenProfile: OpenProfile
   resolveUserName: (userId: string) => string
+  breakpoint?: Breakpoint
   embedded?: boolean
   secondary?: boolean
 }) {
-  const routeFrame = useContext(CommunityRouteContext)
   const detectedBreakpoint = useBreakpoint()
-  const breakpoint = routeFrame?.breakpoint ?? detectedBreakpoint
+  const breakpoint = breakpointProp ?? detectedBreakpoint
   const routeActive = useConversationActivity()
   const [rightPanel, setRightPanel] = useAtom(useCreateAtom<RightPanel>(null))
   const mentionInsertion = useAuthorMentionInsertion({

@@ -339,4 +339,72 @@ describe("ScrollArea", () => {
     expect(thumb!.style.height).toBe("50px")
     expect(thumb!.style.transform).toBe("translate3d(0,0px,0)")
   })
+
+  it("batches geometry reads before thumb style writes across concurrent ScrollAreas", async () => {
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = []
+    vi.stubGlobal("ResizeObserver", class {
+      private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
+      constructor(callback: ResizeObserverCallback) {
+        this.entry = { callback, targets: [] }
+        observers.push(this.entry)
+      }
+      observe(target: Element) { this.entry.targets.push(target) }
+      disconnect() {}
+      unobserve() {}
+    })
+
+    const view = render(
+      <>
+        <ScrollAreaRoot className="h-50 w-40">
+          <ScrollAreaViewport data-testid="vp-a">
+            <ScrollAreaContent><div>A</div></ScrollAreaContent>
+          </ScrollAreaViewport>
+          <ScrollBar keepMounted orientation="vertical" />
+        </ScrollAreaRoot>
+        <ScrollAreaRoot className="h-50 w-40">
+          <ScrollAreaViewport data-testid="vp-b">
+            <ScrollAreaContent><div>B</div></ScrollAreaContent>
+          </ScrollAreaViewport>
+          <ScrollBar keepMounted orientation="vertical" />
+        </ScrollAreaRoot>
+      </>,
+    )
+
+    const order: string[] = []
+    const [vpA, vpB] = [view.getByTestId("vp-a"), view.getByTestId("vp-b")]
+    const thumbs = view.container.querySelectorAll<HTMLElement>('[data-slot="scroll-area-thumb"]')
+    const bars = view.container.querySelectorAll<HTMLElement>('[data-slot="scroll-area-scrollbar"]')
+
+    for (const [label, vp, bar, thumb] of [
+      ["a", vpA, bars[0]!, thumbs[0]!],
+      ["b", vpB, bars[1]!, thumbs[1]!],
+    ] as const) {
+      Object.defineProperty(vp, "scrollHeight", {
+        configurable: true,
+        get() { order.push(`read:${label}`); return 1000 },
+      })
+      Object.defineProperty(vp, "clientHeight", { configurable: true, value: 200 })
+      Object.defineProperty(vp, "scrollWidth", { configurable: true, value: 200 })
+      Object.defineProperty(vp, "clientWidth", { configurable: true, value: 200 })
+      Object.defineProperty(bar, "offsetHeight", { configurable: true, value: 200 })
+      const origSet = thumb.style.setProperty.bind(thumb.style)
+      vi.spyOn(thumb.style, "height", "set").mockImplementation((value) => {
+        order.push(`write:${label}`)
+        origSet("height", value)
+      })
+    }
+
+    const obsA = observers.find((entry) => entry.targets.includes(vpA))!
+    const obsB = observers.find((entry) => entry.targets.includes(vpB))!
+    await act(async () => {
+      obsA.callback([], {} as ResizeObserver)
+      obsB.callback([], {} as ResizeObserver)
+      await Promise.resolve()
+    })
+
+    const firstWrite = order.findIndex((entry) => entry.startsWith("write:"))
+    const lastRead = order.findLastIndex((entry) => entry.startsWith("read:"))
+    expect(firstWrite).toBeGreaterThan(-1)
+    expect(lastRead).toBeLessThan(firstWrite)
+  })
 })

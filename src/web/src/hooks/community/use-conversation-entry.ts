@@ -440,10 +440,13 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
   const incomingIntent = currentIntent && (currentIntentPathname === expectedPath || (workThreadPath !== null && currentIntentPathname === workThreadPath)) ? currentIntent : null
   const [retainedIntent, setRetainedIntent] = useState({ path: expectedPath, intent: incomingIntent })
   const resuming = incomingIntent?.resume === true
-  if (active && !resuming && (retainedIntent.path !== expectedPath || retainedIntent.intent !== incomingIntent)) {
+  const foreignIntent = currentIntent !== null && incomingIntent === null
+  if (retainedIntent.path !== expectedPath || (active && !resuming && !foreignIntent && retainedIntent.intent !== incomingIntent)) {
     setRetainedIntent({ path: expectedPath, intent: incomingIntent })
   }
-  const intent = (active && !resuming) || retainedIntent.path !== expectedPath ? incomingIntent : retainedIntent.intent
+  const intent = retainedIntent.path !== expectedPath || (active && !resuming && !foreignIntent)
+    ? incomingIntent
+    : retainedIntent.intent
   const targetChannelId = target?.channelId
   const targetServerId = target?.serverId ?? null
   const targetAnchorMessageId = target?.anchorMessageId
