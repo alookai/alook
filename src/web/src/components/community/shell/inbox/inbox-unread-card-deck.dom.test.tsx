@@ -811,4 +811,68 @@ describe("Inbox Unreads live reply stability", () => {
     fireEvent.click(view.getByTestId(tid.inboxDeckDots).querySelectorAll("button")[2]!)
     expect(onActiveIndexChange).toHaveBeenCalledWith(2)
   })
+
+  it("exposes stack-size fan depth (0..3) and scales deck top headroom without overriding keyboard expansion", () => {
+    const view = render(
+      <InboxUnreadCardDeck
+        items={ITEMS.slice(0, 1)}
+        activeIndex={0}
+        onActiveIndexChange={vi.fn()}
+        getKey={(item) => item.id}
+        renderCard={(item) => <article>{item.label}</article>}
+      />,
+    )
+    const deck = () => view.getByTestId(tid.inboxUnreadDeck)
+    expect(deck()).toHaveAttribute("data-fanned", "false")
+    expect(deck()).toHaveAttribute("data-fan-depth", "0")
+
+    view.rerender(
+      <InboxUnreadCardDeck
+        items={ITEMS.slice(0, 2)}
+        activeIndex={0}
+        onActiveIndexChange={vi.fn()}
+        getKey={(item) => item.id}
+        renderCard={(item) => <article>{item.label}</article>}
+      />,
+    )
+    expect(deck()).toHaveAttribute("data-fanned", "true")
+    expect(deck()).toHaveAttribute("data-fan-depth", "1")
+
+    // Swiping within a 3-card stack keeps stack-size fan depth stable so sibling header rows never jump vertically.
+    view.rerender(
+      <InboxUnreadCardDeck
+        items={ITEMS.slice(0, 3)}
+        activeIndex={1}
+        onActiveIndexChange={vi.fn()}
+        getKey={(item) => item.id}
+        renderCard={(item) => <article>{item.label}</article>}
+      />,
+    )
+    expect(deck()).toHaveAttribute("data-fanned", "true")
+    expect(deck()).toHaveAttribute("data-fan-depth", "2")
+
+    view.rerender(
+      <InboxUnreadCardDeck
+        items={ITEMS}
+        activeIndex={0}
+        onActiveIndexChange={vi.fn()}
+        getKey={(item) => item.id}
+        renderCard={(item) => <article>{item.label}</article>}
+      />,
+    )
+    expect(deck()).toHaveAttribute("data-fanned", "true")
+    expect(deck()).toHaveAttribute("data-fan-depth", "3")
+
+    const css = readFileSync(
+      resolve(import.meta.dirname, "community-inbox-popover.module.css"),
+      "utf8",
+    )
+    expect(css).toContain(".deckRoot[data-fanned=\"false\"] {\n  --deck-fan-pad-top: 4px;\n}")
+    expect(css).toContain(".deckRoot[data-fan-depth=\"1\"] {\n  --deck-fan-pad-top: 40px;\n}")
+    expect(css).toContain(".deckRoot[data-fan-depth=\"2\"] {\n  --deck-fan-pad-top: 62px;\n}")
+    expect(css).toContain("padding: var(--deck-fan-pad-top) 16px 0;")
+    expect(css).toContain("calc(var(--app-native-window-height, 100lvh) * 0.75 - 6.5rem - var(--deck-fan-pad-top))")
+    expect(css).toContain("calc(var(--inbox-max-height, calc(var(--app-overlay-safe-height, 100dvh) - 3.75rem)) - 6.25rem - var(--deck-fan-pad-top))")
+    expect(css).toContain(":global([data-inbox-keyboard-expanded=\"true\"]) .deckContainer {\n  padding: 4px 16px 0;\n}")
+  })
 })

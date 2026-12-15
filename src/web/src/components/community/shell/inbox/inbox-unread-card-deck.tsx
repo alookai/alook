@@ -641,6 +641,7 @@ export function InboxUnreadCardDeck<T>({
   }
 
   const isFanned = items.length > 1
+  const stackFanDepth = Math.min(3, Math.max(0, items.length - 1))
   const fanDepth = Math.max(
     Math.min(3, clampedIndex),
     Math.min(3, Math.max(0, items.length - 1 - clampedIndex)),
@@ -654,6 +655,7 @@ export function InboxUnreadCardDeck<T>({
       data-testid={tid.inboxUnreadDeck}
       data-slot="inbox-unread-deck"
       data-fanned={isFanned ? "true" : "false"}
+      data-fan-depth={String(stackFanDepth)}
       data-base-ui-swipe-ignore="x"
       className={cn(styles.deckRoot, "pointer-events-none relative flex min-h-0 flex-col overflow-visible", className)}
       onKeyDown={onKeyDown}

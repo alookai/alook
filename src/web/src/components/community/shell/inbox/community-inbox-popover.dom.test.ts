@@ -609,6 +609,33 @@ describe("InboxPopover friend requests", () => {
     expect(renderer.getByTestId(tid.inboxFriendRequestAccept("fr_1"))).toBeDisabled()
     expect(renderer.getByTestId(tid.inboxFriendRequestReject("fr_1"))).toBeDisabled()
   })
+
+  it("aligns friend request horizontal gutters with the unread deck and collapses single-card fan depth", () => {
+    const renderer = render(React.createElement(InboxPopover, {
+      friendRequests: [friendRequest],
+      unreads: [],
+      unreadDms: [{
+        channelId: "dm1",
+        otherUserId: "u2",
+        otherUserName: "Grace",
+        otherUserDiscriminator: "0001",
+        otherUserAvatar: "G",
+        otherUserAvatarVersion: 1,
+        lastMessageAt: "2026-09-12T00:00:00Z",
+      }],
+      mentions: [],
+      marked: [],
+      hasProjectedUnreads: true,
+      hasProjectedMentions: false,
+    }))
+    const requestRow = renderer.getByTestId(tid.inboxFriendRequest("fr_1"))
+    const scrollContent = requestRow.parentElement!
+    expect(scrollContent.className).toContain("px-4")
+    expect(scrollContent.className).toContain("sm:px-8")
+    const deck = renderer.getByTestId(tid.inboxUnreadDeck)
+    expect(deck).toHaveAttribute("data-fanned", "false")
+    expect(deck).toHaveAttribute("data-fan-depth", "0")
+  })
 })
 
 it("keeps failed marked reads distinct from empty and disables pending retry", () => {
