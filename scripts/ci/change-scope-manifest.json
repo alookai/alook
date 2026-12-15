@@ -364,10 +364,12 @@
         ],
         "specs": [
           "02-server-channel-message.spec.ts",
+          "02-composer-attachment-drafts.spec.ts",
           "08-mobile-navigation-and-returns.spec.ts",
           "08-mobile.spec.ts",
           "37-server-rail-dnd.spec.ts",
           "40-account-unread-and-rail.spec.ts",
+          "40-account-unread-projection.spec.ts",
           "68-navigation-spotlight-overlays.spec.ts",
           "69-offline-machine-rail-alert-and-mention-offline.spec.ts"
         ]
@@ -381,12 +383,15 @@
         ],
         "specs": [
           "02-server-channel-message.spec.ts",
+          "02-composer-attachment-drafts.spec.ts",
           "08-mobile-navigation-and-returns.spec.ts",
           "08-mobile.spec.ts",
           "34-inbox-read-race.spec.ts",
           "36-navigation-checkpoints-and-delete-races.spec.ts",
           "45-desktop-thread-split-view.spec.ts",
+          "45-desktop-thread-split-returns.spec.ts",
           "53-mobile-inbox-deck-and-navigation.spec.ts",
+          "53-mobile-inbox-scroll-and-guards.spec.ts",
           "53-mobile-inbox-surface.spec.ts",
           "56-inbox-friend-requests.spec.ts",
           "70-ui-filters-html-quote-continuity.spec.ts"
@@ -416,13 +421,17 @@
         ],
         "specs": [
           "02-server-channel-message.spec.ts",
+          "02-composer-attachment-drafts.spec.ts",
           "04-dm.spec.ts",
           "08-mobile-navigation-and-returns.spec.ts",
           "08-mobile.spec.ts",
           "16-scroll-anchor-and-warm-cache.spec.ts",
+          "16-scroll-warm-cache-switch.spec.ts",
           "16-scroll-pagination-and-jump.spec.ts",
+          "16-scroll-reply-context.spec.ts",
           "18-new-divider-and-live-follow.spec.ts",
           "45-desktop-thread-split-view.spec.ts",
+          "45-desktop-thread-split-returns.spec.ts",
           "65-group-dm.spec.ts",
           "66-channel-following-bots.spec.ts",
           "70-ui-filters-html-quote-continuity.spec.ts"
@@ -437,6 +446,7 @@
         ],
         "specs": [
           "30-bot-activity-and-memberships.spec.ts",
+          "30-bot-memberships.spec.ts",
           "30-bot-lifecycle-audit-modal.spec.ts",
           "64-bot-webhooks.spec.ts",
           "66-channel-following-bots.spec.ts",
@@ -452,9 +462,11 @@
         ],
         "specs": [
           "02-server-channel-message.spec.ts",
+          "02-composer-attachment-drafts.spec.ts",
           "06-channel-member-admin.spec.ts",
           "07-invite.spec.ts",
           "30-bot-activity-and-memberships.spec.ts",
+          "30-bot-memberships.spec.ts",
           "30-bot-lifecycle-audit-modal.spec.ts",
           "68-navigation-spotlight-overlays.spec.ts"
         ]
@@ -468,6 +480,7 @@
         "specs": [
           "34-inbox-read-race.spec.ts",
           "53-mobile-inbox-deck-and-navigation.spec.ts",
+          "53-mobile-inbox-scroll-and-guards.spec.ts",
           "53-mobile-inbox-surface.spec.ts",
           "56-inbox-friend-requests.spec.ts"
         ]
@@ -482,6 +495,7 @@
           "07-invite.spec.ts",
           "12-friends.spec.ts",
           "30-bot-activity-and-memberships.spec.ts",
+          "30-bot-memberships.spec.ts",
           "30-bot-lifecycle-audit-modal.spec.ts",
           "56-inbox-friend-requests.spec.ts",
           "68-navigation-spotlight-overlays.spec.ts"
@@ -512,6 +526,7 @@
         ],
         "specs": [
           "02-server-channel-message.spec.ts",
+          "02-composer-attachment-drafts.spec.ts",
           "03-realtime-multiuser.spec.ts",
           "04-dm.spec.ts",
           "08-mobile-navigation-and-returns.spec.ts",
@@ -519,16 +534,22 @@
           "13-mention-scope.spec.ts",
           "13-mentions.spec.ts",
           "16-scroll-anchor-and-warm-cache.spec.ts",
+          "16-scroll-warm-cache-switch.spec.ts",
           "16-scroll-pagination-and-jump.spec.ts",
+          "16-scroll-reply-context.spec.ts",
           "18-new-divider-and-live-follow.spec.ts",
           "22-committed-message-delivery.spec.ts",
           "39-mobile-composer-and-returns.spec.ts",
           "39-mobile-message-interactions.spec.ts",
           "45-desktop-thread-split-view.spec.ts",
+          "45-desktop-thread-split-returns.spec.ts",
           "55-composer-viewport-anchors.spec.ts",
+          "55-composer-viewport-anchors-dm.spec.ts",
           "55-history-reading-continuity.spec.ts",
           "55-history-reading-continuity-recovery.spec.ts",
+          "55-history-reading-continuity-media.spec.ts",
           "55-mobile-keyboard-viewport.spec.ts",
+          "55-mobile-keyboard-inset.spec.ts",
           "67-chat-composer-dark-interactions.spec.ts",
           "68-navigation-spotlight-overlays.spec.ts",
           "69-offline-machine-rail-alert-and-mention-offline.spec.ts",
