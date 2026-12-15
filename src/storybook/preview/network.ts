@@ -5,6 +5,8 @@ import { communityJson, communityError } from "./community-response"
 
 export const previewNetworkHandlers = [
   http.get("*/api/auth/get-session", () => HttpResponse.json(null)),
+  http.get("*/api/auth/config", () => HttpResponse.json({ isProd: false, appleEnabled: true })),
+  http.get("*/api/releases/catalog", () => HttpResponse.json({ installers: [], unavailable: true })),
   http.get("*/api/community/invites/storybook-preview/info", () => communityJson({ serverId: "demo-studio", serverName: "Studio", serverIcon: null, serverDescription: "A local preview with people and agents.", memberCount: 3, memberPreview: [{ id: "demo-alli", avatar: "avatar:beam:demo-alli" }], inviter: { id: "demo-gus", name: "Gus", avatar: "/landing/people/lin.webp" } })),
   http.get("*/api/community/invites/storybook-ai-builders/info", () => communityJson({ serverId: "demo-ai-builders", serverName: "AI Builders", serverIcon: null, serverDescription: "Hands-on AI community across Singapore, Tokyo, Seoul, and San Francisco.", serverTheme: "ai-builders", memberCount: 1280, memberPreview: [{ id: "demo-gus", avatar: "/landing/people/lin.webp" }, { id: "demo-alli", avatar: "avatar:beam:demo-alli" }, { id: "demo-evan", avatar: "avatar:beam:demo-evan" }], inviter: { id: "demo-gus", name: "Gus", avatar: "/landing/people/lin.webp" } })),
   http.get("*/api/community/invites/storybook-expired/info", () => communityError("not_found", "This invitation has expired.", 410)),

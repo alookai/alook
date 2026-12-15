@@ -1,4 +1,4 @@
-import { isCookieHumanSameOrigin } from "@/lib/server/request-security"
+import { isCookieHumanSameOrigin } from "@alook/api/services"
 import { describe, expect, it } from "vitest";
 import {
   hashProviderToken,

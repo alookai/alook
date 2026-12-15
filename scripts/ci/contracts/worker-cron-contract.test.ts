@@ -43,7 +43,7 @@ describe("repo-wide Worker wrangler triggers.crons ↔ scheduled() contract", ()
     const report = validateWorkerCronContracts(root)
     expect(report.violations).toEqual([])
     const scheduledWorkers = report.workers.filter((worker) => worker.hasScheduled).map((worker) => worker.configPath)
-    expect(scheduledWorkers).toEqual([])
+    expect(scheduledWorkers).toEqual(["src/api/wrangler.toml"])
   })
 
   it("recognizes plain object literals, same-file consts, class entries, as/satisfies, and scheduled: undefined, and fails closed on dynamic factories", () => {

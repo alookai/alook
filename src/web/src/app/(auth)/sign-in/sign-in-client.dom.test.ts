@@ -12,6 +12,11 @@ const mocks = vi.hoisted(() => ({
   verify: vi.fn(),
   devSignIn: vi.fn(),
   devSignUp: vi.fn(),
+  useSession: vi.fn<() => { data: { user?: { id: string; isBot?: boolean; deletedAt?: string | null } } | null; isPending: boolean; error: unknown }>(() => ({
+    data: null,
+    isPending: false,
+    error: null,
+  })),
   getLastUsedLoginMethod: vi.fn<() => string | null>(() => null),
   rememberLastLoginMethod: vi.fn(),
   verifyInput: undefined as undefined | ((value: string) => Promise<void>),
@@ -48,6 +53,7 @@ vi.mock("@/lib/auth-client", () => ({
   },
   signIn: { email: mocks.devSignIn },
   signUp: { email: mocks.devSignUp },
+  useSession: mocks.useSession,
 }))
 vi.mock("@/lib/last-login-method", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/last-login-method")>()),
@@ -114,6 +120,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     mocks.send.mockResolvedValue({})
     mocks.verify.mockResolvedValue({ error: { code: "INVALID_OTP", status: 400 } })
     mocks.getLastUsedLoginMethod.mockReturnValue(null)
+    mocks.useSession.mockReturnValue({ data: null, isPending: false, error: null })
     mocks.verifyInput = undefined
     mocks.searchParams = new URLSearchParams("redirect=%2Fc%2Fme")
     window.matchMedia = vi.fn(() => ({
@@ -720,6 +727,112 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(window.location.search).toBe("?oauth_provider=google&error=access_denied")
     } finally {
       dom.reconfigure({ url: originalUrl })
+    }
+  })
+
+  it("holds the form hidden with zero flash while session is pending and redirects signed-in users via safeRedirectPath", () => {
+    const replaceSpy = vi.fn()
+    vi.stubGlobal("location", { ...window.location, replace: replaceSpy })
+    try {
+      mocks.useSession.mockReturnValue({ data: null, isPending: true, error: null })
+      const view = render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+      expect(screen.queryByRole("heading")).toBeNull()
+      expect(mocks.capture).not.toHaveBeenCalled()
+      expect(replaceSpy).not.toHaveBeenCalled()
+
+      mocks.searchParams = new URLSearchParams("redirect=%2F%5Cevil.com")
+      mocks.useSession.mockReturnValue({ data: { user: { id: "u1" } }, isPending: false, error: null })
+      view.rerender(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+      expect(screen.queryByRole("heading")).toBeNull()
+      expect(mocks.capture).not.toHaveBeenCalled()
+      expect(replaceSpy).toHaveBeenCalledExactlyOnceWith("/c/me")
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(["logout=1", "account_deleted=1", "account_deleted=pending"])(
+    "bypasses signed-in redirect on ?%s to prevent redirect loops",
+    (query) => {
+      const replaceSpy = vi.fn()
+      vi.stubGlobal("location", { ...window.location, replace: replaceSpy })
+      try {
+        mocks.searchParams = new URLSearchParams(query)
+        mocks.useSession.mockReturnValue({ data: { user: { id: "u1" } }, isPending: false, error: null })
+        render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+        expect(screen.getByRole("heading", { name: /Welcome to\s+Alook/i })).toBeVisible()
+        expect(replaceSpy).not.toHaveBeenCalled()
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    },
+  )
+
+  it("fails open to the sign-in form for deleted/bot users or session errors without looping", () => {
+    const replaceSpy = vi.fn()
+    vi.stubGlobal("location", { ...window.location, replace: replaceSpy })
+    try {
+      mocks.useSession.mockReturnValue({ data: { user: { id: "bot_1", isBot: true } }, isPending: false, error: null })
+      const view = render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+      expect(screen.getByRole("heading", { name: /Welcome to\s+Alook/i })).toBeVisible()
+      expect(replaceSpy).not.toHaveBeenCalled()
+
+      mocks.useSession.mockReturnValue({ data: null, isPending: false, error: new Error("offline") })
+      view.rerender(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+      expect(screen.getByRole("heading", { name: /Welcome to\s+Alook/i })).toBeVisible()
+      expect(replaceSpy).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("fetches GET /api/auth/config when initial config props are omitted", async () => {
+    const fetchMock = vi.fn(async () => Response.json({ isProd: false, appleEnabled: true }))
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      render(createElement(SignInPageClient))
+      expect(screen.queryByTestId("social-sign-in-props")).toBeNull()
+      await act(async () => {
+        await Promise.resolve()
+      })
+      const social = await screen.findByTestId("social-sign-in-props")
+      expect(social).toHaveAttribute("data-apple-enabled", "true")
+      expect(fetchMock).toHaveBeenCalledWith("/api/auth/config", expect.objectContaining({ signal: expect.any(AbortSignal) }))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("latches entry unlocked so post-submit session refetch and sign-in updates never unmount the form or trigger a competing location.replace", async () => {
+    const replaceSpy = vi.fn()
+    vi.stubGlobal("location", { ...window.location, replace: replaceSpy })
+    try {
+      mocks.searchParams = new URLSearchParams("redirect=%2Fc%2Finvite%2Ftok123")
+      mocks.useSession.mockReturnValue({ data: null, isPending: true, error: null })
+      const view = render(createElement(SignInPageClient, { isProd: false, appleEnabled: false }))
+      expect(screen.queryByRole("heading")).toBeNull()
+
+      mocks.useSession.mockReturnValue({ data: null, isPending: false, error: null })
+      view.rerender(createElement(SignInPageClient, { isProd: false, appleEnabled: false }))
+      const heading = screen.getByRole("heading", { name: /Welcome to\s+Alook/i })
+      expect(heading).toBeVisible()
+      await setupUser().click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      const emailInput = screen.getByRole("textbox", { name: "Email" })
+      await setupUser().type(emailInput, "invitee@example.com")
+
+      mocks.useSession.mockReturnValue({ data: null, isPending: true, error: null })
+      view.rerender(createElement(SignInPageClient, { isProd: false, appleEnabled: false }))
+      expect(screen.getByRole("textbox", { name: "Email" })).toBe(emailInput)
+      expect(emailInput).toHaveValue("invitee@example.com")
+      expect(replaceSpy).not.toHaveBeenCalled()
+
+      mocks.useSession.mockReturnValue({ data: { user: { id: "u1" } }, isPending: false, error: null })
+      view.rerender(createElement(SignInPageClient, { isProd: false, appleEnabled: false }))
+      expect(screen.getByRole("textbox", { name: "Email" })).toBe(emailInput)
+      expect(emailInput).toHaveValue("invitee@example.com")
+      expect(replaceSpy).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 })

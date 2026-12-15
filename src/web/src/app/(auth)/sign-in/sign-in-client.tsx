@@ -6,6 +6,7 @@ import { takeLandingSignInCta } from "@/lib/landing-sign-in-cta"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef } from "react"
 import { useSearchParams } from "next/navigation"
+import { useAuthPageState } from "@/hooks/use-auth-page-state"
 import { useCountdownSeconds } from "@/hooks/use-countdown-seconds"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { signIn, signUp, authClient } from "@/lib/auth-client"
@@ -658,20 +659,27 @@ function ProductGallery() {
 }
 
 export default function SignInPageClient({
-  isProd,
-  appleEnabled,
+  isProd: initialIsProd,
+  appleEnabled: initialAppleEnabled,
   initialLastUsedMethod = null,
 }: {
-  isProd: boolean
-  appleEnabled: boolean
+  isProd?: boolean
+  appleEnabled?: boolean
   initialLastUsedMethod?: LoginMethod | null
-}) {
+} = {}) {
   const searchParams = useSearchParams()
   const postLoginUrl = safeRedirectUrl(searchParams.get("redirect"))
+  const logoutEntry = searchParams.get("logout") === "1"
   const accountDeleted = searchParams.get("account_deleted") === "1"
   const accountDeletionPending = searchParams.get("account_deleted") === "pending"
   const oauthError = searchParams.get("error")?.trim() || null
   const oauthProvider = normalizeOauthProvider(searchParams.get("oauth_provider"))
+  const { ready, isProd, appleEnabled } = useAuthPageState({
+    postLoginUrl,
+    bypassRedirect: logoutEntry || accountDeleted || accountDeletionPending,
+    initialIsProd,
+    initialAppleEnabled,
+  })
 
   return (
     <div
@@ -679,25 +687,27 @@ export default function SignInPageClient({
       className="app-safe-auth-page relative flex min-h-svh flex-col sm:items-center sm:justify-center"
     >
       <GradientBackground />
-      <div className="flex min-h-0 w-full flex-1 flex-col sm:max-w-5xl sm:flex-none">
-        <Card className="min-h-0 flex-1 overflow-visible rounded-none bg-transparent p-0 shadow-none ring-0 sm:flex-none sm:overflow-hidden sm:rounded-xl sm:bg-card sm:ring-1 sm:ring-foreground/10">
-          <CardContent className="flex min-h-0 flex-1 flex-col p-0 sm:grid sm:flex-none sm:grid-cols-[minmax(352px,0.88fr)_minmax(0,1.25fr)]">
-            <SignInForm
-              postLoginUrl={postLoginUrl}
-              isProd={isProd}
-              accountDeleted={accountDeleted}
-              accountDeletionPending={accountDeletionPending}
-              appleEnabled={appleEnabled}
-              initialLastUsedMethod={initialLastUsedMethod}
-              oauthError={oauthError}
-              oauthProvider={oauthProvider}
-            />
-            <div className="relative hidden min-h-124 overflow-hidden bg-muted sm:block">
-              <ProductGallery />
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      {ready ? (
+        <div className="flex min-h-0 w-full flex-1 flex-col sm:max-w-5xl sm:flex-none">
+          <Card className="min-h-0 flex-1 overflow-visible rounded-none bg-transparent p-0 shadow-none ring-0 sm:flex-none sm:overflow-hidden sm:rounded-xl sm:bg-card sm:ring-1 sm:ring-foreground/10">
+            <CardContent className="flex min-h-0 flex-1 flex-col p-0 sm:grid sm:flex-none sm:grid-cols-[minmax(352px,0.88fr)_minmax(0,1.25fr)]">
+              <SignInForm
+                postLoginUrl={postLoginUrl}
+                isProd={isProd}
+                accountDeleted={accountDeleted}
+                accountDeletionPending={accountDeletionPending}
+                appleEnabled={appleEnabled}
+                initialLastUsedMethod={initialLastUsedMethod}
+                oauthError={oauthError}
+                oauthProvider={oauthProvider}
+              />
+              <div className="relative hidden min-h-124 overflow-hidden bg-muted sm:block">
+                <ProductGallery />
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
     </div>
   )
 }

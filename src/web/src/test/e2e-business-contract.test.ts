@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
-import { protectCommunityJsonResponse, rejectUnknownCommunityContract } from "@/lib/middleware/response-cache"
+import { protectCommunityJsonResponse, rejectUnknownCommunityContract } from "./community-contract-response"
 import { communityFixtureFetch } from "./e2e-ui/_fixtures/business-contract"
 import { createSeed } from "./e2e-ui/_fixtures/seed"
 import { WEB_URL } from "./e2e-ui/_setup/paths"

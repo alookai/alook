@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { act, render, screen, waitFor } from "@/test/react-dom-harness"
 import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, type DownloadEnvironment } from "@/lib/download-platforms"
 import { DownloadCurrentPlatform } from "./download-current-platform"
+import { DownloadPageClient } from "./download-page-client"
 
 const installers = DOWNLOAD_TARGETS.map(target => ({ id: target.id, version: "1.0.0", bytes: 1000, url: `https://github.com/alookai/alook/releases/download/v1.0.0/${target.id}` }))
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -72,4 +73,67 @@ it("retires a pending hints response before it can change a newer environment", 
   await act(async () => resolve({ architecture: "arm", bitness: "64" }))
   expect(screen.getByRole("link", { name: "Download for Windows" })).toBeTruthy()
   expect(screen.queryByRole("link", { name: /Apple Silicon/ })).toBeNull()
+})
+
+it("keeps explicit unknown initialEnvironment deterministic even when navigator.userAgent reports Linux", () => {
+  const originalUa = navigator.userAgent
+  Object.defineProperty(navigator, "userAgent", {
+    configurable: true,
+    value: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+  })
+  try {
+    render(<DownloadCurrentPlatform installers={installers} initialEnvironment={{ platform: "unknown", architecture: "unknown" }} />)
+    expect(screen.getByRole("link", { name: "Choose your platform" })).toHaveAttribute("href", "#desktop")
+  } finally {
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: originalUa })
+  }
+})
+
+it.each([
+  ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", "Download for Windows", "windows-exe"],
+  ["Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36", "Download for Linux", "linux-appimage"],
+] as const)("detects %s from navigator.userAgent when initialEnvironment and Client Hints are absent", async (ua, label, id) => {
+  const originalUa = navigator.userAgent
+  Object.defineProperty(navigator, "userAgent", {
+    configurable: true,
+    value: ua,
+  })
+  try {
+    render(<DownloadCurrentPlatform installers={installers} />)
+    await waitFor(() => expect(screen.getByRole("link", { name: label })).toHaveAttribute("href", installers.find(item => item.id === id)!.url))
+  } finally {
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: originalUa })
+  }
+})
+
+it("offers both Mac chip choices from navigator.userAgent when initialEnvironment and Client Hints are absent", async () => {
+  const originalUa = navigator.userAgent
+  Object.defineProperty(navigator, "userAgent", {
+    configurable: true,
+    value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
+  })
+  try {
+    render(<DownloadCurrentPlatform installers={installers} />)
+    await waitFor(() => expect(screen.getByRole("link", { name: /Apple Silicon/ })).toHaveAttribute("href", installers[0].url))
+    expect(screen.getByRole("link", { name: /Intel/ })).toHaveAttribute("href", installers[1].url)
+  } finally {
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: originalUa })
+  }
+})
+
+it("loads installers from GET /api/releases/catalog with stable loading rows and unavailable fallback", async () => {
+  let resolveFetch!: (res: Response) => void
+  const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve }))
+  vi.stubGlobal("fetch", fetchMock)
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
+  render(<DownloadPageClient />)
+  expect(screen.getAllByText("Loading…")).toHaveLength(8)
+  expect(screen.queryByText(/We couldn’t load the download list/)).toBeNull()
+
+  await act(async () => {
+    resolveFetch(Response.json({ installers, unavailable: false }))
+  })
+  await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull())
+  expect(screen.getByRole("link", { name: /Apple Silicon/ })).toHaveAttribute("href", installers[0].url)
+  expect(fetchMock).toHaveBeenCalledWith("/api/releases/catalog", expect.objectContaining({ signal: expect.any(AbortSignal) }))
 })

@@ -618,7 +618,7 @@
     "scripts/ci/runners/assert-gate.test.ts",
     "src/shared/test/queries/session-identity.test.ts",
     "src/api/src/routes/channels/messages.atomic-replay.test.ts",
-    "src/web/src/lib/session.test.ts",
+    "src/web/src/lib/auth-client.test.ts",
     "src/web/src/test/e2e-service-lifecycle.test.ts"
   ],
   "ci_contract_tests": [
@@ -701,7 +701,6 @@
       "prefixes": [
         "src/web/src/app/api/",
         "src/web/src/lib/community/",
-        "src/web/src/lib/db.ts",
         "src/api/src/"
       ]
     },
@@ -935,10 +934,9 @@
         "src/web/auth/",
         "src/web/src/app/.well-known/",
         "src/api/src/routes/releases.ts",
-        "src/web/src/lib/native-oauth.ts",
+        "src/api/src/services/native-oauth.ts",
         "src/web/src/lib/worker-runtime.ts",
         "src/shared/src/lib/release-manifest.ts",
-        "src/web/src/lib/download-catalog-cache.ts",
         "src/web/src/lib/github-releases.ts",
         "src/web/vitest",
         "src/ws-do/vitest",

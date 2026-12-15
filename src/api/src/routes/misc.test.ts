@@ -226,6 +226,30 @@ describe("misc Phase 3 routes (releases, daemon, marketing, privacy, internal)",
       env,
     )
     expect(currentRes.status).toBe(204)
+
+    const catalogRes = await app.request(
+      "https://alook.ai/api/releases/catalog",
+      undefined,
+      env,
+    )
+    expect(catalogRes.status).toBe(200)
+    expect(catalogRes.headers.get("Cache-Control")).toBe("public, max-age=300")
+    await expect(catalogRes.json()).resolves.toEqual({
+      installers: manifest.installers,
+      unavailable: false,
+    })
+
+    const missingCatalogRes = await app.request(
+      "https://alook.ai/api/releases/catalog",
+      undefined,
+      { ...env, CACHE_KV: undefined as unknown as KVNamespace },
+    )
+    expect(missingCatalogRes.status).toBe(503)
+    expect(missingCatalogRes.headers.get("Cache-Control")).toBe("no-store")
+    await expect(missingCatalogRes.json()).resolves.toEqual({
+      installers: [],
+      unavailable: true,
+    })
   })
 
   it("enforces same-origin on newsletter/subscribe, pricing, privacy/analytics-consent, and internal/account-maintenance", async () => {

@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
@@ -38,8 +37,6 @@ const NON_D1_WRITE_MUTATION_ALLOWLIST: Readonly<Record<string, string>> = {
     "Zero-write direct-open read uses getDb(); legacy ticket fallback writes via explicit writeDb: getPrimaryDb()",
   "src/api/src/routes/pages.ts:POST:/public-resolve":
     "Service-key pure-read lookup of public share metadata for alook-page-host edge cache backfill (zero D1 writes)",
-  "src/web/src/app/api/community/pages/public-resolve/route.ts:POST":
-    "Service-key pure-read lookup of public share metadata for alook-page-host edge cache backfill (zero D1 writes)",
 }
 
 describe("D1 mutation primary-session contract", () => {
@@ -50,28 +47,8 @@ describe("D1 mutation primary-session contract", () => {
     expect(actual).toEqual(expected)
   })
 
-  it("keeps read-only broadcast server helper exemptions strictly read-only", () => {
-    expect([...READ_ONLY_BROADCAST_SERVER_HELPERS]).toEqual([
-      "src/web/src/lib/community/server/fanout.server.ts",
-    ])
-    const fanoutSource = readFileSync(
-      resolve(root, "src/web/src/lib/community/server/fanout.server.ts"),
-      "utf8",
-    )
-    const queryCalls = [...fanoutSource.matchAll(/\bqueries\.([A-Za-z0-9_]+\.[A-Za-z0-9_]+)\s*\(/g)]
-      .map((match) => match[1])
-      .sort()
-    expect(queryCalls).toEqual([
-      "communityChannel.listChannelMemberUserIds",
-      "communityDm.getDM",
-      "communityDm.listDmPeerUserIds",
-      "communityDm.listGroupDmPeerUserIds",
-      "communityFriendship.getFriendUserIds",
-      "communityMember.getCoMemberUserIds",
-      "communityMember.listMemberUserIds",
-      "communityMembersResolver.resolveChannelContentRecipientUserIds",
-    ])
-    expect(fanoutSource).not.toMatch(/\b(insert|update|delete|batch|exec|prepare)\s*\(/)
+  it("keeps read-only broadcast server helper exemptions empty after retiring src/web server helpers", () => {
+    expect([...READ_ONLY_BROADCAST_SERVER_HELPERS]).toEqual([])
   })
 
   it("flags direct getDb(), aliased imports, namespace imports, and raw first-unconstrained sessions in mutation handlers", () => {

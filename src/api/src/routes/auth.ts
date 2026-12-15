@@ -1,6 +1,8 @@
 import { createLogger, isUniqueConstraintError } from "@alook/shared"
 import { queries } from "@alook/shared/db"
+import { resolveMode } from "@alook/shared/mode"
 import { Hono } from "hono"
+import { resolveAppleAuthConfig } from "../services/account-deletion-providers"
 import { getAuth, runWithAuthExecutionContext } from "../services/better-auth"
 import { getPrimaryDb } from "../services/db"
 import {
@@ -243,6 +245,19 @@ export const authRoutes = new Hono<AppEnv>()
         ? { failure: row.failureCode }
         : {}),
     })
+  })
+  .get("/config", (c) => {
+    const mode = resolveMode({ nodeEnv: c.env.NODE_ENV ?? process.env.NODE_ENV })
+    const isProd = mode === "production" || (mode === "dev" && c.env.DEV_AUTH_OTP === "1")
+    const appleEnabled = resolveAppleAuthConfig(c.env).enabled
+    return Response.json(
+      { isProd, appleEnabled },
+      {
+        headers: {
+          "Cache-Control": mode === "production" ? "public, max-age=300" : "no-store",
+        },
+      },
+    )
   })
   .get("/*", async (c) => {
     if (isServerOnlyAuthRequest(c.req.raw)) return serverOnlyNotFound()

@@ -160,6 +160,38 @@ export const desktopUpdateRoutes = new Hono<AppEnv>()
   })
 
 export const releasesSyncRoutes = new Hono<AppEnv>()
+  .get("/catalog", async (c) => {
+    const kv = c.env.CACHE_KV
+    if (!kv) {
+      console.warn("download_catalog_unavailable", { stage: "binding" })
+      return Response.json(
+        { installers: [], unavailable: true },
+        { status: 503, headers: NO_STORE_HEADERS },
+      )
+    }
+
+    const result = await readReleaseManifestFromKv(kv)
+    if (result.status === "ok") {
+      return Response.json(
+        { installers: result.manifest.installers, unavailable: false },
+        {
+          status: 200,
+          headers: { "Cache-Control": `public, max-age=${API_RELEASE_CACHE_SECONDS}` },
+        },
+      )
+    }
+
+    if (result.status === "corrupt") {
+      console.warn("download_catalog_unavailable", { stage: "manifest", reason: result.reason })
+    } else if (result.status === "error") {
+      console.warn("download_catalog_unavailable", { stage: "kv", error_kind: result.errorKind })
+    }
+
+    return Response.json(
+      { installers: [], unavailable: true },
+      { status: 503, headers: NO_STORE_HEADERS },
+    )
+  })
   .post("/sync", async (c) => {
     const token = extractBearerToken(c.req.raw)
     if (!token) {

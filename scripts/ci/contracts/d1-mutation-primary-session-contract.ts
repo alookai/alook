@@ -121,9 +121,7 @@ function resolveImportToRepoPath(
 // Verified read-only post-commit WS broadcast helpers that intentionally keep
 // `getDb()` (`first-unconstrained`) so fire-and-forget recipient lookups stay
 // off the primary D1 instance. Zero D1 writes; guarded by contract test.
-export const READ_ONLY_BROADCAST_SERVER_HELPERS = new Set<string>([
-  "src/web/src/lib/community/server/fanout.server.ts",
-])
+export const READ_ONLY_BROADCAST_SERVER_HELPERS = new Set<string>([])
 
 function isServerHelperRepoPath(repoPath: string): boolean {
   if (READ_ONLY_BROADCAST_SERVER_HELPERS.has(repoPath)) return false

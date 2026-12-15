@@ -2,7 +2,7 @@
 
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { syncResendSignupContact, unsubscribeResendContact } from "../src/lib/resend-contacts"
+import { syncResendSignupContact, unsubscribeResendContact } from "@alook/api/services"
 
 const env = { RESEND_API_KEY: "mock-runtime-key" } as Env
 const user = { email: "contact-runtime@example.test", name: "Runtime QA" }
@@ -51,7 +51,7 @@ describe("official Resend SDK in workerd", () => {
           stage: "lookup", errorCategory: "provider_error", statusCode: 500,
         }),
         expect.objectContaining({
-          service: "resend-contacts", msg: "resend_contact_sync_failed", action: "account-deletion",
+          service: "api-account-deletion-providers", msg: "resend_contact_sync_failed", action: "account-deletion",
           stage: "update", errorCategory: "provider_error", statusCode: 500,
         }),
       ]))
@@ -61,7 +61,7 @@ describe("official Resend SDK in workerd", () => {
       if (debug !== "true") {
         expect(error).not.toHaveBeenCalled()
       } else {
-        expect(error).toHaveBeenCalledTimes(2)
+        expect(error).toHaveBeenCalledTimes(1)
         expect(error).toHaveBeenCalledWith("[Resend API Error]:", expect.objectContaining({
           status: 500, error: expect.objectContaining({ message: privateError }),
         }))
@@ -139,7 +139,7 @@ describe("official Resend SDK in workerd", () => {
     expect(error).not.toHaveBeenCalled()
     const entry = warn.mock.calls[0]?.[0]
     expect(entry).toMatchObject({
-      service: "resend-contacts", msg: "resend_contact_sync_failed", action: "account-deletion",
+      service: "api-account-deletion-providers", msg: "resend_contact_sync_failed", action: "account-deletion",
       stage: "update", errorCategory: "provider_error", statusCode: 429,
     })
     for (const value of [user.email, user.name, env.RESEND_API_KEY]) {
