@@ -217,4 +217,33 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     fireEvent.click(saveBtn)
     await waitFor(() => expect(saveBtn.getAttribute("data-saved")).toBe("true"))
   })
+
+  it("omits the hover Save pill on tiny regular image thumbnails so clicks to open the lightbox are never intercepted", () => {
+    const tinyPhoto: Extract<Attachment, { kind: "image" }> = {
+      id: "att_tiny_1",
+      kind: "image",
+      name: "inbox-lightbox-test.png",
+      url: "https://cdn.alook.test/tiny.png",
+      contentType: "image/png",
+      width: 64,
+      height: 64,
+    }
+    const largePhoto: Extract<Attachment, { kind: "image" }> = {
+      ...tinyPhoto,
+      id: "att_large_1",
+      width: 320,
+      height: 240,
+    }
+
+    const tinyView = renderCommunity(
+      createElement(MessageImageAttachment, { attachment: tinyPhoto, testId: "tiny-photo" }),
+    )
+    expect(tinyView.queryByTestId(tid.attachmentSaveMeme)).toBeNull()
+    tinyView.unmount()
+
+    const largeView = renderCommunity(
+      createElement(MessageImageAttachment, { attachment: largePhoto, testId: "large-photo" }),
+    )
+    expect(largeView.getByTestId(tid.attachmentSaveMeme)).toBeTruthy()
+  })
 })

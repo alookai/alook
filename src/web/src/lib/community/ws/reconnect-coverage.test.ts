@@ -101,6 +101,7 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
       | "botPii"
       | "billing"
       | "bugReport"
+      | "memes"
     >,
     () => readonly unknown[]
   >
@@ -188,6 +189,7 @@ const EXEMPT_COMMUNITY_KEY_FACTORIES: ReadonlySet<CommunityKeyFactoryName> = new
   "botPii",
   "billing",
   "bugReport",
+  "memes",
   "runtimeLatestVersions",
 ])
 

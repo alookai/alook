@@ -60,7 +60,15 @@ export function MessageImageAttachment({
     ? () => onOpen(findLightboxSourceRect(sourceKey))
     : undefined
 
-  const showHoverSavePill = hoverCapable && saveMeme.canSave && !contextMenuDisabled
+  const hasHoverSaveRoom =
+    isSticker
+    || (
+      attachment.width != null
+      && attachment.height != null
+      && attachment.width >= 160
+      && attachment.height >= 96
+    )
+  const showHoverSavePill = hoverCapable && saveMeme.canSave && !contextMenuDisabled && hasHoverSaveRoom
   const resolvedFrameStyle = isSticker
     ? stickerImageFrameStyle(attachment.width, attachment.height, MEME_STICKER_MAX_DISPLAY_PX)
     : attachmentImageFrameStyle(attachment.width, attachment.height)
