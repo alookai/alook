@@ -284,7 +284,7 @@ test("warm late New preserves a fixed DM tail through media growth, takeover and
   await page.getByRole("link", { name: "Friends", exact: true }).click()
   await expect(page).toHaveURL(/\/c\/me\/friends$/)
   const held = await holdNextRequest(actors, page, `**/api/community/channels/${dmId}/messages**`, url => url.searchParams.get("entry") === "1")
-  await page.locator(`a[href="${path}"]`).first().click()
+  await page.getByTestId(tid.dmRow(dmId)).click()
   await expect(page).toHaveURL(new RegExp(`${dmId}$`))
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(warmDocument)
   await held.matched
@@ -394,7 +394,11 @@ test("warm late New preserves a fixed DM tail through media growth, takeover and
   await expect(page).toHaveURL(/\/c\/me\/friends$/)
   const historyEntry = await holdNextRequest(actors, page, `**/api/community/channels/${dmId}/messages**`, url =>
     url.searchParams.get("entry") === "1" && !url.searchParams.has("newAfterSeq"))
-  await page.locator(`a[href="${path}"]`).first().click()
+  const readSecondPeer = page.waitForResponse(response => response.request().method() === "PUT"
+    && new URL(response.url()).pathname === `/api/community/channels/${dmId}/read`
+    && response.request().postDataJSON()?.lastReadMessageId === secondPeer)
+  void readSecondPeer.catch(() => undefined)
+  await page.getByTestId(tid.dmRow(dmId)).click()
   await historyEntry.matched
   await expect(page.getByTestId(tid.message(secondPeer))).toBeAttached()
   await root.hover()
@@ -405,10 +409,6 @@ test("warm late New preserves a fixed DM tail through media growth, takeover and
   await expect(root.locator(`[data-message-divider-for="${secondPeer}"] [data-new-divider]`)).toBeAttached()
   await expect.poll(async () => Math.abs(await bodyOffset(root, lateHistory.firstVisibleId!) - lateHistory.firstVisibleOffset!)).toBeLessThanOrEqual(1)
   await historyEntry.dispose()
-  const readSecondPeer = page.waitForResponse(response => response.request().method() === "PUT"
-    && new URL(response.url()).pathname === `/api/community/channels/${dmId}/read`
-    && response.request().postDataJSON().lastReadMessageId === secondPeer)
-  void readSecondPeer.catch(() => undefined)
   await page.getByTestId(tid.scrollToPresent).click()
   await expect(page.getByTestId(tid.message(secondPeer))).toBeInViewport()
   await waitForStableTail(root, "consume-current-New-before-next-batch")
@@ -484,7 +484,7 @@ test("warm late New preserves a fixed DM tail through media growth, takeover and
   })).toBeGreaterThanOrEqual(850)
   await info.attach("late-new-layout.json", { body: JSON.stringify({ before, after, history, lateHistory }, null, 2), contentType: "application/json" })
   await finishTrace()
-  await page.locator(`a[href="/c/me/${nextDm}"]`).first().click()
+  await page.getByTestId(tid.dmRow(nextDm)).click()
   await expect(page).toHaveURL(new RegExp(`${nextDm}$`))
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(warmDocument)
   await expect(root.locator('[data-read-position-ready="true"]')).toBeVisible()
