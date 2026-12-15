@@ -119,8 +119,11 @@ describe("buildCliSystemPrompt", () => {
   it("includes active memory maintenance and omits commit command instructions in main AGENTS.md", () => {
     const mainRendered = buildCliSystemPrompt(baseConfig);
     expect(mainRendered).toContain("### Active maintenance");
-    expect(mainRendered).toMatch(/\*\*Add\*\*/);
-    expect(mainRendered).toMatch(/\*\*Update, merge, or delete\*\*/);
+    expect(mainRendered).toContain("in the same turn — never wait for a reset or reminder");
+    expect(mainRendered).toContain("**Must update immediately**");
+    expect(mainRendered).toContain("**before** ending the turn or clearing the mark");
+    expect(mainRendered).toContain("**Keep memory clean**");
+    expect(mainRendered).toContain("**Skip** one-off task status/progress");
     expect(mainRendered).toContain("@alook-memory.md");
     expect(mainRendered).not.toContain("`commit`");
     expect(mainRendered).not.toContain("commit -h");
