@@ -120,7 +120,7 @@ deferredComposerShell.displayName = "DeferredComposerShell"
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(
   function Composer(props, ref) {
     const shouldDefer = Boolean(props.deferEditorMount) && !props.replyingTo
-    const { mounted, focusRequested, activateNow } = useDeferredMount(shouldDefer, props.autoFocus ? 1 : 2)
+    const { mounted, focusRequested, activateNow } = useDeferredMount(shouldDefer)
     const activeHandleRef = useRef<ComposerHandle | null>(null)
     const pendingActionsRef = useRef<PendingComposerAction[]>([])
     const editorReadyRef = useRef(false)

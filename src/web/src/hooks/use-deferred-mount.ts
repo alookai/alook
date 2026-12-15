@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type RefObject } from "react"
 
-export function useDeferredMount(defer: boolean, frames: 1 | 2 = 2) {
+export function useDeferredMount(defer: boolean) {
   const [mounted, setMounted] = useState(!defer)
   const [focusRequested, setFocusRequested] = useState(false)
 
@@ -14,10 +14,6 @@ export function useDeferredMount(defer: boolean, frames: 1 | 2 = 2) {
     if (!defer || mounted) return
     let secondFrameId: number | null = null
     const firstFrameId = window.requestAnimationFrame(() => {
-      if (frames === 1) {
-        setMounted(true)
-        return
-      }
       secondFrameId = window.requestAnimationFrame(() => {
         secondFrameId = null
         setMounted(true)
@@ -27,7 +23,7 @@ export function useDeferredMount(defer: boolean, frames: 1 | 2 = 2) {
       window.cancelAnimationFrame(firstFrameId)
       if (secondFrameId !== null) window.cancelAnimationFrame(secondFrameId)
     }
-  }, [defer, frames, mounted])
+  }, [defer, mounted])
 
   const activateNow = useCallback((requestFocus = false) => {
     if (requestFocus) setFocusRequested(true)
