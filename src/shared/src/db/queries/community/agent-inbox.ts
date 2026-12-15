@@ -1129,7 +1129,7 @@ export async function listMessagesBySeq(
     const [at, before, after] = await runBatch(db, [
       db.select(AGENT_MESSAGE_COLUMNS).from(communityMessage).where(and(scopeCond, excludeSentinel, eq(communityMessage.seq, opts.around))),
       db.select(AGENT_MESSAGE_COLUMNS).from(communityMessage).where(and(scopeCond, excludeSentinel, lt(communityMessage.seq, opts.around))).orderBy(desc(communityMessage.seq)).limit(maxBeforeLimit + 1),
-      db.select(AGENT_MESSAGE_COLUMNS).from(communityMessage).where(and(scopeCond, excludeSentinel, gt(communityMessage.seq, opts.around))).orderBy(asc(communityMessage.seq)).limit(maxAfterLimit + 1),
+      db.select(AGENT_MESSAGE_COLUMNS).from(communityMessage).where(and(scopeCond, gt(communityMessage.seq, Math.max(0, opts.around)))).orderBy(asc(communityMessage.seq)).limit(maxAfterLimit + 1),
     ]);
     const includesAnchor = at.length > 0;
     const beforeLimit = Math.floor((limit - (includesAnchor ? 1 : 0)) / 2);
@@ -1142,7 +1142,7 @@ export async function listMessagesBySeq(
     items = await db
       .select(AGENT_MESSAGE_COLUMNS)
       .from(communityMessage)
-      .where(and(scopeCond, excludeSentinel, gt(communityMessage.seq, opts.after)))
+      .where(and(scopeCond, gt(communityMessage.seq, Math.max(0, opts.after))))
       .orderBy(asc(communityMessage.seq))
       .limit(limit + 1);
   } else if (opts.before !== undefined) {

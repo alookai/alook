@@ -1,4 +1,8 @@
 import {
+  controlTransferOpcodes,
+  programBoundsForOffset,
+} from './correlated-exists-loops.mjs'
+import {
   cursorReplacements,
   findIndexLoops,
   findSubroutineRanges,
@@ -6,6 +10,11 @@ import {
   insideNestedSubroutine,
   isUniqueExactSeek,
 } from './correlated-exists.mjs'
+import {
+  COMPARISON_BRANCH_OPCODES,
+  SQLITE_STOREP2_FLAG,
+  writtenRegisters,
+} from './flattened-exists-taint.mjs'
 
 export const defaultOrderedStreamColumn = column =>
   /^(?:seq|created_at|updated_at|occurred_at|sent_at|timestamp)$/i.test(column) ||
@@ -66,7 +75,7 @@ export function droppedRangeBoundSeeks(db, bytecode, roots, params, recordBound,
   const risks = []
   const getIndexColumns = name => {
     if (!indexInfoCache.has(name)) {
-      indexInfoCache.set(name, db.prepare('SELECT seqno, cid, name FROM pragma_index_info(?) ORDER BY seqno').all(name))
+      indexInfoCache.set(name, db.prepare('SELECT seqno, cid, name, desc FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno').all(name))
     }
     return indexInfoCache.get(name)
   }
@@ -440,6 +449,198 @@ function hasStreamingLoopLimit(bytecode, loop, ranges) {
   return hasResetSorter && hasExitIfNot
 }
 
+const INVARIANT_LITERAL_OPCODES = new Set(['Variable', 'Integer', 'Int64', 'Real', 'String8', 'String', 'Blob', 'Null'])
+
+function isLiteralNullReg(bytecode, programStart, beforeOffset, register) {
+  let reg = register
+  for (let i = beforeOffset - 1; i >= programStart; i--) {
+    const op = bytecode[i]
+    if (op.opcode === 'Null') {
+      if (reg >= op.p2 && reg <= Math.max(op.p2, op.p3)) return true
+      continue
+    }
+    if (op.opcode === 'Copy' || op.opcode === 'SCopy' || op.opcode === 'IntCopy') {
+      const count = op.opcode === 'Copy' ? (op.p3 ?? 0) + 1 : 1
+      if (reg >= op.p2 && reg < op.p2 + count) reg += op.p1 - op.p2
+      continue
+    }
+    if (op.opcode === 'Move') {
+      if (reg >= op.p2 && reg < op.p2 + op.p3) reg += op.p1 - op.p2
+      continue
+    }
+    if (['Affinity', 'RealAffinity', 'Noop'].includes(op.opcode)) continue
+    if (writtenRegisters(op).includes(reg)) return false
+    if (controlTransferOpcodes.has(op.opcode) && op.opcode !== 'IsNull' && op.opcode !== 'NotNull') return false
+  }
+  return false
+}
+
+function hasForwardJumpInLoop(bytecode, bodyStart, opOffset, matches, ranges) {
+  for (let i = bodyStart; i < opOffset; i++) {
+    if (insideNestedSubroutine(i, bodyStart - 1, opOffset, ranges)) continue
+    const prev = bytecode[i]
+    if (prev.opcode === 'Gosub') continue
+    if (COMPARISON_BRANCH_OPCODES.has(prev.opcode) && (prev.p5 & SQLITE_STOREP2_FLAG) !== 0) continue
+    if (prev.opcode === 'Jump') {
+      if (matches(prev.addr, prev.p1) || matches(prev.addr, prev.p2) || matches(prev.addr, prev.p3)) return true
+      continue
+    }
+    if (controlTransferOpcodes.has(prev.opcode) && prev.p2 > 0 && matches(prev.addr, prev.p2)) {
+      return true
+    }
+  }
+  return false
+}
+
+function isBypassedInLoop(bytecode, bodyStart, opOffset, stepAddr, ranges) {
+  const opAddr = bytecode[opOffset].addr
+  return hasForwardJumpInLoop(bytecode, bodyStart, opOffset, (_prevAddr, target) => target > opAddr && target < stepAddr, ranges)
+}
+
+function isDefBypassedInLoop(bytecode, bodyStart, opOffset, defAddr, ranges) {
+  if (defAddr < 0) return false
+  const opAddr = bytecode[opOffset].addr
+  return hasForwardJumpInLoop(bytecode, bodyStart, opOffset, (prevAddr, target) => prevAddr < defAddr && target > defAddr && target <= opAddr, ranges)
+}
+
+function copyOrMoveRegDefMap(op, regMap, targetDefAddr, isSourceValid) {
+  if (op.opcode === 'Copy' || op.opcode === 'SCopy' || op.opcode === 'IntCopy') {
+    const count = op.opcode === 'Copy' ? (op.p3 ?? 0) + 1 : 1
+    const snapshot = Array.from({ length: count }, (_, slot) => {
+      const srcDef = regMap.get(op.p1 + slot)
+      return srcDef !== undefined && isSourceValid(srcDef) ? (targetDefAddr >= 0 ? targetDefAddr : srcDef) : undefined
+    })
+    for (let slot = 0; slot < count; slot++) {
+      if (snapshot[slot] !== undefined) regMap.set(op.p2 + slot, snapshot[slot])
+      else regMap.delete(op.p2 + slot)
+    }
+    return true
+  }
+  if (op.opcode === 'Move') {
+    const snapshot = Array.from({ length: op.p3 }, (_, slot) => {
+      const srcDef = regMap.get(op.p1 + slot)
+      return srcDef !== undefined && isSourceValid(srcDef) ? (targetDefAddr >= 0 ? targetDefAddr : srcDef) : undefined
+    })
+    for (let slot = 0; slot < op.p3; slot++) regMap.delete(op.p1 + slot)
+    for (let slot = 0; slot < op.p3; slot++) {
+      if (snapshot[slot] !== undefined) regMap.set(op.p2 + slot, snapshot[slot])
+      else regMap.delete(op.p2 + slot)
+    }
+    return true
+  }
+  return false
+}
+
+function updateInvariantRegs(op, invariantRegs, defAddr, isSourceValid = () => true) {
+  if (INVARIANT_LITERAL_OPCODES.has(op.opcode)) {
+    if (op.opcode === 'Null') {
+      for (let reg = op.p2; reg <= Math.max(op.p2, op.p3); reg++) invariantRegs.set(reg, defAddr)
+    } else {
+      invariantRegs.set(op.p2, defAddr)
+    }
+    return
+  }
+  if (copyOrMoveRegDefMap(op, invariantRegs, defAddr, isSourceValid)) return
+  if (op.opcode === 'Affinity' || op.opcode === 'RealAffinity' || op.opcode === 'MustBeInt') return
+  for (const reg of writtenRegisters(op)) invariantRegs.delete(reg)
+}
+
+function findRedundantRangeFilterColumn(bytecode, loop, indexColumns, ranges) {
+  if (loop.exactEquality || loop.source.type !== 'index') return null
+  const seekCols = loop.boundCols
+  const stopCols = loop.stopOp ? Number(loop.stopOp.p4) : 0
+  const maxCols = Math.max(seekCols, stopCols)
+  if (maxCols <= 0 || maxCols > indexColumns.length) return null
+  const rangeColIdx = maxCols - 1
+  const rangeCol = indexColumns[rangeColIdx]
+  if (!rangeCol?.name) return null
+  const isDesc = Boolean(rangeCol.desc)
+
+  const { start: programStart, end: programEnd } = programBoundsForOffset(bytecode, loop.offset)
+  const stopOffset = loop.stopOp
+    ? bytecode.findIndex((op, idx) => idx > loop.offset && idx < loop.stepOffset && op === loop.stopOp)
+    : -1
+  const bodyStart = stopOffset >= 0 ? stopOffset + 1 : loop.offset + 1
+
+  let hasLowerBound = false
+  let hasUpperBound = false
+  const seekOp = bytecode[loop.offset]
+  if (seekCols === maxCols && !isLiteralNullReg(bytecode, programStart, loop.offset, seekOp.p3 + rangeColIdx)) {
+    const isSeekLow = loop.opcode === 'SeekGE' || loop.opcode === 'SeekGT'
+    if (isSeekLow ? !isDesc : isDesc) hasLowerBound = true
+    else hasUpperBound = true
+  }
+  if (stopOffset >= 0 && stopCols === maxCols && !isLiteralNullReg(bytecode, programStart, stopOffset, loop.stopOp.p3 + rangeColIdx)) {
+    const isStopHigh = loop.stopOp.opcode === 'IdxGE' || loop.stopOp.opcode === 'IdxGT'
+    if (isStopHigh ? !isDesc : isDesc) hasUpperBound = true
+    else hasLowerBound = true
+  }
+  if (!hasLowerBound && !hasUpperBound) return null
+
+  const invariantRegs = new Map()
+  const initTarget = bytecode[programStart]?.opcode === 'Init' ? bytecode[programStart].p2 : -1
+  const epilogueStart = initTarget > 0
+    ? bytecode.findIndex((row, idx) => idx > programStart && idx < programEnd && row.addr === initTarget)
+    : -1
+  if (epilogueStart > 0) {
+    for (let i = epilogueStart; i < programEnd; i++) updateInvariantRegs(bytecode[i], invariantRegs, -1)
+  }
+  for (let i = programStart; i < bodyStart; i++) updateInvariantRegs(bytecode[i], invariantRegs, -1)
+
+  const stepAddr = bytecode[loop.stepOffset].addr
+  const rangeColRegs = new Map()
+  for (let i = bodyStart; i < loop.stepOffset; i++) {
+    if (insideNestedSubroutine(i, loop.offset, loop.stepOffset, ranges)) continue
+    const op = bytecode[i]
+    const isSourceValid = srcDef => !isDefBypassedInLoop(bytecode, bodyStart, i, srcDef, ranges)
+    if (op.opcode === 'Column') {
+      const isRangeIndexCol = op.p1 === loop.cursor && op.p2 === rangeColIdx
+      const isRangeTableCol = loop.companionTableCursor !== undefined && op.p1 === loop.companionTableCursor && rangeCol.cid >= 0 && op.p2 === rangeCol.cid
+      if (isRangeIndexCol || isRangeTableCol) rangeColRegs.set(op.p3, op.addr)
+      else rangeColRegs.delete(op.p3)
+      invariantRegs.delete(op.p3)
+      continue
+    }
+    if (op.opcode === 'Cast') {
+      rangeColRegs.delete(op.p1)
+      continue
+    }
+    if (copyOrMoveRegDefMap(op, rangeColRegs, op.addr, isSourceValid)) {
+      updateInvariantRegs(op, invariantRegs, op.addr, isSourceValid)
+      continue
+    }
+    if (op.opcode === 'Affinity' || op.opcode === 'RealAffinity' || op.opcode === 'MustBeInt') continue
+    if (['Lt', 'Le', 'Gt', 'Ge'].includes(op.opcode) && (op.p5 & SQLITE_STOREP2_FLAG) === 0 && op.p2 === stepAddr) {
+      let isLowerFilter = false
+      let isUpperFilter = false
+      let colDefAddr
+      let boundDefAddr
+      if (rangeColRegs.has(op.p3) && invariantRegs.has(op.p1)) {
+        colDefAddr = rangeColRegs.get(op.p3)
+        boundDefAddr = invariantRegs.get(op.p1)
+        if (op.opcode === 'Lt' || op.opcode === 'Le') isLowerFilter = true
+        else isUpperFilter = true
+      } else if (rangeColRegs.has(op.p1) && invariantRegs.has(op.p3)) {
+        colDefAddr = rangeColRegs.get(op.p1)
+        boundDefAddr = invariantRegs.get(op.p3)
+        if (op.opcode === 'Gt' || op.opcode === 'Ge') isLowerFilter = true
+        else isUpperFilter = true
+      }
+      if (
+        ((isLowerFilter && hasLowerBound) || (isUpperFilter && hasUpperBound)) &&
+        !isDefBypassedInLoop(bytecode, bodyStart, i, colDefAddr, ranges) &&
+        !isDefBypassedInLoop(bytecode, bodyStart, i, boundDefAddr, ranges) &&
+        !isBypassedInLoop(bytecode, bodyStart, i, stepAddr, ranges)
+      ) {
+        return { rangeCol, boundColumns: indexColumns.slice(0, maxCols).map(col => col.name) }
+      }
+    }
+    for (const reg of writtenRegisters(op)) rangeColRegs.delete(reg)
+    updateInvariantRegs(op, invariantRegs, op.addr, isSourceValid)
+  }
+  return null
+}
+
 export function extendedSeekRisks(
   db,
   bytecode,
@@ -462,7 +663,7 @@ export function extendedSeekRisks(
   const pkInfoCache = new Map()
   const getIndexColumns = name => {
     if (!indexInfoCache.has(name)) {
-      indexInfoCache.set(name, db.prepare('SELECT seqno, cid, name FROM pragma_index_info(?) ORDER BY seqno').all(name))
+      indexInfoCache.set(name, db.prepare('SELECT seqno, cid, name, desc FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno').all(name))
     }
     return indexInfoCache.get(name)
   }
@@ -588,6 +789,19 @@ export function extendedSeekRisks(
           })
         }
       }
+    }
+
+    const redundantRange = findRedundantRangeFilterColumn(bytecode, loop, indexColumns, ranges)
+    if (redundantRange && !recordBound(loop.source, boundedIndexWork(bytecode, loop.source.rootpage, params, seek), location)) {
+      pushRisk(`dup-range:${loop.offset}`, {
+        table: loop.source.tbl_name,
+        index: loop.source.name,
+        columns: redundantRange.boundColumns,
+        unboundedColumn: redundantRange.rangeCol.name,
+        ...location,
+        detail: `${loop.opcode} on index ${loop.source.name} at bytecode address ${loop.addr}, cursor ${loop.cursor}`,
+        reason: `index range seek on ${redundantRange.rangeCol.name} applies a redundant post-seek range filter on ${redundantRange.rangeCol.name} (for example, duplicate same-direction bounds such as col > ? AND col > ?); collapse the bounds so SQLite seeks directly to the tightest bound`,
+      })
     }
 
     if (loop.opcode === 'SeekGE' && loop.stopOp && Number(loop.stopOp.p4) > loop.boundCols && nextCol?.name && orderedStreamColumn(nextCol.name)) {
