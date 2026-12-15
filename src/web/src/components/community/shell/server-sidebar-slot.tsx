@@ -68,6 +68,7 @@ import {
   runAuthoritativeServerEject,
 } from "@/lib/community/channels/eject-server"
 import { useServerLeaveAction } from "@/hooks/community/use-server-leave-action"
+import { useSidebarThreadLeaveAction } from "@/hooks/community/use-sidebar-thread-leave-action"
 import {
   clearLastChannel,
   getLastChannel,
@@ -537,6 +538,14 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
       { onError: (e) => toastApiError(e, nextPinned ? "Failed to pin thread" : "Failed to unpin thread") },
     )
   }, [pinThreadMut, serverId])
+  const onLeaveThreadInSidebar = useSidebarThreadLeaveAction({
+    serverId,
+    viewerUserId: currentUser.id,
+    navigation,
+    communityDb,
+    cancelPendingNavigation,
+    replace: router.replace,
+  })
   const channelProps = useMemo(() => ({
     serverName: currentServer?.name ?? "",
     serverIcon: currentServer?.icon ?? null,
@@ -552,6 +561,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     activeThreadId: activeForumThreadId,
     onSelectForumThread: setActiveForumThread,
     onTogglePinThread: sidebarHintOnly ? undefined : onTogglePinThreadInSidebar,
+    onLeaveThread: sidebarHintOnly ? undefined : onLeaveThreadInSidebar,
     onOpenSettings: !sidebarHintOnly && hasServerRole ? onSidebarOpenSettings : undefined,
     onOpenNotifications: !sidebarHintOnly && currentServer ? onSidebarOpenNotifications : undefined,
     onLeaveServer: !sidebarHintOnly && currentServer && role !== undefined && !isOwner ? onSidebarLeaveServer : undefined,
@@ -569,7 +579,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     serverId,
     invitePopoverOpen: canInvite && invitePopoverOpen,
     onInvitePopoverOpenChange: sidebarHintOnly || !canInvite ? undefined : setInvitePopoverOpen,
-  }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, hasServerRole, canInvite, canCreatePrivateChannel, isOwner, role, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, onTogglePinThreadInSidebar, sidebarHintOnly, onSidebarOpenSettings, onSidebarOpenNotifications, onSidebarLeaveServer, onBlockedCreate, mutedChannels, serverMuted, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
+  }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, hasServerRole, canInvite, canCreatePrivateChannel, isOwner, role, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, onTogglePinThreadInSidebar, onLeaveThreadInSidebar, sidebarHintOnly, onSidebarOpenSettings, onSidebarOpenNotifications, onSidebarLeaveServer, onBlockedCreate, mutedChannels, serverMuted, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
 
   const openProfile = (name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => {
 

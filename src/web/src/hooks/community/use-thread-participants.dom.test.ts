@@ -9,9 +9,9 @@ import { act, renderHook } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
 import { createCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
-import { captureCommunityLiveSnapshotToken, ingestServerDetail, publishCommunityForumSidebar } from "@/lib/community-db/sync"
+import { captureCommunityLiveSnapshotToken, ingestServerDetail, patchCanonicalCommunityChannel, publishCommunityForumSidebar } from "@/lib/community-db/sync"
 import { getForumSidebarBase } from "./use-forum-sidebar-threads"
-import { useAddThreadParticipant, useRemoveThreadParticipant } from "./use-thread-participants"
+import { useAddThreadParticipant, useLeaveSidebarThread, useRemoveThreadParticipant } from "./use-thread-participants"
 
 const apiFetchMock = vi.fn()
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetchMock(...args) }))
@@ -118,6 +118,49 @@ describe("useRemoveThreadParticipant", () => {
     await command(() => rendered.result.current.remove.mutateAsync("viewer_1"))
     for (const [index, key] of [baseKey, retainedKey].entries()) expect(client.getQueryData(key)).toBe(before[index])
     expect(client.getQueryState(baseKey)?.isInvalidated).toBe(false)
+    expect(getForumSidebarBase(client, "server_1").threads).toHaveLength(1)
+  })
+})
+
+describe("useLeaveSidebarThread", () => {
+  it.each(["forum", "text"] as const)("removes a pinned + participating %s child immediately and clears pinnedAt on confirm", async (parentType) => {
+    await seedSidebar(parentType)
+    patchCanonicalCommunityChannel(client, "post_1", (row) => ({
+      ...row,
+      pinnedAt: "2026-10-02T00:00:00.000Z",
+    }), ["pinnedAt"])
+    seedCommunityAttentionScope(client, { channelId: "post_1", serverId: "server_1", seq: 7 })
+
+    const rendered = renderHook(() => useLeaveSidebarThread(), { wrapper: Owner })
+    await command(() => rendered.result.current.mutateAsync({ channelId: "post_1", serverId: "server_1", userId: "viewer_1" }))
+
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "/api/community/channels/post_1/participants/viewer_1",
+      expect.objectContaining({ method: "DELETE", signal: expect.any(AbortSignal), assertActive: expect.any(Function) }),
+    )
+    expect(getForumSidebarBase(client, "server_1").threads).toHaveLength(0)
+    expect(registry.collections.channelMemberships.get("post_1:viewer_1:notify")).toBeUndefined()
+    expect(registry.collections.channels.get("post_1")?.pinnedAt ?? null).toBeNull()
+    expect(Boolean(registry.collections.attentionScopes.get("post_1")?.ordinaryUnread)).toBe(false)
+  })
+
+  it("rolls back both notify membership and pinnedAt when sidebar leave fails", async () => {
+    await seedSidebar("forum")
+    patchCanonicalCommunityChannel(client, "post_1", (row) => ({
+      ...row,
+      pinnedAt: "2026-10-02T00:00:00.000Z",
+    }), ["pinnedAt"])
+    apiFetchMock.mockRejectedValueOnce(new Error("leave failed"))
+
+    const rendered = renderHook(() => useLeaveSidebarThread(), { wrapper: Owner })
+    await act(async () => {
+      await expect(
+        rendered.result.current.mutateAsync({ channelId: "post_1", serverId: "server_1", userId: "viewer_1" }),
+      ).rejects.toThrow("leave failed")
+    })
+
+    expect(registry.collections.channelMemberships.get("post_1:viewer_1:notify")).toBeDefined()
+    expect(registry.collections.channels.get("post_1")?.pinnedAt).toBe("2026-10-02T00:00:00.000Z")
     expect(getForumSidebarBase(client, "server_1").threads).toHaveLength(1)
   })
 })

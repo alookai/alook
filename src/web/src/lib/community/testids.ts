@@ -528,6 +528,8 @@ export const tid = {
 
   forumThreadCard: (id: string) => `community-forum-post-${id}`,
   forumSidebarThread: (id: string) => `community-forum-sidebar-thread-${id}`,
+  forumSidebarThreadLeave: (id: string) => `community-sidebar-thread-leave-${id}`,
+  forumSidebarThreadLeaveMenuItem: (id: string) => `community-sidebar-thread-leave-menu-${id}`,
   threadPinnedBadge: (id: string) => `community-thread-pinned-${id}`,
   forumPostPinnedBadge: (id: string) => `community-forum-pinned-${id}`,
   threadsPanelPinnedBadge: (id: string) => `community-panel-thread-pinned-${id}`,

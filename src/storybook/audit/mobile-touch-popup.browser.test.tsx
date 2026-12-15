@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { cdp } from "vitest/browser"
 
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
+import { ChannelSidebar } from "@/components/community/channels/sidebar/channel-sidebar"
+import { useChannelTree } from "@/components/community/channels/sidebar/use-channel-tree"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -364,5 +366,64 @@ describe("Mobile coarse-pointer touch popups (real Chromium)", () => {
     await waitForSelectorGone('[data-slot="context-menu-content"]')
     expect(onOutsideClick).not.toHaveBeenCalled()
     expect(onRowClick).not.toHaveBeenCalled()
+  })
+
+  it("omits hover X on mobile touch in ChannelSidebar and leaves a thread/post via 620ms long-press popup on first tap", async () => {
+    const onSelectThread = vi.fn()
+    const onLeaveThread = vi.fn()
+    const onTogglePinThread = vi.fn()
+    const sampleThread = {
+      id: "post_mobile_leave_1",
+      parentChannelId: "ch_forum_1",
+      parentMessageId: "op_1",
+      title: "Mobile long-press post",
+      activityAt: "2026-12-10T10:00:00.000Z",
+      expiresAt: "2026-12-13T10:00:00.000Z",
+      pinnedAt: null,
+      unread: false,
+    }
+
+    function MobileChannelSidebarHarness() {
+      const tree = useChannelTree([
+        {
+          id: "cat_main",
+          name: "Workspace",
+          channels: [
+            { id: "ch_forum_1", name: "product-rfc", type: "forum", active: false, unread: false },
+          ],
+        },
+      ])
+      return (
+        <div className="flex h-150 w-72 flex-col bg-sidebar">
+          <ChannelSidebar
+            tree={tree}
+            serverName="Acme Studio"
+            activeChannel="ch_forum_1"
+            setActiveChannel={() => {}}
+            isAdmin
+            forumThreadsByParent={{ ch_forum_1: [sampleThread] }}
+            onSelectForumThread={onSelectThread}
+            onTogglePinThread={onTogglePinThread}
+            onLeaveThread={onLeaveThread}
+          />
+        </div>
+      )
+    }
+
+    mountTouchApp(<MobileChannelSidebarHarness />)
+
+    const threadRow = await waitForSelector(`[data-testid="${tid.forumSidebarThread(sampleThread.id)}"]`)
+    expect(document.querySelector(`[data-testid="${tid.forumSidebarThreadLeave(sampleThread.id)}"]`)).toBeNull()
+
+    await touchLongPress(threadRow, 620)
+    const leaveItem = await waitForSelector(`[data-testid="${tid.forumSidebarThreadLeaveMenuItem(sampleThread.id)}"]`)
+    expect(leaveItem.textContent).toContain("Leave")
+    expect(onSelectThread).not.toHaveBeenCalled()
+
+    await touchTap(leaveItem)
+    await waitForSelectorGone('[data-slot="context-menu-content"]')
+    expect(onLeaveThread).toHaveBeenCalledTimes(1)
+    expect(onLeaveThread).toHaveBeenCalledWith(sampleThread)
+    expect(onSelectThread).not.toHaveBeenCalled()
   })
 })

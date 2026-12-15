@@ -1,5 +1,5 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { serverDirectoryFixture, serverRailResponseFixture, channelResourceFixture, serverResourceFixture, fullResourceBundleFixture } from "@/test/community-resource-fixtures"
+import { serverDirectoryFixture, serverRailResponseFixture, channelResourceFixture, messageResourceFixture, serverResourceFixture, fullResourceBundleFixture } from "@/test/community-resource-fixtures"
 import { IsRestoringProvider } from "@tanstack/react-query"
 import { beforeEach, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
@@ -9,7 +9,8 @@ import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import { communityKeys } from "@/lib/query-keys"
-import { captureCommunityLiveSnapshotToken, publishCommunityLiveSnapshot } from "@/lib/community-db/sync"
+import { captureCommunityLiveSnapshotToken, publishCommunityForumSidebar, publishCommunityLiveSnapshot } from "@/lib/community-db/sync"
+import type { ForumSidebarThread } from "@/hooks/community/use-forum-sidebar-threads"
 import {
   consumeVoluntaryLeave,
   createOwnerServerDeleteRouteToken,
@@ -281,4 +282,141 @@ it("guards header leave navigation when user navigates away in flight and rolls 
   await act(async () => { pendingLeave!.resolve() })
   await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/c/channels/survivor"))
   expect(mocks.toast).toHaveBeenCalledWith("Left server")
+})
+
+it("leaves active, inactive, pinned-only, and failing sidebar threads with guarded parent-route fallback", async () => {
+  const { client, registry } = await createCommunityQueryOwner()
+  const server = { id: "target", name: "Target server", discriminator: "0001", description: "", icon: null, ownerId: "viewer" }
+  const now = new Date().toISOString()
+  const forumParent = channelResourceFixture({ id: "forum_1", serverId: "target", name: "Ideas", type: "forum" })
+  const textParent = channelResourceFixture({ id: "text_1", serverId: "target", name: "general", type: "text" })
+  const activePost = channelResourceFixture({ id: "post_active", serverId: "target", type: "thread", name: "Active post", parentChannelId: "forum_1", parentMessageId: "op_1", lastMessageAt: now })
+  const inactiveThread = channelResourceFixture({ id: "thread_other", serverId: "target", type: "thread", name: "Other thread", parentChannelId: "text_1", parentMessageId: "op_2", lastMessageAt: now })
+  const pinnedOnlyPost = channelResourceFixture({ id: "post_pin_only", serverId: "target", type: "thread", name: "Pinned only", parentChannelId: "forum_1", parentMessageId: "op_3", lastMessageAt: now })
+  const openers = [
+    messageResourceFixture({ id: "op_1", channelId: "forum_1", authorId: "viewer", content: "Active post" }),
+    messageResourceFixture({ id: "op_2", channelId: "text_1", authorId: "viewer", content: "Other thread" }),
+    messageResourceFixture({ id: "op_3", channelId: "forum_1", authorId: "other", content: "Pinned only" }),
+  ]
+
+  let pendingRequest: { resolve: (value?: unknown) => void; reject: (err: Error) => void } | null = null
+  const deleteCalls: Array<{ url: string; method?: string }> = []
+  mocks.load.mockImplementation((url: string, opts?: { method?: string }) => {
+    if (opts?.method === "DELETE") {
+      deleteCalls.push({ url, method: opts.method })
+      return new Promise((resolve, reject) => {
+        pendingRequest = { resolve, reject }
+      })
+    }
+    return new Promise(() => {})
+  })
+
+  const proof = { kind: "structural" as const, token: captureCommunityLiveSnapshotToken(client), signal: undefined }
+  await publishCommunityLiveSnapshot(client, {
+    snapshot: { kind: "servers", data: serverRailResponseFixture({ servers: [{ ...server, initial: "T", active: false, unread: false, mentions: 0, isOwner: true, role: "owner", memberId: "m_target" }] }, "viewer") },
+    proof,
+  })
+  await publishCommunityLiveSnapshot(client, {
+    snapshot: { kind: "server-detail", data: serverDirectoryFixture({ ...server, categories: [{ id: "cat_1", name: "Main", private: false, channels: [
+      { id: "forum_1", name: "Ideas", active: false, unread: false, muted: false, type: "forum" },
+      { id: "text_1", name: "general", active: false, unread: false, muted: false, type: "text" },
+    ] }] }) },
+    proof,
+  })
+  const baseBundle = fullResourceBundleFixture("viewer", [serverResourceFixture({ id: "target", name: "Target server", ownerId: "viewer" })], [forumParent, textParent, activePost, inactiveThread, pinnedOnlyPost], openers)
+  await publishCommunityForumSidebar(client, {
+    serverId: "target",
+    resources: {
+      ...baseBundle,
+      memberships: baseBundle.memberships.filter(
+        (m) => !(m.channelId === "post_pin_only" && m.relation === "notify"),
+      ),
+    },
+    channels: [
+      { ...activePost, activityAt: now, unread: false, participating: true, pinnedAt: null },
+      { ...inactiveThread, activityAt: now, unread: false, participating: true, pinnedAt: null },
+      { ...pinnedOnlyPost, activityAt: now, unread: false, participating: false, pinnedAt: now },
+    ],
+    openers,
+    proof: { token: captureCommunityLiveSnapshotToken(client) },
+  })
+  client.setQueryData(communityKeys.servers(), [server.id])
+  mocks.pathname = "/c/channels/target/post_active"
+  mocks.search = ""
+
+  const token = createOwnerServerDeleteRouteToken(client)
+  let intentAlive = true
+  let navState = {
+    captureIntent: () => () => intentAlive,
+    navigationPending: false,
+    pendingHref: null as string | null,
+    publishedHref: "/c/channels/target/post_active",
+  }
+  const renderSlot = () => (
+    <CommunityTestProvider client={client} registry={registry}>
+      <CurrentUserProvider initialUser={{ id: "viewer", name: "Viewer", avatar: "V", email: "viewer@example.test" }}>
+        <CommunityRouteContext value={{
+          frame: { ...normalizeCommunityHref(mocks.pathname), revision: 1 },
+          navigation: navState,
+          ownerDeleteRouteScope: { serverId: "target", token },
+        } as never}>
+          <ServerSidebarSlot serverId="target" href={mocks.pathname} routeCommitted />
+        </CommunityRouteContext>
+      </CurrentUserProvider>
+    </CommunityTestProvider>
+  )
+
+  const view = render(renderSlot())
+  const latestLeaveThread = () => (mocks.props.mock.lastCall?.[0] as { onLeaveThread?: (thread: ForumSidebarThread) => void })?.onLeaveThread
+  await waitFor(() => expect(typeof latestLeaveThread()).toBe("function"))
+
+  const makeRow = (id: string, parentChannelId: string, pinnedAt: string | null = null): ForumSidebarThread => ({
+    id, parentChannelId, parentMessageId: "op_1", title: id, activityAt: now, expiresAt: now, pinnedAt, unread: false,
+  })
+
+  // 1. Leaving an inactive thread does NOT navigate away from the currently active post.
+  pendingRequest = null
+  act(() => { latestLeaveThread()!(makeRow("thread_other", "text_1")) })
+  await waitFor(() => expect(pendingRequest).not.toBeNull())
+  expect(deleteCalls.at(-1)).toEqual({ url: "/api/community/channels/thread_other/participants/viewer", method: "DELETE" })
+  await act(async () => { pendingRequest!.resolve(undefined) })
+  expect(mocks.replace).not.toHaveBeenCalled()
+
+  // 2. Leaving a pinned-only (non-participating) post calls DELETE /pin instead of /participants.
+  pendingRequest = null
+  act(() => { latestLeaveThread()!(makeRow("post_pin_only", "forum_1", now)) })
+  await waitFor(() => expect(pendingRequest).not.toBeNull())
+  expect(deleteCalls.at(-1)).toEqual({ url: "/api/community/users/me/threads/post_pin_only/pin", method: "DELETE" })
+  await act(async () => { pendingRequest!.resolve({ channelId: "post_pin_only", pinnedAt: null }) })
+  expect(mocks.replace).not.toHaveBeenCalled()
+
+  // 3. Failing active thread leave calls toastApiError and does NOT navigate.
+  pendingRequest = null
+  act(() => { latestLeaveThread()!(makeRow("post_active", "forum_1")) })
+  await waitFor(() => expect(pendingRequest).not.toBeNull())
+  await act(async () => { pendingRequest!.reject(new Error("boom")) })
+  await waitFor(() => expect(mocks.toastApiError).toHaveBeenCalledTimes(1))
+  expect(mocks.replace).not.toHaveBeenCalled()
+
+  // 4. Leaving active thread then switching routes in flight does NOT yank navigation back.
+  pendingRequest = null
+  act(() => { latestLeaveThread()!(makeRow("post_active", "forum_1")) })
+  await waitFor(() => expect(pendingRequest).not.toBeNull())
+  intentAlive = false
+  mocks.pathname = "/c/channels/target/text_1"
+  navState = { ...navState, publishedHref: "/c/channels/target/text_1" }
+  view.rerender(renderSlot())
+  await act(async () => { pendingRequest!.resolve(undefined) })
+  expect(mocks.replace).not.toHaveBeenCalled()
+
+  // 5. Leaving the active thread while staying on it replaces route to its parent channel.
+  intentAlive = true
+  mocks.pathname = "/c/channels/target/post_active"
+  navState = { captureIntent: () => () => intentAlive, navigationPending: false, pendingHref: null, publishedHref: "/c/channels/target/post_active" }
+  view.rerender(renderSlot())
+  pendingRequest = null
+  act(() => { latestLeaveThread()!(makeRow("post_active", "forum_1")) })
+  await waitFor(() => expect(pendingRequest).not.toBeNull())
+  await act(async () => { pendingRequest!.resolve(undefined) })
+  await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/c/channels/target/forum_1"))
 })
