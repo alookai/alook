@@ -14,6 +14,7 @@ import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import { removeCommunityParam } from "@/lib/community/navigation/community-route"
+import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
 import { machineName as resolveMachineName } from "@/lib/community/bots/machine-name"
 import { useMachines } from "@/hooks/community/use-machines"
 import { botUsageOptions } from "@/lib/community/bots/bots"
@@ -54,7 +55,7 @@ export function useBotListController(): BotListController {
     next.searchParams.delete("billing")
     next.searchParams.set("settings", "billing")
     const href = `${next.pathname}${next.search}${next.hash}`
-    if (routeCommitted) window.history.pushState(null, "", href)
+    if (routeCommitted) commitCommunityApplicationHistory("push", href)
     else router.push(href)
   }
   const machinesQuery = useMachines()

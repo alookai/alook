@@ -5,7 +5,7 @@ import { useCommunityRuntime } from "@/stores/community/runtime"
 
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react"
-import { usePathname } from "next/navigation"
+import { useCommunityApplicationPathname } from "./use-community-application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { isForum as isForumType, type CommunityChannelResource } from "@alook/shared"
@@ -70,7 +70,7 @@ export function useChannelRouteModel(
   const ownedChannel = useRef(channelId)
   useLayoutEffect(() => { ownedChannel.current = channelId }, [channelId])
   const router = useRouter()
-  const pathname = usePathname()
+  const pathname = useCommunityApplicationPathname()
   const queryClient = useQueryClient()
   const runtime = useCommunityRuntime()
   const { server } = useServer(serverId)

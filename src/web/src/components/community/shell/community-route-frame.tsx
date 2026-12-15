@@ -1,9 +1,9 @@
 "use client"
 
 import { useCallback, useLayoutEffect, useMemo, type ReactNode } from "react"
-import { usePathname, useSearchParams } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { useCurrentUser } from "@/contexts/community/current-user"
+import { useCommunityApplicationHref } from "@/hooks/community/use-community-application-location"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import { communityServerId, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { createOwnerServerDeleteRouteToken } from "@/lib/community/channels/eject-server"
@@ -13,9 +13,7 @@ export function CommunityRouteFrame({ sidebar, children }: {
   sidebar: ReactNode
   children: ReactNode
 }) {
-  const pathname = usePathname()
-  const search = useSearchParams().toString()
-  const frameHref = `${pathname}${search ? `?${search}` : ""}`
+  const frameHref = useCommunityApplicationHref()
   const serverId = communityServerId(frameHref)
   const routePlan = resolveCommunityModulePlan(frameHref)
   const view = serverId

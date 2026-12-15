@@ -36,6 +36,7 @@ function cookies() { document.cookie = "is_sign_in=google; path=/"; document.coo
 function confirm(id: string) { state.session = { ...state.session, data: { user: { id, email: `${id}@example.test` } }, isPending: false, error: null } }
 beforeEach(() => {
   vi.clearAllMocks(); registries.clear()
+  window.history.replaceState(null, "", "/c/me")
   state.session = { data: null, isPending: true, error: null, refetch: vi.fn() }
   document.cookie = "is_sign_in=; max-age=0; path=/"; document.cookie = "is_new_signup=; max-age=0; path=/"
   state.invoke.mockImplementation(async (command: string) => {
@@ -82,7 +83,8 @@ it("enables the original effects on matching confirmation without replacing the 
   const guards = state.analytics.mock.calls.map(([, guard]) => guard as () => void)
   for (const guard of guards) expect(guard).not.toThrow()
   expect(original.runtime.ui.get().onboardingState).toMatchObject({ stage: "harness" })
-  expect(state.replace).toHaveBeenCalledExactlyOnceWith("/c/me/machines")
+  expect(window.location.pathname).toBe("/c/me/machines")
+  expect(state.replace).not.toHaveBeenCalled()
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/auth/native/cancel", expect.objectContaining({ method: "POST", body: JSON.stringify({ attemptId: "a".repeat(43), state: "s".repeat(43), verifier: "v".repeat(43) }) })))
   await act(async () => { await original.cleanup() })
   for (const guard of guards) expect(guard).toThrow()

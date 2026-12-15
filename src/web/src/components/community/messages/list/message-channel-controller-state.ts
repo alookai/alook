@@ -17,7 +17,7 @@ import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { usePathname, useSearchParams } from "next/navigation"
+import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import type { MentionType } from "@alook/shared"
 
@@ -77,8 +77,7 @@ export function useMessageChannelController({
   const communityRuntime = useCommunityRuntime()
   const source = useCommunityViewSource(`message-actions:${serverId ?? "dm"}:${channelId}`)
   const router = useRouter()
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
+  const { pathname, searchParams } = useCommunityApplicationLocation()
   const [replyIntent, setReplyTo] = useAtom(useCreateAtom<ReplyTarget | null>(null))
   const replyIds = useMemo(() => replyIntent ? [replyIntent.id] : [], [replyIntent])
   const replyResources = useCanonicalMessagesById(replyIds)

@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useLayoutEffect, useRef } from "react"
-import { usePathname, useSearchParams } from "next/navigation"
+import { useCommunityApplicationLocation } from "./use-community-application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { useConversationActivity } from "@/contexts/view-activity"
@@ -73,8 +73,7 @@ export function useThreadOpenerRouteGate({
   const active = useConversationActivity()
   const queryClient = useQueryClient()
   const router = useRouter()
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
+  const { pathname, searchParams } = useCommunityApplicationLocation()
   const nonce = searchParams.get(THREAD_OPENER_HANDOFF_PARAM)
   const handoff = nonce
     ? getThreadOpenerReservationHandoff(queryClient, nonce)
@@ -131,7 +130,7 @@ export function useClaimThreadOpenerReadHandoff(
   const queryClient = useQueryClient()
   const currentUser = useCurrentUser()
   const router = useRouter()
-  const searchParams = useSearchParams()
+  const { searchParams } = useCommunityApplicationLocation()
   const leaseRef = useRef<ReturnType<typeof registerReadSurface> | null>(null)
   const claimedNonceRef = useRef<string | null>(null)
   const lifetimeEpochRef = useRef(0)

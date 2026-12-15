@@ -60,7 +60,7 @@ describe("adaptive navigation cutover contracts", () => {
 
     const consumer = readSource("./server-conversation-route.tsx")
     const shell = readSource("../shell/community-module-route.tsx")
-    expect(layout).toContain("usePathname()")
+    expect(layout).toContain("useCommunityApplicationHref()")
     expect(shell).toContain("<ServerConversationRoute")
     expect(consumer).toContain("key={viewer.id}")
     expect(layout).not.toContain("parentChannelId={routeParent" + "ChannelId}")

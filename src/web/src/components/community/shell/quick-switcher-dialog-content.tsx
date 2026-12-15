@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
-import { useRouter } from "next/navigation"
+import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import {
   Bot,
   CalendarDays,

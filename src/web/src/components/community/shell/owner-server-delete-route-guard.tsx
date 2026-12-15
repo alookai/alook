@@ -4,7 +4,7 @@ import { useEffect } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { getCommunityRuntime } from "@/stores/community/runtime"
-import { usePathname } from "next/navigation"
+import { useCommunityApplicationPathname } from "@/hooks/community/use-community-application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { toast } from "sonner"
 import { useCurrentUser } from "@/contexts/community/current-user"
@@ -17,7 +17,7 @@ import {
 import { clearLastChannel } from "@/lib/community/navigation/last-channel"
 
 export function OwnerServerDeleteRouteGuard() {
-  const pathname = usePathname()
+  const pathname = useCommunityApplicationPathname()
   const router = useRouter()
   const currentUser = useCurrentUser()
   const queryClient = useQueryClient()

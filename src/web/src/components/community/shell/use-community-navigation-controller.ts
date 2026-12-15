@@ -5,8 +5,8 @@ import { prepareNavigationMetadata } from "@/lib/community/navigation/navigation
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { flushSync } from "react-dom"
-import { usePathname, useSearchParams } from "next/navigation"
 import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
+import { useCommunityApplicationHref } from "@/hooks/community/use-community-application-location"
 import { isCommunityApplicationPath } from "@/lib/community/navigation/application-route"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useQueryClient } from "@tanstack/react-query"
@@ -34,10 +34,7 @@ export function useCommunityNavigationController(
 ): CommunityNavigationController {
   const router = useRouter()
   const applicationNavigation = useContext(CommunityApplicationNavigation)
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
-  const search = searchParams.toString()
-  const publishedHref = search ? `${pathname}?${search}` : pathname
+  const publishedHref = useCommunityApplicationHref()
   const queryClient = useQueryClient()
   const gateRef = useRef(createNavigationIntentGate())
   const mountedRef = useRef(false)

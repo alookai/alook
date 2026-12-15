@@ -3,7 +3,7 @@
 import { useEffect } from "react"
 import { captureAnalyticsOwner } from "@/lib/analytics-owner"
 import { captureProductAnalytics, type ProductAnalyticsInput } from "@/lib/product-analytics"
-import { useRouter } from "next/navigation"
+import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { startCommunityOnboarding } from "@/lib/community-onboarding"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 
