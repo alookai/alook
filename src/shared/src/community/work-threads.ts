@@ -752,19 +752,12 @@ export function applyWorkStreamPatch(blocks: WorkTurnBlock[], patch: WorkStreamP
   return next;
 }
 
-const INLINE_HTML_PREVIEW_BULLET_PREFIX = "- Render interactive inline HTML previews:";
-const INLINE_HTML_PREVIEW_BULLET_LINE_RE = /^- Render interactive inline HTML previews:.*$/m;
-
-function normalizeInlineHtmlGuidePath(guidePath?: string | null): string {
-  return guidePath?.replace(/[\r\n]+/g, " ").trim() ?? "";
-}
-
 function buildInlineHtmlPreviewBullet(inlineHtmlGuidePath?: string | null): string {
-  const guidePath = normalizeInlineHtmlGuidePath(inlineHtmlGuidePath);
+  const guidePath = inlineHtmlGuidePath?.replace(/[\r\n]+/g, " ").trim();
   if (guidePath) {
-    return `${INLINE_HTML_PREVIEW_BULLET_PREFIX} before authoring, read \`${guidePath}\` for required Alook theme CSS variables, transparent/no-outer-chrome layout, and sizing rules (viewport height units \`vh\`/\`dvh\`/\`svh\`/\`lvh\` are rejected with 422); upload a self-contained UTF-8 .html file (<= 2 MiB) via \`$ALOOK_CLI message attachment upload --file <path>\` and place \`[alook-html-preview](attachment-id)\` in its own paragraph.`;
+    return `- Render interactive inline HTML previews: before authoring, read \`${guidePath}\` for required Alook theme CSS variables, transparent/no-outer-chrome layout, and sizing rules (viewport height units \`vh\`/\`dvh\`/\`svh\`/\`lvh\` are rejected with 422); upload a self-contained UTF-8 .html file (<= 2 MiB) via \`$ALOOK_CLI message attachment upload --file <path>\` and place \`[alook-html-preview](attachment-id)\` in its own paragraph.`;
   }
-  return `${INLINE_HTML_PREVIEW_BULLET_PREFIX} upload a self-contained UTF-8 .html file (<= 2 MiB) via \`$ALOOK_CLI message attachment upload --file <path>\` and place \`[alook-html-preview](attachment-id)\` in its own paragraph (use Alook \`:root\` theme CSS variables, transparent \`html\`/\`body\` with no outer card/border, and never use \`vh\`/\`dvh\`/\`svh\`/\`lvh\` which are rejected with 422).`;
+  return "- Render interactive inline HTML previews: upload a self-contained UTF-8 .html file (<= 2 MiB) via `$ALOOK_CLI message attachment upload --file <path>` and place `[alook-html-preview](attachment-id)` in its own paragraph (use Alook `:root` theme CSS variables, transparent `html`/`body` with no outer card/border, and never use `vh`/`dvh`/`svh`/`lvh` which are rejected with 422).";
 }
 
 export function buildWorkThreadSystemPromptAppend(options?: { inlineHtmlGuidePath?: string | null }): string {
@@ -776,21 +769,4 @@ export function buildWorkThreadSystemPromptAppend(options?: { inlineHtmlGuidePat
     "- Download files the user attached: `$ALOOK_CLI message attachment download --id <attachmentId> --out <path>`.",
     "- Inspect or request owner-approved platform actions: `$ALOOK_CLI platform machine|bot|server|feedback`.",
   ].join("\n");
-}
-
-export function attachWorkThreadInlineHtmlGuidePath(
-  prompt: string | null | undefined,
-  guidePath: string | null | undefined,
-): string {
-  const trimmedPrompt = prompt?.trim() ?? "";
-  const trimmedGuide = normalizeInlineHtmlGuidePath(guidePath);
-  if (!trimmedPrompt) {
-    return buildWorkThreadSystemPromptAppend(trimmedGuide ? { inlineHtmlGuidePath: trimmedGuide } : undefined);
-  }
-  if (!trimmedGuide) return trimmedPrompt;
-  const bullet = buildInlineHtmlPreviewBullet(trimmedGuide);
-  if (INLINE_HTML_PREVIEW_BULLET_LINE_RE.test(trimmedPrompt)) {
-    return trimmedPrompt.replace(INLINE_HTML_PREVIEW_BULLET_LINE_RE, () => bullet);
-  }
-  return `${trimmedPrompt}\n${bullet}`;
 }

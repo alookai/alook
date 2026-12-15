@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HTML_PREVIEW_THEME_VARIABLES, INLINE_HTML_PREVIEW_RULES, selectHtmlPreviews } from "../lib/html-preview";
-import { attachWorkThreadInlineHtmlGuidePath, buildWorkThreadSystemPromptAppend } from "./work-threads";
+import { buildWorkThreadSystemPromptAppend } from "./work-threads";
 
 describe("work-threads inline HTML prompt & rules", () => {
   it("documents marker syntax accepted by selectHtmlPreviews and rejects legacy angle brackets", () => {
@@ -13,46 +13,20 @@ describe("work-threads inline HTML prompt & rules", () => {
     expect([...selectHtmlPreviews("[alook-html-preview](<attachment-id>)", [attachment]).keys()]).toEqual([]);
   });
 
-  it("upgrades cloud, legacy, fallback, and custom prompts idempotently without duplicating bullets", () => {
-    const guidePath = "/Users/dev$home/.alook/guides/alook-inline-html.md";
-    const expected = buildWorkThreadSystemPromptAppend({ inlineHtmlGuidePath: guidePath });
+  it("emits the 1-line guide pointer when inlineHtmlGuidePath is provided and a concise fallback when absent", () => {
+    const guidePath = "/Users/dev/.alook/guides/alook-inline-html.md";
+    const withGuide = buildWorkThreadSystemPromptAppend({ inlineHtmlGuidePath: `  ${guidePath}\n` });
+    expect(withGuide).toContain(`read \`${guidePath}\``);
+    expect(withGuide).toContain("`vh`/`dvh`/`svh`/`lvh` are rejected with 422");
+    expect(withGuide).toContain("(<= 2 MiB)");
+    expect(withGuide).toContain("`[alook-html-preview](attachment-id)` in its own paragraph.");
+    expect(withGuide.match(/^- Render interactive inline HTML previews:/gm)).toHaveLength(1);
 
-    expect(expected).toContain(`read \`${guidePath}\``);
-    expect(expected).toContain("`vh`/`dvh`/`svh`/`lvh` are rejected with 422");
-    expect(expected).toContain("(<= 2 MiB)");
-    expect(expected).toContain("`[alook-html-preview](attachment-id)` in its own paragraph.");
-
-    const cloudPrompt = buildWorkThreadSystemPromptAppend();
-    const upgradedCloud = attachWorkThreadInlineHtmlGuidePath(cloudPrompt, guidePath);
-    expect(upgradedCloud).toBe(expected);
-    expect(upgradedCloud.match(/^- Render interactive inline HTML previews:/gm)).toHaveLength(1);
-
-    const upgradedFallback = attachWorkThreadInlineHtmlGuidePath(undefined, guidePath);
-    expect(upgradedFallback).toBe(expected);
-
-    const legacyCloudPrompt = [
-      "You are running inside an Alook Work Thread on the user's machine. Respond directly — your output streams natively to the user.",
-      "Available `$ALOOK_CLI` utilities (owner-scoped to this thread):",
-      "- Share local files/screenshots with the user: `$ALOOK_CLI message attachment upload --file <path>` (attaches automatically to your reply).",
-      "- Render interactive inline HTML previews: upload a self-contained UTF-8 .html file via `$ALOOK_CLI message attachment upload --file <path>` and include `[alook-html-preview](<attachmentId>)` in your reply.",
-      "- Download files the user attached: `$ALOOK_CLI message attachment download --id <attachmentId> --out <path>`.",
-      "- Inspect or request owner-approved platform actions: `$ALOOK_CLI platform machine|bot|server|feedback`.",
-    ].join("\n");
-    expect(attachWorkThreadInlineHtmlGuidePath(legacyCloudPrompt, guidePath)).toBe(expected);
-
-    // Idempotent when called repeatedly with the same path (including `$` chars in path).
-    expect(attachWorkThreadInlineHtmlGuidePath(upgradedCloud, guidePath)).toBe(expected);
-
-    // Preserves custom extra lines and appends the bullet once when absent.
-    const custom = "Custom thread instructions.\nKeep responses concise.";
-    const upgradedCustom = attachWorkThreadInlineHtmlGuidePath(custom, guidePath);
-    expect(upgradedCustom).toContain(custom);
-    expect(upgradedCustom).toContain(`read \`${guidePath}\``);
-    expect(attachWorkThreadInlineHtmlGuidePath(upgradedCustom, guidePath)).toBe(upgradedCustom);
-
-    // Fail-open when guidePath is absent.
-    expect(attachWorkThreadInlineHtmlGuidePath(cloudPrompt, null)).toBe(cloudPrompt);
-    expect(attachWorkThreadInlineHtmlGuidePath(null, null)).toBe(cloudPrompt);
+    const fallback = buildWorkThreadSystemPromptAppend();
+    expect(fallback).toContain("[alook-html-preview](attachment-id)");
+    expect(fallback).not.toContain("[alook-html-preview](<attachmentId>)");
+    expect(fallback).toContain("`vh`/`dvh`/`svh`/`lvh`");
+    expect(buildWorkThreadSystemPromptAppend({ inlineHtmlGuidePath: "   " })).toBe(fallback);
   });
 
   it("keeps INLINE_HTML_PREVIEW_RULES aligned with all injected theme tokens and core authoring rules", () => {

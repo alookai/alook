@@ -1,5 +1,4 @@
 import {
-  buildWorkThreadSystemPromptAppend,
   type LocalBridgeWorkRespondRequest,
   type LocalBridgeWorkSendRequest,
   type LocalBridgeWorkSnapshotResponse,
@@ -82,7 +81,6 @@ export function executeLocalWorkSend(
     externalSessionId: req.externalSessionId ?? null,
     prompt: req.prompt,
     ...(req.attachments?.length ? { attachments: req.attachments } : {}),
-    systemPromptAppend: buildWorkThreadSystemPromptAppend(),
   });
   return { ok: true, turnId: req.turnId };
 }

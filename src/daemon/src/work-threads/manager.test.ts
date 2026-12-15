@@ -1342,10 +1342,11 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
     }
   });
 
-  it("materializes alook-inline-html.md outside project cwd, injects its absolute path on cloud & fallback turns, preserves warm session reuse, and fails open when guidesDir is unwritable", async () => {
+  it("materializes alook-inline-html.md outside project cwd, injects its absolute path identically across local-win & cloud turns, preserves warm session reuse, honors explicit overrides, and fails open when guidesDir is unwritable", async () => {
     const repo = makeTempDir("alook-wt-guide-repo-");
     const guidesDir = path.join(makeTempDir("alook-wt-guides-"), "guides");
     const frames: WorkUplinkFrame[] = [];
+    const localFrames: WorkUplinkFrame[] = [];
     const openedInputs: Array<OpenSessionInput<BuiltinBackendSpecs, BuiltinBackendId>> = [];
     const fakes: FakeSession[] = [];
 
@@ -1361,11 +1362,12 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
         return { ok: true, session: f.asWorkSession(input.backend), capabilities: {} as never };
       },
     });
+    const unsubscribeLocal = mgr.subscribeLocalEvents((f) => localFrames.push(f));
 
     try {
-      // Turn 1: daemon fallback (no cmd.systemPromptAppend)
-      await mgr.handleCommand({
-        type: "work:send",
+      // Turn 1: Local-Win dispatch (omits systemPromptAppend; daemon owns prompt assembly)
+      const localRes = mgr.handleLocalSend({
+        machineId: "m_guide",
         channelId: "ch_guide",
         turnId: "t_guide_1",
         cwd: repo,
@@ -1375,22 +1377,25 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
         externalSessionId: null,
         prompt: "Build a chart",
       });
+      expect(localRes).toEqual({ ok: true, turnId: "t_guide_1" });
+      await vi.waitFor(() => expect(fakes[0]?.startedMessages).toHaveLength(1));
 
       const expectedGuidePath = path.resolve(guidesDir, ALOOK_INLINE_HTML_GUIDE_FILENAME);
       expect(fs.readFileSync(expectedGuidePath, "utf8")).toBe(ALOOK_INLINE_HTML_GUIDE_CONTENT);
       expect(fs.readdirSync(repo)).toEqual([]);
 
       const prompt1 = openedInputs[0]?.launch.instructions.content ?? "";
+      expect(prompt1).toBe(buildWorkThreadSystemPromptAppend({ inlineHtmlGuidePath: expectedGuidePath }));
       expect(prompt1).toContain(`read \`${expectedGuidePath}\``);
       expect(prompt1).toContain("[alook-html-preview](attachment-id)");
       expect(prompt1).not.toContain("[alook-html-preview](<attachmentId>)");
-      expect(prompt1.match(/^- Render interactive inline HTML previews:/gm)).toHaveLength(1);
 
       fakes[0]!.emit({ type: "assistant_message_completed", text: "Done 1" });
       fakes[0]!.emit({ type: "turn_completed", turnId: "d1", commandIds: ["t_guide_1"], result: { outcome: "success", backendSessionId: "sess_guide" } });
-      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "t_guide_1")).toBe(true));
+      await vi.waitFor(() => expect(localFrames.some((f) => f.type === "work:turn_done" && f.turnId === "t_guide_1")).toBe(true));
+      mgr.ackLocalTurnSync("ch_guide", "t_guide_1");
 
-      // Turn 2: cloud-supplied host-agnostic systemPromptAppend must resolve identically and reuse the warm session
+      // Turn 2: Cloud dispatch (omits systemPromptAppend) resolves identically and reuses the warm session
       await mgr.handleCommand({
         type: "work:send",
         channelId: "ch_guide",
@@ -1401,7 +1406,6 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
         effort: null,
         externalSessionId: "sess_guide",
         prompt: "Refine colors",
-        systemPromptAppend: buildWorkThreadSystemPromptAppend(),
       });
 
       expect(openedInputs).toHaveLength(1);
@@ -1410,7 +1414,23 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
       fakes[0]!.emit({ type: "assistant_message_completed", text: "Done 2" });
       fakes[0]!.emit({ type: "turn_completed", turnId: "d2", commandIds: ["t_guide_2"], result: { outcome: "success", backendSessionId: "sess_guide" } });
       await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "t_guide_2")).toBe(true));
+
+      // Explicit custom systemPromptAppend override is still honored
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "ch_guide_custom",
+        turnId: "t_guide_custom_1",
+        cwd: repo,
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "Custom prompt turn",
+        systemPromptAppend: "Custom system instructions",
+      });
+      expect(openedInputs[1]?.launch.instructions.content).toBe("Custom system instructions");
     } finally {
+      unsubscribeLocal();
       await mgr.closeAll();
     }
 

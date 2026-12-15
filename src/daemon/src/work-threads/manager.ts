@@ -5,7 +5,7 @@ import {
   type BuiltinBackendId, type BuiltinBackendSpecs, type OpenSessionInput, type OpenSessionResult,
 } from "@alook/agent-driver";
 import {
-  attachWorkThreadInlineHtmlGuidePath,
+  buildWorkThreadSystemPromptAppend,
   type LocalBridgeWorkFrame, type LocalBridgeWorkRespondRequest, type LocalBridgeWorkSendRequest,
   type LocalBridgeWorkSnapshotResponse, type LocalBridgeWorkSteerRequest, type LocalBridgeWorkStopRequest,
   type WorkHostCommand, type WorkReconcileActiveTurn,
@@ -388,7 +388,8 @@ export class WorkThreadManager {
     const spec: WorkSessionSpec = {
       runtime: cmd.runtime, cwd: resolvedCwd, model: clampModelId(cmd.model),
       effort: normalizeEffort(cmd.runtime, cmd.effort),
-      systemPromptAppend: attachWorkThreadInlineHtmlGuidePath(cmd.systemPromptAppend, inlineHtmlGuidePath),
+      systemPromptAppend: cmd.systemPromptAppend?.trim()
+        || buildWorkThreadSystemPromptAppend(inlineHtmlGuidePath ? { inlineHtmlGuidePath } : undefined),
     };
     await this.stoppingSessions.get(cmd.channelId)?.catch(() => {});
     if (this.closing) return;
