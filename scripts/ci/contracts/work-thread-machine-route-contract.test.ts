@@ -23,14 +23,8 @@ describe("work_thread_machine route security contract", () => {
   })
 
   it("enforces defense-in-depth guards in bot-webhook-mutations.ts and users/notifications.ts", () => {
-    const webhookMutationsSource = readFileSync(
-      resolve(ROOT, "src/api/src/services/bot-webhook-mutations.ts"),
-      "utf8",
-    )
-    const notificationsSource = readFileSync(
-      resolve(ROOT, "src/api/src/routes/users/notifications.ts"),
-      "utf8",
-    )
+    const webhookMutationsSource = readFileSync(resolve(ROOT, "src/api/src/services/bot-webhook-mutations.ts"), "utf8")
+    const notificationsSource = readFileSync(resolve(ROOT, "src/api/src/routes/users/notifications.ts"), "utf8")
     expect(validateBotWebhookMutationsAst(webhookMutationsSource)).toEqual([])
     expect(validateUsersNotificationsAst(notificationsSource)).toEqual([])
   })
@@ -39,144 +33,185 @@ describe("work_thread_machine route security contract", () => {
     const apiRoutes = scanAllWorkThreadApiRoutes(ROOT)
     const report = crossCheckApiAndRoutePolicy(apiRoutes, PROXY_ROUTE_TABLE)
     expect(report.violations).toEqual([])
-    expect(report.pairs.length).toBeGreaterThanOrEqual(27)
+    expect(report.pairs.length).toBe(27)
     expect(
-      report.pairs
-        .filter((pair) => pair.apiKey.startsWith("POST "))
-        .map((pair) => pair.apiKey)
-        .sort(),
+      report.pairs.filter((pair) => pair.apiKey.startsWith("POST ")).map((pair) => pair.apiKey).sort(),
     ).toEqual(Object.keys(APPROVED_WORK_THREAD_POST_ROUTES).sort())
   })
 
-  it("self-test (a): catches blanket GET method bypasses or removed guards in auth.ts", () => {
-    const blanketGetBypass = `
-      export function isAgentActor(actor: { kind: string }) {
-        return actor.kind === "bot" || actor.kind === "work_thread_machine"
-      }
+  it("self-test (a): catches method bypasses, destructuring, default-arg flips, conditional 403s, and else-branch leaks in auth.ts", () => {
+    const validIsAgent = `export function isAgentActor(a: { kind: string }) { return a.kind === "bot" || a.kind === "work_thread_machine" }`
+
+    const blanketViolations = validateAuthMiddlewareAst(`
+      ${validIsAgent}
       export function requireCommunityActor(options: { allowWorkThreadMachine?: boolean } = {}) {
         return async (c: any, next: any) => {
           if (isMachineKeyBearer(c.req.raw.headers.get("Authorization"))) {
-            if (!options.allowWorkThreadMachine && c.req.method !== "GET") {
-              return Response.json({ error: "forbidden" }, { status: 403 })
-            }
+            if (!options.allowWorkThreadMachine && c.req.method !== "GET") return Response.json({ error: "forbidden" }, { status: 403 })
             await next()
           }
         }
       }
-    `
-    const blanketViolations = validateAuthMiddlewareAst(blanketGetBypass, "synthetic/auth-blanket-get.ts")
+    `, "synthetic/auth-blanket.ts")
     expect(blanketViolations.some((v) => v.includes("must not inspect HTTP .method"))).toBe(true)
     expect(blanketViolations.some((v) => v.includes("fail-closed guard condition must be strictly"))).toBe(true)
 
-    const hoistedMethodBypass = `
-      export function isAgentActor(actor: { kind: string }) {
-        return actor.kind === "bot" || actor.kind === "work_thread_machine"
-      }
-      export function requireCommunityActor(options: { allowWorkThreadMachine?: boolean } = {}) {
+    const hoistedAndNestedViolations = validateAuthMiddlewareAst(`
+      ${validIsAgent}
+      export function requireCommunityActor(options: { allowWorkThreadMachine?: boolean } = { allowWorkThreadMachine: true }) {
         return async (c: any, next: any) => {
-          const request = c.req.raw
-          const isRead = request["method"] === "GET"
-          if (isMachineKeyBearer(request.headers.get("Authorization"))) {
-            if (!options.allowWorkThreadMachine && !isRead) {
-              return Response.json({ error: "forbidden" }, { status: 403 })
+          const { method: reqMethod } = c.req.raw
+          const m = c.req.raw["method"]
+          if (isMachineKeyBearer(c.req.raw.headers.get("Authorization"))) {
+            if (!options.allowWorkThreadMachine) {
+              if (reqMethod !== "POST" && m !== "POST") return Response.json({ error: "forbidden" }, { status: 403 })
             }
             await next()
+          } else {
+            c.set("actor", { kind: "work_thread_machine" })
           }
         }
       }
-    `
-    const hoistedViolations = validateAuthMiddlewareAst(hoistedMethodBypass, "synthetic/auth-hoisted.ts")
-    expect(hoistedViolations.some((v) => v.includes('must not inspect HTTP ["method"]'))).toBe(true)
-    expect(hoistedViolations.some((v) => v.includes("fail-closed guard condition must be strictly"))).toBe(true)
+    `, "synthetic/auth-subtle.ts")
+    expect(hoistedAndNestedViolations.some((v) => v.includes("default options must not enable allowWorkThreadMachine"))).toBe(true)
+    expect(hoistedAndNestedViolations.some((v) => v.includes('must not destructure HTTP "method"'))).toBe(true)
+    expect(hoistedAndNestedViolations.some((v) => v.includes('must not inspect HTTP ["method"]'))).toBe(true)
+    expect(hoistedAndNestedViolations.some((v) => v.includes("must unconditionally return HTTP 403"))).toBe(true)
+    expect(hoistedAndNestedViolations.some((v) => v.includes('must only be constructed inside the guarded isMachineKeyBearer branch'))).toBe(true)
 
-    const missingGuard = `
-      export function isAgentActor(actor: { kind: string }) {
-        return actor.kind === "bot"
-      }
+    const missingViolations = validateAuthMiddlewareAst(`
+      export function isAgentActor(a: { kind: string }) { return a.kind === "bot" }
       export function requireCommunityActor(options: { allowWorkThreadMachine?: boolean } = {}) {
         return async (c: any, next: any) => {
-          if (isMachineKeyBearer(c.req.raw.headers.get("Authorization"))) {
-            await resolveWorkThreadMachineActor(c.env.DB)
-            await next()
-          }
+          if (isMachineKeyBearer(c.req.raw.headers.get("Authorization"))) { await resolveWorkThreadMachineActor(c.env.DB); await next() }
         }
       }
-    `
-    const missingViolations = validateAuthMiddlewareAst(missingGuard, "synthetic/auth-missing.ts")
+    `, "synthetic/auth-missing.ts")
     expect(missingViolations.some((v) => v.includes("must start with an explicit fail-closed"))).toBe(true)
     expect(missingViolations.some((v) => v.includes("isAgentActor must classify both"))).toBe(true)
   })
 
-  it("self-test (b): catches allowWorkThreadMachine in bots/webhooks.ts, router .use(), aliased mutations, and dropped defense-in-depth guards", () => {
+  it("self-test (b): catches sensitive routes, app.ts .use(), spread .on(), computed/getter options, and weakened defense-in-depth guards", () => {
+    const appSource = readFileSync(resolve(ROOT, "src/api/src/app.ts"), "utf8")
+    const poisonedApp = appSource.replace(
+      'import { communityResponseMiddleware } from "./middleware/community-contract"',
+      'import { requireCommunityActor } from "./middleware/auth"\nimport { communityResponseMiddleware } from "./middleware/community-contract"',
+    ).replace(
+      '.use("/community/*", communityResponseMiddleware)',
+      '.use("/community/*", communityResponseMiddleware)\n  .use("/community/*", requireCommunityActor({ allowWorkThreadMachine: true }))',
+    )
     const poisonedWebhooks = `
       import { Hono } from "hono"
       import { requireCommunityActor as requireActor } from "../../middleware/auth"
       export const botsWebhookRoutes = new Hono()
       botsWebhookRoutes.get("/:id/webhooks", requireActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
     `
-    const poisonedCoreUse = `
+    const poisonedCore = `
       import { Hono } from "hono"
       import * as auth from "../../middleware/auth"
+      const extraMethods = ["POST"]
       export const botsCoreRoutes = new Hono()
-        .use("*", auth.requireCommunityActor({ allowWorkThreadMachine: true }))
-        .delete("/:id", auth.requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
+        .use("*", auth.requireCommunityActor({ ["allowWorkThreadMachine"]: true }))
+        .delete("/:id", auth.requireCommunityActor({ get allowWorkThreadMachine() { return true } }), async (c: any) => c.json({}, 200))
+        .on([...extraMethods], "/spread", auth.requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
     `
-    const routes = scanAllWorkThreadApiRoutes(ROOT, {
-      "src/api/src/routes/bots/webhooks.ts": poisonedWebhooks,
-      "src/api/src/routes/bots/core.ts": poisonedCoreUse,
-    })
-    const report = crossCheckApiAndRoutePolicy(routes, PROXY_ROUTE_TABLE)
-    expect(
-      report.violations.some((v) => v.includes("src/api/src/routes/bots/webhooks.ts: sensitive denylisted route file")),
-    ).toBe(true)
-    expect(report.violations.some((v) => v.includes("src/api/src/routes/bots/core.ts: router-level .use"))).toBe(true)
-    expect(
-      report.violations.some((v) =>
-        v.includes('non-GET route "DELETE /api/community/bots/:id" is not in APPROVED_WORK_THREAD_POST_ROUTES'),
-      ),
-    ).toBe(true)
+    const report = crossCheckApiAndRoutePolicy(
+      scanAllWorkThreadApiRoutes(ROOT, {
+        "src/api/src/app.ts": poisonedApp,
+        "src/api/src/routes/bots/webhooks.ts": poisonedWebhooks,
+        "src/api/src/routes/bots/core.ts": poisonedCore,
+      }),
+      PROXY_ROUTE_TABLE,
+    )
+    expect(report.violations.some((v) => v.includes('src/api/src/app.ts: router-level .use("/community/*"'))).toBe(true)
+    expect(report.violations.some((v) => v.includes("src/api/src/routes/bots/webhooks.ts: sensitive denylisted route file"))).toBe(true)
+    expect(report.violations.some((v) => v.includes('src/api/src/routes/bots/core.ts: router-level .use("*"'))).toBe(true)
+    expect(report.violations.some((v) => v.includes("accessor/method property in requireCommunityActor options"))).toBe(true)
+    expect(report.violations.some((v) => v.includes('non-GET route "DELETE /api/community/bots/:id" is not in APPROVED_WORK_THREAD_POST_ROUTES'))).toBe(true)
+    expect(report.violations.some((v) => v.includes("src/api/src/routes/bots/core.ts: STRAY <UNMOUNTED><UNATTACHED>"))).toBe(true)
 
-    const droppedTriggerGuard = `
+    const computedKeyRoutes = scanAllWorkThreadApiRoutes(ROOT, {
+      "src/api/src/routes/pages.ts": `
+        import { Hono } from "hono"
+        import { requireCommunityActor } from "../middleware/auth"
+        export const pagesRoutes = new Hono()
+          .get("/", requireCommunityActor({ ["allowWorkThreadMachine"]: true }), async (c: any) => c.json({}, 200))
+          .get("/:id/doc", requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
+      `,
+    })
+    const computedReport = crossCheckApiAndRoutePolicy(computedKeyRoutes, PROXY_ROUTE_TABLE)
+    expect(computedReport.violations.some((v) => v.includes("computed property name in requireCommunityActor options"))).toBe(true)
+
+    const weakenedTriggerGuard = `
       export async function resolveBotTriggerTarget(db: any, actor: any, rawBotId: string) {
+        if (actor.kind === "work_thread_machine" && rawBotId !== "me") return { ok: false, status: 403, error: "forbidden" }
         const bot = await queries.communityBot.getBotOwnedBy(db, rawBotId, actor.userId)
         return bot ? { ok: true, ownerUserId: actor.userId, botId: rawBotId, bot } : { ok: false, status: 404, error: "not found" }
       }
     `
-    expect(validateBotWebhookMutationsAst(droppedTriggerGuard)).toEqual([
+    expect(validateBotWebhookMutationsAst(weakenedTriggerGuard)).toEqual([
       'src/api/src/services/bot-webhook-mutations.ts: resolveBotTriggerTarget must explicitly reject actor.kind === "work_thread_machine" with status 403',
     ])
 
-    const droppedNotificationsGuard = `
+    const nestedNotificationsGuard = `
       import { Hono } from "hono"
       export const usersNotificationsRoutes = new Hono()
         .get("/me/notifications", requireCommunityActor(), async (c: any) => {
-          const settings = await queries.communityNotificationSetting.getSettings(c.env.DB, "u1")
-          return c.json(settings, 200)
+          if (isAgentActor(actor) && c.req.query("strict") === "1") return c.json({ error: "forbidden" }, 403)
+          if (isAgentActor(actor)) { if (c.req.query("strict")) return c.json({ error: "forbidden" }, 403) }
+          return c.json(await queries.communityNotificationSetting.getSettings(c.env.DB, "u1"), 200)
         })
     `
-    expect(validateUsersNotificationsAst(droppedNotificationsGuard)).toEqual([
+    expect(validateUsersNotificationsAst(nestedNotificationsGuard)).toEqual([
       "src/api/src/routes/users/notifications.ts: GET /me/notifications must gate unscoped settings listing with isAgentActor(...) returning 403",
     ])
   })
 
-  it("self-test (c): catches bidirectional drift between API allowWorkThreadMachine routes and daemon route-policy.ts", () => {
-    const extraApiRoute = `
-      import { Hono } from "hono"
-      import { requireCommunityActor } from "../middleware/auth"
-      export const pagesRoutes = new Hono()
-        .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
-        .get("/:id/doc", requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
-        .get("/:id/share", requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
-    `
-    const extraReport = crossCheckApiAndRoutePolicy(
-      scanAllWorkThreadApiRoutes(ROOT, { "src/api/src/routes/pages.ts": extraApiRoute }),
+  it("self-test (c): catches bidirectional drift and 1:1 / multi-route cardinality mismatches with route-policy.ts", () => {
+    const extraApiReport = crossCheckApiAndRoutePolicy(
+      scanAllWorkThreadApiRoutes(ROOT, {
+        "src/api/src/routes/pages.ts": `
+          import { Hono } from "hono"
+          import { requireCommunityActor } from "../middleware/auth"
+          export const pagesRoutes = new Hono()
+            .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
+            .get("/:id/doc", requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
+            .get("/:id/share", requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
+        `,
+      }),
       PROXY_ROUTE_TABLE,
     )
-    expect(
-      extraReport.violations.some((v) =>
-        v.includes('API allowlist -> route-policy mismatch: "GET /api/community/pages/:id/share"'),
-      ),
-    ).toBe(true)
+    expect(extraApiReport.violations.some((v) => v.includes('API allowlist -> route-policy mismatch: "GET /api/community/pages/:id/share"'))).toBe(true)
+
+    const piggybackReport = crossCheckApiAndRoutePolicy(
+      scanAllWorkThreadApiRoutes(ROOT, {
+        "src/api/src/routes/machines/core.ts": `
+          import { Hono } from "hono"
+          import { requireCommunityActor } from "../../middleware/auth"
+          export const machineCoreRoutes = new Hono()
+            .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
+            .get("/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
+            .get("/credentials", requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
+            .get("/:id/models", requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
+            .post("/:id/discover-models", requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
+        `,
+      }),
+      PROXY_ROUTE_TABLE,
+    )
+    expect(piggybackReport.violations.some((v) => v.includes('route-policy cardinality mismatch for GET "machines.info": expected 1 API route(s), found 2'))).toBe(true)
+
+    const droppedFriendBranchReport = crossCheckApiAndRoutePolicy(
+      scanAllWorkThreadApiRoutes(ROOT, {
+        "src/api/src/routes/friends/reads.ts": `
+          import { Hono } from "hono"
+          import { requireCommunityActor } from "../../middleware/auth"
+          export const friendsReadRoutes = new Hono()
+            .get("/accepted", requireCommunityActor({ allowWorkThreadMachine: true }), async (c: any) => c.json({}, 200))
+        `,
+      }),
+      PROXY_ROUTE_TABLE,
+    )
+    expect(droppedFriendBranchReport.violations.some((v) => v.includes('route-policy cardinality mismatch for GET "friends.list": expected 2 API route(s), found 1'))).toBe(true)
 
     const poisonedPolicyTable: readonly ProxyRouteSpec[] = [
       ...PROXY_ROUTE_TABLE,
@@ -191,10 +226,6 @@ describe("work_thread_machine route security contract", () => {
       },
     ]
     const missingApiReport = crossCheckApiAndRoutePolicy(scanAllWorkThreadApiRoutes(ROOT), poisonedPolicyTable)
-    expect(
-      missingApiReport.violations.some((v) =>
-        v.includes('route-policy -> API allowlist mismatch: GET "synthetic.unmapped.read"'),
-      ),
-    ).toBe(true)
+    expect(missingApiReport.violations.some((v) => v.includes('route-policy -> API allowlist mismatch: GET "synthetic.unmapped.read"'))).toBe(true)
   })
 })

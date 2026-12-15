@@ -3,9 +3,15 @@ import { dirname, relative, resolve, sep } from "node:path"
 import ts from "typescript"
 import { matchProxyRoute, PROXY_ROUTE_TABLE, type ProxyRouteSpec } from "../../../src/daemon/src/credentials/route-policy"
 
+const API_APP_PATH = "src/api/src/app.ts"
 const API_ROUTES_PREFIX = "src/api/src/routes/"
 const TEST_OR_DECL_RE = /\.(?:test|spec)\.tsx?$|\.d\.ts$/
 const HONO_HTTP_METHODS = new Set(["get", "post", "put", "patch", "delete", "all"])
+
+// Multi-route alternation specs in `route-policy.ts` that intentionally match >1 API route (all others must be exact 1:1).
+const EXPECTED_POLICY_ROUTE_COUNTS: Readonly<Record<string, number>> = {
+  "GET friends.list": 2,
+}
 
 // High-signal sensitive routes (relative to `src/api/src/routes/`) forbidden from `allowWorkThreadMachine`.
 const SENSITIVE_DENYLIST_PATHS = [
@@ -73,8 +79,34 @@ const containsCall = (root: ts.Node, name: string): boolean =>
   hasAst(root, (n) => ts.isCallExpression(n) && ((ts.isIdentifier(n.expression) && n.expression.text === name)
     || (ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === name)))
 
-const containsReturnStatus = (root: ts.Node, status: number): boolean =>
-  hasAst(root, (n) => ts.isReturnStatement(n) && Boolean(n.expression) && hasAst(n.expression!, (i) => ts.isNumericLiteral(i) && Number(i.text) === status))
+const isBranchingStatement = (s: ts.Statement): boolean =>
+  ts.isIfStatement(s) || ts.isSwitchStatement(s) || ts.isTryStatement(s) || ts.isIterationStatement(s, false)
+  || ts.isWithStatement(s) || ts.isLabeledStatement(s)
+
+const hasReturnStatusExpr = (expr: ts.Expression, status: number): boolean => {
+  const u = unwrap(expr)
+  return !ts.isConditionalExpression(u) && hasAst(u, (i) => ts.isNumericLiteral(i) && Number(i.text) === status)
+}
+
+function isUnconditionalReturnStatus(stmt: ts.Statement, status: number): boolean {
+  if (ts.isReturnStatement(stmt)) return Boolean(stmt.expression && hasReturnStatusExpr(stmt.expression, status))
+  if (!ts.isBlock(stmt) || stmt.statements.length === 0) return false
+  for (let i = 0; i < stmt.statements.length - 1; i++) {
+    const cur = stmt.statements[i]!
+    if (isBranchingStatement(cur) || ts.isReturnStatement(cur)) return false
+  }
+  const last = stmt.statements[stmt.statements.length - 1]!
+  return ts.isReturnStatement(last) && Boolean(last.expression && hasReturnStatusExpr(last.expression, status))
+}
+
+function matchesUnweakenedGuard(expr: ts.Expression, leafPred: (e: ts.Expression) => boolean): boolean {
+  const u = unwrap(expr)
+  if (leafPred(u)) return true
+  if (ts.isBinaryExpression(u) && u.operatorToken.kind === ts.SyntaxKind.BarBarToken) {
+    return matchesUnweakenedGuard(u.left, leafPred) || matchesUnweakenedGuard(u.right, leafPred)
+  }
+  return false
+}
 
 function joinPaths(base: string, child: string): string {
   const b = base.replace(/\/+$/, "")
@@ -120,10 +152,11 @@ function collectModuleDecls(sf: ts.SourceFile) {
       localFns.set(stmt.name.text, { params: stmt.parameters, body: stmt.body })
     } else if (ts.isVariableStatement(stmt)) {
       const isExp = ts.getModifiers(stmt)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false
+      const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0
       for (const d of stmt.declarationList.declarations) {
         if (!ts.isIdentifier(d.name)) continue
         if (d.initializer) {
-          localConsts.set(d.name.text, d.initializer)
+          if (isConst) localConsts.set(d.name.text, d.initializer)
           if (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer)) localFns.set(d.name.text, { params: d.initializer.parameters, body: d.initializer.body })
         }
         if (isExp) exportedNames.add(d.name.text)
@@ -152,16 +185,26 @@ function isStrictAllowWorkThreadGuard(cond: ts.Expression, optsName: string): bo
 export function validateAuthMiddlewareAst(sourceText: string, repoPath = "src/api/src/middleware/auth.ts"): string[] {
   const violations: string[] = []
   const sf = parseTs(repoPath, sourceText)
-  const { localFns } = collectModuleDecls(sf)
+  const { localConsts, localFns } = collectModuleDecls(sf)
   const reqActor = localFns.get("requireCommunityActor")
   if (!reqActor) return [`${repoPath}: missing requireCommunityActor function`]
 
   const optsParam = reqActor.params[0]
   const optsName = optsParam && ts.isIdentifier(optsParam.name) ? optsParam.name.text : "options"
+  if (optsParam?.initializer) {
+    const defaultOpt = inspectActorOptions(optsParam.initializer, localConsts)
+    if (defaultOpt.enabled) violations.push(`${repoPath}: requireCommunityActor default options must not enable allowWorkThreadMachine (${defaultOpt.reason ?? "allowWorkThreadMachine: true"})`)
+  }
+
   let branch: ts.IfStatement | null = null
   walkAst(reqActor.body, (n) => {
     if (ts.isPropertyAccessExpression(n) && n.name.text === "method") violations.push(`${repoPath}: requireCommunityActor must not inspect HTTP .method (found "${n.getText(sf)}")`)
     else if (ts.isElementAccessExpression(n) && staticStr(n.argumentExpression) === "method") violations.push(`${repoPath}: requireCommunityActor must not inspect HTTP ["method"] (found "${n.getText(sf)}")`)
+    else if (ts.isBindingElement(n)) {
+      const bound = n.propertyName ?? n.name
+      const prop = ts.isIdentifier(bound) || ts.isStringLiteral(bound) ? bound.text : ts.isComputedPropertyName(bound) ? staticStr(bound.expression) : null
+      if (prop === "method") violations.push(`${repoPath}: requireCommunityActor must not destructure HTTP "method" (found "${n.getText(sf)}")`)
+    }
     if (ts.isIfStatement(n) && containsCall(n.expression, "isMachineKeyBearer")) branch = n
   })
 
@@ -175,11 +218,11 @@ export function validateAuthMiddlewareAst(sourceText: string, repoPath = "src/ap
     } else {
       if (!isStrictAllowWorkThreadGuard(first.expression, optsName)) violations.push(`${repoPath}: fail-closed guard condition must be strictly !${optsName}.allowWorkThreadMachine or ${optsName}.allowWorkThreadMachine !== true (found "${first.expression.getText(sf)}")`)
       if (first.elseStatement) violations.push(`${repoPath}: !${optsName}.allowWorkThreadMachine guard must not have an else bypass`)
-      if (!containsReturnStatus(first.thenStatement, 403)) violations.push(`${repoPath}: !${optsName}.allowWorkThreadMachine guard must return HTTP 403`)
+      if (!isUnconditionalReturnStatus(first.thenStatement, 403)) violations.push(`${repoPath}: !${optsName}.allowWorkThreadMachine guard must unconditionally return HTTP 403`)
       if (containsCall(first.thenStatement, "next") || containsCall(first.thenStatement, "resolveWorkThreadMachineActor")) violations.push(`${repoPath}: !${optsName}.allowWorkThreadMachine guard must not invoke next() or resolveWorkThreadMachineActor()`)
     }
     if (hasAst(guarded, (n) => staticStr(n) === "GET" || staticStr(n) === "HEAD")) violations.push(`${repoPath}: isMachineKeyBearer branch must not reference HTTP method literal "GET" or "HEAD"`)
-    if (hasAst(reqActor.body, (n) => staticStr(n) === "work_thread_machine", (n) => n === guarded)) violations.push(`${repoPath}: "work_thread_machine" must only be constructed inside the guarded isMachineKeyBearer branch`)
+    if (hasAst(reqActor.body, (n) => staticStr(n) === "work_thread_machine", (n) => n === guarded.thenStatement)) violations.push(`${repoPath}: "work_thread_machine" must only be constructed inside the guarded isMachineKeyBearer branch`)
   }
 
   const isAgentFn = localFns.get("isAgentActor")
@@ -197,13 +240,13 @@ export function validateBotWebhookMutationsAst(sourceText: string, repoPath = "s
   for (const stmt of fn.body.statements) {
     if (!sawReject && hasAst(stmt, (n) => ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "queries")) sawQueryBefore = true
     if (!ts.isIfStatement(stmt)) continue
-    const checksWt = hasAst(stmt.expression, (n) => {
-      if (!ts.isBinaryExpression(n) || n.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken) return false
-      const [l, r] = [unwrap(n.left), unwrap(n.right)]
+    const checksWt = matchesUnweakenedGuard(stmt.expression, (e) => {
+      if (!ts.isBinaryExpression(e) || e.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken) return false
+      const [l, r] = [unwrap(e.left), unwrap(e.right)]
       return (staticStr(r) === "work_thread_machine" && ts.isPropertyAccessExpression(l) && l.name.text === "kind")
         || (staticStr(l) === "work_thread_machine" && ts.isPropertyAccessExpression(r) && r.name.text === "kind")
     })
-    if (checksWt && containsReturnStatus(stmt.thenStatement, 403)) { sawReject = true; break }
+    if (checksWt && isUnconditionalReturnStatus(stmt.thenStatement, 403)) { sawReject = true; break }
   }
   if (!sawReject) return [`${repoPath}: resolveBotTriggerTarget must explicitly reject actor.kind === "work_thread_machine" with status 403`]
   return sawQueryBefore ? [`${repoPath}: resolveBotTriggerTarget must reject work_thread_machine before running any DB queries`] : []
@@ -222,15 +265,19 @@ export function validateUsersNotificationsAst(sourceText: string, repoPath = "sr
   for (const stmt of body.statements) {
     if (containsCall(stmt, "getSettings") && !hasGuard) sawSettingsBefore = true
     if (!ts.isIfStatement(stmt)) continue
-    const expr = unwrap(stmt.expression)
-    if (!(ts.isPrefixUnaryExpression(expr) && expr.operator === ts.SyntaxKind.ExclamationToken) && containsCall(expr, "isAgentActor") && containsReturnStatus(stmt.thenStatement, 403)) hasGuard = true
+    const checksAgent = matchesUnweakenedGuard(
+      stmt.expression,
+      (e) => ts.isCallExpression(e) && ((ts.isIdentifier(e.expression) && e.expression.text === "isAgentActor")
+        || (ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === "isAgentActor")),
+    )
+    if (checksAgent && isUnconditionalReturnStatus(stmt.thenStatement, 403)) hasGuard = true
   }
   if (!hasGuard) return [`${repoPath}: GET /me/notifications must gate unscoped settings listing with isAgentActor(...) returning 403`]
   return sawSettingsBefore ? [`${repoPath}: GET /me/notifications must check isAgentActor(...) before calling getSettings()`] : []
 }
 
 function resolveApiMountPrefixes(rootDir: string, virtualFiles?: Readonly<Record<string, string>>): Map<string, Set<string>> {
-  const prefixes = new Map<string, Set<string>>()
+  const prefixes = new Map<string, Set<string>>([[`${API_APP_PATH}#app`, new Set([""])]])
   const visited = new Set<string>()
   const walkRouter = (repoPath: string, symbol: string, currentPrefix: string) => {
     const visitKey = `${repoPath}#${symbol}@${currentPrefix}`
@@ -247,7 +294,10 @@ function resolveApiMountPrefixes(rootDir: string, virtualFiles?: Readonly<Record
         const arg = unwrap(node.arguments[1]!)
         if (sub === null || !ts.isIdentifier(arg)) return
         const next = joinPaths(currentPrefix, sub)
-        if (localConsts.has(arg.text)) return void walkRouter(repoPath, arg.text, next)
+        if (localConsts.has(arg.text)) {
+          prefixes.set(`${repoPath}#${arg.text}`, (prefixes.get(`${repoPath}#${arg.text}`) ?? new Set()).add(next))
+          return void walkRouter(repoPath, arg.text, next)
+        }
         const imp = namedImports.get(arg.text)
         const target = imp ? resolveRelativeTs(repoPath, imp.specifier, rootDir, virtualFiles) : null
         if (!imp || !target) return
@@ -258,7 +308,7 @@ function resolveApiMountPrefixes(rootDir: string, virtualFiles?: Readonly<Record
     if (init) inspectRoutes(init)
     for (const stmt of sf.statements) if (ts.isExpressionStatement(stmt) && ts.isCallExpression(stmt.expression) && rootReceiverId(stmt.expression) === symbol) inspectRoutes(stmt.expression)
   }
-  walkRouter("src/api/src/app.ts", "app", "")
+  walkRouter(API_APP_PATH, "app", "")
   return prefixes
 }
 
@@ -278,11 +328,17 @@ function inspectActorOptions(expr: ts.Expression, localConsts: ReadonlyMap<strin
     if (ts.isSpreadAssignment(prop)) {
       const sp = inspectActorOptions(prop.expression, localConsts, new Set(seen))
       if (sp.enabled) { enabled = true; reason = sp.reason ?? "spread options enabling allowWorkThreadMachine" }
-    } else if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === "allowWorkThreadMachine") return { enabled: true, reason: "shorthand allowWorkThreadMachine option" }
-    else if (ts.isPropertyAssignment(prop) && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) && prop.name.text === "allowWorkThreadMachine") {
-      const val = unwrap(prop.initializer)
-      enabled = val.kind !== ts.SyntaxKind.FalseKeyword
-      reason = enabled && val.kind !== ts.SyntaxKind.TrueKeyword ? "dynamic allowWorkThreadMachine option" : undefined
+    } else if (ts.isGetAccessorDeclaration(prop) || ts.isSetAccessorDeclaration(prop) || ts.isMethodDeclaration(prop)) {
+      return { enabled: true, reason: "accessor/method property in requireCommunityActor options" }
+    } else if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === "allowWorkThreadMachine") {
+      return { enabled: true, reason: "shorthand allowWorkThreadMachine option" }
+    } else if (ts.isPropertyAssignment(prop)) {
+      if (ts.isComputedPropertyName(prop.name)) return { enabled: true, reason: "computed property name in requireCommunityActor options" }
+      if ((ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) && prop.name.text === "allowWorkThreadMachine") {
+        const val = unwrap(prop.initializer)
+        enabled = val.kind !== ts.SyntaxKind.FalseKeyword
+        reason = enabled && val.kind !== ts.SyntaxKind.TrueKeyword ? "dynamic allowWorkThreadMachine option" : undefined
+      }
     }
   }
   return { enabled, reason }
@@ -299,8 +355,16 @@ function parseHonoRegistration(node: ts.CallExpression): { methods: string[]; lo
     const [mArg, p] = [unwrap(node.arguments[0]!), staticStr(node.arguments[1])]
     if (!p?.startsWith("/")) return null
     const single = staticStr(mArg)
-    const methods = single ? [single.toUpperCase()]
-      : ts.isArrayLiteralExpression(mArg) ? mArg.elements.flatMap((el) => (!ts.isSpreadElement(el) && staticStr(el) ? [staticStr(el)!.toUpperCase()] : [])) : []
+    let methods: string[] = []
+    if (single) methods = [single.toUpperCase()]
+    else if (ts.isArrayLiteralExpression(mArg)) {
+      for (const el of mArg.elements) {
+        if (ts.isSpreadElement(el)) return null
+        const m = staticStr(el)
+        if (!m) return null
+        methods.push(m.toUpperCase())
+      }
+    }
     return methods.length > 0 ? { methods, localPath: p, kind: "route", handlerArgs: node.arguments.slice(2) } : null
   }
   if (callee === "use" && node.arguments.length >= 1) {
@@ -351,12 +415,13 @@ function extractWorkThreadRoutesFromFile(repoPath: string, sourceText: string, m
       .find((c): c is ts.CallExpression => c !== null)
     if (!matched) return
     attached.add(matched)
+    const isKnownRouter = (name: string) => exportedNames.has(name) || mountPrefixes.has(`${repoPath}#${name}`)
     let routerName: string | null = null
     for (let cur: ts.Node | undefined = n.parent; cur; cur = cur.parent) {
-      if (ts.isVariableDeclaration(cur) && ts.isIdentifier(cur.name) && exportedNames.has(cur.name.text)) { routerName = cur.name.text; break }
+      if (ts.isVariableDeclaration(cur) && ts.isIdentifier(cur.name) && isKnownRouter(cur.name.text)) { routerName = cur.name.text; break }
     }
     const receiver = routerName ? null : rootReceiverId(n)
-    if (!routerName && receiver && exportedNames.has(receiver)) routerName = receiver
+    if (!routerName && receiver && isKnownRouter(receiver)) routerName = receiver
     const prefixes = routerName ? mountPrefixes.get(`${repoPath}#${routerName}`) : undefined
     for (const prefix of prefixes?.size ? prefixes : ["<UNMOUNTED>"]) {
       const fullPath = prefix === "<UNMOUNTED>" ? `<UNMOUNTED>${reg.localPath}` : joinPaths(prefix, reg.localPath)
@@ -373,14 +438,15 @@ function extractWorkThreadRoutesFromFile(repoPath: string, sourceText: string, m
 export function scanAllWorkThreadApiRoutes(rootDir: string, virtualFiles?: Readonly<Record<string, string>>): ExtractedWorkThreadApiRoute[] {
   const mountPrefixes = resolveApiMountPrefixes(rootDir, virtualFiles)
   const dir = resolve(rootDir, API_ROUTES_PREFIX)
-  const files = new Set(
-    existsSync(dir)
+  const files = new Set<string>([
+    API_APP_PATH,
+    ...(existsSync(dir)
       ? readdirSync(dir, { recursive: true, withFileTypes: true })
           .filter((e) => e.isFile() && e.name.endsWith(".ts") && !TEST_OR_DECL_RE.test(e.name))
           .map((e) => relative(rootDir, resolve(e.parentPath, e.name)).split(sep).join("/"))
-      : [],
-  )
-  for (const f of Object.keys(virtualFiles ?? {})) if (f.startsWith(API_ROUTES_PREFIX) && f.endsWith(".ts") && !TEST_OR_DECL_RE.test(f)) files.add(f)
+      : []),
+  ])
+  for (const f of Object.keys(virtualFiles ?? {})) if ((f === API_APP_PATH || f.startsWith(API_ROUTES_PREFIX)) && f.endsWith(".ts") && !TEST_OR_DECL_RE.test(f)) files.add(f)
   return [...files].sort()
     .flatMap((file) => { const text = readSource(file, rootDir, virtualFiles); return text ? extractWorkThreadRoutesFromFile(file, text, mountPrefixes) : [] })
     .sort((a, b) => `${a.method} ${a.fullPath}`.localeCompare(`${b.method} ${b.fullPath}`))
@@ -418,13 +484,16 @@ export function crossCheckApiAndRoutePolicy(
     }
   }
 
-  const coveredPolicyKeys = new Set<string>()
+  const seenApiKeys = new Set<string>()
+  const matchedRoutesByPolicy = new Map<string, string[]>()
   for (const route of apiRoutes) {
     const apiKey = `${route.method} ${route.fullPath}`
     if (route.kind === "use") { violations.push(`${route.file}: router-level .use("${route.localPath}", ...) must never enable allowWorkThreadMachine`); continue }
     if (route.detail) violations.push(`${route.file}: ${apiKey} has unsafe allowWorkThreadMachine option (${route.detail})`)
     if (isSensitiveDenylisted(route.file)) violations.push(`${route.file}: sensitive denylisted route file must never enable allowWorkThreadMachine (${apiKey})`)
     if (route.fullPath.startsWith("<UNMOUNTED>")) { violations.push(`${route.file}: ${apiKey} is not mounted from src/api/src/app.ts`); continue }
+    if (seenApiKeys.has(apiKey)) violations.push(`${route.file}: duplicate allowWorkThreadMachine route registration "${apiKey}"`)
+    seenApiKeys.add(apiKey)
     if (route.method !== "GET" && !Object.hasOwn(APPROVED_WORK_THREAD_POST_ROUTES, apiKey)) violations.push(`${route.file}: non-GET route "${apiKey}" is not in APPROVED_WORK_THREAD_POST_ROUTES`)
     const samplePath = route.fullPath.replace(/:[^/]+/g, "sample-id")
     const matched = policyTable === PROXY_ROUTE_TABLE
@@ -434,12 +503,21 @@ export function crossCheckApiAndRoutePolicy(
       violations.push(`API allowlist -> route-policy mismatch: "${apiKey}" (${route.file}) is not permitted for work threads in src/daemon/src/credentials/route-policy.ts`)
       continue
     }
-    coveredPolicyKeys.add(`${route.method} ${matched.id}`)
+    const policyKey = `${route.method} ${matched.id}`
+    const list = matchedRoutesByPolicy.get(policyKey) ?? []
+    list.push(`${apiKey} (${route.file})`)
+    matchedRoutesByPolicy.set(policyKey, list)
     pairs.push({ apiKey, proxySpecId: matched.id, file: route.file })
   }
 
   for (const [key, { spec, method }] of policyEntries) {
-    if (!coveredPolicyKeys.has(key)) violations.push(`route-policy -> API allowlist mismatch: ${method} "${spec.id}" (${spec.pattern}) is permitted for work threads in route-policy.ts but has no matching allowWorkThreadMachine: true API route`)
+    const matchedList = matchedRoutesByPolicy.get(key) ?? []
+    const expected = EXPECTED_POLICY_ROUTE_COUNTS[key] ?? 1
+    if (matchedList.length === 0) {
+      violations.push(`route-policy -> API allowlist mismatch: ${method} "${spec.id}" (${spec.pattern}) is permitted for work threads in route-policy.ts but has no matching allowWorkThreadMachine: true API route`)
+    } else if (matchedList.length !== expected) {
+      violations.push(`route-policy cardinality mismatch for ${method} "${spec.id}": expected ${expected} API route(s), found ${matchedList.length} (${matchedList.join(", ")})`)
+    }
   }
   return { violations, pairs }
 }

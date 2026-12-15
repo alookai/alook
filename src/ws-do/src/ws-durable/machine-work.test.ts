@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { WorkHostCommandSchema } from "@alook/shared"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {
@@ -77,12 +77,20 @@ const identity: CommunityMachineIdentity = {
   credentialHash: "hash-1",
 }
 
-function assertOutboundWorkFrameValid(raw: string): void {
-  const parsed = JSON.parse(raw) as { type?: unknown }
+let outboundFrameErrors: string[] = []
+
+function validateOutboundWorkFrame(raw: string): string | null {
+  let parsed: { type?: unknown }
+  try {
+    parsed = JSON.parse(raw) as { type?: unknown }
+  } catch {
+    return `invalid outbound JSON frame: ${raw}`
+  }
   if (typeof parsed?.type === "string" && parsed.type.startsWith("work:")) {
     const result = WorkHostCommandSchema.safeParse(parsed)
-    expect(result.success, `invalid outbound ${parsed.type} frame: ${raw}`).toBe(true)
+    if (!result.success) return `invalid outbound ${parsed.type} frame: ${raw}`
   }
+  return null
 }
 
 function makeMockMachineWs(opts?: {
@@ -94,7 +102,8 @@ function makeMockMachineWs(opts?: {
   return {
     readyState: opts?.readyState ?? WebSocket.OPEN,
     send: vi.fn((raw: string) => {
-      assertOutboundWorkFrameValid(raw)
+      const err = validateOutboundWorkFrame(raw)
+      if (err) outboundFrameErrors.push(err)
       opts?.sentFrames?.push(raw)
       opts?.onSend?.(raw)
     }),
@@ -115,8 +124,13 @@ function makeContext(): WsDurableContext {
 describe("machine-work DO streaming and lifecycle", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    outboundFrameErrors = []
     mocks.listWorkThreadAllNotifyBotIds.mockResolvedValue([])
     mocks.loadNotificationSettingLookupsForUsers.mockResolvedValue(new Map())
+  })
+
+  afterEach(() => {
+    expect(outboundFrameErrors).toEqual([])
   })
 
   it("streams patches in DO memory with zero D1 calls, dedupes seqs, and serves /work/live", async () => {
@@ -2939,22 +2953,37 @@ describe("machine-work DO streaming and lifecycle", () => {
       return payload?.type === "community:typing.start"
     })
     expect(typingCalls).toHaveLength(0)
+  })
 
-    // 3. Guard self-test: shared mock ws.send rejects malformed outbound work:* frames (e.g. empty sender.handle)
-    const guardedWs = makeMockMachineWs()
-    expect(() =>
-      guardedWs.send(JSON.stringify({
-        type: "work:send",
-        channelId: "wt-q-1",
-        turnId: "turn-bad-1",
-        cwd: "/repo",
-        runtime: "claude",
-        model: null,
-        effort: null,
-        externalSessionId: null,
-        prompt: "hi",
-        sender: { role: "owner", handle: "" },
-      })),
-    ).toThrow(/invalid outbound work:send frame/)
+  it("records malformed outbound work:* frames in outboundFrameErrors even when ws.send is wrapped in try/catch", () => {
+    const badFrame = JSON.stringify({
+      type: "work:send",
+      channelId: "wt-q-1",
+      turnId: "turn-bad-1",
+      cwd: "/repo",
+      runtime: "claude",
+      model: null,
+      effort: null,
+      externalSessionId: null,
+      prompt: "hi",
+      sender: { role: "owner", handle: "" },
+    })
+    expect(validateOutboundWorkFrame(badFrame)).toMatch(/invalid outbound work:send frame/)
+    expect(validateOutboundWorkFrame(JSON.stringify({ type: "agent:wake", agentId: "bot-1" }))).toBeNull()
+
+    // Simulate machine-work.ts try/catch around a throwing ws.send: schema failure MUST survive catch!
+    const guardedThrowingWs = makeMockMachineWs({
+      onSend: () => { throw new Error("socket closed mid-write") },
+    })
+    let caughtError: unknown = null
+    try {
+      guardedThrowingWs.send(badFrame)
+    } catch (err) {
+      caughtError = err
+    }
+    expect(caughtError).toBeInstanceOf(Error)
+    expect((caughtError as Error).message).toBe("socket closed mid-write")
+    expect(outboundFrameErrors).toEqual([expect.stringMatching(/invalid outbound work:send frame/)])
+    outboundFrameErrors = []
   })
 })
