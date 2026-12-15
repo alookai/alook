@@ -20,6 +20,7 @@ export async function generateMetadata({
     title: `${agent.name} in Alook — Local Multi-Agent Collaboration`,
     description: agent.heroDescription,
     path: `/agents/${agent.slug}`,
+    alternateTypes: { "text/markdown": `/agents/${agent.slug}.md` },
   })
 }
 

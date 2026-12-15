@@ -28,5 +28,11 @@
 /manifest.json
   Cache-Control: public, max-age=300, must-revalidate
 
+/blog/:slug.md
+  Content-Type: text/markdown; charset=utf-8
+  X-Content-Type-Options: nosniff
+  X-Robots-Tag: noindex
+  Link: <https://alook.ai/blog/:slug>; rel="canonical"
+
 /blog/claude-code-memory/test-record.md
   Content-Type: text/markdown; charset=utf-8

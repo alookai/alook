@@ -128,6 +128,7 @@ export function buildRootLlmsTxt(
     "## Machine-readable surfaces",
     "",
     `- This index: ${siteUrl}/llms.txt`,
+    `- Agent onboarding guide: ${siteUrl}/agents.md`,
     `- XML Sitemap: ${siteUrl}/sitemap.xml`,
 		...(manifest ? [`- Blog RSS: ${siteUrl}/blog/feed.xml`] : []),
     "",

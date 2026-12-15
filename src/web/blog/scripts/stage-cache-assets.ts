@@ -1,6 +1,7 @@
 import { cpSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stageBlogMarkdownMirrors } from "./generate-markdown-mirrors";
 
 export function stageBlogCacheAssets(outputDir: string): void {
 	const source = resolve(outputDir, "cache");
@@ -24,8 +25,10 @@ export function stageBlogPrefixedStaticAssets(outputDir: string): void {
 
 const scriptPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
-	const outputDir = resolve(dirname(scriptPath), "../.open-next");
+	const blogDir = resolve(dirname(scriptPath), "..");
+	const outputDir = resolve(blogDir, ".open-next");
 	stageBlogCacheAssets(outputDir);
 	stageBlogPrefixedStaticAssets(outputDir);
-	console.log("Staged Blog prerendered cache and prefixed static assets for Workers Static Assets.");
+	const mirrorCount = stageBlogMarkdownMirrors(blogDir, outputDir);
+	console.log(`Staged Blog prerendered cache, prefixed static assets, and ${mirrorCount} Markdown mirrors for Workers Static Assets.`);
 }

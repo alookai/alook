@@ -11,6 +11,7 @@ export const metadata = buildPublicPageMetadata({
   title: LANDING_META_TITLE,
   description: LANDING_META_DESCRIPTION,
   path: "/",
+  alternateTypes: { "text/markdown": "/index.md" },
 });
 
 const WEBSITE_SCHEMA_JSON = serializeJsonLd(ALOOK_WEBSITE);

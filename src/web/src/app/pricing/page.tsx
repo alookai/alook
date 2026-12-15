@@ -12,6 +12,7 @@ export const metadata = buildPublicPageMetadata({
   description:
     "Compare Alook Free, Studio, and House plans for your bots and machines. No model markup — bring your existing Claude Code, Codex, or Cursor subscriptions.",
   path: "/pricing",
+  alternateTypes: { "text/markdown": "/pricing.md" },
 });
 
 const pricingSchemaJson = serializeJsonLd({
