@@ -9,6 +9,7 @@ import { ChannelHeader } from "./channel-header"
 import { TextChannelSurface } from "./text-channel-surface"
 import { MessageContextSheet } from "../messages/message-context-sheet"
 import { preloadMessageContextSheet } from "../messages/message-context-sheet-lazy"
+import { Composer } from "../messages/composer/composer"
 import { ConversationFooterShell } from "../messages/composer/conversation-footer-shell"
 import { MessageList } from "../messages/list/message-list"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
@@ -604,4 +605,32 @@ it.each([false, true])("retains the text composer shell while qualifying its inh
     expect(shell.hasAttribute("inert")).toBe(!routeActive || navigationBlocked)
   }
   view!.unmount()
+})
+
+it("passes composer members ordered by recent channel speakers descending while keeping non-speakers in original order", async () => {
+  const mockedComposer = vi.mocked(Composer)
+  mockedComposer.mockClear()
+  mockedUseChannelMessageFeed.mockReturnValue(feed({
+    messages: [
+      { id: "m1", type: "chat", authorId: "u_bob" },
+      { id: "m2", type: "chat", authorId: "u_carol" },
+      { id: "m3", type: "system", authorId: "u_dave" },
+    ],
+  }))
+  const member = (id: string, name: string) => ({
+    id, userId: id, name, discriminator: "0001", avatar: name[0]!, status: "online" as const, sub: "", role: "member" as const,
+  })
+  const props = {
+    channelId: "channel_1", serverId: "server_1", serverParam: "server_1", channelName: "general",
+    viewer: { id: "viewer_1", name: "Viewer", avatar: "V" }, canManagePins: false, anchorMessageId: null,
+    notificationLevel: "default" as const, onSetNotificationLevel: vi.fn(),
+    composerMembers: [member("u_alice", "Alice"), member("u_bob", "Bob"), member("u_carol", "Carol"), member("u_dave", "Dave")],
+    composerMentionCandidates: { loading: false, failed: false },
+    channelRefCandidates: [], memberPanelProps: { members: [] }, manageMembersDialog: null, uiHandlers: {},
+    onOpenThread: vi.fn(), onOpenProfile: vi.fn(), resolveUserName: (id: string) => id,
+  }
+  const view = render(React.createElement(TextChannelSurface, props))
+  const passedMembers = mockedComposer.mock.calls.at(-1)?.[0]?.members ?? []
+  expect(passedMembers.map((m) => m.userId)).toEqual(["u_carol", "u_bob", "u_alice", "u_dave"])
+  view.unmount()
 })

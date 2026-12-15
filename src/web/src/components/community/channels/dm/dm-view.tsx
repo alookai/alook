@@ -63,6 +63,7 @@ import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useChannelRefDirectory } from "@/hooks/community/use-channel-ref-directory"
 import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
+import { orderMembersByRecentSpeakers } from "@/lib/community/messages/mention-extension"
 import {
   useAddReactionApi,
   useCreateThread,
@@ -238,6 +239,10 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   const sendAllowed = historyAllowed && (isGroupDm || !!peerId) && !navigationBlocked
   const inputActive = conversationActive && (dmBlocked || !navigationBlocked)
   const messages = useMemo(() => historyAllowed ? fetchedMessages : [], [fetchedMessages, historyAllowed])
+  const orderedGroupComposerMembers = useMemo(
+    () => (isGroupDm ? orderMembersByRecentSpeakers(group.composerMembers, messages) : group.composerMembers),
+    [group.composerMembers, isGroupDm, messages],
+  )
   const ownedBotId = historyAllowed
     && peerId
     && isViewerOwnedBotProfile(peerProfile, currentUser.id)
@@ -816,7 +821,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
           channel={displayName}
           channelType={metadata.data?.type}
           context={isGroupDm ? "channel" : "dm"}
-          members={group.composerMembers}
+          members={orderedGroupComposerMembers}
           mentionCandidates={isGroupDm ? {
             loading: group.membersLoading,
             failed: group.membersFailed,

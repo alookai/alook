@@ -4,6 +4,7 @@ import type { Editor } from "@tiptap/react"
 import { PluginKey } from "@tiptap/pm/state"
 import { MENTION_TYPES, type MentionType } from "@alook/shared"
 import type { Member } from "@/lib/community/models/people"
+import type { Msg } from "@/lib/community/models/message"
 import { createSuggestionBridge, type SuggestionBridgePopupState } from "@/lib/community/messages/suggestion-bridge"
 
 export type MentionContext = "channel" | "thread" | "dm"
@@ -40,6 +41,39 @@ const VIRTUAL_ITEMS: MentionItem[] = MENTION_TYPES.map((t) => ({ kind: t, id: t,
 // for display only.
 function mentionDisplayLabel(label: string): string {
   return label.replace(/#\d{4,}$/, "")
+}
+
+// Reorders channel @-mention candidates so recent speakers in the current
+// conversation appear first (most recent speaker first), while members who
+// have not spoken in the loaded window keep their existing relative order.
+export function orderMembersByRecentSpeakers(
+  members: Member[],
+  messages: readonly Pick<Msg, "authorId" | "type">[],
+): Member[] {
+  if (members.length <= 1 || messages.length === 0) return members
+  const memberByUserId = new Map<string, Member>()
+  for (const member of members) {
+    memberByUserId.set(member.userId, member)
+  }
+  const recent: Member[] = []
+  const seen = new Set<string>()
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]
+    if (!message || message.type === "system" || !message.authorId || seen.has(message.authorId)) continue
+    const member = memberByUserId.get(message.authorId)
+    if (!member) continue
+    seen.add(message.authorId)
+    recent.push(member)
+    if (recent.length === members.length) break
+  }
+  if (recent.length === 0) return members
+  const ordered = recent.length === members.length
+    ? recent
+    : [...recent, ...members.filter((member) => !seen.has(member.userId))]
+  for (let i = 0; i < members.length; i += 1) {
+    if (ordered[i] !== members[i]) return ordered
+  }
+  return members
 }
 
 // Pure ranker — exported for tests. Items are everyone/here followed by
