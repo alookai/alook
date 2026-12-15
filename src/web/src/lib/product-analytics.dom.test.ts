@@ -109,6 +109,18 @@ describe("frontend product analytics", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it("sends normalized provider_callback failures and omits unknown methods", async () => {
+    await captureProductAnalytics({ event: "sign_in_failed", method: "google", failureStage: "provider_callback", error: { code: "access_denied" } })
+    const { send } = loadFrame()
+    await captureProductAnalytics({ event: "sign_in_failed", method: "", failureStage: "provider_callback", error: { code: "private@example.test" } })
+    expect(send.mock.calls).toEqual([
+      [{ event: "sign_in_failed", params: { method: "google", failure_stage: "provider_callback", error_code: "ACCESS_DENIED", error_reason: "Access denied" } }],
+      [{ event: "sign_in_failed", params: { failure_stage: "provider_callback", error_code: "UNKNOWN_ERROR", error_reason: "No recognized error detail returned" } }],
+    ])
+    expect(JSON.stringify(send.mock.calls)).not.toContain("private@example.test")
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it("uses only a static GA4 document and never the backend collection endpoint", async () => {
     await captureProductAnalytics({ event: "login_page_view" })
     const { frame, send } = loadFrame()

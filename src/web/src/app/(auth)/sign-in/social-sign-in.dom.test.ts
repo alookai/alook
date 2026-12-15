@@ -159,6 +159,7 @@ describe("social sign-in stack and native boundary", () => {
         expect(mocks.social).toHaveBeenCalledExactlyOnceWith({
           provider: "apple",
           callbackURL: "/c/me?tab=1",
+          errorCallbackURL: "/sign-in?oauth_provider=apple&redirect=%2Fc%2Fme%3Ftab%3D1",
         })
       }
     },
@@ -261,6 +262,23 @@ describe("social sign-in stack and native boundary", () => {
     expect(mocks.social).toHaveBeenCalledWith({
       provider: "apple",
       callbackURL: "/c/me?tab=1",
+      errorCallbackURL: "/sign-in?oauth_provider=apple&redirect=%2Fc%2Fme%3Ftab%3D1",
+    })
+  })
+
+  it.each([
+    ["/c/me", "github", "/sign-in?oauth_provider=github"],
+    ["/pricing", "google", "/sign-in?oauth_provider=google&redirect=%2Fpricing"],
+    ["/%5cevil", "github", "/sign-in?oauth_provider=github"],
+  ])("passes safe errorCallbackURL for postLoginUrl=%s and provider=%s", async (postLoginUrl, provider, expectedErrorCallbackURL) => {
+    const onStart = vi.fn()
+    render(createElement(SocialSignIn, { postLoginUrl, onStart }))
+    await setupUser().click(button(`native-oauth-${provider}`))
+    expect(onStart).toHaveBeenCalledOnce()
+    expect(mocks.social).toHaveBeenCalledExactlyOnceWith({
+      provider,
+      callbackURL: postLoginUrl,
+      errorCallbackURL: expectedErrorCallbackURL,
     })
   })
 

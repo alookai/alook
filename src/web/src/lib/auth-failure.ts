@@ -24,12 +24,63 @@ const reasons: Record<string, string> = {
   VALIDATION_ERROR: "Validation error",
   RATE_LIMIT_EXCEEDED: "Too many requests",
   INTERNAL_SERVER_ERROR: "Internal server error",
+  ACCESS_DENIED: "Access denied",
+  STATE_MISMATCH: "State mismatch",
+  NO_CODE: "Missing authorization code",
+  INVALID_CODE: "Invalid authorization code",
+  ACCOUNT_NOT_LINKED: "Account not linked",
+  SIGNUP_DISABLED: "Sign-up disabled",
+}
+
+const callbackCodeAliases: Record<string, string> = {
+  access_denied: "ACCESS_DENIED",
+  user_cancelled_authorize: "ACCESS_DENIED",
+  state_mismatch: "STATE_MISMATCH",
+  state_not_found: "STATE_MISMATCH",
+  state_invalid: "STATE_MISMATCH",
+  please_restart_the_process: "STATE_MISMATCH",
+  no_code: "NO_CODE",
+  invalid_code: "INVALID_CODE",
+  oauth_provider_not_found: "PROVIDER_NOT_FOUND",
+  unable_to_get_user_info: "FAILED_TO_GET_USER_INFO",
+  email_not_found: "USER_EMAIL_NOT_FOUND",
+  email_not_verified: "EMAIL_NOT_VERIFIED",
+  account_not_linked: "ACCOUNT_NOT_LINKED",
+  unable_to_link_account: "ACCOUNT_NOT_LINKED",
+  account_already_linked_to_different_user: "ACCOUNT_NOT_LINKED",
+  email_does_not_match: "ACCOUNT_NOT_LINKED",
+  signup_disabled: "SIGNUP_DISABLED",
+  unable_to_create_user: "FAILED_TO_CREATE_USER",
+  unable_to_create_session: "FAILED_TO_CREATE_SESSION",
+  no_callback_url: "CALLBACK_URL_REQUIRED",
+  internal_server_error: "INTERNAL_SERVER_ERROR",
+}
+
+const callbackMessages: Record<string, string> = {
+  ACCESS_DENIED: "Sign-in was cancelled. You can try again.",
+  STATE_MISMATCH: "This sign-in attempt expired. Try again.",
+  USER_EMAIL_NOT_FOUND: "Your provider did not share an email address. Try another sign-in method or use email.",
+  EMAIL_NOT_VERIFIED: "Verify your email address with your provider, or sign in with email.",
+  ACCOUNT_NOT_LINKED: "Could not link that account. Try signing in with your original method.",
+  SIGNUP_DISABLED: "Sign-up with this provider is unavailable. Try email instead.",
+}
+
+export function oauthCallbackErrorMessage(errorCode: string): string {
+  return Object.hasOwn(callbackMessages, errorCode)
+    ? callbackMessages[errorCode]
+    : "Couldn't complete sign-in. Try again or use email."
 }
 
 export function authFailureParams(error: unknown): Record<string, string> {
   const input = error && typeof error === "object" ? error as Record<string, unknown> : {}
   const status = typeof input.status === "number" && Number.isInteger(input.status) && input.status >= 100 && input.status <= 599 ? input.status : undefined
-  const code = typeof input.code === "string" && Object.hasOwn(reasons, input.code) ? input.code : undefined
+  const rawCode = typeof input.code === "string" ? input.code.trim() : undefined
+  const lowerCode = rawCode?.toLowerCase()
+  const code = rawCode && Object.hasOwn(reasons, rawCode)
+    ? rawCode
+    : lowerCode && Object.hasOwn(callbackCodeAliases, lowerCode)
+      ? callbackCodeAliases[lowerCode]
+      : undefined
   const network = input.name === "TypeError" && ["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."].includes(String(input.message))
   const errorCode = code ?? (status === 429 ? "RATE_LIMIT_EXCEEDED" : network ? "NETWORK_ERROR" : status ? "HTTP_ERROR" : "UNKNOWN_ERROR")
   return {

@@ -1,6 +1,7 @@
 "use client"
 
 import { captureProductAnalytics } from "@/lib/product-analytics"
+import { authFailureParams, oauthCallbackErrorMessage } from "@/lib/auth-failure"
 import { takeLandingSignInCta } from "@/lib/landing-sign-in-cta"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef } from "react"
@@ -18,6 +19,7 @@ import { tid } from "@/lib/community/testids"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
+  FieldError,
   FieldGroup,
   FieldSeparator,
 } from "@/components/ui/field"
@@ -30,6 +32,7 @@ import { GradientBackground } from "@/components/brand/gradient-background"
 import { Logo } from "@/components/brand/logo"
 import { DEV_PASSWORD } from "@alook/shared/constants"
 import { isTauri } from "@alook/shared/mode"
+import type { NativeOauthProvider } from "@alook/shared/native-oauth"
 import { ArrowLeft, ArrowRight, CircleCheck, Mail } from "lucide-react"
 
 const LazySignInProductGallery = lazy(() =>
@@ -106,6 +109,10 @@ function SignInSteps() {
   )
 }
 
+function normalizeOauthProvider(value: string | null): NativeOauthProvider | null {
+  return value === "github" || value === "google" || value === "apple" ? value : null
+}
+
 function SignInForm({
   postLoginUrl,
   isProd,
@@ -113,6 +120,8 @@ function SignInForm({
   accountDeletionPending,
   appleEnabled,
   initialLastUsedMethod = null,
+  oauthError = null,
+  oauthProvider = null,
 }: {
   postLoginUrl: string
   isProd: boolean
@@ -120,6 +129,8 @@ function SignInForm({
   accountDeletionPending: boolean
   appleEnabled: boolean
   initialLastUsedMethod?: LoginMethod | null
+  oauthError?: string | null
+  oauthProvider?: NativeOauthProvider | null
 }) {
   const hydrated = useHydratedClient()
 
@@ -140,6 +151,8 @@ function SignInForm({
 
   const trackRef = useRef<HTMLDivElement>(null)
   const codePaneRef = useRef<HTMLDivElement>(null)
+  const handledOauthErrorRef = useRef<string | null>(null)
+  const [oauthCallbackError, setOauthCallbackError] = useAtom(useCreateAtom(""))
   const [email, setEmail] = useAtom(useCreateAtom(""))
   const [emailError, setEmailError] = useAtom(useCreateAtom(""))
   const [otpError, setOtpError] = useAtom(useCreateAtom(""))
@@ -166,6 +179,7 @@ function SignInForm({
 
   const switchMethodsStep = (target: "methods" | "email") => {
     if (isTransitioning) return
+    if (target === "email") setOauthCallbackError("")
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     if (!shouldAnimateSlide()) {
       setViewState(target)
@@ -204,6 +218,34 @@ function SignInForm({
     const stored = readClientLastLoginMethod()
     if (stored) setLastUsedMethod(stored)
   }, [setLastUsedMethod])
+
+  useEffect(() => {
+    if (!oauthError || isTauri()) return
+    const key = `${oauthProvider ?? ""}:${oauthError}`
+    if (handledOauthErrorRef.current === key) return
+    handledOauthErrorRef.current = key
+
+    const normalized = authFailureParams({ code: oauthError })
+    setOauthCallbackError(oauthCallbackErrorMessage(normalized.error_code))
+    void captureProductAnalytics({
+      event: "sign_in_failed",
+      method: oauthProvider ?? "",
+      failureStage: "provider_callback",
+      error: { code: oauthError },
+    })
+
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href)
+      url.searchParams.delete("error")
+      url.searchParams.delete("error_description")
+      url.searchParams.delete("oauth_provider")
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${url.pathname}${url.search}${url.hash}`,
+      )
+    }
+  }, [oauthError, oauthProvider, setOauthCallbackError])
 
   useCountdownSeconds(retryAfter, setRetryAfter)
   useCountdownSeconds(resendCooldown, setResendCooldown)
@@ -461,7 +503,13 @@ function SignInForm({
                     appleEnabled={appleEnabled}
                     lastUsedMethod={lastUsedMethod}
                     nativeOauth={nativeOauth}
+                    onStart={() => setOauthCallbackError("")}
                   />
+                  {oauthCallbackError ? (
+                    <FieldError className="text-center" data-testid="oauth-callback-error">
+                      {oauthCallbackError}
+                    </FieldError>
+                  ) : null}
 
                   <FieldSeparator className="*:data-[slot=field-separator-content]:text-xs">
                     or
@@ -622,6 +670,8 @@ export default function SignInPageClient({
   const postLoginUrl = safeRedirectUrl(searchParams.get("redirect"))
   const accountDeleted = searchParams.get("account_deleted") === "1"
   const accountDeletionPending = searchParams.get("account_deleted") === "pending"
+  const oauthError = searchParams.get("error")?.trim() || null
+  const oauthProvider = normalizeOauthProvider(searchParams.get("oauth_provider"))
 
   return (
     <div
@@ -639,6 +689,8 @@ export default function SignInPageClient({
               accountDeletionPending={accountDeletionPending}
               appleEnabled={appleEnabled}
               initialLastUsedMethod={initialLastUsedMethod}
+              oauthError={oauthError}
+              oauthProvider={oauthProvider}
             />
             <div className="relative hidden min-h-124 overflow-hidden bg-muted sm:block">
               <ProductGallery />

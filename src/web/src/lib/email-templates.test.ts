@@ -52,4 +52,10 @@ describe("renderOtpEmail", () => {
       expect(html).not.toContain("null")
     }
   })
+
+  it("states the 10-minute OTP expiry window", () => {
+    const html = renderOtpEmail(testOtp, "sign-in")
+    expect(html).toContain("This code expires in 10 minutes.")
+    expect(html).not.toContain("5 minutes")
+  })
 })

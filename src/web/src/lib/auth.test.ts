@@ -587,12 +587,12 @@ describe("createAuth App Review OTP", () => {
     expect(env.EMAIL_WORKER.fetch).not.toHaveBeenCalled()
   })
 
-  it("pins the five-minute expiry, three-attempt budget, and encrypted storage", async () => {
+  it("pins the ten-minute expiry, three-attempt budget, and encrypted storage", async () => {
     const { opts } = await createReviewAuth()
     const plugin = opts.plugins?.find((candidate) => candidate.__plugin === "emailOTP")
 
     expect(plugin?.cfg).toMatchObject({
-      expiresIn: 5 * 60,
+      expiresIn: 10 * 60,
       allowedAttempts: 3,
       storeOTP: "encrypted",
     })

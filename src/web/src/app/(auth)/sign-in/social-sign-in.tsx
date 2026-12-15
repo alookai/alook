@@ -3,7 +3,8 @@
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef } from "react"
-import { safeNativeAppRedirectPath } from "@/lib/safe-redirect"
+import { isSafeRedirectPath, safeNativeAppRedirectPath } from "@/lib/safe-redirect"
+import { NATIVE_APP_HOME_PATH } from "@/lib/native-app-routes"
 import { isTauri } from "@alook/shared/mode"
 import type { NativeOauthProvider } from "@alook/shared/native-oauth"
 import { SiApple, SiGithub, SiGoogle } from "@icons-pack/react-simple-icons"
@@ -30,16 +31,26 @@ const messages = {
   apple_update_required: "Update Alook to continue with Apple. GitHub, Google, and email still work.",
 } as const
 
+function buildOauthErrorCallbackUrl(provider: NativeOauthProvider, postLoginUrl: string): string {
+  const params = new URLSearchParams({ oauth_provider: provider })
+  if (postLoginUrl !== NATIVE_APP_HOME_PATH && isSafeRedirectPath(postLoginUrl)) {
+    params.set("redirect", postLoginUrl)
+  }
+  return `/sign-in?${params.toString()}`
+}
+
 export function SocialSignIn({
   postLoginUrl,
   appleEnabled = false,
   lastUsedMethod = null,
   nativeOauth,
+  onStart,
 }: {
   postLoginUrl: string
   appleEnabled?: boolean
   lastUsedMethod?: LoginMethod | null
   nativeOauth?: NativeOauthHandle
+  onStart?: () => void
 }) {
   const controller = useRef<ReturnType<typeof createNativeOauthController> | null>(null)
   const [localNative, setLocalNative] = useAtom(useCreateAtom<NativeOauthView | null>(null))
@@ -79,6 +90,7 @@ export function SocialSignIn({
     if (!isTauri() && browserState.get().provider) return
     if (!nativeOauth) setLocalLastProvider(provider)
     if (!isTauri()) {
+      onStart?.()
       const pending = { provider, failed: false }
       setBrowser(pending)
       const failed = (error: unknown) => {
@@ -90,7 +102,11 @@ export function SocialSignIn({
           error,
         })
       }
-      void signIn.social({ provider, callbackURL: postLoginUrl }).then(
+      void signIn.social({
+        provider,
+        callbackURL: postLoginUrl,
+        errorCallbackURL: buildOauthErrorCallbackUrl(provider, postLoginUrl),
+      }).then(
         (result) => {
           if (result.error) failed(result.error)
         },

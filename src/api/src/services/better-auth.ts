@@ -406,7 +406,7 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
       ? [
           ...sharedPlugins,
           emailOtpImpl({
-            expiresIn: 5 * 60,
+            expiresIn: 10 * 60,
             allowedAttempts: 3,
             storeOTP: "encrypted",
             generateOTP({ email, type }) {

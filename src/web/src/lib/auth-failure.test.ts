@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { authFailureParams } from "./auth-failure"
+import { authFailureParams, oauthCallbackErrorMessage } from "./auth-failure"
 
 describe("authentication failure details", () => {
   it.each([
@@ -11,6 +11,36 @@ describe("authentication failure details", () => {
   ])("keeps the returned %s cause without forwarding arbitrary messages", (code, reason, status) => {
     expect(authFailureParams({ code, status, message: "private@example.test token=secret otp=123456" }))
       .toEqual({ error_code: code, error_reason: reason, http_status: String(status) })
+  })
+
+  it.each([
+    ["access_denied", "ACCESS_DENIED", "Access denied"],
+    ["user_cancelled_authorize", "ACCESS_DENIED", "Access denied"],
+    ["state_mismatch", "STATE_MISMATCH", "State mismatch"],
+    ["state_not_found", "STATE_MISMATCH", "State mismatch"],
+    ["no_code", "NO_CODE", "Missing authorization code"],
+    ["invalid_code", "INVALID_CODE", "Invalid authorization code"],
+    ["oauth_provider_not_found", "PROVIDER_NOT_FOUND", "Provider not found"],
+    ["unable_to_get_user_info", "FAILED_TO_GET_USER_INFO", "Failed to get user info"],
+    ["email_not_found", "USER_EMAIL_NOT_FOUND", "User email not found"],
+    ["email_not_verified", "EMAIL_NOT_VERIFIED", "Email not verified"],
+    ["account_not_linked", "ACCOUNT_NOT_LINKED", "Account not linked"],
+    ["unable_to_link_account", "ACCOUNT_NOT_LINKED", "Account not linked"],
+    ["signup_disabled", "SIGNUP_DISABLED", "Sign-up disabled"],
+    ["unable_to_create_user", "FAILED_TO_CREATE_USER", "Failed to create user"],
+    ["unable_to_create_session", "FAILED_TO_CREATE_SESSION", "Failed to create session"],
+    ["internal_server_error", "INTERNAL_SERVER_ERROR", "Internal server error"],
+  ])("normalizes Better Auth OAuth callback error %s to %s", (rawCode, errorCode, errorReason) => {
+    expect(authFailureParams({ code: rawCode }))
+      .toEqual({ error_code: errorCode, error_reason: errorReason })
+  })
+
+  it("maps known callback error codes to safe copy and never reflects arbitrary input", () => {
+    expect(oauthCallbackErrorMessage("ACCESS_DENIED")).toBe("Sign-in was cancelled. You can try again.")
+    expect(oauthCallbackErrorMessage("STATE_MISMATCH")).toBe("This sign-in attempt expired. Try again.")
+    expect(oauthCallbackErrorMessage("USER_EMAIL_NOT_FOUND")).toContain("email address")
+    expect(oauthCallbackErrorMessage("UNKNOWN_ERROR")).toBe("Couldn't complete sign-in. Try again or use email.")
+    expect(oauthCallbackErrorMessage("private@example.test <script>")).toBe("Couldn't complete sign-in. Try again or use email.")
   })
 
   it("records rate limiting even when the response has no authentication code", () => {
