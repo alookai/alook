@@ -257,9 +257,10 @@ export function ComposerView({
   const memesTriggerButton = (
     <Button
       variant="ghost" size="icon" type="button" data-testid={tid.composerMemesTrigger}
+      data-send-active={!sendDisabled ? "true" : undefined}
       disabled={memesDisabled} aria-label="Open memes"
       onPointerEnter={() => { void memesPopoverLazy.preload() }} onFocus={() => { void memesPopoverLazy.preload() }}
-      className="absolute right-15.5 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground sm:right-14"
+      className="community-composer-memes absolute right-12 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground sm:right-11"
     >
       <Sticker className="size-5" />
     </Button>
@@ -523,7 +524,7 @@ export function ComposerView({
             <PopoverContent
               side="top"
               align="end"
-              alignOffset={-56}
+              alignOffset={sendDisabled ? -42 : -54}
               sideOffset={16}
               collisionPadding={{ top: 8, bottom: 8, left: 12, right: 12 }}
               collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }}

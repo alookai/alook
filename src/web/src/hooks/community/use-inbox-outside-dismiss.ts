@@ -84,6 +84,7 @@ function installOneShotOutsideClickSwallower(
   target: EventTarget,
   originEvent: Event,
   onRelease: () => void,
+  isExempt: (target: EventTarget | null) => boolean = isInboxOutsideDismissExempt,
 ) {
   let active = true
   let released = false
@@ -120,7 +121,7 @@ function installOneShotOutsideClickSwallower(
     if (event === originEvent) return
     if (pairedTouchStartPending && !released) {
       pairedTouchStartPending = false
-      if (!isInboxOutsideDismissExempt(event.target)) swallowEvent(event)
+      if (!isExempt(event.target)) swallowEvent(event)
       return
     }
     cleanup()
@@ -130,28 +131,28 @@ function installOneShotOutsideClickSwallower(
     if (event === originEvent) return
     if (pairedTouchPointerPending && !released && isTouchPointerEvent(event)) {
       pairedTouchPointerPending = false
-      if (!isInboxOutsideDismissExempt(event.target)) swallowEvent(event)
+      if (!isExempt(event.target)) swallowEvent(event)
       return
     }
     cleanup()
   }
 
   const onMouseDown = (event: Event) => {
-    if (!active || isInboxOutsideDismissExempt(event.target)) return
+    if (!active || isExempt(event.target)) return
     swallowEvent(event)
   }
 
   const onReleaseEvent = (event: Event) => {
     if (!active) return
     armPostReleaseCleanup()
-    if (isInboxOutsideDismissExempt(event.target)) return
+    if (isExempt(event.target)) return
     swallowEvent(event)
   }
 
   const onClick = (event: Event) => {
     if (!active) return
     cleanup()
-    if (isInboxOutsideDismissExempt(event.target)) return
+    if (isExempt(event.target)) return
     swallowEvent(event)
   }
 
@@ -164,31 +165,36 @@ function installOneShotOutsideClickSwallower(
   target.addEventListener("mousedown", onMouseDown, true)
   target.addEventListener("mouseup", onReleaseEvent, true)
   target.addEventListener("click", onClick, true)
+  return cleanup
 }
 
 export function installInboxOutsideDismissGuard(
   doc: Document,
   onDismiss: () => void,
+  isExempt: (target: EventTarget | null) => boolean = isInboxOutsideDismissExempt,
 ): () => void {
   // Listen on window in capture phase when available so Inbox intercepts
   // outside presses strictly before document-level dismiss listeners (e.g. Base
   // UI Popover's useDismiss) and swallows the full press-to-click sequence.
   const target: EventTarget = doc.defaultView ?? doc
   let dismissedByPress = false
+  let releaseSwallower: (() => void) | null = null
   const dismissFromPress = (event: Event) => {
-    if (isInboxOutsideDismissExempt(event.target)) return
+    if (isExempt(event.target)) return
     swallowEvent(event)
     if (dismissedByPress) return
     dismissedByPress = true
-    installOneShotOutsideClickSwallower(target, event, () => {
+    releaseSwallower = installOneShotOutsideClickSwallower(target, event, () => {
       dismissedByPress = false
-    })
+      releaseSwallower = null
+    }, isExempt)
     onDismiss()
   }
   const onClick = (event: Event) => {
-    if (isInboxOutsideDismissExempt(event.target)) return
+    if (isExempt(event.target)) return
     swallowEvent(event)
     if (dismissedByPress) {
+      releaseSwallower?.()
       dismissedByPress = false
       return
     }
@@ -204,15 +210,25 @@ export function installInboxOutsideDismissGuard(
   }
 }
 
-export function useInboxOutsideDismiss(active: boolean, onDismiss: () => void) {
+export function useInboxOutsideDismiss(
+  active: boolean,
+  onDismiss: () => void,
+  isExempt: (target: EventTarget | null) => boolean = isInboxOutsideDismissExempt,
+) {
   const onDismissRef = useRef(onDismiss)
+  const isExemptRef = useRef(isExempt)
   useEffect(() => {
     onDismissRef.current = onDismiss
-  }, [onDismiss])
+    isExemptRef.current = isExempt
+  }, [onDismiss, isExempt])
   useEffect(() => {
     if (!active) return
-    return installInboxOutsideDismissGuard(document, () => {
-      onDismissRef.current()
-    })
+    return installInboxOutsideDismissGuard(
+      document,
+      () => {
+        onDismissRef.current()
+      },
+      (target) => isExemptRef.current(target),
+    )
   }, [active])
 }
