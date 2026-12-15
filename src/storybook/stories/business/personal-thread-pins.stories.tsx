@@ -264,6 +264,14 @@ function PersonalThreadPinsShowcase({
     })
   }
 
+  const leaveSidebarThread = (target: ForumSidebarThread) => {
+    setThreadsByParent((prev) => ({
+      ...prev,
+      [target.parentChannelId]: (prev[target.parentChannelId] ?? []).filter((row) => row.id !== target.id),
+    }))
+    setActiveThreadId((current) => (current === target.id ? null : current))
+  }
+
   const toggleForumPostPin = (target: ForumThread) => {
     setForumPosts((prev) => prev
       .map((post) => post.id === target.id ? { ...post, pinnedAt: post.pinnedAt ? null : new Date().toISOString() } : post)
@@ -296,6 +304,7 @@ function PersonalThreadPinsShowcase({
               activeThreadId={activeThreadId}
               onSelectForumThread={(_, id) => setActiveThreadId(id)}
               onTogglePinThread={toggleSidebarPin}
+              onLeaveThread={leaveSidebarThread}
               isAdmin={false}
               currentUserId="user-claire"
             />
@@ -418,6 +427,15 @@ async function assertPinnedThreadSidebarRadii(canvasElement: HTMLElement, expect
     await userEvent.hover(trioTop!)
     await expect(radii(trioTop!)).toEqual([corner, corner, corner, corner])
     await expect(getComputedStyle(pinBadge!).display).not.toBe("none")
+    const leaveBtn = canvasElement.querySelector<HTMLButtonElement>('[data-testid="community-sidebar-thread-leave-post-pin-1"]')
+    await expect(leaveBtn).not.toBeNull()
+    await expect(leaveBtn!.getBoundingClientRect().width).toBeGreaterThanOrEqual(20)
+    leaveBtn!.focus()
+    await waitFor(async () => {
+      await expect(Number.parseFloat(getComputedStyle(leaveBtn!).opacity)).toBeGreaterThan(0.9)
+      await expect(getComputedStyle(leaveBtn!).pointerEvents).toBe("auto")
+    })
+    leaveBtn!.blur()
   })
 }
 

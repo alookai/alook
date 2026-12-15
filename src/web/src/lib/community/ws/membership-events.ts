@@ -38,6 +38,7 @@ import {
 import {
   getCanonicalCommunityChannels,
   completeCommunityPublication,
+  patchCanonicalCommunityChannel,
   retireCommunityChannelReading,
   setCanonicalCommunityChannelMember,
 } from "@/lib/community-db/sync"
@@ -107,6 +108,14 @@ export function handleChannelMembershipChange(event: CommunityChannelMembershipC
     invalidateForumSidebar(projection, event.serverId)
   }
   if (event.relation === "notify") {
+    if (!event.present) {
+      patchCanonicalCommunityChannel(
+        queryClient,
+        event.channelId,
+        (row) => (row.pinnedAt ? { ...row, pinnedAt: null } : row),
+        ["pinnedAt"],
+      )
+    }
     return
   }
   if (!event.present) retireChannelAccess(event, context)

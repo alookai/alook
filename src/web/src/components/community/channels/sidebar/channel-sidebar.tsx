@@ -146,6 +146,7 @@ export type ChannelSidebarProps = {
   activeThreadId?: string | null
   onSelectForumThread?: (parentId: string, id: string) => void
   onTogglePinThread?: (thread: ForumSidebarThread) => void
+  onLeaveThread?: (thread: ForumSidebarThread) => void
 }
 
 function ChannelSidebarContent({
@@ -154,7 +155,7 @@ function ChannelSidebarContent({
   onCreateChannel, onCreateCategory, onDeleteChannel, onDeleteCategory,
   onUpdateCategory, onRenameChannel, onReorderCategories, onReorderChannels,
   serverId, invitePopoverOpen, onInvitePopoverOpenChange,
-  forumThreadsByParent = {}, activeThreadId, onSelectForumThread, onTogglePinThread,
+  forumThreadsByParent = {}, activeThreadId, onSelectForumThread, onTogglePinThread, onLeaveThread,
 }: ChannelSidebarProps) {
   const { collapsed, catOrder, order, catNames, catPrivate, catPending, toggleCat } = tree
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -375,6 +376,7 @@ function ChannelSidebarContent({
             })}
             onSelectForumThread={onSelectForumThread}
             onTogglePinThread={onTogglePinThread}
+            onLeaveThread={onLeaveThread}
           />
         ))}
       </SidebarThreadBranch>

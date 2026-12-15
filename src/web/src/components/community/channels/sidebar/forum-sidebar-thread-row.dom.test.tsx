@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { tid } from "@/lib/community/testids"
 import type { ForumSidebarThread } from "@/hooks/community/use-forum-sidebar-threads"
@@ -7,6 +7,23 @@ import {
   FORUM_SIDEBAR_ROW_HEIGHT,
   ForumSidebarThreadRow,
 } from "./forum-sidebar-thread-row"
+
+function mockHoverCapable(matches: boolean) {
+  const originalMatchMedia = window.matchMedia
+  window.matchMedia = vi.fn((query: string) => ({
+    matches: query.includes("hover: hover") ? matches : false,
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })) as unknown as typeof window.matchMedia
+  return () => {
+    window.matchMedia = originalMatchMedia
+  }
+}
 
 vi.mock("../channel-following-bots", () => ({
   ChannelRowFollowingBots: () => null,
@@ -120,5 +137,133 @@ describe("ForumSidebarThreadRow personal pinning", () => {
     const row = view.getByTestId(tid.forumSidebarThread("t-md"))
     expect(row).toHaveTextContent(title)
     expect(row.querySelector("code, strong, em, del")).toBeNull()
+  })
+})
+
+describe("ForumSidebarThreadRow hover leave and mobile long-press menu", () => {
+  it("renders the desktop hover X button on hover-capable pointers and leaves without selecting the row", () => {
+    const restoreMatchMedia = mockHoverCapable(true)
+    try {
+      const onSelect = vi.fn()
+      const onLeave = vi.fn()
+      const thread = makeThread({ id: "t-hover-leave", title: "Deployment notes" })
+      const pinnedThread = makeThread({ id: "t-hover-pinned", title: "Pinned notes", pinnedAt: "2026-10-02T00:00:00.000Z" })
+      const view = render(
+        <TooltipProvider>
+          <>
+            <ForumSidebarThreadRow
+              parentId="forum-1"
+              thread={thread}
+              active={false}
+              muted={false}
+              onSelectForumThread={onSelect}
+              onLeaveThread={onLeave}
+            />
+            <ForumSidebarThreadRow
+              parentId="forum-1"
+              thread={pinnedThread}
+              active={false}
+              muted={false}
+              onSelectForumThread={onSelect}
+              onLeaveThread={onLeave}
+            />
+          </>
+        </TooltipProvider>,
+      )
+
+      const row = view.getByTestId(tid.forumSidebarThread("t-hover-leave"))
+      const leaveButton = view.getByTestId(tid.forumSidebarThreadLeave("t-hover-leave"))
+      expect(leaveButton).toHaveAttribute("aria-label", "Leave Deployment notes")
+      expect(row.contains(leaveButton)).toBe(false)
+      expect(row.className).toContain("group-hover/thread-row:pr-8")
+      expect(row.className).not.toContain("pr-9")
+
+      const pinnedRow = view.getByTestId(tid.forumSidebarThread("t-hover-pinned"))
+      expect(pinnedRow.className).not.toContain("group-hover/thread-row:pr-8")
+      expect(pinnedRow.querySelector('[data-slot="forum-sidebar-pinned-indicator"]')?.className).toContain("group-hover/thread-row:opacity-0")
+
+      fireEvent.click(leaveButton)
+      expect(onLeave).toHaveBeenCalledExactlyOnceWith(thread)
+      expect(onSelect).not.toHaveBeenCalled()
+    } finally {
+      restoreMatchMedia()
+    }
+  })
+
+  it("omits the hover X button on coarse touch pointers and leaves via mobile long-press menu on first tap", async () => {
+    vi.useFakeTimers()
+    const restoreMatchMedia = mockHoverCapable(false)
+    try {
+      const onSelect = vi.fn()
+      const onTogglePin = vi.fn()
+      const onLeave = vi.fn()
+      const thread = makeThread({ id: "t-touch-leave", title: "Mobile thread" })
+      const view = render(
+        <TooltipProvider>
+          <ForumSidebarThreadRow
+            parentId="forum-1"
+            thread={thread}
+            active={false}
+            muted={false}
+            onSelectForumThread={onSelect}
+            onTogglePinThread={onTogglePin}
+            onLeaveThread={onLeave}
+          />
+        </TooltipProvider>,
+      )
+
+      expect(view.queryByTestId(tid.forumSidebarThreadLeave("t-touch-leave"))).toBeNull()
+
+      const row = view.getByTestId(tid.forumSidebarThread("t-touch-leave"))
+      const touch = { identifier: 1, clientX: 80, clientY: 20, target: row }
+
+      fireEvent.touchStart(row, { touches: [touch], targetTouches: [touch], changedTouches: [touch] })
+      await act(async () => { vi.advanceTimersByTime(1100) })
+
+      const leaveItem = screen.getByTestId(tid.forumSidebarThreadLeaveMenuItem("t-touch-leave"))
+      expect(leaveItem).toHaveTextContent("Leave")
+      expect(screen.getByRole("menuitem", { name: "Pin to top" })).toBeVisible()
+
+      const releaseAllowed = fireEvent.touchEnd(row, { touches: [], targetTouches: [], changedTouches: [touch] })
+      expect(releaseAllowed).toBe(false)
+      expect(onSelect).not.toHaveBeenCalled()
+
+      fireEvent.mouseMove(leaveItem)
+      expect(leaveItem).not.toHaveAttribute("data-highlighted")
+
+      fireEvent.click(leaveItem)
+      expect(onLeave).toHaveBeenCalledExactlyOnceWith(thread)
+      expect(onSelect).not.toHaveBeenCalled()
+      expect(onTogglePin).not.toHaveBeenCalled()
+    } finally {
+      restoreMatchMedia()
+      vi.useRealTimers()
+    }
+  })
+
+  it("exposes Leave in the right-click ContextMenu even when pin toggling is omitted without bubbling", async () => {
+    const outerContextMenu = vi.fn()
+    const onLeave = vi.fn()
+    const thread = makeThread({ id: "t-leave-only" })
+    const view = render(
+      <TooltipProvider>
+        <div onContextMenu={outerContextMenu}>
+          <ForumSidebarThreadRow
+            parentId="forum-1"
+            thread={thread}
+            active={false}
+            muted={false}
+            onLeaveThread={onLeave}
+          />
+        </div>
+      </TooltipProvider>,
+    )
+
+    fireEvent.contextMenu(view.getByTestId(tid.forumSidebarThread("t-leave-only")))
+    expect(outerContextMenu).not.toHaveBeenCalled()
+    const leaveItem = await screen.findByRole("menuitem", { name: "Leave" })
+    expect(screen.queryByRole("menuitem", { name: /Pin/i })).toBeNull()
+    fireEvent.click(leaveItem)
+    expect(onLeave).toHaveBeenCalledExactlyOnceWith(thread)
   })
 })

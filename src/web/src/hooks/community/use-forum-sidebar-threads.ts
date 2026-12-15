@@ -305,6 +305,12 @@ export function removeForumSidebarProjectionExact(
   childId: string,
 ) {
   removeCanonicalCommunityChannelMembership(queryClient, childId, "notify")
+  patchCanonicalCommunityChannel(
+    queryClient,
+    childId,
+    (row) => (row.pinnedAt ? { ...row, pinnedAt: null } : row),
+    ["pinnedAt"],
+  )
 }
 
 export async function invalidateForumSidebarBaseExact(
