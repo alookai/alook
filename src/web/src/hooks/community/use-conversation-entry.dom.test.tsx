@@ -1613,6 +1613,7 @@ describe("cache-first New boundary and jump", () => {
         afterSeq: 1,
         target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" },
       })
+      expect(hook.result.current.entryBoundaryPending).toBe(false)
       expect(hook.result.current.retiredNewTargetId).toBeUndefined()
 
       const deletedOnServer = {
@@ -2046,6 +2047,123 @@ describe("cache-first New boundary and jump", () => {
       await waitFor(() => expect(body?.isFetching).toBe(false))
       expect(body?.newBoundary?.target?.id).toBe("m18")
       expect(body?.retiredNewTargetId).toBeUndefined()
+    } finally {
+      view.unmount()
+      owner.client.clear()
+    }
+  })
+
+  it("preserves confirmed New across later read-advanced refetches on unpinned entry=1", async () => {
+    const owner = await setup()
+    const old = dmConversationEntryFixture()
+    old.messages = [
+      { ...old.messages[0], id: "m1", seq: 1, authorId: "viewer", createdAt: "2026-10-01T00:00:01.000Z" },
+      { ...old.messages[0], id: "m2", seq: 2, authorId: "peer", createdAt: "2026-10-01T00:00:02.000Z" },
+    ]
+    old.profiles = [...old.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
+    old.readState = { channelId: "c1", lastReadMessageId: "m1", lastReadSeq: 1, lastReadAt: old.messages[0].createdAt }
+    old.readStateRevision = 4
+    old.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 2 }
+    old.newBoundary = { afterSeq: 1, target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" } }
+    load.mockResolvedValue(old)
+
+    let showBody = true
+    let body: ReturnType<typeof useDmMessages> | undefined
+    const navigation = { entryIntent: { href: "/c/me/c1" } }
+    function Body() { body = useDmMessages("c1", { viewerUserId: "viewer" }); return null }
+    function Route() { useChannelMetadata(null, "c1"); return showBody ? createElement(Body) : null }
+    const tree = () => createElement(CommunityRouteContext, { value: { navigation } as never }, createElement(Route))
+    const view = render(tree(), { wrapper: owner.wrapper })
+    try {
+      await waitFor(() => expect(body?.newBoundary?.target?.id).toBe("m2"))
+      showBody = false
+      navigation.entryIntent = { href: "/c/me" }
+      view.rerender(tree())
+
+      const held = deferred<typeof old>()
+      load.mockReturnValue(held.promise)
+      let refresh!: Promise<void>
+      act(() => { refresh = owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") }) })
+      await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+      expect(new URL(load.mock.calls[1][0], "https://test.invalid").searchParams.has("newAfterSeq")).toBe(false)
+
+      showBody = true
+      navigation.entryIntent = { href: "/c/me/c1" }
+      view.rerender(tree())
+      expect(body?.readSnapshotFetching).toBe(false)
+      expect(body?.positionDataState).toBe("ready")
+      expect(body?.newBoundary?.target?.id).toBe("m2")
+
+      await act(async () => { held.resolve(old); await refresh })
+      await waitFor(() => expect(body?.isFetching).toBe(false))
+      expect(body?.newBoundary?.target?.id).toBe("m2")
+      expect(body?.retiredNewTargetId).toBeUndefined()
+
+      await act(async () => {
+        ingestReadStateSnapshot(owner.registry, {
+          revision: 5,
+          readStates: [{ channelId: "c1", lastReadMessageId: "m2", lastReadSeq: 2, lastReadAt: old.messages[1].createdAt }],
+        })
+      })
+      const postReadRefetch = {
+        ...old,
+        readState: { channelId: "c1", lastReadMessageId: "m2", lastReadSeq: 2, lastReadAt: old.messages[1].createdAt },
+        readStateRevision: 5,
+        newBoundary: { afterSeq: 2, target: null },
+      }
+      load.mockResolvedValueOnce(postReadRefetch)
+      await act(async () => { await owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") }) })
+      await waitFor(() => expect(load).toHaveBeenCalledTimes(3))
+      await waitFor(() => expect(body?.isFetching).toBe(false))
+      expect(body?.newBoundary?.target?.id).toBe("m2")
+      expect(body?.retiredNewTargetId).toBeUndefined()
+    } finally {
+      view.unmount()
+      owner.client.clear()
+    }
+  })
+
+  it("reports entryBoundaryPending only while an unpinned entry=1 is fetching and clears it on error", async () => {
+    const owner = await setup()
+    const old = dmConversationEntryFixture()
+    old.messages = [
+      { ...old.messages[0], id: "m1", seq: 1, authorId: "viewer", createdAt: "2026-10-01T00:00:01.000Z" },
+      { ...old.messages[0], id: "m2", seq: 2, authorId: "peer", createdAt: "2026-10-01T00:00:02.000Z" },
+    ]
+    old.profiles = [...old.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
+    old.readState = { channelId: "c1", lastReadMessageId: "m1", lastReadSeq: 1, lastReadAt: old.messages[0].createdAt }
+    old.readStateRevision = 4
+    old.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 2 }
+    old.newBoundary = { afterSeq: 1, target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" } }
+    load.mockResolvedValue(old)
+
+    let showBody = true
+    let body: ReturnType<typeof useDmMessages> | undefined
+    const navigation = { entryIntent: { href: "/c/me/c1" } }
+    function Body() { body = useDmMessages("c1", { viewerUserId: "viewer" }); return null }
+    function Route() { useChannelMetadata(null, "c1"); return showBody ? createElement(Body) : null }
+    const tree = () => createElement(CommunityRouteContext, { value: { navigation } as never }, createElement(Route))
+    const view = render(tree(), { wrapper: owner.wrapper })
+    try {
+      await waitFor(() => expect(body?.newBoundary?.target?.id).toBe("m2"))
+      showBody = false
+      navigation.entryIntent = { href: "/c/me" }
+      view.rerender(tree())
+
+      const held = deferred<typeof old>()
+      load.mockReturnValue(held.promise)
+      let refresh!: Promise<void>
+      act(() => { refresh = owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("c1") }) })
+      await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+
+      showBody = true
+      navigation.entryIntent = { href: "/c/me/c1" }
+      view.rerender(tree())
+      expect(body?.entryBoundaryPending).toBe(true)
+
+      await act(async () => { held.reject(new Error("offline")); await refresh.catch(() => undefined) })
+      await waitFor(() => expect(body?.isFetching).toBe(false))
+      expect(body?.entryBoundaryPending).toBe(false)
     } finally {
       view.unmount()
       owner.client.clear()

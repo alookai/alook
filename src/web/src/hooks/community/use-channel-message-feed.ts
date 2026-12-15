@@ -40,7 +40,7 @@ export function useChannelMessageFeed({
     scrollRootEl,
     snapshotStatus: messagesQuery.entryDenied || isConversationAccessError(messagesQuery.initialLoadError)
       ? "error"
-      : messagesQuery.readSnapshotFetching
+      : messagesQuery.readSnapshotFetching || messagesQuery.entryBoundaryPending
       ? "pending"
       : readSnapshot
         ? "ready"

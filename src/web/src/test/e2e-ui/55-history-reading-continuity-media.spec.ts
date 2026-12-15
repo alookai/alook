@@ -286,7 +286,15 @@ test("warm late New preserves a fixed DM tail through media growth, takeover and
   await page.mouse.wheel(0, -120)
   const lateHistory = await waitForCommittedGeometry(root)
   expect(lateHistory.distanceToEnd).toBeGreaterThan(1)
+  const historyEntryResponse = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname === `/api/community/channels/${dmId}/messages`
+      && url.searchParams.get("entry") === "1"
+      && !url.searchParams.has("newAfterSeq")
+  })
   historyEntry.release()
+  const confirmedHistory = CommunityConversationEntryReadSchema.parse(await (await historyEntryResponse).json())
+  expect(confirmedHistory.newBoundary.target?.id).toBe(secondPeer)
   await expect(root.locator(`[data-message-divider-for="${secondPeer}"] [data-new-divider]`)).toBeAttached()
   await expect.poll(async () => Math.abs(await bodyOffset(root, lateHistory.firstVisibleId!) - lateHistory.firstVisibleOffset!)).toBeLessThanOrEqual(1)
   await historyEntry.dispose()

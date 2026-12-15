@@ -149,7 +149,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     channelId: readActive ? channelId : null,
     messages: dmFeed.messages,
     scrollRootEl,
-    snapshotStatus: dmFeed.readSnapshotFetching
+    snapshotStatus: dmFeed.readSnapshotFetching || dmFeed.entryBoundaryPending
       ? "pending"
       : dmFeed.readSnapshot
         ? "ready"

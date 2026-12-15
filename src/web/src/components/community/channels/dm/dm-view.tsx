@@ -228,6 +228,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     navigationBlocked,
     readSnapshot,
     readSnapshotFetching,
+    entryBoundaryPending,
     initialDisplayReady,
     initialLoadError,
     retryInitialLoad,
@@ -329,7 +330,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     channelId: readActive ? dmId : null,
     messages,
     scrollRootEl,
-    snapshotStatus: readSnapshotFetching
+    snapshotStatus: readSnapshotFetching || entryBoundaryPending
       ? "pending"
       : readSnapshot
         ? "ready"
