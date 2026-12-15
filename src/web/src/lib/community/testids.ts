@@ -85,19 +85,14 @@ export const tid = {
   serverRailOfflineMachinesPopover: "community-server-rail-offline-machines-popover",
   serverRailOfflineMachineRow: (id: string) => `community-server-rail-offline-machine-${id}`,
   serverRailOfflineMachinesOpen: "community-server-rail-offline-machines-open",
-  serverRailRuntimeUpdates: "community-server-rail-runtime-updates",
-  serverRailRuntimeUpdatesPopover: "community-server-rail-runtime-updates-popover",
-  serverRailRuntimeUpdatesSection: "community-server-rail-runtime-updates-section",
-  serverRailRuntimeUpdatesAll: "community-server-rail-runtime-updates-all",
-  serverRailRuntimeUpdateRow: (machineId: string, runtimeId: string) =>
-    `community-server-rail-runtime-update-${machineId}-${runtimeId}`,
-  machinesUpdateAllRuntimes: "community-machines-update-all-runtimes",
   machineRuntimeChip: (machineId: string, runtimeId: string) =>
     `community-machine-runtime-${machineId}-${runtimeId}`,
   machineRuntimePopover: (machineId: string, runtimeId: string) =>
     `community-machine-runtime-popover-${machineId}-${runtimeId}`,
   machineRuntimeUpdateButton: (machineId: string, runtimeId: string) =>
     `community-machine-runtime-update-${machineId}-${runtimeId}`,
+  machineRuntimeUpdateAllButton: (machineId: string) =>
+    `community-machine-runtime-update-all-${machineId}`,
   serverRailEnd: "community-server-rail-end",
   serverRailDragPreview: "community-server-rail-drag-preview",
   serverRailDragName: "community-server-rail-drag-name",

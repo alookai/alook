@@ -172,7 +172,7 @@ export class AgentRouter {
         CONTROL_HEARTBEAT_CAPABILITY,
         ...(this.opts.supportsMachineStop ? [MACHINE_STOP_CAPABILITY] : []),
         ...(this.opts.channel.reportRuntimeModels ? [RUNTIME_MODEL_DISCOVERY_CAPABILITY] : []),
-        ...(this.opts.channel.reportRuntimeUpdateStatus ? [RUNTIME_UPDATE_CAPABILITY] : []),
+        RUNTIME_UPDATE_CAPABILITY,
       ],
       runningAgents: [...this.running],
       hostname: this.opts.hostname,

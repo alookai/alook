@@ -2,6 +2,7 @@ import {
   KNOWN_RUNTIME_IDS,
   RUNTIME_LATEST_VERSION_SOURCES,
   type KnownRuntimeId,
+  type RuntimeLatestVersionSource,
   type RuntimeLatestVersionsResponse,
 } from "../contracts/runtime-update-contract";
 
@@ -9,16 +10,11 @@ export const RUNTIME_LATEST_VERSIONS_KV_KEY = "community:runtimes:latest-version
 export const RUNTIME_LATEST_VERSIONS_FRESH_TTL_MS = 20 * 60 * 1000;
 export const RUNTIME_LATEST_VERSIONS_KV_TTL_SECONDS = 24 * 60 * 60;
 export const RUNTIME_LATEST_VERSIONS_FETCH_TIMEOUT_MS = 3_500;
+const PARTIAL_TTL_MS = 60 * 1000;
 
 export interface RuntimeVersionKvCache {
   get(key: string): Promise<string | null>;
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
-}
-
-interface StoredLatestVersionsEntry {
-  versions: Record<string, string | null>;
-  fetchedAt: string;
-  expiresAt: number;
 }
 
 export interface GetRuntimeLatestVersionsOptions {
@@ -30,22 +26,22 @@ export interface GetRuntimeLatestVersionsOptions {
   readonly kvTtlSeconds?: number;
 }
 
-function isValidVersionString(value: unknown): value is string {
-  return (
-    typeof value === "string"
-    && value.length > 0
-    && value.length <= 64
-    && /\d+\.\d+/.test(value)
-  );
+interface StoredEntry {
+  versions: Record<string, string | null>;
+  fetchedAt: string;
+  expiresAt: number;
 }
 
-function parseStoredEntry(raw: string | null): StoredLatestVersionsEntry | null {
+function isValidVer(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 64 && /\d+\.\d+/.test(value);
+}
+
+function parseEntry(raw: string | null): StoredEntry | null {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as Partial<StoredLatestVersionsEntry>;
+    const parsed = JSON.parse(raw) as Partial<StoredEntry>;
     if (
       !parsed
-      || typeof parsed !== "object"
       || typeof parsed.fetchedAt !== "string"
       || typeof parsed.expiresAt !== "number"
       || !Number.isFinite(parsed.expiresAt)
@@ -57,146 +53,116 @@ function parseStoredEntry(raw: string | null): StoredLatestVersionsEntry | null 
     }
     const versions: Record<string, string | null> = {};
     for (const id of KNOWN_RUNTIME_IDS) {
-      const val = (parsed.versions as Record<string, unknown>)[id];
-      if (RUNTIME_LATEST_VERSION_SOURCES[id].kind === "none") {
-        versions[id] = null;
-      } else {
-        versions[id] = isValidVersionString(val) ? val : null;
-      }
+      const value = (parsed.versions as Record<string, unknown>)[id];
+      versions[id] = RUNTIME_LATEST_VERSION_SOURCES[id].kind !== "none" && isValidVer(value) ? value : null;
     }
-    return {
-      versions,
-      fetchedAt: parsed.fetchedAt,
-      expiresAt: parsed.expiresAt,
-    };
+    return { versions, fetchedAt: parsed.fetchedAt, expiresAt: parsed.expiresAt };
   } catch {
     return null;
   }
 }
 
-function formatNpmRegistryPackagePath(packageName: string): string {
-  if (packageName.startsWith("@")) {
-    const slash = packageName.indexOf("/");
-    if (slash > 1 && slash < packageName.length - 1) {
-      const scope = packageName.slice(1, slash);
-      const name = packageName.slice(slash + 1);
-      return `@${encodeURIComponent(scope)}/${encodeURIComponent(name)}`;
-    }
-  }
-  return encodeURIComponent(packageName);
-}
-
-const RUNTIME_LATEST_VERSIONS_PARTIAL_TTL_MS = 60 * 1000;
-
-async function fetchNpmLatestVersion(
-  packageName: string,
-  fetchFn: typeof fetch,
-  timeoutMs: number,
-): Promise<string> {
+async function fetchJsonPayload(url: string, fetchFn: typeof fetch, timeoutMs: number): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const pkgPath = formatNpmRegistryPackagePath(packageName);
-    const res = await fetchFn(`https://registry.npmjs.org/${pkgPath}/latest`, {
+    const res = await fetchFn(url, {
       method: "GET",
       headers: { Accept: "application/json" },
       signal: controller.signal,
     });
     if (!res.ok) {
       await res.body?.cancel().catch(() => undefined);
-      throw new Error(`npm registry returned ${res.status}`);
+      throw new Error(`upstream returned ${res.status}`);
     }
-    const data = (await res.json()) as { version?: unknown };
-    if (!isValidVersionString(data?.version)) {
-      throw new Error("invalid npm latest version payload");
-    }
-    return data.version;
+    return await res.json();
   } finally {
     clearTimeout(timer);
   }
 }
 
-export async function getRuntimeLatestVersions(
-  options: GetRuntimeLatestVersionsOptions = {},
-): Promise<RuntimeLatestVersionsResponse> {
-  const nowMs = (options.now ?? Date.now)();
-  const freshTtlMs = options.freshTtlMs ?? RUNTIME_LATEST_VERSIONS_FRESH_TTL_MS;
-  const kvTtlSeconds = options.kvTtlSeconds ?? RUNTIME_LATEST_VERSIONS_KV_TTL_SECONDS;
-  const timeoutMs = options.timeoutMs ?? RUNTIME_LATEST_VERSIONS_FETCH_TIMEOUT_MS;
-  const fetchFn = options.fetchFn ?? fetch;
+async function fetchSourceLatest(
+  source: Exclude<RuntimeLatestVersionSource, { readonly kind: "none" }>,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<string> {
+  if (source.kind === "npm") {
+    const pkg = source.packageName;
+    const pkgPath = pkg.startsWith("@") && pkg.includes("/")
+      ? `@${pkg.slice(1).split("/").map(encodeURIComponent).join("/")}`
+      : encodeURIComponent(pkg);
+    const data = (await fetchJsonPayload(`https://registry.npmjs.org/${pkgPath}/latest`, fetchFn, timeoutMs)) as { version?: unknown };
+    if (!isValidVer(data?.version)) throw new Error("invalid npm latest version payload");
+    return data.version;
+  }
+  if (source.kind === "json-version") {
+    const data = (await fetchJsonPayload(source.url, fetchFn, timeoutMs)) as { version?: unknown };
+    if (!isValidVer(data?.version)) throw new Error("invalid json-version payload");
+    return data.version;
+  }
+  const data = (await fetchJsonPayload(source.url, fetchFn, timeoutMs)) as { agents?: unknown };
+  const agent = Array.isArray(data?.agents)
+    ? (data.agents as Array<{ id?: unknown; version?: unknown }>).find((entry) => entry?.id === source.agentId)
+    : undefined;
+  if (!isValidVer(agent?.version)) throw new Error("invalid acp-registry payload");
+  return agent.version;
+}
 
-  let cached: StoredLatestVersionsEntry | null = null;
-  if (options.kv) {
+export async function getRuntimeLatestVersions(
+  opts: GetRuntimeLatestVersionsOptions = {},
+): Promise<RuntimeLatestVersionsResponse> {
+  const nowMs = (opts.now ?? Date.now)();
+  const freshTtlMs = opts.freshTtlMs ?? RUNTIME_LATEST_VERSIONS_FRESH_TTL_MS;
+  const timeoutMs = opts.timeoutMs ?? RUNTIME_LATEST_VERSIONS_FETCH_TIMEOUT_MS;
+  const fetchFn = opts.fetchFn ?? fetch;
+
+  let cached: StoredEntry | null = null;
+  if (opts.kv) {
     try {
-      cached = parseStoredEntry(await options.kv.get(RUNTIME_LATEST_VERSIONS_KV_KEY));
+      cached = parseEntry(await opts.kv.get(RUNTIME_LATEST_VERSIONS_KV_KEY));
     } catch {
       cached = null;
     }
   }
-
   if (cached && nowMs < cached.expiresAt) {
-    return {
-      versions: cached.versions,
-      fetchedAt: cached.fetchedAt,
-    };
+    return { versions: cached.versions, fetchedAt: cached.fetchedAt };
   }
 
-  const npmTargets: Array<{ runtimeId: KnownRuntimeId; packageName: string }> = [];
-  for (const runtimeId of KNOWN_RUNTIME_IDS) {
-    const source = RUNTIME_LATEST_VERSION_SOURCES[runtimeId];
-    if (source.kind === "npm") {
-      npmTargets.push({ runtimeId, packageName: source.packageName });
-    }
-  }
-
+  const targets = KNOWN_RUNTIME_IDS.flatMap((id) => {
+    const source = RUNTIME_LATEST_VERSION_SOURCES[id];
+    return source.kind !== "none" ? [{ id, source }] : [];
+  });
   const settled = await Promise.allSettled(
-    npmTargets.map(async ({ runtimeId, packageName }) => ({
-      runtimeId,
-      version: await fetchNpmLatestVersion(packageName, fetchFn, timeoutMs),
-    })),
+    targets.map(async ({ id, source }) => ({ id, version: await fetchSourceLatest(source, fetchFn, timeoutMs) })),
   );
 
-  let succeededCount = 0;
-  const freshById = new Map<KnownRuntimeId, string>();
+  const fresh = new Map<KnownRuntimeId, string>();
   for (const outcome of settled) {
     if (outcome.status === "fulfilled") {
-      succeededCount += 1;
-      freshById.set(outcome.value.runtimeId, outcome.value.version);
+      fresh.set(outcome.value.id, outcome.value.version);
     }
   }
-
-  if (succeededCount === 0 && cached) {
-    return {
-      versions: cached.versions,
-      fetchedAt: cached.fetchedAt,
-    };
+  if (fresh.size === 0 && cached) {
+    return { versions: cached.versions, fetchedAt: cached.fetchedAt };
   }
 
   const fetchedAt = new Date(nowMs).toISOString();
   const versions: Record<string, string | null> = {};
-  for (const runtimeId of KNOWN_RUNTIME_IDS) {
-    const source = RUNTIME_LATEST_VERSION_SOURCES[runtimeId];
-    if (source.kind === "none") {
-      versions[runtimeId] = null;
-      continue;
-    }
-    versions[runtimeId] = freshById.get(runtimeId) ?? cached?.versions[runtimeId] ?? null;
+  for (const id of KNOWN_RUNTIME_IDS) {
+    versions[id] = RUNTIME_LATEST_VERSION_SOURCES[id].kind !== "none"
+      ? (fresh.get(id) ?? cached?.versions[id] ?? null)
+      : null;
   }
 
-  if (succeededCount > 0 && options.kv) {
-    const hasMissingNpmVersion = npmTargets.some(({ runtimeId }) => versions[runtimeId] === null);
-    const effectiveTtlMs = hasMissingNpmVersion
-      ? Math.min(freshTtlMs, RUNTIME_LATEST_VERSIONS_PARTIAL_TTL_MS)
-      : freshTtlMs;
-    const nextEntry: StoredLatestVersionsEntry = {
-      versions,
-      fetchedAt,
-      expiresAt: nowMs + effectiveTtlMs,
-    };
+  if (fresh.size > 0 && opts.kv) {
+    const hasMissing = targets.some(({ id }) => versions[id] === null);
+    const ttlMs = hasMissing ? Math.min(freshTtlMs, PARTIAL_TTL_MS) : freshTtlMs;
     try {
-      await options.kv.put(RUNTIME_LATEST_VERSIONS_KV_KEY, JSON.stringify(nextEntry), {
-        expirationTtl: kvTtlSeconds,
-      });
+      await opts.kv.put(
+        RUNTIME_LATEST_VERSIONS_KV_KEY,
+        JSON.stringify({ versions, fetchedAt, expiresAt: nowMs + ttlMs }),
+        { expirationTtl: opts.kvTtlSeconds ?? RUNTIME_LATEST_VERSIONS_KV_TTL_SECONDS },
+      );
     } catch {
       // Cache write errors never fail the read response.
     }

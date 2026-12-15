@@ -6,7 +6,6 @@ import type {
 import { MachineRefreshCommandSchema } from "../contracts/machine-refresh-contract";
 import {
   MachineUpdateRuntimeCommandSchema,
-  type HostRuntimeUpdateStatusFrame,
   type MachineUpdateRuntimeCommand,
   type RuntimeInstallMethod,
   type RuntimeUpdateCapability,
@@ -1157,7 +1156,6 @@ export interface HostControlChannel {
   /** Announce this host + its agents to the server (on connect AND on reconnect). */
   reportReady(ready: HostReady): Promise<void>;
   reportRuntimeModels?(frame: HostRuntimeModelsFrame): void;
-  reportRuntimeUpdateStatus?(frame: HostRuntimeUpdateStatusFrame): void;
   reportPiiResult?(frame: PiiResultFrame): void;
   reportImStatus?(frame: ImStatusFrame): void;
   /**

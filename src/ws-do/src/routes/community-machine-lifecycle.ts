@@ -56,10 +56,6 @@ export async function handleMachineRuntimeUpdate(context: RouterContext): Promis
   if (!parsed.success) {
     return Response.json({ error: "invalid runtime update payload" }, { status: 400 })
   }
-
-  const reqLog = context.log.child({ traceId: context.traceId, machineId })
-  reqLog.debug("forwarding machine:update_runtime command", { runtimeId: parsed.data.runtimeId })
-
   const outcome = await forwardMachineCommand(
     context.env,
     machineId,
@@ -68,7 +64,11 @@ export async function handleMachineRuntimeUpdate(context: RouterContext): Promis
     { gated: true },
   )
   if (outcome.kind === "resolution-failed") {
-    reqLog.error("failed to resolve machine doNames for runtime update", { err: outcome.cause })
+    context.log.error("failed to resolve machine doNames for runtime update", {
+      traceId: context.traceId,
+      machineId,
+      err: outcome.cause,
+    })
     return Response.json({ error: "failed to resolve machine" }, { status: 503 })
   }
   if (outcome.kind === "forward-failed") {

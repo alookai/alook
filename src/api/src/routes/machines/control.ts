@@ -168,8 +168,7 @@ export const machineControlRoutes = new Hono<AppEnv>()
   .post(
     "/:id/runtimes/:runtimeId/update",
     async (c, next) => {
-      const authHeader = c.req.raw.headers.get("Authorization")
-      const token = authHeader ? /^\s*Bearer\s+(\S+)/i.exec(authHeader)?.[1] : null
+      const token = /^\s*Bearer\s+(\S+)/i.exec(c.req.raw.headers.get("Authorization") ?? "")?.[1]
       if (token && (token.startsWith("cmk_") || token.startsWith("crk_"))) {
         return c.json({ error: "forbidden: owner human session required" }, 403)
       }
@@ -195,24 +194,17 @@ export const machineControlRoutes = new Hono<AppEnv>()
       )
       if (!machine) return c.json({ error: "machine not found" }, 404)
       if (machine.status !== "online") {
-        return c.json(
-          { error: "machine is offline — bring its daemon online before updating" },
-          409,
-        )
+        return c.json({ error: "machine is offline — bring its daemon online before updating" }, 409)
       }
       const runtime = machine.availableRuntimes.find((entry) => entry.id === runtimeId)
       if (!runtime) {
         return c.json({ error: "runtime not found on machine", code: "RUNTIME_NOT_FOUND" }, 404)
       }
       if (runtime.updateCapability && runtime.updateCapability !== "supported") {
-        return c.json(
-          { error: "runtime cannot be updated automatically", code: "RUNTIME_UPDATE_UNSUPPORTED" },
-          409,
-        )
+        return c.json({ error: "runtime cannot be updated automatically", code: "RUNTIME_UPDATE_UNSUPPORTED" }, 409)
       }
 
-      const requestId = generateApiId()
-      const result = await pushMachineRuntimeUpdate(c.env, machineId, { requestId, runtimeId })
+      const result = await pushMachineRuntimeUpdate(c.env, machineId, runtimeId)
       if (result.deliveryError) {
         return c.json({ error: "could not deliver the runtime update command" }, 503)
       }
@@ -222,11 +214,8 @@ export const machineControlRoutes = new Hono<AppEnv>()
               { error: "update this daemon before remote runtime updates are available", code: "DAEMON_UPDATE_REQUIRED" },
               409,
             )
-          : c.json(
-              { error: "machine is offline — bring its daemon online before updating" },
-              409,
-            )
+          : c.json({ error: "machine is offline — bring its daemon online before updating" }, 409)
       }
-      return c.json({ dispatched: true, requestId, machineId, runtimeId }, 202)
+      return c.json({ dispatched: true }, 200)
     },
   )

@@ -13,7 +13,6 @@ import type {
   HostAgentActivity,
   HostBotAuditEventFrame,
   HostRuntimeModelsFrame,
-  HostRuntimeUpdateStatusFrame,
   ImStatusFrame,
 } from "./contract.js";
 import { HostCommandSchema } from "./contract.js";
@@ -133,7 +132,6 @@ type OutboundFrame =
   | { type: "diagnostics_ack"; reportId: string }
   | HostBotAuditEventFrame
   | HostRuntimeModelsFrame
-  | HostRuntimeUpdateStatusFrame
   | PiiResultFrame
   | ImStatusFrame
   | WorkUplinkFrame
@@ -438,10 +436,6 @@ export class WsControlChannel implements HostControlChannel {
   }
 
   reportRuntimeModels(frame: HostRuntimeModelsFrame): void {
-    this.sendFrame(frame);
-  }
-
-  reportRuntimeUpdateStatus(frame: HostRuntimeUpdateStatusFrame): void {
     this.sendFrame(frame);
   }
 

@@ -98,14 +98,48 @@ vi.mock("@/components/community/onboarding/community-onboarding-form", () => ({
     return React.createElement("section", { "data-testid": "onboarding-surface", "data-dismissible": String(Boolean(dismissible)) }, "Connect your first computer")
   },
 }))
-vi.mock("./machine-card", () => ({
-  MachineCard: ({ machine, onStop, stopping, onRefresh, refreshing, onUpdate }: { machine: { id: string; status: string }; onStop?: () => void; stopping?: boolean; onRefresh?: () => void; refreshing?: boolean; onUpdate?: () => void }) => React.createElement("div", { "data-testid": `machine-row-${machine.id}`, "data-status": machine.status },
-    onStop ? React.createElement("button", { onClick: onStop, disabled: stopping || refreshing }, "Stop") : null,
-    onRefresh ? React.createElement("button", { onClick: onRefresh, disabled: stopping || refreshing }, "Refresh") : null,
-    onUpdate ? React.createElement("button", { onClick: onUpdate }, "Update") : null),
-  MachineCardFrame: ({ children }: React.PropsWithChildren) =>
-    React.createElement("machine-card-frame", {}, children),
-}))
+vi.mock("./machine-card", async () => {
+  const { getUpgradableRuntimeIds } = await import("@/lib/community/bots/runtime-updates")
+  return {
+    MachineCard: ({
+      machine,
+      onStop,
+      stopping,
+      onRefresh,
+      refreshing,
+      onUpdate,
+      latestRuntimeVersions,
+      onTriggerMachineRuntimeUpdates,
+    }: {
+      machine: Parameters<typeof getUpgradableRuntimeIds>[0]
+      onStop?: () => void
+      stopping?: boolean
+      onRefresh?: () => void
+      refreshing?: boolean
+      onUpdate?: () => void
+      latestRuntimeVersions?: Readonly<Record<string, string | null>>
+      onTriggerMachineRuntimeUpdates?: (machineId: string, runtimeIds: readonly string[]) => unknown
+    }) => {
+      const upgradableIds = getUpgradableRuntimeIds(machine, latestRuntimeVersions)
+      return React.createElement(
+        "div",
+        { "data-testid": `machine-row-${machine.id}`, "data-status": machine.status },
+        onStop ? React.createElement("button", { onClick: onStop, disabled: stopping || refreshing }, "Stop") : null,
+        onRefresh ? React.createElement("button", { onClick: onRefresh, disabled: stopping || refreshing }, "Refresh") : null,
+        onUpdate ? React.createElement("button", { onClick: onUpdate }, "Update") : null,
+        upgradableIds.length > 0 && onTriggerMachineRuntimeUpdates
+          ? React.createElement(
+              "button",
+              { onClick: () => void onTriggerMachineRuntimeUpdates(machine.id, upgradableIds) },
+              upgradableIds.length === 1 ? "Update agent" : `Update ${upgradableIds.length} agents`,
+            )
+          : null,
+      )
+    },
+    MachineCardFrame: ({ children }: React.PropsWithChildren) =>
+      React.createElement("machine-card-frame", {}, children),
+  }
+})
 vi.mock("./machine-refresh-dialog", () => ({
   MachineRefreshDialog: ({ machine, onOpenChange, onConfirm }: { machine: unknown; onOpenChange: (open: boolean) => void; onConfirm: (machine: unknown) => void }) => machine ? React.createElement("div", {},
     React.createElement("button", { onClick: () => onOpenChange(false) }, "Cancel refresh"),
@@ -571,72 +605,84 @@ describe("machine daemon update UI", () => {
     }
   })
 
-  it("shows Update all in the Machines header for eligible supported CLIs, skips manual/app_managed/updating, and isolates partial failures", async () => {
-    const { communityKeys } = await import("@/lib/query-keys")
-    const { applyRuntimeUpdateStatusEvent, getRuntimeUpdateStore } = await import(
-      "@/lib/community/bots/runtime-updates"
-    )
-    const { WS_EVENTS } = await import("@alook/shared")
-
+  it("fetches runtime latest-versions for manual-only online machines on /c/me/machines", async () => {
     mocks.apiFetch.mockReset()
     mocks.machinesLoading.current = false
     mocks.machinesError.current = false
     mocks.capacityPending.current = false
     mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.95", package: "@alook/daemon" })
-
-    const workMac = machine({
-      id: "m-work",
-      displayName: "Work MacBook",
-      status: "online",
-      availableRuntimes: [
-        { id: "claude", version: "1.0.2", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-        { id: "codex-cli", version: "0.14.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-        { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
-        { id: "cursor", version: "0.48.0", status: "healthy", installMethod: "app_managed", updateCapability: "app_managed" },
-      ],
-    })
-    const studioLinux = machine({
-      id: "m-studio",
-      displayName: "Studio Linux",
-      status: "online",
-      availableRuntimes: [
-        { id: "opencode", version: "1.1.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
-      ],
-    })
-    mocks.machines.current = [workMac, studioLinux]
-
+    mocks.machines.current = [
+      machine({
+        id: "m-brew-only",
+        displayName: "Homebrew Mac",
+        status: "online",
+        availableRuntimes: [
+          { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
+          { id: "pi", version: "2.3.0", status: "healthy", installMethod: "npm", updateCapability: "manual" },
+        ],
+      }),
+    ]
     const owner = await createCommunityQueryOwner()
-    owner.client.setQueryData(communityKeys.runtimeLatestVersions(), {
-      versions: {
-        claude: "1.0.5",
-        "codex-cli": "0.15.2",
-        opencode: "1.3.1",
-        cursor: "0.50.0",
-      },
+    mocks.apiFetch.mockResolvedValue({
+      versions: { opencode: "1.3.1", pi: "2.4.0" },
       fetchedAt: "2026-12-14T10:00:00.000Z",
     })
-    applyRuntimeUpdateStatusEvent(owner.client, {
-      type: WS_EVENTS.RUNTIME_UPDATE_STATUS,
-      requestId: "req-codex",
-      machineId: "m-work",
-      runtimeId: "codex-cli",
-      status: "updating",
+
+    renderNative(
+      React.createElement(
+        CommunityTestProvider,
+        { client: owner.client, registry: owner.registry, retainOwner: true },
+        React.createElement(MachineList),
+      ),
+    )
+
+    await waitFor(() =>
+      expect(mocks.apiFetch).toHaveBeenCalledWith(
+        "/api/community/runtimes/latest-versions",
+        expect.any(Object),
+      ),
+    )
+  })
+
+  it("dispatches one-click batch agent updates from the machine card and omits the button for manual-only machines", async () => {
+    mocks.apiFetch.mockReset()
+    mocks.toastSuccess.mockReset()
+    mocks.toastError.mockReset()
+    mocks.machinesLoading.current = false
+    mocks.machinesError.current = false
+    mocks.capacityPending.current = false
+    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.95", package: "@alook/daemon" })
+    mocks.machines.current = [
+      machine({
+        id: "m-upgradable",
+        displayName: "Work MacBook",
+        status: "online",
+        availableRuntimes: [
+          { id: "claude", version: "1.0.2", status: "healthy", installMethod: "native", updateCapability: "supported" },
+          { id: "codex-cli", version: "0.126.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+          { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
+        ],
+      }),
+      machine({
+        id: "m-manual",
+        displayName: "Brew Only Mac",
+        status: "online",
+        availableRuntimes: [
+          { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
+        ],
+      }),
+    ]
+    mocks.apiFetch.mockImplementation(async (url: string) => {
+      if (url === "/api/community/runtimes/latest-versions") {
+        return {
+          versions: { claude: "1.0.5", "codex-cli": "0.130.0", opencode: "1.3.1" },
+          fetchedAt: "2026-12-14T10:00:00.000Z",
+        }
+      }
+      return { dispatched: true }
     })
 
-    const postedPaths: string[] = []
-    mocks.apiFetch.mockImplementation(async (path: string) => {
-      postedPaths.push(path)
-      if (path.includes("/m-studio/runtimes/opencode/update")) {
-        throw new Error("EACCES permission denied")
-      }
-      return {
-        dispatched: true,
-        requestId: "req-claude",
-        machineId: "m-work",
-        runtimeId: "claude",
-      }
-    })
-
+    const owner = await createCommunityQueryOwner()
     const view = renderNative(
       React.createElement(
         CommunityTestProvider,
@@ -644,26 +690,25 @@ describe("machine daemon update UI", () => {
         React.createElement(MachineList),
       ),
     )
-    const updateAllBtn = await view.findByTestId(tid.machinesUpdateAllRuntimes)
-    expect(updateAllBtn).toHaveTextContent("Update all (2)")
-    expect(updateAllBtn).not.toBeDisabled()
 
-    fireEvent.click(updateAllBtn)
-    await waitFor(() => expect(postedPaths).toHaveLength(2))
-    expect(postedPaths).toEqual([
-      "/api/community/machines/m-studio/runtimes/opencode/update",
-      "/api/community/machines/m-work/runtimes/claude/update",
-    ])
+    const updateBtn = await view.findByRole("button", { name: "Update 2 agents" })
+    const manualRow = view.getByTestId("machine-row-m-manual")
+    expect(manualRow.textContent).not.toMatch(/Update .*agent/)
 
-    // Claude succeeded dispatch (queued) while Studio opencode recorded its isolated failure.
-    await waitFor(() => {
-      const states = getRuntimeUpdateStore(owner.client).get()
-      expect(states.get("m-work:claude")?.status).toBe("queued")
-      expect(states.get("m-studio:opencode")?.status).toBe("failed")
-    })
-    const finalStates = getRuntimeUpdateStore(owner.client).get()
-    expect(finalStates.get("m-studio:opencode")?.errorMessage).toBe("EACCES permission denied")
-    expect(finalStates.get("m-work:opencode")).toBeUndefined()
-    expect(finalStates.get("m-work:cursor")).toBeUndefined()
+    fireEvent.click(updateBtn)
+
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledOnce())
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
+      "/api/community/machines/m-upgradable/runtimes/claude/update",
+      expect.objectContaining({ method: "POST" }),
+    )
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
+      "/api/community/machines/m-upgradable/runtimes/codex-cli/update",
+      expect.objectContaining({ method: "POST" }),
+    )
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      "Update requested for 2 agents — versions refresh once installed.",
+    )
+    expect(mocks.toastError).not.toHaveBeenCalled()
   })
 })

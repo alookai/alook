@@ -88,7 +88,7 @@ export async function pushMachineRefresh(
 export async function pushMachineRuntimeUpdate(
   env: ApiWsDoEnv,
   machineId: string,
-  args: { requestId: string; runtimeId: string },
+  runtimeId: string,
 ): Promise<ApiMachineLifecyclePushResult> {
   try {
     const response = await wsDoFetch(
@@ -97,7 +97,7 @@ export async function pushMachineRuntimeUpdate(
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId: args.requestId, runtimeId: args.runtimeId }),
+        body: JSON.stringify({ runtimeId }),
       },
       { label: machineId, type: "machine:update_runtime" },
     )

@@ -56,7 +56,6 @@ import {
   handlePresenceSnapshot,
   handlePresenceUpdate,
   handleRuntimeModels,
-  handleRuntimeUpdateStatus,
 } from "@/lib/community/ws/presence-machine-events"
 import type { QueryClient } from "@tanstack/react-query"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
@@ -296,7 +295,6 @@ export const communityWsRegistry = {
   "community:bot.pii": { handler: handleBotPii, reconnectPolicies: ["machines"] },
   "community:bot.im_status": { handler: handleBotImStatus, reconnectPolicies: ["machines"] },
   "community:runtime.models": { handler: handleRuntimeModels, reconnectPolicies: ["machines"] },
-  "community:runtime.update_status": { handler: handleRuntimeUpdateStatus, reconnectPolicies: ["machines"] },
   "community:bot.model_changed": { handler: handleBotModelChanged, reconnectPolicies: ["identity-surfaces"] },
   "community:bot.audit_event": { handler: handleBotAuditEvent, reconnectPolicies: ["bot-audits"] },
   "community:bot.clones_update": { handler: handleBotClonesUpdate, reconnectPolicies: ["status-overlay"] },

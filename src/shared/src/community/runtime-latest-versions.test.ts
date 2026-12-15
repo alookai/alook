@@ -44,6 +44,20 @@ describe("getRuntimeLatestVersions", () => {
       if (url === "https://registry.npmjs.org/@earendil-works/pi-coding-agent/latest") {
         return Response.json({ version: "0.91.0" });
       }
+      if (url === "https://registry.npmjs.org/@xai-official/grok/latest") {
+        return Response.json({ version: "0.4.2" });
+      }
+      if (url === "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json") {
+        return Response.json({ version: "1.5.31", sha256: "abc" });
+      }
+      if (url === "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json") {
+        return Response.json({
+          agents: [
+            { id: "other", version: "1.0.0" },
+            { id: "cursor", version: "2026.12.10" },
+          ],
+        });
+      }
       return Response.json({ version: "1.0.0" });
     }) as unknown as typeof fetch;
 
@@ -51,11 +65,14 @@ describe("getRuntimeLatestVersions", () => {
     const result = await getRuntimeLatestVersions({ kv, fetchFn, now: () => nowMs });
 
     // Never percent-encode '@' or '/' in scoped npm package paths (registry.npmjs.org returns 405 on %2F/latest).
-    expect(requestedUrls).toHaveLength(4);
+    expect(requestedUrls).toHaveLength(7);
     expect(requestedUrls).toContain("https://registry.npmjs.org/@anthropic-ai/claude-code/latest");
     expect(requestedUrls).toContain("https://registry.npmjs.org/@openai/codex/latest");
     expect(requestedUrls).toContain("https://registry.npmjs.org/opencode-ai/latest");
     expect(requestedUrls).toContain("https://registry.npmjs.org/@earendil-works/pi-coding-agent/latest");
+    expect(requestedUrls).toContain("https://registry.npmjs.org/@xai-official/grok/latest");
+    expect(requestedUrls).toContain("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json");
+    expect(requestedUrls).toContain("https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json");
     expect(requestedUrls.some((u) => u.includes("%2F") || u.includes("%40"))).toBe(false);
 
     expect(result.fetchedAt).toBe("2026-12-14T10:00:00.000Z");
@@ -63,11 +80,11 @@ describe("getRuntimeLatestVersions", () => {
     expect(result.versions["codex-cli"]).toBe("0.99.1");
     expect(result.versions.opencode).toBe("2.0.30");
     expect(result.versions.pi).toBe("0.91.0");
-    expect(result.versions.agy).toBeNull();
-    expect(result.versions.cursor).toBeNull();
+    expect(result.versions.grok).toBe("0.4.2");
+    expect(result.versions.agy).toBe("1.5.31");
+    expect(result.versions.cursor).toBe("2026.12.10");
     expect(result.versions["codex-app"]).toBeNull();
     expect(result.versions["cursor-sdk"]).toBeNull();
-    expect(result.versions.grok).toBeNull();
     expect(result.versions.qoder).toBeNull();
     expect(result.versions.copilot).toBeNull();
     expect(result.versions["pi-durable"]).toBeNull();
@@ -83,7 +100,7 @@ describe("getRuntimeLatestVersions", () => {
     store.set(
       RUNTIME_LATEST_VERSIONS_KV_KEY,
       JSON.stringify({
-        versions: { claude: "2.1.40", "codex-cli": "0.99.1", agy: "spoofed-ignored" },
+        versions: { claude: "2.1.40", "codex-cli": "0.99.1", agy: "1.5.31", cursor: "2026.12.10", "codex-app": "spoofed-ignored" },
         fetchedAt: "2026-12-14T10:00:00.000Z",
         expiresAt: nowMs + 60_000,
       }),
@@ -95,7 +112,9 @@ describe("getRuntimeLatestVersions", () => {
     expect(fetchFn).not.toHaveBeenCalled();
     expect(result.fetchedAt).toBe("2026-12-14T10:00:00.000Z");
     expect(result.versions.claude).toBe("2.1.40");
-    expect(result.versions.agy).toBeNull();
+    expect(result.versions.agy).toBe("1.5.31");
+    expect(result.versions.cursor).toBe("2026.12.10");
+    expect(result.versions["codex-app"]).toBeNull();
   });
 
   it("handles partial upstream failure via Promise.allSettled and merges stale fallback for failed runtimes", async () => {

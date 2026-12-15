@@ -7,61 +7,51 @@ export interface ParsedSemver {
   readonly prerelease: readonly string[];
 }
 
-const RELEASE_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const STABLE_SEMVER_PATTERN =
+const RELEASE_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const STABLE_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const SEMVER_PATTERN =
+const SEMVER_RE =
   /^(?:[A-Za-z][A-Za-z0-9._-]*\s+)?v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\s+\([^)]+\))?$/i;
-const NUMERIC_ID_PATTERN = /^(0|[1-9]\d*)$/;
+const CALVER_RE =
+  /^(?:[A-Za-z][A-Za-z0-9._-]*\s+)?v?(20\d{2})\.(0?[1-9]|1[0-2])\.(0?[1-9]|[12]\d|3[01])(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?:\s+\([^)]+\))?$/i;
+const NUM_RE = /^(0|[1-9]\d*)$/;
 
-function parseCoreTuple(m1: string | undefined, m2: string | undefined, m3: string | undefined): [number, number, number] | null {
-  const tuple: [number, number, number] = [Number(m1), Number(m2), Number(m3)];
+function toTuple(match: RegExpExecArray | null): [number, number, number] | null {
+  if (!match) return null;
+  const tuple: [number, number, number] = [Number(match[1]), Number(match[2]), Number(match[3])];
   return tuple.every(Number.isSafeInteger) ? tuple : null;
 }
 
 export function parseReleaseVersion(value: string): ReleaseVersion | null {
-  const match = RELEASE_VERSION_PATTERN.exec(value);
-  return match ? parseCoreTuple(match[1], match[2], match[3]) : null;
+  return toTuple(RELEASE_RE.exec(value));
 }
 
 export function parseStableSemver(version: string): [number, number, number] | null {
-  const match = STABLE_SEMVER_PATTERN.exec(version);
-  return match ? parseCoreTuple(match[1], match[2], match[3]) : null;
+  return toTuple(STABLE_RE.exec(version));
 }
 
 export function parseSemver(raw: string | null | undefined): ParsedSemver | null {
   const trimmed = raw?.trim();
   if (!trimmed) return null;
-  const match = SEMVER_PATTERN.exec(trimmed);
-  if (!match) return null;
-  const core = parseCoreTuple(match[1], match[2], match[3]);
-  if (!core) return null;
-  return { major: core[0], minor: core[1], patch: core[2], prerelease: match[4] ? match[4].split(".") : [] };
+  const match = SEMVER_RE.exec(trimmed);
+  const core = toTuple(match);
+  if (!core || !match) return null;
+  return {
+    major: core[0],
+    minor: core[1],
+    patch: core[2],
+    prerelease: match[4] ? match[4].split(".") : [],
+  };
 }
 
 export function compareVersions(a: ReleaseVersion, b: ReleaseVersion): number {
-  for (let i = 0; i < 3; i += 1) {
-    if (a[i]! !== b[i]!) return a[i]! - b[i]!;
-  }
-  return 0;
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 }
 
 export function releaseVersionGte(a: string, b: string): boolean {
   const parsedA = parseReleaseVersion(a);
   const parsedB = parseReleaseVersion(b);
   return parsedA !== null && parsedB !== null && compareVersions(parsedA, parsedB) >= 0;
-}
-
-function comparePrereleaseId(a: string, b: string): number {
-  const aNum = NUMERIC_ID_PATTERN.test(a);
-  const bNum = NUMERIC_ID_PATTERN.test(b);
-  if (aNum && bNum) {
-    // NUMERIC_ID_PATTERN forbids leading zeros, so length-then-lex compare is exact for arbitrary digit lengths.
-    if (a.length !== b.length) return a.length > b.length ? 1 : -1;
-    return a === b ? 0 : a > b ? 1 : -1;
-  }
-  if (aNum !== bNum) return aNum ? -1 : 1;
-  return a === b ? 0 : a > b ? 1 : -1;
 }
 
 export function compareSemver(a: ParsedSemver, b: ParsedSemver): number {
@@ -76,18 +66,37 @@ export function compareSemver(a: ParsedSemver, b: ParsedSemver): number {
     const bPart = b.prerelease[i];
     if (aPart === undefined) return -1;
     if (bPart === undefined) return 1;
-    const cmp = comparePrereleaseId(aPart, bPart);
-    if (cmp !== 0) return cmp;
+    if (aPart === bPart) continue;
+    const aNum = NUM_RE.test(aPart);
+    const bNum = NUM_RE.test(bPart);
+    if (aNum && bNum) {
+      if (aPart.length !== bPart.length) return aPart.length > bPart.length ? 1 : -1;
+      return aPart > bPart ? 1 : -1;
+    }
+    if (aNum !== bNum) return aNum ? -1 : 1;
+    return aPart > bPart ? 1 : -1;
   }
   return 0;
 }
 
+function parseCalendarVersion(raw: string | null | undefined): ReleaseVersion | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const match = CALVER_RE.exec(trimmed);
+  return toTuple(match);
+}
+
 export function hasNewerSemver(
-  currentVersion: string | null | undefined,
-  latestVersion: string | null | undefined,
+  current: string | null | undefined,
+  latest: string | null | undefined,
 ): boolean {
-  if (latestVersion == null) return false;
-  const current = parseSemver(currentVersion);
-  const latest = parseSemver(latestVersion);
-  return current !== null && latest !== null && compareSemver(latest, current) > 0;
+  if (latest == null) return false;
+  const calCurrent = parseCalendarVersion(current);
+  const calLatest = parseCalendarVersion(latest);
+  if (calCurrent && calLatest) {
+    return compareVersions(calLatest, calCurrent) > 0;
+  }
+  const parsedCurrent = parseSemver(current);
+  const parsedLatest = parseSemver(latest);
+  return parsedCurrent !== null && parsedLatest !== null && compareSemver(parsedLatest, parsedCurrent) > 0;
 }

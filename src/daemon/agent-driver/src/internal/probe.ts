@@ -1,5 +1,5 @@
 
-import { execFile, execFileSync } from "child_process";
+import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { homedir } from "os";
@@ -13,97 +13,30 @@ import type { ProbeResult } from "./adapter.js";
  */
 const PROBE_TIMEOUT_MS = 5000;
 const PROBE_OUTPUT_MAX_BYTES = 1024 * 1024;
-const ASYNC_VERSION_MAX_BUFFER = 128 * 1024;
-const DEFAULT_WIN_PATHEXT = [".exe", ".cmd", ".bat", ".com"] as const;
-
-export interface BinaryProbeFs {
-  readonly accessSync?: (filePath: string, mode?: number) => void;
-  readonly existsSync?: (filePath: string) => boolean;
-  readonly realpathSync?: (filePath: string) => string;
-  readonly readFileSync?: (filePath: string, encoding: "utf8") => string;
-  readonly statSync?: (filePath: string) => { isFile(): boolean; mtimeMs: number; size: number };
-}
 
 export interface ProbeDeps {
   homeDir?: string;
   which?: (cmd: string) => string | null;
   env?: NodeJS.ProcessEnv;
-}
-
-export function safeHomeDir(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, explicit?: string): string {
-  if (explicit) return explicit;
-  const fromEnv = platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME;
-  if (fromEnv) return fromEnv;
-  try {
-    return homedir();
-  } catch {
-    return "";
-  }
-}
-
-type RunnableCandidateFs = {
   existsSync?: (filePath: string) => boolean;
-  statSync?: (filePath: string) => { isFile(): boolean };
-  accessSync?: (filePath: string, mode?: number) => void;
-};
+}
 
-function isRunnableCandidate(
-  candidate: string,
-  platform: NodeJS.Platform = process.platform,
-  fsApi: RunnableCandidateFs = {},
-): boolean {
-  const existsSyncFn = fsApi.existsSync ?? ((p) => fs.existsSync(p));
-  const statSyncFn = fsApi.statSync ?? ((p) => fs.statSync(p));
-  const hasMockFs = fsApi.existsSync !== undefined || fsApi.statSync !== undefined;
-  const accessSyncFn = fsApi.accessSync ?? (hasMockFs ? undefined : (p: string, m?: number) => fs.accessSync(p, m));
+function isRunnablePosixFile(candidate: string): boolean {
   try {
-    if (!existsSyncFn(candidate) || !statSyncFn(candidate).isFile()) return false;
-    if (platform !== "win32" && accessSyncFn) accessSyncFn(candidate, fs.constants.X_OK);
-    return true;
+    fs.accessSync(candidate, fs.constants.X_OK);
+    return fs.statSync(candidate).isFile();
   } catch {
     return false;
   }
 }
 
-/**
- * Pure-JS cross-platform PATH scan (honors POSIX `X_OK` and Windows `PATHEXT`).
- * Zero subprocess spawns (`which`/`where` are never invoked).
- */
-export function scanCommandOnPath(
-  command: string,
-  options: {
-    platform?: NodeJS.Platform;
-    env?: NodeJS.ProcessEnv;
-    fs?: BinaryProbeFs;
-  } = {},
-): string | null {
-  if (!command || /[\\/]/.test(command)) return null;
-  const platform = options.platform ?? process.platform;
-  const env = options.env ?? process.env;
-  const fsApi = options.fs ?? {};
-  const pathApi = platform === "win32" ? path.win32 : path.posix;
-
-  const rawPath = platform === "win32"
-    ? Object.entries(env).find(([k]) => k.toLowerCase() === "path")?.[1]
-    : env.PATH;
-  if (!rawPath) return null;
-
-  let exts: readonly string[] = [""];
-  if (platform === "win32") {
-    const rawPathext = Object.entries(env).find(([k]) => k.toLowerCase() === "pathext")?.[1];
-    const parsed = rawPathext
-      ? rawPathext.split(";").map((ext) => ext.trim().toLowerCase()).filter((ext) => ext.startsWith("."))
-      : [];
-    exts = parsed.length > 0 ? parsed : DEFAULT_WIN_PATHEXT;
-  }
-
-  for (const rawDir of rawPath.split(platform === "win32" ? ";" : ":")) {
+function scanPosixPath(command: string, pathValue: string | undefined): string | null {
+  if (!pathValue || !command || /[\\/]/.test(command)) return null;
+  for (const rawDir of pathValue.split(":")) {
     const dir = rawDir.trim();
     if (!dir) continue;
-    for (const ext of exts) {
-      const candidate = pathApi.join(dir, `${command}${ext}`);
-      if (isRunnableCandidate(candidate, platform, fsApi)) return candidate;
-    }
+    const candidate = path.posix.join(dir, command);
+    if (isRunnablePosixFile(candidate)) return candidate;
   }
   return null;
 }
@@ -126,10 +59,17 @@ export function resolveCommandOnPath(command: string, deps: ProbeDeps = {}): str
     return out.trim() || null;
   } catch (err) {
     if (process.platform !== "win32" && (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-      return scanCommandOnPath(command, { platform: process.platform, env: deps.env ?? process.env });
+      return scanPosixPath(command, deps.env?.PATH ?? process.env.PATH);
     }
     return null;
   }
+}
+
+function firstExistingPath(candidates: string[], existsFn: (p: string) => boolean = fs.existsSync): string | null {
+  for (const c of candidates) {
+    if (c && existsFn(c)) return c;
+  }
+  return null;
 }
 
 type VersionProbeResult =
@@ -152,18 +92,6 @@ export type CommandOutputProbeResult =
  */
 function looksLikeVersion(line: string): boolean {
   return /\d+\.\d+/.test(line);
-}
-
-function extractVersionLine(stdout: string, stderr = "", maxLength?: number): string | null {
-  for (const text of [stdout, stderr]) {
-    for (const rawLine of text.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (line && looksLikeVersion(line)) {
-        return maxLength && line.length > maxLength ? line.slice(0, maxLength) : line;
-      }
-    }
-  }
-  return null;
 }
 
 /** True when `command` needs a shell to exec on this platform — Windows
@@ -232,49 +160,6 @@ export function probeCommandVersion(
   }
 }
 
-/** Non-blocking async `--version` probe (reuses `looksLikeVersion`, `needsWindowsShimShell`, `PROBE_TIMEOUT_MS`). */
-export async function probeCommandVersionAsync(
-  command: string,
-  args: readonly string[] = [],
-  options: {
-    platform?: NodeJS.Platform;
-    env?: NodeJS.ProcessEnv;
-    shimTargetPath?: string | null;
-    stopSignal?: AbortSignal;
-    maxVersionLength?: number;
-  } = {},
-): Promise<VersionProbeResult> {
-  const platform = options.platform ?? process.platform;
-  const baseEnv = options.env ?? process.env;
-  let file = command;
-  let spawnArgs: string[] = [...args, "--version"];
-  if (needsWindowsShimShell(command, platform)) {
-    if (options.shimTargetPath && /\.(?:c?js|mjs)$/i.test(options.shimTargetPath)) {
-      file = process.execPath;
-      spawnArgs = [options.shimTargetPath, ...args, "--version"];
-    } else {
-      file = Object.entries(baseEnv).find(([k]) => k.toLowerCase() === "comspec")?.[1] || "cmd.exe";
-      spawnArgs = ["/d", "/c", command, ...args, "--version"];
-    }
-  }
-  const output = await new Promise<{ ok: true; stdout: string; stderr: string } | { ok: false; error: string }>((resolve) => {
-    const child = execFile(
-      file,
-      spawnArgs,
-      { env: { ...baseEnv, CI: "1" }, timeout: PROBE_TIMEOUT_MS, maxBuffer: ASYNC_VERSION_MAX_BUFFER, windowsHide: true, signal: options.stopSignal },
-      (error, stdout, stderr) => {
-        if (!error) return resolve({ ok: true, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
-        const err = error as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null };
-        resolve({ ok: false, error: err.killed || err.signal ? "probe_timeout" : (typeof err.code === "string" ? err.code : "version_probe_failed") });
-      },
-    );
-    child.stdin?.end();
-  });
-  if (!output.ok) return output;
-  const version = extractVersionLine(output.stdout, output.stderr, options.maxVersionLength);
-  return version ? { ok: true, version } : { ok: false, error: "invalid_version_output" };
-}
-
 export function probeCommandOutput(
   command: string,
   args: string[],
@@ -295,6 +180,10 @@ export function probeCommandOutput(
     const code = (err as NodeJS.ErrnoException | undefined)?.code ?? "command_probe_failed";
     return { ok: false, error: String(code) };
   }
+}
+
+function resolveHomePath(relativePath: string, deps: ProbeDeps = {}): string {
+  return path.join(deps.homeDir || process.env.HOME || ".", relativePath);
 }
 
 interface SpawnSpec {
@@ -319,51 +208,68 @@ interface SpawnSpec {
  * specific binary and we respect that; otherwise it's still a bare name that
  * needs PATH resolution.
  */
+export function extractWindowsShimTargets(
+  shimPath: string,
+  readFileSyncFn: (p: string, enc: "utf8") => string = (p, enc) => fs.readFileSync(p, enc),
+): string[] {
+  if (!/\.(?:cmd|bat)$/i.test(shimPath)) return [];
+  let content: string;
+  try {
+    content = readFileSyncFn(shimPath, "utf8").slice(0, 4_096);
+  } catch {
+    return [];
+  }
+  const dir = path.win32.dirname(shimPath);
+  const out = new Set<string>();
+  const re = /"%(?:~dp0|dp0%)[\\/]?([^"]+)"|%(?:~dp0|dp0%)[\\/]?([^\s"']+)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(content)) !== null) {
+    const rel = (match[1] ?? match[2] ?? "").replace(/[\\/]+/g, "\\").replace(/^\\+/, "");
+    if (rel && (/\.(?:c?js|mjs|exe)$/i.test(rel) || /(?:^|\\)node_modules\\/i.test(rel))) {
+      out.add(path.win32.resolve(dir, rel));
+    }
+  }
+  return [...out];
+}
+
 export function resolveUserLocalCliFallback(
   binary: string,
   deps: ProbeDeps = {},
   platform: NodeJS.Platform = process.platform,
-  fsApi: RunnableCandidateFs = {},
 ): string | null {
   const env = deps.env ?? process.env;
-  const home = safeHomeDir(platform, env, deps.homeDir);
-  const pathApi = platform === "win32" && (!home || !home.startsWith("/")) ? path.win32 : path.posix;
-  const ext = platform === "win32" ? ".exe" : "";
-  const candidates: string[] = [];
-
-  if (binary === "claude") {
-    if (home) {
-      candidates.push(pathApi.join(home, ".local", "bin", `claude${ext}`));
-      candidates.push(pathApi.join(home, ".claude", "local", `claude${ext}`));
-      if (platform === "darwin") {
-        candidates.push(pathApi.join(home, "Applications", "Claude Code URL Handler.app", "Contents", "MacOS", "claude"));
-      }
+  const home = deps.homeDir || (platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME) || homedir();
+  const existsFn = deps.existsSync ?? fs.existsSync;
+  const joinForBase = (base: string, ...segs: string[]) =>
+    /^[A-Za-z]:|\\/.test(base) ? path.win32.join(base, ...segs) : path.posix.join(base, ...segs);
+  if (platform === "win32") {
+    if (binary === "claude") {
+      return firstExistingPath([joinForBase(home, ".local", "bin", "claude.exe")], existsFn);
     }
-    if (platform === "darwin") {
-      candidates.push("/Applications/Claude Code URL Handler.app/Contents/MacOS/claude");
+    if (binary === "agy") {
+      const localAppData = env.LOCALAPPDATA?.trim() || joinForBase(home, "AppData", "Local");
+      return firstExistingPath([joinForBase(localAppData, "agy", "bin", "agy.exe")], existsFn);
     }
-  } else if (binary === "opencode") {
-    if (home) {
-      candidates.push(pathApi.join(home, ".opencode", "bin", `opencode${ext}`));
-      candidates.push(pathApi.join(home, ".local", "bin", `opencode${ext}`));
-    }
-  } else if (binary === "codex") {
-    if (platform !== "win32" && home) candidates.push(pathApi.join(home, ".local", "bin", "codex"));
-  } else if (binary === "cursor-agent") {
-    if (home) candidates.push(pathApi.join(home, ".local", "bin", `cursor-agent${ext}`));
-  } else if (binary === "agy") {
-    if (platform === "win32") {
-      const localAppData =
-        Object.entries(env).find(([k]) => k.toLowerCase() === "localappdata")?.[1]?.trim()
-        || (home ? path.win32.join(home, "AppData", "Local") : "");
-      if (localAppData) candidates.push(path.win32.join(localAppData, "agy", "bin", "agy.exe"));
-    } else if (home) {
-      candidates.push(pathApi.join(home, ".local", "bin", "agy"));
-    }
+    return null;
   }
-
+  const candidates = binary === "claude"
+    ? [joinForBase(home, ".local", "bin", "claude"), joinForBase(home, ".claude", "local", "claude")]
+    : binary === "opencode"
+      ? [joinForBase(home, ".opencode", "bin", "opencode"), joinForBase(home, ".local", "bin", "opencode")]
+      : binary === "cursor-agent"
+        ? [joinForBase(home, ".local", "bin", "cursor-agent")]
+        : binary === "agy"
+          ? [joinForBase(home, ".local", "bin", "agy")]
+          : [];
+  const checkPosix = deps.existsSync ?? isRunnablePosixFile;
   for (const candidate of candidates) {
-    if (isRunnableCandidate(candidate, platform, fsApi)) return candidate;
+    if (checkPosix(candidate)) return candidate;
+  }
+  if (binary === "claude" && platform === "darwin") {
+    return firstExistingPath([
+      resolveHomePath("Applications/Claude Code URL Handler.app/Contents/MacOS/claude", deps),
+      "/Applications/Claude Code URL Handler.app/Contents/MacOS/claude",
+    ], existsFn);
   }
   return null;
 }

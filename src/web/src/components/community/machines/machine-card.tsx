@@ -2,7 +2,7 @@
 
 import { PresenceStatus } from "../presence-status"
 import { useMemo, useState, type ReactNode } from "react"
-import { Check, Copy, Monitor, MoreVertical } from "@/components/icons/lucide";
+import { ArrowUp, Check, Copy, Loader2, Monitor, MoreVertical } from "@/components/icons/lucide";
 import { isPresenceOnline } from "@alook/shared"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -21,10 +21,10 @@ import { machineName } from "@/lib/community/bots/machine-name"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
 import { tid } from "@/lib/community/testids"
-import type {
-  MachineWithOptionalCapabilities,
-  RuntimeUpdateStateMap,
-  RuntimeUpdateTarget,
+import {
+  getUpgradableRuntimeIds,
+  type MachineWithOptionalCapabilities,
+  type RuntimeUpdateTarget,
 } from "@/lib/community/bots/runtime-updates"
 import { MachineRuntimes } from "./machine-runtimes"
 
@@ -48,9 +48,8 @@ export function MachineCard({
   onRefresh,
   refreshing = false,
   latestRuntimeVersions,
-  runtimeUpdateStates,
   onTriggerRuntimeUpdate,
-  onClearCompletedRuntimeUpdate,
+  onTriggerMachineRuntimeUpdates,
 }: {
   machine: MachineWithOptionalCapabilities
   onDelete: () => void
@@ -61,12 +60,31 @@ export function MachineCard({
   onRefresh?: () => void
   refreshing?: boolean
   latestRuntimeVersions?: Readonly<Record<string, string | null>>
-  runtimeUpdateStates?: RuntimeUpdateStateMap
-  onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => void | Promise<void>
-  onClearCompletedRuntimeUpdate?: (machineId: string, runtimeId: string) => void
+  onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
+  onTriggerMachineRuntimeUpdates?: (machineId: string, runtimeIds: readonly string[]) => unknown | Promise<unknown>
 }) {
   const [copiedFixPrompt, setCopiedFixPrompt] = useState(false)
+  const [updatingClis, setUpdatingClis] = useState(false)
   const isOnline = isPresenceOnline(machine.status)
+  const upgradableRuntimeIds = useMemo(
+    () => getUpgradableRuntimeIds(machine, latestRuntimeVersions),
+    [machine, latestRuntimeVersions],
+  )
+  const showUpdateClisButton = upgradableRuntimeIds.length > 0 && Boolean(onTriggerMachineRuntimeUpdates)
+  const updateClisLabel = updatingClis
+    ? "Updating…"
+    : upgradableRuntimeIds.length === 1
+      ? "Update agent"
+      : `Update ${upgradableRuntimeIds.length} agents`
+  const handleUpdateClis = async () => {
+    if (!onTriggerMachineRuntimeUpdates || upgradableRuntimeIds.length === 0 || updatingClis) return
+    setUpdatingClis(true)
+    try {
+      await onTriggerMachineRuntimeUpdates(machine.id, upgradableRuntimeIds)
+    } finally {
+      setUpdatingClis(false)
+    }
+  }
   const lastSeenLabel = useMemo(
     () => machine.lastSeenAt === undefined ? "Checking last seen…" : machine.lastSeenAt ? `Last seen · ${timeAgo(machine.lastSeenAt)}` : "Not connected yet",
     [machine.lastSeenAt]
@@ -105,8 +123,14 @@ export function MachineCard({
   )
   return (
     <MachineCardFrame>
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
+      <div
+        className={
+          showUpdateClisButton
+            ? "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]"
+            : "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-3"
+        }
+      >
+        <div className="order-1 flex min-w-0 items-start gap-3">
           <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary text-muted-foreground">
             <Monitor className="size-5" />
           </div>
@@ -137,9 +161,7 @@ export function MachineCard({
               machineOnline={isOnline}
               machineCapabilities={machine.capabilities}
               latestVersions={latestRuntimeVersions}
-              updateStates={runtimeUpdateStates}
               onTriggerRuntimeUpdate={onTriggerRuntimeUpdate}
-              onClearCompletedRuntimeUpdate={onClearCompletedRuntimeUpdate}
             />
             {machine.lastRuntimeError && (
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/20 bg-destructive/5 p-2 text-xs text-destructive">
@@ -166,50 +188,67 @@ export function MachineCard({
             )}
           </div>
         </div>
-        <DropdownMenu>
-          {hoverCapable ? (
-            <Tooltip>
-              <DropdownMenuTrigger render={<TooltipTrigger render={actionsTriggerButton} />} />
-              <TooltipContent>Machine actions</TooltipContent>
-            </Tooltip>
-          ) : (
-            <DropdownMenuTrigger render={actionsTriggerButton} />
-          )}
-          <DropdownMenuContent align="end">
-            {onRefresh && (isOnline || refreshing) && (
-              <DropdownMenuItem
-                data-testid={tid.machineRefresh(machine.id)}
-                onClick={onRefresh}
-                disabled={refreshing || stopping}
-              >
-                {refreshing ? "Restarting…" : "Restart…"}
-              </DropdownMenuItem>
-            )}
-            {onUpdate && (
-              <DropdownMenuItem
-                data-testid={tid.machineUpdate(machine.id)}
-                onClick={onUpdate}
-                disabled={refreshing}
-              >
-                Install update…
-              </DropdownMenuItem>
-            )}
-            {isOnline ? (
-              onStop && (
-                <DropdownMenuItem data-testid={tid.machineStop(machine.id)} onClick={onStop} disabled={stopping || refreshing}>
-                  {stopping ? "Disconnecting…" : "Disconnect…"}
-                </DropdownMenuItem>
-              )
+        {showUpdateClisButton && (
+          <div className="order-3 col-span-2 flex justify-end sm:order-2 sm:col-span-1">
+            <Button
+              type="button"
+              size="sm"
+              disabled={updatingClis}
+              data-testid={tid.machineRuntimeUpdateAllButton(machine.id)}
+              className="w-full shrink-0 gap-1.5 sm:w-auto"
+              onClick={() => void handleUpdateClis()}
+            >
+              {updatingClis ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ArrowUp className="size-3.5" aria-hidden />}
+              {updateClisLabel}
+            </Button>
+          </div>
+        )}
+        <div className="order-2 justify-self-end sm:order-3">
+          <DropdownMenu>
+            {hoverCapable ? (
+              <Tooltip>
+                <DropdownMenuTrigger render={<TooltipTrigger render={actionsTriggerButton} />} />
+                <TooltipContent>Machine actions</TooltipContent>
+              </Tooltip>
             ) : (
-              <DropdownMenuItem onClick={onReconnect} disabled={refreshing}>
-                Reconnect…
-              </DropdownMenuItem>
+              <DropdownMenuTrigger render={actionsTriggerButton} />
             )}
-            <DropdownMenuItem onClick={onDelete} disabled={refreshing} className="text-destructive">
-              Delete
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+            <DropdownMenuContent align="end">
+              {onRefresh && (isOnline || refreshing) && (
+                <DropdownMenuItem
+                  data-testid={tid.machineRefresh(machine.id)}
+                  onClick={onRefresh}
+                  disabled={refreshing || stopping}
+                >
+                  {refreshing ? "Restarting…" : "Restart…"}
+                </DropdownMenuItem>
+              )}
+              {onUpdate && (
+                <DropdownMenuItem
+                  data-testid={tid.machineUpdate(machine.id)}
+                  onClick={onUpdate}
+                  disabled={refreshing}
+                >
+                  Install update…
+                </DropdownMenuItem>
+              )}
+              {isOnline ? (
+                onStop && (
+                  <DropdownMenuItem data-testid={tid.machineStop(machine.id)} onClick={onStop} disabled={stopping || refreshing}>
+                    {stopping ? "Disconnecting…" : "Disconnect…"}
+                  </DropdownMenuItem>
+                )
+              ) : (
+                <DropdownMenuItem onClick={onReconnect} disabled={refreshing}>
+                  Reconnect…
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onClick={onDelete} disabled={refreshing} className="text-destructive">
+                Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
       {!isOnline && !refreshing && (
         <div className="flex justify-end">

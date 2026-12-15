@@ -128,7 +128,6 @@ export interface RegisterDaemonWsHandlersDeps {
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   refreshMachineQuotas: () => void;
   onWorkThreadUsageResync?: () => void;
-  onReconnectRuntimeRefresh?: () => void;
 }
 
 export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): void {
@@ -314,13 +313,8 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     }
   };
 
-  let openCount = 0;
   channel.onOpen(() => {
     if (deps.isStopping()) return;
-    openCount += 1;
-    if (openCount > 1) {
-      deps.onReconnectRuntimeRefresh?.();
-    }
     void recovery.restoreLocalWork().catch((error) => log.warn("local work restore failed", { error: String(error) }));
     void recovery.resyncPendingDiagnostics();
     void syncImTriggers();

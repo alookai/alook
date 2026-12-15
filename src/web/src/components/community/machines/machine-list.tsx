@@ -4,8 +4,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
 
-import { useCallback, useEffect, useMemo, useRef } from "react"
-import { ArrowUp, Loader2 } from "@/components/icons/lucide"
+import { useCallback, useEffect, useRef } from "react"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { toast } from "sonner"
 import { HomeMobileHeader } from "../home-mobile-header"
@@ -44,14 +43,10 @@ import { MachineCapacityUsage, MachineLimitDialog } from "./machine-capacity"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
-import { useIsMobile } from "@/hooks/use-mobile"
 import { useCommunityPreviewNavigation } from "../shell/community-preview-navigation"
 import {
   hasOnlineMachineWithRuntimes,
   latestRuntimeVersionsOptions,
-  selectBatchUpgradableRuntimes,
-  selectUpgradableMachineRuntimes,
-  useRuntimeUpdateStates,
   useTriggerRuntimeUpdate,
 } from "@/lib/community/bots/runtime-updates"
 
@@ -138,15 +133,13 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const setConfirmUpdate = (machine: MachineSummary | null) => setUpdateMachineId(machine?.id ?? null)
   const onboardingState = useCommunityOnboarding()
   const hydratedClient = useHydratedClient()
-  const isMobile = useIsMobile()
   const isPreview = useCommunityPreviewNavigation()
   const controllerMode = getAppMode()
   const versionQuery = useQuery({ queryKey: ["community", "latest-daemon-version"], enabled: controllerMode !== "dev",
     staleTime: 300_000, queryFn: ({ signal }) => origin.run((options) => fetchLatestDaemonVersion({ ...options, signal })),
   })
   const latestVersion = versionQuery.data?.version ?? null
-  const latestRuntimeVersionsEnabled =
-    !isPreview && hydratedClient && hasOnlineMachineWithRuntimes(machines)
+  const latestRuntimeVersionsEnabled = !isPreview && hydratedClient && hasOnlineMachineWithRuntimes(machines)
   const latestRuntimeVersionsQuery = useQuery({
     ...latestRuntimeVersionsOptions(),
     enabled: latestRuntimeVersionsEnabled,
@@ -154,24 +147,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const latestRuntimeVersions = latestRuntimeVersionsEnabled
     ? (latestRuntimeVersionsQuery.data?.versions ?? EMPTY_RUNTIME_VERSIONS)
     : EMPTY_RUNTIME_VERSIONS
-  const runtimeUpdateStates = useRuntimeUpdateStates()
   const {
     triggerUpdate: triggerRuntimeUpdate,
-    triggerAllUpdates: triggerAllRuntimeUpdates,
-    clearCompletedUpdate: clearCompletedRuntimeUpdate,
+    triggerMachineUpdates: triggerMachineRuntimeUpdates,
   } = useTriggerRuntimeUpdate()
-  const upgradableMachines = useMemo(
-    () => selectUpgradableMachineRuntimes(machines, latestRuntimeVersions),
-    [machines, latestRuntimeVersions],
-  )
-  const batchRuntimeUpdates = useMemo(
-    () => selectBatchUpgradableRuntimes(upgradableMachines, runtimeUpdateStates),
-    [upgradableMachines, runtimeUpdateStates],
-  )
-  const showUpdateAllRuntimes =
-    batchRuntimeUpdates.targets.length > 0 || batchRuntimeUpdates.inFlightCount > 0
-  const batchUpdatingRuntimes =
-    batchRuntimeUpdates.targets.length === 0 && batchRuntimeUpdates.inFlightCount > 0
   const machineCommand = useMutation({ mutationKey: ["community", "machine-command"], scope: { id: "community-machine-command" },
     mutationFn: async ({ kind, id, token, assert }: { kind: "delete" | "update" | "stop" | "refresh"; id: string; token: ReturnType<typeof origin.begin>["token"]; assert: ReturnType<typeof source.capture> }) => {
       origin.assert(token)
@@ -338,30 +317,6 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const isEmpty = machines.length === 0
   const showOnboarding = isEmpty || onboardingState !== null
 
-  const updateAllRuntimesButton = showUpdateAllRuntimes ? (
-    <Button
-      type="button"
-      variant="secondary"
-      disabled={batchUpdatingRuntimes}
-      data-testid={tid.machinesUpdateAllRuntimes}
-      onClick={() => void triggerAllRuntimeUpdates(batchRuntimeUpdates.targets)}
-      className={isMobile ? "w-full justify-center gap-1.5 whitespace-nowrap" : "gap-1.5 whitespace-nowrap"}
-    >
-      {batchUpdatingRuntimes ? (
-        <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
-      ) : (
-        <ArrowUp className="size-3.5 shrink-0" aria-hidden />
-      )}
-      <span>
-        {batchUpdatingRuntimes
-          ? "Updating…"
-          : batchRuntimeUpdates.targets.length > 1
-            ? `Update all (${batchRuntimeUpdates.targets.length})`
-            : "Update all"}
-      </span>
-    </Button>
-  ) : null
-
   return (
     <div ref={contentRef} className="flex min-h-0 flex-1 flex-col alook-rounded-inherit">
       {backBar}
@@ -371,43 +326,23 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         contentClassName={isEmpty ? "flex min-h-full flex-col gap-6 px-4 py-4 sm:p-6" : "flex flex-col gap-6 p-6"}
       >
         <div data-slot="home-tab-column" className={cn(HOME_TAB_COLUMN_CLASS, "flex flex-col gap-6", isEmpty && "flex-1")}>
-          <div className="flex flex-col gap-3">
-            <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASS}>
-              <div data-slot="community-machines-heading-copy" className={MACHINE_LIST_HEADING_COPY_CLASS}>
-                <h1 className={onBack ? "text-xl font-medium text-foreground max-sm:sr-only" : "text-xl font-medium text-foreground"}>Machines</h1>
-                {usage}
+          <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASS}>
+            <div data-slot="community-machines-heading-copy" className={MACHINE_LIST_HEADING_COPY_CLASS}>
+              <h1 className={onBack ? "text-xl font-medium text-foreground max-sm:sr-only" : "text-xl font-medium text-foreground"}>Machines</h1>
+              {usage}
+            </div>
+            {!isEmpty ? (
+              <div
+                data-slot="community-machines-heading-action"
+                data-onboarding-target="connect-machine"
+                className={MACHINE_LIST_HEADING_ACTION_CLASS}
+              >
+                <Button data-testid={tid.machinePairOpen} onClick={openPair} disabled={capacityPending}>
+                  Connect a machine
+                </Button>
               </div>
-              {!isEmpty ? (
-                <div
-                  data-slot="community-machines-heading-action"
-                  data-onboarding-target="connect-machine"
-                  className={MACHINE_LIST_HEADING_ACTION_CLASS}
-                >
-                  {!isMobile && updateAllRuntimesButton ? (
-                    <div className="flex items-center gap-2">
-                      {updateAllRuntimesButton}
-                      <Button
-                        data-testid={tid.machinePairOpen}
-                        onClick={openPair}
-                        disabled={capacityPending}
-                      >
-                        Connect a machine
-                      </Button>
-                    </div>
-                  ) : (
-                    <Button
-                      data-testid={tid.machinePairOpen}
-                      onClick={openPair}
-                      disabled={capacityPending}
-                    >
-                      Connect a machine
-                    </Button>
-                  )}
-                </div>
-              ) : null}
-            </header>
-            {!isEmpty && isMobile && updateAllRuntimesButton ? updateAllRuntimesButton : null}
-          </div>
+            ) : null}
+          </header>
 
           {!isEmpty ? (
             <div className="flex flex-col gap-3">
@@ -427,9 +362,8 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                       : undefined
                   }
                   latestRuntimeVersions={latestRuntimeVersions}
-                  runtimeUpdateStates={runtimeUpdateStates}
                   onTriggerRuntimeUpdate={triggerRuntimeUpdate}
-                  onClearCompletedRuntimeUpdate={clearCompletedRuntimeUpdate}
+                  onTriggerMachineRuntimeUpdates={triggerMachineRuntimeUpdates}
                 />
               ))}
             </div>

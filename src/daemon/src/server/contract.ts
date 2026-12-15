@@ -74,7 +74,6 @@ export type {
   HostAgentActivity,
   HostBotAuditEventFrame,
   HostRuntimeModelsFrame,
-  HostRuntimeUpdateStatusFrame,
   MachineUpdateRuntimeCommand,
   BotAuditEventPayload,
   WebSocketLike,
