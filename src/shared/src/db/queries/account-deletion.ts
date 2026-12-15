@@ -23,6 +23,7 @@ import {
   communityDiagnosticReport,
   communityMachineCredential,
 } from "../community-machine-schema"
+import { communityUserMeme } from "../meme-schema"
 import { communityPage } from "../page-schema"
 import type { Database } from ".."
 
@@ -279,6 +280,15 @@ function deleteOwnedPagesBuilder(
     .where(inArray(communityPage.ownerUserId, identitiesQuery))
 }
 
+function deleteOwnedMemesBuilder(
+  db: Database,
+  identitiesQuery: SQLWrapper,
+) {
+  return db
+    .delete(communityUserMeme)
+    .where(inArray(communityUserMeme.ownerUserId, identitiesQuery))
+}
+
 function deleteWorkThreadChannelsBuilder(
   db: Database,
   identitiesQuery: SQLWrapper,
@@ -323,10 +333,15 @@ export async function deleteAccountRows(
       communityPage,
       eq(communityPage.archiveAttachmentId, communityAttachment.id),
     )
+    .leftJoin(
+      communityUserMeme,
+      eq(communityUserMeme.attachmentId, communityAttachment.id),
+    )
     .where(and(
       inArray(communityAttachment.uploaderId, identitiesQuery),
       isNull(communityMessageAttachment.attachmentId),
       isNull(communityPage.archiveAttachmentId),
+      isNull(communityUserMeme.attachmentId),
     ))
   const statements = [
     db.update(communityChannel).set({
@@ -397,6 +412,7 @@ export async function deleteAccountRows(
       )]
       : []),
     deleteOwnedPagesBuilder(db, identitiesQuery),
+    deleteOwnedMemesBuilder(db, identitiesQuery),
     db.delete(communityServer).where(inArray(communityServer.ownerId, identitiesQuery)),
     deleteWorkThreadChannelsBuilder(db, identitiesQuery),
     db.delete(communityAttachment).where(inArray(communityAttachment.id, unreferencedOwnedAttachmentIdsQuery)),

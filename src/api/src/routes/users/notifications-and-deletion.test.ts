@@ -110,6 +110,10 @@ vi.mock("@alook/shared/db", async () => {
         ...actual.queries.communityPushDevice,
         disablePushDevice: (...args: unknown[]) => mockDisablePushDevice(...args),
       },
+      communityMeme: {
+        ...actual.queries.communityMeme,
+        listOwnedMemeMediaKeysForAccount: async () => [],
+      },
     },
   }
 })

@@ -1,4 +1,5 @@
 import {
+  ATTACHMENT_DISPLAY_MODE_STICKER,
   canonicalCommunityUserImage,
   CommunityResourceProfileSchema,
   parsePiiAttachmentFiltersJson,
@@ -179,6 +180,7 @@ export function groupAttachments(
     size: number | null
     width?: number | null
     height?: number | null
+    displayMode?: string | null
     uploaderId?: string | null
     piiFilters?: string | null
   }>,
@@ -196,6 +198,9 @@ export function groupAttachments(
       sizeBytes: a.size,
       width: a.width ?? null,
       height: a.height ?? null,
+      ...(a.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
+        ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER }
+        : {}),
       ...(parsedPiiFilters
         ? {
             piiFiltered: true as const,

@@ -31,7 +31,7 @@ type ThumbnailLoadResult =
   | { kind: "missing" }
   | { kind: "not-modified"; etag: string | null }
   | { kind: "aborted" }
-  | { kind: "body"; buffer: ArrayBuffer | null; etag: string | null }
+  | { kind: "body"; buffer: ArrayBuffer | null; etag: string | null; contentType: string | null }
 
 export const attachmentsRoutes = new Hono<AppEnv>()
   .get(
@@ -149,7 +149,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         const headers: Record<string, string> = {
           "X-Content-Type-Options": "nosniff",
         }
-        if (actor.kind === "human") {
+        if (actor.kind === "human" || row.displayMode === "sticker") {
           headers["Cache-Control"] = API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE
         }
         if (loaded.etag) {
@@ -176,6 +176,9 @@ export const attachmentsRoutes = new Hono<AppEnv>()
           "X-Content-Type-Options": "nosniff",
           "Content-Security-Policy": "sandbox; default-src 'none'",
           "X-Alook-Filename": encodeRfc5987(row.filename),
+        }
+        if (row.displayMode === "sticker") {
+          headers["Cache-Control"] = API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE
         }
         if (typeof size === "number") headers["Content-Length"] = String(size)
         if (etag) headers.ETag = etag
@@ -273,12 +276,13 @@ export const attachmentsRoutes = new Hono<AppEnv>()
             await conditional.object.body?.cancel?.().catch(() => undefined)
             return { kind: "aborted" }
           }
+          const thumbContentType = conditional.object.httpMetadata?.contentType ?? null
           if (isHead) {
             await conditional.object.body?.cancel?.().catch(() => undefined)
-            return { kind: "body", buffer: null, etag: conditional.etag }
+            return { kind: "body", buffer: null, etag: conditional.etag, contentType: thumbContentType }
           }
           const buffer = await conditional.object.arrayBuffer()
-          return { kind: "body", buffer, etag: conditional.etag }
+          return { kind: "body", buffer, etag: conditional.etag, contentType: thumbContentType }
         },
         { op: "get", retryNetworkLoss: true, signal },
       )
@@ -300,7 +304,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
 
       return new Response(fetched.buffer, {
         headers: {
-          "Content-Type": "image/jpeg",
+          "Content-Type": fetched.contentType || "image/jpeg",
           "Content-Disposition": "inline",
           "Cache-Control": API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
           "X-Content-Type-Options": "nosniff",

@@ -2,6 +2,7 @@ export * from "./automation/automation";
 export * from "./automation/automation-setup";
 export * from "./contracts/diagnostics-contract";
 export * from "./community/attention";
+export * from "./community/meme";
 export { compareAsciiSqliteBinary } from "./lib/sqlite-binary";
 export {
   isUserWsConnectionPing,
@@ -54,6 +55,11 @@ export {
   MAX_ATTACHMENT_SIZE_BYTES,
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
+  MAX_MEME_SIZE_BYTES,
+  MAX_USER_MEMES,
+  MAX_MEME_TAG_LENGTH,
+  ATTACHMENT_DISPLAY_MODE_STICKER,
+  ALLOWED_MEME_MIME_TYPES,
   MAX_SERVER_ICON_SIZE_BYTES,
   ALLOWED_ICON_MIME_TYPES,
   MAX_ICON_SOURCE_FILE_SIZE_BYTES,

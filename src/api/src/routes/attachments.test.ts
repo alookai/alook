@@ -510,4 +510,76 @@ describe("GET attachment download and thumbnail routes", () => {
     )
     expect(thumbBlocked.status).toBe(403)
   })
+
+  it("returns private immutable cache + ETag + 304 and stored thumbnail Content-Type for displayMode=sticker", async () => {
+    const stickerBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
+    mockGetReadableAttachmentById.mockResolvedValueOnce(
+      persistedRow({
+        id: "att_sticker",
+        filename: "wave.gif",
+        contentType: "image/gif",
+        displayMode: "sticker",
+        size: stickerBytes.byteLength,
+        thumbnailR2Key: "meme-thumbnails/u1/k1",
+      }),
+    )
+    mockR2Get.mockResolvedValueOnce(r2Object({ httpEtag: '"sticker-etag"' }, stickerBytes))
+
+    const okRes = await app.request(
+      "https://alook.ai/api/community/channels/memes/attachments/att_sticker",
+      { headers: { Cookie: humanCookie() } },
+      makeEnv(),
+    )
+    expect(okRes.status).toBe(200)
+    expect(okRes.headers.get("Cache-Control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
+    expect(okRes.headers.get("Cache-Control")).not.toContain("public")
+    expect(okRes.headers.get("ETag")).toBe('"sticker-etag"')
+
+    mockGetReadableAttachmentById.mockResolvedValueOnce(
+      persistedRow({
+        id: "att_sticker",
+        filename: "wave.gif",
+        contentType: "image/gif",
+        displayMode: "sticker",
+        thumbnailR2Key: "meme-thumbnails/u1/k1",
+      }),
+    )
+    mockR2Get.mockResolvedValueOnce({
+      size: 6,
+      httpEtag: '"sticker-etag"',
+      httpMetadata: { contentType: "image/webp" },
+    })
+
+    const notModifiedThumb = await app.request(
+      "https://alook.ai/api/community/channels/memes/attachments/att_sticker/thumbnail",
+      { headers: { Cookie: humanCookie(), "If-None-Match": '"sticker-etag"' } },
+      makeEnv(),
+    )
+    expect(notModifiedThumb.status).toBe(304)
+    expect(notModifiedThumb.headers.get("Cache-Control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
+    expect(notModifiedThumb.headers.get("ETag")).toBe('"sticker-etag"')
+
+    mockGetReadableAttachmentById.mockResolvedValueOnce(
+      persistedRow({
+        id: "att_sticker",
+        filename: "wave.gif",
+        contentType: "image/gif",
+        displayMode: "sticker",
+        thumbnailR2Key: "meme-thumbnails/u1/k1",
+      }),
+    )
+    mockR2Get.mockResolvedValueOnce(
+      r2Object({ httpEtag: '"thumb-etag"', httpMetadata: { contentType: "image/webp" } }, stickerBytes),
+    )
+
+    const thumbRes = await app.request(
+      "https://alook.ai/api/community/channels/memes/attachments/att_sticker/thumbnail",
+      { headers: { Cookie: humanCookie() } },
+      makeEnv(),
+    )
+    expect(thumbRes.status).toBe(200)
+    expect(thumbRes.headers.get("Content-Type")).toBe("image/webp")
+    expect(thumbRes.headers.get("Cache-Control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
+    expect(thumbRes.headers.get("ETag")).toBe('"thumb-etag"')
+  })
 })

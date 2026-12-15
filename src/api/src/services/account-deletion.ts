@@ -14,7 +14,10 @@ import {
 import { getPrimaryDb } from "./db"
 import { broadcastToUserSafe, fanOutToUsers } from "./fanout"
 import { forceCloseCommunityMachinesByDoNames } from "./machine-disconnect"
-import { deleteCommunityMediaObjects } from "./media-cleanup"
+import {
+  communityMediaCleanupErrorCategory,
+  deleteCommunityMediaObjects,
+} from "./media-cleanup"
 import type { ApiWsDoEnv } from "./ws-do-client"
 
 const log = createLogger({ service: "api-account-deletion" })
@@ -208,6 +211,11 @@ export async function executeAccountDeletion(
     await deleteAccountStorage(env, firstSnapshot)
     await deleteAccountStorage(env, finalSnapshot)
 
+    const candidateMemeMediaKeys =
+      typeof queries.communityMeme?.listOwnedMemeMediaKeysForAccount === "function"
+        ? await queries.communityMeme.listOwnedMemeMediaKeysForAccount(finalDb, userId)
+        : []
+
     let deletion: Awaited<ReturnType<typeof queries.accountDeletion.deleteAccountRows>>
     try {
       deletion = await queries.accountDeletion.deleteAccountRows(finalDb, finalSnapshot)
@@ -220,6 +228,43 @@ export async function executeAccountDeletion(
     if (!deletion.deleted) {
       const remaining = await queries.user.getUserInternal(getPrimaryDb(env.DB), userId)
       if (remaining) return { kind: "pending" }
+    }
+
+    if (candidateMemeMediaKeys.length > 0) {
+      try {
+        const stillReferenced = await queries.reliability.findReferencedAttachmentMediaKeys(
+          finalDb,
+          candidateMemeMediaKeys,
+        )
+        const orphanedMemeKeys = candidateMemeMediaKeys.filter((key) => !stillReferenced.has(key))
+        if (orphanedMemeKeys.length > 0) {
+          try {
+            await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA, orphanedMemeKeys)
+          } catch (r2Error) {
+            const errorCategory = communityMediaCleanupErrorCategory(r2Error)
+            log.warn("account_deletion_meme_r2_cleanup_failed", {
+              keyCount: orphanedMemeKeys.length,
+              errorCategory,
+            })
+            await queries.reliability
+              .enqueuePendingMediaCleanupKeys(finalDb, orphanedMemeKeys, {
+                lastError: errorCategory,
+              })
+              .catch(() => undefined)
+          }
+        }
+      } catch (refError) {
+        const errorCategory = communityMediaCleanupErrorCategory(refError)
+        log.warn("account_deletion_meme_ref_check_failed", {
+          keyCount: candidateMemeMediaKeys.length,
+          errorCategory,
+        })
+        await queries.reliability
+          .enqueuePendingMediaCleanupKeys(finalDb, candidateMemeMediaKeys, {
+            lastError: errorCategory,
+          })
+          .catch(() => undefined)
+      }
     }
 
     scheduleAfterCommit(env, executionContext, finalSnapshot, deletion.readStateRevisions)

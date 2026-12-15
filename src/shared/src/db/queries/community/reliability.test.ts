@@ -5,6 +5,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import * as coreSchema from "../../schema"
 import * as communitySchema from "../../community-schema"
+import * as memeSchema from "../../meme-schema"
 import * as pageSchema from "../../page-schema"
 import * as reliabilitySchema from "../../reliability-schema"
 import type { Database } from "../.."
@@ -28,7 +29,7 @@ import {
   reschedulePendingMediaCleanupKey,
 } from "./reliability"
 
-const schema = { ...coreSchema, ...communitySchema, ...pageSchema, ...reliabilitySchema }
+const schema = { ...coreSchema, ...communitySchema, ...memeSchema, ...pageSchema, ...reliabilitySchema }
 const migrationsDir = resolve(import.meta.dirname, "../../../../../web/migrations")
 
 function createMigratedSqlite(): Sqlite.Database {
@@ -151,6 +152,7 @@ describe("reliability D1 queries (migration 0139)", () => {
     )
     insertAtt.run("att-msg", "att/msg-key", null, oldTime)
     insertAtt.run("att-page", "att/page-key", null, oldTime)
+    insertAtt.run("att-meme", "att/meme-key", "att/meme-thumb", oldTime)
     insertAtt.run("att-orphan-shared", "att/shared-sha", "att/orphan-thumb", oldTime)
     insertAtt.run("att-live-shared", "att/shared-sha", "att/live-thumb", newTime)
     insertAtt.run("att-orphan-unique", "att/unique-key", "att/live-thumb", oldTime)
@@ -161,19 +163,23 @@ describe("reliability D1 queries (migration 0139)", () => {
     sqlite.prepare(
       "INSERT INTO community_page (id, artifact_id, archive_attachment_id, owner_user_id, type, title, created_at) VALUES ('p1', 'art1', 'att-page', 'u1', 'html', 'Doc', ?)",
     ).run(oldTime)
+    sqlite.prepare(
+      "INSERT INTO community_user_meme (id, owner_user_id, attachment_id, source_hash, tag, created_at) VALUES ('meme1', 'u1', 'att-meme', 'hash1', 'cat', 1000)",
+    ).run()
 
     const page1 = await listAttachmentGcPage(db, cutoff, undefined, 2)
-    expect(page1.map((r) => r.id)).toEqual(["att-msg", "att-orphan-shared"])
-    const page2 = await listAttachmentGcPage(db, cutoff, { createdAt: page1[1]!.createdAt, id: page1[1]!.id }, 2)
-    expect(page2.map((r) => r.id)).toEqual(["att-orphan-unique", "att-page"])
+    expect(page1.map((r) => r.id)).toEqual(["att-meme", "att-msg"])
+    const page2 = await listAttachmentGcPage(db, cutoff, { createdAt: page1[1]!.createdAt, id: page1[1]!.id }, 3)
+    expect(page2.map((r) => r.id)).toEqual(["att-orphan-shared", "att-orphan-unique", "att-page"])
 
     const allOldIds = [...page1, ...page2].map((r) => r.id)
     const bound = await findBoundAttachmentIds(db, allOldIds)
-    expect([...bound].sort()).toEqual(["att-msg", "att-page"])
+    expect([...bound].sort()).toEqual(["att-meme", "att-msg", "att-page"])
 
-    // Even if someone calls deleteUnboundOrphanAttachment on a message-bound or page-bound row, atomic SQL refuses
+    // Even if someone calls deleteUnboundOrphanAttachment on a message-bound, page-bound, or meme-bound row, atomic SQL refuses
     expect(await deleteUnboundOrphanAttachment(db, "att-msg", cutoff)).toBeNull()
     expect(await deleteUnboundOrphanAttachment(db, "att-page", cutoff)).toBeNull()
+    expect(await deleteUnboundOrphanAttachment(db, "att-meme", cutoff)).toBeNull()
     expect(await deleteUnboundOrphanAttachment(db, "att-live-shared", cutoff)).toBeNull()
 
     const del1 = await deleteUnboundOrphanAttachment(db, "att-orphan-shared", cutoff)

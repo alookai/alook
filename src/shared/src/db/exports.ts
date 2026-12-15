@@ -18,3 +18,7 @@ export {
   type WorkProjectRow,
   type WorkThreadMetaRow,
 } from "./work-threads-schema";
+export {
+  communityUserMeme,
+  type CommunityUserMemeRow,
+} from "./meme-schema";

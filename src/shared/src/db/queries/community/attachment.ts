@@ -19,6 +19,7 @@ export async function createAttachment(db: Database, data: typeof communityAttac
     width: sql<number | null>`${data.width ?? null}`.as("width"),
     height: sql<number | null>`${data.height ?? null}`.as("height"),
     piiFilters: sql<string | null>`${data.piiFilters ?? null}`.as("pii_filters"),
+    displayMode: sql<string | null>`${data.displayMode ?? null}`.as("display_mode"),
     createdAt: sql<string>`${data.createdAt ?? new Date().toISOString()}`.as("created_at"),
   }).from(user).where(and(eq(user.id, data.uploaderId), isNull(user.deletedAt)))).returning();
   if (!row) throw new Error("attachment uploader no longer exists");
