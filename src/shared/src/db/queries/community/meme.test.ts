@@ -13,12 +13,10 @@ import {
   countUserMemes,
   createUserMemeWithAttachment,
   deleteUserMeme,
-  getUserMemeById,
   getUserMemeByOwnerAndHash,
   listOwnedMemeMediaKeysForAccount,
   listUserMemes,
   touchUserMemesLastUsed,
-  updateUserMemeTag,
 } from "./meme";
 
 const schema = { ...coreSchema, ...communitySchema, ...pageSchema, ...reliabilitySchema };
@@ -83,7 +81,7 @@ describe("community_user_meme D1 queries and 0159 trigger guard", () => {
     sqlite.close();
   });
 
-  it("creates, dedupes, caps, orders by (last_used_at DESC, created_at DESC), patches tags, and scopes strictly by owner", async () => {
+  it("creates, dedupes, caps, orders by (last_used_at DESC, created_at DESC), and scopes strictly by owner", async () => {
     const first = await createUserMemeWithAttachment(db, {
       id: "meme_1",
       attachmentId: "att_meme_1",
@@ -96,7 +94,6 @@ describe("community_user_meme D1 queries and 0159 trigger guard", () => {
       width: 160,
       height: 160,
       sourceHash: "a".repeat(64),
-      tag: "wave",
       createdAt: 1_000,
     });
     expect(first.kind).toBe("created");
@@ -113,7 +110,6 @@ describe("community_user_meme D1 queries and 0159 trigger guard", () => {
       width: 200,
       height: 200,
       sourceHash: "b".repeat(64),
-      tag: "cat",
       createdAt: 2_000,
     });
     expect(second.kind).toBe("created");
@@ -132,7 +128,6 @@ describe("community_user_meme D1 queries and 0159 trigger guard", () => {
       width: 160,
       height: 160,
       sourceHash: "a".repeat(64),
-      tag: "dup",
       createdAt: 3_000,
     });
     expect(duplicate).toEqual({ kind: "conflict" });
@@ -152,7 +147,6 @@ describe("community_user_meme D1 queries and 0159 trigger guard", () => {
       width: 64,
       height: 64,
       sourceHash: "c".repeat(64),
-      tag: "cap",
       createdAt: 4_000,
       maxMemes: 2,
     });
@@ -171,17 +165,14 @@ describe("community_user_meme D1 queries and 0159 trigger guard", () => {
       { id: "meme_2", lastUsedAt: null },
     ]);
 
-    // Owner isolation on get/update/delete
-    expect(await getUserMemeById(db, "u2", "meme_1")).toBeNull();
-    expect(await updateUserMemeTag(db, "u2", "meme_1", "hacked")).toBeNull();
+    // Owner isolation on get/delete
+    expect(await getUserMemeByOwnerAndHash(db, "u2", "a".repeat(64))).toBeNull();
     expect(await deleteUserMeme(db, "u2", "meme_1")).toEqual({
       deleted: false,
       attachmentId: null,
       orphanedR2Keys: [],
     });
 
-    const patched = await updateUserMemeTag(db, "u1", "meme_1", "hello");
-    expect(patched?.tag).toBe("hello");
     expect((await getUserMemeByOwnerAndHash(db, "u1", "a".repeat(64)))?.id).toBe("meme_1");
 
     // Verify listUserMemes uses the covering order index without temp B-tree sort
@@ -215,7 +206,6 @@ describe("community_user_meme D1 queries and 0159 trigger guard", () => {
       width: 128,
       height: 128,
       sourceHash: "d".repeat(64),
-      tag: "sent",
       createdAt: 1_000,
     });
     sqlite.prepare(
@@ -263,7 +253,6 @@ describe("community_user_meme D1 queries and 0159 trigger guard", () => {
       width: 64,
       height: 64,
       sourceHash: "e".repeat(64),
-      tag: "",
       createdAt: 2_000,
     });
     expect((await listOwnedMemeMediaKeysForAccount(db, "u1")).sort()).toEqual([

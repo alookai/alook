@@ -9,7 +9,6 @@ import {
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
   MAX_MEME_SIZE_BYTES,
   MAX_USER_MEMES,
-  normalizeMemeTag,
   parseJpegDimensions,
   PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES,
   sniffStickerImage,
@@ -62,7 +61,7 @@ const ALLOWED_ATTACHMENT_UPLOAD_FIELDS = new Set([
   "height",
   "displayMode",
 ])
-const ALLOWED_MEME_UPLOAD_FIELDS = new Set(["file", "thumbnail", "tag", "width", "height"])
+const ALLOWED_MEME_UPLOAD_FIELDS = new Set(["file", "thumbnail", "width", "height"])
 const MEME_MULTIPART_MAX_BYTES =
   MAX_MEME_SIZE_BYTES + MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES + PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES
 const MEME_MIME_EXT: Readonly<Record<string, string>> = {
@@ -402,7 +401,6 @@ export function mapUserMemeRowToDto(
   return {
     id: row.id,
     attachmentId: row.attachmentId,
-    tag: row.tag,
     contentType: row.contentType ?? "application/octet-stream",
     size: row.size ?? 0,
     width: row.width ?? null,
@@ -424,7 +422,6 @@ async function persistOwnedMeme(input: {
   userId: string
   bytes: Uint8Array
   rawFilename: string | null | undefined
-  tag: string
   thumbnail?: MemeThumbnailPayload
   loadThumbnail?: () => Promise<MemeThumbnailPayload | undefined>
 }): Promise<MemeMutationResult> {
@@ -465,7 +462,6 @@ async function persistOwnedMeme(input: {
     width: sniffed.width,
     height: sniffed.height,
     sourceHash,
-    tag: input.tag,
   })
 
   if (created.kind === "created") {
@@ -487,11 +483,7 @@ export async function collectAttachmentToUserMeme(input: {
   bucket: R2Bucket
   userId: string
   sourceAttachmentId: string
-  tag?: string
 }): Promise<MemeMutationResult> {
-  const tag = normalizeMemeTag(input.tag)
-  if (!tag.ok) return { ok: false, status: 400, error: tag.error }
-
   const source = await withD1Retry(
     () => queries.communityAttachment.getReadableAttachmentById(input.db, input.sourceAttachmentId, input.userId),
     { route: "community/memes:collect-authz" },
@@ -524,7 +516,7 @@ export async function collectAttachmentToUserMeme(input: {
       }
     : undefined
 
-  return persistOwnedMeme({ ...input, bytes, rawFilename: source.filename, tag: tag.tag, loadThumbnail })
+  return persistOwnedMeme({ ...input, bytes, rawFilename: source.filename, loadThumbnail })
 }
 
 export async function uploadUserMeme(input: {
@@ -540,11 +532,6 @@ export async function uploadUserMeme(input: {
   })
   if (!uploaded.ok) return uploaded
 
-  const rawTag = uploaded.formData.get("tag")
-  if (rawTag !== null && typeof rawTag !== "string") return { ok: false, status: 400, error: "invalid tag" }
-  const tag = normalizeMemeTag(rawTag ?? undefined)
-  if (!tag.ok) return { ok: false, status: 400, error: tag.error }
-
   const bytes = await readBoundedFile(uploaded.file, MAX_MEME_SIZE_BYTES)
   if (!bytes) return { ok: false, status: 413, error: "meme file too large (max 2MB)" }
 
@@ -555,5 +542,5 @@ export async function uploadUserMeme(input: {
     thumbnail = validated.payload
   }
 
-  return persistOwnedMeme({ ...input, bytes, rawFilename: uploaded.file.name, tag: tag.tag, thumbnail })
+  return persistOwnedMeme({ ...input, bytes, rawFilename: uploaded.file.name, thumbnail })
 }

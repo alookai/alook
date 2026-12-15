@@ -33,7 +33,6 @@ export const MAX_ATTACHMENT_THUMBNAIL_EDGE_PX = 720
 export const MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES = 256 * 1024
 export const MAX_MEME_SIZE_BYTES = 2 * 1024 * 1024
 export const MAX_USER_MEMES = 200
-export const MAX_MEME_TAG_LENGTH = 64
 export const ATTACHMENT_DISPLAY_MODE_STICKER = "sticker" as const
 export const COMMUNITY_MEME_ATTACHMENT_TARGET_ID = "memes" as const
 export const ALLOWED_MEME_MIME_TYPES = [

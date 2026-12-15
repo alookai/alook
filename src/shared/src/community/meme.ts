@@ -2,7 +2,6 @@ import { z } from "zod";
 import {
   ATTACHMENT_DISPLAY_MODE_STICKER,
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
-  MAX_MEME_TAG_LENGTH,
 } from "../constants/community";
 
 export type AttachmentDisplayMode = typeof ATTACHMENT_DISPLAY_MODE_STICKER;
@@ -25,7 +24,6 @@ export interface SniffedMemeThumbnail {
 export interface CommunityMemeResource {
   id: string;
   attachmentId: string;
-  tag: string;
   contentType: string;
   size: number;
   width: number | null;
@@ -40,24 +38,11 @@ export interface CommunityMemeResource {
 
 export type CommunityMemesListResponse = { memes: CommunityMemeResource[] };
 export type CommunityMemeCreateResponse = { meme: CommunityMemeResource; deduped: boolean };
-export type CommunityMemePatchResponse = { meme: CommunityMemeResource };
 export type CommunityMemeDeleteResponse = { deleted: true; id: string };
 
 export const CollectMemeBodySchema = z.strictObject({
   sourceAttachmentId: z.string().trim().min(1).max(128),
-  tag: z.string().optional(),
 });
-
-export const PatchMemeBodySchema = z.strictObject({ tag: z.string() });
-
-export function normalizeMemeTag(
-  raw: string | undefined,
-): { ok: true; tag: string } | { ok: false; error: string } {
-  const tag = raw?.trim() ?? "";
-  return tag.length > MAX_MEME_TAG_LENGTH
-    ? { ok: false, error: `tag must be ≤ ${MAX_MEME_TAG_LENGTH} characters` }
-    : { ok: true, tag };
-}
 
 const MAX_STICKER_IMAGE_DIMENSION_PX = 8192;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;

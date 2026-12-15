@@ -1,4 +1,4 @@
-import { and, count, desc, eq, getTableColumns, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, getTableColumns, inArray, isNull, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { ATTACHMENT_DISPLAY_MODE_STICKER, MAX_USER_MEMES } from "../../../constants/community";
 import { communityAttachment, communityUserMeme } from "../../community-schema";
@@ -34,16 +34,16 @@ export async function listUserMemes(db: Database, ownerUserId: string, limit = M
 
 export type UserMemeWithAttachmentRow = Awaited<ReturnType<typeof listUserMemes>>[number];
 
-async function findOneUserMeme(db: Database, where: SQL | undefined): Promise<UserMemeWithAttachmentRow | null> {
-  const [row] = await selectUserMeme(db).where(where).limit(1);
+export async function getUserMemeByOwnerAndHash(
+  db: Database,
+  ownerUserId: string,
+  sourceHash: string,
+): Promise<UserMemeWithAttachmentRow | null> {
+  const [row] = await selectUserMeme(db)
+    .where(and(eq(communityUserMeme.ownerUserId, ownerUserId), eq(communityUserMeme.sourceHash, sourceHash)))
+    .limit(1);
   return row ?? null;
 }
-
-export const getUserMemeById = (db: Database, ownerUserId: string, memeId: string) =>
-  findOneUserMeme(db, and(eq(communityUserMeme.id, memeId), eq(communityUserMeme.ownerUserId, ownerUserId)));
-
-export const getUserMemeByOwnerAndHash = (db: Database, ownerUserId: string, sourceHash: string) =>
-  findOneUserMeme(db, and(eq(communityUserMeme.ownerUserId, ownerUserId), eq(communityUserMeme.sourceHash, sourceHash)));
 
 export async function countUserMemes(db: Database, ownerUserId: string): Promise<number> {
   const [row] = await db
@@ -72,7 +72,6 @@ export async function createUserMemeWithAttachment(
     width: number | null;
     height: number | null;
     sourceHash: string;
-    tag: string;
     createdAt?: number;
     attachmentCreatedAt?: string;
     maxMemes?: number;
@@ -87,7 +86,7 @@ export async function createUserMemeWithAttachment(
     ownerUserId: input.ownerUserId,
     attachmentId,
     sourceHash: input.sourceHash,
-    tag: input.tag,
+    tag: "",
     lastUsedAt: null,
     createdAt,
     r2Key: input.r2Key,
@@ -116,7 +115,7 @@ export async function createUserMemeWithAttachment(
           ownerUserId: user.id,
           attachmentId: sql<string>`${attachmentId}`.as("attachment_id"),
           sourceHash: sql<string>`${input.sourceHash}`.as("source_hash"),
-          tag: sql<string>`${input.tag}`.as("tag"),
+          tag: sql<string>`${""}`.as("tag"),
           lastUsedAt: sql<number | null>`${null}`.as("last_used_at"),
           createdAt: sql<number>`${createdAt}`.as("created_at"),
         })
@@ -142,20 +141,6 @@ export async function createUserMemeWithAttachment(
 
   if (insertedAttachments.length === 0) return { kind: "uploader_missing" };
   return insertedMemes.length === 0 ? { kind: "conflict" } : { kind: "created", row };
-}
-
-export async function updateUserMemeTag(
-  db: Database,
-  ownerUserId: string,
-  memeId: string,
-  tag: string,
-): Promise<UserMemeWithAttachmentRow | null> {
-  const updated = await db
-    .update(communityUserMeme)
-    .set({ tag })
-    .where(and(eq(communityUserMeme.id, memeId), eq(communityUserMeme.ownerUserId, ownerUserId)))
-    .returning({ id: communityUserMeme.id });
-  return updated.length === 0 ? null : getUserMemeById(db, ownerUserId, memeId);
 }
 
 export interface DeleteUserMemeResult {

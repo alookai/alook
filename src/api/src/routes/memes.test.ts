@@ -10,7 +10,6 @@ const mockListUserMemes = vi.fn()
 const mockGetUserMemeByOwnerAndHash = vi.fn()
 const mockCountUserMemes = vi.fn()
 const mockCreateUserMemeWithAttachment = vi.fn()
-const mockUpdateUserMemeTag = vi.fn()
 const mockDeleteUserMeme = vi.fn()
 const mockTouchUserMemesLastUsed = vi.fn()
 const mockFindReferencedAttachmentMediaKeys = vi.fn()
@@ -56,7 +55,6 @@ vi.mock("@alook/shared/db", async () => {
         getUserMemeByOwnerAndHash: (...args: unknown[]) => mockGetUserMemeByOwnerAndHash(...args),
         countUserMemes: (...args: unknown[]) => mockCountUserMemes(...args),
         createUserMemeWithAttachment: (...args: unknown[]) => mockCreateUserMemeWithAttachment(...args),
-        updateUserMemeTag: (...args: unknown[]) => mockUpdateUserMemeTag(...args),
         deleteUserMeme: (...args: unknown[]) => mockDeleteUserMeme(...args),
         touchUserMemesLastUsed: (...args: unknown[]) => mockTouchUserMemesLastUsed(...args),
       },
@@ -204,7 +202,6 @@ describe("community/memes routes", () => {
         {
           id: "m1",
           attachmentId: "att_m1",
-          tag: "cat",
           contentType: "image/webp",
           size: 1234,
           width: 160,
@@ -274,7 +271,7 @@ describe("community/memes routes", () => {
       new Request("https://alook.ai/api/community/memes", {
         method: "POST",
         headers: baseHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ sourceAttachmentId: "src_att_1", tag: "  dance  " }),
+        body: JSON.stringify({ sourceAttachmentId: "src_att_1" }),
       }),
       makeEnv(),
       ctx,
@@ -285,7 +282,6 @@ describe("community/memes routes", () => {
     expect(body.meme).toMatchObject({
       id: "meme_new",
       attachmentId: "att_copy_1",
-      tag: "dance",
       contentType: "image/webp",
       width: 160,
       height: 120,
@@ -321,7 +317,6 @@ describe("community/memes routes", () => {
     const thumb = makePng(64, 48)
     validForm.append("file", new File([new Uint8Array(webp)], "ok.webp", { type: "image/webp" }))
     validForm.append("thumbnail", new File([new Uint8Array(thumb)], "thumb.png", { type: "image/png" }))
-    validForm.append("tag", "retro")
 
     mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
     mockCountUserMemes.mockResolvedValueOnce(0)
@@ -332,7 +327,7 @@ describe("community/memes routes", () => {
         ownerUserId: input.ownerUserId,
         attachmentId: "att_up",
         sourceHash: input.sourceHash,
-        tag: input.tag,
+        tag: "",
         lastUsedAt: null,
         createdAt: 6_000,
         r2Key: input.r2Key,
@@ -360,7 +355,6 @@ describe("community/memes routes", () => {
     expect(body.deduped).toBe(false)
     expect(body.meme).toMatchObject({
       id: "meme_up",
-      tag: "retro",
       width: 128,
       height: 96,
       contentType: "image/webp",
@@ -368,38 +362,8 @@ describe("community/memes routes", () => {
     })
   })
 
-  it("updates tag via PATCH and deletes meme + schedules R2 cleanup via DELETE", async () => {
+  it("deletes meme and schedules R2 cleanup via DELETE", async () => {
     const { ctx, flush } = makeCtx()
-    mockUpdateUserMemeTag.mockResolvedValueOnce({
-      id: "m1",
-      ownerUserId: "u1",
-      attachmentId: "att_m1",
-      sourceHash: "h".repeat(64),
-      tag: "new-tag",
-      lastUsedAt: null,
-      createdAt: 1_000,
-      r2Key: "memes/u1/k1",
-      thumbnailR2Key: null,
-      filename: "cat.webp",
-      contentType: "image/webp",
-      size: 100,
-      width: 64,
-      height: 64,
-      displayMode: "sticker",
-    })
-
-    const patchRes = await app.fetch(
-      new Request("https://alook.ai/api/community/memes/m1", {
-        method: "PATCH",
-        headers: baseHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ tag: "  new-tag  " }),
-      }),
-      makeEnv(),
-      ctx,
-    )
-    expect(patchRes.status).toBe(200)
-    await expect(patchRes.json()).resolves.toMatchObject({ meme: { id: "m1", tag: "new-tag" } })
-
     mockDeleteUserMeme.mockResolvedValueOnce({
       deleted: true,
       attachmentId: "att_m1",

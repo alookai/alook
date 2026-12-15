@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  normalizeMemeTag,
   sniffMemeThumbnailImage,
   sniffStickerImage,
 } from "./meme";
@@ -90,7 +89,7 @@ function makeJpeg(width: number, height: number): Uint8Array {
   ]);
 }
 
-describe("meme image sniffing and tag normalization", () => {
+describe("meme image sniffing", () => {
   it("sniffs animated and static WebP, GIF87a/89a, PNG, and JPEG with accurate dimensions", () => {
     expect(sniffStickerImage(makeWebpVp8x(320, 240, true))).toEqual({
       contentType: "image/webp",
@@ -180,12 +179,5 @@ describe("meme image sniffing and tag normalization", () => {
     expect(sniffMemeThumbnailImage(makeWebpVp8x(120, 90, false))?.contentType).toBe("image/webp");
     expect(sniffMemeThumbnailImage(makeWebpVp8x(120, 90, true))).toBeNull();
     expect(sniffMemeThumbnailImage(makeGif(120, 90))).toBeNull();
-  });
-
-  it("trims and enforces the 64-character tag limit", () => {
-    expect(normalizeMemeTag(undefined)).toEqual({ ok: true, tag: "" });
-    expect(normalizeMemeTag("  retro cat  ")).toEqual({ ok: true, tag: "retro cat" });
-    expect(normalizeMemeTag("a".repeat(64))).toEqual({ ok: true, tag: "a".repeat(64) });
-    expect(normalizeMemeTag("a".repeat(65)).ok).toBe(false);
   });
 });

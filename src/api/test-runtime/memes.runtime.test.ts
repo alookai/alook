@@ -202,7 +202,7 @@ describe("alook-api memes & stickers workerd runtime", () => {
       new Request("https://alook.ai/api/community/memes", {
         method: "POST",
         headers: collector.headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ sourceAttachmentId: srcAtt.id, tag: "  retro bot  " }),
+        body: JSON.stringify({ sourceAttachmentId: srcAtt.id }),
       }),
     )
     expect(collectRes.status).toBe(201)
@@ -211,7 +211,6 @@ describe("alook-api memes & stickers workerd runtime", () => {
       meme: {
         id: string
         attachmentId: string
-        tag: string
         contentType: string
         size: number
         width: number
@@ -226,7 +225,6 @@ describe("alook-api memes & stickers workerd runtime", () => {
     }
     expect(collected.deduped).toBe(false)
     expect(collected.meme.attachmentId).not.toBe(srcAtt.id)
-    expect(collected.meme.tag).toBe("retro bot")
     expect(collected.meme.contentType).toBe("image/webp")
     expect(collected.meme.width).toBe(160)
     expect(collected.meme.height).toBe(120)
@@ -258,7 +256,7 @@ describe("alook-api memes & stickers workerd runtime", () => {
       new Request("https://alook.ai/api/community/memes", {
         method: "POST",
         headers: collector.headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ sourceAttachmentId: srcAtt.id, tag: "ignored-dup" }),
+        body: JSON.stringify({ sourceAttachmentId: srcAtt.id }),
       }),
     )
     expect(dedupeRes.status).toBe(200)
@@ -380,29 +378,7 @@ describe("alook-api memes & stickers workerd runtime", () => {
     expect(listJson.memes[0]?.id).toBe(collected.meme.id)
     expect(typeof listJson.memes[0]?.lastUsedAt).toBe("number")
 
-    // 6. PATCH tag (owner-only)
-    const nonOwnerPatch = await worker.fetch(
-      new Request(`https://alook.ai/api/community/memes/${collected.meme.id}`, {
-        method: "PATCH",
-        headers: peerB.headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ tag: "stolen" }),
-      }),
-    )
-    expect(nonOwnerPatch.status).toBe(404)
-
-    const ownerPatch = await worker.fetch(
-      new Request(`https://alook.ai/api/community/memes/${collected.meme.id}`, {
-        method: "PATCH",
-        headers: collector.headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ tag: "alook-wave" }),
-      }),
-    )
-    expect(ownerPatch.status).toBe(200)
-    await expect(ownerPatch.json()).resolves.toMatchObject({
-      meme: { id: collected.meme.id, tag: "alook-wave" },
-    })
-
-    // 7. Delete collector's message in Channel A -> meme & backing attachment survive (0159 trigger guard)
+    // 6. Delete collector's message in Channel A -> meme & backing attachment survive (0159 trigger guard)
     const delChAMsg = await worker.fetch(
       new Request(`https://alook.ai/api/community/messages/${sendChAJson.message.id}`, {
         method: "DELETE",
@@ -428,7 +404,6 @@ describe("alook-api memes & stickers workerd runtime", () => {
     const gifForm = new FormData()
     gifForm.append("file", new File([new Uint8Array(gifBytes)], "loop.gif", { type: "image/gif" }))
     gifForm.append("thumbnail", new File([new Uint8Array(distinctThumbPng)], "frame0.png", { type: "image/png" }))
-    gifForm.append("tag", "gif-loop")
     const uploadMemeRes = await worker.fetch(
       new Request("https://alook.ai/api/community/memes", {
         method: "POST",

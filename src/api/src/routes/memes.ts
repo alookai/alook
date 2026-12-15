@@ -1,10 +1,4 @@
-import {
-  CollectMemeBodySchema,
-  createLogger,
-  MAX_USER_MEMES,
-  normalizeMemeTag,
-  PatchMemeBodySchema,
-} from "@alook/shared"
+import { CollectMemeBodySchema, createLogger, MAX_USER_MEMES } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { requireHumanAuth } from "../middleware/auth"
@@ -68,7 +62,6 @@ export const memesRoutes = new Hono<AppEnv>()
           bucket: c.env.COMMUNITY_MEDIA,
           userId,
           sourceAttachmentId: parsed.data.sourceAttachmentId,
-          tag: parsed.data.tag,
         })
       } else {
         return c.json({ error: "Content-Type must be application/json or multipart/form-data" }, 400)
@@ -79,28 +72,6 @@ export const memesRoutes = new Hono<AppEnv>()
         : c.json({ error: result.error }, result.status)
     } catch (err) {
       return internalError(c, "memes_create_failed", { userId }, err)
-    }
-  })
-  .patch("/:id", requireHumanAuth(), async (c) => {
-    const userId = c.get("humanAuth")!.userId
-    const memeId = c.req.param("id")
-    const [body, errRes] = await parseJsonBody(c.req.raw)
-    if (errRes) return errRes
-    const parsed = PatchMemeBodySchema.safeParse(body)
-    if (!parsed.success) return c.json({ error: "invalid tag" }, 400)
-    const normalized = normalizeMemeTag(parsed.data.tag)
-    if (!normalized.ok) return c.json({ error: normalized.error }, 400)
-
-    try {
-      const updated = await queries.communityMeme.updateUserMemeTag(
-        getPrimaryDb(c.env.DB),
-        userId,
-        memeId,
-        normalized.tag,
-      )
-      return updated ? c.json({ meme: mapUserMemeRowToDto(updated) }) : c.json({ error: "meme not found" }, 404)
-    } catch (err) {
-      return internalError(c, "memes_patch_failed", { userId, memeId }, err)
     }
   })
   .delete("/:id", requireHumanAuth(), async (c) => {
