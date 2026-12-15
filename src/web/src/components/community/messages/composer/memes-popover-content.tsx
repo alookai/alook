@@ -2,9 +2,10 @@
 
 import { useRef, useState } from "react"
 import { BUILTIN_MEMES, type BuiltinMemeResource, type CommunityMemeResource } from "@alook/shared"
-import { LoaderCircle, Plus, Trash2, X } from "@/components/icons/lucide"
+import { LoaderCircle, Plus, Trash2 } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
+import { Popover, PopoverPopup, PopoverPortal, PopoverPositioner } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { isAnimatedMeme, useMemesPanel, useTouchLongPress } from "@/hooks/community/use-memes"
@@ -27,7 +28,7 @@ export function MemesPopoverContent({ onSelectMeme, onClose }: MemesPopoverConte
 
   const [dragging, setDragging] = useState(false)
   const [activeTileId, setActiveTileId] = useState<string | null>(null)
-  const [touchSelected, setTouchSelected] = useState<CommunityMemeResource | null>(null)
+  const [touchSelected, setTouchSelected] = useState<{ meme: CommunityMemeResource; anchor: HTMLElement } | null>(null)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const longPress = useTouchLongPress()
@@ -40,7 +41,7 @@ export function MemesPopoverContent({ onSelectMeme, onClose }: MemesPopoverConte
     }
   }
   const handleDelete = (meme: CommunityMemeResource) => {
-    if (touchSelected?.id === meme.id) setTouchSelected(null)
+    if (touchSelected?.meme.id === meme.id) setTouchSelected(null)
     remove.mutate(meme.id)
   }
 
@@ -96,7 +97,7 @@ export function MemesPopoverContent({ onSelectMeme, onClose }: MemesPopoverConte
                 return (
                   <div
                     key={meme.id} data-slot="meme-tile-wrapper"
-                    className={cn("group/tile relative aspect-square rounded-lg transition-colors", touchSelected?.id === meme.id && "ring-2 ring-inset ring-ring")}
+                    className={cn("group/tile relative aspect-square rounded-lg transition-colors", touchSelected?.meme.id === meme.id && "ring-2 ring-inset ring-ring")}
                     onPointerEnter={hoverCapable ? () => setHover(true) : undefined}
                     onPointerLeave={hoverCapable ? () => setHover(false) : undefined}
                   >
@@ -104,7 +105,12 @@ export function MemesPopoverContent({ onSelectMeme, onClose }: MemesPopoverConte
                       type="button" data-testid={tid.memeTile(meme.id)} aria-label="Send sticker"
                       onFocus={hoverCapable ? () => setHover(true) : undefined}
                       onBlur={hoverCapable ? () => setHover(false) : undefined}
-                      onPointerDown={(e) => { if (!hoverCapable && e.pointerType !== "mouse") longPress.start(() => setTouchSelected(meme)) }}
+                      onPointerDown={(e) => {
+                        if (!hoverCapable && e.pointerType !== "mouse") {
+                          const anchor = e.currentTarget
+                          longPress.start(() => setTouchSelected({ meme, anchor }))
+                        }
+                      }}
                       onPointerUp={longPress.clear} onPointerCancel={longPress.clear} onPointerMove={longPress.clear}
                       onClick={() => {
                         if (longPress.consumeFired()) return
@@ -154,16 +160,30 @@ export function MemesPopoverContent({ onSelectMeme, onClose }: MemesPopoverConte
         </div>
       </ScrollArea>
 
-      {touchSelected && (
-        <div data-slot="meme-touch-actions" className="flex shrink-0 items-center justify-between gap-1.5 border-t border-border/60 px-2.5 py-1.5">
-          <Button type="button" variant="ghost" size="sm" className="h-9 gap-1.5 px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => handleDelete(touchSelected)}>
-            <Trash2 className="size-3.5" />Remove
-          </Button>
-          <IconButton type="button" variant="ghost" size="icon" className="size-9" tooltip="Cancel" aria-label="Cancel selection" onClick={() => setTouchSelected(null)}>
-            <X className="size-3.5" />
-          </IconButton>
-        </div>
-      )}
+      <Popover
+        open={touchSelected !== null}
+        onOpenChange={(open, details) => {
+          if (open) return
+          if (details.reason === "outside-press" && details.event?.type === "click" && touchSelected?.anchor.contains(details.event.target as Node | null)) return
+          setTouchSelected(null)
+        }}
+      >
+        <PopoverPortal>
+          <PopoverPositioner anchor={touchSelected?.anchor} side="top" align="center" sideOffset={6} collisionPadding={8} style={{ zIndex: 70 }}>
+            <PopoverPopup initialFocus={false} finalFocus={false} className="w-auto rounded-xl p-1 shadow-md">
+              <div data-slot="meme-touch-actions">
+                <Button
+                  type="button" variant="ghost" size="sm"
+                  className="h-8 gap-1.5 rounded-lg px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => { if (touchSelected) handleDelete(touchSelected.meme) }}
+                >
+                  <Trash2 className="size-3.5" />Remove
+                </Button>
+              </div>
+            </PopoverPopup>
+          </PopoverPositioner>
+        </PopoverPortal>
+      </Popover>
 
       {dragging && (
         <div data-slot="memes-drop-overlay" className="pointer-events-none absolute inset-1.5 z-10 grid place-items-center rounded-xl border-2 border-dashed border-ring bg-background/85">

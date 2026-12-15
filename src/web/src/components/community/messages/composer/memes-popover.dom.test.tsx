@@ -178,11 +178,12 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
-  it("supports touch long-press delete bar on mobile and isolates file drop from composer", async () => {
+  it("opens an in-place Remove popup on mobile touch long-press without closing outer popover and isolates file drop", async () => {
     mocks.hoverCapable = false
     const queryClient = createQueryClient()
     const parentDrop = vi.fn()
     const onSelectMeme = vi.fn()
+    const onClose = vi.fn()
 
     const view = render(
       createElement(
@@ -191,7 +192,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
         createElement(
           "div",
           { onDrop: parentDrop },
-          createElement(MemesPopoverContent, { onSelectMeme, onClose: vi.fn() }),
+          createElement(MemesPopoverContent, { onSelectMeme, onClose }),
         ),
       ),
     )
@@ -208,12 +209,16 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     const tile = view.getByTestId(tid.memeTile("meme_1"))
     fireEvent.pointerDown(tile, { pointerType: "touch" })
     await waitFor(() => expect(screen.getByRole("button", { name: "Remove" })).toBeVisible(), { timeout: 1500 })
+    // In-place popup is portaled outside the memes panel (no bottom toolbar inside the panel).
+    expect(view.getByTestId(tid.memesPopover).querySelector('[data-slot="meme-touch-actions"]')).toBeNull()
+    expect(document.querySelector('[data-slot="popover-content"] [data-slot="meme-touch-actions"]')).not.toBeNull()
     fireEvent.pointerUp(tile, { pointerType: "touch" })
     fireEvent.click(tile)
     expect(onSelectMeme).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole("button", { name: "Remove" }))
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes/meme_1", { method: "DELETE" }))
+    expect(onClose).not.toHaveBeenCalled()
 
     const file = new File(["gif"], "party.gif", { type: "image/gif" })
     fireEvent.drop(view.getByTestId(tid.memesPopover), {
