@@ -1783,10 +1783,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          sparse-checkout: |
-            scripts/ci
-            src/web/src/test/e2e-ui
-          sparse-checkout-cone-mode: true
+          fetch-tags: false
       - name: Download execution plan
         if: needs.scope.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -1819,10 +1816,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          sparse-checkout: |
-            scripts/ci
-            src/web/src/test/e2e-ui
-          sparse-checkout-cone-mode: true
+          fetch-tags: false
       - name: Download execution plan
         if: needs.scope.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -1837,26 +1831,26 @@ jobs:
           CI_PROJECTION_NAME: ${{ needs.scope.outputs.run_ui_e2e == 'true' && 'e2e_matrix' || '' }}
           CI_PROJECTION_HASH: ${{ needs.scope.outputs.run_ui_e2e == 'true' && fromJSON(needs.scope.outputs.projection_hashes).e2e_matrix || '' }}
         run: node scripts/ci/runners/validate-execution-plan.mjs
-      - if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+      - if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Restore Playwright report merger CLI cache
         id: pw-merge-cache
-        if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/alook-pw-merge
           key: pw-merge-cli-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}
       - name: Prepare standalone Playwright report merger CLI
-        if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
         run: |
           set -euo pipefail
           if [[ ! -x "$HOME/.cache/alook-pw-merge/node_modules/.bin/playwright" ]]; then
             mkdir -p "$HOME/.cache/alook-pw-merge"
             npm --prefix "$HOME/.cache/alook-pw-merge" install --no-save --no-audit --no-fund --ignore-scripts "playwright@${{ needs.scope.outputs.playwright_version }}"
           fi
-      - if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+      - if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: blob-report-${{ github.run_id }}-*
@@ -1865,10 +1859,10 @@ jobs:
           skip-decompress: true
           digest-mismatch: error
       - name: Extract report archives using central-directory metadata
-        if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
         run: python3 scripts/ci/runners/extract-report-artifacts.py --root downloaded-blob-report-archives --output downloaded-blob-reports
       - name: Verify shard artifacts and execution roster
-        if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
         env:
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -1881,18 +1875,18 @@ jobs:
             --attempt "${{ github.run_attempt }}" \
             --sha "${{ github.sha }}"
       - name: Merge Playwright blob reports
-        if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ github.workspace }}/playwright-report
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/merged-report.json
         run: |
           "$HOME/.cache/alook-pw-merge/node_modules/.bin/playwright" merge-reports --reporter html,json "${{ github.workspace }}/verified-blob-reports"
       - name: Verify merged Playwright report completeness
-        if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
         env:
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
         run: node scripts/ci/runners/e2e-shard-artifacts.mjs verify-merged --plan .ci/execution-plan.json --report merged-report.json
-      - if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+      - if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-report-${{ github.run_id }}-${{ github.run_attempt }}

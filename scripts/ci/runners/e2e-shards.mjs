@@ -72,7 +72,7 @@ export const E2E_CALIBRATED_WEIGHTS = {
   "65-group-dm.spec.ts": 1.2,
   "10-eject-nav-auth.spec.ts": 1.1,
   "54-blog-multizone.spec.ts": 0.8,
-  "25-community-warm-reload-machines-and-account.spec.ts": 0.5,
+  "25-community-warm-reload-machines-and-account.spec.ts": 11.5,
 }
 const sorted = values => [...new Set(values)].sort()
 const normalize = value => value.replaceAll("\\", "/").replace(/^.*src\/test\/e2e-ui\//, "")
