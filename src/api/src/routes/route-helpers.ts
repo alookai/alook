@@ -1,4 +1,4 @@
-import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityChannelResourceFromStorage, communityReadSchemas, isDmRef, NOTIFICATION_LEVEL_VALUES, WS_EVENTS, type CommunityAccessDecision, type CommunityContract } from "@alook/shared"
+import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityChannelResourceFromStorage, communityReadSchemas, DM_SERVER, isDmRef, NOTIFICATION_LEVEL_VALUES, parseRef, WS_EVENTS, type CommunityAccessDecision, type CommunityContract } from "@alook/shared"
 import type { Database, queries } from "@alook/shared/db"
 import type { Context } from "hono"
 import type { ApiExecutionContextLike } from "../services/broadcast"
@@ -153,6 +153,58 @@ export async function resolveChannelLeaveTarget(
     return [null, Response.json({ error: "DMs cannot be left" }, { status: 400 })]
   }
   return [{ channelId: resolved.channelId, targetUserId: actor.userId }, null]
+}
+
+export async function resolveChannelRenameTarget(
+  db: Database,
+  url: URL,
+  actor: { kind: "human" | "bot"; userId: string },
+  pathChannelId: string | undefined,
+): Promise<[string, null] | [null, Response]> {
+  if (!pathChannelId) {
+    return [null, Response.json({ error: "missing channel id" }, { status: 400 })]
+  }
+  if (actor.kind !== "bot") {
+    return [pathChannelId, null]
+  }
+  if (pathChannelId !== REF_PLACEHOLDER_ID) {
+    return [
+      null,
+      Response.json({ error: "bots may only rename side threads by channel ref" }, { status: 403 }),
+    ]
+  }
+  const ref = url.searchParams.get("ref")
+  if (!ref) return [null, Response.json({ error: "channel ref required" }, { status: 400 })]
+  let parsed: ReturnType<typeof parseRef>
+  try {
+    parsed = parseRef(ref)
+  } catch {
+    return [null, Response.json({ error: "malformed channel ref" }, { status: 400 })]
+  }
+  if (parsed.seq !== undefined) {
+    return [
+      null,
+      Response.json(
+        { error: "channel ref must not pin a specific message (#N) — use the /#N side thread ref" },
+        { status: 400 },
+      ),
+    ]
+  }
+  if (parsed.server === DM_SERVER || parsed.threadRootSeq === undefined) {
+    return [null, Response.json({ error: "only side threads can be renamed" }, { status: 400 })]
+  }
+  const resolved = await resolveTargetForMember(db, actor.userId, ref, {
+    createDmIfMissing: false,
+    createThreadIfMissing: false,
+    callerKind: "bot",
+  })
+  if ("error" in resolved) {
+    return [null, Response.json({ error: resolved.message }, { status: resolved.error })]
+  }
+  if (resolved.kind === "dm") {
+    return [null, Response.json({ error: "only side threads can be renamed" }, { status: 400 })]
+  }
+  return [resolved.channelId, null]
 }
 
 export async function runBoundedTasks(

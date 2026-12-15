@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import type { AckFailure } from "../server/contract.js";
 import { DM_SERVER, formatRef, isLocalRef, parseRef } from "../server/contract.js";
+import { MAX_CHANNEL_NAME_LENGTH } from "@alook/shared/constants/community";
 import { parseInviteToken } from "@alook/shared/lib/invite-link";
 import { nowLocalISO } from "../util/local-time.js";
 import { formatAgentMessages } from "../util/agent-message.js";
@@ -170,6 +171,52 @@ async function cmdChannelLeave(opts: Record<string, unknown>): Promise<unknown> 
   return await api.leaveChannel({ agentId: agent, channel });
 }
 
+async function cmdChannelRename(opts: Record<string, unknown>): Promise<unknown> {
+  const api = getApi();
+  const agent = agentId(opts);
+  const channel = opts.channel as string | undefined;
+  if (!channel) throw new CliError("channel rename: --channel <ref> is required");
+
+  const rawName = opts.name as string | undefined;
+  if (rawName === undefined) throw new CliError("channel rename: --name <name> is required");
+  const name = rawName.trim();
+  if (!name || name.length > MAX_CHANNEL_NAME_LENGTH) {
+    throw new CliError(`channel rename: --name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters`);
+  }
+
+  if (isLocalRef(channel)) {
+    throw new CliError("channel rename: local clone threads cannot be renamed");
+  }
+  let parsed: ReturnType<typeof parseRef>;
+  try {
+    parsed = parseRef(channel);
+  } catch {
+    throw new CliError("channel rename: malformed channel ref");
+  }
+  if (parsed.server === DM_SERVER) {
+    throw new CliError("channel rename: DMs cannot be renamed; use a /#N side thread ref");
+  }
+  if (parsed.seq !== undefined) {
+    const targetChannel = formatRef({
+      server: parsed.server,
+      channel: parsed.channel,
+      ...(parsed.threadRootSeq !== undefined ? { threadRootSeq: parsed.threadRootSeq } : {}),
+    });
+    throw new CliError(
+      `channel rename: message refs cannot be renamed; use the /#N side thread ref without trailing #${parsed.seq}`,
+      parsed.threadRootSeq !== undefined
+        ? `strip the trailing #${parsed.seq}: use --channel "${targetChannel}"`
+        : undefined,
+    );
+  }
+  if (parsed.threadRootSeq === undefined) {
+    throw new CliError(
+      "channel rename: only /#N side threads can be renamed (not top-level channels or group chats)",
+    );
+  }
+  return await api.renameChannel({ agentId: agent, channel, name });
+}
+
 async function cmdChannelHistory(opts: Record<string, unknown>): Promise<unknown> {
   const api = getApi();
   const agent = agentId(opts);
@@ -288,7 +335,7 @@ export function registerCommunityCommands(program: Command): void {
   const channel = silentCommand(
     program,
     "channel",
-    "list server channels or temporary group chats (list), page message history (history), inspect rosters/clones (member), or leave conversations (leave)",
+    "list server channels or temporary group chats (list), page message history (history), inspect rosters/clones (member), rename side threads (rename), or leave conversations (leave)",
   );
 
   silentCommand(
@@ -361,6 +408,27 @@ export function registerCommunityCommands(program: Command): void {
   )
     .option("--channel <ref>", "channel/thread/group ref (path-style)")
     .action(jsonAction(cmdChannelLeave));
+
+  silentCommand(
+    channel,
+    "rename",
+    "rename an existing side thread in a text channel (/<server>/<channel>/#N) or temporary group chat (/.group/<id>/#N); forum posts keep their opening post title and cannot be renamed",
+  )
+    .option("--channel <ref>", "side thread ref (e.g. /demo#1234/general/#10 or /.group/<id>/#5)")
+    .option("--name <name>", `short topic name (1-${MAX_CHANNEL_NAME_LENGTH} characters)`)
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Notes:",
+        "  - Only `/#N` side threads in text channels or temporary group chats can be renamed.",
+        "  - Forum posts already carry their title from the opening post and are rejected.",
+        "",
+        "Examples:",
+        '  alook channel rename --channel "/demo#1234/general/#10" --name "Auth timeout investigation"',
+      ].join("\n"),
+    )
+    .action(jsonAction(cmdChannelRename));
 
   const friend = silentCommand(
     program,

@@ -67,6 +67,7 @@ import type {
   NotificationSettingCliLevel,
   NotificationSettingResult,
   LeaveChannelResult,
+  ChannelRenameResult,
   LeaveServerResult,
 } from "../server/contract.js";
 import { isLocalRef, parseRef } from "../server/contract.js";
@@ -566,6 +567,18 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     return { left: req.channel, scope };
   }
 
+  async function callRenameChannel(
+    req: { agentId: AgentId; channel: ChannelRef; name: string },
+  ): Promise<ChannelRenameResult> {
+    const body = await requestJson<{ name?: string }>(
+      `/api/community/channels/${REF_PLACEHOLDER_ID}?ref=${encodeURIComponent(req.channel)}`,
+      "PATCH",
+      "renameChannel",
+      { name: req.name },
+    );
+    return { channel: req.channel, name: typeof body?.name === "string" ? body.name : req.name };
+  }
+
   async function callLeaveServer(
     req: { agentId: AgentId; server: string },
   ): Promise<LeaveServerResult> {
@@ -664,6 +677,7 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     listChannels: callListChannels,
     channelMember: callChannelMember,
     leaveChannel: callLeaveChannel,
+    renameChannel: callRenameChannel,
     inboxPull: callInboxPull,
     inboxSnapshot: (_r: { agentId: AgentId }) => callInboxSnapshot(),
     ack: callAck,

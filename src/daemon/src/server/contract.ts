@@ -55,6 +55,7 @@ export type {
   ChannelGroup,
   ChannelMemberResult,
   LeaveChannelResult,
+  ChannelRenameResult,
   LeaveServerResult,
   ServerMember,
   ServerMemberListResult,

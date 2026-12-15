@@ -1,7 +1,7 @@
 import { canManageServer, canonicalCommunityUserImage, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityReadSchemas, CommunityResourceWsEventSchema, evaluateChannelCapability, FORUM_ARCHIVE_TAG, isChannelBotDefaultPermission, isChannelPostingPolicy, isForum, isGroupDm, isThread, isUniqueConstraintError, isWorkThread, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, MAX_FORUM_TAG_LENGTH, normalizeChannelBotDefaultPermission, PRESENCE_MEMBER_CAP, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelPostingPolicy } from "@alook/shared"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
-import { requireHumanAuth } from "../../middleware/auth"
+import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import {
   readCommunityForumRows,
   readCommunityThreadsResource,
@@ -30,6 +30,7 @@ import {
   makeDispatchDeps,
   makeFanoutDeps,
   parseJsonBody,
+  resolveChannelRenameTarget,
   tryGetExecutionCtx,
   writeCommunityChannelRead,
   writeCommunityContractJson,
@@ -93,18 +94,49 @@ export const channelItemRoutes = new Hono<AppEnv>()
       },
     )
   })
-  .patch("/:id", requireHumanAuth(), async (c) => {
-    const channelId = c.req.param("id")
-    if (!channelId) return c.json({ error: "missing channel id" }, 400)
-    const userId = c.get("humanAuth")!.userId
+  .patch("/:id", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    if (actor.kind === "work_thread_machine") {
+      return c.json({ error: "forbidden: not available to work threads" }, 403)
+    }
+    const userId = actor.userId
 
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
+    const [channelId, targetErr] = await resolveChannelRenameTarget(
+      db,
+      new URL(c.req.url),
+      actor,
+      c.req.param("id"),
+    )
+    if (targetErr) return targetErr
+
     const access = await requireChannelAccess(db, channelId, userId)
     if (!access.ok) return c.json({ error: access.error }, access.status)
     const channel = access.value.channel
     const isAdmin = canManageServer(access.value.member.role)
-    if (!access.value.canManage) return c.json({ error: "forbidden" }, 403)
+    const isSideThread = isThread(channel.type) && Boolean(channel.parentChannelId)
+    const parentIsForum = isSideThread && isForum(access.value.anchor.type)
+
+    if (actor.kind === "bot") {
+      if (parentIsForum) {
+        return c.json({ error: "forum posts cannot be renamed" }, 400)
+      }
+      if (
+        !isSideThread
+        || (access.value.anchor.type !== "text" && !isGroupDm(access.value.anchor.type))
+      ) {
+        return c.json({ error: "only side threads can be renamed" }, 400)
+      }
+      if (channel.archived || access.value.anchor.archived) {
+        return c.json({ error: "channel is archived" }, 403)
+      }
+      if (!access.value.canWrite) {
+        return c.json({ error: "This channel is read-only" }, 403)
+      }
+    } else if (!access.value.canManage) {
+      return c.json({ error: "forbidden" }, 403)
+    }
 
     const isGroup = isGroupDm(channel.type)
     if (isWorkThread(channel.type)) {
@@ -118,6 +150,21 @@ export const channelItemRoutes = new Hono<AppEnv>()
       botDefaultPermission?: unknown
     }>(c.req.raw)
     if (bodyErr) return bodyErr
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return c.json({ error: "invalid request body" }, 400)
+    }
+    if (actor.kind === "bot") {
+      const extraKeys = Object.keys(body).filter((key) => key !== "name")
+      if (extraKeys.length > 0) {
+        return c.json({ error: "bots may only rename side threads" }, 403)
+      }
+      if (body.name === undefined) {
+        return c.json({ error: "name is required" }, 400)
+      }
+    }
+    if (parentIsForum && body.name !== undefined) {
+      return c.json({ error: "forum posts cannot be renamed" }, 400)
+    }
 
     const changes: {
       name?: string | null
@@ -137,9 +184,13 @@ export const channelItemRoutes = new Hono<AppEnv>()
         if (!trimmed || trimmed.length > MAX_CHANNEL_NAME_LENGTH) {
           return c.json({ error: `name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters` }, 400)
         }
-        const normalized = slugify(trimmed)
-        if (!normalized) return c.json({ error: "name is required" }, 400)
-        changes.name = normalized
+        if (isThread(channel.type)) {
+          changes.name = trimmed
+        } else {
+          const normalized = slugify(trimmed)
+          if (!normalized) return c.json({ error: "name is required" }, 400)
+          changes.name = normalized
+        }
       }
     }
     if (!isGroup && body.topic !== undefined) {

@@ -628,15 +628,9 @@ export interface ChannelGroup {
 }
 
 /**
- * `alook channel member` result — a public channel/forum returns a hint
- * pointing at `alook server member` (no roster enumeration); everything else
- * (private channel, private forum, forum post, thread) returns the concrete
- * roster. The private roster carries the same `cursor?`/`hasMore` shape as
- * `server member` for a uniform agent mental model, but is NOT paginated this
- * round — a channel/thread roster is membership-bounded (small by construction)
- * so it always returns whole (`hasMore: false`, `cursor` omitted). If a very
- * large private channel ever needs it, the pagination is a pure back-end add
- * (the wire shape is already here).
+ * `alook channel member` result — public channels/forums return a hint
+ * pointing at `alook server member`; private channels, forums, posts, and
+ * threads return the concrete roster (`hasMore: false`, `cursor` omitted).
  */
 export type ChannelMemberResult =
   | { visibility: "public"; hint: string }
@@ -645,6 +639,11 @@ export type ChannelMemberResult =
 export type LeaveChannelResult = {
   left: ChannelRef;
   scope: "thread" | "channel";
+};
+
+export type ChannelRenameResult = {
+  channel: ChannelRef;
+  name: string;
 };
 
 export type LeaveServerResult = {
@@ -765,15 +764,16 @@ export interface ServerApi {
   listChannels(req: ListChannelsRequest): Promise<{ groups: ChannelGroup[] }>;
 
   /**
-   * Members visible to the agent for a channel/thread ref. Public top-level
-   * channels/forums return a hint pointing at `alook server member`; private
-   * channels, private forums, forum posts, and threads (regardless of parent
-   * visibility) return the concrete roster.
+   * Members visible to the agent for a channel/thread ref (public channels return a
+   * `server member` hint; private channels, forums, posts, and threads return the roster).
    */
   channelMember(req: { agentId?: AgentId; channel: ChannelRef }): Promise<ChannelMemberResult>;
 
   /** Leave one exact thread or private top-level channel/forum as the authenticated agent. */
   leaveChannel(req: { agentId: AgentId; channel: ChannelRef }): Promise<LeaveChannelResult>;
+
+  /** Rename an existing side thread (`/<server>/<text-channel>/#N` or `/.group/<id>/#N`). */
+  renameChannel(req: { agentId: AgentId; channel: ChannelRef; name: string }): Promise<ChannelRenameResult>;
 
   /** Drain unread messages for this agent (across all its servers), flat JSONL. */
   inboxPull(req: InboxPullRequest): Promise<InboxPullResponse>;

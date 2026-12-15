@@ -177,6 +177,7 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       ["GET", "/api/community/bots/me/webhooks/wh1/deliveries"],
       ["GET", "/api/community/bots/me/webhooks/wh1/im-qr"],
       ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "/demo#1234/general", content: { text: "nope" } })],
+      ["PATCH", `/api/community/channels/resolve?ref=${encodeURIComponent("/demo#1234/general/#1")}`, JSON.stringify({ name: "nope" })],
       ["PUT", "/api/community/messages/m1/properties", JSON.stringify({})],
       ["PATCH", "/api/community/users/me/profile", JSON.stringify({ bio: "nope" })],
       ["POST", "/api/community/schedule/events", JSON.stringify({})],
