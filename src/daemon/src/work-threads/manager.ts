@@ -6,14 +6,15 @@ import {
 } from "@alook/agent-driver";
 import {
   buildWorkThreadSystemPromptAppend,
+  formatCanonicalRef,
   type LocalBridgeWorkFrame, type LocalBridgeWorkRespondRequest, type LocalBridgeWorkSendRequest,
   type LocalBridgeWorkSnapshotResponse, type LocalBridgeWorkSteerRequest, type LocalBridgeWorkStopRequest,
   type WorkHostCommand, type WorkReconcileActiveTurn,
   type WorkTurnTerminalStatus, type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
-import { syncWorkThreadInlineHtmlGuide } from "../drivers/workspace-guides.js";
+import { syncWorkThreadGuide, syncWorkThreadInlineHtmlGuide } from "../drivers/workspace-guides.js";
 import type { Logger } from "../logger.js";
-import { checkWorkCwd, listWorkDirs, resolveScratchDir, type WorkCwdCheckResult, type WorkListDirsResult } from "./cwd-check.js";
+import { checkWorkCwd, listWorkDirs, removeScratchDir, resolveScratchDir, type WorkCwdCheckResult, type WorkListDirsResult } from "./cwd-check.js";
 import { LocalWinCoordinator } from "./local-win-coordinator.js";
 import {
   buildLocalWorkSnapshot, executeCancelUnsyncedLocalTurn, executeLocalWorkRespond,
@@ -74,6 +75,7 @@ export class WorkThreadManager {
   private readonly localWin: LocalWinCoordinator;
   private readonly turnControlHost: WorkTurnControlHost;
   private readonly sessions = new Map<string, ManagedThread>();
+  private readonly ownerHandles = new Map<string, string>();
   private readonly locks = new Map<string, Promise<void>>();
   private readonly pendingStartTurns = new Map<string, Set<string>>();
   private readonly pendingStartMeta = new Map<string, PendingWorkStartMeta[]>();
@@ -216,7 +218,11 @@ export class WorkThreadManager {
       this.opts.sendFrame({ type: "work:list_dirs_result", requestId: cmd.requestId, ok: r.ok, baseDir: r.baseDir, entries: r.entries, ...(r.error ? { error: r.error } : {}) });
       return;
     }
-    if (cmd.type === "work:session_close") return this.serialize(cmd.channelId, () => this.closeSession(cmd.channelId, "owner_request"));
+    if (cmd.type === "work:session_close") {
+      return this.serialize(cmd.channelId, () =>
+        this.closeSession(cmd.channelId, "owner_request", { cleanupScratch: cmd.cleanupScratch === true }),
+      );
+    }
     if (cmd.type === "work:stop") return handleWorkStop(this.turnControlHost, cmd.channelId, cmd.turnId);
     if (cmd.type === "work:steer") return this.handleSteer(cmd);
     if (cmd.type === "work:respond") return this.handleRespond(cmd);
@@ -336,6 +342,7 @@ export class WorkThreadManager {
     this.pendingStartTurns.clear();
     this.pendingStartMeta.clear();
     this.pendingSteers.clear();
+    this.ownerHandles.clear();
     this.localWin.clearOnShutdown();
   }
 
@@ -359,11 +366,21 @@ export class WorkThreadManager {
     this.emitWorkFrame(buildEmptyWorkDoneFrame(channelId, turnId, status, extra));
   }
 
-  private resolveInlineHtmlGuidePath(): string | null {
+  private rememberOwnerHandle(channelId: string, handle: string): void {
+    this.ownerHandles.delete(channelId);
+    while (this.ownerHandles.size >= 64) {
+      const oldest = this.ownerHandles.keys().next().value;
+      if (oldest === undefined) break;
+      this.ownerHandles.delete(oldest);
+    }
+    this.ownerHandles.set(channelId, handle);
+  }
+
+  private resolveGuidePath(sync: (guidesDir: string) => string, label: string): string | null {
     try {
-      return syncWorkThreadInlineHtmlGuide(this.guidesDir);
+      return sync(this.guidesDir);
     } catch (err) {
-      this.opts.logger?.warn("failed to sync work thread inline HTML guide", {
+      this.opts.logger?.warn(`failed to sync work thread ${label} guide`, {
         guidesDir: this.guidesDir,
         error: err instanceof Error ? err.message : String(err),
       });
@@ -384,12 +401,25 @@ export class WorkThreadManager {
       try { resolvedCwd = resolveScratchDir(cmd.channelId, this.opts.scratchRootDir); }
       catch (err) { return fail(err instanceof Error ? err.message : "Failed to prepare scratch directory"); }
     }
-    const inlineHtmlGuidePath = this.resolveInlineHtmlGuidePath();
+    const inlineHtmlGuidePath = this.resolveGuidePath(syncWorkThreadInlineHtmlGuide, "inline HTML");
+    const workThreadGuidePath = this.resolveGuidePath(syncWorkThreadGuide, "CLI");
+    const ownerHandle = cmd.ownerHandle?.trim();
+    if (ownerHandle) this.rememberOwnerHandle(cmd.channelId, ownerHandle);
+    const effectiveOwnerHandle = ownerHandle || this.ownerHandles.get(cmd.channelId) || null;
+    const workThreadRef = formatCanonicalRef({ type: "work_thread", workThreadId: cmd.channelId }) ?? undefined;
+    const customSystemPrompt = cmd.systemPromptAppend?.trim() || null;
     const spec: WorkSessionSpec = {
       runtime: cmd.runtime, cwd: resolvedCwd, model: clampModelId(cmd.model),
       effort: normalizeEffort(cmd.runtime, cmd.effort),
-      systemPromptAppend: cmd.systemPromptAppend?.trim()
-        || buildWorkThreadSystemPromptAppend(inlineHtmlGuidePath ? { inlineHtmlGuidePath } : undefined),
+      customSystemPrompt,
+      systemPromptAppend: customSystemPrompt
+        || buildWorkThreadSystemPromptAppend({
+          ...(inlineHtmlGuidePath ? { inlineHtmlGuidePath } : {}),
+          ...(workThreadGuidePath ? { workThreadGuidePath } : {}),
+          ...(workThreadRef ? { workThreadRef } : {}),
+          ...(effectiveOwnerHandle ? { ownerHandle: effectiveOwnerHandle } : {}),
+          ...(cmd.runtime ? { runtime: cmd.runtime } : {}),
+        }),
     };
     await this.stoppingSessions.get(cmd.channelId)?.catch(() => {});
     if (this.closing) return;
@@ -402,7 +432,8 @@ export class WorkThreadManager {
     }
     if (entry) {
       const sameModel = entry.spec.model === spec.model || (spec.model !== null && entry.resolvedModel === spec.model);
-      const sameBase = entry.spec.runtime === spec.runtime && entry.spec.cwd === spec.cwd && sameModel && entry.spec.systemPromptAppend === spec.systemPromptAppend;
+      const samePromptBase = entry.spec.customSystemPrompt === spec.customSystemPrompt;
+      const sameBase = entry.spec.runtime === spec.runtime && entry.spec.cwd === spec.cwd && sameModel && samePromptBase;
       if (sameBase && entry.spec.effort !== spec.effort) {
         const res = await entry.session.updateSettings?.({ reasoningEffort: spec.effort }).catch(() => null);
         if (this.closing) return;
@@ -417,7 +448,7 @@ export class WorkThreadManager {
           entry = undefined;
         }
       } else if (!sameBase) {
-        const canResume = entry.spec.runtime === spec.runtime && entry.spec.cwd === spec.cwd && entry.spec.systemPromptAppend === spec.systemPromptAppend;
+        const canResume = entry.spec.runtime === spec.runtime && entry.spec.cwd === spec.cwd && samePromptBase;
         resumeSessionId = canResume ? (entry.externalSessionId ?? resumeSessionId) : undefined;
         await this.closeSession(cmd.channelId, "reset"); entry = undefined;
       }
@@ -474,7 +505,11 @@ export class WorkThreadManager {
         this.removePendingStartMeta(cmd.channelId, startMeta);
         this.opts.onActivityChange?.(cmd.channelId, true, { backendId: entry.spec.runtime, model: entry.resolvedModel ?? entry.spec.model });
         this.emitSessionMeta(entry, cmd.turnId);
-        const msg = { id: cmd.turnId, kind: "user" as const, text: formatWorkPrompt(cmd.prompt, cmd.attachments) };
+        const msg = {
+          id: cmd.turnId,
+          kind: "user" as const,
+          text: formatWorkPrompt(cmd.prompt, cmd.attachments, cmd.sender),
+        };
         let receipt: Awaited<ReturnType<WorkSession["start"]>>;
         try { receipt = entry.started ? await entry.session.send(msg) : await entry.session.start(msg); }
         catch (err) {
@@ -574,6 +609,7 @@ export class WorkThreadManager {
           if (entry.activeTurn && !entry.activeTurn.settled) this.settleOrDefer(entry, entry.activeTurn, entry.activeTurn.stopRequested ? "interrupted" : "failed", "Runtime closed before turn completed");
           this.clearIdleTimer(entry);
           this.sessions.delete(entry.channelId);
+          this.ownerHandles.delete(entry.channelId);
         }
       }
     })();
@@ -649,10 +685,19 @@ export class WorkThreadManager {
     this.emitWorkFrame(done);
   }
 
-  private async closeSession(channelId: string, reason: "owner_request" | "idle_timeout" | "reset"): Promise<void> {
+  private async closeSession(
+    channelId: string,
+    reason: "owner_request" | "idle_timeout" | "reset",
+    options?: { cleanupScratch?: boolean },
+  ): Promise<void> {
     const entry = this.sessions.get(channelId);
     if (!entry) {
       if (reason === "owner_request" || reason === "reset") this.localWin.forgetExternalSession(channelId);
+      if (reason === "owner_request") {
+        this.ownerHandles.delete(channelId);
+        this.opts.cliCredential?.broker.revokeWorkThread(channelId);
+        if (options?.cleanupScratch) removeScratchDir(channelId, this.opts.scratchRootDir);
+      }
       return;
     }
     if (reason === "owner_request" || reason === "reset") {
@@ -661,6 +706,12 @@ export class WorkThreadManager {
       this.localWin.rememberExternalSession(channelId, entry.spec.runtime, entry.spec.cwd, entry.externalSessionId);
     }
     this.sessions.delete(channelId); this.clearIdleTimer(entry); entry.closing = true;
+    if (reason === "owner_request" || reason === "idle_timeout") {
+      this.ownerHandles.delete(channelId);
+    }
+    if (reason === "owner_request") {
+      this.opts.cliCredential?.broker.revokeWorkThread(channelId);
+    }
     if (entry.activeTurn && !entry.activeTurn.settled && !entry.activeTurn.admitting) this.settleTurn(entry, entry.activeTurn, "interrupted");
     else if (entry.activeTurn && !entry.activeTurn.settled) this.cancelAllPendingInputs(entry, entry.activeTurn, false);
     const stopTask = entry.session.stop({ reason, forceAfterMs: FORCE_STOP_MS }).then(() => undefined, (err) => {
@@ -668,6 +719,9 @@ export class WorkThreadManager {
     });
     this.trackStopping(channelId, stopTask);
     await stopTask;
+    if (reason === "owner_request" && options?.cleanupScratch) {
+      removeScratchDir(channelId, this.opts.scratchRootDir);
+    }
   }
 
   private async evictIdleIfAtCapacity(excludeChannelId: string): Promise<void> {

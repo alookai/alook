@@ -12,7 +12,7 @@ import {
   isCookieHumanSameOrigin,
   resolveHumanSession,
 } from "../services/session-auth"
-import type { ApiHumanAuthContext, AppEnv } from "../types"
+import type { ApiCommunityActor, ApiHumanAuthContext, AppEnv } from "../types"
 import {
   isCommunityMediaReadRequest,
   rejectUnknownCommunityContract,
@@ -151,6 +151,10 @@ export function requireHumanAuth(): MiddlewareHandler<AppEnv> {
       c.res = varied
     }
   }
+}
+
+export function isAgentActor(actor: Pick<ApiCommunityActor, "kind">): boolean {
+  return actor.kind === "bot" || actor.kind === "work_thread_machine"
 }
 
 export function requireCommunityActor(

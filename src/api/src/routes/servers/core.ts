@@ -1,7 +1,7 @@
 import { isReservedServerName, isServerDefaultNotificationLevel, isServerOwner, isServerPolicyScope, isValidServerTheme, MAX_SERVER_DESCRIPTION_LENGTH, MAX_SERVER_NAME_LENGTH, parseNameAndTag, slugify, WS_EVENTS, type ServerCapability, type ServerDefaultNotificationLevel, type ServerPolicyScope } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
-import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastDeliveriesSafe,
@@ -32,18 +32,18 @@ import {
 const REF_PLACEHOLDER_ID = "resolve"
 
 export const serverCoreRoutes = new Hono<AppEnv>()
-  .get("/channels", requireCommunityActor({ allowInactiveBot: true }), async (c) => {
+  .get("/channels", requireCommunityActor({ allowInactiveBot: true, allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
-    if (actor.kind !== "bot") {
+    if (!isAgentActor(actor)) {
       return c.json({ error: "not found" }, 404)
     }
     const summary = await listBotServerChannels(getDb(c.env.DB), actor.userId)
     return c.json(summary, 200)
   })
-  .get("/", requireCommunityActor(), async (c) => {
+  .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const db = getPrimaryDb(c.env.DB)
-    if (actor.kind === "bot") {
+    if (isAgentActor(actor)) {
       const rows = await withD1Retry(
         () => queries.communityServer.listUserServers(db, actor.userId),
         { route: "community/servers:list" },

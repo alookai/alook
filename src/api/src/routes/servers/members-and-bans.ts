@@ -1,7 +1,7 @@
 import { ASSIGNABLE_ROLES, canonicalCommunityUserImage, canManageServer, DEFAULT_MEMBERS_PAGE_SIZE, formatHandle, isAssignableRole, isServerOwner, MAX_MEMBERS_PAGE_SIZE, MAX_SERVER_BAN_REASON_LENGTH, parseCommunityServerMembersRead, parseNameAndTag, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
-import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastToUserSafe,
@@ -152,12 +152,12 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       200,
     )
   })
-  .get("/:id/members", requireCommunityActor(), async (c) => {
+  .get("/:id/members", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const db = getDb(c.env.DB)
     const actor = c.get("actor")!
     const url = new URL(c.req.url)
 
-    if (actor.kind === "bot") {
+    if (isAgentActor(actor)) {
       const serverRef = url.searchParams.get("server")
       if (!serverRef) return c.json({ error: "missing server query param" }, 400)
       if (!parseNameAndTag(serverRef)) {

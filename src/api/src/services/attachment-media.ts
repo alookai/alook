@@ -181,18 +181,6 @@ export async function authorizeAttachment(
   db: Database,
   attachmentId: string,
 ) {
-  if ("kind" in actor && actor.kind === "work_thread_machine") {
-    const row = await withD1Retry(
-      () =>
-        queries.communityWorkThread.getWorkThreadAttachmentById(
-          db,
-          actor.workThreadId,
-          attachmentId,
-        ),
-      { route: "community/attachment-media:work-thread" },
-    )
-    return row ? { ok: true as const, row } : { ok: false as const }
-  }
   const row = await withD1Retry(
     () => queries.communityAttachment.getReadableAttachmentById(db, attachmentId, actor.userId),
     { route: "community/attachment-media" },

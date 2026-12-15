@@ -244,10 +244,11 @@ export async function resolveDocAccess(
   sourceMessageId?: string,
   fallbackDb?: Database,
 ) {
-  if (actor.kind === "work_thread_machine") return null
+  const viewerId = actor.kind === "work_thread_machine" ? (actor.ownerUserId ?? actor.userId) : actor.userId
+  if (!viewerId) return null
   const find = async (targetDb: Database) => {
     if (sourceMessageId) {
-      const linked = await queries.communityPage.getReadablePage(targetDb, pageId, actor.userId, sourceMessageId)
+      const linked = await queries.communityPage.getReadablePage(targetDb, pageId, viewerId, sourceMessageId)
       if (linked) {
         return {
           page: linked,
@@ -256,7 +257,7 @@ export async function resolveDocAccess(
       }
       return null
     }
-    const resource = await queries.communityPage.getReadableResource(targetDb, pageId, actor.userId)
+    const resource = await queries.communityPage.getReadableResource(targetDb, pageId, viewerId)
     if (!resource) return null
     return { page: resource, linkedChannel: null }
   }
@@ -268,6 +269,9 @@ export async function resolveDocAccess(
   if (!resolved || resolved.page.type !== "docs") return null
 
   const { page, linkedChannel } = resolved
+  if (actor.kind === "work_thread_machine") {
+    return { page, canEdit: false, canManageShare: false }
+  }
   const isOwner = actor.kind === "human" && page.ownerUserId === actor.userId
   const isHouseholdBot = actor.kind === "bot" && actor.ownerUserId === page.ownerUserId
   if (isOwner || isHouseholdBot) {

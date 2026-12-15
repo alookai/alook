@@ -1,0 +1,345 @@
+import { and, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
+import { nanoid } from "nanoid";
+import type { Database } from "../..";
+import { runBatchDynamic } from "../../batch";
+import { jsonTextSet } from "../json-set";
+import {
+  communityChannel,
+  communityChannelMember,
+  communityMention,
+  communityMessage,
+  communityNotificationSetting,
+} from "../../community-schema";
+import { communityBotBinding } from "../../community-machine-schema";
+import { user } from "../../schema";
+import { workThreadMeta } from "../../work-threads-schema";
+import { extractMentionedUserIds } from "../../../lib/community-mentions";
+import { formatHandle } from "../../../lib/discriminator";
+import { MENTION_KIND } from "../../../constants/community";
+import { WORK_TURN_NONCE_PREFIX } from "../../../community/work-threads";
+
+export const MAX_CONSECUTIVE_BOT_WORK_TURNS = 3;
+
+export interface ActiveOwnerBotIdentity {
+  id: string;
+  userId: string;
+  name: string;
+  discriminator: string;
+}
+
+const activeBotBindingJoin = and(
+  eq(communityBotBinding.userId, user.id),
+  eq(communityBotBinding.isActive, true),
+);
+
+const isWorkTurnMessageSql = sql`(
+  (${communityMessage.clientNonce} IS NOT NULL AND ${communityMessage.clientNonce} LIKE ${`${WORK_TURN_NONCE_PREFIX}%`})
+  OR (
+    ${communityMessage.embeds} IS NOT NULL
+    AND json_valid(${communityMessage.embeds}) = 1
+    AND json_type(${communityMessage.embeds}) = 'array'
+    AND json_extract(${communityMessage.embeds}, '$[0].kind') = 'work_turn'
+  )
+)`;
+
+/**
+ * Resolves the work-thread `creator_id` that `userId` is permitted to read:
+ * - Non-deleted human -> `userId` (only their own work threads).
+ * - Active, non-deleted bot -> `ownerUserId` (only their owner's work threads).
+ * - Revoked/inactive/deleted/unknown user -> `null`.
+ */
+export async function resolveWorkThreadAllowedCreatorId(
+  db: Database,
+  userId: string,
+): Promise<string | null> {
+  const rows = await db
+    .select({
+      isBot: user.isBot,
+      ownerUserId: user.ownerUserId,
+      deletedAt: user.deletedAt,
+      isActive: communityBotBinding.isActive,
+    })
+    .from(user)
+    .leftJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
+    .where(eq(user.id, userId))
+    .limit(1);
+  const viewer = rows[0];
+  if (!viewer || viewer.deletedAt) return null;
+  if (!viewer.isBot) return userId;
+  return viewer.isActive && viewer.ownerUserId ? viewer.ownerUserId : null;
+}
+
+export async function listActiveOwnerBotsForWorkThread(
+  db: Database,
+  ownerUserId: string,
+): Promise<ActiveOwnerBotIdentity[]> {
+  const rows = await db
+    .select({ id: user.id, name: user.name, discriminator: user.discriminator })
+    .from(user)
+    .innerJoin(communityBotBinding, activeBotBindingJoin)
+    .where(and(eq(user.ownerUserId, ownerUserId), eq(user.isBot, true), isNull(user.deletedAt)));
+  return rows.map((row) => ({ id: row.id, userId: row.id, name: row.name, discriminator: row.discriminator }));
+}
+
+export async function isActiveOwnerBot(
+  db: Database,
+  botUserId: string,
+  ownerUserId: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: user.id })
+    .from(user)
+    .innerJoin(communityBotBinding, activeBotBindingJoin)
+    .where(and(
+      eq(user.id, botUserId),
+      sql`+${user.ownerUserId} = ${ownerUserId}`,
+      sql`+${user.isBot} = 1`,
+      isNull(user.deletedAt),
+    ))
+    .limit(1);
+  return rows.length > 0;
+}
+
+export async function resolveActiveOwnerBotMentionsForWorkThread(
+  db: Database,
+  input: {
+    ownerUserId: string;
+    content: string;
+    authorId?: string;
+    ownerBots?: readonly ActiveOwnerBotIdentity[];
+  },
+): Promise<{
+  mentionedBotUserIds: string[];
+  ownerBots: ActiveOwnerBotIdentity[];
+  ownerBotHandles: string[];
+}> {
+  const ownerBots = input.ownerBots
+    ? [...input.ownerBots]
+    : await listActiveOwnerBotsForWorkThread(db, input.ownerUserId);
+  const ownerBotHandles = ownerBots.map((bot) => formatHandle(bot.name, bot.discriminator));
+  if (ownerBots.length === 0 || !input.content.includes("@")) {
+    return { mentionedBotUserIds: [], ownerBots, ownerBotHandles };
+  }
+  const mentionedBotUserIds = [...new Set(extractMentionedUserIds(input.content, ownerBots))]
+    .filter((uid) => uid !== input.authorId);
+  return { mentionedBotUserIds, ownerBots, ownerBotHandles };
+}
+
+function isoMinusOneMs(iso?: string): string {
+  const ms = iso ? Date.parse(iso) : Number.NaN;
+  return new Date((Number.isFinite(ms) ? ms : Date.now()) - 1).toISOString();
+}
+
+export function buildEnrollOwnerBotStatements(
+  db: Database,
+  input: {
+    channelId: string;
+    ownerUserId: string;
+    botUserIds: readonly string[];
+    messageId?: string;
+    addedAt?: string;
+  },
+): BatchItem<"sqlite">[] {
+  const addedAt = input.addedAt ?? isoMinusOneMs();
+  const statements: BatchItem<"sqlite">[] = [];
+  for (const botUserId of input.botUserIds) {
+    statements.push(
+      db.insert(communityChannelMember).values({
+        id: nanoid(),
+        channelId: input.channelId,
+        userId: botUserId,
+        relation: "access",
+        source: "added",
+        addedBy: input.ownerUserId,
+        addedAt,
+      }).onConflictDoNothing(),
+      db.insert(communityNotificationSetting).values({
+        id: nanoid(),
+        userId: botUserId,
+        serverId: null,
+        channelId: input.channelId,
+        level: "mentions",
+      }).onConflictDoNothing(),
+    );
+    if (input.messageId) {
+      statements.push(
+        db.insert(communityMention).values({
+          messageId: input.messageId,
+          userId: botUserId,
+          kind: MENTION_KIND.MENTION,
+        }).onConflictDoNothing(),
+      );
+    }
+  }
+  return statements;
+}
+
+export async function enrollAndExtractOwnerBotMentions(
+  db: Database,
+  input: {
+    channelId: string;
+    ownerUserId: string;
+    content: string;
+    messageId?: string;
+    messageCreatedAt?: string;
+    authorId?: string;
+    ownerBots?: readonly ActiveOwnerBotIdentity[];
+  },
+): Promise<{
+  mentionedBotUserIds: string[];
+  ownerBots: ActiveOwnerBotIdentity[];
+  ownerBotHandles: string[];
+}> {
+  const resolved = await resolveActiveOwnerBotMentionsForWorkThread(db, input);
+  if (resolved.mentionedBotUserIds.length > 0) {
+    let referenceIso = input.messageCreatedAt;
+    if (!referenceIso && input.messageId) {
+      const msgRows = await db
+        .select({ createdAt: communityMessage.createdAt })
+        .from(communityMessage)
+        .where(eq(communityMessage.id, input.messageId))
+        .limit(1);
+      referenceIso = msgRows[0]?.createdAt;
+    }
+    const statements = buildEnrollOwnerBotStatements(db, {
+      channelId: input.channelId,
+      ownerUserId: input.ownerUserId,
+      botUserIds: resolved.mentionedBotUserIds,
+      messageId: input.messageId,
+      addedAt: isoMinusOneMs(referenceIso),
+    });
+    if (statements.length > 0) await runBatchDynamic(db, statements);
+  }
+  return resolved;
+}
+
+export async function listWorkThreadAllNotifyBotIds(
+  db: Database,
+  channelId: string,
+  ownerUserId: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({ userId: communityChannelMember.userId })
+    .from(communityChannelMember)
+    .innerJoin(
+      communityNotificationSetting,
+      and(
+        eq(communityNotificationSetting.channelId, communityChannelMember.channelId),
+        eq(communityNotificationSetting.userId, communityChannelMember.userId),
+      ),
+    )
+    .innerJoin(
+      user,
+      and(
+        eq(user.id, communityChannelMember.userId),
+        eq(user.isBot, true),
+        eq(user.ownerUserId, ownerUserId),
+        isNull(user.deletedAt),
+      ),
+    )
+    .innerJoin(communityBotBinding, activeBotBindingJoin)
+    .where(and(
+      eq(communityChannelMember.channelId, channelId),
+      eq(communityChannelMember.relation, "access"),
+      eq(communityNotificationSetting.level, "all"),
+    ));
+  return rows.map((r) => r.userId);
+}
+
+export async function listAccessibleWorkThreadsForUser(
+  db: Database,
+  userId: string,
+): Promise<Array<{ channelId: string; title: string; updatedAt: string }>> {
+  const allowedCreatorId = await resolveWorkThreadAllowedCreatorId(db, userId);
+  if (!allowedCreatorId) return [];
+  return db
+    .select({
+      channelId: communityChannel.id,
+      title: communityChannel.name,
+      updatedAt: workThreadMeta.updatedAt,
+    })
+    .from(communityChannelMember)
+    .innerJoin(
+      communityChannel,
+      and(
+        eq(communityChannel.id, communityChannelMember.channelId),
+        eq(communityChannel.type, "work_thread"),
+        eq(communityChannel.creatorId, allowedCreatorId),
+      ),
+    )
+    .innerJoin(workThreadMeta, eq(workThreadMeta.channelId, communityChannel.id))
+    .where(and(
+      eq(communityChannelMember.userId, userId),
+      eq(communityChannelMember.relation, "access"),
+      isNull(workThreadMeta.archivedAt),
+    ))
+    .orderBy(desc(workThreadMeta.updatedAt));
+}
+
+export async function countConsecutiveBotWorkTurnsSinceLastHuman(
+  db: Database,
+  channelId: string,
+  opts?: { excludeMessageId?: string },
+): Promise<number> {
+  const lastHumanRows = await db
+    .select({ seq: communityMessage.seq })
+    .from(communityMessage)
+    .innerJoin(user, eq(user.id, communityMessage.authorId))
+    .where(and(
+      eq(communityMessage.channelId, channelId),
+      isNull(communityMessage.deletedAt),
+      eq(user.isBot, false),
+      sql`NOT ${isWorkTurnMessageSql}`,
+    ))
+    .orderBy(desc(communityMessage.seq))
+    .limit(1);
+  const lastHumanSeq = lastHumanRows[0]?.seq ?? 0;
+
+  const botStatsRows = await db
+    .select({
+      botMessages: sql<number>`COALESCE(SUM(CASE WHEN ${user.isBot} = 1 AND NOT ${isWorkTurnMessageSql} THEN 1 ELSE 0 END), 0)`,
+      firstBotSeq: sql<number | null>`MIN(CASE WHEN ${user.isBot} = 1 AND NOT ${isWorkTurnMessageSql} THEN ${communityMessage.seq} END)`,
+    })
+    .from(communityMessage)
+    .innerJoin(user, eq(user.id, communityMessage.authorId))
+    .where(and(
+      eq(communityMessage.channelId, channelId),
+      gt(communityMessage.seq, lastHumanSeq),
+      isNull(communityMessage.deletedAt),
+      ...(opts?.excludeMessageId ? [ne(communityMessage.id, opts.excludeMessageId)] : []),
+    ));
+  const botMessages = Number(botStatsRows[0]?.botMessages ?? 0);
+  const firstBotSeq = botStatsRows[0]?.firstBotSeq ?? null;
+  if (firstBotSeq === null) return 0;
+  if (botMessages >= MAX_CONSECUTIVE_BOT_WORK_TURNS) return botMessages;
+
+  const turnRows = await db
+    .select({
+      botWorkTurns: sql<number>`COUNT(*)`,
+    })
+    .from(communityMessage)
+    .where(and(
+      eq(communityMessage.channelId, channelId),
+      gt(communityMessage.seq, firstBotSeq),
+      isNull(communityMessage.deletedAt),
+      isWorkTurnMessageSql,
+      ...(opts?.excludeMessageId ? [ne(communityMessage.id, opts.excludeMessageId)] : []),
+    ));
+  const botWorkTurns = Number(turnRows[0]?.botWorkTurns ?? 0);
+  return Math.max(botMessages, botWorkTurns);
+}
+
+export async function listExistingWorkThreadChannelIds(
+  db: Database,
+  machineId: string,
+  channelIds: readonly string[],
+): Promise<Set<string>> {
+  const unique = [...new Set(channelIds.filter(Boolean))];
+  if (unique.length === 0) return new Set();
+  const rows = await db
+    .select({ channelId: workThreadMeta.channelId, machineId: workThreadMeta.machineId })
+    .from(workThreadMeta)
+    .where(inArray(workThreadMeta.channelId, jsonTextSet(db, unique)));
+  return new Set(rows.filter((r) => r.machineId === machineId).map((r) => r.channelId));
+}

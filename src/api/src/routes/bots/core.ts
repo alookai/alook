@@ -65,6 +65,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
           id: bot.id,
           handle: `${bot.name}#${bot.discriminator}`,
           name: bot.name,
+          ...(bot.description ? { description: bot.description } : {}),
           machineId: bot.machineId,
           backendId: bot.runtime,
           model: bot.modelName,

@@ -448,7 +448,6 @@ export const RuntimeBarAndDialog: Story = {
             thread={SAMPLE_THREADS[0]!}
             machines={SAMPLE_MACHINES}
             onUpdateThread={fn()}
-            onStop={fn()}
           />
           <div>
             <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>
@@ -663,7 +662,6 @@ export const RuntimePickerAgentSwitch: Story = {
                 machines={SAMPLE_MACHINES}
                 canChangeAgent
                 onUpdateThread={(patch) => setThread((prev) => ({ ...prev, ...patch }))}
-                onStop={fn()}
               />
             </div>
           </div>

@@ -61,6 +61,51 @@ describe("rankChannelRefItems", () => {
     )
     expect(items.map((i) => i.id)).toEqual(["c2", "c1"])
   })
+
+  it("matches by server name, /server/channel path, and fuzzy subsequence across servers", () => {
+    const crossServer = [
+      candidate("c1", "gus-board", "s1", "Alook", "5620"),
+      candidate("c2", "gus-issues", "s1", "Alook", "5620"),
+      candidate("c3", "general", "s2", "Merryshipmas", "4175"),
+      candidate("c4", "alook-notes", "s2", "Merryshipmas", "4175"),
+    ]
+    // Typing server name matches both channels named with it (prefix first) and all channels in that server
+    expect(rankChannelRefItems(crossServer, "alook").map((i) => i.id)).toEqual(["c4", "c1", "c2"])
+    // Typing server/ lists all channels in matching server
+    expect(rankChannelRefItems(crossServer, "alook/").map((i) => i.id)).toEqual(["c1", "c2"])
+    // Typing server/channel narrows within that server by prefix/substring (including server#disc/channel)
+    expect(rankChannelRefItems(crossServer, "alook/iss").map((i) => i.id)).toEqual(["c2"])
+    expect(rankChannelRefItems(crossServer, "alook#5620/board").map((i) => i.id)).toEqual(["c1"])
+    // Multi-segment Unix/API paths (2nd slash or sparse subsequence) never match or hijack Enter
+    const pathTraps = [
+      ...crossServer,
+      candidate("c5", "annual-plan", "s3", "DevOps", "1111"),
+    ]
+    expect(rankChannelRefItems(pathTraps, "dev/null")).toEqual([])
+    expect(rankChannelRefItems(pathTraps, "Users/gustavoye/src/web/app.tsx")).toEqual([])
+    // Fuzzy subsequence across server/channel without slash
+    expect(rankChannelRefItems(crossServer, "agb").map((i) => i.id)).toEqual(["c1"])
+    expect(rankChannelRefItems(crossServer, "mgen").map((i) => i.id)).toEqual(["c3"])
+  })
+
+  it("exits suggestion via allow() once a query contains a second slash (Unix/API paths)", () => {
+    const ext = buildCommunityChannelRefExtension({
+      editorRef: { current: editor as never },
+      canSuggest: () => true,
+      candidatesRef: { current: [] },
+      popupRef: { current: EMPTY_CHANNEL_REF_STATE },
+      setPopup: vi.fn(),
+    })
+    const opts =
+      (ext as unknown as { config: { addOptions?: () => { suggestion?: { allow?: (p: unknown) => boolean } } } }).config.addOptions?.()
+      ?? (ext as unknown as { options?: { suggestion?: { allow?: (p: unknown) => boolean } } }).options
+    const allow = opts?.suggestion?.allow
+    expect(allow).toBeTypeOf("function")
+    const fakeState = (text: string) => ({ doc: { textBetween: () => text } })
+    expect(allow!({ editor, state: fakeState("/alook"), range: { from: 0, to: 6 } })).toBe(true)
+    expect(allow!({ editor, state: fakeState("/alook/gus"), range: { from: 0, to: 10 } })).toBe(true)
+    expect(allow!({ editor, state: fakeState("/Users/gustavoye/src"), range: { from: 0, to: 20 } })).toBe(false)
+  })
 })
 
 // Reach into the extension the same way the composer does — read
@@ -69,9 +114,11 @@ describe("rankChannelRefItems", () => {
 function getItemsCallback(
   ext: ReturnType<typeof buildCommunityChannelRefExtension>,
 ): (props: { query: string }) => unknown[] {
-  const config = (ext as unknown as { config: { addOptions?: () => { suggestion?: { items?: unknown } } } }).config
-  const opts = config.addOptions?.() ?? (ext as unknown as { options?: { suggestion?: { items?: unknown } } }).options
-  const items = (opts?.suggestion as { items: (props: { query: string }) => unknown[] } | undefined)?.items
+  const config = (ext as unknown as { config: { addOptions?: () => { suggestion?: { items?: unknown; allowToIncludeChar?: boolean } } } }).config
+  const opts = config.addOptions?.() ?? (ext as unknown as { options?: { suggestion?: { items?: unknown; allowToIncludeChar?: boolean } } }).options
+  const suggestion = opts?.suggestion
+  expect(suggestion?.allowToIncludeChar).toBe(true)
+  const items = suggestion?.items
   if (!items) throw new Error("suggestion.items not found")
   return (props) => items({ ...props, editor } as never)
 }

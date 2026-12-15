@@ -151,7 +151,7 @@ export class CredentialBroker {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const voucherFile = path.join(dir, "voucher.token");
     fs.writeFileSync(voucherFile, voucher, { mode: 0o600 });
-    const capabilities: Capability[] = ["read", "attach", "send"];
+    const capabilities: Capability[] = ["read", "attach", "send", "server", "friend", "profile"];
     const workThread: WorkThreadVoucherIdentity = { channelId };
     this.registrations.set(voucher, {
       agentId: `work:${channelId}`,
@@ -205,6 +205,29 @@ export class CredentialBroker {
     let n = 0;
     for (const [voucher, reg] of this.registrations) {
       if (reg.agentId === agentId && reg.clone && this.revoke(voucher)) n++;
+    }
+    return n;
+  }
+
+  revokeWorkThread(channelId: string): number {
+    let n = 0;
+    for (const [voucher, reg] of this.registrations) {
+      if (reg.workThread?.channelId === channelId && this.revoke(voucher)) n++;
+    }
+    const rootDir = path.join(path.dirname(this.voucherDir), `${path.basename(this.voucherDir)}-work-threads`);
+    const prefix = `work-${sanitizeIdSegment(channelId)}-`;
+    try {
+      for (const entry of fs.readdirSync(rootDir)) {
+        if (!entry.startsWith(prefix)) continue;
+        if (!/^[0-9a-f]{8}$/.test(entry.slice(prefix.length))) continue;
+        try {
+          fs.rmSync(path.join(rootDir, entry), { recursive: true, force: true });
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore missing rootDir
     }
     return n;
   }

@@ -469,15 +469,33 @@ test.describe("home work threads", () => {
     })
     expect(strangerSend.status()).toBe(404)
 
-    // Machine key (`cmk_`) fails closed with 403 on non-work-thread routes.
-    const cmkServers = await bob.page.request.get("/api/community/servers", {
+    // Machine key (`cmk_`) fails closed with 403 on disallowed routes (writes & sensitive owner-only GETs),
+    // and rejects invalid credentials with 401 on allowed read-only owner-proxy GET routes.
+    const cmkDisallowedWrite = await bob.page.request.post("/api/community/servers", {
+      headers: {
+        ...CURRENT_COMMUNITY_FIXTURE_HEADERS,
+        Authorization: "Bearer cmk_invalid_probe",
+        "X-Work-Thread-Id": t1.channelId,
+      },
+      data: { name: "Blocked" },
+    })
+    expect(cmkDisallowedWrite.status()).toBe(403)
+    const cmkDisallowedGet = await bob.page.request.get("/api/community/bots/fake/webhooks", {
       headers: {
         ...CURRENT_COMMUNITY_FIXTURE_HEADERS,
         Authorization: "Bearer cmk_invalid_probe",
         "X-Work-Thread-Id": t1.channelId,
       },
     })
-    expect(cmkServers.status()).toBe(403)
+    expect(cmkDisallowedGet.status()).toBe(403)
+    const cmkInvalidAllowedGet = await bob.page.request.get("/api/community/servers", {
+      headers: {
+        ...CURRENT_COMMUNITY_FIXTURE_HEADERS,
+        Authorization: "Bearer cmk_invalid_probe",
+        "X-Work-Thread-Id": t1.channelId,
+      },
+    })
+    expect(cmkInvalidAllowedGet.status()).toBe(401)
 
     // 6. UI delete t1 via header menu (verifying DELETE /api/community/channels/:id) + cold-entry recovery.
     await row1.click()

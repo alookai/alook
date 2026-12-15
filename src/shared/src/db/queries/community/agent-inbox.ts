@@ -45,7 +45,6 @@ import {
   batchUnreadCandidatesAndThreads,
 } from "./inbox";
 import { listParticipatingThreadIds } from "./thread";
-import { getMessagesByIdsInChannels } from "./message";
 import { reachIsParticipantSet, type StoredChannelType } from "../../../lib/community-roles";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 import { jsonTextSet } from "../json-set";
@@ -59,6 +58,8 @@ import {
 } from "./notification-eligibility";
 
 import {
+  formatAgentSender,
+  resolveAgentReplyRefs,
   resolveUnreadNoticeChannel,
   type PrefetchedAgentUser,
   type PrefetchedScopeChannel,
@@ -269,6 +270,7 @@ async function resolveScopeRefs(
       rootSeq,
       peerSegment,
       groupId: storedType === "group_dm" ? ch.id : parent?.type === "group_dm" ? parent.id : undefined,
+      workThreadId: storedType === "work_thread" ? ch.id : undefined,
     });
     // Scope identity is required for delivery. A fabricated sentinel would look
     // like a route to downstream tokenizers while leaking an internal id, and a
@@ -333,7 +335,7 @@ export async function toAgentMessages(
         ).then((r) => r.flat())
       : Promise.resolve([]),
     missingReplyRows.some((r) => r.replyToId)
-      ? resolveReplyRefs(db, missingReplyRows)
+      ? resolveAgentReplyRefs(db, missingReplyRows)
       : Promise.resolve(new Map<string, ReplyRef>()),
     attachmentsByMessageId ? Promise.resolve(attachmentsByMessageId) : Promise.resolve(undefined),
   ]);
@@ -354,11 +356,11 @@ export async function toAgentMessages(
     if (!scope) throw new Error("Channel identity unavailable");
     const channel = scope.ref;
     const author = userById.get(r.authorId);
-    const sender = author ? `@${formatHandle(author.name, author.discriminator)}` : "Deleted user";
     // Absent (not empty array) when a message has no attachments — smaller
     // wire payload; documented invariant in the plan.
     const atts = resolvedAttachments?.get(r.id);
     const rawEmbeds = parseRawEmbedsArray(r.embeds);
+    const sender = formatAgentSender(author, rawEmbeds);
     const decisionCard = r.type === DECISION_CARD_MESSAGE_TYPE
       ? extractDecisionCardFromEmbeds(rawEmbeds).card
       : undefined;
@@ -389,43 +391,6 @@ export async function toAgentMessages(
       time: r.createdAt,
     };
   });
-}
-
-/**
- * Resolve each row's `replyToId` into a `ReplyRef` ({ seq, sender }) — the
- * cited-message preview surfaced inside `content.replyTo`. Scope-first: a
- * `replyToId` is only ever resolved WITHIN its own row's channel/DM (via
- * `getMessagesByIdsInScope`), so a cite can never leak a message from another
- * scope. Rows are grouped by scope and one batch query runs per distinct
- * scope. Targets with `seq <= 0` (legacy sentinel rows) are dropped — they'd
- * otherwise emit a bogus `"#0"`. Returns a map keyed by `replyToId`; a
- * `replyToId` absent from the map (deleted / out-of-scope / seq 0) means the
- * caller omits `replyTo` entirely.
- */
-async function resolveReplyRefs(
-  db: Database,
-  rows: RawAgentMessage[]
-): Promise<Map<string, ReplyRef>> {
-  const replyIds = new Set<string>();
-  const channelIds = new Set<string>();
-  for (const r of rows) {
-    if (!r.replyToId) continue;
-    replyIds.add(r.replyToId);
-    channelIds.add(r.channelId);
-  }
-  if (replyIds.size === 0) return new Map();
-
-  const targets = await getMessagesByIdsInChannels(db, [...replyIds], [...channelIds]);
-
-  const out = new Map<string, ReplyRef>();
-  for (const t of targets) {
-    if (t.seq <= 0 || Boolean(t.deletedAt)) continue;
-    out.set(`${t.channelId}\u0000${t.id}`, {
-      seq: formatSeq(t.seq),
-      sender: `@${formatHandle(t.authorName, t.discriminator)}`,
-    });
-  }
-  return out;
 }
 
 export async function toAgentMessage(
@@ -514,6 +479,7 @@ async function resolveAgentDeliverableChannelsByPolicy(
           type: communityChannel.type,
           serverId: communityChannel.serverId,
           parentChannelId: communityChannel.parentChannelId,
+          defaultNotificationLevel: communityChannel.defaultNotificationLevel,
         })
         .from(communityChannel)
         .where(inArray(communityChannel.id, jsonTextSet(db, uniqueVisibleIds))),
@@ -533,7 +499,7 @@ async function resolveAgentDeliverableChannelsByPolicy(
     const allIds: string[] = [];
     const mentionsIds: string[] = [];
     for (const ch of typeRows) {
-      if (ch.type === "work_thread" || (narrowSet.has(ch.id) && !notifiedChannelIds.has(ch.id))) continue;
+      if (narrowSet.has(ch.id) && !notifiedChannelIds.has(ch.id)) continue;
       const level = resolveEffectiveNotificationLevel(settings, ch);
       if (level === "all") allIds.push(ch.id);
       else if (level === "mentions") mentionsIds.push(ch.id);
@@ -736,6 +702,7 @@ export async function hasDeliverableUnreadForAgentScope(
         type: communityChannel.type,
         serverId: communityChannel.serverId,
         parentChannelId: communityChannel.parentChannelId,
+        defaultNotificationLevel: communityChannel.defaultNotificationLevel,
       })
       .from(communityChannel)
       .where(eq(communityChannel.id, channelId))
@@ -871,6 +838,7 @@ export async function getInboxSnapshotForAgent(
         firstPendingSeq: pending.firstPendingSeq,
         latestSeq: pending.latestSeq,
         mentionCount: pending.mentionCount,
+        latestEmbeds: communityMessage.embeds,
         sender: {
           id: user.id,
           name: user.name,
@@ -897,7 +865,10 @@ export async function getInboxSnapshotForAgent(
     pendingCount: r.pendingCount,
     firstPendingSeq: r.firstPendingSeq,
     latestSeq: r.latestSeq,
-    latestSender: r.sender?.id ? `@${formatHandle(r.sender.name, r.sender.discriminator)}` : "Deleted user",
+    latestSender: formatAgentSender(
+      r.sender?.id ? { name: r.sender.name, discriminator: r.sender.discriminator } : undefined,
+      parseRawEmbedsArray(r.latestEmbeds),
+    ),
     hasMention: r.mentionCount > 0,
   }));
 }

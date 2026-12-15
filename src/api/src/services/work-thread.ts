@@ -76,11 +76,13 @@ export function scheduleWorkSessionClose(
   executionCtx: ApiExecutionContextLike | undefined,
   machineId: string | null | undefined,
   channelId: string,
+  opts?: { cleanupScratch?: boolean },
 ): void {
   if (!machineId) return
   const task = dispatchWorkCommand(env, machineId, {
     type: "work:session_close",
     channelId,
+    ...(opts?.cleanupScratch ? { cleanupScratch: true } : {}),
   }).catch(() => undefined)
   if (executionCtx) {
     try {

@@ -7,15 +7,21 @@ import {
   WORK_TURN_NONCE_PREFIX,
   WS_EVENTS,
   type WorkAttachmentRef,
+  type WorkTurnSender,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
-import { scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
+import { cleanupOrEnqueueCommunityMedia } from "../../services/media-cleanup"
 import { generateApiId } from "../../services/member-dto"
 import { createCommunityMessage, getCommunityMessageReplay } from "../../services/message-create"
+import {
+  broadcastWorkThreadUpdated,
+  formatWorkActorHandle,
+  toWorkAttachmentRefs,
+} from "../../services/message-send-bot-helpers"
 import { dispatchWorkCommand } from "../../services/work-thread"
 import type { AppEnv } from "../../types"
 import { makeDispatchDeps, makeFanoutDeps, parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
@@ -86,25 +92,13 @@ async function clearFailedWorkTurnMessagesAfterRetry(
       })
       if (!del.deleted) continue
       clearedMessageIds.push(failedMsg.id)
-      if (del.orphanedR2Keys.length > 0 && c.env.COMMUNITY_MEDIA) {
-        const executionContext = tryGetExecutionCtx(c)
-        if (executionContext) {
-          scheduleCommunityMediaCleanup(c.env.COMMUNITY_MEDIA, executionContext, {
-            db,
-            keys: del.orphanedR2Keys,
-            warning: {
-              event: "work_retry_media_cleanup_failed",
-              fields: { messageId: failedMsg.id, channelId: params.channelId },
-            },
-          })
-        } else {
-          await queries.reliability
-            .enqueuePendingMediaCleanupKeys(db, del.orphanedR2Keys, {
-              lastError: "context_unavailable",
-            })
-            .catch(() => undefined)
-        }
-      }
+      await cleanupOrEnqueueCommunityMedia(db, c.env.COMMUNITY_MEDIA, tryGetExecutionCtx(c), {
+        keys: del.orphanedR2Keys,
+        warning: {
+          event: "work_retry_media_cleanup_failed",
+          fields: { messageId: failedMsg.id, channelId: params.channelId },
+        },
+      })
       await broadcastToUserSafe(fanoutDeps, params.userId, {
         type: WS_EVENTS.MESSAGE_DELETE,
         channelId: params.channelId,
@@ -149,6 +143,37 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
     const dispatchDeps = makeDispatchDeps(c, db)
     let thread = await queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId)
     if (!thread) return c.json({ error: "work thread not found" }, 404)
+
+    const mode = parsed.data.mode ?? "send"
+    const prepareOwnerBotMentionEnrollment = async () => {
+      if (retryMessageId || !parsed.data.content.includes("@") || !queries.communityWorkThread?.resolveActiveOwnerBotMentionsForWorkThread) {
+        return { explicitMentionedUserIds: [] as string[] }
+      }
+      const { mentionedBotUserIds } = await queries.communityWorkThread.resolveActiveOwnerBotMentionsForWorkThread(db, {
+        ownerUserId: userId,
+        content: parsed.data.content,
+        authorId: userId,
+      })
+      if (mentionedBotUserIds.length === 0) return { explicitMentionedUserIds: [] as string[] }
+      return {
+        explicitMentionedUserIds: mentionedBotUserIds,
+        extraStatementsForMessage: () =>
+          queries.communityWorkThread.buildEnrollOwnerBotStatements(db, {
+            channelId,
+            ownerUserId: userId,
+            botUserIds: mentionedBotUserIds,
+          }),
+      }
+    }
+    const resolveOwnerSenderContext = async (): Promise<{ ownerSender?: WorkTurnSender; ownerHandle?: string }> => {
+      const ownerSelf = queries.user?.getUserSelf ? await queries.user.getUserSelf(db, userId).catch(() => null) : null
+      const ownerHandle = formatWorkActorHandle(ownerSelf)
+      const ownerSender: WorkTurnSender | undefined = ownerHandle
+        ? { role: "owner", handle: ownerHandle, ...(ownerSelf?.name ? { displayName: ownerSelf.name } : {}) }
+        : undefined
+      return { ownerSender, ownerHandle }
+    }
+
     if (!thread.machineId) return c.json({ error: "Work thread has no bound machine" }, 409)
     let machineId: string = thread.machineId
 
@@ -166,7 +191,6 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       return c.json({ error: "Cannot change agent after a thread has started" }, 400)
     }
 
-    const mode = parsed.data.mode ?? "send"
     let isBusy =
       (thread.status === "running" || thread.status === "waiting_input")
       && Boolean(thread.activeTurnId)
@@ -254,6 +278,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         return c.json({ error: "Target machine is offline" }, 409)
       }
       const steerId = parsed.data.steerId ?? generateApiId()
+      const mentionEnrollment = await prepareOwnerBotMentionEnrollment()
       const created = await createCommunityMessage(dispatchDeps, {
         authorId: userId,
         authorKind: "human",
@@ -262,14 +287,10 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         source: "web",
         attachmentIds: parsed.data.attachments,
         clientNonce: parsed.data.clientNonce,
+        ...mentionEnrollment,
       })
       if (!created.ok) return c.json({ error: created.error }, created.status)
-      const steerAttachments: WorkAttachmentRef[] = (created.attachments ?? []).map((att) => ({
-        id: att.id,
-        filename: att.filename,
-        contentType: att.contentType ?? "application/octet-stream",
-        size: att.size ?? 0,
-      }))
+      const steerAttachments = toWorkAttachmentRefs(created.attachments)
       if (!created.deduped && !isVerifiedLocalDispatch && thread.activeTurnId) {
         const dispatched = await dispatchWorkCommand(c.env, machine.id, {
           type: "work:steer",
@@ -340,7 +361,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
 
     if (
       (replay && (thread.status !== "failed" || isVerifiedLocalDispatch))
-      || (isVerifiedLocalDispatch && priorTurnReplay)
+      || (isVerifiedLocalDispatch && (priorTurnReplay || (Boolean(parsed.data.turnId) && thread.lastSettledTurnId === parsed.data.turnId)))
     ) {
       const replayTurnId = isVerifiedLocalDispatch
         ? (parsed.data.turnId ?? thread.activeTurnId)
@@ -428,6 +449,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       const turnId = parsed.data.turnId!
       let msgResult: ResolvedWorkUserMessage | null = retryMsgResult ?? replay
       if (!msgResult) {
+        const mentionEnrollment = await prepareOwnerBotMentionEnrollment()
         const created = await createCommunityMessage(dispatchDeps, {
           authorId: userId,
           authorKind: "human",
@@ -439,6 +461,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           source: "web",
           attachmentIds: parsed.data.attachments,
           clientNonce: effectiveClientNonce,
+          ...mentionEnrollment,
         })
         if (!created.ok) return c.json({ error: created.error }, created.status)
         msgResult = created
@@ -466,7 +489,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           }),
           queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId),
         ])
-        if (completedTurn || (msgResult.deduped && refreshed?.activeTurnId === turnId)) {
+        if (completedTurn || refreshed?.lastSettledTurnId === turnId || (msgResult.deduped && refreshed?.activeTurnId === turnId)) {
           const clearedMessageIds = retryMessageId
             ? await clearFailedWorkTurnMessagesAfterRetry(c, db, fanoutDeps, {
                 channelId,
@@ -521,6 +544,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         }
       }
 
+      const { ownerSender, ownerHandle } = await resolveOwnerSenderContext()
       await Promise.all([
         broadcastToUserSafe(fanoutDeps, userId, {
           type: WS_EVENTS.WORK_THREAD_UPDATED,
@@ -538,6 +562,8 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           externalSessionId: updated.externalSessionId,
           prompt: msgResult.row.content,
           skipDaemonForward: true,
+          ...(ownerSender ? { sender: ownerSender } : {}),
+          ...(ownerHandle ? { ownerHandle } : {}),
         }),
       ])
       const clearedMessageIds = retryMessageId
@@ -610,6 +636,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
     let msgResult: ResolvedWorkUserMessage | null = retryMsgResult ?? replay
     if (!msgResult) {
       try {
+        const mentionEnrollment = await prepareOwnerBotMentionEnrollment()
         const created = await createCommunityMessage(dispatchDeps, {
           authorId: userId,
           authorKind: "human",
@@ -621,6 +648,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           source: "web",
           attachmentIds: parsed.data.attachments,
           clientNonce: parsed.data.clientNonce,
+          ...mentionEnrollment,
         })
         if (!created.ok) {
           await rollbackClaim()
@@ -672,19 +700,11 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       }
     }
 
-    const attachments: WorkAttachmentRef[] = (msgResult.attachments ?? []).map((att) => ({
-      id: att.id,
-      filename: att.filename,
-      contentType: att.contentType ?? "application/octet-stream",
-      size: att.size ?? 0,
-    }))
+    const attachments = toWorkAttachmentRefs(msgResult.attachments)
+    const { ownerSender, ownerHandle } = await resolveOwnerSenderContext()
 
     const [, dispatched] = await Promise.all([
-      broadcastToUserSafe(fanoutDeps, userId, {
-        type: WS_EVENTS.WORK_THREAD_UPDATED,
-        channelId,
-        thread: queries.communityWorkThread.toWorkThreadSummary(updated),
-      }),
+      broadcastWorkThreadUpdated(fanoutDeps, userId, channelId, updated),
       dispatchWorkCommand(c.env, machine.id, {
         type: "work:send",
         channelId,
@@ -696,6 +716,8 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         externalSessionId: updated.externalSessionId,
         prompt: msgResult.row.content,
         ...(attachments.length > 0 ? { attachments } : {}),
+        ...(ownerSender ? { sender: ownerSender } : {}),
+        ...(ownerHandle ? { ownerHandle } : {}),
       }),
     ])
 
@@ -719,13 +741,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
               error: dispatched.ok ? "Target machine is offline" : dispatched.error,
             }),
       })
-      if (failed) {
-        await broadcastToUserSafe(fanoutDeps, userId, {
-          type: WS_EVENTS.WORK_THREAD_UPDATED,
-          channelId,
-          thread: queries.communityWorkThread.toWorkThreadSummary(failed),
-        })
-      }
+      if (failed) await broadcastWorkThreadUpdated(fanoutDeps, userId, channelId, failed)
       return Response.json(
         { error: dispatched.ok ? "Target machine is offline" : dispatched.error },
         { status: dispatched.ok ? 409 : dispatched.status },

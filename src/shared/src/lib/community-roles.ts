@@ -110,11 +110,11 @@ export function isMessageBearingSurface(t: string | null | undefined): boolean {
 // DM visibility uses relation='access' with no server walk or parent inheritance.
 // Access-miss status belongs to the caller's surface; visibility only selects the resolver.
 // get-or-create returns one existing winner; reject-on-collision creates no row and returns 409.
-export type AddressingTrait = "by-server-name" | "by-root-seq" | "by-peer-identity" | "by-group-id" | "unaddressable"
+export type AddressingTrait = "by-server-name" | "by-root-seq" | "by-peer-identity" | "by-group-id" | "by-work-id"
 
-export type VisibilityTrait = "own-roster" | "inherit-parent" | "dm-participant" | "group-member" | "owner-only"
+export type VisibilityTrait = "own-roster" | "inherit-parent" | "dm-participant" | "group-member"
 
-export type ReachTrait = "server-or-roster" | "participant-set" | "dm-pair" | "group-roster" | "owner-only"
+export type ReachTrait = "server-or-roster" | "participant-set" | "dm-pair" | "group-roster"
 
 export type CreationTrait = "get-or-create" | "reject-on-collision"
 export type MessagePropertyType = "tag" | "emoji" | "mark"
@@ -133,7 +133,7 @@ export const CHANNEL_TRAITS: Record<StoredChannelType, ChannelTraits> = {
   thread: { addressing: "by-root-seq", visibility: "inherit-parent", reach: "participant-set", creation: "get-or-create", messageProperties: ["emoji", "mark"] },
   dm: { addressing: "by-peer-identity", visibility: "dm-participant", reach: "dm-pair", creation: "get-or-create", messageProperties: ["emoji", "mark"] },
   group_dm: { addressing: "by-group-id", visibility: "group-member", reach: "group-roster", creation: "reject-on-collision", messageProperties: ["emoji", "mark"] },
-  work_thread: { addressing: "unaddressable", visibility: "owner-only", reach: "owner-only", creation: "reject-on-collision", messageProperties: [] },
+  work_thread: { addressing: "by-work-id", visibility: "group-member", reach: "group-roster", creation: "reject-on-collision", messageProperties: ["emoji", "mark"] },
 }
 
 export function messagePropertyCapabilities(t: StoredChannelType): readonly MessagePropertyType[] {
@@ -169,10 +169,6 @@ export function visibilityIsDmParticipant(t: string | null | undefined): boolean
 
 export function visibilityIsGroupMember(t: string | null | undefined): boolean {
   return isStoredChannelType(t) && channelVisibility(t) === "group-member"
-}
-
-export function visibilityIsOwnerOnly(t: string | null | undefined): boolean {
-  return isStoredChannelType(t) && channelVisibility(t) === "owner-only"
 }
 
 export function channelCreation(t: StoredChannelType): CreationTrait {

@@ -107,6 +107,26 @@ export async function buildGroupDmChannelGroups(
   return [{ category: null, channels }]
 }
 
+export async function buildWorkThreadChannelGroups(
+  db: Database,
+  memberUserId: string,
+  includeResourceIds = false,
+): Promise<CommunityCliChannelGroup[]> {
+  const threads = await withD1Retry(
+    () => queries.communityWorkThread.listAccessibleWorkThreadsForUser(db, memberUserId),
+    SERVERS_CHANNELS_RETRY_OPTS,
+  )
+  if (threads.length === 0) return []
+  const channels: ChannelListItem[] = threads.map((thread) => ({
+    ...(includeResourceIds ? { id: thread.channelId } : {}),
+    ref: formatCanonicalRef({ type: "work_thread", workThreadId: thread.channelId })!,
+    name: thread.title.trim() || thread.channelId,
+    type: "work_thread",
+    visibility: "private",
+  }))
+  return [{ category: null, channels }]
+}
+
 export interface ApiBotChannelsSummary {
   groups: CommunityCliChannelGroup[]
   servers: Array<{

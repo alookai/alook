@@ -1,12 +1,12 @@
 "use client"
 
-import { memo, useMemo, useState } from "react"
+import { memo, useMemo, useState, type ReactNode } from "react"
 import {
   isPresenceOnline,
   type WorkSessionUsage,
   type WorkThreadSummary,
 } from "@alook/shared"
-import { ChevronDown, Square, WifiOff } from "@/components/icons/lucide"
+import { ChevronDown, WifiOff } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -42,8 +42,6 @@ import { cn } from "@/lib/utils"
 import { readCachedWorkRuntimeModel } from "./work-draft-store"
 import { formatWorkSessionPhase, formatWorkUsageSummary } from "./work-running-bars"
 
-export type WorkActiveSendMode = "steer" | "queue"
-
 const DEFAULT_OPTION_VALUE = "__default__"
 const USAGE_VISIBLE_THRESHOLD_PERCENT = 60
 const USAGE_CRITICAL_THRESHOLD_PERCENT = 95
@@ -52,28 +50,22 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   thread,
   machines,
   canChangeAgent = false,
-  stopping = false,
   open: controlledOpen,
   onOpenChange: onControlledOpenChange,
-  activeSendMode = "steer",
   sessionPhase,
   usage,
-  onChangeSendMode,
+  trailing,
   onUpdateThread,
-  onStop,
 }: {
   thread: WorkThreadSummary
   machines: readonly MachineSummary[]
   canChangeAgent?: boolean
-  stopping?: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
-  activeSendMode?: WorkActiveSendMode
   sessionPhase?: WorkLiveTurnPhase
   usage?: WorkSessionUsage | null
-  onChangeSendMode?: (mode: WorkActiveSendMode) => void
+  trailing?: ReactNode
   onUpdateThread: (patch: { runtime?: string; model?: string | null; effort?: string | null }) => void
-  onStop: () => void
 }) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const configOpen = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen
@@ -83,7 +75,6 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   }
   const [agentSubOpen, setAgentSubOpen] = useState(false)
   const isActive = isWorkThreadActiveStatus(thread.status)
-  const isWaitingInput = thread.status === "waiting_input"
   if (isActive && uncontrolledOpen) {
     setUncontrolledOpen(false)
   }
@@ -145,16 +136,15 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
     && usageSummary?.contextPercent !== undefined
     && usageSummary.contextPercent >= USAGE_CRITICAL_THRESHOLD_PERCENT,
   )
-  const effectiveSendMode: WorkActiveSendMode = machineOnline ? activeSendMode : "queue"
   const resolvedRuntimes = runtimeOptions.length > 0 ? runtimeOptions : [{ id: thread.runtime, unhealthy: false }]
   const compactAgentLabel = compactRuntimeLabel(thread.runtime)
 
   return (
     <div
       data-slot="work-thread-runtime-bar"
-      className="ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pt-1 pb-1.5 sm:flex-nowrap"
+      className="ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex flex-wrap-reverse items-center justify-between gap-x-2 gap-y-1.5 pt-1 pb-1.5"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <div className="flex min-w-0 items-center gap-1.5">
         <DropdownMenu
           open={!isActive && configOpen}
           onOpenChange={(open) => {
@@ -171,19 +161,16 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                 size="sm"
                 disabled={isActive}
                 data-testid="work-runtime-trigger"
-                className={cn(
-                  "h-8 min-h-8 min-w-0 gap-1.5 rounded-lg px-2 text-xs font-medium text-foreground/90 hover:bg-accent/70 hover:text-foreground disabled:opacity-60 sm:h-7 sm:min-h-0",
-                  isActive ? "max-w-32 sm:max-w-none" : "max-w-full sm:max-w-none",
-                )}
+                className="h-8 min-h-8 max-w-full min-w-0 gap-1.5 rounded-lg px-2 text-xs font-medium text-foreground/90 hover:bg-accent/70 hover:text-foreground disabled:opacity-60 sm:h-7 sm:min-h-0 sm:max-w-none"
               />
             }
           >
             <ProviderLogo provider={thread.runtime} className="size-3.5 shrink-0" />
             <span className="truncate">{compactAgentLabel}</span>
-            <span aria-hidden="true" className={cn("text-muted-foreground/45", isActive && "hidden sm:inline")}>·</span>
+            <span aria-hidden="true" className="text-muted-foreground/45">·</span>
             <span
               title={isStaleModel ? (thread.model ?? undefined) : undefined}
-              className={cn("max-w-36 truncate text-xs text-muted-foreground sm:max-w-48", isActive && "hidden sm:inline")}
+              className="max-w-36 truncate text-xs text-muted-foreground sm:max-w-48"
             >
               {shortModelLabel}
             </span>
@@ -395,9 +382,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
             <span>{formatWorkSessionPhase(effectivePhase, thread.status)}</span>
           </span>
         )}
-      </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
         {showUsage && usageSummary && (
           <Tooltip>
             <TooltipTrigger
@@ -438,81 +423,9 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
             </TooltipContent>
           </Tooltip>
         )}
-
-        {isActive && (
-          <>
-            {onChangeSendMode && !isWaitingInput && (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      aria-label="Active turn send mode"
-                      data-testid="work-send-mode-select"
-                      className="h-8 min-h-8 shrink-0 gap-1 px-2.5 text-xs font-medium sm:h-7 sm:min-h-0"
-                    />
-                  }
-                >
-                  <span>{effectiveSendMode === "steer" ? "Steer" : "Queue"}</span>
-                  <ChevronDown className="size-3 text-muted-foreground" aria-hidden="true" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" side="top" sideOffset={6} className="w-56">
-                  <DropdownMenuRadioGroup
-                    value={effectiveSendMode}
-                    onValueChange={(next) => {
-                      if (next === "steer" || next === "queue") onChangeSendMode(next)
-                    }}
-                  >
-                    <DropdownMenuRadioItem
-                      value="steer"
-                      closeOnClick
-                      disabled={!machineOnline}
-                      data-testid="work-send-mode-steer"
-                      className="flex-col items-start gap-0.5 py-2"
-                    >
-                      <span className="text-sm font-medium">Steer</span>
-                      <span className="text-xs text-muted-foreground">
-                        {machineOnline ? "Redirect active turn" : "Machine offline — prompts queue"}
-                      </span>
-                    </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem
-                      value="queue"
-                      closeOnClick
-                      data-testid="work-send-mode-queue"
-                      className="flex-col items-start gap-0.5 py-2"
-                    >
-                      <span className="text-sm font-medium">Queue</span>
-                      <span className="text-xs text-muted-foreground">Send after current turn</span>
-                    </DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={stopping}
-                    title="Stop (Esc)"
-                    data-testid="work-thread-stop-button"
-                    className="h-8 min-h-8 shrink-0 gap-1.5 border border-destructive/25 px-2.5 text-xs font-medium text-destructive hover:bg-destructive/10 hover:text-destructive sm:h-7 sm:min-h-0"
-                    onClick={onStop}
-                  />
-                }
-              >
-                <Square className="size-2.5 fill-current" />
-                <span>{stopping ? "Stopping…" : "Stop"}</span>
-              </TooltipTrigger>
-              <TooltipContent>Stop (Esc)</TooltipContent>
-            </Tooltip>
-          </>
-        )}
       </div>
+
+      {trailing}
     </div>
   )
 })

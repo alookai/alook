@@ -341,9 +341,9 @@ export function registerCommunityCommands(program: Command): void {
   silentCommand(
     channel,
     "list",
-    "list visible channels in one server (marked `text` or `forum`) or pass `--server .group` to list temporary group chats (`group_dm`)",
+    "list visible channels in one server (marked `text` or `forum`), pass `--server .group` for temporary group chats (`group_dm`), or pass `--server .work` for joined Workbench threads (`work_thread`)",
   )
-    .option("--server <handle>", "server name#discriminator handle (from `server list`) or `.group` for temporary group chats")
+    .option("--server <handle>", "server name#discriminator handle (from `server list`), `.group` for temporary group chats, or `.work` for joined Workbench threads")
     .addHelpText(
       "after",
       [
@@ -351,6 +351,7 @@ export function registerCommunityCommands(program: Command): void {
         "Examples:",
         '  alook channel list --server "demo#1234"',
         "  alook channel list --server .group",
+        "  alook channel list --server .work",
       ].join("\n"),
     )
     .action(jsonAction(cmdChannelList));

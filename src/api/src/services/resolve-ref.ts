@@ -1,4 +1,4 @@
-import { communityChannelResourceFromStorage, DM_SERVER, formatCanonicalRef, formatHandle, FORUM_ARCHIVE_TAG, GROUP_DM_ID_RE, GROUP_SERVER, isGroupDm, parseNameAndTag, parseRef, type CommunityChannelResource } from "@alook/shared"
+import { communityChannelResourceFromStorage, DM_SERVER, formatCanonicalRef, formatHandle, FORUM_ARCHIVE_TAG, GROUP_DM_ID_RE, GROUP_SERVER, isGroupDm, parseNameAndTag, parseRef, WORK_SERVER, type CommunityChannelResource } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { requireMessageBearingSurface } from "./channel-write-guard"
 import { createThreadForUser } from "./create-channels"
@@ -21,6 +21,19 @@ export interface ApiResolveTargetOpts {
   createThreadIfMissing?: boolean
   callerKind?: "human" | "bot"
   fanoutDeps?: ApiFanoutDeps
+}
+
+async function hasWorkThreadActorAccess(
+  db: Database,
+  userId: string,
+  ownerUserId: string | null,
+  route: string,
+): Promise<boolean> {
+  if (!ownerUserId || userId === ownerUserId) return true
+  return withD1Retry(
+    () => queries.communityWorkThread.isActiveOwnerBot(db, userId, ownerUserId),
+    { route },
+  )
 }
 
 export function resolveTargetErrorResponse(
@@ -168,6 +181,38 @@ export async function resolveTargetForMember(
       return { error: status, message: threadResult.error }
     }
     return { kind: "channel", channelId: threadResult.value.id }
+  }
+
+  if (parsed.server === WORK_SERVER) {
+    if (parsed.threadRootSeq !== undefined) {
+      return { error: 404, message: "work thread sub-threads are not supported" }
+    }
+    const canSingleSql =
+      typeof (db as unknown as { select?: unknown })?.select === "function"
+      && typeof queries.communityRefResolve?.resolveGroupRefTargetForMember === "function"
+    let channelId: string
+    let ownerUserId: string | null
+    if (canSingleSql) {
+      const resolved = await withD1Retry(
+        () => queries.communityRefResolve.resolveGroupRefTargetForMember(db, userId, { groupId: parsed.channel, channelType: "work_thread" }),
+        { route: "community/resolve-ref:work-single" },
+      )
+      if (resolved.kind !== "channel") return { error: 404, message: "work thread not found" }
+      channelId = resolved.channelId
+      ownerUserId = resolved.creatorId ?? null
+    } else {
+      const workThread = await withD1Retry(() => queries.communityWorkThread.getWorkThreadByChannelId(db, parsed.channel), { route: "community/resolve-ref:work-thread" })
+      if (!workThread || !(await withD1Retry(() => queries.communityChannel.isChannelMember(db, workThread.channelId, userId, "access"), { route: "community/resolve-ref:work-member" }))) {
+        return { error: 404, message: "work thread not found" }
+      }
+      channelId = workThread.channelId
+      ownerUserId = workThread.ownerUserId
+    }
+    if (!(await hasWorkThreadActorAccess(db, userId, ownerUserId, "community/resolve-ref:work-bot-owner"))) {
+      return { error: 404, message: "work thread not found" }
+    }
+    const canonicalRef = formatCanonicalRef({ type: "work_thread", workThreadId: channelId }) ?? undefined
+    return { kind: "channel", channelId, ...(canonicalRef ? { canonicalRef } : {}) }
   }
 
   const canSingleSql =
@@ -475,6 +520,18 @@ export async function resolveMessageTarget(
   }
 
   if (access.value.surface === "work_thread") {
+    if (callerKind === "bot") {
+      const workThread = await withD1Retry(
+        () => queries.communityWorkThread.getWorkThreadByChannelId(db, channelId),
+        { route: "community/resolve-ref:work-target-meta" },
+      )
+      if (
+        !workThread
+        || !(await hasWorkThreadActorAccess(db, userId, workThread.ownerUserId, "community/resolve-ref:work-target-bot-owner"))
+      ) {
+        return { ok: false, status: 404, error: "work thread not found" }
+      }
+    }
     return {
       ok: true,
       value: {

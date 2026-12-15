@@ -61,8 +61,7 @@ import { useBotPrivateEvents } from "@/hooks/community/use-bot-audit-log"
 import { useMessageUnreadCount } from "@/hooks/community/use-message-unread-count"
 import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
 import { useConversationActivity } from "@/contexts/view-activity"
-import { useChannelRefDirectory } from "@/hooks/community/use-channel-ref-directory"
-import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
+import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
 import { orderMembersByRecentSpeakers } from "@/lib/community/messages/mention-extension"
 import {
   useAddReactionApi,
@@ -289,39 +288,11 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   // DM composer has no "current server" — flatten every member server's
   // channels into one cross-server candidate list so a `/`-ref can be
   // dropped into a DM (see plan community-channel-ref.md §6).
-  const [channelRefDirectoryEnabled, setChannelRefDirectoryEnabled] = useAtom(useCreateAtom(false))
   const {
-    directory: channelRefDirectory,
-    isResolved: channelRefDirectoryResolved,
-    isLoading: channelRefDirectoryLoading,
-    isError: channelRefDirectoryError,
-    refetch: refetchChannelRefDirectory,
-  } = useChannelRefDirectory(channelRefDirectoryEnabled)
-  const channelRefCandidates = useMemo(
-    () =>
-      channelRefDirectory.flatMap((s) =>
-        s.channels.map((ch) => toChannelRefCandidate(s, ch)),
-      ),
-    [channelRefDirectory],
-  )
-  const channelRefCandidateSource = useMemo(() => ({
-    loading: !channelRefDirectoryResolved && (
-      !channelRefDirectoryEnabled || channelRefDirectoryLoading
-    ),
-    failed: channelRefDirectoryError,
-  }), [
-    channelRefDirectoryEnabled,
-    channelRefDirectoryError,
-    channelRefDirectoryLoading,
-    channelRefDirectoryResolved,
-  ])
-  const handleChannelRefIntent = useCallback(() => {
-    if (!channelRefDirectoryEnabled) {
-      setChannelRefDirectoryEnabled(true)
-      return
-    }
-    if (channelRefDirectoryError) void refetchChannelRefDirectory()
-  }, [channelRefDirectoryEnabled, channelRefDirectoryError, refetchChannelRefDirectory, setChannelRefDirectoryEnabled])
+    channelRefCandidates,
+    channelRefCandidateSource,
+    onChannelRefIntent: handleChannelRefIntent,
+  } = useCrossServerChannelRefCandidates()
   const newDividerBefore = newBoundary?.target?.id
 
   // Scroll root of the message list — needed so `useTimelineReadObserver`'s

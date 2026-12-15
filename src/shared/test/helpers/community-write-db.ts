@@ -15,6 +15,7 @@ export function communityWriteDb() {
       deletedAt TEXT
     );
     INSERT INTO user (id) VALUES ('author'), ('peer');
+    CREATE TABLE community_bot_binding (user_id TEXT PRIMARY KEY REFERENCES user(id), is_active INTEGER NOT NULL DEFAULT 1);
     CREATE TABLE community_channel (
       id TEXT PRIMARY KEY, server_id TEXT, category_id TEXT, name TEXT,
       type TEXT NOT NULL DEFAULT 'text', topic TEXT DEFAULT '', position INTEGER DEFAULT 0,

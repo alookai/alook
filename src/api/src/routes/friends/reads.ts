@@ -1,7 +1,7 @@
 import { BUSINESS_SCHEMA_VERSION, CommunityAcceptedFriendsReadSchema, CommunityBlockedFriendsReadSchema, CommunityPendingFriendsReadSchema, PRESENCE_MEMBER_CAP, type CommunityAcceptedFriendsRead, type CommunityBlockedFriendsRead, type CommunityPendingFriendsRead } from "@alook/shared"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
-import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
 import { getDb } from "../../services/db"
 import { requireServerMember } from "../../services/permissions"
@@ -14,12 +14,12 @@ import type { AppEnv } from "../../types"
 import { rejectBotResponse } from "../route-helpers"
 
 export const friendsReadRoutes = new Hono<AppEnv>()
-  .get("/accepted", requireCommunityActor(), async (c) => {
+  .get("/accepted", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const db = getDb(c.env.DB)
     const actor = c.get("actor")!
     const userId = actor.userId
 
-    if (actor.kind === "bot") {
+    if (isAgentActor(actor)) {
       const buckets = await withD1Retry(
         () => queries.communityFriendship.listAgentFriends(db, userId),
         { route: "community/friends/accepted:bot" },
@@ -102,12 +102,12 @@ export const friendsReadRoutes = new Hono<AppEnv>()
     )
     return c.json(value, 200)
   })
-  .get("/pending", requireCommunityActor(), async (c) => {
+  .get("/pending", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const db = getDb(c.env.DB)
     const actor = c.get("actor")!
     const userId = actor.userId
 
-    if (actor.kind === "bot") {
+    if (isAgentActor(actor)) {
       const buckets = await withD1Retry(
         () => queries.communityFriendship.listAgentFriends(db, userId),
         { route: "community/friends/pending:bot" },

@@ -70,6 +70,7 @@ export function executeLocalWorkSend(
       startedAt: new Date(host.now()).toISOString(),
     },
   );
+  const ownerHandle = req.ownerHandle?.trim() || undefined;
   host.startLocalSend({
     type: "work:send",
     channelId: req.channelId,
@@ -81,6 +82,8 @@ export function executeLocalWorkSend(
     externalSessionId: req.externalSessionId ?? null,
     prompt: req.prompt,
     ...(req.attachments?.length ? { attachments: req.attachments } : {}),
+    ...(ownerHandle ? { ownerHandle } : {}),
+    sender: req.sender ?? { role: "owner", handle: ownerHandle ?? "" },
   });
   return { ok: true, turnId: req.turnId };
 }

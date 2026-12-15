@@ -75,7 +75,14 @@ vi.mock("@/hooks/community/use-channel-following-bots", async (importOriginal) =
   useChannelFollowingBots: () => ({ bots: [], runningCount: 0, isPending: false, isError: false, data: { bots: [] }, refetch: vi.fn() }),
 }))
 vi.mock("@/hooks/community/use-dm-watermark", () => ({ useDmWatermark: vi.fn() }))
-vi.mock("@/hooks/community/use-channel-ref-directory", () => ({ useChannelRefDirectory: () => ({ directory: [], isResolved: true }) }))
+vi.mock("@/hooks/community/use-channel-ref-directory", () => ({
+  useChannelRefDirectory: () => ({ directory: [], isResolved: true }),
+  useCrossServerChannelRefCandidates: () => ({
+    channelRefCandidates: [],
+    channelRefCandidateSource: { loading: false, failed: false },
+    onChannelRefIntent: vi.fn(),
+  }),
+}))
 vi.mock("@/hooks/community/use-native-system-notifications", () => ({ useNativeSystemNotificationConversationDismissal: vi.fn() }))
 vi.mock("./use-dm-seq-context", () => ({ useDmSeqContext: vi.fn() }))
 vi.mock("@/lib/community/navigation/last-community-route", () => ({ commitCommunityChannelRoute: vi.fn() }))

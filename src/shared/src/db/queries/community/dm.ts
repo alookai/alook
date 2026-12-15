@@ -2,6 +2,7 @@ import { eq, and, asc, desc, exists, getTableColumns, inArray, isNull, ne, notEx
 import { nanoid } from "nanoid";
 import { alias } from "drizzle-orm/sqlite-core";
 import { communityChannel, communityChannelMember, communityFriendship, communityUserProfile } from "../../community-schema";
+import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
 import { PARTICIPANT_SOURCE } from "../../../constants/community";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
@@ -139,6 +140,7 @@ async function listReadableHomeAnchorRows(
   db: Database,
   userId: string,
   includeGroupDms: boolean,
+  includeWorkThreads = false,
 ) {
   const peer = alias(communityChannelMember, "readable_dm_peer");
   const friendship = alias(communityFriendship, "readable_dm_block");
@@ -173,7 +175,21 @@ async function listReadableHomeAnchorRows(
         )
     )
   );
-  return db
+  const wtViewer = alias(user, "wt_home_viewer");
+  const wtBinding = alias(communityBotBinding, "wt_home_binding");
+  const workThreadPred = and(
+    eq(communityChannel.type, "work_thread"),
+    or(
+      eq(communityChannel.creatorId, communityChannelMember.userId),
+      and(
+        sql`+${wtViewer.isBot} = 1`,
+        eq(wtViewer.ownerUserId, communityChannel.creatorId),
+        isNull(wtViewer.deletedAt),
+        eq(wtBinding.isActive, true),
+      ),
+    ),
+  );
+  const baseQuery = db
     .select({
       channelId: communityChannelMember.channelId,
       name: communityChannel.name,
@@ -183,14 +199,30 @@ async function listReadableHomeAnchorRows(
     .innerJoin(
       communityChannel,
       eq(communityChannel.id, communityChannelMember.channelId)
-    )
+    );
+  const joinedQuery = includeWorkThreads
+    ? baseQuery
+        .leftJoin(
+          wtViewer,
+          and(eq(communityChannel.type, "work_thread"), eq(wtViewer.id, communityChannelMember.userId)),
+        )
+        .leftJoin(
+          wtBinding,
+          and(eq(communityChannel.type, "work_thread"), eq(wtBinding.userId, wtViewer.id)),
+        )
+    : baseQuery;
+  return joinedQuery
     .where(
       and(
         eq(communityChannelMember.userId, userId),
         eq(communityChannelMember.relation, "access"),
-        includeGroupDms
-          ? or(eq(communityChannel.type, "group_dm"), buildDmPredicate())
-          : buildDmPredicate(),
+        includeGroupDms && includeWorkThreads
+          ? or(eq(communityChannel.type, "group_dm"), workThreadPred, buildDmPredicate())
+          : includeGroupDms
+            ? or(eq(communityChannel.type, "group_dm"), buildDmPredicate())
+            : includeWorkThreads
+              ? or(workThreadPred, buildDmPredicate())
+              : buildDmPredicate(),
       )
     );
 }
@@ -199,7 +231,7 @@ export async function listReadableDmAndGroupAnchorChannelsForUser(
   db: Database,
   userId: string,
 ): Promise<ReadableHomeAnchorChannel[]> {
-  const rows = await listReadableHomeAnchorRows(db, userId, true);
+  const rows = await listReadableHomeAnchorRows(db, userId, true, true);
   return rows.map((row) => ({
     id: row.channelId,
     ...(row.name !== undefined ? { name: row.name } : {}),

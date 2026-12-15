@@ -19,6 +19,7 @@ import { useCurrentUser } from "@/contexts/community/current-user"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useMachines } from "@/hooks/community/use-machines"
+import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
 import { useUploadFile } from "@/hooks/community/mutations"
 import {
   pickDefaultWorkRuntime,
@@ -54,12 +55,12 @@ import {
   workDraftComposerKey,
 } from "./work-draft-store"
 import { WorkMachineLabel } from "./work-running-bars"
+import { extractLeafFolder } from "./work-thread-chrome"
 import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
 import { WorkDraftOptimisticStream } from "./work-thread-view-sections"
 
 const EMPTY_COMPOSER_MEMBERS: never[] = []
 const MAX_WORK_ATTACHMENTS = 10
-const ignoreStop = () => {}
 
 type PendingDraftSend = {
   revision: number
@@ -69,14 +70,6 @@ type PendingDraftSend = {
   runtime: string
   model: string | null
   effort: string | null
-}
-
-function extractLeafFolder(cwd: string | null | undefined): string | null {
-  if (!cwd) return null
-  const trimmed = cwd.replace(/\/+$/, "")
-  if (!trimmed) return cwd
-  const parts = trimmed.split("/").filter(Boolean)
-  return parts.at(-1) ?? trimmed
 }
 
 export function WorkDraftThreadView({
@@ -89,6 +82,7 @@ export function WorkDraftThreadView({
   onCreatedThread: (channelId: string) => void
 }) {
   const bp = useBreakpoint()
+  const { channelRefCandidates, channelRefCandidateSource, onChannelRefIntent } = useCrossServerChannelRefCandidates()
   const isMobile = bp === "mobile"
   const currentUser = useCurrentUser()
   const registry = useOptionalCommunityDbRegistry()
@@ -556,9 +550,7 @@ export function WorkDraftThreadView({
             canChangeAgent={!activePendingSend}
             open={runtimePickerOpen}
             onOpenChange={setRuntimePickerOpen}
-            stopping={false}
             onUpdateThread={handleUpdateDraft}
-            onStop={ignoreStop}
           />
           <Composer
             key={draftScopeKey}
@@ -566,6 +558,9 @@ export function WorkDraftThreadView({
             channel={WORK_DRAFT_CHANNEL_ID}
             context="dm"
             members={EMPTY_COMPOSER_MEMBERS}
+            channelRefCandidates={channelRefCandidates}
+            channelRefCandidateSource={channelRefCandidateSource}
+            onChannelRefIntent={onChannelRefIntent}
             sendContract="accepted"
             hideAttach={false}
             autoFocus={bp === "desktop"}

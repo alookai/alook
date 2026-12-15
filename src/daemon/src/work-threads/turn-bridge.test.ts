@@ -195,6 +195,7 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
       { kind: "text", text: "Checking..." },
       { kind: "text", text: "Done!" },
     ]);
+    expect(multiDone.finalText).toBe("Done!");
 
     // Windows backslash path separators normalize to POSIX slashes across platforms.
     expect(extractToolTarget("edit", { file_path: "src\\nested\\app.ts" }, "/repo")).toBe("src/nested/app.ts");
@@ -397,5 +398,41 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
     expect(WorkUplinkFrameSchema.safeParse(done).success).toBe(true);
     expect(done.durationMs).toBe(4_321);
     expect(done.attachmentIds).toEqual(["att_1", "att_2", "att_3", "att_4", "att_5", "att_6", "att_7", "att_8", "att_9", "att_10"]);
+  });
+
+  it("excludes intermediate pre-tool/pre-reasoning narration text from finalText while keeping full blocks intact", () => {
+    const bridge = new TurnStreamBridge({
+      channelId: "ch_trail",
+      turnId: "t_trail",
+      runtime: "claude",
+      emitStream: () => {},
+      flushIntervalMs: 0,
+    });
+    bridge.onMessageDelta("Checking @Maia#6751 before running tool...");
+    bridge.onToolStarted({ callId: "t1", name: "read_file", input: { path: "src/app.ts" } });
+    bridge.onToolFinished({ callId: "t1", name: "read_file", outcome: "success", output: "ok" });
+    bridge.onReasoningDelta("Analyzing result");
+    bridge.onMessageDelta("Final answer.");
+
+    const done = bridge.buildDoneFrame({ status: "completed" });
+    expect(done.finalText).toBe("Final answer.");
+    // Full trace (including pre-tool narration) stays preserved in blocks for Workbench UI.
+    expect(done.blocks.map((b) => b.kind)).toEqual(["text", "tool_call", "reasoning", "text"]);
+    expect(done.blocks[0]).toEqual({ kind: "text", text: "Checking @Maia#6751 before running tool..." });
+
+    // Aborted/errored mid-tool with no trailing text after tool_call -> finalText is "".
+    const abortedBridge = new TurnStreamBridge({
+      channelId: "ch_abort",
+      turnId: "t_abort",
+      runtime: "claude",
+      emitStream: () => {},
+      flushIntervalMs: 0,
+    });
+    abortedBridge.onMessageDelta("Let me check @Maia#6751 first...");
+    abortedBridge.onToolStarted({ callId: "t2", name: "Bash", input: { command: "pnpm test" } });
+    const abortedDone = abortedBridge.buildDoneFrame({ status: "interrupted", error: "Stopped" });
+    expect(abortedDone.finalText).toBe("");
+    expect(abortedDone.blocks).toHaveLength(2);
+    expect(abortedDone.blocks[1]).toMatchObject({ kind: "tool_call", callId: "t2", status: "error" });
   });
 });

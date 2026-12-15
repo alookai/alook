@@ -2,7 +2,7 @@ import { canonicalCommunityUserImage, isStoredChannelType, MAX_MARK_NOTE_BYTES, 
 import { queries, type Database } from "@alook/shared/db"
 import type { Context } from "hono"
 import { Hono } from "hono"
-import { requireCommunityActor } from "../../middleware/auth"
+import { isAgentActor, requireCommunityActor } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { fanOutToChannel, type ApiFanoutDeps } from "../../services/fanout"
 import {
@@ -459,10 +459,11 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
 }
 
 export const messagePropertiesRoutes = new Hono<AppEnv>()
-  .get("/:id/properties", requireCommunityActor(), async (c) => {
+  .get("/:id/properties", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
-    const gate = requireBotActor(actor)
-    if (!gate.ok) return gate.response
+    if (!isAgentActor(actor)) {
+      return c.json({ error: "forbidden: bot-only endpoint" }, 403)
+    }
     if (c.req.param("id") !== "resolve") return c.json({ error: "not found" }, 404)
 
     const url = new URL(c.req.url)
@@ -470,7 +471,7 @@ export const messagePropertiesRoutes = new Hono<AppEnv>()
     const seqRaw = url.searchParams.get("seq")
     const seq = seqRaw !== null && /^[1-9]\d*$/.test(seqRaw) ? Number(seqRaw) : NaN
     const db = getDb(c.env.DB)
-    const target = await resolveTarget(db, gate.bot.userId, { channel: ref, seq })
+    const target = await resolveTarget(db, actor.userId, { channel: ref, seq })
     if (!target.ok) return Response.json({ error: target.error }, { status: target.status })
 
     const capabilities = [...messagePropertyCapabilities(target.channelType)]
@@ -486,7 +487,7 @@ export const messagePropertiesRoutes = new Hono<AppEnv>()
         if (capability === "tag") {
           const result = await listForumTagsForActor(db, {
             messageId: target.messageId,
-            userId: gate.bot.userId,
+            userId: actor.userId,
             prefetched,
           })
           return result.ok
@@ -496,7 +497,7 @@ export const messagePropertiesRoutes = new Hono<AppEnv>()
         if (capability === "emoji") {
           const result = await listReactionsForActor(db, {
             messageId: target.messageId,
-            userId: gate.bot.userId,
+            userId: actor.userId,
             prefetched,
           })
           return result.ok
@@ -504,8 +505,8 @@ export const messagePropertiesRoutes = new Hono<AppEnv>()
             : result
         }
         const [mark, peers] = await Promise.all([
-          queries.communityMessageMark.getMessageMark(db, gate.bot.userId, target.messageId),
-          queries.communityMessageMark.listOtherBotMarks(db, gate.bot.userId, [target.messageId]),
+          queries.communityMessageMark.getMessageMark(db, actor.userId, target.messageId),
+          queries.communityMessageMark.listOtherBotMarks(db, actor.userId, [target.messageId]),
         ])
         return {
           ok: true as const,

@@ -139,10 +139,10 @@ export interface Sender {
 /* Target — path-style, server-scoped addressing                      */
 /* ------------------------------------------------------------------ */
 
-import { DM_SERVER, GROUP_SERVER, LOCAL_SERVER } from "./ref-constants";
+import { DM_SERVER, GROUP_SERVER, LOCAL_SERVER, WORK_SERVER } from "./ref-constants";
 export {
   DM_SERVER, GROUP_SERVER, LOCAL_CLONES_CHANNEL, LOCAL_CLONES_REF,
-  LOCAL_SERVER, RESERVED_SERVER_NAMES, isReservedServerName,
+  LOCAL_SERVER, RESERVED_SERVER_NAMES, WORK_SERVER, isReservedServerName,
 } from "./ref-constants";
 
 /**
@@ -574,7 +574,7 @@ export interface ListChannelsRequest {
 export interface ChannelListItem {
   ref: ChannelRef;
   name: string;
-  type: ChannelType | "group_dm";
+  type: ChannelType | "group_dm" | "work_thread";
   visibility: "public" | "private";
   memberCount?: number;
 }
@@ -1363,7 +1363,7 @@ export function parseRef(ref: ChannelRef): ParsedRef {
   if (parts.length < 2) throw new Error(`ref needs /<server>/<channel>: ${ref}`);
   if (parts.length > 3) throw new Error(`ref has too many segments: ${ref}`);
   const server = parts[0];
-  if (server !== DM_SERVER && server !== GROUP_SERVER && server !== LOCAL_SERVER && !parseNameAndTag(server)) {
+  if (server !== DM_SERVER && server !== GROUP_SERVER && server !== WORK_SERVER && server !== LOCAL_SERVER && !parseNameAndTag(server)) {
     throw new Error(`server ref must use a name#discriminator handle: ${ref}`);
   }
   // Trailing "#N" on the last segment pins a message seq.
@@ -1549,6 +1549,8 @@ export type CanonicalRefScope = {
   peerSegment?: string;
   /** Group DM short channel id (`[0-9a-z]{8}`) — for by-group-id or group thread by-root-seq. */
   groupId?: string;
+  /** Work Thread channel id — for by-work-id (`/.work/<channelId>`). */
+  workThreadId?: string;
   /** Optional message seq inside the scoped conversation. */
   seq?: Seq;
 };
@@ -1581,8 +1583,11 @@ export function formatCanonicalRef(scope: CanonicalRefScope): ChannelRef | null 
       if (scope.groupId === undefined) return null;
       return formatRef({ server: GROUP_SERVER, channel: scope.groupId, ...seqPart });
     }
-    case "unaddressable":
-      return null;
+    case "by-work-id": {
+      // Work Thread: `/.work/<channelId>` or `/.work/<channelId>#<seq>`.
+      if (scope.workThreadId === undefined) return null;
+      return formatRef({ server: WORK_SERVER, channel: scope.workThreadId, ...seqPart });
+    }
     default: {
       // Exhaustiveness: a new AddressingTrait value must add a case above.
       const _never: never = addressing;
@@ -1631,6 +1636,20 @@ export function formatSeq(seq: Seq): string {
 // not a blob's interior. `resolveLaunchFieldsOrDefault` re-parses `config`
 // downstream with its own defaulting, so deep-validating it here would only turn
 // a forward-compatible server field into a hard drop on an older daemon.
+const agentLaunchFields = {
+  agentId: z.string().min(1),
+  config: z.unknown(),
+  launchId: z.string().min(1),
+};
+const botProfileFields = {
+  botId: z.string().min(1),
+  name: z.string().optional(),
+  discriminator: z.string().optional(),
+  description: z.string().optional(),
+  ownerName: z.string().optional(),
+  ownerDiscriminator: z.string().optional(),
+};
+
 export const HostCommandSchema = z.discriminatedUnion("type", [
   RuntimeModelDiscoveryCommandSchema,
   PiiCommandSchema,
@@ -1642,44 +1661,25 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("agent:wake"),
-    agentId: z.string().min(1),
-    config: z.unknown(),
+    ...agentLaunchFields,
     sessionId: z.string().optional(),
-    launchId: z.string().min(1),
     unreadNotice: z.unknown(),
   }),
   z.object({
     type: z.literal("agent:event"),
-    agentId: z.string().min(1),
-    config: z.unknown(),
-    launchId: z.string().min(1),
+    ...agentLaunchFields,
     prompt: z.string().min(1).max(AGENT_EVENT_PROMPT_MAX_LENGTH),
     includeRecentContext: z.boolean().optional(),
   }),
-  z.object({
-    type: z.literal("agent:stop"),
-    agentId: z.string().min(1),
-  }),
+  z.object({ type: z.literal("agent:stop"), agentId: z.string().min(1) }),
   AgentInterruptRequestSchema,
-  z.object({
-    type: z.literal("agent:reset"),
-    agentId: z.string().min(1),
-    config: z.unknown(),
-    launchId: z.string().min(1),
-  }),
+  z.object({ type: z.literal("agent:reset"), ...agentLaunchFields }),
   z.object({
     type: z.literal("agent:nap"),
-    agentId: z.string().min(1),
-    config: z.unknown(),
-    launchId: z.string().min(1),
+    ...agentLaunchFields,
     handoff: z.string().refine((value) => value.trim().length > 0).optional(),
   }),
-  z.object({
-    type: z.literal("agent:model_switch"),
-    agentId: z.string().min(1),
-    config: z.unknown(),
-    launchId: z.string().min(1),
-  }),
+  z.object({ type: z.literal("agent:model_switch"), ...agentLaunchFields }),
   z.object({
     type: z.literal("agent:runtime_config_update"),
     agentId: z.string().min(1),
@@ -1687,45 +1687,16 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("machine:reset_all"),
-    resets: z.array(
-      z.object({
-        agentId: z.string().min(1),
-        config: z.unknown(),
-        launchId: z.string().min(1),
-      }),
-    ),
+    resets: z.array(z.object(agentLaunchFields)),
   }),
   MachineRefreshCommandSchema,
   MachineUpdateRuntimeCommandSchema,
-  z.strictObject({
-    type: z.literal("machine:update"),
-  }),
-  z.strictObject({
-    type: z.literal("machine:stop"),
-  }),
+  z.strictObject({ type: z.literal("machine:update") }),
+  z.strictObject({ type: z.literal("machine:stop") }),
   // `bot:*` frames mutate/evict the daemon's `botsById` cache; keep descriptive fields optional.
-  z.object({
-    type: z.literal("bot:added"),
-    botId: z.string().min(1),
-    name: z.string().optional(),
-    discriminator: z.string().optional(),
-    description: z.string().optional(),
-    ownerName: z.string().optional(),
-    ownerDiscriminator: z.string().optional(),
-  }),
-  z.object({
-    type: z.literal("bot:updated"),
-    botId: z.string().min(1),
-    name: z.string().optional(),
-    discriminator: z.string().optional(),
-    description: z.string().optional(),
-    ownerName: z.string().optional(),
-    ownerDiscriminator: z.string().optional(),
-  }),
-  z.object({
-    type: z.literal("bot:removed"),
-    botId: z.string().min(1),
-  }),
+  z.object({ type: z.literal("bot:added"), ...botProfileFields }),
+  z.object({ type: z.literal("bot:updated"), ...botProfileFields }),
+  z.object({ type: z.literal("bot:removed"), botId: z.string().min(1) }),
   DiagnosticCollectCommandSchema,
   ...WorkHostCommandSchema.options,
 ]);

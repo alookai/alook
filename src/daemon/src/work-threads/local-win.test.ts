@@ -17,12 +17,14 @@ import type {
 import {
   LocalBridgeWorkSnapshotResponseSchema,
   type LocalBridgeWorkFrame,
+  type WorkHostCommand,
   type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
 import { readCredentialFile, writeCredentialFile } from "../cli/daemon-state.js";
 import { createDaemon } from "../daemon/create-daemon.js";
 import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 import { LocalWinCoordinator } from "./local-win-coordinator.js";
+import { executeLocalWorkSend } from "./local-win-handlers.js";
 import { WorkThreadManager, type WorkSession } from "./manager.js";
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -947,5 +949,48 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
       .filter((f): f is Extract<WorkUplinkFrame, { type: "work:stream" }> => f.type === "work:stream" && f.turnId === "turn_tc_1")
       .map((f) => f.streamSeq);
     expect(countCappedSeqs).toEqual(Array.from({ length: 128 }, (_, i) => i));
+  });
+
+  it("P1-7: executeLocalWorkSend forwards ownerHandle and defaults owner sender framing", () => {
+    const dispatched: Array<Extract<WorkHostCommand, { type: "work:send" }>> = [];
+    const coord = new LocalWinCoordinator({ fallbackDelayMs: 60_000, onCloudFrame: () => {} });
+    const host = {
+      isClosing: () => false,
+      isRuntimeHealthy: () => true,
+      now: () => Date.now(),
+      getActiveTurnState: () => null,
+      getPendingStartTurnIds: () => undefined,
+      hasPendingStop: () => false,
+      getLiveSnapshot: () => null,
+      startLocalSend: (cmd: Extract<WorkHostCommand, { type: "work:send" }>) => { dispatched.push(cmd); },
+      dispatchLocalSteer: () => {},
+      dispatchLocalRespond: () => {},
+      dispatchStop: () => {},
+    };
+
+    const res1 = executeLocalWorkSend(host, coord, {
+      machineId: "m1",
+      channelId: "wt_lw_sender",
+      turnId: "turn_lw_s1",
+      prompt: "hello from local",
+      runtime: "claude",
+      ownerHandle: "gus#1813",
+    });
+    expect(res1).toEqual({ ok: true, turnId: "turn_lw_s1" });
+    expect(dispatched[0]).toMatchObject({
+      ownerHandle: "gus#1813",
+      sender: { role: "owner", handle: "gus#1813" },
+    });
+
+    const res2 = executeLocalWorkSend(host, coord, {
+      machineId: "m1",
+      channelId: "wt_lw_sender_2",
+      turnId: "turn_lw_s2",
+      prompt: "legacy client without handle",
+      runtime: "claude",
+    });
+    expect(res2).toEqual({ ok: true, turnId: "turn_lw_s2" });
+    expect(dispatched[1]?.ownerHandle).toBeUndefined();
+    expect(dispatched[1]?.sender).toEqual({ role: "owner", handle: "" });
   });
 });

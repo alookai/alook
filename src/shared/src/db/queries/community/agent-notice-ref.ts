@@ -9,11 +9,14 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import {
   formatCanonicalRef,
+  formatSeq,
   type ChannelRef,
   type ReplyRef,
 } from "../../../community/cli-contract";
+import { formatWorkAgentIdentity } from "../../../community/work-threads";
 import { formatHandle } from "../../../lib/discriminator";
 import type { StoredChannelType } from "../../../lib/community-roles";
+import { getMessagesByIdsInChannels } from "./message";
 
 export type PrefetchedScopeChannel = {
   id: string;
@@ -107,6 +110,10 @@ export async function resolveUnreadNoticeChannel(
     return formatCanonicalRef({ type: "group_dm", groupId: ch.id });
   }
 
+  if (storedType === "work_thread") {
+    return formatCanonicalRef({ type: "work_thread", workThreadId: ch.id });
+  }
+
   if (ch.parentChannelId && ch.parentMessageId) {
     const [parentRows, rootRows, prefetchedServerHandle] = await Promise.all([
       db
@@ -139,4 +146,45 @@ export async function resolveUnreadNoticeChannel(
   const serverHandle = await getServerHandle(db, ch.serverId);
   if (!serverHandle) return null;
   return formatCanonicalRef({ type: storedType, serverHandle, name: ch.name ?? undefined });
+}
+
+export function formatAgentSender(
+  author: { name: string; discriminator: string } | undefined,
+  embeds?: readonly unknown[],
+): string {
+  if (embeds) {
+    for (const entry of embeds) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const record = entry as Record<string, unknown>;
+      if (record.kind === "work_turn") {
+        return formatWorkAgentIdentity(typeof record.runtime === "string" ? record.runtime : null);
+      }
+    }
+  }
+  return author ? `@${formatHandle(author.name, author.discriminator)}` : "Deleted user";
+}
+
+export async function resolveAgentReplyRefs(
+  db: Database,
+  rows: ReadonlyArray<{ channelId: string; replyToId: string | null }>,
+): Promise<Map<string, ReplyRef>> {
+  const replyIds = new Set<string>();
+  const channelIds = new Set<string>();
+  for (const r of rows) {
+    if (!r.replyToId) continue;
+    replyIds.add(r.replyToId);
+    channelIds.add(r.channelId);
+  }
+  if (replyIds.size === 0) return new Map();
+
+  const targets = await getMessagesByIdsInChannels(db, [...replyIds], [...channelIds]);
+  const out = new Map<string, ReplyRef>();
+  for (const t of targets) {
+    if (t.seq <= 0 || Boolean(t.deletedAt)) continue;
+    out.set(`${t.channelId}\u0000${t.id}`, {
+      seq: formatSeq(t.seq),
+      sender: `@${formatHandle(t.authorName, t.discriminator)}`,
+    });
+  }
+  return out;
 }

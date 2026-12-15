@@ -181,17 +181,27 @@ export async function listWorkDirs(
   return { ok: true, baseDir, entries: sortWorkDirEntries(matched) };
 }
 
+const SAFE_WORK_THREAD_ID_RE = /^[A-Za-z0-9._-]+$/;
+
+function validateWorkThreadDirId(channelId: string): string | null {
+  const safeId = channelId.trim();
+  if (!safeId || safeId.length > 128 || safeId === "." || safeId === ".." || !SAFE_WORK_THREAD_ID_RE.test(safeId)) {
+    return null;
+  }
+  return safeId;
+}
+
 function resolveSafeSubdir(rootDir: string, safeId: string): string {
   const root = path.resolve(rootDir);
   const rootPrefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
   const dir = path.resolve(root, safeId);
-  if (dir !== root && !dir.startsWith(rootPrefix)) throw new Error("Resolved ideas directory escapes root");
+  if (!dir.startsWith(rootPrefix)) throw new Error("Resolved ideas directory escapes root");
   return dir;
 }
 
 export function resolveScratchDir(channelId: string, scratchRootDir?: string): string {
-  const safeId = channelId.trim().replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 128);
-  if (!safeId || safeId === "." || safeId === "..") throw new Error("Invalid work thread channelId for ideas directory");
+  const safeId = validateWorkThreadDirId(channelId);
+  if (!safeId) throw new Error("Invalid work thread channelId for ideas directory");
   const dir = resolveSafeSubdir(scratchRootDir ?? path.join(os.homedir(), ".alook", "ideas"), safeId);
   if (scratchRootDir === undefined && !fs.existsSync(dir)) {
     const legacyDir = resolveSafeSubdir(path.join(os.homedir(), ".alook", "scratch"), safeId);
@@ -201,4 +211,24 @@ export function resolveScratchDir(channelId: string, scratchRootDir?: string): s
   }
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
+}
+
+export function removeScratchDir(channelId: string, scratchRootDir?: string): boolean {
+  const safeId = validateWorkThreadDirId(channelId);
+  if (!safeId) return false;
+  const targets = [
+    resolveSafeSubdir(scratchRootDir ?? path.join(os.homedir(), ".alook", "ideas"), safeId),
+    ...(scratchRootDir === undefined ? [resolveSafeSubdir(path.join(os.homedir(), ".alook", "scratch"), safeId)] : []),
+  ];
+  let removed = false;
+  for (const dir of targets) {
+    try {
+      if (!fs.existsSync(dir)) continue;
+      fs.rmSync(dir, { recursive: true, force: true });
+      removed = true;
+    } catch {
+      // Fail-soft: deletion cleanup must never throw on missing or locked dirs.
+    }
+  }
+  return removed;
 }

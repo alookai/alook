@@ -90,9 +90,8 @@ export function UserBarExtensionSlot({
       ? desktopInboxBoundedHeight
       : mobileInboxBoundedHeight
     : boundedHeight
-  const unframedMobileProfile = presentation === "slot" && active === "profile"
   const unframedInbox = active === "inbox"
-  const unframed = unframedMobileProfile || unframedInbox
+  const unframed = active === "profile" || unframedInbox
 
   useKeyboardTransitionAttr(ref, mobileKeyboardExpanded)
 
@@ -190,7 +189,7 @@ export function UserBarExtensionSlot({
       {active === "inbox" && inbox}
       {active === "profile" && (
         <div
-          className={cn("flex min-h-0 flex-col gap-2", unframedMobileProfile ? "p-0" : "p-2")}
+          className="flex min-h-0 flex-col gap-2 p-0"
           style={{ maxHeight: boundedHeight }}
         >
           <div className="shrink-0">{profile}</div>

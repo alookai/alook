@@ -469,7 +469,7 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
         userId: "owner",
         prefetched: { channelId: "ch_wt", channelType: "work_thread", serverId: null },
       }),
-    ).toMatchObject({ ok: false, status: 400 })
+    ).toMatchObject({ ok: true })
   })
 
   it("covers conversation-entry DM peer (human + owned bot), forum feed, read pointer, opener dedup, and archived post", async () => {

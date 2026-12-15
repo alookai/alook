@@ -1,6 +1,7 @@
 import { Store, useSelector } from "@tanstack/react-store"
 import {
   applyWorkStreamPatch,
+  isSilentCompletedWorkTurn,
   type CommunityWorkStream,
   type WorkLiveTurnSnapshot,
   type WorkPendingInput,
@@ -107,11 +108,17 @@ export function isWorkTurnEnded(turnId: string): boolean {
 }
 
 export function isEmptyLocalTerminalTurn(turn: WorkLiveTurnState | null | undefined): boolean {
-  return Boolean(
-    turn?.terminal
-      && turn.blocks.length === 0
+  if (!turn?.terminal) return false
+  return (
+    (turn.blocks.length === 0
       && turn.terminal.finalText.trim().length === 0
-      && !turn.terminal.error?.trim(),
+      && !turn.terminal.error?.trim())
+    || isSilentCompletedWorkTurn({
+      status: turn.terminal.status,
+      finalText: turn.terminal.finalText,
+      blocks: turn.blocks,
+      error: turn.terminal.error,
+    })
   )
 }
 
@@ -507,9 +514,23 @@ export function applyLocalWorkTurnDone(
     usage?: WorkSessionUsage
     durationMs?: number
     error?: string
+    attachmentIds?: string[]
   },
 ): void {
   if (!frame.turnId || isWorkTurnFinalized(frame.turnId)) return
+  if (
+    isSilentCompletedWorkTurn({
+      status: frame.status,
+      finalText: frame.finalText,
+      blocks: frame.blocks,
+      error: frame.error,
+      attachmentCount: frame.attachmentIds?.length ?? 0,
+    })
+  ) {
+    markWorkTurnLocallyTerminal(frame.turnId)
+    clearWorkLiveTurn(channelId, frame.turnId)
+    return
+  }
   markWorkTurnLocallyTerminal(frame.turnId)
   const currentExisting = workStreamStore.state.get(channelId)
   if (currentExisting && currentExisting.turnId !== frame.turnId && currentExisting.terminal) {

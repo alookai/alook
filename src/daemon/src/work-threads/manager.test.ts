@@ -16,14 +16,21 @@ import type {
 } from "@alook/agent-driver";
 import {
   buildWorkThreadSystemPromptAppend,
+  WORK_THREAD_CLI_GUIDE_CONTENT,
   WORK_THREAD_MAX_SUBAGENTS,
   WorkUplinkFrameSchema,
   type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
+import { CredentialBroker } from "../credentials/index.js";
 import { createDaemon } from "../daemon/create-daemon.js";
-import { ALOOK_INLINE_HTML_GUIDE_CONTENT, ALOOK_INLINE_HTML_GUIDE_FILENAME } from "../drivers/workspace-guides.js";
-import { checkWorkCwd } from "./cwd-check.js";
+import {
+  ALOOK_INLINE_HTML_GUIDE_CONTENT,
+  ALOOK_INLINE_HTML_GUIDE_FILENAME,
+  ALOOK_WORK_THREAD_GUIDE_FILENAME,
+} from "../drivers/workspace-guides.js";
+import { checkWorkCwd, resolveScratchDir } from "./cwd-check.js";
 import { WorkThreadManager, type WorkSession } from "./manager.js";
+import { formatWorkPrompt } from "./session-helpers.js";
 
 const tempDirs: string[] = [];
 
@@ -1381,12 +1388,21 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
       await vi.waitFor(() => expect(fakes[0]?.startedMessages).toHaveLength(1));
 
       const expectedGuidePath = path.resolve(guidesDir, ALOOK_INLINE_HTML_GUIDE_FILENAME);
+      const expectedWorkGuidePath = path.resolve(guidesDir, ALOOK_WORK_THREAD_GUIDE_FILENAME);
       expect(fs.readFileSync(expectedGuidePath, "utf8")).toBe(ALOOK_INLINE_HTML_GUIDE_CONTENT);
+      expect(fs.readFileSync(expectedWorkGuidePath, "utf8")).toBe(WORK_THREAD_CLI_GUIDE_CONTENT);
       expect(fs.readdirSync(repo)).toEqual([]);
 
       const prompt1 = openedInputs[0]?.launch.instructions.content ?? "";
-      expect(prompt1).toBe(buildWorkThreadSystemPromptAppend({ inlineHtmlGuidePath: expectedGuidePath }));
+      expect(prompt1).toBe(buildWorkThreadSystemPromptAppend({
+        inlineHtmlGuidePath: expectedGuidePath,
+        workThreadGuidePath: expectedWorkGuidePath,
+        workThreadRef: "/.work/ch_guide",
+        runtime: "claude",
+      }));
+      expect(prompt1).toContain("You are Work Agent (claude)");
       expect(prompt1).toContain(`read \`${expectedGuidePath}\``);
+      expect(prompt1).toContain(`read \`${expectedWorkGuidePath}\``);
       expect(prompt1).toContain("[alook-html-preview](attachment-id)");
       expect(prompt1).not.toContain("[alook-html-preview](<attachmentId>)");
 
@@ -1464,9 +1480,153 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
         prompt: "Still works",
       });
       expect(fallbackInputs).toHaveLength(1);
-      expect(fallbackInputs[0]?.launch.instructions.content).toBe(buildWorkThreadSystemPromptAppend());
+      expect(fallbackInputs[0]?.launch.instructions.content).toBe(buildWorkThreadSystemPromptAppend({
+        workThreadRef: "/.work/ch_guide_failopen",
+        runtime: "claude",
+      }));
     } finally {
       await fallbackMgr.closeAll();
+    }
+  });
+
+  it("formats owner/bot senders cleanly while preserving legacy formatting", () => {
+    expect(formatWorkPrompt("plain prompt")).toBe("plain prompt");
+    expect(formatWorkPrompt("check this", undefined, { role: "owner", handle: "gus#1813" }))
+      .toBe("[Owner @gus#1813]\ncheck this");
+    expect(formatWorkPrompt("DB audit done", undefined, { role: "bot", handle: "@Maia#6751" }))
+      .toBe("[Bot @Maia#6751 — NOT the owner]\nDB audit done");
+  });
+
+  it("injects workThreadRef + ownerHandle, forwards owner/bot sender framing, and cleans scratch + vouchers on work:session_close", async () => {
+    const scratchRoot = makeTempDir("alook-wt-wave2-scratch-");
+    const guidesDir = makeTempDir("alook-wt-wave2-guides-");
+    const voucherDir = path.join(makeTempDir("alook-wt-wave2-vouchers-"), "vouchers");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir });
+    const openedInputs: Array<OpenSessionInput<BuiltinBackendSpecs, BuiltinBackendId>> = [];
+    const fakes: FakeSession[] = [];
+    const frames: WorkUplinkFrame[] = [];
+
+    const mgr = new WorkThreadManager({
+      scratchRootDir: scratchRoot,
+      guidesDir,
+      streamFlushMs: 0,
+      cliCredential: { broker, proxyUrl: "http://127.0.0.1:9", machineKey: "cmk_test" },
+      sendFrame: (f) => frames.push(f),
+      openSession: async (input) => {
+        openedInputs.push(input);
+        const f = new FakeSession();
+        fakes.push(f);
+        return { ok: true, session: f.asWorkSession(input.backend), capabilities: {} as never };
+      },
+    });
+
+    try {
+      // Turn 1 via cloud work:send with ownerHandle + owner sender
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "wt_chan_1",
+        turnId: "turn_w2_1",
+        cwd: null,
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "Summarize Maia's findings",
+        ownerHandle: "gus#1813",
+        sender: { role: "owner", handle: "gus#1813" },
+      });
+      expect(fakes[0]?.startedMessages).toHaveLength(1);
+
+      const expectedGuidePath = path.resolve(guidesDir, ALOOK_INLINE_HTML_GUIDE_FILENAME);
+      const expectedWorkGuidePath = path.resolve(guidesDir, ALOOK_WORK_THREAD_GUIDE_FILENAME);
+      expect(openedInputs[0]?.launch.instructions.content).toBe(buildWorkThreadSystemPromptAppend({
+        inlineHtmlGuidePath: expectedGuidePath,
+        workThreadGuidePath: expectedWorkGuidePath,
+        workThreadRef: "/.work/wt_chan_1",
+        ownerHandle: "gus#1813",
+        runtime: "claude",
+      }));
+      expect(openedInputs[0]?.launch.instructions.content).toContain("You are Work Agent (claude)");
+      expect(fakes[0]?.startedMessages[0]?.text).toBe("[Owner @gus#1813]\nSummarize Maia's findings");
+
+      fakes[0]!.emit({ type: "assistant_message_completed", text: "Summary done" });
+      fakes[0]!.emit({ type: "turn_completed", turnId: "d1", commandIds: ["turn_w2_1"], result: { outcome: "success", backendSessionId: "sess_w2" } });
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_w2_1")).toBe(true));
+
+      // Turn 2 via cloud bot reply (omits ownerHandle; warm session reuses cached ownerHandle without reset!)
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "wt_chan_1",
+        turnId: "turn_w2_2",
+        cwd: null,
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: "sess_w2",
+        prompt: "API tests green",
+        sender: { role: "bot", handle: "Cecilia#7971" },
+      });
+      expect(openedInputs).toHaveLength(1);
+      expect(fakes[0]?.sentMessages[0]?.text).toBe("[Bot @Cecilia#7971 — NOT the owner]\nAPI tests green");
+      fakes[0]!.emit({ type: "assistant_message_completed", text: "Noted" });
+      fakes[0]!.emit({ type: "turn_completed", turnId: "d2", commandIds: ["turn_w2_2"], result: { outcome: "success", backendSessionId: "sess_w2" } });
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_w2_2")).toBe(true));
+
+      // Archive / non-delete session_close (cleanupScratch omitted): revokes vouchers but PRESERVES scratch dir!
+      const vchActive = broker.mintWorkThread("wt_chan_1", "cmk_test");
+      const scratchDir = resolveScratchDir("wt_chan_1", scratchRoot);
+      expect(fs.existsSync(scratchDir)).toBe(true);
+      await mgr.handleCommand({ type: "work:session_close", channelId: "wt_chan_1" });
+      expect(broker.check(`Bearer ${vchActive.voucher}`).ok).toBe(false);
+      expect(fs.existsSync(scratchDir)).toBe(true);
+
+      // Permanent delete session_close (cleanupScratch: true) on an ALREADY COLD session still revokes vouchers & removes scratch dir!
+      const vchCold = broker.mintWorkThread("wt_chan_1", "cmk_test");
+      await mgr.handleCommand({ type: "work:session_close", channelId: "wt_chan_1", cleanupScratch: true });
+      expect(broker.check(`Bearer ${vchCold.voucher}`).ok).toBe(false);
+      expect(fs.existsSync(scratchDir)).toBe(false);
+
+      // P1-7 regression: Local-Win Turn 1 (ownerHandle omitted) -> Cloud/Bot Turn 2 (ownerHandle populated)
+      // MUST preserve the warm session without triggering a session reset!
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "wt_local_then_cloud",
+        turnId: "turn_lc_1",
+        cwd: null,
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "First turn via Local-Win",
+        sender: { role: "owner", handle: "" },
+      });
+      expect(openedInputs).toHaveLength(2);
+      const warmLocalFake = fakes[1]!;
+      expect(warmLocalFake.startedMessages[0]?.text).toBe("[Owner]\nFirst turn via Local-Win");
+      warmLocalFake.emit({ type: "assistant_message_completed", text: "Local reply" });
+      warmLocalFake.emit({ type: "turn_completed", turnId: "d_lc1", commandIds: ["turn_lc_1"], result: { outcome: "success", backendSessionId: "sess_lc" } });
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_lc_1")).toBe(true));
+
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "wt_local_then_cloud",
+        turnId: "turn_lc_2",
+        cwd: null,
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: "sess_lc",
+        prompt: "Second turn via cloud bot with ownerHandle",
+        ownerHandle: "gus#1813",
+        sender: { role: "bot", handle: "Cecilia#7971" },
+      });
+      expect(openedInputs).toHaveLength(2);
+      expect(warmLocalFake.sentMessages[0]?.text).toBe("[Bot @Cecilia#7971 — NOT the owner]\nSecond turn via cloud bot with ownerHandle");
+      warmLocalFake.emit({ type: "assistant_message_completed", text: "Warm kept" });
+      warmLocalFake.emit({ type: "turn_completed", turnId: "d_lc2", commandIds: ["turn_lc_2"], result: { outcome: "success", backendSessionId: "sess_lc" } });
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_lc_2")).toBe(true));
+    } finally {
+      await mgr.closeAll();
     }
   });
 });

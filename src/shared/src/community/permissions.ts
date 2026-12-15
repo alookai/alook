@@ -9,7 +9,6 @@ import {
   resolveChannelPermission,
   visibilityIsDmParticipant,
   visibilityIsGroupMember,
-  visibilityIsOwnerOnly,
   type ServerCapability,
   type ServerCapabilityContext,
 } from "../index"
@@ -360,13 +359,10 @@ function evaluateMessageSurfaceAccessContext(
   }
 
   if (visibilityIsGroupMember(channel.type)) {
-    if (!ctx.hasAnchorAccess) return err(404, "not found")
-    return ok({ surface: "group_dm", channel })
-  }
-
-  if (visibilityIsOwnerOnly(channel.type)) {
-    if (channel.creatorId !== userId) return err(404, "not found")
-    return ok({ surface: "work_thread", channel })
+    if (!ctx.hasAnchorAccess && !(channel.type === "work_thread" && channel.creatorId === userId)) {
+      return err(404, "not found")
+    }
+    return ok({ surface: channel.type === "work_thread" ? "work_thread" : "group_dm", channel })
   }
 
   const isGroupDmSideThread =
@@ -464,14 +460,16 @@ async function requireMessageSurfaceAccessWithDmGate(
   }
 
   if (visibilityIsGroupMember(channel.type)) {
+    if (channel.type === "work_thread") {
+      if (channel.creatorId !== userId) {
+        const isMember = await queries.communityChannel.isChannelMember(db, channelId, userId, "access")
+        if (!isMember) return err(404, "not found")
+      }
+      return ok({ surface: "work_thread", channel })
+    }
     const isMember = await queries.communityChannel.isChannelMember(db, channelId, userId, "access")
     if (!isMember) return err(404, "not found")
     return ok({ surface: "group_dm", channel })
-  }
-
-  if (visibilityIsOwnerOnly(channel.type)) {
-    if (channel.creatorId !== userId) return err(404, "not found")
-    return ok({ surface: "work_thread", channel })
   }
 
   if (!channel.serverId && channel.type === "thread" && channel.parentChannelId) {
@@ -483,6 +481,20 @@ async function requireMessageSurfaceAccessWithDmGate(
   const member = await requireChannelMember(db, channelId, userId)
   if (!member.ok) return member
   return ok({ surface: "channel", channel: member.value })
+}
+
+async function verifyWorkThreadNonOwnerAccess(
+  db: Database,
+  result: PermissionResult<MessageSurfaceAccess>,
+  userId: string,
+): Promise<PermissionResult<MessageSurfaceAccess>> {
+  if (!result.ok || result.value.surface !== "work_thread") return result
+  const creatorId = result.value.channel.creatorId
+  if (creatorId === userId) return result
+  if (!creatorId || !(await queries.communityWorkThread.isActiveOwnerBot(db, userId, creatorId))) {
+    return err(404, "not found")
+  }
+  return result
 }
 
 export async function requireMessageSurfaceAccess(
@@ -498,12 +510,20 @@ export async function requireMessageSurfaceAccess(
         }),
       { route: "community/permissions:message-surface" },
     )
-    return evaluateMessageSurfaceAccessContext(ctx, userId, {
-      checkCommunication: false,
-      enforcePostingPolicy: false,
-    })
+    return verifyWorkThreadNonOwnerAccess(
+      db,
+      evaluateMessageSurfaceAccessContext(ctx, userId, {
+        checkCommunication: false,
+        enforcePostingPolicy: false,
+      }),
+      userId,
+    )
   }
-  return requireMessageSurfaceAccessWithDmGate(db, channelId, userId, requireDMAccess)
+  return verifyWorkThreadNonOwnerAccess(
+    db,
+    await requireMessageSurfaceAccessWithDmGate(db, channelId, userId, requireDMAccess),
+    userId,
+  )
 }
 
 export async function canCommunicateInServerChannel(
@@ -570,16 +590,24 @@ export async function requireMessageSurfaceCommunicationAccess(
         }),
       { route: "community/permissions:message-surface-communication" },
     )
-    return evaluateMessageSurfaceAccessContext(ctx, userId, {
-      checkCommunication: true,
-      enforcePostingPolicy: opts?.enforcePostingPolicy !== false,
-    })
+    return verifyWorkThreadNonOwnerAccess(
+      db,
+      evaluateMessageSurfaceAccessContext(ctx, userId, {
+        checkCommunication: true,
+        enforcePostingPolicy: opts?.enforcePostingPolicy !== false,
+      }),
+      userId,
+    )
   }
-  const access = await requireMessageSurfaceAccessWithDmGate(
+  const access = await verifyWorkThreadNonOwnerAccess(
     db,
-    channelId,
+    await requireMessageSurfaceAccessWithDmGate(
+      db,
+      channelId,
+      userId,
+      requireDMCommunicationAccess,
+    ),
     userId,
-    requireDMCommunicationAccess,
   )
   if (!access.ok) return access
   if (

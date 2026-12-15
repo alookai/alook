@@ -9,7 +9,7 @@
   "summary": {
     "server-output": 4,
     "composition": 431,
-    "environment": 20,
+    "environment": 21,
     "direct": 196,
     "nonvisual": 31
   },
@@ -7278,6 +7278,18 @@
         }
       ],
       "reason": "The authored story mounts WorkRunningBars directly in sm and md sizes."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-thread-chrome.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkThreadHeader",
+        "WorkThreadMembersPanel",
+        "WorkThreadTypingIndicator"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "WorkThreadView header chrome, channel-members panel, and typing indicator wired to live community stores and hooks; their underlying MessageHeader, CommunityPanel, and TypingIndicator render in dedicated stories."
     },
     {
       "source": "src/web/src/components/community/work/work-thread-runtime-bar.tsx",

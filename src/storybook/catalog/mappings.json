@@ -6846,6 +6846,11 @@
     ],
     "reason": "The authored story mounts WorkThreadsSidebar directly inside AccountFixtures with mocked projects and threads."
   },
+  "src/web/src/components/community/work/work-thread-chrome.tsx": {
+    "kind": "environment",
+    "examples": [],
+    "reason": "WorkThreadView header chrome, channel-members panel, and typing indicator wired to live community stores and hooks; their underlying MessageHeader, CommunityPanel, and TypingIndicator render in dedicated stories."
+  },
   "src/web/src/components/community/work/work-thread-view.tsx": {
     "kind": "environment",
     "examples": [],

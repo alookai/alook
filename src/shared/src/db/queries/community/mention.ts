@@ -95,6 +95,7 @@ export async function listUnreadMentions(
     serverId: communityChannel.serverId,
     parentChannelId: communityChannel.parentChannelId,
     defaultNotificationLevel: communityChannel.defaultNotificationLevel,
+    type: communityChannel.type,
   };
   const baseConditions = [
     eq(communityMention.userId, userId),

@@ -29,10 +29,13 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
+import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
+import { useSilentWorkTurnExit } from "@/hooks/community/use-silent-work-turn-exit"
 import { useWorkElapsedNow, useWorkLiveSnapshot } from "@/hooks/community/use-work-threads"
 import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
 import { formatMessageTime } from "@/lib/community/format-time"
 import type { ReplyTarget } from "@/lib/community/models/message"
+import type { Member } from "@/lib/community/models/people"
 import { formatWorkTurnCopyText } from "@/lib/community/work/work-turn-presentation"
 import { hasPendingWorkUndoAction } from "@/lib/community/work/work-undo"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
@@ -79,6 +82,7 @@ const shouldAutoFocusWorkComposer = () => !hasPendingWorkUndoAction()
 export const WorkThreadComposer = memo(function WorkThreadComposer({
   composerRef,
   channelId,
+  members = EMPTY_COMPOSER_MEMBERS,
   isWaitingInput,
   activeTurnId,
   threadPendingInput,
@@ -91,6 +95,7 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
 }: {
   composerRef: RefObject<ComposerHandle | null>
   channelId: string
+  members?: Member[]
   isWaitingInput: boolean
   activeTurnId: string | null
   threadPendingInput: WorkPendingInput | null | undefined
@@ -114,12 +119,17 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
     return formatPendingInputPlaceholder(active)
   })
 
+  const { channelRefCandidates, channelRefCandidateSource, onChannelRefIntent } = useCrossServerChannelRefCandidates()
+
   return (
     <Composer
       ref={composerRef}
       channel={channelId}
-      context="dm"
-      members={EMPTY_COMPOSER_MEMBERS}
+      context="work"
+      members={members}
+      channelRefCandidates={channelRefCandidates}
+      channelRefCandidateSource={channelRefCandidateSource}
+      onChannelRefIntent={onChannelRefIntent}
       sendContract="accepted"
       hideAttach={isWaitingInput}
       replyingTo={replyTo ?? undefined}
@@ -567,6 +577,7 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
 export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   channelId,
   thread,
+  persistedTurnIds,
   isMobile: _isMobile,
   onQuoteBlock,
   onOpenProfile,
@@ -576,6 +587,7 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
 }: {
   channelId: string
   thread: WorkThreadSummary
+  persistedTurnIds?: ReadonlySet<string>
   isMobile: boolean
   onQuoteBlock?: (messageId: string, block: BlockQuotePayload) => void
   onOpenProfile?: OpenProfile
@@ -586,17 +598,34 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   const liveTurn = useWorkLiveTurn(channelId)
   const isActive = isWorkThreadActiveStatus(thread.status)
   const isWaitingInput = thread.status === "waiting_input"
-  const matching = liveTurn && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId || liveTurn.optimisticPending) ? liveTurn : null
-  const terminal = matching?.terminal ?? null
-  const isLiveRunning = Boolean(!terminal && (isActive || matching))
+  const activePersisted = Boolean(thread.activeTurnId && persistedTurnIds?.has(thread.activeTurnId))
+  const livePersisted = Boolean(liveTurn?.turnId && persistedTurnIds?.has(liveTurn.turnId))
+  const matching = liveTurn && !livePersisted && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId || liveTurn.optimisticPending) ? liveTurn : null
+  const showActive = Boolean((isActive && !activePersisted) || matching)
+  const realTurnId = matching?.turnId ?? thread.activeTurnId ?? null
+  const activeTurnKey = realTurnId ?? "turn"
+
   const fallbackStartedMs = Date.parse(thread.updatedAt)
-  const startedAtMs = matching?.startedAtMs ?? (Number.isFinite(fallbackStartedMs) ? fallbackStartedMs : null)
-  const rowMessageId = `live:${matching?.turnId ?? thread.activeTurnId ?? "turn"}`
+  const liveStartedAtMs = matching?.startedAtMs ?? (Number.isFinite(fallbackStartedMs) ? fallbackStartedMs : null)
+  const activeExiting = useSilentWorkTurnExit({
+    channelId,
+    showActive,
+    turnId: realTurnId,
+    blocks: matching?.blocks ?? EMPTY_BLOCKS,
+    startedAtMs: liveStartedAtMs,
+    skipSnapshot: Boolean(matching?.optimisticPending || matching?.terminal?.status === "failed"),
+    persistedTurnIds,
+  })
+  const isExiting = Boolean(activeExiting)
+  const terminal = showActive ? (matching?.terminal ?? null) : null
+  const isLiveRunning = Boolean(showActive && !terminal)
+  const startedAtMs = activeExiting ? activeExiting.startedAtMs : liveStartedAtMs
+  const rowMessageId = `live:${activeExiting?.turnId ?? activeTurnKey}`
   const blockActions = useWorkTurnBlockActions(rowMessageId, onQuoteBlock)
-  if (!isActive && !matching) return null
+  if (!showActive && !activeExiting) return null
   const effectivePhase = matching?.sessionPhase ?? thread.sessionPhase
   const phaseLabel = formatWorkSessionPhase(effectivePhase, thread.status)
-  const blocks = matching?.blocks ?? EMPTY_BLOCKS
+  const blocks = activeExiting ? activeExiting.blocks : (matching?.blocks ?? EMPTY_BLOCKS)
   const hasVisibleContent =
     blocks.some((b) => b.kind !== "text" || b.text.trim().length > 0)
     || Boolean(terminal?.finalText)
@@ -613,27 +642,30 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
       data-msg-id={rowMessageId}
       data-testid="work-live-turn"
       data-terminal={terminal ? terminal.status : undefined}
-      className="alook-work-turn-enter flow-root pt-4 pb-0"
+      data-exiting={isExiting ? "true" : undefined}
+      className={cn("alook-work-turn-shell", !isExiting && "alook-work-turn-enter")}
     >
-      <WorkTurnRow
-        rowClassName={cn("group/work-turn transition-colors", terminal && "hover:bg-accent/40")}
-        actions={terminal ? (
-          <WorkTurnCopyActionBar
-            copyText={terminalCopyText}
-            testId={`work-live-copy-${matching?.turnId ?? thread.activeTurnId ?? "turn"}`}
-          />
-        ) : null}
-        avatar={<WorkLiveAvatar runtime={thread.runtime} loading={isWaitingForContent} />}
-      >
-          <div data-slot="work-turn-header" className="relative flex h-6 min-w-0 items-center gap-2">
-            <MessageAuthorLine
-              authorName={compactRuntimeLabel(thread.runtime)}
-              color="var(--foreground)"
-              metadata={workMeta.label}
-              metadataTitle={workMeta.title}
-              variant="message"
-            />
-            {!terminal && (
+      <div className={cn("min-h-0", isExiting && "overflow-hidden")}>
+        <div className="flow-root pt-4 pb-0">
+          <WorkTurnRow
+            rowClassName={cn("group/work-turn transition-colors", terminal && "hover:bg-accent/40")}
+            actions={terminal && !isExiting ? (
+              <WorkTurnCopyActionBar
+                copyText={terminalCopyText}
+                testId={`work-live-copy-${matching?.turnId ?? thread.activeTurnId ?? "turn"}`}
+              />
+            ) : null}
+            avatar={<WorkLiveAvatar runtime={thread.runtime} loading={isWaitingForContent} />}
+          >
+              <div data-slot="work-turn-header" className="relative flex h-6 min-w-0 items-center gap-2">
+                <MessageAuthorLine
+                  authorName={compactRuntimeLabel(thread.runtime)}
+                  color="var(--foreground)"
+                  metadata={workMeta.label}
+                  metadataTitle={workMeta.title}
+                  variant="message"
+                />
+                {!terminal && !isExiting && (
               <span
                 data-testid="work-live-status"
                 data-state={isWaitingInput ? "waiting_input" : "working"}
@@ -677,13 +709,15 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
               durationMs={terminalDurationMs}
               startedAtMs={startedAtMs}
               workspaceCwd={thread.cwd}
-              streaming={!terminal && (isActive || Boolean(matching)) && !isWaitingInput}
+              streaming={!terminal && !isExiting && (isActive || Boolean(matching)) && !isWaitingInput}
               onRetry={terminal?.status === "failed" && !isActive ? onRetryFailed : undefined}
               retryDisabled={retryDisabled}
               retryDisabledReason={retryDisabledReason}
             />
           </MessageBlockActionsContext>
-      </WorkTurnRow>
+          </WorkTurnRow>
+        </div>
+      </div>
     </div>
   )
 })

@@ -126,6 +126,22 @@ export function scheduleCommunityMediaCleanup(
   }
 }
 
+export async function cleanupOrEnqueueCommunityMedia(
+  db: Database,
+  bucket: Pick<R2Bucket, "delete"> | undefined,
+  executionContext: ApiExecutionContextLike | undefined,
+  input: { keys: string[] | undefined; warning: ApiMediaCleanupWarning },
+): Promise<void> {
+  if (!input.keys?.length || !bucket) return
+  if (executionContext) {
+    scheduleCommunityMediaCleanup(bucket, executionContext, { db, keys: input.keys, warning: input.warning })
+    return
+  }
+  await queries.reliability
+    .enqueuePendingMediaCleanupKeys(db, input.keys, { lastError: "context_unavailable" })
+    .catch(() => undefined)
+}
+
 export async function cleanupUnreferencedCommunityMediaKeys(
   db: Database,
   bucket: Pick<R2Bucket, "delete">,

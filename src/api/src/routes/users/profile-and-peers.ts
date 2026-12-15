@@ -83,7 +83,7 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       200,
     )
   })
-  .get("/me/profile", requireCommunityActor(), async (c) => {
+  .get("/me/profile", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const db = getDb(c.env.DB)
     const userId = c.get("actor")!.userId
     const [profile, viewer] = await Promise.all([

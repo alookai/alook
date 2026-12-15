@@ -2,6 +2,7 @@ import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import technostalgiaCommunityCss from "@/components/brand/technostalgia-community.css?raw"
 import { act, render, waitFor } from "@/test/react-dom-harness"
 import type { Profile } from "@/components/community/social/profile-types"
 
@@ -156,6 +157,9 @@ describe("ProfileCard surface contracts", () => {
 
     const profile = renderer.getByTestId("community-profile-card")
     expect(profile).toHaveTextContent("Ren")
+    expect(profile).toHaveClass("w-full", "overflow-hidden", "rounded-xl", "border", "border-border", "bg-popover", "p-2")
+    expect(technostalgiaCommunityCss).toContain('[data-slot="popover-content"]:not([data-alook-userbar-popover]) [data-testid="community-profile-card"]')
+    expect(technostalgiaCommunityCss).not.toContain('[data-testid="community-user-bar-extension"][data-presentation="popup"]:not([data-extension="inbox"])')
     expect(renderer.getAllByTestId("community-profile-card")).toHaveLength(1)
     expect(renderer.queryByTestId("community-bot-audit-preview-dock")).toBeNull()
     expect(renderer.container.querySelectorAll("sheet-root")).toHaveLength(0)

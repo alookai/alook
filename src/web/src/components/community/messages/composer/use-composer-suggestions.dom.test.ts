@@ -886,6 +886,18 @@ describe("useComposerSuggestions", () => {
       status: "ready",
     })
 
+    // Non-empty directory with 0 matching items (e.g. typing a Unix path like /Users/...) hides empty status
+    mocks.rankChannel.mockReturnValue([])
+    await act(async () => {
+      channelOptions.setPopup({
+        items: [],
+        selectedIndex: 0,
+        command: vi.fn(),
+        getRect: null,
+      })
+    })
+    expect(resultRef.current!.channelRefPresentation).toBeUndefined()
+
     await act(async () => resultRef.current!.resetPopups())
     mocks.rankChannel.mockReturnValue([channel({ name: "late" })])
     await act(async () => {

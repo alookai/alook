@@ -15,6 +15,7 @@ import {
   fanOutToUsers,
 } from "../../services/fanout"
 import { parseGroupDmName, postGroupDmSystemMessage } from "../../services/group-dm"
+import { cleanupOrEnqueueCommunityMedia } from "../../services/media-cleanup"
 import { parseBoundedInt } from "../../services/member-dto"
 import { parseForumCreatedAtCursor } from "../../services/message-window"
 import {
@@ -24,7 +25,7 @@ import {
 } from "../../services/permissions"
 import { fetchUserPresence } from "../../services/presence"
 import { readArchivedForumPost } from "../../services/resolve-ref"
-import { wsDoFetch } from "../../services/ws-do-client"
+import { scheduleWorkSessionClose } from "../../services/work-thread"
 import type { AppEnv } from "../../types"
 import {
   makeDispatchDeps,
@@ -445,13 +446,16 @@ export const channelItemRoutes = new Hono<AppEnv>()
     if (!access.value.canManage) return c.json({ error: "forbidden" }, 403)
 
     const isPrivate = access.value.isPrivate
-    const [audience, workThreadRow] = await Promise.all([
+    const [audience, workThreadRow, workThreadMemberIds] = await Promise.all([
       isPrivate
         ? queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
         : Promise.resolve(null),
       isWorkThread(channel.type)
         ? queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId)
         : Promise.resolve(null),
+      isWorkThread(channel.type) && typeof queries.communityChannel?.listChannelMemberUserIds === "function"
+        ? queries.communityChannel.listChannelMemberUserIds(db, channelId).catch(() => [])
+        : Promise.resolve([]),
     ])
 
     const result = await queries.communityDeleteMedia.deleteChannelWithMedia(db, {
@@ -460,21 +464,14 @@ export const channelItemRoutes = new Hono<AppEnv>()
     })
     if (!result.deleted) return c.json({ error: "channel not found" }, 404)
 
-    if (workThreadRow?.machineId) {
-      const closeTask = wsDoFetch(
-        c.env,
-        `/community-machine/by-id/${encodeURIComponent(workThreadRow.machineId)}/work/command`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: "work:session_close", channelId }),
-        },
-        { label: "work-session-close", type: "work:session_close" },
-      ).catch(() => undefined)
-      const execCtx = tryGetExecutionCtx(c)
-      if (execCtx) execCtx.waitUntil(closeTask)
-      else void closeTask
-    }
+    const execCtx = tryGetExecutionCtx(c)
+    await cleanupOrEnqueueCommunityMedia(db, c.env.COMMUNITY_MEDIA, execCtx, {
+      keys: result.cleanupKeys,
+      warning: { event: "channel_delete_media_cleanup_failed", fields: { channelId } },
+    })
+    scheduleWorkSessionClose(c.env, execCtx, workThreadRow?.machineId, channelId, {
+      cleanupScratch: true,
+    })
 
     await broadcastDeliveriesSafe(
       fanoutDeps,
@@ -494,7 +491,9 @@ export const channelItemRoutes = new Hono<AppEnv>()
       channelId,
       parentChannelId: channel.parentChannelId,
     } as const
-    if (audience) {
+    if (workThreadRow) {
+      await fanOutToUsers(fanoutDeps, [...new Set([userId, ...workThreadMemberIds])], event)
+    } else if (audience) {
       await fanOutToUsers(fanoutDeps, audience, event)
     } else if (channel.serverId) {
       await fanOutToServerMembers(fanoutDeps, channel.serverId, event)

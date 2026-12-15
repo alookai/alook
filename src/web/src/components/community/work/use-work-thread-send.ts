@@ -2,7 +2,13 @@
 
 import { useCallback, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react"
 import { toast } from "sonner"
-import type { WorkAttachmentRef, WorkPendingInput, WorkQueuedPrompt, WorkThreadSummary } from "@alook/shared"
+import {
+  formatHandle,
+  type WorkAttachmentRef,
+  type WorkPendingInput,
+  type WorkQueuedPrompt,
+  type WorkThreadSummary,
+} from "@alook/shared"
 import type { ComposerHandle, ComposerSendMeta, SendAttachment } from "@/components/community/messages/composer/composer"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import type { useUploadFile } from "@/hooks/community/mutations"
@@ -88,7 +94,7 @@ export function rollbackWorkChannelOptimisticSend(
 export function settleWorkOptimisticLiveTurn(
   channelId: string,
   optimisticTurnId: string | null,
-  res: { localDispatched?: boolean; turnId?: string } | null | undefined,
+  res: { localDispatched?: boolean; turnId?: string | null } | null | undefined,
 ): void {
   if (!optimisticTurnId) return
   if (res?.localDispatched || !res?.turnId) {
@@ -168,7 +174,7 @@ export function useWorkThreadSend({
   channelId: string
   thread: WorkThreadSummary | null
   dmStreamScope: { kind: "dm"; id: string }
-  currentUser: { id: string; name: string; avatar?: string | null }
+  currentUser: { id: string; name: string; discriminator?: string | null; avatar?: string | null }
   registry: CommunityDbRegistry | null
   composerRef: RefObject<ComposerHandle | null>
   machineOnline: boolean
@@ -417,6 +423,9 @@ export function useWorkThreadSend({
             }
           }
           try {
+            const ownerHandle = currentUser.name && currentUser.discriminator
+              ? formatHandle(currentUser.name, currentUser.discriminator)
+              : undefined
             const res = await sendTurn.mutateAsync({
               channelId,
               content: trimmed,
@@ -425,6 +434,7 @@ export function useWorkThreadSend({
               ...(attachmentIds?.length ? { attachments: attachmentIds } : {}),
               ...(attachmentRefs?.length ? { attachmentRefs } : {}),
               ...(effectiveReplyToId ? { replyToId: effectiveReplyToId } : {}),
+              ...(ownerHandle ? { ownerHandle } : {}),
             })
             if (!isOptimisticIdleSend && pendingNonceRef.current?.channelId === channelId) {
               pendingNonceRef.current = null
@@ -457,6 +467,7 @@ export function useWorkThreadSend({
       channelId,
       channelIdRef,
       currentUser.avatar,
+      currentUser.discriminator,
       currentUser.id,
       currentUser.name,
       dmStreamScope,

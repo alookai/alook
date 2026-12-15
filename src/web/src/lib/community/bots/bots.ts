@@ -28,6 +28,7 @@ export type BotTokenUsage = {
 export type BotSummary = {
   id: string
   name: string
+  discriminator?: string
   description: string
   image: string | null
   avatarVersion: number

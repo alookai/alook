@@ -285,7 +285,7 @@ export function ChannelRefList({
   }, [selectedIndex, geometry, itemCountRef, virtualizedRef, virtualizerRef])
   if (!geometry || !visible) return null
 
-  const spansMultipleServers = items.some(
+  const showServerPrefix = Boolean(presentation) || items.some(
     (item) => item.serverId !== items[0]?.serverId,
   )
   const virtualItems = virtualized ? virtualizer.getVirtualItems() : []
@@ -323,7 +323,7 @@ export function ChannelRefList({
                     <ChannelRefRow
                       item={item}
                       selected={virtualItem.index === selectedIndex}
-                      showServerPrefix={spansMultipleServers}
+                      showServerPrefix={showServerPrefix}
                       onSelect={handleSelectChannel}
                     />
                   </div>
@@ -336,7 +336,7 @@ export function ChannelRefList({
                 key={item.id}
                 item={item}
                 selected={index === selectedIndex}
-                showServerPrefix={spansMultipleServers}
+                showServerPrefix={showServerPrefix}
                 onSelect={handleSelectChannel}
               />
             ))

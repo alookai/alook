@@ -98,6 +98,14 @@ vi.mock("@/hooks/community/use-machines", () => ({
   }),
 }))
 
+vi.mock("@/hooks/community/use-channel-ref-directory", () => ({
+  useCrossServerChannelRefCandidates: () => ({
+    channelRefCandidates: [],
+    channelRefCandidateSource: { loading: false, failed: false },
+    onChannelRefIntent: vi.fn(),
+  }),
+}))
+
 vi.mock("@/hooks/community/use-work-threads", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/hooks/community/use-work-threads")>()
   return {

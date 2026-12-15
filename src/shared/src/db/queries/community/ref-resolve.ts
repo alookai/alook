@@ -24,7 +24,7 @@ export type ResolvedGroupRefTarget =
   | { kind: "group_not_found" }
   | { kind: "root_message_not_found" }
   | { kind: "thread_not_found"; parentChannelId: string; rootMessageId: string; canonicalRef?: ChannelRef }
-  | { kind: "channel"; channelId: string; canonicalRef?: ChannelRef };
+  | { kind: "channel"; channelId: string; creatorId?: string | null; canonicalRef?: ChannelRef };
 
 /**
  * Resolve `/server#disc/channel` or `/server#disc/channel/#seq` in a single
@@ -260,7 +260,7 @@ export async function resolveServerRefTargetForMember(
 }
 
 /**
- * Resolve `/.group/<id>` or `/.group/<id>/#seq` in a single indexed SQL query.
+ * Resolve `/.group/<id>`, `/.group/<id>/#seq`, or `/.work/<id>` in a single indexed SQL query.
  */
 export async function resolveGroupRefTargetForMember(
   db: Database,
@@ -268,8 +268,10 @@ export async function resolveGroupRefTargetForMember(
   input: {
     groupId: string;
     threadRootSeq?: number;
+    channelType?: "group_dm" | "work_thread";
   },
 ): Promise<ResolvedGroupRefTarget> {
+  const channelType = input.channelType ?? "group_dm";
   const accessMember = alias(communityChannelMember, "ref_group_access");
   const lookupThreadSeq =
     input.threadRootSeq !== undefined && input.threadRootSeq > 0
@@ -279,6 +281,7 @@ export async function resolveGroupRefTargetForMember(
   let row:
     | {
         channelId: string;
+        creatorId: string | null;
         rootMessageId: string | null;
         threadChannelId: string | null;
       }
@@ -290,6 +293,7 @@ export async function resolveGroupRefTargetForMember(
     [row] = await db
       .select({
         channelId: communityChannel.id,
+        creatorId: communityChannel.creatorId,
         rootMessageId: rootMsg.id,
         threadChannelId: threadCh.id,
       })
@@ -319,13 +323,13 @@ export async function resolveGroupRefTargetForMember(
       .where(
         and(
           eq(communityChannel.id, input.groupId),
-          eq(communityChannel.type, "group_dm"),
+          eq(communityChannel.type, channelType),
         ),
       )
       .limit(1);
   } else {
     const [baseRow] = await db
-      .select({ channelId: communityChannel.id })
+      .select({ channelId: communityChannel.id, creatorId: communityChannel.creatorId })
       .from(communityChannel)
       .innerJoin(
         accessMember,
@@ -338,7 +342,7 @@ export async function resolveGroupRefTargetForMember(
       .where(
         and(
           eq(communityChannel.id, input.groupId),
-          eq(communityChannel.type, "group_dm"),
+          eq(communityChannel.type, channelType),
         ),
       )
       .limit(1);
@@ -349,8 +353,12 @@ export async function resolveGroupRefTargetForMember(
 
   if (!row) return { kind: "group_not_found" };
   if (input.threadRootSeq === undefined) {
-    const canonicalRef = formatCanonicalRef({ type: "group_dm", groupId: row.channelId }) ?? undefined;
-    return { kind: "channel", channelId: row.channelId, ...(canonicalRef ? { canonicalRef } : {}) };
+    const canonicalRef = channelType === "work_thread"
+      ? (formatCanonicalRef({ type: "work_thread", workThreadId: row.channelId }) ?? undefined)
+      : (formatCanonicalRef({ type: "group_dm", groupId: row.channelId }) ?? undefined);
+    return channelType === "work_thread"
+      ? { kind: "channel", channelId: row.channelId, creatorId: row.creatorId, ...(canonicalRef ? { canonicalRef } : {}) }
+      : { kind: "channel", channelId: row.channelId, ...(canonicalRef ? { canonicalRef } : {}) };
   }
   if (input.threadRootSeq === 0 || !row.rootMessageId) return { kind: "root_message_not_found" };
   const threadRef = formatCanonicalRef({ type: "thread", groupId: input.groupId, rootSeq: input.threadRootSeq }) ?? undefined;

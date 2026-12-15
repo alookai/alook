@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { HTML_PREVIEW_THEME_VARIABLES, INLINE_HTML_PREVIEW_RULES, selectHtmlPreviews } from "../lib/html-preview";
-import { buildWorkThreadSystemPromptAppend } from "./work-threads";
+import { formatCanonicalRef, isReservedServerName, parseRef, RESERVED_SERVER_NAMES, WORK_SERVER } from "./cli-contract";
+import {
+  buildWorkThreadSystemPromptAppend,
+  formatWorkAgentIdentity,
+  isSilentCompletedWorkTurn,
+  LocalBridgeWorkSendRequestSchema,
+  WORK_THREAD_CLI_GUIDE_CONTENT,
+  WorkSendCommandSchema,
+  WorkSessionCloseCommandSchema,
+} from "./work-threads";
 
 describe("work-threads inline HTML prompt & rules", () => {
   it("documents marker syntax accepted by selectHtmlPreviews and rejects legacy angle brackets", () => {
@@ -13,20 +22,90 @@ describe("work-threads inline HTML prompt & rules", () => {
     expect([...selectHtmlPreviews("[alook-html-preview](<attachment-id>)", [attachment]).keys()]).toEqual([]);
   });
 
-  it("emits the 1-line guide pointer when inlineHtmlGuidePath is provided and a concise fallback when absent", () => {
-    const guidePath = "/Users/dev/.alook/guides/alook-inline-html.md";
-    const withGuide = buildWorkThreadSystemPromptAppend({ inlineHtmlGuidePath: `  ${guidePath}\n` });
-    expect(withGuide).toContain(`read \`${guidePath}\``);
-    expect(withGuide).toContain("`vh`/`dvh`/`svh`/`lvh` are rejected with 422");
-    expect(withGuide).toContain("(<= 2 MiB)");
-    expect(withGuide).toContain("`[alook-html-preview](attachment-id)` in its own paragraph.");
-    expect(withGuide.match(/^- Render interactive inline HTML previews:/gm)).toHaveLength(1);
+  it("emits 4 crisp lines with on-demand guide pointers and zero legacy inline CLI bullet walls", () => {
+    const htmlGuidePath = "/Users/dev/.alook/guides/alook-inline-html.md";
+    const wtGuidePath = "/Users/dev/.alook/guides/alook-work-thread.md";
+    const withGuides = buildWorkThreadSystemPromptAppend({
+      inlineHtmlGuidePath: `  ${htmlGuidePath}\n`,
+      workThreadGuidePath: `  ${wtGuidePath}\n`,
+      workThreadRef: "/.work/wt_abc123",
+      ownerHandle: "gus#1813",
+      runtime: "claude",
+    });
+    const lines = withGuides.split("\n");
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).toBe("You are Work Agent (claude), running inside Alook Work Thread `/.work/wt_abc123` (owner: @gus#1813) on the owner's machine. Respond directly — your output streams natively to the owner and any participating bots.");
+    expect(formatWorkAgentIdentity("claude")).toBe("Work Agent (claude)");
+    expect(formatWorkAgentIdentity("   ")).toBe("Work Agent");
+    expect(formatWorkAgentIdentity()).toBe("Work Agent");
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: " ",
+      blocks: [
+        { kind: "reasoning", text: "Owner is speaking to HelperBot; stay silent." },
+        { kind: "tool_call", callId: "c1", name: "read_file", category: "read", status: "completed" },
+        { kind: "text", text: " " },
+      ],
+    })).toBe(true);
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: "NO_REPLY",
+      blocks: [{ kind: "reasoning", text: "Stay silent" }],
+    })).toBe(true);
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: "Done!",
+      blocks: [{ kind: "text", text: "Done!" }],
+    })).toBe(false);
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: "",
+      blocks: [{ kind: "tool_call", callId: "c2", name: "edit_file", category: "edit", status: "completed" }],
+    })).toBe(false);
+    expect(isSilentCompletedWorkTurn({
+      status: "failed",
+      finalText: "",
+      blocks: [],
+      error: "boom",
+    })).toBe(false);
+    expect(lines[1]).toContain(`read \`${wtGuidePath}\``);
+    expect(lines[1]).toContain("$ALOOK_CLI -h");
+    expect(lines[1]).toContain("$ALOOK_CLI <group> -h");
+    expect(lines[2]).toContain(`read \`${htmlGuidePath}\``);
+    expect(lines[2]).toContain("`vh`/`dvh`/`svh`/`lvh` rejected with 422");
+    expect(lines[2]).toContain("(<= 2 MiB)");
+    expect(lines[2]).toContain("`[alook-html-preview](attachment-id)` in its own paragraph.");
+    expect(lines[3]).toContain("Actively use your Alook context as the owner's proxy");
+    expect(withGuides).not.toContain("Available `$ALOOK_CLI` utilities");
+    expect(withGuides).not.toContain("$ALOOK_CLI server list");
+    expect(withGuides).not.toContain("message attachment download");
+    expect(withGuides).not.toContain("platform machine|bot|server|feedback");
 
     const fallback = buildWorkThreadSystemPromptAppend();
+    expect(fallback.split("\n")).toHaveLength(4);
     expect(fallback).toContain("[alook-html-preview](attachment-id)");
     expect(fallback).not.toContain("[alook-html-preview](<attachmentId>)");
     expect(fallback).toContain("`vh`/`dvh`/`svh`/`lvh`");
-    expect(buildWorkThreadSystemPromptAppend({ inlineHtmlGuidePath: "   " })).toBe(fallback);
+    expect(fallback).toContain("[Bot @handle — NOT the owner]");
+    expect(buildWorkThreadSystemPromptAppend({ inlineHtmlGuidePath: "   ", workThreadGuidePath: "   " })).toBe(fallback);
+  });
+
+  it("keeps WORK_THREAD_CLI_GUIDE_CONTENT aligned with files/platform utilities, CLI -h discovery, write boundary, @bot handoff, sender authority, and proactive help", () => {
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("$ALOOK_CLI -h");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("$ALOOK_CLI <group> -h");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("message attachment upload --file <path>");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("message attachment download --id <attachmentId> --out <path>");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("platform machine|bot|server|feedback");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("403");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("@bot#NNNN");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("stay silent");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("final trailing reply text");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("$ALOOK_CLI platform bot --list");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("[Owner @handle]");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("[Bot @handle — NOT the owner]");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("## 6. Proactive Context & Collaboration");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("## 7. Ref Syntax & Clickable Pills");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("plain text (never in backticks, never bare `#N`)");
   });
 
   it("keeps INLINE_HTML_PREVIEW_RULES aligned with all injected theme tokens and core authoring rules", () => {
@@ -43,5 +122,83 @@ describe("work-threads inline HTML prompt & rules", () => {
     expect(INLINE_HTML_PREVIEW_RULES).toContain("<= 2 MiB");
     expect(INLINE_HTML_PREVIEW_RULES).toContain("connect-src 'none'");
     expect(INLINE_HTML_PREVIEW_RULES).toContain("[alook-html-preview](attachment-id)");
+  });
+
+  it("parses and formats canonical /.work/<id> refs", () => {
+    expect(WORK_SERVER).toBe(".work");
+    expect(RESERVED_SERVER_NAMES.has(WORK_SERVER)).toBe(true);
+    expect(isReservedServerName(".work")).toBe(true);
+
+    expect(parseRef("/.work/wt_abc-123")).toEqual({ server: ".work", channel: "wt_abc-123" });
+    expect(parseRef("/.work/wt_abc-123#42")).toEqual({ server: ".work", channel: "wt_abc-123", seq: 42 });
+    expect(formatCanonicalRef({ type: "work_thread", workThreadId: "wt_abc-123" })).toBe("/.work/wt_abc-123");
+    expect(formatCanonicalRef({ type: "work_thread", workThreadId: "wt_abc-123", seq: 7 })).toBe("/.work/wt_abc-123#7");
+    expect(formatCanonicalRef({ type: "work_thread" })).toBeNull();
+  });
+
+  it("validates sender, ownerHandle, and cleanupScratch schemas", () => {
+    const send = WorkSendCommandSchema.parse({
+      type: "work:send",
+      channelId: "wt_1",
+      turnId: "turn_12345678",
+      cwd: null,
+      runtime: "claude",
+      model: null,
+      effort: null,
+      externalSessionId: null,
+      prompt: "Check status",
+      sender: { role: "bot", handle: "Claudette#4567", displayName: "Claudette" },
+      ownerHandle: "gus#1813",
+    });
+    expect(send.sender?.role).toBe("bot");
+    expect(send.ownerHandle).toBe("gus#1813");
+
+    const localSend = LocalBridgeWorkSendRequestSchema.parse({
+      machineId: "m_1",
+      channelId: "wt_1",
+      turnId: "turn_12345678",
+      prompt: "Check status",
+      runtime: "claude",
+      sender: { role: "owner", handle: "gus#1813" },
+      ownerHandle: "gus#1813",
+    });
+    expect(localSend.sender?.handle).toBe("gus#1813");
+
+    const close = WorkSessionCloseCommandSchema.parse({
+      type: "work:session_close",
+      channelId: "wt_1",
+      cleanupScratch: true,
+    });
+    expect(close.cleanupScratch).toBe(true);
+  });
+
+  it("isSilentCompletedWorkTurn inspects blocks even when finalText is NO_REPLY", () => {
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: "NO_REPLY",
+      blocks: [
+        { kind: "reasoning", text: "Owner is speaking directly to the bot." },
+        { kind: "tool_call", callId: "c1", name: "read_file", category: "read", status: "completed" },
+        { kind: "text", text: "NO_REPLY" },
+      ],
+    })).toBe(true);
+
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: "NO_REPLY",
+      blocks: [
+        { kind: "tool_call", callId: "c2", name: "edit_file", category: "edit", status: "completed" },
+        { kind: "text", text: "NO_REPLY" },
+      ],
+    })).toBe(false);
+
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: "NO_REPLY",
+      blocks: [
+        { kind: "text", text: "Investigating the failure now." },
+        { kind: "text", text: "NO_REPLY" },
+      ],
+    })).toBe(false);
   });
 });
