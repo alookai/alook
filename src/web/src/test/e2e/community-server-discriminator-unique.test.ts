@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest"
 import { sqlRun, sqlQuery } from "@alook/test-utils"
 import { computeDiscriminator } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
-import { resolveTargetForMember } from "../../lib/community/server/resolve-ref.server"
+import { resolveTargetForMember } from "@alook/api/services"
 
 /**
  * Real-DB existence oracle for the community-server discriminator unique index

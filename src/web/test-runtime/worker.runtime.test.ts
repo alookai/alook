@@ -5,7 +5,7 @@ import { env, exports } from "cloudflare:workers"
 import { describe, expect, it } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, CommunityForumSidebarEnvelopeSchema, CommunityForumSidebarChannelSummarySchema } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
-import { hydrateAttentionResources, readCommunityResourceBundle } from "@/lib/community/server/attention-resources.server"
+import { hydrateAttentionResources, readCommunityResourceBundle } from "@alook/api/services"
 
 const runtimeEnv = env as unknown as CloudflareEnv
 const worker = (exports as unknown as {

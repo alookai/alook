@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { drizzle as drizzleSqlite } from "drizzle-orm/better-sqlite3"
 import Sqlite from "better-sqlite3"
 import { vi } from "vitest"
@@ -18,8 +19,8 @@ function getMigratedSnapshot(): Buffer {
   try {
     seed.pragma("foreign_keys = ON")
     const root = new URL("../../../web/migrations/", import.meta.url)
-    for (const name of readdirSync(root).filter(name => name.endsWith(".sql")).sort()) {
-      seed.exec(readFileSync(new URL(name, root), "utf8"))
+    for (const name of readdirSync(fileURLToPath(root.href)).filter(name => name.endsWith(".sql")).sort()) {
+      seed.exec(readFileSync(fileURLToPath(new URL(name, root).href), "utf8"))
     }
     cachedMigratedSnapshot = seed.serialize()
     return cachedMigratedSnapshot

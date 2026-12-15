@@ -60,29 +60,6 @@ export async function pushMachineRefresh(env: Env, machineId: string): Promise<M
   }
 }
 
-export async function pushMachineRuntimeUpdate(
-  env: Env,
-  machineId: string,
-  args: { requestId: string; runtimeId: string },
-): Promise<MachineLifecyclePushResult> {
-  try {
-    const response = await wsDoFetch(
-      env,
-      `/community-machine/by-id/${encodeURIComponent(machineId)}/forward-runtime-update`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId: args.requestId, runtimeId: args.runtimeId }),
-      },
-      { label: machineId, type: "machine:update_runtime" },
-    )
-    return await readMachineLifecycleDelivery(response)
-  } catch (err) {
-    log.warn("machine:update_runtime push failed", { machineId, err: String(err) })
-    return { sent: 0, unsupported: 0, deliveryError: true }
-  }
-}
-
 export async function pushMachineUpdate(
   env: Env,
   machineId: string,
@@ -210,88 +187,6 @@ export async function pushAgentResetToMachine(
       machineId,
       err: String(err),
     })
-    return { sent: 0 }
-  }
-}
-
-/**
- * Push an owner-triggered BATCH reset (`machine:reset_all`) to a machine's
- * daemon over WS — one frame carrying every agent's reset payload, NOT N
- * fanned-out `agent:reset` calls.
- *
- * Narrowly typed (only the reset array) so no caller can smuggle another
- * command shape. Returns `{ sent }` — `sent === 0` means the daemon isn't
- * connected; the caller translates that into a 409.
- */
-export async function pushBatchResetToMachine(
-  env: Env,
-  machineId: string,
-  resets: Array<{ agentId: string; config: RuntimeConfig; launchId: string }>,
-): Promise<{ sent: number }> {
-  const path = `/community-machine/by-id/${encodeURIComponent(machineId)}/forward-batch-reset`
-  const body = JSON.stringify({
-    resets: resets.map((r) => ({
-      agentId: r.agentId,
-      config: r.config,
-      launchId: r.launchId,
-    })),
-  })
-  try {
-    const res = await wsDoFetch(
-      env,
-      path,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-      },
-      { label: machineId, type: "machine:reset_all" },
-    )
-    if (!res.ok) {
-      log.warn("machine:reset_all push non-ok", {
-        machineId,
-        status: res.status,
-      })
-      return { sent: 0 }
-    }
-    const data = (await res.json()) as { sent?: number }
-    return { sent: data.sent ?? 0 }
-  } catch (err) {
-    log.warn("machine:reset_all push threw", {
-      machineId,
-      err: String(err),
-    })
-    return { sent: 0 }
-  }
-}
-
-export async function pushAgentNapToMachine(
-  env: Env,
-  machineId: string,
-  args: { agentId: string; config: RuntimeConfig; launchId: string; handoff?: string },
-): Promise<{ sent: number }> {
-  const path = `/community-machine/by-id/${encodeURIComponent(machineId)}/forward-agent-nap`
-  const body = JSON.stringify({
-    agentId: args.agentId,
-    config: args.config,
-    launchId: args.launchId,
-    handoff: args.handoff,
-  })
-  try {
-    const res = await wsDoFetch(
-      env,
-      path,
-      { method: "POST", headers: { "Content-Type": "application/json" }, body },
-      { label: machineId, type: "agent:nap" },
-    )
-    if (!res.ok) {
-      log.warn("agent:nap push non-ok", { machineId, status: res.status })
-      return { sent: 0 }
-    }
-    const data = (await res.json()) as { sent?: number }
-    return { sent: data.sent ?? 0 }
-  } catch (err) {
-    log.warn("agent:nap push threw", { machineId, err: String(err) })
     return { sent: 0 }
   }
 }

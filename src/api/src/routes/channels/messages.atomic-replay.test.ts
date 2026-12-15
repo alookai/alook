@@ -1,0 +1,355 @@
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { communityWriteDb } from "../../../../shared/test/helpers/community-write-db"
+import type { ApiEnv } from "../../types"
+
+const background: Promise<unknown>[] = []
+
+let fixture: ReturnType<typeof communityWriteDb>
+let actorKind: "human" | "bot" = "bot"
+let targetKind: "channel" | "forum" = "channel"
+let nonceReads = 0
+let releaseReads: (() => void) | undefined
+let bothPrechecks: Promise<void>
+let beforeUnread: (() => Promise<boolean>) | undefined
+
+vi.mock("../../services/db", () => ({
+  getDb: () => fixture.db,
+  getPrimaryDb: () => fixture.db,
+  withD1Retry: async <T>(op: () => Promise<T>) => op(),
+}))
+vi.mock("../../middleware/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../middleware/auth")>()
+  return {
+    ...actual,
+    requireCommunityActor:
+      () =>
+      async (c: { set: (k: string, v: unknown) => void }, next: () => Promise<void>) => {
+        c.set("actor", { kind: actorKind, userId: "author", email: "author@example.test" })
+        await next()
+      },
+  }
+})
+vi.mock("../../services/resolve-ref", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/resolve-ref")>()
+  return {
+    ...actual,
+    resolveMessageTarget: async () => ({
+      ok: true,
+      value: {
+        target: { kind: targetKind, channelId: "channel", serverId: "server" },
+        isDm: false,
+        access: {
+          surface: "channel",
+          channel: {
+            id: "channel",
+            serverId: "server",
+            type: targetKind === "forum" ? "forum" : "text",
+            parentChannelId: null,
+            name: "general",
+            archived: 0,
+          },
+        },
+      },
+    }),
+  }
+})
+vi.mock("../../services/bot-auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/bot-auth")>()
+  return {
+    ...actual,
+    resolveOwnedBotActor: async () => ({
+      kind: "bot",
+      actor: { botUserId: "author" },
+    }),
+  }
+})
+vi.mock("../../services/rate-limit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/rate-limit")>()
+  return {
+    ...actual,
+    checkRateLimit: async () => ({ allowed: true }),
+  }
+})
+vi.mock("../../services/fanout", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/fanout")>()
+  return {
+    ...actual,
+    broadcastToUserSafe: vi.fn(),
+    fanOutToChannel: vi.fn(),
+    fanOutToServerMembers: vi.fn(),
+  }
+})
+vi.mock("../../services/message-dispatcher", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/message-dispatcher")>()
+  return {
+    ...actual,
+    dispatchCommittedMessage: vi.fn(),
+  }
+})
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  return {
+    ...actual,
+    queries: {
+      ...actual.queries,
+      automation: {
+        ...actual.queries.automation,
+        getOwnedBotByHandle: async () => ({ id: "author" }),
+      },
+      communityChannel: {
+        ...actual.queries.communityChannel,
+        isChannelPrivate: async () => false,
+      },
+      communityMessage: {
+        ...actual.queries.communityMessage,
+        getMessageByAuthorAndNonce: async (
+          ...args: Parameters<typeof actual.queries.communityMessage.getMessageByAuthorAndNonce>
+        ) => {
+          const row = await actual.queries.communityMessage.getMessageByAuthorAndNonce(...args)
+          const read = ++nonceReads
+          if (read <= 2) {
+            expect(row).toBeNull()
+            if (read === 2) releaseReads?.()
+            await bothPrechecks
+          }
+          return row
+        },
+      },
+      communityAgentInbox: {
+        ...actual.queries.communityAgentInbox,
+        getLatestSeqForScope: async () =>
+          (
+            fixture.sqlite
+              .prepare("SELECT next_seq FROM community_message_seq")
+              .get() as { next_seq?: number } | undefined
+          )?.next_seq ?? 0,
+        hasDeliverableUnreadForAgentScope: async () =>
+          beforeUnread ? beforeUnread() : false,
+        toAgentMessage: async (
+          _db: unknown,
+          row: { seq: number },
+          _userId: unknown,
+          attachments: unknown,
+        ) => ({ ...row, seq: `#${row.seq}`, attachments }),
+      },
+    },
+  }
+})
+
+import { app } from "../../app"
+import { sendAutomationMessage } from "../../services/automation-message"
+import { dispatchCommittedMessage } from "../../services/message-dispatcher"
+
+const mockEnv = { DB: {} } as unknown as ApiEnv
+const mockCtx = {
+  waitUntil: (work: Promise<unknown>) => {
+    background.push(work)
+  },
+  passThroughOnException: () => {},
+} as unknown as ExecutionContext
+
+describe("message HTTP route — concurrent nonce with real SQL writes", () => {
+  beforeEach(() => {
+    fixture = communityWriteDb()
+    actorKind = "bot"
+    targetKind = "channel"
+    nonceReads = 0
+    background.length = 0
+    beforeUnread = undefined
+    bothPrechecks = new Promise<void>((resolve) => {
+      releaseReads = resolve
+    })
+    vi.clearAllMocks()
+    fixture.sqlite.exec(`
+      ALTER TABLE user ADD COLUMN name TEXT;
+      ALTER TABLE user ADD COLUMN email TEXT;
+      ALTER TABLE user ADD COLUMN image TEXT;
+      ALTER TABLE user ADD COLUMN emailVerified INTEGER;
+      ALTER TABLE user ADD COLUMN createdAt TEXT;
+      ALTER TABLE user ADD COLUMN updatedAt TEXT;
+      ALTER TABLE user ADD COLUMN discriminator TEXT NOT NULL DEFAULT '0000';
+      UPDATE user SET discriminator='0042',email=id || '@example.test',createdAt='2026-10-28T00:00:00Z',updatedAt='2026-10-28T00:00:00Z';
+      CREATE TABLE community_user_profile (user_id TEXT PRIMARY KEY REFERENCES user(id) ON DELETE CASCADE,about_me TEXT DEFAULT '',banner_color TEXT,status_emoji TEXT,status_text TEXT DEFAULT '');
+      ALTER TABLE user ADD COLUMN avatarVersion INTEGER DEFAULT 0;
+      UPDATE user SET name='Author' WHERE id='author';
+      UPDATE user SET name='Peer' WHERE id='peer';
+      INSERT INTO community_attachment(id, uploader_id, r2_key, filename, created_at) VALUES ('a', 'author', 'original', 'a.png', 'now');
+    `)
+  })
+  afterEach(() => fixture.sqlite.close())
+
+  function postMessage() {
+    const body =
+      actorKind === "bot"
+        ? { channel: "/test#1234/general", content: { text: "hello" }, nonce: "same-nonce", attachments: ["a"] }
+        : { content: "hello", nonce: "same-nonce", attachments: ["a"] }
+    return app.fetch(
+      new Request("http://localhost/api/community/channels/channel/messages", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify(body),
+      }),
+      mockEnv,
+      mockCtx,
+    )
+  }
+
+  it.each(["human", "bot"] as const)(
+    "%s concurrent first sends both acknowledge the same complete attached message",
+    async (kind) => {
+      actorKind = kind
+      const responses = await Promise.all([postMessage(), postMessage()])
+      const bodies = (await Promise.all(
+        responses.map((response) => response.json()),
+      )) as Array<{ message: { id: string; clientNonce?: string }; deduped?: boolean }>
+      expect(responses.map((response) => response.status)).toEqual(
+        kind === "human" ? [201, 201] : [200, 200],
+      )
+      expect(bodies[0].message.id).toBe(bodies[1].message.id)
+      if (kind === "human") {
+        expect(bodies.map((body) => body.message.clientNonce)).toEqual(["same-nonce", "same-nonce"])
+      }
+      expect(bodies.filter((body) => body.deduped)).toHaveLength(1)
+      expect(
+        fixture.sqlite.prepare("SELECT count(*) AS count FROM community_message").get(),
+      ).toEqual({ count: 1 })
+      expect(
+        fixture.sqlite.prepare("SELECT message_id FROM community_message_attachment").get(),
+      ).toEqual({ message_id: bodies[0].message.id })
+      expect(dispatchCommittedMessage).toHaveBeenCalledOnce()
+    },
+  )
+
+  it("concurrent bot forum titles return the same complete thread", async () => {
+    targetKind = "forum"
+    const responses = await Promise.all([postMessage(), postMessage()])
+    const bodies = (await Promise.all(
+      responses.map((response) => response.json()),
+    )) as Array<{ message: { id: string }; threadId?: string }>
+    expect(responses.map((response) => response.status)).toEqual([200, 200])
+    expect(bodies[0].message.id).toBe(bodies[1].message.id)
+    expect(bodies[0].threadId).toBe(bodies[1].threadId)
+    expect(bodies[0].threadId).toBeTruthy()
+    expect(
+      fixture.sqlite
+        .prepare("SELECT count(*) AS count FROM community_channel WHERE type='thread'")
+        .get(),
+    ).toEqual({ count: 1 })
+    expect(fixture.sqlite.prepare("SELECT id FROM community_attachment").get()).toEqual({ id: "a" })
+    expect(fixture.sqlite.prepare("SELECT * FROM community_message_attachment").all()).toEqual([])
+  })
+
+  it.each(["channel", "forum"] as const)(
+    "Automation %s sends with unread messages and concurrent nonce persist once",
+    async (kind) => {
+      targetKind = kind
+      await queries.communityMessage.createMessage(fixture.db, {
+        authorId: "peer",
+        content: "unread incoming message",
+        channelId: "channel",
+      })
+      beforeUnread = async () => {
+        throw new Error("Automation must not query alignment")
+      }
+      const send = () =>
+        sendAutomationMessage(
+          new Request("http://localhost/api/community/automation/messages", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              target: "/test#1234/general",
+              as: "@Author#0042",
+              content: "scheduled report",
+              nonce: "job-nonce",
+            }),
+          }),
+          {
+            env: mockEnv,
+            executionCtx: mockCtx,
+            userId: "owner",
+            beforeCreate: async () => null,
+          },
+        )
+      const responses = await Promise.all([send(), send()])
+      const bodies = (await Promise.all(
+        responses.map((response) => response.json()),
+      )) as Array<{ state?: string; seq?: string; deduped?: boolean; threadId?: string }>
+      expect(responses.map((response) => response.status)).toEqual([200, 200])
+      expect(bodies[0]).toMatchObject({ state: "sent", seq: "#2" })
+      expect(bodies[1]).toMatchObject({ state: "sent", seq: "#2" })
+      expect(bodies.filter((body) => body.deduped)).toHaveLength(1)
+      expect(
+        fixture.sqlite
+          .prepare("SELECT count(*) AS count FROM community_message WHERE author_id='author'")
+          .get(),
+      ).toEqual({ count: 1 })
+      expect(dispatchCommittedMessage).toHaveBeenCalledOnce()
+      if (kind === "forum") {
+        expect(bodies[0].threadId).toBeTruthy()
+        expect(bodies[0].threadId).toBe(bodies[1].threadId)
+        expect(
+          fixture.sqlite
+            .prepare("SELECT count(*) AS count FROM community_channel WHERE type='thread'")
+            .get(),
+        ).toEqual({ count: 1 })
+      }
+    },
+  )
+
+  it("a nonce committed during the unread gate is returned instead of blocked", async () => {
+    await queries.communityMessage.createMessage(fixture.db, {
+      authorId: "peer",
+      content: "incoming peer message",
+      channelId: "channel",
+    })
+    nonceReads = 2
+    beforeUnread = async () => {
+      await queries.communityMessage.createMessage(fixture.db, {
+        authorId: "author",
+        content: "hello",
+        channelId: "channel",
+        clientNonce: "same-nonce",
+        attachmentIds: ["a"],
+      })
+      return true
+    }
+    const response = await postMessage()
+    const body = (await response.json()) as { state?: string; deduped?: boolean }
+    expect(response.status).toBe(200)
+    expect(body).toMatchObject({ state: "sent", deduped: true })
+    expect(
+      fixture.sqlite
+        .prepare("SELECT count(*) AS count FROM community_message WHERE author_id='author'")
+        .get(),
+    ).toEqual({ count: 1 })
+  })
+
+  it("notification failure after a forum commit preserves storage and replay dedupes", async () => {
+    targetKind = "forum"
+    nonceReads = 2
+    vi.mocked(dispatchCommittedMessage).mockRejectedValueOnce(new Error("notification offline"))
+    expect((await postMessage()).status).toBe(200)
+    await Promise.all(background)
+    const committed = fixture.sqlite.prepare("SELECT id FROM community_message").get() as {
+      id: string
+    }
+    expect(committed.id).toBeTruthy()
+    expect(
+      fixture.sqlite
+        .prepare("SELECT count(*) AS count FROM community_channel WHERE type='thread'")
+        .get(),
+    ).toEqual({ count: 1 })
+    const response = await postMessage()
+    expect(await response.json()).toMatchObject({
+      state: "sent",
+      message: { id: committed.id },
+      deduped: true,
+    })
+    expect(dispatchCommittedMessage).toHaveBeenCalledOnce()
+  })
+})

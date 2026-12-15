@@ -1,18 +1,23 @@
 import { act } from "@/test/react-dom-harness"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { NextRequest } from "next/server"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityAcceptedFriendsReadSchema, CommunityBlockedFriendsReadSchema, CommunityPendingFriendsReadSchema } from "@alook/shared"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 
 const mocks = vi.hoisted(() => ({ accepted: vi.fn(), blocked: vi.fn(), pending: vi.fn(), users: vi.fn(), profiles: vi.fn(), api: vi.fn(), db: {} }))
-vi.mock("@/lib/db", () => ({ getDb: () => mocks.db }))
-vi.mock("@/lib/middleware/community-actor", () => {
-  const context = () => ({ actor: { kind: "human", userId: "viewer" }, env: { DB: mocks.db } })
+vi.mock("../../../../../api/src/services/db", () => ({ getDb: () => mocks.db, getPrimaryDb: () => mocks.db }))
+vi.mock("../../../../../api/src/middleware/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../../../api/src/middleware/auth")>()
   return {
-
-    communityActorPolicy: () => ({ resolve: async () => ({ context: context() }) }),
-    rejectBot: () => null,
+    ...actual,
+    requireHumanAuth: () => async (c: { set: (k: string, v: unknown) => void }, next: () => Promise<void>) => {
+      c.set("humanAuth", { userId: "viewer", email: "viewer@example.test" })
+      await next()
+    },
+    requireCommunityActor: () => async (c: { set: (k: string, v: unknown) => void }, next: () => Promise<void>) => {
+      c.set("actor", { kind: "human", userId: "viewer", email: "viewer@example.test" })
+      await next()
+    },
   }
 })
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => mocks.api(...args) }))
@@ -32,11 +37,13 @@ vi.mock("@alook/shared/db", async original => {
     } },
   } }
 })
-import { GET as accepted } from "@/app/api/community/friends/accepted/route"
-import { GET as blocked } from "@/app/api/community/friends/blocked/route"
-import { GET as pending } from "@/app/api/community/friends/pending/route"
+import { app } from "../../../../../api/src/app"
 import { friendsQueryFn } from "@/hooks/community/use-friends"
-const request = (bucket: string) => new NextRequest(`https://alook.test/api/community/friends/${bucket}`, { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } })
+const callFriends = (req: Request) => app.fetch(req, { DB: mocks.db } as never)
+const accepted = callFriends
+const blocked = callFriends
+const pending = callFriends
+const request = (bucket: string) => new Request(`https://alook.test/api/community/friends/${bucket}`, { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } })
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.accepted.mockResolvedValue([{ id: "accepted-row", friendUserId: "accepted-peer", friendName: "Stale joined hint", friendImage: null, friendAvatarVersion: 0 }])
@@ -110,11 +117,12 @@ describe("real current human friend producers to the query owner", () => {
     expect(owner.registry.collections.profiles.get("accepted-peer")?.name).toBe("Full accepted-peer")
   })
 
-  it.each(["accepted", "blocked", "pending"].flatMap(bucket => ["users", "profiles"].map(query => ({ bucket: bucket as "accepted" | "blocked" | "pending", query: query as "users" | "profiles" }))))("rethrows $bucket full resource $query non-BUSY errors", async ({ bucket, query }) => {
+  it.each(["accepted", "blocked", "pending"].flatMap(bucket => ["users", "profiles"].map(query => ({ bucket: bucket as "accepted" | "blocked" | "pending", query: query as "users" | "profiles" }))))("returns 500 for $bucket full resource $query non-BUSY errors", async ({ bucket, query }) => {
     const error = new Error("controlled programming failure")
     mocks[query].mockRejectedValue(error)
     const handler = { accepted, blocked, pending }[bucket]
-    await expect(handler(request(bucket))).rejects.toBe(error)
+    const response = await handler(request(bucket))
+    expect(response.status).toBe(500)
     expect(mocks[query]).toHaveBeenCalledOnce()
   })
 

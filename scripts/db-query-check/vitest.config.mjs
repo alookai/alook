@@ -15,7 +15,7 @@ export default createVitestConfig({
     projects: [
       { name: 'db-shared', config: shared, directory: 'src/shared' },
       { name: 'db-auth', config: auth, directory: 'src/web/auth' },
-      { name: 'db-api', config: api, directory: 'src/api' },
+      { name: 'db-api', config: api, directory: 'src/api', extraEnv: { DB_QUERY_CHECK_AUTH_TRACE: '1', DB_QUERY_CHECK_AUTH_MANIFEST: 'src/api/package.json' } },
       { name: 'db-ws', config: ws, directory: 'src/ws-do' },
       { name: 'db-email', config: email, directory: 'src/email-worker' },
       { name: 'db-queue', config: queue, directory: 'src/queue-worker' },

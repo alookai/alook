@@ -287,7 +287,6 @@ describe("canonical Alook ref AST guardrails", () => {
 
     // Negative controls (canonical modules and seq-preserving consumers must pass)
     expect(lintRule("src/lib/community/messages/channel-ref.ts", `import { parseRef } from "@alook/shared"; export const f = (r: string) => parseRef(r)`, rule)).toHaveLength(0)
-    expect(lintRule("src/lib/community/server/resolve-ref.server.ts", `import { parseRef } from "@alook/shared"; export const f = (r: string) => parseRef(r)`, rule)).toHaveLength(0)
     expect(
       lintRule(
         "src/components/community/messages/good-pill.tsx",

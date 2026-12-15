@@ -5,15 +5,18 @@ import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 import { act, render, waitFor } from "@/test/react-dom-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
-import { resolveMessageTarget } from "@/lib/community/messages/message-door"
-import { readCommunityConversationEntry } from "@/lib/community/server/conversation-entry.server"
+import {
+  communityMessagesReadFromPage,
+  hydrateBrowserMessage,
+  loadCommittedMessageCore,
+  parseCommunityMessageWindow,
+  readCommunityConversationEntry,
+  readCommunityMessageWindow,
+  readCommunityResourceBundle,
+  resolveMessageTarget,
+} from "@alook/api/services"
 import { publishConversationEntry } from "@/lib/community/navigation/conversation-entry"
-import { planCommittedMessage } from "@/lib/community/server/message-dispatcher.server"
-import { readCommunityMessageWindow } from "@/lib/community/server/message-window.server"
-import { parseCommunityMessageWindow } from "@/lib/community/messages/messages"
 import { decodeCommunityReadResponse } from "@/lib/community/read-response"
-import { writeCommunityMessagesRead } from "@/lib/community/server/read-contract.server"
-import { readCommunityResourceBundle } from "@/lib/community/server/attention-resources.server"
 import { captureCommunityLiveSnapshotToken, publishCommunityResourceBundle, projectCommunityWsEventToDb } from "@/lib/community-db/sync"
 import { channelMessagesQueryFn } from "@/lib/community/messages/message-window"
 import { useCanonicalMessagesById, useCanonicalCommunityProfile } from "@/lib/community-db/projections"
@@ -41,8 +44,8 @@ it.each(["messages", "entry", "committed-ws"].flatMap(scenario => [false, true].
   if (!target.ok) throw new Error(JSON.stringify(target))
   const result = await readCommunityMessageWindow(db, { viewerId: "viewer", target: target.value, window: parseCommunityMessageWindow(new URLSearchParams()), contract: COMMUNITY_CONTRACT_VERSION })
   if (!result.ok) throw new Error(JSON.stringify(result))
-  const response = writeCommunityMessagesRead("channel", result.page)
-  const body = await response.json()
+  const body = communityMessagesReadFromPage("channel", result.page)
+  const response = Response.json(body, { headers: { "X-Alook-Community-Contract": String(COMMUNITY_CONTRACT_VERSION) } })
   let wireProfiles = CommunityMessagesReadSchema.parse(body).profiles
   fixtures.response = decodeCommunityReadResponse("/api/community/channels/channel/messages", "GET", response, body)
   const { client, registry } = await createCommunityQueryOwner("viewer")
@@ -71,7 +74,9 @@ it.each(["messages", "entry", "committed-ws"].flatMap(scenario => [false, true].
     wireProfiles = entry.entry.profiles
     await act(async () => { await publishConversationEntry(client, { serverId: "server", channelId: "channel" }, entry.entry, { token: captureCommunityLiveSnapshotToken(client, "channel") }) })
   } else {
-    const plan = await planCommittedMessage(db, "message")
+    const core = await loadCommittedMessageCore(db, "message", { joinedParticipantUserIds: [] })
+    if (!core) throw new Error("Expected committed message core")
+    const plan = await hydrateBrowserMessage(db, core, COMMUNITY_CONTRACT_VERSION)
     const encoded = encodeCommunityBrowserEvent(plan.messageEvent)
     if (!encoded.ok) throw new Error(JSON.stringify(encoded))
     const decoded = decodeCommunityBrowserEvent(encoded.envelope)
@@ -161,7 +166,7 @@ it.each(["initial", "bot-outbound", "two-hop"])("carries actual SQL approval aut
     contract: COMMUNITY_CONTRACT_VERSION,
   })
   if (!windowRead.ok) throw new Error(JSON.stringify(windowRead))
-  const httpBody = CommunityMessagesReadSchema.parse(await writeCommunityMessagesRead(event.channelId, windowRead.page).json())
+  const httpBody = CommunityMessagesReadSchema.parse(communityMessagesReadFromPage(event.channelId, windowRead.page))
   expect(httpBody.profiles.map(profile => profile.id)).toEqual(expect.arrayContaining([author, other]))
 })
 
@@ -178,7 +183,9 @@ it.each([false, true])("keeps current actual DB profile facts on first native co
   sqlite.exec("INSERT INTO community_server_member (id,server_id,user_id,role) VALUES ('member','server','viewer','owner')")
   sqlite.prepare("INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,created_at,creator_id,parent_channel_id,parent_message_id) VALUES ('channel','server','Channel','text','',0,0,1,?,'viewer',null,null)").run(stamp)
   sqlite.prepare("INSERT INTO community_message (id,author_id,content,type,channel_id,seq,created_at,reply_to_id) VALUES ('retained','former','Retained message','default','channel',1,?,null)").run(stamp)
-  const plan = await planCommittedMessage(db, "retained")
+  const core = await loadCommittedMessageCore(db, "retained", { joinedParticipantUserIds: [] })
+  if (!core) throw new Error("Expected retained committed message core")
+  const plan = await hydrateBrowserMessage(db, core, COMMUNITY_CONTRACT_VERSION)
   const encoded = encodeCommunityBrowserEvent(plan.messageEvent)
   if (!encoded.ok) throw new Error(JSON.stringify(encoded))
   const { client, registry } = await createCommunityQueryOwner("viewer")

@@ -15,7 +15,7 @@
  * portable).
  */
 import { execFileSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 
 const ROOT = new URL("../../..", import.meta.url).pathname.replace(/\/$/, "")
 
@@ -81,6 +81,7 @@ function runGitGrep(pattern, paths, { multiline = false } = {}) {
   const results = []
   for (const rel of files) {
     const full = `${ROOT}/${rel}`
+    if (!existsSync(full)) continue
     const src = readFileSync(full, "utf8")
     for (const m of src.matchAll(rx)) {
       const before = src.slice(0, m.index)

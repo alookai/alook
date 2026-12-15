@@ -1,6 +1,6 @@
 import auditMigration from "../../../../migrations/0084_drop_community_audit_log.sql?raw"
 import communitySchema from "../../../../../shared/src/db/community-schema.ts?raw"
-import contractText0 from "../../../app/api/community/bots/[id]/audit-log/route.ts?raw"
+import contractText0 from "../../../../../api/src/routes/bots/telemetry-and-notifications.ts?raw"
 import contractText1 from "../channels/sidebar/channel-sidebar.tsx?raw"
 import contractText2 from "./server-settings.tsx?raw"
 import contractText3 from "./settings-types.ts?raw"
@@ -16,7 +16,7 @@ const webRoot = resolve(componentDirectory, "../../../..")
 const repositoryRoot = resolve(webRoot, "../..")
 
 const contractSources: Record<string, string> = {
-  "src/app/api/community/bots/[id]/audit-log/route.ts": contractText0,
+  "src/api/src/routes/bots/telemetry-and-notifications.ts": contractText0,
   "src/components/community/channels/sidebar/channel-sidebar.tsx": contractText1,
   "src/components/community/settings/server-settings.tsx": contractText2,
   "src/components/community/settings/settings-types.ts": contractText3,
@@ -48,7 +48,8 @@ describe("server audit removal contract", () => {
   })
 
   it("preserves the independent bot activity contract", () => {
-    expect(existsSync(resolve(webRoot, "src/app/api/community/bots/[id]/audit-log/route.ts"))).toBe(true)
+    expect(existsSync(resolve(repositoryRoot, "src/api/src/routes/bots/telemetry-and-notifications.ts"))).toBe(true)
+    expect(contractText0).toContain("/:id/audit-log")
     expect(existsSync(resolve(repositoryRoot, "src/shared/src/db/queries/community/bot-audit-log.ts"))).toBe(true)
     expect(communitySchema).toContain("communityBotActivityEvent")
   })

@@ -8,6 +8,7 @@ export default mergeConfig(shared, defineConfig({
     pool: "threads",
     isolate: false,
     setupFiles: [path.resolve(import.meta.dirname, "../../scripts/ci/vitest-isolate-cleanup.mjs")],
+    server: { deps: { inline: ["better-auth"] } },
     include: ["src/**/*.test.ts"],
     sequence: { groupOrder: 1 },
   },

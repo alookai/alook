@@ -393,7 +393,7 @@ function affectedUiSpecs(paths, manifest) {
   const selected = new Set(manifest.ui.contracts.smoke)
   const relevant = paths.filter((path) => {
     const owner = findPackage(path, manifest)?.name
-    return ["@alook/web", "@alook/ws-do", "@alook/shared", "@alook/test-utils"].includes(owner)
+    return ["@alook/web", "@alook/api", "@alook/ws-do", "@alook/shared", "@alook/test-utils"].includes(owner)
       && !isMarkdown(path)
       && (!/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path) || pathWithin(path, manifest.ui.root))
   })

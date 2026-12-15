@@ -5,14 +5,7 @@ import { BUSINESS_SCHEMA_VERSION, type MessageDeliveryBatch } from "@alook/share
 
 const fake = vi.hoisted(() => ({ url: "" }))
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: () => ({
-    env: { DEV_WS_DO_URL: fake.url },
-    ctx: { waitUntil: vi.fn() },
-  }),
-}))
-
-import { sendMessageDeliveryBatch } from "../../lib/community/server/message-delivery-transport.server"
+import { sendMessageDeliveryBatch } from "@alook/api/services"
 
 const requests: MessageDeliveryBatch[] = []
 let server: Server
@@ -71,7 +64,7 @@ afterAll(async () => {
 
 describe("message delivery failed-only retry QA", () => {
   it("retries only the failed target after a real HTTP 207", async () => {
-    await sendMessageDeliveryBatch(batch())
+    await sendMessageDeliveryBatch({ DEV_WS_DO_URL: fake.url }, batch())
 
     expect(requests).toHaveLength(2)
     expect(requests[0]?.contentUserIds).toEqual(["author", "healthy", "retry"])

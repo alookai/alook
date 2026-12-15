@@ -1,3 +1,4 @@
+// Kept on alook-web until alook.page/api/public/pages/* routes to alook-api in Cloudflare.
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { AlookPagePublicTokenSchema } from "@alook/shared"
 import { queries } from "@alook/shared/db"

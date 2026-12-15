@@ -219,7 +219,7 @@ export function validateScopeManifest(manifest, options = {}) {
       throw new Error("UI feature groups require a name, prefixes and specs")
     }
     for (const prefix of group.prefixes) {
-      if (typeof prefix !== "string" || !/^src\/(?:web|ws-do)\//.test(prefix)
+      if (typeof prefix !== "string" || !/^src\/(?:api|web|ws-do)\//.test(prefix)
         || prefix.includes("..") || prefix.includes("\\")) {
         throw new Error(`invalid UI feature prefix: ${prefix}`)
       }
@@ -231,7 +231,7 @@ export function validateScopeManifest(manifest, options = {}) {
   if (!Array.isArray(manifest.smoke_tests) || manifest.smoke_tests.length === 0
     || new Set(manifest.smoke_tests).size !== manifest.smoke_tests.length
     || manifest.smoke_tests.some((path) => typeof path !== "string" || path.includes("..")
-      || !/^(?:scripts\/ci|src\/(?:shared|web))\/.+\.test\.[cm]?[jt]sx?$/.test(path))) {
+      || !/^(?:scripts\/ci|src\/(?:api|shared|web))\/.+\.test\.[cm]?[jt]sx?$/.test(path))) {
     throw new Error("main smoke tests must be unique repository test paths")
   }
   for (const path of manifest.smoke_tests) {

@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs"
+import http from "node:http"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
+import { createZoneIngress, ZONE_BACKENDS } from "./dev-zone-ingress.mjs"
 import {
   createDevZoneRouterConfig,
   createPortOffsetWorkerConfigs,
@@ -9,7 +11,9 @@ import {
   LOCAL_WORKER_ENDPOINTS,
   mainWorkerConfigPaths,
   parseWorkerPortOffset,
+  phaseStableWorkerDefinitions,
   resolveWorkerEndpoints,
+  resolveZoneIngressBackends,
   workerDevArgs,
 } from "./dev-zone-processes.mjs"
 
@@ -172,5 +176,103 @@ describe("development zone Worker processes", () => {
       configs.cleanup()
     }
     expect(existsSync(configs.dir)).toBe(false)
+  })
+
+  it("spawns alook-api on :8791 sharing web state and routes /api/* to it in public-static-qa manifest mode", async () => {
+    const runtimeRoot = "/tmp/alook-runtime-root"
+    const expectedPersistTo = resolve(runtimeRoot, "src/web/.wrangler/state")
+    const stable = phaseStableWorkerDefinitions("/wrangler/bin/wrangler.js", runtimeRoot)
+
+    expect(stable).toEqual([
+      {
+        label: "stable WS/queue",
+        command: process.execPath,
+        args: exactWorkerDevArgs(
+          "/wrangler/bin/wrangler.js",
+          ["../ws-do/wrangler.toml", "../queue-worker/wrangler.toml"],
+          { port: 8789, inspectorPort: 9230, persistTo: expectedPersistTo },
+        ),
+      },
+      {
+        label: "stable API",
+        command: process.execPath,
+        args: exactWorkerDevArgs(
+          "/wrangler/bin/wrangler.js",
+          ["../api/wrangler.toml"],
+          { ...LOCAL_WORKER_ENDPOINTS.api, persistTo: expectedPersistTo },
+        ),
+      },
+    ])
+
+    const manifestBackends = resolveZoneIngressBackends({
+      workerMode: true,
+      devZoneRouter: false,
+      manifest: true,
+      zoneBackends: ZONE_BACKENDS,
+    })
+    expect(manifestBackends).toEqual({
+      main: ZONE_BACKENDS.main,
+      blog: ZONE_BACKENDS.blog,
+      api: ZONE_BACKENDS.api,
+    })
+
+    const hitBy = new Map<string, string>()
+    const startStub = (zone: string) =>
+      new Promise<{ server: http.Server; port: number }>((resolveServer) => {
+        const server = http.createServer((req, res) => {
+          hitBy.set(`${req.method} ${req.url}`, zone)
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ zone }))
+        })
+        server.listen(0, "127.0.0.1", () => {
+          const addr = server.address() as { port: number }
+          resolveServer({ server, port: addr.port })
+        })
+      })
+
+    const [mainStub, blogStub, apiStub] = await Promise.all([
+      startStub("main"),
+      startStub("blog"),
+      startStub("api"),
+    ])
+    const ingress = createZoneIngress({
+      port: 0,
+      backends: resolveZoneIngressBackends({
+        workerMode: true,
+        devZoneRouter: false,
+        manifest: true,
+        zoneBackends: {
+          main: { hostname: "127.0.0.1", port: mainStub.port },
+          blog: { hostname: "127.0.0.1", port: blogStub.port },
+          api: { hostname: "127.0.0.1", port: apiStub.port },
+        },
+      }),
+    })
+    try {
+      const addr = await ingress.listen()
+      const base = `http://127.0.0.1:${addr.port}`
+      for (const [method, path] of [
+        ["GET", "/api/auth/get-session"],
+        ["GET", "/api/ws/token?refresh=1"],
+        ["GET", "/api/community/servers"],
+        ["POST", "/api/community/channels/ch-1/messages"],
+      ] as const) {
+        const res = await fetch(`${base}${path}`, { method })
+        expect(res.status).toBe(200)
+        expect(await res.json()).toEqual({ zone: "api" })
+        expect(hitBy.get(`${method} ${path}`)).toBe("api")
+      }
+      const home = await fetch(`${base}/`)
+      expect(await home.json()).toEqual({ zone: "main" })
+      const blog = await fetch(`${base}/blog`)
+      expect(await blog.json()).toEqual({ zone: "blog" })
+    } finally {
+      await ingress.close()
+      await Promise.all([
+        new Promise((r) => mainStub.server.close(r)),
+        new Promise((r) => blogStub.server.close(r)),
+        new Promise((r) => apiStub.server.close(r)),
+      ])
+    }
   })
 })

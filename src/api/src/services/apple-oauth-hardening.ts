@@ -7,7 +7,7 @@ import {
 } from "jose"
 import { API_APPLE_ISSUER } from "./apple-auth"
 
-const API_APPLE_JWKS_URL = `${API_APPLE_ISSUER}/auth/keys`
+export const API_APPLE_JWKS_URL = `${API_APPLE_ISSUER}/auth/keys`
 
 const appleJwks = createRemoteJWKSet(new URL(API_APPLE_JWKS_URL))
 
@@ -23,7 +23,7 @@ async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
-async function verifyAppleIdToken(
+export async function verifyAppleIdToken(
   token: string,
   expectedNonce: string,
   clientId: string,

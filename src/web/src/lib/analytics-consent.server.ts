@@ -5,7 +5,7 @@ import {
   type AnalyticsConsentDecision,
 } from "@/lib/analytics-consent"
 
-export const GA4_MEASUREMENT_ID = "G-STBCL8F4ZY"
+const GA4_MEASUREMENT_ID = "G-STBCL8F4ZY"
 export const GA4_CLIENT_ID_METADATA = "alook_ga_client_id"
 export const GA4_SESSION_ID_METADATA = "alook_ga_session_id"
 export const GA4_CONSENT_REVISION_METADATA = "alook_ga_consent_revision"

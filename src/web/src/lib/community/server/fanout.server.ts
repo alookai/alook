@@ -338,7 +338,7 @@ function broadcastToRecipients(
   return registerWaitUntil(work)
 }
 
-export function broadcastDeliveriesSafe(
+function broadcastDeliveriesSafe(
   deliveries: readonly CommunityUserDelivery[],
 ): Promise<void> {
   if (deliveries.length === 0) return Promise.resolve()

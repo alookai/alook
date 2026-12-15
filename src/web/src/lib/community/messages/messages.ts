@@ -1,4 +1,4 @@
-import { DEFAULT_MESSAGE_PAGE_SIZE, MAX_MESSAGE_PAGE_SIZE, parsePiiAttachmentFiltersJson, type CommunityMessageAttachment, type CommunityMessageResource } from "@alook/shared"
+import { DEFAULT_MESSAGE_PAGE_SIZE, MAX_MESSAGE_PAGE_SIZE, parsePiiAttachmentFiltersJson, type CommunityMessageAttachment } from "@alook/shared"
 import { attachmentThumbnailUrl, attachmentUrl } from "../storage"
 
 export function parsePositiveSeqParam(raw: string | null | undefined): number | undefined {
@@ -53,66 +53,6 @@ function parseCursor(cursorParam: string | null): { createdAt: string; id: strin
   return undefined
 }
 
-// Parse a member cursor from query params (format: "joinedAt|id"). Members
-// paginate on the `joinedAt` timestamp — a sibling of `parseCursor` above
-// with a different keying field, kept separate so both stay narrowly typed.
-export function parseMemberCursor(cursorParam: string | null): { joinedAt: string; id: string } | undefined {
-  if (!cursorParam) return undefined
-  const [joinedAt, id] = cursorParam.split("|")
-  if (joinedAt && id) return { joinedAt, id }
-  return undefined
-}
-
-export function parseBoundedInt(
-  param: string | null,
-  defaultValue: number,
-  max: number,
-  min = 1,
-): number {
-  if (!param) return defaultValue
-  const n = parseInt(param, 10)
-  if (!Number.isFinite(n) || Number.isNaN(n)) return defaultValue
-  return Math.min(Math.max(n, min), max)
-}
-
-export function buildPaginatedResponse<T extends { createdAt: string; id: string }>(
-  rows: T[],
-  pageSize: number
-): { items: T[]; hasMore: boolean; cursor: string | undefined } {
-  const hasMore = rows.length > pageSize
-  const items = hasMore ? rows.slice(0, pageSize) : rows
-  const cursor = hasMore && items.length > 0
-    ? `${items[items.length - 1].createdAt}|${items[items.length - 1].id}`
-    : undefined
-  return { items, hasMore, cursor }
-}
-
-// Compose the anchor-mode response envelope. `older` arrives DESC (newest of
-// the older half first); reverse it before concatenation so the caller gets one
-// chronological ASC array. Cursors point at the boundary rows: `olderCursor`
-// = the oldest returned row, `newerCursor` = the newest.
-export function buildAnchorResponse<T extends { createdAt: string; id: string }>(
-  older: T[],
-  newer: T[],
-  opts: { hasMoreOlder: boolean; hasMoreNewer: boolean },
-): {
-  items: T[]
-  hasMoreOlder: boolean
-  hasMoreNewer: boolean
-  olderCursor: string | undefined
-  newerCursor: string | undefined
-} {
-  const olderAsc = [...older].reverse()
-  const items = [...olderAsc, ...newer]
-  const olderCursor = opts.hasMoreOlder && items.length > 0
-    ? `${items[0].createdAt}|${items[0].id}`
-    : undefined
-  const newerCursor = opts.hasMoreNewer && items.length > 0
-    ? `${items[items.length - 1].createdAt}|${items[items.length - 1].id}`
-    : undefined
-  return { items, hasMoreOlder: opts.hasMoreOlder, hasMoreNewer: opts.hasMoreNewer, olderCursor, newerCursor }
-}
-
 // Compose the since-mode response envelope. Rows arrive ASC with `+1` extra
 // probe; slice off the probe and encode `newerCursor` as the newest row.
 //
@@ -154,21 +94,6 @@ export function buildSinceResponse<T extends { createdAt: string; id: string }>(
   return { items, hasMoreNewer, newerCursor, hasMoreOlder, olderCursor }
 }
 
-// Build a paginated member response — same shape as buildPaginatedResponse but
-// the cursor is keyed on `joinedAt`. The shared query returns `hasMore` + a
-// typed `{ joinedAt, id }` cursor already; this helper encodes that as the
-// URL-transport string. Callers pass the raw rows plus a pre-computed
-// hasMore/cursor from the query (so the "sliced +1" logic doesn't run twice).
-export function buildMemberPaginatedResponse<T extends { joinedAt: string; id: string }>(
-  members: T[],
-  hasMore: boolean,
-): { members: T[]; hasMore: boolean; cursor: string | undefined } {
-  const cursor = hasMore && members.length > 0
-    ? `${members[members.length - 1].joinedAt}|${members[members.length - 1].id}`
-    : undefined
-  return { members, hasMore, cursor }
-}
-
 // Group raw attachment rows by messageId into display format. Attachments
 // with `messageId = null` (pending, not yet linked to a message) are skipped —
 // the read paths never surface them.
@@ -208,50 +133,6 @@ export function groupAttachments(
       } : {}),
     }
     ;(map[a.messageId] ??= []).push(entry)
-  }
-  return map
-}
-
-export function collectAttachmentPiiOwners(
-  attachments: readonly { id: string; piiFilters?: string | null; uploaderOwnerUserId?: string | null }[],
-  extra?: ReadonlyMap<string, string | null>,
-): Record<string, string> | undefined {
-  const owners: Record<string, string> = {}
-  for (const a of attachments) {
-    if (a.uploaderOwnerUserId && parsePiiAttachmentFiltersJson(a.piiFilters)) {
-      owners[a.id] = a.uploaderOwnerUserId
-    }
-  }
-  if (extra) {
-    for (const [id, ownerUserId] of extra) {
-      if (ownerUserId) owners[id] = ownerUserId
-    }
-  }
-  return Object.keys(owners).length > 0 ? owners : undefined
-}
-
-export function groupReactions(
-  reactions: Array<{ messageId: string; emoji: string; userId: string }>,
-  currentUserId: string
-): Record<string, NonNullable<CommunityMessageResource["reactions"]>> {
-  const map: Record<string, NonNullable<CommunityMessageResource["reactions"]>> = {}
-  const byMessageEmoji = new Map<string, Map<string, NonNullable<CommunityMessageResource["reactions"]>[number]>>()
-  for (const r of reactions) {
-    let emojiMap = byMessageEmoji.get(r.messageId)
-    if (!emojiMap) {
-      emojiMap = new Map()
-      byMessageEmoji.set(r.messageId, emojiMap)
-    }
-    const existing = emojiMap.get(r.emoji)
-    if (existing) {
-      existing.count++
-      existing.userIds.push(r.userId)
-      if (r.userId === currentUserId) existing.me = true
-    } else {
-      const entry = { emoji: r.emoji, count: 1, me: r.userId === currentUserId, userIds: [r.userId] }
-      emojiMap.set(r.emoji, entry)
-      ;(map[r.messageId] ??= []).push(entry)
-    }
   }
   return map
 }

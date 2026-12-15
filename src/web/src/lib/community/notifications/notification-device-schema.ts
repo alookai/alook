@@ -10,13 +10,6 @@ export const notificationDeviceInstallationIdSchema = z
   .max(128)
   .regex(INSTALLATION_ID_PATTERN, "invalid installation id");
 
-export const notificationDeviceUnregistrationSchema = z
-  .object({
-    providerToken: z.string().min(16).max(4096).optional(),
-    previousProviderToken: z.string().min(16).max(4096).optional(),
-  })
-  .strict();
-
 export const notificationDeviceRegistrationSchema = z
   .object({
     installationId: notificationDeviceInstallationIdSchema,

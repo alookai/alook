@@ -7,8 +7,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
   DatabaseSync: typeof DatabaseSyncType
 }
 import React, { useState } from "react"
-import { NextRequest } from "next/server"
-import { BUSINESS_SCHEMA_VERSION, CommunityMembersReadSchema } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityMembersReadSchema } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
@@ -27,22 +26,26 @@ let broadcastHook: ((userId: string, event: Record<string, unknown>) => Promise<
 const apiFetchMock = vi.fn()
 const toastApiErrorMock = vi.fn()
 
-vi.mock("@/lib/middleware/community-actor", () => ({
-  communityActorPolicy: () => ({
-    resolve: async () => ({
-      context: {
-        env: { DB: activeD1 },
-        actor: { kind: "human" as const, userId: "viewer", email: "viewer@test.local" },
-      },
-    }),
-  }),
-}))
+vi.mock("../../../../../api/src/middleware/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../../../api/src/middleware/auth")>()
+  return {
+    ...actual,
+    requireCommunityActor: () => async (c: { set: (k: string, v: unknown) => void }, next: () => Promise<void>) => {
+      c.set("actor", { kind: "human" as const, userId: "viewer", email: "viewer@test.local" })
+      await next()
+    },
+  }
+})
 
-vi.mock("@/lib/community/server/fanout.server", () => ({
-  broadcastToUserSafe: async (userId: string, event: Record<string, unknown>) => {
-    await broadcastHook?.(userId, event)
-  },
-}))
+vi.mock("../../../../../api/src/services/fanout", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../../../api/src/services/fanout")>()
+  return {
+    ...actual,
+    broadcastToUserSafe: async (_deps: unknown, userId: string, event: Record<string, unknown>) => {
+      await broadcastHook?.(userId, event)
+    },
+  }
+})
 
 vi.mock("@/lib/api/client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api/client")>("@/lib/api/client")
@@ -102,7 +105,7 @@ function createMigratedSqliteD1() {
   return { sqlite, d1 }
 }
 
-describe("Channel & Thread Leave — real SQLite + Next DELETE route + UI closed loop", () => {
+describe("Channel & Thread Leave — real SQLite + Hono DELETE route + UI closed loop", () => {
   beforeEach(() => {
     apiFetchMock.mockReset()
     toastApiErrorMock.mockReset()
@@ -133,8 +136,15 @@ describe("Channel & Thread Leave — real SQLite + Next DELETE route + UI closed
     sqlite.prepare(`INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES ('cm_t1_alice', 'thread-1', 'alice', 'notify', 'spoke', ?)`).run(now)
     sqlite.prepare(`INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES ('cm_t1_viewer', 'thread-1', 'viewer', 'notify', 'spoke', ?)`).run(now)
 
-    const { DELETE: deleteMemberRoute } = await import("@/app/api/community/channels/[id]/members/[userId]/route")
-    const { DELETE: deleteParticipantRoute } = await import("@/app/api/community/channels/[id]/participants/[userId]/route")
+    const { app } = await import("../../../../../api/src/app")
+    const deleteApiRoute = (path: string) =>
+      app.fetch(
+        new Request(`http://localhost${path}`, {
+          method: "DELETE",
+          headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+        }),
+        { DB: activeD1 } as never,
+      )
     const { ChannelHeader } = await import("./channel-header")
     const { useChannelMemberViewModel } = await import("../members/channel-member-view-model")
 
@@ -200,25 +210,25 @@ describe("Channel & Thread Leave — real SQLite + Next DELETE route + UI closed
         }
         const memberMatch = path.match(/^\/api\/community\/channels\/([^/]+)\/members\/([^/]+)$/)
         if (memberMatch) {
-          const [, id, userId] = memberMatch
-          const res = await deleteMemberRoute(new NextRequest(`http://localhost${path}`, { method: "DELETE" }), { params: { id, userId } })
+          const res = await deleteApiRoute(path)
           deleteStatuses.push({ path, status: res.status })
           qualify()
           if (!res.ok) {
-            const body = await res.json().catch(() => null) as { error?: string } | null
-            throw Object.assign(new Error(body?.error ?? `DELETE ${path} failed: ${res.status}`), { status: res.status })
+            const body = await res.json().catch(() => null) as { error?: string | { message?: string } } | null
+            const message = typeof body?.error === "string" ? body.error : body?.error?.message
+            throw Object.assign(new Error(message ?? `DELETE ${path} failed: ${res.status}`), { status: res.status })
           }
           return undefined
         }
         const partMatch = path.match(/^\/api\/community\/channels\/([^/]+)\/participants\/([^/]+)$/)
         if (partMatch) {
-          const [, id, userId] = partMatch
-          const res = await deleteParticipantRoute(new NextRequest(`http://localhost${path}`, { method: "DELETE" }), { params: { id, userId } })
+          const res = await deleteApiRoute(path)
           deleteStatuses.push({ path, status: res.status })
           qualify()
           if (!res.ok) {
-            const body = await res.json().catch(() => null) as { error?: string } | null
-            throw Object.assign(new Error(body?.error ?? `DELETE ${path} failed: ${res.status}`), { status: res.status })
+            const body = await res.json().catch(() => null) as { error?: string | { message?: string } } | null
+            const message = typeof body?.error === "string" ? body.error : body?.error?.message
+            throw Object.assign(new Error(message ?? `DELETE ${path} failed: ${res.status}`), { status: res.status })
           }
           return undefined
         }

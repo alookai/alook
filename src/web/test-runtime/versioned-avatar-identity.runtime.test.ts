@@ -3,7 +3,7 @@
 import { env } from "cloudflare:workers"
 import { afterEach, describe, expect, it } from "vitest"
 import { createDb, queries } from "@alook/shared/db"
-import { cleanupAvatarCandidate } from "../src/lib/community/server/avatar-media-reconciliation.server"
+import { cleanupAvatarCandidate } from "@alook/api/services"
 import {
   buildUserAvatarObjectKey,
   userAvatarUrl,

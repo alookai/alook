@@ -2,10 +2,9 @@
 import { env } from "cloudflare:workers"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { queries, createDb } from "@alook/shared/db"
-import { handleAttachmentUpload } from "../src/lib/community/server/upload.server"
+import { handleAttachmentUpload } from "@alook/api/services"
 import { collectAttachmentObjects } from "../scripts/attachment-maintenance"
 import { structuredJpegFixture } from "../src/test/fixtures/media"
-import type { NextRequest } from "next/server"
 
 const bindings = env as unknown as CloudflareEnv
 let uploader: string
@@ -14,7 +13,7 @@ const keys = new Set<string>()
 const request = (name: string, bytes: Uint8Array, type = "application/pdf") => {
   const form = new FormData()
   form.set("file", new File([bytes], name, { type }))
-  return new Request("https://example.test/upload", { method: "POST", body: form }) as NextRequest
+  return new Request("https://example.test/upload", { method: "POST", body: form })
 }
 beforeEach(async () => {
   uploader = `file-runtime-${crypto.randomUUID()}`
@@ -31,8 +30,8 @@ describe("file content storage on real D1/R2 bindings", () => {
   it("concurrent equal bytes share one object while file identity and metadata stay separate", async () => {
     const bytes = crypto.getRandomValues(new Uint8Array(32))
     const [a, b] = await Promise.all([
-      handleAttachmentUpload(request("a.pdf", bytes), bindings),
-      handleAttachmentUpload(request("b.txt", bytes, "text/plain"), bindings),
+      handleAttachmentUpload(request("a.pdf", bytes), bindings.COMMUNITY_MEDIA),
+      handleAttachmentUpload(request("b.txt", bytes, "text/plain"), bindings.COMMUNITY_MEDIA),
     ])
     expect(a.ok && b.ok).toBe(true)
     if (!a.ok || !b.ok) return
@@ -58,14 +57,14 @@ describe("file content storage on real D1/R2 bindings", () => {
     const upload = (bytes: Uint8Array) => {
       const form = new FormData()
       form.set("file", new File([bytes], "same.pdf", { type: "application/pdf" }))
-      return handleAttachmentUpload(new Request("https://example.test/upload", { method: "POST", body: form }) as NextRequest, bindings)
+      return handleAttachmentUpload(new Request("https://example.test/upload", { method: "POST", body: form }), bindings.COMMUNITY_MEDIA)
     }
     const forged = new FormData()
     forged.set("file", new File([new Uint8Array(16)], "same.pdf", { type: "application/pdf" }))
     forged.set("sha256", "0".repeat(64))
-    const rejected = await handleAttachmentUpload(new Request("https://example.test/upload", { method: "POST", body: forged }) as NextRequest, bindings)
+    const rejected = await handleAttachmentUpload(new Request("https://example.test/upload", { method: "POST", body: forged }), bindings.COMMUNITY_MEDIA)
     expect(rejected.ok).toBe(false)
-    if (!rejected.ok) expect(rejected.response.status).toBe(400)
+    if (!rejected.ok) expect(rejected.status).toBe(400)
     const a = await upload(crypto.getRandomValues(new Uint8Array(16)))
     const b = await upload(crypto.getRandomValues(new Uint8Array(16)))
     expect(a.ok && b.ok).toBe(true)
@@ -82,10 +81,10 @@ describe("file content storage on real D1/R2 bindings", () => {
       const form = new FormData()
       form.set("file", new File([original], "picture.png", { type: "image/png" }))
       form.set("thumbnail", new File([structuredJpegFixture(width, 10)], "thumbnail.jpg", { type: "image/jpeg" }))
-      return new Request("https://example.test/upload", { method: "POST", body: form }) as NextRequest
+      return new Request("https://example.test/upload", { method: "POST", body: form })
     }
-    const a = await handleAttachmentUpload(make(10), bindings)
-    const b = await handleAttachmentUpload(make(20), bindings)
+    const a = await handleAttachmentUpload(make(10), bindings.COMMUNITY_MEDIA)
+    const b = await handleAttachmentUpload(make(20), bindings.COMMUNITY_MEDIA)
     expect(a.ok && b.ok).toBe(true)
     if (!a.ok || !b.ok) return
     keys.add(a.r2Key); keys.add(a.thumbnailR2Key!); keys.add(b.thumbnailR2Key!)

@@ -10,10 +10,6 @@ export function attachmentThumbnailUrl(targetId: string, attachmentId: string): 
   return `${attachmentUrl(targetId, attachmentId)}/thumbnail`
 }
 
-export function buildServerIconKey(serverId: string, fileId: string): string {
-  return `server-icon/${serverId}/${fileId}`
-}
-
 export function isOwnedServerIconKey(key: string, serverId: string): boolean {
   const prefix = `server-icon/${serverId}/`
   if (!key.startsWith(prefix)) return false

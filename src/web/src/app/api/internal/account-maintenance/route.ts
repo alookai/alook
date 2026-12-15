@@ -1,3 +1,4 @@
+// Kept on alook-web until the hourly 17 * * * * cron trigger moves from alook-web to alook-api.
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { maintainAccounts } from "@/lib/account-maintenance"
 
