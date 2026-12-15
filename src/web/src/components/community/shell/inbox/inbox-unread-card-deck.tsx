@@ -833,7 +833,7 @@ export function InboxUnreadCardDeck<T>({
                 }}
                 onClickCapture={onScrubClickCapture}
                 className={cn(
-                  "relative inline-flex h-5 touch-pan-y items-center gap-1.5 rounded-full px-2.5 transition duration-150 after:absolute after:-inset-x-2 after:-inset-y-1.5 motion-reduce:transition-none data-[scrubbing=true]:scale-105",
+                  "relative isolate inline-flex h-5 touch-pan-y items-center gap-1.5 rounded-full px-2.5 transition duration-150 after:absolute after:-inset-x-2 after:-inset-y-1.5 after:-z-10 motion-reduce:transition-none data-[scrubbing=true]:scale-105",
                   styles.floatingPill,
                 )}
               >
@@ -857,7 +857,7 @@ export function InboxUnreadCardDeck<T>({
                         else onActiveIndexChange(index)
                       }}
                       className={cn(
-                        "cursor-pointer rounded-full transition duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        "relative z-10 cursor-pointer rounded-full transition duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         active
                           ? "size-1.5 scale-115 bg-foreground/85 dark:bg-white/90"
                           : edgeClipped

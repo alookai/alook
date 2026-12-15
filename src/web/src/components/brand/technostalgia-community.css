@@ -833,7 +833,6 @@ body[data-tn-page-mode="dark"] {
 .alook-tn [data-testid="community-user-bar-extension"][data-presentation="slot"] [data-testid="community-profile-card"],
 .alook-tn [data-testid="community-user-bar-extension"][data-presentation="slot"][data-extension="update"] {
   background: var(--community-user-bar-surface, color-mix(in oklab, var(--tn-text) 4.5%, var(--tn-paper))) !important;
-  border-color: var(--tn-line) !important;
   border-bottom-width: 0 !important;
   border-bottom-left-radius: 0 !important;
   border-bottom-right-radius: 0 !important;
@@ -845,7 +844,6 @@ body[data-tn-page-mode="dark"] {
 .alook-tn[data-tn-mode="dark"] [data-testid="community-user-bar-extension"][data-presentation="slot"][data-extension="update"],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-testid="community-user-bar-extension"][data-presentation="slot"][data-extension="update"] {
   background: var(--community-user-bar-surface, #121212) !important;
-  border-color: var(--tn-line) !important;
   box-shadow: 0 -12px 28px -12px rgb(0 0 0 / 65%) !important;
 }
 

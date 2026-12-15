@@ -774,18 +774,41 @@ describe("Inbox Unreads live reply stability", () => {
     )
   })
 
-  it("keeps the dot indicator pill visible when only one unread card is present", () => {
+  it("keeps the dot indicator pill visible when only one unread card is present and keeps dot buttons above the touch hit-area pseudo-element", () => {
+    const onActiveIndexChange = vi.fn()
     const view = render(
       <InboxUnreadCardDeck
         items={[{ id: "single-1", label: "Single unread card" }]}
         activeIndex={0}
-        onActiveIndexChange={vi.fn()}
+        onActiveIndexChange={onActiveIndexChange}
         getKey={(item) => item.id}
         renderCard={(item) => <article>{item.label}</article>}
       />,
     )
     const dots = view.getByTestId(tid.inboxDeckDots)
     expect(dots).toHaveAttribute("aria-label", "Unread card 1 of 1")
-    expect(dots.querySelectorAll("button")).toHaveLength(1)
+    const pill = dots.firstElementChild as HTMLElement
+    expect(pill.className).toContain("isolate")
+    expect(pill.className).toContain("after:-z-10")
+    const buttons = dots.querySelectorAll("button")
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]!.className).toContain("relative")
+    expect(buttons[0]!.className).toContain("z-10")
+
+    view.rerender(
+      <InboxUnreadCardDeck
+        items={[
+          { id: "c-1", label: "First" },
+          { id: "c-2", label: "Second" },
+          { id: "c-3", label: "Third" },
+        ]}
+        activeIndex={0}
+        onActiveIndexChange={onActiveIndexChange}
+        getKey={(item) => item.id}
+        renderCard={(item) => <article>{item.label}</article>}
+      />,
+    )
+    fireEvent.click(view.getByTestId(tid.inboxDeckDots).querySelectorAll("button")[2]!)
+    expect(onActiveIndexChange).toHaveBeenCalledWith(2)
   })
 })

@@ -552,6 +552,17 @@ async function assertJoinedMobileExtensionGeometry(canvasElement: HTMLElement) {
     await expect(Math.abs(extRect.left - baseRect.left)).toBeLessThanOrEqual(0.5)
     await expect(Math.abs(extRect.right - baseRect.right)).toBeLessThanOrEqual(0.5)
     await expect(Math.abs(baseRect.top - extRect.bottom)).toBeLessThanOrEqual(0.5)
+    const profileCard = ext!.querySelector<HTMLElement>(`[data-testid="${tid.profileCard}"]`)
+    if (profileCard) {
+      const refEl = document.createElement("div")
+      refEl.className = "border border-border/40"
+      refEl.style.position = "fixed"
+      refEl.style.visibility = "hidden"
+      ;(profileCard.parentElement ?? document.body).appendChild(refEl)
+      const expectedBorder = getComputedStyle(refEl).borderTopColor
+      refEl.remove()
+      await expect(getComputedStyle(profileCard).borderTopColor).toBe(expectedBorder)
+    }
   })
 }
 
@@ -685,6 +696,10 @@ export const MobileDarkSingleUnread: Story = {
       const cardRect = activeSlot!.getBoundingClientRect()
       const dotsRect = dots!.getBoundingClientRect()
       const headerRect = header!.getBoundingClientRect()
+      const dotBtn = dots!.querySelector<HTMLButtonElement>("button")!
+      const dotRect = dotBtn.getBoundingClientRect()
+      const hitEl = document.elementFromPoint(dotRect.left + dotRect.width / 2, dotRect.top + dotRect.height / 2)
+      await expect(hitEl).toBe(dotBtn)
       await expect(dotsRect.top - cardRect.bottom).toBeLessThanOrEqual(8)
       await expect(headerRect.top - dotsRect.bottom).toBeLessThanOrEqual(8)
     })

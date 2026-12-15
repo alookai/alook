@@ -419,6 +419,53 @@ function WorkTurnCopyActionBar({
   )
 }
 
+function useWorkTurnBlockActions(
+  messageId: string,
+  onQuoteBlock?: (messageId: string, block: BlockQuotePayload) => void,
+): MessageBlockActionsContextValue {
+  return useMemo<MessageBlockActionsContextValue>(() => ({
+    enabled: true,
+    messageId,
+    ...(onQuoteBlock ? { onQuoteBlock: (block) => onQuoteBlock(messageId, block) } : {}),
+  }), [messageId, onQuoteBlock])
+}
+
+export function WorkLiveAvatar({ runtime, loading = false }: { runtime: string; loading?: boolean }) {
+  return (
+    <div
+      data-slot="work-live-avatar"
+      data-loading={loading ? "true" : undefined}
+      className={cn(
+        "relative grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5",
+        loading && "alook-work-avatar-loading",
+      )}
+    >
+      {loading && (
+        <>
+          <span
+            aria-hidden="true"
+            data-slot="work-avatar-loading-ring"
+            className="alook-work-avatar-ring pointer-events-none absolute inset-0"
+          />
+          <span
+            aria-hidden="true"
+            data-slot="work-avatar-loading-halo"
+            className="alook-work-avatar-halo pointer-events-none absolute -inset-px"
+          />
+        </>
+      )}
+      <span
+        className={cn(
+          "relative z-10 grid place-items-center",
+          loading && "alook-work-avatar-icon",
+        )}
+      >
+        <ProviderLogo provider={runtime} className="size-5" />
+      </span>
+    </div>
+  )
+}
+
 export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnRow({
   turn,
   thread,
@@ -439,11 +486,7 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
   retryDisabledReason?: string
 }) {
   const rowMessageId = `live:${turn.turnId}`
-  const blockActions = useMemo<MessageBlockActionsContextValue>(() => ({
-    enabled: true,
-    messageId: rowMessageId,
-    ...(onQuoteBlock ? { onQuoteBlock: (block) => onQuoteBlock(rowMessageId, block) } : {}),
-  }), [onQuoteBlock, rowMessageId])
+  const blockActions = useWorkTurnBlockActions(rowMessageId, onQuoteBlock)
   if (!turn.terminal) return null
   const workMeta = formatWorkTurnMetadata(thread.model, thread.effort)
   const turnDurationMs = turn.terminal.durationMs ?? Math.max(0, turn.terminal.finishedAtMs - turn.startedAtMs)
@@ -536,11 +579,7 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   const fallbackStartedMs = Date.parse(thread.updatedAt)
   const startedAtMs = matching?.startedAtMs ?? (Number.isFinite(fallbackStartedMs) ? fallbackStartedMs : null)
   const rowMessageId = `live:${matching?.turnId ?? thread.activeTurnId ?? "turn"}`
-  const blockActions = useMemo<MessageBlockActionsContextValue>(() => ({
-    enabled: true,
-    messageId: rowMessageId,
-    ...(onQuoteBlock ? { onQuoteBlock: (block) => onQuoteBlock(rowMessageId, block) } : {}),
-  }), [onQuoteBlock, rowMessageId])
+  const blockActions = useWorkTurnBlockActions(rowMessageId, onQuoteBlock)
   if (!isActive && !matching) return null
   const effectivePhase = matching?.sessionPhase ?? thread.sessionPhase
   const phaseLabel = formatWorkSessionPhase(effectivePhase, thread.status)
@@ -574,39 +613,7 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
               />
             ) : null,
             reply: null, selection: null, footer: null, header: null, content: null,
-            avatar: (
-              <div
-                data-slot="work-live-avatar"
-                data-loading={isWaitingForContent ? "true" : undefined}
-                className={cn(
-                  "relative grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5",
-                  isWaitingForContent && "alook-work-avatar-loading",
-                )}
-              >
-                {isWaitingForContent && (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      data-slot="work-avatar-loading-ring"
-                      className="alook-work-avatar-ring pointer-events-none absolute inset-0"
-                    />
-                    <span
-                      aria-hidden="true"
-                      data-slot="work-avatar-loading-halo"
-                      className="alook-work-avatar-halo pointer-events-none absolute -inset-px"
-                    />
-                  </>
-                )}
-                <span
-                  className={cn(
-                    "relative z-10 grid place-items-center",
-                    isWaitingForContent && "alook-work-avatar-icon",
-                  )}
-                >
-                  <ProviderLogo provider={thread.runtime} className="size-5" />
-                </span>
-              </div>
-            ),
+            avatar: <WorkLiveAvatar runtime={thread.runtime} loading={isWaitingForContent} />,
           }}
         >
           <div data-slot="work-turn-header" className="relative flex h-6 min-w-0 items-center gap-2">

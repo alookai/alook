@@ -56,8 +56,10 @@ import {
 } from "./work-draft-store"
 import { WorkMachineLabel, WorkRunningBars } from "./work-running-bars"
 import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
+import { WorkLiveAvatar } from "./work-thread-view-sections"
 
 const EMPTY_COMPOSER_MEMBERS: never[] = []
+const EMPTY_CELL_SLOTS = { actions: null, reply: null, selection: null, footer: null, header: null, content: null } as const
 const MAX_WORK_ATTACHMENTS = 10
 const ignoreStop = () => {}
 
@@ -607,12 +609,7 @@ export function WorkDraftThreadView({
                     <MessageCellLayout
                       renderer="current"
                       slots={{
-                        actions: null,
-                        reply: null,
-                        selection: null,
-                        footer: null,
-                        header: null,
-                        content: null,
+                        ...EMPTY_CELL_SLOTS,
                         avatar: (
                           <div className="shrink-0 self-start">
                             <Avatar
@@ -662,33 +659,8 @@ export function WorkDraftThreadView({
                     <MessageCellLayout
                       renderer="current"
                       slots={{
-                        actions: null,
-                        reply: null,
-                        selection: null,
-                        footer: null,
-                        header: null,
-                        content: null,
-                        avatar: (
-                          <div
-                            data-slot="work-live-avatar"
-                            data-loading="true"
-                            className="alook-work-avatar-loading relative grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground"
-                          >
-                            <span
-                              aria-hidden="true"
-                              data-slot="work-avatar-loading-ring"
-                              className="alook-work-avatar-ring pointer-events-none absolute inset-0"
-                            />
-                            <span
-                              aria-hidden="true"
-                              data-slot="work-avatar-loading-halo"
-                              className="alook-work-avatar-halo pointer-events-none absolute -inset-px"
-                            />
-                            <span className="alook-work-avatar-icon relative z-10 grid place-items-center">
-                              <ProviderLogo provider={activePendingSend.runtime} className="size-5" />
-                            </span>
-                          </div>
-                        ),
+                        ...EMPTY_CELL_SLOTS,
+                        avatar: <WorkLiveAvatar runtime={activePendingSend.runtime} loading />,
                       }}
                     >
                       <div data-slot="work-turn-header" className="relative flex h-6 min-w-0 items-center gap-2">

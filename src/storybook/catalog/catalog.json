@@ -7211,6 +7211,7 @@
         "WorkElapsedText",
         "WorkFooterTrays",
         "WorkHeaderWaitingBadge",
+        "WorkLiveAvatar",
         "WorkLiveSnapshotSync",
         "WorkLiveTurnRow",
         "WorkPendingTerminalTurnRow",
