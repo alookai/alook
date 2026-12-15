@@ -4,12 +4,15 @@ import type { AddressInfo } from "node:net"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   API_ROUTE_PREFIX,
+  API_SUBPATH_PREFIXES,
   BLOG_ROUTE_PREFIXES,
   createZoneIngress,
   DEV_ZONE_HEADER,
   parsePortOffset,
+  PUBLIC_SHARE_HOSTS,
   resolveZoneBackends,
   selectZone,
+  selectZoneForRequest,
 } from "./dev-zone-ingress.mjs"
 
 const closers: Array<() => Promise<void>> = []
@@ -32,6 +35,8 @@ async function listen(server: http.Server): Promise<number> {
 describe("development zone selection", () => {
   it("matches the approved Cloudflare route prefixes exactly", () => {
     expect(API_ROUTE_PREFIX).toBe("/api")
+    expect(API_SUBPATH_PREFIXES).toEqual(["/p/", "/auth/native/", "/c/preview/"])
+    expect(PUBLIC_SHARE_HOSTS).toEqual(["alook.page", "alook.page.localhost"])
     expect(BLOG_ROUTE_PREFIXES).toEqual(["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"])
 
     expect([
@@ -49,7 +54,11 @@ describe("development zone selection", () => {
       "/api/work/projects",
       "/api/ws/user",
       "/api/ws/token",
-    ].map((pathname) => selectZone(pathname))).toEqual(Array(14).fill("api"))
+      "/p/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "/auth/native/start?attempt=native_1",
+      "/auth/native/callback?attempt=native_1&kind=signin",
+      "/c/preview/channels/c1/attachments/a1?preview=html",
+    ].map((pathname) => selectZone(pathname))).toEqual(Array(18).fill("api"))
 
     expect([
       "/blog",
@@ -61,15 +70,13 @@ describe("development zone selection", () => {
     expect(["/guides", "/guides/", "/guides?topic=coding"].map((pathname) => selectZone(pathname))).toEqual(["blog", "blog", "blog"])
     expect(selectZone("/guides-other")).toBe("blog")
     expect(["/tutorials", "/tutorials/", "/tutorials/codex-and-claude-code"].map((pathname) => selectZone(pathname))).toEqual(["blog", "blog", "blog"])
-    expect(["/", "/Blog", "/og/Blog", "/api-docs", "/apiv2", "/community", "/_next/app.js"].map((pathname) => selectZone(pathname))).toEqual([
-      "main",
-      "main",
-      "main",
-      "main",
-      "main",
-      "main",
-      "main",
-    ])
+    expect(["/", "/Blog", "/og/Blog", "/api-docs", "/apiv2", "/community", "/_next/app.js", "/pricing", "/privacy", "/p", "/c/me", "/auth/other"].map((pathname) => selectZone(pathname))).toEqual(
+      Array(12).fill("main"),
+    )
+
+    expect(selectZoneForRequest({ url: "/robots.txt", headers: { host: "alook.page" } })).toBe("api")
+    expect(selectZoneForRequest({ url: "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", headers: { host: "alook.page.localhost:3000" } })).toBe("api")
+    expect(selectZoneForRequest({ url: "/robots.txt", headers: { host: "alook.ai" } })).toBe("main")
   })
 
   it("preserves HTTP behavior while dispatching to the selected backend", async () => {

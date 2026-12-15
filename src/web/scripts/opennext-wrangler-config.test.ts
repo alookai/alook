@@ -261,6 +261,10 @@ describe("OpenNext and Wrangler refresh", () => {
       '"alook-web"',
       '"alook-api"',
       '"alook.ai/api/*"',
+      '"alook.ai/p/*"',
+      '"alook.ai/auth/native/*"',
+      '"alook.ai/c/preview/*"',
+      '"alook.page/*"',
       '"alook-ws-do"',
       '"alook-queue-worker"',
       '"alook-blog"',
@@ -414,11 +418,15 @@ describe("OpenNext and Wrangler refresh", () => {
       ])
     })
 
-    it("isolates api [env.staging] with staging.alook.ai/api/* while enforcing prod alook.ai/api/*, staging resources, multiplier=100, omitted optional bindings, and no cron", () => {
+    it("isolates api [env.staging] with staging routes while enforcing prod routes, staging resources, multiplier=100, omitted optional bindings, and no cron", () => {
       const { prod, staging } = splitStagingSection(readRepositoryFile("src/api/wrangler.toml"))
       expect(prod).not.toContain("RATE_LIMIT_MAX_MULTIPLIER")
       expect(readTableEntries(prod, "[[routes]]")).toEqual([
         { pattern: '"alook.ai/api/*"', zone_name: '"alook.ai"' },
+        { pattern: '"alook.ai/p/*"', zone_name: '"alook.ai"' },
+        { pattern: '"alook.ai/auth/native/*"', zone_name: '"alook.ai"' },
+        { pattern: '"alook.ai/c/preview/*"', zone_name: '"alook.ai"' },
+        { pattern: '"alook.page/*"', zone_name: '"alook.page"' },
       ])
       expect(prod).not.toMatch(/^[ \t]*routes[ \t]*=/m)
       expect(readTableEntries(prod, "[triggers]")).toEqual([
@@ -434,6 +442,9 @@ describe("OpenNext and Wrangler refresh", () => {
       ])
       expect(readTableEntries(staging, "[[env.staging.routes]]")).toEqual([
         { pattern: '"staging.alook.ai/api/*"', zone_name: '"alook.ai"' },
+        { pattern: '"staging.alook.ai/p/*"', zone_name: '"alook.ai"' },
+        { pattern: '"staging.alook.ai/auth/native/*"', zone_name: '"alook.ai"' },
+        { pattern: '"staging.alook.ai/c/preview/*"', zone_name: '"alook.ai"' },
       ])
       expect(readTableEntries(staging, "[env.staging.placement]")).toEqual([
         { region: '"aws:us-west-1"' },

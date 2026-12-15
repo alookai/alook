@@ -4062,11 +4062,6 @@
     "examples": [],
     "reason": "Next ImageResponse/metadata renderer produces an HTTP image response, not a React DOM component. Its server/SEO response contract is outside this local component renderer; this exclusion is distinct from a rendered UI or a pure provider."
   },
-  "src/web/src/app/og/route.tsx": {
-    "kind": "server-output",
-    "examples": [],
-    "reason": "Next ImageResponse/metadata renderer produces an HTTP image response, not a React DOM component. Its server/SEO response contract is outside this local component renderer; this exclusion is distinct from a rendered UI or a pure provider."
-  },
   "src/web/src/app/(home)/page.tsx": {
     "kind": "composition",
     "examples": [

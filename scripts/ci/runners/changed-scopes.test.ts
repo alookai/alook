@@ -372,7 +372,6 @@ describe("canonical execution plan", () => {
     ["src/web/src/app/(auth)/sign-in/sign-in-client.tsx", "10-eject-nav-auth.spec.ts"],
     ["src/web/src/components/download/download-current-platform.tsx", "19-marketing-seo.spec.ts"],
     ["src/web/src/app/(home)/page.tsx", "19-marketing-seo.spec.ts"],
-    ["src/web/src/app/og/route.tsx", "19-marketing-seo.spec.ts"],
     ["src/web/src/app/_og/render-og-image.tsx", "19-marketing-seo.spec.ts"],
     ["src/web/src/app/contact/page.tsx", "19-marketing-seo.spec.ts"],
   ])("maps real feature path %s to its existing HTTP/browser journey", (path, consumer) => {

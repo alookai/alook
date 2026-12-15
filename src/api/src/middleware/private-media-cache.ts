@@ -37,27 +37,37 @@ function finalizePrivateMediaResponse(response: Response): Response {
   return result
 }
 
-export const privateMediaCacheMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
-  if (!isCommunityMediaReadRequest(c.req.raw)) {
-    await next()
-    return
-  }
-  try {
-    await next()
-  } catch (error) {
-    log.error("private_media_request_failed", {
-      path: c.req.path,
-      errorCategory: error instanceof Error ? error.name : "unknown",
-    })
-    c.res = Response.json(
-      { error: "internal error" },
-      { status: 500, headers: { "Cache-Control": PRIVATE_NO_STORE } },
-    )
-    return
-  }
-  const nextRes = finalizePrivateMediaResponse(c.res)
-  if (nextRes !== c.res) {
-    c.res = undefined
-    c.res = nextRes
+function createPrivateMediaCacheMiddleware(
+  shouldHandle?: (request: Request) => boolean,
+): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    if (shouldHandle && !shouldHandle(c.req.raw)) {
+      await next()
+      return
+    }
+    try {
+      await next()
+    } catch (error) {
+      log.error("private_media_request_failed", {
+        path: c.req.path,
+        errorCategory: error instanceof Error ? error.name : "unknown",
+      })
+      c.res = Response.json(
+        { error: "internal error" },
+        { status: 500, headers: { "Cache-Control": PRIVATE_NO_STORE } },
+      )
+      return
+    }
+    const nextRes = finalizePrivateMediaResponse(c.res)
+    if (nextRes !== c.res) {
+      c.res = undefined
+      c.res = nextRes
+    }
   }
 }
+
+export const privateMediaCacheMiddleware: MiddlewareHandler<AppEnv> =
+  createPrivateMediaCacheMiddleware(isCommunityMediaReadRequest)
+
+export const privateMediaResponseCacheMiddleware: MiddlewareHandler<AppEnv> =
+  createPrivateMediaCacheMiddleware()

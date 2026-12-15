@@ -40,6 +40,9 @@ const nextConfig: NextConfig = {
       { source: "/fonts/ma-shan-zheng/:path*", headers: [
         { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
       ] },
+      { source: "/fonts/:path*", headers: [
+        { key: "Access-Control-Allow-Origin", value: "*" },
+      ] },
     ];
   },
 	images: { unoptimized: true },

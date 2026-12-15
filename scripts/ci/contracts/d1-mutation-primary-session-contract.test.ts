@@ -262,6 +262,8 @@ describe("D1 mutation primary-session contract", () => {
 // snapshots without bookmark propagation. Every other GET route MUST use
 // `getDb()` (`first-unconstrained`).
 const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
+  "src/api/src/routes/attachment-preview.ts:GET:/channels/:id/attachments/:attachmentId":
+    "Live primary attachment authorization + immediate post-upload HTML preview under /c/preview/*",
   "src/api/src/routes/attachments.ts:GET:/:id/attachments/:attachmentId":
     "Live primary attachment authorization + immediate post-upload download",
   "src/api/src/routes/attachments.ts:GET:/:id/attachments/:attachmentId/thumbnail":
@@ -274,6 +276,10 @@ const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
     "Uses getDb() on normal polls; switches to getPrimaryDb() only when ?includeInactive=true",
   "src/api/src/routes/daemon/lifecycle.ts:GET:/follow":
     "Daemon follow-state reconciliation immediately after follow/unfollow writes requires primary",
+  "src/api/src/routes/native-oauth-web.ts:GET:/callback":
+    "Writes native OAuth handoff/failure state to D1 inside GET callback",
+  "src/api/src/routes/native-oauth-web.ts:GET:/start":
+    "Writes native OAuth attempt claim/failure state to D1 inside GET start",
   "src/api/src/routes/pages.ts:GET:/:id/cover":
     "Reads getDb() first and uses getPrimaryDb() only as a conditional miss-fallback for newly published covers",
   "src/api/src/routes/pages.ts:GET:/:id/doc":

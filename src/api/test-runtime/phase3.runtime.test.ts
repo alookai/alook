@@ -406,4 +406,158 @@ describe("alook-api Phase 3 workerd runtime", () => {
     )
     expect(forgedInternal.status).toBe(404)
   })
+
+  it("serves alook.page host routing, /p/:token docs & pages, /auth/native/*, and /c/preview/* in real workerd", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const owner = await queries.user.createUser(primaryDb, {
+      name: "Pr1aRuntimeOwner",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const sessionToken = `rt_pr1a_tok_${crypto.randomUUID()}`
+    const nowIso = new Date().toISOString()
+    await primaryDb.insert(schema.session).values({
+      id: `rt_pr1a_sess_${crypto.randomUUID()}`,
+      userId: owner.id,
+      token: sessionToken,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    const cookie = await signSessionCookie(sessionToken, runtimeEnv.BETTER_AUTH_SECRET)
+
+    const robotsRes = await worker.fetch(new Request("https://alook.page/robots.txt"))
+    expect(robotsRes.status).toBe(200)
+    expect(await robotsRes.text()).toBe("User-agent: *\nDisallow: /\n")
+
+    const svgRes = await worker.fetch(new Request("https://alook.page/alook.svg"))
+    expect(svgRes.status).toBe(200)
+    expect(svgRes.headers.get("content-type")).toBe("image/svg+xml; charset=utf-8")
+
+    const favRes = await worker.fetch(new Request("https://alook.page/favicon.ico"))
+    expect(favRes.status).toBe(204)
+
+    const fallbackRes = await worker.fetch(
+      new Request("https://alook.page/sign-in", { redirect: "manual" }),
+    )
+    expect(fallbackRes.status).toBe(302)
+    expect(fallbackRes.headers.get("location")).toBe("https://alook.ai/")
+
+    const botId = `bot_pr1a_${crypto.randomUUID().slice(0, 12)}`
+    await primaryDb.insert(schema.user).values({
+      id: botId,
+      name: "Pr1aBot",
+      discriminator: "1002",
+      email: `${crypto.randomUUID()}@bot.runtime.test`,
+      emailVerified: true,
+      isBot: true,
+      ownerUserId: owner.id,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+
+    const docId = `page_rt_doc_${crypto.randomUUID().slice(0, 8)}`
+    const docKey = `docs/${docId}/content.md`
+    r2KeysToClean.push(docKey)
+    await runtimeEnv.COMMUNITY_MEDIA.put(docKey, "# Workerd Doc\n\nLive from R2.", {
+      customMetadata: { updatedAt: nowIso },
+    })
+    const docAttachment = await queries.communityAttachment.createAttachment(primaryDb, {
+      uploaderId: botId,
+      r2Key: `attachments/sha256/${crypto.randomUUID().replace(/-/g, "")}`,
+      thumbnailR2Key: null,
+      filename: "workerd-doc.md",
+      contentType: "text/markdown",
+      size: 29,
+    })
+    await queries.communityPage.createPage(primaryDb, {
+      id: docId,
+      artifactId: `doc_${crypto.randomUUID().slice(0, 12)}`,
+      archiveAttachmentId: docAttachment.id,
+      ownerUserId: owner.id,
+      botId,
+      type: "docs",
+      title: "Workerd Doc",
+      createdAt: nowIso,
+    })
+    const enableShare = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${docId}/share`, {
+        method: "PATCH",
+        headers: {
+          Cookie: cookie,
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ publicAccess: true }),
+      }),
+    )
+    expect(enableShare.status).toBe(200)
+    const docShare = (await enableShare.json()) as { shareUrl: string }
+    const docToken = docShare.shareUrl.split("/").pop()!
+
+    const docRes = await worker.fetch(new Request(`https://alook.page/${docToken}`))
+    expect(docRes.status).toBe(200)
+    expect(docRes.headers.get("content-security-policy")).toContain("font-src 'self' https://alook.ai")
+    expect(docRes.headers.get("x-alook-community-contract")).toBeNull()
+    const docHtml = await docRes.text()
+    expect(docHtml).toContain("https://alook.ai/fonts/caveat-latin.woff2")
+    expect(docHtml).toContain("Live from R2.")
+
+    const docEtag = docRes.headers.get("etag")
+    expect(docEtag).toBeTruthy()
+    const doc304 = await worker.fetch(
+      new Request(`https://alook.ai/p/${docToken}`, {
+        headers: { "If-None-Match": docEtag! },
+      }),
+    )
+    expect(doc304.status).toBe(304)
+
+    const missingAttempt = `native_${crypto.randomUUID().replaceAll("-", "")}`
+    const nativeStart = await worker.fetch(
+      new Request(`https://alook.ai/auth/native/start?attempt=${missingAttempt}`),
+    )
+    expect(nativeStart.status).toBe(400)
+    expect(nativeStart.headers.get("content-security-policy")).toContain("script-src 'none'")
+
+    const attKey = `community/attachments/rt_${crypto.randomUUID().slice(0, 12)}.html`
+    r2KeysToClean.push(attKey)
+    const previewHtml = "<!doctype html><html><body><p>Preview OK</p></body></html>"
+    await runtimeEnv.COMMUNITY_MEDIA.put(attKey, previewHtml, {
+      httpMetadata: { contentType: "text/html" },
+    })
+    const previewAttachment = await queries.communityAttachment.createAttachment(primaryDb, {
+      uploaderId: owner.id,
+      r2Key: attKey,
+      thumbnailR2Key: null,
+      filename: "preview.html",
+      contentType: "text/html",
+      size: previewHtml.length,
+    })
+
+    const unauthPreview = await worker.fetch(
+      new Request(`https://alook.ai/c/preview/channels/ch-any/attachments/${previewAttachment.id}?preview=html`),
+    )
+    expect(unauthPreview.status).toBe(401)
+    expect(unauthPreview.headers.get("cache-control")).toBe("private, no-store")
+
+    const previewRes = await worker.fetch(
+      new Request(`https://alook.ai/c/preview/channels/ch-any/attachments/${previewAttachment.id}?preview=html&v=1`, {
+        headers: { Cookie: cookie },
+      }),
+    )
+    expect(previewRes.status).toBe(200)
+    expect(previewRes.headers.get("content-security-policy")).toContain("sandbox allow-scripts")
+    expect(previewRes.headers.get("content-security-policy")).toContain("frame-ancestors 'self'")
+    expect(previewRes.headers.get("vary")).toBe("Authorization, X-Alook-Bot-Id")
+    expect(previewRes.headers.get("set-cookie")).toBeNull()
+    expect(previewRes.headers.get("x-alook-community-contract")).toBeNull()
+    expect(await previewRes.text()).toContain("Preview OK")
+
+    const rawBlocked = await worker.fetch(
+      new Request(`https://alook.ai/c/preview/channels/ch-any/attachments/${previewAttachment.id}`, {
+        headers: { Cookie: cookie },
+      }),
+    )
+    expect(rawBlocked.status).toBe(404)
+    expect(rawBlocked.headers.get("cache-control")).toBe("private, no-store")
+  })
 })

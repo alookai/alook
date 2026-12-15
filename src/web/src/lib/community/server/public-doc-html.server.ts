@@ -17,7 +17,7 @@ function editorialCss(): string {
   font-style: normal;
   font-weight: 400 700;
   font-display: swap;
-  src: url("/fonts/caveat-latin.woff2") format("woff2");
+  src: url("https://alook.ai/fonts/caveat-latin.woff2") format("woff2");
 }
 :root {
   color-scheme: light dark;
@@ -412,7 +412,7 @@ const PUBLIC_DOC_CSP = [
   "default-src 'none'",
   `script-src ${PUBLIC_DOC_SCRIPT_HASH}`,
   `style-src ${EDITORIAL_CSS_HASH}`,
-  "font-src 'self'",
+  "font-src 'self' https://alook.ai",
   "img-src 'self' https: http: data:",
   "form-action 'none'",
   "base-uri 'none'",

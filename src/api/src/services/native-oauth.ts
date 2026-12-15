@@ -1,10 +1,14 @@
 import {
+  nativeOauthAttemptIdSchema,
   nativeOauthExchangeSchema,
   nativeOauthProofSchema,
   nativeOauthRegistrationSchema,
   nativeOauthStatusRequestSchema,
+  type NativeOauthFailureCode,
+  type NativeOauthPlatform,
   type NativeOauthProvider,
 } from "@alook/shared"
+import { AUTH_STATUS_PAGE_CSP, renderAuthStatusPage } from "@alook/shared/auth-status-page"
 import { formatLastLoginMethodSetCookie } from "./last-login-method"
 
 export {
@@ -15,6 +19,8 @@ export {
 }
 
 const MAX_JSON_BODY_BYTES = 4096
+const NATIVE_OAUTH_RETURN_ORIGIN = "https://auth.alook.ai"
+const NATIVE_OAUTH_RETURN_PATH = "/auth/native/return"
 
 export const nativeOauthSecurityHeaders = {
   "Cache-Control": "no-store, max-age=0",
@@ -38,6 +44,34 @@ export function nativeOauthJson(
   return Response.json(body, {
     ...init,
     headers: mergeSecurityHeaders(init.headers),
+  })
+}
+
+function nativeOauthHtml(
+  body: string,
+  init: ResponseInit = {},
+): Response {
+  const headers = mergeSecurityHeaders(init.headers)
+  headers.set("Content-Type", "text/html; charset=utf-8")
+  return new Response(body, { ...init, headers })
+}
+
+export function nativeOauthRedirect(
+  location: string,
+  sourceHeaders?: Headers,
+): Response {
+  const headers = mergeSecurityHeaders()
+  headers.set("Location", location)
+  if (sourceHeaders) copySetCookieHeaders(sourceHeaders, headers)
+  return new Response(null, { status: 302, headers })
+}
+
+export function nativeOauthErrorPage(status: number): Response {
+  return nativeOauthHtml(renderAuthStatusPage("unavailable"), {
+    status,
+    headers: {
+      "Content-Security-Policy": AUTH_STATUS_PAGE_CSP,
+    },
   })
 }
 
@@ -82,11 +116,17 @@ function isLoopbackHostname(hostname: string): boolean {
     || hostname === "[::1]"
 }
 
-function isNativeOauthRequestTarget(
+export function isNativeOauthRequestTarget(
   request: Request,
   expectedBaseUrl: string,
 ): boolean {
-  const expectedUrl = new URL(expectedBaseUrl)
+  if (!expectedBaseUrl) return false
+  let expectedUrl: URL
+  try {
+    expectedUrl = new URL(expectedBaseUrl)
+  } catch {
+    return false
+  }
   const requestUrl = new URL(request.url)
   if (requestUrl.origin === expectedUrl.origin) return true
   return isLoopbackHostname(requestUrl.hostname)
@@ -184,4 +224,56 @@ export function setWebViewAnalyticsCookie(
   const suffix = `Max-Age=60; Path=/; SameSite=Lax${secure ? "; Secure" : ""}`
   headers.append("Set-Cookie", `${name}=${provider}; ${suffix}`)
   headers.append("Set-Cookie", formatLastLoginMethodSetCookie(provider, secure))
+}
+
+export function nativeOauthCallbackUrls(baseUrl: string, attemptId: string) {
+  const create = (kind: "signin" | "signup" | "error") => {
+    const url = new URL("/auth/native/callback", baseUrl)
+    url.searchParams.set("attempt", attemptId)
+    url.searchParams.set("kind", kind)
+    return url.toString()
+  }
+  return {
+    callbackURL: create("signin"),
+    newUserCallbackURL: create("signup"),
+    errorCallbackURL: create("error"),
+  } as const
+}
+
+function isMobilePlatform(platform: NativeOauthPlatform): boolean {
+  return platform === "ios" || platform === "android"
+}
+
+export function nativeOauthReturnUrl(
+  platform: NativeOauthPlatform,
+  attemptId: string,
+  result: { code: string } | { status: NativeOauthFailureCode },
+): string {
+  const url = isMobilePlatform(platform)
+    ? new URL(NATIVE_OAUTH_RETURN_PATH, NATIVE_OAUTH_RETURN_ORIGIN)
+    : new URL("ai.alook.desktop://auth/native/return")
+  url.searchParams.set("attempt", attemptId)
+  if ("code" in result) url.searchParams.set("code", result.code)
+  else url.searchParams.set("status", result.status)
+  return url.toString()
+}
+
+export function sanitizeOauthFailure(
+  error: string | null,
+): "access_denied" | "provider_error" | "oauth_callback_failed" {
+  if (error === "access_denied") return "access_denied"
+  if (error === "no_code" || error === "invalid_code" || error === "oauth_provider_not_found") {
+    return "provider_error"
+  }
+  return "oauth_callback_failed"
+}
+
+export function expireBrowserAnalyticsCookies(headers: Headers, secure: boolean): void {
+  const suffix = `Max-Age=0; Path=/; SameSite=Lax${secure ? "; Secure" : ""}`
+  headers.append("Set-Cookie", `is_new_signup=; ${suffix}`)
+  headers.append("Set-Cookie", `is_sign_in=; ${suffix}`)
+}
+
+export function isNativeOauthAttemptId(value: string | null): value is string {
+  return value !== null && nativeOauthAttemptIdSchema.safeParse(value).success
 }
