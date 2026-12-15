@@ -1,4 +1,4 @@
-import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_VERSION, COMMUNITY_CONVERSATION_ANCHOR_MISSING, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, communityReadSchemas, DECISION_CARD_MESSAGE_TYPE, DEFAULT_MESSAGE_PAGE_SIZE, MAX_MESSAGE_PAGE_SIZE, type CommunityContract, type CommunityMessageRefs, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload } from "@alook/shared"
+import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_VERSION, COMMUNITY_CONVERSATION_ANCHOR_MISSING, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, communityReadSchemas, DECISION_CARD_MESSAGE_TYPE, DEFAULT_MESSAGE_PAGE_SIZE, FORUM_ARCHIVE_TAG, MAX_MESSAGE_PAGE_SIZE, type CommunityContract, type CommunityMessageRefs, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { resolveMessagePageRefs } from "./channel-ref-target"
 import {
@@ -511,6 +511,11 @@ async function enrichMessages(
       .filter((c) => c.parentMessageId)
       .map((c) => {
         const first = firstByChannel.get(c.id)
+        const rawTags = scope.isForum ? (tagsByMessage.get(c.parentMessageId!) ?? []) : []
+        const forumTagsWithArchive =
+          c.archived === 1 && !rawTags.includes(FORUM_ARCHIVE_TAG)
+            ? [...rawTags, FORUM_ARCHIVE_TAG]
+            : rawTags
         return [
           c.parentMessageId!,
           {
@@ -520,7 +525,7 @@ async function enrichMessages(
             lastReplyAt: c.lastMessageAt,
             ...(scope.isForum
               ? {
-                  tags: tagsByMessage.get(c.parentMessageId!) ?? [],
+                  tags: forumTagsWithArchive,
                   firstMessageId: first?.id ?? null,
                   participants: participantsByChannel.get(c.id) ?? [],
                   participantCount: participantCountByChannel.get(c.id) ?? 0,

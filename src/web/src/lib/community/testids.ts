@@ -530,6 +530,7 @@ export const tid = {
   forumSidebarThread: (id: string) => `community-forum-sidebar-thread-${id}`,
   threadPinnedBadge: (id: string) => `community-thread-pinned-${id}`,
   forumPostPinnedBadge: (id: string) => `community-forum-pinned-${id}`,
+  forumPostArchivedBadge: (id: string) => `community-forum-archived-${id}`,
   threadsPanelPinnedBadge: (id: string) => `community-panel-thread-pinned-${id}`,
   messageThreadPinnedBadge: (threadId: string) => `community-message-thread-pinned-${threadId}`,
   forumThreadTitle: (id: string) => `community-forum-post-title-${id}`,

@@ -32,6 +32,9 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { useAccountAttention } from "./use-account-attention"
 import { useInboxAttention, useInboxMarked, useMessageMarked } from "./use-inbox"
+import { projectForumSidebarStructure } from "@/lib/community/channels/forum-sidebar"
+import { mapForumFeedPages } from "./use-forum-feed"
+import { assessConversationScope } from "@/lib/community/navigation/conversation-entry"
 
 const apiFetchMock = vi.fn()
 vi.mock("@/lib/api/client", () => ({
@@ -857,6 +860,68 @@ describe("useInboxAttention", () => {
       act(() => ingestAttentionSnapshot(harness.registry, forumSnapshot()))
       await waitFor(() => expect(harness.latest.exactAttentionCount).toBe(1))
       expect(harness.paints.some(paint => paint.count > 0 && paint.channels.length + paint.children.length === 0)).toBe(false)
+    } finally { harness.dispose() }
+  })
+
+  it("ingests archived unread forum openers for Inbox while keeping them isolated from sidebar, active forum feed, and unverified entry", async () => {
+    const base = forumSnapshot()
+    const snapshot: AccountAttentionSnapshot = {
+      ...base,
+      included: {
+        ...base.included,
+        channels: base.included.channels.map((ch) => (
+          ch.id === "child-20" ? { ...ch, archived: true } : ch
+        )),
+      },
+      resources: {
+        ...base.resources,
+        channels: base.resources.channels.map((ch) => (
+          ch.id === "child-20" ? { ...ch, archived: true } : ch
+        )),
+      },
+    }
+    const harness = await createHarness()
+    try {
+      act(() => ingestAttentionSnapshot(harness.registry, snapshot))
+      await waitFor(() => expect(harness.latest.servers[0]?.channels[0]?.forumOpeners).toHaveLength(2))
+      expect(harness.latest.servers[0]?.channels[0]).toMatchObject({
+        channelId: "forum",
+        children: [],
+        forumOpeners: [
+          { channelId: "child-10", openerMessageId: "opener-10", openerSeq: 10, openerUnread: true },
+          { channelId: "child-20", openerMessageId: "opener-20", openerSeq: 20, openerUnread: true },
+        ],
+      })
+
+      const archivedRow = harness.registry.collections.channels.get("child-20")
+      expect(archivedRow?.archived).toBe(true)
+
+      const channels = [...harness.registry.collections.channels.values()]
+      const memberships = [...harness.registry.collections.channelMemberships.values()]
+      const messages = [...harness.registry.collections.messages.values()]
+      const sidebar = projectForumSidebarStructure(channels, memberships, messages, "viewer", "server", null, Date.parse("2026-09-28T00:01:00.000Z"))
+      expect(sidebar.threads.some((thread) => thread.id === "child-20")).toBe(false)
+
+      const channelsById = new Map(channels.map((ch) => [ch.id, ch]))
+      const messagesById = new Map(messages.map((msg) => [msg.id, { ...msg, type: msg.type }]))
+      const activeFeed = mapForumFeedPages(
+        [{
+          serverId: "server",
+          parentType: "forum",
+          hasMore: false,
+          threads: [
+            { id: "child-10", openerMessageId: "opener-10", participantIds: [] },
+            { id: "child-20", openerMessageId: "opener-20", participantIds: [] },
+          ],
+        }],
+        messagesById as never,
+        channelsById,
+        new Map(),
+        null,
+      )
+      expect(activeFeed.map((post) => post.id)).toEqual(["child-10"])
+
+      expect(assessConversationScope(harness.queryClient, { channelId: "child-20", serverId: "server" })).toEqual({ reason: "archived" })
     } finally { harness.dispose() }
   })
 

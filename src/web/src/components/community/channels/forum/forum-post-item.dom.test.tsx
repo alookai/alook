@@ -166,8 +166,47 @@ describe("ForumPostItem layout", () => {
     expect(onOpen).not.toHaveBeenCalled()
 
     const archivedCard = view.getByTestId(tid.forumThreadCard("post-ctx-3"))
+    expect(archivedCard).toHaveAttribute("data-archived", "true")
     fireEvent.contextMenu(archivedCard)
     expect(screen.queryByRole("menuitem", { name: /pin/i })).toBeNull()
+  })
+
+  it("shows the Archived indicator only when opted in for archived posts via flag or tag", () => {
+    const active = makePost({ id: "post-active", archived: false, tags: ["bug"] })
+    const archivedByTag = makePost({ id: "post-arch-tag", tags: ["bug", "archived"] })
+    const archivedByFlag = makePost({ id: "post-arch-flag", archived: true, tags: ["bug"] })
+
+    const defaultView = render(
+      <>
+        <ForumPostItem post={archivedByTag} profilesByUserId={profiles} onOpen={vi.fn()} />
+        <ForumPostItem post={archivedByFlag} profilesByUserId={profiles} onOpen={vi.fn()} />
+      </>,
+    )
+    expect(defaultView.queryByTestId(tid.forumPostArchivedBadge("post-arch-tag"))).toBeNull()
+    expect(defaultView.queryByTestId(tid.forumPostArchivedBadge("post-arch-flag"))).toBeNull()
+    expect(defaultView.getByTestId(tid.forumThreadCard("post-arch-flag"))).toHaveAttribute("data-archived", "true")
+    defaultView.unmount()
+
+    const inboxView = render(
+      <>
+        <ForumPostItem post={active} profilesByUserId={profiles} onOpen={vi.fn()} showArchivedBadge />
+        <ForumPostItem post={archivedByTag} profilesByUserId={profiles} onOpen={vi.fn()} showArchivedBadge />
+        <ForumPostItem post={archivedByFlag} profilesByUserId={profiles} onOpen={vi.fn()} showArchivedBadge />
+      </>,
+    )
+    expect(inboxView.queryByTestId(tid.forumPostArchivedBadge("post-active"))).toBeNull()
+    expect(inboxView.getByTestId(tid.forumThreadTitleText("post-active"))).not.toHaveClass("text-muted-foreground")
+
+    for (const id of ["post-arch-tag", "post-arch-flag"]) {
+      const badge = inboxView.getByTestId(tid.forumPostArchivedBadge(id))
+      expect(badge).toBeVisible()
+      expect(badge).toHaveTextContent("Archived")
+      expect(inboxView.getByTestId(tid.forumThreadTitleText(id))).toHaveClass("text-muted-foreground")
+      expect(inboxView.getByTestId(tid.forumThreadTitle(id))).toHaveAttribute(
+        "aria-label",
+        "Deploying typography & jumping quickly #42 (Archived)",
+      )
+    }
   })
 
   it("renders inline markdown in forum titles while preserving truncation and strictly inline non-interactive DOM", () => {

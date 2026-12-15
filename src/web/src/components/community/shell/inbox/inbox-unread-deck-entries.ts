@@ -1,5 +1,8 @@
 import type {
   InboxTodo,
+  InboxUnreadMessagesInput,
+  Marked,
+  Mention,
   UnreadChannel,
   UnreadChild,
   UnreadDm,
@@ -95,4 +98,97 @@ export function buildInboxUnreadEntries({
     }
   }
   return entries
+}
+
+export function buildForumUnreadOpeners(
+  server: UnreadServer,
+  channel: UnreadChannel,
+  onOpenThread: (server: UnreadServer, parent: UnreadChannel, child: UnreadChild) => void,
+): Pick<InboxUnreadMessagesInput, "openForumPosts" | "onOpenForumPost"> {
+  return {
+    openForumPosts: channel.forumOpeners?.length
+      ? new Map(channel.forumOpeners.map((opener) => [
+          opener.openerMessageId,
+          () => onOpenThread(server, channel, opener),
+        ]))
+      : undefined,
+    onOpenForumPost: channel.type === "forum"
+      ? (post) => onOpenThread(server, channel, {
+          channelId: post.channelId,
+          channelName: post.channelName,
+          type: "thread",
+          lastMessageAt: post.lastMessageAt,
+          mentionCount: 0,
+          parentChannelId: channel.channelId,
+          openerMessageId: post.openerMessageId,
+          ...(post.openerSeq === undefined ? {} : { openerSeq: post.openerSeq }),
+          openerUnread: post.openerSeq !== undefined,
+        })
+      : undefined,
+  }
+}
+
+export function collectInboxChannelIds({
+  unreads,
+  unreadDms,
+  unreadWorkThreads,
+  mentions,
+  todos,
+  marked,
+}: {
+  unreads: readonly UnreadServer[]
+  unreadDms: readonly UnreadDm[]
+  unreadWorkThreads: readonly UnreadWorkThread[]
+  mentions: readonly Mention[]
+  todos: readonly InboxTodo[]
+  marked: readonly Marked[]
+}): string[] {
+  const ids = new Set<string>()
+  for (const server of unreads) {
+    for (const channel of server.channels) {
+      ids.add(channel.channelId)
+      for (const child of channel.children) {
+        ids.add(child.channelId)
+        if (child.parentChannelId) ids.add(child.parentChannelId)
+      }
+      for (const opener of channel.forumOpeners ?? []) {
+        ids.add(opener.channelId)
+        if (opener.parentChannelId) ids.add(opener.parentChannelId)
+      }
+    }
+  }
+  for (const dm of unreadDms) ids.add(dm.channelId)
+  for (const workThread of unreadWorkThreads) ids.add(workThread.channelId)
+  for (const mention of mentions) if (mention.channelId) ids.add(mention.channelId)
+  for (const todo of todos) {
+    ids.add(todo.channelId)
+    if (todo.parentChannelId) ids.add(todo.parentChannelId)
+  }
+  for (const item of marked) {
+    ids.add(item.channelId)
+    if (item.parentChannelId) ids.add(item.parentChannelId)
+  }
+  return [...ids]
+}
+
+export function collectInboxProfileIds({
+  friendRequests,
+  unreadDms,
+  mentions,
+  todos,
+  marked,
+}: {
+  friendRequests: ReadonlyArray<{ row: { userId?: string | null } }>
+  unreadDms: readonly UnreadDm[]
+  mentions: readonly Mention[]
+  todos: readonly InboxTodo[]
+  marked: readonly Marked[]
+}): string[] {
+  const ids = new Set<string>()
+  for (const req of friendRequests) if (req.row.userId) ids.add(req.row.userId)
+  for (const dm of unreadDms) if (dm.otherUserId) ids.add(dm.otherUserId)
+  for (const mention of mentions) if (mention.m.authorId) ids.add(mention.m.authorId)
+  for (const todo of todos) if (todo.m.authorId) ids.add(todo.m.authorId)
+  for (const item of marked) if (item.m.authorId) ids.add(item.m.authorId)
+  return [...ids]
 }

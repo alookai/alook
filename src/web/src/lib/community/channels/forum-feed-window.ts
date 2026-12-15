@@ -31,6 +31,7 @@ export function projectForumThread(
     authorAvatarVersion: opener.authorAvatarVersion ?? 0,
     openerMessageId: opener.id,
     ...(opener.createdAt === undefined ? {} : { openerCreatedAt: opener.createdAt }),
+    archived: Boolean(thread.archived || thread.tags.includes(FORUM_ARCHIVE_TAG)),
     tags: thread.tags,
     preview: summary.parent.text,
     participants,
@@ -82,9 +83,10 @@ export function forumFeedWindow(page: CommunityThreadResources): ForumFeedPage {
   }
 }
 
-export function forumFeedMatchesTags(filter: string | null, tags: readonly string[]) {
-  const archived = tags.includes(FORUM_ARCHIVE_TAG)
-  return filter === FORUM_ARCHIVE_TAG ? archived : !archived && (filter === null || tags.includes(filter))
+export function forumFeedMatchesTags(filter: string | null, tags: readonly string[], archivedFlag = false) {
+  const hasArchiveTag = tags.includes(FORUM_ARCHIVE_TAG)
+  if (filter === FORUM_ARCHIVE_TAG) return hasArchiveTag
+  return !archivedFlag && !hasArchiveTag && (filter === null || tags.includes(filter))
 }
 
 export function reconcileForumFeedFirstPage(

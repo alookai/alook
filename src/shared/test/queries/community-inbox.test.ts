@@ -384,4 +384,61 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
       sqlite.close();
     }
   });
+
+  it("includes archived unread forum openers in account attention while keeping archived child threads out of unread scopes", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator) VALUES
+          ('viewer', 'Viewer', 'viewer@archived-forum.test', '0001'),
+          ('alice', 'Alice', 'alice@archived-forum.test', '0002');
+        INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
+          ('srv_af', 'Archive Forum', '0001', 'alice', '2026-09-01T00:00:00Z');
+        INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
+          ('sm_af_v', 'srv_af', 'viewer', 'member', '2026-09-01T00:00:00Z'),
+          ('sm_af_a', 'srv_af', 'alice', 'owner', '2026-09-01T00:00:00Z');
+        INSERT INTO community_channel (id, server_id, name, type, archived, created_at) VALUES
+          ('forum_af', 'srv_af', 'fixes', 'forum', 0, '2026-09-01T00:00:00Z');
+        INSERT INTO community_message (id, author_id, channel_id, seq, content, created_at) VALUES
+          ('op_active', 'alice', 'forum_af', 1, 'Active forum post', '2026-09-02T00:01:00Z'),
+          ('op_archived', 'alice', 'forum_af', 2, 'Archived forum post', '2026-09-02T00:02:00Z');
+        INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, parent_message_id, archived, created_at, last_message_at) VALUES
+          ('post_active', 'srv_af', 'Active forum post', 'thread', 'forum_af', 'op_active', 0, '2026-09-02T00:01:00Z', '2026-09-02T00:01:00Z'),
+          ('post_archived', 'srv_af', 'Archived forum post', 'thread', 'forum_af', 'op_archived', 1, '2026-09-02T00:02:00Z', '2026-09-02T00:03:00Z');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES
+          ('cm_notify_arch', 'post_archived', 'viewer', 'notify', 'added', '2026-09-02T00:02:00Z');
+        INSERT INTO community_message (id, author_id, channel_id, seq, content, created_at) VALUES
+          ('reply_in_archived', 'alice', 'post_archived', 1, 'Reply before archive', '2026-09-02T00:03:00Z');
+      `);
+
+      const attention = await getAccountAttentionProjection(db, "viewer", 20);
+      expect(attention.scopes.map((scope) => scope.channelId)).toEqual(["forum_af"]);
+      const forumItems = attention.items.filter((item) => item.kind === "forum_post");
+      expect(forumItems.map((item) => ({
+        childChannelId: item.childChannelId,
+        messageId: item.messageId,
+        openerSeq: item.openerSeq,
+      }))).toEqual([
+        { childChannelId: "post_archived", messageId: "op_archived", openerSeq: 2 },
+        { childChannelId: "post_active", messageId: "op_active", openerSeq: 1 },
+      ]);
+      const includedById = new Map(attention.included.channels.map((ch) => [ch.id, ch]));
+      expect(includedById.get("post_archived")).toMatchObject({
+        id: "post_archived",
+        parentChannelId: "forum_af",
+        parentMessageId: "op_archived",
+        archived: true,
+        openerSeq: 2,
+        openerUnread: true,
+      });
+      expect(includedById.get("post_active")).toMatchObject({
+        id: "post_active",
+        archived: false,
+        openerSeq: 1,
+        openerUnread: true,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
 });
