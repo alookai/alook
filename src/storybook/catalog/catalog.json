@@ -10,7 +10,7 @@
     "server-output": 7,
     "composition": 419,
     "environment": 19,
-    "direct": 192,
+    "direct": 193,
     "nonvisual": 33
   },
   "entries": [
@@ -2479,6 +2479,39 @@
         }
       ],
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+    },
+    {
+      "source": "src/web/src/components/community/bots/plan-token-capacity-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "PlanCapacityInfoButton",
+        "PlanCapacityRow",
+        "PlanTokenCapacityCard"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-plan-token-capacity--usage-tab-light",
+          "region": "Plan capacity card inside the full Usage tab (Light)"
+        },
+        {
+          "story": "web-business-plan-token-capacity--usage-tab-dark",
+          "region": "Plan capacity card inside the full Usage tab (Dark)"
+        },
+        {
+          "story": "web-business-plan-token-capacity--capacity-card-only",
+          "region": "Focused Plan capacity card showing populated estimates and collecting progress"
+        },
+        {
+          "story": "web-business-plan-token-capacity--mobile-light",
+          "region": "Mobile 375px layout in Light mode"
+        },
+        {
+          "story": "web-business-plan-token-capacity--mobile-dark",
+          "region": "Mobile 375px layout in Dark mode"
+        }
+      ],
+      "reason": "The authored stories mount the original PlanTokenCapacityCard and BotTokenUsagePanel components across Light, Dark, Desktop, and Mobile 375px states."
     },
     {
       "source": "src/web/src/components/community/bots/reasoning-effort-field.tsx",
@@ -11954,6 +11987,36 @@
       "title": "Web/Business/Personal thread pins",
       "name": "Shipmas Dark",
       "source": "src/storybook/stories/business/personal-thread-pins.stories.tsx"
+    },
+    {
+      "id": "web-business-plan-token-capacity--usage-tab-light",
+      "title": "Web/Business/Plan token capacity",
+      "name": "Usage Tab Light",
+      "source": "src/storybook/stories/business/plan-token-capacity.stories.tsx"
+    },
+    {
+      "id": "web-business-plan-token-capacity--usage-tab-dark",
+      "title": "Web/Business/Plan token capacity",
+      "name": "Usage Tab Dark",
+      "source": "src/storybook/stories/business/plan-token-capacity.stories.tsx"
+    },
+    {
+      "id": "web-business-plan-token-capacity--capacity-card-only",
+      "title": "Web/Business/Plan token capacity",
+      "name": "Capacity Card Only",
+      "source": "src/storybook/stories/business/plan-token-capacity.stories.tsx"
+    },
+    {
+      "id": "web-business-plan-token-capacity--mobile-light",
+      "title": "Web/Business/Plan token capacity",
+      "name": "Mobile Light",
+      "source": "src/storybook/stories/business/plan-token-capacity.stories.tsx"
+    },
+    {
+      "id": "web-business-plan-token-capacity--mobile-dark",
+      "title": "Web/Business/Plan token capacity",
+      "name": "Mobile Dark",
+      "source": "src/storybook/stories/business/plan-token-capacity.stories.tsx"
     },
     {
       "id": "web-business-presence--status-pills",

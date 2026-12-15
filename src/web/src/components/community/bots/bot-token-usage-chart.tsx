@@ -9,13 +9,7 @@ import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -24,6 +18,7 @@ import type { BotSummary, BotUsageDay } from "@/hooks/community/use-bots"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import type { BotMachineGroup } from "./bot-list-types"
+import { PlanTokenCapacityCard } from "./plan-token-capacity-view"
 import {
   computeCacheSharePct,
   countEstimatedCostDataDays,
@@ -1730,6 +1725,8 @@ export function BotTokenUsagePanel({
           </div>
         )}
       </Card>
+
+      <PlanTokenCapacityCard groups={groups} machineName={machineName} />
 
       {selectedBot && (
         <BotUsageDetailDialog
