@@ -3,6 +3,7 @@
 import { useCallback } from "react"
 import { queryOptions, useQueryClient } from "@tanstack/react-query"
 import {
+  hasNewerSemver,
   isPresenceOnline,
   parseSemver,
   RUNTIME_UPDATE_CAPABILITY,
@@ -99,6 +100,22 @@ export function canShowManualRuntimeUpdate(
   )
 }
 
+export function getUpgradableRuntimeIds(
+  machine: MachineWithOptionalCapabilities,
+  latestVersions?: Readonly<Record<string, string | null>>,
+): string[] {
+  if (!isPresenceOnline(machine.status) || !latestVersions) return []
+  return (machine.availableRuntimes ?? [])
+    .filter(
+      (runtime) =>
+        canTriggerOneClickRuntimeUpdate(runtime, {
+          machineOnline: true,
+          capabilities: machine.capabilities,
+        }) && hasNewerSemver(runtime.version, latestVersions[runtime.id]),
+    )
+    .map((runtime) => runtime.id)
+}
+
 export function hasOnlineMachineWithRuntimes(machines: readonly MachineWithOptionalCapabilities[]): boolean {
   return machines.some(
     (machine) =>
@@ -131,15 +148,19 @@ export const latestRuntimeVersionsOptions = () =>
 export function useTriggerRuntimeUpdate() {
   const client = useQueryClient()
 
+  const postRuntimeUpdate = useCallback(async (machineId: string, runtimeId: string) => {
+    const opts = getCommunityDbRegistry(client)
+      ? communityRequestOptions(client, captureCommunityLiveSnapshotToken(client))
+      : {}
+    await apiFetch<{ readonly dispatched?: boolean }>(
+      `/api/community/machines/${encodeURIComponent(machineId)}/runtimes/${encodeURIComponent(runtimeId)}/update`,
+      { ...opts, method: "POST" },
+    )
+  }, [client])
+
   const triggerUpdate = useCallback(async (input: RuntimeUpdateTarget): Promise<boolean> => {
     try {
-      const opts = getCommunityDbRegistry(client)
-        ? communityRequestOptions(client, captureCommunityLiveSnapshotToken(client))
-        : {}
-      await apiFetch<{ readonly dispatched?: boolean }>(
-        `/api/community/machines/${encodeURIComponent(input.machineId)}/runtimes/${encodeURIComponent(input.runtimeId)}/update`,
-        { ...opts, method: "POST" },
-      )
+      await postRuntimeUpdate(input.machineId, input.runtimeId)
       toast.success(`Update requested for ${runtimeLabel(input.runtimeId)} — version refreshes once installed.`)
       void client.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
       return true
@@ -147,7 +168,26 @@ export function useTriggerRuntimeUpdate() {
       toast.error(getErrorMessage(error, "Couldn’t start the update — check this machine is online and try again."))
       return false
     }
-  }, [client])
+  }, [client, postRuntimeUpdate])
 
-  return { triggerUpdate }
+  const triggerMachineUpdates = useCallback(async (machineId: string, runtimeIds: readonly string[]): Promise<boolean> => {
+    if (runtimeIds.length === 0) return false
+    if (runtimeIds.length === 1) return triggerUpdate({ machineId, runtimeId: runtimeIds[0]! })
+    const results = await Promise.allSettled(runtimeIds.map((runtimeId) => postRuntimeUpdate(machineId, runtimeId)))
+    const succeeded = results.filter((result) => result.status === "fulfilled").length
+    const firstFailure = results.find((result): result is PromiseRejectedResult => result.status === "rejected")
+    if (succeeded > 0) void client.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
+    if (!firstFailure) {
+      toast.success(`Update requested for ${succeeded} CLIs — versions refresh once installed.`)
+      return true
+    }
+    if (succeeded > 0) {
+      toast.error(`Started ${succeeded} of ${runtimeIds.length} CLI updates — ${runtimeIds.length - succeeded} couldn’t start.`)
+      return false
+    }
+    toast.error(getErrorMessage(firstFailure.reason, "Couldn’t start CLI updates — check this machine is online and try again."))
+    return false
+  }, [client, postRuntimeUpdate, triggerUpdate])
+
+  return { triggerUpdate, triggerMachineUpdates }
 }

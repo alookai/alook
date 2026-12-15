@@ -98,14 +98,48 @@ vi.mock("@/components/community/onboarding/community-onboarding-form", () => ({
     return React.createElement("section", { "data-testid": "onboarding-surface", "data-dismissible": String(Boolean(dismissible)) }, "Connect your first computer")
   },
 }))
-vi.mock("./machine-card", () => ({
-  MachineCard: ({ machine, onStop, stopping, onRefresh, refreshing, onUpdate }: { machine: { id: string; status: string }; onStop?: () => void; stopping?: boolean; onRefresh?: () => void; refreshing?: boolean; onUpdate?: () => void }) => React.createElement("div", { "data-testid": `machine-row-${machine.id}`, "data-status": machine.status },
-    onStop ? React.createElement("button", { onClick: onStop, disabled: stopping || refreshing }, "Stop") : null,
-    onRefresh ? React.createElement("button", { onClick: onRefresh, disabled: stopping || refreshing }, "Refresh") : null,
-    onUpdate ? React.createElement("button", { onClick: onUpdate }, "Update") : null),
-  MachineCardFrame: ({ children }: React.PropsWithChildren) =>
-    React.createElement("machine-card-frame", {}, children),
-}))
+vi.mock("./machine-card", async () => {
+  const { getUpgradableRuntimeIds } = await import("@/lib/community/bots/runtime-updates")
+  return {
+    MachineCard: ({
+      machine,
+      onStop,
+      stopping,
+      onRefresh,
+      refreshing,
+      onUpdate,
+      latestRuntimeVersions,
+      onTriggerMachineRuntimeUpdates,
+    }: {
+      machine: Parameters<typeof getUpgradableRuntimeIds>[0]
+      onStop?: () => void
+      stopping?: boolean
+      onRefresh?: () => void
+      refreshing?: boolean
+      onUpdate?: () => void
+      latestRuntimeVersions?: Readonly<Record<string, string | null>>
+      onTriggerMachineRuntimeUpdates?: (machineId: string, runtimeIds: readonly string[]) => unknown
+    }) => {
+      const upgradableIds = getUpgradableRuntimeIds(machine, latestRuntimeVersions)
+      return React.createElement(
+        "div",
+        { "data-testid": `machine-row-${machine.id}`, "data-status": machine.status },
+        onStop ? React.createElement("button", { onClick: onStop, disabled: stopping || refreshing }, "Stop") : null,
+        onRefresh ? React.createElement("button", { onClick: onRefresh, disabled: stopping || refreshing }, "Refresh") : null,
+        onUpdate ? React.createElement("button", { onClick: onUpdate }, "Update") : null,
+        upgradableIds.length > 0 && onTriggerMachineRuntimeUpdates
+          ? React.createElement(
+              "button",
+              { onClick: () => void onTriggerMachineRuntimeUpdates(machine.id, upgradableIds) },
+              upgradableIds.length === 1 ? "Update CLI" : `Update ${upgradableIds.length} CLIs`,
+            )
+          : null,
+      )
+    },
+    MachineCardFrame: ({ children }: React.PropsWithChildren) =>
+      React.createElement("machine-card-frame", {}, children),
+  }
+})
 vi.mock("./machine-refresh-dialog", () => ({
   MachineRefreshDialog: ({ machine, onOpenChange, onConfirm }: { machine: unknown; onOpenChange: (open: boolean) => void; onConfirm: (machine: unknown) => void }) => machine ? React.createElement("div", {},
     React.createElement("button", { onClick: () => onOpenChange(false) }, "Cancel refresh"),
@@ -608,5 +642,73 @@ describe("machine daemon update UI", () => {
         expect.any(Object),
       ),
     )
+  })
+
+  it("dispatches one-click batch CLI updates from the machine card and omits the button for manual-only machines", async () => {
+    mocks.apiFetch.mockReset()
+    mocks.toastSuccess.mockReset()
+    mocks.toastError.mockReset()
+    mocks.machinesLoading.current = false
+    mocks.machinesError.current = false
+    mocks.capacityPending.current = false
+    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.95", package: "@alook/daemon" })
+    mocks.machines.current = [
+      machine({
+        id: "m-upgradable",
+        displayName: "Work MacBook",
+        status: "online",
+        availableRuntimes: [
+          { id: "claude", version: "1.0.2", status: "healthy", installMethod: "native", updateCapability: "supported" },
+          { id: "codex-cli", version: "0.126.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+          { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
+        ],
+      }),
+      machine({
+        id: "m-manual",
+        displayName: "Brew Only Mac",
+        status: "online",
+        availableRuntimes: [
+          { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
+        ],
+      }),
+    ]
+    mocks.apiFetch.mockImplementation(async (url: string) => {
+      if (url === "/api/community/runtimes/latest-versions") {
+        return {
+          versions: { claude: "1.0.5", "codex-cli": "0.130.0", opencode: "1.3.1" },
+          fetchedAt: "2026-12-14T10:00:00.000Z",
+        }
+      }
+      return { dispatched: true }
+    })
+
+    const owner = await createCommunityQueryOwner()
+    const view = renderNative(
+      React.createElement(
+        CommunityTestProvider,
+        { client: owner.client, registry: owner.registry, retainOwner: true },
+        React.createElement(MachineList),
+      ),
+    )
+
+    const updateBtn = await view.findByRole("button", { name: "Update 2 CLIs" })
+    const manualRow = view.getByTestId("machine-row-m-manual")
+    expect(manualRow.textContent).not.toMatch(/Update .*CLI/)
+
+    fireEvent.click(updateBtn)
+
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledOnce())
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
+      "/api/community/machines/m-upgradable/runtimes/claude/update",
+      expect.objectContaining({ method: "POST" }),
+    )
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
+      "/api/community/machines/m-upgradable/runtimes/codex-cli/update",
+      expect.objectContaining({ method: "POST" }),
+    )
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      "Update requested for 2 CLIs — versions refresh once installed.",
+    )
+    expect(mocks.toastError).not.toHaveBeenCalled()
   })
 })

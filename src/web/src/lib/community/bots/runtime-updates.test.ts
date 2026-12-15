@@ -6,6 +6,7 @@ import {
   formatInstallMethodLabel,
   formatRuntimeVersion,
   getManualRuntimeUpdateCommand,
+  getUpgradableRuntimeIds,
   hasOnlineMachineWithRuntimes,
   type MachineWithOptionalCapabilities,
 } from "./runtime-updates"
@@ -106,5 +107,34 @@ describe("runtime-updates selectors & formatters", () => {
     expect(hasOnlineMachineWithRuntimes([manualBrewOnly])).toBe(true)
     expect(hasOnlineMachineWithRuntimes([manualPiOnly])).toBe(true)
     expect(hasOnlineMachineWithRuntimes([offline, oldDaemon, appManagedOnly, unknownManualNoCmd])).toBe(false)
+  })
+
+  it("returns only online, healthy, supported, outdated runtime IDs in getUpgradableRuntimeIds", () => {
+    const latest = { claude: "1.0.5", "codex-cli": "0.130.0", opencode: "1.3.1", pi: "2.5.0", cursor: "0.50.0" }
+    const mixed = makeMachine({
+      id: "m-mixed",
+      capabilities: [RUNTIME_UPDATE_CAPABILITY],
+      availableRuntimes: [
+        { id: "claude", version: "1.0.2", status: "healthy", installMethod: "native", updateCapability: "supported" },
+        { id: "codex-cli", version: "0.130.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+        { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
+        { id: "pi", version: "2.4.0", status: "healthy", installMethod: "npm", updateCapability: "manual" },
+        { id: "cursor", version: "0.49.0", status: "healthy", installMethod: "app_managed", updateCapability: "app_managed" },
+      ],
+    })
+    const twoOutdated = makeMachine({
+      id: "m-two",
+      availableRuntimes: [
+        { id: "claude", version: "1.0.2", status: "healthy", installMethod: "native", updateCapability: "supported" },
+        { id: "codex-cli", version: "0.126.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+        { id: "opencode", version: "1.1.0", status: "unhealthy", installMethod: "native", updateCapability: "supported" },
+      ],
+    })
+
+    expect(getUpgradableRuntimeIds(mixed, latest)).toEqual(["claude"])
+    expect(getUpgradableRuntimeIds(twoOutdated, latest)).toEqual(["claude", "codex-cli"])
+    expect(getUpgradableRuntimeIds({ ...twoOutdated, status: "offline" }, latest)).toEqual([])
+    expect(getUpgradableRuntimeIds({ ...twoOutdated, capabilities: [] }, latest)).toEqual([])
+    expect(getUpgradableRuntimeIds(twoOutdated, undefined)).toEqual([])
   })
 })

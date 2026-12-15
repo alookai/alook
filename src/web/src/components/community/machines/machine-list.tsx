@@ -147,7 +147,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const latestRuntimeVersions = latestRuntimeVersionsEnabled
     ? (latestRuntimeVersionsQuery.data?.versions ?? EMPTY_RUNTIME_VERSIONS)
     : EMPTY_RUNTIME_VERSIONS
-  const { triggerUpdate: triggerRuntimeUpdate } = useTriggerRuntimeUpdate()
+  const {
+    triggerUpdate: triggerRuntimeUpdate,
+    triggerMachineUpdates: triggerMachineRuntimeUpdates,
+  } = useTriggerRuntimeUpdate()
   const machineCommand = useMutation({ mutationKey: ["community", "machine-command"], scope: { id: "community-machine-command" },
     mutationFn: async ({ kind, id, token, assert }: { kind: "delete" | "update" | "stop" | "refresh"; id: string; token: ReturnType<typeof origin.begin>["token"]; assert: ReturnType<typeof source.capture> }) => {
       origin.assert(token)
@@ -360,6 +363,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                   }
                   latestRuntimeVersions={latestRuntimeVersions}
                   onTriggerRuntimeUpdate={triggerRuntimeUpdate}
+                  onTriggerMachineRuntimeUpdates={triggerMachineRuntimeUpdates}
                 />
               ))}
             </div>

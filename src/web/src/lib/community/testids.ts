@@ -91,6 +91,8 @@ export const tid = {
     `community-machine-runtime-popover-${machineId}-${runtimeId}`,
   machineRuntimeUpdateButton: (machineId: string, runtimeId: string) =>
     `community-machine-runtime-update-${machineId}-${runtimeId}`,
+  machineRuntimeUpdateAllButton: (machineId: string) =>
+    `community-machine-runtime-update-all-${machineId}`,
   serverRailEnd: "community-server-rail-end",
   serverRailDragPreview: "community-server-rail-drag-preview",
   serverRailDragName: "community-server-rail-drag-name",

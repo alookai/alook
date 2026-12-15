@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { render, fireEvent } from "@/test/react-dom-harness"
+import { act, render, fireEvent } from "@/test/react-dom-harness"
 import { MachineCard } from "./machine-card"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 
@@ -130,5 +130,74 @@ describe("restored machine observations", () => {
     expect(copied).toContain("Help me fix your AI agent on Computer so Alook can use it.")
     expect(copied).toContain("run `npx --yes @alook/daemon@latest daemon probe`")
     expect(copied).not.toContain("--backend")
+  })
+
+  it("shows a prominent card-level Update CLIs button for outdated supported runtimes and hides it for manual-only machines", async () => {
+    let finish!: () => void
+    const onTriggerMachineRuntimeUpdates = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))
+    const latest = { claude: "1.0.5", "codex-cli": "0.130.0", opencode: "1.3.1", pi: "2.5.0" }
+
+    const view = render(
+      <MachineCard
+        machine={{
+          ...stable,
+          status: "online",
+          availableRuntimes: [
+            { id: "claude", version: "1.0.2", status: "healthy", installMethod: "native", updateCapability: "supported" },
+            { id: "codex-cli", version: "0.126.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+            { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
+          ],
+        }}
+        onDelete={() => {}}
+        onReconnect={() => {}}
+        latestRuntimeVersions={latest}
+        onTriggerMachineRuntimeUpdates={onTriggerMachineRuntimeUpdates}
+      />,
+    )
+
+    const btn = view.getByRole("button", { name: "Update 2 CLIs" })
+    fireEvent.click(btn)
+    expect(onTriggerMachineRuntimeUpdates).toHaveBeenCalledExactlyOnceWith("machine", ["claude", "codex-cli"])
+    expect(view.getByRole("button", { name: "Updating…" })).toBeDisabled()
+    await act(async () => {
+      finish()
+      await Promise.resolve()
+    })
+    expect(view.getByRole("button", { name: "Update 2 CLIs" })).not.toBeDisabled()
+
+    view.rerender(
+      <MachineCard
+        machine={{
+          ...stable,
+          status: "online",
+          availableRuntimes: [
+            { id: "claude", version: "1.0.2", status: "healthy", installMethod: "native", updateCapability: "supported" },
+          ],
+        }}
+        onDelete={() => {}}
+        onReconnect={() => {}}
+        latestRuntimeVersions={latest}
+        onTriggerMachineRuntimeUpdates={onTriggerMachineRuntimeUpdates}
+      />,
+    )
+    expect(view.getByRole("button", { name: "Update CLI" })).toBeInTheDocument()
+
+    view.rerender(
+      <MachineCard
+        machine={{
+          ...stable,
+          status: "online",
+          availableRuntimes: [
+            { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
+            { id: "pi", version: "2.4.0", status: "healthy", installMethod: "npm", updateCapability: "manual" },
+          ],
+        }}
+        onDelete={() => {}}
+        onReconnect={() => {}}
+        latestRuntimeVersions={latest}
+        onTriggerMachineRuntimeUpdates={onTriggerMachineRuntimeUpdates}
+      />,
+    )
+    expect(view.queryByRole("button", { name: /Update .*CLI/ })).toBeNull()
   })
 })
