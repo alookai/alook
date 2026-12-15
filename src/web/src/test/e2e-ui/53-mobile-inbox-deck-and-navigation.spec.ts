@@ -216,6 +216,7 @@ test.describe("mobile Inbox deck and navigation", () => {
         return Math.abs(g.card!.bottom - (g.dockTop! - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
           && Math.abs(g.card!.bottom - (722 - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
       }).toBe(true)
+      await waitForElementMotion(bob.page.getByTestId(tid.inboxUnreadCard(unreadId)))
       const legacyClosed = await readGeometry()
       expect(legacyClosed.keyboardExpanded).toBeNull()
       expect(legacyClosed.unreadCard!.top).toBeGreaterThan(59 + 40)

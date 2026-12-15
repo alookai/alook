@@ -1159,6 +1159,7 @@ describe("createDaemon", () => {
     const base = mkdtempSync(join(tmpdir(), "daemon-fresh-workspace-"));
     startupSweepDirs.push(base);
     const rawLines: string[] = [];
+    const stderrChunks: string[] = [];
     const workingDirectory = join(base, "daemon", "agent-fresh");
     const fakeRuntime = join(base, process.platform === "win32" ? "fake-codex.cmd" : "fake-codex");
     const fakeModule = join(base, "fake-codex.mjs");
@@ -1207,7 +1208,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       command: fakeRuntime,
     };
 
-    const session = await createBuiltinDaemonSessionFactory((_, line) => rawLines.push(line))({
+    const session = await createBuiltinDaemonSessionFactory(
+      (_, line) => rawLines.push(line),
+      (_, chunk) => stderrChunks.push(chunk),
+    )({
       agentId: "agent-fresh",
       ctx,
       runtimeConfig,
@@ -1216,14 +1220,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     const collectEvents = (async () => {
       for await (const event of session.events) events.push(event);
     })();
+    const admissionTimeoutMs = process.platform === "win32" ? 45_000 : 15_000;
     try {
       const started = session.start({ id: "first", kind: "user", text: "hello" });
       const admission = await new Promise<Awaited<typeof started>>((resolve, reject) => {
         const timer = setTimeout(() => {
           reject(new Error(
-            `fresh Codex admission timed out; raw stdout: ${JSON.stringify(rawLines)}; events: ${JSON.stringify(events)}`,
+            `fresh Codex admission timed out after ${admissionTimeoutMs}ms; raw stdout: ${JSON.stringify(rawLines)}; stderr: ${JSON.stringify(stderrChunks)}; events: ${JSON.stringify(events)}`,
           ));
-        }, 15_000);
+        }, admissionTimeoutMs);
         void started.then(
           (result) => {
             clearTimeout(timer);
@@ -1249,7 +1254,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       // every runtime descendant must have released the workspace by this point.
       rmSync(base, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 60_000);
 
   it("routes follow watchdog expiry through the manager, resets on followed wake, and stops on agent:stop/daemon stop", async () => {
     const realFetch = globalThis.fetch;

@@ -310,7 +310,25 @@ describe("probeCommandOutput", () => {
     expect(execFileSync).toHaveBeenCalledWith(
       "C:\\tools\\cursor-agent.cmd",
       ["--list-models"],
-      expect.objectContaining({ shell: true }),
+      expect.objectContaining({ shell: true, timeout: 10_000 }),
+    );
+  });
+
+  it("uses a 10s cold-start probe timeout on Windows and 5s on POSIX", () => {
+    vi.mocked(execFileSync).mockReturnValue("1.5.9\n");
+
+    expect(probeCommandVersion("C:\\agy\\agy.exe", [], {}, "win32")).toEqual({ ok: true, version: "1.5.9" });
+    expect(execFileSync).toHaveBeenLastCalledWith(
+      "C:\\agy\\agy.exe",
+      ["--version"],
+      expect.objectContaining({ timeout: 10_000, shell: false }),
+    );
+
+    expect(probeCommandVersion("/usr/local/bin/agy", [], {}, "darwin")).toEqual({ ok: true, version: "1.5.9" });
+    expect(execFileSync).toHaveBeenLastCalledWith(
+      "/usr/local/bin/agy",
+      ["--version"],
+      expect.objectContaining({ timeout: 5_000, shell: false }),
     );
   });
 });

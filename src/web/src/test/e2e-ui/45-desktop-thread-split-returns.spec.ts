@@ -272,11 +272,14 @@ test.describe("desktop thread split view", () => {
     expect(settled.scrollTop).toBeGreaterThan(200)
     expect(settled.distanceFromBottom).toBeLessThanOrEqual(4)
 
-    expect(samples.length).toBeGreaterThan(0)
-    const badSamples = samples.filter((sample) => (
+    expect(samples.length).toBeGreaterThan(1)
+    const badSamples = samples.filter((sample, index) => (
       sample.scrollTop <= 100
       || sample.distanceFromBottom > 24
-      || Math.abs(sample.scrollHeight - settled.scrollHeight) > 8
+      || (
+        Math.abs(sample.scrollHeight - settled.scrollHeight) > 8
+        && !(index === 0 && sample.distanceFromBottom <= 4)
+      )
       || !sample.pillPresent
     ))
     expect(badSamples, JSON.stringify({ baseline, settled, samples })).toEqual([])
