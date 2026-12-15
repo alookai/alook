@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { CURRENT_DOCUMENT_REQUEST, WORKER_VERSION_PROBE, businessUpdateMarker } from "./service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "./web-build"
-import { businessSchemaLifecycle, recoverBusinessSchemaUpdate, registerBusinessSchemaOwner, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, requestDocumentBuildUpdate, retryBusinessSchemaUpdate } from "./business-schema-lifecycle"
+import { businessSchemaLifecycle, recoverBusinessSchemaUpdate, registerBusinessSchemaOwner, reloadBusinessSchemaUpdate, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, requestDocumentBuildUpdate, retryBusinessSchemaUpdate } from "./business-schema-lifecycle"
 
 beforeEach(() => businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })))
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -93,8 +93,9 @@ it("unregisters a broken worker and falls back to location.replace when navigati
   const worker = { postMessage: (message: { type: string }, ports: Array<{ postMessage(data: unknown): void }>) => ports[0]!.postMessage(message.type === WORKER_VERSION_PROBE ? { schemaVersion: BUSINESS_SCHEMA_VERSION + 1 } : { navigating: false }) }
   const replace = vi.fn()
   const unregister = vi.fn(async () => true)
+  const windowEvents = new EventTarget()
   vi.stubGlobal("MessageChannel", Channel)
-  vi.stubGlobal("window", { location: { href: "https://alook.test/c/me", replace } })
+  vi.stubGlobal("window", Object.assign(windowEvents, { location: { href: "https://alook.test/c/me", replace } }))
   vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: vi.fn() })
   const registration = Object.assign(new EventTarget(), { update: vi.fn(async () => {}), unregister, active: worker, waiting: null, installing: null })
   vi.stubGlobal("navigator", { serviceWorker: Object.assign(new EventTarget(), { controller: worker, getRegistration: vi.fn(async () => registration) }) })
@@ -104,6 +105,8 @@ it("unregisters a broken worker and falls back to location.replace when navigati
   expect(replace).toHaveBeenCalledExactlyOnceWith(`https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}`)
   expect(closed.length).toBeGreaterThan(0)
   expect(closed.every(close => close.mock.calls.length > 0)).toBe(true)
+  expect(vi.getTimerCount()).toBe(1)
+  windowEvents.dispatchEvent(new Event("pagehide"))
   expect(vi.getTimerCount()).toBe(0)
 })
 
@@ -251,8 +254,9 @@ it("retires a compatible no-worker fallback before preserving its deep URL", asy
   vi.useFakeTimers()
   const order: string[] = []
   const replace = vi.fn(() => { order.push("navigate") })
+  const windowEvents = new EventTarget()
   vi.stubGlobal("navigator", {})
-  vi.stubGlobal("window", { location: { href: "https://alook.test/c/me/dm-a?msg=target#context", replace } })
+  vi.stubGlobal("window", Object.assign(windowEvents, { location: { href: "https://alook.test/c/me/dm-a?msg=target#context", replace } }))
   vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: vi.fn() })
   const retire = vi.fn(async () => { order.push("retire") }), unregister = registerBusinessSchemaOwner(retire)
   try {
@@ -261,6 +265,7 @@ it("retires a compatible no-worker fallback before preserving its deep URL", asy
     expect(retire).toHaveBeenCalledExactlyOnceWith(false)
     expect(replace).toHaveBeenCalledExactlyOnceWith(`https://alook.test/c/me/dm-a?msg=target&__alook_schema_update=${BUSINESS_SCHEMA_VERSION}%3Anext-build#context`)
     expect(order).toEqual(["retire", "navigate"])
+    windowEvents.dispatchEvent(new Event("pagehide"))
     expect(vi.getTimerCount()).toBe(0)
   } finally { unregister() }
 })
@@ -472,8 +477,9 @@ it.each(["available", "registration-fails"] as const)("creates a missing registr
 it("allows explicit no-worker Retry with an existing URL marker while retaining automatic loop protection", async () => {
   vi.useFakeTimers()
   const replace = vi.fn()
+  const windowEvents = new EventTarget()
   vi.stubGlobal("navigator", {})
-  vi.stubGlobal("window", { location: { href: "https://alook.test/c/me?keep=1&__alook_schema_update=" + BUSINESS_SCHEMA_VERSION + "#marked", replace } })
+  vi.stubGlobal("window", Object.assign(windowEvents, { location: { href: "https://alook.test/c/me?keep=1&__alook_schema_update=" + BUSINESS_SCHEMA_VERSION + "#marked", replace } }))
   vi.stubGlobal("sessionStorage", { getItem: () => String(BUSINESS_SCHEMA_VERSION), setItem: vi.fn() })
   requestBusinessSchemaUpdate()
   await vi.advanceTimersByTimeAsync(0)
@@ -482,6 +488,7 @@ it("allows explicit no-worker Retry with an existing URL marker while retaining 
   retryBusinessSchemaUpdate()
   await vi.advanceTimersByTimeAsync(0)
   expect(replace).toHaveBeenCalledExactlyOnceWith("https://alook.test/c/me?keep=1&__alook_schema_update=" + BUSINESS_SCHEMA_VERSION + "#marked")
+  windowEvents.dispatchEvent(new Event("pagehide"))
   expect(vi.getTimerCount()).toBe(0)
 })
 
@@ -601,6 +608,14 @@ it("falls back directly to location.replace without unregister when navigating=t
   expect(window.location.replace).toHaveBeenCalledExactlyOnceWith(
     `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}%3Anext-build`,
   )
+  expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", ready: true })
+  await vi.advanceTimersByTimeAsync(4_500)
+  expect(businessSchemaLifecycle.get()).toEqual({
+    phase: "failed",
+    expectedVersion: BUSINESS_SCHEMA_VERSION + 1,
+    expectedBuildId: "next-build",
+  })
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
   expect(vi.getTimerCount()).toBe(0)
 })
 
@@ -622,6 +637,7 @@ it("unregisters and falls back to location.replace when CURRENT_DOCUMENT_REQUEST
   expect(window.location.replace).toHaveBeenCalledExactlyOnceWith(
     `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}%3Anext-build`,
   )
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
   expect(vi.getTimerCount()).toBe(0)
 })
 
@@ -864,4 +880,92 @@ it("does not flicker out of failed on 15s silent poll when the same already-fail
     subscription.unsubscribe()
     unregister()
   }
+})
+
+it("bounds hung owner retirement at 30s so a stalled IDB transaction cannot hang Updating forever", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION + 1, "next-build")
+  const retire = vi.fn(() => new Promise<void>(() => {}))
+  const unregister = registerBusinessSchemaOwner(retire)
+  try {
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(businessSchemaLifecycle.get().phase).toBe("updating")
+    expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([])
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(businessSchemaLifecycle.get()).toEqual({ phase: "failed", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })
+    expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([])
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
+    expect(vi.getTimerCount()).toBe(0)
+  } finally { unregister() }
+})
+
+it("pauses failed recovery polling on persisted pagehide and auto-recovers on pageshow", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+  const docEvents = new EventTarget()
+  const doc = Object.assign(docEvents, { visibilityState: "visible" as DocumentVisibilityState })
+  vi.stubGlobal("document", doc)
+  requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+  await vi.advanceTimersByTimeAsync(300_000)
+  expect(businessSchemaLifecycle.get().phase).toBe("failed")
+  const callsAtFailure = h.registration.update.mock.calls.length
+
+  const persistedHide = Object.assign(new Event("pagehide"), { persisted: true })
+  h.windowEvents.dispatchEvent(persistedHide)
+  expect(vi.getTimerCount()).toBe(0)
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(h.registration.update).toHaveBeenCalledTimes(callsAtFailure)
+
+  h.setVersion(BUSINESS_SCHEMA_VERSION + 1)
+  h.setBuild("build-after-bfcache")
+  h.windowEvents.dispatchEvent(new Event("pageshow"))
+  await vi.advanceTimersByTimeAsync(0)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(businessSchemaLifecycle.get()).toEqual({
+    phase: "updating",
+    expectedVersion: BUSINESS_SCHEMA_VERSION + 1,
+    expectedBuildId: "build-after-bfcache",
+    ready: true,
+  })
+  expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toHaveLength(1)
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it("reloadBusinessSchemaUpdate unregisters a stale worker, forces fresh navigation, and fails if replace stalls", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+  const unregister = vi.fn(async () => true)
+  Object.assign(h.registration, { unregister })
+  window.location.href = `https://alook.test/c/me/dm-1?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}#tail`
+  requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(businessSchemaLifecycle.get().phase).toBe("updating")
+
+  reloadBusinessSchemaUpdate()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(unregister).toHaveBeenCalledOnce()
+  expect(window.location.replace).toHaveBeenCalledExactlyOnceWith(
+    `https://alook.test/c/me/dm-1?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}#tail`,
+  )
+  expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", ready: true })
+
+  await vi.advanceTimersByTimeAsync(4_500)
+  expect(businessSchemaLifecycle.get()).toEqual({ phase: "failed", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it("reloadBusinessSchemaUpdate keeps an already-current worker registered when forcing reload", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION + 1, "build-ready")
+  const unregister = vi.fn(async () => true)
+  Object.assign(h.registration, { unregister })
+  businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 }))
+
+  reloadBusinessSchemaUpdate()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(unregister).not.toHaveBeenCalled()
+  expect(window.location.replace).toHaveBeenCalledExactlyOnceWith(
+    `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}`,
+  )
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
+  expect(vi.getTimerCount()).toBe(0)
 })

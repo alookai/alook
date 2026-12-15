@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils"
 export type BusinessSchemaUpdateOverlayProps = {
   phase: "updating" | "failed"
   onRetry: () => void
+  onReload?: () => void
   overlayRef?: RefObject<HTMLDivElement | null>
   paused?: boolean
   ready?: boolean
@@ -20,10 +21,12 @@ function BusinessSchemaUpdateProgress({
   ready,
   paused,
   initialElapsedMs,
+  onReload,
 }: {
   ready: boolean
   paused: boolean
   initialElapsedMs: number
+  onReload?: () => void
 }) {
   const { progress, showRolloutHint } = useBusinessSchemaUpdateProgress({
     ready,
@@ -51,11 +54,16 @@ function BusinessSchemaUpdateProgress({
           style={{ transform: `scaleX(${progress / 100})` }}
         />
       </div>
-      <div className="flex min-h-10 w-full items-start justify-center">
+      <div className="flex min-h-10 w-full flex-col items-center justify-start gap-3">
         {showRolloutHint ? (
-          <p className="animate-in fade-in text-xs leading-5 text-muted-foreground duration-200 ease-out motion-reduce:animate-none">
-            Still rolling out a new version — this page will refresh automatically.
-          </p>
+          <>
+            <p className="animate-in fade-in text-xs leading-5 text-muted-foreground duration-200 ease-out motion-reduce:animate-none">
+              Still rolling out a new version — this page will refresh automatically.
+            </p>
+            {onReload ? (
+              <Button variant="outline" size="sm" onClick={onReload}>Reload now</Button>
+            ) : null}
+          </>
         ) : null}
       </div>
     </div>
@@ -65,6 +73,7 @@ function BusinessSchemaUpdateProgress({
 export function BusinessSchemaUpdateOverlayContent({
   phase,
   onRetry,
+  onReload,
   paused = phase === "failed",
   ready = false,
   initialElapsedMs = 0,
@@ -79,6 +88,7 @@ export function BusinessSchemaUpdateOverlayContent({
           ready={ready}
           paused={paused}
           initialElapsedMs={initialElapsedMs}
+          onReload={onReload}
         />
       ) : (
         <div className="flex w-full max-w-72 flex-col items-center gap-4 text-center">
@@ -98,6 +108,7 @@ export function BusinessSchemaUpdateOverlayContent({
 export function BusinessSchemaUpdateOverlay({
   phase,
   onRetry,
+  onReload,
   overlayRef,
   paused = phase === "failed",
   ready = false,
@@ -114,6 +125,7 @@ export function BusinessSchemaUpdateOverlay({
       <BusinessSchemaUpdateOverlayContent
         phase={phase}
         onRetry={onRetry}
+        onReload={onReload}
         paused={paused}
         ready={ready}
         initialElapsedMs={initialElapsedMs}

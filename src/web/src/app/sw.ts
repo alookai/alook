@@ -95,7 +95,7 @@ self.addEventListener("message", event => {
         event.ports[0]?.postMessage({ navigating: false })
         return
       }
-      const client = (await self.clients.matchAll({ type: "window" })).find(client => client.id === source.id)
+      const client = (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).find(client => client.id === source.id)
       if (!client) { event.ports[0]?.postMessage({ navigating: false }); return }
       const navigating = await upgradeBusinessWindow(client, self.location.origin, true, event.data.explicitRetry === true)
       event.ports[0]?.postMessage({ navigating })

@@ -221,4 +221,16 @@ describe("cold IDB snapshot processing", () => {
     await vi.waitFor(() => expect(readonlyCallsAfterRelease).toEqual(["readonly"]))
     expect(await reader.isCurrent()).toBe(false)
   })
+
+  it("rejects retireAccount with TimeoutError when IDB retirement hangs past IDB_RETIRE_TIMEOUT_MS", async () => {
+    vi.useFakeTimers()
+    const never = new Promise<never>(() => {})
+    vi.spyOn(cacheStoreModule, "cacheTransaction").mockImplementation(() => never)
+    const persister = persistence.createIdbPersister("hung-retire-user")
+    const retirePromise = persister.retireAccount()
+    const rejection = expect(retirePromise).rejects.toMatchObject({ name: "TimeoutError" })
+    await vi.advanceTimersByTimeAsync(cacheStoreModule.IDB_RETIRE_TIMEOUT_MS)
+    await rejection
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })
