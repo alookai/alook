@@ -637,7 +637,11 @@ function ChannelSidebarContent({
         initial: { name: dialog.name, type: dialog.type, postingPolicy: dialog.postingPolicy, botDefaultPermission: dialog.botDefaultPermission, defaultNotificationLevel: dialog.defaultNotificationLevel },
         canEditPostingPolicy: isAdmin,
         onClose: closeDialog,
-        onCreate: (ch) => onRenameChannel?.(dialog.id, ch.name, pickChannelPolicyOpts(ch)),
+        onCreate: (ch) => {
+          const { name } = ch
+          const opts = pickChannelPolicyOpts(ch)
+          onRenameChannel?.(dialog.id, name, opts)
+        },
       })}
       {dialog?.kind === "create-category" && LoadedCreateCategoryDialog && createElement(LoadedCreateCategoryDialog, {
         onClose: closeDialog,
