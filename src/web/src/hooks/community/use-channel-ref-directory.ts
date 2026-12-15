@@ -1,6 +1,8 @@
 "use client"
+import { useCallback, useMemo, useState } from "react"
 import type { CommunityResourceBundle } from "@alook/shared"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
+import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
 
 import {
   type QueryFunctionContext,
@@ -75,4 +77,25 @@ export function useChannelRefDirectory(enabled = true): {
     isError: enabled && !isResolved && query.isError,
     refetch: query.refetch,
   }
+}
+
+export function useCrossServerChannelRefCandidates() {
+  const [enabled, setEnabled] = useState(false)
+  const { directory, isResolved, isLoading, isError, refetch } = useChannelRefDirectory(enabled)
+  const channelRefCandidates = useMemo(
+    () => directory.flatMap((server) => server.channels.map((ch) => toChannelRefCandidate(server, ch))),
+    [directory],
+  )
+  const channelRefCandidateSource = useMemo(
+    () => ({ loading: !isResolved && (!enabled || isLoading), failed: isError }),
+    [enabled, isError, isLoading, isResolved],
+  )
+  const onChannelRefIntent = useCallback(() => {
+    if (!enabled) {
+      setEnabled(true)
+      return
+    }
+    if (isError) void refetch()
+  }, [enabled, isError, refetch])
+  return { channelRefCandidates, channelRefCandidateSource, onChannelRefIntent }
 }

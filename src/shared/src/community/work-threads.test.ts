@@ -4,6 +4,7 @@ import { formatCanonicalRef, isReservedServerName, parseRef, RESERVED_SERVER_NAM
 import {
   buildWorkThreadSystemPromptAppend,
   formatWorkAgentIdentity,
+  isSilentCompletedWorkTurn,
   LocalBridgeWorkSendRequestSchema,
   WORK_THREAD_CLI_GUIDE_CONTENT,
   WorkSendCommandSchema,
@@ -37,6 +38,36 @@ describe("work-threads inline HTML prompt & rules", () => {
     expect(formatWorkAgentIdentity("claude")).toBe("Work Agent (claude)");
     expect(formatWorkAgentIdentity("   ")).toBe("Work Agent");
     expect(formatWorkAgentIdentity()).toBe("Work Agent");
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: " ",
+      blocks: [
+        { kind: "reasoning", text: "Owner is speaking to HelperBot; stay silent." },
+        { kind: "tool_call", callId: "c1", name: "read_file", category: "read", status: "completed" },
+        { kind: "text", text: " " },
+      ],
+    })).toBe(true);
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: "NO_REPLY",
+      blocks: [{ kind: "reasoning", text: "Stay silent" }],
+    })).toBe(true);
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: "Done!",
+      blocks: [{ kind: "text", text: "Done!" }],
+    })).toBe(false);
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: "",
+      blocks: [{ kind: "tool_call", callId: "c2", name: "edit_file", category: "edit", status: "completed" }],
+    })).toBe(false);
+    expect(isSilentCompletedWorkTurn({
+      status: "failed",
+      finalText: "",
+      blocks: [],
+      error: "boom",
+    })).toBe(false);
     expect(lines[1]).toContain(`read \`${wtGuidePath}\``);
     expect(lines[1]).toContain("$ALOOK_CLI -h");
     expect(lines[1]).toContain("$ALOOK_CLI <group> -h");

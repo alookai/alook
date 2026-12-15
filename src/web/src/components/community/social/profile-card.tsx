@@ -474,7 +474,17 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
   ) : null)
 
   if (extension)
-    return <div data-testid={tid.profileCard} data-alook="profile-card" className={mobile ? "w-full overflow-hidden rounded-t-xl rounded-b-none border-x border-t border-b-0 border-border/40 bg-muted p-2 [clip-path:inset(-2rem_-2rem_0)]" : "w-full"}>{card}</div>
+    return (
+      <div
+        data-testid={tid.profileCard}
+        data-alook="profile-card"
+        className={mobile
+          ? "w-full overflow-hidden rounded-t-xl rounded-b-none border-x border-t border-b-0 border-border/40 bg-muted p-2 [clip-path:inset(-2rem_-2rem_0)]"
+          : "w-full overflow-hidden rounded-xl border border-border bg-popover p-2 shadow-(--e2)"}
+      >
+        {card}
+      </div>
+    )
 
   if (embedded)
     return (

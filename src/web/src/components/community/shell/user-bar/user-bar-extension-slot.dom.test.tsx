@@ -50,6 +50,22 @@ describe("UserBarExtensionSlot", () => {
     expect(slot.style.maxHeight).toContain("28rem")
     expect(slot.style.height).toBe("")
     expect(renderer.getByTestId("profile-content")).toBeInTheDocument()
+
+    // Desktop popup profile must stay unframed (no outer border/bg/padding shell)
+    // so ProfileCard owns the single outer frame matching chat-avatar profile popups.
+    renderer.rerender(createElement(UserBarExtensionSlot, {
+      active: "profile",
+      profile: createElement("div", { "data-testid": "profile-content" }, "Profile"),
+      update: null,
+      eligibleMachines: [],
+      onDismiss: vi.fn(),
+      onRequestUpdate: vi.fn(),
+      presentation: "popup",
+    }))
+    expect(slot.className).not.toContain("border-border/40")
+    expect(slot.className).not.toContain("bg-popover")
+    expect(slot.className).not.toContain("rounded-xl")
+    expect(slot.firstElementChild).not.toHaveClass("p-2")
   })
 
   it("disables dismissal and focus while retained for the closing animation", async () => {

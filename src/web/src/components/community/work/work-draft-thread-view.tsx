@@ -19,6 +19,7 @@ import { useCurrentUser } from "@/contexts/community/current-user"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useMachines } from "@/hooks/community/use-machines"
+import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
 import { useUploadFile } from "@/hooks/community/mutations"
 import {
   pickDefaultWorkRuntime,
@@ -88,6 +89,7 @@ export function WorkDraftThreadView({
   onCreatedThread: (channelId: string) => void
 }) {
   const bp = useBreakpoint()
+  const { channelRefCandidates, channelRefCandidateSource, onChannelRefIntent } = useCrossServerChannelRefCandidates()
   const isMobile = bp === "mobile"
   const currentUser = useCurrentUser()
   const registry = useOptionalCommunityDbRegistry()
@@ -563,6 +565,9 @@ export function WorkDraftThreadView({
             channel={WORK_DRAFT_CHANNEL_ID}
             context="dm"
             members={EMPTY_COMPOSER_MEMBERS}
+            channelRefCandidates={channelRefCandidates}
+            channelRefCandidateSource={channelRefCandidateSource}
+            onChannelRefIntent={onChannelRefIntent}
             sendContract="accepted"
             hideAttach={false}
             autoFocus={bp === "desktop"}

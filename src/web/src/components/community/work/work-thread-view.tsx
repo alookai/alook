@@ -4,6 +4,7 @@ import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import {
   isPresenceOnline,
+  isSilentCompletedWorkTurn,
   WORK_THREAD_TITLE_MAX_LENGTH,
   type WorkAttachmentRef,
   type WorkQueuedPrompt,
@@ -600,15 +601,28 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const visibleMessages = useMemo(() => {
     const base = dmFeed.messages.length > 0 ? dmFeed.messages : optimisticPreEntryMessages
     if (base.length === 0) return base
+    const isHidden = (msg: (typeof base)[number]) =>
+      Boolean(msg.deletedAt)
+      || optimisticallyClearedMessageIds.has(msg.id)
+      || Boolean(
+        msg.workTurn
+        && isSilentCompletedWorkTurn({
+          status: msg.workTurn.status,
+          finalText: msg.content ?? "",
+          blocks: msg.workTurn.blocks,
+          error: msg.workTurn.error,
+          attachmentCount: msg.attachments?.length ?? 0,
+        }),
+      )
     let needsFilter = false
     for (const msg of base) {
-      if (msg.deletedAt || optimisticallyClearedMessageIds.has(msg.id)) {
+      if (isHidden(msg)) {
         needsFilter = true
         break
       }
     }
     if (!needsFilter) return base
-    return base.filter((msg) => !msg.deletedAt && !optimisticallyClearedMessageIds.has(msg.id))
+    return base.filter((msg) => !isHidden(msg))
   }, [dmFeed.messages, optimisticPreEntryMessages, optimisticallyClearedMessageIds])
 
   const activeTurnPersisted = Boolean(thread?.activeTurnId && persistedTurnIds.has(thread.activeTurnId))
@@ -903,18 +917,17 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                   retryDisabledReason={retryDisabledReason}
                 />
               ))}
-              {showLiveTurn && (
-                <WorkLiveTurnRow
-                  channelId={channelId}
-                  thread={thread}
-                  isMobile={isMobile}
-                  onQuoteBlock={handleQuoteBlock}
-                  onOpenProfile={uiHandlers.openProfile}
-                  onRetryFailed={lastRetryableUserMessage ? handleRetryFailedTurn : undefined}
-                  retryDisabled={retryDisabled}
-                  retryDisabledReason={retryDisabledReason}
-                />
-              )}
+              <WorkLiveTurnRow
+                channelId={channelId}
+                thread={thread}
+                persistedTurnIds={persistedTurnIds}
+                isMobile={isMobile}
+                onQuoteBlock={handleQuoteBlock}
+                onOpenProfile={uiHandlers.openProfile}
+                onRetryFailed={lastRetryableUserMessage ? handleRetryFailedTurn : undefined}
+                retryDisabled={retryDisabled}
+                retryDisabledReason={retryDisabledReason}
+              />
               <div
                 ref={bindFooterTraySpacer}
                 aria-hidden="true"

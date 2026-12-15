@@ -58,19 +58,77 @@ export const EMPTY_CHANNEL_REF_STATE: ChannelRefPopupState = {
 
 const CHANNEL_REF_LIMIT = 8
 
+/**
+ * Score `needle` against `haystack` (both lowercased):
+ *   0 = prefix match
+ *   1 = contiguous substring match
+ *   2 = ordered fuzzy subsequence match
+ *  -1 = no match
+ */
+function matchScore(haystack: string, needle: string): number {
+  if (!needle) return 0
+  if (haystack.startsWith(needle)) return 0
+  if (haystack.includes(needle)) return 1
+  let qi = 0
+  for (let i = 0; i < haystack.length && qi < needle.length; i++) {
+    if (haystack.charCodeAt(i) === needle.charCodeAt(qi)) qi++
+  }
+  return qi === needle.length ? 2 : -1
+}
+
+function bestScore(a: number, b: number): number {
+  if (a < 0) return b
+  if (b < 0) return a
+  return Math.min(a, b)
+}
+
 export function rankChannelRefItems(
   candidates: ChannelRefCandidate[],
   query: string,
 ): ChannelRefCandidate[] {
-  const q = query.toLowerCase()
-  const prefix: ChannelRefCandidate[] = []
-  const substr: ChannelRefCandidate[] = []
-  for (const c of candidates) {
+  const q = query.trim().toLowerCase()
+  if (!q) return candidates.slice(0, CHANNEL_REF_LIMIT)
+
+  const slashIdx = q.indexOf("/")
+  const scored: Array<{ candidate: ChannelRefCandidate; rank: number; index: number }> = []
+
+  for (let index = 0; index < candidates.length; index++) {
+    const c = candidates[index]!
     const name = c.name.toLowerCase()
-    if (!q || name.startsWith(q)) prefix.push(c)
-    else if (name.includes(q)) substr.push(c)
+    const serverName = c.serverName.toLowerCase()
+    const serverHandle = c.serverDiscriminator
+      ? `${serverName}#${c.serverDiscriminator.toLowerCase()}`
+      : serverName
+
+    if (slashIdx >= 0) {
+      const serverQuery = q.slice(0, slashIdx)
+      const channelQuery = q.slice(slashIdx + 1)
+      const serverRank = serverQuery
+        ? bestScore(matchScore(serverName, serverQuery), matchScore(serverHandle, serverQuery))
+        : 0
+      if (serverRank < 0) continue
+      const channelRank = channelQuery ? matchScore(name, channelQuery) : 0
+      if (channelRank < 0) continue
+      scored.push({ candidate: c, rank: serverRank * 4 + channelRank, index })
+      continue
+    }
+
+    const nameScore = matchScore(name, q)
+    const serverScore = bestScore(matchScore(serverName, q), matchScore(serverHandle, q))
+    const combinedScore = matchScore(`${serverName}/${name}`, q)
+    let rank = -1
+    if (nameScore === 0) rank = 0
+    else if (serverScore === 0) rank = 1
+    else if (nameScore === 1) rank = 2
+    else if (serverScore === 1) rank = 3
+    else if (nameScore === 2) rank = 4
+    else if (serverScore === 2) rank = 5
+    else if (combinedScore >= 0) rank = 6 + combinedScore
+    if (rank >= 0) scored.push({ candidate: c, rank, index })
   }
-  return [...prefix, ...substr].slice(0, CHANNEL_REF_LIMIT)
+
+  scored.sort((a, b) => a.rank - b.rank || a.index - b.index)
+  return scored.slice(0, CHANNEL_REF_LIMIT).map((entry) => entry.candidate)
 }
 
 /**
@@ -141,6 +199,7 @@ export function buildCommunityChannelRefExtension(opts: {
     },
     suggestion: {
       char: "/",
+      allowToIncludeChar: true,
       pluginKey: new PluginKey("channelRefSuggestion"),
       allow: ({ editor }) => canSuggest(editor),
       shouldShow: ({ transaction }) => Boolean(popupRef.current.command) || transaction.docChanged || transaction.selectionSet,

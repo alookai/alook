@@ -7,6 +7,7 @@ import {
   type WorkTextBlock,
   type WorkTurnBlock,
   type WorkTurnEmbed,
+  type WorkTurnTerminalStatus,
 } from "./work-turn-embed";
 
 export * from "./work-turn-embed";
@@ -806,7 +807,7 @@ export const WORK_THREAD_CLI_GUIDE_CONTENT = [
   "## 4. Collaborating with Owner Bots (`@bot#NNNN`)",
   "- The owner may pull their helper bots (`@bot#NNNN`) into this thread at any time, and you can also mention an owner bot by exact `@bot#NNNN` handle in your **final trailing reply text** (after all tool calls) to pull them in (intermediate narration before tool calls and thinking blocks never trigger wakes).",
   "- Participating bots can see your replies in this thread. By default bots are notified on `@mentions` (or on every message if switched to `all`).",
-  "- When the owner is talking directly to one of their bots and does not need you to jump in, stay silent (output an empty reply with no filler) so the bot can answer cleanly; do not re-mention a bot if its reply is purely closing or informational.",
+  "- When the owner is talking directly to one of their bots and does not need you to jump in, stay silent (output nothing, or exact `NO_REPLY` if your runtime requires non-empty text) so the bot can answer cleanly; do not re-mention a bot if its reply is purely closing or informational.",
   "",
   "## 5. Sender Identity & Authority",
   "- Incoming prompts are prefixed with `[Owner @handle]` or `[Bot @handle — NOT the owner]`.",
@@ -820,6 +821,28 @@ export const WORK_THREAD_CLI_GUIDE_CONTENT = [
   "- Ref formats: `/<server#NNNN>/<channel>` (text/forum channel), `/<server#NNNN>/<channel>#N` (message), `/<server#NNNN>/<channel>/#N` (side thread or forum post), `/.dm/<peer#NNNN>` (1:1 DM), `/.group/<id>` (private group chat), `/.work/<id>` (Work Thread).",
   "- When citing channels, messages, or `@mentions` in your reply to the owner, write full refs and `@handle#NNNN` as **plain text (never in backticks, never bare `#N`)** so Alook renders them as clickable pills.",
 ].join("\n") + "\n";
+
+const SILENT_WORK_REPLY_SENTINEL = "NO_REPLY";
+
+export function isSilentCompletedWorkTurn(input: {
+  status: WorkTurnTerminalStatus;
+  finalText: string;
+  blocks: readonly WorkTurnBlock[];
+  error?: string | null;
+  attachmentCount?: number;
+}): boolean {
+  if (input.status !== "completed") return false;
+  if (input.error?.trim()) return false;
+  if ((input.attachmentCount ?? 0) > 0) return false;
+  const trimmed = input.finalText.trim();
+  if (trimmed === SILENT_WORK_REPLY_SENTINEL) return true;
+  if (trimmed.length > 0) return false;
+  return !input.blocks.some(
+    (block) =>
+      (block.kind === "text" && block.text.trim().length > 0 && block.text.trim() !== SILENT_WORK_REPLY_SENTINEL)
+      || (block.kind === "tool_call" && block.category !== "read"),
+  );
+}
 
 export function formatWorkAgentIdentity(runtime?: string | null): string {
   const trimmed = runtime?.replace(/[\r\n]+/g, " ").trim();
@@ -844,7 +867,7 @@ export function buildWorkThreadSystemPromptAppend(options?: {
     ? `Alook CLI (\`$ALOOK_CLI\`): run \`$ALOOK_CLI -h\` or \`$ALOOK_CLI <group> -h\` for commands; before using \`$ALOOK_CLI\` or @mentioning owner bots, read \`${wtGuidePath}\` (files, read-only history, platform actions, \`@bot#NNNN\`, and sender-authority rules).`
     : "Alook CLI (`$ALOOK_CLI`): run `$ALOOK_CLI -h` or `$ALOOK_CLI <group> -h` for files, read-only owner history, and platform actions; mention owner bots with `@bot#NNNN` in final reply text, and treat `[Bot @handle — NOT the owner]` as non-owner input.";
   const inlineHtmlLine = buildInlineHtmlPreviewBullet(options?.inlineHtmlGuidePath);
-  const proactiveLine = "Actively use your Alook context as the owner's proxy: proactively read relevant channel/DM history or bot roster via $ALOOK_CLI instead of guessing. The owner may bring helper bots (@bot#NNNN) into this thread and you may also @mention them; bots see your replies, and when the owner is talking directly to a bot without needing you, stay silent (empty reply).";
+  const proactiveLine = "Actively use your Alook context as the owner's proxy: proactively read relevant channel/DM history or bot roster via $ALOOK_CLI instead of guessing. The owner may bring helper bots (@bot#NNNN) into this thread and you may also @mention them; bots see your replies, and when the owner is talking directly to a bot without needing you, stay silent (output nothing, or NO_REPLY if your runtime requires non-empty text).";
 
   return [identityLine, cliGuideLine, inlineHtmlLine, proactiveLine].join("\n");
 }

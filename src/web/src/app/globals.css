@@ -3147,6 +3147,24 @@ html[data-community-startup-active] body {
   animation: alook-work-turn-enter 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)) 70ms backwards;
 }
 
+.alook-work-turn-shell {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    grid-template-rows 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)),
+    opacity 180ms ease-out,
+    transform 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1));
+}
+
+.alook-work-turn-shell[data-exiting="true"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+  pointer-events: none;
+}
+
 .alook-work-block-enter {
   animation: alook-work-block-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
@@ -3396,8 +3414,13 @@ html[data-community-startup-active] body {
     animation: alook-reduced-fade-in 150ms ease-out backwards;
   }
 
-  .alook-work-expand-grid {
+  .alook-work-expand-grid,
+  .alook-work-turn-shell {
     transition: opacity 120ms ease-out;
+  }
+
+  .alook-work-turn-shell[data-exiting="true"] {
+    transform: none;
   }
 
   .alook-work-row-reveal {

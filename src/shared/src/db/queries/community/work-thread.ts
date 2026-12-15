@@ -18,6 +18,7 @@ import {
   WORK_TURN_NONCE_PREFIX,
   clampWorkTurnEmbed,
   hasWorkTurnEmbed,
+  isSilentCompletedWorkTurn,
   stripWorkTurnBlocksDetails,
   truncateUtf8,
   type WorkQueuedPrompt,
@@ -501,15 +502,13 @@ export async function completeWorkTurn(
   });
 
   const attachmentIds = await resolveOwnedWorkAttachmentIds(db, existing.ownerUserId, input.attachmentIds);
-  const hasVisibleWorkBlocks = embed.blocks.some(
-    (block) => (block.kind !== "text" && block.kind !== "reasoning") || (block.kind === "text" && block.text.trim().length > 0),
-  );
-  const isSilentCompletedTurn =
-    input.status === "completed"
-    && !clampedError
-    && !input.finalText.trim()
-    && !hasVisibleWorkBlocks
-    && attachmentIds.length === 0;
+  const isSilentCompletedTurn = isSilentCompletedWorkTurn({
+    status: input.status,
+    finalText: input.finalText,
+    blocks: embed.blocks,
+    error: clampedError,
+    attachmentCount: attachmentIds.length,
+  });
 
   const assistantMessageId = nanoid();
   const retention = isSilentCompletedTurn

@@ -882,7 +882,7 @@ body[data-tn-page-mode="dark"] {
   border-bottom-color: transparent !important;
 }
 
-.alook-tn [data-slot="popover-content"] [data-testid="community-profile-card"] {
+.alook-tn [data-slot="popover-content"]:not([data-alook-userbar-popover]) [data-testid="community-profile-card"] {
   border: 0 !important;
 }
 
@@ -895,7 +895,7 @@ body[data-tn-page-mode="dark"] {
   box-shadow: none !important;
 }
 
-.alook-tn :is([data-testid="community-user-bar-extension"][data-presentation="popup"]:not([data-extension="inbox"]), [data-testid="community-server-rail-active-sessions-popover"]) {
+.alook-tn :is([data-testid="community-user-bar-extension"][data-presentation="popup"][data-extension="update"], [data-testid="community-server-rail-active-sessions-popover"]) {
   border-color: var(--tn-line) !important;
   box-shadow: 0 12px 28px -14px color-mix(in oklab, var(--tn-text) 22%, transparent) !important;
 }

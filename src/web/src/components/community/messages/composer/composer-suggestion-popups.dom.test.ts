@@ -417,6 +417,26 @@ describe("Composer suggestion popups", () => {
     }))
     expect(renderer.container.querySelectorAll('span[class="text-muted-foreground"]'))
       .toHaveLength(0)
+
+    // Cross-server directories (DM / Work Thread pass `presentation`) always retain the
+    // server prefix even when a `/server` query narrows results down to one server.
+    renderer.rerender(createElement(ChannelRefList, {
+      state: {
+        ...state,
+        items: [
+          state.items[0],
+          {
+            ...state.items[1],
+            serverId: "server-1",
+            serverName: "One",
+            serverDiscriminator: "0001",
+          },
+        ],
+      },
+      presentation: { status: "ready" },
+    }))
+    expect([...renderer.container.querySelectorAll('span[class="text-muted-foreground"]')].map((n) => n.textContent))
+      .toEqual(["One / ", "One / "])
   })
 
   it("virtualizes large mention candidate lists into a bounded option window", () => {
