@@ -871,6 +871,8 @@ describe("Inbox Unreads live reply stability", () => {
     expect(css).toContain(".deckRoot[data-fan-depth=\"1\"] {\n  --deck-fan-pad-top: 40px;\n}")
     expect(css).toContain(".deckRoot[data-fan-depth=\"2\"] {\n  --deck-fan-pad-top: 62px;\n}")
     expect(css).toContain("padding: var(--deck-fan-pad-top) 16px 0;")
+    expect(css).toContain("calc(var(--app-native-window-height, 100lvh) * 0.75 - 6.5rem - var(--deck-fan-pad-top))")
+    expect(css).toContain("calc(var(--inbox-max-height, calc(var(--app-overlay-safe-height, 100dvh) - 3.75rem)) - 6.25rem - var(--deck-fan-pad-top))")
     expect(css).toContain(":global([data-inbox-keyboard-expanded=\"true\"]) .deckContainer {\n  padding: 4px 16px 0;\n}")
   })
 })

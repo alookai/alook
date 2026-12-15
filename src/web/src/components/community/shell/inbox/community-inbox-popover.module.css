@@ -212,8 +212,8 @@
   --fan-b3: 1;
   position: relative;
   height: min(
-    max(0px, calc(var(--app-native-window-height, 100lvh) * 0.75 - 9.75rem)),
-    max(10.5rem, calc(var(--inbox-max-height, calc(var(--app-overlay-safe-height, 100dvh) - 3.75rem)) - 9.5rem))
+    max(0px, calc(var(--app-native-window-height, 100lvh) * 0.75 - 6.5rem - var(--deck-fan-pad-top))),
+    max(10.5rem, calc(var(--inbox-max-height, calc(var(--app-overlay-safe-height, 100dvh) - 3.75rem)) - 6.25rem - var(--deck-fan-pad-top)))
   );
   transition: height var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1));
   touch-action: pan-y;
