@@ -2699,6 +2699,7 @@
       "application": "Web",
       "candidates": [
         "Body",
+        "ConversationBackdrop",
         "ConversationSurface"
       ],
       "kind": "composition",
@@ -11007,6 +11008,42 @@
       "title": "Blog/Recent posts",
       "name": "Long Title",
       "source": "src/storybook/stories/blog/recent-posts.stories.tsx"
+    },
+    {
+      "id": "web-business-ai-builders-theme--desktop-dark-shell",
+      "title": "Web/Business/AI Builders Theme",
+      "name": "Desktop Dark Shell",
+      "source": "src/storybook/stories/business/ai-builders-theme.stories.tsx"
+    },
+    {
+      "id": "web-business-ai-builders-theme--desktop-light-shell",
+      "title": "Web/Business/AI Builders Theme",
+      "name": "Desktop Light Shell",
+      "source": "src/storybook/stories/business/ai-builders-theme.stories.tsx"
+    },
+    {
+      "id": "web-business-ai-builders-theme--server-settings-theme-picker",
+      "title": "Web/Business/AI Builders Theme",
+      "name": "Server Settings Theme Picker",
+      "source": "src/storybook/stories/business/ai-builders-theme.stories.tsx"
+    },
+    {
+      "id": "web-business-ai-builders-theme--invite-landing",
+      "title": "Web/Business/AI Builders Theme",
+      "name": "Invite Landing",
+      "source": "src/storybook/stories/business/ai-builders-theme.stories.tsx"
+    },
+    {
+      "id": "web-business-ai-builders-theme--mobile-view",
+      "title": "Web/Business/AI Builders Theme",
+      "name": "Mobile View",
+      "source": "src/storybook/stories/business/ai-builders-theme.stories.tsx"
+    },
+    {
+      "id": "web-business-ai-builders-theme--mobile-channel-list",
+      "title": "Web/Business/AI Builders Theme",
+      "name": "Mobile Channel List",
+      "source": "src/storybook/stories/business/ai-builders-theme.stories.tsx"
     },
     {
       "id": "web-business-product-compositions--channels-messages-and-composer",

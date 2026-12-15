@@ -154,21 +154,41 @@ function parseTopLevelCssRules(css: string): ParsedCssRule[] {
 }
 
 const repoRoot = resolve(import.meta.dirname, "../../..")
-const PACK_CSS_PATHS: Readonly<Record<string, { paths: readonly string[]; themeSelector: string; strictServerPack: boolean }>> = {
-  technostalgia: {
-    paths: [
-      resolve(repoRoot, "src/web/src/components/brand/technostalgia.css"),
-      resolve(repoRoot, "src/web/src/components/brand/technostalgia-community.css"),
-    ],
-    themeSelector: ".alook-tn",
-    strictServerPack: false,
-  },
-  shipmas: {
-    paths: [resolve(repoRoot, "src/web/src/components/brand/shipmas.module.css")],
-    themeSelector: ".theme",
-    strictServerPack: true,
-  },
+
+interface PackCssConfig {
+  readonly paths: readonly string[]
+  readonly themeSelector: string
+  readonly strictServerPack: boolean
+  readonly allowLegacyOverrides: boolean
 }
+
+const PACK_CSS_PATHS: Readonly<Record<string, PackCssConfig>> = Object.fromEntries(
+  THEME_PACKS.map((pack): [string, PackCssConfig] => {
+    if (pack.id === DEFAULT_THEME_PACK_ID) {
+      return [
+        pack.id,
+        {
+          paths: [
+            resolve(repoRoot, "src/web/src/components/brand/technostalgia.css"),
+            resolve(repoRoot, "src/web/src/components/brand/technostalgia-community.css"),
+          ],
+          themeSelector: ".alook-tn",
+          strictServerPack: false,
+          allowLegacyOverrides: true,
+        },
+      ]
+    }
+    return [
+      pack.id,
+      {
+        paths: [resolve(repoRoot, `src/web/src/components/brand/${pack.id}.module.css`)],
+        themeSelector: ".theme",
+        strictServerPack: true,
+        allowLegacyOverrides: pack.id === "shipmas",
+      },
+    ]
+  }),
+)
 
 function splitCssSelectorList(selectorList: string): string[] {
   const selectors: string[] = []
@@ -353,9 +373,17 @@ describe("theme pack architecture contract", () => {
             (sel) =>
               sel.includes(":global(body)")
               || sel.includes("html[")
-              || sel.includes("data-testid"),
+              || sel.includes("data-testid")
+              || sel.includes("data-server-theme"),
           )
-        expect(forbidden, `${packId} must not target body, html[...], or data-testid`).toEqual([])
+        expect(forbidden, `${packId} must not target body, html[...], data-testid, or dead data-server-theme`).toEqual([])
+
+        if (!entry.allowLegacyOverrides) {
+          const importantRules = rules
+            .filter((r) => r.importantProperties.size > 0)
+            .map((r) => `${r.selector} (${Array.from(r.importantProperties).join(", ")})`)
+          expect(importantRules, `${packId} must rely on DOM scope isolation instead of !important overrides`).toEqual([])
+        }
       }
     }
   })
@@ -512,5 +540,14 @@ describe("theme pack architecture contract", () => {
       `),
     )
     expect(validRules).toEqual([])
+  })
+
+  it("detects dead data-server-theme selectors and !important declarations in synthetic strict server packs", () => {
+    const syntheticRules = parseTopLevelCssRules(`
+      .theme[data-server-theme="new-pack"] [data-channel-tree-row] { color: #fff !important; }
+      .theme [data-slot="button"] { border-radius: 6px; }
+    `)
+    expect(syntheticRules.filter((r) => r.selector.includes("data-server-theme"))).toHaveLength(1)
+    expect(syntheticRules.filter((r) => r.importantProperties.size > 0)).toHaveLength(1)
   })
 })

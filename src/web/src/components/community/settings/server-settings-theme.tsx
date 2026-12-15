@@ -1,5 +1,6 @@
 "use client"
 
+import type { CSSProperties } from "react"
 import { Check, Eye, Palette } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
@@ -8,7 +9,7 @@ import {
   DEFAULT_THEME_PACK_ID,
   THEME_PACKS,
   getThemePack,
-  type ThemePackId,
+  type ThemePackSwatchSpec,
 } from "@/lib/theme/registry"
 import {
   resolveServerThemePackId,
@@ -19,48 +20,53 @@ import { preloadThemePack } from "@/lib/theme/theme-styles"
 import { cn } from "@/lib/utils"
 import styles from "./server-settings-theme.module.css"
 
-function ThemePackSwatch({ packId }: { packId: ThemePackId }) {
-  if (packId === "shipmas") {
-    return (
-      <div aria-hidden="true" className={cn(styles.swatch, styles.shipmas)}>
-        <div className={styles.shipmasBar}>
-          <span className={cn(styles.bulbDot, styles.bulbAmber)} />
-          <span className={cn(styles.bulbDot, styles.bulbRed)} />
-          <span className={cn(styles.bulbDot, styles.bulbTeal)} />
-          <span className={cn(styles.bulbDot, styles.bulbWarm)} />
-          <span className={cn(styles.bulbDot, styles.bulbPine)} />
-        </div>
-        <div className={styles.swatchBody}>
-          <div className={styles.swatchRail}>
-            <span className={styles.shipmasActive} />
-            <span className={styles.shipmasMuted} />
-          </div>
-          <div className={styles.swatchLines}>
-            <span className={styles.shipmasLinePrimary} />
-            <span className={styles.shipmasLineSecondary} />
-          </div>
-          <span className={styles.shipmasCta} />
-        </div>
-      </div>
-    )
-  }
+function ThemePackSwatch({ swatch }: { swatch: ThemePackSwatchSpec }) {
+  const vars = {
+    "--swatch-bg": swatch.bg,
+    "--swatch-border": swatch.border,
+    "--swatch-shadow": swatch.shadow ?? "none",
+    "--swatch-bar-bg": swatch.barBg,
+    "--swatch-bar-border": swatch.barBorder,
+    "--swatch-active": swatch.active,
+    "--swatch-active-shadow": swatch.activeShadow ?? "none",
+    "--swatch-muted": swatch.muted,
+    "--swatch-line-primary": swatch.linePrimary,
+    "--swatch-line-secondary": swatch.lineSecondary,
+    "--swatch-cta": swatch.cta,
+    "--swatch-cta-border": swatch.ctaBorder ?? "none",
+    "--swatch-cta-shadow": swatch.ctaShadow ?? "none",
+    "--swatch-cta-radius": swatch.ctaRadius ?? "3px",
+  } as CSSProperties
 
   return (
-    <div aria-hidden="true" className={cn(styles.swatch, styles.defaultPack)}>
-      <div className={styles.defaultBar}>
-        <span className={styles.defaultDot} />
-        <span className={styles.defaultDot} />
+    <div aria-hidden="true" className={styles.swatch} style={vars}>
+      <div
+        className={cn(
+          styles.swatchBar,
+          swatch.barJustify === "around" ? styles.barAround : styles.barStart,
+        )}
+      >
+        {swatch.dots.map((dot, idx) => (
+          <span
+            key={idx}
+            className={styles.dot}
+            style={{
+              backgroundColor: dot.color,
+              boxShadow: dot.glow,
+            }}
+          />
+        ))}
       </div>
       <div className={styles.swatchBody}>
         <div className={styles.swatchRail}>
-          <span className={styles.defaultActive} />
-          <span className={styles.defaultMuted} />
+          <span className={styles.railActive} />
+          <span className={styles.railMuted} />
         </div>
         <div className={styles.swatchLines}>
-          <span className={styles.defaultLinePrimary} />
-          <span className={styles.defaultLineSecondary} />
+          <span className={styles.linePrimary} />
+          <span className={styles.lineSecondary} />
         </div>
-        <span className={styles.defaultCta} />
+        <span className={styles.cta} />
       </div>
     </div>
   )
@@ -115,14 +121,14 @@ export function ServerSettingsAdminTheme({
                   : "border-border bg-card hover:bg-accent/35",
               )}
             >
-              <ThemePackSwatch packId={pack.id} />
+              <ThemePackSwatch swatch={pack.swatch} />
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
                     <span>{pack.id === DEFAULT_THEME_PACK_ID ? "Default" : pack.label}</span>
                     {pack.supportedModes.length === 1 && (
                       <Badge variant="outline" className="px-1.5 py-0 text-xs">
-                        Dark
+                        {pack.supportedModes[0] === "dark" ? "Dark" : "Light"}
                       </Badge>
                     )}
                   </div>

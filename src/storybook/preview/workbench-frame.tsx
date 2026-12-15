@@ -8,11 +8,12 @@ import { caveat, dmMono, dmSans, instrumentSerif, literata, vt323 } from "../../
 
 const fonts = [dmSans, dmMono, instrumentSerif, caveat, vt323, literata].map((font) => font.variable)
 const blogScopes = new Set<symbol>()
+const isolatedThemeScopes = new Set<symbol>()
 let appearanceActive = false
 
 function applyDocumentSurface() {
   if (!appearanceActive) return
-  document.body.classList.toggle(theme.theme, blogScopes.size === 0)
+  document.body.classList.toggle(theme.theme, blogScopes.size === 0 && isolatedThemeScopes.size === 0)
   document.body.classList.toggle("blog-shell", blogScopes.size > 0)
 }
 
@@ -23,19 +24,23 @@ export function installDocumentAppearance() {
   return () => {
     appearanceActive = false
     blogScopes.clear()
+    isolatedThemeScopes.clear()
     document.body.classList.remove(theme.theme)
     document.body.classList.remove("blog-shell")
     document.documentElement.classList.remove(...fonts)
   }
 }
 
-export function installStoryDocumentAppearance(title: string) {
-  if (!title.startsWith("Blog/")) return
+export function installStoryDocumentAppearance(title: string, isolatedThemeSurface = false) {
+  const isBlog = title.startsWith("Blog/")
+  if (!isBlog && !isolatedThemeSurface) return
   const scope = Symbol(title)
-  blogScopes.add(scope)
+  if (isBlog) blogScopes.add(scope)
+  if (isolatedThemeSurface) isolatedThemeScopes.add(scope)
   applyDocumentSurface()
   return () => {
     blogScopes.delete(scope)
+    isolatedThemeScopes.delete(scope)
     applyDocumentSurface()
   }
 }
@@ -48,12 +53,28 @@ function ToolbarThemeSync({ mode }: { mode: string }) {
   return null
 }
 
-export function WorkbenchFrame({ mode, blog = false, children }: { mode: string; blog?: boolean; children: ReactNode }) {
+export function WorkbenchFrame({
+  mode,
+  blog = false,
+  isolatedSurface = false,
+  children,
+}: {
+  mode: string
+  blog?: boolean
+  isolatedSurface?: boolean
+  children: ReactNode
+}) {
+  const surfaceProps = isolatedSurface
+    ? undefined
+    : {
+        [THEME_PACK_ATTR]: DEFAULT_THEME_PACK_ID,
+        className: blog ? "blog-shell" : theme.theme,
+      }
   return (
     <ThemeProvider attribute={["class", THEME_MODE_ATTR, "data-tn-mode"]} forcedTheme={mode} defaultTheme={mode} enableSystem={false} storageKey="storybook-theme">
       <ToolbarThemeSync mode={mode} />
       <div data-slot="app-safe-bounds" aria-hidden className="app-safe-viewport app-safe-overlay-viewport pointer-events-none invisible fixed" />
-      <TooltipProvider><div data-storybook-product-surface {...{ [THEME_PACK_ATTR]: DEFAULT_THEME_PACK_ID }} className={blog ? "blog-shell" : theme.theme}>{children}</div></TooltipProvider>
+      <TooltipProvider><div data-storybook-product-surface {...surfaceProps}>{children}</div></TooltipProvider>
     </ThemeProvider>
   )
 }

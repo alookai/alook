@@ -471,7 +471,7 @@ function ShipmasSidebarShowcase() {
   return (
     <AccountFixtures>
       <div
-        data-server-theme="shipmas"
+        data-alook-theme="shipmas"
         className={`${shipmas.theme} flex h-155 w-full max-w-xs flex-col overflow-hidden rounded-xl border border-border bg-sidebar text-sidebar-foreground shadow-md`}
       >
         <div className="relative flex min-h-0 flex-1 flex-col">
@@ -741,6 +741,7 @@ function wcagContrastRatio(a: string, b: string): number {
 }
 
 export const ShipmasDarkerSidebar: Story = {
+  parameters: { isolatedThemeSurface: true },
   globals: { theme: "dark" },
   render: () => <ShipmasSidebarShowcase />,
   play: async ({ canvasElement }) => {

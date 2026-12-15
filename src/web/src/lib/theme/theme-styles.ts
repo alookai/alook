@@ -30,6 +30,7 @@ type LazyPackLoader = () => Promise<{ default: ThemePackRuntimeBundle }>
  */
 const LAZY_PACK_LOADERS: Partial<Record<ThemePackId, LazyPackLoader>> = {
   shipmas: () => import("./packs/shipmas"),
+  "ai-builders": () => import("./packs/ai-builders"),
 }
 
 const inFlightLoads = new Map<ThemePackId, Promise<ThemePackRuntimeBundle | null>>()

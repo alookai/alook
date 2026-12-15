@@ -259,6 +259,16 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(singleModePinned.packId).toBe("shipmas")
     expect(singleModePinned.mode).toBe("dark")
 
+    const aiBuildersPinned = resolveServerThemeScope({
+      serverId: "srv-ai-builders",
+      serverThemeRaw: "ai-builders",
+      userModeOverride: "light",
+      shellPackId: "technostalgia",
+      shellMode: "light",
+    })
+    expect(aiBuildersPinned.packId).toBe("ai-builders")
+    expect(aiBuildersPinned.mode).toBe("dark")
+
     setServerThemeModeOverride("srv-2", "light")
     expect(localStorage.getItem("alook-server-theme-mode-overrides")).toContain("\"srv-2\":\"light\"")
     setServerThemeModeOverride("srv-2", "inherit")

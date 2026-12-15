@@ -119,10 +119,16 @@ describe("ServerSettings theme & personal appearance", () => {
 
     const defaultOption = screen.getByRole("radio", { name: /Default/i })
     const shipmasOption = screen.getByRole("radio", { name: /Shipmas/i })
+    const aiBuildersOption = screen.getByRole("radio", { name: /AI Builders/i })
     expect(defaultOption).toHaveClass("stagger-fade")
     expect(shipmasOption).toHaveClass("stagger-fade")
+    expect(aiBuildersOption).toHaveClass("stagger-fade")
     expect(defaultOption).toHaveAttribute("aria-checked", "true")
     expect(shipmasOption).toHaveAttribute("aria-checked", "false")
+    expect(aiBuildersOption).toHaveAttribute("aria-checked", "false")
+
+    await user.click(aiBuildersOption)
+    expect(onUpdateTheme).toHaveBeenCalledWith("ai-builders")
 
     await user.click(shipmasOption)
     expect(onUpdateTheme).toHaveBeenCalledWith("shipmas")

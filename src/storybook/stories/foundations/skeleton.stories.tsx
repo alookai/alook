@@ -18,10 +18,6 @@ function isolateDefaultTheme(root: HTMLDivElement | null) {
   }
 }
 
-function isolateShipmas(root: HTMLDivElement | null) {
-  return isolateDefaultTheme(root)
-}
-
 function SkeletonShowcaseSpecimen({
   label,
   staticMode = false,
@@ -139,12 +135,11 @@ export const DefaultTheme: Story = {
 }
 
 export const ShipmasTheme: Story = {
-  parameters: { docs: { story: { inline: false } } },
+  parameters: { isolatedThemeSurface: true, docs: { story: { inline: false } } },
   globals: { theme: "dark" },
   render: () => (
     <div
-      ref={isolateShipmas}
-      data-server-theme="shipmas"
+      data-alook-theme="shipmas"
       className={`${shipmas.theme} w-full max-w-3xl rounded-xl p-1`}
     >
       <SkeletonShowcaseSpecimen label="Shipmas Dark" />

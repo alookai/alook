@@ -103,13 +103,13 @@ describe("theme registry", () => {
       resolve(__dirname, "../../components/brand/shipmas.module.css"),
       "utf8",
     )
-    const activeRowBlock = css.match(/\.theme \[data-channel-tree-row\]\[data-active="true"\],[\s\S]*?\{[^}]*\}/)
+    const activeRowBlock = css.match(/\.theme \[data-channel-tree-row\]\[data-active="true"\]\s*\{[^}]*\}/)
     expect(activeRowBlock?.[0]).toContain("background-color: var(--shipmas-cream) !important;")
     expect(activeRowBlock?.[0]).toContain("background-image: none !important;")
     expect(activeRowBlock?.[0]).toContain("color: var(--shipmas-ink) !important;")
     expect(activeRowBlock?.[0]).toContain("box-shadow: 3px 3px 0 var(--shipmas-vermilion) !important;")
 
-    const categoryBlock = css.match(/\.theme \[data-slot="channel-category-header"\],[\s\S]*?\{[^}]*\}/)
+    const categoryBlock = css.match(/\.theme \[data-slot="channel-category-header"\]\s*\{[^}]*\}/)
     expect(categoryBlock?.[0]).toContain("color: var(--shipmas-teal) !important;")
     expect(categoryBlock?.[0]).toContain("font-size: 0.6875rem !important;")
 
@@ -117,11 +117,11 @@ describe("theme registry", () => {
     expect(css).toContain('.theme [data-slot="input"]:not([data-variant="frameless"], [class~="border-0"])')
     expect(css).toContain('.theme [data-slot="community-composer-base"]:not([class~="bg-transparent"])')
     // Switch tabs must leave room for the active tab's 2px vermilion offset shadow without clipping.
-    const tabsListBlock = css.match(/\.theme \[data-slot="tabs-list"\]:not\(\[data-variant="line"\]\),[\s\S]*?\{[^}]*\}/)
+    const tabsListBlock = css.match(/\.theme \[data-slot="tabs-list"\]:not\(\[data-variant="line"\]\)\s*\{[^}]*\}/)
     expect(tabsListBlock?.[0]).toContain("height: auto !important;")
     expect(tabsListBlock?.[0]).toContain("padding: 4px 6px 6px 4px !important;")
 
-    const sidebarScrollBlock = css.match(/\.theme aside\[data-alook="channel-sidebar"\] \[data-slot="scroll-area-viewport"\],[\s\S]*?\{[^}]*\}/)
+    const sidebarScrollBlock = css.match(/\.theme aside\[data-alook="channel-sidebar"\] \[data-slot="scroll-area-viewport"\]\s*\{[^}]*\}/)
     expect(sidebarScrollBlock?.[0]).toContain("padding-right: 1rem;")
 
     expect(css).toContain("--status-online: #22c55e;")
@@ -138,6 +138,28 @@ describe("theme registry", () => {
     )
     expect(css).toContain("[data-channel-tree-row]")
     expect(css).not.toContain('[data-testid^="community-channel-row-"]')
+  })
+
+  it("registers ai-builders as a single-mode dark pack with data-driven swatch and zero !important hacks", () => {
+    expect(isThemePackId("ai-builders")).toBe(true)
+    expect(resolveThemePackId("ai-builders")).toBe("ai-builders")
+
+    const aiBuilders = getThemePack("ai-builders")
+    expect(aiBuilders.label).toBe("AI Builders")
+    expect(aiBuilders.supportedModes).toEqual(["dark"])
+    expect(aiBuilders.defaultMode).toBe("dark")
+    expect(resolveEffectiveMode(aiBuilders, "light", "light")).toBe("dark")
+    expect(aiBuilders.swatch.bg).toBe("#07090e")
+    expect(aiBuilders.swatch.cta).toBe("#ffffff")
+    expect(THEME_PACKS.every((pack) => pack.swatch.dots.length > 0)).toBe(true)
+
+    const css = readFileSync(
+      resolve(__dirname, "../../components/brand/ai-builders.module.css"),
+      "utf8",
+    )
+    expect(css).not.toContain("!important")
+    expect(css).not.toContain("data-server-theme")
+    expect(css).toContain("--ring: #4a9eff;")
   })
 
   it("keeps theme-scope.tsx pinned to the @alook/shared/server-theme subpath instead of the root barrel", () => {
