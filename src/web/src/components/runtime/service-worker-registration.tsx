@@ -3,7 +3,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef } from "react"
 import { usePathname } from "next/navigation"
 import { useSelector } from "@tanstack/react-store"
-import { businessSchemaLifecycle, recoverBusinessSchemaUpdate, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, retryBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
+import { businessSchemaLifecycle, recoverBusinessSchemaUpdate, refreshServiceWorkerRegistration, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, retryBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { DOCUMENT_UPDATE_AVAILABLE, WORKER_VERSION_PROBE, isBusinessDocumentPath, isCurrentBusinessDocument, probeBusinessIdentity, type BusinessDocumentIdentity } from "@/lib/service-worker/business-upgrade"
 import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
@@ -34,7 +34,6 @@ export function ServiceWorkerRegistration() {
       const container = navigator.serviceWorker
       const registration = await container.register("/sw.js", { scope: "/", updateViaCache: "none" })
       if (disposed) return
-      let updating: Promise<unknown> | undefined
       const handleIdentity = (identity: BusinessDocumentIdentity) => {
         if (businessSchemaLifecycle.get().phase === "failed") {
           recoverBusinessSchemaUpdate(identity)
@@ -47,8 +46,7 @@ export function ServiceWorkerRegistration() {
       const check = async (refresh: boolean) => {
         if (disposed || document.visibilityState === "hidden") return
         if (refresh && typeof registration.update === "function") {
-          updating ??= registration.update().finally(() => { updating = undefined })
-          await updating
+          await refreshServiceWorkerRegistration(registration)
         }
         if (disposed || !isCurrentBusinessDocument()) return
         const waiting = registration.waiting
@@ -120,7 +118,7 @@ export function ServiceWorkerRegistration() {
         {phase === "failed" && <><p>Couldn&apos;t update this page.</p><button type="button" className="inline-flex h-8 items-center justify-center rounded-full border border-input bg-background px-3 text-sm font-medium" onClick={retryBusinessSchemaUpdate}>Retry</button></>}
       </>
     }>
-      <LazyBusinessSchemaUpdateOverlayContent phase={phase} onRetry={retryBusinessSchemaUpdate} />
+      <LazyBusinessSchemaUpdateOverlayContent phase={phase} ready={Boolean(update.ready)} onRetry={retryBusinessSchemaUpdate} />
     </Suspense>
   </div>
 }
