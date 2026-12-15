@@ -3,6 +3,7 @@ import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { resolvePlaywrightVersion } from "../runners/e2e-shards.mjs"
 import { filterPlanGroupTasks, stripPlanGroupArgs } from "../runners/run-turbo.mjs"
+import { parseBumpArgs } from "../../bump-version-lib.mjs"
 
 const workflowRoot = resolve(import.meta.dirname, "../../../.github/workflows")
 const repositoryRoot = resolve(import.meta.dirname, "../../..")
@@ -1912,7 +1913,7 @@ describe("Mobile release availability", () => {
     )
     expect(mobileReleaseWorkflow).toContain("xcrun altool --upload-app")
     expect(mobileReleaseWorkflow).toMatch(/uses: actions\/upload-artifact@[a-f0-9]{40}(?:\s+#.*)?$/m)
-    expect(bumpScript).toContain('args.includes("--mobile")')
+    expect(parseBumpArgs(["patch", "--mobile", "--notes", "# Mobile\n- Fix"]).includeMobile).toBe(true)
     expect(bumpScript).toContain("src/desktop/.deploy-version-mobile")
     expect(bumpScript).toContain("automatic TestFlight upload")
     expect(bumpScript).toContain("iOS CFBundleShortVersionString")

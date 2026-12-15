@@ -1,13 +1,22 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { execSync } from "node:child_process";
+import { join, relative, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { workspacePackageRoots } from "./workspace-packages.mjs";
+import {
+  CHANGELOG_RELATIVE_PATH,
+  formatBumpUsage,
+  formatChangelogJson,
+  formatDryRunSummary,
+  planBumpRelease,
+} from "./bump-version-lib.mjs";
 
-const ROOT = new URL("..", import.meta.url).pathname.replace(/\/$/, "");
+const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const INDEPENDENT_VERSION_ROOTS = new Set(["tests/utils", "src/benchmark"]);
 const WORKSPACE_DIRS = workspacePackageRoots(ROOT).filter((root) => !INDEPENDENT_VERSION_ROOTS.has(root));
 const DEPLOY_TRIGGER_DIRS = ["src/web", "src/api", "src/email-worker", "src/ws-do", "src/queue-worker"];
+const MIN_CLI_TOMLS = ["src/web/wrangler.toml", "src/api/wrangler.toml"];
 
 function readPkg(dir) {
   const p = join(ROOT, dir, "package.json");
@@ -18,51 +27,56 @@ function writePkg(path, pkg) {
   writeFileSync(path, JSON.stringify(pkg, null, 2) + "\n");
 }
 
-function bumpSemver(current, type) {
-  const base = current.split("-")[0];
-  const [major, minor, patch] = base.split(".").map(Number);
-  if (type === "major") return `${major + 1}.0.0`;
-  if (type === "minor") return `${major}.${minor + 1}.0`;
-  return `${major}.${minor}.${patch + 1}`;
+function collectTargetFiles({ updateMinCli, includeDesktop, includeMobile }) {
+  const relFiles = [
+    ...WORKSPACE_DIRS.map((dir) => `${dir}/package.json`),
+    ...DEPLOY_TRIGGER_DIRS.map((dir) => `${dir}/.deploy-version`),
+    "src/desktop/src-tauri/tauri.conf.json",
+    "src/desktop/src-tauri/gen/apple/project.yml",
+    "src/desktop/src-tauri/Cargo.toml",
+    "src/desktop/src-tauri/Cargo.lock",
+    CHANGELOG_RELATIVE_PATH,
+  ];
+  if (includeDesktop) relFiles.push("src/desktop/.deploy-version");
+  if (includeMobile) relFiles.push("src/desktop/.deploy-version-mobile");
+  if (updateMinCli) relFiles.push(...MIN_CLI_TOMLS);
+  return relFiles;
 }
 
-const args = process.argv.slice(2);
-const updateMinCli = args.includes("--min-cli");
-const includeDesktop = args.includes("--desktop");
-const includeMobile = args.includes("--mobile");
-const unsupportedFlag = args.find(
-  (arg) =>
-    arg.startsWith("--") &&
-    !["--min-cli", "--desktop", "--mobile"].includes(arg),
-);
-if (unsupportedFlag) {
-  console.error(`Unsupported flag: ${unsupportedFlag}`);
+const changelogPath = join(ROOT, CHANGELOG_RELATIVE_PATH);
+let plan;
+
+try {
+  const { pkg: sharedPkg } = readPkg("src/shared");
+  const existingChangelogEntries = JSON.parse(readFileSync(changelogPath, "utf8"));
+  plan = planBumpRelease({
+    argv: process.argv.slice(2),
+    currentVersion: sharedPkg.version,
+    existingChangelogEntries,
+    readFile: (filePath) => readFileSync(resolve(process.cwd(), filePath), "utf8"),
+    readStdin: () => readFileSync(0, "utf8"),
+  });
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`Error: ${message}\n`);
+  console.error(formatBumpUsage());
   process.exit(1);
 }
-const filtered = args.filter((a) => !a.startsWith("--"));
-const arg = filtered[0];
 
-if (!arg) {
-  console.error("Usage: pnpm bump <version|patch|minor|major> [flags]");
-  console.error("  pnpm bump patch");
-  console.error("  pnpm bump patch --desktop        # trigger desktop build");
-  console.error("  pnpm bump patch --mobile         # publish this version to TestFlight");
-  console.error("  pnpm bump patch --min-cli        # also update MIN_CLI_VERSION");
-  process.exit(1);
-}
+const { version, updateMinCli, includeDesktop, includeMobile, dryRun, changelogEntry, updatedChangelogEntries } = plan;
 
-const BUMP_TYPES = ["patch", "minor", "major"];
-let version;
-
-if (BUMP_TYPES.includes(arg)) {
-  const { pkg } = readPkg("src/shared");
-  version = bumpSemver(pkg.version, arg);
-} else {
-  version = arg.replace(/^v/, "");
-  if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) {
-    console.error(`Invalid version: ${arg}`);
-    process.exit(1);
-  }
+if (dryRun) {
+  console.log(
+    formatDryRunSummary({
+      version,
+      changelogEntry,
+      targetFiles: collectTargetFiles({ updateMinCli, includeDesktop, includeMobile }),
+      updateMinCli,
+      includeDesktop,
+      includeMobile,
+    }),
+  );
+  process.exit(0);
 }
 
 console.log(`\n📦 Bumping all packages to v${version}\n`);
@@ -126,6 +140,10 @@ writeFileSync(cargoLockPath, cargoLock);
 files.push(cargoLockPath);
 console.log(`  Cargo.lock: alook-desktop → ${version}`);
 
+writeFileSync(changelogPath, formatChangelogJson(updatedChangelogEntries));
+files.push(changelogPath);
+console.log(`  ${CHANGELOG_RELATIVE_PATH}: prepended ${changelogEntry.version}`);
+
 if (includeDesktop) {
   const triggerPath = join(ROOT, "src/desktop/.deploy-version");
   writeFileSync(triggerPath, version + "\n");
@@ -141,7 +159,7 @@ if (includeMobile) {
 }
 
 if (updateMinCli) {
-  for (const relToml of ["src/web/wrangler.toml", "src/api/wrangler.toml"]) {
+  for (const relToml of MIN_CLI_TOMLS) {
     const tomlPath = join(ROOT, relToml);
     let toml = readFileSync(tomlPath, "utf8");
     const oldMatch = toml.match(/MIN_CLI_VERSION\s*=\s*"([^"]+)"/);
@@ -153,9 +171,9 @@ if (updateMinCli) {
   }
 }
 
-const gitFiles = files.map((f) => f.replace(ROOT + "/", ""));
-execSync(`git add ${gitFiles.join(" ")}`, { cwd: ROOT, stdio: "inherit" });
-execSync(`git commit -m "release: v${version}"`, { cwd: ROOT, stdio: "inherit" });
+const gitFiles = files.map((f) => relative(ROOT, f));
+execFileSync("git", ["add", ...gitFiles], { cwd: ROOT, stdio: "inherit" });
+execFileSync("git", ["commit", "-m", `release: v${version}`], { cwd: ROOT, stdio: "inherit" });
 
 console.log(`\n✅ Committed: v${version}`);
 console.log(`\n👉 Next steps:`);
