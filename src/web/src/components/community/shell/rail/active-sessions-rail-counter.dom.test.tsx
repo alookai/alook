@@ -6,7 +6,7 @@ import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { communityKeys } from "@/lib/query-keys"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
-import type { CommunityProfile, Presence } from "@/lib/community/models/people"
+import type { CommunityProfile } from "@/lib/community/models/people"
 import { createCommunityWsStore } from "@/stores/community/ws-store"
 import { resetWorkStreamStore, startOptimisticWorkLiveTurn } from "@/stores/community/work-stream"
 import {
@@ -150,16 +150,10 @@ function makeTask(overrides: Partial<BotCloneSummary> & { id: string; purpose: s
 }
 
 function makeSnapshot(overrides: Partial<ActiveSessionsSnapshot> = {}): ActiveSessionsSnapshot {
-  const workingBotCount = overrides.workingBotCount ?? 1
-  const workingTaskCount = overrides.workingTaskCount ?? 2
-  const runningWorkThreadCount = overrides.runningWorkThreadCount ?? 1
-  const total = overrides.total ?? (workingBotCount + workingTaskCount + runningWorkThreadCount)
+  const total = overrides.total ?? 4
   return {
     total,
     tier: overrides.tier ?? resolveActiveSessionsHeatTier(total),
-    workingBotCount,
-    workingTaskCount,
-    runningWorkThreadCount,
     botGroups: overrides.botGroups ?? [
       {
         botId: "bot-alli",
@@ -177,14 +171,11 @@ function makeSnapshot(overrides: Partial<ActiveSessionsSnapshot> = {}): ActiveSe
     workbenchGroups: overrides.workbenchGroups ?? [
       {
         projectKey: "proj-alook",
-        projectId: "proj-alook",
         projectName: "alook",
         threads: [
           {
             channelId: "wt-1",
             title: "Verify boot API budget guard",
-            status: "running",
-            sortKey: "2026-12-15T12:50:00.000Z",
           },
         ],
       },
@@ -214,32 +205,19 @@ describe("active-sessions-model", () => {
     expect(isCountableWorkThread({ status: "running", archivedAt: "2026-12-15T00:00:00.000Z" })).toBe(false)
   })
 
-  it("counts owned working bots, working tasks, and running work threads while excluding non-owned, offline, inactive, and idle entries", () => {
+  it("counts owned working bots, working tasks, and running work threads while excluding non-owned, offline (even with stale clones), inactive, and idle entries", () => {
     const ownedBots = [
-      { id: "bot-owned-working", isActive: true, name: "Alli" },
-      { id: "bot-owned-idle-with-task", isActive: true, name: "Claudette" },
-      { id: "bot-owned-offline", isActive: true, name: "OfflineBot" },
-      { id: "bot-owned-inactive", isActive: false, name: "PausedBot" },
+      { id: "bot-owned-working", isActive: true },
+      { id: "bot-owned-idle-with-task", isActive: true },
+      { id: "bot-owned-offline", isActive: true },
+      { id: "bot-owned-inactive", isActive: false },
     ]
     const profiles = new Map<string, CommunityProfile>([
-      ["bot-owned-working", { id: "bot-owned-working", name: "Alli", presence: "online" }],
+      ["bot-owned-working", { id: "bot-owned-working", name: "Alli", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
       ["bot-owned-idle-with-task", { id: "bot-owned-idle-with-task", name: "Claudette", presence: "online" }],
       ["bot-owned-offline", { id: "bot-owned-offline", name: "OfflineBot", presence: "offline", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
       ["bot-owned-inactive", { id: "bot-owned-inactive", name: "PausedBot", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
       ["bot-stranger", { id: "bot-stranger", name: "StrangerBot", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
-    ])
-    const presence = new Map<string, Presence>([
-      ["bot-owned-working", "online"],
-      ["bot-owned-idle-with-task", "online"],
-      ["bot-owned-offline", "offline"],
-      ["bot-owned-inactive", "online"],
-      ["bot-stranger", "online"],
-    ])
-    const botActivity = new Map([
-      ["bot-owned-working", { statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
-      ["bot-owned-offline", { statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
-      ["bot-owned-inactive", { statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
-      ["bot-stranger", { statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
     ])
     const botClones = new Map<string, readonly BotCloneSummary[]>([
       ["bot-owned-working", [
@@ -248,6 +226,9 @@ describe("active-sessions-model", () => {
       ]],
       ["bot-owned-idle-with-task", [
         makeTask({ id: "t3", purpose: "Review PR diff", status: "working" }),
+      ]],
+      ["bot-owned-offline", [
+        makeTask({ id: "t-stale-offline", purpose: "Leftover clone on offline bot", status: "working" }),
       ]],
       ["bot-stranger", [
         makeTask({ id: "t-stranger", purpose: "Should never count", status: "working" }),
@@ -265,16 +246,11 @@ describe("active-sessions-model", () => {
     const snap = buildActiveSessionsSnapshot({
       ownedBots,
       profilesByUserId: profiles,
-      presenceByUserId: presence,
-      botActivityById: botActivity,
       botClonesById: botClones,
       workProjects,
       workThreads,
     })
 
-    expect(snap.workingBotCount).toBe(1)
-    expect(snap.workingTaskCount).toBe(2)
-    expect(snap.runningWorkThreadCount).toBe(2)
     expect(snap.total).toBe(5)
     expect(snap.tier).toBe("charged")
     expect(snap.botGroups.map((g) => g.botId)).toEqual(["bot-owned-working", "bot-owned-idle-with-task"])
@@ -284,6 +260,18 @@ describe("active-sessions-model", () => {
     expect(snap.botGroups[1]?.tasks.map((t) => t.id)).toEqual(["t3"])
     expect(snap.workbenchGroups.map((g) => g.projectName)).toEqual(["alook", "Ideas"])
     expect(snap.workbenchGroups[1]?.threads[0]?.title).toBe("Quick scratch script")
+  })
+
+  it("excludes offline bots with leftover working clones so total stays 0", () => {
+    const snap = buildActiveSessionsSnapshot({
+      ownedBots: [{ id: "bot-offline", isActive: true }],
+      profilesByUserId: new Map([["bot-offline", { id: "bot-offline", name: "OfflineBot", presence: "offline" }]]),
+      botClonesById: new Map([["bot-offline", [makeTask({ id: "t-stale", purpose: "Stale task", status: "working" })]]]),
+      workProjects: [],
+      workThreads: [],
+    })
+    expect(snap.total).toBe(0)
+    expect(snap.botGroups).toEqual([])
   })
 })
 
@@ -305,33 +293,36 @@ describe("ActiveSessionsRailCounterView", () => {
   it("returns null when total is 0", () => {
     const { queryByTestId } = render(
       <ActiveSessionsRailCounterView
-        snapshot={makeSnapshot({ total: 0, workingBotCount: 0, workingTaskCount: 0, runningWorkThreadCount: 0, botGroups: [], workbenchGroups: [] })}
+        snapshot={makeSnapshot({ total: 0, botGroups: [], workbenchGroups: [] })}
       />,
     )
     expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
   })
 
-  it("renders a pure matte 5x7 dot-matrix counter with 3 heat tiers and zero text labels", () => {
-    const warmSnap = makeSnapshot({ total: 2, tier: "warm", workingBotCount: 1, workingTaskCount: 1, runningWorkThreadCount: 0 })
+  it("renders a pure matte 5x7 dot-matrix counter with 3 heat tiers (incl. default theme semantic colors) and zero text labels", () => {
+    const warmSnap = makeSnapshot({ total: 2, tier: "warm" })
     const { getByTestId, rerender } = render(
       <ActiveSessionsRailCounterView snapshot={warmSnap} />,
     )
 
     const trigger = getByTestId(tid.serverRailActiveSessions)
+    const valueEl = trigger.querySelector('[data-slot="community-server-rail-active-sessions-value"]')!
     expect(trigger.querySelector('[data-slot="active-sessions-dot-matrix"]')).not.toBeNull()
     expect(trigger.querySelectorAll("circle").length).toBeGreaterThan(8)
     expect(trigger.textContent).toBe("")
     expect(trigger).toHaveAttribute("aria-label", "2 running")
     expect(trigger).toHaveAttribute("data-heat-tier", "warm")
-    expect(trigger.querySelectorAll('[data-slot="community-server-rail-active-sessions-pip"]')).toHaveLength(0)
+    expect(valueEl.className).toContain("text-foreground/75")
 
     rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 4, tier: "charged" })} />)
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("data-heat-tier", "charged")
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "4 running")
+    expect(getByTestId(tid.serverRailActiveSessions).querySelector('[data-slot="community-server-rail-active-sessions-value"]')?.className).toContain("text-warning")
 
     rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 105, tier: "overdrive" })} />)
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("data-heat-tier", "overdrive")
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "99+ running")
+    expect(getByTestId(tid.serverRailActiveSessions).querySelector('[data-slot="community-server-rail-active-sessions-value"]')?.className).toContain("text-destructive")
   })
 
   it("opens on desktop hover, mirrors DM & Workbench collapsible groups without a header, omits clone wording, and has zero links", async () => {
@@ -364,14 +355,25 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(popover.querySelector('[data-slot="work-running-bars"]')).not.toBeNull()
     expect(popover.querySelectorAll("a")).toHaveLength(0)
 
-    // Collapse & re-expand Bot parallel tasks folder
-    const botToggle = getByTestId(tid.dmBotTasksToggle("bot-alli"))
+    // Collapse & re-expand Bot parallel tasks folder with isolated id / aria-controls / data-testid
+    const botToggle = getByTestId(tid.serverRailActiveSessionsBotTasksToggle("bot-alli"))
+    const expectedFolderId = tid.serverRailActiveSessionsBotTasksFolder("bot-alli")
+    expect(expectedFolderId).not.toBe(tid.dmBotTasksFolder("bot-alli"))
+    expect(queryByTestId(tid.dmBotTasksToggle("bot-alli"))).toBeNull()
+    expect(queryByTestId(tid.dmBotTasksFolder("bot-alli"))).toBeNull()
+    expect(queryByTestId(tid.dmBotTasksRow("task-1"))).toBeNull()
+    expect(getByTestId(tid.serverRailActiveSessionsBotTasksRow("task-1"))).toHaveTextContent("Build ServerRail active sessions counter")
+    const botFolder = getByTestId(expectedFolderId)
+    expect(botFolder).toHaveAttribute("id", expectedFolderId)
     expect(botToggle).toHaveAttribute("aria-expanded", "true")
+    expect(botToggle).toHaveAttribute("aria-controls", expectedFolderId)
     fireEvent.click(botToggle)
     expect(botToggle).toHaveAttribute("aria-expanded", "false")
+    expect(botToggle).not.toHaveAttribute("aria-controls")
     expect(popover.querySelector('[data-slot="dm-bot-tasks-folder"]')).toBeNull()
     fireEvent.click(botToggle)
     expect(botToggle).toHaveAttribute("aria-expanded", "true")
+    expect(botToggle).toHaveAttribute("aria-controls", expectedFolderId)
     expect(popover.querySelector('[data-slot="dm-bot-tasks-folder"]')).not.toBeNull()
 
     // Collapse & re-expand Workbench project group (collapsed shows running bars + count)
@@ -424,6 +426,21 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
     act(() => { mocks.popoverOnOpenChange?.(false, { reason: "escape-key" }) })
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+  })
+
+  it("ignores touch pointerenter on hover-capable devices so touch taps never trigger hover state", () => {
+    mocks.isMobile = false
+    mocks.hoverCapable = true
+    const { getByTestId, queryByTestId } = render(
+      <ActiveSessionsRailCounterView snapshot={makeSnapshot()} />,
+    )
+
+    const trigger = getByTestId(tid.serverRailActiveSessions)
+    fireEvent.pointerEnter(trigger.parentElement!, { pointerType: "touch" })
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+
+    fireEvent.click(trigger)
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
   })
 
   it("uses tap-to-open on mobile and ignores hover events", () => {
@@ -516,11 +533,20 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
         },
       ],
     })
-    mocks.profiles.set("bot-owned", { id: "bot-owned", name: "Alli", presence: "online" })
-    mocks.registry!.runtime.ws.actions.setPresence("bot-owned", "online")
-    mocks.registry!.runtime.ws.actions.setBotActivity("bot-owned", RUNNING_PRESETS[0].emoji, RUNNING_PRESETS[0].text)
-    mocks.registry!.runtime.ws.actions.setPresence("bot-other", "online")
-    mocks.registry!.runtime.ws.actions.setBotActivity("bot-other", RUNNING_PRESETS[0].emoji, RUNNING_PRESETS[0].text)
+    mocks.profiles.set("bot-owned", {
+      id: "bot-owned",
+      name: "Alli",
+      presence: "online",
+      statusEmoji: RUNNING_PRESETS[0].emoji,
+      statusText: RUNNING_PRESETS[0].text,
+    })
+    mocks.profiles.set("bot-other", {
+      id: "bot-other",
+      name: "Stranger",
+      presence: "online",
+      statusEmoji: RUNNING_PRESETS[0].emoji,
+      statusText: RUNNING_PRESETS[0].text,
+    })
 
     mocks.apiFetchSpy.mockResolvedValue({
       projects: [makeProject({ id: "p1", name: "alook" })],
@@ -537,6 +563,13 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
 
     await act(async () => {
+      mocks.registry!.runtime.ws.actions.setBotClones("bot-owned", [
+        makeTask({ id: "c-live", purpose: "Live clone update", status: "working" }),
+      ])
+    })
+    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "2 running")
+
+    await act(async () => {
       window.dispatchEvent(new Event("pointermove"))
     })
 
@@ -545,7 +578,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
         "/api/work/threads?includeArchived=1",
         expect.objectContaining({ signal: expect.anything() }),
       )
-      expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "2 running")
+      expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "3 running")
     })
   })
 
@@ -566,8 +599,13 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
         },
       ],
     })
-    mocks.registry!.runtime.ws.actions.setPresence("bot-owned", "online")
-    mocks.registry!.runtime.ws.actions.setBotActivity("bot-owned", RUNNING_PRESETS[0].emoji, RUNNING_PRESETS[0].text)
+    mocks.profiles.set("bot-owned", {
+      id: "bot-owned",
+      name: "Alli",
+      presence: "online",
+      statusEmoji: RUNNING_PRESETS[0].emoji,
+      statusText: RUNNING_PRESETS[0].text,
+    })
 
     const { queryByTestId } = render(
       <QueryClientProvider client={client}>

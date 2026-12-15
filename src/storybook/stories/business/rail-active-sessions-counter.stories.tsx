@@ -26,9 +26,6 @@ const minsAgo = (mins: number) => new Date(STORY_NOW_MS - mins * 60_000).toISOSt
 const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
   total: 8,
   tier: "overdrive",
-  workingBotCount: 2,
-  workingTaskCount: 3,
-  runningWorkThreadCount: 3,
   botGroups: [
     {
       botId: "bot-alli",
@@ -78,33 +75,25 @@ const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
   workbenchGroups: [
     {
       projectKey: "proj-alook",
-      projectId: "proj-alook",
       projectName: "alook",
       threads: [
         {
           channelId: "wt-rail",
           title: "Rail active sessions counter & heat tiers",
-          status: "running",
-          sortKey: minsAgo(1),
         },
         {
           channelId: "wt-perf",
           title: "Trim /c boot JS chunk budget under 47",
-          status: "running",
-          sortKey: minsAgo(4),
         },
       ],
     },
     {
       projectKey: "proj-memobase",
-      projectId: "proj-memobase",
       projectName: "memobase-sdk",
       threads: [
         {
           channelId: "wt-sdk",
           title: "Stream retry jitter telemetry for worker pool",
-          status: "running",
-          sortKey: minsAgo(2),
         },
       ],
     },
@@ -116,24 +105,14 @@ function makeTierSnapshot(total: number): ActiveSessionsSnapshot {
     return {
       total: 0,
       tier: "warm",
-      workingBotCount: 0,
-      workingTaskCount: 0,
-      runningWorkThreadCount: 0,
       botGroups: [],
       workbenchGroups: [],
     }
   }
-  const workingBotCount = Math.min(2, total)
-  const remaining = Math.max(0, total - workingBotCount)
-  const workingTaskCount = Math.min(3, Math.floor(remaining / 2))
-  const runningWorkThreadCount = Math.max(0, remaining - workingTaskCount)
   return {
     ...OVERDRIVE_SNAPSHOT,
     total,
     tier: resolveActiveSessionsHeatTier(total),
-    workingBotCount,
-    workingTaskCount,
-    runningWorkThreadCount,
   }
 }
 
@@ -268,7 +247,7 @@ function RailShellSpecimen({
               name: viewerName,
               avatar: viewerAvatar,
               presence: "online",
-              runningBotCount: snapshot.workingBotCount,
+              runningBotCount: snapshot.botGroups.filter((group) => group.isWorking).length,
             }}
             inboxBar={(
               <InboxDockTrigger

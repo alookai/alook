@@ -12,27 +12,19 @@ import type { ActiveSessionsSnapshot } from "@/lib/community/rail/active-session
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 
-function SectionHeading({ title }: { title: string }) {
-  return (
-    <div className="flex min-h-7 items-center px-2">
-      <h3 data-slot="active-sessions-section-heading" className="text-xs font-semibold text-muted-foreground/80">
-        {title}
-      </h3>
-    </div>
-  )
-}
+const SectionHeading = ({ title }: { title: string }) => (
+  <div className="flex min-h-7 items-center px-2">
+    <h3 data-slot="active-sessions-section-heading" className="text-xs font-semibold text-muted-foreground/80">{title}</h3>
+  </div>
+)
 
 export function ActiveSessionsPopoverBody({ snapshot }: { snapshot: ActiveSessionsSnapshot }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const toggle = (key: string) => setCollapsed((prev) => {
     const next = new Set(prev)
-    if (next.has(key)) next.delete(key)
-    else next.add(key)
+    if (next.has(key)) next.delete(key); else next.add(key)
     return next
   })
-
-  const hasBotGroups = snapshot.botGroups.length > 0
-  const hasWorkbenchGroups = snapshot.workbenchGroups.length > 0
 
   return (
     <ScrollAreaRoot className="min-h-0 flex-1">
@@ -41,7 +33,7 @@ export function ActiveSessionsPopoverBody({ snapshot }: { snapshot: ActiveSessio
         className="max-h-[min(32rem,calc(100dvh-7.5rem))] w-full overflow-x-hidden overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4"
       >
         <ScrollAreaContent className="flex flex-col p-2">
-          {hasBotGroups && (
+          {snapshot.botGroups.length > 0 && (
             <section aria-label="Bots" className="flex flex-col">
               <SectionHeading title="Bots" />
               <ul className="flex flex-col">
@@ -49,13 +41,13 @@ export function ActiveSessionsPopoverBody({ snapshot }: { snapshot: ActiveSessio
                   const hasTasks = group.tasks.length > 0
                   const key = `bot:${group.botId}`
                   const isExpanded = !collapsed.has(key)
-                  const avatarSrc = group.avatar && !group.avatar.startsWith("avatar:") && group.avatar.length > 2 ? group.avatar : undefined
+                  const folderId = tid.serverRailActiveSessionsBotTasksFolder(group.botId)
                   return (
                     <li key={group.botId} data-testid={tid.serverRailActiveSessionsBotGroup(group.botId)} className="flex min-w-0 flex-col">
                       <div className="group/dm-row relative flex w-full items-center">
                         <div data-slot="active-sessions-bot-row" className="flex w-full items-center rounded-lg px-2 py-2 transition-colors duration-150">
                           <span data-slot="active-sessions-bot-avatar" className="inline-flex shrink-0">
-                            <Avatar label={group.avatar || group.name[0] || "B"} seed={group.botId} src={avatarSrc} size={32} presence="online" ringColor="var(--tn-paper-raised,var(--popover))" />
+                            <Avatar label={group.avatar || group.name} seed={group.botId} size={32} presence="online" ringColor="var(--tn-paper-raised,var(--popover))" />
                           </span>
                           <div className="ml-3 min-w-0 flex-1 text-left">
                             <div className="truncate text-sm leading-tight font-medium text-foreground">{group.name}</div>
@@ -89,10 +81,10 @@ export function ActiveSessionsPopoverBody({ snapshot }: { snapshot: ActiveSessio
                               variant="ghost"
                               size="icon-sm"
                               data-slot="dm-bot-tasks-toggle"
-                              data-testid={tid.dmBotTasksToggle(group.botId)}
+                              data-testid={tid.serverRailActiveSessionsBotTasksToggle(group.botId)}
                               tooltip={isExpanded ? "Collapse parallel tasks" : "Expand parallel tasks"}
                               aria-expanded={isExpanded}
-                              aria-controls={isExpanded ? tid.dmBotTasksFolder(group.botId) : undefined}
+                              aria-controls={isExpanded ? folderId : undefined}
                               className="pointer-events-auto rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground sm:size-6"
                               onClick={() => toggle(key)}
                             >
@@ -101,7 +93,15 @@ export function ActiveSessionsPopoverBody({ snapshot }: { snapshot: ActiveSessio
                           </span>
                         )}
                       </div>
-                      {hasTasks && <DmSidebarBotTasksFolder botId={group.botId} tasks={group.tasks} expanded={isExpanded} defaultShowAll />}
+                      {hasTasks && (
+                        <DmSidebarBotTasksFolder
+                          botId={group.botId}
+                          tasks={group.tasks}
+                          expanded={isExpanded}
+                          defaultShowAll
+                          testIds={{ folder: folderId, row: tid.serverRailActiveSessionsBotTasksRow, showMore: tid.serverRailActiveSessionsBotTasksShowMore(group.botId) }}
+                        />
+                      )}
                     </li>
                   )
                 })}
@@ -109,8 +109,8 @@ export function ActiveSessionsPopoverBody({ snapshot }: { snapshot: ActiveSessio
             </section>
           )}
 
-          {hasWorkbenchGroups && (
-            <section aria-label="Workbench" className={cn("flex flex-col", hasBotGroups && "mt-1.5 border-t border-border/50 pt-1.5")}>
+          {snapshot.workbenchGroups.length > 0 && (
+            <section aria-label="Workbench" className={cn("flex flex-col", snapshot.botGroups.length > 0 && "mt-1.5 border-t border-border/50 pt-1.5")}>
               <SectionHeading title="Workbench" />
               <ul className="flex flex-col">
                 {snapshot.workbenchGroups.map((project) => {
@@ -136,9 +136,7 @@ export function ActiveSessionsPopoverBody({ snapshot }: { snapshot: ActiveSessio
                               <span>{project.threads.length}</span>
                             </span>
                           )}
-                          <span data-slot="active-sessions-project-count" className="font-mono text-xs text-muted-foreground/65 tabular-nums">
-                            {project.threads.length}
-                          </span>
+                          <span data-slot="active-sessions-project-count" className="font-mono text-xs text-muted-foreground/65 tabular-nums">{project.threads.length}</span>
                         </span>
                       </button>
                       {!isCollapsed && project.threads.map((thread, index) => (
@@ -147,12 +145,8 @@ export function ActiveSessionsPopoverBody({ snapshot }: { snapshot: ActiveSessio
                             <span data-slot="active-sessions-thread-bars" className="flex size-3.5 shrink-0 items-center justify-center">
                               <WorkRunningBars size="sm" align="center" />
                             </span>
-                            <div title={thread.title} data-slot="active-sessions-thread-title" className="min-w-0 flex-1 truncate text-xs leading-snug font-medium text-foreground/85">
-                              {thread.title}
-                            </div>
-                            <span data-slot="active-sessions-thread-phase" className="shrink-0 font-mono text-xs leading-none text-(--status-online) tabular-nums">
-                              now
-                            </span>
+                            <div title={thread.title} data-slot="active-sessions-thread-title" className="min-w-0 flex-1 truncate text-xs leading-snug font-medium text-foreground/85">{thread.title}</div>
+                            <span data-slot="active-sessions-thread-phase" className="shrink-0 font-mono text-xs leading-none text-(--status-online) tabular-nums">now</span>
                           </div>
                         </div>
                       ))}

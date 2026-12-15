@@ -7,18 +7,17 @@ import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import {
-  formatActiveSessionsCount,
-  type ActiveSessionsHeatTier,
-  type ActiveSessionsSnapshot,
-} from "@/lib/community/rail/active-sessions-model"
+import { formatActiveSessionsCount, type ActiveSessionsHeatTier, type ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
 import { tid } from "@/lib/community/testids"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { cn } from "@/lib/utils"
 import { useCommunityPreviewNavigation } from "../community-preview-navigation"
 
 const LazyPopoverBody = createPreloadableLazy(() =>
   import("./active-sessions-popover-content").then((m) => m.ActiveSessionsPopoverBody),
 )
+
+const TIER_TEXT_CLASS: Record<ActiveSessionsHeatTier, string> = { warm: "text-foreground/75", charged: "text-warning", overdrive: "text-destructive" }
 
 const DOT_GLYPHS: Readonly<Record<string, string>> = {
   "0": "01110/10001/10001/10001/10001/10001/01110",
@@ -62,13 +61,7 @@ function DotMatrixNumeral({ text, tier }: { text: string; tier: ActiveSessionsHe
   )
 }
 
-export function ActiveSessionsRailCounterView({
-  snapshot,
-  initialOpen = false,
-}: {
-  snapshot: ActiveSessionsSnapshot
-  initialOpen?: boolean
-}) {
+export function ActiveSessionsRailCounterView({ snapshot, initialOpen = false }: { snapshot: ActiveSessionsSnapshot; initialOpen?: boolean }) {
   const isMobile = useIsMobile()
   const hoverCapable = useHoverCapable()
   const { open, popping, handlePointerEnter, handlePointerLeave, handleOpenChange } = useActiveSessionsMeterInteraction({
@@ -85,7 +78,7 @@ export function ActiveSessionsRailCounterView({
     <Popover open={open} onOpenChange={handleOpenChange}>
       <div
         className="relative flex w-full justify-center"
-        onPointerEnter={() => { preload(); handlePointerEnter() }}
+        onPointerEnter={(e) => { if (e.pointerType !== "touch") { preload(); handlePointerEnter(e) } }}
         onPointerLeave={handlePointerLeave}
       >
         <PopoverTrigger
@@ -106,7 +99,7 @@ export function ActiveSessionsRailCounterView({
                 data-heat-tier={snapshot.tier}
                 data-pop={popping ? "true" : undefined}
                 aria-hidden="true"
-                className="relative inline-flex items-center justify-center leading-none select-none"
+                className={cn("relative inline-flex items-center justify-center leading-none select-none", TIER_TEXT_CLASS[snapshot.tier])}
               >
                 <DotMatrixNumeral text={displayCount} tier={snapshot.tier} />
               </span>
@@ -124,11 +117,9 @@ export function ActiveSessionsRailCounterView({
         data-slot="community-server-rail-active-sessions-popover"
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
-        className={
-          isMobile
-            ? "flex max-h-[min(32rem,calc(100dvh-7.5rem))] w-[calc(100vw-1.5rem)] max-w-96 flex-col overflow-hidden p-0"
-            : "flex max-h-[min(34rem,calc(100dvh-7.5rem))] w-80 flex-col overflow-hidden p-0"
-        }
+        className={isMobile
+          ? "flex max-h-[min(32rem,calc(100dvh-7.5rem))] w-[calc(100vw-1.5rem)] max-w-96 flex-col overflow-hidden p-0"
+          : "flex max-h-[min(34rem,calc(100dvh-7.5rem))] w-80 flex-col overflow-hidden p-0"}
       >
         {open && (
           <Suspense fallback={null}>
@@ -140,17 +131,11 @@ export function ActiveSessionsRailCounterView({
   )
 }
 
-export function ActiveSessionsRailCounter({
-  isWorkThreadsRoute = false,
-  eagerWorkThreads = false,
-}: {
-  isWorkThreadsRoute?: boolean
-  eagerWorkThreads?: boolean
-}) {
+export function ActiveSessionsRailCounter({ isWorkThreadsRoute = false }: { isWorkThreadsRoute?: boolean }) {
   const isPreview = useCommunityPreviewNavigation()
   const hydratedClient = useHydratedClient()
   const registry = useOptionalCommunityDbRegistry()
   const enabled = !isPreview && hydratedClient && Boolean(registry)
-  const snapshot = useActiveSessions({ enabled, isWorkThreadsRoute, eagerWorkThreads })
+  const snapshot = useActiveSessions({ enabled, isWorkThreadsRoute })
   return enabled && snapshot.total > 0 ? <ActiveSessionsRailCounterView snapshot={snapshot} /> : null
 }

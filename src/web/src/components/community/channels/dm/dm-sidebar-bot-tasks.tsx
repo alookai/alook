@@ -13,17 +13,24 @@ export function DmSidebarBotTasksFolder({
   tasks,
   expanded,
   defaultShowAll = false,
+  testIds,
   className,
 }: {
   botId: string
   tasks: readonly BotCloneSummary[]
   expanded: boolean
   defaultShowAll?: boolean
+  testIds?: {
+    folder: string
+    row: (taskId: string) => string
+    showMore: string
+  }
   className?: string
 }) {
   const [showAll, setShowAll] = useState(defaultShowAll)
   if (!expanded || tasks.length === 0) return null
 
+  const folderId = testIds?.folder ?? tid.dmBotTasksFolder(botId)
   const hasOverflow = tasks.length > DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT
   const visibleTasks = showAll || !hasOverflow
     ? tasks
@@ -31,9 +38,9 @@ export function DmSidebarBotTasksFolder({
 
   return (
     <div
-      id={tid.dmBotTasksFolder(botId)}
+      id={folderId}
       data-slot="dm-bot-tasks-folder"
-      data-testid={tid.dmBotTasksFolder(botId)}
+      data-testid={folderId}
       role="region"
       aria-label="Parallel tasks"
       className={cn(styles.folder, className)}
@@ -46,7 +53,7 @@ export function DmSidebarBotTasksFolder({
               key={task.id}
               data-slot="dm-bot-tasks-row"
               data-task-status={task.status}
-              data-testid={tid.dmBotTasksRow(task.id)}
+              data-testid={testIds ? testIds.row(task.id) : tid.dmBotTasksRow(task.id)}
               title={`${working ? "Working" : "Idle"} — ${task.purpose}`}
               className={styles.row}
             >
@@ -98,7 +105,7 @@ export function DmSidebarBotTasksFolder({
         <button
           type="button"
           data-slot="dm-bot-tasks-show-more"
-          data-testid={tid.dmBotTasksShowMore(botId)}
+          data-testid={testIds?.showMore ?? tid.dmBotTasksShowMore(botId)}
           onClick={() => setShowAll((prev) => !prev)}
           className={styles.showMore}
         >

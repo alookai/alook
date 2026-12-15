@@ -88,6 +88,10 @@ export const tid = {
   serverRailActiveSessions: "community-server-rail-active-sessions",
   serverRailActiveSessionsPopover: "community-server-rail-active-sessions-popover",
   serverRailActiveSessionsBotGroup: (botId: string) => `community-server-rail-active-sessions-bot-${botId}`,
+  serverRailActiveSessionsBotTasksToggle: (botId: string) => `community-server-rail-active-sessions-bot-tasks-toggle-${botId}`,
+  serverRailActiveSessionsBotTasksFolder: (botId: string) => `community-server-rail-active-sessions-bot-tasks-folder-${botId}`,
+  serverRailActiveSessionsBotTasksRow: (taskId: string) => `community-server-rail-active-sessions-bot-tasks-row-${taskId}`,
+  serverRailActiveSessionsBotTasksShowMore: (botId: string) => `community-server-rail-active-sessions-bot-tasks-show-more-${botId}`,
   serverRailActiveSessionsProjectGroup: (projectId: string) => `community-server-rail-active-sessions-project-${projectId}`,
   serverRailActiveSessionsThreadRow: (channelId: string) => `community-server-rail-active-sessions-thread-${channelId}`,
   machineRuntimeChip: (machineId: string, runtimeId: string) =>
