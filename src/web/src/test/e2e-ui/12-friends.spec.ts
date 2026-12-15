@@ -34,6 +34,7 @@ test.describe("friends", () => {
     await bobRow.click()
     await expect.poll(() => new URL(page.url()).pathname).not.toBe("/c/me/friends")
     await expect(page.getByTestId(tid.composerInput)).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('[data-onboarding-target="dm-composer"]')).not.toHaveAttribute("inert", { timeout: 20_000 })
     expect(new URL(page.url()).pathname).toMatch(/^\/c\/me\/[^/]+$/)
 
     const rememberedDmPath = new URL(page.url()).pathname
