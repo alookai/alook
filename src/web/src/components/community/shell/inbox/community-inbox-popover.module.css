@@ -139,7 +139,20 @@
 }
 
 .deckRoot {
+  --deck-fan-pad-top: 80px;
   min-width: 0;
+}
+
+.deckRoot[data-fanned="false"] {
+  --deck-fan-pad-top: 4px;
+}
+
+.deckRoot[data-fan-depth="1"] {
+  --deck-fan-pad-top: 40px;
+}
+
+.deckRoot[data-fan-depth="2"] {
+  --deck-fan-pad-top: 62px;
 }
 
 .deckDotsRow {
@@ -152,13 +165,29 @@
 }
 
 .deckContainer {
-  padding: 72px 16px 0;
+  padding: var(--deck-fan-pad-top) 16px 0;
   transition: padding-top var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
 @media (min-width: 640px) {
+  .deckRoot {
+    --deck-fan-pad-top: 92px;
+  }
+
+  .deckRoot[data-fanned="false"] {
+    --deck-fan-pad-top: 4px;
+  }
+
+  .deckRoot[data-fan-depth="1"] {
+    --deck-fan-pad-top: 48px;
+  }
+
+  .deckRoot[data-fan-depth="2"] {
+    --deck-fan-pad-top: 72px;
+  }
+
   .deckContainer {
-    padding: 86px 32px 0;
+    padding: var(--deck-fan-pad-top) 32px 0;
   }
 }
 

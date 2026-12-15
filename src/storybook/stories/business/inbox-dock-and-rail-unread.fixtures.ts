@@ -5,8 +5,47 @@ import {
 import { fixtureMachine } from "../../preview/machine-fixture"
 import type { UserBarUpdateState } from "@/components/community/shell/user-bar/user-bar-extension-state"
 import { DEMO_PROFILES } from "@/components/home/landing-interactive-shell-data"
-import type { InboxPinnedDm, InboxTodo, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
+import type { ActionableFriendRequest } from "@/hooks/community/use-friend-request-action-state"
+import type { InboxFriendRequest, InboxPinnedDm, InboxTodo, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import type { ForumThread, RenderMsg } from "@/lib/community/models/message"
+
+export const SAMPLE_FRIEND_REQUESTS: Array<ActionableFriendRequest<InboxFriendRequest>> = [
+  {
+    row: {
+      id: "fr-tracy",
+      userId: "demo-tracy",
+      name: "Tracy",
+      avatar: "avatar:beam:Tracy",
+      avatarVersion: 0,
+      createdAt: "2026-12-15T09:00:00.000Z",
+    },
+  },
+]
+
+export const SAMPLE_FRIEND_SCENARIO_DMS: UnreadDm[] = [
+  {
+    channelId: "demo-dm-shelly",
+    otherUserId: "demo-shelly",
+    otherUserName: "Shelly",
+    otherUserDiscriminator: "2048",
+    otherUserAvatar: "avatar:beam:Shelly",
+    otherUserAvatarVersion: 0,
+    unreadCount: 1,
+    lastUnreadSeq: 12,
+    lastMessageAt: "2026-12-15T09:14:00.000Z",
+  },
+  {
+    channelId: "demo-dm-maya",
+    otherUserId: "demo-maya",
+    otherUserName: "Maya",
+    otherUserDiscriminator: "4208",
+    otherUserAvatar: "avatar:beam:Maya",
+    otherUserAvatarVersion: 0,
+    unreadCount: 2,
+    lastUnreadSeq: 8,
+    lastMessageAt: "2026-12-15T09:08:00.000Z",
+  },
+]
 
 export function createSampleTodos(): InboxTodo[] {
   const card = buildDecisionCardEmbed(
@@ -240,6 +279,18 @@ export const SAMPLE_UNREAD_DMS: UnreadDm[] = [
 ]
 
 export const SAMPLE_INBOX_MESSAGES: Record<string, RenderMsg[]> = {
+  "demo-dm-shelly": [
+    {
+      id: "msg-shelly-1",
+      type: "chat",
+      seq: 12,
+      authorId: "demo-shelly",
+      authorName: "Shelly",
+      createdAt: "2026-12-15T09:14:00.000Z",
+      content: "Just shared the updated mobile triage notes — take a look when you have a minute!",
+      grouped: false,
+    },
+  ],
   "dm-aria": [
     {
       id: "msg-dm-1",
