@@ -32,7 +32,7 @@ function buildDetailSchema(page: ComparisonPage) {
         "@type": "WebPage",
         name: `Alook vs ${page.competitorName}`,
         url: `https://alook.ai/compare/${page.slug}`,
-        description: page.heroDescription,
+        description: page.metaDescription ?? page.heroDescription,
         dateModified: page.reviewedDate,
       },
       buildBreadcrumbSchema([

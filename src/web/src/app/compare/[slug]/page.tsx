@@ -18,7 +18,7 @@ export async function generateMetadata({
   if (!page) return {}
   return buildPublicPageMetadata({
     title: `Alook vs ${page.competitorName} — Which AI Agent Workspace Fits You?`,
-    description: page.heroDescription,
+    description: page.metaDescription ?? page.heroDescription,
     path: `/compare/${page.slug}`,
     alternateTypes: { "text/markdown": `/compare/${page.slug}.md` },
   })

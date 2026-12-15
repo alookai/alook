@@ -111,4 +111,16 @@ describe("Compare marketing pages", () => {
       }
     }
   })
+
+  it("renders alook-vs-meta-muse with its dedicated 150-160 char metaDescription in WebPage JSON-LD", () => {
+    const page = getComparisonPage("alook-vs-meta-muse")!
+    expect(page.metaDescription).toBeDefined()
+    expect(page.metaDescription!.length).toBeGreaterThanOrEqual(150)
+    expect(page.metaDescription!.length).toBeLessThanOrEqual(160)
+
+    const { container } = render(<CompareDetailView page={page} />)
+    const schema = container.querySelector('script[type="application/ld+json"]')?.textContent ?? ""
+    expect(schema).toContain(page.metaDescription!)
+    expect(container.querySelector('a[href="/blog/meta-muse-alternatives"]')).not.toBeNull()
+  })
 })

@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 44 published slugs exactly once", () => {
+  it("covers all 46 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(44);
-    expect(new Set(slugs).size).toBe(44);
+    expect(slugs).toHaveLength(46);
+    expect(new Set(slugs).size).toBe(46);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -67,6 +67,8 @@ describe("blogTopics", () => {
         "multi-agent-workflow-patterns",
 
         "paperclip-alternatives",
+        "grok-bot-alternatives",
+        "meta-muse-alternatives",
       ],
       [
         "claude-agent-teams",
@@ -158,6 +160,10 @@ describe("blogTopics", () => {
 
       "paperclip-alternatives":
         "Choose a Paperclip alternative for direct agent work, coding review, reusable research, or shared team conversations",
+      "grok-bot-alternatives":
+        "Compare local, open-source, and team-ready Grok Bot alternatives by runtime control and monthly cost",
+      "meta-muse-alternatives":
+        "Compare local, private, and team-ready Meta Muse alternatives by privacy boundaries, pricing, and collaboration",
       "claude-code-subagents-vs-independent-agents":
         "Choose nested vs independent agents for my Claude Code work",
       "claude-code-and-codex-same-team":
@@ -226,6 +232,8 @@ describe("topic discovery", () => {
       "multi-agent-workflow-patterns",
 
       "paperclip-alternatives",
+      "grok-bot-alternatives",
+      "meta-muse-alternatives",
     ]);
   });
 

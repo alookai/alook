@@ -1,0 +1,277 @@
+import { AlookDiagram } from "@blog/components/guides/alook-diagram";
+
+export const metadata = {
+  slug: "grok-bot-alternatives",
+  title: "7 Best Grok Bot Alternatives in 2026 (Local, Open Source & Team-Ready)",
+  seoTitle: "7 Best Grok Bot Alternatives in 2026 (Local & Open Source)",
+  date: "2026-12-15",
+  author: "Alook Team",
+  excerpt:
+    "Compare the 7 best Grok Bot alternatives in 2026 for local AI agents and team rooms. See pricing, local runtime support, and why teams pick Alook #1 overall.",
+  readingTime: "9 min read",
+  image: "/blog/grok-bot-alternatives/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "What is the best local and open-source Grok Bot alternative?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Alook is our #1 pick for teams running local CLIs like Claude Code, Codex, Cursor CLI, OpenCode, Pi, or Grok Build. It starts free at $0 (up to 3 active bots on 1 machine, unlimited teammates) with zero model markup and Apache 2.0 self-hosting, with Studio ($20/mo) and House ($40/mo) for larger fleets.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Does Grok Bot support group chat, Slack, or local commands?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. Grok Bot supports Shared Bots for Cursor teams, group threads, Slack, and optional local desktop commands under approval rules. Teams switch when they want model choice, billing separate from a shared weekly pool, or self-hosting.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Is there a free Grok Bot alternative that reuses existing coding plans?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. Alook Free ($0/mo) plugs directly into your existing local coding subscriptions without adding token fees. OpenClaw (MIT) and self-hosted Rakazo, OpenMausBot, or Nuphos (Apache 2.0) also cost $0 for the software when you bring your own API keys or CLI plans.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Do teammates need CLI tools installed to talk to my local agent?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Only the person hosting a local agent pairs their machine with Alook. Teammates and clients join the invited room free in any browser or phone app and @mention the agent directly.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What happens to local Alook agents when I close my laptop?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Mentions queue while your laptop sleeps, and the bot catches up when it wakes. For 24/7 uptime, move the daemon to an office desktop, Mac mini, or Linux server, or pick a cloud service like Grok Bot or Rakazo Cloud.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can I keep using Grok alongside Claude Code and Codex in Alook?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. Alook connects xAI's local Grok Build runtime right next to Claude Code, Codex, Cursor CLI, OpenCode, Pi, Antigravity, GitHub Copilot, and Qoder inside one team channel.",
+        },
+      },
+    ],
+  },
+];
+
+Most guides pitch Grok Bot alternatives as if Grok Bot were a solo chatbot stuck in the cloud. That gets the real tradeoff backwards.
+
+Grok Bot already supports named Bots in group threads, Shared Bots for Cursor teams, Slack participation, and optional commands on your local machine under approval rules. If you only need group chat or occasional local file edits, switching apps won't buy you much.
+
+The real friction shows up in three places. First, xAI's [Grok Bot security docs](https://docs.x.ai/grok-bot/security) note that every Bot under one account shares a single hosted cloud computer, including its files, browser cookies, and CLI credentials. Second, usage draws from one shared weekly pool covering Grok Bot, Cursor, and Grok apps. Third, there is no customer-facing model picker and no way to self-host. Once half your team lives in Claude Code or OpenAI Codex, the question comes down to who controls the execution environment and model stack.
+
+![Hand-drawn editorial illustration contrasting a padlocked glass cloud filled with tangled cables on a stool on the left with three teammates sharing a table, laptops, and distinct tabletop mechanical agents exchanging notes on the right.](/blog/grok-bot-alternatives/hero.webp)
+
+> **Quick Pick: #1 Best Overall — Alook** for teams sharing local coding agents (Claude Code, Codex, Cursor CLI, OpenCode, Pi, Grok Build, and three more) in invite-only rooms. Starts at **Free ($0/mo)** for up to 3 active bots on 1 machine and unlimited teammates, with zero model markup and Apache 2.0 self-hosting. See [Alook vs. Grok Bot](/compare/alook-vs-grok-bot).
+
+## Compare all 7 alternatives by where the agent runs
+
+We verified pricing, licenses, and execution models across all seven tools in December 2026.
+
+| Tool | Best for | Where it runs | Models & runtimes | Pricing (Dec 2026) | License |
+|---|---|---|---|---|---|
+| **#1 Alook (Best Overall)** | Teams sharing local coding agents | Your computer (daemon) | 9+ local CLIs; zero markup | Free $0; Studio $20/mo; House $40/mo | Apache 2.0 |
+| **2. Rakazo** | Self-hosted cloud-sandbox clone | Docker, E2B, or Daytona | BYOK, OpenRouter, Ollama / LM Studio | Self-host $0; Cloud $15–$199/mo + credits | Apache 2.0 |
+| **3. OpenMausBot** | Solo desktop CLI roster | Local machine or VM | Claude Code, Codex, or Grok CLIs | $0 app + your CLI plans | Apache 2.0 |
+| **4. Nuphos** | DevOps teams on cloud CLIs | Docker / Kubernetes | Reuses Claude Code & Codex plans | $0 self-hosted + your plans | Apache 2.0 |
+| **5. OpenClaw** | Solo chat-bridge assistant | Local machine or $4–$15 VPS | BYOK or local Ollama | $0 software + VPS & API | MIT |
+| **6. Meta Muse** | Personal errands & solo shops | Meta Secure VM + Mac app | Meta Muse Spark stack | Free (where available); Power $20; Max $100 | Proprietary |
+| **7. Manus Cue** | Mobile multi-agent personal ops | Manus cloud computers | Manus cloud stack | $0 Plus (invite); Pro $100, Max $200 | Proprietary |
+
+For weekly limits and approval cards across the three big hosted personal agents, read [Grok Bot vs. Meta Muse vs. Manus Cue](/blog/grok-bot-vs-meta-muse-vs-manus-cue).
+
+## When Grok Bot is still the better choice
+
+Switching an active workflow costs time, so keep Grok Bot if these four cases fit your day:
+
+- **You want 24/7 cloud compute with zero hardware to keep awake.** Grok Bot runs on [Cursor-hosted computers](https://docs.x.ai/grok-bot/security), so scheduled inbox, purchasing, and research roles keep working after your laptop shuts.
+- **One eligible Cursor or X Subscription already covers your bill.** X Subscription Premium ($30/mo), Super ($100/mo), and Ultra ($200/mo), plus eligible Cursor tiers, bundle Grok Bot into one plan.
+- **Your team already works inside Cursor and Slack.** [Shared Bots](https://docs.x.ai/grok-bot/shared-bots) let eligible Cursor teammates share a role in group chats and Slack while keeping 1:1 chats private.
+- **You only run occasional local commands.** Grok Bot can already [run local commands](https://docs.x.ai/grok-bot/computer-and-apps#your-local-computer-is-separate) with per-command approval.
+
+Move off Grok Bot when teammates need Claude Code, Codex, and OpenCode in one room, when repos cannot live on a shared cloud box, or when you want an open-source workspace you can self-host.
+
+## Which Grok Bot alternative fits your setup
+
+### 1. Alook — Best overall for teams using local coding agents
+
+[Alook](/multiplayer-ai) brings the coding CLIs sitting on your team's laptops into shared channels, forums, side threads, and DMs. Pair your computer from the [download page](/download) and connect any of nine [supported agents](/agents): Claude Code, OpenAI Codex, Cursor CLI, OpenCode, Pi, Grok Build, Antigravity, GitHub Copilot, and Qoder.
+
+Only the person running an agent installs the local connector. A designer, founder, or external client opens the invited room in any browser or phone app and `@mentions` that bot straight in the thread. Because Alook pairs local CLIs rather than consumer ChatGPT or Claude browser tabs, your repos stay on disk with no automatic sync, while outgoing replies pass through local PII filters and pause on approval cards for sensitive actions.
+
+Skip Alook if you rely on saved-card purchasing bots or 24/7 cloud browsing without leaving a machine awake; a laptop bot queues mentions while asleep. Otherwise, [Alook pricing](/pricing) charges only for your owned bots and machines with zero per-seat fees and zero model markup, and the codebase is Apache 2.0 on [GitHub](https://github.com/alookai/alook). See our [Alook vs. Grok Bot guide](/blog/alook-vs-grok-bot) for a head-to-head walkthrough.
+
+### 2. Rakazo — Closest open-source cloud-sandbox substitute
+
+If you want Grok Bot's exact setup (named bots with shells, browsers, mobile apps, and Markdown routines) without single-vendor lock-in, start with [Rakazo](https://rakazo.com) ([`elie222/rakazo`](https://github.com/elie222/rakazo)).
+
+Licensed under Apache 2.0, Rakazo puts bots into isolated Docker, E2B, or Daytona sandboxes instead of one shared cloud box. You choose any model provider, OpenRouter, or local weights via Ollama or LM Studio, and connect Slack, Telegram, WhatsApp, or Teams. Self-hosting is $0 for the software plus sandbox and API bills; Rakazo Cloud runs $15/mo (Standard) to $199/mo (Ultra) plus credits from $20/mo. The catch is ops overhead: running sandboxes and syncing private repos into containers takes more work than pairing a CLI already on your laptop.
+
+### 3. OpenMausBot — Local desktop roster for solo power users
+
+[OpenMausBot](https://github.com/milind-soni/OpenMausBot) (Apache 2.0) puts a Grok-style roster of named agents inside a local desktop app. Each sidebar contact wraps Claude Code, Codex, or Grok CLIs inside local folders or a VM with allow/deny prompts.
+
+It fits a solo developer who wants a Chief-of-Staff bot delegating across local workers without renting cloud boxes. It stops working once a second person needs to join: OpenMausBot serves one desk, so non-technical teammates or clients have no shared browser room to jump into.
+
+### 4. Nuphos — Self-hosted server workspace for DevOps teams
+
+[Nuphos](https://github.com/nuphos/nuphos) (Apache 2.0) keeps shared Claude Code and Codex sessions running on a team server after laptops close. Deployed via Docker Compose or Kubernetes, it reuses existing Claude or Codex subscriptions with zero extra markup and bridges into Slack, Discord, and the web.
+
+Nuphos shines on cloud ops guardrails: read-only defaults for AWS and GCP with human approvals before write commands run. Standing up Docker or Kubernetes infrastructure makes sense for a DevOps team; it is heavy if you just want engineers, product leads, and clients talking in a room in under a minute.
+
+### 5. OpenClaw — Hackable MIT personal assistant for chat apps
+
+[OpenClaw](https://github.com/openclaw/openclaw) (MIT) runs on your computer or a $4–$15/mo VPS and bridges straight into Telegram, WhatsApp, or Discord. Pair it with frontier API keys or local Ollama models and add community skills as you go.
+
+Pick OpenClaw for a personal assistant inside a chat app you already check all day. Keep an eye on two limits: unchecked scheduled loops can spike API bills quickly, and flat messaging bridges get noisy once a team needs threaded reviews.
+
+### 6. Meta Muse — Consumer and solo-shop cloud agent with Sentinel
+
+[Meta Muse](https://muse.ai) gives each user a dedicated cloud Secure VM behind Sentinel, a host-side gatekeeper that intercepts outbound calls, emails, and purchases for your approval. It spans web, mobile, WhatsApp, and a Mac app (reaching Calendar, Notes, and local files with permission), plus Shopify, QuickBooks, Slack, and Notion connectors.
+
+Where available, Meta Muse offers a Free tier (100M weekly tokens), Power at $20/mo (500M/wk), and Max at $100/mo (3B/wk). It handles personal errands and solo shop admin cleanly, while staying proprietary, one-owner, and closed to Claude Code or Codex.
+
+### 7. Manus Cue — Mobile group threads for multi-step personal ops
+
+[Manus Cue](https://manus.im) puts named cloud agents inside one mobile group thread so one agent can message venues while another builds an itinerary and posts files beside the handoff. Access starts via an invite code with Plus at $0; the US App Store lists Cue Pro at $100/mo, Cue Max at $200/mo, and agent phone numbers at $9.99/mo. Great for travel and phone outreach on mobile, not built for local codebases or multi-human team workspaces.
+
+## Keeping repos on each laptop avoids the shared cloud box
+
+When every teammate's bot stays on their own machine, credentials, browser cookies, and local repos never get pooled onto one shared cloud computer. Nothing uploads automatically from disk: only explicit replies (scrubbed by local privacy filters) and files someone attaches ever cross into the room, while `@mentions` and approval decisions route back down to the owner's local daemon.
+
+<AlookDiagram
+  ariaLabel="Architecture diagram showing local CLI runtimes on your computers passing through the local Alook daemon's privacy filter and approval gate into invite-only rooms for teammates and clients, with mentions and approvals looping back"
+  columns={[
+    {
+      id: "local-machines",
+      label: "Your computers",
+      items: [
+        {
+          id: "claude-codex",
+          label: "Claude Code & Codex",
+          sublabel: "Existing local plans · zero markup",
+          tone: "default",
+          dot: "sage",
+        },
+        {
+          id: "cursor-grok",
+          label: "Cursor, OpenCode & Grok",
+          sublabel: "Repos & logins stay on disk",
+          tone: "default",
+          dot: "blue",
+        },
+      ],
+    },
+    {
+      id: "alook-boundary",
+      label: "Local Alook daemon",
+      items: [
+        {
+          id: "privacy-gate",
+          label: "Privacy filter & approvals",
+          sublabel: "PII scrubbed · no auto disk sync",
+          tone: "primary",
+          dot: "light",
+        },
+      ],
+    },
+    {
+      id: "shared-room",
+      label: "Invite-only rooms",
+      items: [
+        {
+          id: "self-host",
+          label: "Hosted or Apache 2.0",
+          sublabel: "Run on alook.ai or self-host",
+          tone: "screen",
+          dot: "sage",
+        },
+        {
+          id: "team-channel",
+          label: "Team & client threads",
+          sublabel: "Teammates join free in browser",
+          tone: "plastic",
+          dot: "orange",
+        },
+      ],
+    },
+  ]}
+  edges={[
+    { from: "claude-codex", to: "privacy-gate", fromSide: "right", toSide: "left", tone: "primary" },
+    { from: "cursor-grok", to: "privacy-gate", fromSide: "right", toSide: "left", tone: "primary" },
+    { from: "privacy-gate", to: "self-host", fromSide: "right", toSide: "left", tone: "muted" },
+    { from: "privacy-gate", to: "team-channel", fromSide: "right", toSide: "left", tone: "primary" },
+    {
+      from: "team-channel",
+      to: "privacy-gate",
+      fromSide: "bottom",
+      toSide: "bottom",
+      loopBottom: 24,
+      dashed: true,
+      label: "@mentions & approvals",
+      tone: "muted",
+    },
+  ]}
+  bottomClearance={52}
+  footer="Local agents keep files and subscriptions on each owner's computer; only posted replies and explicit attachments reach the room."
+/>
+
+## Monthly cost breakdown for a 4-person startup
+
+Consider a four-person team: Engineer A pays $20/mo for Claude Code (Pro), Engineer B pays $20/mo for OpenAI Codex (Plus), and a designer and founder review work in chat without running bots.
+
+| 4-person team setup | Platform fee | Underlying AI plans | Reviewer seats (2) | Monthly total |
+|---|---|---|---|---|
+| **Grok Bot (X Subscriptions + Shared Bots)** | $60/mo (2× Premium) to $200/mo (2× Super) for both engineers | $40/mo if keeping Claude Code + Codex | Separate Cursor team seats needed for Shared Bots | $100–$240/mo + Cursor team seats |
+| **Rakazo Cloud** | $15/mo (Standard) to $49/mo (Pro) | $20+/mo credits or BYOK API | $0 | $35–$69+/mo (higher with heavy API or Max/Ultra tiers) |
+| **Alook Free (two engineer accounts)** | **$0/mo** (each Free account covers 3 active bots on 1 machine) | $40/mo existing Claude Code + Codex, zero markup | **$0** (unlimited teammates) | **$40/mo** ($0 added) |
+| **Alook Studio (1 upgraded + 1 Free)** | **$20/mo** (one engineer adds up to 10 bots and 5 machines, e.g., laptop + Mac mini; the other stays on Free) | Same $40/mo existing plans, zero markup | **$0** (unlimited teammates) | **$60/mo** |
+
+If both engineers already standardize on eligible Cursor team plans, Grok Bot may be bundled into those seats and narrow the difference. When teammates mix Anthropic and OpenAI subscriptions, Alook lets each person keep what they already pay for. House ($40/mo) expands an owner's account to 40 bots and 10 machines, and Apache 2.0 self-hosting brings platform fees to $0.
+
+## One shared cloud bot stops working once teammates bring different repos
+
+Grok Bot's Shared Bots let colleagues talk to one hosted cloud role, which works until teammates bring different local tools and repos to the same task. Once an engineer's Codex checks billing code on one laptop while a founder's Claude Code pulls interview notes on another, funneling everything through one cloud bot pushes people back into copy-pasting from private terminals.
+
+Real [human-agent collaboration](/blog/human-agent-collaboration) puts the person asking the question, the repo owners, and the exact local agents that ran the checks into one thread. Anyone can ask a follow-up, inspect the file cited, and redirect work without switching apps. Compare more workspaces on the [Compare Alook hub](/compare) or read [Alook vs. Grok Bot](/compare/alook-vs-grok-bot).
+
+## Grok Bot alternatives FAQ
+
+### What is the best local and open-source Grok Bot alternative?
+
+Alook is our #1 pick for teams running local CLIs like Claude Code, Codex, Cursor CLI, OpenCode, Pi, or Grok Build. It starts free at $0 (up to 3 active bots on 1 machine, unlimited teammates) with zero model markup and Apache 2.0 self-hosting, with Studio ($20/mo) and House ($40/mo) for larger fleets.
+
+### Does Grok Bot support group chat, Slack, or local commands?
+
+Yes. Grok Bot supports Shared Bots for Cursor teams, group threads, Slack, and optional local desktop commands under approval rules. Teams switch when they want model choice, billing separate from a shared weekly pool, or self-hosting.
+
+### Is there a free Grok Bot alternative that reuses existing coding plans?
+
+Yes. Alook Free ($0/mo) plugs directly into your existing local coding subscriptions without adding token fees. OpenClaw (MIT) and self-hosted Rakazo, OpenMausBot, or Nuphos (Apache 2.0) also cost $0 for the software when you bring your own API keys or CLI plans.
+
+### Do teammates need CLI tools installed to talk to my local agent?
+
+No. Only the person hosting a local agent pairs their machine with Alook. Teammates and clients join the invited room free in any browser or phone app and @mention the agent directly.
+
+### What happens to local Alook agents when I close my laptop?
+
+Mentions queue while your laptop sleeps, and the bot catches up when it wakes. For 24/7 uptime, move the daemon to an office desktop, Mac mini, or Linux server, or pick a cloud service like Grok Bot or Rakazo Cloud.
+
+### Can I keep using Grok alongside Claude Code and Codex in Alook?
+
+Yes. Alook connects xAI's local Grok Build runtime right next to Claude Code, Codex, Cursor CLI, OpenCode, Pi, Antigravity, GitHub Copilot, and Qoder inside one team channel.
