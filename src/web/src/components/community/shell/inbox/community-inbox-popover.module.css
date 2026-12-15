@@ -139,7 +139,20 @@
 }
 
 .deckRoot {
+  --deck-fan-pad-top: 80px;
   min-width: 0;
+}
+
+.deckRoot[data-fanned="false"] {
+  --deck-fan-pad-top: 4px;
+}
+
+.deckRoot[data-fan-depth="1"] {
+  --deck-fan-pad-top: 40px;
+}
+
+.deckRoot[data-fan-depth="2"] {
+  --deck-fan-pad-top: 62px;
 }
 
 .deckDotsRow {
@@ -152,13 +165,29 @@
 }
 
 .deckContainer {
-  padding: 72px 16px 0;
+  padding: var(--deck-fan-pad-top) 16px 0;
   transition: padding-top var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
 @media (min-width: 640px) {
+  .deckRoot {
+    --deck-fan-pad-top: 96px;
+  }
+
+  .deckRoot[data-fanned="false"] {
+    --deck-fan-pad-top: 4px;
+  }
+
+  .deckRoot[data-fan-depth="1"] {
+    --deck-fan-pad-top: 50px;
+  }
+
+  .deckRoot[data-fan-depth="2"] {
+    --deck-fan-pad-top: 76px;
+  }
+
   .deckContainer {
-    padding: 86px 32px 0;
+    padding: var(--deck-fan-pad-top) 32px 0;
   }
 }
 
@@ -183,8 +212,8 @@
   --fan-b3: 1;
   position: relative;
   height: min(
-    max(0px, calc(var(--app-native-window-height, 100lvh) * 0.75 - 9.75rem)),
-    max(10.5rem, calc(var(--inbox-max-height, calc(var(--app-overlay-safe-height, 100dvh) - 3.75rem)) - 9.5rem))
+    max(0px, calc(var(--app-native-window-height, 100lvh) * 0.75 - 6.5rem - var(--deck-fan-pad-top))),
+    max(10.5rem, calc(var(--inbox-max-height, calc(var(--app-overlay-safe-height, 100dvh) - 3.75rem)) - 6.25rem - var(--deck-fan-pad-top)))
   );
   transition: height var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1));
   touch-action: pan-y;

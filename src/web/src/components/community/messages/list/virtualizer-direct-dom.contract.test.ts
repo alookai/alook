@@ -1,3 +1,4 @@
+import globalsCss from "../../../../app/globals.css?raw"
 import conversationScrollSource from "../../../../hooks/community/use-conversation-scroll.ts?raw"
 import messageListVirtualizerSource from "../../../../hooks/community/use-message-list-virtualizer.ts?raw"
 import reactOptionsSource from "../../../../hooks/community/virtualizer-react-options.ts?raw"
@@ -51,7 +52,13 @@ describe("community virtualizer direct DOM contract", () => {
     expect(messageListVirtualizerSource).toContain('anchorTo: "start"')
     expect(messageListVirtualizerSource).toContain("followOnAppend: false")
     expect(messageListViewSource).not.toContain("justify-end")
-    expect(messageListViewSource).toContain("scroll-fade-b")
+    expect(messageListViewSource).not.toContain("scroll-fade-b")
+    expect(messageListViewSource).not.toContain("animation-timeline")
+    expect(messageListViewSource).toContain('data-slot="message-list-fade-layer"')
+    expect(globalsCss).toMatch(
+      /\[data-slot="scroll-area"\]\[data-overflow-y-end\]\s*>\s*\[data-slot="message-list-fade-layer"\]\s*\{[^}]*-webkit-mask-image:\s*linear-gradient\([^}]*mask-image:\s*linear-gradient\(/,
+    )
+    expect(globalsCss).not.toMatch(/\[data-slot="scroll-area"\][^}]*:has\(/)
     expect(conversationScrollSource).not.toContain("useVirtualizer")
     expect(conversationScrollSource).toContain('"following"')
     expect(conversationScrollSource).toContain('"detached"')

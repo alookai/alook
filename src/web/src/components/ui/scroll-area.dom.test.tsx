@@ -98,6 +98,7 @@ describe("ScrollArea", () => {
       </ScrollAreaRoot>,
     )
 
+    const root = view.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
     const viewport = view.getByTestId("async-viewport")
     const content = view.getByTestId("async-content")
     Object.defineProperty(viewport, "clientHeight", { configurable: true, get: () => clientHeight })
@@ -113,6 +114,7 @@ describe("ScrollArea", () => {
       contentObserver!.callback([], {} as ResizeObserver)
     })
     expect(view.container.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull()
+    expect(root).not.toHaveAttribute("data-overflow-y-end")
 
     scrollHeight = 1200
     await act(async () => {
@@ -120,6 +122,7 @@ describe("ScrollArea", () => {
       await Promise.resolve()
     })
     expect(view.container.querySelector('[data-slot="scroll-area-scrollbar"]')).not.toBeNull()
+    expect(root).toHaveAttribute("data-overflow-y-end")
   })
 
   it("skips unused overflow CSS variable writes and subtree getAnimations scans while keeping thumb positioning and overflow edges", async () => {
@@ -139,6 +142,7 @@ describe("ScrollArea", () => {
         </ScrollArea>,
       )
 
+      const root = view.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
       const viewport = view.getByTestId("perf-viewport")
       Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 })
       Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 1200 })
@@ -166,6 +170,8 @@ describe("ScrollArea", () => {
       expect(thumb!.style.transform).toBe("translate3d(0,0px,0)")
       expect(viewport).not.toHaveAttribute("data-overflow-y-start")
       expect(viewport).toHaveAttribute("data-overflow-y-end")
+      expect(root).not.toHaveAttribute("data-overflow-y-start")
+      expect(root).toHaveAttribute("data-overflow-y-end")
 
       await act(async () => {
         viewport.scrollTop = 500
@@ -175,6 +181,18 @@ describe("ScrollArea", () => {
       expect(thumb!.style.transform).not.toBe("translate3d(0,0px,0)")
       expect(viewport).toHaveAttribute("data-overflow-y-start")
       expect(viewport).toHaveAttribute("data-overflow-y-end")
+      expect(root).toHaveAttribute("data-overflow-y-start")
+      expect(root).toHaveAttribute("data-overflow-y-end")
+
+      await act(async () => {
+        viewport.scrollTop = 1000
+        fireEvent.scroll(viewport)
+        await Promise.resolve()
+      })
+      expect(viewport).toHaveAttribute("data-overflow-y-start")
+      expect(viewport).not.toHaveAttribute("data-overflow-y-end")
+      expect(root).toHaveAttribute("data-overflow-y-start")
+      expect(root).not.toHaveAttribute("data-overflow-y-end")
 
       const overflowVarWrites = setPropertySpy.mock.calls.filter(([prop]) =>
         typeof prop === "string" && prop.startsWith("--scroll-area-overflow-"),

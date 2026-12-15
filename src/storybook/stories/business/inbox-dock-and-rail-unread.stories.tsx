@@ -33,6 +33,8 @@ import {
   createSamplePinnedDms,
   createSampleTodos,
   SAMPLE_FORUM_UNREADS,
+  SAMPLE_FRIEND_REQUESTS,
+  SAMPLE_FRIEND_SCENARIO_DMS,
   SAMPLE_INBOX_FORUM_POSTS,
   SAMPLE_INBOX_MESSAGES,
   SAMPLE_MAIN_MESSAGES,
@@ -49,6 +51,8 @@ function ShellPreview({
   serverMentions = 3,
   inboxUnreadCount = 4,
   inboxTodoCount = 1,
+  friendRequestCount = 0,
+  constrainMobileFrame = false,
   initialInboxOpen = false,
   initialExtension,
   showUpdateBadge = false,
@@ -62,11 +66,13 @@ function ShellPreview({
   serverMentions?: number
   inboxUnreadCount?: number
   inboxTodoCount?: number
+  friendRequestCount?: number
+  constrainMobileFrame?: boolean
   initialInboxOpen?: boolean
   initialExtension?: UserBarExtensionKind
   showUpdateBadge?: boolean
   initialInboxTab?: InboxTab
-  inboxScenario?: "default" | "forum-archived" | "single-unread"
+  inboxScenario?: "default" | "forum-archived" | "single-unread" | "friend-requests"
 }) {
   const [activeExtension, setActiveExtension] = useState<UserBarExtensionKind>(
     initialExtension ?? (initialInboxOpen ? "inbox" : "none"),
@@ -105,6 +111,30 @@ function ShellPreview({
   ]
   const clearancePx = COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT
 
+  const friendRequests = friendRequestCount > 0 ? SAMPLE_FRIEND_REQUESTS.slice(0, friendRequestCount) : []
+  const scenarioUnreadDms = inboxScenario === "friend-requests"
+    ? inboxUnreadCount >= 4
+      ? SAMPLE_FRIEND_SCENARIO_DMS
+      : inboxUnreadCount >= 1
+        ? SAMPLE_FRIEND_SCENARIO_DMS.slice(0, 1)
+        : []
+    : inboxUnreadCount > 0 && inboxScenario === "default"
+      ? SAMPLE_UNREAD_DMS
+      : []
+  const scenarioUnreads = inboxScenario === "friend-requests"
+    ? inboxUnreadCount >= 3
+      ? SAMPLE_UNREADS
+      : inboxUnreadCount === 2
+        ? [{ ...SAMPLE_UNREADS[0]!, channels: SAMPLE_UNREADS[0]!.channels.slice(0, 1) }]
+        : []
+    : inboxUnreadCount > 0
+      ? inboxScenario === "forum-archived"
+        ? SAMPLE_FORUM_UNREADS
+        : inboxScenario === "single-unread"
+          ? [{ ...SAMPLE_UNREADS[0]!, channels: SAMPLE_UNREADS[0]!.channels.slice(0, 1) }]
+          : SAMPLE_UNREADS
+      : []
+
   const inboxPopover = (
     <InboxPopover
       surface="extension"
@@ -112,6 +142,10 @@ function ShellPreview({
       showHeaderTitle={false}
       activeTab={activeTab}
       onActiveTabChange={setActiveTab}
+      friendRequests={friendRequests}
+      onOpenFriendRequests={fn()}
+      onAcceptFriendRequest={fn()}
+      onRejectFriendRequest={fn()}
       pinnedDms={pinnedDms}
       onOpenPinnedDm={(dm) => {
         setActiveDm(dm.channelId)
@@ -121,16 +155,8 @@ function ShellPreview({
         setPinnedDms((current) => current.filter((item) => item.channelId !== channelId))
       }}
       todos={inboxScenario === "default" ? todos : []}
-      unreads={
-        inboxUnreadCount > 0
-          ? inboxScenario === "forum-archived"
-            ? SAMPLE_FORUM_UNREADS
-            : inboxScenario === "single-unread"
-              ? [{ ...SAMPLE_UNREADS[0]!, channels: SAMPLE_UNREADS[0]!.channels.slice(0, 1) }]
-              : SAMPLE_UNREADS
-          : []
-      }
-      unreadDms={inboxUnreadCount > 0 && inboxScenario === "default" ? SAMPLE_UNREAD_DMS : []}
+      unreads={scenarioUnreads}
+      unreadDms={scenarioUnreadDms}
       mentions={[]}
       marked={[]}
       hasProjectedUnreads={inboxUnreadCount > 0}
@@ -247,7 +273,12 @@ function ShellPreview({
   )
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden">
+    <div
+      className={cn(
+        "relative flex h-screen overflow-hidden",
+        constrainMobileFrame ? "mx-auto w-full max-w-97.5 transform-gpu" : "w-screen",
+      )}
+    >
       <CommunityShellLayout
         breakpoint={breakpoint}
         surface="list"
@@ -765,5 +796,117 @@ export const MobileDarkInboxForumArchived: Story = {
     initialInboxOpen: true,
     initialInboxTab: "unreads",
     inboxScenario: "forum-archived",
+  },
+}
+
+async function assertFriendRequestDeckAlignment(
+  root: HTMLElement | Document,
+  { minGapPx, maxGapPx }: { minGapPx: number; maxGapPx: number },
+) {
+  await waitFor(async () => {
+    const requestCard = root.querySelector<HTMLElement>(`[data-testid="${tid.inboxFriendRequest("fr-tracy")}"]`)
+    const viewport = root.querySelector<HTMLElement>("[data-deck-phase]")
+    const activeSlot = root.querySelector<HTMLElement>('[data-deck-active="true"]')
+    const slots = Array.from(root.querySelectorAll<HTMLElement>("[data-deck-slot]"))
+    await expect(requestCard).not.toBeNull()
+    await expect(viewport).not.toBeNull()
+    await expect(activeSlot).not.toBeNull()
+    await expect(slots.length).toBeGreaterThan(0)
+    if (slots.length > 1) {
+      await expect(viewport).not.toHaveAttribute("data-deck-entering")
+    }
+    const reqRect = requestCard!.getBoundingClientRect()
+    const activeRect = activeSlot!.getBoundingClientRect()
+    const topmostCardTop = Math.min(...slots.map((slot) => slot.getBoundingClientRect().top))
+    const verticalGap = topmostCardTop - reqRect.bottom
+    await expect(verticalGap).toBeGreaterThanOrEqual(minGapPx)
+    await expect(verticalGap).toBeLessThanOrEqual(maxGapPx)
+    await expect(Math.abs(reqRect.left - activeRect.left)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(reqRect.right - activeRect.right)).toBeLessThanOrEqual(0.5)
+  })
+}
+
+export const MobileDarkFriendRequestSingleUnread: Story = {
+  globals: { theme: "dark" },
+  args: {
+    mode: "server",
+    themeMode: "dark",
+    breakpoint: "mobile",
+    constrainMobileFrame: true,
+    homeUnreadCount: 1,
+    serverMentions: 0,
+    inboxUnreadCount: 1,
+    inboxTodoCount: 0,
+    friendRequestCount: 1,
+    initialInboxOpen: true,
+    initialInboxTab: "unreads",
+    inboxScenario: "friend-requests",
+  },
+  play: async ({ canvasElement }) => {
+    await expect(document.documentElement.classList.contains("dark")).toBe(true)
+    await assertFriendRequestDeckAlignment(canvasElement, { minGapPx: 8, maxGapPx: 16 })
+  },
+}
+
+export const MobileLightFriendRequestSingleUnread: Story = {
+  args: {
+    mode: "server",
+    themeMode: "light",
+    breakpoint: "mobile",
+    constrainMobileFrame: true,
+    homeUnreadCount: 1,
+    serverMentions: 0,
+    inboxUnreadCount: 1,
+    inboxTodoCount: 0,
+    friendRequestCount: 1,
+    initialInboxOpen: true,
+    initialInboxTab: "unreads",
+    inboxScenario: "friend-requests",
+  },
+  play: async ({ canvasElement }) => {
+    await assertFriendRequestDeckAlignment(canvasElement, { minGapPx: 8, maxGapPx: 16 })
+  },
+}
+
+export const MobileDarkFriendRequestFannedUnreads: Story = {
+  globals: { theme: "dark" },
+  args: {
+    mode: "server",
+    themeMode: "dark",
+    breakpoint: "mobile",
+    constrainMobileFrame: true,
+    homeUnreadCount: 1,
+    serverMentions: 2,
+    inboxUnreadCount: 3,
+    inboxTodoCount: 0,
+    friendRequestCount: 1,
+    initialInboxOpen: true,
+    initialInboxTab: "unreads",
+    inboxScenario: "friend-requests",
+  },
+  play: async () => {
+    await expect(document.documentElement.classList.contains("dark")).toBe(true)
+    await assertFriendRequestDeckAlignment(document, { minGapPx: 8, maxGapPx: 32 })
+  },
+}
+
+export const DesktopDarkFriendRequestFannedUnreads: Story = {
+  globals: { theme: "dark" },
+  args: {
+    mode: "server",
+    themeMode: "dark",
+    breakpoint: "desktop",
+    homeUnreadCount: 1,
+    serverMentions: 2,
+    inboxUnreadCount: 3,
+    inboxTodoCount: 0,
+    friendRequestCount: 1,
+    initialInboxOpen: true,
+    initialInboxTab: "unreads",
+    inboxScenario: "friend-requests",
+  },
+  play: async () => {
+    await expect(document.documentElement.classList.contains("dark")).toBe(true)
+    await assertFriendRequestDeckAlignment(document, { minGapPx: 8, maxGapPx: 32 })
   },
 }

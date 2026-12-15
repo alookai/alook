@@ -1,6 +1,6 @@
 import React from "react"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { MessageListSkeleton, renderMessageListView as renderView } from "./message-list-view"
 import { ComposerAccessoryRail } from "../composer/composer-accessory-rail"
 import { MessageShareDialog } from "../message-share-dialog"
@@ -527,6 +527,61 @@ describe("renderMessageListView", () => {
     } finally {
       footerSlot.remove()
     }
+  })
+
+  it.each([0, 40])("keeps bottom scroll-fade on a non-scrolling layer in ScrollAreaRoot driven by data-overflow-y-end for capsuleHeight=%i", async (capsuleHeight) => {
+    const view = render(renderMessageListView(
+      props({ loading: false }),
+      controller(),
+      () => React.createElement("virtual-rows"),
+      null,
+      accessoryFooterSlot,
+      capsuleHeight,
+    ))
+    const scrollArea = view.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
+    const fadeLayer = view.container.querySelector<HTMLElement>('[data-slot="message-list-fade-layer"]')!
+    const viewport = view.getByTestId("community-message-scroller")
+
+    expect(fadeLayer).not.toBeNull()
+    expect(fadeLayer.parentElement).toBe(scrollArea)
+    expect(fadeLayer).toHaveClass("relative", "z-10", "size-full", "min-h-0", "min-w-0", "alook-rounded-inherit")
+    expect(viewport.parentElement).toBe(fadeLayer)
+    expect(viewport).not.toHaveClass("scroll-fade-b", "supports-[animation-timeline:scroll()]:scroll-fade-b")
+
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 })
+    Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 1200 })
+    Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 320 })
+    Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 320 })
+
+    await act(async () => {
+      viewport.scrollTop = 0
+      fireEvent.scroll(viewport)
+      await Promise.resolve()
+    })
+    expect(scrollArea).toHaveAttribute("data-overflow-y-end")
+    expect(viewport).toHaveAttribute("data-overflow-y-end")
+    const scrollbar = scrollArea.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"]')
+    expect(scrollbar).not.toBeNull()
+    expect(scrollbar!.parentElement).toBe(scrollArea)
+    expect(fadeLayer.contains(scrollbar)).toBe(false)
+
+    await act(async () => {
+      viewport.scrollTop = 1000
+      fireEvent.scroll(viewport)
+      await Promise.resolve()
+    })
+    expect(scrollArea).not.toHaveAttribute("data-overflow-y-end")
+    expect(viewport).not.toHaveAttribute("data-overflow-y-end")
+    view.unmount()
+
+    const skeleton = render(React.createElement(MessageListSkeleton, { capsuleHeight }))
+    const skeletonRoot = skeleton.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
+    const skeletonFadeLayer = skeleton.container.querySelector<HTMLElement>('[data-slot="message-list-fade-layer"]')!
+    const skeletonViewport = skeleton.getByTestId("community-message-scroller")
+    expect(skeletonFadeLayer.parentElement).toBe(skeletonRoot)
+    expect(skeletonFadeLayer).toHaveClass("relative", "z-10", "size-full", "min-h-0", "min-w-0", "alook-rounded-inherit")
+    expect(skeletonViewport.parentElement).toBe(skeletonFadeLayer)
+    expect(skeletonViewport).not.toHaveClass("scroll-fade-b", "supports-[animation-timeline:scroll()]:scroll-fade-b")
   })
 
 })

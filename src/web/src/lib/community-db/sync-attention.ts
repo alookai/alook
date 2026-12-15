@@ -29,7 +29,7 @@ export function ingestReadStateSnapshot(
       const existing = existingByChannel.get(row.channelId)
       if (existing && (existing.observedRevision ?? -1) > snapshot.revision) continue
       upserts.push({ ...row, observedRevision: snapshot.revision })
-      if (previousReads.get(row.channelId) !== row.lastReadSeq) {
+      if ((previousReads.get(row.channelId) ?? 0) !== row.lastReadSeq) {
         changedReads.add(row.channelId)
       }
     }
@@ -47,7 +47,7 @@ export function ingestReadStateSnapshot(
     ...newer,
   ]
   const nextReadSeq = new Map(readStates.map(row => [row.channelId, row.lastReadSeq]))
-  const changedReads = new Set([...previousReads.keys(), ...nextReadSeq.keys()].filter(id => previousReads.get(id) !== nextReadSeq.get(id)))
+  const changedReads = new Set([...previousReads.keys(), ...nextReadSeq.keys()].filter(id => (previousReads.get(id) ?? 0) !== (nextReadSeq.get(id) ?? 0)))
   notifyManager.batch(() => {
     replaceRows(registry, "readStates", readStates, () => true)
     replaceRows(registry, "readStateClock", [clock], () => true)
@@ -67,8 +67,11 @@ export function publishCommunityConversationReadState(
     const current = collectionRows(registry, "readStates").find((row) => row.channelId === readState.channelId)
     if (clock > revision || (current?.observedRevision ?? -1) > revision
       || (mode === "snapshot" ? (current?.observedRevision ?? -1) === revision : (current?.lastReadSeq ?? -1) >= readState.lastReadSeq)) return "superseded" as const
+    const changedReads = (current?.lastReadSeq ?? 0) !== readState.lastReadSeq
+      ? new Set([readState.channelId])
+      : new Set<string>()
     upsertRows(registry, "readStates", [{ ...readState, observedRevision: revision }])
-    void afterCanonicalWrites(registry, () => projectConfirmedAttention(registry, new Set([readState.channelId])))
+    void afterCanonicalWrites(registry, () => projectConfirmedAttention(registry, changedReads))
     return "published" as const
   })
 }
@@ -280,7 +283,7 @@ function attentionProjection(
       ordinaryUnread,
       ...(scope.passiveUnread !== undefined ? { passiveUnread } : {}),
       ...(unreadCleared ? { lastUnreadSeq: 0, unreadCount: undefined } : {}),
-      ...(floor && floor.ordinary > (readCommunityCollectionRow(registry, "readStates", scope.channelId)?.lastReadSeq ?? -1) ? { unreadCount: undefined } : {}),
+      ...(floor && floor.ordinary > (readCommunityCollectionRow(registry, "readStates", scope.channelId)?.lastReadSeq ?? 0) ? { unreadCount: undefined } : {}),
       lastAttentionSeq: attentionCount === 0 ? null : lastAttentionSeq,
       attentionCount,
     }]
