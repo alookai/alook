@@ -428,6 +428,9 @@ describe("E2E UI workflow", () => {
     expect(ciJob("e2e-ui").match(/pnpm install --frozen-lockfile/g)).toHaveLength(1)
     expect(ciJob("ui-e2e-gate")).not.toContain("pnpm install")
     expect(ciJob("ui-e2e-gate")).toContain("pw-merge-cli-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}")
+    expect(ciJob("ui-e2e-gate")).toContain("PLAYWRIGHT_VERSION: ${{ needs.scope.outputs.playwright_version }}")
+    expect(ciJob("ui-e2e-gate")).not.toContain("playwright@${{ needs.scope.outputs.playwright_version }}")
+    expect(ciJob("ui-e2e-gate")).toContain('"playwright@${PLAYWRIGHT_VERSION}"')
     expect(ciJob("e2e-ui").match(/continue-on-error: true/g)).toHaveLength(1)
   })
 
@@ -1193,8 +1196,12 @@ describe("Turbo CI execution", () => {
       )
     }
     expect(ciJob("static-checks")).not.toContain("turbo-${{ runner.os }}-${{ runner.arch }}-\n")
-    expect(ciJob("static-checks")).toContain('path: "**/node_modules/.cache/tsc"')
+    expect(ciJob("static-checks")).not.toContain("**/node_modules/.cache/tsc")
+    expect(ciJob("static-checks")).toContain("src/web/node_modules/.cache/tsc")
+    expect(ciJob("static-checks")).toContain("src/daemon/agent-driver/node_modules/.cache/tsc")
     expect(ciJob("static-checks")).toContain("key: tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-")
+    expect(ciJob("scope")).toContain("key: scope-nm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}")
+    expect(ciJob("scope")).toContain("if [[ -x node_modules/.bin/turbo && -x src/web/node_modules/.bin/playwright ]]; then")
     for (const job of ["test-linux-unit", "test-linux-runtime"]) {
       const definition = ciJob(job)
       expect(definition).toContain("path: node_modules/.cache/vitest-fs-cache")

@@ -145,11 +145,19 @@ jobs:
             src/shared/node_modules
             src/api/node_modules
             tests/utils/node_modules
-          key: scope-nm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - if: steps.scope-nm-cache.outputs.cache-hit != 'true'
+          key: scope-nm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Check Change Scope cached binaries
+        id: scope-nm-check
+        run: |
+          if [[ -x node_modules/.bin/turbo && -x src/web/node_modules/.bin/playwright ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.scope-nm-check.outputs.ready != 'true'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: Install Change Scope dependencies
-        if: steps.scope-nm-cache.outputs.cache-hit != 'true'
+        if: steps.scope-nm-check.outputs.ready != 'true'
         run: pnpm install --filter . --filter @alook/web... --frozen-lockfile --ignore-scripts
       - id: scope
         env:
@@ -208,6 +216,7 @@ jobs:
             fetch_pair "$MERGE_BASE_SHA" "$EVENT_SHA"
             args+=(--base "$MERGE_BASE_SHA" --head "$EVENT_SHA")
           elif [[ "$EVENT_NAME" == "push" && "$HEAD_COMMIT_MESSAGE" == release:* ]]; then
+            fetch_pair "$PUSH_BASE_SHA" "$EVENT_SHA"
             args+=(--base "$PUSH_BASE_SHA" --head "$EVENT_SHA" --force-full)
           elif [[ "$EVENT_NAME" == "push" ]]; then
             fetch_pair "$PUSH_BASE_SHA" "$EVENT_SHA"
@@ -352,7 +361,18 @@ jobs:
       - name: Restore TypeScript incremental caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: "**/node_modules/.cache/tsc"
+          path: |
+            src/api/node_modules/.cache/tsc
+            src/app/node_modules/.cache/tsc
+            src/daemon/node_modules/.cache/tsc
+            src/daemon/agent-driver/node_modules/.cache/tsc
+            src/email-worker/node_modules/.cache/tsc
+            src/queue-worker/node_modules/.cache/tsc
+            src/shared/node_modules/.cache/tsc
+            src/storybook/node_modules/.cache/tsc
+            src/web/node_modules/.cache/tsc
+            src/ws-do/node_modules/.cache/tsc
+            tests/utils/node_modules/.cache/tsc
           key: tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '**/tsconfig*.json') }}-${{ github.sha }}
           restore-keys: |
             tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '**/tsconfig*.json') }}-
@@ -1844,11 +1864,17 @@ jobs:
           key: pw-merge-cli-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}
       - name: Prepare standalone Playwright report merger CLI
         if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        env:
+          PLAYWRIGHT_VERSION: ${{ needs.scope.outputs.playwright_version }}
         run: |
           set -euo pipefail
+          if [[ ! "$PLAYWRIGHT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid PLAYWRIGHT_VERSION: '$PLAYWRIGHT_VERSION'" >&2
+            exit 1
+          fi
           if [[ ! -x "$HOME/.cache/alook-pw-merge/node_modules/.bin/playwright" ]]; then
             mkdir -p "$HOME/.cache/alook-pw-merge"
-            npm --prefix "$HOME/.cache/alook-pw-merge" install --no-save --no-audit --no-fund --ignore-scripts "playwright@${{ needs.scope.outputs.playwright_version }}"
+            npm --prefix "$HOME/.cache/alook-pw-merge" install --no-save --no-audit --no-fund --ignore-scripts "playwright@${PLAYWRIGHT_VERSION}"
           fi
       - if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
