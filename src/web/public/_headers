@@ -58,14 +58,17 @@
   X-Content-Type-Options: nosniff
   X-Robots-Tag: noindex
 
-/compare/*.md
-  Cache-Control: public, max-age=3600
-  Content-Type: text/markdown; charset=utf-8
-  X-Content-Type-Options: nosniff
-  X-Robots-Tag: noindex
+/index.md
+  Link: <https://alook.ai/>; rel="canonical"
 
-/agents/*.md
-  Cache-Control: public, max-age=3600
-  Content-Type: text/markdown; charset=utf-8
-  X-Content-Type-Options: nosniff
-  X-Robots-Tag: noindex
+/pricing.md
+  Link: <https://alook.ai/pricing>; rel="canonical"
+
+/security.md
+  Link: <https://alook.ai/security>; rel="canonical"
+
+/compare/:slug.md
+  Link: <https://alook.ai/compare/:slug>; rel="canonical"
+
+/agents/:slug.md
+  Link: <https://alook.ai/agents/:slug>; rel="canonical"

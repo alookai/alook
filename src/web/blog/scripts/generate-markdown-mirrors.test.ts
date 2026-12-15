@@ -1,4 +1,12 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,8 +16,12 @@ import {
   stageBlogMarkdownMirrors,
 } from "./generate-markdown-mirrors";
 
+function stripFencedCodeBlocks(markdown: string): string {
+  return markdown.replace(/```[\s\S]*?```/g, "");
+}
+
 describe("blog markdown mirror generator", () => {
-  it("converts MDX metadata, HTML tables, picture alt text, details FAQ, and preserves code fences", () => {
+  it("converts MDX metadata, diagrams, pre/code JSX literals, HTML tables, anchors, and preserves code fences", () => {
     const sample = `
 import { AlookDiagram } from "@blog/components/blog/alook-diagram";
 
@@ -29,7 +41,20 @@ export const jsonLd = {
   mainEntity: [],
 };
 
-Intro mentioning **Chat with \\{name\\}'s agent**.
+<a id="intro-anchor"></a>
+
+Intro mentioning **Chat with \\{name\\}'s agent** and plain pipe A | B in <strong>label | tag</strong>.
+
+<AlookDiagram
+  ariaLabel="Four-layer wake flow"
+  footer="Commits -> timeline -> threads"
+  nodes={[
+    { id: "wake", sublabel: "Commits -> timeline -> threads" },
+  ]}
+  edges={[{ from: "a", to: "b" }]}
+/>
+
+<pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><code style={{ whiteSpace: "inherit" }}>{"Goal: ship clean mirrors\\nDone: zero leaked JSX"}</code></pre>
 
 <div className="overflow-x-auto">
   <table>
@@ -37,7 +62,7 @@ Intro mentioning **Chat with \\{name\\}'s agent**.
       <tr><th>Tool</th><th>Scope</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong>Alook</strong></td><td>Shared rooms with <code>local</code> agents</td></tr>
+      <tr><td><strong>Alook</strong></td><td>Shared rooms with <code>local</code> agents | teams</td></tr>
     </tbody>
   </table>
 </div>
@@ -52,7 +77,7 @@ echo "keep \\{literal\\} inside code fence"
 \`\`\`
 
 <details>
-<summary>Does it keep FAQ text?</summary>
+<summary>Does it keep FAQ text | cleanly?</summary>
 Yes, cleanly converted.
 </details>
 `;
@@ -69,12 +94,18 @@ Yes, cleanly converted.
     expect(md).not.toContain("export const metadata");
     expect(md).not.toContain("export const jsonLd");
     expect(md).not.toContain("import { AlookDiagram }");
+    expect(md).not.toContain("<a id=");
     expect(md).toContain("Chat with {name}'s agent");
+    expect(md).toContain("**label | tag**");
+    expect(md).toContain("*[Diagram: Four-layer wake flow (Commits -> timeline -> threads)]*");
+    expect(md).not.toContain("edges={");
+    expect(md).toContain("```text\nGoal: ship clean mirrors\nDone: zero leaked JSX\n```");
+    expect(md).not.toContain("<pre");
     expect(md).toContain("| Tool | Scope |");
-    expect(md).toContain("| **Alook** | Shared rooms with `local` agents |");
+    expect(md).toContain("| **Alook** | Shared rooms with `local` agents \\| teams |");
     expect(md).toContain("![Workflow architecture diagram](/blog/sample-post/desktop.svg)");
     expect(md).toContain('echo "keep \\{literal\\} inside code fence"');
-    expect(md).toContain("### Does it keep FAQ text?");
+    expect(md).toContain("### Does it keep FAQ text | cleanly?");
     expect(md).toContain("Yes, cleanly converted.");
   });
 
@@ -95,16 +126,58 @@ Draft body.
     expect(convertBlogMdxToMarkdown(draft)).toBeNull();
   });
 
-  it("generates clean .md mirrors for all published blog posts", () => {
+  it("generates clean .md mirrors for every published blog post and clears stale top-level .md files", () => {
     const blogDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
     const outDir = mkdtempSync(resolve(tmpdir(), "alook-blog-md-"));
     try {
+      const targetDir = resolve(outDir, "assets/blog");
+      const nestedDir = resolve(targetDir, "claude-code-memory");
+      mkdirSync(nestedDir, { recursive: true });
+      writeFileSync(resolve(targetDir, "obsolete-post.md"), "# stale\n", "utf-8");
+      writeFileSync(resolve(nestedDir, "test-record.md"), "# keep nested\n", "utf-8");
+
       const count = stageBlogMarkdownMirrors(blogDir, outDir);
       expect(count).toBeGreaterThanOrEqual(40);
-      const cursorMd = readFileSync(resolve(outDir, "assets/blog/cursor-agent-teams.md"), "utf-8");
+      expect(existsSync(resolve(targetDir, "obsolete-post.md"))).toBe(false);
+      expect(existsSync(resolve(nestedDir, "test-record.md"))).toBe(true);
+
+      const generatedFiles = readdirSync(targetDir).filter((file) => file.endsWith(".md")).sort();
+      expect(generatedFiles).toHaveLength(count);
+
+      let totalDiagrams = 0;
+      for (const file of generatedFiles) {
+        const md = readFileSync(resolve(targetDir, file), "utf-8");
+        const prose = stripFencedCodeBlocks(md);
+        const strippedInlineCode = prose.replace(/`[^`\n]+`/g, "");
+
+        expect(md, `${file} leaked metadata export`).not.toContain("export const metadata");
+        expect(md, `${file} leaked jsonLd export`).not.toContain("export const jsonLd");
+        expect(strippedInlineCode, `${file} leaked style={{`).not.toContain("style={{");
+        expect(strippedInlineCode, `${file} leaked JSX self-close />`).not.toMatch(/^\s*\/>\s*$/m);
+        expect(strippedInlineCode, `${file} leaked raw HTML/JSX tag`).not.toMatch(
+          /<\/?(?:AlookDiagram|BlogImageZoom|pre|code|table|tr|td|th|div|span|picture|source|img|details|summary|figcaption|figure|style|a)\b/i,
+        );
+        expect(strippedInlineCode, `${file} leaked JSX string literal \\n`).not.toContain('{"');
+
+        totalDiagrams += (prose.match(/\*\[Diagram:/g) ?? []).length;
+      }
+
+      expect(totalDiagrams).toBeGreaterThanOrEqual(7);
+
+      const memoryArchMd = readFileSync(
+        resolve(targetDir, "team-agent-memory-architecture.md"),
+        "utf-8",
+      );
+      expect(memoryArchMd).toContain("*[Diagram:");
+      expect(memoryArchMd).not.toContain('id: "wake"');
+
+      const codexMemoryMd = readFileSync(resolve(targetDir, "codex-memory.md"), "utf-8");
+      expect(codexMemoryMd).toContain("```text\n");
+      expect(codexMemoryMd).not.toContain("<pre");
+
+      const cursorMd = readFileSync(resolve(targetDir, "cursor-agent-teams.md"), "utf-8");
       expect(cursorMd).toContain("# Cursor Agent Teams (Now Grok Build):");
       expect(cursorMd).toContain("Chat with {name}'s agent");
-      expect(cursorMd).not.toContain("export const jsonLd");
       expect(cursorMd).toContain("| Your work | Starting setup | What comes back |");
     } finally {
       rmSync(outDir, { recursive: true, force: true });

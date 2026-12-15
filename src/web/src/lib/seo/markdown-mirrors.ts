@@ -24,9 +24,18 @@ function escapeTableCell(value: string): string {
   return value.replaceAll("|", "\\|").replace(/\s+/g, " ").trim();
 }
 
-function formatRuntimeList(names: readonly string[]): string {
+function formatRuntimeList(
+  names: readonly string[],
+  conjunction: "and" | "or" = "and",
+): string {
   if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+  return `${names.slice(0, -1).join(", ")}, ${conjunction} ${names[names.length - 1]}`;
+}
+
+function expandShellCommands(command: string): string[] {
+  const match = /^(.+\s)(\S+)\s*\|\s*(\S+)$/.exec(command.trim());
+  if (!match) return [command];
+  return [`${match[1]}${match[2]}`, `${match[1]}${match[3]}`];
 }
 
 export function createMarkdownResponse(body: string, canonicalUrl?: string): Response {
@@ -95,7 +104,7 @@ export function buildAgentsMd(siteUrl: string = MARKDOWN_SITE_URL): string {
     "Requires Node.js >= 22.12 (no repository clone required):",
     "",
     "```bash",
-    ...SELF_HOST_COMMANDS.map((item) => `${item.command}`),
+    ...SELF_HOST_COMMANDS.flatMap((item) => expandShellCommands(item.command)),
     "```",
     "",
     ...SELF_HOST_COMMANDS.map((item) => `- \`${item.command}\`: ${item.detail}`),
@@ -162,6 +171,11 @@ export function buildIndexMd(siteUrl: string = MARKDOWN_SITE_URL): string {
 }
 
 export function buildPricingMd(siteUrl: string = MARKDOWN_SITE_URL): string {
+  const runtimeList = formatRuntimeList(
+    AGENT_RUNTIME_PAGES.map((agent) => agent.name),
+    "or",
+  );
+
   return [
     "# Pricing — Free, Studio & House Plans — Alook",
     "",
@@ -174,7 +188,7 @@ export function buildPricingMd(siteUrl: string = MARKDOWN_SITE_URL): string {
     "",
     "- Human teammates and external clients join your rooms free in any browser or phone app with no terminal setup and no per-seat charges.",
     "- Only the AI agents and computers you own count toward your plan allowance; agents brought by teammates never count against your limit.",
-    "- Zero AI model markup: connect the local Claude Code, Codex, Grok Build, Cursor CLI, OpenCode, Pi, GitHub Copilot, Antigravity, or Qoder plans you already pay for.",
+    `- Zero AI model markup: connect the local ${runtimeList} plans you already pay for.`,
     "- Alook is also Apache 2.0 open source and self-hostable via `npx @alook/app onboard`.",
     "",
     "## Frequently Asked Questions",

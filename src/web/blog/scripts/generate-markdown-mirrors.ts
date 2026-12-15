@@ -1,4 +1,11 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readStaticBlogMetadata } from "../src/lib/blog/source-grammar.mjs";
@@ -75,20 +82,129 @@ function stripExportStatement(content: string, exportName: string): string {
   return content;
 }
 
-function cleanInlineHtml(fragment: string): string {
+function replaceSelfClosingJsxTag(
+  content: string,
+  tagName: string,
+  replacer: (tag: string) => string,
+): string {
+  const needle = `<${tagName}`;
+  let out = "";
+  let cursor = 0;
+
+  while (cursor < content.length) {
+    const start = content.indexOf(needle, cursor);
+    if (start === -1) {
+      out += content.slice(cursor);
+      break;
+    }
+    const nextChar = content[start + needle.length];
+    if (nextChar && !/[\s/>]/.test(nextChar)) {
+      out += content.slice(cursor, start + needle.length);
+      cursor = start + needle.length;
+      continue;
+    }
+
+    let i = start + needle.length;
+    let braceDepth = 0;
+    let quote: string | null = null;
+    let end = -1;
+
+    while (i < content.length) {
+      const ch = content[i];
+      if (quote) {
+        if (ch === "\\") {
+          i += 2;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") {
+        quote = ch;
+        i += 1;
+        continue;
+      }
+      if (ch === "{") {
+        braceDepth += 1;
+      } else if (ch === "}") {
+        if (braceDepth > 0) braceDepth -= 1;
+      } else if (braceDepth === 0 && ch === "/" && content[i + 1] === ">") {
+        end = i + 2;
+        break;
+      } else if (braceDepth === 0 && ch === ">") {
+        end = i + 1;
+        break;
+      }
+      i += 1;
+    }
+
+    if (end === -1) {
+      out += content.slice(cursor);
+      break;
+    }
+
+    out += content.slice(cursor, start);
+    out += replacer(content.slice(start, end));
+    cursor = end;
+  }
+
+  return out;
+}
+
+function decodeJsxCodeBody(rawInner: string): string {
+  const trimmed = rawInner.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    const expr = trimmed.slice(1, -1).trim();
+    if (expr.startsWith('"') && expr.endsWith('"')) {
+      try {
+        const parsed: unknown = JSON.parse(expr);
+        if (typeof parsed === "string") return parsed;
+      } catch {
+        // Fall back to entity decoding when expression is not a JSON string literal.
+      }
+    }
+  }
+  return decodeHtmlEntities(rawInner).trim();
+}
+
+function convertPreCodeBlocks(chunk: string): string {
+  return chunk.replace(
+    /<pre\b[^>]*>\s*<code\b[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/gi,
+    (_m, inner: string) => {
+      const decoded = decodeJsxCodeBody(inner).replace(/\r\n/g, "\n").trimEnd();
+      return `\n\`\`\`text\n${decoded}\n\`\`\`\n`;
+    },
+  );
+}
+
+function cleanInlineHtml(fragment: string, escapePipes: boolean = false): string {
   let text = fragment
     .replace(/<br\s*\/?>/gi, " ")
-    .replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, inner: string) => {
-      const label = cleanInlineHtml(inner).trim();
-      return label ? `[${label}](${href})` : href;
-    })
-    .replace(/<strong\b[^>]*>([\s\S]*?)<\/strong>/gi, (_m, inner: string) => `**${cleanInlineHtml(inner).trim()}**`)
-    .replace(/<em\b[^>]*>([\s\S]*?)<\/em>/gi, (_m, inner: string) => `*${cleanInlineHtml(inner).trim()}*`)
-    .replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_m, inner: string) => `\`${decodeHtmlEntities(inner).trim()}\``)
+    .replace(
+      /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+      (_m, href: string, inner: string) => {
+        const label = cleanInlineHtml(inner, false).trim();
+        return label ? `[${label}](${href})` : href;
+      },
+    )
+    .replace(/<a\b[^>]*>\s*<\/a>/gi, "")
+    .replace(
+      /<strong\b[^>]*>([\s\S]*?)<\/strong>/gi,
+      (_m, inner: string) => `**${cleanInlineHtml(inner, false).trim()}**`,
+    )
+    .replace(
+      /<em\b[^>]*>([\s\S]*?)<\/em>/gi,
+      (_m, inner: string) => `*${cleanInlineHtml(inner, false).trim()}*`,
+    )
+    .replace(
+      /<code\b[^>]*>([\s\S]*?)<\/code>/gi,
+      (_m, inner: string) => `\`${decodeHtmlEntities(inner).trim()}\``,
+    )
     .replace(/<[^>]+>/g, "");
 
   text = decodeHtmlEntities(text).replace(/\s+/g, " ").trim();
-  return text.replaceAll("|", "\\|");
+  return escapePipes ? text.replaceAll("|", "\\|") : text;
 }
 
 function convertHtmlTableToMarkdown(tableHtml: string): string {
@@ -98,7 +214,7 @@ function convertHtmlTableToMarkdown(tableHtml: string): string {
   for (const rowMatch of rowMatches) {
     const cellMatches = [...rowMatch[1].matchAll(/<(?:th|td)\b[^>]*>([\s\S]*?)<\/(?:th|td)>/gi)];
     if (cellMatches.length === 0) continue;
-    rows.push(cellMatches.map((cell) => cleanInlineHtml(cell[1])));
+    rows.push(cellMatches.map((cell) => cleanInlineHtml(cell[1], true)));
   }
 
   if (rows.length === 0) return "";
@@ -129,6 +245,18 @@ function convertNonCodeMdx(chunk: string): string {
 
   out = out.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
 
+  out = replaceSelfClosingJsxTag(out, "AlookDiagram", (tag) => {
+    const label =
+      extractAttr(tag, "ariaLabel") ||
+      extractAttr(tag, "title") ||
+      extractAttr(tag, "alt") ||
+      extractAttr(tag, "caption");
+    const footer = extractAttr(tag, "footer");
+    if (!label && !footer) return "";
+    if (label && footer) return `\n*[Diagram: ${label} (${footer})]*\n`;
+    return `\n*[Diagram: ${label || footer}]*\n`;
+  });
+
   out = out.replace(/<table\b[^>]*>[\s\S]*?<\/table>/gi, (tableHtml) =>
     convertHtmlTableToMarkdown(tableHtml),
   );
@@ -147,11 +275,6 @@ function convertNonCodeMdx(chunk: string): string {
     return src ? `![${alt}](${src})` : "";
   });
 
-  out = out.replace(/<AlookDiagram\b[^>]*\/?>/gi, (tag) => {
-    const title = extractAttr(tag, "title") || extractAttr(tag, "alt") || extractAttr(tag, "caption");
-    return title ? `\n*[Diagram: ${title}]*\n` : "";
-  });
-
   out = out.replace(
     /<details\b[^>]*>\s*<summary\b[^>]*>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/gi,
     (_m, summary: string, body: string) => `\n### ${cleanInlineHtml(summary)}\n\n${body.trim()}\n`,
@@ -167,7 +290,9 @@ function convertNonCodeMdx(chunk: string): string {
     const label = cleanInlineHtml(inner);
     return label ? `[${label}](${href})` : href;
   });
+  out = out.replace(/<a\b[^>]*>\s*<\/a>/gi, "");
   out = out.replace(/<strong\b[^>]*>([\s\S]*?)<\/strong>/gi, (_m, inner: string) => `**${cleanInlineHtml(inner)}**`);
+  out = out.replace(/<em\b[^>]*>([\s\S]*?)<\/em>/gi, (_m, inner: string) => `*${cleanInlineHtml(inner)}*`);
   out = out.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_m, inner: string) => `\`${decodeHtmlEntities(inner)}\``);
   out = out.replace(/<\/?(?:BlogImageZoom|figure|div|span|p|source|section)\b[^>]*>/gi, "");
 
@@ -192,8 +317,13 @@ export function convertBlogMdxToMarkdown(
   body = stripExportStatement(body, "metadata");
   body = stripExportStatement(body, "jsonLd");
 
-  const segments = body.split(/(```[\s\S]*?```)/g);
-  const transformed = segments
+  const withFencedPre = body
+    .split(/(```[\s\S]*?```)/g)
+    .map((segment, index) => (index % 2 === 1 ? segment : convertPreCodeBlocks(segment)))
+    .join("");
+
+  const transformed = withFencedPre
+    .split(/(```[\s\S]*?```)/g)
     .map((segment, index) => (index % 2 === 1 ? segment : convertNonCodeMdx(segment)))
     .join("")
     .replace(/^[ \t]+$/gm, "")
@@ -230,6 +360,12 @@ export function stageBlogMarkdownMirrors(
   }
   const targetDir = resolve(outputDir, "assets/blog");
   mkdirSync(targetDir, { recursive: true });
+
+  for (const entry of readdirSync(targetDir, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.endsWith(".md")) {
+      unlinkSync(resolve(targetDir, entry.name));
+    }
+  }
 
   const files = readdirSync(contentDir).filter((file) => file.endsWith(".mdx")).sort();
   let count = 0;

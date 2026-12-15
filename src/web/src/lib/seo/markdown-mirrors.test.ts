@@ -43,6 +43,8 @@ describe("markdown mirror builders and static-export routes", () => {
     const body = await res.text();
     expect(body).toContain("# Alook for AI Agents");
     expect(body).toContain("npx @alook/app onboard");
+    expect(body).toContain("npx @alook/app start\nnpx @alook/app stop");
+    expect(body).not.toContain("```bash\nnpx @alook/app onboard\nnpx @alook/app start | stop");
     expect(body).toContain("private local settings");
     expect(body).toContain("plans charge only for more AI agents or machines, with zero token markup");
     for (const agent of AGENT_RUNTIME_PAGES) {
