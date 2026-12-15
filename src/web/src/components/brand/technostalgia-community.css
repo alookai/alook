@@ -843,17 +843,11 @@ body[data-tn-page-mode="dark"] {
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-testid="community-user-bar-extension"][data-presentation="slot"] [data-testid="community-profile-card"],
 .alook-tn[data-tn-mode="dark"] [data-testid="community-user-bar-extension"][data-presentation="slot"][data-extension="update"],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-testid="community-user-bar-extension"][data-presentation="slot"][data-extension="update"] {
-  background: var(--community-user-bar-surface, #121212) !important;
   box-shadow: 0 -12px 28px -12px rgb(0 0 0 / 65%) !important;
 }
 
 .alook-tn [data-testid="community-user-bar-extension"][data-presentation="slot"] [data-testid="community-profile-card"] [class*="ring-popover"] {
   box-shadow: 0 0 0 5px var(--community-user-bar-surface, color-mix(in oklab, var(--tn-text) 4.5%, var(--tn-paper))) !important;
-}
-
-.alook-tn[data-tn-mode="dark"] [data-testid="community-user-bar-extension"][data-presentation="slot"] [data-testid="community-profile-card"] [class*="ring-popover"],
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-testid="community-user-bar-extension"][data-presentation="slot"] [data-testid="community-profile-card"] [class*="ring-popover"] {
-  box-shadow: 0 0 0 5px var(--community-user-bar-surface, #121212) !important;
 }
 
 .alook-tn [data-testid="community-status-pill"],

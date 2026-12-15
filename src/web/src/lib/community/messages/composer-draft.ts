@@ -340,6 +340,20 @@ export function clearComposerDraft(scope: string): void {
   }
 }
 
+export function buildPlainTextComposerDoc(text: string): {
+  type: "doc"
+  content: Array<{ type: "paragraph"; content?: Array<{ type: "text"; text: string }> }>
+} {
+  return {
+    type: "doc",
+    content: text.split(/\r?\n/).map((line) => (
+      line.length > 0
+        ? { type: "paragraph", content: [{ type: "text", text: line }] }
+        : { type: "paragraph" }
+    )),
+  }
+}
+
 export function clearPendingComposerDrafts(): void {
   if (pendingDrafts.size === 0) return
   for (const [, pending] of pendingDrafts) {

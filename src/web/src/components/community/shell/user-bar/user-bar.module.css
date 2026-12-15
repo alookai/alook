@@ -12,7 +12,7 @@
 }
 
 :global(.alook-tn) .base[data-extension-joined="true"] {
-  border-color: var(--tn-line);
+  border-color: color-mix(in oklab, var(--border) 40%, transparent);
   border-top-color: var(--community-user-bar-divider, color-mix(in oklab, var(--tn-text) 8%, transparent));
 }
 
@@ -51,7 +51,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .base,
-  .inboxCollapse {
+  .inboxCollapse,
+  .inboxCollapse[data-collapsed="true"] {
     transition: none;
   }
 }

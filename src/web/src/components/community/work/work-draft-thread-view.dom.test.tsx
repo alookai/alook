@@ -4,11 +4,13 @@ import { act, fireEvent, render } from "@/test/react-dom-harness"
 import type { ComposerHandle } from "@/components/community/messages/composer/composer"
 import {
   extractAvailableWorkRuntimeIds,
+  getWorkDraftRevision,
   openWorkDraft,
   patchWorkDraft,
   rememberWorkRuntimeDefaults,
   resetWorkDraft,
-  useWorkDraft,
+  subscribeWorkThreadPromptRestore,
+  type WorkThreadPromptRestorePayload,
 } from "./work-draft-store"
 import { WorkDraftThreadView } from "./work-draft-thread-view"
 
@@ -346,55 +348,119 @@ describe("WorkDraftThreadView submit races & retry params", () => {
     expect(mocks.sendTurn).not.toHaveBeenCalled()
   })
 
-  it("reuses the created unstarted thread and forwards updated runtime/model/effort on retry after failed sendTurn", async () => {
-    const onCreatedThread = vi.fn()
-    function Probe() {
-      const d = useWorkDraft()
-      return <div data-rev={d.revision}><WorkDraftThreadView onMobileBack={vi.fn()} onCreatedThread={onCreatedThread} /></div>
+  it("resets draft immediately on early handoff and restores failed prompt + clean attachments (without previewObjectUrl) into an already-mounted target thread", async () => {
+    let rejectUpload!: (err: Error) => void
+    let rejectSend!: (err: Error) => void
+    mocks.createThread.mockResolvedValueOnce({ thread: { channelId: "ch-handoff-1" } })
+    mocks.uploadFile.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectUpload = reject }),
+    )
+    const revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    const restoredPayloads: WorkThreadPromptRestorePayload[] = []
+    const unsubs: (() => void)[] = []
+
+    try {
+      const revisionBefore = getWorkDraftRevision()
+      const onCreatedThread = vi.fn((channelId: string) => {
+        // Simulate real route switch: WorkDraftThreadView unmounts and WorkThreadView is already mounted & subscribed
+        view.unmount()
+        unsubs.push(subscribeWorkThreadPromptRestore(channelId, (payload) => {
+          restoredPayloads.push(payload)
+          return true
+        }))
+      })
+      const view = render(
+        <WorkDraftThreadView onMobileBack={vi.fn()} onCreatedThread={onCreatedThread} />,
+      )
+
+      const file = new File(["hello"], "spec.png", { type: "image/png" })
+      act(() => {
+        expect(mocks.onAcceptSend!("Upload this spec", [{
+          file,
+          previewObjectUrl: "blob:revoked-preview-1",
+          width: 100,
+          height: 80,
+        }])).toBe(true)
+      })
+
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(onCreatedThread).toHaveBeenCalledExactlyOnceWith("ch-handoff-1")
+      // resetWorkDraft() ran immediately on handoff (bumped revision, cleared stale draft)
+      expect(getWorkDraftRevision()).toBeGreaterThan(revisionBefore)
+
+      await act(async () => {
+        rejectUpload(new Error("Upload timeout"))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(restoredPayloads).toHaveLength(1)
+      expect(restoredPayloads[0]!.text).toBe("Upload this spec")
+      expect(restoredPayloads[0]!.attachments).toHaveLength(1)
+      expect(restoredPayloads[0]!.attachments![0]!.file).toBe(file)
+      expect(restoredPayloads[0]!.attachments![0]!.previewObjectUrl).toBeUndefined()
+      expect(revokeSpy).toHaveBeenCalledWith("blob:revoked-preview-1")
+
+      // Also verify background sendTurn failure delivers to an already-mounted target thread
+      while (unsubs.length > 0) unsubs.pop()?.()
+      restoredPayloads.length = 0
+      openWorkDraft({ projectId: null, machineId: "m-1", cwd: null, gitBranch: null, runtime: "claude", model: "claude-sonnet-4-6", effort: "medium" })
+      mocks.createThread.mockResolvedValueOnce({ thread: { channelId: "ch-handoff-2" } })
+      mocks.sendTurn.mockImplementationOnce(
+        () => new Promise((_resolve, reject) => { rejectSend = reject }),
+      )
+
+      const view2 = render(
+        <WorkDraftThreadView
+          onMobileBack={vi.fn()}
+          onCreatedThread={(channelId) => {
+            view2.unmount()
+            unsubs.push(subscribeWorkThreadPromptRestore(channelId, (payload) => {
+              restoredPayloads.push(payload)
+              return true
+            }))
+          }}
+        />,
+      )
+      act(() => {
+        expect(mocks.onAcceptSend!("Send fails after mount")).toBe(true)
+      })
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      await act(async () => {
+        rejectSend(new Error("Daemon offline"))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(restoredPayloads).toEqual([{ text: "Send fails after mount", attachments: undefined }])
+    } finally {
+      while (unsubs.length > 0) unsubs.pop()?.()
+      revokeSpy.mockRestore()
     }
-    render(<Probe />)
+  })
 
-    mocks.createThread.mockResolvedValueOnce({ thread: { channelId: "ch-retry-1" } })
-    mocks.sendTurn.mockRejectedValueOnce(new Error("Machine offline"))
+  it("forwards updated runtime/model/effort on retry after createThread fails", async () => {
+    const onCreatedThread = vi.fn()
+    render(<WorkDraftThreadView onMobileBack={vi.fn()} onCreatedThread={onCreatedThread} />)
 
+    mocks.createThread.mockRejectedValueOnce(new Error("Machine offline"))
     await act(async () => {
       expect(mocks.onAcceptSend!("Retry prompt")).toBe(true)
       await Promise.resolve()
       await Promise.resolve()
-      await Promise.resolve()
     })
-    expect(mocks.createThread).toHaveBeenCalledTimes(1)
-    expect(mocks.sendTurn).toHaveBeenLastCalledWith(expect.objectContaining({
-      channelId: "ch-retry-1",
-      runtime: "claude",
-      model: "claude-sonnet-4-6",
-      effort: "medium",
-    }))
     expect(mocks.restoreDraft).toHaveBeenCalledWith("Retry prompt", undefined)
 
-    // Update model & effort while keeping runtime="claude" -> reuses ch-retry-1 and forwards updated params.
-    act(() => {
-      patchWorkDraft({ model: "claude-opus-4-6", effort: "high" })
-    })
-    mocks.sendTurn.mockRejectedValueOnce(new Error("Still offline"))
-    await act(async () => {
-      expect(mocks.onAcceptSend!("Retry prompt")).toBe(true)
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-    expect(mocks.createThread).toHaveBeenCalledTimes(1)
-    expect(mocks.sendTurn).toHaveBeenLastCalledWith(expect.objectContaining({
-      channelId: "ch-retry-1",
-      runtime: "claude",
-      model: "claude-opus-4-6",
-      effort: "high",
-    }))
-
-    // Switching runtime before retry reuses the unstarted ch-retry-1 instead of creating an orphaned empty thread.
     act(() => {
       patchWorkDraft({ runtime: "codex-app", model: "gpt-5.4", effort: "low" })
     })
+    mocks.createThread.mockResolvedValueOnce({ thread: { channelId: "ch-retry-ok" } })
     mocks.sendTurn.mockResolvedValueOnce({ turnId: "turn-retry-ok" })
     await act(async () => {
       expect(mocks.onAcceptSend!("Retry prompt")).toBe(true)
@@ -402,14 +468,89 @@ describe("WorkDraftThreadView submit races & retry params", () => {
       await Promise.resolve()
       await Promise.resolve()
     })
-    expect(mocks.createThread).toHaveBeenCalledTimes(1)
     expect(mocks.sendTurn).toHaveBeenLastCalledWith(expect.objectContaining({
-      channelId: "ch-retry-1",
+      channelId: "ch-retry-ok",
       runtime: "codex-app",
       model: "gpt-5.4",
       effort: "low",
     }))
-    expect(onCreatedThread).toHaveBeenCalledWith("ch-retry-1")
+    expect(onCreatedThread).toHaveBeenCalledWith("ch-retry-ok")
+  })
+
+  it("keeps draft B submittable and uncontaminated when draft A createThread rejects after switching drafts, and recovers attachment-only failures", async () => {
+    let rejectDraftA!: (err: Error) => void
+    mocks.createThread.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectDraftA = reject }),
+    )
+    mocks.createThread.mockResolvedValueOnce({ thread: { channelId: "ch-draft-b" } })
+    mocks.sendTurn.mockResolvedValueOnce({ turnId: "turn-b" })
+
+    const onCreatedThread = vi.fn()
+    render(<WorkDraftThreadView onMobileBack={vi.fn()} onCreatedThread={onCreatedThread} />)
+
+    act(() => {
+      expect(mocks.onAcceptSend!("Draft A prompt")).toBe(true)
+    })
+
+    // Switch to Draft B while Draft A is still creating -> Draft B MUST NOT be locked out
+    act(() => {
+      openWorkDraft({ projectId: null, machineId: "m-1", cwd: null, gitBranch: null, runtime: "codex-app", model: null, effort: null })
+    })
+    act(() => {
+      expect(mocks.onAcceptSend!("Draft B prompt")).toBe(true)
+    })
+
+    // Draft A rejects AFTER switching to Draft B -> must NOT restore Draft A into Draft B composer
+    await act(async () => {
+      rejectDraftA(new Error("Draft A failed"))
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(mocks.restoreDraft).not.toHaveBeenCalledWith("Draft A prompt", undefined)
+    expect(onCreatedThread).toHaveBeenCalledExactlyOnceWith("ch-draft-b")
+
+    // Attachment-only message (empty trimmed text) still recovers cleanly after early handoff upload failure
+    const restoredPayloads: WorkThreadPromptRestorePayload[] = []
+    const attUnsubs: (() => void)[] = []
+    let rejectAttachOnly!: (err: Error) => void
+    mocks.createThread.mockResolvedValueOnce({ thread: { channelId: "ch-att-only" } })
+    mocks.uploadFile.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectAttachOnly = reject }),
+    )
+    act(() => {
+      openWorkDraft({ projectId: null, machineId: "m-1", cwd: null, gitBranch: null, runtime: "claude", model: null, effort: null })
+    })
+    const attView = render(
+      <WorkDraftThreadView
+        onMobileBack={vi.fn()}
+        onCreatedThread={(channelId) => {
+          attView.unmount()
+          attUnsubs.push(subscribeWorkThreadPromptRestore(channelId, (payload) => {
+            restoredPayloads.push(payload)
+            return true
+          }))
+        }}
+      />,
+    )
+    const file = new File(["img"], "only.png", { type: "image/png" })
+    act(() => {
+      expect(mocks.onAcceptSend!("", [{ file, previewObjectUrl: "blob:only" }])).toBe(true)
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await act(async () => {
+      rejectAttachOnly(new Error("Upload failed"))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    while (attUnsubs.length > 0) attUnsubs.pop()?.()
+    expect(restoredPayloads).toHaveLength(1)
+    expect(restoredPayloads[0]!.text).toBe("")
+    expect(restoredPayloads[0]!.attachments?.[0]?.file).toBe(file)
+    expect(restoredPayloads[0]!.attachments?.[0]?.previewObjectUrl).toBeUndefined()
   })
 
   it("persists default model & effort to localStorage and project defaults, surviving resetWorkDraft and runtime switches", () => {

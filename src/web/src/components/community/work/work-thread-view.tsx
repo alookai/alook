@@ -310,11 +310,12 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   }, [dmFeed.messages, lastRetryableUserMessage])
 
   const handleQuote = useCallback((messageId: string, quotedText: string) => {
-    const quote = buildTextSelectionQuote(messageId, quotedText)
+    const quote = buildTextSelectionQuote(messageId.startsWith("live:") ? null : messageId, quotedText)
     if (quote) { composerRef.current?.insertQuote(quote); composerRef.current?.focusEditor() }
   }, [])
   const handleQuoteBlock = useCallback((messageId: string, block: BlockQuotePayload) => {
-    composerRef.current?.insertQuote({ ...block, messageId }); composerRef.current?.focusEditor()
+    composerRef.current?.insertQuote({ ...block, messageId: messageId.startsWith("live:") ? null : messageId })
+    composerRef.current?.focusEditor()
   }, [])
   const resolveExtraQuotableMessage = useCallback((messageId: string): QuotableMessageSnapshot | null => {
     if (!thread || !messageId.startsWith("live:")) return null
@@ -763,6 +764,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
           onQuote: handleQuote,
           onQuoteBlock: handleQuoteBlock,
           resolveExtraQuotableMessage,
+          disableForward: true,
           onDelete: handleDeleteMessage,
           onPreviewImage: uiHandlers.previewImage,
           onPreviewAttachment: uiHandlers.previewAttachment,

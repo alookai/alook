@@ -577,17 +577,19 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     ).toBe("Searching")
   })
 
-  it("forwards canonical MessageBody authorId, piiSpans, onOpenProfile, and perspective props", () => {
+  it("forwards canonical MessageBody authorId, piiSpans, onOpenProfile, and perspective props, and drops piiSpans when text is split or stripped", () => {
     const onOpenProfile = vi.fn()
+    const exactText = "Ping @alice#1001 in #general"
     const view = render(
       <WorkTurnBlocks
         messageId="m_canonical"
         status="completed"
         authorId="u_owner"
+        fallbackText={exactText}
         piiSpans={[{ start: 0, end: 4, filterName: "token" }]}
         onOpenProfile={onOpenProfile}
         perspective="recipient"
-        blocks={[{ kind: "text", text: "Ping @alice#1001 in #general" }]}
+        blocks={[{ kind: "text", text: exactText }]}
       />,
     )
     const body = view.getByTestId("mock-message-body")
@@ -597,5 +599,20 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     expect(body).toHaveAttribute("data-perspective", "recipient")
     fireEvent.click(body)
     expect(onOpenProfile).toHaveBeenCalledExactlyOnceWith("u_mentioned")
+
+    // When leading blank lines are stripped so rendered text !== fallbackText, piiSpans MUST NOT misalign
+    view.rerender(
+      <WorkTurnBlocks
+        messageId="m_stripped"
+        status="completed"
+        authorId="u_owner"
+        fallbackText={`\n\n${exactText}`}
+        piiSpans={[{ start: 0, end: 4, filterName: "token" }]}
+        onOpenProfile={onOpenProfile}
+        perspective="recipient"
+        blocks={[{ kind: "text", text: `\n\n${exactText}` }]}
+      />,
+    )
+    expect(view.getByTestId("mock-message-body")).toHaveAttribute("data-pii-count", "0")
   })
 })

@@ -46,6 +46,7 @@ export type MessageListProps = {
   onCreateThread?: (id: string) => void
   onCopy?: (id: string, selectedText?: string) => void
   onDelete?: (id: string) => Promise<void>
+  disableForward?: boolean
   canModerateDelete?: boolean
   onRetry?: (id: string) => void
   onDismiss?: (id: string) => void

@@ -192,7 +192,7 @@ export const ShareCard = memo(function ShareCard({
                           >
                             <MessageBody
                               text={visibleContent}
-                              piiSpans={msg.piiSpans}
+                              piiSpans={visibleContent === (msg.content ?? "") ? msg.piiSpans : undefined}
                               attachments={msg.attachments}
                               perspective="neutral"
                             />

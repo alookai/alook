@@ -18,6 +18,7 @@ export type MessageBlockActionsContextValue =
 // Opt-in boundary so block action toolbars render only in main message surfaces
 // (MessageRow and ThreadOpener) and never in ShareCard, Inbox, or other previews.
 export const MessageBlockActionsContext = createContext<MessageBlockActionsContextValue>(false)
+export const MessageListSelectModeContext = createContext<boolean>(false)
 
 export function useMessageBlockActions(): {
   enabled: boolean

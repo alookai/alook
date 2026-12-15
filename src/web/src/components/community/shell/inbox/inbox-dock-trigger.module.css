@@ -49,14 +49,8 @@
   border-color: transparent;
 }
 
-:global(.alook-tn[data-tn-mode="dark"]) .bar,
-:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .bar {
-  background: var(--community-user-bar-surface, #121212);
-  border-color: transparent;
-}
-
 :global(.alook-tn [data-slot="community-inbox-bar-collapse"][data-collapsed="true"]) .bar {
-  border-color: var(--tn-line);
+  border-color: color-mix(in oklab, var(--border) 40%, transparent);
 }
 
 @media (hover: hover) and (pointer: fine) {

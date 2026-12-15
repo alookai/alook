@@ -11,13 +11,9 @@ import {
 import { GitBranch } from "lucide-react"
 import { Pointer } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
-import { Avatar } from "@/components/community/community-avatar"
 import { ConversationSurface } from "@/components/community/channels/conversation-surface"
 import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/channels/message-header"
 import { Composer, type ComposerHandle, type SendAttachment } from "@/components/community/messages/composer/composer"
-import { MessageBody } from "@/components/community/messages/markdown/message-body"
-import { MessageCellLayout } from "@/components/community/messages/markdown/renderers/message-cell-layout"
-import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useConversationActivity } from "@/contexts/view-activity"
@@ -33,17 +29,20 @@ import {
   useWorkThreads,
 } from "@/hooks/community/use-work-threads"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
-import { formatMessageTime } from "@/lib/community/format-time"
-import { clearComposerDraft, writeComposerDraft } from "@/lib/community/messages/composer-draft"
+import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
+import { buildPlainTextComposerDoc, clearComposerDraft, writeComposerDraft } from "@/lib/community/messages/composer-draft"
 import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
 import { toastApiError } from "@/lib/api/client"
+import { startOptimisticWorkLiveTurn } from "@/stores/community/work-stream"
 import {
-  promoteOptimisticWorkLiveTurn,
-  rollbackOptimisticWorkLiveTurn,
-  startOptimisticWorkLiveTurn,
-} from "@/stores/community/work-stream"
+  clearUploadedWorkAttachmentCache,
+  rollbackWorkChannelOptimisticSend,
+  settleWorkOptimisticLiveTurn,
+  stripPreviewObjectUrls,
+  uploadWorkAttachments,
+} from "./use-work-thread-send"
 import {
+  enqueueWorkThreadPromptRestore,
   extractAvailableWorkRuntimeIds,
   getWorkDraftRevision,
   patchWorkDraft,
@@ -54,12 +53,11 @@ import {
   WORK_DRAFT_CHANNEL_ID,
   workDraftComposerKey,
 } from "./work-draft-store"
-import { WorkMachineLabel, WorkRunningBars } from "./work-running-bars"
+import { WorkMachineLabel } from "./work-running-bars"
 import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
-import { WorkLiveAvatar } from "./work-thread-view-sections"
+import { WorkDraftOptimisticStream } from "./work-thread-view-sections"
 
 const EMPTY_COMPOSER_MEMBERS: never[] = []
-const EMPTY_CELL_SLOTS = { actions: null, reply: null, selection: null, footer: null, header: null, content: null } as const
 const MAX_WORK_ATTACHMENTS = 10
 const ignoreStop = () => {}
 
@@ -71,16 +69,6 @@ type PendingDraftSend = {
   runtime: string
   model: string | null
   effort: string | null
-}
-
-function buildPlainTextComposerDoc(markdown: string) {
-  const paragraphs = markdown.split(/\r?\n/).map((line) => (
-    line ? { type: "paragraph", content: [{ type: "text", text: line }] } : { type: "paragraph" }
-  ))
-  return {
-    type: "doc",
-    content: paragraphs.length > 0 ? paragraphs : [{ type: "paragraph" }],
-  }
 }
 
 function extractLeafFolder(cwd: string | null | undefined): string | null {
@@ -115,13 +103,11 @@ export function WorkDraftThreadView({
 
   const composerRef = useRef<ComposerHandle | null>(null)
   const mountedRef = useIsMountedRef()
-  const submittingRef = useRef(false)
-  const createdChannelRef = useRef<{ revision: number; channelId: string } | null>(null)
+  const submittingRevisionRef = useRef<number | null>(null)
   const uploadedIdsRef = useRef<{ channelId: string; map: WeakMap<File, string> }>({
     channelId: WORK_DRAFT_CHANNEL_ID,
     map: new WeakMap(),
   })
-  const pendingNonceRef = useRef<{ channelId: string; fingerprint: string; clientNonce: string } | null>(null)
   const [pendingSend, setPendingSend] = useState<PendingDraftSend | null>(null)
   const [runtimePickerOpen, setRuntimePickerOpen] = useState(false)
 
@@ -166,6 +152,8 @@ export function WorkDraftThreadView({
     availableRuntimes,
   })
 
+  const activePendingSend = pendingSend && pendingSend.revision === draft.revision ? pendingSend : null
+
   const draftThread = useMemo<WorkThreadSummary>(
     () => ({
       channelId: WORK_DRAFT_CHANNEL_ID,
@@ -177,7 +165,7 @@ export function WorkDraftThreadView({
       runtime: resolvedRuntime,
       model: resolvedModel,
       effort: resolvedEffort,
-      status: "idle",
+      status: activePendingSend ? "running" : "idle",
       activeTurnId: null,
       externalSessionId: null,
       lastError: null,
@@ -188,6 +176,7 @@ export function WorkDraftThreadView({
       updatedAt: "",
     }),
     [
+      activePendingSend,
       project?.id,
       resolvedCwd,
       resolvedEffort,
@@ -239,8 +228,6 @@ export function WorkDraftThreadView({
     [draft.runtime, resolvedEffort, resolvedModel, resolvedProjectId, resolvedRuntime, updateProject],
   )
 
-  const activePendingSend = pendingSend && pendingSend.revision === draft.revision ? pendingSend : null
-
   const restoreFailedDraft = useCallback(
     (markdown: string, attachments?: SendAttachment[]) => {
       if (!mountedRef.current || (!markdown && !attachments?.length)) return
@@ -255,7 +242,7 @@ export function WorkDraftThreadView({
     (markdown: string, attachments?: SendAttachment[]): boolean => {
       const trimmed = markdown.trim()
       if (!trimmed && (!attachments || attachments.length === 0)) return false
-      if (submittingRef.current) return false
+      if (submittingRevisionRef.current === draft.revision) return false
       if (!resolvedMachine) {
         toast.error("Connect a machine before starting a thread.")
         return false
@@ -274,7 +261,7 @@ export function WorkDraftThreadView({
       const submitMachineId = resolvedMachine.id
       const attachmentNames = (attachments ?? []).map((att) => att.file.name || "attachment")
 
-      submittingRef.current = true
+      submittingRevisionRef.current = submitRevision
       setPendingSend({
         revision: submitRevision,
         content: trimmed,
@@ -290,69 +277,29 @@ export function WorkDraftThreadView({
         let clientNonce: string | null = null
         let optimisticTurnId: string | null = null
         let handedAttachmentsToStream = false
-        let restoredToComposer = false
         let navigated = false
-
-        const rollbackChannelOptimisticState = () => {
-          if (!targetChannelId) return
-          if (optimisticTurnId) {
-            rollbackOptimisticWorkLiveTurn(targetChannelId, optimisticTurnId)
-          }
-          if (clientNonce && registry?.runtime) {
-            registry.runtime.messageStream.actions.dispatch(
-              { kind: "dm", id: targetChannelId },
-              { type: "terminalReject", nonce: clientNonce },
-            )
-          }
-        }
-
-        const persistFailedPromptToTargetThread = () => {
-          if (!targetChannelId || !trimmed) return
-          const threadDraftKey = `work-thread/${targetChannelId}`
-          const scopedKey = registry ? `${registry.accountId}:${threadDraftKey}` : threadDraftKey
-          writeComposerDraft(scopedKey, buildPlainTextComposerDoc(markdown))
-        }
+        let stage: "start" | "upload" | "send" = "start"
 
         try {
-          targetChannelId =
-            createdChannelRef.current?.revision === submitRevision
-              ? createdChannelRef.current.channelId
-              : null
-
-          if (!targetChannelId) {
-            const autoTitle = trimmed
-              ? trimmed.split(/\r?\n/, 1)[0]?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH)
-              : undefined
-            const { thread } = await createThread.mutateAsync({
-              projectId: submitProjectId,
-              machineId: submitMachineId,
-              cwd: submitCwd,
-              ...(autoTitle ? { title: autoTitle } : {}),
-              runtime: submitRuntime,
-              model: submitModel,
-              effort: submitEffort,
-            })
-            targetChannelId = thread.channelId
-            createdChannelRef.current = {
-              revision: submitRevision,
-              channelId: targetChannelId,
-            }
-          }
+          const autoTitle = trimmed
+            ? trimmed.split(/\r?\n/, 1)[0]?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH)
+            : undefined
+          const { thread } = await createThread.mutateAsync({
+            projectId: submitProjectId,
+            machineId: submitMachineId,
+            cwd: submitCwd,
+            ...(autoTitle ? { title: autoTitle } : {}),
+            runtime: submitRuntime,
+            model: submitModel,
+            effort: submitEffort,
+          })
+          targetChannelId = thread.channelId
 
           if (!mountedRef.current || getWorkDraftRevision() !== submitRevision) {
             return
           }
 
-          const attachmentFingerprint = (attachments ?? [])
-            .map((att) => `${att.file.name}:${att.file.size}:${att.file.lastModified}`)
-            .join(",")
-          const fingerprint = `${targetChannelId}\0${trimmed}\0${attachmentFingerprint}`
-          clientNonce =
-            pendingNonceRef.current?.channelId === targetChannelId
-            && pendingNonceRef.current.fingerprint === fingerprint
-              ? pendingNonceRef.current.clientNonce
-              : crypto.randomUUID()
-          pendingNonceRef.current = { channelId: targetChannelId, fingerprint, clientNonce }
+          clientNonce = crypto.randomUUID()
           optimisticTurnId = `opt-${clientNonce}`
 
           if (registry?.runtime && (trimmed || attachments?.length)) {
@@ -382,112 +329,68 @@ export function WorkDraftThreadView({
             clearComposerDraft(draftScopeKey)
           }
 
-          if (mountedRef.current && getWorkDraftRevision() === submitRevision) {
-            navigated = true
-            onCreatedThread(targetChannelId)
-          }
+          navigated = true
+          onCreatedThread(targetChannelId)
+          resetWorkDraft()
 
           let attachmentIds: string[] | undefined
           let attachmentRefs: WorkAttachmentRef[] | undefined
           if (attachments && attachments.length > 0) {
-            try {
-              if (uploadedIdsRef.current.channelId !== targetChannelId) {
-                uploadedIdsRef.current = { channelId: targetChannelId, map: new WeakMap() }
-              }
-              const uploadCache = uploadedIdsRef.current.map
-              const uploaded = await Promise.all(
-                attachments.map(async (att) => {
-                  const cached = uploadCache.get(att.file)
-                  const id =
-                    cached
-                    ?? (
-                      await uploadFile.mutateAsync({
-                        target: { dmId: targetChannelId! },
-                        file: att.file,
-                        thumbnailBlob: att.thumbnailBlob,
-                        width: att.width,
-                        height: att.height,
-                      })
-                    ).id
-                  if (!cached) uploadCache.set(att.file, id)
-                  return {
-                    id,
-                    filename: att.file.name || "attachment",
-                    contentType: att.file.type || "application/octet-stream",
-                    size: att.file.size,
-                  } satisfies WorkAttachmentRef
-                }),
-              )
-              attachmentIds = uploaded.map((u) => u.id)
-              attachmentRefs = uploaded
-            } catch (err) {
-              rollbackChannelOptimisticState()
-              if (mountedRef.current) {
-                setPendingSend(null)
-                restoreFailedDraft(markdown, attachments)
-                restoredToComposer = true
-              } else if (navigated) {
-                persistFailedPromptToTargetThread()
-              }
-              toastApiError(err, "Failed to upload attachment")
-              return
-            }
+            stage = "upload"
+            const uploaded = await uploadWorkAttachments(targetChannelId, attachments, uploadedIdsRef, uploadFile)
+            attachmentIds = uploaded.attachmentIds
+            attachmentRefs = uploaded.attachmentRefs
           }
 
-          try {
-            const res = await sendTurn.mutateAsync({
-              channelId: targetChannelId,
-              content: trimmed,
-              clientNonce,
-              runtime: submitRuntime,
-              model: submitModel,
-              effort: submitEffort,
-              ...(attachmentIds?.length ? { attachments: attachmentIds } : {}),
-              ...(attachmentRefs?.length ? { attachmentRefs } : {}),
-            })
-            if (optimisticTurnId) {
-              if (res?.localDispatched) {
-                rollbackOptimisticWorkLiveTurn(targetChannelId, optimisticTurnId)
-              } else if (res?.turnId) {
-                promoteOptimisticWorkLiveTurn(targetChannelId, optimisticTurnId, res.turnId, "running")
-              } else {
-                rollbackOptimisticWorkLiveTurn(targetChannelId, optimisticTurnId)
-              }
-            }
-            pendingNonceRef.current = null
-            createdChannelRef.current = null
-            if (getWorkDraftRevision() === submitRevision) {
-              resetWorkDraft()
-            }
-            if (attachments && uploadedIdsRef.current.channelId === targetChannelId) {
-              for (const att of attachments) uploadedIdsRef.current.map.delete(att.file)
-            }
-          } catch (err) {
-            rollbackChannelOptimisticState()
-            if (mountedRef.current) {
-              setPendingSend(null)
-              restoreFailedDraft(markdown, attachments)
-              restoredToComposer = true
-            } else if (navigated) {
-              persistFailedPromptToTargetThread()
-            }
-            toastApiError(err, "Failed to send prompt")
-          }
+          stage = "send"
+          const res = await sendTurn.mutateAsync({
+            channelId: targetChannelId,
+            content: trimmed,
+            clientNonce,
+            runtime: submitRuntime,
+            model: submitModel,
+            effort: submitEffort,
+            ...(attachmentIds?.length ? { attachments: attachmentIds } : {}),
+            ...(attachmentRefs?.length ? { attachmentRefs } : {}),
+          })
+          settleWorkOptimisticLiveTurn(targetChannelId, optimisticTurnId, res)
+          clearUploadedWorkAttachmentCache(targetChannelId, attachments, uploadedIdsRef)
         } catch (err) {
-          rollbackChannelOptimisticState()
-          if (mountedRef.current) {
-            setPendingSend(null)
-            restoreFailedDraft(markdown, attachments)
-            restoredToComposer = true
+          if (targetChannelId) {
+            rollbackWorkChannelOptimisticSend(registry, targetChannelId, clientNonce, optimisticTurnId)
           }
-          toastApiError(err, "Failed to start thread")
+          const cleanAttachments = stripPreviewObjectUrls(attachments)
+          if (navigated && targetChannelId) {
+            const delivered = enqueueWorkThreadPromptRestore(targetChannelId, {
+              text: markdown,
+              attachments: cleanAttachments,
+            })
+            if (!delivered && trimmed) {
+              const threadDraftKey = `work-thread/${targetChannelId}`
+              const scopedKey = registry ? `${registry.accountId}:${threadDraftKey}` : threadDraftKey
+              writeComposerDraft(scopedKey, buildPlainTextComposerDoc(markdown))
+            }
+          } else if (mountedRef.current && getWorkDraftRevision() === submitRevision) {
+            setPendingSend(null)
+            restoreFailedDraft(markdown, cleanAttachments)
+          }
+          toastApiError(
+            err,
+            stage === "upload"
+              ? "Failed to upload attachment"
+              : stage === "send"
+                ? "Failed to send prompt"
+                : "Failed to start thread",
+          )
         } finally {
-          if (attachments?.length && !handedAttachmentsToStream && !restoredToComposer) {
+          if (attachments?.length && !handedAttachmentsToStream) {
             for (const att of attachments) {
               if (att.previewObjectUrl) URL.revokeObjectURL(att.previewObjectUrl)
             }
           }
-          submittingRef.current = false
+          if (submittingRevisionRef.current === submitRevision) {
+            submittingRevisionRef.current = null
+          }
           if (mountedRef.current) {
             setPendingSend((prev) => (prev?.revision === submitRevision ? null : prev))
           }
@@ -600,94 +503,17 @@ export function WorkDraftThreadView({
           viewportClassName="h-full overflow-x-clip overflow-y-auto overscroll-contain [overflow-anchor:none]"
           contentClassName="flex min-h-full flex-col pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)"
         >
-          {activePendingSend ? (() => {
-            const workMeta = formatWorkTurnMetadata(activePendingSend.model, activePendingSend.effort)
-            return (
-              <div data-testid="work-draft-optimistic-stream" className="flex flex-col pb-6">
-                <div data-testid="work-draft-optimistic-user-message" className="flow-root pt-4 pb-0">
-                  <div className="relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1">
-                    <MessageCellLayout
-                      renderer="current"
-                      slots={{
-                        ...EMPTY_CELL_SLOTS,
-                        avatar: (
-                          <div className="shrink-0 self-start">
-                            <Avatar
-                              label={currentUser.avatar ?? currentUser.name ?? "Y"}
-                              seed={currentUser.id}
-                              size={40}
-                            />
-                          </div>
-                        ),
-                      }}
-                    >
-                      <div className="relative flex min-w-0 items-baseline gap-2">
-                        <MessageAuthorLine
-                          authorName={currentUser.name || "You"}
-                          color="var(--foreground)"
-                          variant="message"
-                          timestamp={formatMessageTime(activePendingSend.createdAt)}
-                          timestampProps={{ dateTime: activePendingSend.createdAt }}
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        {activePendingSend.content && (
-                          <MessageBody
-                            text={activePendingSend.content}
-                            authorId={currentUser.id}
-                            perspective="sender"
-                          />
-                        )}
-                        {activePendingSend.attachmentNames.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1.5">
-                            {activePendingSend.attachmentNames.map((name, idx) => (
-                              <span
-                                key={`${name}-${idx}`}
-                                className="inline-flex max-w-56 items-center truncate rounded-md border border-border/60 bg-muted/60 px-2 py-0.5 font-mono text-xs text-muted-foreground"
-                              >
-                                {name}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </MessageCellLayout>
-                  </div>
-                </div>
-                <div data-testid="work-draft-optimistic-live-turn" className="alook-work-turn-enter flow-root pt-4 pb-0">
-                  <div className="relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1">
-                    <MessageCellLayout
-                      renderer="current"
-                      slots={{
-                        ...EMPTY_CELL_SLOTS,
-                        avatar: <WorkLiveAvatar runtime={activePendingSend.runtime} loading />,
-                      }}
-                    >
-                      <div data-slot="work-turn-header" className="relative flex h-6 min-w-0 items-center gap-2">
-                        <MessageAuthorLine
-                          authorName={compactRuntimeLabel(activePendingSend.runtime)}
-                          color="var(--foreground)"
-                          metadata={workMeta.label}
-                          metadataTitle={workMeta.title}
-                          variant="message"
-                        />
-                        <span
-                          data-testid="work-live-status"
-                          data-state="working"
-                          className="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full bg-muted/75 px-2 font-sans text-xs font-medium leading-none whitespace-nowrap text-foreground/80 select-none dark:bg-muted/65"
-                        >
-                          <WorkRunningBars size="sm" tone="muted" align="center" className="h-2.5" />
-                          <span className="inline-flex items-center gap-1 leading-none">
-                            <span data-slot="work-live-status-label" className="leading-none">Reading</span>
-                          </span>
-                        </span>
-                      </div>
-                    </MessageCellLayout>
-                  </div>
-                </div>
-              </div>
-            )
-          })() : (
+          {activePendingSend ? (
+            <WorkDraftOptimisticStream
+              author={currentUser}
+              content={activePendingSend.content}
+              attachmentNames={activePendingSend.attachmentNames}
+              createdAt={activePendingSend.createdAt}
+              runtime={activePendingSend.runtime}
+              model={activePendingSend.model}
+              effort={activePendingSend.effort}
+            />
+          ) : (
             <div
               data-slot="work-draft-hero"
               data-testid="work-draft-hero"

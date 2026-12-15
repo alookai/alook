@@ -270,7 +270,8 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   const resolveExtraQuotableMessage = props.resolveExtraQuotableMessage
   const resolveQuotableMessage = useCallback((messageId: string) => {
     const message = visibleMessages.find((item) => item.id === messageId)
-    if (!message || message.failed) return resolveExtraQuotableMessage?.(messageId) ?? null
+    if (!message) return resolveExtraQuotableMessage?.(messageId) ?? null
+    if (message.failed) return null
     const authorName = message.workTurn
       ? compactRuntimeLabel(message.workTurn.runtime)
       : message.authorName

@@ -10,6 +10,7 @@ import {
   packSupportsMode,
   resolveEffectiveMode,
   resolveThemePackId,
+  serializeInlineScriptValue,
   themePackBootstrapScript,
   type ThemePackDefinition,
 } from "./registry"
@@ -96,6 +97,43 @@ describe("theme registry", () => {
     const communityAttrs = runFor("/c/me")
     expect(communityAttrs.get("data-community-shell-active")).toBe("true")
     expect(communityAttrs.get("data-preview-root")).toBeUndefined()
+  })
+
+  it("escapes inline script JSON safely and rejects prototype keys on ?theme= query params", () => {
+    const escaped = serializeInlineScriptValue("</script><a/b>\u2028\u2029\\keep")
+    expect(escaped).not.toContain("<")
+    expect(escaped).not.toContain(">")
+    expect(escaped).not.toContain("/")
+    expect(escaped).not.toContain("\u2028")
+    expect(escaped).not.toContain("\u2029")
+    expect(JSON.parse(escaped)).toBe("</script><a/b>\u2028\u2029\\keep")
+    expect(themePackBootstrapScript).not.toContain("</script")
+
+    const runQuery = (pathname: string, search: string) => {
+      const attrs = new Map<string, string>()
+      const root = {
+        setAttribute: (k: string, v: string) => attrs.set(k, v),
+        classList: { add: () => {}, remove: () => {}, contains: () => false },
+        style: { setProperty: () => {}, colorScheme: "", backgroundColor: "" },
+        appendChild: () => {},
+      }
+      const doc = {
+        documentElement: root,
+        head: root,
+        querySelectorAll: () => [],
+        createElement: () => ({ name: "", content: "" }),
+      }
+      const storage = { getItem: () => null }
+      const fn = new Function("location", "document", "localStorage", "window", themePackBootstrapScript)
+      fn({ pathname, search }, doc, storage, {})
+      return attrs.get("data-alook-theme")
+    }
+
+    expect(runQuery("/demo", "?theme=constructor")).toBe("technostalgia")
+    expect(runQuery("/demo", "?theme=__proto__")).toBe("technostalgia")
+    expect(runQuery("/brand-visual", "?theme=toString")).toBe("technostalgia")
+    expect(runQuery("/demo", "?theme=shipmas")).toBe("shipmas")
+    expect(runQuery("/c/me", "?theme=shipmas")).toBe("technostalgia")
   })
 
   it("keeps Shipmas active channel rows and category headers immune to technostalgia dark !important overrides", () => {

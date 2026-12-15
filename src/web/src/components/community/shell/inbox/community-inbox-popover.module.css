@@ -218,11 +218,13 @@
 }
 
 :global([data-inbox-keyboard-expanded="true"]) .deckRoot[data-fanned="false"] .deckDotsRow {
+  height: 0;
   min-height: 0;
   padding-top: 0;
   padding-bottom: 0;
   opacity: 0;
   overflow: hidden;
+  visibility: hidden;
 }
 
 @media (max-width: 639px) and (max-height: 560px) {
@@ -253,11 +255,13 @@
   }
 
   .deckRoot[data-fanned="false"] .deckDotsRow {
+    height: 0;
     min-height: 0;
     padding-top: 0;
     padding-bottom: 0;
     opacity: 0;
     overflow: hidden;
+    visibility: hidden;
   }
 }
 
@@ -316,11 +320,13 @@
   }
 
   .deckRoot[data-fanned="false"] .deckDotsRow {
+    height: 0;
     min-height: 0;
     padding-top: 0;
     padding-bottom: 0;
     opacity: 0;
     overflow: hidden;
+    visibility: hidden;
   }
 }
 

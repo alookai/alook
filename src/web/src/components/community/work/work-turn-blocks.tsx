@@ -493,7 +493,7 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
             text={normalizedFallbackText}
             messageId={messageId}
             authorId={authorId}
-            piiSpans={piiSpans}
+            piiSpans={normalizedFallbackText === fallbackText ? piiSpans : undefined}
             attachments={attachments}
             onOpenProfile={onOpenProfile}
             perspective={perspective}
@@ -522,20 +522,26 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
             )
           }
           const isLastSegment = segIdx === segments.length - 1
-          return segment.blocks.map((seg, blockIdx) => (
-            <div key={`x-${seg.index}`} data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
-              <MessageBody
-                text={stripLeadingBlankLines(seg.text)}
-                messageId={`${messageId}:${seg.index}`}
-                authorId={authorId}
-                piiSpans={piiSpans}
-                attachments={attachments}
-                onOpenProfile={onOpenProfile}
-                perspective={perspective}
-                streaming={streaming && isLastSegment && blockIdx === segment.blocks.length - 1}
-              />
-            </div>
-          ))
+          return segment.blocks.map((seg, blockIdx) => {
+            const renderedSegText = stripLeadingBlankLines(seg.text)
+            const segPiiSpans = segments.length === 1 && segment.blocks.length === 1 && renderedSegText === fallbackText
+              ? piiSpans
+              : undefined
+            return (
+              <div key={`x-${seg.index}`} data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
+                <MessageBody
+                  text={renderedSegText}
+                  messageId={`${messageId}:${seg.index}`}
+                  authorId={authorId}
+                  piiSpans={segPiiSpans}
+                  attachments={attachments}
+                  onOpenProfile={onOpenProfile}
+                  perspective={perspective}
+                  streaming={streaming && isLastSegment && blockIdx === segment.blocks.length - 1}
+                />
+              </div>
+            )
+          })
         })
       )}
       {status === "failed" && (
