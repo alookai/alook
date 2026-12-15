@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import { homedir } from "node:os";
 import * as path from "node:path";
 import type {
   AgentDriverSdk,
@@ -18,7 +17,6 @@ import type {
   RecentContextDiscoveryResult,
 } from "./contract.js";
 import {
-  extractWindowsShimTargets,
   resolveCommandOnPath,
   resolveUserLocalCliFallback,
   type ProbeDeps,
@@ -43,125 +41,28 @@ export interface RuntimeInstallInfo {
 
 interface DetectInstallMethodOptions {
   readonly platform?: NodeJS.Platform;
-  readonly homeDir?: string;
-  readonly nodePath?: string;
-  readonly env?: NodeJS.ProcessEnv;
+  readonly version?: string;
   readonly realpathSync?: (filePath: string) => string;
-  readonly readFileSync?: (filePath: string, enc: "utf8") => string;
 }
 
 const APP_MANAGED = new Set<BuiltinBackendId>(["codex-app", "agy", "cursor", "cursor-sdk"]);
 const UPDATABLE_BIN: Partial<Record<BuiltinBackendId, string>> = {
-  claude: "claude", "codex-cli": "codex", opencode: "opencode", pi: "pi",
+  claude: "claude",
+  "codex-cli": "codex",
+  opencode: "opencode",
+  pi: "pi",
 };
-const OFFICIAL_NPM_PACKAGE: Partial<Record<BuiltinBackendId, string>> = {
-  claude: "@anthropic-ai/claude-code",
-  "codex-cli": "@openai/codex",
-  opencode: "opencode-ai",
-  pi: "@earendil-works/pi-coding-agent",
-};
-const BREW_SUPPORTED = new Set<BuiltinBackendId>(["claude", "codex-cli", "opencode"]);
-const NATIVE_HOME_SUBDIRS: Partial<Record<BuiltinBackendId, readonly string[]>> = {
-  claude: [".local/bin", ".local/share/claude", ".claude/local"],
-  opencode: [".opencode/bin", ".local/bin"],
-};
-const PNPM_GLOBAL_RE =
-  /(?:^|\/)(?:pnpm\/global|pnpm-global|library\/pnpm|\.?local\/share\/pnpm|appdata\/local\/pnpm)\//i;
-const YARN_BUN_GLOBAL_RE = /(?:^|\/)(?:\.bun|\.yarn|yarn\/global)\//i;
+const SELF_UPDATABLE = new Set<BuiltinBackendId>(["claude", "codex-cli", "opencode"]);
+const CODEX_MIN_SELF_UPDATE_VERSION = [0, 126, 0] as const;
 
-const toSlash = (v: string) => v.replace(/\\/g, "/");
-const pathApiFor = (v: string, platform: NodeJS.Platform) =>
-  platform === "win32" || /^[A-Za-z]:[\\/]/.test(v) || v.startsWith("\\\\") ? path.win32 : path.posix;
-
-function isInside(candidate: string, dir: string, platform: NodeJS.Platform): boolean {
-  const api = pathApiFor(dir, platform);
-  const normDir = toSlash(api.normalize(dir)).replace(/\/+$/, "");
-  if (!normDir) return false;
-  const normCand = toSlash(api.normalize(candidate)).replace(/\/+$/, "");
-  const [c, d] = api === path.win32 ? [normCand.toLowerCase(), normDir.toLowerCase()] : [normCand, normDir];
-  return c === d || c.startsWith(`${d}/`);
-}
-
-function hasExpectedNpmPackage(filePath: string, expectedPkg: string): boolean {
-  const normalized = toSlash(filePath).toLowerCase();
-  const needle = `/node_modules/${expectedPkg.toLowerCase()}`;
-  const idx = normalized.indexOf(needle);
-  return idx !== -1 && (normalized[idx + needle.length] === undefined || normalized[idx + needle.length] === "/");
-}
-
-function extractPosixPnpmWrapperTargets(
-  wrapperPath: string,
-  readFileSyncFn?: (filePath: string, enc: "utf8") => string,
-): string[] {
-  let content: string;
-  try {
-    if (readFileSyncFn) {
-      content = readFileSyncFn(wrapperPath, "utf8").slice(0, 4_096);
-    } else {
-      const stat = fs.statSync(wrapperPath);
-      if (!stat.isFile() || stat.size > 32_768) return [];
-      content = fs.readFileSync(wrapperPath, "utf8").slice(0, 4_096);
-    }
-  } catch {
-    return [];
+function meetsMinVersion(version: string | undefined, min: readonly [number, number, number]): boolean {
+  const m = version?.match(/(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?/);
+  if (!m) return false;
+  const parts = [Number(m[1]), Number(m[2]), Number(m[3])];
+  for (let i = 0; i < 3; i++) {
+    if (parts[i]! !== min[i]!) return parts[i]! > min[i]!;
   }
-  if (!content.startsWith("#!")) return [];
-  const dir = path.posix.dirname(wrapperPath);
-  const out = new Set<string>();
-  const re = /"(?:\$basedir|\$\{basedir\})\/([^"]+)"|(?:\$basedir|\$\{basedir\})\/([^\s"';`]+)/g;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(content)) !== null) {
-    const rel = (match[1] ?? match[2] ?? "").replace(/^\/+/, "");
-    if (rel && /(?:^|\/)node_modules\//i.test(rel)) {
-      out.add(path.posix.resolve(dir, rel));
-    }
-  }
-  return [...out];
-}
-
-function getActiveNpmModuleRoots(
-  nodePath: string,
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-  home: string,
-): string[] {
-  const api = pathApiFor(nodePath, platform);
-  const roots = new Set<string>();
-  const addPrefix = (prefix: string) => {
-    if (!prefix || !api.isAbsolute(prefix)) return;
-    if (platform === "win32") {
-      roots.add(api.join(prefix, "node_modules"));
-    } else {
-      roots.add(api.join(prefix, "lib", "node_modules"));
-      roots.add(api.join(prefix, "node_modules"));
-    }
-  };
-
-  const envPrefix = (env.npm_config_prefix ?? env.NPM_CONFIG_PREFIX)?.trim();
-  if (envPrefix && api.isAbsolute(envPrefix)) {
-    addPrefix(envPrefix);
-    return [...roots];
-  }
-
-  if (platform === "win32") {
-    const appData = env.APPDATA?.trim() || (home && api.isAbsolute(home) ? api.join(home, "AppData", "Roaming") : "");
-    if (appData && api.isAbsolute(appData)) addPrefix(api.join(appData, "npm"));
-  }
-  const nodeDir = api.dirname(nodePath);
-  const nodePrefix = api.basename(nodeDir).toLowerCase() === "bin" ? api.dirname(nodeDir) : nodeDir;
-  addPrefix(nodePrefix);
-
-  if (platform !== "win32") {
-    const normNode = toSlash(nodePath);
-    if (normNode.startsWith("/opt/homebrew/")) {
-      addPrefix("/opt/homebrew");
-    } else if (normNode.startsWith("/usr/local/Cellar/") || normNode.startsWith("/usr/local/opt/")) {
-      addPrefix("/usr/local");
-    } else if (normNode.startsWith("/home/linuxbrew/.linuxbrew/")) {
-      addPrefix("/home/linuxbrew/.linuxbrew");
-    }
-  }
-  return [...roots];
+  return !m[4];
 }
 
 export function detectInstallMethod(
@@ -170,13 +71,10 @@ export function detectInstallMethod(
   opts: DetectInstallMethodOptions = {},
 ): RuntimeInstallInfo {
   if (APP_MANAGED.has(backendId)) return { installMethod: "app_managed", updateCapability: "app_managed" };
-  const expectedPkg = OFFICIAL_NPM_PACKAGE[backendId];
-  if (!expectedPkg || !execPath) return { installMethod: "unknown", updateCapability: "manual" };
+  if (!UPDATABLE_BIN[backendId] || !execPath) return { installMethod: "unknown", updateCapability: "manual" };
 
   const platform = opts.platform ?? process.platform;
-  const env = opts.env ?? process.env;
   const realpathFn = opts.realpathSync ?? fs.realpathSync;
-
   let resolved: string;
   try {
     resolved = realpathFn(execPath);
@@ -184,80 +82,35 @@ export function detectInstallMethod(
     return { installMethod: "unknown", updateCapability: "manual" };
   }
 
-  const execSlash = toSlash(execPath);
-  const resolvedSlash = toSlash(resolved);
+  const execSlash = execPath.replace(/\\/g, "/");
+  const resolvedSlash = resolved.replace(/\\/g, "/");
   if (/\.app(?:\/|$)/i.test(execSlash) || /\.app(?:\/|$)/i.test(resolvedSlash)) {
     return { installMethod: "app_managed", updateCapability: "app_managed" };
   }
-  if (/\/node_modules\/\.bin(?:\/|$)/i.test(execSlash)) {
+  if (
+    /\/node_modules\/\.bin(?:\/|$)/i.test(execSlash)
+    || /^\/mnt\/[a-z]\//i.test(execSlash)
+    || /^\/mnt\/[a-z]\//i.test(resolvedSlash)
+  ) {
     return { installMethod: "unknown", updateCapability: "manual" };
   }
-  if (/(?:^|\/)(?:cellar|caskroom)\//i.test(resolvedSlash)) {
-    return { installMethod: "brew", updateCapability: BREW_SUPPORTED.has(backendId) ? "supported" : "manual" };
+  if (/(?:^|\/)(?:Caskroom|Cellar)\//i.test(resolvedSlash) || /(?:^|\/)(?:Caskroom|Cellar)\//i.test(execSlash)) {
+    return { installMethod: "brew", updateCapability: "manual" };
   }
-
-  const targets = [resolved];
-  if (platform === "win32" && /\.(?:cmd|bat)$/i.test(resolved)) {
-    for (const shimTarget of extractWindowsShimTargets(resolved, opts.readFileSync)) {
-      try { targets.push(realpathFn(shimTarget)); } catch { /* ignore dangling shim target */ }
-    }
-  }
-  if ([execPath, ...targets].some((p) => YARN_BUN_GLOBAL_RE.test(toSlash(p)))) {
+  if (/Microsoft[/\\]WinGet[/\\]Packages[/\\]/i.test(resolved) || /Microsoft[/\\]WinGet[/\\]Packages[/\\]/i.test(execPath)) {
     return { installMethod: "unknown", updateCapability: "manual" };
   }
 
-  const pnpmHome = env.PNPM_HOME?.trim();
-  const inPnpm =
-    (Boolean(pnpmHome)
-      && (isInside(execPath, pnpmHome!, platform) || targets.some((t) => isInside(t, pnpmHome!, platform))))
-    || [execPath, ...targets].some((p) => PNPM_GLOBAL_RE.test(toSlash(p)));
-  if (platform !== "win32" && inPnpm && !targets.some((t) => hasExpectedNpmPackage(t, expectedPkg))) {
-    for (const wrapperTarget of extractPosixPnpmWrapperTargets(resolved, opts.readFileSync)) {
-      try { targets.push(realpathFn(wrapperTarget)); } catch { /* ignore dangling wrapper target */ }
-    }
+  const isNpm = /(?:^|\/)node_modules\//i.test(resolvedSlash);
+  const isAbs = platform === "win32" ? path.win32.isAbsolute : path.posix.isAbsolute;
+  const winRunnable =
+    platform !== "win32"
+    || (/\.exe$/i.test(resolved) && /\.exe$/i.test(execPath) && !/\.(?:cmd|bat|ps1)$/i.test(execPath));
+  const versionOk = backendId !== "codex-cli" || meetsMinVersion(opts.version, CODEX_MIN_SELF_UPDATE_VERSION);
+  if (SELF_UPDATABLE.has(backendId) && versionOk && isAbs(execPath) && isAbs(resolved) && winRunnable) {
+    return { installMethod: isNpm ? "npm" : "native", updateCapability: "supported", executablePath: execPath };
   }
-  const matchesExpectedPkg = targets.some((t) => hasExpectedNpmPackage(t, expectedPkg));
-
-  if (inPnpm && matchesExpectedPkg) return { installMethod: "pnpm", updateCapability: "supported" };
-
-  const home = opts.homeDir || (platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME) || homedir();
-  if (matchesExpectedPkg) {
-    const nodePath = opts.nodePath ?? process.execPath;
-    const moduleRoots = getActiveNpmModuleRoots(nodePath, env, platform, home);
-    const inActivePrefix = targets.some(
-      (t) => hasExpectedNpmPackage(t, expectedPkg) && moduleRoots.some((root) => isInside(t, root, platform)),
-    );
-    return { installMethod: "npm", updateCapability: inActivePrefix ? "supported" : "manual" };
-  }
-
-  const nativeSubdirs = NATIVE_HOME_SUBDIRS[backendId];
-  if (nativeSubdirs) {
-    const api = pathApiFor(home, platform);
-    const hasNodeModules = [execPath, ...targets].some((p) => /\/node_modules(?:\/|$)/i.test(toSlash(p)));
-    const validWinBinary = platform !== "win32" || /\.exe$/i.test(resolved);
-    if (home && api.isAbsolute(home) && !hasNodeModules && validWinBinary) {
-      let realHome = home;
-      try {
-        const resolvedHome = realpathFn(home);
-        if (resolvedHome && resolvedHome !== resolved && api.isAbsolute(resolvedHome)) {
-          realHome = resolvedHome;
-        }
-      } catch {
-        // Keep configured home when realpathSync fails on mock/unmounted paths.
-      }
-      const homeRoots = realHome === home ? [home] : [home, realHome];
-      const allowedRoots = homeRoots.flatMap((root) =>
-        nativeSubdirs.map((rel) => api.join(root, ...rel.split("/"))),
-      );
-      const execAllowed = allowedRoots.some((dir) => isInside(execPath, dir, platform));
-      const resolvedAllowed = allowedRoots.some((dir) => isInside(resolved, dir, platform));
-      if (execAllowed && resolvedAllowed) {
-        return { installMethod: "native", updateCapability: "supported", executablePath: resolved };
-      }
-    }
-  }
-
-  return { installMethod: "unknown", updateCapability: "manual" };
+  return { installMethod: isNpm ? "npm" : "unknown", updateCapability: "manual" };
 }
 
 export function detectRuntimeInstallInfo(
@@ -272,7 +125,7 @@ export function detectRuntimeInstallInfo(
     opts.command?.trim()
     || resolveCommandOnPath(bin, opts)
     || resolveUserLocalCliFallback(bin, opts, platform);
-  return detectInstallMethod(backendId, execPath, { ...opts, platform, env: opts.env ?? process.env });
+  return detectInstallMethod(backendId, execPath, { ...opts, platform });
 }
 
 export function createAgentDriverSdk(
@@ -371,7 +224,10 @@ export function createAgentDriverSdkWithRegistry<Specs>(
             && (BUILTIN_BACKEND_IDS as readonly string[]).includes(String(input.backend))
             ? detectRuntimeInstallInfo(
                 input.backend as (typeof BUILTIN_BACKEND_IDS)[number],
-                command ? { command } : undefined,
+                {
+                  ...(command ? { command } : {}),
+                  ...(result.version ? { version: result.version } : {}),
+                },
               )
             : undefined;
           const installMethod = result.installMethod ?? install?.installMethod;

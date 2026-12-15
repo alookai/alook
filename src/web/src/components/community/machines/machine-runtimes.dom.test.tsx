@@ -227,19 +227,32 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     expect(onTrigger).toHaveBeenCalledWith({ machineId: "m1", runtimeId: "claude" })
   })
 
-  it("hides update indicators and copy commands for manual, app_managed, or capability-missing runtimes", async () => {
+  it("shows one-line copyable manual command for outdated manual runtimes while keeping chip calm and hiding updates for app_managed or capability-missing runtimes", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    })
+
     const view = render(
       <MachineRuntimes
         machineId="m1"
         machineOnline
         machineCapabilities={[]}
-        latestVersions={{ opencode: "1.3.1", claude: "1.0.5", cursor: "0.50.0" }}
+        latestVersions={{ opencode: "1.3.1", pi: "2.5.0", claude: "1.0.5", cursor: "0.50.0" }}
         runtimes={[
           {
             id: "opencode",
             version: "1.2.0",
             status: "healthy",
             installMethod: "brew",
+            updateCapability: "manual",
+          },
+          {
+            id: "pi",
+            version: "2.4.0",
+            status: "healthy",
+            installMethod: "npm",
             updateCapability: "manual",
           },
           {
@@ -266,10 +279,17 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     fireEvent.click(opencodeChip)
     const opencodePopover = await view.findByTestId(tid.machineRuntimePopover("m1", "opencode"))
     expect(opencodePopover).toHaveTextContent("v1.2.0")
+    expect(opencodePopover).toHaveTextContent("v1.3.1")
     expect(opencodePopover).toHaveTextContent("Installed via Homebrew")
-    expect(opencodePopover).not.toHaveTextContent("v1.3.1")
-    expect(opencodePopover).not.toHaveTextContent("brew upgrade opencode")
-    expect(opencodePopover.querySelector("button")).toBeNull()
+    expect(opencodePopover).toHaveTextContent("brew upgrade opencode")
+    fireEvent.click(view.getByRole("button", { name: "Copy update command" }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("brew upgrade opencode"))
+
+    const piChip = view.getByTestId(tid.machineRuntimeChip("m1", "pi"))
+    expect(piChip.querySelector('[data-slot="runtime-update-dot"]')).toBeNull()
+    fireEvent.click(piChip)
+    const piPopover = await view.findByTestId(tid.machineRuntimePopover("m1", "pi"))
+    expect(piPopover).toHaveTextContent("npm install -g @earendil-works/pi-coding-agent@latest")
 
     // Supported runtime on an older daemon without runtime-update-v1 does not surface update UI.
     const claudeChip = view.getByTestId(tid.machineRuntimeChip("m1", "claude"))

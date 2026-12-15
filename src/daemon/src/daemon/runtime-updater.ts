@@ -1,5 +1,4 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import * as fs from "node:fs";
 import { homedir } from "node:os";
 import * as path from "node:path";
 import type { BackendCapabilities, BackendProbe, BuiltinBackendId } from "@alook/agent-driver";
@@ -10,12 +9,7 @@ import {
   type HostRuntimeUpdateStatusFrame,
   type MachineUpdateRuntimeCommand,
 } from "@alook/shared/community-cli-contract";
-import {
-  envWithNodeDirOnPath,
-  resolveNpmLaunchCommand,
-  type NpmLaunchCommand,
-  type NpmLaunchFileProbe,
-} from "../cli/daemon-self-update.js";
+import { envWithNodeDirOnPath } from "../cli/daemon-self-update.js";
 import { getDriver } from "../drivers/index.js";
 import type { Logger } from "../logger.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
@@ -23,21 +17,10 @@ import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js
 export const DEFAULT_RUNTIME_UPDATE_TIMEOUT_MS = 150_000;
 const KILL_GRACE_MS = 5_000;
 const MAX_CAPTURE_BYTES = 16 * 1024;
-const ALLOWED_NPM: Partial<Record<BuiltinBackendId, string>> = {
-  claude: "@anthropic-ai/claude-code",
-  "codex-cli": "@openai/codex",
-  opencode: "opencode-ai",
-  pi: "@earendil-works/pi-coding-agent",
-};
-const ALLOWED_BREW: Partial<Record<BuiltinBackendId, string>> = {
-  claude: "claude-code", "codex-cli": "codex", opencode: "opencode",
-};
-const ALLOWED_NATIVE: Partial<Record<BuiltinBackendId, readonly string[]>> = {
-  claude: ["update"], opencode: ["upgrade"],
-};
-const defaultFileProbe: NpmLaunchFileProbe = {
-  isFile: (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } },
-  isExecutable: (p) => { try { fs.accessSync(p, fs.constants.X_OK); return true; } catch { return false; } },
+const SELF_UPDATE_ARGS: Partial<Record<BuiltinBackendId, readonly string[]>> = {
+  claude: ["update"],
+  "codex-cli": ["update"],
+  opencode: ["upgrade"],
 };
 
 export interface RuntimeUpdateSpawnSpec {
@@ -50,10 +33,7 @@ export interface RuntimeUpdaterDeps {
   readonly onRuntimeUpdated: (runtime: HostReadyRuntime) => void;
   readonly getKnownRuntime?: (runtimeId: string) => HostReadyRuntime | undefined;
   readonly probeRuntime?: (runtimeId: BuiltinBackendId) => Promise<BackendProbe<BackendCapabilities>>;
-  readonly detectInstall?: (runtimeId: BuiltinBackendId) => RuntimeInstallInfo;
-  readonly resolveNpmCommand?: () => NpmLaunchCommand;
-  readonly resolvePnpmCommand?: () => NpmLaunchCommand;
-  readonly resolveBrewCommand?: () => string;
+  readonly detectInstall?: (runtimeId: BuiltinBackendId, version?: string) => RuntimeInstallInfo;
   readonly spawnProcess?: typeof spawn;
   readonly env?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
@@ -98,110 +78,24 @@ export function sanitizeRuntimeUpdateError(raw: string, home: string = homedir()
     : `…${text.slice(-(RUNTIME_UPDATE_ERROR_MESSAGE_MAX - 1)).trimStart()}`;
 }
 
-export function resolvePnpmLaunchCommand(options: {
-  env?: NodeJS.ProcessEnv;
-  platform?: NodeJS.Platform;
-  nodePath?: string;
-  probe?: NpmLaunchFileProbe;
-} = {}): NpmLaunchCommand {
-  const env = options.env ?? process.env;
-  const platform = options.platform ?? process.platform;
-  const nodePath = options.nodePath ?? process.execPath;
-  const probe = options.probe ?? defaultFileProbe;
-  const api = platform === "win32" ? path.win32 : path.posix;
-  const names = platform === "win32" ? ["pnpm.exe", "pnpm.cjs", "pnpm.cmd", "pnpm.bat"] : ["pnpm"];
-  const pathKey = platform === "win32"
-    ? (Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "PATH")
-    : "PATH";
-  const dirs = [env.PNPM_HOME?.trim(), api.dirname(nodePath), ...(env[pathKey]?.split(api.delimiter) ?? [])]
-    .filter((d): d is string => Boolean(d && api.isAbsolute(d)));
-
-  for (const dir of dirs) {
-    for (const name of names) {
-      const candidate = api.join(dir, name);
-      if (!probe.isFile(candidate)) continue;
-      const ext = api.extname(candidate).toLowerCase();
-      if ([".js", ".cjs", ".mjs"].includes(ext)) return { file: nodePath, prefixArgs: [candidate] };
-      if (platform === "win32" && [".cmd", ".bat"].includes(ext)) {
-        for (const s of [api.join(dir, "node_modules", "pnpm", "bin", "pnpm.cjs"), api.join(dir, "dist", "pnpm.cjs")]) {
-          if (probe.isFile(s)) return { file: nodePath, prefixArgs: [s] };
-        }
-        continue;
-      }
-      if (platform === "win32" || probe.isExecutable(candidate)) return { file: candidate, prefixArgs: [] };
-    }
-  }
-  throw new Error("No safe pnpm executable found on PATH or PNPM_HOME.");
-}
-
-export function resolveBrewCommand(options: {
-  platform?: NodeJS.Platform;
-  probe?: NpmLaunchFileProbe;
-} = {}): string {
-  const platform = options.platform ?? process.platform;
-  const probe = options.probe ?? defaultFileProbe;
-  const candidates = platform === "darwin"
-    ? ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
-    : platform === "linux"
-      ? ["/home/linuxbrew/.linuxbrew/bin/brew"]
-      : [];
-  for (const candidate of candidates) {
-    if (probe.isFile(candidate) && probe.isExecutable(candidate)) return candidate;
-  }
-  return "brew";
-}
-
 export function resolveAllowlistedUpdateSpawnSpec(
   runtimeId: BuiltinBackendId,
   install: RuntimeInstallInfo,
-  options: {
-    resolveNpmCommand: () => NpmLaunchCommand;
-    resolvePnpmCommand?: () => NpmLaunchCommand;
-    resolveBrewCommand?: () => string;
-    platform?: NodeJS.Platform;
-  },
+  options: { platform?: NodeJS.Platform } = {},
 ): { ok: true; spec: RuntimeUpdateSpawnSpec } | { ok: false; errorCode: string; errorMessage: string } {
-  const unsupported = () => ({
-    ok: false as const,
+  const platform = options.platform ?? process.platform;
+  const args = SELF_UPDATE_ARGS[runtimeId];
+  const file = install.executablePath;
+  const isAbs = Boolean(file && (platform === "win32" ? path.win32.isAbsolute(file) : path.posix.isAbsolute(file)));
+  const isSafeWin = platform !== "win32" || Boolean(file && /\.exe$/i.test(file) && !/\.(?:cmd|bat)$/i.test(file));
+  if (install.updateCapability === "supported" && args && file && isAbs && isSafeWin) {
+    return { ok: true, spec: { file, args } };
+  }
+  return {
+    ok: false,
     errorCode: "update_not_supported",
     errorMessage: `Automatic update is not supported for ${runtimeId} (${install.installMethod}).`,
-  });
-  const platform = options.platform ?? process.platform;
-  if (install.updateCapability !== "supported") return unsupported();
-
-  if (install.installMethod === "brew") {
-    const target = ALLOWED_BREW[runtimeId];
-    if (!target) return unsupported();
-    const file = (options.resolveBrewCommand ?? (() => resolveBrewCommand({ platform })))();
-    return { ok: true, spec: { file, args: ["upgrade", target] } };
-  }
-  if (install.installMethod === "pnpm" || install.installMethod === "npm") {
-    const pkg = ALLOWED_NPM[runtimeId];
-    if (!pkg) return unsupported();
-    try {
-      const launch = install.installMethod === "npm"
-        ? options.resolveNpmCommand()
-        : (options.resolvePnpmCommand ?? (() => resolvePnpmLaunchCommand({ platform })))();
-      const args = install.installMethod === "npm"
-        ? ["install", "-g", "--no-audit", "--no-fund", `${pkg}@latest`]
-        : ["add", "-g", `${pkg}@latest`];
-      return { ok: true, spec: { file: launch.file, args: [...launch.prefixArgs, ...args] } };
-    } catch (error) {
-      return {
-        ok: false,
-        errorCode: "package_manager_unavailable",
-        errorMessage: sanitizeRuntimeUpdateError(error instanceof Error ? error.message : String(error)),
-      };
-    }
-  }
-  if (install.installMethod === "native") {
-    const args = ALLOWED_NATIVE[runtimeId];
-    const file = install.executablePath;
-    const isAbs = file ? (path.posix.isAbsolute(file) || path.win32.isAbsolute(file)) : false;
-    const isWinShim = platform === "win32" && Boolean(file && /\.(?:cmd|bat)$/i.test(file));
-    return args && file && isAbs && !isWinShim ? { ok: true, spec: { file, args } } : unsupported();
-  }
-  return unsupported();
+  };
 }
 
 export class RuntimeUpdater {
@@ -240,27 +134,20 @@ export class RuntimeUpdater {
       const env = this.deps.env ?? process.env;
       const nodePath = this.deps.nodePath ?? process.execPath;
       const probeFn = this.deps.probeRuntime ?? ((id) => getDriver(id).probe());
-      const detectFn = this.deps.detectInstall ?? ((id) => detectRuntimeInstallInfo(id, { env, platform, nodePath }));
+      const detectFn =
+        this.deps.detectInstall
+        ?? ((id, version) => detectRuntimeInstallInfo(id, { env, platform, version }));
       const before = await probeFn(runtimeId);
-      if (before.status === "healthy" && before.version) {
-        previousVersion = clampVer(before.version) ?? previousVersion;
+      const beforeVersion = before.status === "healthy" ? before.version : undefined;
+      if (beforeVersion) {
+        previousVersion = clampVer(beforeVersion) ?? previousVersion;
       }
 
-      const pathApi = platform === "win32" ? path.win32 : path.posix;
-      const npmEnv = env.npm_execpath
-        && !/^npm(?:-cli)?(?:\.(?:c?js|mjs|cmd|exe))?$/i.test(pathApi.basename(env.npm_execpath))
-        ? { ...env, npm_execpath: undefined }
-        : env;
-
-      const resolved = resolveAllowlistedUpdateSpawnSpec(runtimeId, detectFn(runtimeId), {
-        platform,
-        resolveNpmCommand:
-          this.deps.resolveNpmCommand ?? (() => resolveNpmLaunchCommand({ env: npmEnv, platform, nodePath })),
-        resolvePnpmCommand:
-          this.deps.resolvePnpmCommand ?? (() => resolvePnpmLaunchCommand({ env, platform, nodePath })),
-        resolveBrewCommand:
-          this.deps.resolveBrewCommand ?? (() => resolveBrewCommand({ platform })),
-      });
+      const resolved = resolveAllowlistedUpdateSpawnSpec(
+        runtimeId,
+        detectFn(runtimeId, beforeVersion),
+        { platform },
+      );
       if (!resolved.ok) {
         emit("failed", { errorCode: resolved.errorCode, errorMessage: sanitizeRuntimeUpdateError(resolved.errorMessage) });
         return;
@@ -274,7 +161,10 @@ export class RuntimeUpdater {
       }
 
       const refreshed = await probeFn(runtimeId);
-      const after = refreshed.installMethod && refreshed.updateCapability ? refreshed : detectFn(runtimeId);
+      const refreshedVersion = refreshed.status === "healthy" ? refreshed.version : undefined;
+      const after = refreshed.installMethod && refreshed.updateCapability
+        ? refreshed
+        : detectFn(runtimeId, refreshedVersion);
       const installFields = { installMethod: after.installMethod, updateCapability: after.updateCapability };
       if (refreshed.status === "healthy") {
         const newVersion = clampVer(refreshed.version);
@@ -377,7 +267,6 @@ export class RuntimeUpdater {
 
       if (this.deps.stopSignal?.aborted) return finish(cancelled);
       try {
-        // Security invariant: ALWAYS shell: false, windowsHide: true, cwd: homedir().
         child = spawnFn(spec.file, [...spec.args], {
           cwd: homedir(),
           env: childEnv,

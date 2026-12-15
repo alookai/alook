@@ -9,6 +9,7 @@ import {
   clearRuntimeUpdatesForMachine,
   formatInstallMethodLabel,
   formatRuntimeVersion,
+  getManualRuntimeUpdateCommand,
   getRuntimeUpdateEntry,
   getRuntimeUpdateStore,
   hasOnlineMachineWithRuntimes,
@@ -41,7 +42,7 @@ function makeMachine(
 }
 
 describe("runtime-updates store & reconciliation", () => {
-  it("guards monotonic status transitions, ignores stale requestId terminal frames, and holds succeeded until server catches up (P1-4)", () => {
+  it("guards monotonic status transitions, ignores stale requestId terminal frames, and holds succeeded until server catches up", () => {
     const client = new QueryClient()
     const store = getRuntimeUpdateStore(client)
     const key = runtimeUpdateKey("m1", "claude")
@@ -175,6 +176,14 @@ describe("runtime-updates selectors & formatters", () => {
     expect(formatInstallMethodLabel("npm")).toBe("Installed via npm")
     expect(formatInstallMethodLabel("brew")).toBe("Installed via Homebrew")
     expect(formatInstallMethodLabel("unknown")).toBeNull()
+    expect(getManualRuntimeUpdateCommand("claude", "brew")).toBe("brew upgrade --cask claude-code")
+    expect(getManualRuntimeUpdateCommand("codex-cli", "brew")).toBe("brew upgrade codex")
+    expect(getManualRuntimeUpdateCommand("opencode", "brew")).toBe("brew upgrade opencode")
+    expect(getManualRuntimeUpdateCommand("claude", "npm")).toBe("npm install -g @anthropic-ai/claude-code@latest")
+    expect(getManualRuntimeUpdateCommand("codex-cli", "unknown")).toBe("npm install -g @openai/codex@latest")
+    expect(getManualRuntimeUpdateCommand("opencode", "npm")).toBe("npm install -g opencode-ai@latest")
+    expect(getManualRuntimeUpdateCommand("pi", "npm")).toBe("npm install -g @earendil-works/pi-coding-agent@latest")
+    expect(getManualRuntimeUpdateCommand("cursor", "app_managed")).toBeNull()
   })
 
   it("selects only online, healthy, supported, outdated runtimes and skips in-flight/succeeded entries in batch selection", () => {

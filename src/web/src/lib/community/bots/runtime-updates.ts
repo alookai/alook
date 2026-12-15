@@ -32,6 +32,29 @@ const INSTALL_LABELS: Partial<Record<RuntimeInstallMethod, string>> = {
   app_managed: "Managed by its desktop app",
 }
 
+const MANUAL_BREW_COMMANDS: Readonly<Record<string, string>> = {
+  claude: "brew upgrade --cask claude-code",
+  "codex-cli": "brew upgrade codex",
+  opencode: "brew upgrade opencode",
+}
+
+const MANUAL_NPM_COMMANDS: Readonly<Record<string, string>> = {
+  claude: "npm install -g @anthropic-ai/claude-code@latest",
+  "codex-cli": "npm install -g @openai/codex@latest",
+  opencode: "npm install -g opencode-ai@latest",
+  pi: "npm install -g @earendil-works/pi-coding-agent@latest",
+}
+
+export function getManualRuntimeUpdateCommand(
+  runtimeId: string,
+  installMethod: RuntimeInstallMethod | null | undefined,
+): string | null {
+  if (installMethod === "brew" && MANUAL_BREW_COMMANDS[runtimeId]) {
+    return MANUAL_BREW_COMMANDS[runtimeId]
+  }
+  return MANUAL_NPM_COMMANDS[runtimeId] ?? null
+}
+
 /** Aligned with daemon's 150s update timeout so dropped terminal WS frames cannot wedge Updating… forever. */
 export const RUNTIME_UPDATE_IN_FLIGHT_STALE_MS = 180_000
 

@@ -6,6 +6,7 @@ import { ArrowUp, Check, ChevronDown, CircleAlert, Copy, Loader2 } from "@/compo
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Badge } from "@/components/ui/badge"
 import { toast } from "sonner"
 import { copyTextToClipboard } from "@/lib/clipboard"
@@ -16,6 +17,7 @@ import {
   canTriggerOneClickRuntimeUpdate,
   formatInstallMethodLabel,
   formatRuntimeVersion,
+  getManualRuntimeUpdateCommand,
   getRuntimeUpdateEntry,
   isEntryStaleInFlight,
   isEntryStaleSucceeded,
@@ -48,6 +50,7 @@ export function HealthyRuntimePopoverChip({
   stickerStyle: CSSProperties
   onTriggerUpdate?: (input: RuntimeUpdateTarget) => void | Promise<void>
 }) {
+  const [copiedCmd, setCopiedCmd] = useState(false)
   const label = runtimeLabel(runtime.id)
   const currentLabel = formatRuntimeVersion(runtime.version)
   const latestLabel = formatRuntimeVersion(latestVersion)
@@ -60,6 +63,10 @@ export function HealthyRuntimePopoverChip({
     ? undefined
     : updateState
   const hasUpdate = supportsAuto && hasNewerSemver(runtime.version, latestVersion)
+  const manualCommand = runtime.updateCapability === "manual"
+    ? getManualRuntimeUpdateCommand(runtime.id, runtime.installMethod)
+    : null
+  const hasManualUpdate = Boolean(manualCommand) && hasNewerSemver(runtime.version, latestVersion)
   const status = supportsAuto ? (activeState?.status ?? "idle") : "idle"
   const isBusy = status === "queued" || status === "updating"
   const isSucceeded = status === "succeeded"
@@ -68,6 +75,17 @@ export function HealthyRuntimePopoverChip({
   const canClick = supportsAuto && Boolean(machineId) && Boolean(onTriggerUpdate)
   const methodCaption = !isAppManaged ? formatInstallMethodLabel(runtime.installMethod) : null
   const updatedLabel = formatRuntimeVersion(activeState?.newVersion ?? runtime.version ?? latestVersion)
+
+  const copyManualCommand = async () => {
+    if (!manualCommand) return
+    try {
+      await copyTextToClipboard(manualCommand)
+      setCopiedCmd(true)
+      toast.success("Update command copied")
+    } catch {
+      toast.error("Copy failed")
+    }
+  }
 
   const ariaLabel = isBusy
     ? `${label} — ${status === "queued" ? "update queued" : "updating"}`
@@ -87,7 +105,7 @@ export function HealthyRuntimePopoverChip({
   const btnTestId = machineId ? tid.machineRuntimeUpdateButton(machineId, runtime.id) : undefined
 
   return (
-    <Popover>
+    <Popover onOpenChange={(open) => { if (!open) setCopiedCmd(false) }}>
       <PopoverTrigger
         data-slot="badge"
         render={
@@ -139,7 +157,7 @@ export function HealthyRuntimePopoverChip({
                 <Check className="size-3.5 shrink-0" aria-hidden />
                 <span>{updatedLabel ? `Updated to ${updatedLabel}` : "Updated"}</span>
               </p>
-            ) : hasUpdate && currentLabel && latestLabel ? (
+            ) : (hasUpdate || hasManualUpdate) && currentLabel && latestLabel ? (
               <p className="font-mono text-xs text-muted-foreground">
                 <span>{currentLabel}</span>
                 <span aria-hidden className="mx-1.5 text-warning">→</span>
@@ -190,6 +208,20 @@ export function HealthyRuntimePopoverChip({
               <ArrowUp className="size-3.5" aria-hidden />
               Update
             </Button>
+          ) : hasManualUpdate && manualCommand ? (
+            <div className="flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2.5 py-1.5">
+              <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{manualCommand}</code>
+              <IconButton
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                tooltip={copiedCmd ? "Copied" : "Copy update command"}
+                aria-label="Copy update command"
+                onClick={() => void copyManualCommand()}
+              >
+                {copiedCmd ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+              </IconButton>
+            </div>
           ) : null}
         </div>
       </PopoverContent>
