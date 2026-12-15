@@ -74,7 +74,7 @@ pnpm check --plan      # inspect source scope and commands without running them
 pnpm check:full        # explicit complete six-check contract
 ```
 
-The normal pre-commit hook runs `pnpm check` too. Both entries use the existing impact closure and normal package scripts; Turbo may replay identical tasks. Policy, unknown paths and unresolved Git inputs fall back to the full contract. The local entry includes branch commits, staged/unstaged changes and untracked source. It keeps driver builds/tests ordered and stops at the first failed child. Individual `pnpm typecheck`, `pnpm lint` and `pnpm test` commands remain available.
+The pre-commit hook (`ALOOK_CHECK_FAST=1 pnpm check`, equivalent to `pnpm check:fast`) lints only staged source files (`oxlint --type-aware --threads=2` and `eslint` where configured), leaving transitive typechecks and tests to `pnpm check` and CI. `pnpm check` uses the existing impact closure and normal package scripts; Turbo may replay identical tasks. Policy, unknown paths and unresolved Git inputs fall back to the full contract. The local entry includes branch commits, staged/unstaged changes and untracked source. It keeps driver builds/tests ordered and stops at the first failed child. Individual `pnpm typecheck`, `pnpm lint` and `pnpm test` commands remain available.
 
 Report the checks actually selected and run, including cache replay, skipped groups and original failures. Do not rerun a full suite only to obtain another copy of the same result.
 

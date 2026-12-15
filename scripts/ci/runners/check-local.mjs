@@ -6,21 +6,8 @@ import { buildExecutionPlan, loadScopeManifest, parseNameStatus, queryNativeTask
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 
 const ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)))
-const TEST_FILE_RE = /\.(test|spec)\.[cm]?[jt]sx?$/
-const E2E_TEST_PATH_RE = /(^|\/)(e2e|e2e-ui)\//
 const SOURCE_FILE_RE = /\.[cm]?[jt]sx?$/
-const TSCONFIG_FILE_RE = /(^|\/)tsconfig[^/]*\.json$/
 const ESLINT_CONFIG_NAMES = ["eslint.config.mjs", "eslint.config.ts", "eslint.config.js", "eslint.config.cjs"]
-const COLOCATED_TEST_SUFFIXES = [
-  ".test.ts",
-  ".test.tsx",
-  ".test.js",
-  ".test.mjs",
-  ".dom.test.ts",
-  ".dom.test.tsx",
-  ".spec.ts",
-  ".spec.tsx",
-]
 
 function findLongestPackage(file, sortedPackages) {
   return sortedPackages.find((entry) => file.startsWith(`${entry.root}/`))
@@ -50,7 +37,7 @@ export function changedLintCommands(changes = [], { root = ROOT, packages = load
     const sortedFiles = [...files].sort()
     if (existsSync(resolve(root, pkgRoot, ".oxlintrc.json"))) {
       commands.push([
-        "pnpm", "--dir", pkgRoot, "exec", "oxlint", "--type-aware", "--deny-warnings", "--no-error-on-unmatched-pattern", "-c", ".oxlintrc.json", ...sortedFiles,
+        "pnpm", "--dir", pkgRoot, "exec", "oxlint", "--type-aware", "--threads=2", "--deny-warnings", "--no-error-on-unmatched-pattern", "-c", ".oxlintrc.json", ...sortedFiles,
       ])
     }
     if (ESLINT_CONFIG_NAMES.some((name) => existsSync(resolve(root, pkgRoot, name)))) {
@@ -60,28 +47,6 @@ export function changedLintCommands(changes = [], { root = ROOT, packages = load
     }
   }
   return commands
-}
-
-export function colocatedTestCommands(changes = [], { root = ROOT } = {}) {
-  const matched = new Set()
-  for (const change of changes) {
-    const file = typeof change === "string" ? change : change?.path
-    if (!file || file.endsWith(".d.ts") || E2E_TEST_PATH_RE.test(file)) continue
-    const abs = resolve(root, file)
-    if (!existsSync(abs)) continue
-    if (TEST_FILE_RE.test(file)) {
-      matched.add(file)
-      continue
-    }
-    if (!SOURCE_FILE_RE.test(file)) continue
-    const stem = file.replace(SOURCE_FILE_RE, "")
-    for (const suffix of COLOCATED_TEST_SUFFIXES) {
-      const candidate = `${stem}${suffix}`
-      if (existsSync(resolve(root, candidate))) matched.add(candidate)
-    }
-  }
-  if (!matched.size) return []
-  return [["pnpm", "exec", "vitest", "run", "--passWithNoTests", ...[...matched].sort()]]
 }
 
 export function collectLocalChanges({ root = ROOT, base, stagedOnly = false } = {}) {
@@ -94,13 +59,11 @@ export function collectLocalChanges({ root = ROOT, base, stagedOnly = false } = 
   const headSha = git("rev-parse", "HEAD").toString().trim()
   if (stagedOnly) {
     const staged = parseNameStatus(git("diff", "--cached", ...diffOptions, "HEAD", "--"))
-    if (staged.length) {
-      return {
-        changes: staged,
-        baseSha: headSha,
-        headSha,
-        stagedOnly: true,
-      }
+    return {
+      changes: staged,
+      baseSha: headSha,
+      headSha,
+      stagedOnly: true,
     }
   }
   const baseSha = base
@@ -123,39 +86,11 @@ export function collectLocalChanges({ root = ROOT, base, stagedOnly = false } = 
 }
 
 export function localCheckWaves(plan, { fast = false, changes = [], root = ROOT } = {}) {
-  const turboCmd = (tasks) => (tasks.length ? ["node", "scripts/ci/runners/run-turbo.mjs", "run", ...tasks] : null)
   if (fast) {
-    const wave1 = []
     const lintCommands = changedLintCommands(changes, { root })
-    const testCommands = colocatedTestCommands(changes, { root })
-    if (plan.full) {
-      const changedPaths = changes.map((c) => (typeof c === "string" ? c : c?.path)).filter(Boolean)
-      if (changedPaths.some((file) => TSCONFIG_FILE_RE.test(file))) {
-        wave1.push(["pnpm", "typecheck"])
-      } else {
-        const sortedPackages = [...loadScopeManifest().packages]
-          .filter((pkg) => pkg.static)
-          .sort((a, b) => b.root.length - a.root.length)
-        const touchedTypechecks = [...new Set(
-          changedPaths
-            .map((file) => findLongestPackage(file, sortedPackages))
-            .filter(Boolean)
-            .map((pkg) => `${pkg.name}#typecheck`),
-        )].sort()
-        const cmd = turboCmd(touchedTypechecks)
-        if (cmd) wave1.push(cmd)
-      }
-      wave1.push(...lintCommands, ...testCommands)
-      return wave1.length ? [wave1] : []
-    }
-    const typecheckCmd = turboCmd(plan.suites.static_tasks.filter((task) => task.split("#")[1].startsWith("typecheck")))
-    const parallel = [...(typecheckCmd ? [typecheckCmd] : []), ...lintCommands, ...testCommands]
-    if (testCommands.length) {
-      const buildCmd = turboCmd(plan.suites.unit_build_tasks)
-      if (buildCmd) return [[buildCmd], parallel]
-    }
-    return parallel.length ? [parallel] : []
+    return lintCommands.length ? [lintCommands] : []
   }
+  const turboCmd = (tasks) => (tasks.length ? ["node", "scripts/ci/runners/run-turbo.mjs", "run", ...tasks] : null)
   if (plan.full) {
     return [
       [["pnpm", "typecheck"]],
@@ -233,7 +168,7 @@ export function runLocalChecks(plan, { root = ROOT, execute, executeAsync, fast 
   })()
 }
 
-export async function runCli(argv = process.argv.slice(2)) {
+export async function runCli(argv = process.argv.slice(2), { root = ROOT } = {}) {
   let base
   let forceFull = false
   let fast = process.env.ALOOK_CHECK_FAST === "1"
@@ -247,14 +182,19 @@ export async function runCli(argv = process.argv.slice(2)) {
     else if (argv[index] === "--base" && argv[index + 1]) base = argv[++index]
     else throw new Error(`unknown or incomplete local check option: ${argv[index]}`)
   }
+  if (fast && !planOnly) {
+    const input = collectLocalChanges({ root, base, stagedOnly: !base })
+    await runLocalChecks(null, { root, fast: true, changes: input.changes })
+    return null
+  }
   let plan
   let changes = []
   try {
-    const input = collectLocalChanges({ base, stagedOnly: fast && !base })
+    const input = collectLocalChanges({ root, base, stagedOnly: fast && !base })
     changes = input.changes
     const nativeTasks = input.stagedOnly
-      ? queryNativeTasks({ ...input, baseSha: input.headSha })
-      : queryNativeTasks(input)
+      ? queryNativeTasks({ root, ...input, baseSha: input.headSha })
+      : queryNativeTasks({ root, ...input })
     plan = buildExecutionPlan(input.changes, { ...input, forceFull, nativeTasks })
   } catch (error) {
     const reason = String(error)
@@ -265,10 +205,10 @@ export async function runCli(argv = process.argv.slice(2)) {
     process.stderr.write(`[check-local] fallback reason: ${plan.fallback_reason}\n`)
   }
   if (planOnly) {
-    const waves = localCheckWaves(plan, { fast, changes })
+    const waves = localCheckWaves(plan, { fast, changes, root })
     process.stdout.write(`${JSON.stringify({ plan, commands: waves.flat(), waves }, null, 2)}\n`)
   } else {
-    await runLocalChecks(plan, { fast, changes })
+    await runLocalChecks(plan, { root, fast, changes })
   }
   return plan
 }
