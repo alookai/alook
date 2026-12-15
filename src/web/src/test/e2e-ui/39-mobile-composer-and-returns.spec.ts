@@ -400,7 +400,8 @@ test.describe("mobile composer send", () => {
     await expect(page.getByTestId(tid.message(payload.message.id))).toContainText(firstLine)
     await expect(page.getByTestId(tid.message(payload.message.id))).toContainText(secondLine)
     await expect(editable).toHaveText("")
-    await expect(send).toBeDisabled()
+    await expect(send).toHaveCount(0)
+    await expect(memesTrigger).toBeVisible()
     expect(messagePosts).toBe(1)
     await expect.poll(() => hasMessageFrame(frames, channelId, payload.message.id)).toBe(true)
 
