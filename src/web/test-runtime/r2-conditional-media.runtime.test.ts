@@ -1,10 +1,11 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
+import type { WebDbRuntimeEnv } from "./runtime-env"
 import { env } from "cloudflare:workers"
 import { afterEach, describe, expect, it } from "vitest"
 import { getConditionalMediaResponse } from "@alook/api/services"
 
-const runtimeEnv = env as unknown as CloudflareEnv
+const runtimeEnv = env as unknown as WebDbRuntimeEnv
 const mediaKeys: string[] = []
 const CACHE_CONTROL = "private, max-age=31536000, immutable"
 

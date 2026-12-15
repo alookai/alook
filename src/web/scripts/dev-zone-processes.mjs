@@ -75,6 +75,57 @@ function tomlPath(fromDir, targetPath) {
   return relative(fromDir, targetPath).replaceAll("\\", "/")
 }
 
+function stripTopLevelRoutes(toml) {
+  const lines = toml.replaceAll("\r\n", "\n").split("\n")
+  const out = []
+  let skippingRoute = false
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (trimmed === "[[routes]]") {
+      skippingRoute = true
+      continue
+    }
+    if (skippingRoute && trimmed.startsWith("[")) {
+      skippingRoute = false
+    }
+    if (!skippingRoute) out.push(line)
+  }
+  return out.join("\n")
+}
+
+function writeLocalApiWorkerConfig({ apiDir, tempApiDir, envOverrides }) {
+  const apiConfigPath = resolve(tempApiDir, "wrangler.toml")
+  const apiSource = readFileSync(resolve(apiDir, "wrangler.toml"), "utf8")
+  const rewrittenApi = stripTopLevelRoutes(apiSource)
+    .replace(/^main\s*=\s*"src\/index\.ts"/m, `main = ${JSON.stringify(tomlPath(tempApiDir, resolve(apiDir, "src/index.ts")))}`)
+    .replaceAll('migrations_dir = "../web/migrations"', `migrations_dir = ${JSON.stringify(tomlPath(tempApiDir, resolve(apiDir, "../web/migrations")))}`)
+  const apiDevVarsPath = resolve(apiDir, ".dev.vars")
+  const apiDevVarsSource = existsSync(apiDevVarsPath) ? readFileSync(apiDevVarsPath, "utf8") : ""
+  mkdirSync(tempApiDir, { recursive: true })
+  writeFileSync(apiConfigPath, rewrittenApi, "utf8")
+  writeFileSync(
+    resolve(tempApiDir, ".dev.vars"),
+    envOverrides ? rewriteDevVars(apiDevVarsSource, envOverrides) : apiDevVarsSource,
+    "utf8",
+  )
+  return apiConfigPath
+}
+
+export function createLocalApiWorkerConfig({ apiDir, parentDir = tmpdir() }) {
+  const dir = mkdtempSync(resolve(parentDir, "alook-dev-zone-api-"))
+  const configPath = writeLocalApiWorkerConfig({ apiDir, tempApiDir: dir })
+  let cleaned = false
+  return {
+    dir,
+    configPath,
+    cleanup() {
+      if (cleaned) return
+      cleaned = true
+      rmSync(dir, { recursive: true, force: true })
+    },
+  }
+}
+
 export function createPortOffsetWorkerConfigs({ webDir, apiDir, portOffset, parentDir = tmpdir() }) {
   const offset = parsePortOffset(portOffset)
   if (offset === 0) throw new Error("createPortOffsetWorkerConfigs requires a positive portOffset")
@@ -88,7 +139,7 @@ export function createPortOffsetWorkerConfigs({ webDir, apiDir, portOffset, pare
   const webSource = readFileSync(resolve(webDir, "wrangler.toml"), "utf8")
   const rewrittenWeb = webSource
     .replace(/^main\s*=\s*"custom-worker\.ts"/m, `main = ${JSON.stringify(tomlPath(tempWebDir, resolve(webDir, "custom-worker.ts")))}`)
-    .replaceAll('directory = ".open-next/assets"', `directory = ${JSON.stringify(tomlPath(tempWebDir, resolve(webDir, ".open-next/assets")))}`)
+    .replaceAll('directory = "out"', `directory = ${JSON.stringify(tomlPath(tempWebDir, resolve(webDir, "out")))}`)
   const webDevVarsPath = resolve(webDir, ".dev.vars")
   const webDevVarsSource = existsSync(webDevVarsPath) ? readFileSync(webDevVarsPath, "utf8") : ""
 
@@ -96,18 +147,9 @@ export function createPortOffsetWorkerConfigs({ webDir, apiDir, portOffset, pare
   writeFileSync(webConfigPath, rewrittenWeb, "utf8")
   writeFileSync(resolve(tempWebDir, ".dev.vars"), rewriteDevVars(webDevVarsSource, envOverrides), "utf8")
 
-  let apiConfigPath
-  if (apiDir) {
-    apiConfigPath = resolve(tempApiDir, "wrangler.toml")
-    const apiSource = readFileSync(resolve(apiDir, "wrangler.toml"), "utf8")
-    const rewrittenApi = apiSource
-      .replace(/^main\s*=\s*"src\/index\.ts"/m, `main = ${JSON.stringify(tomlPath(tempApiDir, resolve(apiDir, "src/index.ts")))}`)
-    const apiDevVarsPath = resolve(apiDir, ".dev.vars")
-    const apiDevVarsSource = existsSync(apiDevVarsPath) ? readFileSync(apiDevVarsPath, "utf8") : ""
-    mkdirSync(tempApiDir, { recursive: true })
-    writeFileSync(apiConfigPath, rewrittenApi, "utf8")
-    writeFileSync(resolve(tempApiDir, ".dev.vars"), rewriteDevVars(apiDevVarsSource, envOverrides), "utf8")
-  }
+  const apiConfigPath = apiDir
+    ? writeLocalApiWorkerConfig({ apiDir, tempApiDir, envOverrides })
+    : undefined
 
   let cleaned = false
   return {
@@ -189,6 +231,7 @@ export function wranglerDevArgs(configPaths, endpoint) {
     String(endpoint.port),
     "--inspector-port",
     String(endpoint.inspectorPort),
+    "--infer-origin-from-routes=false",
     "--show-interactive-dev-session=false",
   ]
 }
@@ -250,7 +293,7 @@ export function assertPublicStaticWriteSeparation(manifest, mutablePaths) {
       const file = canonicalPhasePath(containedPath(root, input.path))
       if (writes.some(write => isWithin(write, file) || isWithin(file, write))) throw new Error("Bound release input intersects a mutable/reset area")
     }
-    for (const output of ["src/web/.open-next", "src/web/.next", "src/web/public", "src/web/blog/.open-next", "src/web/blog/.next", "src/web/blog/public"]) {
+    for (const output of ["src/web/out", "src/web/.next", "src/web/public", "src/web/blog/.open-next", "src/web/blog/.next", "src/web/blog/public"]) {
       const sealed = canonicalPhasePath(resolve(root, output))
       if (writes.some(write => isWithin(sealed, write) || isWithin(write, sealed))) throw new Error("Mutable area intersects sealed release output")
     }
@@ -285,11 +328,10 @@ export function validatePublicStaticManifest(value, ownedRoot) {
       requireString(input.sha256, "input digest", /^[0-9a-f]{64}$/)
       if (!Number.isSafeInteger(input.bytes) || input.bytes < 0) throw new Error("Invalid release input byte count")
     }
-    for (const path of ["src/web/wrangler.toml", "src/web/blog/wrangler.toml", "src/web/custom-worker.ts", "src/web/blog/custom-worker.ts", "src/web/.open-next/worker.js", "src/web/blog/.open-next/worker.js", "src/web/public/sw.js", "src/web/.open-next/assets/sw.js"]) {
+    for (const path of ["src/web/wrangler.toml", "src/web/blog/wrangler.toml", "src/web/custom-worker.ts", "src/web/blog/custom-worker.ts", "src/web/blog/.open-next/worker.js", "src/web/out/index.html", "src/web/out/sw.js"]) {
       if (!paths.has(path)) throw new Error(`Missing required release input: ${path}`)
     }
-    if (release.inputs.find(input => input.path === "src/web/public/sw.js").sha256 !== release.swSha256
-      || release.inputs.find(input => input.path === "src/web/.open-next/assets/sw.js").sha256 !== release.swSha256) {
+    if (release.inputs.find(input => input.path === "src/web/out/sw.js").sha256 !== release.swSha256) {
       throw new Error("Release SW inputs do not match its declared digest")
     }
     if (!Array.isArray(release.assets) || release.assets.length === 0) throw new Error("Release asset catalogue is required")
@@ -326,7 +368,7 @@ export function assertPublicStaticInputs(manifest) {
         throw new Error(`Public static QA input changed: ${input.path}`)
       }
     }
-    const emitted = builtPrecacheEntries(readFileSync(resolve(release.root, "src/web/public/sw.js"), "utf8"))
+    const emitted = builtPrecacheEntries(readFileSync(resolve(release.root, "src/web/out/sw.js"), "utf8"))
     const declared = release.assets.filter(asset => asset.precache).map(({ url, revision }) => ({ url, revision }))
     const normalized = entries => JSON.stringify(entries.toSorted((a, b) => a.url.localeCompare(b.url)))
     if (normalized(emitted) !== normalized(declared)) throw new Error("Release precache catalogue does not match its actual emitted worker entries")

@@ -354,7 +354,8 @@ describe("bump-version.mjs CLI behavior", () => {
       expect(result.stdout).toContain("src/web/src/lib/changelog.json")
       expect(result.stdout).toContain("src/desktop/.deploy-version")
       expect(result.stdout).toContain("src/desktop/.deploy-version-mobile")
-      expect(result.stdout).toContain("src/web/wrangler.toml")
+      expect(result.stdout).toContain("src/api/wrangler.toml")
+      expect(result.stdout).not.toContain("src/web/wrangler.toml")
       expect(result.stdout).toContain('"summary": "Dry run release"')
       expect(fixture.git("status", "--porcelain").trim()).toBe("?? release-notes.md")
       expect(fixture.git("log", "-1", "--format=%s").trim()).toBe("initial fixture")
@@ -382,7 +383,7 @@ describe("bump-version.mjs CLI behavior", () => {
       expect(committedFiles).toContain(CHANGELOG_RELATIVE_PATH)
       expect(committedFiles).toContain("src/desktop/.deploy-version")
       expect(committedFiles).toContain("src/desktop/.deploy-version-mobile")
-      expect(committedFiles).toContain("src/web/wrangler.toml")
+      expect(committedFiles).not.toContain("src/web/wrangler.toml")
       expect(committedFiles).toContain("src/api/wrangler.toml")
 
       const entries = JSON.parse(fixture.read(CHANGELOG_RELATIVE_PATH))

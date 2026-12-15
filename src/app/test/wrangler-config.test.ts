@@ -5,7 +5,7 @@ import { afterEach, describe, it, expect, vi } from "vitest";
 import { removeServiceBinding } from "../src/lib/wrangler-config";
 
 const roots: string[] = [];
-const ports = { web: 3000, emailWorker: 8788, wsDo: 8789, queueWorker: 8790 };
+const ports = { web: 3000, api: 8791, emailWorker: 8788, wsDo: 8789, queueWorker: 8790 };
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
   vi.doUnmock("../src/lib/constants.js");
@@ -14,7 +14,7 @@ afterEach(() => {
 async function patch(content: string) {
   const root = mkdtempSync(join(tmpdir(), "alook-app-wrangler-"));
   roots.push(root);
-  for (const service of ["web", "email-worker", "ws-do", "queue-worker"]) {
+  for (const service of ["web", "api", "email-worker", "ws-do", "queue-worker"]) {
     mkdirSync(join(root, service), { recursive: true });
     writeFileSync(join(root, service, "wrangler.toml"), content);
   }
@@ -22,7 +22,7 @@ async function patch(content: string) {
   vi.doMock("../src/lib/constants.js", () => ({ SELF_HOSTED_DIR: root }));
   const { patchWranglerConfigs } = await import("../src/lib/wrangler-config.js");
   patchWranglerConfigs(ports);
-  return Object.fromEntries(["web", "email-worker", "ws-do", "queue-worker"].map(service => [service, readFileSync(join(root, service, "wrangler.toml"), "utf8")]));
+  return Object.fromEntries(["web", "api", "email-worker", "ws-do", "queue-worker"].map(service => [service, readFileSync(join(root, service, "wrangler.toml"), "utf8")]));
 }
 
 describe("real self-hosted config file patching", () => {

@@ -1,6 +1,6 @@
 import { DISCORD_INVITE_URL } from "./discord-invite";
-import { BRAND_SLOGAN } from "@/lib/brand-copy";
-import type { BlogDiscoveryManifestV1, BlogDiscoveryPostV1 } from "@/lib/blog-discovery-manifest";
+import { BRAND_SLOGAN } from "./brand-copy";
+import type { BlogDiscoveryManifestV1, BlogDiscoveryPostV1 } from "./blog-discovery-manifest";
 import { AGENT_RUNTIME_PAGES } from "./agents";
 import { COMPARE_PAGES } from "./compare";
 import { stepGuides } from "./step-guides";

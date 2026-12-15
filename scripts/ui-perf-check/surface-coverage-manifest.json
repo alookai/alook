@@ -163,6 +163,6 @@
     "route-module:onboarding-preview": "Pre-existing onboarding preview redirect route",
     "route-module:public-invite": "Pre-existing public invite route",
     "route-module:server-settings-redirect": "Pre-existing server settings redirect route",
-    "route-page:src/web/src/app/(public-community)/c/invite/[token]/page.tsx": "Pre-existing public invite page entry"
+    "route-page:src/web/src/app/(public-community)/c/invite-shell/page.tsx": "Pre-existing public invite page entry"
   }
 }

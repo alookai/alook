@@ -319,7 +319,7 @@ export const test = base.extend<{ caseActors: CaseExitOwner["allocate"]; caseRes
         const state = readLifecycleState(SERVICE_STATE_PATH)
         if (state?.status !== "healthy" || state.services.length === 0) throw new Error("Case actors require this run's managed test database; the current stack is not owned")
         const historyLifecycle = readFileSync(SERVICE_STATE_PATH, "utf8")
-        const historyConfigSHA256 = createHash("sha256").update(readFileSync(resolve(REPO_ROOT, "src/web/wrangler.toml"))).digest("hex")
+        const historyConfigSHA256 = createHash("sha256").update(readFileSync(resolve(REPO_ROOT, "src/api/wrangler.toml"))).digest("hex")
         if (roles.length === 0 || new Set(roles).size !== roles.length || roles.some((key) => !USER_KEYS.includes(key))) throw new Error("Case actors require a nonempty unique role list")
         mkdirSync(directory, { recursive: true, mode: 0o700 })
         const useUiSignIn = testInfo.file.endsWith("01-auth.spec.ts")

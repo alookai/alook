@@ -1,12 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-
-const mocks = vi.hoisted(() => ({ getCloudflareContext: vi.fn() }));
-
-vi.mock("@opennextjs/cloudflare", () => ({
-	getCloudflareContext: mocks.getCloudflareContext,
-}));
-
-import { getBlogDiscoveryManifest, requestBlogDiscoveryManifest } from "./blog-worker-client";
+import { requestBlogDiscoveryManifest } from "./blog-worker-client";
 
 const manifest = {
 	version: 1 as const,
@@ -19,8 +12,8 @@ const manifest = {
 	}],
 };
 
-describe("Blog discovery RPC client", () => {
-	it("calls the binding once and validates the response", async () => {
+describe("blog discovery RPC client", () => {
+	it("returns a validated manifest from BLOG_WORKER RPC", async () => {
 		const getDiscoveryManifest = vi.fn().mockResolvedValue(manifest);
 		await expect(requestBlogDiscoveryManifest({
 			worker: { getDiscoveryManifest },
@@ -29,31 +22,26 @@ describe("Blog discovery RPC client", () => {
 		expect(getDiscoveryManifest).toHaveBeenCalledOnce();
 	});
 
-	it("fails closed when the required binding is unavailable", async () => {
-		await expect(requestBlogDiscoveryManifest({ required: true }))
-			.rejects.toThrow("binding is unavailable");
-	});
-
-	it("returns main-only mode when the binding is explicitly optional", async () => {
+	it("returns null when BLOG_WORKER is absent and discovery is optional", async () => {
 		await expect(requestBlogDiscoveryManifest({ required: false })).resolves.toBeNull();
 	});
 
-	it("times out a stalled RPC", async () => {
-		await expect(requestBlogDiscoveryManifest({
-			worker: { getDiscoveryManifest: () => new Promise(() => undefined) },
-			required: true,
-			timeoutMs: 1,
-		})).rejects.toThrow("timed out");
+	it("throws when BLOG_WORKER is absent and discovery is required", async () => {
+		await expect(requestBlogDiscoveryManifest({ required: true })).rejects.toThrow("BLOG_WORKER");
 	});
 
-	it("reads the binding and required mode from the Cloudflare context", async () => {
-		const getDiscoveryManifest = vi.fn().mockResolvedValue(manifest);
-		mocks.getCloudflareContext.mockResolvedValue({
-			env: { BLOG_WORKER: { getDiscoveryManifest }, BLOG_DISCOVERY_REQUIRED: "true" },
-		});
+	it("rejects malformed RPC payloads instead of returning partial discovery", async () => {
+		await expect(requestBlogDiscoveryManifest({
+			worker: { getDiscoveryManifest: async () => ({ version: 2, posts: [] }) },
+			required: true,
+		})).rejects.toThrow();
+	});
 
-		await expect(getBlogDiscoveryManifest()).resolves.toEqual(manifest);
-		expect(mocks.getCloudflareContext).toHaveBeenCalledWith({ async: true });
-		expect(getDiscoveryManifest).toHaveBeenCalledOnce();
+	it("times out hung Blog discovery RPC calls", async () => {
+		await expect(requestBlogDiscoveryManifest({
+			worker: { getDiscoveryManifest: () => new Promise(() => {}) },
+			required: true,
+			timeoutMs: 10,
+		})).rejects.toThrow("timed out");
 	});
 });

@@ -19,7 +19,6 @@ function createMockCommunityNextDir(args: {
   const dir = mkdtempSync(join(tmpdir(), "community-budget-"))
   tempDirs.push(dir)
   mkdirSync(join(dir, "server/app/c/me"), { recursive: true })
-  mkdirSync(join(dir, "server/app/c/[...path]"), { recursive: true })
   mkdirSync(join(dir, "static/chunks"), { recursive: true })
 
   const html = args.html ?? `<!doctype html><html><head>
@@ -49,7 +48,6 @@ function createMockCommunityNextDir(args: {
     .join(",")
   const manifestBody = `globalThis.__RSC_MANIFEST={"/c/page":{clientModules:{a:{chunks:[${manifestList}]}}}};`
   writeFileSync(join(dir, "server/app/c/page_client-reference-manifest.js"), manifestBody, "utf8")
-  writeFileSync(join(dir, "server/app/c/[...path]/page_client-reference-manifest.js"), manifestBody, "utf8")
 
   return dir
 }
@@ -68,7 +66,7 @@ describe("verify-community-budget", () => {
     expect(metrics.routes).toHaveLength(4)
     expect(metrics.routes[0].jsChunkCount).toBe(1)
     expect(metrics.routes[0].cssFileCount).toBe(1)
-    expect(metrics.clientManifests).toHaveLength(2)
+    expect(metrics.clientManifests).toHaveLength(1)
     expect(() => assertCommunityBuildBudget(metrics)).not.toThrow()
   })
 
@@ -122,12 +120,10 @@ describe("verify-community-budget", () => {
       globalThis.__RSC_MANIFEST = { "/c/page": { clientModules: { a: { chunks: s } } } };
     })();`
     writeFileSync(join(nextDir, "server/app/c/page_client-reference-manifest.js"), dedupManifest, "utf8")
-    writeFileSync(join(nextDir, "server/app/c/[...path]/page_client-reference-manifest.js"), dedupManifest, "utf8")
 
     const metrics = measureCommunityBuildOutput(nextDir)
-    expect(metrics.clientManifests).toHaveLength(2)
+    expect(metrics.clientManifests).toHaveLength(1)
     expect(metrics.clientManifests[0].jsChunkCount).toBe(2)
-    expect(metrics.clientManifests[1].jsChunkCount).toBe(2)
 
     writeFileSync(
       join(nextDir, "server/app/c/page_client-reference-manifest.js"),

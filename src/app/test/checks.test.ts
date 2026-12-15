@@ -75,6 +75,7 @@ describe("checks", () => {
 
       await expect(checkPorts({
         web: 3000,
+        api: 8791,
         emailWorker: 8787,
         wsDo: 8789,
         queueWorker: 8790,
@@ -82,6 +83,7 @@ describe("checks", () => {
 
       expect(mocks.createConnection.mock.calls.map(([options]) => options)).toEqual([
         { port: 3000, host: "127.0.0.1" },
+        { port: 8791, host: "127.0.0.1" },
         { port: 8787, host: "127.0.0.1" },
         { port: 8789, host: "127.0.0.1" },
         { port: 8790, host: "127.0.0.1" },

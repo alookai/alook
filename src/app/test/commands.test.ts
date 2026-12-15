@@ -77,12 +77,13 @@ describe("start command", () => {
 
     await startCommand().parseAsync([
       "--port-web", "15210",
+      "--port-api", "15214",
       "--port-email", "15211",
       "--port-ws", "15212",
       "--port-wake", "15213",
     ], { from: "user" });
 
-    const ports = { web: 15210, emailWorker: 15211, wsDo: 15212, queueWorker: 15213 };
+    const ports = { web: 15210, api: 15214, emailWorker: 15211, wsDo: 15212, queueWorker: 15213 };
     expect(mocks.checkPorts).toHaveBeenCalledWith(ports);
     expect(mocks.startServices).toHaveBeenCalledWith(ports, { foreground: false });
     expect(mocks.waitForServer).toHaveBeenCalledWith("http://localhost:15210");

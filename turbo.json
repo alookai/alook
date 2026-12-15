@@ -88,7 +88,6 @@
         "migrations/**",
         "custom-worker.ts",
         "next.config.ts",
-        "open-next.config.ts",
         "postcss.config.mjs",
         "wrangler*.toml",
         "readme-capture/**",
@@ -96,7 +95,7 @@
         "$TURBO_ROOT$/vitest.shared.mts",
         "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -107,9 +106,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ]
     },
     "@alook/web#lint": {
@@ -130,7 +127,6 @@
         "migrations/**",
         "custom-worker.ts",
         "next.config.ts",
-        "open-next.config.ts",
         "postcss.config.mjs",
         "wrangler*.toml",
         "readme-capture/**",
@@ -139,7 +135,7 @@
         "$TURBO_ROOT$/vitest.config.mts",
         "$TURBO_ROOT$/scripts/ci/fixtures/web-view-effect-ratchet.json",
         "cloudflare-env.d.ts",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -150,9 +146,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ]
     },
     "@alook/web#test": {
@@ -171,7 +165,6 @@
         "migrations/**",
         "custom-worker.ts",
         "next.config.ts",
-        "open-next.config.ts",
         "postcss.config.mjs",
         "wrangler*.toml",
         "readme-capture/**",
@@ -183,7 +176,7 @@
         "$TURBO_ROOT$/README.md",
         "$TURBO_ROOT$/src/desktop/src-tauri/{tauri.conf.json,Cargo.toml}",
         "cloudflare-env.d.ts",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -194,9 +187,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ],
       "outputs": []
     },
@@ -234,7 +225,7 @@
         "src/contexts/**",
         "src/*.d.ts",
         "src/app/favicon.ico",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -245,9 +236,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ]
     },
     "@alook/web#lint:blog": {
@@ -286,7 +275,7 @@
         "src/contexts/**",
         "src/*.d.ts",
         "src/app/favicon.ico",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -297,9 +286,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ]
     },
     "@alook/web#test:blog": {
@@ -336,7 +323,7 @@
         "src/contexts/**",
         "src/*.d.ts",
         "src/app/favicon.ico",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -347,9 +334,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ],
       "outputs": []
     },
@@ -365,7 +350,7 @@
         "$TURBO_ROOT$/vitest.shared.mts",
         "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -376,9 +361,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ]
     },
     "@alook/web#lint:auth": {
@@ -394,7 +377,7 @@
         "$TURBO_ROOT$/vitest.shared.mts",
         "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -405,9 +388,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ]
     },
     "@alook/web#test:auth": {
@@ -423,7 +404,7 @@
         "$TURBO_ROOT$/vitest.config.mts",
         "public/alook.svg",
         "cloudflare-env.d.ts",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -434,9 +415,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ],
       "outputs": []
     },
@@ -456,7 +435,6 @@
         "migrations/**",
         "custom-worker.ts",
         "next.config.ts",
-        "open-next.config.ts",
         "postcss.config.mjs",
         "wrangler*.toml",
         "readme-capture/**",
@@ -464,7 +442,7 @@
         "$TURBO_ROOT$/vitest.shared.mts",
         "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -475,9 +453,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ],
       "outputs": [],
       "cache": false
@@ -494,7 +470,7 @@
         "$TURBO_ROOT$/vitest.shared.mts",
         "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -505,9 +481,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ],
       "outputs": [],
       "cache": false
@@ -528,18 +502,17 @@
         "migrations/**",
         "custom-worker.ts",
         "next.config.ts",
-        "open-next.config.ts",
         "postcss.config.mjs",
         "wrangler*.toml",
         "readme-capture/**",
-      "!readme-capture/public/**",
+        "!readme-capture/public/**",
         "app-store-capture/**",
         "$TURBO_ROOT$/src/daemon/package.json",
         "cloudflare-env.d.ts",
         "$TURBO_ROOT$/scripts/ci/runners/run-turbo.mjs",
         "$TURBO_ROOT$/scripts/ci/runners/repository-git.mjs",
         ".dev.vars*",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -551,16 +524,14 @@
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
         "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "!next-env.d.ts",
-        "open-next-handler.d.ts"
+        "!next-env.d.ts"
       ],
       "outputs": [
         ".next/**",
         "!.next/cache/**",
         "public/sw.js",
         "public/community-shell/**",
-        ".open-next/**",
+        "out/**",
         "next-env.d.ts"
       ],
       "env": [
@@ -614,7 +585,7 @@
         ".dev.vars*",
         "blog/.dev.vars*",
         "src/app/favicon.ico",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -626,9 +597,7 @@
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
         "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
         "!blog/next-env.d.ts",
-        "open-next-handler.d.ts",
         "!blog/public/blog/_generated/**"
       ],
       "outputs": [
@@ -671,7 +640,7 @@
         "$TURBO_ROOT$/scripts/ci/runners/run-turbo.mjs",
         "$TURBO_ROOT$/scripts/ci/runners/repository-git.mjs",
         "auth/.dev.vars*",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -682,9 +651,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ],
       "outputs": [
         "auth/dist/**"
@@ -806,7 +773,7 @@
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/.github/workflows/**",
         "cloudflare-env.d.ts",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -817,9 +784,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ],
       "outputs": []
     },
@@ -837,7 +802,7 @@
         "$TURBO_ROOT$/README.md",
         "$TURBO_ROOT$/src/desktop/src-tauri/{tauri.conf.json,Cargo.toml}",
         "cloudflare-env.d.ts",
-        "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
+        "!**/{node_modules,.next,out,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
         "!public/sw.js",
         "!public/sw.js.map",
@@ -848,9 +813,7 @@
         "!blog/public/apple-touch-icon.png",
         "!blog/public/favicon.ico",
         "!blog/public/icon-192.png",
-        "!blog/public/fonts/dm-sans-600.ttf",
-        "open-next-worker.d.ts",
-        "open-next-handler.d.ts"
+        "!blog/public/fonts/dm-sans-600.ttf"
       ],
       "outputs": []
     },

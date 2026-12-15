@@ -96,9 +96,10 @@ function assertIngressAbsent(paths: string[]): void {
 
 export function verifyZoneOutput(webRoot: string): void {
   const mainNext = join(webRoot, ".next")
+  const mainOut = join(webRoot, "out")
   const blogNext = join(webRoot, "blog/.next")
   const blogOpenNext = join(webRoot, "blog/.open-next")
-  for (const path of [mainNext, blogNext, blogOpenNext]) {
+  for (const path of [mainNext, mainOut, blogNext, blogOpenNext]) {
     assert(existsSync(path), `Required build output is missing: ${path}`)
   }
 
@@ -119,6 +120,14 @@ export function verifyZoneOutput(webRoot: string): void {
 
   assert(!existsSync(join(webRoot, "public/blog")), "Main public tree still contains Blog assets")
   assert(!existsSync(join(mainNext, "server/app/blog")), "Main server bundle still contains Blog")
+  assert(!existsSync(join(mainOut, "blog")), "Main static export still contains Blog")
+  assert(!existsSync(join(mainOut, "sitemap.xml")), "Main static export must not emit static sitemap.xml")
+  assert(!existsSync(join(mainOut, "llms.txt")), "Main static export must not emit static llms.txt")
+  assert(existsSync(join(mainOut, "index.html")), "Main static export is missing index.html")
+  assert(existsSync(join(mainOut, "c.html")), "Main static export is missing c.html")
+  assert(existsSync(join(mainOut, "c/invite-shell.html")), "Main static export is missing c/invite-shell.html")
+  assert(existsSync(join(mainOut, "sw.js")), "Main static export is missing sw.js")
+  assert(existsSync(join(mainOut, "community-shell")), "Main static export is missing community-shell")
   assert(existsSync(join(blogOpenNext, "assets/_next/static")), "Blog static chunks are missing")
   assert(existsSync(join(blogOpenNext, "assets/blog-static/_next/static")), "Blog prefixed static chunks are missing")
   assert(existsSync(join(blogOpenNext, "assets/blog")), "Blog post assets are missing")
@@ -127,9 +136,9 @@ export function verifyZoneOutput(webRoot: string): void {
   }
 
   assertIngressAbsent([
-    join(webRoot, ".open-next/worker.js"),
+    join(webRoot, "custom-worker.ts"),
     join(webRoot, "blog/.open-next/worker.js"),
-    resolve(webRoot, "../app/bundled/web/.open-next/worker.js"),
+    resolve(webRoot, "../app/bundled/web/custom-worker.ts"),
   ])
 }
 

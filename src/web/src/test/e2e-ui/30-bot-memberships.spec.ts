@@ -99,7 +99,7 @@ test.describe("bot memberships", () => {
   function membershipRows(serverId: string, botIds: string[]) {
     const quote = (value: string) => `'${value.replaceAll("'", "''")}'`
     const sql = `SELECT m.user_id AS userId, m.channel_id AS channelId, m.relation FROM community_channel_member m JOIN community_channel c ON c.id=m.channel_id WHERE c.server_id=${quote(serverId)} AND m.user_id IN (${botIds.map(quote).join(",")}) ORDER BY m.user_id,m.channel_id,m.relation`
-    const result = spawnSync("pnpm", ["exec","wrangler","d1","execute","alook-app","--local","--persist-to",STATE_DIR,"--json","--command",sql],{cwd:`${REPO_ROOT}/src/web`,encoding:"utf8",maxBuffer:4*1024*1024})
+    const result = spawnSync("pnpm", ["exec","wrangler","d1","execute","alook-app","--local","--persist-to",STATE_DIR,"--json","--command",sql],{cwd:`${REPO_ROOT}/src/api`,encoding:"utf8",maxBuffer:4*1024*1024})
     expect(result.status).toBe(0)
     return (JSON.parse(result.stdout) as Array<{results:Array<{userId:string;channelId:string;relation:string}>}>)[0]!.results
   }

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+export const dynamic = "force-static";
+
 // Replace TEAM_ID with your Apple Developer Team ID after enrollment
 const APPLE_APP_SITE_ASSOCIATION = {
   applinks: {

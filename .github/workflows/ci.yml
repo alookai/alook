@@ -1315,7 +1315,7 @@ jobs:
           test -n "$apk_path"
 
   ui-e2e-build:
-    name: Web and Blog OpenNext artifacts
+    name: Web static export and Blog OpenNext artifacts
     needs: scope
     outputs:
       artifact_name: ${{ steps.artifact_identity.outputs.artifact_name }}
@@ -1405,8 +1405,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci/d1-migrated-state
-          key: d1-migrated-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/web/migrations/**', 'src/web/wrangler.toml', 'package.json', 'pnpm-lock.yaml') }}
-      - name: Build selected OpenNext workers and pre-seed E2E auth
+          key: d1-migrated-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/web/migrations/**', 'src/api/wrangler.toml', 'package.json', 'pnpm-lock.yaml') }}
+      - name: Build selected web/blog artifacts and pre-seed E2E auth
         env:
           ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}
           BETTER_AUTH_SECRET: ci-e2e-ui-secret

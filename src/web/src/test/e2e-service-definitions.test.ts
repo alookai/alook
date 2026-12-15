@@ -129,13 +129,12 @@ describe("UI E2E service definitions", () => {
         { path: "src/web/blog/wrangler.toml", body: 'name = "alook-blog"\n' },
         { path: "src/web/custom-worker.ts", body: "export default {}\n" },
         { path: "src/web/blog/custom-worker.ts", body: "export default {}\n" },
-        { path: "src/web/.open-next/worker.js", body: "export default {}\n" },
         { path: "src/web/blog/.open-next/worker.js", body: "export default {}\n" },
-        { path: "src/web/public/sw.js", body: swBody },
-        { path: "src/web/.open-next/assets/sw.js", body: swBody },
+        { path: "src/web/out/index.html", body: "<!doctype html>\n" },
+        { path: "src/web/out/sw.js", body: swBody },
         ...(["_buildManifest.js", "_clientMiddlewareManifest.js", "_ssgManifest.js"] as const).flatMap((helper) => [
           {
-            path: `src/web/.open-next/assets/_next/static/${buildId}/${helper}`,
+            path: `src/web/out/_next/static/${buildId}/${helper}`,
             body: `// main ${helper}`,
             url: `/_next/static/${buildId}/${helper}`,
             zone: "main" as const,

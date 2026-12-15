@@ -9,8 +9,6 @@
     "src/app/**/not-found.tsx",
     "src/app/globals.css",
     "src/test-runtime/open-next-node-stub.ts",
-    "test-runtime/open-next-worker-stub.ts",
-    "open-next.config.ts",
     "blog/src/app/**/page.tsx",
     "blog/src/app/**/layout.tsx",
     "blog/src/app/**/route.ts",
@@ -60,7 +58,6 @@
     "src/components/ui/**"
   ],
   "paths": {
-    "#open-next-worker": ["./open-next-worker.d.ts"],
     "#blog-open-next-worker": ["./blog/open-next-worker.d.ts"]
   },
   "vitest": {

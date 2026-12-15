@@ -1,0 +1,4 @@
+/templates /usecases 301
+/templates/* /usecases 301
+/pricing-concept /pricing 301
+/onboarding-preview /c/me/machines?onboarding-preview=1 302

@@ -4,12 +4,13 @@ import { SELF_HOSTED_DIR } from "./constants.js";
 import { wranglerProcess } from "./wrangler.js";
 
 export function runMigrations(): void {
-  const webDir = join(SELF_HOSTED_DIR, "web");
+  const apiDir = join(SELF_HOSTED_DIR, "api");
+  const persistTo = join(SELF_HOSTED_DIR, "web", ".wrangler", "state");
   console.log("Running database migrations...");
   try {
-    const wrangler = wranglerProcess(["d1", "migrations", "apply", "alook-app", "--local"]);
+    const wrangler = wranglerProcess(["d1", "migrations", "apply", "alook-app", "--local", "--persist-to", persistTo]);
     const output = execFileSync(wrangler.command, wrangler.args, {
-      cwd: webDir,
+      cwd: apiDir,
       stdio: ["pipe", "pipe", "pipe"],
       maxBuffer: 32 * 1024 * 1024,
     });

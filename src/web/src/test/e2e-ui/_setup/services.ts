@@ -124,7 +124,7 @@ export interface ServiceDefinition {
 }
 
 export const E2E_PREBUILT_ENTRYPOINTS = [
-  "src/web/.open-next/worker.js",
+  "src/web/out/index.html",
   "src/web/blog/.open-next/worker.js",
 ] as const
 

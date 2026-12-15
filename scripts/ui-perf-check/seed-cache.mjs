@@ -10,7 +10,7 @@ const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
 const SEED_INPUT_FILES = [
   'src/shared/src/business-schema-version.ts',
-  'src/web/wrangler.toml',
+  'src/api/wrangler.toml',
   'scripts/ci/runners/write-ui-fixture-env.mjs',
   'scripts/ui-perf-check/probes/dataset-seeder.mjs',
   'scripts/ui-perf-check/probes/work-threads-probe.mjs',

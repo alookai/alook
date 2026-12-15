@@ -112,15 +112,16 @@ export async function startServices(ports: DevPortProfile, opts: StartOptions = 
 
   const persistTo = ["--persist-to", join(SELF_HOSTED_DIR, "web", ".wrangler", "state")];
   const processes = SELF_HOSTED_SERVICES.map((service) => {
+    const extraApiFlags = service.key === "api" ? ["--infer-origin-from-routes=false"] : [];
     if (isDevMode) {
       const args = service.key === "web"
         ? ["next", "dev", "--port", String(ports.web)]
-        : ["wrangler", "dev", "--local", "--port", String(ports[service.key]), ...persistTo];
+        : ["wrangler", "dev", "--local", "--port", String(ports[service.key]), ...extraApiFlags, ...persistTo];
       return { service, command: "npx", args, cwd: join(process.env.ALOOK_PROJECT_ROOT!, "src", service.directory) };
     }
     return {
       service,
-      ...wranglerProcess(["dev", "--local", "--port", String(ports[service.key]), ...persistTo]),
+      ...wranglerProcess(["dev", "--local", "--port", String(ports[service.key]), ...extraApiFlags, ...persistTo]),
       cwd: join(SELF_HOSTED_DIR, service.directory),
     };
   });

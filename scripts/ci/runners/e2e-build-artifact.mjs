@@ -22,15 +22,18 @@ export const BUILD_ARTIFACT_VERSION = 2
 export const BUILD_ARCHIVE_NAME = "ui-e2e-build.tar.zst"
 export const BUILD_MANIFEST_NAME = "ui-e2e-build-manifest.json"
 export const BUILD_OUTPUT_ROOTS = [
-  "src/web/.open-next",
+  "src/web/out",
   "src/web/blog/.open-next",
 ]
-export const BUILD_ENTRYPOINTS = BUILD_OUTPUT_ROOTS.map((root) => `${root}/worker.js`)
+export const BUILD_ENTRYPOINTS = [
+  "src/web/out/index.html",
+  "src/web/blog/.open-next/worker.js",
+]
 
 export function buildOutputRoots(zones = ["web", "blog"]) {
   if (!Array.isArray(zones) || !zones.length || new Set(zones).size !== zones.length
     || zones.some(zone => !["web", "blog"].includes(zone))) throw new Error("invalid build zones")
-  return ["web", "blog"].filter(zone => zones.includes(zone)).map(zone => zone === "web" ? "src/web/.open-next" : "src/web/blog/.open-next")
+  return ["web", "blog"].filter(zone => zones.includes(zone)).map(zone => zone === "web" ? "src/web/out" : "src/web/blog/.open-next")
 }
 
 function nativeBuildHashes(root, outputRoots, nodeVersion) {
@@ -105,9 +108,13 @@ function assertRegularFile(path, label) {
   }
 }
 
+export function entrypointForRoot(root) {
+  return root === "src/web/out" ? "src/web/out/index.html" : `${root}/worker.js`
+}
+
 export function assertBuildOutputs(root, roots = BUILD_OUTPUT_ROOTS) {
-  for (const entrypoint of roots.map(path => `${path}/worker.js`)) {
-    assertRegularFile(resolve(root, entrypoint), "OpenNext worker entrypoint")
+  for (const entrypoint of roots.map(entrypointForRoot)) {
+    assertRegularFile(resolve(root, entrypoint), "build entrypoint")
   }
 }
 
@@ -171,9 +178,9 @@ function validateMemberList(rawListing, roots = BUILD_OUTPUT_ROOTS) {
       throw new Error(`build archive contains an unexpected member: ${member}`)
     }
   }
-  for (const entrypoint of roots.map(path => `${path}/worker.js`)) {
+  for (const entrypoint of roots.map(entrypointForRoot)) {
     if (!members.includes(entrypoint)) {
-      throw new Error(`build archive is missing OpenNext worker entrypoint: ${entrypoint}`)
+      throw new Error(`build archive is missing build entrypoint: ${entrypoint}`)
     }
   }
   return members

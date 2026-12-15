@@ -31,6 +31,7 @@ export default defineConfig({
       "src/email-worker/vitest.runtime.config.mts",
       "src/queue-worker/vitest.runtime.config.mts",
       "src/web/vitest.runtime.config.mts",
+      "src/web/vitest.db-runtime.config.mts",
       "src/api/vitest.runtime.config.mts",
     ],
     coverage: {

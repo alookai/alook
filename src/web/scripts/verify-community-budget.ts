@@ -106,7 +106,6 @@ const COMMUNITY_PRERENDERED_ROUTES: readonly { route: string; htmlRel: string }[
 
 const COMMUNITY_CLIENT_MANIFESTS: readonly string[] = [
   "server/app/c/page_client-reference-manifest.js",
-  "server/app/c/[...path]/page_client-reference-manifest.js",
 ]
 
 function readAttr(tag: string, name: string): string | null {

@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
+import type { WebDbRuntimeEnv } from "./runtime-env"
 import { env } from "cloudflare:workers"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { queries, createDb } from "@alook/shared/db"
@@ -6,7 +7,7 @@ import { handleAttachmentUpload } from "@alook/api/services"
 import { collectAttachmentObjects } from "../scripts/attachment-maintenance"
 import { structuredJpegFixture } from "../src/test/fixtures/media"
 
-const bindings = env as unknown as CloudflareEnv
+const bindings = env as unknown as WebDbRuntimeEnv
 let uploader: string
 const files: string[] = []
 const keys = new Set<string>()
