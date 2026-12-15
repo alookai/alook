@@ -71,8 +71,10 @@ describe("syncWorkspaceGuides", () => {
   });
 
   it("includes active everyday memory curation and retains commit reset workflow in alook-memory.md", () => {
-    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("do not wait for a reset");
-    expect(ALOOK_MEMORY_GUIDE_CONTENT).toMatch(/add durable facts.*update, merge, or delete/i);
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("in the same turn — never wait for a reset or reminder");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("before ending the turn or clearing a mark");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toMatch(/update or replace obsolete or duplicate entries instead of appending/i);
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("one-off task status");
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("## Reset yourself (commit)");
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("$ALOOK_CLI commit");
   });
