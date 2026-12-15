@@ -79,6 +79,50 @@ describe("AgentsMdGeneratorPage v2", () => {
     expect((parsed["@graph"][1] as { itemListElement: unknown[] }).itemListElement).toHaveLength(2)
   })
 
+  it("keeps top switcher clean, applies templates from the config dropdown, and resets cleanly", async () => {
+    render(<AgentsMdGeneratorPage />)
+
+    // Floating starter preset buttons are no longer in the top mode switcher row
+    expect(screen.queryByRole("button", { name: "Next.js + Claude & Codex" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Python API Solo" })).toBeNull()
+
+    fireEvent.click(screen.getByTestId("generator-templates-trigger"))
+    const rustItem = await screen.findByRole("menuitem", { name: /Rust Workspace \/ CLI/i })
+    expect(screen.getAllByRole("menuitem")).toHaveLength(8)
+    fireEvent.click(rustItem)
+
+    expect(screen.getByTestId("active-template-badge")).toHaveTextContent("Rust Workspace / CLI")
+    expect(screen.getByTestId("agents-md-preview").textContent).toContain("# AGENTS.md — sync-engine")
+    expect(screen.getByTestId("agents-md-preview").textContent).toContain("cargo test --workspace")
+
+    fireEvent.click(screen.getByRole("button", { name: /Reset/i }))
+    expect(screen.queryByTestId("active-template-badge")).toBeNull()
+    expect(screen.getByTestId("agents-md-preview").textContent).toContain("# AGENTS.md — my-nextjs-app")
+  })
+
+  it("clicks an inline Try repo example and imports its manifest client-side", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL) => {
+        const url = String(input)
+        if (url === "https://api.github.com/repos/fastapi/fastapi") {
+          return new Response(JSON.stringify({ full_name: "fastapi/fastapi" }), { status: 200 })
+        }
+        if (url.endsWith("/contents/pyproject.toml")) {
+          return new Response('[project]\nname = "fastapi"\ndependencies = ["pydantic>=2"]\n[tool.pytest.ini_options]\n', { status: 200 })
+        }
+        return new Response("Not Found", { status: 404 })
+      }),
+    )
+
+    render(<AgentsMdGeneratorPage />)
+    fireEvent.click(screen.getByRole("button", { name: "fastapi/fastapi" }))
+
+    expect((screen.getByLabelText("Public GitHub repo") as HTMLInputElement).value).toBe("fastapi/fastapi")
+    await waitFor(() => expect(screen.getByTestId("repo-import-summary")).toHaveTextContent("fastapi/fastapi"))
+    expect(screen.getByTestId("agents-md-preview").textContent).toContain("# AGENTS.md — fastapi")
+  })
+
   it("imports a pasted local manifest and updates commands and summary badge", () => {
     render(<AgentsMdGeneratorPage />)
 
@@ -101,16 +145,24 @@ describe("AgentsMdGeneratorPage v2", () => {
     expect(screen.getByTestId("agents-md-preview").textContent).toContain("`migrations/`")
   })
 
-  it("switches to Audit Existing tab and scores risky vs clean samples", () => {
+  it("switches to Audit Existing tab and loads samples from the expandable dropdown", async () => {
     render(<AgentsMdGeneratorPage />)
     expect(screen.getByText("Runs in your browser — local manifests never leave your machine.")).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole("tab", { name: "Audit Existing" }))
-    expect(screen.getByRole("button", { name: "Try risky sample" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Try risky sample" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Try clean sample" })).toBeNull()
     expect(Number(screen.getByTestId("audit-score").textContent)).toBeLessThan(50)
     expect(screen.getByTestId("audit-diagnostics").textContent).toContain("Secret & PII leak check")
 
-    fireEvent.click(screen.getByRole("button", { name: "Try clean sample" }))
+    fireEvent.click(screen.getByTestId("audit-examples-trigger"))
+    const bloatedItem = await screen.findByRole("menuitem", { name: /Bloated 180-line manual/i })
+    expect(screen.getAllByRole("menuitem")).toHaveLength(5)
+    fireEvent.click(bloatedItem)
+    expect(screen.getByTestId("audit-grade")).toHaveTextContent("Grade C")
+
+    fireEvent.click(screen.getByTestId("audit-examples-trigger"))
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Multi-agent gold standard/i }))
     expect(screen.getByTestId("audit-score")).toHaveTextContent("100")
     expect(screen.getByTestId("audit-grade")).toHaveTextContent("Grade A")
   })

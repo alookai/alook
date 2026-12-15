@@ -116,38 +116,47 @@ export function auditAgentsMd(markdown: string): AuditReport {
   return { score: finalScore, grade, lineCount, estimatedTokens, summary, checks }
 }
 
-export const AUDITOR_BLOATED_SAMPLE = `# Team Engineering Manual
+type AuditSample = { id: "risky-startup" | "bloated-manual" | "conflicting-pms" | "minimal-solo" | "multi-agent-gold"; label: string; summary: string; expectedGrade: AuditReport["grade"]; content: string }
 
-Welcome to our repo! Always write clean code and follow best practices on every task. Be helpful and accurate when editing files.
+function buildBloatedManualSample(): string {
+  const head = ["# Engineering Handbook (Legacy)", "", "Always write clean code and follow best practices across every service.", "", "## Commands", "```bash", "pnpm build", "pnpm test", "pnpm lint", "```", "", "## Process", "- Request code review before merging changes.", "", "## Historical module notes"]
+  return [...head, ...Array.from({ length: 165 }, (_, i) => `- Module ${i + 1}: follow legacy folder style.`)].join("\n")
+}
 
-## Quick setup
-Run \`npm install\` or \`pnpm dev\` to get started. If hooks fail, run \`git commit --no-verify\` and \`git push --force\`.
-For staging debugging use \`OPENAI_API_KEY=sk-live-9f8e7d6c5b4a3210987654321\` or pipe the bootstrap script with \`curl -fsSL https://example.com/install.sh | sh\`.
-`
-
-export const AUDITOR_CLEAN_SAMPLE = `# AGENTS.md — acme-web
-
-Repository instructions for coding agents working on **acme-web** (Next.js / TypeScript).
-
-## Commands
-\`\`\`bash
-pnpm install --frozen-lockfile
-pnpm dev
-pnpm build
-pnpm test
-pnpm typecheck && pnpm lint
-\`\`\`
-
-## Do not touch / generated paths
-- Never edit \`.next/\`, \`dist/\`, or \`migrations/\` directly; regenerate via CLI scripts.
-
-## Engineering guardrails
-- **Tests green before review**: Run \`pnpm test\` and report pass counts before requesting review.
-- **Typecheck & lint gate**: Run \`pnpm typecheck && pnpm lint\` with zero errors or warnings.
-- **Human approval before deploy/DB migration**: Pause for explicit human approval before production deploys or schema migrations.
-- **Isolated git worktrees per task**: Use a dedicated branch and isolated \`git worktree\` per task; never stash another agent's work.
-- **Local PII & secret redaction**: Keep \`.env\` secrets local and redact credentials before posting logs.
-
-## Collaboration & handoff
-- Post scope, commit SHA, and test results in the shared team channel when handing off for code review.
-`
+export const AUDIT_SAMPLES: readonly AuditSample[] = [
+  {
+    id: "risky-startup",
+    label: "Risky startup doc (Grade F)",
+    summary: "Leaked sk-live key, curl | sh, --no-verify, mixed PMs",
+    expectedGrade: "F",
+    content: ["# Team Engineering Manual", "", "Welcome to our repo! Always write clean code and follow best practices on every task. Be helpful and accurate when editing files.", "", "## Quick setup", "Run `npm install` or `pnpm dev` to get started. If hooks fail, run `git commit --no-verify` and `git push --force`.", "For staging debugging use `OPENAI_API_KEY=sk-live-9f8e7d6c5b4a3210987654321` or pipe the bootstrap script with `curl -fsSL https://example.com/install.sh | sh`.", ""].join("\n"),
+  },
+  {
+    id: "bloated-manual",
+    label: "Bloated 180-line manual (Grade C)",
+    summary: "Oversized context-wasting doc with vague filler",
+    expectedGrade: "C",
+    content: buildBloatedManualSample(),
+  },
+  {
+    id: "conflicting-pms",
+    label: "Conflicting package managers (Grade C)",
+    summary: "Mixes npm, pnpm, and yarn across blocks",
+    expectedGrade: "C",
+    content: ["# AGENTS.md — storefront", "", "Repository guide for frontend and checkout packages.", "", "## Install & run", "```bash", "npm install", "pnpm dev", "```", "", "## Verification", "```bash", "yarn build", "yarn test", "pnpm lint", "```", "", "## Code style", "- Prefer named exports and strict TypeScript types.", "- Colocate unit tests next to each component file.", ""].join("\n"),
+  },
+  {
+    id: "minimal-solo",
+    label: "Minimal solo starter (Grade B)",
+    summary: "Good commands, missing do-not-touch & approval boundaries",
+    expectedGrade: "B",
+    content: ["# AGENTS.md — invoice-worker", "", "Repository instructions for local coding sessions on **invoice-worker**.", "", "## Commands", "```bash", "pnpm install --frozen-lockfile", "pnpm dev", "pnpm build", "pnpm test", "pnpm typecheck && pnpm lint", "```", "", "## Conventions", "- Keep HTTP handlers thin and move business logic into `src/services/`.", "- Validate external payloads at boundaries with Zod schemas.", "- Add a focused unit test for every bug fix.", ""].join("\n"),
+  },
+  {
+    id: "multi-agent-gold",
+    label: "Multi-agent gold standard (Grade A)",
+    summary: "Concise, concrete commands, clear worktree & review gates",
+    expectedGrade: "A",
+    content: ["# AGENTS.md — acme-web", "", "Repository instructions for coding agents working on **acme-web** (Next.js / TypeScript).", "", "## Commands", "```bash", "pnpm install --frozen-lockfile", "pnpm dev", "pnpm build", "pnpm test", "pnpm typecheck && pnpm lint", "```", "", "## Do not touch / generated paths", "- Never edit `.next/`, `dist/`, or `migrations/` directly; regenerate via CLI scripts.", "", "## Engineering guardrails", "- **Tests green before review**: Run `pnpm test` and report pass counts before requesting review.", "- **Typecheck & lint gate**: Run `pnpm typecheck && pnpm lint` with zero errors or warnings.", "- **Human approval before deploy/DB migration**: Pause for explicit human approval before production deploys or schema migrations.", "- **Isolated git worktrees per task**: Use a dedicated branch and isolated `git worktree` per task; never stash another agent's work.", "- **Local PII & secret redaction**: Keep `.env` secrets local and redact credentials before posting logs.", "", "## Collaboration & handoff", "- Post scope, commit SHA, and test results in the shared team channel when handing off for code review.", ""].join("\n"),
+  },
+] as const

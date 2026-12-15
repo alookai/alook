@@ -121,10 +121,22 @@ describe("agents-md-generator", () => {
     expect(decodeConfigFromHash("#other=123")).toBeNull()
   })
 
+  it("exposes 8 distinct starter templates with descriptions, protected paths, and gotchas", () => {
+    expect(STARTER_PRESETS).toHaveLength(8)
+    expect(new Set(STARTER_PRESETS.map((p) => p.id)).size).toBe(8)
+    for (const preset of STARTER_PRESETS) {
+      expect(preset.description.trim().length).toBeGreaterThan(10)
+      expect(preset.config.doNotTouch.trim().length).toBeGreaterThan(0)
+      expect(preset.config.gotchas.trim().length).toBeGreaterThan(0)
+    }
+  })
+
   it.each(STARTER_PRESETS)("generates valid output for starter preset $id", (preset) => {
     const result = generateAgentsMd(preset.config)
     expect(result.content).toContain(preset.config.projectName)
     expect(result.content).toContain(preset.config.testCommand)
+    expect(result.content).toContain("## Do not touch / generated paths")
+    expect(result.content).toContain("## Repo gotchas & past agent mistakes")
   })
 
   it("builds a clean iframe embed snippet with allow=clipboard-write and attribution", () => {

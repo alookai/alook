@@ -1,25 +1,63 @@
 import { describe, expect, it } from "vitest"
-import { AUDITOR_BLOATED_SAMPLE, AUDITOR_CLEAN_SAMPLE, auditAgentsMd } from "./agents-md-auditor"
+import { AUDIT_SAMPLES, auditAgentsMd } from "./agents-md-auditor"
 
 describe("agents-md-auditor", () => {
-  it("scores the clean sample at 100 (Grade A) with all 6 checks passing", () => {
-    const report = auditAgentsMd(AUDITOR_CLEAN_SAMPLE)
+  it("provides 5 distinct graded audit samples matching their expected grades", () => {
+    expect(AUDIT_SAMPLES).toHaveLength(5)
+    expect(new Set(AUDIT_SAMPLES.map((s) => s.id)).size).toBe(5)
+    for (const sample of AUDIT_SAMPLES) {
+      const report = auditAgentsMd(sample.content)
+      expect(report.grade).toBe(sample.expectedGrade)
+    }
+  })
+
+  it("scores the multi-agent gold standard sample at 100 (Grade A) with all 6 checks passing", () => {
+    const sample = AUDIT_SAMPLES.find((s) => s.id === "multi-agent-gold")!
+    const report = auditAgentsMd(sample.content)
     expect(report.score).toBe(100)
     expect(report.grade).toBe("A")
     expect(report.checks).toHaveLength(6)
     expect(report.checks.every((check) => check.status === "pass")).toBe(true)
   })
 
-  it("flags secrets, dangerous shell, conflicting PMs, and filler in the bloated sample", () => {
-    const report = auditAgentsMd(AUDITOR_BLOATED_SAMPLE)
+  it("flags secrets, dangerous shell, conflicting PMs, and filler in the risky startup sample", () => {
+    const sample = AUDIT_SAMPLES.find((s) => s.id === "risky-startup")!
+    const report = auditAgentsMd(sample.content)
     expect(report.score).toBeLessThan(50)
-    expect(["D", "F"]).toContain(report.grade)
+    expect(report.grade).toBe("F")
 
     const byId = Object.fromEntries(report.checks.map((c) => [c.id, c]))
     expect(byId["secret-leak"].status).toBe("error")
     expect(byId["dangerous-shell"].status).toBe("error")
     expect(byId["pm-consistency"].status).toBe("warning")
     expect(byId["concrete-commands"].status).toBe("warning")
+  })
+
+  it("flags length budget and vague filler in the 180-line bloated manual sample", () => {
+    const sample = AUDIT_SAMPLES.find((s) => s.id === "bloated-manual")!
+    const report = auditAgentsMd(sample.content)
+    expect(report.lineCount).toBe(180)
+    expect(report.grade).toBe("C")
+    const byId = Object.fromEntries(report.checks.map((c) => [c.id, c]))
+    expect(byId["length-budget"].status).toBe("warning")
+    expect(byId["concrete-commands"].status).toBe("warning")
+  })
+
+  it("flags conflicting npm + pnpm + yarn commands and missing boundaries cleanly", () => {
+    const pmSample = AUDIT_SAMPLES.find((s) => s.id === "conflicting-pms")!
+    const pmReport = auditAgentsMd(pmSample.content)
+    expect(pmReport.grade).toBe("C")
+    const pmCheck = pmReport.checks.find((c) => c.id === "pm-consistency")
+    expect(pmCheck?.status).toBe("warning")
+    expect(pmCheck?.detail).toContain("pnpm")
+    expect(pmCheck?.detail).toContain("yarn")
+    expect(pmCheck?.detail).toContain("npm")
+
+    const soloSample = AUDIT_SAMPLES.find((s) => s.id === "minimal-solo")!
+    const soloReport = auditAgentsMd(soloSample.content)
+    expect(soloReport.grade).toBe("B")
+    expect(soloReport.checks.find((c) => c.id === "boundaries")?.status).toBe("warning")
+    expect(soloReport.checks.find((c) => c.id === "concrete-commands")?.status).toBe("pass")
   })
 
   it("does not flag dangerous shell commands when explicitly forbidden", () => {

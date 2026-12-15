@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -44,6 +45,7 @@ import { AgentsMdAuditorPanel } from "./agents-md-auditor-panel"
 import styles from "./agents-md-generator.module.css"
 
 const EMBED_SNIPPET = buildAgentsMdEmbedCode()
+const EXAMPLE_GITHUB_REPOS = ["alookai/alook", "vercel/next.js", "fastapi/fastapi"] as const
 
 function classifyMarkdownLines(content: string) {
   let inCodeBlock = false
@@ -89,6 +91,7 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
   const urlHash = useUrlConfigHash()
   const [mode, setMode] = useState<"generate" | "audit">("generate")
   const [userConfig, setUserConfig] = useState<GeneratorConfig | null>(null)
+  const [activePresetId, setActivePresetId] = useState<string | null>(null)
   const [activeFileId, setActiveFileId] = useState<GeneratedArtifactId>("agents-md")
   const [copiedState, setCopiedState] = useTransientState<"markdown" | "embed" | "share">(2000)
   const [repoInput, setRepoInput] = useState("")
@@ -102,19 +105,21 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
   const config = useMemo(() => userConfig ?? decodeConfigFromHash(urlHash) ?? DEFAULT_GENERATOR_CONFIG, [userConfig, urlHash])
   const generated = useMemo(() => generateAgentsMd(config), [config])
   const activeFile = generated.files.find((f) => f.id === activeFileId) ?? generated.files[0]
+  const activePreset = STARTER_PRESETS.find((preset) => preset.id === activePresetId) ?? null
   const stackSpec = getTechStackSpec(config.stack)
   const updateConfig = (fn: (prev: GeneratorConfig) => GeneratorConfig) => setUserConfig((prev) => fn(prev ?? decodeConfigFromHash(urlHash) ?? DEFAULT_GENERATOR_CONFIG))
 
   function applyImportedManifest(parsed: ParsedRepoManifest) {
     updateConfig((prev) => ({ ...prev, stack: parsed.stack, projectName: parsed.projectName ?? prev.projectName, buildCommand: parsed.buildCommand, testCommand: parsed.testCommand, lintCommand: parsed.lintCommand, doNotTouch: parsed.doNotTouch.join(", ") }))
+    setActivePresetId(null)
     setImportedSummary(`Imported from ${[parsed.sourceLabel, parsed.packageManager, ...parsed.frameworks.slice(0, 3)].join(" · ")}`)
     setImportError(null)
     setPasteOpen(false)
   }
 
-  async function handleGitHubImport() {
+  async function handleGitHubImport(targetRepo?: string) {
     setImporting(true); setImportError(null)
-    const result = await fetchGitHubRepoManifest(repoInput)
+    const result = await fetchGitHubRepoManifest(targetRepo ?? repoInput)
     setImporting(false)
     if (!result.ok) setImportError(result.error)
     else applyImportedManifest(result.data)
@@ -136,7 +141,7 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
   }
 
   function handleReset() {
-    setUserConfig(DEFAULT_GENERATOR_CONFIG); setImportedSummary(null); setImportError(null); setRepoInput(""); setActiveFileId("agents-md")
+    setUserConfig(DEFAULT_GENERATOR_CONFIG); setActivePresetId(null); setImportedSummary(null); setImportError(null); setRepoInput(""); setActiveFileId("agents-md")
     if (typeof window !== "undefined" && window.location.hash.includes("cfg=")) window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`)
   }
 
@@ -157,21 +162,13 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
   return (
     <section className={isEmbed ? "pb-3" : "pb-14"} aria-label="AGENTS.md and CLAUDE.md interactive tool">
       <div className={isEmbed ? "mx-auto w-full max-w-295" : "mx-auto w-[calc(100%-32px)] max-w-295 sm:w-[calc(100%-48px)]"}>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-4 flex items-center">
           <Tabs value={mode} onValueChange={(v) => { if (v === "generate" || v === "audit") setMode(v) }}>
             <TabsList aria-label="Tool mode">
               <TabsTrigger value="generate">Generate</TabsTrigger>
               <TabsTrigger value="audit">Audit Existing</TabsTrigger>
             </TabsList>
           </Tabs>
-          {mode === "generate" ? (
-            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Quick starter presets">
-              {STARTER_PRESETS.map((preset) => (
-                <Button key={preset.id} type="button" variant="outline" size="sm" className="h-8 px-3 text-xs" onClick={() => { setUserConfig(preset.config); setImportedSummary(null); setImportError(null) }}>{preset.label}</Button>
-              ))}
-              <Button type="button" variant="ghost" size="sm" className="h-8 px-2.5 text-xs text-muted-foreground" onClick={handleReset}><RotateCcw className="size-3.5" aria-hidden="true" />Reset</Button>
-            </div>
-          ) : null}
         </div>
 
         {mode === "audit" ? (
@@ -196,7 +193,27 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
                 </div>
               ) : null}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-muted-foreground">Runs in your browser — local manifests never leave your machine.</span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+                  <span>Runs in your browser — local manifests never leave your machine.</span>
+                  <span className="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label="Example GitHub repositories">
+                    <span>Try:</span>
+                    {EXAMPLE_GITHUB_REPOS.map((repo, index) => (
+                      <span key={repo} className="inline-flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="xs"
+                          disabled={importing}
+                          className="h-auto px-0.5 font-mono text-xs text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
+                          onClick={() => { setRepoInput(repo); void handleGitHubImport(repo) }}
+                        >
+                          {repo}
+                        </Button>
+                        {index < EXAMPLE_GITHUB_REPOS.length - 1 ? <span aria-hidden="true">·</span> : null}
+                      </span>
+                    ))}
+                  </span>
+                </div>
                 {importedSummary ? <div className="flex items-center gap-2" data-testid="repo-import-summary"><Badge variant="secondary" className="font-mono text-xs">{importedSummary}</Badge><Button type="button" variant="ghost" size="xs" onClick={handleReset}>Clear</Button></div> : null}
               </div>
               {importError ? <p role="alert" className="m-0 text-xs text-destructive">{importError}</p> : null}
@@ -204,6 +221,44 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
 
             <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.06fr)]">
               <Card className={`${styles.panelCard} gap-5 p-4 sm:p-5`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 px-3 text-xs" data-testid="generator-templates-trigger" />
+                        }
+                      >
+                        <span>Templates &amp; examples</span>
+                        <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-[min(22rem,calc(100vw-2rem))] sm:w-96">
+                        <DropdownMenuGroup>
+                          <DropdownMenuLabel>Starter templates ({STARTER_PRESETS.length})</DropdownMenuLabel>
+                          {STARTER_PRESETS.map((preset) => {
+                            const selected = activePresetId === preset.id
+                            return (
+                              <DropdownMenuItem
+                                key={preset.id}
+                                className="flex-col items-start gap-0.5 py-2"
+                                onClick={() => { setUserConfig(preset.config); setActivePresetId(preset.id); setImportedSummary(null); setImportError(null) }}
+                              >
+                                <span className="flex w-full items-center justify-between gap-2 text-sm font-medium leading-snug">
+                                  <span>{preset.label}</span>
+                                  {selected ? <Check className="size-3.5 text-primary" aria-hidden="true" /> : null}
+                                </span>
+                                <span className="text-xs leading-snug text-muted-foreground">{preset.description}</span>
+                              </DropdownMenuItem>
+                            )
+                          })}
+                        </DropdownMenuGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    <Button type="button" variant="ghost" size="sm" className="h-8 px-2.5 text-xs text-muted-foreground" onClick={handleReset}><RotateCcw className="size-3.5" aria-hidden="true" />Reset</Button>
+                  </div>
+                  {activePreset ? <Badge variant="secondary" className="max-w-full truncate font-mono text-xs" data-testid="active-template-badge">{activePreset.label}</Badge> : null}
+                </div>
+
                 <div className="flex flex-col gap-2">
                   <span className="font-heading text-sm font-semibold" id="output-format-label">1. Output format</span>
                   <Tabs value={config.format} onValueChange={(v) => { if (v === "agents-md" || v === "claude-md" || v === "multi-tool") updateConfig((p) => ({ ...p, format: v as OutputFormat })) }}>
