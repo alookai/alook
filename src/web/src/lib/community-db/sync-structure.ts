@@ -11,7 +11,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { communityUserProfilePatch } from "@/lib/community/social/profile-seed"
 import type { ChannelRefDirectory } from "@/lib/community/messages/channel-ref"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
-import { channelMembershipKey, canonicalChannelMembershipRow, channelLocalSchema, canonicalChannelRow, canonicalServerRow, folderItemKey, serverMembershipKey, serverMembershipSchema, type CommunityCollectionRows, type CategoryRow, type ChannelMembershipRow, type ChannelRow, type FolderItemRow, type FolderRow, type FriendshipRow, type ServerMembershipRow, type ServerRow } from "./schema"
+import { channelMembershipKey, canonicalChannelMembershipRow, channelLocalSchema, canonicalChannelRow, canonicalServerRow, folderItemKey, serverMembershipKey, serverMembershipSchema, strippedChannelResourceSchema, type CommunityCollectionRows, type CategoryRow, type ChannelMembershipRow, type ChannelRow, type FolderItemRow, type FolderRow, type FriendshipRow, type ServerMembershipRow, type ServerRow } from "./schema"
 import { readCommunityCollectionRow, afterCommunityCollectionWrites } from "./write"
 import type { CommunityThreadResources } from "@/lib/community/channels/forum-feed-window"
 import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
@@ -76,13 +76,15 @@ export function ingestServerDetail(
   })
 }
 
+const strippedChannelOpenerHintsSchema = channelLocalSchema.pick({ openerSeq: true, openerUnread: true }).strip()
+
 function ingestChannelMetadata(
   registry: CommunityDbRegistry,
   input: unknown,
   proof?: CommunityFreshQueryProof,
 ) {
-  const metadata = CommunityChannelResourceSchema.strip().parse(input)
-  const hints = channelLocalSchema.pick({ openerSeq: true, openerUnread: true }).strip().parse(input)
+  const metadata = strippedChannelResourceSchema.parse(input)
+  const hints = strippedChannelOpenerHintsSchema.parse(input)
   const existing = registry.collections.channels.get(metadata.id)
   const sidebarKey = metadata.serverId ? communityKeys.forumSidebarThreads(metadata.serverId) : null
   const sidebar = sidebarKey && !registry.queryClient.getQueryState(sidebarKey)?.isInvalidated

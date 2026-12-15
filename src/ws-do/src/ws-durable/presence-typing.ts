@@ -1,7 +1,7 @@
 import { COMMUNITY_FOCUS_SET_EVENT, WS_EVENTS, encodeCommunityBrowserEvent, type CommunityWsEvent } from "@alook/shared"
 import { createDb, queries, withD1Retry, type Database } from "@alook/shared/db"
 import type { ConnectionState, UserConnectionState, WsDurableContext } from "./internal"
-import { createInternalBrowserBroadcastRequest } from "../internal-user-broadcast"
+import { createInternalBrowserBroadcastRequest, createInternalCommunityUserBroadcastRequest } from "../internal-user-broadcast"
 import { settleInBatches } from "../settle-in-batches"
 import {
   channelRoomDoName,
@@ -693,13 +693,20 @@ export async function notifyUserDO(
   context: WsDurableContext,
   userId: string,
   payload: unknown,
+  preEncodedCommunityBody?: string,
 ): Promise<boolean> {
-  const normalized = normalizeBrowserPayload(context, payload)
-  if (!normalized.ok) return false
+  let req: Request
+  if (preEncodedCommunityBody !== undefined) {
+    req = createInternalCommunityUserBroadcastRequest(userId, preEncodedCommunityBody)
+  } else {
+    const normalized = normalizeBrowserPayload(context, payload)
+    if (!normalized.ok) return false
+    req = createInternalBrowserBroadcastRequest(userId, normalized.payload)
+  }
   try {
     const userDoId = context.env.WS_DO.idFromName("user:" + userId)
     const userStub = context.env.WS_DO.get(userDoId)
-    const resp = await userStub.fetch(createInternalBrowserBroadcastRequest(userId, normalized.payload))
+    const resp = await userStub.fetch(req)
     if (!resp.ok) {
       context.log.warn("notifyUserDO: owner notify non-ok response", { userId, status: resp.status })
       return false

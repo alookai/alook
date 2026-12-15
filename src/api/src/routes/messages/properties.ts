@@ -293,6 +293,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
   }
 
   if (parsed.property.type === "tag") {
+    let checkedWrite = false
     if (typeof queries.communityChannel.canUserWriteChannel === "function") {
       const canWrite = await queries.communityChannel.canUserWriteChannel(
         db,
@@ -300,12 +301,14 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         gate.bot.userId,
       )
       if (!canWrite) return c.json({ error: "This channel is read-only" }, 403)
+      checkedWrite = true
     }
     const result = await mutateForumTagsForActor(fanoutDeps, {
       messageId: target.messageId,
       userId: gate.bot.userId,
       action,
       tags: parsed.property.value,
+      ...(checkedWrite ? { skipWriteCheck: true } : {}),
     })
     if (!result.ok) return c.json({ error: result.error }, result.status)
     return c.json({
@@ -354,10 +357,12 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       )
     }
 
-    const prevMark =
+    const [prevMark, scope] = await Promise.all([
       action === "set"
-        ? await queries.communityMessageMark.getMessageMark(db, gate.bot.userId, target.messageId)
-        : null
+        ? queries.communityMessageMark.getMessageMark(db, gate.bot.userId, target.messageId)
+        : Promise.resolve(null),
+      resolveMarkFollowScope(db, target, raw.channel.trim(), raw.seq),
+    ])
     const changedRow =
       action === "set"
         ? await queries.communityMessageMark.markMessage(db, {
@@ -373,7 +378,6 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
           })
     const changed = changedRow !== null
 
-    const scope = await resolveMarkFollowScope(db, target, raw.channel.trim(), raw.seq)
     if (action === "remove") {
       const follow = await syncMarkChannelFollow(fanoutDeps, c, {
         botId: gate.bot.userId,
@@ -470,40 +474,56 @@ export const messagePropertiesRoutes = new Hono<AppEnv>()
     if (!target.ok) return Response.json({ error: target.error }, { status: target.status })
 
     const capabilities = [...messagePropertyCapabilities(target.channelType)]
-    const properties = []
-    for (const capability of capabilities) {
-      if (capability === "tag") {
-        const result = await listForumTagsForActor(db, {
-          messageId: target.messageId,
-          userId: gate.bot.userId,
-        })
-        if (!result.ok) return c.json({ error: result.error }, result.status)
-        properties.push({ type: "tag" as const, value: result.value })
-      } else if (capability === "emoji") {
-        const result = await listReactionsForActor(db, {
-          messageId: target.messageId,
-          userId: gate.bot.userId,
-        })
-        if (!result.ok) return c.json({ error: result.error }, result.status)
-        properties.push({ type: "emoji" as const, value: result.value })
-      } else {
-        const mark = await queries.communityMessageMark.getMessageMark(
-          db,
-          gate.bot.userId,
-          target.messageId,
-        )
-        const peers = await queries.communityMessageMark.listOtherBotMarks(db, gate.bot.userId, [
-          target.messageId,
+    const prefetched = target.channel
+      ? {
+          channelId: target.channelId,
+          channelType: target.channelType,
+          serverId: target.channel.serverId ?? null,
+        }
+      : undefined
+    const resolved = await Promise.all(
+      capabilities.map(async (capability) => {
+        if (capability === "tag") {
+          const result = await listForumTagsForActor(db, {
+            messageId: target.messageId,
+            userId: gate.bot.userId,
+            prefetched,
+          })
+          return result.ok
+            ? { ok: true as const, prop: { type: "tag" as const, value: result.value } }
+            : result
+        }
+        if (capability === "emoji") {
+          const result = await listReactionsForActor(db, {
+            messageId: target.messageId,
+            userId: gate.bot.userId,
+            prefetched,
+          })
+          return result.ok
+            ? { ok: true as const, prop: { type: "emoji" as const, value: result.value } }
+            : result
+        }
+        const [mark, peers] = await Promise.all([
+          queries.communityMessageMark.getMessageMark(db, gate.bot.userId, target.messageId),
+          queries.communityMessageMark.listOtherBotMarks(db, gate.bot.userId, [target.messageId]),
         ])
-        properties.push({
-          type: "mark" as const,
-          value: mark !== null,
-          following: mark ? mark.following : false,
-          note: mark?.note ?? null,
-          updatedAt: mark?.updatedAt ?? null,
-          otherBotMarks: peers.get(target.messageId) ?? [],
-        })
-      }
+        return {
+          ok: true as const,
+          prop: {
+            type: "mark" as const,
+            value: mark !== null,
+            following: mark ? mark.following : false,
+            note: mark?.note ?? null,
+            updatedAt: mark?.updatedAt ?? null,
+            otherBotMarks: peers.get(target.messageId) ?? [],
+          },
+        }
+      }),
+    )
+    const properties = []
+    for (const item of resolved) {
+      if (!item.ok) return c.json({ error: item.error }, item.status)
+      properties.push(item.prop)
     }
     return c.json({ capabilities, properties })
   })

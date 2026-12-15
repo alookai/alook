@@ -31,6 +31,10 @@ export function discoveryFailure(message: string, status: number, machineId: str
   return Response.json({ error: text, code, machineId }, { status })
 }
 
+const RuntimeModelDiscoveryWaitRequestSchema = RuntimeModelDiscoveryRequestSchema.extend({
+  refresh: z.boolean().optional(),
+})
+
 export async function discoverRuntimeModels(
   req: Request,
   ctx: ApiDiscoveryContext,
@@ -46,9 +50,7 @@ export async function discoverRuntimeModels(
   if (!machine) return failure("machine not found", 404)
   if (machine.status !== "online") return failure("MACHINE_OFFLINE", 409)
   const input = await readBoundedJsonRequest(req, 4096)
-  const schema = wait
-    ? RuntimeModelDiscoveryRequestSchema.extend({ refresh: z.boolean().optional() })
-    : RuntimeModelDiscoveryRequestSchema
+  const schema = wait ? RuntimeModelDiscoveryWaitRequestSchema : RuntimeModelDiscoveryRequestSchema
   const payload = schema.safeParse(input.ok ? input.value : null)
   if (!payload.success) return failure("invalid request", 400)
   const runtime = queries.communityBot

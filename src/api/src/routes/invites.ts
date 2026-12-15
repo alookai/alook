@@ -33,15 +33,17 @@ export const invitesRoutes = new Hono<AppEnv>()
       return c.json({ error: "invite has reached max uses" }, 410)
     }
 
-    const server = await queries.communityServer.getServer(db, invite.serverId)
+    const [server, memberCount, inviterRows, members] = await Promise.all([
+      queries.communityServer.getServer(db, invite.serverId),
+      queries.communityMember.countMembers(db, invite.serverId),
+      invite.createdBy
+        ? queries.user.getUsersByIds(db, [invite.createdBy])
+        : Promise.resolve([]),
+      queries.communityMember.listMembers(db, invite.serverId, { limit: MEMBER_PREVIEW_LIMIT }),
+    ])
     if (!server) return c.json({ error: "server not found" }, 404)
 
-    const memberCount = await queries.communityMember.countMembers(db, invite.serverId)
-    const inviter = invite.createdBy
-      ? ((await queries.user.getUsersByIds(db, [invite.createdBy]))[0] ?? null)
-      : null
-
-    const members = await queries.communityMember.listMembers(db, invite.serverId)
+    const inviter = inviterRows[0] ?? null
     const memberPreview = members.slice(0, MEMBER_PREVIEW_LIMIT).map((m) => ({
       id: m.userId,
       avatar:
@@ -138,8 +140,10 @@ export const invitesRoutes = new Hono<AppEnv>()
       return c.json({ error: "Already a member" }, 400)
     }
 
-    const online =
-      actor.kind === "bot" ? await queries.communityMachine.isBotOnline(db, actor.userId) : true
+    const [online, serverRow] = await Promise.all([
+      actor.kind === "bot" ? queries.communityMachine.isBotOnline(db, actor.userId) : Promise.resolve(true),
+      actor.kind === "bot" ? queries.communityServer.getServer(db, result.invite.serverId) : Promise.resolve(null),
+    ])
 
     const memberEvent: CommunityMemberJoin = {
       type: WS_EVENTS.MEMBER_JOIN,
@@ -167,11 +171,10 @@ export const invitesRoutes = new Hono<AppEnv>()
       void broadcastToUserSafe(fanoutDeps, actor.ownerUserId, memberEvent)
     }
 
-    let server: { id: string; name: string; discriminator: string } | undefined
-    if (actor.kind === "bot") {
-      const row = await queries.communityServer.getServer(db, result.invite.serverId)
-      server = row ? { id: row.id, name: row.name, discriminator: row.discriminator } : undefined
-    }
+    const server =
+      actor.kind === "bot" && serverRow
+        ? { id: serverRow.id, name: serverRow.name, discriminator: serverRow.discriminator }
+        : undefined
 
     return c.json(
       {

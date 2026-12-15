@@ -23,8 +23,16 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("../../src/db/queries/community/channel", () => ({
+  CHANNEL_COLUMNS: {},
   listVisibleTopLevelChannelsForUser: (...args: unknown[]) => mocks.visible(...args),
   getChannelsByIds: (...args: unknown[]) => mocks.channelOwners(...args),
+}))
+let lastJsonIds: string[] = []
+vi.mock("../../src/db/queries/json-set", () => ({
+  jsonTextSet: (_db: unknown, ids: readonly string[]) => {
+    lastJsonIds = [...ids]
+    return ids
+  },
 }))
 vi.mock("../../src/db/queries/community/group-dm", () => ({
   listGroupDmChannelIdsForUser: (...args: unknown[]) => mocks.groupDmIds(...args),
@@ -51,6 +59,8 @@ vi.mock("../../src/db/queries/community/notification-eligibility", () => ({
 vi.mock("../../src/db/queries/community/mention", () => ({
   listUnreadMentions: (...args: unknown[]) => mocks.mentions(...args),
   listUnreadMentionScopes: (...args: unknown[]) => mocks.mentionScopes(...args),
+  buildUnreadMentionScopesAnchorScopedQuery: (...args: unknown[]) => mocks.mentionScopes(...args),
+  filterUnreadMentionScopes: (rows: unknown[]) => rows,
 }))
 vi.mock("../../src/db/queries/community/friendship", () => ({
   listActionableIncomingRequests: (...args: unknown[]) => mocks.friends(...args),
@@ -62,9 +72,22 @@ vi.mock("../../src/db/queries/community/work-thread-attention", async (importOri
   const actual = await importOriginal<typeof import("../../src/db/queries/community/work-thread-attention")>()
   return {
     ...actual,
+    buildAttentionWorkThreadsQuery: (...args: unknown[]) => mocks.workThreads(...args),
     listAttentionWorkThreadsForOwner: (...args: unknown[]) => mocks.workThreads(...args),
   }
 })
+
+import { communityChannel } from "../../src/db/community-schema"
+const mockDb = {
+  select: () => ({
+    from: (table: unknown) => ({
+      where: () => {
+        const ids = lastJsonIds
+        return table === communityChannel ? mocks.channelOwners(mockDb, ids) : mocks.serverOwners(mockDb, ids)
+      },
+    }),
+  }),
+} as never
 
 import { getAccountAttentionProjection } from "../../src/db/queries/community/attention"
 import { AccountAttentionProjectionSchema } from "../../src/community/attention"
@@ -153,7 +176,7 @@ describe("account attention snapshot", () => {
   })
 
   it("caps only mention rows while keeping exact scope counts and every friend request", async () => {
-    const snapshot = await getAccountAttentionProjection({} as never, "viewer", 2)
+    const snapshot = await getAccountAttentionProjection(mockDb, "viewer", 2)
 
     expect(snapshot.truncated).toBe(true)
     expect(snapshot.scopes[0]).toMatchObject({ attentionCount: 9, unreadCount: 10 })
@@ -161,7 +184,7 @@ describe("account attention snapshot", () => {
     expect(snapshot.items.filter((item) => item.kind === "friend_request")).toHaveLength(3)
     expect(snapshot.included?.profiles).toHaveLength(5)
     expect(mocks.mentions).toHaveBeenCalledWith(
-      {},
+      mockDb,
       "viewer",
       {
         limit: 3,
@@ -218,7 +241,7 @@ describe("account attention snapshot", () => {
       openerSeq: 1,
       openerUnread: false,
     }])
-    const snapshot = await getAccountAttentionProjection({} as never, "viewer", 2)
+    const snapshot = await getAccountAttentionProjection(mockDb, "viewer", 2)
 
     expect(snapshot.scopes).toEqual([{
       scopeId: "c1",
@@ -231,7 +254,7 @@ describe("account attention snapshot", () => {
       attentionCount: 3,
     }])
     expect(mocks.mentions).toHaveBeenCalledWith(
-      {},
+      mockDb,
       "viewer",
       {
         limit: 3,
@@ -245,7 +268,7 @@ describe("account attention snapshot", () => {
     mocks.channels.mockResolvedValue([])
     mocks.mentionScopes.mockResolvedValue([])
 
-    const snapshot = await getAccountAttentionProjection({} as never, "viewer", 2)
+    const snapshot = await getAccountAttentionProjection(mockDb, "viewer", 2)
 
     expect(snapshot.scopes).toEqual([])
     expect(snapshot.items.filter((item) => item.kind !== "friend_request")).toEqual([])
@@ -264,7 +287,7 @@ describe("account attention snapshot", () => {
     }])
     mocks.mentions.mockResolvedValue([])
 
-    const snapshot = await getAccountAttentionProjection({} as never, "viewer", 2)
+    const snapshot = await getAccountAttentionProjection(mockDb, "viewer", 2)
 
     expect(snapshot.scopes).toEqual([expect.objectContaining({
       scopeId: "c1",
@@ -322,7 +345,7 @@ describe("account attention snapshot", () => {
       lastMessageAt: `2026-09-27T00:00:0${seq}.000Z`,
     }))])
 
-    const snapshot = await getAccountAttentionProjection({} as never, "viewer", 100)
+    const snapshot = await getAccountAttentionProjection(mockDb, "viewer", 100)
     const posts = snapshot.items.filter((entry) => entry.kind === "forum_post")
 
     expect(posts).toEqual([

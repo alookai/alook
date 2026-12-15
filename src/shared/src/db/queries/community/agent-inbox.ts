@@ -825,12 +825,16 @@ export async function hasDeliverableUnreadForAgentScope(
   const level = resolveEffectiveNotificationLevel(settings, channel);
   if (level !== "all" && level !== "mentions") return false;
 
-  if (reachIsParticipantSet(channel.type)) {
+  const needsParticipation = reachIsParticipantSet(channel.type);
+  if (needsParticipation && typeof db.batch !== "function") {
     const participating = await listParticipatingThreadIds(db, [channelId], botUserId);
     if (participating.length === 0) return false;
   }
 
-  const rows = await db
+  const participatingPromise = needsParticipation && typeof db.batch === "function"
+    ? listParticipatingThreadIds(db, [channelId], botUserId)
+    : null;
+  const unreadQuery = db
     .select({ seq: communityMessage.seq })
     .from(communityMessage)
     .leftJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
@@ -861,7 +865,12 @@ export async function hasDeliverableUnreadForAgentScope(
     )
     .limit(1);
 
-  return rows.length > 0;
+  if (participatingPromise) {
+    const [participating, rows] = await Promise.all([participatingPromise, unreadQuery]);
+    return participating.length > 0 && rows.length > 0;
+  }
+
+  return (await unreadQuery).length > 0;
 }
 
 export type InboxSnapshotRow = {
@@ -1115,33 +1124,20 @@ export async function listMessagesBySeq(
 
   let items: RawAgentMessage[];
   if (opts.around !== undefined) {
-    const at = await db
-      .select(AGENT_MESSAGE_COLUMNS)
-      .from(communityMessage)
-      .where(and(scopeCond, excludeSentinel, eq(communityMessage.seq, opts.around)));
+    const maxBeforeLimit = Math.floor(limit / 2);
+    const maxAfterLimit = limit - maxBeforeLimit;
+    const [at, before, after] = await runBatch(db, [
+      db.select(AGENT_MESSAGE_COLUMNS).from(communityMessage).where(and(scopeCond, excludeSentinel, eq(communityMessage.seq, opts.around))),
+      db.select(AGENT_MESSAGE_COLUMNS).from(communityMessage).where(and(scopeCond, excludeSentinel, lt(communityMessage.seq, opts.around))).orderBy(desc(communityMessage.seq)).limit(maxBeforeLimit + 1),
+      db.select(AGENT_MESSAGE_COLUMNS).from(communityMessage).where(and(scopeCond, excludeSentinel, gt(communityMessage.seq, opts.around))).orderBy(asc(communityMessage.seq)).limit(maxAfterLimit + 1),
+    ]);
     const includesAnchor = at.length > 0;
     const beforeLimit = Math.floor((limit - (includesAnchor ? 1 : 0)) / 2);
     const afterLimit = limit - (includesAnchor ? 1 : 0) - beforeLimit;
-    const before = await db
-      .select(AGENT_MESSAGE_COLUMNS)
-      .from(communityMessage)
-      .where(and(scopeCond, excludeSentinel, lt(communityMessage.seq, opts.around)))
-      .orderBy(desc(communityMessage.seq))
-      .limit(beforeLimit + 1);
-    const after = await db
-      .select(AGENT_MESSAGE_COLUMNS)
-      .from(communityMessage)
-      .where(and(scopeCond, excludeSentinel, gt(communityMessage.seq, opts.around)))
-      .orderBy(asc(communityMessage.seq))
-      .limit(afterLimit + 1);
     const hasMoreBefore = before.length > beforeLimit;
     const hasMoreAfter = after.length > afterLimit;
     items = [...before.slice(0, beforeLimit).reverse(), ...at, ...after.slice(0, afterLimit)];
-    return {
-      items,
-      hasMore: hasMoreBefore || hasMoreAfter,
-      latestSeq: items.length > 0 ? items[items.length - 1]!.seq : undefined,
-    };
+    return { items, hasMore: hasMoreBefore || hasMoreAfter, latestSeq: items.length > 0 ? items[items.length - 1]!.seq : undefined };
   } else if (opts.after !== undefined) {
     items = await db
       .select(AGENT_MESSAGE_COLUMNS)

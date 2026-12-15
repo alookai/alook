@@ -3,7 +3,10 @@ import {
   validateCommunityWsEvent,
   WS_EVENTS,
 } from "@alook/shared"
-import { createInternalBrowserBroadcastRequest } from "../internal-user-broadcast"
+import {
+  createPreparedInternalBrowserBroadcastRequest,
+  prepareInternalBrowserBroadcastPayload,
+} from "../internal-user-broadcast"
 import { settleInBatches } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
 
@@ -220,10 +223,16 @@ export async function fanOutToRecipientsWithRelay(
   if (recipients.length === 0) return 0
   const direct = recipients.slice(0, ROOM_HOP_MAX_RECIPIENTS)
   const remainder = recipients.slice(ROOM_HOP_MAX_RECIPIENTS)
+  let preparedPayload: ReturnType<typeof prepareInternalBrowserBroadcastPayload>
+  try {
+    preparedPayload = prepareInternalBrowserBroadcastPayload(payload)
+  } catch {
+    return 0
+  }
   const results = await settleInBatches(direct, async (viewerId) => {
     const doId = context.env.WS_DO.idFromName("user:" + viewerId)
     const stub = context.env.WS_DO.get(doId)
-    await stub.fetch(createInternalBrowserBroadcastRequest(viewerId, payload))
+    await stub.fetch(createPreparedInternalBrowserBroadcastRequest(viewerId, preparedPayload))
   }, context.subrequestBatchSize)
   let notified = results.filter((result) => result.status === "fulfilled").length
 
@@ -580,10 +589,23 @@ export async function handleScopeRoomFetch(
   }
 
   if (url.pathname === "/room/presence-renew") {
-    const parsed = await readJsonBody<{ userId?: unknown }>(request)
+    const parsed = await readJsonBody<{ userId?: unknown; userIds?: unknown }>(request)
     if (!parsed.ok) return parsed.response
     const { body } = parsed
-    if (!isValidCommunityUserTarget(body.userId)) {
+    const rawUserIds = Array.isArray(body.userIds)
+      ? body.userIds
+      : body.userId !== undefined
+        ? [body.userId]
+        : []
+    const validUserIds: string[] = []
+    for (const candidate of rawUserIds) {
+      if (!isValidCommunityUserTarget(candidate)) {
+        return Response.json({ error: "invalid presence renew payload" }, { status: 400 })
+      }
+      validUserIds.push(candidate)
+    }
+    const uniqueUserIds = [...new Set(validUserIds)]
+    if (uniqueUserIds.length === 0) {
       return Response.json({ error: "invalid presence renew payload" }, { status: 400 })
     }
     const now = Date.now()
@@ -592,19 +614,24 @@ export async function handleScopeRoomFetch(
     const { room } = hydrated
     const viewersPruned = pruneStale(room.activeViewers, now).length > 0
     pruneStale(room.onlineUsers, now)
-    const becameOnline = !room.onlineUsers.has(body.userId)
-    room.onlineUsers.set(body.userId, now)
+    const becameOnlineIds: string[] = []
+    for (const uid of uniqueUserIds) {
+      if (!room.onlineUsers.has(uid)) becameOnlineIds.push(uid)
+      room.onlineUsers.set(uid, now)
+    }
     await persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers)
     if (viewersPruned) {
       await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
     }
     await scheduleScopeRoomAlarm(context, room)
-    if (becameOnline && room.activeViewers.size > 0) {
-      const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.userId)
-      if (recipients.length > 0) {
+    if (becameOnlineIds.length > 0 && room.activeViewers.size > 0) {
+      const activeViewerIds = [...room.activeViewers.keys()]
+      for (const uid of becameOnlineIds) {
+        const recipients = activeViewerIds.filter((id) => id !== uid)
+        if (recipients.length === 0) continue
         await fanOutToRecipientsWithRelay(context, recipients, {
           type: WS_EVENTS.PRESENCE_UPDATE,
-          userId: body.userId,
+          userId: uid,
           online: true,
         })
       }

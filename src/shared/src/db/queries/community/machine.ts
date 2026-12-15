@@ -538,13 +538,13 @@ export async function mintAgentRunnerKey(
   db: Database,
   { userId, machineId, agentId }: { userId: string; machineId: string; agentId: string }
 ): Promise<{ runnerKey: string; existed: boolean }> {
-  // Scope by userId — a cross-owner call for (machineId, agentId) that
-  // belong to a different user must not touch the victim's row. Combined
-  // with the partial unique (machineId, agentId) WHERE revoked_at IS NULL,
-  // this makes the dedupe safe against cross-owner collisions.
-  const existing = await db
-    .select({ id: communityAgentRunnerKey.id })
-    .from(communityAgentRunnerKey)
+  const { nanoid } = await import("nanoid");
+  const bearer = RUNNER_KEY_PREFIX + nanoid(32);
+  const runnerKeyHash = await hashCredential(bearer);
+  const doName = doNameFromHash(runnerKeyHash);
+  const now = new Date().toISOString();
+  const deleteExisting = db
+    .delete(communityAgentRunnerKey)
     .where(
       and(
         eq(communityAgentRunnerKey.userId, userId),
@@ -553,30 +553,20 @@ export async function mintAgentRunnerKey(
         isNull(communityAgentRunnerKey.revokedAt)
       )
     )
-    .limit(1);
-  if (existing.length > 0) {
-    // Row exists but plaintext is unrecoverable — hard-delete so we can
-    // insert a fresh bearer without hitting the UNIQUE do_name index.
-    // No audit loss worth preserving: runner keys are ephemeral in v1 and
-    // scoped to (machineId, agentId).
-    await db
-      .delete(communityAgentRunnerKey)
-      .where(eq(communityAgentRunnerKey.id, existing[0]!.id));
-  }
-
-  const { nanoid } = await import("nanoid");
-  const bearer = RUNNER_KEY_PREFIX + nanoid(32);
-  const runnerKeyHash = await hashCredential(bearer);
-  const doName = doNameFromHash(runnerKeyHash);
-  await db.insert(communityAgentRunnerKey).values({
+    .returning({ id: communityAgentRunnerKey.id });
+  const insertNew = db.insert(communityAgentRunnerKey).values({
     userId,
     machineId,
     agentId,
     runnerKeyHash,
     doName,
-    createdAt: new Date().toISOString(),
+    createdAt: now,
   });
-  return { runnerKey: bearer, existed: existing.length > 0 };
+  const [deleted] = (await db.batch([deleteExisting, insertNew] as any)) as [
+    Array<{ id: string }>,
+    unknown,
+  ];
+  return { runnerKey: bearer, existed: Array.isArray(deleted) && deleted.length > 0 };
 }
 
 /**

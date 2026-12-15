@@ -334,10 +334,37 @@ export async function handleReadyFrame(
  * stored overlay is deleted before the fresh summary is fanned out; missing
  * identity or a missing row leaves the operation a safe no-op.
  */
+interface RuntimeErrorOverlayCacheEntry {
+  state: "absent" | "present"
+  generation: number
+}
+
+const runtimeErrorOverlayPresence = new WeakMap<DurableObjectState, RuntimeErrorOverlayCacheEntry>()
+
+export function markRuntimeErrorOverlayPresence(
+  ctx: DurableObjectState,
+  state: "absent" | "present",
+): void {
+  const prev = runtimeErrorOverlayPresence.get(ctx)
+  const generation = (prev?.generation ?? 0) + (state === "present" ? 1 : 0)
+  runtimeErrorOverlayPresence.set(ctx, { state, generation })
+}
+
 export async function clearRuntimeErrorOverlay(context: WsDurableContext): Promise<void> {
+  const entryBefore = runtimeErrorOverlayPresence.get(context.ctx)
+  if (entryBefore?.state === "absent") return
+  const genBefore = entryBefore?.generation ?? 0
   const overlay = await context.ctx.storage.get(RUNTIME_ERROR_KEY)
-  if (overlay === undefined) return
+  if (overlay === undefined) {
+    if ((runtimeErrorOverlayPresence.get(context.ctx)?.generation ?? 0) === genBefore) {
+      runtimeErrorOverlayPresence.set(context.ctx, { state: "absent", generation: genBefore })
+    }
+    return
+  }
   await context.ctx.storage.delete(RUNTIME_ERROR_KEY)
+  if ((runtimeErrorOverlayPresence.get(context.ctx)?.generation ?? 0) === genBefore) {
+    runtimeErrorOverlayPresence.set(context.ctx, { state: "absent", generation: genBefore })
+  }
   const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
   if (!identity) return
   await fanOutMachineUpdated(context, identity.userId, identity.machineId).catch(() => { })

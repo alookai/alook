@@ -1,4 +1,4 @@
-import { eq, and, or, isNull, inArray, desc, sql } from "drizzle-orm";
+import { eq, and, or, isNull, inArray, desc, sql, getTableColumns } from "drizzle-orm";
 import {
   communityFriendship,
   communityUserProfile,
@@ -8,6 +8,8 @@ import {
 import { user } from "../../schema";
 import { communityBotBinding } from "../../community-machine-schema";
 import type { Database } from "../..";
+import { runBatch } from "../../batch";
+import { alias } from "drizzle-orm/sqlite-core";
 import { isAccepted, isBlocked as isBlockedStatus } from "../../../lib/friendship";
 import { assertValidFriendshipTransition, type StoredFriendshipStatus } from "../../../community/state-machines";
 import { WS_EVENTS } from "../../../community/ws-events";
@@ -667,10 +669,8 @@ export async function unblock(
   db: Database,
   data: { blockerId: string; targetId: string }
 ) {
-  // Find the blocked row in either direction where blockerId matches
-  const existing = await db
-    .select()
-    .from(communityFriendship)
+  const rows = await db
+    .delete(communityFriendship)
     .where(
       and(
         eq(communityFriendship.status, "blocked"),
@@ -686,74 +686,36 @@ export async function unblock(
           )
         )
       )
-    );
-
-  if (!existing[0]) return null;
-
-  const rows = await db
-    .delete(communityFriendship)
-    .where(eq(communityFriendship.id, existing[0].id))
+    )
     .returning();
-  return rows[0]!;
+  return rows[0] ?? null;
 }
 
 export async function listFriends(db: Database, userId: string) {
-  // Filter deletedAt IS NULL — a soft-deleted friend (bot or human) is hidden
-  // from the friend list. Return shape MUST NOT include isBot/ownerUserId:
-  // Bob's friend list must render zoe (someone else's bot) indistinguishably
-  // from a human friend.
-  const asRequester = await db
-    .select({
-      id: communityFriendship.id,
-      friendUserId: user.id,
-      friendName: user.name,
-      friendEmail: user.email,
-      friendImage: user.image,
-      friendAvatarVersion: user.avatarVersion,
-      friendDiscriminator: user.discriminator,
-      statusEmoji: communityUserProfile.statusEmoji,
-      statusText: communityUserProfile.statusText,
-    })
+  const friendSelect = {
+    id: communityFriendship.id,
+    friendUserId: sql<string>`${user.id}`.as("friend_user_id"),
+    friendName: user.name,
+    friendEmail: user.email,
+    friendImage: user.image,
+    friendAvatarVersion: user.avatarVersion,
+    friendDiscriminator: user.discriminator,
+    statusEmoji: communityUserProfile.statusEmoji,
+    statusText: communityUserProfile.statusText,
+  };
+  const asRequesterQuery = db
+    .select(friendSelect)
     .from(communityFriendship)
     .innerJoin(user, eq(user.id, communityFriendship.addresseeId))
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .where(
-      and(
-        eq(communityFriendship.requesterId, userId),
-        eq(communityFriendship.status, "accepted"),
-        isNull(user.deletedAt)
-      )
-    );
-
-  const asAddressee = await db
-    .select({
-      id: communityFriendship.id,
-      friendUserId: user.id,
-      friendName: user.name,
-      friendEmail: user.email,
-      friendImage: user.image,
-      friendAvatarVersion: user.avatarVersion,
-      friendDiscriminator: user.discriminator,
-      statusEmoji: communityUserProfile.statusEmoji,
-      statusText: communityUserProfile.statusText,
-    })
+    .where(and(eq(communityFriendship.requesterId, userId), eq(communityFriendship.status, "accepted"), isNull(user.deletedAt)));
+  const asAddresseeQuery = db
+    .select(friendSelect)
     .from(communityFriendship)
     .innerJoin(user, eq(user.id, communityFriendship.requesterId))
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .where(
-      and(
-        eq(communityFriendship.addresseeId, userId),
-        eq(communityFriendship.status, "accepted"),
-        isNull(user.deletedAt)
-      )
-    );
-
-  // Owner ↔ own-bot rows are surfaced here too — bots the caller owns must
-  // appear in the Friends tab so the owner can DM / mention / @-them from
-  // the same surface as any other friend. No real `communityFriendship` row
-  // exists for these pairs; the id is prefixed `self-bot:` so callers can
-  // detect + skip friendship-only actions (remove-friend, block).
-  const ownBots = await db
+    .where(and(eq(communityFriendship.addresseeId, userId), eq(communityFriendship.status, "accepted"), isNull(user.deletedAt)));
+  const ownBotsQuery = db
     .select({
       botUserId: user.id,
       botName: user.name,
@@ -773,6 +735,7 @@ export async function listFriends(db: Database, userId: string) {
         isNull(user.deletedAt)
       )
     );
+  const [asRequester, asAddressee, ownBots] = await runBatch(db, [asRequesterQuery, asAddresseeQuery, ownBotsQuery]);
   const ownBotRows = ownBots.map((b) => ({
     id: SELF_BOT_FRIENDSHIP_PREFIX + b.botUserId,
     friendUserId: b.botUserId,
@@ -873,10 +836,7 @@ export async function areFriends(
   userA: string,
   userB: string
 ): Promise<boolean> {
-  // Owner ↔ own-bot is an implicit friendship (no row exists but they act
-  // like friends everywhere). Check both directions so callers don't have to
-  // know which side is the bot.
-  const selfBotRows = await db
+  const selfBotQuery = db
     .select({ id: user.id })
     .from(user)
     .where(
@@ -889,9 +849,7 @@ export async function areFriends(
       )
     )
     .limit(1);
-  if (selfBotRows.length > 0) return true;
-
-  const rows = await db
+  const rowsQuery = db
     .select({ id: communityFriendship.id })
     .from(communityFriendship)
     .where(
@@ -910,7 +868,8 @@ export async function areFriends(
       )
     )
     .limit(1);
-  return rows.length > 0;
+  const [selfBotRows, rows] = await runBatch(db, [selfBotQuery, rowsQuery]);
+  return selfBotRows.length > 0 || rows.length > 0;
 }
 
 export async function getFriendship(db: Database, friendshipId: string) {
@@ -948,42 +907,24 @@ export async function isBlocked(
 }
 
 export async function listBlocked(db: Database, userId: string) {
-  const asRequester = await db
-    .select({
-      id: communityFriendship.id,
-      blockedUserId: user.id,
-      blockedName: user.name,
-      blockedImage: user.image,
-      blockedAvatarVersion: user.avatarVersion,
-    })
+  const blockedSelect = {
+    id: communityFriendship.id,
+    blockedUserId: sql<string>`${user.id}`.as("blocked_user_id"),
+    blockedName: user.name,
+    blockedImage: user.image,
+    blockedAvatarVersion: user.avatarVersion,
+  };
+  const asRequesterQuery = db
+    .select(blockedSelect)
     .from(communityFriendship)
     .innerJoin(user, eq(user.id, communityFriendship.addresseeId))
-    .where(
-      and(
-        eq(communityFriendship.requesterId, userId),
-        eq(communityFriendship.status, "blocked"),
-        eq(communityFriendship.blockerId, userId)
-      )
-    );
-
-  const asAddressee = await db
-    .select({
-      id: communityFriendship.id,
-      blockedUserId: user.id,
-      blockedName: user.name,
-      blockedImage: user.image,
-      blockedAvatarVersion: user.avatarVersion,
-    })
+    .where(and(eq(communityFriendship.requesterId, userId), eq(communityFriendship.status, "blocked"), eq(communityFriendship.blockerId, userId)));
+  const asAddresseeQuery = db
+    .select(blockedSelect)
     .from(communityFriendship)
     .innerJoin(user, eq(user.id, communityFriendship.requesterId))
-    .where(
-      and(
-        eq(communityFriendship.addresseeId, userId),
-        eq(communityFriendship.status, "blocked"),
-        eq(communityFriendship.blockerId, userId)
-      )
-    );
-
+    .where(and(eq(communityFriendship.addresseeId, userId), eq(communityFriendship.status, "blocked"), eq(communityFriendship.blockerId, userId)));
+  const [asRequester, asAddressee] = await runBatch(db, [asRequesterQuery, asAddresseeQuery]);
   return [...asRequester, ...asAddressee];
 }
 
@@ -1005,19 +946,53 @@ export async function listBlocked(db: Database, userId: string) {
  * decided via the DM approval card, not the pending page, so they are not
  * queried here.
  */
-export async function listPending(db: Database, userId: string) {
-  const ownBotIds = (
-    await db
-      .select({ id: user.id })
-      .from(user)
-      .where(
-        and(eq(user.ownerUserId, userId), eq(user.isBot, true), isNull(user.deletedAt))
-      )
-  ).map((r) => r.id);
+export async function checkFriendshipRelationsBatch(
+  db: Database,
+  actorId: string,
+  targetIds: readonly string[],
+) {
+  type UserRow = typeof user.$inferSelect;
+  const uniqueTargetIds = [...new Set(targetIds.filter((id) => id.length > 0 && id !== actorId))];
+  if (uniqueTargetIds.length === 0) {
+    return {
+      actor: null as UserRow | null,
+      usersById: new Map<string, UserRow>(),
+      blockedTargetIds: new Set<string>(),
+      acceptedTargetIds: new Set<string>(),
+    };
+  }
+  const allUserIds = [...new Set([actorId, ...uniqueTargetIds])];
+  const [userRows, asRequesterRows, asAddresseeRows] = await runBatch(db, [
+    db.select(getTableColumns(user)).from(user).where(inArray(user.id, jsonTextSet(db, allUserIds))),
+    db.select({ peerId: communityFriendship.addresseeId, status: communityFriendship.status })
+      .from(communityFriendship)
+      .where(and(eq(communityFriendship.requesterId, actorId), inArray(communityFriendship.status, ["accepted", "blocked"]), inArray(communityFriendship.addresseeId, jsonTextSet(db, uniqueTargetIds)))),
+    db.select({ peerId: communityFriendship.requesterId, status: communityFriendship.status })
+      .from(communityFriendship)
+      .where(and(eq(communityFriendship.addresseeId, actorId), inArray(communityFriendship.status, ["accepted", "blocked"]), inArray(communityFriendship.requesterId, jsonTextSet(db, uniqueTargetIds)))),
+  ]);
+  const usersById = new Map(userRows.map((row) => [row.id, row]));
+  const actor = usersById.get(actorId) ?? null;
+  const blockedTargetIds = new Set<string>();
+  const acceptedTargetIds = new Set<string>();
+  for (const row of [...asRequesterRows, ...asAddresseeRows]) {
+    if (row.status === "blocked") blockedTargetIds.add(row.peerId);
+    else if (row.status === "accepted") acceptedTargetIds.add(row.peerId);
+  }
+  for (const targetId of uniqueTargetIds) {
+    const target = usersById.get(targetId);
+    if (target && ((target.isBot && target.ownerUserId === actorId) || (actor?.isBot && actor.ownerUserId === targetId))) {
+      acceptedTargetIds.add(targetId);
+    }
+  }
+  return { actor, usersById, blockedTargetIds, acceptedTargetIds };
+}
 
+export async function listPending(db: Database, userId: string) {
+  const ownBot = alias(user, "pending_own_bot");
   const rowProjection = {
     id: communityFriendship.id,
-    userId: user.id,
+    userId: sql<string>`${user.id}`.as("peer_user_id"),
     name: user.name,
     image: user.image,
     avatarVersion: user.avatarVersion,
@@ -1026,37 +1001,42 @@ export async function listPending(db: Database, userId: string) {
     requesterId: communityFriendship.requesterId,
   } as const;
 
-  const incoming = await db
-    .select(rowProjection)
-    .from(communityFriendship)
-    .innerJoin(user, eq(user.id, communityFriendship.requesterId))
-    .where(
-      and(
-        eq(communityFriendship.addresseeId, userId),
-        eq(communityFriendship.status, "pending"),
-        isNull(communityFriendship.needsOwnerApproval)
+  const [incoming, ownOutgoing, botOutgoing] = await runBatch(db, [
+    db
+      .select(rowProjection)
+      .from(communityFriendship)
+      .innerJoin(user, eq(user.id, communityFriendship.requesterId))
+      .where(
+        and(
+          eq(communityFriendship.addresseeId, userId),
+          eq(communityFriendship.status, "pending"),
+          isNull(communityFriendship.needsOwnerApproval)
+        )
+      ),
+    db
+      .select(rowProjection)
+      .from(communityFriendship)
+      .innerJoin(user, eq(user.id, communityFriendship.addresseeId))
+      .where(
+        and(
+          eq(communityFriendship.requesterId, userId),
+          eq(communityFriendship.status, "pending")
+        )
+      ),
+    db
+      .select(rowProjection)
+      .from(ownBot)
+      .innerJoin(
+        communityFriendship,
+        and(
+          eq(communityFriendship.requesterId, ownBot.id),
+          eq(communityFriendship.status, "pending")
+        )
       )
-    );
+      .innerJoin(user, eq(user.id, communityFriendship.addresseeId))
+      .where(and(eq(ownBot.ownerUserId, userId), eq(ownBot.isBot, true), isNull(ownBot.deletedAt))),
+  ]);
 
-  // Own outgoing + own bots' outgoing. The peer displayed is the addressee.
-  const outgoingRequesterIds = [userId, ...ownBotIds];
-  const requesterIds = jsonTextSet(db, [...new Set(outgoingRequesterIds)]);
-  const outgoing = await db
-    .select(rowProjection)
-    .from(communityFriendship)
-    .innerJoin(user, eq(user.id, communityFriendship.addresseeId))
-    .where(
-      and(
-        inArray(communityFriendship.requesterId, requesterIds),
-        eq(communityFriendship.status, "pending")
-      )
-    );
-
-  // Only incoming + outgoing render on the pending page. Owner-gated J1 rows
-  // (a stranger→owner's-bot request) are actioned in the DM approval card, not
-  // here, so they aren't queried. A bot-outgoing row gated on its own owner is
-  // already covered by `outgoing` (requesterId ∈ owner's bots), where it stays
-  // legible. Dedup by id in case a row satisfies both queries.
   const seen = new Set<string>();
   const merged: Array<
     (typeof incoming)[number] & { kind: "incoming" | "outgoing" }
@@ -1066,7 +1046,7 @@ export async function listPending(db: Database, userId: string) {
     seen.add(r.id);
     merged.push({ ...r, kind: "incoming" });
   }
-  for (const r of outgoing) {
+  for (const r of [...ownOutgoing, ...botOutgoing]) {
     if (seen.has(r.id)) continue;
     seen.add(r.id);
     merged.push({ ...r, kind: "outgoing" });
@@ -1449,7 +1429,7 @@ export async function listAgentFriends(
 ): Promise<AgentFriendBuckets> {
   const peerSelect = {
     friendshipId: communityFriendship.id,
-    peerUserId: user.id,
+    peerUserId: sql<string>`${user.id}`.as("peer_user_id"),
     name: user.name,
     discriminator: user.discriminator,
     image: user.image,
@@ -1459,8 +1439,7 @@ export async function listAgentFriends(
     statusText: communityUserProfile.statusText,
   } as const;
 
-  // accepted — join the peer, which is whichever side isn't the bot.
-  const acceptedAsRequester = await db
+  const acceptedAsRequesterQuery = db
     .select(peerSelect)
     .from(communityFriendship)
     .innerJoin(user, eq(user.id, communityFriendship.addresseeId))
@@ -1472,7 +1451,7 @@ export async function listAgentFriends(
         isNull(user.deletedAt)
       )
     );
-  const acceptedAsAddressee = await db
+  const acceptedAsAddresseeQuery = db
     .select(peerSelect)
     .from(communityFriendship)
     .innerJoin(user, eq(user.id, communityFriendship.requesterId))
@@ -1484,8 +1463,7 @@ export async function listAgentFriends(
         isNull(user.deletedAt)
       )
     );
-
-  const pendingOutgoing = await db
+  const pendingOutgoingQuery = db
     .select(peerSelect)
     .from(communityFriendship)
     .innerJoin(user, eq(user.id, communityFriendship.addresseeId))
@@ -1497,8 +1475,7 @@ export async function listAgentFriends(
         isNull(user.deletedAt)
       )
     );
-
-  const pendingIncoming = await db
+  const pendingIncomingQuery = db
     .select(peerSelect)
     .from(communityFriendship)
     .innerJoin(user, eq(user.id, communityFriendship.requesterId))
@@ -1511,6 +1488,12 @@ export async function listAgentFriends(
         isNull(user.deletedAt)
       )
     );
+  const [acceptedAsRequester, acceptedAsAddressee, pendingOutgoing, pendingIncoming] = await runBatch(db, [
+    acceptedAsRequesterQuery,
+    acceptedAsAddresseeQuery,
+    pendingOutgoingQuery,
+    pendingIncomingQuery,
+  ]);
 
   return {
     accepted: [...acceptedAsRequester, ...acceptedAsAddressee],

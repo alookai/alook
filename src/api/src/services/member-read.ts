@@ -26,10 +26,7 @@ export async function readCommunityMembers(
   if (relation !== "access" && relation !== "notify") {
     return { ok: false, status: 400, error: "relation must be access or notify" }
   }
-  const channel =
-    access.value.surface === "channel"
-      ? access.value.channel
-      : await queries.communityChannel.getChannelForMember(db, channelId, userId)
+  const channel = access.value.channel
   if (!channel) return { ok: false, status: 404, error: "not found" }
 
   const limit = Math.max(

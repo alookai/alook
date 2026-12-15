@@ -284,8 +284,14 @@ export async function resolveDocAccess(
   }
 
   const channels = await queries.communityPage.listReadablePageChannels(db, page.id, actor.userId)
-  for (const entry of channels) {
-    if ((await requireMessageSurfaceCommunicationAccess(db, entry.channelId, actor.userId)).ok) {
+  const uniqueChannelIds = [...new Set(channels.map((entry) => entry.channelId))]
+  if (uniqueChannelIds.length > 0) {
+    const accessResults = await Promise.all(
+      uniqueChannelIds.map((channelId) =>
+        requireMessageSurfaceCommunicationAccess(db, channelId, actor.userId),
+      ),
+    )
+    if (accessResults.some((result) => result.ok)) {
       return { page, canEdit: true, canManageShare: false }
     }
   }

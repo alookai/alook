@@ -46,7 +46,7 @@ describe("cwd-check: expandHomePath, listWorkDirs, and resolveScratchDir", () =>
     expect(expandHomePath("～not-home")).toBe("～not-home");
   });
 
-  it("lists directories with ~/ shorthand, git-repo-first sorting, dotfile rules, fullwidth tilde, and graceful missing dir", () => {
+  it("lists directories with ~/ shorthand, git-repo-first sorting, dotfile rules, fullwidth tilde, and graceful missing dir", async () => {
     const fakeHome = makeTempDir("alook-listdirs-");
     setFakeHome(fakeHome);
 
@@ -59,7 +59,7 @@ describe("cwd-check: expandHomePath, listWorkDirs, and resolveScratchDir", () =>
     fs.mkdirSync(path.join(fakeHome, ".hidden-dir"));
     fs.writeFileSync(path.join(fakeHome, "Desktop-file.txt"), "not a dir");
 
-    const rootRes = listWorkDirs("");
+    const rootRes = await listWorkDirs("");
     expect(rootRes.ok).toBe(true);
     expect(rootRes.baseDir).toBe("~");
     expect(rootRes.entries.map((e) => ({ name: e.name, path: e.path, isGitRepo: e.isGitRepo }))).toEqual([
@@ -69,22 +69,22 @@ describe("cwd-check: expandHomePath, listWorkDirs, and resolveScratchDir", () =>
       { name: "Documents", path: "~/Documents", isGitRepo: false },
     ]);
 
-    expect(listWorkDirs("~/Des")).toEqual({
+    expect(await listWorkDirs("~/Des")).toEqual({
       ok: true,
       baseDir: "~",
       entries: [{ name: "Desktop", path: "~/Desktop", isGitRepo: false }],
     });
-    expect(listWorkDirs("～/Des")).toEqual({
+    expect(await listWorkDirs("～/Des")).toEqual({
       ok: true,
       baseDir: "~",
       entries: [{ name: "Desktop", path: "~/Desktop", isGitRepo: false }],
     });
 
-    const dotRes = listWorkDirs("~/.");
+    const dotRes = await listWorkDirs("~/.");
     expect(dotRes.ok).toBe(true);
     expect(dotRes.entries).toEqual([{ name: ".hidden-dir", path: "~/.hidden-dir", isGitRepo: false }]);
 
-    expect(listWorkDirs("~/does-not-exist/")).toEqual({
+    expect(await listWorkDirs("~/does-not-exist/")).toEqual({
       ok: true,
       baseDir: "~/does-not-exist",
       entries: [],
@@ -109,11 +109,11 @@ describe("cwd-check: expandHomePath, listWorkDirs, and resolveScratchDir", () =>
     expect(fs.readFileSync(path.join(resolvedLegacy, "notes.txt"), "utf8")).toBe("keep me");
   });
 
-  it("caps opendirSync directory scanning at 2,000 entries and always closes the directory handle", () => {
+  it("caps opendir directory scanning at 2,000 entries and always closes the directory handle", async () => {
     let readCount = 0;
     let closed = false;
     const fakeHandle = {
-      readSync: () => {
+      read: async () => {
         readCount += 1;
         if (readCount > 5_000) return null;
         return {
@@ -122,12 +122,12 @@ describe("cwd-check: expandHomePath, listWorkDirs, and resolveScratchDir", () =>
           isSymbolicLink: () => false,
         } as fs.Dirent;
       },
-      closeSync: () => {
+      close: async () => {
         closed = true;
       },
     } as unknown as fs.Dir;
-    const res = listWorkDirs("/tmp/huge-dir/", {
-      opendirSync: (() => fakeHandle) as unknown as typeof fs.opendirSync,
+    const res = await listWorkDirs("/tmp/huge-dir/", {
+      opendir: (async () => fakeHandle) as unknown as typeof fs.promises.opendir,
     });
     expect(res.ok).toBe(true);
     expect(res.entries).toEqual([]);

@@ -268,7 +268,11 @@ export async function createCommunityMessage(
       const isGroupScoped =
         target.kind === "group_dm" || (target.kind === "thread" && target.serverId === null)
       const groupAnchorId = target.kind === "thread" ? target.parentChannelId : target.channelId
-      const [audienceIds, matchedMembers] = await Promise.all([
+      const serverIdForEveryone =
+        mentionType === "everyone" && !isGroupScoped
+          ? target.serverId
+          : null
+      const [audienceIds, matchedMembers, serverMemberIds] = await Promise.all([
         needsPrivacyScope
           ? isGroupScoped
             ? withD1Retry(
@@ -313,75 +317,76 @@ export async function createCommunityMessage(
                 { route: "message-handler:find-members-by-handles" },
               )
           : Promise.resolve([]),
+        serverIdForEveryone
+          ? withD1Retry(() => queries.communityMember.listMemberUserIds(db, serverIdForEveryone), {
+              route: "message-handler:list-member-ids",
+            })
+          : Promise.resolve([] as string[]),
       ])
       const matchedCandidateIds = matchedMembers
         .map((member) => member.userId)
         .filter((uid) => uid !== authorId && (!audienceIds || audienceIds.has(uid)))
-      if (matchedCandidateIds.length > 0) {
-        const readableMentionIds = isGroupScoped
-          ? new Set(matchedCandidateIds)
-          : await withD1Retry(
-              () =>
-                queries.communityChannel.filterChannelVisibleUserIds(
-                  db,
-                  target.channelId,
-                  matchedCandidateIds,
-                ),
-              { route: "message-handler:filter-explicit-mentions" },
-            )
-        for (const uid of matchedCandidateIds) {
-          if (!readableMentionIds.has(uid)) continue
-          mentionTargets.add(uid)
-          explicitMentionTargets.add(uid)
-        }
-      }
-      if (mentionType === "everyone") {
-        const serverId = target.kind === "group_dm" ? null : target.serverId
-        const rawEveryoneIds = audienceIds
-          ? [...audienceIds]
-          : !serverId
-            ? []
-            : await withD1Retry(() => queries.communityMember.listMemberUserIds(db, serverId), {
-                route: "message-handler:list-member-ids",
-              })
-        const filteredEveryoneIds =
-          !isGroupScoped
-          && rawEveryoneIds.length > 0
-          && typeof queries.communityChannel.filterChannelBulkWakeUserIds === "function"
-            ? await withD1Retry(
+      const rawEveryoneIds =
+        mentionType === "everyone"
+          ? audienceIds
+            ? [...audienceIds]
+            : serverMemberIds
+          : []
+      const replyCandidateIds =
+        replyTargets.size > 0
+          ? [...replyTargets].filter((id) => !audienceIds || audienceIds.has(id))
+          : []
+      const bulkWakeCandidates =
+        !isGroupScoped && (rawEveryoneIds.length > 0 || replyCandidateIds.length > 0)
+          ? [...new Set([...rawEveryoneIds, ...replyCandidateIds])]
+          : []
+      const canFilterBulkWake =
+        bulkWakeCandidates.length > 0
+        && typeof queries.communityChannel.filterChannelBulkWakeUserIds === "function"
+
+      const [readableMentionIds, allowedBulkWakeIds] = await Promise.all([
+        matchedCandidateIds.length > 0
+          ? isGroupScoped
+            ? Promise.resolve(new Set(matchedCandidateIds))
+            : withD1Retry(
                 () =>
-                  queries.communityChannel.filterChannelBulkWakeUserIds(
+                  queries.communityChannel.filterChannelVisibleUserIds(
                     db,
                     target.channelId,
-                    rawEveryoneIds,
+                    matchedCandidateIds,
                   ),
-                { route: "message-handler:filter-everyone-bulk-wake" },
+                { route: "message-handler:filter-explicit-mentions" },
               )
-            : rawEveryoneIds
-        for (const uid of filteredEveryoneIds) {
-          if (uid !== authorId) mentionTargets.add(uid)
+          : Promise.resolve(new Set<string>()),
+        canFilterBulkWake
+          ? withD1Retry(
+              () =>
+                queries.communityChannel.filterChannelBulkWakeUserIds(
+                  db,
+                  target.channelId,
+                  bulkWakeCandidates,
+                ),
+              { route: "message-handler:filter-bulk-wake" },
+            ).then((ids) => new Set(ids))
+          : Promise.resolve(null as Set<string> | null),
+      ])
+
+      for (const uid of matchedCandidateIds) {
+        if (!readableMentionIds.has(uid)) continue
+        mentionTargets.add(uid)
+        explicitMentionTargets.add(uid)
+      }
+      if (mentionType === "everyone") {
+        for (const uid of rawEveryoneIds) {
+          if (uid === authorId) continue
+          if (allowedBulkWakeIds && !allowedBulkWakeIds.has(uid)) continue
+          mentionTargets.add(uid)
         }
       }
       if (replyTargets.size > 0) {
-        const replyCandidateIds = [...replyTargets].filter(
-          (id) => !audienceIds || audienceIds.has(id),
-        )
-        const allowedReplyIds =
-          !isGroupScoped
-          && replyCandidateIds.length > 0
-          && typeof queries.communityChannel.filterChannelBulkWakeUserIds === "function"
-            ? new Set(
-                await withD1Retry(
-                  () =>
-                    queries.communityChannel.filterChannelBulkWakeUserIds(
-                      db,
-                      target.channelId,
-                      replyCandidateIds,
-                    ),
-                  { route: "message-handler:filter-reply-targets" },
-                ),
-              )
-            : new Set(replyCandidateIds)
+        const allowedReplyIds = allowedBulkWakeIds
+          ? new Set(replyCandidateIds.filter((id) => allowedBulkWakeIds.has(id)))
+          : new Set(replyCandidateIds)
         for (const id of [...replyTargets]) {
           if (!allowedReplyIds.has(id)) replyTargets.delete(id)
         }

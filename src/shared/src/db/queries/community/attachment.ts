@@ -4,6 +4,7 @@ import { nanoid } from "nanoid";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
+import { jsonTextSet } from "../json-set";
 import { messageChannelReadableSql } from "./channel";
 
 export async function createAttachment(db: Database, data: typeof communityAttachment.$inferInsert) {
@@ -46,6 +47,24 @@ export async function getOwnedAttachmentById(db: Database, id: string, uploaderI
   const [row] = await db.select().from(communityAttachment)
     .where(and(eq(communityAttachment.id, id), eq(communityAttachment.uploaderId, uploaderId), exists(active))).limit(1);
   return row ?? null;
+}
+
+export async function listOwnedAttachmentsByIds(
+  db: Database,
+  ids: readonly string[],
+  uploaderId: string,
+) {
+  const uniqueIds = [...new Set(ids.filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) return [];
+  const attIds = jsonTextSet(db, uniqueIds).as("att_ids");
+  const active = db.select({ id: user.id }).from(user).where(and(eq(user.id, uploaderId), isNull(user.deletedAt)));
+  const rows = await db
+    .select(getTableColumns(communityAttachment))
+    .from(attIds)
+    .crossJoin(communityAttachment)
+    .where(and(eq(communityAttachment.id, attIds.value), eq(communityAttachment.uploaderId, uploaderId), exists(active)));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return uniqueIds.map((id) => byId.get(id)).filter((row): row is NonNullable<typeof row> => row !== undefined);
 }
 
 function messageAttachments(db: Database, ids: string[]) {

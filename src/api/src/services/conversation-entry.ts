@@ -284,24 +284,19 @@ export interface ApiConversationEntryInput {
 }
 
 async function readPeer(
-  db: Database,
   viewerId: string,
   peerId: string,
   readProfiles: ApiResourceProfileReader,
 ) {
-  const [[peer], internal] = await Promise.all([
-    withD1Retry(() => readProfiles([peerId]), { route: "community/messages:entry-peer" }),
-    withD1Retry(() => queries.user.getUserInternal(db, peerId), {
-      route: "community/messages:entry-peer-identity",
-    }),
-  ])
+  const [peer] = await withD1Retry(() => readProfiles([peerId]), {
+    route: "community/messages:entry-peer",
+  })
   if (!peer) throw new Error("Conversation peer resource missing")
-  if (!internal) return peer
-  if (internal.isBot) {
+  if (peer.kind === "bot") {
     return {
       ...peer,
       kind: "bot" as const,
-      ...(internal.ownerUserId === viewerId ? { ownerUserId: viewerId, ownedByViewer: true } : {}),
+      ...(peer.ownerUserId === viewerId ? { ownerUserId: viewerId, ownedByViewer: true } : {}),
     }
   }
   return { ...peer, kind: "human" as const }
@@ -332,22 +327,34 @@ async function readEntryWindow(
 ) {
   const { viewerId, target, window, preferTail, newAfterSeq, tag } = input
   const channelId = target.target.channelId
-  const { readState: row, revision } = await withD1Retry(
+  if (newAfterSeq !== undefined && (!Number.isSafeInteger(newAfterSeq) || newAfterSeq < 0)) {
+    return { ok: false as const, status: 400 as const, error: "invalid New snapshot" }
+  }
+  const hasExplicitAnchor = Boolean(window.anchorId || window.anchorSeq !== undefined)
+  const readStatePromise = withD1Retry(
     () => queries.communityReadState.getChannelReadStateSnapshot(db, { userId: viewerId, channelId }),
     { route: "community/messages:entry-read-state" },
   )
-  const readState = {
+  const toReadState = (
+    row: Awaited<typeof readStatePromise>["readState"],
+  ) => ({
     channelId,
     lastReadMessageId: row?.lastReadMessageId ?? null,
     lastReadAt: row?.lastReadAt ?? null,
     lastReadSeq: row?.lastReadSeq ?? 0,
-  }
-  if (newAfterSeq !== undefined && (!Number.isSafeInteger(newAfterSeq) || newAfterSeq < 0)) {
-    return { ok: false as const, status: 400 as const, error: "invalid New snapshot" }
-  }
-  const boundarySeq = newAfterSeq ?? readState.lastReadSeq
-  const hasExplicitAnchor = Boolean(window.anchorId || window.anchorSeq !== undefined)
+  })
   if (target.access.channel.type === "forum" && !hasExplicitAnchor) {
+    const [{ readState: row, revision }, page] = await Promise.all([
+      readStatePromise,
+      readCommunityForumRows(db, channelId, {
+        userId: viewerId,
+        tag,
+        pageSize: window.pageSize,
+        includes: new Set(["parentMessage", "firstMessage", "tags", "participants"]),
+      }),
+    ])
+    const readState = toReadState(row)
+    const boundarySeq = newAfterSeq ?? readState.lastReadSeq
     if (boundarySeq > readState.lastReadSeq) {
       return {
         ok: false as const,
@@ -355,12 +362,6 @@ async function readEntryWindow(
         error: "New snapshot exceeds the conversation receipt",
       }
     }
-    const page = await readCommunityForumRows(db, channelId, {
-      userId: viewerId,
-      tag,
-      pageSize: window.pageSize,
-      includes: new Set(["parentMessage", "firstMessage", "tags", "participants"]),
-    })
     const forumFeed = CommunityThreadsReadSchema.parse(
       await readCommunityThreadsResource(
         db,
@@ -394,23 +395,51 @@ async function readEntryWindow(
       forumFeed,
     }
   }
-  const anchorId =
-    window.anchorId
-    ?? (window.anchorSeq !== undefined || preferTail
-      ? undefined
-      : (readState.lastReadMessageId ?? undefined))
-  let selection: CommunityConversationEntryRead["selection"] = {
-    reason: hasExplicitAnchor ? "explicit_anchor" : anchorId ? "read_pointer" : "tail",
-    anchorMessageId: anchorId ?? null,
+  const canParallelizeWindow = hasExplicitAnchor || preferTail
+  let readState: ReturnType<typeof toReadState>
+  let revision: number
+  let anchorId: string | undefined
+  let selection: CommunityConversationEntryRead["selection"]
+  let result: Awaited<ReturnType<typeof readCommunityMessageWindow>>
+  if (canParallelizeWindow) {
+    anchorId = window.anchorId
+    selection = {
+      reason: hasExplicitAnchor ? "explicit_anchor" : "tail",
+      anchorMessageId: anchorId ?? null,
+    }
+    const [snapshot, windowResult] = await Promise.all([
+      readStatePromise,
+      readCommunityMessageWindow(db, {
+        viewerId,
+        target,
+        window: { ...window, anchorId },
+        contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
+        tag,
+        readProfiles,
+      }),
+    ])
+    readState = toReadState(snapshot.readState)
+    revision = snapshot.revision
+    result = windowResult
+  } else {
+    const snapshot = await readStatePromise
+    readState = toReadState(snapshot.readState)
+    revision = snapshot.revision
+    anchorId = readState.lastReadMessageId ?? undefined
+    selection = {
+      reason: anchorId ? "read_pointer" : "tail",
+      anchorMessageId: anchorId ?? null,
+    }
+    result = await readCommunityMessageWindow(db, {
+      viewerId,
+      target,
+      window: { ...window, anchorId },
+      contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
+      tag,
+      readProfiles,
+    })
   }
-  let result = await readCommunityMessageWindow(db, {
-    viewerId,
-    target,
-    window: { ...window, anchorId },
-    contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
-    tag,
-    readProfiles,
-  })
+  const boundarySeq = newAfterSeq ?? readState.lastReadSeq
   if (!result.ok && !hasExplicitAnchor && anchorId) {
     selection = { reason: "read_pointer_missing", anchorMessageId: null }
     result = await readCommunityMessageWindow(db, {
@@ -439,7 +468,7 @@ async function readEntryWindow(
     }
   }
   const newTarget =
-    target.access.channel.type === "forum"
+    target.access.channel.type === "forum" || boundarySeq >= result.page.latestSeq
       ? null
       : target.access.channel.type === "work_thread"
         ? await withD1Retry(
@@ -492,7 +521,26 @@ export async function readCommunityConversationEntry(
     return { ok: false, status: 403, error: "channel is archived" }
   }
   const readProfiles = createCommunityResourceProfileReader(db)
-  const [read, canSend, peer, opener, parent, threadPinnedAt] = await Promise.all([
+  const loadOpenerWithProfiles = async () => {
+    const resolvedOpener = archivedPost
+      ? await readCommunityMessageResource(
+          db,
+          viewerId,
+          archivedPost.opener,
+          COMMUNITY_RESOURCE_CONTRACT_VERSION,
+        )
+      : channel.parentChannelId && channel.parentMessageId
+        ? await readOpener(db, viewerId, channel.parentChannelId, channel.parentMessageId)
+        : undefined
+    if (!resolvedOpener) return undefined
+    const openerProfiles = await readCommunityMessageProfiles(
+      db,
+      [resolvedOpener.message, ...resolvedOpener.relatedMessages],
+      readProfiles,
+    )
+    return { opener: resolvedOpener, openerProfiles }
+  }
+  const [read, canSend, peer, openerResult, parent, threadPinnedAt] = await Promise.all([
     readEntryWindow(db, input, readProfiles),
     target.access.surface === "dm"
       ? queries.communityFriendship.areFriends(db, viewerId, target.access.dm.otherUserId)
@@ -500,18 +548,9 @@ export async function readCommunityConversationEntry(
         ? canCommunicateInServerChannel(db, target.access.channel, viewerId)
         : Promise.resolve(true),
     target.access.surface === "dm"
-      ? readPeer(db, viewerId, target.access.dm.otherUserId, readProfiles)
+      ? readPeer(viewerId, target.access.dm.otherUserId, readProfiles)
       : Promise.resolve(null),
-    archivedPost
-      ? readCommunityMessageResource(
-          db,
-          viewerId,
-          archivedPost.opener,
-          COMMUNITY_RESOURCE_CONTRACT_VERSION,
-        )
-      : channel.parentChannelId && channel.parentMessageId
-        ? readOpener(db, viewerId, channel.parentChannelId, channel.parentMessageId)
-        : undefined,
+    loadOpenerWithProfiles(),
     archivedPost?.parent
       ?? (channel.parentChannelId ? readParent(db, viewerId, channel.parentChannelId) : undefined),
     channel.type === "thread" && channel.serverId
@@ -519,6 +558,8 @@ export async function readCommunityConversationEntry(
       : Promise.resolve(undefined),
   ])
   if (!read.ok) return read
+  const opener = openerResult?.opener
+  const openerProfiles = openerResult?.openerProfiles ?? []
   if (archivedPost && opener) {
     opener.message.thread = {
       id: channel.id,
@@ -529,16 +570,12 @@ export async function readCommunityConversationEntry(
   }
   const hydratedChannel =
     threadPinnedAt !== undefined ? { ...channel, pinnedAt: threadPinnedAt } : channel
-  const openerProfiles = opener
-    ? await readCommunityMessageProfiles(
-        db,
-        [opener.message, ...opener.relatedMessages],
-        readProfiles,
-      )
-    : []
   const profiles = [
     ...new Map([...read.page.profiles, ...openerProfiles].map((profile) => [profile.id, profile])).values(),
   ]
+  const rootMessageIds = new Set(
+    read.page.messages.map((root) => (root as { id: string }).id),
+  )
   const refMessages = input.includeRefs
     ? [
         ...(read.page.messages as Array<{ content?: string | null }>),
@@ -565,7 +602,7 @@ export async function readCommunityConversationEntry(
                 [...(read.page.relatedMessages ?? []), ...opener.relatedMessages]
                   .filter(
                     (message) =>
-                      !read.page.messages.some((root) => (root as { id: string }).id === message.id)
+                      !rootMessageIds.has(message.id)
                       && message.id !== opener.message.id,
                   )
                   .map((message) => [message.id, message]),

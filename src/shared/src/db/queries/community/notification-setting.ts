@@ -187,16 +187,16 @@ function effectivePolicyChangesCondition(
     ));
 }
 
-async function applySettingMutation(
+async function applySettingMutation<TRow>(
   db: Database,
   userId: string,
   change: SettingChange,
-  mutation: unknown,
+  mutation: PromiseLike<TRow[]>,
   actorKind: "human" | "bot",
-): Promise<number | null> {
+): Promise<{ row: TRow | null; readStateRevision: number | null }> {
   if (actorKind === "bot") {
-    await mutation;
-    return null;
+    const rows = await mutation;
+    return { row: rows[0] ?? null, readStateRevision: null };
   }
   const effectChanges = effectivePolicyChangesCondition(db, userId, change);
   const results = await db.batch([
@@ -205,8 +205,9 @@ async function applySettingMutation(
     accountReadStateRevisionBuilder(db, userId),
   ] as any) as unknown[];
   const changed = (results[0] as Array<{ revision: number }>).length > 0;
+  const rows = (results[1] as TRow[]) ?? [];
   const revision = (results[2] as Array<{ revision: number }>)[0]?.revision ?? 0;
-  return changed ? revision : null;
+  return { row: rows[0] ?? null, readStateRevision: changed ? revision : null };
 }
 
 export async function setServerLevel(
@@ -229,28 +230,17 @@ export async function setServerLevel(
       ],
       targetWhere: isNotNull(communityNotificationSetting.serverId),
       set: { level: data.level },
-    });
+    })
+    .returning();
 
-  const readStateRevision = await applySettingMutation(
+  const { row, readStateRevision } = await applySettingMutation(
     db,
     data.userId,
     { kind: "set-server", id: data.serverId, level: data.level },
     mutation,
     data.actorKind,
   );
-
-  const rows = await db
-    .select()
-    .from(communityNotificationSetting)
-    .where(
-      and(
-        eq(communityNotificationSetting.userId, data.userId),
-        eq(communityNotificationSetting.serverId, data.serverId),
-        isNull(communityNotificationSetting.channelId),
-      ),
-    )
-    .limit(1);
-  return { setting: rows[0]!, readStateRevision };
+  return { setting: row!, readStateRevision };
 }
 
 export async function setChannelLevel(
@@ -273,46 +263,23 @@ export async function setChannelLevel(
       ],
       targetWhere: isNotNull(communityNotificationSetting.channelId),
       set: { level: data.level },
-    });
+    })
+    .returning();
 
-  const readStateRevision = await applySettingMutation(
+  const { row, readStateRevision } = await applySettingMutation(
     db,
     data.userId,
     { kind: "set-channel", id: data.channelId, level: data.level },
     mutation,
     data.actorKind,
   );
-
-  const rows = await db
-    .select()
-    .from(communityNotificationSetting)
-    .where(
-      and(
-        eq(communityNotificationSetting.userId, data.userId),
-        eq(communityNotificationSetting.channelId, data.channelId),
-        isNull(communityNotificationSetting.serverId),
-      ),
-    )
-    .limit(1);
-  return { setting: rows[0]!, readStateRevision };
+  return { setting: row!, readStateRevision };
 }
 
 export async function removeChannelOverride(
   db: Database,
   data: { userId: string; channelId: string; actorKind: "human" | "bot" }
 ) {
-  const existingRows = await db
-    .select()
-    .from(communityNotificationSetting)
-    .where(
-      and(
-        eq(communityNotificationSetting.userId, data.userId),
-        eq(communityNotificationSetting.channelId, data.channelId),
-        isNotNull(communityNotificationSetting.channelId),
-      ),
-    )
-    .limit(1);
-
   const mutation = db
     .delete(communityNotificationSetting)
     .where(
@@ -321,34 +288,23 @@ export async function removeChannelOverride(
         eq(communityNotificationSetting.channelId, data.channelId),
         isNotNull(communityNotificationSetting.channelId)
       )
-    );
+    )
+    .returning();
 
-  const readStateRevision = await applySettingMutation(
+  const { row, readStateRevision } = await applySettingMutation(
     db,
     data.userId,
     { kind: "remove-channel", id: data.channelId },
     mutation,
     data.actorKind,
   );
-  return { setting: existingRows[0] ?? null, readStateRevision };
+  return { setting: row, readStateRevision };
 }
 
 export async function removeServerOverride(
   db: Database,
   data: { userId: string; serverId: string; actorKind: "human" | "bot" },
 ) {
-  const existingRows = await db
-    .select()
-    .from(communityNotificationSetting)
-    .where(
-      and(
-        eq(communityNotificationSetting.userId, data.userId),
-        eq(communityNotificationSetting.serverId, data.serverId),
-        isNull(communityNotificationSetting.channelId),
-      ),
-    )
-    .limit(1);
-
   const mutation = db
     .delete(communityNotificationSetting)
     .where(
@@ -357,16 +313,17 @@ export async function removeServerOverride(
         eq(communityNotificationSetting.serverId, data.serverId),
         isNull(communityNotificationSetting.channelId),
       ),
-    );
+    )
+    .returning();
 
-  const readStateRevision = await applySettingMutation(
+  const { row, readStateRevision } = await applySettingMutation(
     db,
     data.userId,
     { kind: "remove-server", id: data.serverId },
     mutation,
     data.actorKind,
   );
-  return { setting: existingRows[0] ?? null, readStateRevision };
+  return { setting: row, readStateRevision };
 }
 
 const SERVER_DEFAULT_REVISION_BATCH_SIZE = 100;

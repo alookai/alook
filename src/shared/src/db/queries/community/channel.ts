@@ -1,4 +1,4 @@
-import { readServerRailSnapshot } from "./server-rail";
+import { buildServerRailSnapshotStatements, projectServerRailSnapshot } from "./server-rail";
 import { cleanupDroppedPermissionState } from "./channel-permission-cleanup";
 import {
   buildDeleteChannelPinForUserStatement,
@@ -1819,42 +1819,21 @@ export async function filterChannelVisibleUserIds(
  */
 export type CommunityChannelRow = NonNullable<Awaited<ReturnType<typeof getChannel>>>;
 
-export async function listServerChannelsForViewer(
-  db: Database,
-  serverId: string,
-  userId: string
-) {
-  const [rows, memberRows] = await runBatch(db, [
-    db
-      .select({
-        ...CHANNEL_COLUMNS,
-        categoryPrivate: communityCategory.private,
-        memberRole: communityServerMember.role,
-        viewerIsBot: user.isBot,
-      })
-      .from(communityChannel)
-      .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
-      .leftJoin(
-        communityServerMember,
-        and(
-          eq(communityServerMember.serverId, communityChannel.serverId),
-          eq(communityServerMember.userId, userId),
-        ),
-      )
-      .leftJoin(user, eq(user.id, userId))
-      .where(
-        and(
-          eq(communityChannel.serverId, serverId),
-          isNull(communityChannel.parentChannelId),
-        ),
-      )
-      .orderBy(asc(communityChannel.position)),
-    buildUserChannelAccessAndOverridesQuery(db, userId),
-  ]);
+const VIEWER_SERVER_CHANNEL_COLUMNS = {
+  ...CHANNEL_COLUMNS,
+  categoryPrivate: communityCategory.private,
+  memberRole: communityServerMember.role,
+  viewerIsBot: user.isBot,
+} as const;
+
+function filterViewerServerChannelRows(
+  rows: readonly (CommunityChannelRow & { categoryPrivate: number | null; memberRole: string | null; viewerIsBot: boolean | null })[],
+  memberRows: readonly { channelId: string; relation: string }[],
+  userId: string,
+): CommunityChannelRow[] {
   const { accessChannelIds, overrideByChannelId } = foldUserChannelAccessAndOverrides(memberRows);
   const out: CommunityChannelRow[] = [];
-  for (const r of rows) {
-    const { categoryPrivate, memberRole, viewerIsBot, ...ch } = r;
+  for (const { categoryPrivate, memberRole, viewerIsBot, ...ch } of rows) {
     const isPrivate = ch.categoryId != null && categoryPrivate === 1;
     if (!isPrivate || ch.creatorId === userId || accessChannelIds.has(ch.id)) {
       const permission = resolveChannelPermission(
@@ -1864,6 +1843,45 @@ export async function listServerChannelsForViewer(
       );
       if (permission !== "none") out.push(ch);
     }
+  }
+  return out;
+}
+
+export async function listServerChannelsForViewer(db: Database, serverId: string, userId: string) {
+  const [rows, memberRows] = await runBatch(db, [
+    db.select(VIEWER_SERVER_CHANNEL_COLUMNS)
+      .from(communityChannel)
+      .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
+      .leftJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, userId)))
+      .leftJoin(user, eq(user.id, userId))
+      .where(and(eq(communityChannel.serverId, serverId), isNull(communityChannel.parentChannelId)))
+      .orderBy(asc(communityChannel.position)),
+    buildUserChannelAccessAndOverridesQuery(db, userId),
+  ]);
+  return filterViewerServerChannelRows(rows, memberRows, userId);
+}
+
+export async function listServerChannelsForViewerBatch(db: Database, serverIds: readonly string[], userId: string): Promise<Map<string, CommunityChannelRow[]>> {
+  const uniqueServerIds = [...new Set(serverIds.filter((id) => id.length > 0))];
+  const out = new Map<string, CommunityChannelRow[]>();
+  if (uniqueServerIds.length === 0) return out;
+  const srvIds = jsonTextSet(db, uniqueServerIds).as("viewer_srv_ids");
+  const [rows, memberRows] = await runBatch(db, [
+    db.select(VIEWER_SERVER_CHANNEL_COLUMNS)
+      .from(srvIds)
+      .crossJoin(communityServerMember)
+      .crossJoin(communityChannel)
+      .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
+      .leftJoin(user, eq(user.id, userId))
+      .where(and(eq(communityServerMember.serverId, srvIds.value), eq(communityServerMember.userId, userId), eq(communityChannel.serverId, communityServerMember.serverId), isNull(communityChannel.parentChannelId)))
+      .orderBy(asc(communityChannel.position)),
+    buildUserChannelAccessAndOverridesQuery(db, userId),
+  ]);
+  for (const ch of filterViewerServerChannelRows(rows, memberRows, userId)) {
+    if (!ch.serverId) continue;
+    const bucket = out.get(ch.serverId);
+    if (bucket) bucket.push(ch);
+    else out.set(ch.serverId, [ch]);
   }
   return out;
 }
@@ -1902,64 +1920,42 @@ export function groupChannelRefDirectoryRows(
 }
 
 export async function listChannelRefDirectoryForUser(db: Database, userId: string, options: { railOrder?: boolean } = {}) {
-  const [servers, channels] = await Promise.all([
-    db
-      .select({
-        id: communityServer.id,
-        name: communityServer.name,
-        discriminator: communityServer.discriminator,
-      })
-      .from(communityServer)
-      .innerJoin(
-        communityServerMember,
-        and(
-          eq(communityServerMember.serverId, communityServer.id),
-          eq(communityServerMember.userId, userId)
-        )
+  const serversQuery = db
+    .select({ id: communityServer.id, name: communityServer.name, discriminator: communityServer.discriminator })
+    .from(communityServer)
+    .innerJoin(communityServerMember, and(eq(communityServerMember.serverId, communityServer.id), eq(communityServerMember.userId, userId)))
+    .orderBy(asc(communityServerMember.joinedAt), asc(communityServer.id));
+  const channelsQuery = db
+    .select({
+      serverId: communityChannel.serverId,
+      channelId: communityChannel.id,
+      channelName: communityChannel.name,
+      channelType: communityChannel.type,
+    })
+    .from(communityServerMember)
+    .crossJoin(communityChannel)
+    .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
+    .leftJoin(
+      communityChannelMember,
+      and(eq(communityChannelMember.channelId, communityChannel.id), eq(communityChannelMember.userId, userId), eq(communityChannelMember.relation, "access"))
+    )
+    .where(
+      and(
+        eq(communityServerMember.userId, userId),
+        eq(communityChannel.serverId, communityServerMember.serverId),
+        isNull(communityChannel.parentChannelId),
+        or(isNull(communityChannel.categoryId), eq(communityCategory.private, 0), eq(communityChannel.creatorId, userId), isNotNull(communityChannelMember.id)),
+        channelReadableSql(userId, CHANNEL_COLUMNS)
       )
-      .orderBy(asc(communityServerMember.joinedAt), asc(communityServer.id)),
-    db
-      .select({
-        serverId: communityChannel.serverId,
-        channelId: communityChannel.id,
-        channelName: communityChannel.name,
-        channelType: communityChannel.type,
-      })
-      .from(communityServerMember)
-      .crossJoin(communityChannel)
-      .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
-      .leftJoin(
-        communityChannelMember,
-        and(
-          eq(communityChannelMember.channelId, communityChannel.id),
-          eq(communityChannelMember.userId, userId),
-          eq(communityChannelMember.relation, "access")
-        )
-      )
-      .where(
-        and(
-          eq(communityServerMember.userId, userId),
-          eq(communityChannel.serverId, communityServerMember.serverId),
-          isNull(communityChannel.parentChannelId),
-          or(
-            isNull(communityChannel.categoryId),
-            eq(communityCategory.private, 0),
-            eq(communityChannel.creatorId, userId),
-            isNotNull(communityChannelMember.id)
-          ),
-          channelReadableSql(userId, CHANNEL_COLUMNS)
-        )
-      )
-      .orderBy(
-        asc(communityServerMember.serverId),
-        sql`${communityChannel.categoryId} IS NULL`,
-        asc(communityCategory.position),
-        asc(communityCategory.id),
-        asc(communityChannel.position),
-        asc(communityChannel.id)
-      ),
-  ]);
-  return groupChannelRefDirectoryRows(options.railOrder === false ? servers : sortServerRailRows(await readServerRailSnapshot(db, userId), servers), channels);
+    )
+    .orderBy(asc(communityServerMember.serverId), sql`${communityChannel.categoryId} IS NULL`, asc(communityCategory.position), asc(communityCategory.id), asc(communityChannel.position), asc(communityChannel.id));
+  if (options.railOrder === false) {
+    const [servers, channels] = await runBatch(db, [serversQuery, channelsQuery]);
+    return groupChannelRefDirectoryRows(servers, channels);
+  }
+  const railStmts = buildServerRailSnapshotStatements(db, userId);
+  const [servers, channels, memberships, folders, items, rail] = await runBatch(db, [serversQuery, channelsQuery, railStmts[0], railStmts[1], railStmts[2], railStmts[3]]);
+  return groupChannelRefDirectoryRows(sortServerRailRows(projectServerRailSnapshot([memberships, folders, items, rail]), servers), channels);
 }
 
 // Shared visibility computation for the nested-membership model. Assembles the

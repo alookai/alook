@@ -25,7 +25,8 @@ import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
 import type { CommunityMessageResource } from "@alook/shared"
 import type { ChannelRefDirectory } from "@/lib/community/messages/channel-ref"
 import type { CommunityDbRegistry } from "./collections"
-import { communityCollectionQuery, communityJoinedMessagesQuery, type CollectionWhere } from "./queries"
+import { communityCollectionQuery, type CollectionWhere } from "./queries"
+import { useJoinedMessageSubscription } from "./message-join-hub"
 import { useCommunityPreviewProfiles } from "@/stores/community/profile-preview"
 
 import type {
@@ -543,9 +544,8 @@ export function useRouteChannelProjection(channelId: string | null) {
 
 function useJoinedMessageQuery(channelId: string | null | undefined, ids?: readonly string[]) {
   const registry = useOptionalCommunityDbRegistry()
-  const result = useLiveQuery(communityJoinedMessagesQuery(registry, channelId, ids))
-  useProjectionRecovery(registry, result)
-  return { registry, data: result.data as Array<{ message: MessageRow; child?: ChannelRow; reply?: MessageRow }> | undefined, status: result.status }
+  const stableIds = useStableIds(ids)
+  return useJoinedMessageSubscription(registry, channelId, stableIds)
 }
 
 export function useCanonicalMessagesById(ids?: readonly string[]): ReadonlyMap<string, Msg> | undefined {
@@ -560,7 +560,7 @@ export function useCanonicalMessagesById(ids?: readonly string[]): ReadonlyMap<s
 export function useMessageWindowProjection(channelId: string | null, ids: readonly string[], liveIds: readonly string[]) {
   const allIds = useMemo(() => (liveIds.length === 0 ? ids : [...new Set([...ids, ...liveIds])]), [ids, liveIds])
   const { data, status } = useJoinedMessageQuery(channelId, allIds)
-  const canonicalMessages = useMemo(() => !channelId || !data ? undefined : data
+  const canonicalMessages = useMemo(() => !channelId || !data ? undefined : [...data]
     .sort((a, b) => (a.message.seq ?? 0) - (b.message.seq ?? 0))
     .map(({ message, child }) => projectedCanonicalMessage(message, child)), [channelId, data])
   const relatedMessages = useMemo(() => data?.flatMap(({ message, reply }) => reply?.channelId === message.channelId ? [reply] : []) ?? [], [data])

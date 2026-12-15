@@ -32,6 +32,7 @@ import type {
   WsDurableContext,
 } from "./internal"
 import { registerDiagnosticDeadline, scheduleHeartbeatAlarm } from "./machine-lifecycle"
+import { markRuntimeErrorOverlayPresence } from "./machine-ready"
 import { clearAllPendingRestarts } from "./machine-restart"
 
 const BOT_WAKE_TYPING_TTL_MS = 30_000
@@ -397,6 +398,7 @@ async function forceCloseCommunityMachine(
   await context.ctx.storage.delete(HANDLE_KEY)
   const hadError = (await context.ctx.storage.get(RUNTIME_ERROR_KEY)) !== undefined
   await context.ctx.storage.delete(RUNTIME_ERROR_KEY)
+  markRuntimeErrorOverlayPresence(context.ctx, "absent")
   await clearAllPendingRestarts(context)
   if (identity && hadError) {
     await fanOutMachineUpdated(identity.userId, identity.machineId).catch(() => { })

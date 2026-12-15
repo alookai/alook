@@ -19,6 +19,7 @@ import {
   resolveChannelRefFromCommunityDb,
 } from "@/lib/community/messages/channel-ref-pointers"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { isCommunityDbCollectionKey } from "@/lib/community-db/schema"
 import {
   captureCommunityLiveSnapshotToken,
   assertCommunityLiveSnapshotOwnerCurrent,
@@ -56,6 +57,80 @@ type ChannelRefDbSnapshot = readonly [
 ]
 
 const EMPTY_DB_SNAPSHOT: ChannelRefDbSnapshot = [{ status: "miss" }, null]
+
+type RegistryLike = NonNullable<ReturnType<typeof useOptionalCommunityDbRegistry>>
+type ChannelStruct = { id: string; serverId?: string | null; name?: string | null; parentChannelId?: string | null; type?: string | null; pending?: boolean; archived?: boolean }
+type ServerStruct = { id: string; name?: string | null; discriminator?: string | null }
+const channelSig = (ch: ChannelStruct) => `${ch.serverId ?? ""}\0${ch.name ?? ""}\0${ch.parentChannelId ?? ""}\0${ch.type ?? ""}\0${ch.pending ? 1 : 0}\0${ch.archived ? 1 : 0}`
+const serverSig = (srv: ServerStruct) => `${srv.name ?? ""}\0${srv.discriminator ?? ""}`
+
+function syncSigBatch<T extends { id: string }>(map: Map<string, string>, batch: readonly { type: string; key: unknown; value?: T }[], sigFn: (row: T) => string): boolean {
+  let changed = false
+  for (const item of batch) {
+    const id = typeof item.key === "string" ? item.key : item.value?.id
+    if (!id) continue
+    if (item.type === "delete") { if (map.delete(id)) changed = true }
+    else if (item.value) { const sig = sigFn(item.value); if (map.get(id) !== sig) { map.set(id, sig); changed = true } }
+  }
+  return changed
+}
+
+class ChannelRefDbHub {
+  private readonly listeners = new Set<() => void>()
+  private readonly colSig = { channels: new Map<string, string>(), servers: new Map<string, string>() }
+  private readonly pendingQuerySync = { channels: false, servers: false }
+  private unsubAll: (() => void) | null = null
+
+  constructor(private readonly client: QueryClient, private readonly registry: RegistryLike | null) {}
+  private notifyAll() { for (const listener of this.listeners) listener() }
+
+  private attach() {
+    if (this.unsubAll !== null) return
+    const registry = this.registry
+    if (registry) {
+      for (const row of registry.collections.channels.values()) this.colSig.channels.set(row.id, channelSig(row))
+      for (const row of registry.collections.servers.values()) this.colSig.servers.set(row.id, serverSig(row))
+    }
+    const offQuery = this.client.getQueryCache().subscribe((event) => {
+      const k = event.query.queryKey
+      if (isChannelRefPointersKey(k)) { this.notifyAll(); return }
+      if (!registry || !isCommunityDbCollectionKey(k, registry.scopeId, "channels", "servers")) return
+      const name = k[3] as "channels" | "servers"
+      if (registry.collections[name].status === "ready") {
+        if (!this.pendingQuerySync[name]) return
+        this.pendingQuerySync[name] = false
+      }
+      this.notifyAll()
+    })
+    const srvSub = registry?.collections.servers.subscribeChanges((batch) => {
+      if (syncSigBatch(this.colSig.servers, batch, serverSig)) { this.pendingQuerySync.servers = true; this.notifyAll() }
+    }, { includeInitialState: false })
+    const chSub = registry?.collections.channels.subscribeChanges((batch) => {
+      if (syncSigBatch(this.colSig.channels, batch, channelSig)) { this.pendingQuerySync.channels = true; this.notifyAll() }
+    }, { includeInitialState: false })
+    this.unsubAll = () => {
+      offQuery(); srvSub?.unsubscribe(); chSub?.unsubscribe()
+      this.colSig.channels.clear(); this.colSig.servers.clear()
+      this.pendingQuerySync.channels = false; this.pendingQuerySync.servers = false
+    }
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    if (this.listeners.size === 1) this.attach()
+    return () => { if (this.listeners.delete(listener) && this.listeners.size === 0) { this.unsubAll?.(); this.unsubAll = null } }
+  }
+}
+
+const channelRefHubsByClient = new WeakMap<QueryClient, { noRegistry?: ChannelRefDbHub; byRegistry: WeakMap<RegistryLike, ChannelRefDbHub> }>()
+function getChannelRefDbHub(client: QueryClient, registry: RegistryLike | null): ChannelRefDbHub {
+  let bucket = channelRefHubsByClient.get(client)
+  if (!bucket) { bucket = { byRegistry: new WeakMap() }; channelRefHubsByClient.set(client, bucket) }
+  if (!registry) return (bucket.noRegistry ??= new ChannelRefDbHub(client, null))
+  let hub = bucket.byRegistry.get(registry)
+  if (!hub) { hub = new ChannelRefDbHub(client, registry); bucket.byRegistry.set(registry, hub) }
+  return hub
+}
 
 function channelRefTargetsEqual(a: ChannelRefTarget | null, b: ChannelRefTarget | null): boolean {
   if (a === b) return true
@@ -167,24 +242,10 @@ export function useChannelRefTarget(ref: string) {
     return () => { active = false }
   }, [key, access, enabled, client, queryKey, runtime.ws, runtime.lifecycle])
 
-  const subscribeDb = useCallback((notify: () => void) => {
-    const unsubscribeQuery = client.getQueryCache().subscribe((event) => {
-      const candidate = event.query.queryKey
-      if (
-        isChannelRefPointersKey(candidate)
-        || (registry && candidate.length === 4 && candidate[0] === "community" && candidate[1] === "db" && candidate[2] === registry.scopeId && (candidate[3] === "servers" || candidate[3] === "channels"))
-      ) {
-        notify()
-      }
-    })
-    const unsubscribeServers = registry?.collections.servers.subscribeChanges(() => notify())
-    const unsubscribeChannels = registry?.collections.channels.subscribeChanges(() => notify())
-    return () => {
-      unsubscribeQuery()
-      unsubscribeServers?.unsubscribe()
-      unsubscribeChannels?.unsubscribe()
-    }
-  }, [client, registry])
+  const subscribeDb = useCallback(
+    (notify: () => void) => getChannelRefDbHub(client, registry).subscribe(notify),
+    [client, registry],
+  )
 
   const cachedSnapshotRef = useRef<ChannelRefDbSnapshot>(EMPTY_DB_SNAPSHOT)
 

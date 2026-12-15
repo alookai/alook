@@ -32,13 +32,11 @@ import {
   buildUnreadMentionScopesAnchorScopedQuery,
   filterUnreadMentionScopes,
   listUnreadMentions,
-  listUnreadMentionScopes,
 } from "./mention"
 import { listActionableIncomingRequests } from "./friendship"
 import { getServersByIds } from "./server"
 import {
   buildAttentionWorkThreadsQuery,
-  listAttentionWorkThreadsForOwner,
   mapAttentionWorkThreadRows,
   type RawAttentionWorkThreadRow,
 } from "./work-thread-attention"
@@ -91,23 +89,7 @@ export async function getAccountAttentionProjectionWithChannels(
   const uniqueMentionAnchorIds = [...new Set(mentionAnchorChannelIds)]
   const allQuestionAnchorIds = [...new Set([...mentionAnchorChannelIds, ...readableDmChannelIds])]
 
-  const canBatch = typeof db.batch === "function" && typeof buildUnreadMentionScopesAnchorScopedQuery === "function"
   const batchWave2 = async () => {
-    if (!canBatch) {
-      const [friendRows, mentionScopeRows, rawPendingQuestionRows, rawWorkThreadRows] = await Promise.all([
-        listActionableIncomingRequests(db, userId),
-        listUnreadMentionScopes(db, userId, mentionAnchorChannelIds, {
-          anchorScoped: true,
-          settings: notificationSettings,
-        }),
-        listPendingQuestionMessages(db, userId, mentionAnchorChannelIds, readableDmChannelIds, {
-          limit: todoLimit + 1,
-          anchorScoped: true,
-        }),
-        listAttentionWorkThreadsForOwner(db, userId),
-      ])
-      return { friendRows, mentionScopeRows, rawPendingQuestionRows, rawWorkThreadRows }
-    }
     const statements: BatchItem<"sqlite">[] = [
       listActionableIncomingRequests(db, userId),
       buildAttentionWorkThreadsQuery(db, userId),
@@ -321,17 +303,6 @@ export async function getAccountAttentionProjectionWithChannels(
     }),
   ])]
   const batchPreliminaryOwners = async () => {
-    if (!canBatch) {
-      const [prefetchedChannelOwners, prefetchedServerOwners] = await Promise.all([
-        preliminaryChannelOwnerIds.length > 0
-          ? getChannelsByIds(db, preliminaryChannelOwnerIds)
-          : Promise.resolve([]),
-        preliminaryServerOwnerIds.length > 0
-          ? getServersByIds(db, preliminaryServerOwnerIds)
-          : Promise.resolve([]),
-      ])
-      return { prefetchedChannelOwners, prefetchedServerOwners }
-    }
     const statements: BatchItem<"sqlite">[] = []
     let chIdx = -1
     let srvIdx = -1
@@ -370,7 +341,21 @@ export async function getAccountAttentionProjectionWithChannels(
     groupDmSummaries,
     preliminaryOwners,
   ] = await Promise.all([
-    listUnreadForumOpeners(db, userId, forumParentIds, { limit: limit + 1, settings: notificationSettings }),
+    listUnreadForumOpeners(db, userId, forumParentIds, {
+      limit: limit + 1,
+      settings: notificationSettings,
+      ...(visibleTopLevelChannels.length > 0
+        ? {
+            prefetchedForumChannels: visibleTopLevelChannels.map((ch) => ({
+              id: ch.id,
+              serverId: ch.serverId,
+              parentChannelId: ch.parentChannelId,
+              type: ch.type,
+              archived: ch.archived ?? 0,
+            })),
+          }
+        : {}),
+    }),
     listThreadOpenersByChildIds(db, userId, unreadChildIds, { settings: notificationSettings }),
     listReadableDmSummariesByChannelIds(db, userId, missingQuestionDmIds),
     referencedGroupDmIds.length > 0
@@ -406,9 +391,14 @@ export async function getAccountAttentionProjectionWithChannels(
       ? [channel.parentChannelId]
       : []
   )))]
-  const extraParentChannels = missingQuestionParentIds.length > 0
-    ? await getChannelsByIds(db, missingQuestionParentIds)
-    : []
+  const prefetchedServerOwnerIds = new Set(prefetchedServerOwners.map((server) => server.id))
+  const initialMissingServerOwnerIds = [...new Set(initialChannelOwners.flatMap((channel) => (
+    channel.serverId && !prefetchedServerOwnerIds.has(channel.serverId) ? [channel.serverId] : []
+  )))]
+  const [extraParentChannels, initialExtraServerOwners] = await Promise.all([
+    missingQuestionParentIds.length > 0 ? getChannelsByIds(db, missingQuestionParentIds) : Promise.resolve([]),
+    initialMissingServerOwnerIds.length > 0 ? getServersByIds(db, initialMissingServerOwnerIds) : Promise.resolve([]),
+  ])
   const channelOwners = [...initialChannelOwners, ...extraParentChannels]
   const includedChannels = channelOwners.flatMap((channel) => {
     const isGroupDmSideThread = !channel.serverId
@@ -441,11 +431,15 @@ export async function getAccountAttentionProjectionWithChannels(
   const serverOwnerIds = [...new Set(includedChannels.flatMap((channel) => (
     channel.serverId ? [channel.serverId] : []
   )))]
-  const prefetchedServerOwnerIds = new Set(prefetchedServerOwners.map((server) => server.id))
-  const missingServerOwnerIds = serverOwnerIds.filter((id) => !prefetchedServerOwnerIds.has(id))
-  const extraServerOwners = missingServerOwnerIds.length > 0
-    ? await getServersByIds(db, missingServerOwnerIds)
+  const fetchedServerOwnerIds = new Set([
+    ...prefetchedServerOwnerIds,
+    ...initialExtraServerOwners.map((server) => server.id),
+  ])
+  const remainingMissingServerOwnerIds = serverOwnerIds.filter((id) => !fetchedServerOwnerIds.has(id))
+  const remainingExtraServerOwners = remainingMissingServerOwnerIds.length > 0
+    ? await getServersByIds(db, remainingMissingServerOwnerIds)
     : []
+  const extraServerOwners = [...initialExtraServerOwners, ...remainingExtraServerOwners]
   const serverOwnerIdSet = new Set(serverOwnerIds)
   const serverOwners = [...prefetchedServerOwners, ...extraServerOwners].filter((server) => (
     serverOwnerIdSet.has(server.id)

@@ -10,7 +10,7 @@ import {
   createInternalCommunityUserBroadcastRequest,
   createInternalUserBroadcastRequest,
 } from "../internal-user-broadcast"
-import { settleInBatches } from "../settle-in-batches"
+import { settleWithConcurrency } from "../settle-in-batches"
 import { fetchStubWithTimeout, StubFetchTimeoutError } from "../stub-fetch"
 import {
   decodeCommunityTargetPathSegment,
@@ -133,7 +133,7 @@ async function executeBulkBroadcastFanout<T>({
   const startedAt = Date.now()
   let active = 0
   let maxActive = 0
-  const results = await settleInBatches(
+  const results = await settleWithConcurrency(
     items,
     async (item) => {
       active += 1

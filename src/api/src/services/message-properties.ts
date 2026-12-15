@@ -4,7 +4,6 @@ import { requireReactableSurface } from "./channel-write-guard"
 import type { ApiCommunityOperationResult } from "./create-channels"
 import { fanOutToChannel, fanOutToDM, type ApiFanoutDeps } from "./fanout"
 import {
-  requireChannelAccess,
   requireMessageSurfaceAccess,
   requireMessageSurfaceCommunicationAccess,
 } from "./permissions"
@@ -28,11 +27,18 @@ function normalizeForumTags(raw: unknown): PropertyOpResult<string[]> {
   return { ok: true, value: tags }
 }
 
+export interface PrefetchedPropertyTarget {
+  channelId: string
+  channelType: string
+  serverId: string | null
+}
+
 async function authorizeForumTagTarget(
   db: Database,
   messageId: string,
   userId: string,
   requireEdit: boolean,
+  opts?: { skipWriteCheck?: boolean },
 ): Promise<
   PropertyOpResult<{
     message: NonNullable<Awaited<ReturnType<typeof queries.communityMessage.getMessage>>>
@@ -51,30 +57,28 @@ async function authorizeForumTagTarget(
   if (surface.value.surface !== "channel") {
     return { ok: false, status: 400, error: "tags are only supported on forum opener messages" }
   }
-
-  const access = await requireChannelAccess(db, message.channelId, userId)
-  if (!access.ok) return access
-  if (!supportsMessageProperty(access.value.channel.type, "tag")) {
+  if (!supportsMessageProperty(surface.value.channel.type, "tag")) {
     return { ok: false, status: 400, error: "tags are only supported on forum opener messages" }
   }
 
-  const thread = await queries.communityChannel.getThreadChannelByParentMessage(
-    db,
-    message.channelId,
-    message.id,
-  )
+  const needsRoleCheck = requireEdit && message.authorId !== userId
+  const needsWriteCheck = requireEdit && !opts?.skipWriteCheck
+  const [thread, canWrite, member] = await Promise.all([
+    queries.communityChannel.getThreadChannelByParentMessage(db, message.channelId, message.id),
+    needsWriteCheck
+      ? queries.communityChannel.canUserWriteChannel(db, message.channelId, userId)
+      : Promise.resolve(true),
+    needsRoleCheck && surface.value.channel.serverId
+      ? queries.communityMember.getMember(db, surface.value.channel.serverId, userId)
+      : Promise.resolve(null),
+  ])
   if (!thread || thread.type !== "thread") {
     return { ok: false, status: 400, error: "message is not a forum opener" }
   }
 
   if (requireEdit) {
-    const canWrite = await queries.communityChannel.canUserWriteChannel(
-      db,
-      message.channelId,
-      userId,
-    )
     if (!canWrite) return { ok: false, status: 403, error: "This channel is read-only" }
-    const mayEdit = message.authorId === userId || canManageServer(access.value.member.role)
+    const mayEdit = message.authorId === userId || canManageServer(member?.role ?? null)
     if (!mayEdit) return { ok: false, status: 403, error: "forbidden" }
   }
   return { ok: true, value: { message, threadId: thread.id } }
@@ -129,11 +133,14 @@ export async function mutateForumTagsForActor(
     userId: string
     action: "set" | "remove"
     tags: unknown
+    skipWriteCheck?: boolean
   },
 ): Promise<PropertyOpResult<{ tags: string[]; changed: boolean }>> {
   const requested = normalizeForumTags(input.tags)
   if (!requested.ok) return requested
-  const target = await authorizeForumTagTarget(deps.db, input.messageId, input.userId, true)
+  const target = await authorizeForumTagTarget(deps.db, input.messageId, input.userId, true, {
+    skipWriteCheck: input.skipWriteCheck,
+  })
   if (!target.ok) return target
 
   const current = (
@@ -149,34 +156,33 @@ export async function mutateForumTagsForActor(
   if (!normalizedIntended.ok) return normalizedIntended
 
   let changed = false
+  let tags: string[] = []
   if (input.action === "set") {
     const additions = requested.value.filter((tag) => !currentSet.has(tag))
-    for (const tag of additions) {
-      await queries.communityMessageTag.addMessageTag(deps.db, {
-        messageId: input.messageId,
-        channelId: target.value.message.channelId,
-        threadId: target.value.threadId,
-        tag,
-      })
+    if (additions.length > 0) {
+      tags = (
+        await queries.communityMessageTag.addMessageTagsBatch(deps.db, {
+          messageId: input.messageId,
+          channelId: target.value.message.channelId,
+          threadId: target.value.threadId,
+          tags: additions,
+        })
+      ).sort()
+      changed = true
     }
-    changed = additions.length > 0
-  } else {
-    for (const tag of requested.value) {
-      const removed = await queries.communityMessageTag.removeMessageTag(deps.db, {
-        messageId: input.messageId,
-        threadId: target.value.threadId,
-        tag,
-      })
-      changed ||= removed !== null
-    }
+  } else if (requested.value.length > 0) {
+    const removed = await queries.communityMessageTag.removeMessageTagsBatch(deps.db, {
+      messageId: input.messageId,
+      threadId: target.value.threadId,
+      tags: requested.value,
+    })
+    changed = removed.changed
+    tags = removed.tags.sort()
   }
   if (!changed) {
     return { ok: true, value: { tags: requested.value, changed: false } }
   }
 
-  const tags = (
-    await queries.communityMessageTag.listTagsForMessage(deps.db, input.messageId)
-  ).sort()
   void fanOutToChannel(deps, target.value.message.channelId, {
     type: WS_EVENTS.CHILD_CHANNEL_UPDATE,
     parentChannelId: target.value.message.channelId,
@@ -188,8 +194,25 @@ export async function mutateForumTagsForActor(
 
 export async function listForumTagsForActor(
   db: Database,
-  input: { messageId: string; userId: string },
+  input: { messageId: string; userId: string; prefetched?: PrefetchedPropertyTarget },
 ): Promise<PropertyOpResult<string[]>> {
+  if (input.prefetched) {
+    if (!supportsMessageProperty(input.prefetched.channelType, "tag")) {
+      return { ok: false, status: 400, error: "tags are only supported on forum opener messages" }
+    }
+    const [thread, tags] = await Promise.all([
+      queries.communityChannel.getThreadChannelByParentMessage(
+        db,
+        input.prefetched.channelId,
+        input.messageId,
+      ),
+      queries.communityMessageTag.listTagsForMessage(db, input.messageId),
+    ])
+    if (!thread || thread.type !== "thread") {
+      return { ok: false, status: 400, error: "message is not a forum opener" }
+    }
+    return { ok: true, value: tags.sort() }
+  }
   const target = await authorizeForumTagTarget(db, input.messageId, input.userId, false)
   if (!target.ok) return target
   const tags = await queries.communityMessageTag.listTagsForMessage(db, input.messageId)
@@ -221,7 +244,7 @@ export async function authorizeReaction(
       : await requireMessageSurfaceAccess(db, message.channelId, userId)
   if (!access.ok) return access
 
-  const channelType = await queries.communityChannel.getChannelType(db, message.channelId)
+  const channelType = access.value.channel.type
   const reactable = requireReactableSurface(channelType)
   if (!reactable.ok) return reactable
 
@@ -332,14 +355,31 @@ export async function removeReactionForActor(
 
 export async function listReactionsForActor(
   db: Database,
-  input: { messageId: string; userId: string },
+  input: { messageId: string; userId: string; prefetched?: PrefetchedPropertyTarget },
 ): Promise<PropertyOpResult<MessagePropertyEmojiEntry[]>> {
-  const access = await authorizeReaction(db, input.messageId, input.userId)
-  if (!access.ok) return access
+  let scope: ApiReactionAccessScope
+  if (input.prefetched) {
+    const reactable = requireReactableSurface(input.prefetched.channelType)
+    if (!reactable.ok) return reactable
+    scope =
+      input.prefetched.channelType === "dm"
+      || input.prefetched.channelType === "group_dm"
+      || !input.prefetched.serverId
+        ? { kind: "dm", channelId: input.prefetched.channelId }
+        : {
+            kind: "server",
+            serverId: input.prefetched.serverId,
+            channelId: input.prefetched.channelId,
+          }
+  } else {
+    const access = await authorizeReaction(db, input.messageId, input.userId)
+    if (!access.ok) return access
+    scope = access.scope
+  }
 
   const [reactions, actors] = await Promise.all([
     queries.communityReaction.listReactionsByMessageIds(db, [input.messageId]),
-    queries.communityReaction.getReactionDetailsActors(db, input.messageId, access.scope),
+    queries.communityReaction.getReactionDetailsActors(db, input.messageId, scope),
   ])
   const handles = new Map(
     actors.map((actor) => [

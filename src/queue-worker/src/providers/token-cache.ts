@@ -25,18 +25,30 @@ function tokenAge(now: number, issuedAtEpochMs: number): number {
   return Math.max(0, now - issuedAtEpochMs)
 }
 
+const MAX_PEM_FINGERPRINT_CACHE_SIZE = 8
+const pemFingerprintCache = new Map<string, string>()
+
 export async function createPemCredentialFingerprint(
   provider: "apns" | "fcm",
   parts: readonly string[],
   privateKey: string,
 ): Promise<string> {
-  return runPushProviderStage(provider, "credential_fingerprint", async () => {
+  const cacheKey = JSON.stringify([provider, parts, privateKey])
+  const cached = pemFingerprintCache.get(cacheKey)
+  if (cached !== undefined) return cached
+  const fingerprint = await runPushProviderStage(provider, "credential_fingerprint", async () => {
     const encoded = new TextEncoder().encode(JSON.stringify([
       ...parts,
       base64Url(pemToBytes(privateKey)),
     ]))
     return base64Url(await crypto.subtle.digest("SHA-256", encoded))
   })
+  if (pemFingerprintCache.size >= MAX_PEM_FINGERPRINT_CACHE_SIZE) {
+    const oldestKey = pemFingerprintCache.keys().next().value
+    if (oldestKey !== undefined) pemFingerprintCache.delete(oldestKey)
+  }
+  pemFingerprintCache.set(cacheKey, fingerprint)
+  return fingerprint
 }
 
 export function createSingleFlightTokenCache<TConfig, TResult>(options: {

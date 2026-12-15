@@ -49,8 +49,7 @@ function truncateUtf16Safely(value: string, maxUnits: number): string {
 function tokenizeSlice(text: string, startOffset: number, endOffset: number): Token[] {
   const tokens: Token[] = [];
   const slice = text.slice(startOffset, endOffset);
-  const re = new RegExp(TOKEN_RE.source, "gu");
-  for (const match of slice.matchAll(re)) {
+  for (const match of slice.matchAll(TOKEN_RE)) {
     const start = startOffset + match.index;
     tokens.push({
       text: match[0],

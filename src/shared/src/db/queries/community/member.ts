@@ -19,12 +19,12 @@ import {
 } from "../../../constants/community";
 import { escapeLikePattern } from "../../../lib/sql-like";
 import { canSeePrivateChannel, reachIsParticipantSet } from "../../../lib/community-roles";
+import { jsonTextSet } from "../json-set";
 import { buildCreatorHandoffStatement, resolveChannelAccessContext } from "./channel";
 import { buildDeleteChannelPinsForUsersInChannelsStatement } from "./thread-pin";
 import { buildPruneServerRailStatement } from "./server-rail";
 import { isThreadParticipant } from "./thread";
 import { chunk, maxInParams, maxRowsPerInsert } from "../chunk";
-import { jsonTextSet } from "../json-set";
 
 export async function addMember(
   db: Database,
@@ -175,14 +175,18 @@ export async function updateRole(db: Database, memberId: string, role: string) {
   return rows[0] ?? null;
 }
 
-export async function listMembers(db: Database, serverId: string) {
+export async function listMembers(
+  db: Database,
+  serverId: string,
+  opts?: { limit?: number },
+) {
   // deletedAt filter — a bot (or a soft-deleted human) is hidden from every
   // member list. History surfaces still hydrate cached name/avatar via
   // `getUsersByIds` (which never filters `deletedAt`), so tombstone rendering
   // still works.
   // Return type MUST NOT include isBot/ownerUserId — the route response
   // projection is responsible for owner-scoped `isBot` gating.
-  return db
+  const query = db
     .select({
       id: communityServerMember.id,
       serverId: communityServerMember.serverId,
@@ -200,6 +204,12 @@ export async function listMembers(db: Database, serverId: string) {
     .from(communityServerMember)
     .innerJoin(user, eq(communityServerMember.userId, user.id))
     .where(and(eq(communityServerMember.serverId, serverId), isNull(user.deletedAt)));
+  if (opts?.limit !== undefined) {
+    return query
+      .orderBy(asc(communityServerMember.joinedAt), asc(communityServerMember.id))
+      .limit(opts.limit);
+  }
+  return query;
 }
 
 export async function getMembersByUserIds(
@@ -245,27 +255,28 @@ export async function getMembersByUserIds(
 }
 
 export async function listMemberServerIds(db: Database, userId: string) {
-  const rows = await db
-    .select({ serverId: communityServerMember.serverId })
-    .from(communityServerMember)
-    .where(eq(communityServerMember.userId, userId));
-  return rows.map((r) => r.serverId);
+  return (await db.select({ serverId: communityServerMember.serverId }).from(communityServerMember).where(eq(communityServerMember.userId, userId))).map((r) => r.serverId);
+}
+
+export async function listServerIdsForUsers(db: Database, userIds: readonly string[]): Promise<Map<string, string[]>> {
+  const uniqueUserIds = [...new Set(userIds.filter((id) => id.length > 0))];
+  const byUser = new Map<string, string[]>();
+  if (uniqueUserIds.length === 0) return byUser;
+  const rows = await db.select({ userId: communityServerMember.userId, serverId: communityServerMember.serverId }).from(communityServerMember).where(inArray(communityServerMember.userId, jsonTextSet(db, uniqueUserIds)));
+  for (const row of rows) {
+    const list = byUser.get(row.userId);
+    if (list) list.push(row.serverId);
+    else byUser.set(row.userId, [row.serverId]);
+  }
+  return byUser;
 }
 
 export async function listMemberUserIds(db: Database, serverId: string): Promise<string[]> {
-  const rows = await db
-    .select({ userId: communityServerMember.userId })
-    .from(communityServerMember)
-    .where(eq(communityServerMember.serverId, serverId));
-  return rows.map((r) => r.userId);
+  return (await db.select({ userId: communityServerMember.userId }).from(communityServerMember).where(eq(communityServerMember.serverId, serverId))).map((r) => r.userId);
 }
 
 export async function countMembers(db: Database, serverId: string): Promise<number> {
-  const rows = await db
-    .select({ cnt: count() })
-    .from(communityServerMember)
-    .where(eq(communityServerMember.serverId, serverId));
-  return rows[0]?.cnt ?? 0;
+  return (await db.select({ cnt: count() }).from(communityServerMember).where(eq(communityServerMember.serverId, serverId)))[0]?.cnt ?? 0;
 }
 
 export type ExcludeChannelMemberFilter = {

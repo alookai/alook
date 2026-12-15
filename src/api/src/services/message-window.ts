@@ -288,6 +288,11 @@ async function enrichMessages(
     | Awaited<ReturnType<typeof queries.communityInbox.listDismissedQuestionMessageIdsForUser>>
     | undefined
 
+  const forumTagsPromise =
+    scope.isForum && messageIds.length > 0
+      ? queries.communityMessageTag.listTagsForMessages(db, messageIds)
+      : Promise.resolve([])
+
   if (canBatch) {
     const [
       batched,
@@ -466,9 +471,13 @@ async function enrichMessages(
   const [forumTags, forumFirstMessages, forumParticipants] =
     scope.isForum && messageIds.length > 0
       ? await Promise.all([
-          queries.communityMessageTag.listTagsForMessages(db, messageIds),
-          queries.communityMessage.getFirstMessageResourcesByChannelIds(db, threadIds),
-          queries.communityThread.listParticipantsForChannels(db, threadIds, 5),
+          forumTagsPromise,
+          threadIds.length > 0
+            ? queries.communityMessage.getFirstMessageResourcesByChannelIds(db, threadIds)
+            : Promise.resolve([]),
+          threadIds.length > 0
+            ? queries.communityThread.listParticipantsForChannels(db, threadIds, 5)
+            : Promise.resolve([]),
         ])
       : [[], [], []]
   const tagsByMessage = new Map<string, string[]>()

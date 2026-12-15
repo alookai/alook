@@ -672,7 +672,10 @@ async function deliverCommunityBundle(
   }
 
   const encodedBatch = await encodeCommunityBrowserEventBatchForContract({
-    operationId: bundle.operationId, prepared: bundle.prepared, contract: BUSINESS_SCHEMA_VERSION,
+    operationId: bundle.operationId,
+    prepared: bundle.prepared,
+    contract: BUSINESS_SCHEMA_VERSION,
+    skipReverify: true,
   })
 
   const plans: DeliveryPlan[] = targetSockets.map(({ ws, state }, socketIndex) => ({

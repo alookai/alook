@@ -12,8 +12,9 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query"
 import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageResourcesSchema, CommunityResourceProfileSchema, communityMessageProfileIds, type CommunityMessageRead } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageResourcesSchema, communityMessageProfileIds, type CommunityMessageRead } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import { strippedProfileResourceSchema } from "@/lib/community-db/schema"
 import { communityKeys } from "@/lib/query-keys"
 import type { MessagesReadPage, Msg } from "@/lib/community/models/message"
 import { avatarInitial } from "@/lib/community/media/avatar"
@@ -166,7 +167,7 @@ export function useMessage(
   const profiles = useCanonicalProfilesProjection(profileIds)
   const graph = raw ? getCanonicalCommunityMessageResources(queryClient, [raw]) : undefined
   const nativeGraph = graph ? CommunityMessageResourcesSchema.safeParse({ messages: graph.messages, profiles: [...profiles.resourceProfiles.values()].flatMap(profile => {
-    const parsed = CommunityResourceProfileSchema.strip().safeParse(profile)
+    const parsed = strippedProfileResourceSchema.safeParse(profile)
     return parsed.success ? [parsed.data] : []
   }) }) : undefined
   const profilesReady = profileIds.length === 0 || profiles.isReady && !profiles.isError && nativeGraph?.success === true

@@ -8,23 +8,12 @@ export function serverIconUrl(server: { id: string; icon: string | null }): stri
   return `/api/community/servers/${server.id}/icon?v=${encodeURIComponent(server.icon)}`
 }
 
-export async function buildServerChannelGroups(
-  db: Database,
+function buildChannelGroupsFromRows(
   server: { id: string; name: string; discriminator: string },
-  memberUserId: string,
+  rows: ReadonlyArray<{ id: string; name: string; type: ChannelListItem["type"]; categoryId: string | null }>,
+  categories: ReadonlyArray<{ id: string; name: string; position: number | null; private: number | null }>,
   includeResourceIds = false,
-): Promise<CommunityCliChannelGroup[]> {
-  const [rows, categories] = await Promise.all([
-    withD1Retry(
-      () => queries.communityChannel.listChannelsForMember(db, server.id, memberUserId),
-      SERVERS_CHANNELS_RETRY_OPTS,
-    ),
-    withD1Retry(
-      () => queries.communityCategory.listCategoriesByServer(db, server.id),
-      SERVERS_CHANNELS_RETRY_OPTS,
-    ),
-  ])
-
+): CommunityCliChannelGroup[] {
   const categoryById = new Map<
     string,
     { id: string; name: string; position: number | null; private: number | null }
@@ -71,6 +60,26 @@ export async function buildServerChannelGroups(
     })
   }
   return serverGroups
+}
+
+export async function buildServerChannelGroups(
+  db: Database,
+  server: { id: string; name: string; discriminator: string },
+  memberUserId: string,
+  includeResourceIds = false,
+): Promise<CommunityCliChannelGroup[]> {
+  const [rows, categories] = await Promise.all([
+    withD1Retry(
+      () => queries.communityChannel.listChannelsForMember(db, server.id, memberUserId),
+      SERVERS_CHANNELS_RETRY_OPTS,
+    ),
+    withD1Retry(
+      () => queries.communityCategory.listCategoriesByServer(db, server.id),
+      SERVERS_CHANNELS_RETRY_OPTS,
+    ),
+  ])
+
+  return buildChannelGroupsFromRows(server, rows, categories, includeResourceIds)
 }
 
 export async function buildGroupDmChannelGroups(
@@ -121,9 +130,17 @@ export async function listBotServerChannels(
     buildGroupDmChannelGroups(db, botUserId, true),
   ])
 
-  const perServer = await Promise.all(
-    servers.map((server) => buildServerChannelGroups(db, server, botUserId, true)),
-  )
+  let perServer: CommunityCliChannelGroup[][] = []
+  if (servers.length > 0) {
+    const serverIds = servers.map((server) => server.id)
+    const [channelsByServer, categoriesByServer] = await Promise.all([
+      withD1Retry(() => queries.communityChannel.listServerChannelsForViewerBatch(db, serverIds, botUserId), SERVERS_CHANNELS_RETRY_OPTS),
+      withD1Retry(() => queries.communityCategory.listCategoriesByServers(db, serverIds), SERVERS_CHANNELS_RETRY_OPTS),
+    ])
+    perServer = servers.map((server) =>
+      buildChannelGroupsFromRows(server, channelsByServer.get(server.id) ?? [], categoriesByServer.get(server.id) ?? [], true),
+    )
+  }
 
   return {
     groups: [...perServer.flat(), ...groupDmGroups],

@@ -26,6 +26,9 @@ const SIDEBAR_QUERY_KEYS = [
   "include",
 ] as const
 
+const StrippedCommunityCategoryResourceSchema = CommunityCategoryResourceSchema.strip()
+const StrippedForumSidebarChannelSummarySchema = CommunityForumSidebarChannelSummarySchema.strip()
+
 export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
   .get("/:id/categories", requireHumanAuth(), async (c) => {
     const serverId = c.req.param("id")
@@ -41,7 +44,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     return c.json(
       {
         categories: categories.map((row) =>
-          CommunityCategoryResourceSchema.strip().parse({ ...row, private: Boolean(row.private) }),
+          StrippedCommunityCategoryResourceSchema.parse({ ...row, private: Boolean(row.private) }),
         ),
       },
       200,
@@ -81,7 +84,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       throw err
     }
 
-    const category = CommunityCategoryResourceSchema.strip().parse({
+    const category = StrippedCommunityCategoryResourceSchema.parse({
       ...row,
       private: Boolean(row.private),
     })
@@ -371,12 +374,13 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
         ),
       ])
       const pinnedById = new Map(pinnedRows.map((row) => [row.id, row.pinnedAt] as const))
-      const maxPinnedPerParent = pinnedRows.reduce((max, row) => {
-        const count = pinnedRows.filter(
-          (other) => other.parentChannelId === row.parentChannelId,
-        ).length
-        return Math.max(max, count)
-      }, 0)
+      const pinnedCountByParent = new Map<string | null, number>()
+      let maxPinnedPerParent = 0
+      for (const row of pinnedRows) {
+        const nextCount = (pinnedCountByParent.get(row.parentChannelId) ?? 0) + 1
+        pinnedCountByParent.set(row.parentChannelId, nextCount)
+        if (nextCount > maxPinnedPerParent) maxPinnedPerParent = nextCount
+      }
       const projection =
         maxPinnedPerParent > maxDefaultPinned
           ? await withD1Retry(
@@ -445,7 +449,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       }
       const unreadIds = new Set(unreadRows.map((row) => row.channelId))
       const projectChannel = (channel: (typeof rows)[number]) =>
-        CommunityForumSidebarChannelSummarySchema.strip().parse({
+        StrippedForumSidebarChannelSummarySchema.parse({
           ...channel,
           ...(channel.pinnedAt ? { pinnedAt: channel.pinnedAt } : { pinnedAt: undefined }),
           expiresAt: new Date(Date.parse(channel.activityAt) + windowMs).toISOString(),

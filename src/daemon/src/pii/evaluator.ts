@@ -251,23 +251,39 @@ export class PiiRunner {
   }
 
   evaluateWithResult(plugins: readonly CompiledPlugin[], text: string): Promise<PiiEvaluation> {
-    return this.enqueue(() =>
-      plugins.length === 0 ? Promise.resolve({ text, triggers: [] }) : this.execute(plugins, text, false),
-    );
+    if (this.closed) return Promise.reject(new PiiError("PII_UNAVAILABLE"));
+    if (plugins.length === 0) return Promise.resolve({ text, triggers: [] });
+    const segments = partitionPlugins(plugins);
+    if (segments.length === 1 && segments[0]!.kind === "native") {
+      try { return Promise.resolve(runNativeSegment(segments[0]!.plugins, text, false)); }
+      catch (err) { return Promise.reject(err); }
+    }
+    return this.enqueue(() => this.executeSegments(segments, text, false));
   }
 
   evaluateWithSteps(plugins: readonly CompiledPlugin[], text: string): Promise<PiiEvaluation> {
-    return this.enqueue(() =>
-      plugins.length === 0 ? Promise.resolve({ text, triggers: [], steps: [] }) : this.execute(plugins, text, true),
-    );
+    if (this.closed) return Promise.reject(new PiiError("PII_UNAVAILABLE"));
+    if (plugins.length === 0) return Promise.resolve({ text, triggers: [], steps: [] });
+    const segments = partitionPlugins(plugins);
+    if (segments.length === 1 && segments[0]!.kind === "native") {
+      try { return Promise.resolve(runNativeSegment(segments[0]!.plugins, text, true)); }
+      catch (err) { return Promise.reject(err); }
+    }
+    return this.enqueue(() => this.executeSegments(segments, text, true));
   }
 
   evaluateBatchWithResult(plugins: readonly CompiledPlugin[], texts: readonly string[]): Promise<PiiEvaluation[]> {
-    return this.enqueue(() =>
-      plugins.length === 0 || texts.length === 0
-        ? Promise.resolve(texts.map(text => ({ text, triggers: [] })))
-        : this.executeBatch(plugins, texts),
-    );
+    if (this.closed) return Promise.reject(new PiiError("PII_UNAVAILABLE"));
+    if (plugins.length === 0 || texts.length === 0) {
+      return Promise.resolve(texts.map(text => ({ text, triggers: [] })));
+    }
+    const segments = partitionPlugins(plugins);
+    const only = segments.length === 1 ? segments[0] : undefined;
+    if (only?.kind === "native") {
+      try { return Promise.resolve(texts.map((text) => runNativeSegment(only.plugins, text, false))); }
+      catch (err) { return Promise.reject(err); }
+    }
+    return this.enqueue(() => this.executeBatchSegments(segments, texts));
   }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -299,8 +315,7 @@ export class PiiRunner {
     await this.tail;
   }
 
-  private async execute(plugins: readonly CompiledPlugin[], text: string, includeSteps: boolean): Promise<PiiEvaluation> {
-    const segments = partitionPlugins(plugins);
+  private async executeSegments(segments: readonly ExecutionSegment[], text: string, includeSteps: boolean): Promise<PiiEvaluation> {
     if (segments.length === 1) {
       const only = segments[0]!;
       return only.kind === "native"
@@ -322,8 +337,7 @@ export class PiiRunner {
     return steps ? { text: current, triggers, steps } : { text: current, triggers };
   }
 
-  private async executeBatch(plugins: readonly CompiledPlugin[], texts: readonly string[]): Promise<PiiEvaluation[]> {
-    const segments = partitionPlugins(plugins);
+  private async executeBatchSegments(segments: readonly ExecutionSegment[], texts: readonly string[]): Promise<PiiEvaluation[]> {
     if (segments.length === 1) {
       const only = segments[0]!;
       return only.kind === "native"

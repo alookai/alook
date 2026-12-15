@@ -864,17 +864,24 @@ export function decodeCommunityBrowserEvent(value: unknown, contract: number = C
   return validateCommunityWsEvent(event, contract)
 }
 
+export function encodeValidatedCommunityBrowserEvent(
+  event: CommunityWsEvent,
+  contract: number = COMMUNITY_CONTRACT_VERSION,
+): CommunityBrowserEventEncodeResult {
+  if (contract !== COMMUNITY_CONTRACT_VERSION) return { ok: false, reason: "invalid-payload", type: "unknown" }
+  const envelope = { ...event, schemaVersion: COMMUNITY_CONTRACT_VERSION }
+  const body = JSON.stringify(envelope)
+  const byteLength = utf8ByteLength(body)
+  if (byteLength > COMMUNITY_BROWSER_EVENT_MAX_BYTES) {
+    return { ok: false, reason: "oversized", type: event.type, byteLength }
+  }
+  return { ok: true, event, envelope, body, byteLength }
+}
+
 export function encodeCommunityBrowserEvent(value: unknown, contract: number = COMMUNITY_CONTRACT_VERSION): CommunityBrowserEventEncodeResult {
   if (contract !== COMMUNITY_CONTRACT_VERSION) return { ok: false, reason: "invalid-payload", type: "unknown" }
   const parsed = communityWsEventSchemaForContract(contract).safeParse(value)
   const type = isRecord(value) && isCommunityEventType(value.type) ? value.type : "unknown"
   if (!parsed.success) return { ok: false, reason: "invalid-payload", type }
-  const event = parsed.data
-  const envelope = { ...event, schemaVersion: COMMUNITY_CONTRACT_VERSION }
-  const body = JSON.stringify(envelope)
-  const byteLength = utf8ByteLength(body)
-  if (byteLength > COMMUNITY_BROWSER_EVENT_MAX_BYTES) {
-    return { ok: false, reason: "oversized", type: parsed.data.type, byteLength }
-  }
-  return { ok: true, event, envelope, body, byteLength }
+  return encodeValidatedCommunityBrowserEvent(parsed.data, contract)
 }

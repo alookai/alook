@@ -43,10 +43,55 @@ export interface BotAuditWakeBroadcastEvent {
 
 export type BroadcastBotAuditEventFn = (event: BotAuditWakeBroadcastEvent) => Promise<void>
 
+const RESYNC_BOT_CONCURRENCY = 6
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0
+  const workerCount = Math.min(concurrency, items.length)
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (next < items.length) {
+        await worker(items[next++]!)
+      }
+    }),
+  )
+}
+
 export interface DispatchPrivateInboxOpts {
   notifyScheduleChange?: NotifyScheduleChangeFn
   broadcastBotAuditEvent?: BroadcastBotAuditEventFn
 }
+
+interface ResyncDispatchCache {
+  botWakeContextByBotId: Map<string, Promise<Awaited<ReturnType<typeof communityBot.getBotWakeContext>>>>
+  scheduleEventByKey: Map<string, Promise<Awaited<ReturnType<typeof communitySchedule.getScheduleEventById>>>>
+  webhookByKey: Map<string, Promise<Awaited<ReturnType<typeof communityBotWebhook.getBotWebhookById>>>>
+}
+
+function memoized<T>(map: Map<string, Promise<T>> | undefined, key: string, load: () => Promise<T>): Promise<T> {
+  if (!map) return load()
+  let promise = map.get(key)
+  if (!promise) {
+    promise = load()
+    map.set(key, promise)
+  }
+  return promise
+}
+
+const getCachedBotWakeContext = (db: Database, botUserId: string, route: string, cache?: ResyncDispatchCache) =>
+  memoized(cache?.botWakeContextByBotId, botUserId, () => withD1Retry(() => communityBot.getBotWakeContext(db, botUserId), { route }))
+
+const getCachedScheduleEvent = (db: Database, ownerUserId: string, eventId: string, cache?: ResyncDispatchCache) =>
+  memoized(cache?.scheduleEventByKey, `${ownerUserId}\0${eventId}`, () =>
+    withD1Retry(() => communitySchedule.getScheduleEventById(db, ownerUserId, eventId), { route: "bot-private-inbox:schedule-event" }))
+
+const getCachedBotWebhook = (db: Database, ownerUserId: string, botUserId: string, sourceId: string, cache?: ResyncDispatchCache) =>
+  memoized(cache?.webhookByKey, `${ownerUserId}\0${botUserId}\0${sourceId}`, () =>
+    withD1Retry(() => communityBotWebhook.getBotWebhookById(db, ownerUserId, botUserId, sourceId), { route: "bot-private-inbox:webhook-meta" }).catch(() => null))
 
 async function recordPrivateInboxWakeAudit(
   db: Database,
@@ -104,16 +149,15 @@ async function canBotAccessMessageSurface(
 ): Promise<boolean> {
   if (!channelType) return false
   if (visibilityIsDmParticipant(channelType)) {
-    const dm = await withD1Retry(
-      () => communityDm.getDM(db, channelId),
-      { route: "bot-private-inbox:dm-surface" },
-    )
-    if (!dm) return false
-    const peer = await withD1Retry(
-      () => communityDm.getDMPeer(db, channelId, botUserId),
-      { route: "bot-private-inbox:dm-peer" },
-    )
-    if (!peer) return false
+    const [dm, peer] = await Promise.all([
+      withD1Retry(() => communityDm.getDM(db, channelId), {
+        route: "bot-private-inbox:dm-surface",
+      }),
+      withD1Retry(() => communityDm.getDMPeer(db, channelId, botUserId), {
+        route: "bot-private-inbox:dm-peer",
+      }),
+    ])
+    if (!dm || !peer) return false
     const blocked = await withD1Retry(
       () => communityFriendship.isBlocked(db, botUserId, peer.otherUserId),
       { route: "bot-private-inbox:dm-block" },
@@ -133,13 +177,25 @@ export async function dispatchBotPrivateInboxEvent(
   event: StoredBotPrivateInboxEvent,
   opts: DispatchPrivateInboxOpts = {},
 ): Promise<DispatchPrivateInboxResult> {
+  return dispatchBotPrivateInboxEventInternal(db, pushAgentEvent, event, opts)
+}
+
+async function dispatchBotPrivateInboxEventInternal(
+  db: Database,
+  pushAgentEvent: PushAgentEventFn,
+  event: StoredBotPrivateInboxEvent,
+  opts: DispatchPrivateInboxOpts = {},
+  cache?: ResyncDispatchCache,
+): Promise<DispatchPrivateInboxResult> {
   if (event.sourceKind === "schedule") {
-    return dispatchSchedulePrivateInboxEvent(db, pushAgentEvent, event, opts)
+    return dispatchSchedulePrivateInboxEvent(db, pushAgentEvent, event, opts, cache)
   }
 
-  const botCtx = await withD1Retry(
-    () => communityBot.getBotWakeContext(db, event.botUserId),
-    { route: "bot-private-inbox:bot-wake-context" },
+  const botCtx = await getCachedBotWakeContext(
+    db,
+    event.botUserId,
+    "bot-private-inbox:bot-wake-context",
+    cache,
   )
 
   if (botCtx.state !== "ready") {
@@ -186,8 +242,8 @@ export async function dispatchBotPrivateInboxEvent(
 
   if (push.sent > 0) {
     const nowMs = Date.now()
-    const updated =
-      (await withD1Retry(
+    const [updatedRow, webhook] = await Promise.all([
+      withD1Retry(
         () =>
           communityBotPrivateInbox.updatePrivateInboxEventStatus(db, event.id, {
             status: "dispatched",
@@ -195,22 +251,14 @@ export async function dispatchBotPrivateInboxEvent(
             dispatchedAtMs: nowMs,
           }),
         { route: "bot-private-inbox:update-dispatched" },
-      )) ?? { ...event, status: "dispatched", lastError: null, dispatchedAtMs: nowMs }
-
-    let webhook: Awaited<ReturnType<typeof communityBotWebhook.getBotWebhookById>> = null
-    try {
-      webhook = await withD1Retry(
-        () =>
-          communityBotWebhook.getBotWebhookById(
-            db,
-            event.ownerUserId,
-            event.botUserId,
-            event.sourceId,
-          ),
-        { route: "bot-private-inbox:webhook-meta" },
-      )
-    } catch {
-      webhook = null
+      ),
+      getCachedBotWebhook(db, event.ownerUserId, event.botUserId, event.sourceId, cache),
+    ])
+    const updated = updatedRow ?? {
+      ...event,
+      status: "dispatched",
+      lastError: null,
+      dispatchedAtMs: nowMs,
     }
     const triggerName = (webhook?.name.trim() || "Trigger").slice(0, 120)
     const provider = (webhook?.provider || "generic").slice(0, 64)
@@ -272,6 +320,7 @@ async function dispatchSchedulePrivateInboxEvent(
   pushAgentEvent: PushAgentEventFn,
   event: StoredBotPrivateInboxEvent,
   opts: DispatchPrivateInboxOpts = {},
+  cache?: ResyncDispatchCache,
 ): Promise<DispatchPrivateInboxResult> {
   const notifyScheduleChange = opts.notifyScheduleChange
   const runId = event.sourceRefId
@@ -306,56 +355,35 @@ async function dispatchSchedulePrivateInboxEvent(
   }
 
   const nowMs = Date.now()
-  const markBlocked = async (reason: string): Promise<DispatchPrivateInboxResult> => {
-    await withD1Retry(
-      () =>
-        communitySchedule.updatePendingRunStatus(db, runId, {
-          status: "blocked_access",
-          lastError: reason,
-          updatedAtMs: nowMs,
-        }),
-      { route: "bot-private-inbox:schedule-mark-blocked" },
-    )
-    const updated =
-      (await withD1Retry(
-        () =>
-          communityBotPrivateInbox.updatePrivateInboxEventStatus(db, event.id, {
-            status: "failed",
-            lastError: reason,
-          }),
-        { route: "bot-private-inbox:schedule-inbox-blocked" },
-      )) ?? { ...event, status: "failed", lastError: reason }
+  const markRunOutcome = async (
+    runStatus: "blocked_access" | "pending",
+    inboxStatus: "failed" | "pending",
+    reason: string,
+  ): Promise<DispatchPrivateInboxResult> => {
+    const tag = runStatus === "blocked_access" ? "blocked" : "pending"
+    const [, updatedRow] = await Promise.all([
+      withD1Retry(() => communitySchedule.updatePendingRunStatus(db, runId, { status: runStatus, lastError: reason, updatedAtMs: nowMs }), { route: `bot-private-inbox:schedule-mark-${tag}` }),
+      withD1Retry(() => communityBotPrivateInbox.updatePrivateInboxEventStatus(db, event.id, { status: inboxStatus, lastError: reason }), { route: `bot-private-inbox:schedule-inbox-${tag}` }),
+    ])
     await notifyScheduleChange?.(current.ownerUserId, current.eventId, "run_updated")
-    return { outcome: "blocked_access", event: updated }
+    return { outcome: runStatus, event: updatedRow ?? { ...event, status: inboxStatus, lastError: reason } }
   }
+  const markBlocked = (reason: string) => markRunOutcome("blocked_access", "failed", reason)
+  const markPendingError = (reason: string) => markRunOutcome("pending", "pending", reason)
 
-  const markPendingError = async (reason: string): Promise<DispatchPrivateInboxResult> => {
-    await withD1Retry(
-      () =>
-        communitySchedule.updatePendingRunStatus(db, runId, {
-          status: "pending",
-          lastError: reason,
-          updatedAtMs: nowMs,
-        }),
-      { route: "bot-private-inbox:schedule-mark-pending" },
-    )
-    const updated =
-      (await withD1Retry(
-        () =>
-          communityBotPrivateInbox.updatePrivateInboxEventStatus(db, event.id, {
-            status: "pending",
-            lastError: reason,
-          }),
-        { route: "bot-private-inbox:schedule-inbox-pending" },
-      )) ?? { ...event, status: "pending", lastError: reason }
-    await notifyScheduleChange?.(current.ownerUserId, current.eventId, "run_updated")
-    return { outcome: "pending", event: updated }
-  }
-
-  const botCtx = await withD1Retry(
-    () => communityBot.getBotWakeContext(db, current.botUserId),
-    { route: "bot-private-inbox:schedule-bot-wake-context" },
-  )
+  const [botCtx, msg, parentEvent] = await Promise.all([
+    getCachedBotWakeContext(
+      db,
+      current.botUserId,
+      "bot-private-inbox:schedule-bot-wake-context",
+      cache,
+    ),
+    withD1Retry(
+      () => communityMessage.getWakeMessageScopeById(db, current.sourceMessageId),
+      { route: "bot-private-inbox:schedule-source-message" },
+    ),
+    getCachedScheduleEvent(db, current.ownerUserId, current.eventId, cache),
+  ])
   if (botCtx.state !== "ready") {
     if (botCtx.state === "bot_unbound") return markPendingError("bot_unbound")
     return markBlocked(botCtx.state)
@@ -363,35 +391,27 @@ async function dispatchSchedulePrivateInboxEvent(
   if (botCtx.ownerUserId !== current.ownerUserId) {
     return markBlocked("owner_mismatch")
   }
-
-  const msg = await withD1Retry(
-    () => communityMessage.getWakeMessageScopeById(db, current.sourceMessageId),
-    { route: "bot-private-inbox:schedule-source-message" },
-  )
   if (!msg) return markBlocked("source_message_deleted")
 
-  const channelType = await withD1Retry(
-    () => communityChannel.getChannelType(db, msg.channelId),
-    { route: "bot-private-inbox:schedule-source-channel-type" },
-  )
+  const [channelType, channelRef] = await Promise.all([
+    withD1Retry(
+      () => communityChannel.getChannelType(db, msg.channelId),
+      { route: "bot-private-inbox:schedule-source-channel-type" },
+    ),
+    withD1Retry(
+      () =>
+        communityAgentInbox.resolveUnreadNoticeChannel(
+          db,
+          { channelId: msg.channelId },
+          current.botUserId,
+        ),
+      { route: "bot-private-inbox:schedule-source-channel-ref" },
+    ),
+  ])
   const canRead = await canBotAccessMessageSurface(db, msg.channelId, current.botUserId, channelType)
   if (!canRead) return markBlocked("source_message_inaccessible")
-
-  const channelRef = await withD1Retry(
-    () =>
-      communityAgentInbox.resolveUnreadNoticeChannel(
-        db,
-        { channelId: msg.channelId },
-        current.botUserId,
-      ),
-    { route: "bot-private-inbox:schedule-source-channel-ref" },
-  )
   if (!channelRef) return markBlocked("source_channel_unresolvable")
 
-  const parentEvent = await withD1Retry(
-    () => communitySchedule.getScheduleEventById(db, current.ownerUserId, current.eventId),
-    { route: "bot-private-inbox:schedule-event" },
-  )
   const botHandle = `@${formatHandle(botCtx.name, botCtx.discriminator)}`
 
   const prompt = buildScheduleEventPrompt({
@@ -423,17 +443,17 @@ async function dispatchSchedulePrivateInboxEvent(
 
   if (push.sent > 0) {
     const dispatchedAtMs = Date.now()
-    await withD1Retry(
-      () =>
-        communitySchedule.updatePendingRunStatus(db, runId, {
-          status: "dispatched",
-          lastError: null,
-          updatedAtMs: dispatchedAtMs,
-        }),
-      { route: "bot-private-inbox:schedule-mark-dispatched" },
-    )
-    const updated =
-      (await withD1Retry(
+    const [, updatedRow] = await Promise.all([
+      withD1Retry(
+        () =>
+          communitySchedule.updatePendingRunStatus(db, runId, {
+            status: "dispatched",
+            lastError: null,
+            updatedAtMs: dispatchedAtMs,
+          }),
+        { route: "bot-private-inbox:schedule-mark-dispatched" },
+      ),
+      withD1Retry(
         () =>
           communityBotPrivateInbox.updatePrivateInboxEventStatus(db, event.id, {
             status: "dispatched",
@@ -443,28 +463,32 @@ async function dispatchSchedulePrivateInboxEvent(
             promptText: prompt,
           }),
         { route: "bot-private-inbox:schedule-inbox-dispatched" },
-      )) ?? {
-        ...event,
-        status: "dispatched",
-        lastError: null,
-        dispatchedAtMs,
-        summary: current.titleSnapshot,
-        promptText: prompt,
-      }
-    await recordPrivateInboxWakeAudit(db, opts.broadcastBotAuditEvent, {
-      botId: current.botUserId,
-      ownerUserId: current.ownerUserId,
-      launchId: `schrun_${current.id}`,
-      payload: {
-        reason: "schedule",
-        scheduleId: current.eventId,
-        runId: current.id,
-        title: (current.titleSnapshot.trim() || "Scheduled task").slice(0, 200),
-        ...(channelRef ? { channel: channelRef } : {}),
-        ...(typeof msg.seq === "number" && msg.seq > 0 ? { seq: msg.seq } : {}),
-      },
-    })
-    await notifyScheduleChange?.(current.ownerUserId, current.eventId, "run_updated")
+      ),
+    ])
+    const updated = updatedRow ?? {
+      ...event,
+      status: "dispatched",
+      lastError: null,
+      dispatchedAtMs,
+      summary: current.titleSnapshot,
+      promptText: prompt,
+    }
+    await Promise.all([
+      recordPrivateInboxWakeAudit(db, opts.broadcastBotAuditEvent, {
+        botId: current.botUserId,
+        ownerUserId: current.ownerUserId,
+        launchId: `schrun_${current.id}`,
+        payload: {
+          reason: "schedule",
+          scheduleId: current.eventId,
+          runId: current.id,
+          title: (current.titleSnapshot.trim() || "Scheduled task").slice(0, 200),
+          ...(channelRef ? { channel: channelRef } : {}),
+          ...(typeof msg.seq === "number" && msg.seq > 0 ? { seq: msg.seq } : {}),
+        },
+      }),
+      notifyScheduleChange?.(current.ownerUserId, current.eventId, "run_updated"),
+    ])
     return { outcome: "dispatched", event: updated }
   }
 
@@ -486,100 +510,75 @@ export async function resyncBotPrivateInboxForBots(
   let dispatched = 0
   let blocked = 0
   const dispatchedBotIds = new Set<string>()
-  const isRealDb = typeof (db as { select?: unknown })?.select === "function"
+  const uniqueBotIds = [...new Set(botIds)]
 
-  if (isRealDb) {
-    const [pendingRunsByBot, initialPendingByBot] = await Promise.all([
-      withD1Retry(
-        () => communitySchedule.listPendingRunsForBots(db, ownerUserId, botIds, limit),
-        { route: "bot-private-inbox:list-pending-schedule-runs-batch" },
-      ),
-      withD1Retry(
-        () => communityBotPrivateInbox.listPendingPrivateInboxEventsForBots(db, botIds, limit),
-        { route: "bot-private-inbox:list-pending-resync-batch" },
-      ),
-    ])
+  const [pendingRunsByBot, initialPendingByBot] = await Promise.all([
+    withD1Retry(
+      () => communitySchedule.listPendingRunsForBots(db, ownerUserId, uniqueBotIds, limit),
+      { route: "bot-private-inbox:list-pending-schedule-runs-batch" },
+    ),
+    withD1Retry(
+      () => communityBotPrivateInbox.listPendingPrivateInboxEventsForBots(db, uniqueBotIds, limit),
+      { route: "bot-private-inbox:list-pending-resync-batch" },
+    ),
+  ])
 
-    const backfilledBotIds: string[] = []
-    for (const botId of botIds) {
-      const pendingRuns = pendingRunsByBot.get(botId) ?? []
-      if (pendingRuns.length === 0) continue
-      backfilledBotIds.push(botId)
-      for (const run of pendingRuns) {
-        await withD1Retry(
-          () =>
-            communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
-              ownerUserId: run.ownerUserId,
-              botUserId: run.botUserId,
-              sourceKind: "schedule",
-              sourceId: run.eventId,
-              sourceRefId: run.id,
-              dedupeKey: String(run.scheduledAtMs),
-              eventType: "schedule.triggered",
-              summary: run.titleSnapshot,
-              promptText: "",
-              status: "pending",
-              nowMs: run.createdAtMs,
-            }),
-          { route: "bot-private-inbox:backfill-schedule-run" },
-        )
+  const existingScheduleRefIds = new Set<string>()
+  for (const items of initialPendingByBot.values()) {
+    for (const item of items) {
+      if (item.sourceKind === "schedule" && item.sourceRefId) {
+        existingScheduleRefIds.add(item.sourceRefId)
       }
     }
-
-    const refreshedPendingByBot = backfilledBotIds.length > 0
-      ? await withD1Retry(
-          () => communityBotPrivateInbox.listPendingPrivateInboxEventsForBots(db, backfilledBotIds, limit),
-          { route: "bot-private-inbox:list-pending-resync-refreshed" },
-        )
-      : null
-
-    for (const botId of botIds) {
-      const pending = refreshedPendingByBot?.get(botId) ?? initialPendingByBot.get(botId) ?? []
-      for (const item of pending) {
-        if (item.ownerUserId !== ownerUserId) continue
-        const result = await dispatchBotPrivateInboxEvent(db, pushAgentEvent, item, opts)
-        if (result.outcome !== "ignored") attempted += 1
-        if (result.outcome === "dispatched") {
-          dispatched += 1
-          dispatchedBotIds.add(botId)
-        }
-        if (result.outcome === "blocked_access") blocked += 1
-      }
-    }
-    return { attempted, dispatched, blocked, dispatchedBotIds: [...dispatchedBotIds] }
   }
 
-  for (const botId of botIds) {
-    const pendingRuns = await withD1Retry(
-      () => communitySchedule.listPendingRunsForBot(db, ownerUserId, botId, limit),
-      { route: "bot-private-inbox:list-pending-schedule-runs" },
-    )
+  const backfilledBotIds: string[] = []
+  const runsToBackfill: Array<{
+    ownerUserId: string
+    botUserId: string
+    eventId: string
+    id: string
+    scheduledAtMs: number
+    titleSnapshot: string
+    createdAtMs: number
+  }> = []
+  for (const botId of uniqueBotIds) {
+    const pendingRuns = pendingRunsByBot.get(botId) ?? []
+    let addedForBot = false
     for (const run of pendingRuns) {
-      await withD1Retry(
-        () =>
-          communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
-            ownerUserId: run.ownerUserId,
-            botUserId: run.botUserId,
-            sourceKind: "schedule",
-            sourceId: run.eventId,
-            sourceRefId: run.id,
-            dedupeKey: String(run.scheduledAtMs),
-            eventType: "schedule.triggered",
-            summary: run.titleSnapshot,
-            promptText: "",
-            status: "pending",
-            nowMs: run.createdAtMs,
-          }),
-        { route: "bot-private-inbox:backfill-schedule-run" },
-      )
+      if (existingScheduleRefIds.has(run.id)) continue
+      runsToBackfill.push(run)
+      addedForBot = true
     }
-    const pending = await withD1Retry(
-      () => communityBotPrivateInbox.listPendingPrivateInboxEventsForBot(db, botId, limit),
-      { route: "bot-private-inbox:list-pending-resync" },
+    if (addedForBot) backfilledBotIds.push(botId)
+  }
+
+  if (runsToBackfill.length > 0) {
+    await withD1Retry(
+      () => communityBotPrivateInbox.backfillSchedulePrivateInboxEventsBatch(db, runsToBackfill),
+      { route: "bot-private-inbox:backfill-schedule-runs-batch" },
     )
+  }
+
+  const refreshedPendingByBot = backfilledBotIds.length > 0
+    ? await withD1Retry(
+        () => communityBotPrivateInbox.listPendingPrivateInboxEventsForBots(db, backfilledBotIds, limit),
+        { route: "bot-private-inbox:list-pending-resync-refreshed" },
+      )
+    : null
+
+  const cache: ResyncDispatchCache = { botWakeContextByBotId: new Map(), scheduleEventByKey: new Map(), webhookByKey: new Map() }
+  await runWithConcurrency(uniqueBotIds, RESYNC_BOT_CONCURRENCY, async (botId) => {
+    const pending = refreshedPendingByBot?.get(botId) ?? initialPendingByBot.get(botId) ?? []
     for (const item of pending) {
       if (item.ownerUserId !== ownerUserId) continue
-      const result = await dispatchBotPrivateInboxEvent(db, pushAgentEvent, item, opts)
+      const result = await dispatchBotPrivateInboxEventInternal(
+        db,
+        pushAgentEvent,
+        item,
+        opts,
+        cache,
+      )
       if (result.outcome !== "ignored") attempted += 1
       if (result.outcome === "dispatched") {
         dispatched += 1
@@ -587,6 +586,6 @@ export async function resyncBotPrivateInboxForBots(
       }
       if (result.outcome === "blocked_access") blocked += 1
     }
-  }
+  })
   return { attempted, dispatched, blocked, dispatchedBotIds: [...dispatchedBotIds] }
 }

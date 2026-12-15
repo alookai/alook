@@ -2,6 +2,7 @@ import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, no
 import { communityChannel, communityChannelMember, communityForumPostCount, communityMessageTag } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { runBatchDynamic } from "../../batch";
 import { CHANNEL_COLUMNS } from "./channel";
 import { chunk, D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
@@ -349,74 +350,63 @@ export async function listParticipatingForumThreads(
     activityAt: activityAt.as("activity_at"),
   } as const;
 
-  const batches = await Promise.all(
-    chunk(parentChannelIds, D1_MAX_IN_PARAMS).map((parentIds) => {
-      // Probe `community_channel_member` (`uq_channel_member`) before checking
-      // `community_message_tag` so non-participating threads are discarded
-      // without extra archive-tag index lookups.
-      const ranked = db
+  const canonicalQueries = chunk(parentChannelIds, D1_MAX_IN_PARAMS).map((parentIds) => {
+    const ranked = db
+      .select({
+        ...select,
+        rank: sql<number>`row_number() over (partition by ${communityChannel.parentChannelId} order by ${activityAt} desc, ${communityChannel.id} desc)`.as("sidebar_rank"),
+      })
+      .from(communityChannel)
+      .crossJoin(communityChannelMember)
+      .leftJoin(
+        communityMessageTag,
+        and(
+          eq(communityMessageTag.messageId, communityChannel.parentMessageId),
+          eq(communityMessageTag.tag, FORUM_ARCHIVE_TAG),
+        ),
+      )
+      .where(and(
+        eq(communityChannelMember.channelId, communityChannel.id),
+        eq(communityChannelMember.userId, params.userId),
+        eq(communityChannelMember.relation, "notify"),
+        inArray(communityChannel.parentChannelId, parentIds),
+        sql`${communityChannel.type} = 'thread'`,
+        sql`${communityChannel.archived} = 0`,
+        isNotNull(communityChannel.parentMessageId),
+        gt(activityAt, params.activeAfter),
+        isNull(communityMessageTag.messageId),
+      ))
+      .as("ranked_sidebar_threads");
+
+    return db
+      .select({
+        id: ranked.id,
+        serverId: ranked.serverId,
+        categoryId: ranked.categoryId,
+        name: ranked.name,
+        type: ranked.type,
+        topic: ranked.topic,
+        position: ranked.position,
+        parentChannelId: ranked.parentChannelId,
+        creatorId: ranked.creatorId,
+        messageCount: ranked.messageCount,
+        archived: ranked.archived,
+        parentMessageId: ranked.parentMessageId,
+        lastMessageAt: ranked.lastMessageAt,
+        createdAt: ranked.createdAt,
+        activityAt: ranked.activityAt,
+      })
+      .from(ranked)
+      .where(lte(ranked.rank, params.limitPerParent))
+      .orderBy(asc(ranked.parentChannelId), desc(ranked.activityAt), desc(ranked.id));
+  });
+
+  const retainedQuery = params.retainId
+    ? db
         .select({
           ...select,
-          rank: sql<number>`row_number() over (partition by ${communityChannel.parentChannelId} order by ${activityAt} desc, ${communityChannel.id} desc)`.as("sidebar_rank"),
+          archivedTagMessageId: communityMessageTag.messageId,
         })
-        .from(communityChannel)
-        .crossJoin(communityChannelMember)
-        .leftJoin(
-          communityMessageTag,
-          and(
-            eq(communityMessageTag.messageId, communityChannel.parentMessageId),
-            eq(communityMessageTag.tag, FORUM_ARCHIVE_TAG),
-          ),
-        )
-        .where(and(
-          eq(communityChannelMember.channelId, communityChannel.id),
-          eq(communityChannelMember.userId, params.userId),
-          eq(communityChannelMember.relation, "notify"),
-          inArray(communityChannel.parentChannelId, parentIds),
-          sql`${communityChannel.type} = 'thread'`,
-          sql`${communityChannel.archived} = 0`,
-          isNotNull(communityChannel.parentMessageId),
-          gt(activityAt, params.activeAfter),
-          isNull(communityMessageTag.messageId),
-        ))
-        .as("ranked_sidebar_threads");
-
-      return db
-        .select({
-          id: ranked.id,
-          serverId: ranked.serverId,
-          categoryId: ranked.categoryId,
-          name: ranked.name,
-          type: ranked.type,
-          topic: ranked.topic,
-          position: ranked.position,
-          parentChannelId: ranked.parentChannelId,
-          creatorId: ranked.creatorId,
-          messageCount: ranked.messageCount,
-          archived: ranked.archived,
-          parentMessageId: ranked.parentMessageId,
-          lastMessageAt: ranked.lastMessageAt,
-          createdAt: ranked.createdAt,
-          activityAt: ranked.activityAt,
-        })
-        .from(ranked)
-        .where(lte(ranked.rank, params.limitPerParent))
-        .orderBy(asc(ranked.parentChannelId), desc(ranked.activityAt), desc(ranked.id));
-    }),
-  );
-  const rows = batches.flat();
-  let retained: (typeof rows)[number] | null = null;
-  let retainedDisposition: ForumSidebarRetainedDisposition | null = params.retainId
-    ? "genuine-negative"
-    : null;
-
-  if (params.retainId) {
-    // Scope the retained lookup inside the same caller-authorized parent set,
-    // rather than fetching an arbitrary id first and masking it in JS. Chunking
-    // preserves that structural scope without exceeding D1's bind ceiling.
-    const retainedCandidate = (await Promise.all(
-      chunk(parentChannelIds, D1_MAX_IN_PARAMS).map((parentIds) => db
-        .select(select)
         .from(communityChannel)
         .innerJoin(
           communityChannelMember,
@@ -426,28 +416,44 @@ export async function listParticipatingForumThreads(
             eq(communityChannelMember.relation, "notify"),
           ),
         )
+        .leftJoin(
+          communityMessageTag,
+          and(
+            eq(communityMessageTag.messageId, communityChannel.parentMessageId),
+            eq(communityMessageTag.tag, FORUM_ARCHIVE_TAG),
+          ),
+        )
         .where(and(
-          eq(communityChannel.id, params.retainId!),
-          inArray(communityChannel.parentChannelId, parentIds),
+          eq(communityChannel.id, params.retainId),
+          inArray(communityChannel.parentChannelId, jsonTextSet(db, parentChannelIds)),
           sql`${communityChannel.type} = 'thread'`,
           sql`${communityChannel.archived} = 0`,
           isNotNull(communityChannel.parentMessageId),
         ))
-        .limit(1)),
-    )).flat()[0] ?? null;
+        .limit(1)
+    : null;
+
+  const statements = retainedQuery ? [...canonicalQueries, retainedQuery] : canonicalQueries;
+  const results = await runBatchDynamic(db, statements);
+  const rows = (
+    results.slice(0, canonicalQueries.length) as Array<Awaited<(typeof canonicalQueries)[number]>>
+  ).flat();
+  let retained: (typeof rows)[number] | null = null;
+  let retainedDisposition: ForumSidebarRetainedDisposition | null = params.retainId
+    ? "genuine-negative"
+    : null;
+
+  if (retainedQuery) {
+    const retainedRows = results[canonicalQueries.length] as Array<
+      (typeof rows)[number] & { archivedTagMessageId: string | null }
+    >;
+    const retainedCandidate = retainedRows[0] ?? null;
     if (retainedCandidate?.parentMessageId) {
-      const archived = (await db
-        .select({ messageId: communityMessageTag.messageId })
-        .from(communityMessageTag)
-        .where(and(
-          eq(communityMessageTag.messageId, retainedCandidate.parentMessageId),
-          eq(communityMessageTag.tag, FORUM_ARCHIVE_TAG)
-        ))
-        .limit(1))[0];
-      if (archived) {
+      if (retainedCandidate.archivedTagMessageId) {
         retainedDisposition = "opener-archived";
       } else {
-        retained = retainedCandidate;
+        const { archivedTagMessageId: _archivedTagMessageId, ...cleanRetained } = retainedCandidate;
+        retained = cleanRetained;
         retainedDisposition = "eligible";
       }
     }

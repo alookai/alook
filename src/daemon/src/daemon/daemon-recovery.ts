@@ -219,13 +219,25 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
     }
     const manager = deps.getManager();
     if (!manager) return;
+    const runBounded = async <T>(items: readonly T[], fn: (item: T) => Promise<void>, concurrency = 4) => {
+      let nextIdx = 0;
+      const workerCount = Math.min(concurrency, items.length);
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (nextIdx < items.length) {
+            if (deps.isStopping() || myRestoreEpoch !== restoreEpoch) return;
+            const item = items[nextIdx++]!;
+            await fn(item);
+          }
+        }),
+      );
+    };
     const recovered = new Set<string>();
-    for (const record of [...interruptedTurns]) {
-      if (deps.isStopping() || myRestoreEpoch !== restoreEpoch) return;
+    await runBounded([...interruptedTurns], async (record) => {
       const age = Date.now() - record.interruptedAt;
       if (age < 0 || age >= RECOVERY_TTL_MS || !botSync.hasBot(record.agentId) || manager.snapshot().agents[record.agentId]) {
         clearInterruptedTurn(record.agentId);
-        continue;
+        return;
       }
       try {
         const delivered = await deliverLocalMessage(
@@ -237,20 +249,20 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
       } catch (error) {
         log.warn("interrupted turn recovery failed", { agentId: record.agentId, error: String(error) });
       }
-    }
+    });
+    if (deps.isStopping() || myRestoreEpoch !== restoreEpoch) return;
     const markedNow = Date.now();
-    for (const agentId of new Set(resync.markedBotIds)) {
-      if (deps.isStopping() || myRestoreEpoch !== restoreEpoch) return;
-      if (recovered.has(agentId) || !botSync.hasBot(agentId)) continue;
-      if ((localMessageEpochs.get(agentId) ?? 0) !== (startLocalEpochs.get(agentId) ?? 0)) continue;
-      if ((serverWakeEpochs.get(agentId) ?? 0) !== (startWakeEpochs.get(agentId) ?? 0)) continue;
-      if (isEffectivelyBusy(agentId, manager.snapshot().agents[agentId])) continue;
+    await runBounded([...new Set(resync.markedBotIds)], async (agentId) => {
+      if (recovered.has(agentId) || !botSync.hasBot(agentId)) return;
+      if ((localMessageEpochs.get(agentId) ?? 0) !== (startLocalEpochs.get(agentId) ?? 0)) return;
+      if ((serverWakeEpochs.get(agentId) ?? 0) !== (startWakeEpochs.get(agentId) ?? 0)) return;
+      if (isEffectivelyBusy(agentId, manager.snapshot().agents[agentId])) return;
       try {
         await deliverLocalMessage(agentId, markedReconnectMessage(agentId, markedNow), "marked_reconnect");
       } catch (error) {
         log.warn("marked reconnect recovery failed", { agentId, error: String(error) });
       }
-    }
+    });
   }
 
   return {

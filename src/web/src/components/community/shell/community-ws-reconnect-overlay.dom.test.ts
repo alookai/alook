@@ -118,4 +118,17 @@ describe("CommunityWsReconnectBoundary", () => {
     expect(apiFetchMock).toHaveBeenCalledTimes(4)
     unsubscribe()
   })
+
+  it("B3: skips getAll() scans and re-renders on unrelated QueryCache updates when no repairs exist", async () => {
+    await registry.preload()
+    render()
+    const getAllSpy = vi.spyOn(registry.queryClient.getQueryCache(), "getAll")
+    await act(async () => {
+      for (let i = 0; i < 20; i += 1) {
+        registry.queryClient.setQueryData(["unrelated-query", i], { tick: i })
+      }
+    })
+    expect(getAllSpy).not.toHaveBeenCalled()
+    getAllSpy.mockRestore()
+  })
 })

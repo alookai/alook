@@ -13,7 +13,6 @@ import { fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "../../ser
 import {
   requireChannelAccess,
   requireChannelMember,
-  requireServerAdmin,
 } from "../../services/permissions"
 import type { AppEnv } from "../../types"
 import { makeFanoutDeps, parseJsonBody } from "../route-helpers"
@@ -376,7 +375,10 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
-    const channel = await queries.communityChannel.getChannel(db, channelId)
+    const [channel, access] = await Promise.all([
+      queries.communityChannel.getChannel(db, channelId),
+      requireChannelAccess(db, channelId, userId),
+    ])
     if (!channel || (channel.type === "work_thread" && channel.creatorId !== userId)) {
       return c.json({ error: "channel not found" }, 404)
     }
@@ -384,11 +386,10 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     const pinnable = requirePinnableSurface(channel.type)
     if (!pinnable.ok) return c.json({ error: pinnable.error }, pinnable.status)
 
-    const access = await requireChannelMember(db, channelId, userId)
     if (!access.ok) return c.json({ error: access.error }, access.status)
-
-    const adminCheck = await requireServerAdmin(db, channel.serverId!, userId)
-    if (!adminCheck.ok) return c.json({ error: adminCheck.error }, adminCheck.status)
+    if (!canManageServer(access.value.member.role)) {
+      return c.json({ error: "admin permission required" }, 403)
+    }
 
     const [body, bodyErr] = await parseJsonBody<{ messageId?: string }>(c.req.raw)
     if (bodyErr) return bodyErr
@@ -427,7 +428,10 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
-    const channel = await queries.communityChannel.getChannel(db, channelId)
+    const [channel, access] = await Promise.all([
+      queries.communityChannel.getChannel(db, channelId),
+      requireChannelAccess(db, channelId, userId),
+    ])
     if (!channel || (channel.type === "work_thread" && channel.creatorId !== userId)) {
       return c.json({ error: "channel not found" }, 404)
     }
@@ -435,11 +439,10 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     const pinnable = requirePinnableSurface(channel.type)
     if (!pinnable.ok) return c.json({ error: pinnable.error }, pinnable.status)
 
-    const access = await requireChannelMember(db, channelId, userId)
     if (!access.ok) return c.json({ error: access.error }, access.status)
-
-    const auth = await requireServerAdmin(db, channel.serverId!, userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    if (!canManageServer(access.value.member.role)) {
+      return c.json({ error: "admin permission required" }, 403)
+    }
 
     await queries.communityPin.unpinMessage(db, { channelId, messageId })
 

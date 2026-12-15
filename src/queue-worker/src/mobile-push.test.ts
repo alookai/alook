@@ -18,7 +18,8 @@ vi.mock("@alook/shared", async (importOriginal) => {
   }
 })
 
-import { processMobilePush } from "./mobile-push"
+import { createMobilePushBatchContext, processMobilePush } from "./mobile-push"
+import { createPemCredentialFingerprint } from "./providers/token-cache"
 import { createFcmAccessTokenProvider } from "./providers/fcm"
 import type { PushProviderResult } from "./providers/token-encoding"
 import {
@@ -60,28 +61,32 @@ const target = {
   attachments: [],
 }
 
+const defaultDevices = [
+  {
+    id: "device-ios",
+    installationId: "installation-ios",
+    platform: "ios" as const,
+    providerEnvironment: "sandbox" as const,
+    providerTokenEncrypted: "ciphertext-ios",
+  },
+  {
+    id: "device-android",
+    installationId: "installation-android",
+    platform: "android" as const,
+    providerEnvironment: "production" as const,
+    providerTokenEncrypted: "ciphertext-android",
+  },
+]
+
 function dependencies() {
   return {
     resolveEligibility: vi.fn(async (): Promise<Map<string, Eligibility>> => (
       new Map([[task.userId, eligible]])
     )),
     getTarget: vi.fn(async () => target),
-    listDevices: vi.fn(async () => [
-      {
-        id: "device-ios",
-        installationId: "installation-ios",
-        platform: "ios" as const,
-        providerEnvironment: "sandbox" as const,
-        providerTokenEncrypted: "ciphertext-ios",
-      },
-      {
-        id: "device-android",
-        installationId: "installation-android",
-        platform: "android" as const,
-        providerEnvironment: "production" as const,
-        providerTokenEncrypted: "ciphertext-android",
-      },
-    ]),
+    listDevicesForUsers: vi.fn(async (_db: unknown, ids: readonly string[]) => (
+      new Map(ids.map((id) => [id, defaultDevices]))
+    )),
     disableDevice: vi.fn(async () => true),
     decrypt: vi.fn((value: string) => `plain-${value}`),
     buildPayload: vi.fn(async () => ({
@@ -133,7 +138,7 @@ describe("mobile-push processing", () => {
       reason,
     })
     expect(deps.getTarget).not.toHaveBeenCalled()
-    expect(deps.listDevices).not.toHaveBeenCalled()
+    expect(deps.listDevicesForUsers).not.toHaveBeenCalled()
   })
 
   it("sends only the selected device and soft-disables an invalid token", async () => {
@@ -203,13 +208,13 @@ describe("mobile-push processing", () => {
 
   it("classifies decrypt failures without logging ciphertext or raw error details", async () => {
     const deps = dependencies()
-    deps.listDevices.mockResolvedValue([{
+    deps.listDevicesForUsers.mockResolvedValue(new Map([[task.userId, [{
       id: "device-ios",
       installationId: "installation-ios",
       platform: "ios" as const,
       providerEnvironment: "sandbox" as const,
       providerTokenEncrypted: "sensitive-ciphertext",
-    }])
+    }]]]))
     const rawError = new Error("sensitive-decrypt-message")
     rawError.name = "TypeError"
     rawError.stack = "sensitive-decrypt-stack"
@@ -236,13 +241,13 @@ describe("mobile-push processing", () => {
 
   it("drops unapproved HTTP statuses and error names from failure logs", async () => {
     const deps = dependencies()
-    deps.listDevices.mockResolvedValue([{
+    deps.listDevicesForUsers.mockResolvedValue(new Map([[task.userId, [{
       id: "device-android",
       installationId: "installation-android",
       platform: "android" as const,
       providerEnvironment: "production" as const,
       providerTokenEncrypted: "ciphertext-android",
-    }])
+    }]]]))
     deps.sendFcm.mockRejectedValue(new PushProviderError(
       "fcm",
       "provider_send",
@@ -281,10 +286,9 @@ describe("mobile-push processing", () => {
     "logs only approved keys for %s/%s failures",
     async (provider, stage, dependency, httpStatus) => {
       const deps = dependencies()
-      const listedDevices = await deps.listDevices()
-      deps.listDevices.mockResolvedValue(listedDevices.filter(
+      deps.listDevicesForUsers.mockResolvedValue(new Map([[task.userId, defaultDevices.filter(
         (device) => device.platform === (provider === "apns" ? "ios" : "android"),
-      ))
+      )]]))
       const failure = new PushProviderError(
         provider,
         stage as PushProviderStage,
@@ -396,7 +400,7 @@ describe("mobile-push processing", () => {
 
   it("skips when no active devices remain without loading message target details", async () => {
     const deps = dependencies()
-    deps.listDevices.mockResolvedValue([])
+    deps.listDevicesForUsers.mockResolvedValue(new Map())
 
     await expect(processMobilePush({} as never, env, task, deps)).resolves.toEqual({
       outcome: "skip",
@@ -415,6 +419,151 @@ it("queues per-device work before delivery so a failed device does not replay it
     { body: { ...rootTask, installationId: "installation-ios" } },
     { body: { ...rootTask, installationId: "installation-android" } },
   ])
+  expect(deps.getTarget).not.toHaveBeenCalled()
   expect(deps.sendApns).not.toHaveBeenCalled()
   expect(deps.sendFcm).not.toHaveBeenCalled()
+})
+
+it("A2: batch context performs 0 getTarget message-body reads when all eligible users split across >=2 devices", async () => {
+  const tasks = [
+    { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-split-only", userId: "u-multi-1" },
+    { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-split-only", userId: "u-multi-2" },
+  ]
+  const twoDevices = [
+    { id: "d1", installationId: "inst-1", platform: "ios" as const, providerEnvironment: "sandbox" as const, providerTokenEncrypted: "c1" },
+    { id: "d2", installationId: "inst-2", platform: "android" as const, providerEnvironment: "production" as const, providerTokenEncrypted: "c2" },
+  ]
+  const deps = {
+    ...dependencies(),
+    resolveEligibility: vi.fn(async (_db: unknown, ids: string[]) => new Map(ids.map((id) => [id, eligible]))),
+    listDevicesForUsers: vi.fn(async (_db: unknown, ids: readonly string[]) => new Map(ids.map((id) => [id, twoDevices]))),
+  }
+
+  const batchContext = createMobilePushBatchContext({} as never, tasks, deps)
+  const results = await Promise.all(
+    tasks.map((t) => processMobilePush({} as never, env, t, deps, batchContext)),
+  )
+
+  expect(results).toEqual([
+    { outcome: "queued", devices: 2 },
+    { outcome: "queued", devices: 2 },
+  ])
+  expect(deps.getTarget).not.toHaveBeenCalled()
+  expect(deps.buildPayload).not.toHaveBeenCalled()
+})
+
+it("A2: delivers directly without queue bounce when user has a single active device", async () => {
+  const deps = dependencies()
+  deps.listDevicesForUsers.mockResolvedValue(new Map([[task.userId, [
+    {
+      id: "device-ios",
+      installationId: "installation-ios",
+      platform: "ios" as const,
+      providerEnvironment: "sandbox" as const,
+      providerTokenEncrypted: "ciphertext-ios",
+    },
+  ]]]))
+  deps.sendApns.mockResolvedValue({ outcome: "sent" })
+  const { installationId: _installationId, ...rootTask } = task
+  expect(await processMobilePush({} as never, env, rootTask, deps)).toEqual({
+    outcome: "processed",
+    attempted: 1,
+    sent: 1,
+    invalidated: 0,
+  })
+  expect(env.TASK_QUEUE.sendBatch).not.toHaveBeenCalled()
+  expect(deps.sendApns).toHaveBeenCalledTimes(1)
+})
+
+it("A2: coalesces a 25-user same-message batch into 1 eligibility + 1 devices + 1 target lookup", async () => {
+  const userIds = Array.from({ length: 25 }, (_, i) => `user-${i}`)
+  const tasks = userIds.map((userId) => ({
+    version: 1 as const,
+    kind: "mobile-push" as const,
+    messageId: "msg-batch-25",
+    userId,
+  }))
+  const deps = {
+    ...dependencies(),
+    resolveEligibility: vi.fn(async (_db: unknown, ids: string[]) =>
+      new Map(ids.map((id) => [id, eligible])),
+    ),
+    listDevicesForUsers: vi.fn(async (_db: unknown, ids: readonly string[]) =>
+      new Map(
+        ids.map((id) => [
+          id,
+          [
+            {
+              id: `dev-${id}`,
+              installationId: `inst-${id}`,
+              platform: "ios" as const,
+              providerEnvironment: "sandbox" as const,
+              providerTokenEncrypted: `cipher-${id}`,
+            },
+          ],
+        ]),
+      ),
+    ),
+  }
+  deps.sendApns.mockResolvedValue({ outcome: "sent" })
+
+  const batchContext = createMobilePushBatchContext({} as never, tasks, deps)
+  const results = await Promise.all(
+    tasks.map((t) => processMobilePush({} as never, env, t, deps, batchContext)),
+  )
+
+  expect(results).toHaveLength(25)
+  expect(results.every((r) => r.outcome === "processed" && r.sent === 1)).toBe(true)
+  expect(deps.resolveEligibility).toHaveBeenCalledTimes(1)
+  expect(deps.listDevicesForUsers).toHaveBeenCalledTimes(1)
+  expect(deps.getTarget).toHaveBeenCalledTimes(1)
+})
+
+it("A2: batch context enforces skip-before-content privacy when no user is eligible or has active devices", async () => {
+  const tasks = [
+    { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-priv-1", userId: "u-muted" },
+    { version: 1 as const, kind: "mobile-push" as const, messageId: "msg-priv-1", userId: "u-forbidden" },
+  ]
+  const deps = {
+    ...dependencies(),
+    resolveEligibility: vi.fn(async () =>
+      new Map<string, Eligibility>([
+        ["u-muted", { currentLevel: "nothing", hasAttention: false, isUnread: true, isReadable: true }],
+        ["u-forbidden", { currentLevel: "all", hasAttention: true, isUnread: true, isReadable: false }],
+      ]),
+    ),
+    listDevicesForUsers: vi.fn(async () => new Map()),
+  }
+
+  const batchContext = createMobilePushBatchContext({} as never, tasks, deps)
+  const results = await Promise.all(
+    tasks.map((t) => processMobilePush({} as never, env, t, deps, batchContext)),
+  )
+
+  expect(results).toEqual([
+    { outcome: "skip", reason: "muted" },
+    { outcome: "skip", reason: "forbidden" },
+  ])
+  expect(deps.listDevicesForUsers).not.toHaveBeenCalled()
+  expect(deps.getTarget).not.toHaveBeenCalled()
+})
+
+it("A2: createPemCredentialFingerprint caches valid PEM SHA-256 digest and skips invalid PEM", async () => {
+  const digestSpy = vi.spyOn(crypto.subtle, "digest")
+  const pem = "-----BEGIN PRIVATE KEY-----\nAQIDBA==\n-----END PRIVATE KEY-----"
+  const fp1 = await createPemCredentialFingerprint("apns", ["team-cache-test", "key-cache-test"], pem)
+  const fp2 = await createPemCredentialFingerprint("apns", ["team-cache-test", "key-cache-test"], pem)
+  expect(fp1).toBe(fp2)
+  expect(digestSpy).toHaveBeenCalledTimes(1)
+
+  await expect(
+    createPemCredentialFingerprint("apns", ["team-bad", "key-bad"], "not-a-valid-pem"),
+  ).rejects.toThrow()
+
+  // Evicts oldest cached entry when exceeding MAX_PEM_FINGERPRINT_CACHE_SIZE (64)
+  for (let i = 0; i < 66; i += 1) {
+    const fp = await createPemCredentialFingerprint("apns", [`team-evict-${i}`, "key-evict"], pem)
+    expect(fp.length).toBeGreaterThan(0)
+  }
+  digestSpy.mockRestore()
 })

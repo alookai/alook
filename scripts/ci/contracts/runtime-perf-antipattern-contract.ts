@@ -5,7 +5,10 @@ import ts from "typescript"
 export interface RuntimePerfAntipatternViolation {
   file: string
   line: number
-  rule: "no-byte-by-byte-stream" | "no-nested-safeparse-in-superrefine"
+  rule:
+    | "no-byte-by-byte-stream"
+    | "no-nested-safeparse-in-superrefine"
+    | "no-runtime-zod-schema-derivation"
   detail: string
 }
 
@@ -32,7 +35,58 @@ const SKIPPED_DIRS = new Set([
 const SOURCE_EXT_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 const TEST_OR_DECL_RE = /\.(?:test|spec|stories)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$/
 const TEST_DIR_RE = /(?:^|\/)(?:__tests__|__mocks__|test|tests|test-runtime|test-fixtures|test-utils)(?:\/|$)/
-const PREFILTER_RE = /highWaterMark|superRefine/
+const ZOD_DERIVATION_METHODS = new Set([
+  "strip",
+  "extend",
+  "omit",
+  "pick",
+  "partial",
+  "loose",
+  "passthrough",
+  "strict",
+  "required",
+  "deepPartial",
+])
+const LEGACY_WEB_API_PREFIX = "src/web/src/app/api/"
+const PREFILTER_RE = /highWaterMark|superRefine|\.(?:strip|extend|omit|pick|partial|loose|passthrough|strict|required|deepPartial)\s*\(/
+
+function isZodSchemaReceiver(expr: ts.Expression): boolean {
+  let current: ts.Expression = expr
+  while (ts.isParenthesizedExpression(current)) current = current.expression
+  if (
+    ts.isCallExpression(current)
+    && ts.isPropertyAccessExpression(current.expression)
+  ) {
+    const method = current.expression.name.text
+    if (ZOD_DERIVATION_METHODS.has(method)) {
+      return isZodSchemaReceiver(current.expression.expression)
+    }
+    if (ts.isIdentifier(current.expression.expression) && current.expression.expression.text === "z") {
+      return true
+    }
+    return false
+  }
+  if (ts.isIdentifier(current)) return current.text.endsWith("Schema")
+  if (ts.isPropertyAccessExpression(current)) return current.name.text.endsWith("Schema")
+  return false
+}
+
+function isFunctionOrLoopNode(node: ts.Node): boolean {
+  return (
+    ts.isFunctionDeclaration(node)
+    || ts.isFunctionExpression(node)
+    || ts.isArrowFunction(node)
+    || ts.isMethodDeclaration(node)
+    || ts.isGetAccessorDeclaration(node)
+    || ts.isSetAccessorDeclaration(node)
+    || ts.isConstructorDeclaration(node)
+    || ts.isForStatement(node)
+    || ts.isForInStatement(node)
+    || ts.isForOfStatement(node)
+    || ts.isWhileStatement(node)
+    || ts.isDoStatement(node)
+  )
+}
 
 function toPosix(filePath: string): string {
   return filePath.split(sep).join("/")
@@ -121,8 +175,30 @@ export function findRuntimePerfAntipatternsInSource(
     inner(rootNode)
   }
 
-  const visit = (node: ts.Node) => {
+  const reportedZodDerivationLines = new Set<number>()
+  const skipZodDerivationForFile = relPath.startsWith(LEGACY_WEB_API_PREFIX)
+
+  const visit = (node: ts.Node, insideFunctionOrLoop: boolean) => {
     if (ts.isCallExpression(node)) {
+      if (
+        !skipZodDerivationForFile
+        && insideFunctionOrLoop
+        && ts.isPropertyAccessExpression(node.expression)
+        && ZOD_DERIVATION_METHODS.has(node.expression.name.text)
+        && isZodSchemaReceiver(node.expression.expression)
+      ) {
+        const line = lineOf(node)
+        if (!reportedZodDerivationLines.has(line)) {
+          reportedZodDerivationLines.add(line)
+          violations.push({
+            file: relPath,
+            line,
+            rule: "no-runtime-zod-schema-derivation",
+            detail: `Runtime Zod schema derivation .${node.expression.name.text}() inside a function/loop allocates a new schema per call; hoist to module scope.`,
+          })
+        }
+      }
+
       if (isCreateReadStreamCall(node) && node.arguments.length >= 2) {
         const opts = node.arguments[1]!
         if (ts.isObjectLiteralExpression(opts)) {
@@ -158,9 +234,10 @@ export function findRuntimePerfAntipatternsInSource(
         }
       }
     }
-    ts.forEachChild(node, visit)
+    const nextInside = insideFunctionOrLoop || isFunctionOrLoopNode(node)
+    ts.forEachChild(node, (child) => visit(child, nextInside))
   }
-  visit(sf)
+  visit(sf, false)
   return violations
 }
 

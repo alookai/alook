@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react"
 import { useCommunityRouter } from "@/contexts/community/module-route"
 import { toast } from "sonner"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { CommunityMessageResourcesSchema, CommunityResourceProfileSchema, communityMessageProfileIds, deriveThreadName } from "@alook/shared"
+import { CommunityMessageResourcesSchema, communityMessageProfileIds, deriveThreadName } from "@alook/shared"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { MessageRow } from "./message-row"
 import { MessageShareDialog } from "./message-share-dialog"
@@ -41,6 +41,7 @@ import type { OpenProfile } from "@/components/community/social/profile-types"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import { strippedProfileResourceSchema } from "@/lib/community-db/schema"
 import { communityKeys } from "@/lib/query-keys"
 import {
   materializeCanonicalMessage,
@@ -257,7 +258,7 @@ function MessageContextSheetContent({
   const graph = getCanonicalCommunityMessageResources(queryClient, selectedResources)
   const profiles = useCanonicalProfilesProjection(graph ? communityMessageProfileIds(graph.messages) : [])
   const nativeGraph = graph && CommunityMessageResourcesSchema.safeParse({ messages: graph.messages, profiles: [...profiles.resourceProfiles.values()].flatMap(profile => {
-    const parsed = CommunityResourceProfileSchema.strip().safeParse(profile)
+    const parsed = strippedProfileResourceSchema.safeParse(profile)
     return parsed.success ? [parsed.data] : []
   }) })
   const graphReady = !!graph && profiles.isReady && !profiles.isError && nativeGraph?.success === true

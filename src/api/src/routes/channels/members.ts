@@ -405,15 +405,18 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     }
     if (result.status === "not-found") return c.json({ error: "member not found" }, 404)
 
-    const targetUser =
+    const [targetUsers, recipients, latestChannel] = await Promise.all([
       isGroup || (result.removedBotUserIds && result.removedBotUserIds.length > 0)
-        ? (await queries.user.getUsersByIds(db, [targetUserId]))[0]
-        : undefined
-    const recipients = await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
-    const newCreatorId =
+        ? queries.user.getUsersByIds(db, [targetUserId])
+        : Promise.resolve([]),
+      queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId),
       isGroup && channel.creatorId === targetUserId
-        ? ((await queries.communityChannel.getChannel(db, channelId))?.creatorId ?? null)
-        : null
+        ? queries.communityChannel.getChannel(db, channelId)
+        : Promise.resolve(null),
+    ])
+    const targetUser = targetUsers[0]
+    const newCreatorId =
+      isGroup && channel.creatorId === targetUserId ? (latestChannel?.creatorId ?? null) : null
     if (isGroup && recipients.length > 0) {
       const targetName = targetUser?.name || "A member"
       let sysText = isSelf ? `${targetName} left the group` : `Removed ${targetName} from the group`
@@ -475,21 +478,17 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     const updatedAt = new Date().toISOString()
     const removedFollows = result.removedFollows ?? []
     for (const event of membershipEvents) {
-      for (const uid of notifyUsers) {
-        void broadcastToUserSafe(fanoutDeps, uid, event)
-      }
+      void fanOutToUsers(fanoutDeps, notifyUsers, event)
     }
     for (const follow of removedFollows) {
-      for (const uid of notifyUsers) {
-        void broadcastToUserSafe(fanoutDeps, uid, {
-          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-          channelId: follow.channelId,
-          serverId: follow.serverId,
-          botId: follow.botId,
-          state: "unfollowed",
-          updatedAt,
-        })
-      }
+      void fanOutToUsers(fanoutDeps, notifyUsers, {
+        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+        channelId: follow.channelId,
+        serverId: follow.serverId,
+        botId: follow.botId,
+        state: "unfollowed",
+        updatedAt,
+      })
     }
 
     if (isGroup && newCreatorId && newCreatorId !== targetUserId && recipients.length > 0) {
@@ -499,9 +498,7 @@ export const channelMembersRoutes = new Hono<AppEnv>()
         channelId,
         changes: { creatorId: newCreatorId },
       } as const
-      for (const uid of recipients) {
-        void broadcastToUserSafe(fanoutDeps, uid, updateEvent)
-      }
+      void fanOutToUsers(fanoutDeps, recipients, updateEvent)
     }
 
     return new Response(null, { status: 204 })

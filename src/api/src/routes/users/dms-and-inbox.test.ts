@@ -108,6 +108,22 @@ vi.mock("@alook/shared/db", async () => {
         ...actual.queries.communityFriendship,
         isBlocked: (...args: unknown[]) => mockIsBlocked(...args),
         areFriends: (...args: unknown[]) => mockAreFriends(...args),
+        checkFriendshipRelationsBatch: async (db: unknown, actorId: string, targetIds: readonly string[]) => {
+          const users = (await mockGetUsersByIdsInternal(db, targetIds)) as Array<{
+            id: string; isBot?: boolean; ownerUserId?: string | null; deletedAt?: string | null
+          }>
+          const usersById = new Map(users.map((u) => [u.id, u]))
+          const blockedTargetIds = new Set<string>()
+          const acceptedTargetIds = new Set<string>()
+          for (const targetId of targetIds) {
+            const target = usersById.get(targetId)
+            if (await mockIsBlocked(db, actorId, targetId)) blockedTargetIds.add(targetId)
+            else if ((target?.isBot && target.ownerUserId === actorId) || (await mockAreFriends(db, actorId, targetId))) {
+              acceptedTargetIds.add(targetId)
+            }
+          }
+          return { usersById, blockedTargetIds, acceptedTargetIds }
+        },
       },
       communityChannel: {
         ...actual.queries.communityChannel,

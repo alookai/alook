@@ -73,16 +73,37 @@ export function createInternalCommunityUserBundleRequest(
   })
 }
 
+type PreparedInternalBrowserBroadcast = {
+  kind: "community" | "raw"
+  body: string
+}
+
+export function prepareInternalBrowserBroadcastPayload(payload: unknown): PreparedInternalBrowserBroadcast {
+  if (isCommunityEventCandidate(payload)) {
+    const encoded = encodeCommunityBrowserEvent(payload)
+    if (!encoded.ok) throw new Error(`invalid community event: ${encoded.reason}`)
+    return { kind: "community", body: encoded.body }
+  }
+  return { kind: "raw", body: JSON.stringify(payload) }
+}
+
+export function createPreparedInternalBrowserBroadcastRequest(
+  targetUserId: string,
+  prepared: PreparedInternalBrowserBroadcast,
+): Request {
+  return prepared.kind === "community"
+    ? createInternalCommunityUserBroadcastRequest(targetUserId, prepared.body)
+    : createInternalUserBroadcastRequest(targetUserId, prepared.body)
+}
+
 export function createInternalBrowserBroadcastRequest(
   targetUserId: string,
   payload: unknown,
 ): Request {
-  if (isCommunityEventCandidate(payload)) {
-    const encoded = encodeCommunityBrowserEvent(payload)
-    if (!encoded.ok) throw new Error(`invalid community event: ${encoded.reason}`)
-    return createInternalCommunityUserBroadcastRequest(targetUserId, encoded.body)
-  }
-  return createInternalUserBroadcastRequest(targetUserId, JSON.stringify(payload))
+  return createPreparedInternalBrowserBroadcastRequest(
+    targetUserId,
+    prepareInternalBrowserBroadcastPayload(payload),
+  )
 }
 
 export function getInternalUserTarget(request: Request): string | null {

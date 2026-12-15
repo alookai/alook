@@ -1,13 +1,28 @@
 import { eq, and, inArray, asc, isNull, isNotNull, sql } from "drizzle-orm";
 import { communityChannel, communityMessage, communityMessageTag } from "../../community-schema";
 import type { Database } from "../..";
+import { runBatch, runBatchDynamic } from "../../batch";
 import { FORUM_ARCHIVE_TAG } from "../../../constants/community";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
-import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
+import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert } from "../chunk";
+import type { BatchItem } from "drizzle-orm/batch";
 import { buildDeleteChannelPinsForChannelStatement } from "./thread-pin";
 
 function resolvedTagChannelId(messageId: string, channelId?: string) {
   return channelId ?? sql<string>`(SELECT ${communityMessage.channelId} FROM ${communityMessage} WHERE ${communityMessage.id} = ${messageId})`;
+}
+
+function buildArchiveSyncStatements(
+  db: Database,
+  threadId: string | undefined,
+  archived: boolean,
+): BatchItem<"sqlite">[] {
+  if (!threadId) return [];
+  const update = db
+    .update(communityChannel)
+    .set({ archived: archived ? 1 : 0 })
+    .where(eq(communityChannel.id, threadId));
+  return archived ? [update, buildDeleteChannelPinsForChannelStatement(db, threadId)] : [update];
 }
 
 // Idempotent add. UNIQUE(messageId, tag) makes re-adding the same tag a
@@ -30,12 +45,7 @@ export async function addMessageTag(
       target: [communityMessageTag.messageId, communityMessageTag.tag],
     });
   if (data.tag === FORUM_ARCHIVE_TAG && data.threadId) {
-    const syncArchived = db
-      .update(communityChannel)
-      .set({ archived: 1 })
-      .where(eq(communityChannel.id, data.threadId));
-    const clearPins = buildDeleteChannelPinsForChannelStatement(db, data.threadId);
-    await db.batch([insertTag, syncArchived, clearPins] as any);
+    await runBatchDynamic(db, [insertTag, ...buildArchiveSyncStatements(db, data.threadId, true)]);
     return;
   }
   await insertTag;
@@ -55,18 +65,73 @@ export async function removeMessageTag(
     )
     .returning();
   if (data.tag === FORUM_ARCHIVE_TAG && data.threadId) {
-    const syncUnarchived = db
-      .update(communityChannel)
-      .set({ archived: 0 })
-      .where(eq(communityChannel.id, data.threadId));
-    const results = (await db.batch([deleteTag, syncUnarchived] as any)) as unknown as [
-      Array<typeof communityMessageTag.$inferSelect>,
-      unknown,
-    ];
-    return results[0]?.[0] ?? null;
+    const results = await runBatchDynamic(db, [deleteTag, ...buildArchiveSyncStatements(db, data.threadId, false)]);
+    const deleted = results[0] as Array<typeof communityMessageTag.$inferSelect> | undefined;
+    return deleted?.[0] ?? null;
   }
   const [deleted] = await deleteTag;
   return deleted ?? null;
+}
+
+export async function addMessageTagsBatch(
+  db: Database,
+  data: { messageId: string; tags: readonly string[]; channelId?: string; threadId?: string },
+): Promise<string[]> {
+  const uniqueTags = [...new Set(data.tags)];
+  if (uniqueTags.length === 0) return listTagsForMessage(db, data.messageId);
+  const channelId = resolvedTagChannelId(data.messageId, data.channelId);
+  const statements: BatchItem<"sqlite">[] = [
+    ...chunk(uniqueTags, maxRowsPerInsert(3)).map((batch) =>
+      db
+        .insert(communityMessageTag)
+        .values(batch.map((tag) => ({ messageId: data.messageId, channelId, tag })))
+        .onConflictDoNothing({
+          target: [communityMessageTag.messageId, communityMessageTag.tag],
+        }),
+    ),
+    ...(uniqueTags.includes(FORUM_ARCHIVE_TAG)
+      ? buildArchiveSyncStatements(db, data.threadId, true)
+      : []),
+    db
+      .select({ tag: communityMessageTag.tag })
+      .from(communityMessageTag)
+      .where(eq(communityMessageTag.messageId, data.messageId)),
+  ];
+  const results = await runBatchDynamic(db, statements);
+  return (results[results.length - 1] as Array<{ tag: string }>).map((row) => row.tag);
+}
+
+export async function removeMessageTagsBatch(
+  db: Database,
+  data: { messageId: string; tags: readonly string[]; threadId?: string },
+): Promise<{ changed: boolean; tags: string[] }> {
+  const uniqueTags = [...new Set(data.tags)];
+  if (uniqueTags.length === 0) {
+    return { changed: false, tags: await listTagsForMessage(db, data.messageId) };
+  }
+  const statements: BatchItem<"sqlite">[] = [
+    db
+      .delete(communityMessageTag)
+      .where(
+        and(
+          eq(communityMessageTag.messageId, data.messageId),
+          inArray(communityMessageTag.tag, uniqueTags),
+        ),
+      )
+      .returning({ tag: communityMessageTag.tag }),
+    ...(uniqueTags.includes(FORUM_ARCHIVE_TAG)
+      ? buildArchiveSyncStatements(db, data.threadId, false)
+      : []),
+    db
+      .select({ tag: communityMessageTag.tag })
+      .from(communityMessageTag)
+      .where(eq(communityMessageTag.messageId, data.messageId)),
+  ];
+  const results = await runBatchDynamic(db, statements);
+  return {
+    changed: (results[0] as Array<{ tag: string }>).length > 0,
+    tags: (results[results.length - 1] as Array<{ tag: string }>).map((row) => row.tag),
+  };
 }
 
 /** Atomically replace one message's complete tag set. The unconditional
@@ -83,17 +148,7 @@ export async function replaceMessageTags(
     ...data.tags.map((tag) =>
       db.insert(communityMessageTag).values({ messageId: data.messageId, channelId, tag })
     ),
-    ...(data.threadId
-      ? [
-          db
-            .update(communityChannel)
-            .set({ archived: data.tags.includes(FORUM_ARCHIVE_TAG) ? 1 : 0 })
-            .where(eq(communityChannel.id, data.threadId)),
-          ...(data.tags.includes(FORUM_ARCHIVE_TAG)
-            ? [buildDeleteChannelPinsForChannelStatement(db, data.threadId)]
-            : []),
-        ]
-      : []),
+    ...buildArchiveSyncStatements(db, data.threadId, data.tags.includes(FORUM_ARCHIVE_TAG)),
   ];
   await db.batch(statements as any);
 }
@@ -156,7 +211,7 @@ export async function listDistinctTagsForChannel(
   db: Database,
   channelId: string
 ): Promise<string[]> {
-  const [directRows, nullProbe] = await Promise.all([
+  const [directRows, nullProbe] = await runBatch(db, [
     db
       .selectDistinct({ tag: communityMessageTag.tag })
       .from(communityMessageTag)

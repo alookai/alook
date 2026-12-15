@@ -1410,15 +1410,14 @@ describe("findActiveCredentialByBearer", () => {
 // ---------------------------------------------------------------------------
 
 describe("mintAgentRunnerKey", () => {
-  it("hard-deletes an existing row before inserting a fresh bearer", async () => {
+  it("hard-deletes an existing row before inserting a fresh bearer in one atomic batch", async () => {
     const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([{ id: "crkid_old" }]));
     chain.delete = vi.fn(() => chain);
+    chain.where = vi.fn(() => chain);
+    chain.returning = vi.fn(() => "delete_stmt");
     chain.insert = vi.fn(() => chain);
-    chain.values = vi.fn(() => chain);
+    chain.values = vi.fn(() => "insert_stmt");
+    chain.batch = vi.fn(async () => [[{ id: "crkid_old" }], undefined]);
     const r = await q.mintAgentRunnerKey(chain, {
       userId: "u_1",
       machineId: "cm_1",
@@ -1426,7 +1425,8 @@ describe("mintAgentRunnerKey", () => {
     });
     expect(r.existed).toBe(true);
     expect(r.runnerKey.startsWith("crk_")).toBe(true);
-    expect(chain.delete).toHaveBeenCalled();
+    expect(chain.delete).toHaveBeenCalledTimes(1);
+    expect(chain.batch).toHaveBeenCalledWith(["delete_stmt", "insert_stmt"]);
     expect(chain.values).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: "u_1",
@@ -1438,12 +1438,12 @@ describe("mintAgentRunnerKey", () => {
 
   it("inserts a fresh row when nothing exists for (machine, agent)", async () => {
     const chain: any = {};
-    chain.select = vi.fn(() => chain);
-    chain.from = vi.fn(() => chain);
+    chain.delete = vi.fn(() => chain);
     chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve([]));
+    chain.returning = vi.fn(() => "delete_stmt");
     chain.insert = vi.fn(() => chain);
-    chain.values = vi.fn(() => chain);
+    chain.values = vi.fn(() => "insert_stmt");
+    chain.batch = vi.fn(async () => [[], undefined]);
     const r = await q.mintAgentRunnerKey(chain, {
       userId: "u_1",
       machineId: "cm_1",
@@ -1451,6 +1451,7 @@ describe("mintAgentRunnerKey", () => {
     });
     expect(r.existed).toBe(false);
     expect(r.runnerKey.startsWith("crk_")).toBe(true);
+    expect(chain.batch).toHaveBeenCalledTimes(1);
     // Insert values include runnerKeyHash and doName.
     const inserted = chain.values.mock.calls[0][0];
     expect(inserted.runnerKeyHash).toMatch(/^[0-9a-f]{64}$/);

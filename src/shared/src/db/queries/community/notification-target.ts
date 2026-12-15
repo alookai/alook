@@ -1,4 +1,4 @@
-import { aliasedTable, asc, eq } from "drizzle-orm";
+import { aliasedTable, asc, eq, sql } from "drizzle-orm";
 import {
   communityAttachment,
   communityMessageAttachment,
@@ -12,6 +12,7 @@ import { communityServerSetupRequest } from "../../server-setup-schema";
 import { communityBotTriggerRequest } from "../../bot-trigger-request-schema";
 import { parseRawEmbedsArray } from "../../../community/decision-card";
 import type { MessagePreviewInput } from "../../../lib/message-preview";
+import { runBatch } from "../../batch";
 import type { Database } from "../..";
 
 export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attachments" | "approval" | "botCreation" | "serverSetup" | "botTrigger" | "systemKind" | "embeds"> {
@@ -34,26 +35,32 @@ export async function getPushNotificationTarget(
     communityChannel,
     "push_notification_parent_channel",
   );
-  const rows = await db
+  const messageQuery = db
     .select({
-      messageId: communityMessage.id,
+      messageId: sql<string>`${communityMessage.id}`.as("message_id"),
       channelId: communityMessage.channelId,
       seq: communityMessage.seq,
-      authorName: user.name,
+      authorName: sql<string>`${user.name}`.as("author_name"),
       content: communityMessage.content,
-      type: communityMessage.type,
-      requestId: communityBotCreationRequest.id,
-      serverSetupRequestId: communityServerSetupRequest.id,
-      serverSetupSpec: communityServerSetupRequest.spec,
-      botTriggerRequestId: communityBotTriggerRequest.id,
-      botTriggerSpec: communityBotTriggerRequest.spec,
+      type: sql<string | null>`${communityMessage.type}`.as("message_type"),
+      requestId: sql<string | null>`${communityBotCreationRequest.id}`.as("bot_creation_request_id"),
+      serverSetupRequestId: sql<string | null>`${communityServerSetupRequest.id}`.as("server_setup_request_id"),
+      serverSetupSpec: sql`${communityServerSetupRequest.spec}`
+        .mapWith((value): typeof communityServerSetupRequest.$inferSelect.spec | null =>
+          value == null ? null : communityServerSetupRequest.spec.mapFromDriverValue(String(value)) as typeof communityServerSetupRequest.$inferSelect.spec)
+        .as("server_setup_spec"),
+      botTriggerRequestId: sql<string | null>`${communityBotTriggerRequest.id}`.as("bot_trigger_request_id"),
+      botTriggerSpec: sql`${communityBotTriggerRequest.spec}`
+        .mapWith((value): typeof communityBotTriggerRequest.$inferSelect.spec | null =>
+          value == null ? null : communityBotTriggerRequest.spec.mapFromDriverValue(String(value)) as typeof communityBotTriggerRequest.$inferSelect.spec)
+        .as("bot_trigger_spec"),
       friendshipId: communityMessage.friendshipId,
       embeds: communityMessage.embeds,
-      channelType: communityChannel.type,
-      channelName: communityChannel.name,
+      channelType: sql<string>`${communityChannel.type}`.as("channel_type"),
+      channelName: sql<string | null>`${communityChannel.name}`.as("channel_name"),
       parentChannelId: communityChannel.parentChannelId,
-      parentChannelName: parentChannel.name,
-      serverName: communityServer.name,
+      parentChannelName: sql<string | null>`${parentChannel.name}`.as("parent_channel_name"),
+      serverName: sql<string | null>`${communityServer.name}`.as("server_name"),
     })
     .from(communityMessage)
     .innerJoin(user, eq(user.id, communityMessage.authorId))
@@ -74,10 +81,8 @@ export async function getPushNotificationTarget(
     .leftJoin(communityBotTriggerRequest, eq(communityBotTriggerRequest.messageId, communityMessage.id))
     .where(eq(communityMessage.id, messageId))
     .limit(1);
-  const message = rows[0];
-  if (!message) return null;
 
-  const attachments = await db
+  const attachmentsQuery = db
     .select({ id: communityAttachment.id, name: communityAttachment.filename, contentType: communityAttachment.contentType, sizeBytes: communityAttachment.size })
     .from(communityAttachment)
     .innerJoin(communityMessageAttachment, eq(communityMessageAttachment.attachmentId, communityAttachment.id))
@@ -86,6 +91,10 @@ export async function getPushNotificationTarget(
       asc(communityMessageAttachment.position),
       asc(communityAttachment.createdAt),
     );
+
+  const [rows, attachments] = await runBatch(db, [messageQuery, attachmentsQuery]);
+  const message = rows[0];
+  if (!message) return null;
 
   const parsedEmbeds = parseRawEmbedsArray(message.embeds);
 
