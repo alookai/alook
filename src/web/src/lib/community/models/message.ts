@@ -18,17 +18,27 @@ type AttachmentMetadata = Pick<CommunityMessageAttachment, "name" | "url"> & {
 
 export type FileAttachment = AttachmentMetadata & { kind: "file"; size: string }
 
+type AttachmentDisplayMode = "sticker"
+
 export type Attachment =
-  | (AttachmentMetadata & { kind: "image"; thumbnailUrl?: string; width?: number; height?: number })
+  | (AttachmentMetadata & {
+      kind: "image"
+      thumbnailUrl?: string
+      width?: number
+      height?: number
+      displayMode?: AttachmentDisplayMode | null
+    })
   | FileAttachment
 
 export type ImagePreviewItem = {
   key?: string
+  attachmentId?: string
   originalUrl: string
   thumbnailUrl?: string
   name: string
   width?: number
   height?: number
+  displayMode?: AttachmentDisplayMode | null
 }
 
 export type ImagePreview = ImagePreviewItem & {
@@ -141,6 +151,8 @@ export type SendAttachment = {
   previewObjectUrl?: string
   width?: number
   height?: number
+  existingAttachmentId?: string
+  displayMode?: AttachmentDisplayMode | null
 }
 
 export type MessagesPage = Partial<{ [Field in keyof CommunityMessagesRead["page"]]: NonNullable<CommunityMessagesRead["page"][Field]> }> & {

@@ -64,11 +64,13 @@ export function MessageEmbedList({
                   onOpen={onPreviewImage && ((originRect) => onPreviewImage({
                     ...withImageGallery({
                       key: `${message.id}:${i}`,
+                      ...(a.id ? { attachmentId: a.id } : {}),
                       originalUrl: a.url,
                       thumbnailUrl: a.thumbnailUrl,
                       name: a.name,
                       width: a.width,
                       height: a.height,
+                      ...(a.displayMode != null ? { displayMode: a.displayMode } : {}),
                     }, [message]),
                     ...(originRect ? { originRect } : {}),
                   }))}

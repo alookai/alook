@@ -258,7 +258,6 @@ const RealComposerControllerHarness = forwardRef<
       members: [],
       sendContract: "accepted",
       hideAttach: false,
-      hideEmoji: true,
       autoFocus: mocks.useRealComposerAutoFocus ? Boolean(autoFocus) : false,
       shouldAutoFocus,
       draftKey,

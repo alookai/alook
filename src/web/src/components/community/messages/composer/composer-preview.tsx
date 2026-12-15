@@ -26,12 +26,10 @@ export function ComposerPreview({ children, hasText = false }: { children?: Reac
       onFileSelect={ignore}
       editor={null}
       hideAttach={false}
-      hideEmoji={false}
       showSend={true}
       sendDisabled={!hasText}
       onSend={ignore}
       onUploadFile={ignore}
-      onEmojiPick={ignore}
       editorContent={children ?? <div className="min-h-6 text-base chat-input-line-height"><span className="text-muted-foreground">Message /general</span></div>}
     />
   )

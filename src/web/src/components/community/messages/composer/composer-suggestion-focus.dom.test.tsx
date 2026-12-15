@@ -77,7 +77,7 @@ const ada: Member = { id: "member-ada", userId: "user-ada", name: "Ada", discrim
 const general = { id: "channel-general", name: "general", serverId: "server-one", serverName: "One", serverDiscriminator: "0001" }
 const props: ComposerProps = {
   channel: "general", context: "channel", members: [ada], channelRefCandidates: [general],
-  sendContract: "accepted", onAcceptSend: () => true, hideAttach: true, hideEmoji: true,
+  sendContract: "accepted", onAcceptSend: () => true, hideAttach: true,
 }
 const textSurfaceProps: ComponentProps<typeof TextChannelSurface> = {
   channelId: "parent", serverId: "server-one", serverParam: "server-one", channelName: "parent",
@@ -223,7 +223,7 @@ describe("composer suggestion focus with installed TipTap", () => {
     expect(footer.hasAttribute("inert")).toBe(false)
     await type(editor, " + edit")
     const edited = editor.getJSON()
-    const retainedEmoji = probe.current!.onEmojiPick
+    const retainedMeme = probe.current!.onSelectMeme
     for (const [routeActive, blocked] of [[true, true], [false, false], [true, true], [true, false]] as const) {
       surfaces.navigationBlocked = blocked
       view.rerender(node(routeActive))
@@ -236,14 +236,21 @@ describe("composer suggestion focus with installed TipTap", () => {
       expect(input.getAttribute("contenteditable")).toBe(String(active))
       expect(footer.hasAttribute("inert")).toBe(!active)
       if (!active) {
-        await act(async () => { retainedEmoji("🙂") })
+        await act(async () => {
+          retainedMeme?.({
+            id: "m1", attachmentId: "a1", sourceHash: "h1", tag: "hi",
+            contentType: "image/webp", size: 100, width: 120, height: 120,
+            url: "/api/a1", thumbnailUrl: null, displayMode: "sticker",
+            lastUsedAt: null, createdAt: 1765792800000,
+          })
+        })
         await waitFor(() => expect(editor.isFocused).toBe(false))
         expect(view.container.querySelectorAll('[contenteditable="true"]')).toHaveLength(0)
       }
       expect(editor.getJSON()).toEqual(edited)
       expect(readComposerDraft(`viewer:${key}`)).toEqual(edited)
     }
-    await act(async () => { probe.current!.onEmojiPick("🙂") })
+    await type(editor, " 🙂")
     expect(editor.getText()).toContain("🙂")
   })
 

@@ -15,8 +15,8 @@ function props(editor: Editor | null): ComposerViewProps {
     mentionPopup: EMPTY_MENTION_STATE, mentionPresentation: { status: "ready" },
     channelRefPopup: EMPTY_CHANNEL_REF_STATE, removePendingFile: () => {},
     fileInputRef: { current: null }, onFileSelect: () => {},
-    hideAttach: true, hideEmoji: true, showSend: false, sendDisabled: true,
-    onSend: () => {}, onUploadFile: () => {}, onEmojiPick: () => {},
+    hideAttach: true, showSend: false, sendDisabled: true,
+    onSend: () => {}, onUploadFile: () => {},
   }
 }
 

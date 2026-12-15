@@ -324,13 +324,25 @@ test.describe("mobile layout", () => {
       }
     })
 
-    const mobileIdle = await checkShipmasSendClearance()
-    expect(mobileIdle).not.toBeNull()
-    expect(mobileIdle!.outerShadow).toBe("none")
-    expect(mobileIdle!.outerBgImage).toBe("none")
-    expect(mobileIdle!.fillHeight).toBeLessThanOrEqual(34)
-    expect(mobileIdle!.bottomClearance).toBeGreaterThanOrEqual(8)
-    expect(mobileIdle!.rightClearance).toBeGreaterThanOrEqual(8)
+    // Verify idle right-slot memes trigger stays compact (32px) with clean clearance inside
+    // the Shipmas composer border before typing swaps the slot to the Shipmas send keycap.
+    const mobileIdleMemes = await page.evaluate((memesTestId) => {
+      const base = document.querySelector<HTMLElement>('[data-mobile-page-active="true"] [data-slot="community-composer-base"]')
+        ?? document.querySelector<HTMLElement>('[data-slot="community-composer-base"]')
+      const btn = base?.querySelector<HTMLElement>(`[data-testid="${memesTestId}"]`)
+      if (!base || !btn) return null
+      const baseRect = base.getBoundingClientRect()
+      const btnRect = btn.getBoundingClientRect()
+      return {
+        height: Math.round(btnRect.height),
+        bottomClearance: Math.round(baseRect.bottom - btnRect.bottom),
+        rightClearance: Math.round(baseRect.right - btnRect.right),
+      }
+    }, tid.composerMemesTrigger)
+    expect(mobileIdleMemes).not.toBeNull()
+    expect(mobileIdleMemes!.height).toBeLessThanOrEqual(34)
+    expect(mobileIdleMemes!.bottomClearance).toBeGreaterThanOrEqual(8)
+    expect(mobileIdleMemes!.rightClearance).toBeGreaterThanOrEqual(8)
 
     await page.getByTestId(tid.composerInput).click()
     await page.keyboard.type("Merry Shipmas!")

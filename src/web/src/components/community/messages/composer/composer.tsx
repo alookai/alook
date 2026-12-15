@@ -2,7 +2,7 @@
 
 import { createElement, forwardRef, useImperativeHandle, useRef, type RefObject } from "react"
 import { isMobile } from "@alook/shared"
-import { PlusCircle, Smile } from "@/components/icons/lucide"
+import { PlusCircle, Sticker } from "@/components/icons/lucide"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useDeferredHandleReplay, useDeferredMount } from "@/hooks/use-deferred-mount"
 import { tid } from "@/lib/community/testids"
@@ -45,7 +45,7 @@ const deferredComposerShell = forwardRef<
     context,
     mode = "chat",
     placeholder,
-    hideEmoji = false,
+    enableMemes = false,
     hideAttach = false,
     inputTestId,
     outerClassName,
@@ -103,12 +103,12 @@ const deferredComposerShell = forwardRef<
             <PlusCircle className="size-5" />
           </span>
         )}
-        {!hideEmoji && (
+        {enableMemes && !hideAttach && !isForumThreadBody && (
           <span
             aria-hidden="true"
             className="absolute right-2 bottom-2 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground"
           >
-            <Smile className="size-5" />
+            <Sticker className="size-5" />
           </span>
         )}
       </div>

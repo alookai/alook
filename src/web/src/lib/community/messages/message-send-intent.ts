@@ -31,13 +31,15 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
     },
     localUploads: input.attachments?.map((attachment) => {
       const previewObjectUrl = attachment.previewObjectUrl ?? URL.createObjectURL(attachment.file)
-      if (!attachment.previewObjectUrl) createdPreviewUrls.push(previewObjectUrl)
+      if (!attachment.previewObjectUrl && previewObjectUrl.startsWith("blob:")) createdPreviewUrls.push(previewObjectUrl)
       return {
         file: attachment.file,
         thumbnailBlob: attachment.thumbnailBlob,
         previewObjectUrl,
         width: attachment.width,
         height: attachment.height,
+        ...(attachment.existingAttachmentId ? { existingAttachmentId: attachment.existingAttachmentId } : {}),
+        ...(attachment.displayMode != null ? { displayMode: attachment.displayMode } : {}),
       }
     }) ?? [],
     mentionType: input.mentionType,
@@ -83,14 +85,26 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
             : {}),
           width: local.width,
           height: local.height,
+          ...(local.displayMode != null ? { displayMode: local.displayMode } : {}),
         }
       })
     }
   }
   if (payload.localUploads.length > 0 && !uploadedAttachments) {
     const results = await Promise.all(
-      payload.localUploads.map((upload) =>
-        uploadFileAsync({
+      payload.localUploads.map((upload): Promise<UploadFileResult | null> => {
+        if (upload.existingAttachmentId) {
+          return Promise.resolve({
+            id: upload.existingAttachmentId,
+            filename: upload.file.name,
+            contentType: upload.file.type,
+            size: upload.file.size,
+            width: upload.width,
+            height: upload.height,
+            ...(upload.displayMode != null ? { displayMode: upload.displayMode } : {}),
+          })
+        }
+        return uploadFileAsync({
           assertActive,
           assertCommand,
           target,
@@ -101,8 +115,8 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
         }).catch((error) => {
           toastApiError(error, "Failed to attach file", assertUi)
           return null
-        }),
-      ),
+        })
+      }),
     )
     if (results.some((result) => result === null)) {
       try { assertOwner() } catch (error) { return { ok: false as const, error: messageSendError(error) } }

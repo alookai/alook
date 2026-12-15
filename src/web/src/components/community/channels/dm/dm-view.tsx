@@ -817,6 +817,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         <Composer
           ref={composerRef}
           sendContract="accepted"
+          enableMemes
           channel={displayName}
           channelType={metadata.data?.type}
           context={isGroupDm ? "channel" : "dm"}

@@ -8,7 +8,7 @@ describe("Compose native editor paste admission", () => {
   it("consumes file clipboard data before generic parsing and still parses ordinary HTML", async () => {
     let current!: ReturnType<typeof useComposerController>
     function Capture() {
-      current = useComposerController({ channel: "general", context: "channel", members: [], hideEmoji: true, sendContract: "accepted", onAcceptSend: () => false }, null)
+      current = useComposerController({ channel: "general", context: "channel", members: [], sendContract: "accepted", onAcceptSend: () => false }, null)
       return <EditorContent editor={current.editor} />
     }
     const view = renderCommunity(<Capture />)
@@ -44,7 +44,6 @@ describe("Compose native editor paste admission", () => {
         context: "channel",
         members: [],
         hideAttach: true,
-        hideEmoji: true,
         sendContract: "accepted",
         onAcceptSend: () => false,
       }, null)

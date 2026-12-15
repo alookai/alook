@@ -3,7 +3,7 @@
 import { useState, type ReactElement } from "react"
 import { flushSync } from "react-dom"
 import { FolderOpen } from "lucide-react"
-import { Download } from "@/components/icons/lucide"
+import { Check, Download, Heart } from "@/components/icons/lucide"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -23,6 +23,9 @@ export function AttachmentContextMenu({
   onOpen,
   onDownload,
   downloading,
+  onSaveToMemes,
+  savedToMemes,
+  savingToMemes,
   disabled,
 }: {
   attachmentName: string
@@ -30,6 +33,9 @@ export function AttachmentContextMenu({
   onOpen?: () => void
   onDownload: () => void
   downloading?: boolean
+  onSaveToMemes?: () => void
+  savedToMemes?: boolean
+  savingToMemes?: boolean
   disabled?: boolean
 }) {
   const [touchInput, setTouchInput] = useState(false)
@@ -76,6 +82,12 @@ export function AttachmentContextMenu({
           <Download aria-hidden className="size-4" />
           Download
         </ContextMenuItem>
+        {onSaveToMemes && (
+          <ContextMenuItem disabled={savingToMemes || savedToMemes} onClick={onSaveToMemes}>
+            {savedToMemes ? <Check aria-hidden className="size-4" /> : <Heart aria-hidden className="size-4" />}
+            {savedToMemes ? "Saved to Memes" : "Save to Memes"}
+          </ContextMenuItem>
+        )}
       </ContextMenuContent>}
     </ContextMenu>
   )

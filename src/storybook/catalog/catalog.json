@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 421,
+    "composition": 422,
     "environment": 20,
     "direct": 195,
     "nonvisual": 31
@@ -3857,6 +3857,42 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/composer/memes-popover-content.tsx",
+      "application": "Web",
+      "candidates": [
+        "MemeGridTile",
+        "MemesPopoverContent"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-meme-stickers--memes-popover-light",
+          "region": "Pure Memes popover: tag search, upload button, 4-column static-first-frame sticker grid with GIF badge and click-to-send"
+        },
+        {
+          "story": "web-business-meme-stickers--memes-popover-dark",
+          "region": "Pure Memes popover in dark Technostalgia surface"
+        }
+      ],
+      "reason": "The authored story directly mounts MemesPopoverContent with MSW-backed local meme fixtures."
+    },
+    {
+      "source": "src/web/src/components/community/messages/composer/memes-popover-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyMemesPopoverContent",
+        "MemesPopoverSkeleton"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-meme-stickers--composer-option-a-light",
+          "region": "Option A empty composer Sticker trigger lazily mounting MemesPopoverContent on demand"
+        }
+      ],
+      "reason": "The authored story mounts ComposerView with Option A Sticker trigger that lazily loads MemesPopoverContent on open."
     },
     {
       "source": "src/web/src/components/community/messages/decision-card.tsx",
@@ -11874,6 +11910,66 @@
       "title": "Web/Business/Member list",
       "name": "Bot Off With Tabs",
       "source": "src/storybook/stories/business/member-list.stories.tsx"
+    },
+    {
+      "id": "web-business-meme-stickers--composer-option-a-light",
+      "title": "Web/Business/Meme Stickers",
+      "name": "Composer Option A Light",
+      "source": "src/storybook/stories/business/meme-stickers.stories.tsx"
+    },
+    {
+      "id": "web-business-meme-stickers--composer-option-a-dark",
+      "title": "Web/Business/Meme Stickers",
+      "name": "Composer Option A Dark",
+      "source": "src/storybook/stories/business/meme-stickers.stories.tsx"
+    },
+    {
+      "id": "web-business-meme-stickers--memes-popover-light",
+      "title": "Web/Business/Meme Stickers",
+      "name": "Memes Popover Light",
+      "source": "src/storybook/stories/business/meme-stickers.stories.tsx"
+    },
+    {
+      "id": "web-business-meme-stickers--memes-popover-dark",
+      "title": "Web/Business/Meme Stickers",
+      "name": "Memes Popover Dark",
+      "source": "src/storybook/stories/business/meme-stickers.stories.tsx"
+    },
+    {
+      "id": "web-business-meme-stickers--sticker-messages-light",
+      "title": "Web/Business/Meme Stickers",
+      "name": "Sticker Messages Light",
+      "source": "src/storybook/stories/business/meme-stickers.stories.tsx"
+    },
+    {
+      "id": "web-business-meme-stickers--sticker-messages-dark",
+      "title": "Web/Business/Meme Stickers",
+      "name": "Sticker Messages Dark",
+      "source": "src/storybook/stories/business/meme-stickers.stories.tsx"
+    },
+    {
+      "id": "web-business-meme-stickers--mobile-narrow-375",
+      "title": "Web/Business/Meme Stickers",
+      "name": "Mobile Narrow 375",
+      "source": "src/storybook/stories/business/meme-stickers.stories.tsx"
+    },
+    {
+      "id": "web-business-meme-stickers--mobile-keyboard-open-light",
+      "title": "Web/Business/Meme Stickers",
+      "name": "Mobile Keyboard Open Light",
+      "source": "src/storybook/stories/business/meme-stickers.stories.tsx"
+    },
+    {
+      "id": "web-business-meme-stickers--mobile-keyboard-open-dark",
+      "title": "Web/Business/Meme Stickers",
+      "name": "Mobile Keyboard Open Dark",
+      "source": "src/storybook/stories/business/meme-stickers.stories.tsx"
+    },
+    {
+      "id": "web-business-meme-stickers--mobile-viewport-memes",
+      "title": "Web/Business/Meme Stickers",
+      "name": "Mobile Viewport Memes",
+      "source": "src/storybook/stories/business/meme-stickers.stories.tsx"
     },
     {
       "id": "web-business-embedded-message-blocks--html-preview",

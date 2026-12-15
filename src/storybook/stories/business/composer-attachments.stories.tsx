@@ -66,12 +66,10 @@ function ComposerAttachmentsWorkbench({
   variant = "mixed",
   onSend = fn(),
   onUploadFile = fn(),
-  onEmojiPick = fn(),
 }: {
   variant?: "mixed" | "ratios"
   onSend?: () => void
   onUploadFile?: () => void
-  onEmojiPick?: (emoji: string) => void
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>(() => createSamplePendingFiles(variant))
@@ -109,12 +107,10 @@ function ComposerAttachmentsWorkbench({
           editor={null}
           editorContent={<div className="min-h-6 text-base text-muted-foreground">Message /general</div>}
           hideAttach={false}
-          hideEmoji={false}
           showSend={true}
           sendDisabled={pendingFiles.length === 0}
           onSend={onSend}
           onUploadFile={onUploadFile}
-          onEmojiPick={onEmojiPick}
         />
       </div>
     </BusinessFixtures>
@@ -129,7 +125,6 @@ const meta = {
     variant: "mixed",
     onSend: fn(),
     onUploadFile: fn(),
-    onEmojiPick: fn(),
   },
   parameters: {
     layout: "padded",

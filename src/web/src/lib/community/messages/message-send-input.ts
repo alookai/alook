@@ -9,12 +9,13 @@ export type ActiveViewGuard = (() => void) & { signal: AbortSignal }
 // Derive id-addressed URLs so optimistic and canonical attachment views agree.
 export function toAttachmentVm(
   channelId: string,
-  a: { id: string; filename: string; contentType: string; size: number; hasThumbnail?: boolean; width?: number; height?: number },
+  a: { id: string; filename: string; contentType: string; size: number; hasThumbnail?: boolean; width?: number; height?: number; displayMode?: "sticker" | null },
 ): Attachment {
   return presentMessageAttachment({
     name: a.filename, url: attachmentUrl(channelId, a.id), contentType: a.contentType, sizeBytes: a.size,
     ...(a.hasThumbnail ? { thumbnailUrl: attachmentThumbnailUrl(channelId, a.id) } : {}),
     width: a.width, height: a.height,
+    ...(a.displayMode != null ? { displayMode: a.displayMode } : {}),
   })
 }
 

@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ChevronLeftIcon, ChevronRightIcon, CircleCheck, Download, Loader2, MinusIcon, PlusIcon, RefreshCw, RotateCcwIcon, XIcon } from "@/components/icons/lucide";
+import { Check, ChevronLeftIcon, ChevronRightIcon, CircleCheck, Download, Heart, Loader2, MinusIcon, PlusIcon, RefreshCw, RotateCcwIcon, XIcon } from "@/components/icons/lucide";
+import { useSaveAttachmentToMemes } from "@/hooks/community/use-meme-actions"
 import type { ImagePreview } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { fileDownloadStatusText, useFileDownload } from "@/lib/file-download"
@@ -64,6 +65,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
     gestureRef.current = null
   }, [])
   const download = useFileDownload({ url: image.originalUrl, name: image.name })
+  const saveMeme = useSaveAttachmentToMemes(image.attachmentId)
   const downloading = download.state.status === "downloading"
   const downloadStatus = fileDownloadStatusText(download.state)
   const { frameRef, view, reset, zoomIn, zoomOut, handlers } = useImageLightboxZoom(originalReady, {
@@ -217,6 +219,26 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Fit image" disabled={!originalReady || (view.scale === 1 && view.x === 0 && view.y === 0)} onClick={reset}><RotateCcwIcon /></IconButton>
         <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Zoom in" disabled={!originalReady} onClick={zoomIn}><PlusIcon /></IconButton>
         <Separator orientation="vertical" aria-hidden className="mx-0.5 h-5 data-vertical:self-auto" />
+        {saveMeme.canSave && (
+          <IconButton
+            variant="ghost"
+            size="icon"
+            data-testid={tid.lightboxSaveMeme}
+            data-saved={saveMeme.saved ? "true" : "false"}
+            className="size-11 sm:size-9"
+            disabled={saveMeme.saving || saveMeme.saved}
+            aria-label={saveMeme.saved ? `Saved ${image.name} to Memes` : `Save ${image.name} to Memes`}
+            aria-busy={saveMeme.saving}
+            tooltip={saveMeme.saved ? "Saved to Memes" : saveMeme.saving ? "Saving…" : "Save to Memes"}
+            onClick={saveMeme.save}
+          >
+            {saveMeme.saving
+              ? <Loader2 className="animate-spin motion-reduce:animate-none" />
+              : saveMeme.saved
+                ? <Check />
+                : <Heart />}
+          </IconButton>
+        )}
         <IconButton
           variant="ghost"
           size="icon"
