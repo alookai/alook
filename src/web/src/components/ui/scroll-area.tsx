@@ -35,6 +35,10 @@ function ScrollAreaRoot({
       ...props,
       "data-hovering": ctx.hovering ? "" : undefined,
       "data-scrolling": ctx.scrolling ? "" : undefined,
+      "data-overflow-x-start": ctx.overflowEdges.xStart ? "" : undefined,
+      "data-overflow-x-end": ctx.overflowEdges.xEnd ? "" : undefined,
+      "data-overflow-y-start": ctx.overflowEdges.yStart ? "" : undefined,
+      "data-overflow-y-end": ctx.overflowEdges.yEnd ? "" : undefined,
       className: cn("relative alook-rounded-inherit", className),
       onPointerEnter: (event: React.PointerEvent<HTMLDivElement>) => {
         if (event.pointerType !== "touch") {
