@@ -76,18 +76,26 @@ export function useAuthPageState({
     && Boolean(user)
     && !invalidUser
 
+  const [entryUnlocked, setEntryUnlocked] = useState(
+    () => bypassRedirect || (!session.isPending && !signedIn),
+  )
+  const shouldUnlockNow = !entryUnlocked && (bypassRedirect || (!session.isPending && !signedIn))
+  if (shouldUnlockNow) {
+    setEntryUnlocked(true)
+  }
+  const unlocked = entryUnlocked || shouldUnlockNow
+
   useEffect(() => {
-    if (!signedIn || redirectedRef.current) return
+    if (!signedIn || unlocked || redirectedRef.current) return
     redirectedRef.current = true
     globalThis.location.replace(postLoginUrl)
-  }, [postLoginUrl, signedIn])
+  }, [postLoginUrl, signedIn, unlocked])
 
   const resolvedConfig = hasInitialConfig
     ? { isProd: initialIsProd, appleEnabled: initialAppleEnabled }
     : fetchedConfig
 
-  const sessionReady = bypassRedirect || (!session.isPending && !signedIn)
-  const ready = resolvedConfig !== null && sessionReady
+  const ready = resolvedConfig !== null && unlocked
 
   return {
     ready,

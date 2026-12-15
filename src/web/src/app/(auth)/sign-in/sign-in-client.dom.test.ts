@@ -802,4 +802,37 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       vi.unstubAllGlobals()
     }
   })
+
+  it("latches entry unlocked so post-submit session refetch and sign-in updates never unmount the form or trigger a competing location.replace", async () => {
+    const replaceSpy = vi.fn()
+    vi.stubGlobal("location", { ...window.location, replace: replaceSpy })
+    try {
+      mocks.searchParams = new URLSearchParams("redirect=%2Fc%2Finvite%2Ftok123")
+      mocks.useSession.mockReturnValue({ data: null, isPending: true, error: null })
+      const view = render(createElement(SignInPageClient, { isProd: false, appleEnabled: false }))
+      expect(screen.queryByRole("heading")).toBeNull()
+
+      mocks.useSession.mockReturnValue({ data: null, isPending: false, error: null })
+      view.rerender(createElement(SignInPageClient, { isProd: false, appleEnabled: false }))
+      const heading = screen.getByRole("heading", { name: /Welcome to\s+Alook/i })
+      expect(heading).toBeVisible()
+      await setupUser().click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      const emailInput = screen.getByRole("textbox", { name: "Email" })
+      await setupUser().type(emailInput, "invitee@example.com")
+
+      mocks.useSession.mockReturnValue({ data: null, isPending: true, error: null })
+      view.rerender(createElement(SignInPageClient, { isProd: false, appleEnabled: false }))
+      expect(screen.getByRole("textbox", { name: "Email" })).toBe(emailInput)
+      expect(emailInput).toHaveValue("invitee@example.com")
+      expect(replaceSpy).not.toHaveBeenCalled()
+
+      mocks.useSession.mockReturnValue({ data: { user: { id: "u1" } }, isPending: false, error: null })
+      view.rerender(createElement(SignInPageClient, { isProd: false, appleEnabled: false }))
+      expect(screen.getByRole("textbox", { name: "Email" })).toBe(emailInput)
+      expect(emailInput).toHaveValue("invitee@example.com")
+      expect(replaceSpy).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
