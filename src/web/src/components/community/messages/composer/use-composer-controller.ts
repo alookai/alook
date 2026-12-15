@@ -41,7 +41,7 @@ import {
   serializeComposerDocument,
   serializeComposerTextWithoutQuotes,
 } from "./composer-schema"
-import type { CommunityMemeResource } from "@alook/shared"
+import type { SelectedMeme } from "./memes-popover-content"
 import type { SendAttachment } from "@/lib/community/models/message"
 import type { ComposerHandle, ComposerProps } from "./composer-types"
 import { mentionNodesForCaretInsertion, textNodeForCaretInsertion } from "./caret-text-insertion"
@@ -665,14 +665,17 @@ export function useComposerController(
 
   useComposerReplyMention({ editor, channelType, isForumThreadBody, replyingTo, members, suppressSuggestions })
 
-  const selectMeme = useCallback((meme: CommunityMemeResource) => {
+  const selectMeme = useCallback((meme: SelectedMeme) => {
     if (sendInFlightRef.current || !protocol.get().active) return
+    const isPersonal = "attachmentId" in meme
     const stickerAttachment: SendAttachment = {
-      file: new File([], `sticker.${meme.contentType.split("/")[1]?.replace("jpeg", "jpg") || "webp"}`, { type: meme.contentType }),
+      file: isPersonal
+        ? new File([], `sticker.${meme.contentType.split("/")[1]?.replace("jpeg", "jpg") || "webp"}`, { type: meme.contentType })
+        : meme.file,
       previewObjectUrl: meme.url,
       width: meme.width ?? undefined,
       height: meme.height ?? undefined,
-      existingAttachmentId: meme.attachmentId,
+      ...(isPersonal ? { existingAttachmentId: meme.attachmentId } : {}),
       displayMode: "sticker",
     }
     const { sendContract: contract, onAcceptSend: acceptSend, onDeferredSubmit: deferredSubmit } = latestRef.current

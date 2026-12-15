@@ -100,5 +100,15 @@ describe("appendGeneratedThumbnail", () => {
     expect(form.get("thumbnail")).toEqual(expect.objectContaining({ type: "image/jpeg", size: 4 }))
     expect(form.get("width")).toBe("640")
     expect(form.get("height")).toBe("480")
+    expect(form.get("displayMode")).toBeNull()
+  })
+
+  it("appends displayMode='sticker' when provided for built-in sticker uploads", () => {
+    const file = new File(["GIF89a"], "alook-cooking.gif", { type: "image/gif" })
+    const form = buildAttachmentUploadFormData({ file, width: 320, height: 320, displayMode: "sticker" })
+    expect(form.get("file")).toBe(file)
+    expect(form.get("width")).toBe("320")
+    expect(form.get("height")).toBe("320")
+    expect(form.get("displayMode")).toBe("sticker")
   })
 })

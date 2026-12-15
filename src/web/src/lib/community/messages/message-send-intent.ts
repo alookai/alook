@@ -112,6 +112,7 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
           thumbnailBlob: upload.thumbnailBlob,
           width: upload.width,
           height: upload.height,
+          ...(upload.displayMode != null ? { displayMode: upload.displayMode } : {}),
         }).catch((error) => {
           toastApiError(error, "Failed to attach file", assertUi)
           return null

@@ -12,7 +12,7 @@ import {
 } from "react"
 import { EditorContent, type Editor } from "@tiptap/react"
 import { Camera, FileIcon, ImageIcon, LoaderCircle, PlusCircle, Sticker, X } from "@/components/icons/lucide";
-import { isMobile, type CommunityMemeResource } from "@alook/shared"
+import { isMobile } from "@alook/shared"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -44,6 +44,7 @@ import {
 } from "./composer-suggestion-popups"
 import type { ComposerReplyTarget, MentionCandidateSource } from "./composer-types"
 import { ComposerSendButton } from "./composer-send-button"
+import type { SelectedMeme } from "./memes-popover-content"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 
 const COMPOSER_OUTER_CLASS =
@@ -199,7 +200,7 @@ export type ComposerViewProps = {
   outerClassName?: string
   onSend: () => void
   onUploadFile: () => void
-  onSelectMeme?: (meme: CommunityMemeResource) => void
+  onSelectMeme?: (meme: SelectedMeme) => void
 }
 
 export function ComposerView({
