@@ -595,7 +595,59 @@ describe("plan-token-capacity-model", () => {
     expect(est!.estimatedUsdPerFullPlan).toBeCloseTo(210, 6)
   })
 
-  it("caps dailyPoints to the trailing 30 contiguous calendar days while computing varying per-day USD capacities", () => {
+  it("caps dailyPoints and weighted-average aggregation to the trailing 30 contiguous calendar days", () => {
+    const days: BotUsageDay[] = []
+    const history: DailyQuotaHistoryEntry[] = []
+    let expectedWindowUsd = 0
+    let expectedWindowDeltaPct = 0
+    let expectedMatchedDays = 0
+    for (let i = 0; i < 35; i += 1) {
+      const day = new Date(Date.UTC(2026, 6, 1 + i)).toISOString().slice(0, 10)
+      const cycle = Math.floor(i / 7)
+      const dayInCycle = i % 7
+      const resetsAt = new Date(Date.UTC(2026, 6, 1 + (cycle + 1) * 7, 9)).toISOString()
+      // Days before the trailing 30-day window (i < 5) carry a 50M-output ($750) spike
+      // so any leak into the 30d summary would visibly skew the weighted average.
+      const output = i < 5 ? 50_000_000 : Math.round(1_000_000 + i * 100_000)
+      days.push(pricedDay(day, "claude", "claude-sonnet-4-5", 0, output, 0, 0, i === 34 ? "in_progress" : "closed"))
+      history.push({
+        day,
+        planName: "Max",
+        observedAt: `${day}T21:00:00.000Z`,
+        limits: [rollingLimit("weekly", "Weekly limit", 604_800, 10 + dayInCycle * 10, resetsAt)],
+      })
+      if (i >= 5 && dayInCycle > 0) {
+        expectedWindowUsd += (output / 1_000_000) * 15
+        expectedWindowDeltaPct += 10
+        expectedMatchedDays += 1
+      }
+    }
+    const quota: MachineBackendQuota = {
+      scope: { kind: "machine_backend", machineId: "m1", agentBackendId: "claude" },
+      capability: "supported",
+      runtimeState: "healthy",
+      snapshot: { status: "available", observedAt: history.at(-1)!.observedAt, planName: "Max", limits: history.at(-1)!.limits },
+      dailyHistory: history,
+    }
+
+    const [est] = estimatePlanTokenCapacities([makeGroup("m1", [quota], [makeBot("b1", "m1", "claude", days)])], () => "MacBook")
+    expect(est!.status).toBe("ready")
+    expect(est!.dailyPoints).toHaveLength(30)
+    expect(est!.dailyPoints[0]!.day).toBe(history[5]!.day)
+    expect(est!.dailyPoints.at(-1)!.day).toBe(history[34]!.day)
+    // First day inside the 30-day window (i = 5) still pairs against i = 4
+    expect(est!.dailyPoints[0]!.estimatedUsdPerFullPlan).toBeCloseTo(225, 6)
+    expect(est!.dailyPoints.at(-1)!.estimatedUsdPerFullPlan).toBeCloseTo(660, 6)
+    expect(est!.dailyPoints[2]!.estimatedUsdPerFullPlan).toBeNull()
+    expect(est!.dailyPoints[2]!.quotaDeltaPct).toBeNull()
+    expect(est!.matchedDays).toBe(expectedMatchedDays)
+    expect(est!.matchedDays).toBe(26)
+    expect(est!.totalQuotaDeltaPct).toBe(expectedWindowDeltaPct)
+    expect(est!.totalMatchedUsd).toBeCloseTo(expectedWindowUsd, 6)
+    expect(est!.estimatedUsdPerFullPlan).toBeCloseTo(expectedWindowUsd / (expectedWindowDeltaPct / 100), 6)
+  })
+
+  it("reports costCoverage none and null estimatedUsdPerFullPlan when priced usage only existed before the trailing 30-day window", () => {
     const days: BotUsageDay[] = []
     const history: DailyQuotaHistoryEntry[] = []
     for (let i = 0; i < 35; i += 1) {
@@ -603,9 +655,11 @@ describe("plan-token-capacity-model", () => {
       const cycle = Math.floor(i / 7)
       const dayInCycle = i % 7
       const resetsAt = new Date(Date.UTC(2026, 6, 1 + (cycle + 1) * 7, 9)).toISOString()
-      // Output-only pricing on claude-sonnet-4-5 ($15/M): (1 + i * 0.1)M -> $(15 + i * 1.5), +10% quota -> $(150 + i * 15)
-      const output = Math.round((1_000_000 + i * 100_000))
-      days.push(pricedDay(day, "claude", "claude-sonnet-4-5", 0, output, 0, 0, i === 34 ? "in_progress" : "closed"))
+      days.push(
+        i < 5
+          ? pricedDay(day, "claude", "claude-sonnet-4-5", 2_000_000, 1_000_000, 0)
+          : unpricedDay(day, 2_000_000, 1_000_000, 0, i === 34 ? "in_progress" : "closed"),
+      )
       history.push({
         day,
         planName: "Max",
@@ -623,13 +677,11 @@ describe("plan-token-capacity-model", () => {
 
     const [est] = estimatePlanTokenCapacities([makeGroup("m1", [quota], [makeBot("b1", "m1", "claude", days)])], () => "MacBook")
     expect(est!.status).toBe("ready")
+    expect(est!.costCoverage).toBe("none")
+    expect(est!.estimatedUsdPerFullPlan).toBeNull()
+    expect(est!.totalMatchedUsd).toBe(0)
+    expect(est!.matchedDays).toBe(0)
     expect(est!.dailyPoints).toHaveLength(30)
-    expect(est!.dailyPoints[0]!.day).toBe(history[5]!.day)
-    expect(est!.dailyPoints.at(-1)!.day).toBe(history[34]!.day)
-    expect(est!.dailyPoints[0]!.estimatedUsdPerFullPlan).toBeCloseTo(225, 6)
-    expect(est!.dailyPoints.at(-1)!.estimatedUsdPerFullPlan).toBeCloseTo(660, 6)
-    expect(est!.dailyPoints[2]!.estimatedUsdPerFullPlan).toBeNull()
-    expect(est!.dailyPoints[2]!.quotaDeltaPct).toBeNull()
-    expect(est!.matchedDays).toBe(30)
+    expect(est!.dailyPoints.every((point) => point.estimatedUsdPerFullPlan === null)).toBe(true)
   })
 })

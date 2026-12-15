@@ -211,6 +211,10 @@ export function estimatePlanTokenCapacities(
     const latest = obs.at(-1)
     if (!latest) continue
 
+    const firstObs = obs[0]!
+    const spanDays = Math.min(MAX_DAILY_TREND_DAYS, Math.max(1, daysBetween(firstObs.day, latest.day) + 1))
+    const windowStartDay = calendarDayKeyDaysAgo(latest.day, spanDays - 1)
+
     const familyDays = idx.byFamilyDay.get(family)
     let totalDeltaPct = 0
     let totalMatchedDays = 0
@@ -223,6 +227,7 @@ export function estimatePlanTokenCapacities(
     for (let i = 1; i < obs.length; i += 1) {
       const prev = obs[i - 1]!
       const curr = obs[i]!
+      if (curr.day < windowStartDay) continue
       if (calendarDayKeyDaysAgo(curr.day, 1) !== prev.day) continue
       if (prev.planName && curr.planName && prev.planName !== curr.planName) continue
       if (prev.resetMs !== null && curr.resetMs !== null && Math.abs(curr.resetMs - prev.resetMs) > HOUR_MS) continue
@@ -251,8 +256,6 @@ export function estimatePlanTokenCapacities(
       }
     }
 
-    const firstObs = obs[0]!
-    const spanDays = Math.min(MAX_DAILY_TREND_DAYS, Math.max(1, daysBetween(firstObs.day, latest.day) + 1))
     const dailyPoints: PlanCapacityDailyPoint[] = Array.from({ length: spanDays }, (_, index) => {
       const day = calendarDayKeyDaysAgo(latest.day, spanDays - 1 - index)
       return validByDay.get(day) ?? {

@@ -7,7 +7,7 @@ import { fireEvent, render, within } from "@/test/react-dom-harness"
 import type { BotMachineGroup } from "./bot-list-types"
 import { BotTokenUsagePanel } from "./bot-token-usage-chart"
 import type { PlanTokenCapacityEstimate } from "./plan-token-capacity-model"
-import { PlanTokenCapacityCard } from "./plan-token-capacity-view"
+import { formatCycleUnit, PlanTokenCapacityCard } from "./plan-token-capacity-view"
 
 function weeklyLimit(usedPercent: number, resetsAt: string, productId = "claude"): QuotaLimit {
   return {
@@ -405,28 +405,79 @@ describe("PlanTokenCapacityCard", () => {
     expect(unpricedPanel.getByText("Pricing unavailable for the recorded models in this window.")).toBeTruthy()
   })
 
-  it("formats monthly, daily, 5h, and fallback cycle units and generates unique SVG linearGradient IDs via useId()", () => {
-    const monthly: PlanTokenCapacityEstimate = {
+  it("formats explicit numeric and named cycle units without mislabeling multi-day or multi-week windows, and generates unique SVG linearGradient IDs via useId()", () => {
+    expect(formatCycleUnit("Weekly limit")).toBe("/wk")
+    expect(formatCycleUnit("7-day limit")).toBe("/wk")
+    expect(formatCycleUnit("7d limit")).toBe("/wk")
+    expect(formatCycleUnit("30-day limit")).toBe("/mo")
+    expect(formatCycleUnit("30d")).toBe("/mo")
+    expect(formatCycleUnit("Monthly limit")).toBe("/mo")
+    expect(formatCycleUnit("14-day limit")).toBe("/14d")
+    expect(formatCycleUnit("2-week limit")).toBe("/2w")
+    expect(formatCycleUnit("3-month limit")).toBe("/3mo")
+    expect(formatCycleUnit("5-hour limit")).toBe("/5h")
+    expect(formatCycleUnit("24-hour limit")).toBe("/day")
+    expect(formatCycleUnit("Daily limit")).toBe("/day")
+    expect(formatCycleUnit("Hourly limit")).toBe("/hr")
+    expect(formatCycleUnit("Session limit")).toBe("/100%")
+
+    const base: PlanTokenCapacityEstimate = {
       ...SAMPLE_MULTI_ESTIMATES[0]!,
       key: "m1:copilot",
       planFamily: "copilot",
       backendId: "copilot",
       label: "Copilot",
-      windowLabel: "Monthly limit",
+      windowLabel: "7-day limit",
     }
     const { container, getAllByTestId } = render(
       <div>
-        <PlanTokenCapacityCard estimates={[monthly]} />
-        <PlanTokenCapacityCard estimates={[{ ...monthly, key: "m2:custom", windowLabel: "Rolling quota" }]} />
+        <PlanTokenCapacityCard estimates={[base]} />
+        <PlanTokenCapacityCard estimates={[{ ...base, key: "m2:biweekly", windowLabel: "14-day limit" }]} />
+        <PlanTokenCapacityCard estimates={[{ ...base, key: "m3:custom", windowLabel: "Session limit" }]} />
       </div>,
     )
-    expect(getAllByTestId(tid.botPlanCapacityAgent("m1:copilot"))[0]!.textContent).toContain("~$220/mo")
-    expect(getAllByTestId(tid.botPlanCapacityAgent("m2:custom"))[0]!.textContent).toContain("~$220/100%")
+    expect(getAllByTestId(tid.botPlanCapacityAgent("m1:copilot"))[0]!.textContent).toContain("~$220/wk")
+    expect(getAllByTestId(tid.botPlanCapacityAgent("m2:biweekly"))[0]!.textContent).toContain("~$220/14d")
+    expect(getAllByTestId(tid.botPlanCapacityAgent("m3:custom"))[0]!.textContent).toContain("~$220/100%")
 
     const gradients = Array.from(container.querySelectorAll("linearGradient"))
-    expect(gradients).toHaveLength(2)
-    expect(gradients[0]!.id).toBeTruthy()
-    expect(gradients[1]!.id).toBeTruthy()
-    expect(gradients[0]!.id).not.toBe(gradients[1]!.id)
+    expect(gradients).toHaveLength(3)
+    expect(new Set(gradients.map((g) => g.id)).size).toBe(3)
+    for (const g of gradients) expect(g.id).toBeTruthy()
+  })
+
+  it("splits polylines across null gaps, preserves isolated single-day markers, and colors solo crosshair to the active series tone", () => {
+    const gapped: PlanTokenCapacityEstimate = {
+      ...SAMPLE_MULTI_ESTIMATES[0]!,
+      dailyPoints: [
+        { day: "2026-12-08", quotaDeltaPct: 10, spentUsd: 24, estimatedUsdPerFullPlan: 240, costCoverage: "full" },
+        { day: "2026-12-09", quotaDeltaPct: 10, spentUsd: 22, estimatedUsdPerFullPlan: 220, costCoverage: "full" },
+        { day: "2026-12-10", quotaDeltaPct: null, spentUsd: null, estimatedUsdPerFullPlan: null, costCoverage: "none" },
+        { day: "2026-12-11", quotaDeltaPct: 10, spentUsd: 21, estimatedUsdPerFullPlan: 210, costCoverage: "full" },
+        { day: "2026-12-12", quotaDeltaPct: 10, spentUsd: 20, estimatedUsdPerFullPlan: 200, costCoverage: "full" },
+        { day: "2026-12-13", quotaDeltaPct: null, spentUsd: null, estimatedUsdPerFullPlan: null, costCoverage: "none" },
+        { day: "2026-12-14", quotaDeltaPct: 10, spentUsd: 19, estimatedUsdPerFullPlan: 190, costCoverage: "full" },
+      ],
+    }
+
+    const gapView = render(<PlanTokenCapacityCard estimates={[gapped]} />)
+    const gapSvg = gapView.getByTestId(tid.botPlanCapacity).querySelector('[role="group"][aria-label*="API value"] svg')!
+    // Two 2-day runs produce exactly 2 line paths (never bridging null gaps) and 0 line paths for the isolated 1-day point
+    expect(gapSvg.querySelectorAll('path[fill="none"]')).toHaveLength(2)
+    expect(gapView.queryByTestId(tid.botPlanCapacityDay("2026-12-10"))).toBeNull()
+    expect(gapView.queryByTestId(tid.botPlanCapacityDay("2026-12-13"))).toBeNull()
+    expect(gapView.getByTestId(tid.botPlanCapacityDay("2026-12-14"))).toBeTruthy()
+    gapView.unmount()
+
+    // Selecting Codex solo (emerald tone) should color the active crosshair with Codex's tone, not hardcoded primary
+    const soloCodex = render(<PlanTokenCapacityCard estimates={SAMPLE_MULTI_ESTIMATES} />)
+    fireEvent.click(soloCodex.getByTestId(tid.botPlanCapacityAgent("m1:claude")))
+    expect(soloCodex.getByTestId(tid.botPlanCapacityAgent("m1:codex")).getAttribute("aria-pressed")).toBe("true")
+    fireEvent.click(soloCodex.getByTestId(tid.botPlanCapacityDay("2026-12-11")))
+    const soloSvg = soloCodex.getByTestId(tid.botPlanCapacity).querySelector('[role="group"][aria-label*="API value"] svg')!
+    const crosshair = soloSvg.querySelector('line[y1="0"][y2="100"]')
+    expect(crosshair).toBeTruthy()
+    expect(crosshair!.getAttribute("stroke")).toBe("currentColor")
+    expect(crosshair!.getAttribute("class")).toContain("text-emerald-600")
   })
 })

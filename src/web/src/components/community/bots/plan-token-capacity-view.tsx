@@ -68,12 +68,38 @@ function assignSeriesTones(estimates: readonly PlanTokenCapacityEstimate[]): Map
   return map
 }
 
-function formatCycleUnit(windowLabel: string): string {
+export function formatCycleUnit(windowLabel: string): string {
   const s = windowLabel.replace(/[_-]+/g, " ")
-  if (/\bweek(?:ly)?\b|\b7\s*d\b/i.test(s)) return "/wk"
-  if (/\b5\s*h(?:our)?s?\b/i.test(s)) return "/5h"
-  if (/\bmonth(?:ly)?\b|\b30\s*d\b/i.test(s)) return "/mo"
-  if (/\bdaily\b|\bday\b|\b24\s*h\b/i.test(s)) return "/day"
+  const days = /\b(\d+)\s*(?:days?|d)\b/i.exec(s)
+  if (days) {
+    const n = Number(days[1])
+    if (n === 7) return "/wk"
+    if (n === 30) return "/mo"
+    if (n === 1) return "/day"
+    if (n > 0) return `/${n}d`
+  }
+  const weeks = /\b(\d+)\s*(?:weeks?|wks?|w)\b/i.exec(s)
+  if (weeks) {
+    const n = Number(weeks[1])
+    if (n === 1) return "/wk"
+    if (n > 0) return `/${n}w`
+  }
+  const months = /\b(\d+)\s*(?:months?|mos?)\b/i.exec(s)
+  if (months) {
+    const n = Number(months[1])
+    if (n === 1) return "/mo"
+    if (n > 0) return `/${n}mo`
+  }
+  const hours = /\b(\d+)\s*(?:hours?|hrs?|h)\b/i.exec(s)
+  if (hours) {
+    const n = Number(hours[1])
+    if (n === 24) return "/day"
+    if (n > 0) return `/${n}h`
+  }
+  if (/\bweekly\b|\bweek\b/i.test(s)) return "/wk"
+  if (/\bmonthly\b|\bmonth\b/i.test(s)) return "/mo"
+  if (/\bdaily\b|\bday\b/i.test(s)) return "/day"
+  if (/\bhourly\b|\bhour\b/i.test(s)) return "/hr"
   return "/100%"
 }
 
@@ -361,7 +387,17 @@ function PlanCapacityComparisonPanel({
                 ))}
 
                 {activeEntry && (
-                  <line x1={activeEntry.xSvg} x2={activeEntry.xSvg} y1={0} y2={SVG_HEIGHT} stroke={isMulti ? "var(--muted-foreground)" : "var(--primary)"} strokeOpacity={0.42} strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                  <line
+                    x1={activeEntry.xSvg}
+                    x2={activeEntry.xSvg}
+                    y1={0}
+                    y2={SVG_HEIGHT}
+                    className={singleSeries ? singleSeries.tone.text : undefined}
+                    stroke={singleSeries ? "currentColor" : "var(--muted-foreground)"}
+                    strokeOpacity={0.42}
+                    strokeWidth={1}
+                    vectorEffect="non-scaling-stroke"
+                  />
                 )}
               </svg>
 
@@ -455,16 +491,30 @@ export function PlanTokenCapacityCard({
   const [customKeys, setCustomKeys] = useState<readonly string[] | null>(null)
   const tones = useMemo(() => assignSeriesTones(computed), [computed])
 
-  if (computed.length === 0) return null
+  const { selectedKeys, selectedSet, selectedReady, selectedNonReady } = useMemo(() => {
+    if (computed.length === 0) {
+      return {
+        selectedKeys: [] as string[],
+        selectedSet: new Set<string>(),
+        selectedReady: [] as PlanTokenCapacityEstimate[],
+        selectedNonReady: [] as PlanTokenCapacityEstimate[],
+      }
+    }
+    const available = new Set(computed.map((e) => e.key))
+    const validCustom = customKeys?.filter((k) => available.has(k)) ?? []
+    const defaultReady = computed.filter(isPricedReady).map((e) => e.key)
+    const keys = validCustom.length > 0 ? validCustom : (defaultReady.length > 0 ? defaultReady : [computed[0]!.key])
+    const set = new Set(keys)
+    const chosen = computed.filter((e) => set.has(e.key))
+    return {
+      selectedKeys: keys,
+      selectedSet: set,
+      selectedReady: chosen.filter(isPricedReady),
+      selectedNonReady: chosen.filter((e) => !isPricedReady(e)),
+    }
+  }, [computed, customKeys])
 
-  const available = new Set(computed.map((e) => e.key))
-  const validCustom = customKeys?.filter((k) => available.has(k)) ?? []
-  const defaultReady = computed.filter(isPricedReady).map((e) => e.key)
-  const selectedKeys = validCustom.length > 0 ? validCustom : (defaultReady.length > 0 ? defaultReady : [computed[0]!.key])
-  const selectedSet = new Set(selectedKeys)
-  const selected = computed.filter((e) => selectedSet.has(e.key))
-  const selectedReady = selected.filter(isPricedReady)
-  const selectedNonReady = selected.filter((e) => !isPricedReady(e))
+  if (computed.length === 0) return null
 
   const toggleAgent = (key: string) => {
     if (selectedSet.has(key)) {
