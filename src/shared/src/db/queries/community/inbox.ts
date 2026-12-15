@@ -365,7 +365,6 @@ export async function listUnreadForumOpeners(
           ),
           eq(childChannel.parentChannelId, communityChannel.id),
           eq(childChannel.parentMessageId, communityMessage.id),
-          eq(childChannel.archived, 0),
           ...(mentionsOnly ? [hasAttentionSql(userId, communityMessage.id)] : []),
         )
       )

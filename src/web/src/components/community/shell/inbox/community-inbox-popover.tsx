@@ -19,7 +19,14 @@ import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
 import { AttentionLoadError, InboxEmptyCard, InboxPinnedTab } from "./inbox-pinned-tab"
 import { INBOX_IDENTITY_ACTION_CLASS_NAME, INBOX_IDENTITY_STICKER_STYLE, InboxDeckCountPill } from "./inbox-unread-indicator"
 import { InboxUnreadsSkeleton, LazyInboxWorkThreadCard } from "./inbox-deck-placeholders"
-import { buildInboxUnreadEntries, groupInboxTodos, type UnreadRowEntry } from "./inbox-unread-deck-entries"
+import {
+  buildForumUnreadOpeners,
+  buildInboxUnreadEntries,
+  collectInboxChannelIds,
+  collectInboxProfileIds,
+  groupInboxTodos,
+  type UnreadRowEntry,
+} from "./inbox-unread-deck-entries"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
 import type { ComposerHandle } from "../../messages/composer/composer"
 import { DecisionCard } from "../../messages/decision-card"
@@ -372,6 +379,7 @@ function UnreadDeckCard({
                 <InboxUnreadMessagesSlot
                   renderUnreadMessages={renderUnreadMessages}
                   channelId={channelId}
+                  channelType={channelType}
                   throughSeq={throughSeq}
                   mentions={mentions}
                   onToggleReaction={onToggleReaction}
@@ -1043,9 +1051,7 @@ function UnreadsTab({
             onOpenPage,
             activeTodosByMessageId: todosByMessageId,
             onSelectTodo: handleSelectTodo,
-            openForumPosts: channel.forumOpeners?.length ? new Map(channel.forumOpeners.map(opener => [
-              opener.openerMessageId, () => onOpenThread(server, channel, opener),
-            ])) : undefined,
+            ...buildForumUnreadOpeners(server, channel, onOpenThread),
           })}
           onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
           onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(channel.channelId, false, messageId, emoji) : undefined}
@@ -1643,43 +1649,14 @@ export const InboxPopover = memo(function InboxPopover({
   showBackdrop?: boolean
   showHeaderTitle?: boolean
 }) {
-  const channelIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const server of unreads) {
-      for (const channel of server.channels) {
-        ids.add(channel.channelId)
-        for (const child of channel.children) {
-          ids.add(child.channelId)
-          if (child.parentChannelId) ids.add(child.parentChannelId)
-        }
-        for (const opener of channel.forumOpeners ?? []) {
-          ids.add(opener.channelId)
-          if (opener.parentChannelId) ids.add(opener.parentChannelId)
-        }
-      }
-    }
-    for (const dm of unreadDms) ids.add(dm.channelId)
-    for (const workThread of unreadWorkThreads) ids.add(workThread.channelId)
-    for (const mention of mentions) if (mention.channelId) ids.add(mention.channelId)
-    for (const todo of todos) {
-      ids.add(todo.channelId)
-      if (todo.parentChannelId) ids.add(todo.parentChannelId)
-    }
-    for (const item of marked) {
-      ids.add(item.channelId)
-      if (item.parentChannelId) ids.add(item.parentChannelId)
-    }
-    return [...ids]
-  }, [marked, mentions, todos, unreadDms, unreadWorkThreads, unreads])
-  const profileIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const req of friendRequests) if (req.row.userId) ids.add(req.row.userId)
-    for (const dm of unreadDms) if (dm.otherUserId) ids.add(dm.otherUserId)
-    for (const mention of mentions) if (mention.m.authorId) ids.add(mention.m.authorId)
-    for (const todo of todos) if (todo.m.authorId) ids.add(todo.m.authorId)
-    for (const item of marked) if (item.m.authorId) ids.add(item.m.authorId)
-    return [...ids]
-  }, [friendRequests, marked, mentions, todos, unreadDms])
+  const channelIds = useMemo(
+    () => collectInboxChannelIds({ unreads, unreadDms, unreadWorkThreads, mentions, todos, marked }),
+    [marked, mentions, todos, unreadDms, unreadWorkThreads, unreads],
+  )
+  const profileIds = useMemo(
+    () => collectInboxProfileIds({ friendRequests, unreadDms, mentions, todos, marked }),
+    [friendRequests, marked, mentions, todos, unreadDms],
+  )
   const profilesByUserId = useCanonicalIdentitiesByUserId(profileIds, profileIds.length > 0)
   const directory = useInboxCardDirectory(channelIds)
   const { todosByMessageId, todosByChannel } = useMemo(() => groupInboxTodos(todos), [todos])

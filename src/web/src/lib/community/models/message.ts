@@ -128,6 +128,7 @@ export type ForumThread = Thread & Required<Pick<CommunityMessageResource,
 >> & {
   openerMessageId: CommunityMessageResource["id"]
   openerCreatedAt?: CommunityMessageResource["createdAt"]
+  archived?: boolean
   tags: NonNullable<NonNullable<CommunityMessageResource["thread"]>["tags"]>
   preview: string
   participants: NonNullable<NonNullable<CommunityMessageResource["thread"]>["participants"]>

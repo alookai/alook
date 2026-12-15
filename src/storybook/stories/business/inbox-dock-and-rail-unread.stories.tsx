@@ -16,6 +16,8 @@ import { createThemeScope } from "@/lib/theme/pack-contract"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-trigger"
 import { InboxPopover, type InboxTab } from "@/components/community/shell/inbox/community-inbox-popover"
+import { ForumPostItem } from "@/components/community/channels/forum/forum-post-item"
+import { ForumPostListItem } from "@/components/community/channels/forum/forum-post-list"
 import { COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT } from "@/components/community/shell/shell-frame-geometry"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
@@ -27,7 +29,8 @@ import { MessageHeader } from "@/components/community/channels/message-header"
 import { Avatar } from "@/components/community/community-avatar"
 import { DEMO_CHANNELS, DEMO_DMS, DEMO_PROFILES, DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
 import type { InboxPinnedDm, InboxTodo, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
-import type { RenderMsg } from "@/lib/community/models/message"
+import type { ForumThread, RenderMsg } from "@/lib/community/models/message"
+import { cn } from "@/lib/utils"
 import type { Breakpoint } from "@/hooks/use-mobile"
 
 function createSampleTodos(): InboxTodo[] {
@@ -102,6 +105,139 @@ const SAMPLE_UNREADS: UnreadServer[] = [
     ],
   },
 ]
+
+const SAMPLE_FORUM_UNREADS: UnreadServer[] = [
+  {
+    serverId: "demo-studio",
+    serverName: "Alook",
+    channels: [
+      {
+        channelId: "ch-fixes",
+        channelName: "fixes",
+        type: "forum",
+        lastMessageAt: "2026-12-14T09:14:00.000Z",
+        lastUnreadSeq: 652,
+        unreadCount: 3,
+        mentionCount: 0,
+        hasDirectUnread: true,
+        children: [],
+        forumOpeners: [
+          {
+            channelId: "post-active-652",
+            channelName: "Improve keyboard navigation in stacked Inbox deck",
+            type: "thread",
+            lastMessageAt: "2026-12-14T09:14:00.000Z",
+            mentionCount: 0,
+            parentChannelId: "ch-fixes",
+            openerMessageId: "op-652",
+            openerSeq: 652,
+            openerUnread: true,
+          },
+          {
+            channelId: "post-archived-651",
+            channelName: "Weekly release room recap",
+            type: "thread",
+            lastMessageAt: "2026-12-14T08:42:00.000Z",
+            mentionCount: 0,
+            parentChannelId: "ch-fixes",
+            openerMessageId: "op-651",
+            openerSeq: 651,
+            openerUnread: true,
+          },
+          {
+            channelId: "post-archived-649",
+            channelName: "Audit archived forum post hydration and focus geometry on narrow mobile screens",
+            type: "thread",
+            lastMessageAt: "2026-12-14T07:15:00.000Z",
+            mentionCount: 0,
+            parentChannelId: "ch-fixes",
+            openerMessageId: "op-649",
+            openerSeq: 649,
+            openerUnread: true,
+          },
+        ],
+      },
+      {
+        channelId: "ch-design-review",
+        channelName: "design-review",
+        type: "text",
+        lastMessageAt: "2026-12-14T09:04:00.000Z",
+        lastUnreadSeq: 43,
+        unreadCount: 1,
+        mentionCount: 0,
+        hasDirectUnread: true,
+        children: [],
+      },
+    ],
+  },
+]
+
+const SAMPLE_INBOX_FORUM_POSTS: ForumThread[] = (() => {
+  const profiles = [...DEMO_PROFILES.values()]
+  const authorA = profiles[0]
+  const authorB = profiles[1] ?? authorA
+  const authorC = profiles[2] ?? authorA
+  const toParticipant = (profile: typeof authorA) => ({
+    id: profile?.id ?? "demo-aria",
+    name: profile?.name ?? "Aria",
+    avatar: profile?.avatar ?? "A",
+    avatarVersion: 0,
+  })
+  const now = Date.now()
+  return [
+    {
+      id: "post-active-652",
+      name: "Improve keyboard navigation in stacked Inbox deck",
+      authorId: authorA?.id ?? "demo-gus",
+      authorAvatar: authorA?.avatar ?? "G",
+      authorAvatarVersion: 0,
+      openerMessageId: "op-652",
+      parentSeq: 652,
+      archived: false,
+      tags: ["inbox", "ui"],
+      preview: "Keep card focus and swipe velocity consistent across desktop and narrow mobile panes.",
+      parent: { authorId: authorA?.id, authorName: authorA?.name ?? "Gus", text: "Keep card focus and swipe velocity consistent across desktop and narrow mobile panes." },
+      lastMessageAt: new Date(now - 5 * 60_000).toISOString(),
+      messageCount: 5,
+      participants: [authorA, authorB, authorC].filter(Boolean).map(toParticipant),
+      participantCount: 3,
+    },
+    {
+      id: "post-archived-651",
+      name: "Weekly release room recap",
+      authorId: authorB?.id ?? "demo-shelly",
+      authorAvatar: authorB?.avatar ?? "S",
+      authorAvatarVersion: 0,
+      openerMessageId: "op-651",
+      parentSeq: 651,
+      archived: true,
+      tags: ["release", "archived"],
+      preview: "Shipped the unified Inbox dock and frameless dialogs across desktop and mobile.",
+      parent: { authorId: authorB?.id, authorName: authorB?.name ?? "Shelly", text: "Shipped the unified Inbox dock and frameless dialogs across desktop and mobile." },
+      lastMessageAt: new Date(now - 42 * 60_000).toISOString(),
+      messageCount: 4,
+      participants: [authorB, authorC].filter(Boolean).map(toParticipant),
+      participantCount: 2,
+    },
+    {
+      id: "post-archived-649",
+      name: "Audit archived forum post hydration and focus geometry on narrow mobile screens",
+      authorId: authorC?.id ?? "demo-alli",
+      authorAvatar: authorC?.avatar ?? "A",
+      authorAvatarVersion: 0,
+      openerMessageId: "op-649",
+      parentSeq: 649,
+      archived: true,
+      tags: ["bug", "mobile", "archived"],
+      preview: "Verified live entry proof and zero sidebar leakage when archived posts stay unread.",
+      parent: { authorId: authorC?.id, authorName: authorC?.name ?? "Alli", text: "Verified live entry proof and zero sidebar leakage when archived posts stay unread." },
+      lastMessageAt: new Date(now - 3 * 3600_000).toISOString(),
+      messageCount: 7,
+      participants: profiles.slice(0, 4).map(toParticipant),
+      participantCount: 4,
+    },
+  ]
+})()
 
 const SAMPLE_UNREAD_DMS: UnreadDm[] = [
   {
@@ -265,6 +401,7 @@ function ShellPreview({
   inboxTodoCount = 1,
   initialInboxOpen = false,
   initialInboxTab = "unreads",
+  inboxScenario = "default",
 }: {
   mode: "home" | "server" | "workbench"
   themeMode?: "light" | "dark"
@@ -275,6 +412,7 @@ function ShellPreview({
   inboxTodoCount?: number
   initialInboxOpen?: boolean
   initialInboxTab?: InboxTab
+  inboxScenario?: "default" | "forum-archived"
 }) {
   const [inboxOpen, setInboxOpen] = useState(initialInboxOpen)
   const [activeTab, setActiveTab] = useState<InboxTab>(initialInboxTab)
@@ -324,26 +462,47 @@ function ShellPreview({
       onUnpinDm={(channelId) => {
         setPinnedDms((current) => current.filter((item) => item.channelId !== channelId))
       }}
-      todos={todos}
-      unreads={inboxUnreadCount > 0 ? SAMPLE_UNREADS : []}
-      unreadDms={inboxUnreadCount > 0 ? SAMPLE_UNREAD_DMS : []}
+      todos={inboxScenario === "forum-archived" ? [] : todos}
+      unreads={inboxUnreadCount > 0 ? (inboxScenario === "forum-archived" ? SAMPLE_FORUM_UNREADS : SAMPLE_UNREADS) : []}
+      unreadDms={inboxUnreadCount > 0 && inboxScenario !== "forum-archived" ? SAMPLE_UNREAD_DMS : []}
       mentions={[]}
       marked={[]}
       hasProjectedUnreads={inboxUnreadCount > 0}
       hasProjectedMentions={false}
       viewerUserId={viewerId}
       renderUnreadMessages={({ channelId }) => (
-        <div className="space-y-2.5 p-3">
-          {(SAMPLE_INBOX_MESSAGES[channelId] ?? SAMPLE_INBOX_MESSAGES["dm-aria"]!).map((msg) => (
-            <div key={msg.id} className="flex items-start gap-2.5 text-sm">
-              <Avatar label={msg.authorName?.[0] ?? "A"} seed={msg.authorId} size={28} />
-              <div className="min-w-0 flex-1">
-                <div className="font-medium leading-tight text-foreground">{msg.authorName}</div>
-                <p className="mt-0.5 text-sm leading-snug text-foreground/85">{msg.content}</p>
+        inboxScenario === "forum-archived" && channelId === "ch-fixes" ? (
+          <div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">
+            {SAMPLE_INBOX_FORUM_POSTS.map((post, index) => (
+              <div
+                key={post.id}
+                className={cn("-mx-1", index === SAMPLE_INBOX_FORUM_POSTS.length - 1 && "pb-1")}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <ForumPostListItem first={index === 0} onActivate={fn()}>
+                  <ForumPostItem
+                    post={post}
+                    profilesByUserId={DEMO_PROFILES}
+                    onOpen={fn()}
+                    showArchivedBadge
+                  />
+                </ForumPostListItem>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-2.5 p-3">
+            {(SAMPLE_INBOX_MESSAGES[channelId] ?? SAMPLE_INBOX_MESSAGES["dm-aria"]!).map((msg) => (
+              <div key={msg.id} className="flex items-start gap-2.5 text-sm">
+                <Avatar label={msg.authorName?.[0] ?? "A"} seed={msg.authorId} size={28} />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium leading-tight text-foreground">{msg.authorName}</div>
+                  <p className="mt-0.5 text-sm leading-snug text-foreground/85">{msg.content}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
       )}
       onMarkChannelRead={fn()}
       onMarkAllRead={fn()}
@@ -671,5 +830,67 @@ export const MobileDarkUnread: Story = {
     inboxUnreadCount: 6,
     inboxTodoCount: 1,
     initialInboxOpen: false,
+  },
+}
+
+export const DesktopLightInboxForumArchived: Story = {
+  args: {
+    mode: "server",
+    themeMode: "light",
+    breakpoint: "desktop",
+    homeUnreadCount: 2,
+    serverMentions: 0,
+    inboxUnreadCount: 3,
+    inboxTodoCount: 0,
+    initialInboxOpen: true,
+    initialInboxTab: "unreads",
+    inboxScenario: "forum-archived",
+  },
+}
+
+export const DesktopDarkInboxForumArchived: Story = {
+  globals: { theme: "dark" },
+  args: {
+    mode: "server",
+    themeMode: "dark",
+    breakpoint: "desktop",
+    homeUnreadCount: 2,
+    serverMentions: 0,
+    inboxUnreadCount: 3,
+    inboxTodoCount: 0,
+    initialInboxOpen: true,
+    initialInboxTab: "unreads",
+    inboxScenario: "forum-archived",
+  },
+}
+
+export const MobileLightInboxForumArchived: Story = {
+  args: {
+    mode: "server",
+    themeMode: "light",
+    breakpoint: "mobile",
+    homeUnreadCount: 2,
+    serverMentions: 0,
+    inboxUnreadCount: 3,
+    inboxTodoCount: 0,
+    initialInboxOpen: true,
+    initialInboxTab: "unreads",
+    inboxScenario: "forum-archived",
+  },
+}
+
+export const MobileDarkInboxForumArchived: Story = {
+  globals: { theme: "dark" },
+  args: {
+    mode: "server",
+    themeMode: "dark",
+    breakpoint: "mobile",
+    homeUnreadCount: 2,
+    serverMentions: 0,
+    inboxUnreadCount: 3,
+    inboxTodoCount: 0,
+    initialInboxOpen: true,
+    initialInboxTab: "unreads",
+    inboxScenario: "forum-archived",
   },
 }

@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useMemo, useRef } from "react"
-import { messagePreviewText } from "@alook/shared"
+import { FORUM_ARCHIVE_TAG, messagePreviewText } from "@alook/shared"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
@@ -19,11 +19,15 @@ import { MessageOverlayHostProvider } from "../../messages/message-overlay-host"
 import { InboxMessagePreview, InboxTodoReferenceRow } from "./inbox-message-preview"
 import styles from "./community-inbox-popover.module.css"
 
+const noopOpenForumPost = () => {}
+
 export function InboxUnreadMessages({
   channelId,
+  channelType,
   throughSeq,
   mentions,
   openForumPosts,
+  onOpenForumPost,
   continuation,
   viewerUserId,
   onSubmitDecisionCard,
@@ -45,11 +49,14 @@ export function InboxUnreadMessages({
   const channelIds = useMemo(() => {
     const ids = new Set<string>([channelId])
     for (const message of messages) {
-      if (openForumPosts?.has(message.id) && message.thread) ids.add(message.thread.id)
+      if (message.thread && (channelType === "forum" || openForumPosts?.has(message.id) || !continuation)) {
+        ids.add(message.thread.id)
+      }
     }
     return [...ids]
-  }, [channelId, messages, openForumPosts])
+  }, [channelId, channelType, continuation, messages, openForumPosts])
   const channels = useChannelsByIds(channelIds)
+  const isForumChannel = (channelType ?? channels.get(channelId)?.type) === "forum" && !continuation
   const profileIds = useMemo(() => {
     const ids = new Set<string>()
     for (const message of messages) {
@@ -57,20 +64,20 @@ export function InboxUnreadMessages({
       for (const reaction of message.reactions ?? []) {
         for (const userId of reaction.userIds ?? []) ids.add(userId)
       }
-      if (!openForumPosts?.has(message.id) || !message.thread) continue
+      if ((!isForumChannel && !openForumPosts?.has(message.id)) || !message.thread) continue
       for (const participant of message.thread.participants ?? []) ids.add(participant.id)
     }
     return [...ids]
-  }, [messages, openForumPosts])
+  }, [isForumChannel, messages, openForumPosts])
   const profiles = useCanonicalIdentitiesByUserId(profileIds, profileIds.length > 0)
   const resolveUserName = useCallback((userId: string) => (
     profiles.get(userId)?.name ?? "Unknown user"
   ), [profiles])
   const previewIds = useMemo(() => messages.flatMap(message => {
-    if (!openForumPosts?.has(message.id) || !message.thread) return []
-    const firstMessageId = channels.get(message.thread.id)?.firstMessageId
+    if ((!isForumChannel && !openForumPosts?.has(message.id)) || !message.thread) return []
+    const firstMessageId = channels.get(message.thread.id)?.firstMessageId ?? message.thread.firstMessageId
     return firstMessageId ? [firstMessageId] : []
-  }), [channels, messages, openForumPosts])
+  }), [channels, isForumChannel, messages, openForumPosts])
   const previewMessages = useCanonicalMessagesById(previewIds)
   const lastMessageId = messages.at(-1)?.id
   const flattened = useMemo(
@@ -83,7 +90,7 @@ export function InboxUnreadMessages({
   const messageKeys = useMemo(() => flattened.map(item => item.key), [flattened])
   const messagesContainerRef = useRef<HTMLDivElement | null>(null)
   useInboxArrivalMotion(channelId, messageKeys, messagesContainerRef)
-  const isForumSkeleton = channels.get(channelId)?.type === "forum" && !continuation
+  const isForumSkeleton = isForumChannel
   if (!query.accessAllowed) return <p className="py-1.5 text-sm text-muted-foreground">This conversation is unavailable</p>
   return <div className="flex flex-col gap-1" data-testid={tid.inboxUnreadMessages(channelId)}>
     {query.loading && messages.length === 0 && (
@@ -159,15 +166,62 @@ export function InboxUnreadMessages({
             {flattened.map((item, index) => {
               const mention = mentionById.get(item.m.id)
               const openForumPost = openForumPosts?.get(item.m.id)
-              const postChannel = openForumPost && item.m.thread ? channels.get(item.m.thread.id) : undefined
-              if (openForumPost && postChannel?.parentChannelId === channelId && postChannel.parentMessageId === item.m.id) {
-                const first = postChannel.firstMessageId ? previewMessages?.get(postChannel.firstMessageId) : undefined
-                const post = projectForumThread(postChannel, item.m, first, item.m.thread?.participants)
+              const rawThread = item.m.thread
+              const postChannel = rawThread ? channels.get(rawThread.id) : undefined
+              const hasCanonicalPostChannel = postChannel?.parentChannelId === channelId && postChannel.parentMessageId === item.m.id
+              const fallbackOpenForumPost = !openForumPost && isForumChannel && rawThread && onOpenForumPost
+                ? () => onOpenForumPost({
+                    channelId: rawThread.id,
+                    channelName: rawThread.name ?? item.m.content ?? "Post",
+                    openerMessageId: item.m.id,
+                    ...(item.m.seq === undefined ? {} : { openerSeq: item.m.seq }),
+                    lastMessageAt: postChannel?.lastMessageAt ?? rawThread.lastReplyAt ?? item.m.createdAt ?? "",
+                  })
+                : undefined
+              const activateForumPost = openForumPost ?? fallbackOpenForumPost
+              if ((openForumPost && hasCanonicalPostChannel) || isForumChannel) {
+                const effectiveChannel = hasCanonicalPostChannel
+                  ? postChannel
+                  : rawThread
+                    ? {
+                        id: rawThread.id,
+                        serverId: channels.get(channelId)?.serverId ?? null,
+                        categoryId: null,
+                        name: rawThread.name ?? null,
+                        type: "thread" as const,
+                        topic: "",
+                        position: 0,
+                        parentChannelId: channelId,
+                        parentMessageId: item.m.id,
+                        creatorId: item.m.authorId ?? null,
+                        messageCount: rawThread.messageCount ?? 0,
+                        archived: Boolean(rawThread.tags?.includes(FORUM_ARCHIVE_TAG)),
+                        lastMessageAt: rawThread.lastReplyAt ?? item.m.createdAt ?? null,
+                        createdAt: item.m.createdAt ?? "",
+                        muted: false,
+                        tags: rawThread.tags ?? [],
+                        firstMessageId: rawThread.firstMessageId ?? null,
+                        participantCount: rawThread.participantCount ?? rawThread.participants?.length ?? 0,
+                        pinnedAt: rawThread.pinnedAt ?? null,
+                        pending: false,
+                      }
+                    : undefined
+                if (effectiveChannel) {
+                  const firstMessageId = effectiveChannel.firstMessageId ?? rawThread?.firstMessageId
+                  const first = firstMessageId ? previewMessages?.get(firstMessageId) : undefined
+                  const post = projectForumThread(effectiveChannel, item.m, first, rawThread?.participants)
+                  return <div key={item.key} data-inbox-message-key={item.key} className={cn("-mx-1", item.m.id === lastMessageId && "pb-1")}
+                    data-testid={mention ? tid.inboxMention(mention.id) : undefined}
+                    onClick={activateForumPost ? event => event.stopPropagation() : undefined}>
+                    <ForumPostListItem first={index === 0} onActivate={activateForumPost}>
+                      <ForumPostItem post={post} profilesByUserId={profiles} onOpen={activateForumPost ?? noopOpenForumPost} showArchivedBadge />
+                    </ForumPostListItem>
+                  </div>
+                }
                 return <div key={item.key} data-inbox-message-key={item.key} className={cn("-mx-1", item.m.id === lastMessageId && "pb-1")}
-                  data-testid={mention ? tid.inboxMention(mention.id) : undefined}
-                  onClick={event => event.stopPropagation()}>
-                  <ForumPostListItem first={index === 0} onActivate={openForumPost}>
-                    <ForumPostItem post={post} profilesByUserId={profiles} onOpen={openForumPost} />
+                  data-testid={mention ? tid.inboxMention(mention.id) : undefined}>
+                  <ForumPostListItem first={index === 0}>
+                    <ForumPostSkeleton postId={item.m.id} />
                   </ForumPostListItem>
                 </div>
               }

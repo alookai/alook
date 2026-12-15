@@ -222,7 +222,7 @@ export function mapForumFeedPages(pages: ForumFeedPage[], messages: ReadonlyMap<
   for (const page of pages) for (const window of page.threads) {
     if (byId.has(window.id)) continue
     const thread = channels.get(window.id), opener = window.openerMessageId ? messages.get(window.openerMessageId) : undefined
-    if (!thread || !opener || thread.parentMessageId !== opener.id || !forumFeedMatchesTags(filter, thread.tags)) continue
+    if (!thread || !opener || thread.parentMessageId !== opener.id || !forumFeedMatchesTags(filter, thread.tags, thread.archived)) continue
     const first = thread.firstMessageId ? messages.get(thread.firstMessageId) : undefined
     const participants = window.participantIds.map((id) => {
       const profile = readCommunityProfile(profiles.get(id), id)

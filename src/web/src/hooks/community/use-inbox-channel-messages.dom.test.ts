@@ -363,6 +363,169 @@ describe("read-only Inbox channel messages", () => {
     }
   })
 
+  it("renders active and archived forum openers as ForumPostItem with Archived indicator and never degrades forum channels to chat previews", async () => {
+    const owner = await setup()
+    await writeCommunityCollectionRows(owner.registry, "channels", [
+      canonicalChannelRow(channelResourceFixture({ id: "forum", serverId: "s1", type: "forum", name: "fixes" })),
+      canonicalChannelRow({
+        ...channelResourceFixture({
+          id: "post-active",
+          serverId: "s1",
+          type: "thread",
+          name: "Active Forum Post",
+          parentChannelId: "forum",
+          parentMessageId: "opener-active",
+          messageCount: 4,
+          archived: false,
+          lastMessageAt: "2026-10-01T00:00:05.000Z",
+        }),
+        tags: ["inbox"],
+        participantCount: 2,
+      }),
+      canonicalChannelRow({
+        ...channelResourceFixture({
+          id: "post-archived",
+          serverId: "s1",
+          type: "thread",
+          name: "Archived Forum Post",
+          parentChannelId: "forum",
+          parentMessageId: "opener-archived",
+          messageCount: 2,
+          archived: true,
+          lastMessageAt: "2026-10-01T00:00:06.000Z",
+        }),
+        tags: ["bug", "archived"],
+        participantCount: 1,
+      }),
+    ], channel => channel.id)
+    await writeCommunityCollectionRows(owner.registry, "readStates", [
+      { channelId: "forum", lastReadMessageId: "forum-1", lastReadAt: "2026-10-01T00:00:01.000Z", lastReadSeq: 1, observedRevision: 0 },
+    ], state => state.channelId)
+
+    const activeOpener = messageResourceFixture({
+      id: "opener-active",
+      channelId: "forum",
+      seq: 2,
+      authorId: "usr_alice",
+      authorName: "Alice",
+      content: "Active Forum Post",
+      thread: {
+        id: "post-active",
+        name: "Active Forum Post",
+        messageCount: 4,
+        lastReplyAt: "2026-10-01T00:00:05.000Z",
+        tags: ["inbox"],
+        firstMessageId: null,
+        participants: [{ id: "usr_alice", name: "Alice", avatar: null, avatarVersion: 1 }],
+        participantCount: 2,
+      },
+    })
+    const archivedOpener = messageResourceFixture({
+      id: "opener-archived",
+      channelId: "forum",
+      seq: 3,
+      authorId: "usr_alice",
+      authorName: "Alice",
+      content: "Archived Forum Post",
+      thread: {
+        id: "post-archived",
+        name: "Archived Forum Post",
+        messageCount: 2,
+        lastReplyAt: "2026-10-01T00:00:06.000Z",
+        tags: ["bug", "archived"],
+        firstMessageId: null,
+        participants: [{ id: "usr_alice", name: "Alice", avatar: null, avatarVersion: 1 }],
+        participantCount: 1,
+      },
+    })
+    const unhydratedChannelOpener = messageResourceFixture({
+      id: "opener-thread-only",
+      channelId: "forum",
+      seq: 4,
+      authorId: "usr_alice",
+      authorName: "Alice",
+      content: "Archived Without Channel Row",
+      thread: {
+        id: "post-unhydrated",
+        name: "Archived Without Channel Row",
+        messageCount: 1,
+        lastReplyAt: "2026-10-01T00:00:07.000Z",
+        tags: ["archived"],
+        firstMessageId: null,
+        participants: [{ id: "usr_alice", name: "Alice", avatar: null, avatarVersion: 1 }],
+        participantCount: 1,
+      },
+    })
+    const pendingOpener = messageResourceFixture({
+      id: "opener-pending",
+      channelId: "forum",
+      seq: 5,
+      authorId: "usr_alice",
+      authorName: "Alice",
+      content: "Pending Hydration Opener",
+    })
+    mocks.api.mockResolvedValueOnce(messageReadPageFixture({
+      messages: [activeOpener, archivedOpener, unhydratedChannelOpener, pendingOpener],
+      hasMore: false,
+    }))
+
+    const onOpenActive = vi.fn()
+    const onOpenArchived = vi.fn()
+    const onOpenForumPost = vi.fn()
+    const view = render(
+      createElement(InboxUnreadMessages, {
+        channelId: "forum",
+        channelType: "forum",
+        throughSeq: 5,
+        mentions: [],
+        openForumPosts: new Map([
+          ["opener-active", onOpenActive],
+          ["opener-archived", onOpenArchived],
+        ]),
+        onOpenForumPost,
+      }),
+      { wrapper: owner.wrapper },
+    )
+    try {
+      await waitFor(() => expect(view.getByTestId(tid.forumThreadCard("post-active"))).toBeVisible())
+      expect(view.queryByTestId(tid.forumPostArchivedBadge("post-active"))).toBeNull()
+
+      const archivedCard = view.getByTestId(tid.forumThreadCard("post-archived"))
+      expect(archivedCard).toBeVisible()
+      expect(archivedCard).toHaveAttribute("data-archived", "true")
+      expect(view.getByTestId(tid.forumPostArchivedBadge("post-archived"))).toHaveTextContent("Archived")
+      archivedCard.click()
+      expect(onOpenArchived).toHaveBeenCalledTimes(1)
+
+      const unhydratedCard = view.getByTestId(tid.forumThreadCard("post-unhydrated"))
+      expect(unhydratedCard).toBeVisible()
+      expect(view.getByTestId(tid.forumPostArchivedBadge("post-unhydrated"))).toHaveTextContent("Archived")
+      unhydratedCard.click()
+      expect(onOpenForumPost).toHaveBeenCalledWith(expect.objectContaining({
+        channelId: "post-unhydrated",
+        openerMessageId: "opener-thread-only",
+        openerSeq: 4,
+      }))
+
+      // Opener without thread metadata stays a forum post skeleton — never a plain chat preview.
+      expect(view.getByTestId(tid.forumThreadCard("opener-pending"))).toHaveAttribute("data-slot", "community-forum-post-skeleton")
+      expect(view.container.querySelector('[data-slot="inbox-message-preview"]')).toBeNull()
+
+      // Separators stay outside the interactive ForumPostListItem hover/click card.
+      const listItems = [...view.container.querySelectorAll('[data-slot="community-forum-list-item"]')]
+      expect(listItems).toHaveLength(4)
+      expect(listItems[0]!.querySelector('[data-slot="separator"]')).toBeNull()
+      for (const item of listItems.slice(1)) {
+        const sep = item.querySelector('[data-slot="separator"]')
+        const card = item.querySelector('[data-slot="community-forum-list-card"]')
+        expect(sep).not.toBeNull()
+        expect(card?.contains(sep!)).toBe(false)
+      }
+    } finally {
+      view.unmount()
+    }
+  })
+
 })
 
 describe("exact Inbox channel check", () => {

@@ -1,5 +1,6 @@
 import type {
   AttentionIncludedWorkThreadPendingInput,
+  CommunityChannelResource,
   MentionKind,
   MentionType,
   WorkPendingInput,
@@ -47,9 +48,17 @@ export type InboxChannelReplyOptions = {
 
 export type InboxUnreadMessagesInput = {
   channelId: string
+  channelType?: CommunityChannelResource["type"]
   throughSeq: number
   mentions: Mention[]
   openForumPosts?: ReadonlyMap<string, () => void>
+  onOpenForumPost?: (post: {
+    channelId: string
+    channelName: string
+    openerMessageId: string
+    openerSeq?: number
+    lastMessageAt: string
+  }) => void
   continuation?: boolean
   viewerUserId?: string | null
   onSubmitDecisionCard?: (

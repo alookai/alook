@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useState, type ReactNode } from "react"
 import { PinOff } from "lucide-react"
-import { MessagesSquare, Pin } from "@/components/icons/lucide"
+import { Archive, MessagesSquare, Pin } from "@/components/icons/lucide"
 import { AvatarGroup, AvatarGroupCount } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu"
@@ -72,11 +72,23 @@ function ForumTagSummary({ tags }: { tags: string[] }) {
   )
 }
 
-const ForumPostTitle = memo(function ForumPostTitle({ name, postId, seq, pinned }: { name: string; postId: string; seq?: number; pinned?: boolean }) {
+const ForumPostTitle = memo(function ForumPostTitle({
+  name,
+  postId,
+  seq,
+  pinned,
+  archived,
+}: {
+  name: string
+  postId: string
+  seq?: number
+  pinned?: boolean
+  archived?: boolean
+}) {
   return (
     <h3
       data-testid={tid.forumThreadTitle(postId)}
-      aria-label={`${name}${seq === undefined ? "" : ` #${seq}`}`}
+      aria-label={`${name}${seq === undefined ? "" : ` #${seq}`}${archived ? " (Archived)" : ""}`}
       title={name}
       className="w-full min-w-0 max-w-full self-center text-[15px] font-semibold leading-snug"
     >
@@ -88,7 +100,12 @@ const ForumPostTitle = memo(function ForumPostTitle({ name, postId, seq, pinned 
             className="mr-1.5 size-3.5 shrink-0 self-center text-primary"
           />
         )}
-        <span data-testid={tid.forumThreadTitleText(postId)} className="min-w-0 truncate py-0.5 -my-0.5"><InlineMarkdown text={name} /></span>
+        <span
+          data-testid={tid.forumThreadTitleText(postId)}
+          className={cn("min-w-0 truncate py-0.5 -my-0.5", archived && "text-muted-foreground")}
+        >
+          <InlineMarkdown text={name} />
+        </span>
         {seq === undefined ? null : (
           <span
             data-testid={tid.forumThreadSeq(postId)}
@@ -97,23 +114,35 @@ const ForumPostTitle = memo(function ForumPostTitle({ name, postId, seq, pinned 
             <span className="opacity-60">#</span>{seq}
           </span>
         )}
+        {archived && (
+          <span
+            data-slot="community-forum-post-archived"
+            data-testid={tid.forumPostArchivedBadge(postId)}
+            className="ml-2 inline-flex h-5 shrink-0 items-center gap-1 self-center rounded-md border border-border/70 bg-muted/80 px-1.5 text-xs font-medium text-muted-foreground"
+          >
+            <Archive aria-hidden="true" className="size-3 shrink-0" />
+            Archived
+          </span>
+        )}
       </span>
     </h3>
   )
 })
 
-export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUserId, onOpen, onTogglePin, actions }: {
+export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUserId, onOpen, onTogglePin, actions, showArchivedBadge = false }: {
   post: ForumThread
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   onOpen: (postId: string) => void
   onTogglePin?: (post: ForumThread) => void
   actions?: ReactNode
+  showArchivedBadge?: boolean
 }) {
   const [menuActivated, setMenuActivated] = useState(false)
   const activateMenu = useCallback(() => {
     if (!menuActivated) setMenuActivated(true)
   }, [menuActivated])
-  const isArchived = p.tags.includes(FORUM_ARCHIVE_TAG)
+  const isArchived = Boolean(p.archived || p.tags.includes(FORUM_ARCHIVE_TAG))
+  const showArchived = showArchivedBadge && isArchived
   const isPinned = Boolean(p.pinnedAt)
   const canPin = Boolean(onTogglePin && !isArchived)
   const handleTogglePin = useCallback(() => {
@@ -137,6 +166,7 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
       data-page-swipe-navigation-row=""
       data-msg-id={p.openerMessageId || undefined}
       data-pinned={isPinned ? "true" : undefined}
+      data-archived={isArchived ? "true" : undefined}
       data-testid={tid.forumThreadCard(p.id)}
       onClick={() => onOpen(p.id)}
       onKeyDown={(event) => {
@@ -151,7 +181,7 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
         hasPreview ? "grid-rows-[minmax(2rem,max-content)_auto]" : "grid-rows-[minmax(2rem,max-content)]",
         actions ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-1",
       )}>
-        <ForumPostTitle name={p.name} postId={p.id} seq={p.parentSeq} pinned={isPinned} />
+        <ForumPostTitle name={p.name} postId={p.id} seq={p.parentSeq} pinned={isPinned} archived={showArchived} />
         {actions}
 
         {hasPreview && (
