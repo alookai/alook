@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ headers: vi.fn(), getSession: vi.fn() }))
+const mocks = vi.hoisted(() => ({ headers: vi.fn() }))
 vi.mock("next/headers", () => ({ headers: mocks.headers }))
-vi.mock("@/lib/session", () => ({ getSession: mocks.getSession }))
 vi.mock("@/components/home/multiplayer-ai-page", () => ({ MultiplayerAiPage: () => null }))
 import Page, { metadata } from "./page"
 import { MultiplayerAiPage } from "@/components/home/multiplayer-ai-page"
@@ -15,7 +14,6 @@ describe("multiplayer-ai landing page", () => {
     const page = Page()
     expect(page.type).toBe(MultiplayerAiPage)
     expect(mocks.headers).not.toHaveBeenCalled()
-    expect(mocks.getSession).not.toHaveBeenCalled()
   })
 
   it("exports canonical SEO metadata for /multiplayer-ai", () => {

@@ -51,10 +51,6 @@ const nextConfig: NextConfig = {
 		NEXT_PUBLIC_WEB_BUILD_ID: buildId ?? "development",
 		NEXT_PUBLIC_LATEST_DAEMON_VERSION: daemonPkg.version,
 	},
-	// Prevent the bundler from creating duplicate copies of @better-auth/core,
-	// which breaks AsyncLocalStorage-based request state (dual module hazard).
-	// See: https://www.better-auth.com/docs/reference/faq#troubleshooting
-	serverExternalPackages: ["@better-auth/core"],
 	turbopack: {
 		root: path.resolve(__dirname, "../.."),
 	},

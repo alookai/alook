@@ -4,7 +4,7 @@ import { env } from "cloudflare:workers"
 import { applySetCookies } from "better-auth/cookies"
 import { makeSignature } from "better-auth/crypto"
 import { afterEach, describe, expect, it } from "vitest"
-import { createAuth, getAuth } from "../src/lib/auth"
+import { createAuth, getAuth } from "@alook/api/services"
 
 const runtimeEnv = env as unknown as CloudflareEnv
 const users: string[] = []

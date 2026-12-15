@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
-import { isCommunityMediaReadRequest, protectCommunityJsonResponse, rejectUnknownCommunityContract } from "./response-cache"
+import { isCommunityMediaReadRequest, protectCommunityJsonResponse, rejectUnknownCommunityContract } from "./community-contract-response"
 
 describe("protected community JSON policy", () => {
   it.each([200, 400, 401, 403, 404, 409, 429, 500, 503])("protects status %s and preserves cookies and vary", async (status) => {

@@ -16,7 +16,7 @@ const meta = { title: "Web/Pages/Public pages", tags: ["ai-generated"], paramete
 export default meta
 type Story = StoryObj<typeof meta>
 export const Home: Story = { render: () => <HomePage /> }
-export const CommunityDemo: Story = { loaders: [async () => ({ page: await DemoPage({ searchParams: Promise.resolve({}) }) })], render: (_, context) => context.loaded.page }
+export const CommunityDemo: Story = { render: () => <DemoPage /> }
 export const Contact: Story = { render: () => <ContactPage /> }
 export const Security: Story = { render: () => <SecurityPage /> }
 export const Privacy: Story = { render: () => <PrivacyLayout><PrivacyPage /></PrivacyLayout> }

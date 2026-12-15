@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { app, type AppType } from "./app"
 import { apiFactory } from "./factory"
 import worker from "./index"
+import * as accountMaintenance from "./services/account-maintenance/maintain"
 import type { ApiEnv } from "./types"
 
 type WorkerRequest = Parameters<NonNullable<ExportedHandler<ApiEnv>["fetch"]>>[0]
@@ -383,5 +384,21 @@ describe("alook-api Hono app and worker entry", () => {
   it("exposes createFactory<AppEnv> defineHandler for typed split handlers", async () => {
     const handler = apiFactory.defineHandler((c) => c.json({ ok: true, id: c.get("requestId") }, 200))
     expect(typeof handler).toBe("function")
+  })
+
+  it("wires scheduled() on the worker entrypoint to maintainAccounts(env, ctx)", async () => {
+    const maintainSpy = vi.spyOn(accountMaintenance, "maintainAccounts").mockResolvedValue(undefined)
+    const fakeEnv = { DB: {} } as unknown as ApiEnv
+    const fakeCtx = { waitUntil: vi.fn() } as unknown as ExecutionContext
+    const fakeEvent = { cron: "17 * * * *", scheduledTime: Date.now(), noRetry: vi.fn() } as ScheduledController
+
+    try {
+      expect(typeof worker.scheduled).toBe("function")
+      await worker.scheduled!(fakeEvent, fakeEnv, fakeCtx)
+      expect(maintainSpy).toHaveBeenCalledTimes(1)
+      expect(maintainSpy).toHaveBeenCalledWith(fakeEnv, fakeCtx)
+    } finally {
+      maintainSpy.mockRestore()
+    }
   })
 })

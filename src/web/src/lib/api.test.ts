@@ -1,5 +1,5 @@
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared";
-import { protectCommunityJsonResponse } from "./middleware/response-cache";
+import { protectCommunityJsonResponse } from "@/test/community-contract-response";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ApiError } from "./errors";
 import {

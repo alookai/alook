@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ headers: vi.fn(), getSession: vi.fn() }))
+const mocks = vi.hoisted(() => ({ headers: vi.fn() }))
 vi.mock("next/headers", () => ({ headers: mocks.headers }))
-vi.mock("@/lib/session", () => ({ getSession: mocks.getSession }))
 vi.mock("@/components/home/discord-alternative-page", () => ({ DiscordAlternativePage: () => null }))
 import Page, { metadata } from "./page"
 import { DiscordAlternativePage } from "@/components/home/discord-alternative-page"
@@ -15,7 +14,6 @@ describe("discord-alternative landing page", () => {
     const page = Page()
     expect(page.type).toBe(DiscordAlternativePage)
     expect(mocks.headers).not.toHaveBeenCalled()
-    expect(mocks.getSession).not.toHaveBeenCalled()
   })
 
   it("exports canonical SEO metadata for /discord-alternative", () => {

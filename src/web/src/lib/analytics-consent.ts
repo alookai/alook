@@ -1,9 +1,7 @@
 import { ANALYTICS_ORIGIN, GOOGLE_ADS_TAG_ID } from "./product-analytics-contract"
 
 export const ANALYTICS_CONSENT_COOKIE = "alook_analytics_consent"
-export const ANALYTICS_CONSENT_PROOF_COOKIE = "alook_analytics_consent_proof"
-export const ANALYTICS_CONSENT_VERSION = "v1"
-export const ANALYTICS_CONSENT_MAX_AGE_SECONDS = 60 * 60 * 24 * 180
+const ANALYTICS_CONSENT_VERSION = "v1"
 export const ANALYTICS_CONSENT_CHANGE_EVENT = "alook:analytics-consent-change"
 export const GOOGLE_ADS_SIGNUP_FRAME_ID = "alook-ads-signup"
 

@@ -15,6 +15,7 @@ const runtimeEnv = env as unknown as {
 const worker = (exports as unknown as {
   default: {
     fetch(request: Request): Promise<Response>
+    scheduled(controller?: { cron?: string; scheduledTime?: number }): Promise<unknown>
   }
 }).default
 
@@ -1504,5 +1505,31 @@ describe("alook-api workerd runtime", () => {
       }),
     )
     expect(followingRes.status).toBe(200)
+  })
+
+  it("executes scheduled() in real workerd to run account maintenance and prune expired reliability keys", async () => {
+    const expiredScopeKey = `rt_sched_idem_${crypto.randomUUID()}`
+    const expiredAt = new Date(Date.now() - 60_000).toISOString()
+    await runtimeEnv.DB.prepare(
+      "INSERT INTO api_idempotency_key (scope_key, request_hash, status_code, response_json, expires_at) VALUES (?, ?, ?, ?, ?)",
+    )
+      .bind(expiredScopeKey, "hash-sched", 200, "{}", expiredAt)
+      .run()
+
+    const before = await runtimeEnv.DB.prepare(
+      "SELECT scope_key FROM api_idempotency_key WHERE scope_key = ?",
+    )
+      .bind(expiredScopeKey)
+      .first<{ scope_key: string }>()
+    expect(before?.scope_key).toBe(expiredScopeKey)
+
+    await worker.scheduled({ cron: "17 * * * *", scheduledTime: Date.now() })
+
+    const after = await runtimeEnv.DB.prepare(
+      "SELECT scope_key FROM api_idempotency_key WHERE scope_key = ?",
+    )
+      .bind(expiredScopeKey)
+      .first<{ scope_key: string }>()
+    expect(after).toBeNull()
   })
 })

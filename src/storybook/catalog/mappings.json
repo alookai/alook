@@ -3402,6 +3402,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/download/download-page-client.tsx": {
+    "kind": "environment",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--downloads-unavailable",
+        "region": "Client catalog-fetching wrapper delegating visual output to DownloadPageView"
+      }
+    ],
+    "reason": "Client release-catalog fetch wrapper delegates visual rendering to DownloadPageView, which is mounted directly by the download story without live release API fetches."
+  },
   "src/web/src/components/pricing/plan-art.tsx": {
     "kind": "composition",
     "examples": [
@@ -4047,16 +4057,6 @@
     "examples": [],
     "reason": "Next ImageResponse/metadata renderer produces an HTTP image response, not a React DOM component. Its server/SEO response contract is outside this local component renderer; this exclusion is distinct from a rendered UI or a pure provider."
   },
-  "src/web/src/app/(auth)/opengraph-image.tsx": {
-    "kind": "server-output",
-    "examples": [],
-    "reason": "Next ImageResponse/metadata renderer produces an HTTP image response, not a React DOM component. Its server/SEO response contract is outside this local component renderer; this exclusion is distinct from a rendered UI or a pure provider."
-  },
-  "src/web/src/app/(auth)/twitter-image.tsx": {
-    "kind": "server-output",
-    "examples": [],
-    "reason": "Next ImageResponse/metadata renderer produces an HTTP image response, not a React DOM component. Its server/SEO response contract is outside this local component renderer; this exclusion is distinct from a rendered UI or a pure provider."
-  },
   "src/web/src/app/_og/render-og-image.tsx": {
     "kind": "server-output",
     "examples": [],
@@ -4151,6 +4151,16 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/app/demo/demo-page-client.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--community-demo",
+        "region": "Client query-param wrapper inside DemoPage mounting LandingInteractiveShell"
+      }
+    ],
+    "reason": "The authored story mounts DemoPage directly, which renders DemoPageClient with default query parameters. Query-string variants are verified in DOM tests."
   },
   "src/web/src/app/demo/page.tsx": {
     "kind": "composition",

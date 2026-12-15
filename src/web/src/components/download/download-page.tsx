@@ -22,7 +22,7 @@ const INSTALLER = cn(buttonVariants({ variant: "secondary" }), "h-auto min-h-13 
 const PRIMARY = buttonVariants({ size: "lg" }) + " h-12 px-5 text-sm"
 const SECONDARY = buttonVariants({ size: "lg", variant: "secondary" }) + " h-12 px-5 text-sm"
 
-function InstallerChoices({ platform, catalog }: { platform: "macos" | "windows" | "linux" | "android"; catalog: DownloadCatalog }) {
+function InstallerChoices({ platform, catalog, loading = false }: { platform: "macos" | "windows" | "linux" | "android"; catalog: DownloadCatalog; loading?: boolean }) {
   return <ul className={styles.installers}>
     {DOWNLOAD_TARGETS.filter(target => target.platform === platform).map(target => {
       const installer = catalog.installers.find(item => item.id === target.id)
@@ -30,13 +30,13 @@ function InstallerChoices({ platform, catalog }: { platform: "macos" | "windows"
         {installer ? <a href={installer.url} data-variant="secondary" className={`${INSTALLER} ${styles.installer}`}>
           <span><strong>{target.label}</strong><small>{target.format} · v{installer.version} · {(installer.bytes / 1_000_000).toFixed(1)} MB</small></span>
           <ArrowDown size={18} aria-hidden="true" />
-        </a> : <span className={styles.unavailable}><strong>{target.label} · {target.format}</strong><small>Not available right now</small></span>}
+        </a> : <span className={styles.unavailable}><strong>{target.label} · {target.format}</strong><small>{loading ? "Loading…" : "Not available right now"}</small></span>}
       </li>
     })}
   </ul>
 }
 
-export function DownloadPageView({ catalog, initialEnvironment }: { catalog: DownloadCatalog; initialEnvironment?: DownloadEnvironment }) {
+export function DownloadPageView({ catalog, initialEnvironment, loading = false }: { catalog: DownloadCatalog; initialEnvironment?: DownloadEnvironment; loading?: boolean }) {
   return <div className={`landing ${landing.page} ${styles.page}`}>
     <PublicSiteHeader currentPath="/download" />
     <main>
@@ -57,12 +57,12 @@ export function DownloadPageView({ catalog, initialEnvironment }: { catalog: Dow
           <div className={styles.desktopBody}>
             <div className={styles.desktopMedia} role="img" aria-label="Alook’s existing Machines view with connected computers and agent runtimes"><DeferredShellMotion scene="machine" beat={SCENE_MAX_BEAT.machine} /></div>
             <div className={styles.platformList}>
-              <details className={styles.platform} id="macos" open><summary><SiApple size={23} aria-hidden="true" /><h3>macOS</h3><span>Choose your chip</span></summary><InstallerChoices platform="macos" catalog={catalog} /></details>
-              <details className={styles.platform} id="windows" open><summary><Monitor size={23} aria-hidden="true" /><h3>Windows</h3><span>x64</span></summary><InstallerChoices platform="windows" catalog={catalog} /></details>
-              <details className={styles.platform} id="linux" open><summary><SiLinux size={23} aria-hidden="true" /><h3>Linux</h3><span>x64</span></summary><InstallerChoices platform="linux" catalog={catalog} /></details>
+              <details className={styles.platform} id="macos" open><summary><SiApple size={23} aria-hidden="true" /><h3>macOS</h3><span>Choose your chip</span></summary><InstallerChoices platform="macos" catalog={catalog} loading={loading} /></details>
+              <details className={styles.platform} id="windows" open><summary><Monitor size={23} aria-hidden="true" /><h3>Windows</h3><span>x64</span></summary><InstallerChoices platform="windows" catalog={catalog} loading={loading} /></details>
+              <details className={styles.platform} id="linux" open><summary><SiLinux size={23} aria-hidden="true" /><h3>Linux</h3><span>x64</span></summary><InstallerChoices platform="linux" catalog={catalog} loading={loading} /></details>
             </div>
           </div>
-          <p className={styles.releaseNote}>{catalog.unavailable ? "We couldn’t load the download list. " : "Looking for a different release? "}<a href={ALOOK_RELEASES_URL}>View releases on GitHub <ArrowUpRight size={14} aria-hidden="true" /></a></p>
+          <p className={styles.releaseNote}>{!loading && catalog.unavailable ? "We couldn’t load the download list. " : "Looking for a different release? "}<a href={ALOOK_RELEASES_URL}>View releases on GitHub <ArrowUpRight size={14} aria-hidden="true" /></a></p>
         </div>
       </section>
 
@@ -77,7 +77,7 @@ export function DownloadPageView({ catalog, initialEnvironment }: { catalog: Dow
             <a className={styles.store} href="https://play.google.com/store/apps/details?id=ai.alook.android"><SiGoogleplay size={24} aria-hidden="true" /><span>Google Play</span></a>
           </div>
           <div className={styles.mobileDownload}><h3><Image src="/download/testflight.png" width={21} height={21} alt="" />TestFlight</h3><ul className={styles.installers}><li><a data-variant="secondary" className={`${INSTALLER} ${styles.installer}`} href={IOS_TESTFLIGHT_URL}><span><strong>iPhone &amp; iPad</strong><small>Public beta</small></span><ArrowUpRight size={18} aria-hidden="true" /></a></li></ul></div>
-          <div id="android" className={styles.mobileDownload}><h3><SiAndroid size={21} aria-hidden="true" />Android APK</h3><InstallerChoices platform="android" catalog={catalog} /></div>
+          <div id="android" className={styles.mobileDownload}><h3><SiAndroid size={21} aria-hidden="true" />Android APK</h3><InstallerChoices platform="android" catalog={catalog} loading={loading} /></div>
         </div>
       </section>
 

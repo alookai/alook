@@ -64,10 +64,10 @@ export const alookConfig = defineDbQueryCheckConfig({
     },
     includeTestFile: isWebNodeTestFile,
     extraSqliteMarkers: ['createCommunitySqliteDb', 'community-sqlite-db'],
-    authEntryFile: 'src/web/src/lib/auth.ts',
+    authEntryFile: 'src/api/src/services/better-auth.ts',
   },
   dependencyTracers: [
-    createKyselyBetterAuthTracer({ resolveFromManifest: 'src/web/package.json' }),
+    createKyselyBetterAuthTracer({ resolveFromManifest: 'src/api/package.json' }),
   ],
   cache: {
     checkerDirs: [
@@ -91,7 +91,7 @@ export const alookConfig = defineDbQueryCheckConfig({
       'src/queue-worker/vitest.config.mts',
     ],
     schemaAndDbDirs: ['src/shared/src/db'],
-    extraSchemaFiles: ['src/web/src/lib/auth.ts', 'src/api/src/services/better-auth.ts'],
+    extraSchemaFiles: ['src/api/src/services/better-auth.ts'],
     extraFixtureDirs: ['src/shared/test/helpers'],
     extraFixtureFiles: ['src/web/src/test/community-sqlite-db.ts'],
     backendTestGlobs: [

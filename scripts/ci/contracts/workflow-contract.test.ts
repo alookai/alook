@@ -169,7 +169,7 @@ const nativeOauthWebConfig = readFileSync(
   "utf8",
 )
 const nativeOauthContract = readFileSync(
-  resolve(import.meta.dirname, "../../../src/web/src/lib/native-oauth.ts"),
+  resolve(import.meta.dirname, "../../../src/api/src/services/native-oauth.ts"),
   "utf8",
 )
 const nativeOauthWebRuntime = readFileSync(
@@ -217,10 +217,6 @@ const desktopUpdateRoute = readFileSync(
 )
 const releaseManifestLib = readFileSync(
   resolve(import.meta.dirname, "../../../src/shared/src/lib/release-manifest.ts"),
-  "utf8",
-)
-const downloadCatalogCacheLib = readFileSync(
-  resolve(import.meta.dirname, "../../../src/web/src/lib/download-catalog-cache.ts"),
   "utf8",
 )
 const githubReleasesLib = readFileSync(
@@ -2035,10 +2031,9 @@ describe("Native OAuth association contract", () => {
 describe("Push-on-release manifest sync contract", () => {
   it("eliminates runtime api.github.com calls from web download and desktop updater paths", () => {
     expect(githubReleasesLib).not.toContain("api.github.com")
-    expect(downloadCatalogCacheLib).not.toContain("api.github.com")
-    expect(downloadCatalogCacheLib).not.toContain("unstable_cache")
-    expect(downloadCatalogCacheLib).toContain("readReleaseManifestFromKv")
     expect(desktopUpdateRoute).not.toContain("api.github.com")
+    expect(desktopUpdateRoute).not.toContain("unstable_cache")
+    expect(desktopUpdateRoute).toContain("readReleaseManifestFromKv")
     expect(desktopUpdateRoute).not.toContain("fetch(")
   })
 
@@ -2129,7 +2124,7 @@ describe("alook-api Wrangler route contract", () => {
     return entries
   }
 
-  it("binds migrated API, public-share, native-auth, and preview routes in production and staging while keeping crons empty", () => {
+  it("binds migrated API, public-share, native-auth, and preview routes in production and staging with hourly prod cron and empty staging cron", () => {
     const apiModule = directWorkerModules.find((module) => module.name === "api")
     expect(apiModule).toBeDefined()
     const wranglerConfig = apiModule!.wranglerConfig
@@ -2151,7 +2146,7 @@ describe("alook-api Wrangler route contract", () => {
     ])
     expect(prod).not.toMatch(/^[ \t]*routes[ \t]*=/m)
     expect(readTomlTableEntries(prod, "[triggers]")).toEqual([
-      { crons: "[]" },
+      { crons: '["17 * * * *"]' },
     ])
 
     expect(readTomlTableEntries(staging, "[env.staging]")).toEqual([
