@@ -9,7 +9,7 @@ import {
   buildBreadcrumbSchema,
   buildFaqSchema,
   serializeJsonLd,
-} from "@/components/marketing/directory-shell"
+} from "@/lib/seo/json-ld"
 import landing from "@/components/home/landing-page.module.css"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 import styles from "./security.module.css"

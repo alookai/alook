@@ -2,7 +2,7 @@ import {
   buildBreadcrumbSchema,
   buildFaqSchema,
   serializeJsonLd,
-} from "@/components/marketing/directory-shell"
+} from "@/lib/seo/json-ld"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 import PricingClient from "./pricing-client"
 import { PRICING_FAQS } from "./pricing-faqs"
