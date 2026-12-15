@@ -42,6 +42,56 @@ function isFileLike(value: ReturnType<FormData["get"]>): value is File {
   )
 }
 
+export async function readMultipartFileUpload(
+  request: Request,
+  options: {
+    allowedFields: ReadonlySet<string>
+    maxBytes?: number
+    parseErrorMessage: string
+    onParseError?: (error: unknown) => void
+  },
+): Promise<
+  | { ok: true; formData: FormData; file: File; thumbnail?: File }
+  | { ok: false; status: 400 | 413; error: string }
+> {
+  let formData: FormData
+  let rawBytes = 0
+  try {
+    const parsed = await readUploadFormDataWithMeta(request, options.maxBytes)
+    formData = parsed.formData
+    rawBytes = parsed.rawBytes
+  } catch (error) {
+    if (error instanceof ApiUploadTooLargeError) {
+      return { ok: false, status: 413, error: "upload request too large" }
+    }
+    options.onParseError?.(error)
+    return { ok: false, status: 400, error: options.parseErrorMessage }
+  }
+
+  const seenFields = new Set<string>()
+  for (const key of formData.keys()) {
+    if (!options.allowedFields.has(key) || seenFields.has(key)) {
+      return { ok: false, status: 400, error: "unexpected or repeated upload field" }
+    }
+    seenFields.add(key)
+  }
+
+  const file = formData.get("file")
+  if (!isFileLike(file)) return { ok: false, status: 400, error: "no file provided" }
+
+  const thumbnailEntry = formData.get("thumbnail")
+  if (thumbnailEntry !== null && !isFileLike(thumbnailEntry)) {
+    return { ok: false, status: 400, error: "invalid thumbnail" }
+  }
+  const thumbnail = isFileLike(thumbnailEntry) ? thumbnailEntry : undefined
+  const payloadBytes = file.size + (thumbnail?.size ?? 0)
+  if (rawBytes > payloadBytes + PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES) {
+    return { ok: false, status: 400, error: "multipart overhead too large" }
+  }
+
+  return { ok: true, formData, file, ...(thumbnail ? { thumbnail } : {}) }
+}
+
 function mimeAllowed(contentType: string, allowed: readonly string[]): boolean {
   if (!contentType) return false
   return allowed.some((entry) =>

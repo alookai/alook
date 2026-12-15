@@ -78,7 +78,7 @@ export async function deleteCommunityMediaObjects(
 
 export function scheduleCommunityMediaCleanup(
   bucket: Pick<R2Bucket, "delete">,
-  executionContext: ApiExecutionContextLike,
+  executionContext: ApiExecutionContextLike | undefined,
   input: { keys: string[]; warning: ApiMediaCleanupWarning; db?: Database },
 ): void {
   const keys = normalizeCommunityMediaKeys(input.keys)
@@ -114,9 +114,52 @@ export function scheduleCommunityMediaCleanup(
     }
   })
 
+  if (!executionContext) {
+    void cleanup
+    return
+  }
+
   try {
     executionContext.waitUntil(cleanup)
   } catch (error) {
     warnOnce(error)
+  }
+}
+
+export async function cleanupUnreferencedCommunityMediaKeys(
+  db: Database,
+  bucket: Pick<R2Bucket, "delete">,
+  input: {
+    keys: readonly string[]
+    refCheckFailedEvent: string
+    r2DeleteFailedEvent: string
+    fields?: Record<string, string | number>
+  },
+): Promise<void> {
+  const uniqueKeys = normalizeCommunityMediaKeys([...input.keys])
+  if (uniqueKeys.length === 0) return
+
+  const enqueueOnError = async (event: string, keys: string[], error: unknown) => {
+    const errorCategory = communityMediaCleanupErrorCategory(error)
+    log.warn(event, { ...input.fields, keyCount: keys.length, errorCategory })
+    await queries.reliability
+      .enqueuePendingMediaCleanupKeys(db, keys, { lastError: errorCategory })
+      .catch(() => undefined)
+  }
+
+  let unreferenced: string[]
+  try {
+    const referenced = await queries.reliability.findReferencedAttachmentMediaKeys(db, uniqueKeys)
+    unreferenced = uniqueKeys.filter((key) => !referenced.has(key))
+  } catch (refError) {
+    await enqueueOnError(input.refCheckFailedEvent, uniqueKeys, refError)
+    return
+  }
+
+  if (unreferenced.length === 0) return
+  try {
+    await deleteCommunityMediaObjects(bucket, unreferenced)
+  } catch (r2Error) {
+    await enqueueOnError(input.r2DeleteFailedEvent, unreferenced, r2Error)
   }
 }

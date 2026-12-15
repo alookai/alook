@@ -8,9 +8,8 @@ import {
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
   MAX_MEME_SIZE_BYTES,
   parseJpegDimensions,
-  PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES,
-  sniffMemeThumbnailImage,
   sniffStickerImage,
+  validateMemeThumbnailBytes,
   type AttachmentDisplayMode,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
@@ -18,7 +17,7 @@ import { isInlineAttachmentContentType } from "./attachment-media"
 import { requireChildSurface, requireMessageBearingSurface } from "./channel-write-guard"
 import { requireMessageSurfaceCommunicationAccess } from "./permissions"
 import { withR2Retry } from "./r2-retry"
-import { ApiUploadTooLargeError, readUploadFormDataWithMeta } from "./server-icon-upload"
+import { readMultipartFileUpload } from "./server-icon-upload"
 
 const log = createLogger({ service: "api-community-attachment-upload" })
 
@@ -44,17 +43,6 @@ interface ParsedUpload {
   displayMode?: AttachmentDisplayMode
 }
 
-function isFileLike(value: string | File | null): value is File {
-  return (
-    value !== null
-    && typeof value !== "string"
-    && typeof value.name === "string"
-    && typeof value.type === "string"
-    && typeof value.size === "number"
-    && typeof value.arrayBuffer === "function"
-  )
-}
-
 function parseDimension(raw: string | File | null): number | undefined {
   if (typeof raw !== "string") return undefined
   const n = Number(raw)
@@ -63,43 +51,31 @@ function parseDimension(raw: string | File | null): number | undefined {
 
 
 
+const ALLOWED_ATTACHMENT_UPLOAD_FIELDS = new Set([
+  "file",
+  "thumbnail",
+  "width",
+  "height",
+  "displayMode",
+])
+
 async function readUploadFile(
   req: Request,
 ): Promise<ParsedUpload | { ok: false; status: 400 | 413; error: string }> {
-  let formData: FormData
-  let rawBytes = 0
-  try {
-    const parsedBody = await readUploadFormDataWithMeta(req)
-    formData = parsedBody.formData
-    rawBytes = parsedBody.rawBytes
-  } catch (error) {
-    if (error instanceof ApiUploadTooLargeError) {
-      return { ok: false, status: 413, error: "upload request too large" }
-    }
-    log.warn("attachment_multipart_parse_failed", {
-      contentType: req.headers.get("content-type"),
-      contentLength: req.headers.get("content-length"),
-      cause: error instanceof Error ? error.message : String(error),
-    })
-    return {
-      ok: false,
-      status: 400,
-      error: "could not read uploaded file — try saving it locally and uploading again",
-    }
-  }
-  const fields = new Set<string>()
-  for (const key of formData.keys()) {
-    if (!["file", "thumbnail", "width", "height", "displayMode"].includes(key) || fields.has(key)) {
-      return { ok: false, status: 400, error: "unexpected or repeated upload field" }
-    }
-    fields.add(key)
-  }
-  const file = formData.get("file")
-  if (!isFileLike(file)) return { ok: false, status: 400, error: "no file provided" }
-  const thumbnailEntry = formData.get("thumbnail")
-  if (thumbnailEntry !== null && !isFileLike(thumbnailEntry)) {
-    return { ok: false, status: 400, error: "invalid thumbnail" }
-  }
+  const uploaded = await readMultipartFileUpload(req, {
+    allowedFields: ALLOWED_ATTACHMENT_UPLOAD_FIELDS,
+    parseErrorMessage: "could not read uploaded file — try saving it locally and uploading again",
+    onParseError: (error) => {
+      log.warn("attachment_multipart_parse_failed", {
+        contentType: req.headers.get("content-type"),
+        contentLength: req.headers.get("content-length"),
+        cause: error instanceof Error ? error.message : String(error),
+      })
+    },
+  })
+  if (!uploaded.ok) return uploaded
+
+  const { formData, file, thumbnail } = uploaded
   const rawDisplayMode = formData.get("displayMode")
   let displayMode: AttachmentDisplayMode | undefined
   if (rawDisplayMode !== null) {
@@ -108,13 +84,9 @@ async function readUploadFile(
     }
     displayMode = ATTACHMENT_DISPLAY_MODE_STICKER
   }
-  const payloadBytes = file.size + (isFileLike(thumbnailEntry) ? thumbnailEntry.size : 0)
-  if (rawBytes > payloadBytes + PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES) {
-    return { ok: false, status: 400, error: "multipart overhead too large" }
-  }
   return {
     file,
-    ...(isFileLike(thumbnailEntry) ? { thumbnail: thumbnailEntry } : {}),
+    ...(thumbnail ? { thumbnail } : {}),
     width: parseDimension(formData.get("width")),
     height: parseDimension(formData.get("height")),
     ...(displayMode ? { displayMode } : {}),
@@ -221,18 +193,9 @@ export async function handleAttachmentUpload(
     }
     const signature = new Uint8Array(await thumbnail.arrayBuffer())
     if (displayMode === ATTACHMENT_DISPLAY_MODE_STICKER) {
-      const thumbSniffed = sniffMemeThumbnailImage(signature)
-      if (!thumbSniffed) {
-        return {
-          ok: false,
-          status: 400,
-          error: "invalid thumbnail (allowed static jpeg, png, or webp)",
-        }
-      }
-      if (Math.max(thumbSniffed.width, thumbSniffed.height) > MAX_ATTACHMENT_THUMBNAIL_EDGE_PX) {
-        return { ok: false, status: 400, error: "thumbnail dimensions too large" }
-      }
-      thumbnailContentType = thumbSniffed.contentType
+      const validated = validateMemeThumbnailBytes(signature)
+      if (!validated.ok) return { ok: false, status: 400, error: validated.error }
+      thumbnailContentType = validated.contentType
     } else {
       if (thumbnail.type !== "image/jpeg") {
         return { ok: false, status: 400, error: "thumbnail must be image/jpeg" }

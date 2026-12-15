@@ -10,24 +10,6 @@ import { runBatchDynamic } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { findReferencedAttachmentMediaKeys } from "./reliability";
 
-export interface UserMemeWithAttachmentRow {
-  id: string;
-  ownerUserId: string;
-  attachmentId: string;
-  sourceHash: string;
-  tag: string;
-  lastUsedAt: number | null;
-  createdAt: number;
-  r2Key: string;
-  thumbnailR2Key: string | null;
-  filename: string;
-  contentType: string | null;
-  size: number | null;
-  width: number | null;
-  height: number | null;
-  displayMode: string | null;
-}
-
 const USER_MEME_WITH_ATTACHMENT_COLUMNS = {
   id: communityUserMeme.id,
   ownerUserId: communityUserMeme.ownerUserId,
@@ -46,29 +28,56 @@ const USER_MEME_WITH_ATTACHMENT_COLUMNS = {
   displayMode: communityAttachment.displayMode,
 } as const;
 
+function memeWithAttachmentQuery(db: Database) {
+  return db
+    .select(USER_MEME_WITH_ATTACHMENT_COLUMNS)
+    .from(communityUserMeme)
+    .innerJoin(communityAttachment, eq(communityAttachment.id, communityUserMeme.attachmentId));
+}
+
+function unreferencedAttachmentCondition(db: Database, attachmentId: string) {
+  return and(
+    eq(communityAttachment.id, attachmentId),
+    notExists(
+      db
+        .select({ one: sql<number>`1` })
+        .from(communityUserMeme)
+        .where(eq(communityUserMeme.attachmentId, communityAttachment.id)),
+    ),
+    notExists(
+      db
+        .select({ one: sql<number>`1` })
+        .from(communityMessageAttachment)
+        .where(eq(communityMessageAttachment.attachmentId, communityAttachment.id)),
+    ),
+    notExists(
+      db
+        .select({ one: sql<number>`1` })
+        .from(communityPage)
+        .where(eq(communityPage.archiveAttachmentId, communityAttachment.id)),
+    ),
+  );
+}
+
 export async function listUserMemes(
   db: Database,
   ownerUserId: string,
   limit = MAX_USER_MEMES,
-): Promise<UserMemeWithAttachmentRow[]> {
-  return db
-    .select(USER_MEME_WITH_ATTACHMENT_COLUMNS)
-    .from(communityUserMeme)
-    .innerJoin(communityAttachment, eq(communityAttachment.id, communityUserMeme.attachmentId))
+) {
+  return memeWithAttachmentQuery(db)
     .where(eq(communityUserMeme.ownerUserId, ownerUserId))
     .orderBy(desc(communityUserMeme.lastUsedAt), desc(communityUserMeme.createdAt))
     .limit(limit);
 }
+
+export type UserMemeWithAttachmentRow = Awaited<ReturnType<typeof listUserMemes>>[number];
 
 export async function getUserMemeById(
   db: Database,
   ownerUserId: string,
   memeId: string,
 ): Promise<UserMemeWithAttachmentRow | null> {
-  const [row] = await db
-    .select(USER_MEME_WITH_ATTACHMENT_COLUMNS)
-    .from(communityUserMeme)
-    .innerJoin(communityAttachment, eq(communityAttachment.id, communityUserMeme.attachmentId))
+  const [row] = await memeWithAttachmentQuery(db)
     .where(and(eq(communityUserMeme.id, memeId), eq(communityUserMeme.ownerUserId, ownerUserId)))
     .limit(1);
   return row ?? null;
@@ -79,10 +88,7 @@ export async function getUserMemeByOwnerAndHash(
   ownerUserId: string,
   sourceHash: string,
 ): Promise<UserMemeWithAttachmentRow | null> {
-  const [row] = await db
-    .select(USER_MEME_WITH_ATTACHMENT_COLUMNS)
-    .from(communityUserMeme)
-    .innerJoin(communityAttachment, eq(communityAttachment.id, communityUserMeme.attachmentId))
+  const [row] = await memeWithAttachmentQuery(db)
     .where(
       and(
         eq(communityUserMeme.ownerUserId, ownerUserId),
@@ -184,29 +190,7 @@ export async function createUserMemeWithAttachment(
 
   const cleanupProvisionalAttachment = db
     .delete(communityAttachment)
-    .where(
-      and(
-        eq(communityAttachment.id, attachmentId),
-        notExists(
-          db
-            .select({ one: sql<number>`1` })
-            .from(communityUserMeme)
-            .where(eq(communityUserMeme.attachmentId, communityAttachment.id)),
-        ),
-        notExists(
-          db
-            .select({ one: sql<number>`1` })
-            .from(communityMessageAttachment)
-            .where(eq(communityMessageAttachment.attachmentId, communityAttachment.id)),
-        ),
-        notExists(
-          db
-            .select({ one: sql<number>`1` })
-            .from(communityPage)
-            .where(eq(communityPage.archiveAttachmentId, communityAttachment.id)),
-        ),
-      ),
-    );
+    .where(unreferencedAttachmentCondition(db, attachmentId));
 
   const [insertedAttachments, insertedMemes] = (await runBatchDynamic(db, [
     insertAttachment,
@@ -214,13 +198,8 @@ export async function createUserMemeWithAttachment(
     cleanupProvisionalAttachment,
   ])) as [Array<{ id: string }>, Array<{ id: string }>, unknown];
 
-  if (insertedAttachments.length === 0) {
-    return { kind: "uploader_missing" };
-  }
-
-  if (insertedMemes.length === 0) {
-    return { kind: "conflict" };
-  }
+  if (insertedAttachments.length === 0) return { kind: "uploader_missing" };
+  if (insertedMemes.length === 0) return { kind: "conflict" };
 
   return {
     kind: "created",
@@ -270,66 +249,32 @@ export async function deleteUserMeme(
   ownerUserId: string,
   memeId: string,
 ): Promise<DeleteUserMemeResult> {
-  const deletedMemes = await db
+  const [removed] = await db
     .delete(communityUserMeme)
     .where(and(eq(communityUserMeme.id, memeId), eq(communityUserMeme.ownerUserId, ownerUserId)))
-    .returning({
-      id: communityUserMeme.id,
-      attachmentId: communityUserMeme.attachmentId,
-    });
-  const removed = deletedMemes[0];
-  if (!removed) {
-    return { deleted: false, attachmentId: null, orphanedR2Keys: [] };
-  }
+    .returning({ id: communityUserMeme.id, attachmentId: communityUserMeme.attachmentId });
+  if (!removed) return { deleted: false, attachmentId: null, orphanedR2Keys: [] };
 
-  const deletedAttachments = await db
+  const [deletedAttachment] = await db
     .delete(communityAttachment)
-    .where(
-      and(
-        eq(communityAttachment.id, removed.attachmentId),
-        notExists(
-          db
-            .select({ one: sql<number>`1` })
-            .from(communityMessageAttachment)
-            .where(eq(communityMessageAttachment.attachmentId, communityAttachment.id)),
-        ),
-        notExists(
-          db
-            .select({ one: sql<number>`1` })
-            .from(communityPage)
-            .where(eq(communityPage.archiveAttachmentId, communityAttachment.id)),
-        ),
-        notExists(
-          db
-            .select({ one: sql<number>`1` })
-            .from(communityUserMeme)
-            .where(eq(communityUserMeme.attachmentId, communityAttachment.id)),
-        ),
-      ),
-    )
+    .where(unreferencedAttachmentCondition(db, removed.attachmentId))
     .returning({
       r2Key: communityAttachment.r2Key,
       thumbnailR2Key: communityAttachment.thumbnailR2Key,
     });
 
   let orphanedR2Keys: string[] = [];
-  const deletedAttachment = deletedAttachments[0];
   if (deletedAttachment) {
-    const candidateKeys = [
-      deletedAttachment.r2Key,
-      ...(deletedAttachment.thumbnailR2Key ? [deletedAttachment.thumbnailR2Key] : []),
-    ].filter((key) => key.length > 0);
+    const candidateKeys = [deletedAttachment.r2Key, deletedAttachment.thumbnailR2Key].filter(
+      (key): key is string => Boolean(key),
+    );
     if (candidateKeys.length > 0) {
       const stillReferenced = await findReferencedAttachmentMediaKeys(db, candidateKeys);
       orphanedR2Keys = candidateKeys.filter((key) => !stillReferenced.has(key));
     }
   }
 
-  return {
-    deleted: true,
-    attachmentId: removed.attachmentId,
-    orphanedR2Keys,
-  };
+  return { deleted: true, attachmentId: removed.attachmentId, orphanedR2Keys };
 }
 
 export async function touchUserMemesLastUsed(
