@@ -590,6 +590,51 @@ export function extendedSeekRisks(
       }
     }
 
+    if (!loop.exactEquality && loop.source.type === 'index' && loop.boundCols > 0) {
+      const rangeColIdx = loop.boundCols - 1
+      const rangeCol = indexColumns[rangeColIdx]
+      if (rangeCol?.name) {
+        const stepAddr = bytecode[loop.stepOffset].addr
+        const rangeColRegs = new Set()
+        let redundantRangeFilter = false
+        for (let i = loop.offset + 1; i < loop.stepOffset; i++) {
+          if (insideNestedSubroutine(i, loop.offset, loop.stepOffset, ranges)) continue
+          const op = bytecode[i]
+          if (op.opcode === 'Column') {
+            const isRangeIndexCol = op.p1 === loop.cursor && op.p2 === rangeColIdx
+            const isRangeTableCol = loop.companionTableCursor !== undefined && op.p1 === loop.companionTableCursor && rangeCol.cid >= 0 && op.p2 === rangeCol.cid
+            if (isRangeIndexCol || isRangeTableCol) rangeColRegs.add(op.p3)
+            else rangeColRegs.delete(op.p3)
+            continue
+          }
+          if (['Copy', 'SCopy', 'Move', 'Affinity', 'RealAffinity', 'Cast', 'MustBeInt', 'Null', 'Variable', 'Integer', 'Int64', 'Real', 'String8', 'String', 'Blob'].includes(op.opcode)) {
+            propagateRegisterTaint(op, rangeColRegs)
+            continue
+          }
+          if (['Function', 'PureFunc', 'VColumn', 'Rowid', 'IdxRowid', 'Add', 'Subtract', 'Multiply', 'Divide', 'Remainder', 'Concat'].includes(op.opcode)) {
+            const target = ['Rowid', 'IdxRowid'].includes(op.opcode) ? op.p2 : op.p3
+            rangeColRegs.delete(target)
+            continue
+          }
+          if (['Lt', 'Le', 'Gt', 'Ge'].includes(op.opcode) && op.p2 === stepAddr && (rangeColRegs.has(op.p1) || rangeColRegs.has(op.p3))) {
+            redundantRangeFilter = true
+            break
+          }
+        }
+        if (redundantRangeFilter && !recordBound(loop.source, boundedIndexWork(bytecode, loop.source.rootpage, params, seek), location)) {
+          pushRisk(`dup-range:${loop.offset}`, {
+            table: loop.source.tbl_name,
+            index: loop.source.name,
+            columns: prefixCols,
+            unboundedColumn: rangeCol.name,
+            ...location,
+            detail: `${loop.opcode} on index ${loop.source.name} at bytecode address ${loop.addr}, cursor ${loop.cursor}`,
+            reason: `index range seek on ${rangeCol.name} applies a redundant post-seek range filter on ${rangeCol.name} (for example, duplicate same-direction bounds such as col > ? AND col > ?); collapse the bounds so SQLite seeks directly to the tightest bound`,
+          })
+        }
+      }
+    }
+
     if (loop.opcode === 'SeekGE' && loop.stopOp && Number(loop.stopOp.p4) > loop.boundCols && nextCol?.name && orderedStreamColumn(nextCol.name)) {
       if (!earlyExit && !streamLimited && !recordBound(loop.source, boundedIndexWork(bytecode, loop.source.rootpage, params, seek), location)) {
         pushRisk(`upper:${loop.offset}`, {

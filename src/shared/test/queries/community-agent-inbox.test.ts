@@ -1056,9 +1056,12 @@ describe("listMessagesBySeq", () => {
       const cases = [
         { opts: { limit: 2 }, expected: [7, 9], hasMore: true },
         { opts: { after: 3, limit: 2 }, expected: [5, 7], hasMore: true },
+        { opts: { after: 0, limit: 2 }, expected: [1, 3], hasMore: true },
+        { opts: { after: -1, limit: 2 }, expected: [1, 3], hasMore: true },
         { opts: { before: 9, limit: 2 }, expected: [5, 7], hasMore: true },
         { opts: { around: 5, limit: 3 }, expected: [3, 5, 7], hasMore: true },
         { opts: { around: 0, limit: 10 }, expected: [1, 3, 5, 7, 9], hasMore: false },
+        { opts: { around: -1, limit: 10 }, expected: [1, 3, 5, 7, 9], hasMore: false },
       ];
       for (const { opts, expected, hasMore } of cases) {
         const page = await agentInbox.listMessagesBySeq(db, scope, opts);

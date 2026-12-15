@@ -336,3 +336,42 @@ test('historical regression (Batch 2): detects OFFSET, post-seek PK, Cartesian j
     [],
   )
 })
+
+test('historical regression: detects duplicate same-direction seq range predicates in listMessagesBySeq, passes collapsed bound', t => {
+  const db = openAlookDb(t)
+
+  const preFixAfter = `
+    SELECT id, author_id, content, created_at, channel_id, seq, reply_to_id, type, embeds
+    FROM community_message
+    WHERE ((channel_id = ? AND deleted_at IS NULL) AND seq > ? AND seq > ?)
+    ORDER BY seq ASC
+    LIMIT ?
+  `
+  const badRes = analyzeQuery(db, preFixAfter, ['c1', 0, 49950, 51])
+  assert.equal(badRes.error, undefined)
+  assert.equal(
+    badRes.unscopedSearches.some(r => r.table === 'community_message' && r.index === 'idx_message_channel_seq' && r.unboundedColumn === 'seq' && /redundant post-seek range filter/.test(r.reason)),
+    true,
+  )
+
+  const fixedAfter = `
+    SELECT id, author_id, content, created_at, channel_id, seq, reply_to_id, type, embeds
+    FROM community_message
+    WHERE ((channel_id = ? AND deleted_at IS NULL) AND seq > ?)
+    ORDER BY seq ASC
+    LIMIT ?
+  `
+  const goodRes = analyzeQuery(db, fixedAfter, ['c1', 49950, 51])
+  assert.equal(goodRes.error, undefined)
+  assert.deepEqual(goodRes.scans, [])
+  assert.deepEqual(goodRes.unscopedSearches, [])
+
+  const boundedBefore = `
+    SELECT id, author_id, content, created_at, channel_id, seq, reply_to_id, type, embeds
+    FROM community_message
+    WHERE ((channel_id = ? AND deleted_at IS NULL) AND seq > ? AND seq < ?)
+    ORDER BY seq DESC
+    LIMIT ?
+  `
+  assert.deepEqual(analyzeQuery(db, boundedBefore, ['c1', 0, 49950, 51]).unscopedSearches, [])
+})
