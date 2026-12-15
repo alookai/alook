@@ -79,7 +79,7 @@ export function InboxEmptyCard({
           </div>
         </div>
       </div>
-      <div className={cn("pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5", styles.deckDotsRow)} />
+      <div className={cn("pointer-events-none flex min-h-7 shrink-0 items-center justify-center gap-2 pt-1.5 pb-0.5", styles.deckDotsRow)} />
     </div>
   )
 }
@@ -138,7 +138,7 @@ export function AttentionLoadError({
           </div>
         </div>
       </div>
-      <div className={cn("pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5", styles.deckDotsRow)} />
+      <div className={cn("pointer-events-none flex min-h-7 shrink-0 items-center justify-center gap-2 pt-1.5 pb-0.5", styles.deckDotsRow)} />
     </div>
   )
 }
@@ -181,19 +181,17 @@ function InboxPinnedSkeleton() {
                 >
                   <Skeleton className="size-9 shrink-0 rounded-full" />
                   <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <Skeleton className={cn("h-3.5 rounded", index === 0 ? "w-28" : index === 1 ? "w-24" : "w-20")} />
-                      <Skeleton className="h-2.5 w-7 rounded opacity-65" />
-                    </div>
+                    <Skeleton className={cn("h-3.5 rounded", index === 0 ? "w-28" : index === 1 ? "w-24" : "w-20")} />
                     <Skeleton className={cn("h-3 rounded opacity-70", index === 0 ? "w-3/4" : index === 1 ? "w-3/5" : "w-1/2")} />
                   </div>
+                  <Skeleton className="h-2.5 w-7 shrink-0 rounded opacity-65" />
                 </div>
               ))}
             </div>
           </div>
         </div>
       </div>
-      <div className={cn("pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5", styles.deckDotsRow)} />
+      <div className={cn("pointer-events-none flex min-h-7 shrink-0 items-center justify-center gap-2 pt-1.5 pb-0.5", styles.deckDotsRow)} />
     </div>
   )
 }
@@ -284,7 +282,7 @@ export function InboxPinnedTab({
                           <div
                             key={item.channelId}
                             data-testid={tid.inboxPinnedRow(item.channelId)}
-                            className="group/pinned-row relative flex items-center gap-1 rounded-2xl px-2 py-2 transition-colors duration-150 hover:bg-foreground/5 focus-within:bg-foreground/5 dark:hover:bg-white/6 dark:focus-within:bg-white/6"
+                            className="group/pinned-row relative flex items-center gap-2 rounded-2xl px-2 py-2 transition-colors duration-150 hover:bg-foreground/5 focus-within:bg-foreground/5 dark:hover:bg-white/6 dark:focus-within:bg-white/6"
                           >
                             <button
                               type="button"
@@ -304,7 +302,7 @@ export function InboxPinnedTab({
                                   />
                                 )}
                               </span>
-                              <div className={cn(styles.pinnedRowBody, "min-w-0 flex-1 sm:group-hover/pinned-row:pr-9 sm:group-focus-within/pinned-row:pr-9")}>
+                              <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5">
                                   <span
                                     className={cn(
@@ -338,11 +336,6 @@ export function InboxPinnedTab({
                                       />
                                     )
                                   )}
-                                  {timeLabel && (
-                                    <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground/75 transition-opacity duration-150 sm:group-hover/pinned-row:opacity-0 sm:group-focus-within/pinned-row:opacity-0">
-                                      {timeLabel}
-                                    </span>
-                                  )}
                                 </div>
                                 <p
                                   className={cn(
@@ -353,6 +346,18 @@ export function InboxPinnedTab({
                                   {previewText}
                                 </p>
                               </div>
+                              {(timeLabel || onUnpinDm) && (
+                                <span
+                                  data-slot={timeLabel ? "inbox-pinned-time" : undefined}
+                                  className={cn(
+                                    "shrink-0 text-right text-xs leading-tight tabular-nums text-muted-foreground/75 transition-opacity duration-150",
+                                    !timeLabel && "hidden sm:block sm:w-8",
+                                    timeLabel && onUnpinDm && "sm:min-w-8 sm:group-hover/pinned-row:opacity-0 sm:group-focus-within/pinned-row:opacity-0",
+                                  )}
+                                >
+                                  {timeLabel}
+                                </span>
+                              )}
                             </button>
                             {onUnpinDm && (
                               <IconButton
@@ -380,7 +385,7 @@ export function InboxPinnedTab({
               </div>
             </div>
           </div>
-          <div className={cn("pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5", styles.deckDotsRow)} />
+          <div className={cn("pointer-events-none flex min-h-7 shrink-0 items-center justify-center gap-2 pt-1.5 pb-0.5", styles.deckDotsRow)} />
         </div>
       )}
     </div>

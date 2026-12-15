@@ -23,6 +23,10 @@ import type { FileAttachment, RenderMsg } from "@/lib/community/models/message"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import type { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo"
+import { ProviderLogo } from "@/components/brand/provider-logo"
+import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
+import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
+import { formatWorkTurnCopyText } from "@/lib/community/work/work-turn-presentation"
 
 function shareFileKindMeta(attachment: FileAttachment): {
   label: string
@@ -95,7 +99,12 @@ export const ShareCard = memo(function ShareCard({
                       msg.replyTo.authorId,
                     )
                   : null
-                const visibleContent = msg.content ?? ""
+                const visibleContent = msg.workTurn
+                  ? (formatWorkTurnCopyText(msg.workTurn.blocks, msg.content) || formatWorkTurnFallbackText(msg.workTurn))
+                  : (msg.content ?? "")
+                const workTurnMeta = msg.workTurn
+                  ? formatWorkTurnMetadata(msg.workTurn.model, msg.workTurn.effort)
+                  : null
                 const inlineHtmlPreviews = visibleContent && msg.attachments?.length
                   ? selectHtmlPreviews(visibleContent, msg.attachments)
                   : new Map<string, FileAttachment>()
@@ -145,22 +154,33 @@ export const ShareCard = memo(function ShareCard({
                     <div className="flex min-w-0 gap-3">
                       {isGrouped
                         ? <div className="w-10 shrink-0" aria-hidden />
-                        : (
-                          <div data-share-identity-id={msg.authorId} className="size-10 shrink-0">
-                            <Avatar
-                              label={author?.name ?? msg.authorName ?? "Deleted user"}
-                              src={author?.avatar}
-                              seed={msg.authorId}
-                              size={40}
-                            />
-                          </div>
+                        : msg.workTurn
+                          ? (
+                            <div
+                              data-slot="work-turn-avatar"
+                              className="grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground"
+                            >
+                              <ProviderLogo provider={msg.workTurn.runtime} className="size-5" />
+                            </div>
+                          )
+                          : (
+                            <div data-share-identity-id={msg.authorId} className="size-10 shrink-0">
+                              <Avatar
+                                label={author?.name ?? msg.authorName ?? "Deleted user"}
+                                src={author?.avatar}
+                                seed={msg.authorId}
+                                size={40}
+                              />
+                            </div>
                           )}
                       <div data-share-content-column="" className="min-w-0 flex-1">
                         {!isGrouped && (
                           <MessageAuthorLine
                             className="mb-0.5"
-                            authorName={author?.name ?? msg.authorName ?? ""}
+                            authorName={msg.workTurn ? compactRuntimeLabel(msg.workTurn.runtime) : (author?.name ?? msg.authorName ?? "")}
                             color={msg.color ?? "var(--foreground)"}
+                            metadata={workTurnMeta?.label}
+                            metadataTitle={workTurnMeta?.title}
                             timestamp={formatMessageTime(msg.createdAt)}
                             timestampProps={{ dateTime: msg.createdAt, "data-share-timestamp": true }}
                           />

@@ -19,6 +19,7 @@ import { useInitialWeekScroll, useScheduleClockMinute } from "@/hooks/community/
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
+import { ScheduleLedgerEventBody } from "./schedule-agenda-view"
 import {
   addLocalDays,
   CASCADE_STEP_PX,
@@ -49,10 +50,7 @@ import {
 import { ScheduleAgendaInlineSkeleton, ScheduleWeekInlineSkeleton } from "./schedule-skeleton"
 import {
   ScheduleBotDot,
-  ScheduleRecurrenceBadge,
   ScheduleRunStatusBadge,
-  ScheduleSourceRefPill,
-  ScheduleSourceStatusBadge,
 } from "./schedule-status"
 import type { ScheduleOccurrenceItem } from "./schedule-types"
 import styles from "./schedule.module.css"
@@ -260,7 +258,6 @@ function MobileDayPane({
         const { event } = occurrence
         const runStatus = occurrence.runStatus ?? event.lastExecution?.status ?? null
         const degraded = !event.sourceMessage.accessible || runStatus === "blocked_access"
-        const ack = resolveOccurrenceAck(occurrence)
         return (
           <div
             key={occurrence.occurrenceKey}
@@ -281,43 +278,7 @@ function MobileDayPane({
               interactive && selectedOccurrenceKey === occurrence.occurrenceKey && "bg-muted/60",
             )}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2 font-mono text-xs font-medium tabular-nums text-muted-foreground">
-                <ScheduleBotDot actorId={event.creator.id} />
-                <span>{formatOccurrenceTime(occurrence)}</span>
-              </span>
-              <div className="flex flex-wrap items-center justify-end gap-1.5">
-                <ScheduleRecurrenceBadge recurrence={event.recurrence} compact />
-                <ScheduleSourceStatusBadge source={event.sourceMessage} runStatus={runStatus} compact />
-                <ScheduleRunStatusBadge status={runStatus} />
-              </div>
-            </div>
-            <div className="flex min-w-0 flex-col gap-1">
-              <div className="text-sm leading-snug font-medium text-foreground">{event.title}</div>
-              {event.description ? (
-                <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                  {event.description}
-                </p>
-              ) : null}
-            </div>
-            {ack.ackResult ? (
-              <div
-                data-schedule-ack-result="preview"
-                className="flex items-start gap-1.5 rounded-md border border-border/55 bg-muted/45 px-2.5 py-1.5 text-xs leading-relaxed text-foreground/85 dark:bg-white/5"
-              >
-                <Check className="mt-0.5 size-3.5 shrink-0 text-approval-pass" aria-hidden />
-                <p className="min-w-0 flex-1 line-clamp-2 whitespace-pre-wrap wrap-break-word">
-                  {ack.ackResult}
-                </p>
-              </div>
-            ) : null}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="flex min-w-0 items-center gap-2">
-                <ScheduleActorAvatar actor={event.creator} size={18} />
-                <span className="truncate font-medium text-foreground/85">{event.creator.name}</span>
-              </span>
-              <ScheduleSourceRefPill source={event.sourceMessage} />
-            </div>
+            <ScheduleLedgerEventBody occurrence={occurrence} compactBadges />
           </div>
         )
       })}

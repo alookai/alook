@@ -773,4 +773,19 @@ describe("Inbox Unreads live reply stability", () => {
       /^:where\(\.deckViewport\[data-deck-phase="idle"\]:not\(\[data-deck-entering="true"\]\)\)\s+\.deckSlot/m,
     )
   })
+
+  it("keeps the dot indicator pill visible when only one unread card is present", () => {
+    const view = render(
+      <InboxUnreadCardDeck
+        items={[{ id: "single-1", label: "Single unread card" }]}
+        activeIndex={0}
+        onActiveIndexChange={vi.fn()}
+        getKey={(item) => item.id}
+        renderCard={(item) => <article>{item.label}</article>}
+      />,
+    )
+    const dots = view.getByTestId(tid.inboxDeckDots)
+    expect(dots).toHaveAttribute("aria-label", "Unread card 1 of 1")
+    expect(dots.querySelectorAll("button")).toHaveLength(1)
+  })
 })

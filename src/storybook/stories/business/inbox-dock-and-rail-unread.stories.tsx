@@ -1,13 +1,8 @@
 import { useMemo, useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { fn } from "storybook/test"
+import { expect, fn, waitFor } from "storybook/test"
 import { http, HttpResponse } from "msw"
-import {
-  buildDecisionCardEmbed,
-  DecisionCardInputSchema,
-  type WorkProjectSummary,
-  type WorkThreadSummary,
-} from "@alook/shared"
+import type { WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { fixtureMachine } from "../../preview/machine-fixture"
 import { readHandlers } from "../../preview/read-handlers"
@@ -20,6 +15,9 @@ import { ForumPostItem } from "@/components/community/channels/forum/forum-post-
 import { ForumPostListItem } from "@/components/community/channels/forum/forum-post-list"
 import { COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT } from "@/components/community/shell/shell-frame-geometry"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
+import type { UserBarExtensionKind } from "@/components/community/shell/user-bar/user-bar-extension-state"
+import { ProfileCard } from "@/components/community/social/profile-card"
+import { tid } from "@/lib/community/testids"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { WorkThreadsSidebar } from "@/components/community/work/work-threads-sidebar"
@@ -28,368 +26,20 @@ import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { MessageHeader } from "@/components/community/channels/message-header"
 import { Avatar } from "@/components/community/community-avatar"
 import { DEMO_CHANNELS, DEMO_DMS, DEMO_PROFILES, DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
-import type { InboxPinnedDm, InboxTodo, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
-import type { ForumThread, RenderMsg } from "@/lib/community/models/message"
+import type { InboxPinnedDm } from "@/lib/community/models/inbox"
 import { cn } from "@/lib/utils"
 import type { Breakpoint } from "@/hooks/use-mobile"
-
-function createSampleTodos(): InboxTodo[] {
-  const card = buildDecisionCardEmbed(
-    DecisionCardInputSchema.parse({
-      summary: "Confirm Inbox dock & Server Rail DM badge polish",
-      questions: [
-        {
-          id: "placement",
-          header: "Placement",
-          question: "Should Inbox live as a calm dedicated bar right above UserBar?",
-          options: [
-            { id: "above-user-bar", label: "Calm bar above UserBar", description: "Always visible, zero top-layout disruption, upward deck continuity", recommended: true },
-            { id: "inside-user-bar", label: "Compact UserBar icon", description: "Keep tucked next to Settings" },
-          ],
-        },
-      ],
-    }),
-    [{ userId: "demo-viewer", handle: "maya#1001" }],
-  )
-  return [
-    {
-      id: "question:todo-inbox-1",
-      messageId: "todo-inbox-1",
-      channelId: "ch-design-review",
-      serverId: "demo-studio",
-      server: "Alook",
-      channel: "design-review",
-      parentChannelId: null,
-      createdAt: "2026-12-14T09:10:00.000Z",
-      m: {
-        id: "todo-inbox-1",
-        type: "question",
-        seq: 42,
-        authorId: "demo-aria",
-        authorName: "Aria",
-        createdAt: "2026-12-14T09:10:00.000Z",
-        content: "Confirm Inbox dock & Server Rail DM badge polish",
-        decisionCard: card,
-      },
-    },
-  ]
-}
-
-const SAMPLE_UNREADS: UnreadServer[] = [
-  {
-    serverId: "demo-studio",
-    serverName: "Alook",
-    channels: [
-      {
-        channelId: "ch-design-review",
-        channelName: "design-review",
-        type: "text",
-        lastMessageAt: "2026-12-14T09:12:00.000Z",
-        lastUnreadSeq: 43,
-        unreadCount: 3,
-        mentionCount: 1,
-        hasDirectUnread: true,
-        children: [],
-      },
-      {
-        channelId: "ch-release-notes",
-        channelName: "release-notes",
-        type: "text",
-        lastMessageAt: "2026-12-14T09:04:00.000Z",
-        lastUnreadSeq: 18,
-        unreadCount: 2,
-        mentionCount: 0,
-        hasDirectUnread: true,
-        children: [],
-      },
-    ],
-  },
-]
-
-const SAMPLE_FORUM_UNREADS: UnreadServer[] = [
-  {
-    serverId: "demo-studio",
-    serverName: "Alook",
-    channels: [
-      {
-        channelId: "ch-fixes",
-        channelName: "fixes",
-        type: "forum",
-        lastMessageAt: "2026-12-14T09:14:00.000Z",
-        lastUnreadSeq: 652,
-        unreadCount: 3,
-        mentionCount: 0,
-        hasDirectUnread: true,
-        children: [],
-        forumOpeners: [
-          {
-            channelId: "post-active-652",
-            channelName: "Improve keyboard navigation in stacked Inbox deck",
-            type: "thread",
-            lastMessageAt: "2026-12-14T09:14:00.000Z",
-            mentionCount: 0,
-            parentChannelId: "ch-fixes",
-            openerMessageId: "op-652",
-            openerSeq: 652,
-            openerUnread: true,
-          },
-          {
-            channelId: "post-archived-651",
-            channelName: "Weekly release room recap",
-            type: "thread",
-            lastMessageAt: "2026-12-14T08:42:00.000Z",
-            mentionCount: 0,
-            parentChannelId: "ch-fixes",
-            openerMessageId: "op-651",
-            openerSeq: 651,
-            openerUnread: true,
-          },
-          {
-            channelId: "post-archived-649",
-            channelName: "Audit archived forum post hydration and focus geometry on narrow mobile screens",
-            type: "thread",
-            lastMessageAt: "2026-12-14T07:15:00.000Z",
-            mentionCount: 0,
-            parentChannelId: "ch-fixes",
-            openerMessageId: "op-649",
-            openerSeq: 649,
-            openerUnread: true,
-          },
-        ],
-      },
-      {
-        channelId: "ch-design-review",
-        channelName: "design-review",
-        type: "text",
-        lastMessageAt: "2026-12-14T09:04:00.000Z",
-        lastUnreadSeq: 43,
-        unreadCount: 1,
-        mentionCount: 0,
-        hasDirectUnread: true,
-        children: [],
-      },
-    ],
-  },
-]
-
-const SAMPLE_INBOX_FORUM_POSTS: ForumThread[] = (() => {
-  const profiles = [...DEMO_PROFILES.values()]
-  const authorA = profiles[0]
-  const authorB = profiles[1] ?? authorA
-  const authorC = profiles[2] ?? authorA
-  const toParticipant = (profile: typeof authorA) => ({
-    id: profile?.id ?? "demo-aria",
-    name: profile?.name ?? "Aria",
-    avatar: profile?.avatar ?? "A",
-    avatarVersion: 0,
-  })
-  const now = Date.now()
-  return [
-    {
-      id: "post-active-652",
-      name: "Improve keyboard navigation in stacked Inbox deck",
-      authorId: authorA?.id ?? "demo-gus",
-      authorAvatar: authorA?.avatar ?? "G",
-      authorAvatarVersion: 0,
-      openerMessageId: "op-652",
-      parentSeq: 652,
-      archived: false,
-      tags: ["inbox", "ui"],
-      preview: "Keep card focus and swipe velocity consistent across desktop and narrow mobile panes.",
-      parent: { authorId: authorA?.id, authorName: authorA?.name ?? "Gus", text: "Keep card focus and swipe velocity consistent across desktop and narrow mobile panes." },
-      lastMessageAt: new Date(now - 5 * 60_000).toISOString(),
-      messageCount: 5,
-      participants: [authorA, authorB, authorC].filter(Boolean).map(toParticipant),
-      participantCount: 3,
-    },
-    {
-      id: "post-archived-651",
-      name: "Weekly release room recap",
-      authorId: authorB?.id ?? "demo-shelly",
-      authorAvatar: authorB?.avatar ?? "S",
-      authorAvatarVersion: 0,
-      openerMessageId: "op-651",
-      parentSeq: 651,
-      archived: true,
-      tags: ["release", "archived"],
-      preview: "Shipped the unified Inbox dock and frameless dialogs across desktop and mobile.",
-      parent: { authorId: authorB?.id, authorName: authorB?.name ?? "Shelly", text: "Shipped the unified Inbox dock and frameless dialogs across desktop and mobile." },
-      lastMessageAt: new Date(now - 42 * 60_000).toISOString(),
-      messageCount: 4,
-      participants: [authorB, authorC].filter(Boolean).map(toParticipant),
-      participantCount: 2,
-    },
-    {
-      id: "post-archived-649",
-      name: "Audit archived forum post hydration and focus geometry on narrow mobile screens",
-      authorId: authorC?.id ?? "demo-alli",
-      authorAvatar: authorC?.avatar ?? "A",
-      authorAvatarVersion: 0,
-      openerMessageId: "op-649",
-      parentSeq: 649,
-      archived: true,
-      tags: ["bug", "mobile", "archived"],
-      preview: "Verified live entry proof and zero sidebar leakage when archived posts stay unread.",
-      parent: { authorId: authorC?.id, authorName: authorC?.name ?? "Alli", text: "Verified live entry proof and zero sidebar leakage when archived posts stay unread." },
-      lastMessageAt: new Date(now - 3 * 3600_000).toISOString(),
-      messageCount: 7,
-      participants: profiles.slice(0, 4).map(toParticipant),
-      participantCount: 4,
-    },
-  ]
-})()
-
-const SAMPLE_UNREAD_DMS: UnreadDm[] = [
-  {
-    channelId: "dm-aria",
-    otherUserId: "demo-aria",
-    otherUserName: "Aria",
-    otherUserDiscriminator: "1024",
-    otherUserAvatar: "avatar:beam:Aria",
-    otherUserAvatarVersion: 0,
-    unreadCount: 3,
-    lastUnreadSeq: 12,
-    lastMessageAt: "2026-12-14T09:14:00.000Z",
-  },
-  {
-    channelId: "dm-liam",
-    otherUserId: "demo-liam",
-    otherUserName: "Liam",
-    otherUserDiscriminator: "2048",
-    otherUserAvatar: "avatar:beam:Liam",
-    otherUserAvatarVersion: 0,
-    unreadCount: 2,
-    lastUnreadSeq: 8,
-    lastMessageAt: "2026-12-14T09:08:00.000Z",
-  },
-]
-
-const SAMPLE_INBOX_MESSAGES: Record<string, RenderMsg[]> = {
-  "dm-aria": [
-    {
-      id: "msg-dm-1",
-      type: "chat",
-      seq: 11,
-      authorId: "demo-aria",
-      authorName: "Aria",
-      createdAt: "2026-12-14T09:12:00.000Z",
-      content: "Server Rail Home DM badge is wired directly to attentionScopes with 99+ cap.",
-      grouped: false,
-    },
-    {
-      id: "msg-dm-2",
-      type: "chat",
-      seq: 12,
-      authorId: "demo-aria",
-      authorName: "Aria",
-      createdAt: "2026-12-14T09:14:00.000Z",
-      content: "Ready for full-surface desktop and mobile review whenever you are.",
-      grouped: true,
-    },
-  ],
-  "ch-design-review": [
-    {
-      id: "msg-ch-1",
-      type: "chat",
-      seq: 43,
-      authorId: "demo-noah",
-      authorName: "Noah",
-      createdAt: "2026-12-14T09:12:00.000Z",
-      content: "Unified bottom-left Inbox dock keeps top headers aligned across every workspace.",
-      grouped: false,
-    },
-  ],
-}
-
-const SAMPLE_MAIN_MESSAGES = [
-  {
-    id: "m1",
-    authorId: "demo-aria",
-    authorName: "Aria",
-    avatar: "avatar:beam:Aria",
-    time: "09:10",
-    body: "DM unreads now show a crisp numeric count badge right on the Home icon in Server Rail — matching servers 1:1.",
-  },
-  {
-    id: "m2",
-    authorId: "demo-noah",
-    authorName: "Noah",
-    avatar: "avatar:beam:Noah",
-    time: "09:12",
-    body: "And placing a calm matte Inbox bar directly above UserBar separates triage from Settings without disrupting the top headers.",
-  },
-  {
-    id: "m3",
-    authorId: "demo-liam",
-    authorName: "Liam",
-    avatar: "avatar:beam:Liam",
-    time: "09:14",
-    body: "Press ⌘I anywhere outside an editor to open the fanned triage deck without losing your active thread.",
-  },
-]
-
-function createSamplePinnedDms(): InboxPinnedDm[] {
-  const now = Date.now()
-  return [
-    {
-      channelId: "dm-aria",
-      kind: "dm",
-      name: "Aria",
-      userId: "demo-aria",
-      discriminator: "1024",
-      avatar: "avatar:beam:Aria",
-      presence: "online",
-      preview: "Pinned tab now lives right inside Inbox with previews and timestamps.",
-      activityAt: new Date(now - 2 * 60_000).toISOString(),
-      pinnedAt: new Date(now - 60 * 60_000).toISOString(),
-      unread: true,
-      unreadCount: 3,
-    },
-    {
-      channelId: "dm-liam",
-      kind: "dm",
-      name: "Liam",
-      userId: "demo-liam",
-      discriminator: "2048",
-      avatar: "avatar:beam:Liam",
-      presence: "online",
-      preview: "Zero vertical line peeking through between Inbox and UserBar now.",
-      activityAt: new Date(now - 18 * 60_000).toISOString(),
-      pinnedAt: new Date(now - 2 * 60 * 60_000).toISOString(),
-      unread: true,
-    },
-    {
-      channelId: "dm-group-design",
-      kind: "group_dm",
-      name: "Design Craft Crew",
-      userId: "",
-      avatar: "",
-      memberCount: 4,
-      memberPreviews: [
-        { id: "demo-aria", name: "Aria", avatar: "avatar:beam:Aria", avatarVersion: 0 },
-        { id: "demo-noah", name: "Noah", avatar: "avatar:beam:Noah", avatarVersion: 0 },
-        { id: "demo-liam", name: "Liam", avatar: "avatar:beam:Liam", avatarVersion: 0 },
-      ],
-      preview: "Noah: Keeping the dock strictly 2-tier saves 64px on mobile.",
-      activityAt: new Date(now - 2 * 60 * 60_000).toISOString(),
-      pinnedAt: new Date(now - 5 * 60 * 60_000).toISOString(),
-      unread: false,
-    },
-    {
-      channelId: "dm-devin",
-      kind: "dm",
-      name: "Devin",
-      userId: "demo-devin",
-      discriminator: "4412",
-      avatar: "avatar:beam:Devin",
-      presence: "offline",
-      preview: "Pushed the ServerRail unread projection contract test.",
-      activityAt: new Date(now - 26 * 60 * 60_000).toISOString(),
-      pinnedAt: new Date(now - 24 * 60 * 60_000).toISOString(),
-      unread: false,
-    },
-  ]
-}
+import {
+  createSamplePinnedDms,
+  createSampleTodos,
+  SAMPLE_FORUM_UNREADS,
+  SAMPLE_INBOX_FORUM_POSTS,
+  SAMPLE_INBOX_MESSAGES,
+  SAMPLE_MAIN_MESSAGES,
+  SAMPLE_UNREAD_DMS,
+  SAMPLE_UNREADS,
+  SAMPLE_UPDATE_STATE,
+} from "./inbox-dock-and-rail-unread.fixtures"
 
 function ShellPreview({
   mode,
@@ -400,6 +50,8 @@ function ShellPreview({
   inboxUnreadCount = 4,
   inboxTodoCount = 1,
   initialInboxOpen = false,
+  initialExtension,
+  showUpdateBadge = false,
   initialInboxTab = "unreads",
   inboxScenario = "default",
 }: {
@@ -411,10 +63,16 @@ function ShellPreview({
   inboxUnreadCount?: number
   inboxTodoCount?: number
   initialInboxOpen?: boolean
+  initialExtension?: UserBarExtensionKind
+  showUpdateBadge?: boolean
   initialInboxTab?: InboxTab
-  inboxScenario?: "default" | "forum-archived"
+  inboxScenario?: "default" | "forum-archived" | "single-unread"
 }) {
-  const [inboxOpen, setInboxOpen] = useState(initialInboxOpen)
+  const [activeExtension, setActiveExtension] = useState<UserBarExtensionKind>(
+    initialExtension ?? (initialInboxOpen ? "inbox" : "none"),
+  )
+  const inboxOpen = activeExtension === "inbox"
+  const setInboxOpen = (open: boolean) => setActiveExtension(open ? "inbox" : "none")
   const [activeTab, setActiveTab] = useState<InboxTab>(initialInboxTab)
   const [pinnedDms, setPinnedDms] = useState<InboxPinnedDm[]>(() => createSamplePinnedDms())
   const [activeChannel, setActiveChannel] = useState("demo-general")
@@ -462,9 +120,17 @@ function ShellPreview({
       onUnpinDm={(channelId) => {
         setPinnedDms((current) => current.filter((item) => item.channelId !== channelId))
       }}
-      todos={inboxScenario === "forum-archived" ? [] : todos}
-      unreads={inboxUnreadCount > 0 ? (inboxScenario === "forum-archived" ? SAMPLE_FORUM_UNREADS : SAMPLE_UNREADS) : []}
-      unreadDms={inboxUnreadCount > 0 && inboxScenario !== "forum-archived" ? SAMPLE_UNREAD_DMS : []}
+      todos={inboxScenario === "default" ? todos : []}
+      unreads={
+        inboxUnreadCount > 0
+          ? inboxScenario === "forum-archived"
+            ? SAMPLE_FORUM_UNREADS
+            : inboxScenario === "single-unread"
+              ? [{ ...SAMPLE_UNREADS[0]!, channels: SAMPLE_UNREADS[0]!.channels.slice(0, 1) }]
+              : SAMPLE_UNREADS
+          : []
+      }
+      unreadDms={inboxUnreadCount > 0 && inboxScenario === "default" ? SAMPLE_UNREAD_DMS : []}
       mentions={[]}
       marked={[]}
       hasProjectedUnreads={inboxUnreadCount > 0}
@@ -627,18 +293,38 @@ function ShellPreview({
             hasUnread={false}
             inboxOpen={inboxOpen}
             onInboxOpenChange={setInboxOpen}
-            onOpenProfile={fn()}
+            onOpenProfile={() => setActiveExtension((cur) => (cur === "profile" ? "none" : "profile"))}
             onEditProfile={fn()}
             extension={{
-              active: inboxOpen ? "inbox" : "none",
+              active: activeExtension,
               inbox: inboxOpen ? inboxPopover : null,
-              profile: null,
-              update: null,
-              updateBadgePhase: null,
-              eligibleMachines: [],
-              onOpenUpdate: fn(),
+              profile: activeExtension === "profile" ? (
+                <ProfileCard
+                  data={{
+                    userId: viewerId,
+                    name: viewerName,
+                    discriminator: "1813",
+                    avatar: viewerAvatar,
+                    presence: "online",
+                    about: "Building Alook — always-on agent workspace.",
+                  }}
+                  x={0}
+                  y={0}
+                  bp={breakpoint}
+                  onClose={() => setActiveExtension("none")}
+                  isSelf
+                  runningBots={[]}
+                  initialStatusEmoji="⚡"
+                  initialStatusText="Polishing UI"
+                  extension
+                />
+              ) : null,
+              update: activeExtension === "update" ? SAMPLE_UPDATE_STATE : null,
+              updateBadgePhase: showUpdateBadge && activeExtension !== "update" ? "collapsedBadge" : null,
+              eligibleMachines: [{ ...fixtureMachine, displayName: "MacBook Pro" }],
+              onOpenUpdate: () => setActiveExtension((cur) => (cur === "update" ? "none" : "update")),
               onRequestUpdate: fn(),
-              onDismiss: () => setInboxOpen(false),
+              onDismiss: () => setActiveExtension("none"),
             }}
           />
         )}
@@ -827,9 +513,181 @@ export const MobileDarkUnread: Story = {
     breakpoint: "mobile",
     homeUnreadCount: 12,
     serverMentions: 3,
+    inboxUnreadCount: 1,
+    inboxTodoCount: 0,
+    initialInboxOpen: false,
+    showUpdateBadge: true,
+  },
+  play: async ({ canvasElement }) => {
+    const icon = canvasElement.querySelector<HTMLElement>('[data-slot="inbox-dock-icon"] svg')
+    const avatar = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-base"] [data-slot="avatar"]')
+    const chevron = canvasElement.querySelector<HTMLElement>('[data-slot="inbox-dock-chevron"] svg')
+    const settings = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.userSettingsOpen}"] svg`)
+    await expect(icon).not.toBeNull()
+    await expect(avatar).not.toBeNull()
+    await expect(chevron).not.toBeNull()
+    await expect(settings).not.toBeNull()
+    const iconBox = icon!.getBoundingClientRect()
+    const avatarBox = avatar!.getBoundingClientRect()
+    const chevronBox = chevron!.getBoundingClientRect()
+    const settingsBox = settings!.getBoundingClientRect()
+    await expect(Math.abs((iconBox.left + iconBox.width / 2) - (avatarBox.left + avatarBox.width / 2))).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs((chevronBox.left + chevronBox.width / 2) - (settingsBox.left + settingsBox.width / 2))).toBeLessThanOrEqual(0.5)
+  },
+}
+
+async function assertJoinedMobileExtensionGeometry(canvasElement: HTMLElement) {
+  await waitFor(async () => {
+    const ext = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.userBarExtension}"]`)
+    const base = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-base"]')
+    const collapse = canvasElement.querySelector<HTMLElement>('[data-slot="community-inbox-bar-collapse"]')
+    await expect(ext).not.toBeNull()
+    await expect(base).not.toBeNull()
+    await expect(collapse).not.toBeNull()
+    await expect(collapse).toHaveAttribute("data-collapsed", "true")
+    const extRect = ext!.getBoundingClientRect()
+    const baseRect = base!.getBoundingClientRect()
+    const collapseRect = collapse!.getBoundingClientRect()
+    await expect(collapseRect.height).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(extRect.left - baseRect.left)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(extRect.right - baseRect.right)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(baseRect.top - extRect.bottom)).toBeLessThanOrEqual(0.5)
+  })
+}
+
+export const MobileDarkProfile: Story = {
+  globals: { theme: "dark" },
+  args: {
+    mode: "server",
+    themeMode: "dark",
+    breakpoint: "mobile",
+    homeUnreadCount: 12,
+    serverMentions: 3,
+    inboxUnreadCount: 1,
+    inboxTodoCount: 0,
+    initialExtension: "profile",
+    showUpdateBadge: true,
+  },
+  play: async ({ canvasElement }) => {
+    await assertJoinedMobileExtensionGeometry(canvasElement)
+  },
+}
+
+export const MobileDarkUpdate: Story = {
+  globals: { theme: "dark" },
+  args: {
+    mode: "server",
+    themeMode: "dark",
+    breakpoint: "mobile",
+    homeUnreadCount: 12,
+    serverMentions: 3,
+    inboxUnreadCount: 1,
+    inboxTodoCount: 0,
+    initialExtension: "update",
+  },
+  play: async ({ canvasElement }) => {
+    await assertJoinedMobileExtensionGeometry(canvasElement)
+  },
+}
+
+export const MobileLightProfile: Story = {
+  args: {
+    mode: "home",
+    themeMode: "light",
+    breakpoint: "mobile",
+    homeUnreadCount: 5,
+    serverMentions: 3,
+    inboxUnreadCount: 1,
+    inboxTodoCount: 0,
+    initialExtension: "profile",
+    showUpdateBadge: true,
+  },
+  play: async ({ canvasElement }) => {
+    await assertJoinedMobileExtensionGeometry(canvasElement)
+  },
+}
+
+export const MobileLightUpdate: Story = {
+  args: {
+    mode: "home",
+    themeMode: "light",
+    breakpoint: "mobile",
+    homeUnreadCount: 5,
+    serverMentions: 3,
+    inboxUnreadCount: 1,
+    inboxTodoCount: 0,
+    initialExtension: "update",
+  },
+  play: async ({ canvasElement }) => {
+    await assertJoinedMobileExtensionGeometry(canvasElement)
+  },
+}
+
+export const MobileDarkInboxPinned: Story = {
+  globals: { theme: "dark" },
+  args: {
+    mode: "server",
+    themeMode: "dark",
+    breakpoint: "mobile",
+    homeUnreadCount: 12,
+    serverMentions: 3,
     inboxUnreadCount: 6,
     inboxTodoCount: 1,
-    initialInboxOpen: false,
+    initialInboxOpen: true,
+    initialInboxTab: "pinned",
+  },
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      const tabList = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.inboxTabList}"]`)
+      await expect(tabList).not.toBeNull()
+      const pinnedTab = Array.from(tabList!.querySelectorAll<HTMLElement>('[role="tab"]'))
+        .find((el) => el.textContent?.trim().startsWith("Pinned"))
+      await expect(pinnedTab).not.toBeNull()
+      await expect(pinnedTab!.textContent?.trim()).toBe("Pinned")
+      await expect(pinnedTab!.querySelector('[data-slot="tabs-count"]')).toBeNull()
+      const row = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.inboxPinnedRow("dm-aria")}"]`)
+      await expect(row).not.toBeNull()
+      const timeEl = row!.querySelector<HTMLElement>('[data-slot="inbox-pinned-time"]')
+      const unpinBtn = row!.querySelector<HTMLElement>(`[data-testid="${tid.inboxPinnedUnpin("dm-aria")}"]`)
+      await expect(timeEl).not.toBeNull()
+      await expect(unpinBtn).not.toBeNull()
+      const timeBox = timeEl!.getBoundingClientRect()
+      const unpinBox = unpinBtn!.getBoundingClientRect()
+      await expect(Math.abs((timeBox.top + timeBox.height / 2) - (unpinBox.top + unpinBox.height / 2))).toBeLessThanOrEqual(1)
+    })
+  },
+}
+
+export const MobileDarkSingleUnread: Story = {
+  globals: { theme: "dark" },
+  args: {
+    mode: "server",
+    themeMode: "dark",
+    breakpoint: "mobile",
+    homeUnreadCount: 0,
+    serverMentions: 1,
+    inboxUnreadCount: 1,
+    inboxTodoCount: 0,
+    initialInboxOpen: true,
+    initialInboxTab: "unreads",
+    inboxScenario: "single-unread",
+  },
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      const activeSlot = canvasElement.querySelector<HTMLElement>('[data-deck-active="true"]')
+      const dots = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.inboxDeckDots}"]`)
+      const header = canvasElement.querySelector<HTMLElement>('[data-slot="inbox-header"]')
+      await expect(activeSlot).not.toBeNull()
+      await expect(dots).not.toBeNull()
+      await expect(header).not.toBeNull()
+      await expect(dots).toHaveAttribute("aria-label", "Unread card 1 of 1")
+      await expect(dots!.querySelectorAll("button")).toHaveLength(1)
+      const cardRect = activeSlot!.getBoundingClientRect()
+      const dotsRect = dots!.getBoundingClientRect()
+      const headerRect = header!.getBoundingClientRect()
+      await expect(dotsRect.top - cardRect.bottom).toBeLessThanOrEqual(8)
+      await expect(headerRect.top - dotsRect.bottom).toBeLessThanOrEqual(8)
+    })
   },
 }
 

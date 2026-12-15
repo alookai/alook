@@ -83,6 +83,7 @@ describe("InboxPinnedTab", () => {
     expect(row).toHaveTextContent("#0042")
     expect(row).toHaveTextContent("See you at standup")
     expect(row.querySelector('[data-slot="inbox-pinned-unread-count"]')).toHaveTextContent("3")
+    expect(row.querySelector('[data-slot="inbox-pinned-time"]')).not.toBeNull()
 
     fireEvent.click(view.getByTestId(tid.inboxPinnedUnpin(pinnedDmFixture.channelId)))
     expect(onUnpinDm).toHaveBeenCalledWith(pinnedDmFixture.channelId)

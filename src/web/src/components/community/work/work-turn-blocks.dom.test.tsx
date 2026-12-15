@@ -5,11 +5,32 @@ import { WorkTurnBlocks } from "./work-turn-blocks"
 import { WorkTurnRetryContext } from "./work-turn-retry-context"
 
 vi.mock("@/components/community/messages/markdown/message-body", () => ({
-  MessageBody: ({ text, streaming, attachments }: { text: string; streaming?: boolean; attachments?: Array<{ id?: string }> }) => (
+  MessageBody: ({
+    text,
+    streaming,
+    attachments,
+    authorId,
+    piiSpans,
+    onOpenProfile,
+    perspective,
+  }: {
+    text: string
+    streaming?: boolean
+    attachments?: Array<{ id?: string }>
+    authorId?: string
+    piiSpans?: unknown[]
+    onOpenProfile?: (userId: string) => void
+    perspective?: string
+  }) => (
     <div
       data-testid="mock-message-body"
       data-streaming={streaming ? "true" : "false"}
       data-attachment-ids={(attachments ?? []).map((a) => a.id ?? "").filter(Boolean).join(",")}
+      data-author-id={authorId ?? ""}
+      data-pii-count={String(piiSpans?.length ?? 0)}
+      data-has-open-profile={onOpenProfile ? "true" : "false"}
+      data-perspective={perspective ?? ""}
+      onClick={() => onOpenProfile?.("u_mentioned")}
     >
       {text}
     </div>
@@ -554,5 +575,27 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     expect(
       formatLiveToolStatus({ kind: "tool_call", callId: "s2", name: "", category: "search", status: "running" }),
     ).toBe("Searching")
+  })
+
+  it("forwards canonical MessageBody authorId, piiSpans, onOpenProfile, and perspective props", () => {
+    const onOpenProfile = vi.fn()
+    const view = render(
+      <WorkTurnBlocks
+        messageId="m_canonical"
+        status="completed"
+        authorId="u_owner"
+        piiSpans={[{ start: 0, end: 4, filterName: "token" }]}
+        onOpenProfile={onOpenProfile}
+        perspective="recipient"
+        blocks={[{ kind: "text", text: "Ping @alice#1001 in #general" }]}
+      />,
+    )
+    const body = view.getByTestId("mock-message-body")
+    expect(body).toHaveAttribute("data-author-id", "u_owner")
+    expect(body).toHaveAttribute("data-pii-count", "1")
+    expect(body).toHaveAttribute("data-has-open-profile", "true")
+    expect(body).toHaveAttribute("data-perspective", "recipient")
+    fireEvent.click(body)
+    expect(onOpenProfile).toHaveBeenCalledExactlyOnceWith("u_mentioned")
   })
 })

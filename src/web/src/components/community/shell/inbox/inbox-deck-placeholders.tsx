@@ -100,8 +100,8 @@ export function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: b
           </div>
         </div>
       </div>
-      <div aria-hidden="true" className={cn("flex min-h-10 shrink-0 items-center justify-center pt-2 pb-0.5", styles.deckDotsRow)}>
-        <div className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-2", styles.floatingPill)}>
+      <div aria-hidden="true" className={cn("flex min-h-7 shrink-0 items-center justify-center pt-1.5 pb-0.5", styles.deckDotsRow)}>
+        <div className={cn("inline-flex h-5 items-center gap-1.5 rounded-full px-2.5", styles.floatingPill)}>
           <Skeleton className="size-1.5 rounded-full" />
           <Skeleton className="size-1.5 rounded-full opacity-50" />
           <Skeleton className="size-1.5 rounded-full opacity-35" />

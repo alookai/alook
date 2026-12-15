@@ -242,7 +242,13 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
               proportion the 64px avatar had at `-mt-8`. */}
           <div className={`relative ${styles.profileAvatar}`}>
             <div className="rounded-full ring-[5px] ring-popover">
-              <Avatar label={avatar} seed={data.userId} size={77} presence={presence} ringColor="var(--popover)" />
+              <Avatar
+                label={avatar}
+                seed={data.userId}
+                size={77}
+                presence={presence}
+                ringColor={extension && mobile ? "var(--community-user-bar-surface, var(--muted))" : "var(--popover)"}
+              />
             </div>
             {/* Status sits on the same row as the presence dot, just to its
                 right, instead of floating over the avatar's corner. The dot
@@ -491,7 +497,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
   ) : null)
 
   if (extension)
-    return <div data-testid={tid.profileCard} data-alook="profile-card" className={mobile ? "w-full overflow-hidden rounded-t-xl border-x border-t border-border/40 bg-popover p-2" : "w-full"}>{card}</div>
+    return <div data-testid={tid.profileCard} data-alook="profile-card" className={mobile ? "w-full overflow-hidden rounded-t-xl rounded-b-none border-x border-t border-b-0 border-border/40 bg-muted p-2 [clip-path:inset(-2rem_-2rem_0)]" : "w-full"}>{card}</div>
 
   if (embedded)
     return (

@@ -267,9 +267,10 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   const [virtualizerBridgeProxy] = useState(createVirtualizerBridgeProxy)
   const controller = useMessageListController(resolvedProps, capsuleHeight, virtualizerBridgeProxy)
   const resolveUserName = props.resolveUserName
+  const resolveExtraQuotableMessage = props.resolveExtraQuotableMessage
   const resolveQuotableMessage = useCallback((messageId: string) => {
     const message = visibleMessages.find((item) => item.id === messageId)
-    if (!message || message.failed) return null
+    if (!message || message.failed) return resolveExtraQuotableMessage?.(messageId) ?? null
     const authorName = message.workTurn
       ? compactRuntimeLabel(message.workTurn.runtime)
       : message.authorName
@@ -282,7 +283,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
       text: messagePreviewText(message),
       failed: message.failed,
     }
-  }, [resolveUserName, visibleMessages])
+  }, [resolveExtraQuotableMessage, resolveUserName, visibleMessages])
   const selectionQuoteState = useMessageSelectionQuote({
     containerRef: controller.scrollRef,
     enabled: resolvedProps.active === true && !controller.selectMode && Boolean(props.onQuote),

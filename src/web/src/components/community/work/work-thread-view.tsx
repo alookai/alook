@@ -56,7 +56,8 @@ import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
-import { buildTextSelectionQuote, type BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
+import { buildTextSelectionQuote, type BlockQuotePayload, type QuotableMessageSnapshot } from "@/lib/community/messages/message-selection-quote"
+import { formatWorkTurnCopyText } from "@/lib/community/work/work-turn-presentation"
 import { materializeMessageStream, type CanonicalMessage } from "@/lib/community/messages/message-stream"
 import type { Msg, ReplyTarget } from "@/lib/community/models/message"
 import { useMessageOverlayIds } from "@/stores/community/message-stream"
@@ -69,6 +70,7 @@ import {
   useWorkLiveTurnId,
   useWorkLiveTurnTerminalId,
   useWorkPendingTerminalTurns,
+  workStreamStore,
 } from "@/stores/community/work-stream"
 import {
   dedupeOptimisticQueuedPrompts,
@@ -314,6 +316,23 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const handleQuoteBlock = useCallback((messageId: string, block: BlockQuotePayload) => {
     composerRef.current?.insertQuote({ ...block, messageId }); composerRef.current?.focusEditor()
   }, [])
+  const resolveExtraQuotableMessage = useCallback((messageId: string): QuotableMessageSnapshot | null => {
+    if (!thread || !messageId.startsWith("live:")) return null
+    const turnId = messageId.slice("live:".length)
+    const pendingMatch = visiblePendingTerminals.find((turn) => turn.turnId === turnId)
+    const live = workStreamStore.state.get(channelId)
+    const liveMatch = live && (live.turnId === turnId || (!live.turnId && turnId === (thread.activeTurnId ?? "turn")))
+      ? live
+      : null
+    const turn = pendingMatch ?? liveMatch
+    if (!turn) return null
+    const text = formatWorkTurnCopyText(turn.blocks, turn.terminal?.finalText) || turn.terminal?.error || ""
+    return {
+      id: messageId,
+      authorName: compactRuntimeLabel(thread.runtime),
+      text,
+    }
+  }, [channelId, thread, visiblePendingTerminals])
   const resolveUserName = useCallback(
     (userId: string) => (userId === currentUser.id ? (currentUser.name || "You") : userId),
     [currentUser.id, currentUser.name],
@@ -743,6 +762,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
           onCopy: handleCopy,
           onQuote: handleQuote,
           onQuoteBlock: handleQuoteBlock,
+          resolveExtraQuotableMessage,
           onDelete: handleDeleteMessage,
           onPreviewImage: uiHandlers.previewImage,
           onPreviewAttachment: uiHandlers.previewAttachment,
@@ -760,6 +780,8 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                   turn={turn}
                   thread={thread}
                   isMobile={isMobile}
+                  onQuoteBlock={handleQuoteBlock}
+                  onOpenProfile={uiHandlers.openProfile}
                   onRetryFailed={
                     !isActive && !showLiveTurn && idx === visiblePendingTerminals.length - 1 && lastRetryableUserMessage
                       ? handleRetryFailedTurn
@@ -774,6 +796,8 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                   channelId={channelId}
                   thread={thread}
                   isMobile={isMobile}
+                  onQuoteBlock={handleQuoteBlock}
+                  onOpenProfile={uiHandlers.openProfile}
                   onRetryFailed={lastRetryableUserMessage ? handleRetryFailedTurn : undefined}
                   retryDisabled={retryDisabled}
                   retryDisabledReason={retryDisabledReason}

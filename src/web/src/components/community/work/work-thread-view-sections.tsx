@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useState, type RefObject } from "react"
+import { memo, useMemo, useState, type RefObject } from "react"
 import { toast } from "sonner"
 import { useSelector } from "@tanstack/react-store"
 import type {
@@ -15,7 +15,13 @@ import { AlertCircle, Check, ChevronDown, CircleHelp, Copy, RefreshCw, RotateCcw
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Composer, type ComposerHandle, type ComposerSendMeta, type SendAttachment } from "@/components/community/messages/composer/composer"
 import { MessageCellLayout } from "@/components/community/messages/markdown/renderers/message-cell-layout"
+import {
+  MessageBlockActionsContext,
+  type MessageBlockActionsContextValue,
+} from "@/components/community/messages/markdown/message-block-action-bar"
 import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
+import type { OpenProfile } from "@/components/community/social/profile-types"
+import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { IconButton } from "@/components/ui/icon-button"
@@ -417,6 +423,8 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
   turn,
   thread,
   isMobile: _isMobile,
+  onQuoteBlock,
+  onOpenProfile,
   onRetryFailed,
   retryDisabled = false,
   retryDisabledReason,
@@ -424,16 +432,25 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
   turn: WorkLiveTurnState
   thread: WorkThreadSummary
   isMobile: boolean
+  onQuoteBlock?: (messageId: string, block: BlockQuotePayload) => void
+  onOpenProfile?: OpenProfile
   onRetryFailed?: () => void
   retryDisabled?: boolean
   retryDisabledReason?: string
 }) {
+  const rowMessageId = `live:${turn.turnId}`
+  const blockActions = useMemo<MessageBlockActionsContextValue>(() => ({
+    enabled: true,
+    messageId: rowMessageId,
+    ...(onQuoteBlock ? { onQuoteBlock: (block) => onQuoteBlock(rowMessageId, block) } : {}),
+  }), [onQuoteBlock, rowMessageId])
   if (!turn.terminal) return null
   const workMeta = formatWorkTurnMetadata(thread.model, thread.effort)
   const turnDurationMs = turn.terminal.durationMs ?? Math.max(0, turn.terminal.finishedAtMs - turn.startedAtMs)
   const copyText = formatWorkTurnCopyText(turn.blocks, turn.terminal.finalText)
   return (
     <div
+      data-msg-id={rowMessageId}
       data-testid={`work-pending-terminal-${turn.turnId}`}
       data-terminal={turn.terminal.status}
       className="flow-root pt-4 pb-0"
@@ -468,19 +485,23 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
               variant="message"
             />
           </div>
-          <WorkTurnBlocks
-            messageId={`live:${turn.turnId}`}
-            blocks={turn.blocks}
-            fallbackText={turn.terminal.finalText}
-            status={turn.terminal.status}
-            error={turn.terminal.error}
-            durationMs={turnDurationMs}
-            workspaceCwd={thread.cwd}
-            streaming={false}
-            onRetry={turn.terminal.status === "failed" ? onRetryFailed : undefined}
-            retryDisabled={retryDisabled}
-            retryDisabledReason={retryDisabledReason}
-          />
+          <MessageBlockActionsContext value={blockActions}>
+            <WorkTurnBlocks
+              messageId={rowMessageId}
+              onOpenProfile={onOpenProfile}
+              perspective="recipient"
+              blocks={turn.blocks}
+              fallbackText={turn.terminal.finalText}
+              status={turn.terminal.status}
+              error={turn.terminal.error}
+              durationMs={turnDurationMs}
+              workspaceCwd={thread.cwd}
+              streaming={false}
+              onRetry={turn.terminal.status === "failed" ? onRetryFailed : undefined}
+              retryDisabled={retryDisabled}
+              retryDisabledReason={retryDisabledReason}
+            />
+          </MessageBlockActionsContext>
         </MessageCellLayout>
       </div>
     </div>
@@ -491,6 +512,8 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   channelId,
   thread,
   isMobile: _isMobile,
+  onQuoteBlock,
+  onOpenProfile,
   onRetryFailed,
   retryDisabled = false,
   retryDisabledReason,
@@ -498,6 +521,8 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   channelId: string
   thread: WorkThreadSummary
   isMobile: boolean
+  onQuoteBlock?: (messageId: string, block: BlockQuotePayload) => void
+  onOpenProfile?: OpenProfile
   onRetryFailed?: () => void
   retryDisabled?: boolean
   retryDisabledReason?: string
@@ -510,6 +535,12 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   const isLiveRunning = Boolean(!terminal && (isActive || matching))
   const fallbackStartedMs = Date.parse(thread.updatedAt)
   const startedAtMs = matching?.startedAtMs ?? (Number.isFinite(fallbackStartedMs) ? fallbackStartedMs : null)
+  const rowMessageId = `live:${matching?.turnId ?? thread.activeTurnId ?? "turn"}`
+  const blockActions = useMemo<MessageBlockActionsContextValue>(() => ({
+    enabled: true,
+    messageId: rowMessageId,
+    ...(onQuoteBlock ? { onQuoteBlock: (block) => onQuoteBlock(rowMessageId, block) } : {}),
+  }), [onQuoteBlock, rowMessageId])
   if (!isActive && !matching) return null
   const effectivePhase = matching?.sessionPhase ?? thread.sessionPhase
   const phaseLabel = formatWorkSessionPhase(effectivePhase, thread.status)
@@ -526,7 +557,12 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   const workMeta = formatWorkTurnMetadata(thread.model, thread.effort)
 
   return (
-    <div data-testid="work-live-turn" data-terminal={terminal ? terminal.status : undefined} className="alook-work-turn-enter flow-root pt-4 pb-0">
+    <div
+      data-msg-id={rowMessageId}
+      data-testid="work-live-turn"
+      data-terminal={terminal ? terminal.status : undefined}
+      className="alook-work-turn-enter flow-root pt-4 pb-0"
+    >
       <div className={cn("group/work-turn relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1 transition-colors", terminal && "hover:bg-accent/40")}>
         <MessageCellLayout
           renderer="current"
@@ -613,20 +649,24 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
               </span>
             )}
           </div>
-          <WorkTurnBlocks
-            messageId={`live:${matching?.turnId ?? thread.activeTurnId ?? "turn"}`}
-            blocks={blocks}
-            fallbackText={terminal?.finalText}
-            status={terminal?.status}
-            error={terminal?.error}
-            durationMs={terminalDurationMs}
-            startedAtMs={startedAtMs}
-            workspaceCwd={thread.cwd}
-            streaming={!terminal && (isActive || Boolean(matching)) && !isWaitingInput}
-            onRetry={terminal?.status === "failed" && !isActive ? onRetryFailed : undefined}
-            retryDisabled={retryDisabled}
-            retryDisabledReason={retryDisabledReason}
-          />
+          <MessageBlockActionsContext value={blockActions}>
+            <WorkTurnBlocks
+              messageId={rowMessageId}
+              onOpenProfile={onOpenProfile}
+              perspective="recipient"
+              blocks={blocks}
+              fallbackText={terminal?.finalText}
+              status={terminal?.status}
+              error={terminal?.error}
+              durationMs={terminalDurationMs}
+              startedAtMs={startedAtMs}
+              workspaceCwd={thread.cwd}
+              streaming={!terminal && (isActive || Boolean(matching)) && !isWaitingInput}
+              onRetry={terminal?.status === "failed" && !isActive ? onRetryFailed : undefined}
+              retryDisabled={retryDisabled}
+              retryDisabledReason={retryDisabledReason}
+            />
+          </MessageBlockActionsContext>
         </MessageCellLayout>
       </div>
     </div>

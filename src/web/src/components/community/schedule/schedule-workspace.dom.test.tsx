@@ -638,4 +638,74 @@ describe("ScheduleWorkspace", () => {
     expect(onAskBot.mock.calls[0]?.[0]).toBe("bot_elwira")
     expect(onAskBot.mock.calls[0]?.[1]).toContain("Archived thread reminder")
   })
+
+  it("places time and bot identity in the top header and source msgref plus cadence/status in the bottom footer for Agenda and mobile Week cards", () => {
+    const startAt = new Date(2026, 10, 25, 9, 30).toISOString()
+    const ackedAt = new Date(2026, 10, 25, 9, 34).toISOString()
+    const occurrence: ScheduleOccurrenceItem = {
+      occurrenceKey: `sch_hier:${startAt}`,
+      eventId: "sch_hier",
+      startAt,
+      endAt: new Date(2026, 10, 25, 10, 0).toISOString(),
+      runStatus: "completed",
+      ackedAt,
+      event: {
+        id: "sch_hier",
+        title: "Daily summary check",
+        creator: ALLI,
+        startAt,
+        durationMinutes: 30,
+        endAt: new Date(2026, 10, 25, 10, 0).toISOString(),
+        timeZone: "Asia/Shanghai",
+        recurrence: { recurring: true, label: "Daily" },
+        sourceMessage: {
+          messageId: "m_hier",
+          accessible: true,
+        },
+      },
+    }
+
+    const assertCardHierarchy = (card: Element) => {
+      const header = card.querySelector('[data-slot="schedule-agenda-header"]')!
+      const footer = card.querySelector('[data-slot="schedule-agenda-footer"]')!
+      expect(header).not.toBeNull()
+      expect(footer).not.toBeNull()
+      expect(header).toHaveTextContent("09:30 – 09:34")
+      expect(header).toHaveTextContent("Alli")
+      expect(footer).toHaveTextContent("Daily")
+      expect(footer).toHaveTextContent("Completed")
+      expect(footer).toHaveTextContent("Linked chat")
+    }
+
+    const agendaView = render(
+      <ScheduleWorkspace
+        view="agenda"
+        onViewChange={vi.fn()}
+        anchorDate={ANCHOR}
+        onAnchorDateChange={vi.fn()}
+        selectedBotId={null}
+        onSelectedBotIdChange={vi.fn()}
+        bots={[ALLI]}
+        occurrences={[occurrence]}
+      />,
+    )
+    assertCardHierarchy(agendaView.getByTestId(tid.scheduleEvent("sch_hier")))
+    agendaView.unmount()
+
+    const weekView = render(
+      <ScheduleWorkspace
+        view="week"
+        onViewChange={vi.fn()}
+        anchorDate={ANCHOR}
+        onAnchorDateChange={vi.fn()}
+        selectedBotId={null}
+        onSelectedBotIdChange={vi.fn()}
+        bots={[ALLI]}
+        occurrences={[occurrence]}
+      />,
+    )
+    const weekMobileCards = weekView.container.querySelectorAll(`[data-slot="schedule-agenda-header"]`)
+    expect(weekMobileCards.length).toBeGreaterThanOrEqual(1)
+    assertCardHierarchy(weekMobileCards[0]!.parentElement!)
+  })
 })

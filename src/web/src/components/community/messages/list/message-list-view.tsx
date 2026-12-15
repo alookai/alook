@@ -9,7 +9,8 @@ import { tid } from "@/lib/community/testids"
 import { renderMessageListHero } from "./message-list-row"
 import { ComposerAccessoryRail, MessageSelectionFooter } from "../composer/composer-accessory-rail"
 import { SelectionQuotePill } from "../message-selection-quote-overlay"
-import type { ResolvedMessageSelectionQuote } from "@/lib/community/messages/message-selection-quote"
+import { MessageSelectionQuoteHostContext } from "@/hooks/community/use-message-selection-quote"
+import type { MessageSelectionQuoteHost, ResolvedMessageSelectionQuote } from "@/lib/community/messages/message-selection-quote"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { MessageListController } from "./message-list-controller"
 import type { ResolvedMessageListProps } from "./message-list-types"
@@ -26,6 +27,7 @@ const ForwardMessageDialog = createPreloadableLazy(
 type SelectionQuoteViewState = {
   selectionQuote: ResolvedMessageSelectionQuote | null
   quoteSelection: () => void
+  iframeSelectionHost?: MessageSelectionQuoteHost
 }
 
 export function renderMessageListView(
@@ -165,14 +167,26 @@ export function renderMessageListView(
                         </div>
                       ) : props.historyStartKnown ? <div className="mb-6">{renderMessageListHero(props)}</div> : null}
                     </div>
-                    {props.trailingContent ? <div data-message-trailing-content="">{props.trailingContent}</div> : null}
+                    {props.trailingContent ? (
+                      <div data-message-trailing-content="">
+                        {selectionQuoteState?.iframeSelectionHost ? (
+                          <MessageSelectionQuoteHostContext.Provider value={selectionQuoteState.iframeSelectionHost}>
+                            {props.trailingContent}
+                          </MessageSelectionQuoteHostContext.Provider>
+                        ) : props.trailingContent}
+                      </div>
+                    ) : null}
                     <div aria-hidden="true" data-message-empty-tail className="shrink-0" style={{ height: capsuleHeight }} />
                   </>
                 : <>
                     {renderRows()}
                     {props.trailingContent ? (
                       <div data-message-trailing-content="" style={capsuleHeight > 0 ? { marginTop: -capsuleHeight, paddingBottom: capsuleHeight } : undefined}>
-                        {props.trailingContent}
+                        {selectionQuoteState?.iframeSelectionHost ? (
+                          <MessageSelectionQuoteHostContext.Provider value={selectionQuoteState.iframeSelectionHost}>
+                            {props.trailingContent}
+                          </MessageSelectionQuoteHostContext.Provider>
+                        ) : props.trailingContent}
                       </div>
                     ) : null}
                   </>}
