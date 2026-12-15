@@ -1,4 +1,4 @@
-import { createElement } from "react"
+import { createElement, StrictMode } from "react"
 import { renderToString } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, setupUser } from "@/test/react-dom-harness"
@@ -629,5 +629,97 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     )
     expect(note.tagName).toBe("P")
     expect(note).not.toHaveAttribute("aria-label")
+  })
+
+  it("handles browser OAuth callback error once under StrictMode, cleans URL params, and clears on retry", async () => {
+    const dom = Reflect.get(globalThis, "jsdom")
+    const originalUrl = window.location.href
+    dom.reconfigure({
+      url: "https://alook.ai/sign-in?redirect=%2Fpricing&oauth_provider=google&error=access_denied&error_description=private%20detail",
+    })
+    mocks.searchParams = new URLSearchParams(window.location.search)
+    try {
+      render(
+        createElement(
+          StrictMode,
+          null,
+          createElement(SignInPageClient, { isProd: true, appleEnabled: false }),
+        ),
+      )
+
+      const alert = screen.getByTestId("oauth-callback-error")
+      expect(alert).toHaveAttribute("role", "alert")
+      expect(alert).toHaveTextContent("Sign-in was cancelled. You can try again.")
+      expect(alert).not.toHaveTextContent("private detail")
+      expect(alert).not.toHaveTextContent("access_denied")
+
+      const failedCalls = mocks.capture.mock.calls.filter(
+        ([event]) => event.event === "sign_in_failed",
+      )
+      expect(failedCalls).toEqual([
+        [
+          {
+            event: "sign_in_failed",
+            method: "google",
+            failureStage: "provider_callback",
+            error: { code: "access_denied" },
+          },
+        ],
+      ])
+      expect(window.location.pathname).toBe("/sign-in")
+      expect(window.location.search).toBe("?redirect=%2Fpricing")
+
+      await setupUser().click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      await setupUser().click(screen.getByRole("button", { name: "Back", exact: true }))
+      expect(screen.queryByTestId("oauth-callback-error")).toBeNull()
+    } finally {
+      dom.reconfigure({ url: originalUrl })
+    }
+  })
+
+  it("shows a safe generic message without reflecting arbitrary callback error or provider params", () => {
+    const dom = Reflect.get(globalThis, "jsdom")
+    const originalUrl = window.location.href
+    dom.reconfigure({
+      url: "https://alook.ai/sign-in?oauth_provider=evil_provider&error=private%40example.test",
+    })
+    mocks.searchParams = new URLSearchParams(window.location.search)
+    try {
+      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+      const alert = screen.getByTestId("oauth-callback-error")
+      expect(alert).toHaveTextContent("Couldn't complete sign-in. Try again or use email.")
+      expect(alert).not.toHaveTextContent("private@example.test")
+      expect(alert).not.toHaveTextContent("evil_provider")
+      expect(mocks.capture).toHaveBeenCalledWith({
+        event: "sign_in_failed",
+        method: "",
+        failureStage: "provider_callback",
+        error: { code: "private@example.test" },
+      })
+      expect(window.location.pathname).toBe("/sign-in")
+      expect(window.location.search).toBe("")
+    } finally {
+      dom.reconfigure({ url: originalUrl })
+    }
+  })
+
+  it("ignores browser OAuth callback error params in Tauri", () => {
+    const dom = Reflect.get(globalThis, "jsdom")
+    const originalUrl = window.location.href
+    mocks.tauri = true
+    dom.reconfigure({
+      url: "https://alook.ai/sign-in?oauth_provider=google&error=access_denied",
+    })
+    mocks.searchParams = new URLSearchParams(window.location.search)
+    try {
+      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+      expect(screen.queryByTestId("oauth-callback-error")).toBeNull()
+      expect(
+        mocks.capture.mock.calls.filter(([event]) => event.event === "sign_in_failed"),
+      ).toEqual([])
+      expect(window.location.search).toBe("?oauth_provider=google&error=access_denied")
+    } finally {
+      dom.reconfigure({ url: originalUrl })
+    }
   })
 })

@@ -91,6 +91,14 @@ it.each([
   { code: "INVALID_ORIGIN", status: 403 },
   { code: "INVALID_OTP", status: 400 },
   { code: "OTP_EXPIRED", status: 400 },
+  { code: "access_denied" },
+  { code: "state_mismatch" },
+  { code: "no_code" },
+  { code: "invalid_code" },
+  { code: "account_not_linked" },
+  { code: "signup_disabled" },
+  { code: "unable_to_get_user_info" },
+  { code: "email_not_found" },
   { status: 429 },
   { status: 503 },
   new TypeError("Failed to fetch"),
@@ -98,8 +106,9 @@ it.each([
 ])("keeps the normalized failure reason through the actual outgoing GA command: %j", error => {
   const document = documentSender()
   const params = authFailureParams(error)
-  document.sendProductEvent({ event: "sign_in_failed", params: { method: "google", failure_stage: "social_start", ...params } })
-  expect(Array.from(document.dataLayer[0])[2]).toMatchObject(params)
+  const failureStage = "status" in (error as object) || error instanceof Error ? "social_start" : "provider_callback"
+  document.sendProductEvent({ event: "sign_in_failed", params: { method: "google", failure_stage: failureStage, ...params } })
+  expect(Array.from(document.dataLayer[0])[2]).toMatchObject({ failure_stage: failureStage, ...params })
   expect(JSON.stringify(document.dataLayer)).not.toContain("private@example.test")
   expect(JSON.stringify(document.dataLayer)).not.toContain("token=secret")
 })
