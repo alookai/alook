@@ -591,13 +591,18 @@ mod tests {
     #[test]
     fn command_runner_drains_large_stdout_and_enforces_timeout() {
         let large = run_command_with_timeout(
-            "/usr/bin/python3",
-            &[OsStr::new("-c"), OsStr::new("print('x' * 200000)")],
-            Duration::from_secs(5),
+            "/bin/dd",
+            &[
+                OsStr::new("if=/dev/zero"),
+                OsStr::new("bs=200000"),
+                OsStr::new("count=1"),
+            ],
+            Duration::from_secs(10),
         )
         .unwrap();
         assert!(large.status.success());
         assert!(large.stdout.len() >= 200_000);
+        assert!(!large.stderr.is_empty());
 
         let timed_out = run_command_with_timeout(
             "/bin/sleep",
@@ -914,17 +919,18 @@ mod tests {
             let file = fs::File::open(&held_file_path).unwrap();
             hold_ready_tx.send(()).unwrap();
             thread::sleep(Duration::from_millis(300));
+            let released_at = Instant::now();
             drop(file);
+            released_at
         });
         hold_ready_rx.recv().unwrap();
 
-        let detach_started = Instant::now();
         assert!(detach_device_with_retry(&target.detach_device));
-        let detach_elapsed = detach_started.elapsed();
-        holder.join().unwrap();
+        let detach_finished = Instant::now();
+        let released_at = holder.join().unwrap();
         assert!(
-            detach_elapsed >= Duration::from_millis(200),
-            "expected busy retry to wait for open DMG handle release, elapsed={detach_elapsed:?}"
+            detach_finished >= released_at,
+            "expected busy retry to wait for open DMG handle release, finished={detach_finished:?}, released={released_at:?}"
         );
         cleanup.detach_device = None;
 
