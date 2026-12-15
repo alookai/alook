@@ -121,6 +121,9 @@ export default function SecurityPage() {
           <div className={styles.sectionHeader}>
             <p className={styles.sectionKicker}>01 · Data boundary</p>
             <h2 id="data-boundary-heading">What stays local vs. what Alook stores</h2>
+            <p className={styles.sectionLead}>
+              Keeping execution and CLI credentials on your own computer lets your remote agents safely use your local repos, terminal tools, and workflows from your phone or any browser — without handing company keys to cloud sandboxes.
+            </p>
           </div>
           <div className={styles.boundaryGrid}>
             <article className={`${styles.card} ${styles.localCard}`}>

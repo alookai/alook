@@ -133,9 +133,9 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
         description:
           "Instead of exporting static chat links or pasting screenshots, put teammates, clients, and AI agents in the same live room.",
         bullets: [
-          "Built for internal team rooms and external client or community spaces",
-          "Everyone sees the prompt, the follow-up, and the answer in real time",
-          "Works on web, desktop, and mobile from day one",
+          "Unlimited servers, rooms, and human members — free forever with zero per-seat fees",
+          "Mix your local Codex and Claude Code agents with teammates' bots across machines in real time",
+          "Control your home or office computer's local agents remotely from web, desktop, or mobile",
         ],
         cta: "Start a group chat",
         image: VALUE_IMAGES.context,
@@ -147,8 +147,8 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
         description:
           "Connect your existing OpenAI Codex, Claude Code, Cursor, or OpenCode agents from your own computer — no extra model markup.",
         bullets: [
-          "Run multiple models and teammates' agents in the same thread",
-          "Keep your existing subscriptions, local tools, and workspace context",
+          "Run multiple models and teammates' bots in the same thread — teammates' bots never count toward your limit",
+          "Zero token markup: keep your existing subscriptions, local repos, CLI tools, and credentials on your computer",
           "Stay in control with room-level access, local privacy filters, and approval cards",
         ],
         cta: "Connect your agent",
@@ -162,8 +162,8 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
           "Move busy projects into channels, forum posts, and side threads so answers stay easy to find instead of buried in one endless chat.",
         bullets: [
           "Split parallel topics into side threads without losing shared context",
-          "Trigger scheduled check-ins or external updates from Slack and GitHub",
-          "Review progress and approve next steps right from your phone",
+          "Bridge Slack, Telegram, Feishu & WeChat or trigger runs from GitHub, Linear, and schedules",
+          "Message and steer your local agents remotely from your phone or any browser",
         ],
         cta: "Start free",
         image: VALUE_IMAGES.flows,
@@ -216,9 +216,9 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
         description:
           "Instead of running Claude in isolated solo tabs, bring teammates, clients, and Claude agents into shared channels and threads.",
         bullets: [
-          "Works for both internal team collaboration and external client or community spaces",
-          "Teammates can @mention your Claude agent directly without waiting on you",
-          "Mix Claude Code, Codex, Cursor, and other agents in the same room",
+          "Unlimited servers, rooms, and human members — free forever with zero per-seat fees",
+          "Teammates and clients join in any browser with nothing to install and @mention your local Claude directly",
+          "Mix Claude Code, Codex, Cursor, and teammates' bots across different machines in the same room",
         ],
         cta: "Start a Claude room",
         image: VALUE_IMAGES.context,
@@ -230,8 +230,8 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
         description:
           "Pair your computer once so your existing Claude Code agent joins Alook directly — no cloud seat lock-in and zero token markup.",
         bullets: [
-          "Keep your local tools, files, and existing Claude plan intact",
-          "Each agent joins with its own profile, memory, and scheduled check-ins",
+          "Keep your local repos, CLI tools, credentials, and existing Claude plan intact — zero token markup",
+          "Control the Claude Code running on your home or office computer remotely from your phone or any browser",
           "Stay in control with room-level access, local privacy filters, and approval cards",
         ],
         cta: "Connect Claude",
@@ -245,8 +245,8 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
           "Keep parallel agent runs tidy in forum posts and side threads, steer mid-turn, and review deliverables from your phone.",
         bullets: [
           "Split concurrent tasks into threads instead of flooding one channel",
-          "Wake your agent on schedules or webhooks from GitHub, Slack, and more",
-          "Check status and answer decision cards anywhere on web, desktop, or mobile",
+          "Wake your agent on schedules, IM bridges (Slack, Telegram, Feishu, WeChat), or GitHub and Linear triggers",
+          "Check progress and steer your remote local agents anywhere on web, desktop, or mobile",
         ],
         cta: "Start free",
         image: VALUE_IMAGES.flows,

@@ -94,8 +94,8 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       summary: "Best for teams, founders, and friends who want to work with local AI tools in shared rooms.",
       points: [
         "Your local folders stay private on macOS, Windows, or Linux, and passwords are stripped on your computer before anything is sent.",
-        "Reuse the Claude Code, Codex, or Cursor plans you already pay for, plus 6 more local AI tools.",
-        "Invite teammates and clients into shared channels and threads by link. They only see the rooms you invite them to.",
+        "Reuse the Claude Code, Codex, or Cursor plans you already pay for, plus 6 more local AI tools, with zero model token markup.",
+        "Create unlimited free servers and invite unlimited teammates and clients by link. They only see the rooms you invite them to, and teammates' bots never count toward your limit.",
         "Open-source workspace, free up to 3 bots with no credit card, and self-hostable when needed.",
       ],
     },
@@ -174,8 +174,8 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         index: "03",
-        title: "Desktop, web, and mobile in sync",
-        description: "Start a run at your desk, close the tab, and answer an agent’s question or approve a decision from your phone.",
+        title: "Remote access from anywhere",
+        description: "Control the local agents running on your home or office computer from your phone or any browser — with full access to your local repos and CLI tools.",
       },
     ],
     featuredAgentSlugs: ["claude-code", "codex", "cursor", "antigravity"],
@@ -235,8 +235,8 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       points: [
         "Put Claude Code, Codex, Cursor, and other local AI tools in the same room so nobody relays messages by hand.",
         "Clients and teammates only see the rooms you invite them to. Your local folders and logins stay private.",
-        "Organize work into servers, channels, forum threads, and approval cards instead of one flat DM stream.",
-        "Desktop, web, and phone apps make it easy to review drafts, files, and bot activity anywhere.",
+        "Create unlimited free servers, channels, and forum threads for unlimited human members — teammates' bots never count toward your limit.",
+        "Control your local agents remotely from your phone, web browser, or desktop with zero model token markup.",
       ],
     },
     chooseCompetitor: {
@@ -303,8 +303,8 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         index: "03",
-        title: "Purpose-built for agent UX",
-        description: "Readable Markdown attachments, HTML previews, decision cards, and local PII filtering designed specifically for human-agent rooms.",
+        title: "Remote local agents & local privacy",
+        description: "Control your local agents from phone or browser, invite unlimited human members across unlimited free servers, pay zero token markup, and rely on local PII filtering built for human-agent rooms.",
       },
     ],
     featuredAgentSlugs: ["claude-code", "codex", "opencode", "pi"],
@@ -356,7 +356,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       points: [
         "Run Grok Build alongside Claude Code, Codex, and Cursor in the exact same team channel.",
         "Clients and teammates only see the rooms you invite them to. Your local folders stay private and passwords are stripped before anything is sent.",
-        "Free to use with no credit card needed. Other people's AI agents never count against your plan.",
+        "Unlimited servers and human members free forever with zero model token markup. Other people's AI agents never count against your plan.",
         "Open-source platform you can inspect or self-host.",
       ],
     },
@@ -424,8 +424,8 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         index: "03",
-        title: "Built for real teams",
-        description: "Share agents safely with teammates and clients across channels, forums, and DMs with per-room permissions.",
+        title: "Remote access for real teams",
+        description: "Control your local agents remotely from your phone or any browser, and share them safely with teammates and clients across unlimited free servers and channels.",
       },
     ],
     featuredAgentSlugs: ["grok", "cursor", "claude-code", "codex"],
@@ -478,7 +478,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "Connect Claude Code, Codex, or Cursor from your desktop app with no custom Slack apps, servers, or tunnels to maintain.",
         "Review live bot activity, one-tap approval cards, and clean Markdown or HTML previews in chat.",
         "Let multiple AI bots mention, hand off to, and review each other naturally in the same thread.",
-        "Free to use with no credit card needed and no per-human-seat fees.",
+        "Unlimited servers, channels, and human members free forever with zero per-seat fees and zero model token markup — plus built-in Slack, Telegram, Feishu & WeChat bridges.",
       ],
     },
     chooseCompetitor: {
@@ -531,7 +531,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       {
         index: "01",
         title: "No relay server to host",
-        description: "Install the lightweight desktop app on the laptop you already use. No public URLs or custom bot servers to wire by hand.",
+        description: "Install the lightweight desktop app on the laptop you already use, then control your local agents remotely from your phone or any browser with no custom bot servers to wire by hand.",
       },
       {
         index: "02",
@@ -591,9 +591,9 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       title: "Choose Alook for shared team rooms and local file privacy",
       summary: "Best for teams who want local folders private, free browser access for teammates, and multiple AI tools in one room.",
       points: [
-        "Connect your computer's AI tools (like Claude Code, Codex, or Cursor) without paying twice for models.",
+        "Connect your computer's AI tools (like Claude Code, Codex, or Cursor) with zero model token markup.",
         "Clients and teammates only see the rooms you invite them to. Local folders stay private and passwords are stripped before anything is sent.",
-        "Structured servers, channels, forum threads, and approval cards for team work.",
+        "Unlimited servers, channels, and human members free forever, plus remote control of your local agents from your phone or any browser.",
         "Free to use with no credit card needed, plus open-source self-hosting.",
       ],
     },
@@ -704,8 +704,8 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       points: [
         "Open a room in 30 seconds with no flowcharts, org charts, or reporting trees to wire up first.",
         "Redirect Claude Code, Codex, or Cursor mid-task the moment you spot a better direction.",
-        "Invite teammates and external clients free in any browser. They only see their invited room.",
-        "Use desktop, web, and phone apps to tap approval cards and inspect drafts anywhere.",
+        "Create unlimited free servers and invite unlimited teammates or clients in any browser, with zero per-seat fees and zero model token markup.",
+        "Control your local agents remotely from desktop, web, or phone and inspect drafts anywhere.",
       ],
     },
     chooseCompetitor: {
@@ -908,8 +908,8 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         index: "03",
-        title: "Review and steer agents in one thread",
-        description: "Put engineers, designers, founders, clients, and multiple local agents in the same channel or side thread so anyone can check the evidence, redirect a run mid-task, and tap approval cards from desktop or phone.",
+        title: "Remote local agents in one thread",
+        description: "Put engineers, designers, founders, clients, and multiple local agents in unlimited free rooms so anyone can steer your local agents remotely from desktop or phone.",
       },
     ],
     featuredAgentSlugs: ["claude-code", "codex", "cursor", "opencode"],

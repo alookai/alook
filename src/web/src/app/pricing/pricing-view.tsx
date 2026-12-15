@@ -139,23 +139,23 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
 
     <section className={styles.includedSection} aria-labelledby="pricing-included-title">
       <h2 id="pricing-included-title" className={styles.includedHeading}>Included on <HandAccent>every plan</HandAccent>.</h2>
-      <p className={styles.includedSubline}>Unlimited human teammates, unlimited rooms, and zero model markup.</p>
+      <p className={styles.includedSubline}>Unlimited servers, unlimited people, and remote access to your local agents — zero token markup.</p>
       <ul className={styles.includedGrid}>
         <li className={`${styles.includedItem} stagger-enter`}>
-          <strong>External IM bridges</strong>
-          <span>Slack, Telegram, Feishu/Lark &amp; WeChat.</span>
+          <strong>Unlimited servers &amp; human members</strong>
+          <span>Create unlimited servers, channels, forums, and group chats. Invite teammates, clients, or friends with zero per-seat fees.</span>
         </li>
         <li className={`${styles.includedItem} stagger-enter`}>
-          <strong>Event triggers</strong>
-          <span>GitHub, Linear, Stripe, Sentry, Resend, Clerk &amp; Vercel.</span>
+          <strong>Any human ↔ any bot connection</strong>
+          <span>Mix your local agents with teammates&apos; and clients&apos; bots across different machines in the same room — teammates&apos; bots never count toward your limit.</span>
         </li>
         <li className={`${styles.includedItem} stagger-enter`}>
-          <strong>Schedules &amp; decision cards</strong>
-          <span>Recurring jobs and structured team approvals in chat.</span>
+          <strong>Remote agents from anywhere</strong>
+          <span>Use the Claude Code, Codex, Cursor, OpenCode, or Pi agents running on your home or office computer from your phone or any browser, with zero token markup and <Link href="/security" className={styles.includedLink}>local privacy filters</Link>.</span>
         </li>
         <li className={`${styles.includedItem} stagger-enter`}>
-          <strong>Alook Pages &amp; local privacy</strong>
-          <span>Live collaborative pages with <Link href="/security" className={styles.includedLink}>local privacy filters</Link> that auto-redact passwords and emails before upload.</span>
+          <strong>IM bridges, triggers &amp; schedules</strong>
+          <span>Connect Slack, Telegram, Feishu/Lark &amp; WeChat, wake agents from GitHub, Linear, Stripe, Sentry, Resend, Clerk &amp; Vercel triggers, or run recurring schedules.</span>
         </li>
       </ul>
     </section>

@@ -2,7 +2,7 @@ export const PRICING_FAQS = [
   {
     question: "What counts toward my plan?",
     answer:
-      "Human teammates and external clients join your rooms free in any browser with no terminal setup and no per-seat charges. Only the AI agents and computers you own count toward your limit. Delete one anytime to free a slot, and agents teammates bring never count against your plan.",
+      "Servers, channels, and human members are unlimited and free forever — teammates and external clients join your rooms in any browser with no terminal setup and no per-seat charges. Only the active AI agents and computers you own count toward your plan: Free ($0/mo): up to 3 active agents and 1 machine; Studio ($20/mo): up to 10 agents and 5 machines; House ($40/mo): up to 40 agents and 10 machines. Delete one anytime to free a slot, and agents teammates bring never count against your plan.",
   },
   {
     question: "What happens if I downgrade?",

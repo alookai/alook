@@ -19,6 +19,8 @@ import { buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import {
   AGENT_RUNTIME_PAGES,
+  getAgentCorePillars,
+  getAgentDetailFaqs,
   getRelatedTutorialsForAgent,
   type AgentRuntimePage,
 } from "@/lib/agents"
@@ -72,7 +74,7 @@ function buildAgentSchema(agent: AgentRuntimePage) {
           text: step.description,
         })),
       },
-      buildFaqSchema(agent.faqs),
+      buildFaqSchema(getAgentDetailFaqs(agent)),
     ],
   })
 }
@@ -93,6 +95,9 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
       : allComparisons
   const useThreeColGrid = solutionCount + tutorials.length + comparisons.length === 3
   const otherAgents = AGENT_RUNTIME_PAGES.filter((item) => item.slug !== agent.slug)
+  const corePillars = getAgentCorePillars(agent)
+  const allFaqs = getAgentDetailFaqs(agent)
+  const hasRelated = Boolean(relatedSolution || tutorials.length > 0 || comparisons.length > 0)
 
   return (
     <DirectoryPageShell currentPath="/agents" schemaJson={buildAgentSchema(agent)}>
@@ -138,7 +143,28 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
         </div>
       </section>
 
-      <section className={`${shared.band} ${shared.bandMuted}`} aria-labelledby="agent-values-heading">
+      <section className={`${shared.band} ${shared.bandMuted}`} aria-labelledby="agent-core-pillars-heading">
+        <div className={shared.container}>
+          <div className={shared.sectionIntro}>
+            <p className={shared.eyebrow}>Included with every {agent.name} room</p>
+            <h2 id="agent-core-pillars-heading">
+              Remote {agent.name}, <HandAccent>shared</HandAccent> with anyone
+            </h2>
+          </div>
+
+          <div className={shared.numberedGrid}>
+            {corePillars.map((pillar) => (
+              <Card key={pillar.step} className={shared.numberedCard}>
+                <span className={shared.numberedIndex}>{pillar.step}</span>
+                <h3>{pillar.title}</h3>
+                <p>{pillar.description}</p>
+              </Card>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className={shared.band} aria-labelledby="agent-values-heading">
         <div className={shared.container}>
           <div className={shared.sectionIntro}>
             <p className={shared.eyebrow}>Why run {agent.name} in Alook</p>
@@ -158,7 +184,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
         </div>
       </section>
 
-      <section className={shared.band} aria-labelledby="agent-spec-heading">
+      <section className={`${shared.band} ${shared.bandMuted}`} aria-labelledby="agent-spec-heading">
         <div className={shared.container}>
           <div className={shared.sectionIntro}>
             <p className={shared.eyebrow}>Setup &amp; capabilities</p>
@@ -210,8 +236,8 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
         </div>
       </section>
 
-      {(relatedSolution || tutorials.length > 0 || comparisons.length > 0) && (
-        <section className={`${shared.band} ${shared.bandMuted}`} aria-labelledby="agent-related-heading">
+      {hasRelated && (
+        <section className={shared.band} aria-labelledby="agent-related-heading">
           <div className={shared.container}>
             <div className={shared.sectionIntro}>
               <p className={shared.eyebrow}>Pair &amp; compare</p>
@@ -272,7 +298,8 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
       <DirectoryFaqSection
         headingId="agent-faq-heading"
         heading={<>{agent.name} on Alook, <HandAccent>answered</HandAccent></>}
-        faqs={agent.faqs}
+        faqs={allFaqs}
+        muted={hasRelated}
         afterCard={(
           <div className={shared.siblingStrip} aria-label="Other supported agents">
             {otherAgents.map((item) => (

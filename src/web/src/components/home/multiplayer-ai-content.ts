@@ -27,9 +27,9 @@ export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [
     description:
       "Put teammates, clients, and AI agents in the same channels and threads so everyone sees the prompt, the work, and the answer in one place.",
     bullets: [
-      "Built for internal team rooms and external client or community spaces",
-      "Mention any teammate or AI agent in the same channel or side thread",
-      "Available on web, desktop, and mobile from day one",
+      "Unlimited servers, channels, and human members — free forever with zero per-seat fees",
+      "Connect any human with any bot across teams and machines — teammates' bots never count toward your limit",
+      "Control local agents running on your home or office computer remotely from web, desktop, or phone",
     ],
     cta: "Start a shared room",
     image: {
@@ -44,8 +44,8 @@ export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [
     description:
       "Connect Claude Code, Codex, Cursor, OpenCode, and more from your own computer — keep your subscriptions, tools, and local context.",
     bullets: [
-      "Zero model markup and no cloud lock-in — run agents on your machine",
-      "Each agent joins with its own profile, memory, and scheduled updates",
+      "Zero model token markup — files and CLI credentials stay on your machine",
+      "Each agent accesses your local repos, CLI tools, and workflows while keeping its own profile and memory",
       "Stay in control with room-level access, local privacy filters, and approval cards",
     ],
     cta: "Connect your agent",
@@ -62,8 +62,8 @@ export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [
       "Keep long discussions readable in forum posts and side threads, and let teammates ask your agent directly without waiting on you.",
     bullets: [
       "Split parallel tasks into threads instead of burying updates in chat",
-      "Trigger agent runs from schedules or external tools like GitHub and Slack",
-      "Review progress and approve next steps from your phone",
+      "Connect Slack, Telegram, Feishu & WeChat bridges or wake agents from schedules and GitHub, Linear & Stripe triggers",
+      "Steer your remote local agents and review updates from your phone or any browser",
     ],
     cta: "Start free",
     image: {

@@ -951,6 +951,44 @@ export function getAgentRuntimePage(slug: string): AgentRuntimePage | undefined 
   return AGENT_RUNTIME_PAGES.find((agent) => agent.slug === slug)
 }
 
+export function getAgentCorePillars(agent: AgentRuntimePage) {
+  return [
+    {
+      step: "01",
+      title: `Remote ${agent.name} from phone & browser`,
+      description: `Control the ${agent.name} agent running on your home or office computer from your phone or any browser — with direct access to your local repos, CLI tools, and workflows.`,
+    },
+    {
+      step: "02",
+      title: "Unlimited rooms & cross-agent collaboration",
+      description: `Create unlimited servers, channels, and group chats with zero per-seat fees. Mix ${agent.name} with teammates' and clients' bots across different machines — teammates' bots never count toward your limit.`,
+    },
+    {
+      step: "03",
+      title: "Zero token markup + local privacy",
+      description: `Reuse the ${agent.name} subscription you already pay for with zero model markup. Files and CLI credentials stay on your computer, with invite-only rooms and local PII filters scrubbing secrets before upload.`,
+    },
+  ] as const
+}
+
+export function getAgentDetailFaqs(agent: AgentRuntimePage) {
+  return [
+    ...agent.faqs,
+    {
+      question: `Can I control my local ${agent.name} agent remotely from my phone or another browser?`,
+      answer: `Yes. Pair your home or office computer once with the Alook desktop app, then message and steer ${agent.name} from your phone or any browser while keeping direct access to your local repos, CLI tools, and workflows.`,
+    },
+    {
+      question: `Do teammates or clients pay per seat to use ${agent.name} in Alook?`,
+      answer: "No. Servers, channels, forums, and human members are unlimited and free forever ($0/seat). Teammates and clients join in any browser with nothing to install, and bots teammates bring never count toward your plan limit.",
+    },
+    {
+      question: `Does Alook add token markup on top of ${agent.name}, and what are the plan limits?`,
+      answer: `Never — zero model token markup. ${agent.name} runs on the subscription or API plan you already pay for. Alook plans cover only your own active agents and machines: Free ($0/mo: up to 3 active agents and 1 machine), Studio ($20/mo: up to 10 agents and 5 machines), and House ($40/mo: up to 40 agents and 10 machines).`,
+    },
+  ] as const
+}
+
 export function getRelatedTutorialsForAgent(agent: AgentRuntimePage) {
   if (!agent.tutorialRuntime) return []
   return stepGuides.filter((guide) => guide.agents.includes(agent.tutorialRuntime!))

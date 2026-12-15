@@ -234,7 +234,12 @@ it("shows machine and bot allowances supplied by the catalog with plain-English 
   const subline = ui.getByText("People and rooms are always free. Pay only for more AI agents or machines — zero token markup.")
   expect(subline).toBeInTheDocument()
   expect((subline.textContent ?? "").trim().split(/\s+/).filter(Boolean).length).toBeLessThanOrEqual(20)
-  expect(ui.getByText("Slack, Telegram, Feishu/Lark & WeChat.")).toBeInTheDocument()
+  expect(ui.getByText("Unlimited servers & human members")).toBeInTheDocument()
+  expect(ui.getByText("Any human ↔ any bot connection")).toBeInTheDocument()
+  expect(ui.getByText("Remote agents from anywhere")).toBeInTheDocument()
+  expect(ui.getByText("IM bridges, triggers & schedules")).toBeInTheDocument()
+  expect(ui.getByText(/Slack, Telegram, Feishu\/Lark & WeChat/)).toBeInTheDocument()
+  expect(ui.getByText(/Free \(\$0\/mo\): up to 3 active agents and 1 machine/)).toBeInTheDocument()
   expect(ui.getByText(/delete one anytime to free a slot/i)).toBeInTheDocument()
 })
 

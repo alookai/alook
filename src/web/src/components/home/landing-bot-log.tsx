@@ -20,7 +20,7 @@ const work: Record<string, { marks: [string, string, string][] }> = {
   "demo-claudette": {
     marks: [
       ["demo-release-room", "release-room-0", "Verified channel permissions, local PII redaction, and desktop + mobile flows with zero regressions."],
-      ["demo-automation", "automation-2", "Shared weekly schedule active — open blockers and decision cards post every Monday at 9:00 AM."],
+      ["demo-automation", "automation-2", "Shared weekly schedule active — open GitHub blockers and Slack escalations post every Monday at 9:00 AM."],
     ],
   },
   "demo-evan": {
