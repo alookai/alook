@@ -351,7 +351,8 @@
           "src/web/public/analytics-events.html"
         ],
         "specs": [
-          "19-marketing-seo.spec.ts"
+          "19-marketing-seo.spec.ts",
+          "19-marketing-seo-gallery.spec.ts"
         ]
       },
       {
@@ -526,6 +527,7 @@
           "45-desktop-thread-split-view.spec.ts",
           "55-composer-viewport-anchors.spec.ts",
           "55-history-reading-continuity.spec.ts",
+          "55-history-reading-continuity-recovery.spec.ts",
           "55-mobile-keyboard-viewport.spec.ts",
           "67-chat-composer-dark-interactions.spec.ts",
           "68-navigation-spotlight-overlays.spec.ts",

@@ -130,13 +130,35 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+          fetch-depth: 1
+          fetch-tags: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Restore Change Scope node_modules cache
+        id: scope-nm-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            src/web/node_modules
+            src/shared/node_modules
+            src/api/node_modules
+            tests/utils/node_modules
+          key: scope-nm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Check Change Scope cached binaries
+        id: scope-nm-check
+        run: |
+          if [[ -x node_modules/.bin/turbo && -x src/web/node_modules/.bin/playwright ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.scope-nm-check.outputs.ready != 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Install Change Scope dependencies
+        if: steps.scope-nm-check.outputs.ready != 'true'
+        run: pnpm install --filter . --filter @alook/web... --frozen-lockfile --ignore-scripts
       - id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -154,10 +176,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          fetch_pair() {
+            local base="$1" head="$2"
+            if [[ -z "$base" || -z "$head" || "$base" == "$head" || "$base" == "0000000000000000000000000000000000000000" ]]; then
+              return 0
+            fi
+            if git merge-base "$base" "$head" >/dev/null 2>&1; then
+              return 0
+            fi
+            git fetch --no-tags --depth=50 origin "$base" "$head"
+            if ! git merge-base "$base" "$head" >/dev/null 2>&1; then
+              if [[ -f "$(git rev-parse --git-dir)/shallow" ]]; then
+                git fetch --no-tags --unshallow origin "$base" "$head"
+              else
+                git fetch --no-tags origin "$base" "$head"
+              fi
+            fi
+          }
           args=(--output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY" --plan-file .ci/execution-plan.json)
           mkdir -p .ci
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "$DISPATCH_MODE" == "characterization" ]]; then
             [[ "$CANDIDATE_PR" =~ ^[1-9][0-9]*$ ]]
+            fetch_pair "$CANDIDATE_SHA" "$FIXTURE_SHA"
             gh api "repos/$GITHUB_REPOSITORY/pulls/$CANDIDATE_PR" > "$RUNNER_TEMP/candidate-pr.json"
             node scripts/ci/runners/characterization-guard.mjs \
               --repository "$GITHUB_REPOSITORY" \
@@ -170,12 +210,16 @@ jobs:
               --summary "$GITHUB_STEP_SUMMARY"
             args+=(--base "$CANDIDATE_SHA" --head "$FIXTURE_SHA" --diagnostic-only)
           elif [[ "$EVENT_NAME" == "pull_request" ]]; then
+            fetch_pair "$PR_BASE_SHA" "$PR_HEAD_SHA"
             args+=(--base "$PR_BASE_SHA" --head "$PR_HEAD_SHA")
           elif [[ "$EVENT_NAME" == "merge_group" ]]; then
+            fetch_pair "$MERGE_BASE_SHA" "$EVENT_SHA"
             args+=(--base "$MERGE_BASE_SHA" --head "$EVENT_SHA")
           elif [[ "$EVENT_NAME" == "push" && "$HEAD_COMMIT_MESSAGE" == release:* ]]; then
+            fetch_pair "$PUSH_BASE_SHA" "$EVENT_SHA"
             args+=(--base "$PUSH_BASE_SHA" --head "$EVENT_SHA" --force-full)
           elif [[ "$EVENT_NAME" == "push" ]]; then
+            fetch_pair "$PUSH_BASE_SHA" "$EVENT_SHA"
             args+=(--base "$PUSH_BASE_SHA" --head "$EVENT_SHA" --main-smoke)
           else
             args+=(--base "$EVENT_SHA" --head "$EVENT_SHA" --force-full)
@@ -261,7 +305,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "22.23.4"
+          node-version: "22.23.5"
           cache: pnpm
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -314,7 +358,25 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
-            turbo-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore TypeScript incremental caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            src/api/node_modules/.cache/tsc
+            src/app/node_modules/.cache/tsc
+            src/daemon/node_modules/.cache/tsc
+            src/daemon/agent-driver/node_modules/.cache/tsc
+            src/email-worker/node_modules/.cache/tsc
+            src/queue-worker/node_modules/.cache/tsc
+            src/shared/node_modules/.cache/tsc
+            src/storybook/node_modules/.cache/tsc
+            src/web/node_modules/.cache/tsc
+            src/ws-do/node_modules/.cache/tsc
+            tests/utils/node_modules/.cache/tsc
+          key: tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '**/tsconfig*.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '**/tsconfig*.json') }}-
+            tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - run: pnpm install --frozen-lockfile
       - name: Download execution plan
         if: needs.scope.result == 'success'
@@ -406,18 +468,18 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
-          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-${{ github.sha }}
           restore-keys: |
+            turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
-            turbo-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.cache/vitest-fs-cache
-          key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml', 'vitest*.mts', 'src/**/vitest*.mts', 'scripts/ci/vitest-isolate-cleanup.mjs') }}-${{ github.sha }}
+          key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ needs.scope.outputs.execution_mode == 'main-smoke' && 'smoke' || 'full' }}-${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml', 'vitest*.mts', 'src/**/vitest*.mts', 'scripts/ci/vitest-isolate-cleanup.mjs') }}-${{ github.sha }}
           restore-keys: |
-            vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml', 'vitest*.mts', 'src/**/vitest*.mts', 'scripts/ci/vitest-isolate-cleanup.mjs') }}-
-            vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-
-            vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+            vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ needs.scope.outputs.execution_mode == 'main-smoke' && 'smoke' || 'full' }}-${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml', 'vitest*.mts', 'src/**/vitest*.mts', 'scripts/ci/vitest-isolate-cleanup.mjs') }}-
+            vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ needs.scope.outputs.execution_mode == 'main-smoke' && 'smoke' || 'full' }}-${{ matrix.shard }}-
+            vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ needs.scope.outputs.execution_mode == 'main-smoke' && 'smoke' || 'full' }}-
       - run: pnpm install --frozen-lockfile
       - name: Download execution plan
         if: needs.scope.result == 'success'
@@ -616,12 +678,27 @@ jobs:
       RUN_COVERAGE: ${{ needs.scope.outputs.execution_mode != 'main-smoke' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Restore standalone TypeScript verifier cache
+        if: env.RUN_COVERAGE == 'true'
+        id: ci-ts-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/alook-ci-ts
+          key: ci-ts-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Prepare standalone TypeScript for coverage verifier
+        if: env.RUN_COVERAGE == 'true'
+        run: |
+          set -euo pipefail
+          if [[ ! -d "$HOME/.cache/alook-ci-ts/node_modules/typescript" ]]; then
+            ts_version=$(node -e 'const t = require("node:fs").readFileSync("pnpm-lock.yaml","utf8"); const v = t.match(/\n      typescript:\n(?:        [^\n]*\n)*?        version: ([^\s(]+)/)?.[1]; if (!v) process.exit(1); process.stdout.write(v)')
+            mkdir -p "$HOME/.cache/alook-ci-ts"
+            npm --prefix "$HOME/.cache/alook-ci-ts" install --no-save --no-audit --no-fund --ignore-scripts "typescript@${ts_version}"
+          fi
+          mkdir -p node_modules
+          ln -sfn "$HOME/.cache/alook-ci-ts/node_modules/typescript" node_modules/typescript
       - name: Download execution plan
         if: needs.scope.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -695,11 +772,16 @@ jobs:
           retention-days: 14
 
   test-windows-agent-driver:
-    name: Windows Tests (Agent Driver)
+    name: Windows Tests (Agent Driver / ${{ matrix.shard }}/${{ matrix.total }})
     needs: scope
     if: needs.scope.outputs.run_windows_agent_driver == 'true'
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+        total: [2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -710,7 +792,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --filter @alook/agent-driver... --frozen-lockfile
       - name: Download execution plan
         if: needs.scope.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -726,17 +808,24 @@ jobs:
           CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).windows_suites }}
         run: node scripts/ci/runners/validate-execution-plan.mjs
       - name: Run Windows process authority fixtures
+        if: matrix.shard == 1
         run: pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=minimal src/internal/kill-tree.test.ts
       - name: Run agent-driver tests in isolation
-        run: pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=minimal --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text-summary
+        run: pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=minimal --no-file-parallelism --shard=${{ matrix.shard }}/${{ matrix.total }} --coverage --coverage.reporter=json --coverage.reporter=text-summary
+      - name: Stage Windows agent-driver coverage
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP/agent-driver-coverage" | Out-Null
+          Copy-Item -Force "src/daemon/agent-driver/coverage/coverage-final.json" "$env:RUNNER_TEMP/agent-driver-coverage/coverage-final.json"
       - name: Upload Windows agent-driver coverage
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./src/daemon/agent-driver/coverage/coverage-final.json
+          directory: ${{ runner.temp }}/agent-driver-coverage
+          files: ${{ runner.temp }}/agent-driver-coverage/coverage-final.json
           disable_search: true
           fail_ci_if_error: true
-          name: windows-agent-driver
+          name: windows-agent-driver-${{ matrix.shard }}
 
   test-windows-daemon:
     name: Windows Tests (Daemon / ${{ matrix.shard }})
@@ -758,7 +847,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --filter @alook/daemon... --frozen-lockfile
       - name: Download execution plan
         if: needs.scope.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -814,7 +903,7 @@ jobs:
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
             turbo-${{ runner.os }}-${{ runner.arch }}-
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --filter . --filter @alook/app... --frozen-lockfile
       - name: Download execution plan
         if: needs.scope.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -870,7 +959,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "22.23.4"
+          node-version: "22.23.5"
           cache: pnpm
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1090,8 +1179,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
           targets: aarch64-apple-ios
@@ -1102,7 +1189,7 @@ jobs:
           key: macos-ios-pr
       - name: Install desktop dependencies
         working-directory: src/desktop
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts
       - name: Run macOS Rust tests
         working-directory: src/desktop/src-tauri
         run: cargo test --locked
@@ -1163,8 +1250,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -1194,7 +1279,7 @@ jobs:
           key: android-pr-aarch64
       - name: Install desktop dependencies
         working-directory: src/desktop
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts
       - name: Generate Android project support files
         working-directory: src/desktop
         run: pnpm tauri android init --ci --skip-targets-install
@@ -1247,7 +1332,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "22.23.4"
+          node-version: "22.23.5"
           cache: pnpm
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1263,16 +1348,24 @@ jobs:
           printf 'artifact_name=ui-e2e-build-%s-%s\n' "${{ github.run_id }}" "${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
           printf 'artifact_attempt=%s\n' "${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - run: node scripts/ci/runners/write-ui-fixture-env.mjs
-      - name: Restore Next.js build caches
+      - name: Restore Web Next.js build cache
+        if: contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'web')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            src/web/.next/cache
-            src/web/blog/.next/cache
-          key: next-e2e-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          path: src/web/.next/cache
+          key: next-e2e-web-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: |
-            next-e2e-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
-            next-e2e-build-${{ runner.os }}-${{ runner.arch }}-
+            next-e2e-web-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            next-e2e-web-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore Blog Next.js build cache
+        if: contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'blog')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src/web/blog/.next/cache
+          key: next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-
       - name: Build selected OpenNext workers once
         env:
           ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}
@@ -1303,16 +1396,17 @@ jobs:
             --run-id "${{ github.run_id }}" \
             --attempt "${{ steps.artifact_identity.outputs.artifact_attempt }}" \
             --head-sha "${{ github.sha }}" --zones "$zones"
-          tar -czf .ci/ui-e2e-build/ui-e2e-d1-state.tgz src/web/.wrangler/state
-          sha256sum .ci/ui-e2e-build/ui-e2e-d1-state.tgz > .ci/ui-e2e-build/ui-e2e-d1-state.sha256
+          ZSTD_CLEVEL=1 ZSTD_NBTHREADS=0 tar --zstd -cf .ci/ui-e2e-build/ui-e2e-d1-state.tar.zst src/web/.wrangler/state
+          sha256sum .ci/ui-e2e-build/ui-e2e-d1-state.tar.zst > .ci/ui-e2e-build/ui-e2e-d1-state.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.artifact_identity.outputs.artifact_name }}
           path: |
-            .ci/ui-e2e-build/ui-e2e-build.tgz
+            .ci/ui-e2e-build/ui-e2e-build.tar.zst
             .ci/ui-e2e-build/ui-e2e-build-manifest.json
-            .ci/ui-e2e-build/ui-e2e-d1-state.tgz
+            .ci/ui-e2e-build/ui-e2e-d1-state.tar.zst
             .ci/ui-e2e-build/ui-e2e-d1-state.sha256
+          compression-level: 0
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1365,7 +1459,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "22.23.4"
+          node-version: "22.23.5"
           cache: pnpm
       - name: Restore Playwright Chromium cache
         id: playwright-cache
@@ -1392,7 +1486,7 @@ jobs:
             --head-sha "${{ github.sha }}" --zones "$zones"
           sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256
           rm -rf src/web/.wrangler/state
-          tar -xzpf .ci/ui-e2e-build/ui-e2e-d1-state.tgz
+          tar --zstd -xpf .ci/ui-e2e-build/ui-e2e-d1-state.tar.zst
       - name: Run balanced Playwright partition
         id: playwright
         timeout-minutes: 14
@@ -1461,7 +1555,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "22.23.4"
+          node-version: "22.23.5"
           cache: pnpm
       - name: Restore Playwright Chromium cache
         id: playwright-cache
@@ -1488,7 +1582,7 @@ jobs:
             --head-sha "${{ github.sha }}" --zones "$zones"
           sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256
           rm -rf src/web/.wrangler/state
-          tar -xzpf .ci/ui-e2e-build/ui-e2e-d1-state.tgz
+          tar --zstd -xpf .ci/ui-e2e-build/ui-e2e-d1-state.tar.zst
       - name: Run responsive shell compatibility journeys
         id: playwright
         env:
@@ -1546,7 +1640,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "22.23.4"
+          node-version: "22.23.5"
           cache: pnpm
       - name: Restore Playwright Chromium cache
         id: playwright-cache
@@ -1581,7 +1675,7 @@ jobs:
             --head-sha "${{ github.sha }}" --zones "$zones"
           sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256
           rm -rf src/web/.wrangler/state
-          tar -xzpf .ci/ui-e2e-build/ui-e2e-d1-state.tgz
+          tar --zstd -xpf .ci/ui-e2e-build/ui-e2e-d1-state.tar.zst
       - name: Run production UI performance budget gate
         id: ui-perf
         env:
@@ -1603,70 +1697,6 @@ jobs:
             .ci/ui-perf-check/
             src/web/e2e-service-logs/
           if-no-files-found: ignore
-          retention-days: 14
-
-  merge-reports:
-    name: Merge Playwright Reports
-    needs: [scope, e2e-ui]
-    if: ${{ !cancelled() && needs.scope.outputs.run_ui_e2e == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Download execution plan
-        if: needs.scope.result == 'success'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: ${{ needs.scope.outputs.plan_artifact_name }}
-          path: .ci
-      - name: Validate execution plan
-        if: needs.scope.result == 'success'
-        env:
-          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
-          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
-          CI_PROJECTION_NAME: e2e_matrix
-          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).e2e_matrix }}
-        run: node scripts/ci/runners/validate-execution-plan.mjs
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: blob-report-${{ github.run_id }}-*
-          path: downloaded-blob-report-archives
-          merge-multiple: false
-          skip-decompress: true
-          digest-mismatch: error
-      - name: Extract report archives using central-directory metadata
-        run: python3 scripts/ci/runners/extract-report-artifacts.py --root downloaded-blob-report-archives --output downloaded-blob-reports
-      - env:
-          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          node scripts/ci/runners/e2e-shard-artifacts.mjs verify-artifacts \
-            --plan .ci/execution-plan.json \
-            --root downloaded-blob-reports \
-            --output verified-blob-reports \
-            --run-id "${{ github.run_id }}" \
-            --attempt "${{ github.run_attempt }}" \
-            --sha "${{ github.sha }}"
-      - env:
-          PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ github.workspace }}/playwright-report
-          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/merged-report.json
-        run: pnpm --filter @alook/web exec playwright merge-reports --reporter html,json "${{ github.workspace }}/verified-blob-reports"
-      - env:
-          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
-        run: node scripts/ci/runners/e2e-shard-artifacts.mjs verify-merged --plan .ci/execution-plan.json --report merged-report.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: playwright-report-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            playwright-report/
-            merged-report.json
-          if-no-files-found: error
           retention-days: 14
 
   storybook-audit:
@@ -1697,7 +1727,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "22.23.4"
+          node-version: "22.23.5"
           cache: pnpm
       - name: Restore Playwright Chromium cache
         id: playwright-cache
@@ -1772,6 +1802,8 @@ jobs:
         ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-tags: false
       - name: Download execution plan
         if: needs.scope.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -1789,7 +1821,7 @@ jobs:
   ui-e2e-gate:
     name: UI E2E Gate
     if: ${{ !cancelled() }}
-    needs: [scope, ui-e2e-build, e2e-ui, resizable-panels-compat, ui-perf-budget, merge-reports]
+    needs: [scope, ui-e2e-build, e2e-ui, resizable-panels-compat, ui-perf-budget]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -1799,11 +1831,12 @@ jobs:
           {"name":"ui-e2e-build","expected":${{ needs.scope.outputs.run_worker_build == 'true' }},"result":"${{ needs.ui-e2e-build.result }}"},
           {"name":"e2e-ui","expected":${{ needs.scope.outputs.run_ui_e2e == 'true' }},"result":"${{ needs.e2e-ui.result }}"},
           {"name":"resizable-panels-compat","expected":${{ needs.scope.outputs.run_resizable_panels_compat == 'true' }},"result":"${{ needs.resizable-panels-compat.result }}"},
-          {"name":"ui-perf-budget","expected":${{ needs.scope.outputs.run_ui_perf_budget == 'true' }},"result":"${{ needs.ui-perf-budget.result }}"},
-          {"name":"merge-reports","expected":${{ needs.scope.outputs.run_ui_e2e == 'true' }},"result":"${{ needs.merge-reports.result }}"}
+          {"name":"ui-perf-budget","expected":${{ needs.scope.outputs.run_ui_perf_budget == 'true' }},"result":"${{ needs.ui-perf-budget.result }}"}
         ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-tags: false
       - name: Download execution plan
         if: needs.scope.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -1815,5 +1848,77 @@ jobs:
         env:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          CI_PROJECTION_NAME: ${{ needs.scope.outputs.run_ui_e2e == 'true' && 'e2e_matrix' || '' }}
+          CI_PROJECTION_HASH: ${{ needs.scope.outputs.run_ui_e2e == 'true' && fromJSON(needs.scope.outputs.projection_hashes).e2e_matrix || '' }}
         run: node scripts/ci/runners/validate-execution-plan.mjs
+      - if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      - name: Restore Playwright report merger CLI cache
+        id: pw-merge-cache
+        if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/alook-pw-merge
+          key: pw-merge-cli-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}
+      - name: Prepare standalone Playwright report merger CLI
+        if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        env:
+          PLAYWRIGHT_VERSION: ${{ needs.scope.outputs.playwright_version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PLAYWRIGHT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid PLAYWRIGHT_VERSION: '$PLAYWRIGHT_VERSION'" >&2
+            exit 1
+          fi
+          if [[ ! -x "$HOME/.cache/alook-pw-merge/node_modules/.bin/playwright" ]]; then
+            mkdir -p "$HOME/.cache/alook-pw-merge"
+            npm --prefix "$HOME/.cache/alook-pw-merge" install --no-save --no-audit --no-fund --ignore-scripts "playwright@${PLAYWRIGHT_VERSION}"
+          fi
+      - if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: blob-report-${{ github.run_id }}-*
+          path: downloaded-blob-report-archives
+          merge-multiple: false
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Extract report archives using central-directory metadata
+        if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        run: python3 scripts/ci/runners/extract-report-artifacts.py --root downloaded-blob-report-archives --output downloaded-blob-reports
+      - name: Verify shard artifacts and execution roster
+        if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        env:
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/ci/runners/e2e-shard-artifacts.mjs verify-artifacts \
+            --plan .ci/execution-plan.json \
+            --root downloaded-blob-reports \
+            --output verified-blob-reports \
+            --run-id "${{ github.run_id }}" \
+            --attempt "${{ github.run_attempt }}" \
+            --sha "${{ github.sha }}"
+      - name: Merge Playwright blob reports
+        if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ github.workspace }}/playwright-report
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/merged-report.json
+        run: |
+          "$HOME/.cache/alook-pw-merge/node_modules/.bin/playwright" merge-reports --reporter html,json "${{ github.workspace }}/verified-blob-reports"
+      - name: Verify merged Playwright report completeness
+        if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        env:
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+        run: node scripts/ci/runners/e2e-shard-artifacts.mjs verify-merged --plan .ci/execution-plan.json --report merged-report.json
+      - if: ${{ success() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: playwright-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            playwright-report/
+            merged-report.json
+          if-no-files-found: error
+          retention-days: 14
       - run: node scripts/ci/runners/assert-gate.mjs

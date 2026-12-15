@@ -400,7 +400,7 @@ describe("E2E UI workflow", () => {
     expect(workflow).toContain("actions: read")
     expect(workflow).not.toMatch(/^  pull_request_target:/m)
     expect(workflow).not.toContain("e2e-timing-history")
-    for (const job of ["e2e-ui", "merge-reports"]) {
+    for (const job of ["e2e-ui", "ui-e2e-gate"]) {
       expect(ciJob(job)).toContain("run_ui_e2e == 'true'")
       expect(ciJob(job)).not.toContain("github.event_name != 'push'")
     }
@@ -424,8 +424,13 @@ describe("E2E UI workflow", () => {
     expect(workflow).toContain("verify-merged")
     expect(workflow).toContain("--reporter html,json")
     expect(workflow).not.toContain("playwright-merge-runtime")
+    expect(workflow).not.toMatch(/^  merge-reports:/m)
     expect(ciJob("e2e-ui").match(/pnpm install --frozen-lockfile/g)).toHaveLength(1)
-    expect(ciJob("merge-reports").match(/pnpm install --frozen-lockfile/g)).toHaveLength(1)
+    expect(ciJob("ui-e2e-gate")).not.toContain("pnpm install")
+    expect(ciJob("ui-e2e-gate")).toContain("pw-merge-cli-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}")
+    expect(ciJob("ui-e2e-gate")).toContain("PLAYWRIGHT_VERSION: ${{ needs.scope.outputs.playwright_version }}")
+    expect(ciJob("ui-e2e-gate")).not.toContain("playwright@${{ needs.scope.outputs.playwright_version }}")
+    expect(ciJob("ui-e2e-gate")).toContain('"playwright@${PLAYWRIGHT_VERSION}"')
     expect(ciJob("e2e-ui").match(/continue-on-error: true/g)).toHaveLength(1)
   })
 
@@ -435,7 +440,7 @@ describe("E2E UI workflow", () => {
 
   it("does not install Bun for Node-only browser tests", () => {
     expect(ciJob("e2e-ui")).not.toContain("oven-sh/setup-bun")
-    expect(ciJob("merge-reports")).not.toContain("oven-sh/setup-bun")
+    expect(ciJob("ui-e2e-gate")).not.toContain("oven-sh/setup-bun")
   })
 
   it("runs browser jobs natively on ubuntu-latest with lockfile-keyed Chromium cache and zero MCR container pulls", () => {
@@ -472,13 +477,14 @@ describe("E2E UI workflow", () => {
     expect(producer).toContain("pnpm run db:reset > /dev/null &")
     expect(producer).toContain('"@alook/web#build:blog"')
     expect(producer).toContain("pnpm --filter @alook/web exec tsx scripts/preseed-e2e-auth.ts")
-    expect(producer.indexOf("preseed-e2e-auth.ts")).toBeLessThan(producer.indexOf("ui-e2e-d1-state.tgz"))
+    expect(producer.indexOf("preseed-e2e-auth.ts")).toBeLessThan(producer.indexOf("ui-e2e-d1-state.tar.zst"))
     expect(producer).toContain("e2e-build-artifact.mjs create")
     expect(producer).toContain("name: ${{ steps.artifact_identity.outputs.artifact_name }}")
     expect(producer).toContain("ui-e2e-build-manifest.json")
-    expect(producer).toContain("ui-e2e-build.tgz")
-    expect(producer).toContain("ui-e2e-d1-state.tgz")
+    expect(producer).toContain("ui-e2e-build.tar.zst")
+    expect(producer).toContain("ui-e2e-d1-state.tar.zst")
     expect(producer).toContain("ui-e2e-d1-state.sha256")
+    expect(producer).toContain("compression-level: 0")
     expect(producer).toContain("include-hidden-files: true")
     expect(producer).toContain("--directory .ci/ui-e2e-build")
 
@@ -493,7 +499,7 @@ describe("E2E UI workflow", () => {
     expect(shard.indexOf("e2e-build-artifact.mjs verify"))
       .toBeLessThan(shard.indexOf("run-e2e-parallel-stacks.mjs"))
 
-    expect(gate).toContain("needs: [scope, ui-e2e-build, e2e-ui, resizable-panels-compat, ui-perf-budget, merge-reports]")
+    expect(gate).toContain("needs: [scope, ui-e2e-build, e2e-ui, resizable-panels-compat, ui-perf-budget]")
     expect(gate).toContain('{"name":"ui-e2e-build"')
   })
 
@@ -654,7 +660,7 @@ describe("CI workflow graph", () => {
     for (const job of [
       "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
-      "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "ui-perf-budget", "merge-reports",
+      "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "ui-perf-budget",
       "ci-gate", "ui-e2e-gate",
     ]) {
       const definition = ciJob(job)
@@ -908,12 +914,14 @@ describe("CI test budgets", () => {
       "pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=minimal src/internal/kill-tree.test.ts",
     )
     const driverTests = driver.indexOf(
-      "pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=minimal --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text-summary",
+      "pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=minimal --no-file-parallelism --shard=${{ matrix.shard }}/${{ matrix.total }} --coverage --coverage.reporter=json --coverage.reporter=text-summary",
     )
-    const coverageUpload = driver.indexOf("files: ./src/daemon/agent-driver/coverage/coverage-final.json")
+    const coverageUpload = driver.indexOf("files: ${{ runner.temp }}/agent-driver-coverage/coverage-final.json")
     expect(processAuthority).toBeGreaterThan(0)
     expect(driverTests).toBeGreaterThan(processAuthority)
     expect(coverageUpload).toBeGreaterThan(driverTests)
+    expect(driver).toContain("directory: ${{ runner.temp }}/agent-driver-coverage")
+    expect(driver).toContain("shard: [1, 2]")
 
     const daemon = ciJob("test-windows-daemon")
     const driverBuild = daemon.indexOf("pnpm --filter @alook/agent-driver build")
@@ -1164,33 +1172,56 @@ describe("Turbo CI execution", () => {
     "storybook-audit",
   ]
 
-  it("isolates Turbo cache writes per job with cross-job restore fallback and caches Chromium + UI perf seeds", () => {
+  it("isolates Turbo cache writes per job, splits zone Next caches, and caches Chromium, tsc, scope-nm, and merge CLIs", () => {
+    // 9 turbo + 4 chromium + 2 vitest-fs + 2 next-e2e (web/blog) + 1 ui-perf-seed + 1 scope-nm + 1 tsc-buildinfo + 1 ci-ts + 1 pw-merge-cli = 22
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length + playwrightCachedJobs.length + 4)
+      .toHaveLength(cachedJobs.length + playwrightCachedJobs.length + 9)
     for (const job of cachedJobs) {
       const definition = ciJob(job)
       expect(definition).toContain("path: .turbo/cache")
-      expect(definition).toContain(
-        "key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}",
-      )
+      if (job === "test-linux-unit") {
+        expect(definition).toContain(
+          "key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-${{ github.sha }}",
+        )
+        expect(definition).toContain(
+          "turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-",
+        )
+      } else {
+        expect(definition).toContain(
+          "key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}",
+        )
+      }
       expect(definition).toContain(
         "turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-",
       )
-      expect(definition).toContain(
-        "turbo-${{ runner.os }}-${{ runner.arch }}-",
-      )
     }
+    expect(ciJob("static-checks")).not.toContain("turbo-${{ runner.os }}-${{ runner.arch }}-\n")
+    expect(ciJob("static-checks")).not.toContain("**/node_modules/.cache/tsc")
+    expect(ciJob("static-checks")).toContain("src/web/node_modules/.cache/tsc")
+    expect(ciJob("static-checks")).toContain("src/daemon/agent-driver/node_modules/.cache/tsc")
+    expect(ciJob("static-checks")).toContain("key: tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-")
+    expect(ciJob("scope")).toContain("key: scope-nm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}")
+    expect(ciJob("scope")).toContain("if [[ -x node_modules/.bin/turbo && -x src/web/node_modules/.bin/playwright ]]; then")
     for (const job of ["test-linux-unit", "test-linux-runtime"]) {
       const definition = ciJob(job)
       expect(definition).toContain("path: node_modules/.cache/vitest-fs-cache")
       expect(definition).toContain("key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-")
     }
+    expect(ciJob("test-linux-unit")).toContain("execution_mode == 'main-smoke' && 'smoke' || 'full'")
     const buildJob = ciJob("ui-e2e-build")
-    expect(buildJob).toContain("src/web/.next/cache")
-    expect(buildJob).toContain("src/web/blog/.next/cache")
+    expect(buildJob).toContain("path: src/web/.next/cache")
+    expect(buildJob).toContain("path: src/web/blog/.next/cache")
     expect(buildJob).toContain(
-      "key: next-e2e-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}",
+      "key: next-e2e-web-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}",
     )
+    expect(buildJob).toContain(
+      "key: next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}",
+    )
+    expect(ciWorkflow).not.toContain('node-version: "22.23.4"')
+    expect(ciJob("desktop-apple")).toContain("pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts")
+    expect(ciJob("desktop-apple")).not.toContain("cache: pnpm")
+    expect(ciJob("desktop-android")).toContain("pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts")
+    expect(ciJob("desktop-android")).not.toContain("cache: pnpm")
     const appPacked = ciJob("app-packed-artifact")
     expect(appPacked.indexOf("oven-sh/setup-bun")).toBeGreaterThan(appPacked.indexOf("e2e-build-artifact.mjs verify"))
     for (const job of playwrightCachedJobs) {
@@ -1222,8 +1253,8 @@ describe("Turbo CI execution", () => {
     expect(ciWorkflow).not.toContain("--reporter=dot")
     expect(ciWorkflow).not.toContain("CI_PROJECTION_VALUE:")
     expect(ciWorkflow).toContain("CI_PROJECTION_HASH:")
-    expect(ciJob("merge-reports")).not.toContain("E2E_MATRIX:")
-    expect(ciJob("merge-reports")).toContain("--plan .ci/execution-plan.json")
+    expect(ciJob("ui-e2e-gate")).not.toContain("E2E_MATRIX:")
+    expect(ciJob("ui-e2e-gate")).toContain("--plan .ci/execution-plan.json")
     expect(ciJob("desktop-rust")).toContain("DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq")
     expect(ciJob("static-checks")).toContain("CI_PROJECTION_NAME: static_tasks")
     for (const job of windowsTestJobs) {
