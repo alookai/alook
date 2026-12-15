@@ -693,6 +693,103 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
   })
 
+  it("swallows mobile outside touch and pointer press-to-click sequences like Inbox while preserving trigger toggle, inner navigation, and subsequent outside taps", async () => {
+    mocks.useRealPopover = true
+    mocks.isMobile = true
+    mocks.hoverCapable = false
+    const onOutsideClick = vi.fn()
+    const onOpenBot = vi.fn()
+    const onOpenThread = vi.fn()
+    const { getByRole, getByTestId } = render(
+      <div>
+        <button type="button" onClick={onOutsideClick}>External channel</button>
+        <ActiveSessionsRailCounterView snapshot={makeSnapshot()} onOpenBot={onOpenBot} onOpenThread={onOpenThread} />
+      </div>,
+    )
+
+    const outsideChannel = getByRole("button", { name: "External channel" })
+    const trigger = getByTestId(tid.serverRailActiveSessions)
+
+    // 1. Real mobile touch sequence (touchstart -> pointerdown[touch] -> touchend -> pointerup -> click) closes popover and completely swallows click
+    fireEvent.click(trigger)
+    await waitFor(() => {
+      expect(screen.getByTestId(tid.serverRailActiveSessionsPopover)).toBeInTheDocument()
+    })
+    const touchStart = new Event("touchstart", { bubbles: true, cancelable: true })
+    const touchPointerDown = new Event("pointerdown", { bubbles: true, cancelable: true })
+    Object.defineProperty(touchPointerDown, "pointerType", { value: "touch" })
+    const touchEnd = new Event("touchend", { bubbles: true, cancelable: true })
+    const touchPointerUp = new Event("pointerup", { bubbles: true, cancelable: true })
+    const touchClick = new MouseEvent("click", { bubbles: true, cancelable: true })
+    act(() => {
+      outsideChannel.dispatchEvent(touchStart)
+      outsideChannel.dispatchEvent(touchPointerDown)
+      outsideChannel.dispatchEvent(touchEnd)
+      outsideChannel.dispatchEvent(touchPointerUp)
+      outsideChannel.dispatchEvent(touchClick)
+    })
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    })
+    expect(touchStart.defaultPrevented).toBe(true)
+    expect(touchClick.defaultPrevented).toBe(true)
+    expect(onOutsideClick).not.toHaveBeenCalled()
+
+    // Subsequent second tap on external button fires normally after swallower releases
+    fireEvent.click(outsideChannel)
+    expect(onOutsideClick).toHaveBeenCalledTimes(1)
+
+    // 2. Pointer-only outside press sequence (pointerdown -> pointerup -> click) also closes popover and swallows click
+    fireEvent.click(trigger)
+    await waitFor(() => {
+      expect(screen.getByTestId(tid.serverRailActiveSessionsPopover)).toBeInTheDocument()
+    })
+    const pointerDown = new Event("pointerdown", { bubbles: true, cancelable: true })
+    const pointerUp = new Event("pointerup", { bubbles: true, cancelable: true })
+    const pointerClick = new MouseEvent("click", { bubbles: true, cancelable: true })
+    act(() => {
+      outsideChannel.dispatchEvent(pointerDown)
+      outsideChannel.dispatchEvent(pointerUp)
+      outsideChannel.dispatchEvent(pointerClick)
+    })
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    })
+    expect(pointerDown.defaultPrevented).toBe(true)
+    expect(pointerClick.defaultPrevented).toBe(true)
+    expect(onOutsideClick).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(outsideChannel)
+    expect(onOutsideClick).toHaveBeenCalledTimes(2)
+
+    // 3. Tapping the counter trigger itself while open toggles it closed cleanly
+    fireEvent.click(trigger)
+    await waitFor(() => {
+      expect(screen.getByTestId(tid.serverRailActiveSessionsPopover)).toBeInTheDocument()
+    })
+    fireEvent.click(trigger)
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    })
+
+    // 4. Tapping Bot row and Workbench Thread row inside the popover still navigates and closes cleanly
+    fireEvent.click(trigger)
+    const botRow = await screen.findByTestId(tid.serverRailActiveSessionsBotRow("bot-alli"))
+    fireEvent.click(botRow)
+    expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-alli")
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    })
+
+    fireEvent.click(trigger)
+    const threadRow = await screen.findByTestId(tid.serverRailActiveSessionsThreadRow("wt-1"))
+    fireEvent.click(threadRow)
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("wt-1")
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    })
+  })
+
   it("runs directional dot-matrix raster transitions on count changes, anchors unchanged digits, skips 99+ no-op changes, and settles cleanly", () => {
     vi.useFakeTimers()
     const { getByTestId, rerender } = render(

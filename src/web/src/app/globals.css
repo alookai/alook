@@ -2186,13 +2186,31 @@
   transform: scale(0.94);
 }
 
+.community-composer-memes {
+  transform: translateX(0);
+  transition:
+    transform 240ms cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.community-composer-memes[data-send-active="true"] {
+  transform: translateX(-12px);
+  transition:
+    transform 260ms cubic-bezier(0.22, 1.12, 0.36, 1),
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .community-composer-send,
   .community-composer-send:enabled,
   .community-composer-send-fill,
   .community-composer-send:enabled .community-composer-send-fill,
   .community-composer-send-icon,
-  .community-composer-send:enabled .community-composer-send-icon {
+  .community-composer-send:enabled .community-composer-send-icon,
+  .community-composer-memes,
+  .community-composer-memes[data-send-active="true"] {
     transition: none;
   }
 }

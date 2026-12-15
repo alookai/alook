@@ -670,6 +670,29 @@ describe("ComposerView", () => {
       .toHaveLength(0)
   })
 
+  it("toggles data-send-active on the Sticker trigger in lockstep with sendDisabled", () => {
+    const onSelectMeme = vi.fn()
+    const view = render(createElement(
+      ComposerView,
+      baseProps({ showSend: true, sendDisabled: true, memesTriggerVisible: true, onSelectMeme }),
+    ))
+    const memesTrigger = view.getByTestId(tid.composerMemesTrigger)
+    expect(memesTrigger).toHaveClass("community-composer-memes", "right-12", "sm:right-11")
+    expect(memesTrigger).not.toHaveAttribute("data-send-active")
+
+    view.rerender(createElement(
+      ComposerView,
+      baseProps({ showSend: true, sendDisabled: false, memesTriggerVisible: true, onSelectMeme }),
+    ))
+    expect(view.getByTestId(tid.composerMemesTrigger)).toHaveAttribute("data-send-active", "true")
+
+    view.rerender(createElement(
+      ComposerView,
+      baseProps({ showSend: true, sendDisabled: true, memesTriggerVisible: true, onSelectMeme }),
+    ))
+    expect(view.getByTestId(tid.composerMemesTrigger)).not.toHaveAttribute("data-send-active")
+  })
+
   it("renders the three skeleton placeholders inside ComposerSkeleton", async () => {
     const renderer = render(createElement(ComposerSkeleton))
     const skeletons = renderer.container.querySelectorAll("[data-skeleton]")
