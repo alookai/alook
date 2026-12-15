@@ -110,7 +110,7 @@
   background-color: var(--background);
 }
 
-.theme [data-alook="invite-landing"] {
+.theme[data-alook="invite-landing"] {
   background-color: var(--ab-ink);
 }
 

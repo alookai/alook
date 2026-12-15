@@ -2,6 +2,9 @@ import React from "react"
 import { describe, expect, it, vi } from "vitest"
 import { render, screen, waitFor } from "@/test/react-dom-harness"
 import { ConversationActivityContext, ConversationPresentationContext } from "@/contexts/view-activity"
+import { registerLoadedThemePack } from "@/lib/theme/pack-registry-runtime"
+import aiBuildersPack from "@/lib/theme/packs/ai-builders"
+import { createThemeScope, ThemeScopeProvider } from "@/lib/theme/theme-scope"
 import { ConversationSurface } from "./conversation-surface"
 import { MessageList } from "@/components/community/messages/list/message-list"
 import { ConversationFooterShell } from "@/components/community/messages/composer/conversation-footer-shell"
@@ -235,5 +238,31 @@ describe("ConversationSurface", () => {
       if (originalTauri) Object.defineProperty(window, "__TAURI__", originalTauri)
       else Reflect.deleteProperty(window, "__TAURI__")
     }
+  })
+
+  it("mounts theme conversationBackdrop inside an isolated stacking context behind headerTray", () => {
+    registerLoadedThemePack("ai-builders", aiBuildersPack)
+    const scope = createThemeScope({ scopeId: "server:ab", packId: "ai-builders", mode: "dark" })
+
+    const view = render(
+      <ThemeScopeProvider scope={scope}>
+        <ConversationSurface
+          channelId="ch_ab"
+          subtype="text"
+          header={<header data-testid="ab-header">Header</header>}
+          headerTray={<div data-testid="ab-header-tray">Pinned banner</div>}
+          bodyOverride={<div data-testid="ab-body">Messages</div>}
+          footer={<div data-testid="ab-footer">Composer</div>}
+        />
+      </ThemeScopeProvider>,
+    )
+
+    const surface = view.container.querySelector('[data-slot="community-conversation-surface"]')!
+    expect(surface).toHaveClass("isolate")
+    const backdropSlot = view.container.querySelector('[data-slot="community-conversation-backdrop"]')!
+    expect(backdropSlot).toHaveClass("-z-10")
+    expect(backdropSlot.querySelector('[data-theme-decoration="ai-builders-conversation"]')).not.toBeNull()
+    expect(screen.getByTestId("ab-header-tray")).toBeInTheDocument()
+    view.unmount()
   })
 })

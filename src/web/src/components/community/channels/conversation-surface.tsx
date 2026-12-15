@@ -69,13 +69,13 @@ export function ConversationSurface({
         aria-busy={!isSecondary && loadingPending ? true : undefined}
         aria-label={!isSecondary && loadingPending ? loadingPendingLabel : undefined}
         data-community-conversation-subtype={subtype && subtype !== "dm" ? subtype : undefined}
-        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+        className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col"
       >
         {ConversationBackdrop && (
           <div
             aria-hidden
             data-slot="community-conversation-backdrop"
-            className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+            className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
           >
             <ConversationBackdrop mode={themeScope.mode} />
           </div>

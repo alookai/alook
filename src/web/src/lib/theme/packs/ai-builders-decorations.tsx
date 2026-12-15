@@ -1,5 +1,12 @@
 "use client"
 
+import { useId } from "react"
+
+function useSvgId(prefix: string) {
+  const raw = useId().replace(/[^a-zA-Z0-9_-]/g, "")
+  return (name: string) => `${prefix}-${raw}-${name}`
+}
+
 /**
  * Shared architectural & structural-engineering drafting blueprint of Singapore Marina Bay:
  * - ArtScience Museum geometric lotus petals with radial compass arc (left)
@@ -293,6 +300,14 @@ function AiGeometricMarkGroup({
  *   Gardens by the Bay Supertrees structural elevation fading cleanly below channels.
  */
 export function AiBuildersSidebarBackdrop() {
+  const id = useSvgId("ab-sidebar")
+  const topGlowId = id("top-glow")
+  const topRuleId = id("top-rule")
+  const gridMaskGradId = id("grid-mask-grad")
+  const gridMaskId = id("grid-mask")
+  const gridId = id("grid")
+  const bottomAuraId = id("bottom-aura")
+
   return (
     <div
       aria-hidden="true"
@@ -307,34 +322,37 @@ export function AiBuildersSidebarBackdrop() {
         fill="none"
       >
         <defs>
-          <radialGradient id="ab-sidebar-top-glow" cx="18%" cy="0%" r="68%">
+          <radialGradient id={topGlowId} cx="18%" cy="0%" r="68%">
             <stop offset="0%" stopColor="var(--ab-blue)" stopOpacity="0.15" />
             <stop offset="55%" stopColor="var(--ab-blue-deep)" stopOpacity="0.04" />
             <stop offset="100%" stopColor="var(--sidebar)" stopOpacity="0" />
           </radialGradient>
-          <linearGradient id="ab-sidebar-top-rule" x1="0" y1="0" x2="280" y2="0" gradientUnits="userSpaceOnUse">
+          <linearGradient id={topRuleId} x1="0" y1="0" x2="280" y2="0" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="var(--ab-blue)" stopOpacity="0.68" />
             <stop offset="55%" stopColor="var(--ab-blue-soft)" stopOpacity="0.2" />
             <stop offset="100%" stopColor="var(--ab-blue)" stopOpacity="0" />
           </linearGradient>
-          <linearGradient id="ab-sidebar-grid-fade" x1="0" y1="470" x2="0" y2="760" gradientUnits="userSpaceOnUse">
+          <linearGradient id={gridMaskGradId} x1="0" y1="470" x2="0" y2="760" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="var(--primary)" stopOpacity="0" />
-            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.08" />
+            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.65" />
           </linearGradient>
-          <pattern id="ab-sidebar-grid" width="24" height="24" patternUnits="userSpaceOnUse">
-            <path d="M24 0H0V24" stroke="url(#ab-sidebar-grid-fade)" strokeWidth="0.75" />
+          <mask id={gridMaskId}>
+            <rect x="0" y="470" width="280" height="290" fill={`url(#${gridMaskGradId})`} />
+          </mask>
+          <pattern id={gridId} width="24" height="24" patternUnits="userSpaceOnUse">
+            <path d="M24 0H0V24" stroke="var(--ab-grid-line)" strokeWidth="0.75" />
           </pattern>
-          <radialGradient id="ab-sidebar-bottom-aura" cx="50%" cy="94%" r="58%">
+          <radialGradient id={bottomAuraId} cx="50%" cy="94%" r="58%">
             <stop offset="0%" stopColor="var(--ab-blue)" stopOpacity="0.13" />
             <stop offset="60%" stopColor="var(--ab-indigo)" stopOpacity="0.04" />
             <stop offset="100%" stopColor="var(--sidebar)" stopOpacity="0" />
           </radialGradient>
         </defs>
 
-        <rect x="0" y="0" width="280" height="220" fill="url(#ab-sidebar-top-glow)" />
-        <rect x="0" y="0" width="280" height="1.5" fill="url(#ab-sidebar-top-rule)" />
-        <rect x="0" y="470" width="280" height="290" fill="url(#ab-sidebar-grid)" />
-        <rect x="0" y="470" width="280" height="290" fill="url(#ab-sidebar-bottom-aura)" />
+        <rect x="0" y="0" width="280" height="220" fill={`url(#${topGlowId})`} />
+        <rect x="0" y="0" width="280" height="1.5" fill={`url(#${topRuleId})`} />
+        <rect x="0" y="470" width="280" height="290" fill={`url(#${gridId})`} mask={`url(#${gridMaskId})`} />
+        <rect x="0" y="470" width="280" height="290" fill={`url(#${bottomAuraId})`} />
       </svg>
 
       {/* Width-fitted bottom Singapore Marina Bay blueprint so annotations never clip on narrow sidebars */}
@@ -356,13 +374,21 @@ export function AiBuildersSidebarBackdrop() {
 }
 
 /**
- * AI Builders message-list backdrop (z-0, pointer-events: none):
+ * AI Builders message-list backdrop (-z-10 inside isolated ConversationSurface, pointer-events: none):
  * - Restrained dual-pole cobalt + indigo obsidian radial aura & masked drafting grid
  * - Dedicated geometric AI (▲ |) industrial CAD construction blueprint in the right/center-right
  *   open space (compass arcs, 60° apex angle, R·18 fillet, 120.0/66 dimension brackets,
  *   extended dashed tangent/projection lines, registration crosshairs & right-margin scale ticks).
  */
 export function AiBuildersConversationBackdrop() {
+  const id = useSvgId("ab-conv")
+  const cobaltId = id("cobalt")
+  const indigoId = id("indigo")
+  const markAuraId = id("mark-aura")
+  const gridMaskGradId = id("grid-mask-grad")
+  const gridMaskId = id("grid-mask")
+  const gridId = id("grid")
+
   return (
     <div
       aria-hidden="true"
@@ -377,38 +403,38 @@ export function AiBuildersConversationBackdrop() {
         fill="none"
       >
         <defs>
-          <radialGradient id="ab-conv-cobalt" cx="20%" cy="6%" r="54%">
+          <radialGradient id={cobaltId} cx="20%" cy="6%" r="54%">
             <stop offset="0%" stopColor="var(--ab-blue)" stopOpacity="0.1" />
             <stop offset="52%" stopColor="var(--ab-blue-deep)" stopOpacity="0.03" />
             <stop offset="100%" stopColor="var(--background)" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id="ab-conv-indigo" cx="84%" cy="14%" r="50%">
+          <radialGradient id={indigoId} cx="84%" cy="14%" r="50%">
             <stop offset="0%" stopColor="var(--ab-indigo)" stopOpacity="0.095" />
             <stop offset="56%" stopColor="var(--ab-indigo)" stopOpacity="0.025" />
             <stop offset="100%" stopColor="var(--background)" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id="ab-conv-mark-aura" cx="76%" cy="46%" r="34%">
+          <radialGradient id={markAuraId} cx="76%" cy="46%" r="34%">
             <stop offset="0%" stopColor="var(--ab-blue)" stopOpacity="0.09" />
             <stop offset="62%" stopColor="var(--ab-blue-deep)" stopOpacity="0.025" />
             <stop offset="100%" stopColor="var(--background)" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id="ab-conv-grid-mask-grad" cx="76%" cy="46%" r="48%">
+          <radialGradient id={gridMaskGradId} cx="76%" cy="46%" r="48%">
             <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.72" />
             <stop offset="68%" stopColor="var(--primary)" stopOpacity="0.2" />
             <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
           </radialGradient>
-          <mask id="ab-conv-grid-mask">
-            <rect x="0" y="0" width="1200" height="760" fill="url(#ab-conv-grid-mask-grad)" />
+          <mask id={gridMaskId}>
+            <rect x="0" y="0" width="1200" height="760" fill={`url(#${gridMaskGradId})`} />
           </mask>
-          <pattern id="ab-conv-grid" width="44" height="44" patternUnits="userSpaceOnUse">
+          <pattern id={gridId} width="44" height="44" patternUnits="userSpaceOnUse">
             <path d="M44 0H0V44" stroke="var(--ab-grid-line)" strokeWidth="0.9" />
           </pattern>
         </defs>
 
-        <rect x="0" y="0" width="1200" height="760" fill="url(#ab-conv-cobalt)" />
-        <rect x="0" y="0" width="1200" height="760" fill="url(#ab-conv-indigo)" />
-        <rect x="0" y="0" width="1200" height="760" fill="url(#ab-conv-grid)" mask="url(#ab-conv-grid-mask)" />
-        <rect x="0" y="0" width="1200" height="760" fill="url(#ab-conv-mark-aura)" />
+        <rect x="0" y="0" width="1200" height="760" fill={`url(#${cobaltId})`} />
+        <rect x="0" y="0" width="1200" height="760" fill={`url(#${indigoId})`} />
+        <rect x="0" y="0" width="1200" height="760" fill={`url(#${gridId})`} mask={`url(#${gridMaskId})`} />
+        <rect x="0" y="0" width="1200" height="760" fill={`url(#${markAuraId})`} />
       </svg>
 
       {/* Right-anchored geometric AI CAD blueprint scaled with meet so 390px mobile never clips */}
@@ -477,6 +503,13 @@ export function AiBuildersConversationBackdrop() {
  *   flanking AI CAD sketches, panoramic Singapore Marina Bay elevation, and bottom AI monogram.
  */
 export function AiBuildersInviteBackdrop() {
+  const id = useSvgId("ab-inv")
+  const cobaltId = id("cobalt")
+  const indigoId = id("indigo")
+  const gridMaskGradId = id("grid-mask-grad")
+  const gridMaskId = id("grid-mask")
+  const gridId = id("grid")
+
   return (
     <div
       aria-hidden="true"
@@ -490,32 +523,32 @@ export function AiBuildersInviteBackdrop() {
         fill="none"
       >
         <defs>
-          <radialGradient id="ab-inv-cobalt" cx="28%" cy="22%" r="48%">
+          <radialGradient id={cobaltId} cx="28%" cy="22%" r="48%">
             <stop offset="0%" stopColor="var(--ab-blue)" stopOpacity="0.22" />
             <stop offset="48%" stopColor="var(--ab-blue-deep)" stopOpacity="0.08" />
             <stop offset="100%" stopColor="var(--ab-ink)" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id="ab-inv-indigo" cx="74%" cy="30%" r="46%">
+          <radialGradient id={indigoId} cx="74%" cy="30%" r="46%">
             <stop offset="0%" stopColor="var(--ab-indigo)" stopOpacity="0.18" />
             <stop offset="55%" stopColor="var(--ab-indigo)" stopOpacity="0.04" />
             <stop offset="100%" stopColor="var(--ab-ink)" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id="ab-inv-grid-mask-grad" cx="50%" cy="46%" r="54%">
+          <radialGradient id={gridMaskGradId} cx="50%" cy="46%" r="54%">
             <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.85" />
             <stop offset="70%" stopColor="var(--primary)" stopOpacity="0.22" />
             <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
           </radialGradient>
-          <mask id="ab-inv-grid-mask">
-            <rect x="0" y="0" width="1440" height="900" fill="url(#ab-inv-grid-mask-grad)" />
+          <mask id={gridMaskId}>
+            <rect x="0" y="0" width="1440" height="900" fill={`url(#${gridMaskGradId})`} />
           </mask>
-          <pattern id="ab-inv-grid" width="48" height="48" patternUnits="userSpaceOnUse">
+          <pattern id={gridId} width="48" height="48" patternUnits="userSpaceOnUse">
             <path d="M48 0H0V48" stroke="var(--ab-grid-line)" strokeWidth="1" />
           </pattern>
         </defs>
 
-        <rect x="0" y="0" width="1440" height="900" fill="url(#ab-inv-cobalt)" />
-        <rect x="0" y="0" width="1440" height="900" fill="url(#ab-inv-indigo)" />
-        <rect x="0" y="0" width="1440" height="900" fill="url(#ab-inv-grid)" mask="url(#ab-inv-grid-mask)" />
+        <rect x="0" y="0" width="1440" height="900" fill={`url(#${cobaltId})`} />
+        <rect x="0" y="0" width="1440" height="900" fill={`url(#${indigoId})`} />
+        <rect x="0" y="0" width="1440" height="900" fill={`url(#${gridId})`} mask={`url(#${gridMaskId})`} />
 
         {/* Drafting sheet corner crosshairs & hairline border frame */}
         <g stroke="var(--ab-blue-soft)" strokeOpacity="0.14" strokeWidth="0.85">
