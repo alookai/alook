@@ -1164,6 +1164,32 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/community/bots/plan-token-capacity-view.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-plan-token-capacity--usage-tab-light",
+        "region": "Plan capacity card inside the full Usage tab (Light)"
+      },
+      {
+        "story": "web-business-plan-token-capacity--usage-tab-dark",
+        "region": "Plan capacity card inside the full Usage tab (Dark)"
+      },
+      {
+        "story": "web-business-plan-token-capacity--capacity-card-only",
+        "region": "Focused Plan capacity card showing populated estimates and collecting progress"
+      },
+      {
+        "story": "web-business-plan-token-capacity--mobile-light",
+        "region": "Mobile 375px layout in Light mode"
+      },
+      {
+        "story": "web-business-plan-token-capacity--mobile-dark",
+        "region": "Mobile 375px layout in Dark mode"
+      }
+    ],
+    "reason": "The authored stories mount the original PlanTokenCapacityCard and BotTokenUsagePanel components across Light, Dark, Desktop, and Mobile 375px states."
+  },
   "src/web/src/components/community/bots/reasoning-effort-field.tsx": {
     "kind": "composition",
     "examples": [
