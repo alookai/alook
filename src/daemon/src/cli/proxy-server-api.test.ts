@@ -383,6 +383,28 @@ describe("createProxyServerApi — leaveChannel", () => {
   });
 });
 
+describe("createProxyServerApi — renameChannel", () => {
+  it("PATCHes channels/resolve?ref= and projects { channel, name }", async () => {
+    const seen: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push({ url, init });
+      return jsonBody(JSON.stringify({ id: "thr_raw_id", name: "Auth timeout investigation" }), { status: 200 });
+    });
+    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    await expect(
+      api.renameChannel({ agentId: "a1", channel: "/demo#1234/general/#42", name: "Auth timeout investigation" }),
+    ).resolves.toEqual({
+      channel: "/demo#1234/general/#42",
+      name: "Auth timeout investigation",
+    });
+    const url = new URL(seen[0]!.url);
+    expect(url.pathname).toBe("/api/community/channels/resolve");
+    expect(url.searchParams.get("ref")).toBe("/demo#1234/general/#42");
+    expect(seen[0]!.init?.method).toBe("PATCH");
+    expect(JSON.parse(String(seen[0]!.init?.body))).toEqual({ name: "Auth timeout investigation" });
+  });
+});
+
 describe("createProxyServerApi — listMembers (retargeted to servers/{id}/members)", () => {
   it("GETs servers/{id}/members with ?server= (encoded); returns { members }", async () => {
     const seen: Array<{ url: string; init?: RequestInit }> = [];
@@ -1055,6 +1077,10 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
           await run("leaveChannel:channel", () => c.leaveChannel({ agentId: "a1", channel: "/Studio#0042/general" }));
           await run("leaveChannel:thread", () => c.leaveChannel({ agentId: "a1", channel: "/Studio#0042/general/#1" }));
         },
+        renameChannel: (c) =>
+          run("renameChannel", () =>
+            c.renameChannel({ agentId: "a1", channel: "/Studio#0042/general/#1", name: "Topic" }),
+          ),
         inboxPull: (c) => run("inboxPull", () => c.inboxPull({ agentId: "a1", max: 10 })),
         inboxSnapshot: (c) => run("inboxSnapshot", () => c.inboxSnapshot({ agentId: "a1" })),
         ack: (c) => run("ack", () => c.ack({ agentId: "a1", cursors: [{ channel: "/Studio#0042/general", seq: 1 }] })),
@@ -1137,6 +1163,7 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
         "POST servers.leave": null,
         "DELETE channels.members": null,
         "DELETE channels.participants.self": null,
+        "PATCH channels.rename": null,
         "POST users.inbox.pull": null,
         "POST users.inbox.ack": null,
         "DELETE pages.delete": null,

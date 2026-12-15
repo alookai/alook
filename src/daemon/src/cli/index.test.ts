@@ -63,6 +63,7 @@ function stubApi(over: Partial<ServerApi> = {}): ServerApi {
     listChannels: async () => ({ groups: [] }),
     channelMember: async () => ({ visibility: "public", hint: "" }),
     leaveChannel: async (req) => ({ left: req.channel, scope: "channel" }),
+    renameChannel: async (req) => ({ channel: req.channel, name: req.name }),
     inboxPull: async () => ({ messages: [], hasMore: false, markedCount: 0 }),
     inboxSnapshot: async () => ({ rows: [], pendingChannels: 0, pendingMessages: 0 }),
     ack: async (req) => ({ ok: true, applied: req.cursors, failed: [] }),
@@ -1518,6 +1519,62 @@ describe("channel leave", () => {
     expect(parseEnvelope(cap.lines())).toEqual({
       error: "error: unknown option '--unknown-option'",
     });
+  });
+});
+
+describe("channel rename", () => {
+  it.each([
+    ["text side thread", "/demo#1234/general/#42", "  Auth timeout investigation  ", "Auth timeout investigation"],
+    ["group side thread", "/.group/ab12cd34/#7", "Release checklist", "Release checklist"],
+  ])("renames a %s ref with trimmed name", async (_label, channel, rawName, expectedName) => {
+    const renameChannel = vi.fn(async (req: { channel: string; name: string }) => ({
+      channel: req.channel,
+      name: req.name,
+    }));
+    setApiForTesting(stubApi({ renameChannel: renameChannel as ServerApi["renameChannel"] }));
+    await main(["channel", "rename", "--channel", channel, "--name", rawName]);
+    expect(parseEnvelope(cap.lines())).toEqual({ success: { channel, name: expectedName } });
+    expect(renameChannel).toHaveBeenCalledWith(expect.objectContaining({ channel, name: expectedName }));
+  });
+
+  it.each([
+    [["--name", "Topic"], "channel rename: --channel <ref> is required"],
+    [["--channel", "/demo#1234/general/#10"], "channel rename: --name <name> is required"],
+    [["--channel", "/demo#1234/general/#10", "--name", "   "], "channel rename: --name must be 1-100 characters"],
+    [["--channel", "/demo#1234/general/#10", "--name", "a".repeat(101)], "channel rename: --name must be 1-100 characters"],
+  ])("validates required flags and bounds for %j before calling the API", async (args, error) => {
+    const renameChannel = vi.fn();
+    setApiForTesting(stubApi({ renameChannel }));
+    await main(["channel", "rename", ...args]);
+    expect(parseEnvelope(cap.lines())).toEqual({ error });
+    expect(renameChannel).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/demo#1234/general", "channel rename: only /#N side threads can be renamed (not top-level channels or group chats)"],
+    ["/.group/ab12cd34", "channel rename: only /#N side threads can be renamed (not top-level channels or group chats)"],
+    ["/.dm/alice#0042", "channel rename: DMs cannot be renamed; use a /#N side thread ref"],
+    ["/.local/clones", "channel rename: local clone threads cannot be renamed"],
+    ["/.local/clones/#1", "channel rename: local clone threads cannot be renamed"],
+    ["/demo#1234/general#12", "channel rename: message refs cannot be renamed; use the /#N side thread ref without trailing #12"],
+    ["not-a-ref", "channel rename: malformed channel ref"],
+  ])("rejects %s before mutation", async (channel, error) => {
+    const renameChannel = vi.fn();
+    setApiForTesting(stubApi({ renameChannel }));
+    await main(["channel", "rename", "--channel", channel, "--name", "Topic"]);
+    expect(parseEnvelope(cap.lines())).toEqual({ error });
+    expect(renameChannel).not.toHaveBeenCalled();
+  });
+
+  it("includes strip hint when given a thread message ref", async () => {
+    const renameChannel = vi.fn();
+    setApiForTesting(stubApi({ renameChannel }));
+    await main(["channel", "rename", "--channel", "/demo#1234/general/#12#3", "--name", "Topic"]);
+    expect(parseEnvelope(cap.lines())).toEqual({
+      error: "channel rename: message refs cannot be renamed; use the /#N side thread ref without trailing #3",
+      hint: 'strip the trailing #3: use --channel "/demo#1234/general/#12"',
+    });
+    expect(renameChannel).not.toHaveBeenCalled();
   });
 });
 

@@ -345,6 +345,14 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     auditOperation: null,
     locality: { kind: "cloud_only" },
   },
+  {
+    id: "channels.rename",
+    methods: ["PATCH"],
+    pattern: /^\/api\/community\/channels\/resolve$/,
+    capability: "send",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
 
   // ── Messages (properties, reactions, hydrate) ──────────────────────────
   {

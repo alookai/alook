@@ -32,6 +32,7 @@ export interface ChannelAccess {
   >["anchor"]
   member: { role: string | null }
   canManage: boolean
+  canWrite: boolean
   isCreator: boolean
   isPrivate: boolean
 }
@@ -213,6 +214,7 @@ export async function requireChannelAccess(
     anchor: ctx.anchor,
     member: { role: ctx.role },
     canManage,
+    canWrite: ctx.permission === "write",
     isCreator,
     isPrivate: ctx.isPrivate,
   })
