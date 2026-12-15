@@ -58,23 +58,23 @@ export async function emitWorkUnreadBump(
     ...(opts?.passive ? { passive: true } : {}),
   })
 }
-export async function broadcastAssistantWorkMessage(
+const WORK_MESSAGE_PREVIEW_BUDGETS = [32_000, 12_000, 4_000, 512] as const
+
+async function broadcastWorkMessageCreate(
   context: WsDurableContext,
   userId: string,
   channelId: string,
   message: BroadcastableWorkMessage,
-  attachments?: CommunityMessageCreate["message"]["attachments"],
+  opts: {
+    attachments: CommunityMessageCreate["message"]["attachments"]
+    clientNonce: string | null
+    parsedEmbeds?: unknown[]
+    primaryEmbed?: WorkTurnEmbed
+  },
 ): Promise<void> {
   if (!message.authorProfile) return
   const profile = message.authorProfile.resourceProfile
-  let parsedEmbeds: unknown[] | undefined
-  if (message.embeds) {
-    try {
-      const raw = JSON.parse(message.embeds) as unknown
-      if (Array.isArray(raw)) parsedEmbeds = raw
-    } catch { /* ignore malformed */ }
-  }
-  const buildMessageCreate = (content: string, embeds?: unknown[]): CommunityMessageCreate => ({
+  const buildEvent = (content: string, embeds?: unknown[]): CommunityMessageCreate => ({
     type: WS_EVENTS.MESSAGE_CREATE,
     channelId,
     message: {
@@ -89,34 +89,56 @@ export async function broadcastAssistantWorkMessage(
       type: "chat",
       content,
       replyToId: null,
-      clientNonce: null,
-      attachments: attachments ?? [],
+      clientNonce: opts.clientNonce,
+      attachments: opts.attachments,
       ...(embeds ? { embeds } : {}),
     },
     profiles: [profile],
   })
+  let msgEvent = buildEvent(message.content, opts.parsedEmbeds)
+  let encoded = encodeCommunityBrowserEvent(msgEvent)
+  if (!encoded.ok && opts.primaryEmbed) {
+    msgEvent = buildEvent(message.content, [clampWorkTurnEmbed(opts.primaryEmbed, 8_192)])
+    encoded = encodeCommunityBrowserEvent(msgEvent)
+  }
+  if (!encoded.ok) {
+    const preservedEmbeds = opts.primaryEmbed
+      ? [clampWorkTurnEmbed({ ...opts.primaryEmbed, blocks: [] }, 1_024)]
+      : undefined
+    for (const byteBudget of WORK_MESSAGE_PREVIEW_BUDGETS) {
+      msgEvent = buildEvent(truncateUtf8(message.content, byteBudget), preservedEmbeds)
+      encoded = encodeCommunityBrowserEvent(msgEvent)
+      if (encoded.ok) break
+    }
+  }
+  if (encoded.ok) {
+    await notifyUserDO(context, userId, msgEvent, encoded.body)
+  }
+}
+
+export async function broadcastAssistantWorkMessage(
+  context: WsDurableContext,
+  userId: string,
+  channelId: string,
+  message: BroadcastableWorkMessage,
+  attachments?: CommunityMessageCreate["message"]["attachments"],
+): Promise<void> {
+  let parsedEmbeds: unknown[] | undefined
+  if (message.embeds) {
+    try {
+      const raw = JSON.parse(message.embeds) as unknown
+      if (Array.isArray(raw)) parsedEmbeds = raw
+    } catch { /* ignore malformed */ }
+  }
   const primaryEmbed = parsedEmbeds?.[0] && typeof parsedEmbeds[0] === "object"
     ? (parsedEmbeds[0] as WorkTurnEmbed)
     : undefined
-  const slimEmbed = primaryEmbed ? clampWorkTurnEmbed(primaryEmbed, 8_192) : undefined
-  const minimalEmbed: WorkTurnEmbed | undefined = primaryEmbed
-    ? clampWorkTurnEmbed({ ...primaryEmbed, blocks: [] }, 1_024)
-    : undefined
-  let msgEvent = buildMessageCreate(message.content, parsedEmbeds)
-  if (!encodeCommunityBrowserEvent(msgEvent).ok && slimEmbed) {
-    msgEvent = buildMessageCreate(message.content, [slimEmbed])
-  }
-  if (!encodeCommunityBrowserEvent(msgEvent).ok) {
-    const preservedEmbeds = minimalEmbed ? [minimalEmbed] : undefined
-    for (const byteBudget of [32_000, 12_000, 4_000, 512]) {
-      const preview = truncateUtf8(message.content, byteBudget)
-      msgEvent = buildMessageCreate(preview, preservedEmbeds)
-      if (encodeCommunityBrowserEvent(msgEvent).ok) break
-    }
-  }
-  if (encodeCommunityBrowserEvent(msgEvent).ok) {
-    await notifyUserDO(context, userId, msgEvent)
-  }
+  await broadcastWorkMessageCreate(context, userId, channelId, message, {
+    attachments: attachments ?? [],
+    clientNonce: null,
+    parsedEmbeds,
+    primaryEmbed,
+  })
 }
 
 export async function broadcastUserWorkMessage(
@@ -127,8 +149,6 @@ export async function broadcastUserWorkMessage(
   attachments?: WorkAttachmentRef[],
   clientNonce?: string | null,
 ): Promise<void> {
-  if (!message.authorProfile) return
-  const profile = message.authorProfile.resourceProfile
   const formattedAttachments = attachments?.map((att) => ({
     id: att.id,
     name: att.filename,
@@ -139,34 +159,8 @@ export async function broadcastUserWorkMessage(
     width: null,
     height: null,
   })) ?? []
-  const buildUserEvent = (content: string): CommunityMessageCreate => ({
-    type: WS_EVENTS.MESSAGE_CREATE,
-    channelId,
-    message: {
-      id: message.id,
-      channelId,
-      seq: message.seq,
-      authorId: message.authorId,
-      authorName: profile.name,
-      authorAvatar: profile.avatar,
-      authorAvatarVersion: profile.avatarVersion,
-      createdAt: message.createdAt,
-      type: "chat",
-      content,
-      replyToId: null,
-      clientNonce: clientNonce ?? null,
-      attachments: formattedAttachments,
-    },
-    profiles: [profile],
+  await broadcastWorkMessageCreate(context, userId, channelId, message, {
+    attachments: formattedAttachments,
+    clientNonce: clientNonce ?? null,
   })
-  let userMsgEvent = buildUserEvent(message.content)
-  if (!encodeCommunityBrowserEvent(userMsgEvent).ok) {
-    for (const byteBudget of [32_000, 12_000, 4_000, 512]) {
-      userMsgEvent = buildUserEvent(truncateUtf8(message.content, byteBudget))
-      if (encodeCommunityBrowserEvent(userMsgEvent).ok) break
-    }
-  }
-  if (encodeCommunityBrowserEvent(userMsgEvent).ok) {
-    await notifyUserDO(context, userId, userMsgEvent)
-  }
 }

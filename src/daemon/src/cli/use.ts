@@ -181,12 +181,8 @@ export function registerUseCommands(program: Command, output: (value: { success:
       }
       let body: unknown
       if (kind === "bot") {
-        const { CommunityBotCreateRequestSchema } = await import("@alook/shared")
-        const BotInput = z.strictObject({
-          ...CommunityBotCreateRequestSchema.omit({ runtime: true, image: true, greet: true }).shape,
-          backendId: z.string().min(1).max(64),
-        })
-        const { backendId, ...bot } = parseInput(options.create!, BotInput)
+        const { BotCreationCliInputSchema } = await import("@alook/shared")
+        const { backendId, ...bot } = parseInput(options.create!, BotCreationCliInputSchema)
         body = { ...bot, runtime: backendId }
       } else body = parseInput(options.create!, ServerInput)
       const { result } = await request(`/api/community/automation/${kind}s`, body)

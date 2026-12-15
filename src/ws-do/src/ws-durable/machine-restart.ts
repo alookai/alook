@@ -2,6 +2,7 @@ import { AgentSessionMessageSchema, SessionErrorFrameSchema, WS_EVENTS } from "@
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
 import { deliverBotErrorDmAlert } from "./bot-error-alert"
+import { markRuntimeErrorOverlayPresence } from "./machine-ready"
 import {
   normalizeRestartAttribution,
   RESTART_PENDING_PREFIX,
@@ -97,6 +98,7 @@ export async function handleSessionErrorFrame(
   const available = availableRaw.filter((value): value is string => typeof value === "string")
   const overlay = { requested, available, at: new Date().toISOString() }
   await context.ctx.storage.put(RUNTIME_ERROR_KEY, overlay)
+  markRuntimeErrorOverlayPresence(context.ctx, "present")
   const launchId = sessionErrorParse.data.launchId
   if (typeof launchId === "string" && launchId.length > 0) {
     await evictPendingReset(context, launchId)

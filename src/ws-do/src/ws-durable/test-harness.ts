@@ -320,6 +320,11 @@ vi.mock("@alook/shared/db", async () => {
       communityMember: {
         getCoMemberUserIds: (...a: [unknown, string]) => mockGetCoMemberUserIds(...a),
         listServerIdsForUser: (...a: [unknown, string]) => mockListServerIdsForUser(...a),
+        listServerIdsForUsers: async (db: unknown, userIds: readonly string[]) => {
+          const out = new Map<string, string[]>()
+          for (const uid of userIds) out.set(uid, await mockListServerIdsForUser(db, uid))
+          return out
+        },
         getMember: (...a: [unknown, string, string]) => mockGetMember(...a),
         listMembers: (...a: any[]) => mockListMembers(...a),
       },
@@ -327,6 +332,15 @@ vi.mock("@alook/shared/db", async () => {
         getFriendUserIds: (...a: [unknown, string]) => mockGetFriendUserIds(...a),
         isBlocked: (...a: any[]) => mockIsBlocked(...a),
         areFriends: (...a: any[]) => mockAreFriends(...a),
+        checkFriendshipRelationsBatch: async (db: unknown, actorId: string, targetIds: readonly string[]) => {
+          const blockedTargetIds = new Set<string>()
+          const acceptedTargetIds = new Set<string>()
+          for (const targetId of targetIds) {
+            if (await mockIsBlocked(db, actorId, targetId)) blockedTargetIds.add(targetId)
+            else if (await mockAreFriends(db, actorId, targetId)) acceptedTargetIds.add(targetId)
+          }
+          return { usersById: new Map(), blockedTargetIds, acceptedTargetIds }
+        },
       },
       communityChannel: {
         listReadableChannelsForUser: (...a: unknown[]) => mockListReadableChannelsForUser(...a),

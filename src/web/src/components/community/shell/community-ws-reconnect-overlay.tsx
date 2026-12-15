@@ -6,14 +6,14 @@ import { WifiOff } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { tid } from "@/lib/community/testids"
 import { useCommunityWsStore } from "@/stores/community/ws"
-import { isFailedMessageRepair, retryFailedMessageRepairs } from "@/lib/community/messages/message-reconcile"
+import { hasFailedMessageRepairs, retryFailedMessageRepairs, subscribeFailedMessageRepairs } from "@/lib/community/messages/message-reconcile"
 
 export function CommunityWsReconnectBoundary({ children }: { children: ReactNode }) {
   const connectionStatus = useCommunityWsStore((state) => state.connectionStatus)
   const reconnectNow = useCommunityWsStore((state) => state.reconnectNow)
   const queryClient = useQueryClient()
-  const subscribe = useCallback((notify: () => void) => queryClient.getQueryCache().subscribe(notify), [queryClient])
-  const snapshot = useCallback(() => queryClient.getQueryCache().getAll().some((query) => isFailedMessageRepair(queryClient, query)), [queryClient])
+  const subscribe = useCallback((notify: () => void) => subscribeFailedMessageRepairs(queryClient, notify), [queryClient])
+  const snapshot = useCallback(() => hasFailedMessageRepairs(queryClient), [queryClient])
   const repairFailed = useSyncExternalStore(subscribe, snapshot, () => false)
   const failed = connectionStatus === "failed"
 

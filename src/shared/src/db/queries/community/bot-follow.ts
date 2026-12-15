@@ -11,6 +11,7 @@ import {
 import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { runBatch } from "../../batch";
 import type {
   ChannelRef,
   DaemonFollowedChannelEntry,
@@ -577,7 +578,7 @@ export async function listFollowingBotsForUserDms(
     followUpdatedAt: communityBotChannelFollow.updatedAt,
   };
   const parentChannel = aliasedTable(communityChannel, "dm_follow_parent");
-  const [topLevelRows, threadRows] = await Promise.all([
+  const [topLevelRows, threadRows] = await runBatch(db, [
     db
       .select(selectFields)
       .from(communityChannelMember)

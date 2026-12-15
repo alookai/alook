@@ -121,8 +121,13 @@ function attentionTransactionStore(registry: CommunityDbRegistry) {
     if (event.type !== "removed" && (event.type !== "updated" || event.action.type !== "success")) return
     if (original.get().intents.size === 0) return
     const key = event.query.queryKey
-    if (JSON.stringify(key) !== JSON.stringify(communityKeys.communityDbCollection(registry.scopeId, "attentionScopes"))
-      && JSON.stringify(key) !== JSON.stringify(communityKeys.communityDbCollection(registry.scopeId, "attentionItems"))) return
+    if (
+      key.length !== 4
+      || key[0] !== "community"
+      || key[1] !== "db"
+      || key[2] !== registry.scopeId
+      || (key[3] !== "attentionScopes" && key[3] !== "attentionItems")
+    ) return
     if (!original.get().rebasing) queueMicrotask(() => rebaseAttentionTransactions(registry))
   })
   const retire = registry.runtime.lifecycle.subscribe(() => {

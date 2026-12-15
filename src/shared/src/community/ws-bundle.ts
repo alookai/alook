@@ -3,6 +3,7 @@ import {
   decodeCommunityBrowserEvent,
   type CommunityBrowserEventEnvelope,
   encodeCommunityBrowserEvent,
+  encodeValidatedCommunityBrowserEvent,
   utf8ByteLength,
   isWellFormedUnicode,
   type CommunityWsEvent,
@@ -260,27 +261,48 @@ export async function finalizePreparedCommunityDeliveryEvents(
   }
 }
 
-export async function prepareCommunityDeliveryEvents(
-  values: readonly unknown[],
-  contract: CommunityContract = COMMUNITY_CONTRACT_VERSION,
+async function prepareDeliveryEventsWith<T>(
+  values: readonly T[],
+  contract: CommunityContract,
+  encode: (value: T, contract: CommunityContract) => ReturnType<typeof encodeCommunityBrowserEvent>,
 ): Promise<CommunityDeliveryPrepareResult> {
   if (values.length < 1 || values.length > MESSAGE_DELIVERY_MAX_EVENTS_PER_USER) {
     return { ok: false, reason: "invalid-event-count" }
   }
   const preparedItems: PreparedCommunityDeliveryEvent[] = []
   for (let eventIndex = 0; eventIndex < values.length; eventIndex += 1) {
-    const item = prepareCommunityDeliveryEvent(values[eventIndex], contract)
-    if (!item.ok) {
+    const encoded = encode(values[eventIndex]!, contract)
+    if (!encoded.ok) {
       return {
         ok: false,
-        reason: item.reason,
+        reason: encoded.reason === "oversized" ? "oversized-child" : "invalid-child",
         eventIndex,
-        ...(item.byteLength === undefined ? {} : { byteLength: item.byteLength }),
+        ...(encoded.byteLength === undefined ? {} : { byteLength: encoded.byteLength }),
       }
     }
-    preparedItems.push(item.prepared)
+    preparedItems.push({
+      contract,
+      event: encoded.event,
+      envelope: encoded.envelope,
+      body: encoded.body,
+      bodyBytes: textEncoder.encode(encoded.body),
+    })
   }
   return finalizePreparedCommunityDeliveryEvents(preparedItems, contract)
+}
+
+export function prepareValidatedCommunityDeliveryEvents(
+  events: readonly CommunityWsEvent[],
+  contract: CommunityContract = COMMUNITY_CONTRACT_VERSION,
+): Promise<CommunityDeliveryPrepareResult> {
+  return prepareDeliveryEventsWith(events, contract, encodeValidatedCommunityBrowserEvent)
+}
+
+export function prepareCommunityDeliveryEvents(
+  values: readonly unknown[],
+  contract: CommunityContract = COMMUNITY_CONTRACT_VERSION,
+): Promise<CommunityDeliveryPrepareResult> {
+  return prepareDeliveryEventsWith(values, contract, encodeCommunityBrowserEvent)
 }
 
 export async function encodeCommunityBrowserEventBatch(input: {
@@ -418,11 +440,17 @@ export function decodeCommunityBrowserEventBatch(
 }
 
 export async function encodeCommunityBrowserEventBatchForContract(input: {
-  operationId: CommunityDeliveryOperationId; prepared: PreparedCommunityDeliveryEvents; contract: CommunityContract;
+  operationId: CommunityDeliveryOperationId
+  prepared: PreparedCommunityDeliveryEvents
+  contract: CommunityContract
+  /** Trusted internal callers that just produced `prepared` in the same request may skip redundant re-Zod + re-SHA-256. */
+  skipReverify?: boolean
 }): Promise<CommunityBrowserEventBatchEncodeResult> {
-  const source = await prepareCommunityDeliveryEvents(input.prepared.events, input.prepared.contract)
-  if (!source.ok) return source
-  if (source.prepared.digest !== input.prepared.digest) return { ok: false, reason: "digest-mismatch", actualDigest: source.prepared.digest }
+  if (!input.skipReverify) {
+    const source = await prepareCommunityDeliveryEvents(input.prepared.events, input.prepared.contract)
+    if (!source.ok) return source
+    if (source.prepared.digest !== input.prepared.digest) return { ok: false, reason: "digest-mismatch", actualDigest: source.prepared.digest }
+  }
   if (input.contract !== COMMUNITY_CONTRACT_VERSION || input.prepared.contract !== COMMUNITY_CONTRACT_VERSION) return { ok: false, reason: "invalid-contract" }
   return encodePreparedCommunityBrowserEventBatch({ operationId: input.operationId, operationDigest: input.prepared.digest,
     prepared: input.prepared, contract: input.contract, sourceDigest: input.prepared.digest })

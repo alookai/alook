@@ -117,8 +117,8 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
     fs.writeFileSync(path.join(repo, ".git", "HEAD"), "ref: refs/heads/feat/clean\n");
     const missing = path.join(repo, "nope");
 
-    expect(checkWorkCwd(repo)).toMatchObject({ ok: true, exists: true, isGitRepo: true, gitBranch: "feat/clean" });
-    expect(checkWorkCwd(missing)).toMatchObject({ ok: false, exists: false, isGitRepo: false });
+    expect(await checkWorkCwd(repo)).toMatchObject({ ok: true, exists: true, isGitRepo: true, gitBranch: "feat/clean" });
+    expect(await checkWorkCwd(missing)).toMatchObject({ ok: false, exists: false, isGitRepo: false });
     expect(fs.existsSync(missing)).toBe(false);
 
     const frames: WorkUplinkFrame[] = [];

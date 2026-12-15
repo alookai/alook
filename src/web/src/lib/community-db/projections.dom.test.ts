@@ -10,6 +10,7 @@ import { communityKeys } from "@/lib/query-keys"
 
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import { createCommunityDbRegistry } from "./collections"
+import { getMessageJoinSubscriptionHub } from "./message-join-hub"
 import {
   CommunityDbProvider,
   useCanonicalCommunityIdentity,
@@ -1337,6 +1338,262 @@ describe("community DB projections", () => {
       view.unmount()
       await registry.cleanup()
       client.clear()
+    }
+  })
+
+  it("supports ids===undefined, 0 subscriptions on empty ids, and O(|batch|) isolation in MessageJoinSubscriptionHub", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "viewer")
+    await registry.preload()
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+
+    // 1. Empty window attaches 0 subscriptions on messages or channels
+    const msgSubSpy = vi.spyOn(registry.collections.messages, "subscribeChanges")
+    const chSubSpy = vi.spyOn(registry.collections.channels, "subscribeChanges")
+    const emptyView = renderHook(() => useMessageWindowProjection("c1", [], []), { wrapper })
+    expect(emptyView.result.current.canonicalMessages).toEqual([])
+    expect(msgSubSpy).not.toHaveBeenCalled()
+    expect(chSubSpy).not.toHaveBeenCalled()
+    emptyView.unmount()
+
+    // 2. ids === undefined reacts to inserts, updates, replies, and child channel attachment
+    const allView = renderHook(() => useCanonicalMessagesById(), { wrapper })
+    let scopedRenders = 0
+    const scopedView = renderHook(() => {
+      scopedRenders += 1
+      return useMessageWindowProjection("c1", ["m1"], [])
+    }, { wrapper })
+    try {
+      // Only 1 shared hub subscription per collection across both hooks
+      expect(msgSubSpy).toHaveBeenCalledTimes(1)
+      expect(chSubSpy).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+          { id: "m1", seq: 1, type: "chat", content: "first" },
+          { id: "m2", seq: 2, type: "chat", content: "second", replyToId: "m1" },
+        ]))
+      })
+      await waitFor(() => {
+        expect(allView.result.current?.size).toBe(2)
+        expect(allView.result.current?.get("m2")?.replyTo?.text).toBe("first")
+        expect(scopedView.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["m1"])
+      })
+
+      // Unrelated message write m3 does NOT re-render scopedView watching ["m1"]
+      const rendersBeforeUnrelated = scopedRenders
+      await act(async () => {
+        await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+          { id: "m3", seq: 3, type: "chat", content: "unrelated" },
+        ]))
+      })
+      await waitFor(() => expect(allView.result.current?.size).toBe(3))
+      expect(scopedRenders).toBe(rendersBeforeUnrelated)
+    } finally {
+      allView.unmount()
+      scopedView.unmount()
+      msgSubSpy.mockRestore()
+      chSubSpy.mockRestore()
+      await registry.cleanup()
+      client.clear()
+    }
+  })
+
+  it("emits zero stale frames when channelId or ids switch in useJoinedMessageSubscription", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "viewer")
+    await registry.preload()
+    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+      { id: "c1-m1", seq: 1, type: "chat", content: "chan1-msg1" },
+      { id: "c1-m2", seq: 2, type: "chat", content: "chan1-msg2" },
+    ]))
+    await ingestMessages(registry, "c2", messageSeedFixture("c2", [
+      { id: "c2-m1", seq: 1, type: "chat", content: "chan2-msg1" },
+    ]))
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+
+    const frames: Array<{ channelId: string; ids: readonly string[]; gotIds: string[] }> = []
+    const view = renderHook(
+      ({ channelId, ids }: { channelId: string; ids: readonly string[] }) => {
+        const res = useMessageWindowProjection(channelId, ids, [])
+        frames.push({
+          channelId,
+          ids,
+          gotIds: (res.canonicalMessages ?? []).map((m) => m.id),
+        })
+        return res
+      },
+      { wrapper, initialProps: { channelId: "c1", ids: ["c1-m1"] as readonly string[] } },
+    )
+    try {
+      expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["c1-m1"])
+
+      // Switch ids within same channel: must NEVER render stale ["c1-m1"] once ids is ["c1-m1", "c1-m2"]
+      const idsNext = ["c1-m1", "c1-m2"] as const
+      view.rerender({ channelId: "c1", ids: idsNext })
+      expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["c1-m1", "c1-m2"])
+
+      // Switch channelId c1 -> c2: must NEVER bleed c1 rows on any render frame
+      const c2Ids = ["c2-m1"] as const
+      view.rerender({ channelId: "c2", ids: c2Ids })
+      expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["c2-m1"])
+
+      for (const frame of frames) {
+        if (frame.channelId === "c1" && frame.ids === idsNext) {
+          expect(frame.gotIds).toEqual(["c1-m1", "c1-m2"])
+        }
+        if (frame.channelId === "c2") {
+          expect(frame.gotIds).toEqual(["c2-m1"])
+        }
+      }
+    } finally {
+      view.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
+  })
+
+  it("ignores ready QueryCache echoes on unrelated writeBatch and seeds child index on cold preload", async () => {
+    // Part A: real QueryClient + createCommunityDbRegistry O(|batch|) isolation under writeBatch -> setQueryData
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "viewer")
+    await registry.preload()
+    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+      { id: "m-c1", seq: 1, type: "chat", content: "c1 message" },
+    ]))
+    const hub = getMessageJoinSubscriptionHub(registry)
+    let c1Notifies = 0
+    const handle = hub.subscribe("c1", ["m-c1"], () => { c1Notifies += 1 })
+    const msgGetSpy = vi.spyOn(registry.collections.messages, "get")
+    try {
+      expect(handle.getSnapshot().rows.map((r) => r.message.id)).toEqual(["m-c1"])
+      c1Notifies = 0
+      msgGetSpy.mockClear()
+
+      // Real TanStack writeBatch on unrelated channel c2 (which triggers queryClient.setQueryData) must fire 0 notifications
+      // and perform 0 buildRows("c1", ["m-c1"]) reads for m-c1
+      await ingestMessages(registry, "c2", messageSeedFixture("c2", [
+        { id: "m-c2", seq: 1, type: "chat", content: "unrelated channel message" },
+      ]))
+      await writeCommunityCollectionRows(
+        registry,
+        "channels",
+        [canonicalChannelRow(channelResourceFixture({ id: "c2", serverId: "s1", type: "text", name: "other" }))],
+        (r) => r.id,
+      )
+      expect(c1Notifies).toBe(0)
+      expect(msgGetSpy.mock.calls.filter(([id]) => id === "m-c1")).toHaveLength(0)
+    } finally {
+      msgGetSpy.mockRestore()
+      handle.unsubscribe()
+      await registry.cleanup()
+      client.clear()
+    }
+
+    // Part B: cold preload from already-hydrated QueryCache populates childByParentMsgId when channels transitions to ready
+    const coldClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const coldRegistry = createCommunityDbRegistry(coldClient, "viewer-cold")
+    const parentMsg = messageSeedFixture("c1", [{ id: "m-parent", seq: 1, type: "chat", content: "forum opener" }])[0]!
+    const childThread = canonicalChannelRow(channelResourceFixture({
+      id: "th-child",
+      serverId: "s1",
+      type: "thread",
+      name: "Side Thread",
+      parentChannelId: "c1",
+      parentMessageId: "m-parent",
+    }))
+    coldClient.setQueryData(communityKeys.communityDbCollection(coldRegistry.scopeId, "messages"), [parentMsg])
+    coldClient.setQueryData(communityKeys.communityDbCollection(coldRegistry.scopeId, "channels"), [childThread])
+
+    const coldHub = getMessageJoinSubscriptionHub(coldRegistry)
+    const coldHandle = coldHub.subscribe("c1", ["m-parent"], () => {})
+    try {
+      await coldRegistry.preload()
+      const snap = coldHandle.getSnapshot()
+      expect(snap.status).toBe("ready")
+      expect(snap.rows).toHaveLength(1)
+      expect(snap.rows[0]?.child?.id).toBe("th-child")
+    } finally {
+      coldHandle.unsubscribe()
+      await coldRegistry.cleanup()
+      coldClient.clear()
+    }
+  })
+
+  it("preserves warm QueryCache rows when errored and recovers cleanly via write.ts, and merges warm cache on ids===undefined before ready", async () => {
+    // 1. Real error -> write.ts recovery: mounting on an errored collection must NOT wipe warm QueryCache via raw reload(),
+    //    and subsequent canonical writes via write.ts transition the collections back to "ready" with updated rows.
+    const errClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    let rejectRestore!: (error: Error) => void
+    const errRegistry = createCommunityDbRegistry(errClient, "viewer-err", {
+      waitForRestore: new Promise<void>((_resolve, fail) => { rejectRestore = fail }),
+    })
+    const warmMsg = messageSeedFixture("c1", [{ id: "m1", seq: 1, type: "chat", content: "warm cached" }])[0]!
+    const warmCh = canonicalChannelRow(channelResourceFixture({ id: "c1", serverId: "s1", type: "text", name: "general" }))
+    const messagesKey = communityKeys.communityDbCollection(errRegistry.scopeId, "messages")
+    const channelsKey = communityKeys.communityDbCollection(errRegistry.scopeId, "channels")
+    const preloadDone = errRegistry.preload().catch(() => undefined)
+    rejectRestore(new Error("controlled restore failure"))
+    await preloadDone
+    expect(errRegistry.collections.messages.status).toBe("error")
+    errClient.setQueryData(messagesKey, [warmMsg])
+    errClient.setQueryData(channelsKey, [warmCh])
+    const errWrapper = ({ children }: { children: ReactNode }) =>
+      React.createElement(QueryClientProvider, { client: errClient }, React.createElement(CommunityDbProvider, { registry: errRegistry }, children))
+    const errView = renderHook(() => useMessageWindowProjection("c1", ["m1"], []), { wrapper: errWrapper })
+    try {
+      await waitFor(() => expect(errView.result.current.status).toBe("error"))
+      // Warm QueryCache must remain intact (not wiped to undefined by raw collection.reload())
+      expect(errClient.getQueryData(messagesKey)).toEqual([warmMsg])
+      expect(errView.result.current.canonicalMessages).toMatchObject([{ id: "m1", content: "warm cached" }])
+      // Recover through write.ts (single-sourced snapshot-protected recovery)
+      const updatedMsg = messageSeedFixture("c1", [{ id: "m1", seq: 1, type: "chat", content: "recovered update" }])[0]!
+      await act(async () => {
+        await writeCommunityCollectionRows(errRegistry, "messages", [updatedMsg], (r) => r.id)
+        await writeCommunityCollectionRows(errRegistry, "channels", [warmCh], (r) => r.id)
+      })
+      await waitFor(() => expect(errView.result.current.status).toBe("ready"))
+      expect(errView.result.current.canonicalMessages).toMatchObject([{ id: "m1", content: "recovered update" }])
+    } finally {
+      errView.unmount()
+      await errRegistry.cleanup()
+      errClient.clear()
+    }
+
+    // 2. ids === undefined before ready: a single pre-written row in messages must NOT mask warm QueryCache rows.
+    const warmClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const warmRegistry = createCommunityDbRegistry(warmClient, "viewer-warm-merge")
+    const warmRows = messageSeedFixture("c1", [
+      { id: "m-warm-1", seq: 1, type: "chat", content: "warm one" },
+      { id: "m-warm-2", seq: 2, type: "chat", content: "warm two" },
+    ])
+    const preWritten = messageSeedFixture("c1", [
+      { id: "m-pre-3", seq: 3, type: "chat", content: "pre-written three" },
+    ])[0]!
+    warmClient.setQueryData(communityKeys.communityDbCollection(warmRegistry.scopeId, "messages"), warmRows)
+    const fakeCol = new Map([[preWritten.id, preWritten]])
+    const origStatus = Object.getOwnPropertyDescriptor(warmRegistry.collections.messages, "status")
+    const origSize = Object.getOwnPropertyDescriptor(warmRegistry.collections.messages, "size")
+    const origValues = warmRegistry.collections.messages.values.bind(warmRegistry.collections.messages)
+    Object.defineProperty(warmRegistry.collections.messages, "status", { configurable: true, get: () => "loading" })
+    Object.defineProperty(warmRegistry.collections.messages, "size", { configurable: true, get: () => fakeCol.size })
+    warmRegistry.collections.messages.values = () => fakeCol.values()
+    const warmHub = getMessageJoinSubscriptionHub(warmRegistry)
+    const snapA = warmHub.getSnapshot("c1\0*", "c1", undefined)
+    const snapB = warmHub.getSnapshot("c1\0*", "c1", undefined)
+    try {
+      expect(snapA.rows.map((r) => r.message.id).sort()).toEqual(["m-pre-3", "m-warm-1", "m-warm-2"])
+      expect(snapB).toBe(snapA)
+    } finally {
+      warmRegistry.collections.messages.values = origValues
+      if (origStatus) Object.defineProperty(warmRegistry.collections.messages, "status", origStatus)
+      else delete (warmRegistry.collections.messages as { status?: unknown }).status
+      if (origSize) Object.defineProperty(warmRegistry.collections.messages, "size", origSize)
+      else delete (warmRegistry.collections.messages as { size?: unknown }).size
+      await warmRegistry.cleanup()
+      warmClient.clear()
     }
   })
 })

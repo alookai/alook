@@ -564,6 +564,8 @@ export function formatBytes(bytes: number): string {
   return `${Number(value.toFixed(1))} ${units[unitIndex]}`
 }
 
+const strippedSelfProfileReadSchema = CommunitySelfProfileReadSchema.strip()
+
 export async function readPersistedAccountIdentity(): Promise<PersistedAccountIdentity | undefined> {
   return withIdbTimeout(cacheTransaction("readonly", async store => {
     const identity = await readPersistedAccountClaim(store)
@@ -575,7 +577,7 @@ export async function readPersistedAccountIdentity(): Promise<PersistedAccountId
     const decoded = decodeDiskSnapshot(await promisifyRequest<unknown>(store.get(key)))
     if (!decoded || decoded.ownerEpochs.device !== identity.device || decoded.ownerEpochs.account !== identity.account) return undefined
     const restored = readCommunityRestoredCollections(decoded.snapshot, identity.id)
-    const self = CommunitySelfProfileReadSchema.strip().safeParse(restored.profiles?.rows.find(profile => profile.id === identity.id))
+    const self = strippedSelfProfileReadSchema.safeParse(restored.profiles?.rows.find(profile => profile.id === identity.id))
     if (!self.success || self.data.id !== identity.id) return undefined
     return { id: identity.id, email: identity.email }
   }), IDB_RESTORE_TIMEOUT_MS, undefined)

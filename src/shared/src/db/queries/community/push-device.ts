@@ -153,8 +153,20 @@ export async function listActivePushDevices(
   db: Database,
   userId: string,
 ): Promise<ActivePushDevice[]> {
+  return (await listActivePushDevicesForUsers(db, [userId])).get(userId) ?? [];
+}
+
+export async function listActivePushDevicesForUsers(
+  db: Database,
+  userIds: readonly string[],
+): Promise<Map<string, ActivePushDevice[]>> {
+  const uniqueIds = [...new Set(userIds.filter((id) => id.length > 0))];
+  const byUser = new Map<string, ActivePushDevice[]>();
+  if (uniqueIds.length === 0) return byUser;
+
   const rows = await db
     .select({
+      userId: communityPushDevice.userId,
       id: communityPushDevice.id,
       installationId: communityPushDevice.installationId,
       platform: communityPushDevice.platform,
@@ -164,7 +176,7 @@ export async function listActivePushDevices(
     .from(communityPushDevice)
     .where(
       and(
-        eq(communityPushDevice.userId, userId),
+        inArray(communityPushDevice.userId, jsonTextSet(db, uniqueIds)),
         isNull(communityPushDevice.disabledAt),
       ),
     )
@@ -173,12 +185,22 @@ export async function listActivePushDevices(
       asc(communityPushDevice.id),
     );
 
-  return rows.map((row) => ({
-    ...row,
-    platform: row.platform as PushDevicePlatform,
-    providerEnvironment:
-      row.providerEnvironment as PushProviderEnvironment,
-  }));
+  for (const row of rows) {
+    const device: ActivePushDevice = {
+      id: row.id,
+      installationId: row.installationId,
+      platform: row.platform as PushDevicePlatform,
+      providerEnvironment: row.providerEnvironment as PushProviderEnvironment,
+      providerTokenEncrypted: row.providerTokenEncrypted,
+    };
+    const existing = byUser.get(row.userId);
+    if (existing) {
+      existing.push(device);
+    } else {
+      byUser.set(row.userId, [device]);
+    }
+  }
+  return byUser;
 }
 
 export interface ActivePushTarget {

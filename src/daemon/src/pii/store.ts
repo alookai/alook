@@ -172,7 +172,7 @@ export class PiiStore {
   }
 
   private run(pipeline: Pipeline, text: string): Promise<string> {
-    return this.runWithResult(pipeline, text).then(result => result.text);
+    return this.runner.evaluate(this.compiledPlugins(pipeline), text);
   }
 
   private compiledPlugins(pipeline: Pipeline): readonly { id: string; code: string }[] {

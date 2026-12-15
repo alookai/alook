@@ -367,6 +367,7 @@ export {
   validateCommunityWsEvent,
   decodeCommunityBrowserEvent,
   encodeCommunityBrowserEvent,
+  encodeValidatedCommunityBrowserEvent,
   COMMUNITY_FOCUS_SET_EVENT,
   BotCloneSummarySchema,
   WS_EVENTS,
@@ -391,6 +392,7 @@ export {
   prepareCommunityDeliveryEvent,
   finalizePreparedCommunityDeliveryEvents,
   prepareCommunityDeliveryEvents,
+  prepareValidatedCommunityDeliveryEvents,
   encodeCommunityBrowserEventBatch,
   encodePreparedCommunityBrowserEventBatch,
   isCommunityBrowserEventBatchCandidate,
@@ -416,7 +418,7 @@ export type {
   ServerRailState,
   ServerRailProjection,
 } from "./community/server-rail";
-export { BotCreationError, resolveBotCreationConfiguration, BotCreationSubmitSchema, BotCreationPayloadSchema, BotCreationDecisionSchema, BOT_CREATION_BODY_MAX_BYTES } from "./community/bot-creation";
+export { BotCreationCliInputSchema, BotCreationError, resolveBotCreationConfiguration, BotCreationSubmitSchema, BotCreationPayloadSchema, BotCreationDecisionSchema, BOT_CREATION_BODY_MAX_BYTES } from "./community/bot-creation";
 export type { BotCreationItem, BotCreationPayload } from "./community/bot-creation";
 export { ServerSetupError, ServerSetupSubmitSchema, ServerSetupPayloadSchema, ServerSetupDecisionSchema, SERVER_SETUP_BODY_MAX_BYTES } from "./community/server-setup";
 export type { ServerSetupMemberPreview, ServerSetupCreatedResult, ServerSetupPayload } from "./community/server-setup";

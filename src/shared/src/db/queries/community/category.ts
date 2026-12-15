@@ -13,16 +13,44 @@ export async function getCategoriesByIds(db: Database, categoryIds: string[]) {
 }
 
 export async function listCategoriesByServer(db: Database, serverId: string) {
-  return db
+  return (await listCategoriesByServers(db, [serverId])).get(serverId) ?? [];
+}
+
+export async function listCategoriesByServers(
+  db: Database,
+  serverIds: readonly string[],
+): Promise<
+  Map<string, Array<{ id: string; name: string; position: number | null; private: number | null }>>
+> {
+  const uniqueIds = [...new Set(serverIds.filter((id) => id.length > 0))];
+  const byServer = new Map<
+    string,
+    Array<{ id: string; name: string; position: number | null; private: number | null }>
+  >();
+  if (uniqueIds.length === 0) return byServer;
+  const rows = await db
     .select({
       id: communityCategory.id,
+      serverId: communityCategory.serverId,
       name: communityCategory.name,
       position: communityCategory.position,
       private: communityCategory.private,
     })
     .from(communityCategory)
-    .where(eq(communityCategory.serverId, serverId))
+    .where(inArray(communityCategory.serverId, jsonTextSet(db, uniqueIds)))
     .orderBy(asc(communityCategory.position), asc(communityCategory.id));
+  for (const row of rows) {
+    const entry = {
+      id: row.id,
+      name: row.name,
+      position: row.position,
+      private: row.private,
+    };
+    const bucket = byServer.get(row.serverId);
+    if (bucket) bucket.push(entry);
+    else byServer.set(row.serverId, [entry]);
+  }
+  return byServer;
 }
 
 export async function listServerCategoryRows(db: Database, serverId: string) {

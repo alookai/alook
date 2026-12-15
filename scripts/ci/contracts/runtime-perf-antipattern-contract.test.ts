@@ -50,4 +50,31 @@ describe("runtime perf antipattern contract (byte-by-byte stream reads & nested 
     expect(report.scannedFileCount).toBe(1)
     expect(report.violations).toEqual([])
   })
+
+  it("catches runtime Zod schema derivations inside functions/loops while allowing module-level declarations", () => {
+    const badSource = [
+      'const TopLevelOk = UserSchema.strip()',
+      'const TopLevelChainOk = UserSchema.pick({ id: true }).extend({ extra: z.string() })',
+      'function parseRow(row: unknown) {',
+      '  const a = UserSchema.strip().safeParse(row)',
+      '  const b = channelLocalSchema.partial().strip().parse(row)',
+      '  return [a, b]',
+      '}',
+      'const loopParse = (rows: unknown[]) => rows.map((r) => ItemSchema.omit({ secret: true }).parse(r))',
+    ].join("\n")
+
+    const violations = findRuntimePerfAntipatternsInSource("src/example.ts", badSource)
+    expect(violations.map((v) => ({ line: v.line, rule: v.rule }))).toEqual([
+      { line: 4, rule: "no-runtime-zod-schema-derivation" },
+      { line: 5, rule: "no-runtime-zod-schema-derivation" },
+      { line: 8, rule: "no-runtime-zod-schema-derivation" },
+    ])
+
+    const nonZodOk = [
+      'function setupEditor() {',
+      '  return Mention.extend({ name: "channelRef" })',
+      '}',
+    ].join("\n")
+    expect(findRuntimePerfAntipatternsInSource("src/editor.ts", nonZodOk)).toEqual([])
+  })
 })

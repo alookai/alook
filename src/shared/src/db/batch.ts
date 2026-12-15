@@ -1,45 +1,59 @@
 import type { BatchItem, BatchResponse } from "drizzle-orm/batch";
 import type { Database } from ".";
 
+type SqliteInspectClient = {
+  batch?: unknown;
+  pragma?: unknown;
+  prepare?: (sql: string) => { reader?: boolean; columns?: () => Array<{ name: string }> };
+};
+
+function getInspectClient(db: Database): SqliteInspectClient | undefined {
+  return (db as unknown as { $client?: SqliteInspectClient }).$client;
+}
+
 function supportsNativeBatch(db: Database): boolean {
   if (typeof db.batch !== "function") return false;
-  const client = (db as unknown as { $client?: { batch?: unknown } }).$client;
+  const client = getInspectClient(db);
   return !client || typeof client.batch === "function";
 }
 
-/**
- * Execute multiple Drizzle read statements in a single Cloudflare D1 `batch()`
- * RPC when supported, falling back to `Promise.all` for minimal mock DBs.
- */
-export async function runBatch<
-  U extends BatchItem<"sqlite">,
-  T extends readonly [U, ...U[]],
->(db: Database, statements: T): Promise<BatchResponse<T>> {
-  if (statements.length === 1) {
-    return [await statements[0]] as unknown as BatchResponse<T>;
+// D1 `db.batch()` maps rows by bare SQL column name, so duplicate SELECT column names collide.
+// Verify via SQLite's own `stmt.columns()` on non-D1 fallback drivers (zero prod D1 overhead).
+function assertUniqueBatchSelectColumns(db: Database, statements: readonly BatchItem<"sqlite">[]): void {
+  const client = getInspectClient(db);
+  if (typeof client?.prepare !== "function" || typeof client?.pragma !== "function") return;
+  for (const statement of statements) {
+    const toSQL = (statement as unknown as { toSQL?: () => { sql: string } }).toSQL;
+    if (typeof toSQL !== "function") continue;
+    const sqlText = toSQL.call(statement).sql;
+    const prepared = client.prepare(sqlText);
+    if (!prepared?.reader || typeof prepared.columns !== "function") continue;
+    const seen = new Set<string>();
+    for (const col of prepared.columns()) {
+      if (seen.has(col.name)) {
+        throw new Error(`Duplicate SQL output column "${col.name}" in batched SELECT (breaks Cloudflare D1 db.batch() object mapping). Alias colliding joined columns with sql\`...\`.as("..."). SQL: ${sqlText}`);
+      }
+      seen.add(col.name);
+    }
   }
-  if (supportsNativeBatch(db)) {
-    return db.batch(statements);
-  }
-  return (await Promise.all(
-    statements as unknown as readonly PromiseLike<unknown>[],
-  )) as unknown as BatchResponse<T>;
 }
 
-/**
- * Dynamic-length variant of `runBatch` for optional statement lists assembled
- * at runtime. Returns `[]` with zero I/O when empty.
- */
-export async function runBatchDynamic(
+export async function runBatch<U extends BatchItem<"sqlite">, T extends readonly [U, ...U[]]>(
   db: Database,
-  statements: readonly BatchItem<"sqlite">[],
-): Promise<unknown[]> {
+  statements: T,
+): Promise<BatchResponse<T>> {
+  if (statements.length === 1) return [await statements[0]] as unknown as BatchResponse<T>;
+  if (supportsNativeBatch(db)) return db.batch(statements);
+  assertUniqueBatchSelectColumns(db, statements);
+  return (await Promise.all(statements as unknown as readonly PromiseLike<unknown>[])) as unknown as BatchResponse<T>;
+}
+
+export async function runBatchDynamic(db: Database, statements: readonly BatchItem<"sqlite">[]): Promise<unknown[]> {
   if (statements.length === 0) return [];
   if (statements.length === 1) return [await statements[0]];
-  if (supportsNativeBatch(db)) {
-    return db.batch(
-      statements as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]],
-    );
-  }
-  return Promise.all(statements as unknown as readonly PromiseLike<unknown>[]);
+  if (supportsNativeBatch(db)) return db.batch(statements as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
+  assertUniqueBatchSelectColumns(db, statements);
+  const results: unknown[] = [];
+  for (const statement of statements as unknown as readonly PromiseLike<unknown>[]) results.push(await statement);
+  return results;
 }

@@ -1,7 +1,8 @@
 import { createLogger, parseQueueTask, parseQueueTaskBatch, queueTaskIdentity } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
-import type { AlookQueueTask } from "@alook/shared"
+import type { AlookQueueTask, MobilePushQueueTaskV1 } from "@alook/shared"
 import type { Database } from "@alook/shared/db"
+import { createMobilePushBatchContext } from "./mobile-push"
 import { executeQueueTask } from "./task-handler"
 
 const log = createLogger({ service: "queue-worker" })
@@ -10,6 +11,10 @@ const DEV_HTTP_RETRY_DELAYS_MS = [25, 100] as const
 const QUEUE_BATCH_CONCURRENCY = 6
 const DLQ_QUEUE_NAME = "alook-queue-dlq"
 const DLQ_MAX_PAYLOAD_CHARS = 16 * 1024
+
+function isDeadLetterQueue(queueName: string | undefined): boolean {
+  return queueName === DLQ_QUEUE_NAME || (typeof queueName === "string" && queueName.endsWith("-dlq"))
+}
 
 function createPrimaryDb(d1: D1Database): Database {
   const session = d1.withSession("first-primary")
@@ -171,7 +176,7 @@ async function resolveDevHttpTask(
 export default {
 
   async queue(batch: MessageBatch<unknown>, env: Env, ctx?: ExecutionContext): Promise<void> {
-    if (batch.queue === DLQ_QUEUE_NAME) {
+    if (isDeadLetterQueue(batch.queue)) {
       await consumeDeadLetterBatch(batch, env)
       return
     }
@@ -196,13 +201,28 @@ export default {
     if (prioritized.length === 0) return
 
     const db = createPrimaryDb(env.DB)
+    const mobilePushCounts = new Map<string, number>()
+    const mobilePushTasks: MobilePushQueueTaskV1[] = []
+    for (const { task } of otherEntries) {
+      if (task.kind === "mobile-push") {
+        mobilePushTasks.push(task)
+        mobilePushCounts.set(task.messageId, (mobilePushCounts.get(task.messageId) ?? 0) + 1)
+      }
+    }
+    const batchableTasks = mobilePushTasks.filter((task) => (mobilePushCounts.get(task.messageId) ?? 0) > 1)
+    const mobilePushBatchContext = batchableTasks.length > 0
+      ? createMobilePushBatchContext(db, batchableTasks)
+      : undefined
+
     await mapWithConcurrency(prioritized, QUEUE_BATCH_CONCURRENCY, async ({ msg, task }) => {
       try {
-        if (waitUntil) {
-          await executeQueueTask(db, env, task, undefined, { waitUntil })
-        } else {
-          await executeQueueTask(db, env, task)
-        }
+        const batchCtx = task.kind === "mobile-push" && (mobilePushCounts.get(task.messageId) ?? 0) > 1
+          ? mobilePushBatchContext
+          : undefined
+        const opts = waitUntil || batchCtx
+          ? { ...(waitUntil ? { waitUntil } : {}), ...(batchCtx ? { mobilePushBatchContext: batchCtx } : {}) }
+          : undefined
+        await (opts ? executeQueueTask(db, env, task, undefined, opts) : executeQueueTask(db, env, task))
         msg.ack()
       } catch (err) {
         log.warn("queue_task_failed_retrying", {

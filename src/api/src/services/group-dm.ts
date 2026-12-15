@@ -3,8 +3,6 @@ import { queries, type Database } from "@alook/shared/db"
 import { createCommunityMessage } from "./message-create"
 import type { ApiDispatchDeps } from "./message-dispatcher"
 
-const MAX_INVITEE_CHECK_CONCURRENCY = 3
-
 export type ApiGroupDmNameResult =
   | { ok: true; value: string | null }
   | { ok: false; status: 400; error: string }
@@ -40,42 +38,22 @@ export async function validateGroupDmInvitees(
     return { ok: false, status: 400, error: "at least one other member is required" }
   }
 
-  const users = await queries.user.getUsersByIdsInternal(db, uniqueIds)
-  const userById = new Map(users.map((u) => [u.id, u]))
+  const batch = await queries.communityFriendship.checkFriendshipRelationsBatch(
+    db,
+    inviterId,
+    uniqueIds,
+  )
   for (const targetId of uniqueIds) {
-    const target = userById.get(targetId)
+    const target = batch.usersById.get(targetId)
     if (!target || target.deletedAt) {
       return { ok: false, status: 404, error: "user not found" }
     }
   }
-
-  const checks: Array<{ targetId: string; blocked: boolean; allowed: boolean }> = new Array(
-    uniqueIds.length,
-  )
-  let next = 0
-  const workers = Array.from(
-    { length: Math.min(MAX_INVITEE_CHECK_CONCURRENCY, uniqueIds.length) },
-    async () => {
-      while (next < uniqueIds.length) {
-        const index = next++
-        const targetId = uniqueIds[index]!
-        const target = userById.get(targetId)!
-        const isOwnActiveBot = Boolean(target.isBot && target.ownerUserId === inviterId)
-        const [blocked, friends] = await Promise.all([
-          queries.communityFriendship.isBlocked(db, inviterId, targetId),
-          isOwnActiveBot
-            ? Promise.resolve(true)
-            : queries.communityFriendship.areFriends(db, inviterId, targetId),
-        ])
-        checks[index] = { targetId, blocked, allowed: isOwnActiveBot || friends }
-      }
-    },
-  )
-  await Promise.all(workers)
-
-  for (const check of checks) {
-    if (check.blocked) return { ok: false, status: 403, error: "blocked" }
-    if (!check.allowed) {
+  for (const targetId of uniqueIds) {
+    if (batch.blockedTargetIds.has(targetId)) {
+      return { ok: false, status: 403, error: "blocked" }
+    }
+    if (!batch.acceptedTargetIds.has(targetId)) {
       return {
         ok: false,
         status: 403,
@@ -83,8 +61,7 @@ export async function validateGroupDmInvitees(
       }
     }
   }
-
-  return { ok: true, users: uniqueIds.map((id) => userById.get(id)!) }
+  return { ok: true, users: uniqueIds.map((id) => batch.usersById.get(id)!) }
 }
 
 export function serializeGroupDmConversation(

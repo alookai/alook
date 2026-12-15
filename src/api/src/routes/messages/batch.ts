@@ -31,23 +31,24 @@ export const messageBatchRoutes = new Hono<AppEnv>()
     const db = getDb(c.env.DB)
     const parentAccess = await requireMessageSurfaceAccess(db, body.channelId, userId)
     if (!parentAccess.ok) return c.json({ error: parentAccess.error }, parentAccess.status)
-    const rawMessages = await queries.communityMessage.getMessagesByIdsInScope(db, ids, {
-      channelId: body.channelId,
-    })
-    const messages = rawMessages.map((row) =>
-      stripMessageRowPiiFilterMetadataForViewer(row, userId),
-    )
-    const childThreads = await queries.communityChannel.getDirectChildThreadsByIds(
-      db,
-      body.channelId,
-      firstInChannelIds,
-    )
+    const [rawMessages, childThreads] = await Promise.all([
+      ids.length > 0
+        ? queries.communityMessage.getMessagesByIdsInScope(db, ids, { channelId: body.channelId })
+        : Promise.resolve([]),
+      firstInChannelIds.length > 0
+        ? queries.communityChannel.getDirectChildThreadsByIds(db, body.channelId, firstInChannelIds)
+        : Promise.resolve([]),
+    ])
     if (childThreads.length !== firstInChannelIds.length) {
       return c.json({ error: "thread not found" }, 404)
     }
-    const firstMessages = await queries.communityMessage
-      .getFirstMessageResourcesByChannelIds(db, firstInChannelIds)
-      .then((rows) => rows.map(({ channelId, content }) => ({ channelId, content })))
+    const firstMessageRows = firstInChannelIds.length > 0
+      ? await queries.communityMessage.getFirstMessageResourcesByChannelIds(db, firstInChannelIds)
+      : []
+    const messages = rawMessages.map((row) =>
+      stripMessageRowPiiFilterMetadataForViewer(row, userId),
+    )
+    const firstMessages = firstMessageRows.map(({ channelId, content }) => ({ channelId, content }))
     return c.json({ messages, firstMessages })
   })
   .post("/tags/batch", requireHumanAuth(), async (c) => {

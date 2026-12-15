@@ -366,12 +366,10 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     const ackPulled = parsed.data.ackPulled === true
     const shouldReturnAckResult = preAckCursors.length > 0 || ackPulled
 
-    const preAckResult =
+    const [preAckResult, anchorScope, notificationSettings] = await Promise.all([
       preAckCursors.length > 0
-        ? await applyBotAckCursors(db, botUserId, preAckCursors, { isolateTransientErrors: true })
-        : null
-
-    const [anchorScope, notificationSettings] = await Promise.all([
+        ? applyBotAckCursors(db, botUserId, preAckCursors, { isolateTransientErrors: true })
+        : Promise.resolve(null),
       withD1Retry(
         () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, botUserId),
         { route: "community/users/me/inbox/pull:visibility" },

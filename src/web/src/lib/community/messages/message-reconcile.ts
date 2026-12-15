@@ -16,6 +16,8 @@ import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { messageWindowPage, type CanonicalMessage, type MessageInput, type MessagesPage, type MessagesReadPage, type MessagesPageParam, type MessagesWindowPage, type MessageWindowData } from "@/lib/community/models/message"
 import { buildMessagesUrl, messageWindowIdentity, normalizeLeadingNewestTailParam, viewportFillFetchMeta, type InitialMessageWindow } from "@/lib/community/messages/message-window"
 
+const strippedMessageResourceSchema = CommunityMessageResourceSchema.strip()
+
 type GapRepairScope = { kind: "channel" | "dm"; scopeId: string; serverId?: string }
 function isMessageCache(value: unknown): value is MessageWindowData { return !!value && typeof value === "object" && Array.isArray((value as MessageWindowData).pages) && Array.isArray((value as MessageWindowData).pageParams) }
 function messagesKey(scope: GapRepairScope) { return scope.kind === "channel" ? communityKeys.channelMessages(scope.scopeId) : communityKeys.dmMessages(scope.scopeId) }
@@ -100,7 +102,7 @@ function cachedCoverage(queryClient: QueryClient, scopeId: string, cache: Messag
   if (tag !== null || !Number.isSafeInteger(target)) return
   const byId = new Map<string, MessageInput>(getCanonicalCommunityMessages(queryClient, scopeId).map(row => [row.id, row]))
   for (const message of refreshed.messages) {
-    const parsed = CommunityMessageResourceSchema.strip().safeParse(message)
+    const parsed = strippedMessageResourceSchema.safeParse(message)
     if (parsed.success && parsed.data.channelId === scopeId) byId.set(message.id, parsed.data)
   }
   const rows = [...byId.values()]
@@ -171,6 +173,61 @@ export function isFailedMessageRepair(queryClient: QueryClient, query: Query): b
     || isAbortError(query.state.error) || query.state.error instanceof CancelledError
     || isConversationAnchorMissingError(query.state.error)) return false
   try { assertRepairCurrent(queryClient, receipt); return true } catch { return false }
+}
+
+interface FailedRepairMonitor {
+  listeners: Set<() => void>
+  repairQueries: Map<string, Query>
+  watchedWindowHashes: Set<string>
+  hasFailed: boolean
+  unsubscribe: (() => void) | null
+}
+const failedRepairMonitors = new WeakMap<QueryClient, FailedRepairMonitor>()
+
+function recomputeFailedRepairs(queryClient: QueryClient, m: FailedRepairMonitor): boolean {
+  m.watchedWindowHashes.clear()
+  let failed = false
+  for (const query of m.repairQueries.values()) {
+    const receipt = repairReceipt(query)
+    if (receipt?.window) m.watchedWindowHashes.add(receipt.window.queryHash)
+    if (!failed && isFailedMessageRepair(queryClient, query)) failed = true
+  }
+  const changed = failed !== m.hasFailed
+  m.hasFailed = failed
+  return changed
+}
+
+export function hasFailedMessageRepairs(queryClient: QueryClient): boolean {
+  const m = failedRepairMonitors.get(queryClient)
+  if (m?.unsubscribe) return m.hasFailed
+  return queryClient.getQueryCache().getAll().some((query) => isFailedMessageRepair(queryClient, query))
+}
+
+export function subscribeFailedMessageRepairs(queryClient: QueryClient, listener: () => void): () => void {
+  let m = failedRepairMonitors.get(queryClient)
+  if (!m) {
+    m = { listeners: new Set(), repairQueries: new Map(), watchedWindowHashes: new Set(), hasFailed: false, unsubscribe: null }
+    failedRepairMonitors.set(queryClient, m)
+  }
+  m.listeners.add(listener)
+  if (m.listeners.size === 1) {
+    m.repairQueries.clear()
+    for (const query of queryClient.getQueryCache().getAll()) if (repairReceipt(query)) m.repairQueries.set(query.queryHash, query)
+    recomputeFailedRepairs(queryClient, m)
+    m.unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      const query = event.query
+      if (!query) return
+      const isRepair = repairReceipt(query) !== undefined || m.repairQueries.has(query.queryHash)
+      if (!isRepair) { if (m.repairQueries.size === 0 || !m.watchedWindowHashes.has(query.queryHash)) return }
+      else if (event.type === "removed") m.repairQueries.delete(query.queryHash)
+      else m.repairQueries.set(query.queryHash, query)
+      if (recomputeFailedRepairs(queryClient, m)) for (const cb of m.listeners) cb()
+    })
+  }
+  return () => {
+    if (!m.listeners.delete(listener) || m.listeners.size > 0) return
+    m.unsubscribe?.(); m.unsubscribe = null; m.repairQueries.clear(); m.watchedWindowHashes.clear(); m.hasFailed = false
+  }
 }
 
 const activeRepairHashes = new WeakMap<QueryClient, Set<string>>()

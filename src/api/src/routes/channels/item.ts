@@ -65,23 +65,21 @@ export const channelItemRoutes = new Hono<AppEnv>()
     const db = getDb(c.env.DB)
     const auth = await requireMessageSurfaceAccess(db, channelId, userId)
     if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-    const channel =
-      auth.value.surface === "channel"
-        ? auth.value.channel
-        : await queries.communityChannel.getChannelForMember(db, channelId, userId)
+    const channel = auth.value.channel
     if (!channel) return c.json({ error: "not found" }, 404)
-    const readable = !channel.archived || !!(await readArchivedForumPost(db, userId, channel))
-    const communicable =
-      readable
-      && (auth.value.surface === "dm"
-        ? await queries.communityFriendship.areFriends(db, userId, auth.value.dm.otherUserId)
+    const [archivedPost, canCommunicateRaw, pinnedAt] = await Promise.all([
+      channel.archived ? readArchivedForumPost(db, userId, channel) : Promise.resolve(true),
+      auth.value.surface === "dm"
+        ? queries.communityFriendship.areFriends(db, userId, auth.value.dm.otherUserId)
         : auth.value.surface === "channel" && channel.serverId
-          ? await canCommunicateInServerChannel(db, channel, userId)
-          : true)
-    const pinnedAt =
+          ? canCommunicateInServerChannel(db, channel, userId)
+          : Promise.resolve(true),
       channel.type === "thread" && channel.serverId
-        ? await queries.communityThreadPin.getThreadPin(db, userId, channelId)
-        : undefined
+        ? queries.communityThreadPin.getThreadPin(db, userId, channelId)
+        : Promise.resolve(undefined),
+    ])
+    const readable = !channel.archived || Boolean(archivedPost)
+    const communicable = readable && canCommunicateRaw
     return writeCommunityChannelRead(
       channelId,
       pinnedAt !== undefined ? { ...channel, pinnedAt } : channel,
@@ -161,9 +159,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
         }
         targetPrivate = !!category.private
       }
-      const currentPrivate = access.value.anchor.categoryId
-        ? await queries.communityChannel.isChannelPrivate(db, channelId)
-        : false
+      const currentPrivate = access.value.isPrivate
       if (targetPrivate !== currentPrivate) {
         return c.json({ error: "Can't move a channel across a public/private boundary" }, 400)
       }
@@ -282,7 +278,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       broadcastChanges = remainingChanges
     }
 
-    const isPrivate = await queries.communityChannel.isChannelPrivate(db, channelId)
+    const isPrivate = access.value.isPrivate
     if (isPrivate) {
       const updateEvent = {
         type: WS_EVENTS.CHANNEL_UPDATE,
@@ -303,17 +299,21 @@ export const channelItemRoutes = new Hono<AppEnv>()
       })
     }
     if (preservedAdminBotIds.length > 0 && channel.serverId) {
-      for (const botId of preservedAdminBotIds) {
-        const permEvent = CommunityResourceWsEventSchema.parse({
-          type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
-          serverId: channel.serverId,
-          channelId,
-          userId: botId,
-          permission: "write",
-        })
-        if (isPrivate) await fanOutToChannel(fanoutDeps, channelId, permEvent)
-        else await fanOutToServerMembers(fanoutDeps, channel.serverId, permEvent)
-      }
+      const recipients = isPrivate
+        ? await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
+        : await queries.communityMember.listMemberUserIds(db, channel.serverId)
+      await Promise.all(
+        preservedAdminBotIds.map((botId) => {
+          const permEvent = CommunityResourceWsEventSchema.parse({
+            type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
+            serverId: channel.serverId,
+            channelId,
+            userId: botId,
+            permission: "write",
+          })
+          return fanOutToUsers(fanoutDeps, recipients, permEvent)
+        }),
+      )
     }
     if (removedFollows.length > 0) {
       const now = new Date().toISOString()
@@ -349,14 +349,15 @@ export const channelItemRoutes = new Hono<AppEnv>()
     }
     if (!access.value.canManage) return c.json({ error: "forbidden" }, 403)
 
-    const isPrivate = await queries.communityChannel.isChannelPrivate(db, channelId)
-    const audience = isPrivate
-      ? await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
-      : null
-
-    const workThreadRow = isWorkThread(channel.type)
-      ? await queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId)
-      : null
+    const isPrivate = access.value.isPrivate
+    const [audience, workThreadRow] = await Promise.all([
+      isPrivate
+        ? queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
+        : Promise.resolve(null),
+      isWorkThread(channel.type)
+        ? queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId)
+        : Promise.resolve(null),
+    ])
 
     const result = await queries.communityDeleteMedia.deleteChannelWithMedia(db, {
       channelId,
@@ -622,10 +623,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
     const contract = COMMUNITY_RESOURCE_CONTRACT_VERSION
     const access = await requireMessageSurfaceAccess(db, channelId, userId)
     if (!access.ok) return c.json({ error: access.error }, access.status)
-    const channel =
-      access.value.surface === "channel"
-        ? access.value.channel
-        : await queries.communityChannel.getChannelForMember(db, channelId, userId)
+    const channel = access.value.channel
     if (!channel) return c.json({ error: "not found" }, 404)
     if (channel.type === "dm") {
       return writeCommunityContractJson(

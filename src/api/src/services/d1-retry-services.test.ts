@@ -27,11 +27,11 @@ vi.mock("@alook/shared/db", async () => {
       },
       communityChannel: {
         ...actual.queries.communityChannel,
-        listChannelsForMember: (...args: unknown[]) => mockListChannelsForMember(...args),
+        listServerChannelsForViewerBatch: (...args: unknown[]) => mockListChannelsForMember(...args),
       },
       communityCategory: {
         ...actual.queries.communityCategory,
-        listCategoriesByServer: (...args: unknown[]) => mockListCategoriesByServer(...args),
+        listCategoriesByServers: (...args: unknown[]) => mockListCategoriesByServer(...args),
       },
     },
   }
@@ -70,10 +70,10 @@ describe("API services D1 retry resilience", () => {
       .mockResolvedValueOnce([])
     mockListChannelsForMember
       .mockRejectedValueOnce(new Error("SQLITE_BUSY_SNAPSHOT"))
-      .mockResolvedValueOnce([{ id: "ch-1", name: "general", type: "text", categoryId: null }])
+      .mockResolvedValueOnce(new Map([["srv-1", [{ id: "ch-1", name: "general", type: "text", categoryId: null }]]]))
     mockListCategoriesByServer
       .mockRejectedValueOnce(new Error("SQLITE_BUSY"))
-      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(new Map())
 
     const summary = await listBotServerChannels(fakeDb, "bot-1")
 

@@ -3,6 +3,7 @@ import type { BatchItem } from "drizzle-orm/batch"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
 import { runBatchDynamic } from "../../batch"
+import { chunk, maxRowsPerInsert } from "../chunk"
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
 import type {
   BotPrivateInboxDirection,
@@ -68,64 +69,60 @@ function mapInboxRow(row: typeof communityBotPrivateInbox.$inferSelect): StoredB
   }
 }
 
+function buildPrivateInboxInsertRow(input: {
+  id?: string
+  ownerUserId: string
+  botUserId: string
+  sourceKind: BotPrivateInboxSourceKind
+  sourceId: string
+  sourceRefId?: string | null
+  dedupeKey?: string | null
+  direction?: BotPrivateInboxDirection
+  senderId?: string | null
+  senderLabel?: string | null
+  chatLabel?: string | null
+  eventType: string
+  summary: string
+  promptText: string
+  status: BotPrivateInboxStatus
+  lastError?: string | null
+  nowMs?: number
+}): StoredBotPrivateInboxEvent {
+  const nowMs = input.nowMs ?? Date.now()
+  return {
+    id: input.id ?? `bpi_${nanoid(16)}`,
+    ownerUserId: input.ownerUserId,
+    botUserId: input.botUserId,
+    sourceKind: input.sourceKind,
+    sourceId: input.sourceId,
+    sourceRefId: input.sourceRefId?.trim() || null,
+    dedupeKey: input.dedupeKey?.trim() || null,
+    direction: input.direction ?? "inbound",
+    senderId: input.senderId?.trim() || null,
+    senderLabel: input.senderLabel?.trim() || null,
+    chatLabel: input.chatLabel?.trim() || null,
+    eventType: input.eventType,
+    summary: input.summary,
+    promptText: input.promptText,
+    status: input.status,
+    lastError: input.lastError ?? null,
+    createdAtMs: nowMs,
+    dispatchedAtMs: input.status === "dispatched" ? nowMs : null,
+  }
+}
+
 export async function enqueuePrivateInboxEvent(
   db: Database,
-  input: {
-    id?: string
-    ownerUserId: string
-    botUserId: string
-    sourceKind: BotPrivateInboxSourceKind
-    sourceId: string
-    sourceRefId?: string | null
-    dedupeKey?: string | null
-    direction?: BotPrivateInboxDirection
-    senderId?: string | null
-    senderLabel?: string | null
-    chatLabel?: string | null
-    eventType: string
-    summary: string
-    promptText: string
-    status: BotPrivateInboxStatus
-    lastError?: string | null
-    nowMs?: number
-    retentionLimit?: number
-  },
+  input: Parameters<typeof buildPrivateInboxInsertRow>[0] & { retentionLimit?: number },
 ): Promise<{ inserted: boolean; event: StoredBotPrivateInboxEvent }> {
-  const nowMs = input.nowMs ?? Date.now()
-  const id = input.id ?? `bpi_${nanoid(16)}`
-  const dedupeKey = input.dedupeKey?.trim() || null
-  const sourceRefId = input.sourceRefId?.trim() || null
-  const direction: BotPrivateInboxDirection = input.direction ?? "inbound"
-  const senderId = input.senderId?.trim() || null
-  const senderLabel = input.senderLabel?.trim() || null
-  const chatLabel = input.chatLabel?.trim() || null
-
+  const rowValues = buildPrivateInboxInsertRow(input)
   const insertedRows = await db
     .insert(communityBotPrivateInbox)
-    .values({
-      id,
-      ownerUserId: input.ownerUserId,
-      botUserId: input.botUserId,
-      sourceKind: input.sourceKind,
-      sourceId: input.sourceId,
-      sourceRefId,
-      dedupeKey,
-      direction,
-      senderId,
-      senderLabel,
-      chatLabel,
-      eventType: input.eventType,
-      summary: input.summary,
-      promptText: input.promptText,
-      status: input.status,
-      lastError: input.lastError ?? null,
-      createdAtMs: nowMs,
-      dispatchedAtMs: input.status === "dispatched" ? nowMs : null,
-    })
+    .values(rowValues)
     .onConflictDoNothing()
     .returning()
 
-  if (insertedRows.length === 0 && dedupeKey !== null) {
+  if (insertedRows.length === 0 && rowValues.dedupeKey !== null) {
     const existing = await db
       .select()
       .from(communityBotPrivateInbox)
@@ -133,7 +130,7 @@ export async function enqueuePrivateInboxEvent(
         and(
           eq(communityBotPrivateInbox.sourceKind, input.sourceKind),
           eq(communityBotPrivateInbox.sourceId, input.sourceId),
-          eq(communityBotPrivateInbox.dedupeKey, dedupeKey),
+          eq(communityBotPrivateInbox.dedupeKey, rowValues.dedupeKey),
         ),
       )
       .limit(1)
@@ -142,28 +139,7 @@ export async function enqueuePrivateInboxEvent(
     }
   }
 
-  const event = insertedRows[0]
-    ? mapInboxRow(insertedRows[0])
-    : {
-        id,
-        ownerUserId: input.ownerUserId,
-        botUserId: input.botUserId,
-        sourceKind: input.sourceKind,
-        sourceId: input.sourceId,
-        sourceRefId,
-        dedupeKey,
-        direction,
-        senderId,
-        senderLabel,
-        chatLabel,
-        eventType: input.eventType,
-        summary: input.summary,
-        promptText: input.promptText,
-        status: input.status,
-        lastError: input.lastError ?? null,
-        createdAtMs: nowMs,
-        dispatchedAtMs: input.status === "dispatched" ? nowMs : null,
-      }
+  const event = insertedRows[0] ? mapInboxRow(insertedRows[0]) : rowValues
 
   if (input.retentionLimit && input.retentionLimit > 0) {
     const keep = await db
@@ -195,6 +171,44 @@ export async function enqueuePrivateInboxEvent(
   }
 
   return { inserted: true, event }
+}
+
+export async function backfillSchedulePrivateInboxEventsBatch(
+  db: Database,
+  runs: ReadonlyArray<{
+    ownerUserId: string
+    botUserId: string
+    eventId: string
+    id: string
+    scheduledAtMs: number
+    titleSnapshot: string
+    createdAtMs: number
+  }>,
+): Promise<void> {
+  if (runs.length === 0) return
+  const statements = chunk([...runs], maxRowsPerInsert(18)).map((batch) =>
+    db
+      .insert(communityBotPrivateInbox)
+      .values(
+        batch.map((run) =>
+          buildPrivateInboxInsertRow({
+            ownerUserId: run.ownerUserId,
+            botUserId: run.botUserId,
+            sourceKind: "schedule",
+            sourceId: run.eventId,
+            sourceRefId: run.id,
+            dedupeKey: String(run.scheduledAtMs),
+            eventType: "schedule.triggered",
+            summary: run.titleSnapshot,
+            promptText: "",
+            status: "pending",
+            nowMs: run.createdAtMs,
+          }),
+        ),
+      )
+      .onConflictDoNothing(),
+  )
+  await runBatchDynamic(db, statements)
 }
 
 export async function updatePrivateInboxEventStatus(

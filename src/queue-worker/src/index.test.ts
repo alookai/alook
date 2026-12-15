@@ -454,4 +454,38 @@ describe("queue-worker development HTTP entrypoint", () => {
     expect(maxInFlight).toBe(6)
     expect(mockExecuteQueueTask).toHaveBeenCalledTimes(10)
   })
+
+  it("A2: routes staging DLQ queue name (alook-queue-staging-dlq) to DLQ persistence without executing", async () => {
+    const dlqMsg = { id: "staging-dlq-1", body: mobilePush, ack: vi.fn(), retry: vi.fn() }
+    await handler.queue(
+      { queue: "alook-queue-staging-dlq", messages: [dlqMsg] } as never,
+      env,
+    )
+    expect(mockExecuteQueueTask).not.toHaveBeenCalled()
+    expect(mockRecordQueueDlqMessage).toHaveBeenCalledTimes(1)
+    expect(dlqMsg.ack).toHaveBeenCalledTimes(1)
+  })
+
+  it("A2: shares a mobilePushBatchContext for repeated messageIds while isolating per-message retry/ack", async () => {
+    const msgA = makeMessage({ ...mobilePush, userId: "user-a" })
+    const msgB = makeMessage({ ...mobilePush, userId: "user-b" })
+    mockExecuteQueueTask.mockImplementation(async (_db, _env, task) => {
+      if (task.userId === "user-b") throw new Error("provider 503")
+    })
+
+    await handler.queue(
+      { queue: "alook-queue", messages: [msgA, msgB] } as never,
+      env,
+    )
+
+    expect(mockExecuteQueueTask).toHaveBeenCalledTimes(2)
+    const ctxA = mockExecuteQueueTask.mock.calls[0]?.[4]?.mobilePushBatchContext
+    const ctxB = mockExecuteQueueTask.mock.calls[1]?.[4]?.mobilePushBatchContext
+    expect(ctxA).toBeDefined()
+    expect(ctxA).toBe(ctxB)
+    expect(msgA.ack).toHaveBeenCalledTimes(1)
+    expect(msgA.retry).not.toHaveBeenCalled()
+    expect(msgB.retry).toHaveBeenCalledTimes(1)
+    expect(msgB.ack).not.toHaveBeenCalled()
+  })
 })

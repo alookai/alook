@@ -129,7 +129,7 @@ export function scanTimelineFileWithStatus(filePath: string): ScannedTimelineFil
       resetPhysicalLine();
     };
 
-    let position = stat.size;
+    let position = discardIncompleteTail ? stat.size : Math.max(0, stat.size - 1);
     while (position > 0 && !stop) {
       const start = Math.max(0, position - chunk.length);
       const requested = position - start;
@@ -312,9 +312,9 @@ export async function sweepTimelineHistory(
         const lockPath = lockPathFor(timelineDir, filename);
         if (acquireLock(lockPath)) {
           try {
-            const lines = scanTimelineFile(filePath);
-            if (lines) {
-              atomicReplaceTimeline(filePath, lines);
+            const scanned = scanTimelineFileWithStatus(filePath);
+            if (scanned && !scanned.clean) {
+              atomicReplaceTimeline(filePath, scanned.lines);
               deleteCachedTimeline(filePath);
             }
           } finally {

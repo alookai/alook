@@ -7,6 +7,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { runBatchDynamic } from "../../batch";
 import {
   getLatestMessagesByChannelIds,
   getMessageByChannelAndSeq,
@@ -609,12 +610,11 @@ export async function listMessagesByChannelAndSeqPairs(
   }
   const list = [...unique.values()];
   if (list.length === 0) return [];
-  const results: Array<{ id: string; channelId: string; createdAt: string; seq: number }> = [];
-  for (const batch of chunk(list, MASS_MARK_READ_CHUNK_SIZE)) {
+  const statements = chunk(list, MASS_MARK_READ_CHUNK_SIZE).map((batch) => {
     const encoded = JSON.stringify(batch);
     const targetChannelId = sql<string>`CAST(json_extract(msg_pair.value, '$[0]') AS TEXT)`;
     const targetSeq = sql<number>`CAST(json_extract(msg_pair.value, '$[1]') AS INTEGER)`;
-    const rows = await db
+    return db
       .select({
         id: communityMessage.id,
         channelId: communityMessage.channelId,
@@ -629,9 +629,11 @@ export async function listMessagesByChannelAndSeqPairs(
           eq(communityMessage.seq, targetSeq),
         ),
       );
-    results.push(...rows);
-  }
-  return results;
+  });
+  const batchResults = (await runBatchDynamic(db, statements)) as Array<
+    Array<{ id: string; channelId: string; createdAt: string; seq: number }>
+  >;
+  return batchResults.flat();
 }
 
 export async function bumpReadCursorsBatch(
@@ -658,11 +660,7 @@ export async function bumpReadCursorsBatch(
   const statements = chunk(deduped, MASS_MARK_READ_CHUNK_SIZE).map((batch) =>
     markManyReadToMessagesBuilder(db, userId, batch),
   );
-  if (statements.length === 1) {
-    await statements[0];
-    return;
-  }
-  await db.batch(statements as any);
+  await runBatchDynamic(db, statements);
 }
 
 export async function bumpReadCursor(
@@ -671,10 +669,11 @@ export async function bumpReadCursor(
   target: { channelId: string },
   seq: number
 ): Promise<{ id: string; createdAt: string; seq: number } | null> {
-  const message = await getMessageByChannelAndSeq(db, target, seq);
+  const [message, existing] = await Promise.all([
+    getMessageByChannelAndSeq(db, target, seq),
+    getReadState(db, { userId, ...target }),
+  ]);
   if (!message) return null;
-
-  const existing = await getReadState(db, { userId, ...target });
 
   // MAX semantics: if the resolved seq is not ahead of what's already
   // recorded, this is a no-op — never regress any of the three fields.

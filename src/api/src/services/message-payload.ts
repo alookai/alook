@@ -432,10 +432,11 @@ export async function loadApiMessageContext(
       readReplies(),
     ])
   }
+  const idSet = new Set(ids)
   const replies = [
     ...new Map(replyRows.map((reply) => [`${reply.channelId}:${reply.id}`, reply])).values(),
   ]
-  const related = replies.filter((reply) => !reply.deletedAt && !ids.includes(reply.id))
+  const related = replies.filter((reply) => !reply.deletedAt && !idSet.has(reply.id))
   const relatedIds = related.map((reply) => reply.id)
   const cardRows = [
     ...new Map([...(options.rootMessages ?? []), ...related].map((row) => [row.id, row])).values(),
@@ -520,7 +521,6 @@ export async function loadApiMessageContext(
     ...rootReactionsByMessage,
     ...relatedMedia.reactionsByMessage,
   }
-  const idSet = new Set(ids)
   const repliesByChannel = new Map<string, typeof replies>()
   for (const reply of replies) {
     let bucket = repliesByChannel.get(reply.channelId)

@@ -310,7 +310,7 @@ export async function handleLocalBridgeWorkRequest(
       ctx.writeJson(res, 503, { error: "work threads unavailable" });
       return true;
     }
-    const r = workThreads.checkCwd(body.cwd);
+    const r = await workThreads.checkCwd(body.cwd);
     ctx.writeJson(res, 200, {
       ok: r.ok,
       exists: r.exists,

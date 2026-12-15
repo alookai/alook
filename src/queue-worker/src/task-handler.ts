@@ -1,7 +1,7 @@
 import { createLogger, type AlookQueueTask } from "@alook/shared"
 import { dispatchOneUnreadWake } from "@alook/shared/wake-dispatch"
 import type { Database } from "@alook/shared/db"
-import { processMobilePush } from "./mobile-push"
+import { processMobilePush, type MobilePushBatchContext } from "./mobile-push"
 
 const log = createLogger({ service: "queue-worker-task-handler" })
 
@@ -17,6 +17,7 @@ const defaultDependencies: TaskHandlerDependencies = {
 
 type TaskHandlerOptions = {
   waitUntil?: (promise: Promise<unknown>) => void
+  mobilePushBatchContext?: MobilePushBatchContext
 }
 
 export async function executeQueueTask(
@@ -49,7 +50,13 @@ export async function executeQueueTask(
   }
 
   try {
-    const result = await dependencies.processMobilePush(db, env, task)
+    const result = await dependencies.processMobilePush(
+      db,
+      env,
+      task,
+      undefined,
+      options?.mobilePushBatchContext,
+    )
     log.info("mobile_push_task_complete", {
       kind: task.kind,
       messageId: task.messageId,

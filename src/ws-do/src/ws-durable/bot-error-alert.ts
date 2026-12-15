@@ -24,6 +24,16 @@ interface BotErrorAlertState {
 }
 
 const botStateLocks = new WeakMap<DurableObjectState, Map<string, Promise<unknown>>>()
+const botAlertPresenceCache = new WeakMap<DurableObjectState, Map<string, "absent" | "present">>()
+
+function getBotAlertPresenceMap(ctx: DurableObjectState): Map<string, "absent" | "present"> {
+  let map = botAlertPresenceCache.get(ctx)
+  if (!map) {
+    map = new Map()
+    botAlertPresenceCache.set(ctx, map)
+  }
+  return map
+}
 
 function botErrorStateKey(botId: string): string {
   return `${BOT_ERROR_STATE_PREFIX}${botId}`
@@ -69,12 +79,19 @@ export async function recordBotHealthyActivity(
   botId: string,
 ): Promise<void> {
   if (!botId) return
+  const presence = getBotAlertPresenceMap(context.ctx)
+  if (presence.get(botId) === "absent") return
   try {
     await withBotAlertLock(context.ctx, botId, async () => {
+      if (presence.get(botId) === "absent") return
       const key = botErrorStateKey(botId)
       const existing = await context.ctx.storage.get<BotErrorAlertState>(key)
-      if (!existing) return
+      if (!existing) {
+        presence.set(botId, "absent")
+        return
+      }
       await context.ctx.storage.delete(key)
+      presence.set(botId, "absent")
     })
   } catch {
   }
@@ -161,6 +178,7 @@ export async function deliverBotErrorDmAlert(
             transientStreak: { count: nextCount, lastAt: now },
             ...(Object.keys(signatures).length > 0 ? { alertedSignatures: signatures } : {}),
           })
+          getBotAlertPresenceMap(context.ctx).set(input.botId, "present")
           return false
         }
       }
@@ -228,6 +246,7 @@ export async function deliverBotErrorDmAlert(
         lastAlertAt: now,
         alertedSignatures: pruneSignatures(signatures, now),
       })
+      getBotAlertPresenceMap(context.ctx).set(input.botId, "present")
     })
 
     const fetchedProfiles = await withD1Retry(

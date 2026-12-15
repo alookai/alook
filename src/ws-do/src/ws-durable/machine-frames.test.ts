@@ -23,6 +23,11 @@ import {
   createMachineDO,
   createMachineSocket,
 } from "./test-harness"
+import { RUNTIME_ERROR_KEY } from "./internal"
+import {
+  clearRuntimeErrorOverlay,
+  markRuntimeErrorOverlayPresence,
+} from "./machine-ready"
 
 function quotaSqlite(database: D1Database) {
   const sqlite = new DatabaseSync(":memory:")
@@ -1238,6 +1243,46 @@ describe("WebSocketDurableObject", () => {
 
         expect(mockUpsertMachineByMachineId).not.toHaveBeenCalled()
         expect(mockStubFetch).not.toHaveBeenCalled()
+      })
+
+      it("prevents clearRuntimeErrorOverlay from overwriting mid-flight runtime error frames to absent", async () => {
+        let resolveFirstGet!: (value: unknown) => void
+        let getCalls = 0
+        const deletedKeys: string[] = []
+        const storageData = new Map<string, unknown>()
+        const ctx = {
+          storage: {
+            get: vi.fn(async (key: string) => {
+              if (key === RUNTIME_ERROR_KEY) {
+                getCalls += 1
+                if (getCalls === 1) {
+                  return await new Promise((resolve) => { resolveFirstGet = resolve })
+                }
+              }
+              return storageData.get(key)
+            }),
+            delete: vi.fn(async (key: string) => {
+              deletedKeys.push(key)
+              return storageData.delete(key)
+            }),
+          },
+        } as unknown as DurableObjectState
+        const context = { ctx, env: {}, log: { warn: vi.fn(), debug: vi.fn(), info: vi.fn() } } as any
+
+        // Start clear while storage.get is paused in flight
+        const firstClear = clearRuntimeErrorOverlay(context)
+        // Mid-flight: handleSessionErrorFrame writes runtime error and bumps generation to "present"
+        storageData.set(RUNTIME_ERROR_KEY, { code: "boom" })
+        markRuntimeErrorOverlayPresence(ctx, "present")
+
+        // Now the stale in-flight storage.get resolves undefined
+        resolveFirstGet(undefined)
+        await firstClear
+
+        // A subsequent clearRuntimeErrorOverlay MUST NOT short-circuit on stale "absent" cache — it must delete the overlay!
+        await clearRuntimeErrorOverlay(context)
+        expect(deletedKeys).toEqual([RUNTIME_ERROR_KEY])
+        expect(storageData.has(RUNTIME_ERROR_KEY)).toBe(false)
       })
     })
 })

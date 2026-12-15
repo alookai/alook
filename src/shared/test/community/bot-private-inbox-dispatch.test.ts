@@ -6,6 +6,7 @@ import type { Database } from "../../src/db"
 import * as coreSchema from "../../src/db/schema"
 import * as communitySchema from "../../src/db/community-schema"
 import * as machineSchema from "../../src/db/community-machine-schema"
+import * as communityBot from "../../src/db/queries/community/bot"
 import * as communityBotAuditLog from "../../src/db/queries/community/bot-audit-log"
 import * as communityBotPrivateInbox from "../../src/db/queries/community/bot-private-inbox"
 import * as communityBotWebhook from "../../src/db/queries/community/bot-webhook"
@@ -455,5 +456,165 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     })
     expect(broadcasts).toHaveLength(1)
     expect(broadcasts[0]?.payload).toEqual(parsedPayload)
+  })
+
+  it("A3: resyncBotPrivateInboxForBots caches getBotWakeContext per bot, skips existing backfill, and preserves per-bot FIFO", async () => {
+    const createdWebhook = await communityBotWebhook.createBotWebhook(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      name: "Linear",
+      provider: "linear",
+      tokenHash: "tok_hash_fifo",
+      signingSecretEnc: null,
+      eventFilter: null,
+      instruction: "",
+      nowMs: 1_700_000_000_000,
+    })
+    expect(createdWebhook.ok).toBe(true)
+    if (!createdWebhook.ok) return
+
+    for (let i = 1; i <= 3; i++) {
+      await communityBotWebhook.createBotWebhookDelivery(db, {
+        ownerUserId: "owner_1",
+        botUserId: "bot_1",
+        webhookId: createdWebhook.webhook.id,
+        externalDeliveryId: `ext_fifo_${i}`,
+        eventType: "Issue.create",
+        summary: `Issue ${i}`,
+        promptText: `prompt-${i}`,
+        status: "pending",
+        nowMs: 1_700_000_000_000 + i * 1_000,
+      })
+    }
+
+    const wakeCtxSpy = vi.spyOn(communityBot, "getBotWakeContext")
+    const webhookSpy = vi.spyOn(communityBotWebhook, "getBotWebhookById")
+    const dispatchedSummaries: string[] = []
+
+    const resync = await resyncBotPrivateInboxForBots(
+      db,
+      async (_machineId, payload) => {
+        dispatchedSummaries.push(String((payload as { prompt?: string }).prompt ?? ""))
+        return { sent: 1 }
+      },
+      "owner_1",
+      ["bot_1"],
+    )
+
+    expect(resync).toEqual({ attempted: 3, dispatched: 3, blocked: 0, dispatchedBotIds: ["bot_1"] })
+    expect(dispatchedSummaries).toEqual(["prompt-1", "prompt-2", "prompt-3"])
+    expect(wakeCtxSpy).toHaveBeenCalledTimes(1)
+    expect(webhookSpy).toHaveBeenCalledTimes(1)
+    wakeCtxSpy.mockRestore()
+    webhookSpy.mockRestore()
+  })
+
+  it("handles DM schedule surface checks (allowed vs blocked), pending push retry, and resync schedule backfill", async () => {
+    const nowIso = "2026-11-28T00:00:00.000Z"
+    db.insert(communitySchema.communityChannel)
+      .values({
+        id: "ch_dm_sched",
+        serverId: null,
+        name: "",
+        type: "dm",
+        topic: "",
+        position: 0,
+        archived: 0,
+        messageCount: 1,
+        creatorId: "owner_1",
+        createdAt: nowIso,
+      })
+      .run()
+    db.insert(communitySchema.communityChannelMember)
+      .values([
+        { id: "dm_cm_1", channelId: "ch_dm_sched", userId: "owner_1", relation: "access", addedAt: nowIso },
+        { id: "dm_cm_2", channelId: "ch_dm_sched", userId: "bot_1", relation: "access", addedAt: nowIso },
+      ])
+      .run()
+    db.insert(communitySchema.communityMessage)
+      .values({
+        id: "msg_dm_sched",
+        channelId: "ch_dm_sched",
+        authorId: "owner_1",
+        content: "remind me in DM",
+        type: "default",
+        seq: 1,
+        createdAt: nowIso,
+      })
+      .run()
+
+    // 1. DM schedule run with allowed DM surface -> dispatches, and when push fails -> marks pending error
+    const dmSched = await communitySchedule.createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      title: "DM reminder",
+      description: "ping owner",
+      startAtMs: 1_700_000_000_000,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: "msg_dm_sched",
+      sourceChannelId: "ch_dm_sched",
+    })
+    expect(dmSched.ok).toBe(true)
+    if (!dmSched.ok) return
+    const dmRun = await communitySchedule.claimDueEventOccurrence(db, dmSched.event, 1_700_000_005_000)
+    expect(dmRun).not.toBeNull()
+    const [dmEvent] = await communityBotPrivateInbox.listPendingPrivateInboxEventsForBot(db, "bot_1", 10)
+    expect(dmEvent).toBeDefined()
+
+    const retryRes = await dispatchBotPrivateInboxEvent(
+      db,
+      async () => ({ sent: 0 }),
+      dmEvent!,
+      { notifyScheduleChange: async () => {} },
+    )
+    expect(retryRes.outcome).toBe("pending")
+
+    // 2. Blocking the DM peer causes schedule dispatch to fail closed with blocked_access
+    db.insert(communitySchema.communityFriendship)
+      .values({
+        id: "fr_block_sched",
+        requesterId: "owner_1",
+        addresseeId: "bot_1",
+        status: "blocked",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .run()
+    const blockedRes = await dispatchBotPrivateInboxEvent(
+      db,
+      async () => ({ sent: 1 }),
+      dmEvent!,
+      { notifyScheduleChange: async () => {} },
+    )
+    expect(blockedRes.outcome).toBe("blocked_access")
+
+    // 3. resyncBotPrivateInboxForBots backfills a pending schedule run whose private inbox row is missing
+    const sched2 = await communitySchedule.createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_1",
+      title: "Backfill check",
+      description: "test backfill",
+      startAtMs: 1_700_000_010_000,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: "msg_1",
+      sourceChannelId: "ch_1",
+    })
+    expect(sched2.ok).toBe(true)
+    if (!sched2.ok) return
+    const run2 = await communitySchedule.claimDueEventOccurrence(db, sched2.event, 1_700_000_015_000)
+    expect(run2).not.toBeNull()
+    // Remove the inbox row for run2 so resync exercises backfillSchedulePrivateInboxEventsBatch
+    sqlite.prepare("DELETE FROM community_bot_private_inbox WHERE source_ref_id = ?").run(run2!.id)
+
+    const resynced = await resyncBotPrivateInboxForBots(
+      db,
+      async () => ({ sent: 1 }),
+      "owner_1",
+      ["bot_1"],
+    )
+    expect(resynced.dispatched).toBe(1)
+    expect(resynced.dispatchedBotIds).toEqual(["bot_1"])
   })
 })

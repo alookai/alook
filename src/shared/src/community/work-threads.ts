@@ -616,77 +616,102 @@ export function clampWorkTurnEmbed(embed: WorkTurnEmbed, maxBytes = WORK_TURN_EM
     error: embed.error ? truncateUtf8(embed.error, WORK_ERROR_MAX_LENGTH) : embed.error,
     blocks,
   };
-  const byteSize = () => encodeUtf8(JSON.stringify(out)).byteLength;
-  if (byteSize() <= maxBytes) return out;
+  const jsonBytes = (value: unknown) => encodeUtf8(JSON.stringify(value)).byteLength;
+  if (jsonBytes(out) <= maxBytes) return out;
+
+  const baseBytes = jsonBytes({ ...out, blocks: [] });
+  const blockBytes = out.blocks.map(jsonBytes);
+  let blocksPayloadBytes = 0;
+  for (let i = 0; i < blockBytes.length; i += 1) blocksPayloadBytes += blockBytes[i]!;
+  // Exact JSON array byte length: baseBytes (includes `[]`) + sum(elements) + commas between elements.
+  const estimatedBytes = () => baseBytes + blocksPayloadBytes + (blockBytes.length > 1 ? blockBytes.length - 1 : 0);
+  const replaceBlock = (idx: number, next: WorkTurnBlock) => {
+    const nextBytes = jsonBytes(next);
+    blocksPayloadBytes += nextBytes - blockBytes[idx]!;
+    blockBytes[idx] = nextBytes;
+    out.blocks[idx] = next;
+  };
+  const removeBlock = (idx: number) => {
+    blocksPayloadBytes -= blockBytes[idx]!;
+    blockBytes.splice(idx, 1);
+    out.blocks.splice(idx, 1);
+  };
 
   // Shed largest optional payloads first: tool outputPreview -> diff.preview -> oldest reasoning -> text tail.
-  for (let i = 0; i < out.blocks.length && byteSize() > maxBytes; i += 1) {
+  for (let i = 0; i < out.blocks.length && estimatedBytes() > maxBytes; i += 1) {
     const b = out.blocks[i]!;
     if (b.kind === "tool_call" && b.outputPreview) {
-      out.blocks[i] = { ...b, outputPreview: undefined };
+      replaceBlock(i, { ...b, outputPreview: undefined });
     }
   }
-  for (let i = 0; i < out.blocks.length && byteSize() > maxBytes; i += 1) {
+  for (let i = 0; i < out.blocks.length && estimatedBytes() > maxBytes; i += 1) {
     const b = out.blocks[i]!;
     if (b.kind === "tool_call" && b.diff?.preview) {
-      out.blocks[i] = { ...b, diff: { added: b.diff.added, removed: b.diff.removed } };
+      replaceBlock(i, { ...b, diff: { added: b.diff.added, removed: b.diff.removed } });
     }
   }
-  for (let i = 0; i < out.blocks.length && byteSize() > maxBytes; i += 1) {
+  for (let i = 0; i < out.blocks.length && estimatedBytes() > maxBytes; i += 1) {
     const b = out.blocks[i]!;
     if (b.kind === "reasoning" && b.text.length > 256) {
-      out.blocks[i] = { ...b, text: `${truncateUtf8(b.text, 256)}…` };
+      replaceBlock(i, { ...b, text: `${truncateUtf8(b.text, 256)}…` });
     }
   }
-  while (out.blocks.length > 1 && byteSize() > maxBytes) {
+  while (out.blocks.length > 1 && estimatedBytes() > maxBytes) {
     const reasoningIdx = out.blocks.findIndex((b) => b.kind === "reasoning");
     if (reasoningIdx >= 0) {
-      out.blocks.splice(reasoningIdx, 1);
+      removeBlock(reasoningIdx);
       continue;
     }
     const textIdx = out.blocks.findIndex((b) => b.kind === "text" && b.text.length > 512);
     if (textIdx >= 0) {
       const target = out.blocks[textIdx] as WorkTextBlock;
-      out.blocks[textIdx] = { kind: "text", text: `${truncateUtf8(target.text, Math.floor(encodeUtf8(target.text).byteLength / 2))}…` };
+      replaceBlock(textIdx, { kind: "text", text: `${truncateUtf8(target.text, Math.floor(encodeUtf8(target.text).byteLength / 2))}…` });
       continue;
     }
-    out.blocks.shift();
+    removeBlock(0);
   }
-  while (out.blocks.length > 0 && byteSize() > maxBytes) {
+  while (out.blocks.length > 0 && estimatedBytes() > maxBytes) {
     const last = out.blocks[0]!;
     if (out.blocks.length === 1) {
       if (last.kind === "text" || last.kind === "reasoning") {
         const curBytes = encodeUtf8(last.text).byteLength;
         if (curBytes <= 32) {
-          out.blocks = [];
+          removeBlock(0);
           break;
         }
-        out.blocks[0] = { kind: last.kind, text: truncateUtf8(last.text, Math.floor(curBytes / 2)) };
+        replaceBlock(0, { kind: last.kind, text: truncateUtf8(last.text, Math.floor(curBytes / 2)) });
         continue;
       }
       if (last.kind === "tool_call") {
         if (last.outputPreview || last.diff?.preview || last.target) {
-          out.blocks[0] = {
+          replaceBlock(0, {
             kind: "tool_call",
             callId: truncateUtf8(last.callId, 64),
             name: truncateUtf8(last.name, 64),
             category: last.category,
             status: last.status,
-          };
+          });
           continue;
         }
-        out.blocks = [];
+        removeBlock(0);
         break;
       }
     }
     break;
   }
-  if (byteSize() > maxBytes && out.error) {
+  // Authoritative final safety check against real serialized byte length.
+  let actualBytes = jsonBytes(out);
+  while (actualBytes > maxBytes && out.blocks.length > 0) {
+    out.blocks.pop();
+    actualBytes = jsonBytes(out);
+  }
+  if (actualBytes > maxBytes && out.error) {
     const originalError = out.error;
     let limit = encodeUtf8(originalError).byteLength;
-    while (byteSize() > maxBytes && limit > 0) {
+    while (actualBytes > maxBytes && limit > 0) {
       limit = Math.floor(limit / 2);
       out.error = limit > 0 ? truncateUtf8(originalError, limit) : null;
+      actualBytes = jsonBytes(out);
     }
   }
   return out;

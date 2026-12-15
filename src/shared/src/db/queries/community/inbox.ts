@@ -14,6 +14,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { runBatchDynamic } from "../../batch";
 import type { VisibleTopLevelChannel } from "./channel";
 import { listParticipatingThreadIds } from "./thread";
 
@@ -282,25 +283,20 @@ export async function listUnreadForumOpeners(
   db: Database,
   userId: string,
   forumParentIds: string[],
-  opts?: { limit?: number; settings?: NotificationSettingLookup }
+  opts?: { limit?: number; settings?: NotificationSettingLookup; prefetchedForumChannels?: ReadonlyArray<{ id: string; serverId: string | null; parentChannelId: string | null; type: string | null; archived: number }> }
 ): Promise<UnreadForumOpenerRow[]> {
   const uniqueParentIds = [...new Set(forumParentIds)];
   if (uniqueParentIds.length === 0) return [];
   const limit = Math.max(1, opts?.limit ?? DEFAULT_UNREAD_FORUM_OPENERS_LIMIT);
-
-  const [forumMeta, settings] = await Promise.all([
-    db
-      .select({
-        id: communityChannel.id,
-        serverId: communityChannel.serverId,
-        parentChannelId: communityChannel.parentChannelId,
-        type: communityChannel.type,
-        archived: communityChannel.archived,
-      })
-      .from(communityChannel)
-      .where(inArray(communityChannel.id, jsonTextSet(db, uniqueParentIds))),
-    opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId, { includeServerDefaults: true }),
-  ]);
+  const parentIdSet = new Set(uniqueParentIds);
+  const prefetched = opts?.prefetchedForumChannels?.filter((ch) => parentIdSet.has(ch.id));
+  const hasPrefetched = Boolean(prefetched && prefetched.length === uniqueParentIds.length);
+  const [forumMeta, settings] = hasPrefetched && opts?.settings
+    ? [prefetched!, opts.settings]
+    : await Promise.all([
+        hasPrefetched ? Promise.resolve(prefetched!) : db.select({ id: communityChannel.id, serverId: communityChannel.serverId, parentChannelId: communityChannel.parentChannelId, type: communityChannel.type, archived: communityChannel.archived }).from(communityChannel).where(inArray(communityChannel.id, jsonTextSet(db, uniqueParentIds))),
+        opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId, { includeServerDefaults: true }),
+      ]);
   if (forumMeta.length === 0) return [];
 
   const allForumIds: string[] = [];
@@ -319,10 +315,10 @@ export async function listUnreadForumOpeners(
     return db
       .select({
         forumChannelId: communityMessage.channelId,
-        openerMessageId: communityMessage.id,
+        openerMessageId: sql<string>`${communityMessage.id}`.as("opener_message_id"),
         openerContent: communityMessage.content,
         openerSeq: communityMessage.seq,
-        childChannelId: childChannel.id,
+        childChannelId: sql<string>`${childChannel.id}`.as("child_channel_id"),
         childName: childChannel.name,
         createdAt: communityMessage.createdAt,
       })
@@ -377,11 +373,11 @@ export async function listUnreadForumOpeners(
       .limit(limit);
   };
 
-  const [allRows, mentionRows] = await Promise.all([
-    allForumIds.length > 0 ? runForumQuery(allForumIds, false) : Promise.resolve([]),
-    mentionsForumIds.length > 0 ? runForumQuery(mentionsForumIds, true) : Promise.resolve([]),
-  ]);
-  const rows = [...allRows, ...mentionRows];
+  const forumQueries = [
+    ...(allForumIds.length > 0 ? [runForumQuery(allForumIds, false)] : []),
+    ...(mentionsForumIds.length > 0 ? [runForumQuery(mentionsForumIds, true)] : []),
+  ];
+  const rows = ((await runBatchDynamic(db, forumQueries)) as Array<Awaited<ReturnType<typeof runForumQuery>>>).flat();
 
   rows.sort(
     (a, b) =>

@@ -23,8 +23,16 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("./channel", () => ({
+  CHANNEL_COLUMNS: {},
   listVisibleTopLevelChannelsForUser: mocks.listVisibleTopLevelChannelsForUser,
   getChannelsByIds: mocks.getChannelsByIds,
+}))
+let lastJsonIds: string[] = []
+vi.mock("../json-set", () => ({
+  jsonTextSet: (_db: unknown, ids: readonly string[]) => {
+    lastJsonIds = [...ids]
+    return ids
+  },
 }))
 vi.mock("./group-dm", () => ({
   listGroupDmChannelIdsForUser: mocks.listGroupDmChannelIdsForUser,
@@ -53,6 +61,8 @@ vi.mock("./friendship", () => ({
 }))
 vi.mock("./mention", () => ({
   listUnreadMentionScopes: mocks.listUnreadMentionScopes,
+  buildUnreadMentionScopesAnchorScopedQuery: mocks.listUnreadMentionScopes,
+  filterUnreadMentionScopes: (rows: unknown[]) => rows,
   listUnreadMentions: mocks.listUnreadMentions,
 }))
 vi.mock("./server", () => ({ getServersByIds: mocks.getServersByIds }))
@@ -60,9 +70,22 @@ vi.mock("./work-thread-attention", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./work-thread-attention")>()
   return {
     ...actual,
+    buildAttentionWorkThreadsQuery: mocks.listAttentionWorkThreadsForOwner,
     listAttentionWorkThreadsForOwner: mocks.listAttentionWorkThreadsForOwner,
   }
 })
+
+import { communityChannel } from "../../community-schema"
+const mockDb = {
+  select: () => ({
+    from: (table: unknown) => ({
+      where: () => {
+        const ids = lastJsonIds
+        return table === communityChannel ? mocks.getChannelsByIds(mockDb, ids) : mocks.getServersByIds(mockDb, ids)
+      },
+    }),
+  }),
+} as never
 
 import { DEFAULT_ATTENTION_ITEM_LIMIT, getAccountAttentionProjection } from "./attention"
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../../community/decision-card"
@@ -102,7 +125,7 @@ beforeEach(() => {
 
 describe("getAccountAttentionProjection", () => {
   it("uses the default limit and projects ordinary DM unread scopes", async () => {
-    const snapshot = await getAccountAttentionProjection({} as never, "user_1")
+    const snapshot = await getAccountAttentionProjection(mockDb, "user_1")
 
     expect(snapshot.limit).toBe(DEFAULT_ATTENTION_ITEM_LIMIT)
     expect(snapshot.scopes).toEqual([{
@@ -144,7 +167,7 @@ describe("getAccountAttentionProjection", () => {
       id: "s1", name: "Server", discriminator: "0001",
     }])
 
-    const snapshot = await getAccountAttentionProjection({} as never, "user_1")
+    const snapshot = await getAccountAttentionProjection(mockDb, "user_1")
 
     expect(snapshot.included.channels).toEqual([])
     expect(snapshot.scopes).toEqual([])
@@ -174,7 +197,7 @@ describe("getAccountAttentionProjection", () => {
       id: "s2", name: "Other", discriminator: "0002",
     }])
 
-    const snapshot = await getAccountAttentionProjection({} as never, "user_1")
+    const snapshot = await getAccountAttentionProjection(mockDb, "user_1")
 
     expect(snapshot.included.channels).toHaveLength(1)
     expect(snapshot.scopes).toEqual([])
@@ -222,7 +245,7 @@ describe("getAccountAttentionProjection", () => {
       id: "s1", name: "Server", discriminator: "0001",
     }])
 
-    const snapshot = await getAccountAttentionProjection({} as never, "user_1")
+    const snapshot = await getAccountAttentionProjection(mockDb, "user_1")
 
     expect(snapshot.scopes).toHaveLength(1)
     expect(snapshot.items.filter((item) => item.kind === "forum_post")).toEqual([])
@@ -333,7 +356,7 @@ describe("getAccountAttentionProjection", () => {
       },
     ])
 
-    const snapshot = await getAccountAttentionProjection({} as never, "user_1")
+    const snapshot = await getAccountAttentionProjection(mockDb, "user_1")
     const questions = snapshot.items.filter((item) => item.kind === "question")
 
     expect(snapshot.scopes).toEqual([])
@@ -410,21 +433,21 @@ describe("getAccountAttentionProjection", () => {
       },
     ])
 
-    const snapshot = await getAccountAttentionProjection({} as never, "user_1", 2)
+    const snapshot = await getAccountAttentionProjection(mockDb, "user_1", 2)
 
     expect(mocks.listPendingQuestionMessages).toHaveBeenCalledWith(
-      {},
+      mockDb,
       "user_1",
       ["c1", "c2", "c3"],
       [],
-      { limit: 3, anchorScoped: true },
+      { limit: 3, anchorScoped: true, asBatchItem: true },
     )
     expect(snapshot.truncated).toBe(false)
     expect(snapshot.todosTruncated).toBe(true)
     expect(snapshot.items.filter((item) => item.kind === "question").map((item) => item.messageId)).toEqual(["q3", "q2"])
     expect(snapshot.included.messages.map((message) => message.id)).toEqual(["q3", "q2"])
     expect(snapshot.included.channels.map((channel) => channel.id)).toEqual(["c3", "c2"])
-    expect(mocks.getChannelsByIds).toHaveBeenCalledWith({}, ["c3", "c2"])
+    expect(mocks.getChannelsByIds).toHaveBeenCalledWith(mockDb, ["c3", "c2"])
   })
 
   it("projects group_dm unread scopes, mentions, and explicitly assigned group questions", async () => {
@@ -510,7 +533,7 @@ describe("getAccountAttentionProjection", () => {
       createdAt: "2026-09-27T00:00:00.000Z",
     }])
 
-    const snapshot = await getAccountAttentionProjection({} as never, "user_1")
+    const snapshot = await getAccountAttentionProjection(mockDb, "user_1")
 
     expect(snapshot.scopes).toEqual([{
       scopeId: "grp12345",

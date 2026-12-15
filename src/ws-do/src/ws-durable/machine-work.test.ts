@@ -206,7 +206,7 @@ describe("machine-work DO streaming and lifecycle", () => {
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:message.create",
       channelId: "wt-1",
-    }))
+    }), expect.any(String))
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:work_thread.updated",
       channelId: "wt-1",
@@ -1011,12 +1011,12 @@ describe("machine-work DO streaming and lifecycle", () => {
           }),
         ],
       }),
-    }))
+    }), expect.any(String))
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:message.create",
       channelId: "wt-local",
       message: expect.objectContaining({ id: "msg-asst-1", content: "Recovered reply" }),
-    }))
+    }), expect.any(String))
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:work_thread.updated",
       channelId: "wt-local",
@@ -1540,7 +1540,7 @@ describe("machine-work DO streaming and lifecycle", () => {
           }),
         ],
       }),
-    }))
+    }), expect.any(String))
   })
 
   it("strips target, diff, and outputPreview from tool_call blocks on work:stream, work:reconcile, and work:turn_done while preserving reasoning and tool metadata", async () => {

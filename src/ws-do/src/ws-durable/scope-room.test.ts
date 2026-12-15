@@ -1659,4 +1659,68 @@ describe("scope room coordination", () => {
       vi.useRealTimers()
     }
   })
+
+  it("A7: /room/presence-renew batches { userIds } in 1 RPC and stays backward-compatible with { userId }", async () => {
+    const db = createCountingSqliteD1(openDbs as never)
+    seedServerWithMembers(db.sqlite, 4)
+    const delivered: Array<{ target: string; body: unknown }> = []
+    const roomEnv: Env = {
+      DB: db.d1,
+      WS_DO: {
+        idFromName: vi.fn((name: string) => name),
+        get: vi.fn((target: string) => ({
+          fetch: vi.fn(async (req: Request) => {
+            delivered.push({ target, body: await req.json() })
+            return Response.json({ sent: 1 })
+          }),
+        })),
+      },
+    } as unknown as Env
+    const { ctx } = createMockCtx()
+    const room = new WebSocketDurableObject(ctx, roomEnv)
+
+    // Register viewer user-3 in server room
+    await room.fetch(new Request("http://internal/room/focus", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: "user-3", active: true }),
+    }))
+    delivered.length = 0
+
+    // Batched { userIds } payload marks both user-1 and user-2 online in 1 RPC
+    const batchResp = await room.fetch(new Request("http://internal/room/presence-renew", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userIds: ["user-1", "user-2", "user-1"] }),
+    }))
+    expect(await batchResp.json()).toEqual({ ok: true })
+    expect(delivered.filter((d) => d.target === "user:user-3")).toHaveLength(2)
+
+    // Re-renewing the same users produces 0 duplicate broadcasts
+    delivered.length = 0
+    const repeatResp = await room.fetch(new Request("http://internal/room/presence-renew", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userIds: ["user-1", "user-2"] }),
+    }))
+    expect(await repeatResp.json()).toEqual({ ok: true })
+    expect(delivered).toHaveLength(0)
+
+    // Legacy single { userId } payload continues working seamlessly
+    const legacyResp = await room.fetch(new Request("http://internal/room/presence-renew", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: "user-0" }),
+    }))
+    expect(await legacyResp.json()).toEqual({ ok: true })
+    expect(delivered.filter((d) => d.target === "user:user-3")).toHaveLength(1)
+
+    const onlineResp = await room.fetch(new Request("http://internal/room/online-users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }))
+    const onlineBody = (await onlineResp.json()) as { onlineUserIds: string[] }
+    expect(onlineBody.onlineUserIds.sort()).toEqual(["user-0", "user-1", "user-2"])
+  })
 })

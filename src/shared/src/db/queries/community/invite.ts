@@ -10,6 +10,12 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { recordInvitedHumanJoinedStatement } from "./funnel-analytics";
 
+const InviteJoinerProfileSchema = CommunityResourceProfileSchema.pick({
+  name: true,
+  discriminator: true,
+  avatarVersion: true,
+});
+
 export async function createInvite(
   db: Database,
   data: {
@@ -118,7 +124,7 @@ export async function useInvite(
   const userRow = userRows[0];
 
   if (!userRow) return null;
-  CommunityResourceProfileSchema.pick({ name: true, discriminator: true, avatarVersion: true }).parse({
+  InviteJoinerProfileSchema.parse({
     name: userRow.name, discriminator: userRow.discriminator, avatarVersion: userRow.avatarVersion,
   });
 

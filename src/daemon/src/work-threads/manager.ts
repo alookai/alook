@@ -121,9 +121,9 @@ export class WorkThreadManager {
     return this.localWin.subscribe(listener);
   }
 
-  checkCwd(cwd: string): WorkCwdCheckResult { return checkWorkCwd(cwd); }
+  checkCwd(cwd: string): Promise<WorkCwdCheckResult> { return checkWorkCwd(cwd); }
 
-  listDirs(prefix: string): WorkListDirsResult { return listWorkDirs(prefix); }
+  listDirs(prefix: string): Promise<WorkListDirsResult> { return listWorkDirs(prefix); }
 
   handleLocalSend(req: LocalBridgeWorkSendRequest) {
     return executeLocalWorkSend(this.localHost(), this.localWin, req);
@@ -200,12 +200,14 @@ export class WorkThreadManager {
   async handleCommand(cmd: WorkHostCommand): Promise<void> {
     if (this.closing) return;
     if (cmd.type === "work:check_cwd") {
-      const r = checkWorkCwd(cmd.cwd);
+      const r = await checkWorkCwd(cmd.cwd);
+      if (this.closing) return;
       this.opts.sendFrame({ type: "work:check_cwd_result", requestId: cmd.requestId, ok: r.ok, exists: r.exists, isGitRepo: r.isGitRepo, gitBranch: r.gitBranch, ...(r.error ? { error: r.error } : {}) });
       return;
     }
     if (cmd.type === "work:list_dirs") {
-      const r = listWorkDirs(cmd.prefix);
+      const r = await listWorkDirs(cmd.prefix);
+      if (this.closing) return;
       this.opts.sendFrame({ type: "work:list_dirs_result", requestId: cmd.requestId, ok: r.ok, baseDir: r.baseDir, entries: r.entries, ...(r.error ? { error: r.error } : {}) });
       return;
     }
@@ -358,7 +360,7 @@ export class WorkThreadManager {
     if (!isBuiltinBackendId(cmd.runtime) || !this.isRuntimeHealthy(cmd.runtime)) return fail(`Runtime "${cmd.runtime}" is not available on this machine`);
     let resolvedCwd: string; let gitBranch: string | null = null;
     if (cmd.cwd?.trim()) {
-      const checked = checkWorkCwd(cmd.cwd);
+      const checked = await checkWorkCwd(cmd.cwd);
       if (!checked.ok || !checked.resolvedPath) return fail(checked.error ?? `Directory not found: ${cmd.cwd}`);
       resolvedCwd = checked.resolvedPath; gitBranch = checked.gitBranch;
     } else {

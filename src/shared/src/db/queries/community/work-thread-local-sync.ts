@@ -22,7 +22,7 @@ import {
   type WorkThreadSummary,
   type WorkTurnTerminalStatus,
 } from "../../../community/work-threads";
-import { getOwnedAttachmentById } from "./attachment";
+import { listOwnedAttachmentsByIds } from "./attachment";
 import { createMessage, getMessageByAuthorAndNonce, isMessageAttachmentConflict } from "./message";
 import { planWorkTurnMetaRetention } from "./work-thread-meta-retention";
 import { buildAccumulateTotalUsageSql, parseTotalUsage } from "./work-thread-usage";
@@ -34,8 +34,8 @@ export async function resolveOwnedWorkAttachmentIds(
 ): Promise<string[]> {
   const uniqueIds = [...new Set((rawAttachmentIds ?? []).map((id) => id.trim()).filter(Boolean))].slice(0, 10);
   if (uniqueIds.length === 0) return [];
-  const rows = await Promise.all(uniqueIds.map((attId) => getOwnedAttachmentById(db, attId, ownerUserId)));
-  return rows.filter((row): row is NonNullable<typeof row> => row !== null).map((row) => row.id);
+  const rows = await listOwnedAttachmentsByIds(db, uniqueIds, ownerUserId);
+  return rows.map((row) => row.id);
 }
 
 export async function createAssistantWorkMessageWithAttachmentFallback(
@@ -325,7 +325,16 @@ export async function reconcileUnsyncedLocalWorkTurn(
   const existing = existingRow.thread;
 
   const assistantNonce = `${WORK_TURN_NONCE_PREFIX}${input.turnId}`;
-  const priorAssistant = await getMessageByAuthorAndNonce(db, existing.ownerUserId, assistantNonce);
+  const userNonce = input.localOrigin.clientNonce ?? `srv:work-local-user:${input.turnId}`;
+  const requestedAttachments = input.localOrigin.attachments ?? [];
+  const uniqueAttachmentIds = [...new Set(requestedAttachments.map((att) => att.id))];
+  const [priorAssistant, priorUser, ownedRows] = await Promise.all([
+    getMessageByAuthorAndNonce(db, existing.ownerUserId, assistantNonce),
+    getMessageByAuthorAndNonce(db, existing.ownerUserId, userNonce),
+    uniqueAttachmentIds.length > 0
+      ? listOwnedAttachmentsByIds(db, uniqueAttachmentIds, existing.ownerUserId)
+      : Promise.resolve([]),
+  ]);
   if (priorAssistant) {
     return {
       alreadyPersisted: true,
@@ -335,21 +344,12 @@ export async function reconcileUnsyncedLocalWorkTurn(
     };
   }
 
-  const userNonce = input.localOrigin.clientNonce ?? `srv:work-local-user:${input.turnId}`;
-  const priorUser = await getMessageByAuthorAndNonce(db, existing.ownerUserId, userNonce);
   const hasUserContent = input.localOrigin.prompt.trim().length > 0 || (input.localOrigin.attachments?.length ?? 0) > 0;
 
   let userMessage: NonNullable<Awaited<ReturnType<typeof createMessage>>> | null = null;
   let userAttachments: WorkAttachmentRef[] = [];
 
   if (!priorUser && hasUserContent) {
-    const requestedAttachments = input.localOrigin.attachments ?? [];
-    const uniqueAttachmentIds = [...new Set(requestedAttachments.map((att) => att.id))];
-    const ownedRows = uniqueAttachmentIds.length > 0
-      ? await Promise.all(
-          uniqueAttachmentIds.map((attId) => getOwnedAttachmentById(db, attId, existing.ownerUserId)),
-        )
-      : [];
     const hydratedAttachments: WorkAttachmentRef[] = [];
     for (const row of ownedRows) {
       if (!row) continue;

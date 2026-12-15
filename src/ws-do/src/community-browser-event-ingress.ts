@@ -1,6 +1,26 @@
 import { readBoundedJsonRequest as readBoundedHttpJsonRequest } from "@alook/shared"
 import { AGENT_WAKE_BATCH_MAX_COMMANDS } from "@alook/shared/wake-dispatch"
-import { COMMUNITY_BROWSER_EVENT_MAX_BYTES, COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, type CommunityBrowserEventEnvelope, type CommunityContract, MESSAGE_DELIVERY_BODY_MAX_BYTES, MESSAGE_DELIVERY_MAX_EVENTS_PER_USER, COMMUNITY_USER_TARGET_PATH_PREFIX, decodeCommunityBrowserEvent, encodeCommunityBrowserEvent, isCommunityDeliveryDigest, isCommunityDeliveryOperationId, isValidCommunityUserTarget, prepareCommunityDeliveryEvents, type CommunityBrowserEventFailureReason, type CommunityDeliveryOperationId, type CommunityDeliveryDigest, type PreparedCommunityDeliveryEvents, type CommunityWsEvent } from "@alook/shared"
+import {
+  COMMUNITY_BROWSER_EVENT_MAX_BYTES,
+  COMMUNITY_CONTRACT_HEADER,
+  BUSINESS_SCHEMA_VERSION,
+  type CommunityBrowserEventEnvelope,
+  type CommunityContract,
+  MESSAGE_DELIVERY_BODY_MAX_BYTES,
+  MESSAGE_DELIVERY_MAX_EVENTS_PER_USER,
+  COMMUNITY_USER_TARGET_PATH_PREFIX,
+  decodeCommunityBrowserEvent,
+  encodeValidatedCommunityBrowserEvent,
+  isCommunityDeliveryDigest,
+  isCommunityDeliveryOperationId,
+  isValidCommunityUserTarget,
+  prepareValidatedCommunityDeliveryEvents,
+  type CommunityBrowserEventFailureReason,
+  type CommunityDeliveryOperationId,
+  type CommunityDeliveryDigest,
+  type PreparedCommunityDeliveryEvents,
+  type CommunityWsEvent,
+} from "@alook/shared"
 
 export type CommunityBrowserEventIngressFailure = {
   ok: false
@@ -38,7 +58,7 @@ export function normalizeCommunityBrowserEvent(
 ): CommunityBrowserEventIngressResult {
   const decoded = decodeCommunityBrowserEvent(value, contract)
   if (!decoded.ok) return { ...decoded, ok: false, ...(byteCount === undefined ? {} : { byteCount }) }
-  const encoded = encodeCommunityBrowserEvent(decoded.event, contract)
+  const encoded = encodeValidatedCommunityBrowserEvent(decoded.event, contract)
   if (!encoded.ok) {
     return {
       ok: false,
@@ -115,7 +135,7 @@ export async function readCommunityBrowserEventBundleRequest(
   }
   const decoded = events.map(event => decodeCommunityBrowserEvent(event))
   if (decoded.some(event => !event.ok)) return { ok: false, reason: "invalid-payload", type: "unknown", byteCount: parsed.byteCount }
-  const prepared = await prepareCommunityDeliveryEvents(decoded.flatMap(result => result.ok ? [result.event] : []), BUSINESS_SCHEMA_VERSION)
+  const prepared = await prepareValidatedCommunityDeliveryEvents(decoded.flatMap(result => result.ok ? [result.event] : []), BUSINESS_SCHEMA_VERSION)
   if (!prepared.ok || prepared.prepared.digest !== input.operationDigest) {
     return { ok: false, reason: "invalid-payload", type: "unknown", byteCount: parsed.byteCount }
   }

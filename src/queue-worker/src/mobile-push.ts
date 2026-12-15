@@ -36,7 +36,7 @@ export type MobilePushResult =
 type MobilePushDependencies = {
   resolveEligibility: typeof queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers
   getTarget: typeof queries.communityNotificationTarget.getPushNotificationTarget
-  listDevices: typeof queries.communityPushDevice.listActivePushDevices
+  listDevicesForUsers: typeof queries.communityPushDevice.listActivePushDevicesForUsers
   disableDevice: typeof queries.communityPushDevice.disablePushDevice
   decrypt: typeof decrypt
   buildPayload: typeof buildPushNotificationPayload
@@ -49,7 +49,7 @@ const defaultDependencies: MobilePushDependencies = {
   resolveEligibility:
     queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers,
   getTarget: queries.communityNotificationTarget.getPushNotificationTarget,
-  listDevices: queries.communityPushDevice.listActivePushDevices,
+  listDevicesForUsers: queries.communityPushDevice.listActivePushDevicesForUsers,
   disableDevice: queries.communityPushDevice.disablePushDevice,
   decrypt,
   buildPayload: buildPushNotificationPayload,
@@ -57,6 +57,52 @@ const defaultDependencies: MobilePushDependencies = {
   sendApns: sendApnsNotification,
   sendFcm: sendFcmNotification,
 }
+
+function memoizeAsync<V>(load: (key: string) => Promise<V>): (key: string) => Promise<V> {
+  const cache = new Map<string, Promise<V>>()
+  return (key: string) => {
+    let promise = cache.get(key)
+    if (!promise) { promise = load(key); cache.set(key, promise) }
+    return promise
+  }
+}
+
+export function createMobilePushBatchContext(
+  db: Database,
+  tasks: readonly MobilePushQueueTaskV1[],
+  dependencies: Pick<MobilePushDependencies, "resolveEligibility" | "listDevicesForUsers" | "getTarget"> = defaultDependencies,
+) {
+  const userIdsByMessage = new Map<string, Set<string>>()
+  for (const task of tasks) {
+    let set = userIdsByMessage.get(task.messageId)
+    if (!set) { set = new Set<string>(); userIdsByMessage.set(task.messageId, set) }
+    set.add(task.userId)
+  }
+  const loadEligibility = memoizeAsync((messageId) =>
+    dependencies.resolveEligibility(db, [...(userIdsByMessage.get(messageId) ?? [])], messageId),
+  )
+  const loadDevices = memoizeAsync(async (messageId) => {
+    const eligibilityMap = await loadEligibility(messageId)
+    const eligibleUserIds: string[] = []
+    for (const [uid, state] of eligibilityMap) {
+      if (state.isReadable && state.isUnread && queries.communityNotificationSetting.policyAllows(state.currentLevel, state.hasAttention)) {
+        eligibleUserIds.push(uid)
+      }
+    }
+    return eligibleUserIds.length === 0
+      ? new Map<string, Awaited<ReturnType<typeof queries.communityPushDevice.listActivePushDevices>>>()
+      : dependencies.listDevicesForUsers(db, eligibleUserIds)
+  })
+  const loadTarget = memoizeAsync((messageId) => dependencies.getTarget(db, messageId))
+
+  return {
+    getEligibility: async (messageId: string, userId: string) => (await loadEligibility(messageId)).get(userId),
+    getActiveDevices: async (messageId: string, userId: string) => (await loadDevices(messageId)).get(userId) ?? [],
+    getTarget: (messageId: string) => loadTarget(messageId),
+  }
+}
+
+export type MobilePushBatchContext = ReturnType<typeof createMobilePushBatchContext>
 
 function required(value: string | undefined, name: string): string {
   if (!value) throw new Error(`${name} is not configured`)
@@ -68,13 +114,10 @@ export async function processMobilePush(
   env: Env,
   task: MobilePushQueueTaskV1,
   dependencies: MobilePushDependencies = defaultDependencies,
+  batchContext?: MobilePushBatchContext,
 ): Promise<MobilePushResult> {
-  const eligibility = await dependencies.resolveEligibility(
-    db,
-    [task.userId],
-    task.messageId,
-  )
-  const state = eligibility.get(task.userId)
+  const ctx = batchContext ?? createMobilePushBatchContext(db, [task], dependencies)
+  const state = await ctx.getEligibility(task.messageId, task.userId)
   if (!state) return { outcome: "skip", reason: "message_missing" }
   if (!state.isReadable) return { outcome: "skip", reason: "forbidden" }
   if (!state.isUnread) return { outcome: "skip", reason: "already_read" }
@@ -88,11 +131,11 @@ export async function processMobilePush(
     }
   }
 
-  const activeDevices = await dependencies.listDevices(db, task.userId)
+  const activeDevices = await ctx.getActiveDevices(task.messageId, task.userId)
   const devices = activeDevices.filter((device) => !task.installationId || device.installationId === task.installationId)
   if (devices.length === 0) return { outcome: "skip", reason: "no_active_devices" }
 
-  if (!task.installationId) {
+  if (!task.installationId && devices.length > 1) {
     for (let offset = 0; offset < devices.length; offset += 100) {
       await env.TASK_QUEUE.sendBatch(devices.slice(offset, offset + 100).map((device) => ({
         body: { ...task, installationId: device.installationId },
@@ -101,7 +144,7 @@ export async function processMobilePush(
     return { outcome: "queued", devices: devices.length }
   }
 
-  const target = await dependencies.getTarget(db, task.messageId)
+  const target = await ctx.getTarget(task.messageId)
   if (!target) return { outcome: "skip", reason: "message_missing" }
 
   const payload = await dependencies.buildPayload(target, task.userId)

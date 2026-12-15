@@ -1,6 +1,9 @@
 import { and, desc, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { nanoid } from "nanoid";
 import type { Database } from "../..";
+import { runBatchDynamic } from "../../batch";
+import { jsonTextSet } from "../json-set";
 import { communityAttachment, communityChannel, communityChannelMember, communityMessage, communityMessageAttachment } from "../../community-schema";
 import { workProject, workThreadMeta } from "../../work-threads-schema";
 import {
@@ -70,19 +73,23 @@ export {
   type WorkThreadUsageDay,
 } from "./work-thread-usage";
 
-export async function listWorkThreadsForOwner(
-  db: Database,
-  ownerUserId: string,
-  opts?: { includeArchived?: boolean },
-): Promise<WorkThreadSummary[]> {
-  const rows = await db
+function selectWorkThreadJoined(db: Database) {
+  return db
     .select({
       meta: workThreadMeta,
       name: communityChannel.name,
       lastMessageAt: communityChannel.lastMessageAt,
     })
     .from(workThreadMeta)
-    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
+    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId));
+}
+
+export async function listWorkThreadsForOwner(
+  db: Database,
+  ownerUserId: string,
+  opts?: { includeArchived?: boolean },
+): Promise<WorkThreadSummary[]> {
+  const rows = await selectWorkThreadJoined(db)
     .where(
       opts?.includeArchived
         ? eq(workThreadMeta.ownerUserId, ownerUserId)
@@ -103,16 +110,7 @@ async function selectWorkThreadRowByChannelId(
   db: Database,
   channelId: string,
 ): Promise<{ record: WorkThreadRecord; metaMessageIdsJson: string } | null> {
-  const rows = await db
-    .select({
-      meta: workThreadMeta,
-      name: communityChannel.name,
-      lastMessageAt: communityChannel.lastMessageAt,
-    })
-    .from(workThreadMeta)
-    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
-    .where(eq(workThreadMeta.channelId, channelId))
-    .limit(1);
+  const rows = await selectWorkThreadJoined(db).where(eq(workThreadMeta.channelId, channelId)).limit(1);
   const row = rows[0];
   if (!row) return null;
   return {
@@ -579,7 +577,7 @@ export async function failWorkTurn(
 ): Promise<WorkThreadRecord | null> {
   const now = new Date().toISOString();
   const clamped = input.error ? truncateUtf8(input.error, WORK_ERROR_MAX_LENGTH) : null;
-  await db
+  const updateStmt = db
     .update(workThreadMeta)
     .set({
       status: input.status ?? "failed",
@@ -602,7 +600,12 @@ export async function failWorkTurn(
         eq(workThreadMeta.activeTurnId, input.turnId),
       ),
     );
-  return getWorkThreadForOwner(db, input.ownerUserId, input.channelId);
+  const selectQuery = selectWorkThreadJoined(db)
+    .where(and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.ownerUserId, input.ownerUserId)))
+    .limit(1);
+  const [, rows] = (await runBatchDynamic(db, [updateStmt, selectQuery])) as [unknown, Awaited<typeof selectQuery>];
+  const row = rows[0];
+  return row ? toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }) : null;
 }
 
 export async function enqueueWorkPrompt(
@@ -829,53 +832,98 @@ export async function reconcileMachineWorkThreads(
   const reconciledFailed: WorkThreadRecord[] = [];
   const reconciledActive: WorkThreadRecord[] = [];
   const attentionChangedChannelIds: string[] = [];
+  if (rows.length === 0) {
+    return { reconciledFailed, reconciledActive, attentionChangedChannelIds };
+  }
+
+  const activeChannelIds: string[] = [];
+  const activeUpdateStatements: BatchItem<"sqlite">[] = [];
+  const failedCandidates: Array<(typeof rows)[number]> = [];
+  const failedUpdateStatements: BatchItem<"sqlite">[] = [];
+
   for (const row of rows) {
     const reported = activeByChannel.get(row.channelId);
     if (reported && row.activeTurnId && reported.turnId === row.activeTurnId) {
       const desired = reported.waiting ? "waiting_input" : "running";
       if (row.status !== desired) {
-        await db
-          .update(workThreadMeta)
-          .set({ status: desired, updatedAt: now })
-          .where(
-            and(
-              eq(workThreadMeta.channelId, row.channelId),
-              eq(workThreadMeta.machineId, input.machineId),
-              eq(workThreadMeta.activeTurnId, row.activeTurnId),
+        activeUpdateStatements.push(
+          db
+            .update(workThreadMeta)
+            .set({ status: desired, updatedAt: now })
+            .where(
+              and(
+                eq(workThreadMeta.channelId, row.channelId),
+                eq(workThreadMeta.machineId, input.machineId),
+                eq(workThreadMeta.activeTurnId, row.activeTurnId),
+              ),
             ),
-          );
+        );
         if (row.status === "waiting_input" || desired === "waiting_input") {
           attentionChangedChannelIds.push(row.channelId);
         }
       }
-      const thread = await getWorkThreadByChannelId(db, row.channelId);
-      if (thread) reconciledActive.push(thread);
+      activeChannelIds.push(row.channelId);
       continue;
     }
-    const updated = await db
-      .update(workThreadMeta)
-      .set({
-        status: "failed",
-        activeTurnId: null,
-        lastError: clamped,
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(workThreadMeta.channelId, row.channelId),
-          eq(workThreadMeta.machineId, input.machineId),
-          inArray(workThreadMeta.status, ["running", "waiting_input"]),
-          row.activeTurnId ? eq(workThreadMeta.activeTurnId, row.activeTurnId) : isNull(workThreadMeta.activeTurnId),
-        ),
-      )
-      .returning({ channelId: workThreadMeta.channelId });
-    if (updated.length > 0) {
+    failedCandidates.push(row);
+    failedUpdateStatements.push(
+      db
+        .update(workThreadMeta)
+        .set({
+          status: "failed",
+          activeTurnId: null,
+          lastError: clamped,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(workThreadMeta.channelId, row.channelId),
+            eq(workThreadMeta.machineId, input.machineId),
+            inArray(workThreadMeta.status, ["running", "waiting_input"]),
+            row.activeTurnId ? eq(workThreadMeta.activeTurnId, row.activeTurnId) : isNull(workThreadMeta.activeTurnId),
+          ),
+        )
+        .returning({ channelId: workThreadMeta.channelId }),
+    );
+  }
+
+  const allUpdateStatements = [...activeUpdateStatements, ...failedUpdateStatements];
+  const updateResults = allUpdateStatements.length > 0
+    ? await runBatchDynamic(db, allUpdateStatements)
+    : [];
+
+  const failedChannelIds: string[] = [];
+  for (let i = 0; i < failedCandidates.length; i += 1) {
+    const row = failedCandidates[i]!;
+    const updated = updateResults[activeUpdateStatements.length + i] as Array<{ channelId: string }> | undefined;
+    if (updated && updated.length > 0) {
       if (row.status === "waiting_input") {
         attentionChangedChannelIds.push(row.channelId);
       }
-      const thread = await getWorkThreadByChannelId(db, row.channelId);
-      if (thread) reconciledFailed.push(thread);
+      failedChannelIds.push(row.channelId);
     }
+  }
+
+  const idsToReload = [...new Set([...activeChannelIds, ...failedChannelIds])];
+  if (idsToReload.length === 0) {
+    return { reconciledFailed, reconciledActive, attentionChangedChannelIds };
+  }
+  const reloadedRows = await selectWorkThreadJoined(db).where(
+    inArray(workThreadMeta.channelId, jsonTextSet(db, idsToReload)),
+  );
+  const threadById = new Map(
+    reloadedRows.map((row) => [
+      row.meta.channelId,
+      toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }),
+    ]),
+  );
+  for (const id of activeChannelIds) {
+    const thread = threadById.get(id);
+    if (thread) reconciledActive.push(thread);
+  }
+  for (const id of failedChannelIds) {
+    const thread = threadById.get(id);
+    if (thread) reconciledFailed.push(thread);
   }
   return { reconciledFailed, reconciledActive, attentionChangedChannelIds };
 }

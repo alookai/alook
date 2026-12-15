@@ -221,8 +221,9 @@ export function writeCommunityCollectionChanges<N extends CommunityCollectionNam
   }
   const getKey = (row: Row) => collection.getKeyFromItem(row)
   const keys = verified.map(getKey)
-  if ([...keys, ...removed].some(key => typeof key !== "string" || key.length === 0) || new Set(keys).size !== keys.length
-    || removed.some(key => keys.includes(key))) throw new Error("Invalid canonical row identity")
+  const keySet = new Set(keys)
+  if ([...keys, ...removed].some(key => typeof key !== "string" || key.length === 0) || keySet.size !== keys.length
+    || removed.some(key => keySet.has(key))) throw new Error("Invalid canonical row identity")
   const changed = verified.flatMap(row => {
     const next = changedRow(readCommunityCollectionRow(registry, name, getKey(row)), row)
     return next ? [next] : []

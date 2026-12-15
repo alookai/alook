@@ -55,10 +55,20 @@ vi.mock("@alook/shared/db", async () => {
       communityChannel: {
         ...actual.queries.communityChannel,
         listChannelsForMember: (...args: unknown[]) => mockListChannelsForMember(...args),
+        listServerChannelsForViewerBatch: async (db: unknown, serverIds: readonly string[], userId: string) => {
+          const out = new Map<string, unknown[]>()
+          for (const srvId of serverIds) out.set(srvId, await mockListChannelsForMember(db, srvId, userId))
+          return out
+        },
       },
       communityCategory: {
         ...actual.queries.communityCategory,
         listCategoriesByServer: (...args: unknown[]) => mockListCategoriesByServer(...args),
+        listCategoriesByServers: async (db: unknown, serverIds: readonly string[]) => {
+          const out = new Map<string, unknown[]>()
+          for (const srvId of serverIds) out.set(srvId, await mockListCategoriesByServer(db, srvId))
+          return out
+        },
       },
       communityGroupDm: {
         ...actual.queries.communityGroupDm,

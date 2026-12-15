@@ -288,7 +288,13 @@
     "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:9"
   },
   {
+    "key": "src/shared/src/db/queries/community/bot-private-inbox.ts:backfillSchedulePrivateInboxEventsBatch:values:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/bot-private-inbox.ts:enqueuePrivateInboxEvent:notInArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-private-inbox.ts:enqueuePrivateInboxEvent:values:1"
   },
   {
     "key": "src/shared/src/db/queries/community/bot-trigger-request.ts:hydrateBotTriggerRequestsForDmMessages:inArray:1"
@@ -352,6 +358,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/category.ts:getCategoriesByIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/category.ts:listCategoriesByServers:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/category.ts:reorderCategories:inArray:1"
@@ -510,6 +519,21 @@
     "key": "src/shared/src/db/queries/community/forum-post-delete.ts:deleteForumPostAttempt:notInArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/friendship.ts:checkFriendshipRelationsBatch:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/friendship.ts:checkFriendshipRelationsBatch:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/friendship.ts:checkFriendshipRelationsBatch:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/friendship.ts:checkFriendshipRelationsBatch:inArray:4"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/friendship.ts:checkFriendshipRelationsBatch:inArray:5"
+  },
+  {
     "key": "src/shared/src/db/queries/community/friendship.ts:ensureNewSiblingBotFriendships:inArray:1"
   },
   {
@@ -532,9 +556,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/friendship.ts:hydrateApprovalsForDmMessages:inArray:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/friendship.ts:listPending:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/friendship.ts:loadBotFlags:inArray:1"
@@ -660,6 +681,9 @@
     "key": "src/shared/src/db/queries/community/member.ts:getMemberships:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/member.ts:listServerIdsForUsers:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/member.ts:listUnattendedPrivateChannelsForOwnerBots:inArray:1"
   },
   {
@@ -717,10 +741,16 @@
     "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:6"
   },
   {
+    "key": "src/shared/src/db/queries/community/message-tag.ts:addMessageTagsBatch:values:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/message-tag.ts:filterMessageIdsByTag:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/message-tag.ts:listTagsForMessages:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-tag.ts:removeMessageTagsBatch:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/message.ts:eligibleAttachments:inArray:1"
@@ -763,6 +793,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/page.ts:listOwnedPages:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/push-device.ts:listActivePushDevicesForUsers:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/push-device.ts:listActivePushTargetsForUsers:inArray:1"
@@ -883,6 +916,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/work-thread.ts:reconcileMachineWorkThreads:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/work-thread.ts:reconcileMachineWorkThreads:inArray:3"
   },
   {
     "key": "src/shared/src/db/queries/native-oauth.ts:cancelAttempt:inArray:1"

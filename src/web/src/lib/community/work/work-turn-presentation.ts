@@ -78,7 +78,11 @@ export function isSubstantiveIntermediateReply(text: string): boolean {
   return countSentences(trimmed) >= 2
 }
 
+const partitionTurnBlocksCache = new WeakMap<readonly WorkTurnBlock[], WorkTurnSegment[]>()
+
 export function partitionTurnBlocks(blocks: readonly WorkTurnBlock[]): WorkTurnSegment[] {
+  const cached = partitionTurnBlocksCache.get(blocks)
+  if (cached) return cached
   let lastWorkIdx = -1
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
     if (blocks[i]!.kind !== "text") {
@@ -120,6 +124,7 @@ export function partitionTurnBlocks(blocks: readonly WorkTurnBlock[]): WorkTurnS
     }
   }
 
+  partitionTurnBlocksCache.set(blocks, segments)
   return segments
 }
 

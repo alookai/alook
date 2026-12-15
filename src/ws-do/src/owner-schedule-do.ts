@@ -3,6 +3,7 @@ import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { createLogger, WS_EVENTS, type HostCommand, type StoredScheduleRun } from "@alook/shared"
 import { dispatchBotPrivateInboxEvent, resyncBotPrivateInboxForBots, type BotAuditWakeBroadcastEvent } from "@alook/shared/bot-private-inbox-dispatch"
 import { createInternalBrowserBroadcastRequest } from "./internal-user-broadcast"
+import { settleWithConcurrency } from "./settle-in-batches"
 
 const log = createLogger({ service: "owner-schedule-do" })
 
@@ -22,12 +23,16 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
       { route: "owner-schedule:earliest-next-run" },
     )
     if (nextAlarmMs !== null) {
-      await this.ctx.storage.put(OWNER_USER_ID_KEY, ownerUserId)
-      await this.ctx.storage.setAlarm(Math.max(nextAlarmMs, nowMs))
+      await Promise.all([
+        this.ctx.storage.put(OWNER_USER_ID_KEY, ownerUserId),
+        this.ctx.storage.setAlarm(Math.max(nextAlarmMs, nowMs)),
+      ])
       return nextAlarmMs
     }
-    await this.ctx.storage.deleteAlarm()
-    await this.ctx.storage.deleteAll()
+    await Promise.all([
+      this.ctx.storage.deleteAlarm(),
+      this.ctx.storage.deleteAll(),
+    ])
     return null
   }
 
@@ -79,42 +84,62 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
   private async pushAgentEventToMachine(
     machineId: string,
     command: Extract<HostCommand, { type: "agent:event" }>,
+    doNamesCache?: Map<string, Promise<string[]>>,
   ): Promise<{ sent: number }> {
     const db = createDb(this.env.DB)
-    const doNames = await withD1Retry(
-      () => queries.communityMachine.getActiveDoNamesForMachine(db, machineId),
-      { route: "owner-schedule:machine-do-names" },
-    )
+    let doNamesPromise = doNamesCache?.get(machineId)
+    if (!doNamesPromise) {
+      doNamesPromise = withD1Retry(
+        () => queries.communityMachine.getActiveDoNamesForMachine(db, machineId),
+        { route: "owner-schedule:machine-do-names" },
+      )
+      if (doNamesCache) {
+        const tracked = doNamesPromise
+        doNamesCache.set(machineId, tracked)
+        tracked.catch(() => {
+          if (doNamesCache.get(machineId) === tracked) {
+            doNamesCache.delete(machineId)
+          }
+        })
+      }
+    }
+    const doNames = await doNamesPromise
     if (doNames.length === 0) return { sent: 0 }
 
     const bodyText = JSON.stringify(command)
-    let sent = 0
-    for (const doName of doNames) {
-      const doId = this.env.WS_DO.idFromName("community-machine:" + doName)
-      const stub = this.env.WS_DO.get(doId)
-      try {
-        const res = await stub.fetch(
-          new Request("http://internal/push", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: bodyText,
-          }),
-        )
-        if (!res.ok) continue
-        const receipt = (await res.json()) as { sent?: unknown }
-        if (typeof receipt.sent === "number" && Number.isSafeInteger(receipt.sent) && receipt.sent >= 0) {
-          sent += receipt.sent
+    const counts = await Promise.all(
+      doNames.map(async (doName) => {
+        const doId = this.env.WS_DO.idFromName("community-machine:" + doName)
+        const stub = this.env.WS_DO.get(doId)
+        try {
+          const res = await stub.fetch(
+            new Request("http://internal/push", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: bodyText,
+            }),
+          )
+          if (!res.ok) return 0
+          const receipt = (await res.json()) as { sent?: unknown }
+          if (typeof receipt.sent === "number" && Number.isSafeInteger(receipt.sent) && receipt.sent >= 0) {
+            return receipt.sent
+          }
+          return 0
+        } catch (err) {
+          log.warn("schedule_machine_push_failed", { machineId, doName, err: String(err) })
+          return 0
         }
-      } catch (err) {
-        log.warn("schedule_machine_push_failed", { machineId, doName, err: String(err) })
-      }
-    }
+      }),
+    )
+    let sent = 0
+    for (const count of counts) sent += count
     return { sent }
   }
 
   private async dispatchPendingRun(
     run: StoredScheduleRun,
     ownerUserId: string,
+    doNamesCache?: Map<string, Promise<string[]>>,
   ): Promise<"dispatched" | "pending" | "blocked_access" | "skipped"> {
     if (this.inFlightRuns.has(run.id)) return "skipped"
     this.inFlightRuns.add(run.id)
@@ -141,7 +166,7 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
 
       const result = await dispatchBotPrivateInboxEvent(
         db,
-        (machineId, command) => this.pushAgentEventToMachine(machineId, command),
+        (machineId, command) => this.pushAgentEventToMachine(machineId, command, doNamesCache),
         event,
         {
           notifyScheduleChange: (ownerId, eventId, reason) =>
@@ -188,9 +213,18 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
 
     await this.syncAlarmFromD1(ownerUserId, nowMs)
 
+    const doNamesCache = new Map<string, Promise<string[]>>()
+    const runsByBot = new Map<string, StoredScheduleRun[]>()
     for (const run of runsToDispatch) {
-      await this.dispatchPendingRun(run, ownerUserId)
+      const list = runsByBot.get(run.botUserId)
+      if (list) list.push(run)
+      else runsByBot.set(run.botUserId, [run])
     }
+    await settleWithConcurrency([...runsByBot.values()], async (queue) => {
+      for (const run of queue) {
+        await this.dispatchPendingRun(run, ownerUserId, doNamesCache)
+      }
+    }, 6)
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -244,9 +278,10 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
 
     const db = createDb(this.env.DB)
     await this.syncAlarmFromD1(ownerUserId, Date.now())
+    const doNamesCache = new Map<string, Promise<string[]>>()
     const result = await resyncBotPrivateInboxForBots(
       db,
-      (machineId, command) => this.pushAgentEventToMachine(machineId, command),
+      (machineId, command) => this.pushAgentEventToMachine(machineId, command, doNamesCache),
       ownerUserId,
       botIds,
       {

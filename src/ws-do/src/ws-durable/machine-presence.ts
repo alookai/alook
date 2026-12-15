@@ -52,41 +52,40 @@ export async function renewMachineBotsPresence(
     const bots = await queries.communityBot.listBotsForMachine(db, machineId)
     if (bots.length === 0) return true
 
-    const targets: Array<{ botId: string; serverId: string }> = []
+    const botIdsByServer = new Map<string, string[]>()
     let allOk = true
-    await settleInBatches(bots, async (bot) => {
-      try {
-        const serverIds = await queries.communityMember.listServerIdsForUser(db, bot.id)
-        for (const serverId of serverIds) {
-          targets.push({ botId: bot.id, serverId })
-        }
-      } catch (err) {
-        allOk = false
-        context.log.warn("bot server lookup failed during presence renewal", {
-          machineId,
-          botId: bot.id,
-          err: String(err),
-        })
+    const serverIdsByBot = await queries.communityMember.listServerIdsForUsers(
+      db,
+      bots.map((bot) => bot.id),
+    )
+    for (const bot of bots) {
+      const serverIds = serverIdsByBot.get(bot.id) ?? []
+      for (const serverId of serverIds) {
+        const list = botIdsByServer.get(serverId)
+        if (list) list.push(bot.id)
+        else botIdsByServer.set(serverId, [bot.id])
       }
-    }, context.subrequestBatchSize)
+    }
 
-    if (targets.length === 0) return allOk
+    const serverEntries = [...botIdsByServer.entries()]
+    if (serverEntries.length === 0) return allOk
 
-    await settleInBatches(targets, async ({ botId, serverId }) => {
+    await settleInBatches(serverEntries, async ([serverId, botIds]) => {
       try {
         const roomDoId = context.env.WS_DO.idFromName(serverRoomDoName(serverId))
         const roomStub = context.env.WS_DO.get(roomDoId)
+        const payload = botIds.length === 1 ? { userId: botIds[0] } : { userIds: botIds }
         const resp = await roomStub.fetch(new Request("http://internal/room/presence-renew", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: botId }),
+          body: JSON.stringify(payload),
         }))
         if (!resp.ok) allOk = false
       } catch (err) {
         allOk = false
         context.log.warn("bot room presence renewal failed", {
           machineId,
-          botId,
+          botIds,
           serverId,
           err: String(err),
         })

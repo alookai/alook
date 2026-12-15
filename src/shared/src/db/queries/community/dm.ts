@@ -1,4 +1,4 @@
-import { eq, and, asc, desc, exists, inArray, isNull, ne, notExists, or, sql } from "drizzle-orm";
+import { eq, and, asc, desc, exists, getTableColumns, inArray, isNull, ne, notExists, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { alias } from "drizzle-orm/sqlite-core";
 import { communityChannel, communityChannelMember, communityFriendship, communityUserProfile } from "../../community-schema";
@@ -18,7 +18,7 @@ function dmChannelQuery(
   const peerMember = alias(communityChannelMember, "dm_peer_member");
   const thirdMember = alias(communityChannelMember, "dm_third_member");
   return db
-    .select({ id: communityChannel.id })
+    .select(getTableColumns(communityChannel))
     .from(communityChannel)
     .where(
       and(
@@ -66,23 +66,17 @@ function dmChannelQuery(
     .limit(1);
 }
 
-async function findDmChannelId(db: Database, userAId: string, userBId: string): Promise<string | null> {
+async function findDmChannel(db: Database, userAId: string, userBId: string) {
   const rows = await dmChannelQuery(db, userAId, userBId);
-  return rows[0]?.id ?? null;
+  return rows[0] ?? null;
 }
 
 export async function createOrGetDM(
   db: Database,
   data: { userId1: string; userId2: string }
 ) {
-  const existingId = await findDmChannelId(db, data.userId1, data.userId2);
-  if (existingId) {
-    const rows = await db
-      .select()
-      .from(communityChannel)
-      .where(eq(communityChannel.id, existingId));
-    return rows[0]!;
-  }
+  const existing = await findDmChannel(db, data.userId1, data.userId2);
+  if (existing) return existing;
 
   const id = nanoid();
   const now = new Date().toISOString();
@@ -123,11 +117,9 @@ export async function createOrGetDM(
   );
   const [inserted] = await db.batch([insertChannel, ...members] as any);
   if (Array.isArray(inserted) && inserted[0]) return inserted[0];
-  const winnerId = await findDmChannelId(db, data.userId1, data.userId2);
-  if (!winnerId) throw new Error("DM missing after atomic creation");
-  const rows = await db.select().from(communityChannel).where(eq(communityChannel.id, winnerId));
-  const channel = rows[0]!;
-  return channel;
+  const winner = await findDmChannel(db, data.userId1, data.userId2);
+  if (!winner) throw new Error("DM missing after atomic creation");
+  return winner;
 }
 
 // The ids of every readable DM channel for the user. Access membership is
@@ -411,13 +403,7 @@ export async function getDM(db: Database, channelId: string) {
  * Used by `resolveTargetForMember` when `createDmIfMissing: false`.
  */
 export async function getDMBetween(db: Database, userAId: string, userBId: string) {
-  const channelId = await findDmChannelId(db, userAId, userBId);
-  if (!channelId) return null;
-  const rows = await db
-    .select()
-    .from(communityChannel)
-    .where(eq(communityChannel.id, channelId));
-  return rows[0] ?? null;
+  return findDmChannel(db, userAId, userBId);
 }
 
 /**

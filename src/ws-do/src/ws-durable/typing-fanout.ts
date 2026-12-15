@@ -32,8 +32,13 @@ async function canCommunicateInTypingScope(
   if (!visibilityIsDmParticipant(channelType)) return true
   const peer = await queries.communityDm.getDMPeer(db, channelId, senderUserId)
   if (!peer) return false
-  if (await queries.communityFriendship.isBlocked(db, senderUserId, peer.otherUserId)) return false
-  return queries.communityFriendship.areFriends(db, senderUserId, peer.otherUserId)
+  const batch = await queries.communityFriendship.checkFriendshipRelationsBatch(
+    db,
+    senderUserId,
+    [peer.otherUserId],
+  )
+  if (batch.blockedTargetIds.has(peer.otherUserId)) return false
+  return batch.acceptedTargetIds.has(peer.otherUserId)
 }
 
 async function authorizeTypingSender(
@@ -55,18 +60,21 @@ async function authorizeTypingSender(
   }
 
   const db = createPrimaryDb(context.env.DB)
-  const membership = await withD1Retry(
-    () => queries.communityChannel.getChannelForMember(db, channelId, senderUserId),
-    { route: `${options.routePrefix}-membership` },
-  )
+  const [membership, canWrite] = await Promise.all([
+    withD1Retry(
+      () => queries.communityChannel.getChannelForMember(db, channelId, senderUserId),
+      { route: `${options.routePrefix}-membership` },
+    ),
+    withD1Retry(
+      () => queries.communityChannel.canUserWriteChannel(db, channelId, senderUserId),
+      { route: `${options.routePrefix}-write-permission` },
+    ),
+  ])
   if (!membership) {
     context.log.warn(`${options.label}: sender not a channel member`, { senderUserId, channelId })
     return false
   }
-  if (!await withD1Retry(
-    () => queries.communityChannel.canUserWriteChannel(db, channelId, senderUserId),
-    { route: `${options.routePrefix}-write-permission` },
-  )) {
+  if (!canWrite) {
     context.log.warn(`${options.label}: sender lacks channel write permission`, { senderUserId, channelId })
     return false
   }
