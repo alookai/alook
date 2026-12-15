@@ -1,7 +1,7 @@
 import { ATTACHMENT_DISPLAY_MODE_STICKER, canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageReadSchema, createLogger, WS_EVENTS, type CommunityContract } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
-import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastDeliveriesSafe,
@@ -202,7 +202,7 @@ export const messageItemRoutes = new Hono<AppEnv>()
     const actor = c.get("actor")!
     const db = getDb(c.env.DB)
 
-    if (actor.kind === "bot") {
+    if (isAgentActor(actor)) {
       return handleBotResolve(db, actor.userId, new URL(c.req.url))
     }
     return handleHumanGet(db, actor.userId, c.req.param("id"), COMMUNITY_RESOURCE_CONTRACT_VERSION)

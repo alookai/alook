@@ -9,7 +9,6 @@ import {
   resolveChannelPermission,
   visibilityIsDmParticipant,
   visibilityIsGroupMember,
-  visibilityIsOwnerOnly,
   type ServerCapability,
   type ServerCapabilityContext,
 } from "../index"
@@ -360,13 +359,10 @@ function evaluateMessageSurfaceAccessContext(
   }
 
   if (visibilityIsGroupMember(channel.type)) {
-    if (!ctx.hasAnchorAccess) return err(404, "not found")
-    return ok({ surface: "group_dm", channel })
-  }
-
-  if (visibilityIsOwnerOnly(channel.type)) {
-    if (channel.creatorId !== userId) return err(404, "not found")
-    return ok({ surface: "work_thread", channel })
+    if (!ctx.hasAnchorAccess && !(channel.type === "work_thread" && channel.creatorId === userId)) {
+      return err(404, "not found")
+    }
+    return ok({ surface: channel.type === "work_thread" ? "work_thread" : "group_dm", channel })
   }
 
   const isGroupDmSideThread =
@@ -464,14 +460,16 @@ async function requireMessageSurfaceAccessWithDmGate(
   }
 
   if (visibilityIsGroupMember(channel.type)) {
+    if (channel.type === "work_thread") {
+      if (channel.creatorId !== userId) {
+        const isMember = await queries.communityChannel.isChannelMember(db, channelId, userId, "access")
+        if (!isMember) return err(404, "not found")
+      }
+      return ok({ surface: "work_thread", channel })
+    }
     const isMember = await queries.communityChannel.isChannelMember(db, channelId, userId, "access")
     if (!isMember) return err(404, "not found")
     return ok({ surface: "group_dm", channel })
-  }
-
-  if (visibilityIsOwnerOnly(channel.type)) {
-    if (channel.creatorId !== userId) return err(404, "not found")
-    return ok({ surface: "work_thread", channel })
   }
 
   if (!channel.serverId && channel.type === "thread" && channel.parentChannelId) {

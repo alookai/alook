@@ -458,18 +458,21 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       hint: "Your owner must approve this request in the work thread before the server is created.",
     })
 
-    const serversBlocked = await app.request(
+    const serversWriteBlocked = await app.request(
       "https://alook.ai/api/community/servers",
       {
+        method: "POST",
         headers: {
           Authorization: "Bearer cmk_invalid_probe",
           Cookie: makeCookie(),
+          "Content-Type": "application/json",
           [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
         },
+        body: JSON.stringify({ name: "Unauthorized" }),
       },
       makeEnv(),
     )
-    expect(serversBlocked.status).toBe(403)
+    expect(serversWriteBlocked.status).toBe(403)
     expect(mockGetSessionWithUserByToken).not.toHaveBeenCalled()
   })
 })

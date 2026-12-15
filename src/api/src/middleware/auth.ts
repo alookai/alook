@@ -12,7 +12,7 @@ import {
   isCookieHumanSameOrigin,
   resolveHumanSession,
 } from "../services/session-auth"
-import type { ApiHumanAuthContext, AppEnv } from "../types"
+import type { ApiCommunityActor, ApiHumanAuthContext, AppEnv } from "../types"
 import {
   isCommunityMediaReadRequest,
   rejectUnknownCommunityContract,
@@ -153,6 +153,10 @@ export function requireHumanAuth(): MiddlewareHandler<AppEnv> {
   }
 }
 
+export function isAgentActor(actor: Pick<ApiCommunityActor, "kind">): boolean {
+  return actor.kind === "bot" || actor.kind === "work_thread_machine"
+}
+
 export function requireCommunityActor(
   options: { allowInactiveBot?: boolean; allowWorkThreadMachine?: boolean } = {},
 ): MiddlewareHandler<AppEnv> {
@@ -161,7 +165,7 @@ export function requireCommunityActor(
     const authHeader = request.headers.get("Authorization")
 
     if (isMachineKeyBearer(authHeader)) {
-      if (!options.allowWorkThreadMachine) {
+      if (!options.allowWorkThreadMachine && c.req.method !== "GET") {
         return Response.json(
           { error: "forbidden: not available to work threads" },
           { status: 403 },

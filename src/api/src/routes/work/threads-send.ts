@@ -1,5 +1,6 @@
 import {
   createLogger,
+  formatHandle,
   hasWorkTurnEmbed,
   SendWorkTurnSchema,
   WORK_LOCAL_MACHINE_HEADER,
@@ -7,6 +8,7 @@ import {
   WORK_TURN_NONCE_PREFIX,
   WS_EVENTS,
   type WorkAttachmentRef,
+  type WorkTurnSender,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
@@ -149,6 +151,25 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
     const dispatchDeps = makeDispatchDeps(c, db)
     let thread = await queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId)
     if (!thread) return c.json({ error: "work thread not found" }, 404)
+
+    const mode = parsed.data.mode ?? "send"
+    const resolveOwnerBotMentions = async (): Promise<string[]> => {
+      if (
+        retryMessageId
+        || !parsed.data.content.includes("@")
+        || typeof queries.communityWorkThread?.enrollAndExtractOwnerBotMentions !== "function"
+      ) {
+        return []
+      }
+      const enrolled = await queries.communityWorkThread.enrollAndExtractOwnerBotMentions(db, {
+        channelId,
+        ownerUserId: userId,
+        content: parsed.data.content,
+        authorId: userId,
+      })
+      return enrolled.mentionedBotUserIds
+    }
+
     if (!thread.machineId) return c.json({ error: "Work thread has no bound machine" }, 409)
     let machineId: string = thread.machineId
 
@@ -166,7 +187,6 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       return c.json({ error: "Cannot change agent after a thread has started" }, 400)
     }
 
-    const mode = parsed.data.mode ?? "send"
     let isBusy =
       (thread.status === "running" || thread.status === "waiting_input")
       && Boolean(thread.activeTurnId)
@@ -254,6 +274,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         return c.json({ error: "Target machine is offline" }, 409)
       }
       const steerId = parsed.data.steerId ?? generateApiId()
+      const mentionedBotUserIds = await resolveOwnerBotMentions()
       const created = await createCommunityMessage(dispatchDeps, {
         authorId: userId,
         authorKind: "human",
@@ -262,6 +283,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         source: "web",
         attachmentIds: parsed.data.attachments,
         clientNonce: parsed.data.clientNonce,
+        explicitMentionedUserIds: mentionedBotUserIds,
       })
       if (!created.ok) return c.json({ error: created.error }, created.status)
       const steerAttachments: WorkAttachmentRef[] = (created.attachments ?? []).map((att) => ({
@@ -428,6 +450,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       const turnId = parsed.data.turnId!
       let msgResult: ResolvedWorkUserMessage | null = retryMsgResult ?? replay
       if (!msgResult) {
+        const mentionedBotUserIds = await resolveOwnerBotMentions()
         const created = await createCommunityMessage(dispatchDeps, {
           authorId: userId,
           authorKind: "human",
@@ -439,6 +462,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           source: "web",
           attachmentIds: parsed.data.attachments,
           clientNonce: effectiveClientNonce,
+          explicitMentionedUserIds: mentionedBotUserIds,
         })
         if (!created.ok) return c.json({ error: created.error }, created.status)
         msgResult = created
@@ -610,6 +634,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
     let msgResult: ResolvedWorkUserMessage | null = retryMsgResult ?? replay
     if (!msgResult) {
       try {
+        const mentionedBotUserIds = await resolveOwnerBotMentions()
         const created = await createCommunityMessage(dispatchDeps, {
           authorId: userId,
           authorKind: "human",
@@ -621,6 +646,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           source: "web",
           attachmentIds: parsed.data.attachments,
           clientNonce: parsed.data.clientNonce,
+          explicitMentionedUserIds: mentionedBotUserIds,
         })
         if (!created.ok) {
           await rollbackClaim()
@@ -679,6 +705,22 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       size: att.size ?? 0,
     }))
 
+    const ownerSelf =
+      typeof queries.user?.getUserSelf === "function"
+        ? await queries.user.getUserSelf(db, userId).catch(() => null)
+        : null
+    const ownerHandle =
+      ownerSelf?.name
+        ? formatHandle(ownerSelf.name, ownerSelf.discriminator ?? "0000")
+        : undefined
+    const ownerSender: WorkTurnSender | undefined = ownerHandle
+      ? {
+          role: "owner",
+          handle: ownerHandle,
+          ...(ownerSelf?.name ? { displayName: ownerSelf.name } : {}),
+        }
+      : undefined
+
     const [, dispatched] = await Promise.all([
       broadcastToUserSafe(fanoutDeps, userId, {
         type: WS_EVENTS.WORK_THREAD_UPDATED,
@@ -696,6 +738,8 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         externalSessionId: updated.externalSessionId,
         prompt: msgResult.row.content,
         ...(attachments.length > 0 ? { attachments } : {}),
+        ...(ownerSender ? { sender: ownerSender } : {}),
+        ...(ownerHandle ? { ownerHandle } : {}),
       }),
     ])
 

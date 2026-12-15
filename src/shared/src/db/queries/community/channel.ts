@@ -24,7 +24,7 @@ import type { Database } from "../..";
 import { runBatch } from "../../batch";
 import { nanoid } from "nanoid";
 import { PARTICIPANT_SOURCE, type ParticipantSource } from "../../../constants/community";
-import { canManageServer, visibilityIsDmParticipant, visibilityIsGroupMember, visibilityIsOwnerOnly, ROLES } from "../../../lib/community-roles"
+import { canManageServer, visibilityIsDmParticipant, visibilityIsGroupMember, ROLES } from "../../../lib/community-roles"
 import {
   CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
   isChannelPermissionOverrideRelation,
@@ -84,8 +84,7 @@ export function channelReadableSql(
 ) {
   return sql<boolean>`(
     case
-      when ${channel.type} = 'work_thread' then ${channel.creatorId} = ${userId}
-      when ${channel.type} in ('dm', 'group_dm') then exists(
+      when ${channel.type} in ('dm', 'group_dm', 'work_thread') then exists(
         select 1 from ${communityChannelMember}
         where ${communityChannelMember.channelId} = ${channel.id}
           and ${communityChannelMember.userId} = ${userId}
@@ -2222,15 +2221,14 @@ export async function resolveChannelAccessContext(
     permission: "write" as ChannelPermission,
   });
 
-  if (visibilityIsOwnerOnly(channel.type)) {
-    return channel.creatorId === userId ? directAccess(channel, "owner", true) : null;
-  }
-
   if (visibilityIsDmParticipant(channel.type)) {
     return ctx.hasAnchorAccess ? directAccess(channel, "member", false) : null;
   }
 
   if (visibilityIsGroupMember(channel.type)) {
+    if (channel.type === "work_thread" && channel.creatorId === userId) {
+      return directAccess(channel, "owner", true);
+    }
     return ctx.hasAnchorAccess ? directAccess(channel, "member", channel.creatorId === userId) : null;
   }
 

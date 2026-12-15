@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe("Work Thread scoped credential proxy (Route B — zero new CLI commands)", () => {
-  it("forwards own thread attachments & owner platform routes with cmk_ + X-Work-Thread-Id and blocks all social/page/local/cross-channel routes", async () => {
+  it("forwards own thread uploads, owner-readable cloud GETs, and owner platform routes with cmk_ + X-Work-Thread-Id and blocks all cloud writes, cross-channel uploads, and local routes", async () => {
     const received: Array<{
       method: string;
       url: string;
@@ -64,7 +64,7 @@ describe("Work Thread scoped credential proxy (Route B — zero new CLI commands
     try {
       const reg = broker.mintWorkThread("ch_wt_1", "cmk_owner_secret");
       expect(reg.voucher).not.toContain("cmk_owner_secret");
-      expect(reg.capabilities).not.toContain("server");
+      expect(reg.capabilities).toEqual(expect.arrayContaining(["read", "attach", "send", "server", "friend", "profile"]));
 
       // Reused standard ProxyServerApi (alook message attachment upload|download) routes through /channels/resolve/attachments.
       const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: reg.voucher });
@@ -88,7 +88,7 @@ describe("Work Thread scoped credential proxy (Route B — zero new CLI commands
       expect(dl.filename).toBe("log.txt");
       expect(fs.readFileSync(outPath, "utf8")).toBe("log-body");
 
-      // Spoofed headers are stripped and overwritten; allowed owner platform routes succeed.
+      // Spoofed headers are stripped and overwritten; allowed owner platform and read-only cloud GET routes succeed.
       for (const [method, endpoint] of [
         ["GET", "/api/community/machines"],
         ["GET", "/api/community/machines/m_1"],
@@ -98,6 +98,10 @@ describe("Work Thread scoped credential proxy (Route B — zero new CLI commands
         ["POST", "/api/community/bots/creation-requests"],
         ["POST", "/api/community/servers/setup-requests"],
         ["POST", "/api/community/platform/feedback"],
+        ["GET", "/api/community/servers"],
+        ["GET", "/api/community/pages"],
+        ["GET", "/api/community/channels/other_ch/attachments/att_1"],
+        ["GET", "/api/community/channels/resolve/attachments/att_1?ref=/other#1/general"],
       ] as const) {
         const res = await fetch(`${proxy.url}${endpoint}`, {
           method,
@@ -109,25 +113,22 @@ describe("Work Thread scoped credential proxy (Route B — zero new CLI commands
           },
           ...(method === "POST" ? { body: "{}" } : {}),
         });
-        expect(res.status).toBe(200);
+        expect(res.status, `${method} ${endpoint}`).toBe(200);
         expect(received.at(-1)?.workThreadId).toBe("ch_wt_1");
         expect(received.at(-1)?.agentId).toBeUndefined();
         expect(received.at(-1)?.botActorId).toBeUndefined();
       }
 
-      // Blocked routes return 403 work_thread_scope_denied (including pages, social, GET/POST /servers, cross-channel attachments, local routes).
+      // Blocked routes return 403 work_thread_scope_denied (cloud writes, cross-channel uploads, webhooks, inbox, local routes).
       for (const [method, endpoint] of [
         ["POST", "/api/community/channels/other_ch/attachments"],
-        ["GET", "/api/community/channels/other_ch/attachments/att_1"],
         ["POST", "/api/community/channels/resolve/attachments?target=/other#1/general"],
         ["POST", "/api/community/channels/resolve/attachments?Target=/other#1/general"],
-        ["GET", "/api/community/channels/resolve/attachments/att_1?ref=/other#1/general"],
         ["POST", "/api/community/channels/resolve/messages"],
         ["POST", "/api/community/users/me/inbox/pull"],
         ["POST", "/api/community/pages"],
-        ["GET", "/api/community/pages"],
-        ["GET", "/api/community/servers"],
         ["POST", "/api/community/servers"],
+        ["GET", "/api/community/friends/blocked"],
         ["GET", "/api/community/bots/me/webhooks"],
         ["GET", "/__alook/local/pii"],
         ["POST", "/__alook/local/commit"],

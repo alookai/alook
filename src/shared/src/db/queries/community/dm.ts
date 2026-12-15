@@ -139,6 +139,7 @@ async function listReadableHomeAnchorRows(
   db: Database,
   userId: string,
   includeGroupDms: boolean,
+  includeWorkThreads = false,
 ) {
   const peer = alias(communityChannelMember, "readable_dm_peer");
   const friendship = alias(communityFriendship, "readable_dm_block");
@@ -188,9 +189,13 @@ async function listReadableHomeAnchorRows(
       and(
         eq(communityChannelMember.userId, userId),
         eq(communityChannelMember.relation, "access"),
-        includeGroupDms
-          ? or(eq(communityChannel.type, "group_dm"), buildDmPredicate())
-          : buildDmPredicate(),
+        includeGroupDms && includeWorkThreads
+          ? or(eq(communityChannel.type, "group_dm"), eq(communityChannel.type, "work_thread"), buildDmPredicate())
+          : includeGroupDms
+            ? or(eq(communityChannel.type, "group_dm"), buildDmPredicate())
+            : includeWorkThreads
+              ? or(eq(communityChannel.type, "work_thread"), buildDmPredicate())
+              : buildDmPredicate(),
       )
     );
 }
@@ -199,7 +204,7 @@ export async function listReadableDmAndGroupAnchorChannelsForUser(
   db: Database,
   userId: string,
 ): Promise<ReadableHomeAnchorChannel[]> {
-  const rows = await listReadableHomeAnchorRows(db, userId, true);
+  const rows = await listReadableHomeAnchorRows(db, userId, true, true);
   return rows.map((row) => ({
     id: row.channelId,
     ...(row.name !== undefined ? { name: row.name } : {}),

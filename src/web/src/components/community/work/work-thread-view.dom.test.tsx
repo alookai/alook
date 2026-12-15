@@ -4,11 +4,14 @@ import { EditorContent } from "@tiptap/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render as rawRender, waitFor } from "@/test/react-dom-harness"
 import type { WorkThreadSummary } from "@alook/shared"
+import { ComposerAccessoryRail } from "@/components/community/messages/composer/composer-accessory-rail"
 import type { ComposerHandle } from "@/components/community/messages/composer/composer-types"
 import { useComposerController } from "@/components/community/messages/composer/use-composer-controller"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { resetComposerAttachmentSessionsForTest } from "@/lib/community/messages/composer-attachment-session"
+import { tid } from "@/lib/community/testids"
+import { handleTypingStart, handleTypingStop } from "@/lib/community/ws/typing-events"
 import { clearWorkUndoAction, scheduleWorkUndoAction } from "@/lib/community/work/work-undo"
 import {
   applyLocalWorkTurnDone,
@@ -35,16 +38,38 @@ const mocks = vi.hoisted(() => ({
   updateProject: vi.fn(),
   deleteThread: vi.fn(),
   uploadFile: vi.fn(),
+  toggleReaction: vi.fn(),
+  addReaction: vi.fn(),
   deleteMessage: vi.fn(),
   toast: vi.fn(),
   toastDismiss: vi.fn(),
   toastError: vi.fn(),
   navigatePath: vi.fn(),
+  openProfile: vi.fn(),
+  channelMembersCalls: [] as Array<{ channelId: string; enabled: boolean }>,
+  channelMembers: [] as Array<{
+    id: string
+    userId: string
+    name: string
+    discriminator: string
+    avatar: string
+    avatarVersion: number
+    status: "online" | "offline"
+    statusEmoji?: string | null
+    statusText?: string | null
+    sub: string
+    role: "owner" | "admin" | "member" | null
+    source: "explicit" | "server"
+    isCreator: boolean
+    kind?: "human" | "bot"
+  }>,
   machineStatus: "online" as "online" | "offline",
   wsStatus: "connected" as "connected" | "reconnecting" | "failed",
   messages: [] as Array<{
     id: string
     seq?: number
+    authorId?: string
+    authorName?: string
     content?: string
     failed?: boolean
     type?: string
@@ -53,12 +78,36 @@ const mocks = vi.hoisted(() => ({
     attachments?: Array<{ id?: string; name: string; url: string; contentType?: string; sizeBytes?: number; kind: "file" | "image"; size?: string }>
     workTurn?: { turnId: string; runtime: string; status?: "completed" | "interrupted" | "failed"; error?: string | null; blocks?: unknown[] }
   }>,
+  bots: [] as Array<{
+    id: string
+    name: string
+    discriminator?: string
+    description: string
+    image: string | null
+    avatarVersion: number
+    machineId: string
+    runtime: string
+    modelName: string | null
+    reasoningEffort: null
+    runtimeConfigRevision: number
+    isActive?: boolean
+    presence?: "online" | "offline"
+  }>,
+  composerContext: null as string | null,
+  composerMembers: [] as Array<{ id: string; userId: string; name: string; discriminator: string }>,
   threads: [] as WorkThreadSummary[],
   lastSubmit: null as null | ((markdown: string, attachments?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => boolean),
   surfaceRenderCount: 0,
   runtimeBarRenderCount: 0,
   composerRenderCount: 0,
   composerMountCount: 0,
+  mountRealAccessoryRail: false,
+  latestMessageListProps: null as null | {
+    typingScope?: string
+    onToggleReaction?: (messageId: string, emoji: string) => void
+    onReact?: (messageId: string, emoji: string) => void
+    resolveUserName?: (userId: string) => string
+  },
   useRealComposerController: false,
   useRealComposerAutoFocus: false,
   latestComposerController: null as ReturnType<typeof useComposerController> | null,
@@ -115,20 +164,41 @@ vi.mock("@/contexts/community/current-user", () => ({
 vi.mock("@/contexts/view-activity", () => ({
   useConversationActivity: () => true,
 }))
-vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop" }))
-vi.mock("@/stores/community", () => ({
-  useUiHandlers: () => ({
-    previewImage: vi.fn(),
-    previewAttachment: vi.fn(),
-    openProfile: vi.fn(),
-    goBackMobile: vi.fn(),
-    navigatePath: mocks.navigatePath,
-  }),
-}))
+vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop", useIsMobile: () => false }))
+vi.mock("@/stores/community", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/stores/community")>()
+  return {
+    ...actual,
+    useUiHandlers: () => ({
+      previewImage: vi.fn(),
+      previewAttachment: vi.fn(),
+      openProfile: mocks.openProfile,
+      goBackMobile: vi.fn(),
+      navigatePath: mocks.navigatePath,
+    }),
+  }
+})
 vi.mock("@/hooks/community/use-machines", () => ({
   useMachines: () => ({
     machines: [{ id: "m_1", displayName: "mac-studio", status: mocks.machineStatus, availableRuntimes: [{ id: "codex", status: "healthy" }] }],
   }),
+}))
+vi.mock("@/hooks/community/use-bots", () => ({
+  useBots: () => ({
+    bots: mocks.bots,
+    profilesPending: false,
+  }),
+}))
+vi.mock("@/hooks/community/use-channel-members", () => ({
+  useChannelMembers: (channelId: string, enabled = true) => {
+    mocks.channelMembersCalls.push({ channelId, enabled })
+    return {
+      members: enabled ? mocks.channelMembers : [],
+      loading: false,
+      failed: false,
+      refetch: vi.fn(),
+    }
+  },
 }))
 vi.mock("@/hooks/community/use-runtime-models", () => ({
   useRuntimeModels: () => {
@@ -167,6 +237,8 @@ vi.mock("@/hooks/community/use-read-observer", async (importOriginal) => {
 })
 vi.mock("@/hooks/community/mutations", () => ({
   useUploadFile: () => ({ mutateAsync: mocks.uploadFile }),
+  useToggleReactionApi: () => mocks.toggleReaction,
+  useAddReactionApi: () => mocks.addReaction,
   useDeleteMessage: () => ({ mutateAsync: mocks.deleteMessage }),
 }))
 vi.mock("@/hooks/community/use-community-ws", () => ({
@@ -178,6 +250,7 @@ vi.mock("@/components/community/channels/conversation-surface", () => ({
     header,
     messageListProps,
     footer,
+    sidePanel,
   }: {
     header: React.ReactNode
     messageListProps?: {
@@ -185,18 +258,25 @@ vi.mock("@/components/community/channels/conversation-surface", () => ({
       trailingContent?: React.ReactNode
       messages?: Array<{ id: string }>
       resolveExtraQuotableMessage?: (messageId: string) => { id: string; authorName: string; content: string } | undefined
+      typingScope?: string
+      onToggleReaction?: (messageId: string, emoji: string) => void
+      onReact?: (messageId: string, emoji: string) => void
+      resolveUserName?: (userId: string) => string
     }
     footer: React.ReactNode
+    sidePanel?: React.ReactNode
   }) {
     const retryCtx = useWorkTurnRetry()
     mocks.surfaceRenderCount += 1
     useEffect(() => {
       mocks.latestResolveExtraQuotableMessage = messageListProps?.resolveExtraQuotableMessage ?? null
-    }, [messageListProps?.resolveExtraQuotableMessage])
+      mocks.latestMessageListProps = messageListProps ?? null
+    })
     return (
       <div
         data-testid="mock-conversation-surface"
         data-align-top={String(Boolean(messageListProps?.alignTop))}
+        data-typing-scope={messageListProps?.typingScope ?? ""}
       >
         {header}
         {messageListProps?.messages?.map((m) => (
@@ -214,7 +294,17 @@ vi.mock("@/components/community/channels/conversation-surface", () => ({
           </div>
         ))}
         {messageListProps?.trailingContent}
+        {mocks.mountRealAccessoryRail && (
+          <ComposerAccessoryRail
+            typingScope={messageListProps?.typingScope}
+            resolveUserName={messageListProps?.resolveUserName}
+            scrollCount={0}
+            scrollMode="scroll"
+            onScroll={() => {}}
+          />
+        )}
         {footer}
+        {sidePanel}
       </div>
     )
   },
@@ -296,6 +386,8 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
     ComposerHandle,
     {
       channel: string
+      context?: string
+      members?: Array<{ id: string; userId: string; name: string; discriminator: string }>
       placeholder?: string
       draftKey?: string
       hideAttach?: boolean
@@ -306,6 +398,8 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
   >(function MockComposer(
     {
       channel,
+      context,
+      members,
       placeholder,
       draftKey,
       hideAttach,
@@ -321,6 +415,8 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
     useEffect(() => {
       mocks.composerRenderCount += 1
       mocks.lastSubmit = onAcceptSend
+      mocks.composerContext = context ?? null
+      mocks.composerMembers = members ?? []
     })
     if (mocks.useRealComposerController) {
       return (
@@ -405,14 +501,22 @@ describe("WorkThreadView (Route B)", () => {
     mocks.entryBoundaryPending = false
     mocks.wsStatus = "connected"
     mocks.messages = []
+    mocks.bots = []
+    mocks.channelMembersCalls = []
+    mocks.channelMembers = []
+    mocks.composerContext = null
+    mocks.composerMembers = []
     mocks.threads = [runningThread()]
     mocks.surfaceRenderCount = 0
     mocks.runtimeBarRenderCount = 0
     mocks.composerRenderCount = 0
     mocks.composerMountCount = 0
+    mocks.mountRealAccessoryRail = false
+    mocks.latestMessageListProps = null
     mocks.useRealComposerController = false
     mocks.useRealComposerAutoFocus = false
     mocks.latestComposerController = null
+    mocks.latestResolveExtraQuotableMessage = null
   })
 
   afterEach(async () => {
@@ -442,7 +546,11 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.getByText("Streaming live token…")).toBeInTheDocument()
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Steer active turn…")
 
-    fireEvent.click(view.getByTestId("work-thread-stop-button"))
+    const stopButton = view.getByTestId("work-thread-stop-button")
+    expect(stopButton.closest("header")).toBeTruthy()
+    expect(stopButton.closest('[data-slot="work-thread-runtime-bar"]')).toBeNull()
+    expect(view.queryByTestId("work-send-mode-select")).toBeNull()
+    fireEvent.click(stopButton)
     expect(mocks.stopThread).toHaveBeenCalledWith("ch_wt_1", expect.any(Object))
 
     const file = new File(["img"], "shot.png", { type: "image/png" })
@@ -475,9 +583,9 @@ describe("WorkThreadView (Route B)", () => {
       replyToId: "m_prev",
     })
 
-    // Switching to Queue mode routes follow-up prompt with mode: "queue"
-    fireEvent.click(view.getByTestId("work-send-mode-select"))
-    fireEvent.click(view.getByTestId("work-send-mode-queue"))
+    // Offline machine routes follow-up prompt automatically with mode: "queue" (no manual Steer/Queue switcher)
+    mocks.machineStatus = "offline"
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Queue follow-up prompt…")
     mocks.sendTurn.mockResolvedValueOnce({})
     await act(async () => {
@@ -1367,12 +1475,12 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.queryByTestId("work-live-subagents")).toBeNull()
   })
 
-  it("sets hideAttach on Composer and hides Steer/Queue send mode during waiting_input while keeping Stop visible", () => {
+  it("sets hideAttach on Composer during waiting_input while keeping Stop visible in header and omitting Steer/Queue dropdown", () => {
     mocks.threads = [runningThread({ status: "running", activeTurnId: "turn_1" })]
     const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-hide-attach", "false")
-    expect(view.getByTestId("work-send-mode-select")).toBeInTheDocument()
-    expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
+    expect(view.queryByTestId("work-send-mode-select")).toBeNull()
+    expect(view.getByTestId("work-thread-stop-button").closest("header")).toBeTruthy()
 
     mocks.threads = [
       runningThread({
@@ -1392,7 +1500,7 @@ describe("WorkThreadView (Route B)", () => {
     view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-hide-attach", "true")
     expect(view.queryByTestId("work-send-mode-select")).toBeNull()
-    expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
+    expect(view.getByTestId("work-thread-stop-button").closest("header")).toBeTruthy()
   })
 
   it("renders Bedrock short label with shrink-0 author and min-w-0 truncate metadata on live turn headers", () => {
@@ -1553,9 +1661,9 @@ describe("WorkThreadView (Route B)", () => {
     expect(mocks.sendTurn).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "steer", content: "Steer prompt to keep" }))
     expect(mocks.latestComposerController!.editor!.getText()).toBe("Steer prompt to keep")
 
-    // 2. Queue failure restores prompt
-    fireEvent.click(view.getByTestId("work-send-mode-select"))
-    fireEvent.click(view.getByTestId("work-send-mode-queue"))
+    // 2. Offline Queue failure restores prompt
+    mocks.machineStatus = "offline"
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     mocks.sendTurn.mockRejectedValueOnce(new Error("Queue full"))
     act(() => {
       mocks.latestComposerController!.editor!.commands.setContent("Queued prompt to keep")
@@ -1570,6 +1678,7 @@ describe("WorkThreadView (Route B)", () => {
     expect(mocks.latestComposerController!.editor!.getText()).toBe("Queued prompt to keep")
 
     // 3. activePendingInput free-text reply failure restores prompt
+    mocks.machineStatus = "online"
     mocks.threads = [
       runningThread({
         status: "waiting_input",
@@ -1738,6 +1847,7 @@ describe("WorkThreadView (Route B)", () => {
 
   it("renders optimistic queued prompt at 0ms in queue tray, blocks in-flight dequeue, reconciles on resolve, and removes + restores on rejection", async () => {
     mocks.useRealComposerController = true
+    mocks.machineStatus = "offline"
     mocks.threads = [runningThread({ status: "running", activeTurnId: "turn_active_q", queuedPrompts: [] })]
 
     let resolveQueue!: (val: unknown) => void
@@ -1749,11 +1859,7 @@ describe("WorkThreadView (Route B)", () => {
     const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
 
-    // Switch active send mode to Queue
-    fireEvent.click(view.getByTestId("work-send-mode-select"))
-    fireEvent.click(view.getByTestId("work-send-mode-queue"))
-
-    // 1. Optimistic queue prompt appears at 0ms before sendTurn resolves
+    // 1. Optimistic queue prompt appears at 0ms before sendTurn resolves (offline machine routes to queue)
     act(() => {
       mocks.latestComposerController!.editor!.commands.setContent("Queued follow-up 1")
     })
@@ -2225,5 +2331,290 @@ describe("WorkThreadView (Route B)", () => {
     const liveBody = view.getByTestId("work-live-turn").querySelector<HTMLElement>("[data-block-actions-enabled]")!
     expect(liveBody).toHaveAttribute("data-block-actions-enabled", "true")
     expect(liveBody).toHaveAttribute("data-has-quote-block", "false")
+  })
+
+  it("feeds active owner bots to Composer and sends leading @ownerBot#NNNN through unified channel send without botOnly bypass", async () => {
+    const idleThread = runningThread({ status: "idle", activeTurnId: null })
+    mocks.threads = [idleThread]
+    mocks.bots = [
+      {
+        id: "bot_evan",
+        name: "Evan You",
+        discriminator: "6524",
+        description: "Frontend",
+        image: null,
+        avatarVersion: 1,
+        machineId: "m_1",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+        isActive: true,
+        presence: "online",
+      },
+      {
+        id: "bot_paused",
+        name: "Paused Bot",
+        discriminator: "1111",
+        description: "Inactive",
+        image: null,
+        avatarVersion: 1,
+        machineId: "m_1",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+        isActive: false,
+        presence: "offline",
+      },
+    ]
+
+    let resolveSend!: (res: { thread: WorkThreadSummary; turnId: string | null }) => void
+    mocks.sendTurn.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSend = resolve }),
+    )
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(mocks.composerContext).toBe("work")
+    expect(mocks.composerMembers.map((m) => `${m.name}#${m.discriminator}`)).toEqual(["Evan You#6524"])
+
+    let accepted = false
+    act(() => {
+      accepted = mocks.lastSubmit?.("@Evan You#6524 review PR") ?? false
+    })
+    expect(accepted).toBe(true)
+    expect(workStreamStore.state.get("ch_wt_1")?.optimisticPending).toBe(true)
+    expect(activeRegistry!.runtime.messageStream.state.entries.get("dm:ch_wt_1")?.state.outboxByNonce.size).toBe(1)
+    expect(mocks.sendTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channelId: "ch_wt_1",
+        content: "@Evan You#6524 review PR",
+      }),
+    )
+    expect(mocks.sendTurn.mock.calls[0]?.[0]).not.toHaveProperty("bypassLocalWin")
+
+    await act(async () => {
+      resolveSend({ thread: idleThread, turnId: null })
+      await Promise.resolve()
+    })
+    expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
+    expect(view.queryByTestId("work-live-turn")).toBeNull()
+  })
+
+  it("lastRetryableUserMessage skips bot replies and only retries the owner's prompt", () => {
+    mocks.threads = [runningThread({ status: "failed", activeTurnId: null, lastError: "Agent failed" })]
+    mocks.sendTurn.mockResolvedValue({ thread: runningThread(), turnId: "t_retry" })
+
+    // 1. Owner prompt followed by a bot reply and a failed workTurn -> retries owner prompt, NOT bot reply
+    mocks.messages = [
+      { id: "m_owner_1", seq: 1, authorId: "u_owner", content: "Fix the bug" },
+      { id: "m_bot_1", seq: 2, authorId: "bot_evan", authorName: "Evan You", content: "I checked the logs" },
+      { id: "m_err_1", seq: 3, authorId: "u_owner", content: "", workTurn: { turnId: "t_fail_1", runtime: "codex", status: "failed", error: "Agent failed", blocks: [] } },
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const retryBtn = view.getByTestId("mock-persisted-retry-m_err_1")
+    act(() => {
+      fireEvent.click(retryBtn)
+    })
+    expect(mocks.sendTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channelId: "ch_wt_1",
+        content: "Fix the bug",
+        retryMessageId: "m_owner_1",
+      }),
+    )
+
+    // 2. Only a bot message precedes a failed workTurn -> no retryable owner prompt
+    mocks.messages = [
+      { id: "m_bot_only", seq: 1, authorId: "bot_evan", authorName: "Evan You", content: "Bot-initiated message" },
+      { id: "m_err_2", seq: 2, authorId: "u_owner", content: "", workTurn: { turnId: "t_fail_2", runtime: "codex", status: "failed", error: "Agent failed", blocks: [] } },
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.queryByTestId("mock-persisted-retry-m_err_2")).toBeNull()
+    expect(view.queryByTestId("work-turn-retry-button")).toBeNull()
+  })
+
+  it("uses unified steer mode on a busy thread even when message starts with @ownerBot#NNNN", async () => {
+    const busyThread = runningThread({ status: "running", activeTurnId: "turn_busy_1" })
+    mocks.threads = [busyThread]
+    mocks.bots = [
+      {
+        id: "bot_evan",
+        name: "Evan You",
+        discriminator: "6524",
+        description: "Frontend",
+        image: null,
+        avatarVersion: 1,
+        machineId: "m_1",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+        isActive: true,
+        presence: "online",
+      },
+    ]
+    startOptimisticWorkLiveTurn("ch_wt_1", "turn_busy_1", { sessionPhase: "running" })
+    mocks.sendTurn.mockResolvedValueOnce({ thread: busyThread, mode: "steer", steerId: "st_1" })
+
+    render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    act(() => {
+      mocks.lastSubmit?.("@Evan You#6524 check logs while codex runs")
+    })
+
+    expect(mocks.sendTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channelId: "ch_wt_1",
+        content: "@Evan You#6524 check logs while codex runs",
+        mode: "steer",
+      }),
+    )
+    expect(mocks.sendTurn.mock.calls[0]?.[0]).not.toHaveProperty("bypassLocalWin")
+    expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("turn_busy_1")
+  })
+
+  it("renders TypingIndicator inline inside WorkThreadRuntimeBar without duplicating in ComposerAccessoryRail, shows @bot placeholder hint when owner bots exist, and wires emoji reaction handlers", () => {
+    mocks.mountRealAccessoryRail = true
+    mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
+    mocks.bots = []
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Ask Codex…")
+    expect(view.getByTestId("mock-conversation-surface")).toHaveAttribute("data-typing-scope", "")
+    expect(view.queryByTestId(tid.typingIndicator)).toBeNull()
+
+    mocks.bots = [
+      {
+        id: "bot_dog",
+        name: "DogBot",
+        discriminator: "6524",
+        description: "Frontend",
+        image: null,
+        avatarVersion: 1,
+        machineId: "m_1",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+        isActive: true,
+        presence: "online",
+      },
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Ask Codex, or @bot to jump in…")
+
+    const sub = { dmConversationId: "ch_wt_1" }
+    const typingCtx = {
+      queryClient: activeQueryClient!,
+      viewerUserIdRef: { current: "u_owner" },
+      matchesFocus: (e: { channelId?: string }) => e.channelId === sub.dmConversationId,
+      sub,
+    }
+
+    // Unrelated channel typing event is ignored
+    act(() => {
+      handleTypingStart(
+        { type: "community:typing.start", channelId: "ch_other", userId: "bot_dog", isBot: true, ttlMs: 30_000 },
+        typingCtx,
+      )
+    })
+    expect(view.queryByTestId(tid.typingIndicator)).toBeNull()
+
+    // Focused work thread bot typing renders canonical TypingIndicator inline inside WorkThreadRuntimeBar (and NOT duplicated in ComposerAccessoryRail)
+    act(() => {
+      handleTypingStart(
+        { type: "community:typing.start", channelId: "ch_wt_1", userId: "bot_dog", isBot: true, ttlMs: 30_000 },
+        typingCtx,
+      )
+    })
+    const indicators = view.getAllByTestId(tid.typingIndicator)
+    expect(indicators).toHaveLength(1)
+    const indicator = indicators[0]!
+    expect(indicator).toHaveTextContent("DogBot is typing…")
+    const runtimeBar = view.container.querySelector('[data-slot="work-thread-runtime-bar"]')!
+    expect(runtimeBar.contains(indicator)).toBe(true)
+    expect(view.queryByTestId(tid.composerAccessoryRail)).toBeNull()
+
+    // Stopping clears the indicator
+    act(() => {
+      handleTypingStop(
+        { type: "community:typing.stop", channelId: "ch_wt_1", userId: "bot_dog" },
+        typingCtx,
+      )
+    })
+    expect(view.queryByTestId(tid.typingIndicator)).toBeNull()
+
+    // Emoji reactions wire directly to canonical reaction APIs scoped to dmId: channelId
+    act(() => {
+      mocks.latestMessageListProps?.onToggleReaction?.("m_1", "🔥")
+      mocks.latestMessageListProps?.onReact?.("m_1", "👍")
+    })
+    expect(mocks.toggleReaction).toHaveBeenCalledWith({
+      dmId: "ch_wt_1",
+      messageId: "m_1",
+      emoji: "🔥",
+      userId: "u_owner",
+    })
+    expect(mocks.addReaction).toHaveBeenCalledWith({
+      dmId: "ch_wt_1",
+      messageId: "m_1",
+      emoji: "👍",
+      userId: "u_owner",
+    })
+  })
+
+  it("renders canonical Members toggle in Header actions between Stop and Thread actions and lazily opens CommunityPanel via useChannelMembers", () => {
+    mocks.threads = [runningThread({ status: "running", activeTurnId: "turn_live" })]
+    mocks.channelMembers = [
+      {
+        id: "mem_owner",
+        userId: "u_owner",
+        name: "Gus",
+        discriminator: "1813",
+        avatar: "G",
+        avatarVersion: 1,
+        status: "online",
+        sub: "",
+        role: "owner",
+        source: "explicit",
+        isCreator: true,
+        kind: "human",
+      },
+      {
+        id: "mem_dogbot",
+        userId: "bot_dog",
+        name: "DogBot",
+        discriminator: "6524",
+        avatar: "D",
+        avatarVersion: 1,
+        status: "online",
+        sub: "",
+        role: "member",
+        source: "explicit",
+        isCreator: false,
+        kind: "bot",
+      },
+    ]
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const stopBtn = view.getByTestId("work-thread-stop-button")
+    const membersBtn = view.getByTestId("work-thread-members-button")
+    const actionsBtn = view.getByRole("button", { name: "Thread actions" })
+    expect(stopBtn.closest("header")).toBeTruthy()
+    expect(membersBtn.closest("header")).toBeTruthy()
+    expect(stopBtn.compareDocumentPosition(membersBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(membersBtn.compareDocumentPosition(actionsBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(membersBtn).toHaveAttribute("aria-pressed", "false")
+    expect(mocks.channelMembersCalls.every((c) => c.enabled === false)).toBe(true)
+
+    fireEvent.click(membersBtn)
+    expect(membersBtn).toHaveAttribute("aria-pressed", "true")
+    expect(membersBtn.className).toContain("bg-accent")
+    expect(mocks.channelMembersCalls.some((c) => c.channelId === "ch_wt_1" && c.enabled === true)).toBe(true)
+    expect(view.getByText("DogBot")).toBeInTheDocument()
+    expect(view.getByText("Gus")).toBeInTheDocument()
+
+    fireEvent.click(membersBtn)
+    expect(membersBtn).toHaveAttribute("aria-pressed", "false")
   })
 })

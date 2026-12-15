@@ -506,6 +506,7 @@ describe("community/channels core & presence routes", () => {
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
     mockGetMessageSurfaceAccessContext.mockResolvedValueOnce({
       ...makeSurfaceContext(),
+      hasAnchorAccess: false,
       channel: {
         ...makeSurfaceContext().channel,
         id: "wt_1",

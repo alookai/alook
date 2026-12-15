@@ -214,9 +214,12 @@ export async function createCommunityMessage(
 
   const rawReplyToId = typeof body.replyToId === "string" ? body.replyToId : undefined
   let replyToId = rawReplyToId
-  const skipMentions = isDmTarget(target) || target.kind === "work_thread"
+  const skipMentions = isDmTarget(target)
   const mentionType: MentionType | undefined =
-    explicitMentionedUserIds === undefined && !skipMentions && isMentionType(body.mentionType)
+    explicitMentionedUserIds === undefined
+    && !skipMentions
+    && target.kind !== "work_thread"
+    && isMentionType(body.mentionType)
       ? body.mentionType
       : undefined
 
@@ -280,11 +283,16 @@ export async function createCommunityMessage(
   const preReadBlocked = beforeHeavyReads?.()
   if (preReadBlocked) return preReadBlocked
 
-  if (skipMentions || explicitMentionedUserIds !== undefined) {
+  if (skipMentions || explicitMentionedUserIds !== undefined || target.kind === "work_thread") {
     const validated = validateReplyMsg(await resolveReplyLookup())
     if (!validated.ok) return finishEarlyError(validated.result)
     resolvedReplyMsg = validated.msg
-    if (replyToId && resolvedReplyMsg?.authorId && resolvedReplyMsg.authorId !== authorId) {
+    if (
+      target.kind !== "work_thread"
+      && replyToId
+      && resolvedReplyMsg?.authorId
+      && resolvedReplyMsg.authorId !== authorId
+    ) {
       replyTargets.add(resolvedReplyMsg.authorId)
     }
     if (!skipMentions && explicitMentionedUserIds !== undefined) {

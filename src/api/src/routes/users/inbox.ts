@@ -2,7 +2,7 @@ import { ATTACHMENT_DISPLAY_MODE_STICKER, COMMUNITY_INBOX_CONTEXT_HEADER, Commun
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { flattenError } from "zod"
-import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import {
   hydrateAttentionResources,
   readCommunityResourceBundle,
@@ -121,7 +121,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     const actor = c.get("actor")!
     const userId = actor.userId
 
-    if (actor.kind === "bot") {
+    if (isAgentActor(actor)) {
       const anchorScope = await withD1Retry(
         () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, userId),
         { route: "community/users/me/marks:visibility" },

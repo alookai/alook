@@ -202,3 +202,23 @@ export function resolveScratchDir(channelId: string, scratchRootDir?: string): s
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
+
+export function removeScratchDir(channelId: string, scratchRootDir?: string): boolean {
+  const safeId = channelId.trim().replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 128);
+  if (!safeId || safeId === "." || safeId === "..") return false;
+  const targets = [
+    resolveSafeSubdir(scratchRootDir ?? path.join(os.homedir(), ".alook", "ideas"), safeId),
+    ...(scratchRootDir === undefined ? [resolveSafeSubdir(path.join(os.homedir(), ".alook", "scratch"), safeId)] : []),
+  ];
+  let removed = false;
+  for (const dir of targets) {
+    try {
+      if (!fs.existsSync(dir)) continue;
+      fs.rmSync(dir, { recursive: true, force: true });
+      removed = true;
+    } catch {
+      // Fail-soft: deletion cleanup must never throw on missing or locked dirs.
+    }
+  }
+  return removed;
+}

@@ -21,6 +21,11 @@ const mocks = vi.hoisted(() => ({
   failWorkTurn: vi.fn(),
   getWorkThreadByChannelId: vi.fn(),
   getWorkThreadForOwner: vi.fn(),
+  enrollAndExtractOwnerBotMentions: vi.fn(),
+  listWorkThreadAllNotifyBotIds: vi.fn(),
+  listExistingWorkThreadChannelIds: vi.fn(),
+  resolveChannelContentRecipientUserIds: vi.fn(),
+  findWakeCandidates: vi.fn(),
   listMessageAttachments: vi.fn(),
   notify: vi.fn(),
 }))
@@ -43,6 +48,17 @@ vi.mock("@alook/shared/db", async (original) => {
         failWorkTurn: mocks.failWorkTurn,
         getWorkThreadByChannelId: mocks.getWorkThreadByChannelId,
         getWorkThreadForOwner: mocks.getWorkThreadForOwner,
+        enrollAndExtractOwnerBotMentions: mocks.enrollAndExtractOwnerBotMentions,
+        listWorkThreadAllNotifyBotIds: mocks.listWorkThreadAllNotifyBotIds,
+        listExistingWorkThreadChannelIds: mocks.listExistingWorkThreadChannelIds,
+      },
+      communityMembersResolver: {
+        ...mod.queries.communityMembersResolver,
+        resolveChannelContentRecipientUserIds: mocks.resolveChannelContentRecipientUserIds,
+      },
+      communityBot: {
+        ...mod.queries.communityBot,
+        findWakeCandidates: mocks.findWakeCandidates,
       },
       communityAttachment: {
         ...mod.queries.communityAttachment,
@@ -71,6 +87,7 @@ function makeContext(): WsDurableContext {
 describe("machine-work DO streaming and lifecycle", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.listWorkThreadAllNotifyBotIds.mockResolvedValue([])
   })
 
   it("streams patches in DO memory with zero D1 calls, dedupes seqs, and serves /work/live", async () => {
@@ -2367,5 +2384,332 @@ describe("machine-work DO streaming and lifecycle", () => {
     expect(fullBlocksStringifies).toHaveLength(0)
     expect(ctx.workState!.liveTurns.get("wt-cap")!.blocks).toHaveLength(1)
     stringifySpy.mockRestore()
+  })
+
+  it("auto-enrolls and wakes only mentioned owner bots on work:turn_done, fans out MESSAGE_CREATE to enrolled members, forwards cleanupScratch on session_close, and cleans deleted threads on work:reconcile", async () => {
+    const ctx = makeContext()
+    const sentFrames: string[] = []
+    const ws = {
+      readyState: WebSocket.OPEN,
+      send: vi.fn((raw: string) => { sentFrames.push(raw) }),
+    } as unknown as WebSocket
+
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: {
+        channelId: "wt-bot-1",
+        ownerUserId: "owner-1",
+        title: "Handoff",
+        projectId: null,
+        machineId: "mach-1",
+        cwd: "/repo",
+        gitBranch: "main",
+        runtime: "claude",
+        model: null,
+        effort: null,
+        status: "idle",
+        activeTurnId: null,
+        lastError: null,
+        lastMessageAt: "2026-12-15T00:00:01.000Z",
+        createdAt: "2026-12-15T00:00:00.000Z",
+        updatedAt: "2026-12-15T00:00:01.000Z",
+      },
+      message: {
+        id: "msg-agent-1",
+        seq: 2,
+        authorId: "owner-1",
+        createdAt: "2026-12-15T00:00:01.000Z",
+        content: "Looping in @Claudette#4567 to review this patch.",
+        embeds: JSON.stringify([{ kind: "work_turn", turnId: "t-1", runtime: "claude", status: "completed", blocks: [] }]),
+        authorProfile: {
+          resourceProfile: {
+            id: "owner-1",
+            name: "Gus",
+            discriminator: "1813",
+            avatar: null,
+            avatarVersion: 0,
+          },
+        },
+      },
+    })
+    mocks.enrollAndExtractOwnerBotMentions.mockResolvedValueOnce({
+      mentionedBotUserIds: ["bot-claudette"],
+      ownerBots: [{ id: "bot-claudette", userId: "bot-claudette", name: "Claudette", discriminator: "4567" }],
+      ownerBotHandles: ["Claudette#4567"],
+    })
+    mocks.resolveChannelContentRecipientUserIds.mockResolvedValueOnce(["owner-1", "bot-claudette"])
+    mocks.findWakeCandidates.mockResolvedValueOnce([
+      {
+        botUserId: "bot-claudette",
+        name: "Claudette",
+        discriminator: "4567",
+        ownerUserId: "owner-1",
+        machineId: "mach-1",
+        runtime: "claude",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+      },
+      {
+        botUserId: "bot-unmentioned",
+        name: "Silent",
+        discriminator: "9999",
+        ownerUserId: "owner-1",
+        machineId: "mach-1",
+        runtime: "claude",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+      },
+    ])
+
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-bot-1",
+      turnId: "t-1",
+      status: "completed",
+      finalText: "Looping in @Claudette#4567 to review this patch.",
+      blocks: [],
+    }, identity, ws)
+
+    expect(mocks.enrollAndExtractOwnerBotMentions).toHaveBeenCalledWith(expect.anything(), {
+      channelId: "wt-bot-1",
+      ownerUserId: "owner-1",
+      messageId: "msg-agent-1",
+      content: "Looping in @Claudette#4567 to review this patch.",
+    })
+    // Owner receives MESSAGE_CREATE; bot receives mention-only agent:wake with canonical /.work/<id> ref
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({ type: "community:message.create", channelId: "wt-bot-1" }), expect.any(String))
+    expect(sentFrames).toHaveLength(1)
+    expect(JSON.parse(sentFrames[0]!)).toMatchObject({
+      type: "agent:wake",
+      agentId: "bot-claudette",
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.work/wt-bot-1",
+        latestSeq: 2,
+        channelId: "wt-bot-1",
+      },
+    })
+
+    // Trailing-text-only mention scan: narration before tool_call MUST NOT wake; text after last tool_call DOES wake; failed turn MUST NOT wake
+    mocks.enrollAndExtractOwnerBotMentions.mockClear()
+    sentFrames.length = 0
+    const baseThread = {
+      channelId: "wt-bot-1",
+      ownerUserId: "owner-1",
+      title: "Handoff",
+      projectId: null,
+      machineId: "mach-1",
+      cwd: "/repo",
+      gitBranch: "main",
+      runtime: "claude",
+      model: null,
+      effort: null,
+      status: "idle" as const,
+      activeTurnId: null,
+      lastError: null,
+      lastMessageAt: "2026-12-15T00:00:02.000Z",
+      createdAt: "2026-12-15T00:00:00.000Z",
+      updatedAt: "2026-12-15T00:00:02.000Z",
+    }
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: baseThread,
+      message: {
+        id: "msg-agent-narration",
+        seq: 3,
+        authorId: "owner-1",
+        createdAt: "2026-12-15T00:00:02.000Z",
+        content: "checking @Claudette#4567\nall done",
+        embeds: "[]",
+      },
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-bot-1",
+      turnId: "t-narration",
+      status: "completed",
+      finalText: "checking @Claudette#4567\nall done",
+      blocks: [
+        { kind: "text", text: "checking @Claudette#4567" },
+        { kind: "tool_call", callId: "c1", name: "Bash", category: "command", status: "completed" },
+        { kind: "text", text: "all done" },
+      ],
+    }, identity, ws)
+    expect(mocks.enrollAndExtractOwnerBotMentions).not.toHaveBeenCalled()
+    expect(sentFrames).toHaveLength(0)
+
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: baseThread,
+      message: {
+        id: "msg-agent-failed",
+        seq: 4,
+        authorId: "owner-1",
+        createdAt: "2026-12-15T00:00:03.000Z",
+        content: "@Claudette#4567 crashed",
+        embeds: "[]",
+      },
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-bot-1",
+      turnId: "t-failed",
+      status: "failed",
+      error: "boom",
+      finalText: "@Claudette#4567 crashed",
+      blocks: [{ kind: "text", text: "@Claudette#4567 crashed" }],
+    }, identity, ws)
+    expect(mocks.enrollAndExtractOwnerBotMentions).not.toHaveBeenCalled()
+    expect(sentFrames).toHaveLength(0)
+
+    // Enrolled bot with explicit level='all' IS woken on non-mention work:turn_done, while default 'mentions' bot is NOT
+    mocks.listWorkThreadAllNotifyBotIds.mockResolvedValueOnce(["bot-unmentioned"])
+    mocks.findWakeCandidates.mockResolvedValueOnce([
+      {
+        botUserId: "bot-claudette",
+        name: "Claudette",
+        discriminator: "4567",
+        ownerUserId: "owner-1",
+        machineId: "mach-1",
+        runtime: "claude",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+      },
+      {
+        botUserId: "bot-unmentioned",
+        name: "Silent",
+        discriminator: "9999",
+        ownerUserId: "owner-1",
+        machineId: "mach-1",
+        runtime: "claude",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+      },
+    ])
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: baseThread,
+      message: {
+        id: "msg-agent-all-notify",
+        seq: 5,
+        authorId: "owner-1",
+        createdAt: "2026-12-15T00:00:03.000Z",
+        content: "Turn completed with no mentions.",
+        embeds: "[]",
+      },
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-bot-1",
+      turnId: "t-all-notify",
+      status: "completed",
+      finalText: "Turn completed with no mentions.",
+      blocks: [{ kind: "text", text: "Turn completed with no mentions." }],
+    }, identity, ws)
+    expect(mocks.enrollAndExtractOwnerBotMentions).not.toHaveBeenCalled()
+    expect(sentFrames).toHaveLength(1)
+    expect(JSON.parse(sentFrames[0]!)).toMatchObject({
+      type: "agent:wake",
+      agentId: "bot-unmentioned",
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.work/wt-bot-1",
+        latestSeq: 5,
+        channelId: "wt-bot-1",
+      },
+    })
+    sentFrames.length = 0
+
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: baseThread,
+      message: {
+        id: "msg-agent-trailing",
+        seq: 5,
+        authorId: "owner-1",
+        createdAt: "2026-12-15T00:00:04.000Z",
+        content: "checking\n@Claudette#4567 please take over",
+        embeds: "[]",
+      },
+    })
+    mocks.enrollAndExtractOwnerBotMentions.mockResolvedValueOnce({
+      mentionedBotUserIds: ["bot-claudette"],
+      ownerBots: [{ id: "bot-claudette", userId: "bot-claudette", name: "Claudette", discriminator: "4567" }],
+      ownerBotHandles: ["Claudette#4567"],
+    })
+    mocks.findWakeCandidates.mockResolvedValueOnce([
+      {
+        botUserId: "bot-claudette",
+        name: "Claudette",
+        discriminator: "4567",
+        ownerUserId: "owner-1",
+        machineId: "mach-1",
+        runtime: "claude",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+      },
+    ])
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-bot-1",
+      turnId: "t-trailing",
+      status: "completed",
+      finalText: "checking\n@Claudette#4567 please take over",
+      blocks: [
+        { kind: "text", text: "checking" },
+        { kind: "tool_call", callId: "c2", name: "Bash", category: "command", status: "completed" },
+        { kind: "text", text: "@Claudette#4567 please take over" },
+      ],
+    }, identity, ws)
+    expect(mocks.enrollAndExtractOwnerBotMentions).toHaveBeenCalledWith(expect.anything(), {
+      channelId: "wt-bot-1",
+      ownerUserId: "owner-1",
+      messageId: "msg-agent-trailing",
+      content: "@Claudette#4567 please take over",
+    })
+    expect(sentFrames).toHaveLength(1)
+
+    // work:session_close forwards cleanupScratch: true
+    const forwarded: string[] = []
+    await handleMachineWorkFetch(
+      ctx,
+      new Request("http://internal/work/command", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "work:session_close", channelId: "wt-bot-1", cleanupScratch: true }),
+      }),
+      new URL("http://internal/work/command"),
+      (frame) => {
+        forwarded.push(frame)
+        return { sent: 1, unsupported: 0 }
+      },
+    )
+    expect(JSON.parse(forwarded[0]!)).toEqual({
+      type: "work:session_close",
+      channelId: "wt-bot-1",
+      cleanupScratch: true,
+    })
+
+    // Offline delete convergence on work:reconcile emits work:session_close { cleanupScratch: true }
+    sentFrames.length = 0
+    mocks.reconcileMachineWorkThreads.mockResolvedValueOnce({
+      reconciledFailed: [],
+      reconciledActive: [],
+      attentionChangedChannelIds: [],
+    })
+    mocks.listExistingWorkThreadChannelIds.mockResolvedValueOnce(new Set(["wt-alive"]))
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:reconcile",
+      activeTurns: [],
+      warmChannelIds: ["wt-alive", "wt-deleted-offline"],
+    }, identity, ws)
+    expect(sentFrames.map((s) => JSON.parse(s))).toEqual([
+      { type: "work:session_close", channelId: "wt-deleted-offline", cleanupScratch: true },
+    ])
   })
 })

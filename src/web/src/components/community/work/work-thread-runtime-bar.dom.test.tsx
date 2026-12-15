@@ -87,7 +87,7 @@ const MACHINES: MachineSummary[] = [
   },
 ]
 
-describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact Steer dropdown)", () => {
+describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & inline trailing slot)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
@@ -104,7 +104,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
         machines={MACHINES}
         canChangeAgent
         onUpdateThread={onUpdateThread}
-        onStop={vi.fn()}
       />,
     )
 
@@ -159,17 +158,14 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
   })
 
-  it("keeps work-runtime-popover open when switching Agent so user can pick a model, while closing on Model, Effort, or Steer/Queue selection", () => {
+  it("keeps work-runtime-popover open when switching Agent so user can pick a model, while closing on Model or Effort selection", () => {
     const onUpdateThread = vi.fn()
-    const onChangeSendMode = vi.fn()
     const view = render(
       <WorkThreadRuntimeBar
         thread={{ ...THREAD, runtime: "claude", model: "claude-sonnet-4-6", effort: "high" }}
         machines={MACHINES}
         canChangeAgent
         onUpdateThread={onUpdateThread}
-        onChangeSendMode={onChangeSendMode}
-        onStop={vi.fn()}
       />,
     )
 
@@ -198,8 +194,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
         machines={MACHINES}
         canChangeAgent
         onUpdateThread={onUpdateThread}
-        onChangeSendMode={onChangeSendMode}
-        onStop={vi.fn()}
       />,
     )
     expect(view.getByTestId("work-runtime-popover")).toHaveTextContent("gpt-5.4")
@@ -214,8 +208,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
         machines={MACHINES}
         canChangeAgent
         onUpdateThread={onUpdateThread}
-        onChangeSendMode={onChangeSendMode}
-        onStop={vi.fn()}
       />,
     )
     fireEvent.click(trigger)
@@ -225,29 +217,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(onUpdateThread).toHaveBeenCalledWith({ effort: "low" })
     expect(view.queryByTestId("work-effort-option-low")).toBeNull()
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
-
-    // 4. Selecting Steer / Queue closes the send-mode menu
-    view.rerender(
-      <WorkThreadRuntimeBar
-        thread={{ ...THREAD, status: "running", activeTurnId: "turn_close_check" }}
-        machines={MACHINES}
-        activeSendMode="steer"
-        onUpdateThread={onUpdateThread}
-        onChangeSendMode={onChangeSendMode}
-        onStop={vi.fn()}
-      />,
-    )
-    const sendModeTrigger = view.getByTestId("work-send-mode-select")
-    fireEvent.click(sendModeTrigger)
-    expect(view.getByTestId("work-send-mode-queue")).toBeInTheDocument()
-    fireEvent.click(view.getByTestId("work-send-mode-queue"))
-    expect(onChangeSendMode).toHaveBeenCalledWith("queue")
-    expect(view.queryByTestId("work-send-mode-queue")).toBeNull()
-
-    fireEvent.click(sendModeTrigger)
-    expect(view.getByTestId("work-send-mode-steer")).toBeInTheDocument()
-    fireEvent.click(view.getByTestId("work-send-mode-steer"))
-    expect(view.queryByTestId("work-send-mode-steer")).toBeNull()
   })
 
   it("clips >6 model lists inside overflow-hidden ScrollArea with max-h-56 viewport so Agent and Effort submenus stay unobstructed", () => {
@@ -279,7 +248,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
         machines={machinesTenModels}
         canChangeAgent
         onUpdateThread={vi.fn()}
-        onStop={vi.fn()}
       />,
     )
 
@@ -321,7 +289,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
         thread={{ ...THREAD, runtime: "codex", model: tenModels[0]!.id }}
         machines={machinesTenModels}
         onUpdateThread={vi.fn()}
-        onStop={vi.fn()}
       />,
     )
     expect(view.queryByTestId("work-runtime-sub-trigger")).toBeNull()
@@ -342,7 +309,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
         thread={THREAD}
         machines={machinesNoModels}
         onUpdateThread={vi.fn()}
-        onStop={vi.fn()}
       />,
     )
 
@@ -366,13 +332,11 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(label?.textContent).toBe(longHost)
   })
 
-  it("auto-hides low ctx% (<60%), shows >=60% ctx%, and renders compact Steer/Queue dropdown + Stop (Esc) on active turns", () => {
-    const onChangeSendMode = vi.fn()
+  it("auto-hides low ctx% (<60%), shows >=60% ctx%, omits Steer/Queue & Stop controls, and renders inline trailing slot with flex-wrap-reverse", () => {
     const view = render(
       <WorkThreadRuntimeBar
         thread={{ ...THREAD, status: "running", activeTurnId: "turn_1" }}
         machines={MACHINES}
-        activeSendMode="steer"
         sessionPhase="compacting"
         usage={{
           inputTokens: 42_000,
@@ -381,37 +345,26 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
           contextWindow: 200_000,
           contextPercent: 42,
         }}
-        onChangeSendMode={onChangeSendMode}
+        trailing={<span data-testid="runtime-bar-trailing">Typing pill</span>}
         onUpdateThread={vi.fn()}
-        onStop={vi.fn()}
       />,
     )
 
     // 42% < 60% -> auto-hidden for calm bar
     expect(view.queryByTestId("work-usage-indicator")).toBeNull()
     expect(view.getByTestId("work-session-phase")).toHaveTextContent("Compacting…")
+    expect(view.queryByTestId("work-send-mode-select")).toBeNull()
+    expect(view.queryByTestId("work-thread-stop-button")).toBeNull()
 
-    // Single compact Steer/Queue dropdown trigger (no wide 2-segment toggle on the bar)
-    const modeTrigger = view.getByTestId("work-send-mode-select")
-    expect(modeTrigger).toHaveTextContent("Steer")
-    expect(modeTrigger.classList.contains("min-h-8")).toBe(true)
-    expect(modeTrigger.classList.contains("sm:h-7")).toBe(true)
+    const bar = view.container.querySelector('[data-slot="work-thread-runtime-bar"]')!
+    expect(bar.classList.contains("flex-wrap-reverse")).toBe(true)
+    expect(bar.contains(view.getByTestId("runtime-bar-trailing"))).toBe(true)
 
-    fireEvent.click(modeTrigger)
-    fireEvent.click(view.getByTestId("work-send-mode-queue"))
-    expect(onChangeSendMode).toHaveBeenCalledWith("queue")
-
-    const stopBtn = view.getByTestId("work-thread-stop-button")
-    expect(stopBtn.classList.contains("min-h-8")).toBe(true)
-    expect(stopBtn.classList.contains("sm:h-7")).toBe(true)
-    expect(stopBtn).toHaveAttribute("title", "Stop (Esc)")
-
-    // Offline machine on running turn shows Offline badge, forces Queue mode, and keeps Stop available
+    // Offline machine on running turn shows Offline badge and >=60% usage
     view.rerender(
       <WorkThreadRuntimeBar
         thread={{ ...THREAD, status: "running", activeTurnId: "turn_1" }}
         machines={[{ ...MACHINES[0]!, status: "offline" }]}
-        activeSendMode="steer"
         usage={{
           inputTokens: 120_000,
           outputTokens: 12_000,
@@ -419,22 +372,19 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
           contextWindow: 200_000,
           contextPercent: 84,
         }}
-        onChangeSendMode={onChangeSendMode}
         onUpdateThread={vi.fn()}
-        onStop={vi.fn()}
       />,
     )
     expect(view.getByTestId("work-runtime-offline-badge")).toHaveTextContent("Offline")
     expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("84%")
-    expect(view.getByTestId("work-send-mode-select")).toHaveTextContent("Queue")
-    expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
+    expect(view.queryByTestId("work-send-mode-select")).toBeNull()
+    expect(view.queryByTestId("work-thread-stop-button")).toBeNull()
 
-    // Waiting for input hides redundant Waiting phase text and Steer/Queue send mode while keeping Stop available
+    // Waiting for input hides redundant Waiting phase text while preserving Offline + usage
     view.rerender(
       <WorkThreadRuntimeBar
         thread={{ ...THREAD, status: "waiting_input", activeTurnId: "turn_1" }}
         machines={[{ ...MACHINES[0]!, status: "offline" }]}
-        activeSendMode="steer"
         usage={{
           inputTokens: 120_000,
           outputTokens: 12_000,
@@ -442,16 +392,12 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
           contextWindow: 200_000,
           contextPercent: 84,
         }}
-        onChangeSendMode={onChangeSendMode}
         onUpdateThread={vi.fn()}
-        onStop={vi.fn()}
       />,
     )
     expect(view.getByTestId("work-runtime-offline-badge")).toHaveTextContent("Offline")
     expect(view.queryByTestId("work-session-phase")).toBeNull()
     expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("84%")
-    expect(view.queryByTestId("work-send-mode-select")).toBeNull()
-    expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
   })
 
   it("auto-closes an open Runtime/Model/Effort menu when the thread becomes active and stays closed when idle again", () => {
@@ -460,7 +406,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
         thread={{ ...THREAD, status: "idle", activeTurnId: null }}
         machines={MACHINES}
         onUpdateThread={vi.fn()}
-        onStop={vi.fn()}
       />,
     )
 
@@ -472,7 +417,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
         thread={{ ...THREAD, status: "running", activeTurnId: "turn_active" }}
         machines={MACHINES}
         onUpdateThread={vi.fn()}
-        onStop={vi.fn()}
       />,
     )
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
@@ -483,7 +427,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
         thread={{ ...THREAD, status: "idle", activeTurnId: null }}
         machines={MACHINES}
         onUpdateThread={vi.fn()}
-        onStop={vi.fn()}
       />,
     )
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
@@ -498,7 +441,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
         open={true}
         onOpenChange={onOpenChange}
         onUpdateThread={vi.fn()}
-        onStop={vi.fn()}
       />,
     )
     expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
@@ -511,7 +453,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
         open={true}
         onOpenChange={onOpenChange}
         onUpdateThread={vi.fn()}
-        onStop={vi.fn()}
       />,
     )
     expect(view.queryByTestId("work-runtime-popover")).toBeNull()
@@ -538,7 +479,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
         thread={{ ...THREAD, status: "running", activeTurnId: "turn_live_bar" }}
         machines={MACHINES}
         onUpdateThread={vi.fn()}
-        onStop={vi.fn()}
       />,
     )
 
@@ -604,7 +544,6 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
         machines={MACHINES}
         canChangeAgent
         onUpdateThread={onUpdateThread}
-        onStop={vi.fn()}
       />,
     )
 

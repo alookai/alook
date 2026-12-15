@@ -7309,6 +7309,8 @@
         "WorkSubagentsStrip",
         "WorkThreadComposer",
         "WorkThreadFooterBanners",
+        "WorkThreadMembersPanel",
+        "WorkThreadTypingIndicator",
         "WorkTurnCopyActionBar",
         "WorkTurnRow"
       ],

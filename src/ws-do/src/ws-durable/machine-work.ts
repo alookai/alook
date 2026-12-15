@@ -1,20 +1,26 @@
 import {
   WORK_COMMAND_MAX_BYTES,
+  WORK_SERVER,
   WORK_STREAM_PATCH_MAX_BYTES,
   WS_EVENTS,
   WorkHostCommandSchema,
   WorkUplinkFrameSchema,
+  formatRef,
   stripWorkStreamPatchDetails,
   stripWorkTurnBlocksDetails,
   utf8ByteLength,
   type CommunityMessageCreate,
+  type HostCommand,
   type WorkDirEntry,
   type WorkLiveTurnSnapshot,
   type WorkStreamPatch,
+  type WorkTurnBlock,
 } from "@alook/shared"
-import { createDb, queries } from "@alook/shared/db"
+import { createDb, queries, type Database } from "@alook/shared/db"
+import { buildUnreadWakeCommandFromResolved } from "@alook/shared/wake-dispatch"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
+import { broadcastWakeTyping } from "./machine-control"
 import {
   broadcastAssistantWorkMessage,
   broadcastUserWorkMessage,
@@ -181,6 +187,125 @@ function enqueueWorkLifecycle<T>(state: WorkMachineState | null, task: () => Pro
     () => undefined,
   )
   return next
+}
+
+function extractTrailingWorkTextForMentions(
+  blocks: readonly WorkTurnBlock[] | undefined,
+  fallbackText: string,
+): string {
+  if (!blocks || blocks.length === 0) return fallbackText
+  const trailing: string[] = []
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    const block = blocks[i]!
+    if (block.kind !== "text") break
+    trailing.push(block.text)
+  }
+  return trailing.reverse().join("\n")
+}
+
+async function notifyWorkMentions(
+  context: WsDurableContext,
+  db: Database,
+  identity: CommunityMachineIdentity,
+  ws: WebSocket | undefined,
+  params: {
+    channelId: string
+    ownerUserId: string
+    messageId: string
+    seq: number
+    authorId: string
+    scanText: string
+  },
+): Promise<void> {
+  try {
+    const mentionedSet = new Set<string>()
+    if (
+      params.scanText.includes("@")
+      && typeof queries.communityWorkThread?.enrollAndExtractOwnerBotMentions === "function"
+    ) {
+      const enrolled = await queries.communityWorkThread.enrollAndExtractOwnerBotMentions(db, {
+        channelId: params.channelId,
+        ownerUserId: params.ownerUserId,
+        messageId: params.messageId,
+        content: params.scanText,
+      })
+      for (const id of enrolled.mentionedBotUserIds) mentionedSet.add(id)
+    }
+    const allNotifyIds =
+      typeof queries.communityWorkThread?.listWorkThreadAllNotifyBotIds === "function"
+        ? await queries.communityWorkThread.listWorkThreadAllNotifyBotIds(db, params.channelId, params.ownerUserId)
+        : []
+    const targetBotIds = new Set<string>([...mentionedSet, ...allNotifyIds])
+    if (targetBotIds.size === 0) return
+    if (typeof queries.communityBot?.findWakeCandidates !== "function") return
+    const candidates = await queries.communityBot.findWakeCandidates(db, {
+      recipients: [...targetBotIds],
+      channelId: params.channelId,
+      newSeq: params.seq,
+    })
+    const eligible = candidates.filter((c) => targetBotIds.has(c.botUserId))
+    if (eligible.length === 0) return
+
+    const channelRef = formatRef({ server: WORK_SERVER, channel: params.channelId })
+    const byMachine = new Map<string, HostCommand[]>()
+    for (const candidate of eligible) {
+      const built = await buildUnreadWakeCommandFromResolved({
+        botUserId: candidate.botUserId,
+        name: candidate.name,
+        discriminator: candidate.discriminator,
+        ownerUserId: candidate.ownerUserId ?? null,
+        machineId: candidate.machineId,
+        runtime: candidate.runtime,
+        modelName: candidate.modelName ?? null,
+        reasoningEffort: candidate.reasoningEffort ?? null,
+        runtimeConfigRevision: candidate.runtimeConfigRevision ?? 0,
+        messageId: params.messageId,
+        channelId: params.channelId,
+        channel: channelRef,
+        seq: params.seq,
+        authorId: params.authorId,
+        isMention: mentionedSet.has(candidate.botUserId),
+      })
+      const list = byMachine.get(built.machineId) ?? []
+      list.push(built.command)
+      byMachine.set(built.machineId, list)
+    }
+
+    for (const [targetMachineId, commands] of byMachine) {
+      if (targetMachineId === identity.machineId) {
+        const sockets = getLiveMachineSockets(context) ?? (ws ? new Set([ws]) : null)
+        if (!sockets) continue
+        for (const socket of sockets) {
+          if (socket.readyState !== WebSocket.OPEN) continue
+          for (const command of commands) {
+            try { socket.send(JSON.stringify(command)) } catch {}
+          }
+        }
+        await broadcastWakeTyping(context, commands)
+        continue
+      }
+      if (typeof queries.communityMachine?.getActiveDoNamesForMachine !== "function") continue
+      const doNames = await queries.communityMachine.getActiveDoNamesForMachine(db, targetMachineId)
+      const bodyText = JSON.stringify({ commands })
+      await Promise.allSettled(
+        doNames.map((doName) =>
+          context.env.WS_DO.get(context.env.WS_DO.idFromName("community-machine:" + doName)).fetch(
+            new Request("http://internal/forward-agent-wake-batch", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: bodyText,
+            }),
+          ),
+        ),
+      )
+    }
+  } catch (err) {
+    context.log.warn("work_thread_bot_wake_failed", {
+      channelId: params.channelId,
+      messageId: params.messageId,
+      err: String(err),
+    })
+  }
 }
 
 export async function handleMachineWorkFetch(
@@ -711,6 +836,52 @@ export async function handleWorkUplinkFrame(
           await emitWorkUnreadBump(context, thread.ownerUserId, thread.channelId)
         }
       }
+
+      // Offline delete convergence: for any daemon-reported warmChannelIds or activeTurns
+      // whose work_thread_meta row no longer exists in D1, tell the daemon to close and
+      // purge its local scratch directory.
+      const reportedChannelIds = [
+        ...new Set([
+          ...(frame.warmChannelIds ?? []),
+          ...frame.activeTurns.map((t) => t.channelId),
+        ]),
+      ]
+      if (
+        reportedChannelIds.length > 0
+        && ws
+        && ws.readyState === WebSocket.OPEN
+        && typeof queries.communityWorkThread?.listExistingWorkThreadChannelIds === "function"
+      ) {
+        try {
+          const existingIds = await queries.communityWorkThread.listExistingWorkThreadChannelIds(
+            db,
+            identity.machineId,
+            reportedChannelIds,
+          )
+          for (const channelId of reportedChannelIds) {
+            if (existingIds.has(channelId)) continue
+            if (state) {
+              bumpChannelLifecycleEpoch(state, channelId)
+              state.liveTurns.delete(channelId)
+              state.dispatchedTurns.delete(channelId)
+            }
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: "work:session_close",
+                  channelId,
+                  cleanupScratch: true,
+                }),
+              )
+            }
+          }
+        } catch (err) {
+          context.log.warn("work_reconcile_orphan_cleanup_failed", {
+            machineId: identity.machineId,
+            err: String(err),
+          })
+        }
+      }
       return true
     })
   }
@@ -816,6 +987,7 @@ export async function handleWorkUplinkFrame(
       }))
     }
 
+    let persistedAssistantMsg: { id: string; seq: number; authorId: string; content: string } | null = null
     if (reconciledLocal && !reconciledLocal.alreadyPersisted) {
       if (reconciledLocal.userMessage) {
         await broadcastUserWorkMessage(
@@ -838,6 +1010,7 @@ export async function handleWorkUplinkFrame(
         }
       }
       if (reconciledLocal.assistantMessage) {
+        persistedAssistantMsg = reconciledLocal.assistantMessage
         await broadcastAssistantWorkMessage(
           context,
           identity.userId,
@@ -846,7 +1019,8 @@ export async function handleWorkUplinkFrame(
           await loadAssistantAttachments(reconciledLocal.assistantMessage.id),
         )
       }
-    } else if (committed && !committed.isDuplicate) {
+    } else if (committed && !committed.isDuplicate && committed.message) {
+      persistedAssistantMsg = committed.message
       await broadcastAssistantWorkMessage(
         context,
         identity.userId,
@@ -856,13 +1030,24 @@ export async function handleWorkUplinkFrame(
       )
     }
 
+    if (persistedAssistantMsg && frame.status === "completed") {
+      await notifyWorkMentions(context, db, identity, ws, {
+        channelId: thread.channelId,
+        ownerUserId: thread.ownerUserId,
+        messageId: persistedAssistantMsg.id,
+        seq: persistedAssistantMsg.seq,
+        authorId: persistedAssistantMsg.authorId,
+        scanText: extractTrailingWorkTextForMentions(sanitizedBlocks, persistedAssistantMsg.content),
+      })
+    }
+
     await broadcastWorkThreadUpdated(context, identity.userId, thread, {
       pendingInput: null,
       sessionPhase: "warm",
     })
 
     const hasNewAssistantMessage =
-      (committed !== null && !committed.isDuplicate)
+      (committed !== null && !committed.isDuplicate && committed.message !== null)
       || (reconciledLocal !== null && !reconciledLocal.alreadyPersisted && reconciledLocal.assistantMessage !== null)
     const clearedWaitingInput =
       wasWaitingInput

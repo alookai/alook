@@ -6,6 +6,7 @@ import type { ApiEnv } from "../types"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockResolveBotActor = vi.fn()
+const mockResolveWorkThreadMachineActor = vi.fn()
 const mockListOwnedPages = vi.fn()
 const mockGetOwnedPage = vi.fn()
 const mockGetReadablePage = vi.fn()
@@ -22,6 +23,7 @@ vi.mock("../services/db", () => ({
 
 vi.mock("../services/bot-auth", () => ({
   resolveBotActor: (...args: unknown[]) => mockResolveBotActor(...args),
+  resolveWorkThreadMachineActor: (...args: unknown[]) => mockResolveWorkThreadMachineActor(...args),
 }))
 
 vi.mock("../services/rate-limit", () => ({
@@ -403,33 +405,66 @@ describe("pages & public-pages routes", () => {
     expect(viewerData.title).toBe("Shared HTML")
   })
 
-  it("fails closed for work_thread_machine actors in resolveDocAccess and pages routes", async () => {
+  it("grants read-only access and blocks writes for work_thread_machine actors in resolveDocAccess and pages routes", async () => {
     const access = await resolveDocAccess(
       {} as Database,
       "page_doc_1",
       {
         kind: "work_thread_machine",
-        userId: "wt_actor_1",
+        userId: "owner_1",
         ownerUserId: "owner_1",
         machineId: "machine_1",
         workThreadId: "wt_1",
       },
     )
-    expect(access).toBeNull()
-    expect(mockGetReadableResource).not.toHaveBeenCalled()
-    expect(mockGetReadablePage).not.toHaveBeenCalled()
+    expect(access).toMatchObject({
+      page: { id: "page_doc_1", ownerUserId: "owner_1" },
+      canEdit: false,
+      canManageShare: false,
+    })
 
-    const forbidden = await app.request(
+    await env.COMMUNITY_MEDIA.put("docs/page_doc_1/content.md", "# Launch Notes\n\nHello")
+    mockResolveWorkThreadMachineActor.mockResolvedValue({
+      kind: "work_thread_machine",
+      actor: {
+        kind: "work_thread_machine",
+        userId: "owner_1",
+        ownerUserId: "owner_1",
+        machineId: "machine_1",
+        workThreadId: "wt_1",
+      },
+    })
+
+    const readable = await app.request(
       "https://alook.ai/api/community/pages/page_doc_1/doc",
       {
         method: "GET",
         headers: {
           Authorization: "Bearer cmk_work_thread_machine_token",
+          "X-Work-Thread-Id": "wt_1",
           [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
         },
       },
       env,
     )
-    expect(forbidden.status).toBe(403)
+    expect(readable.status).toBe(200)
+    const docBody = (await readable.json()) as { canEdit: boolean; canManageShare: boolean }
+    expect(docBody.canEdit).toBe(false)
+    expect(docBody.canManageShare).toBe(false)
+
+    const forbiddenWrite = await app.request(
+      "https://alook.ai/api/community/pages/page_doc_1/doc",
+      {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer cmk_work_thread_machine_token",
+          "X-Work-Thread-Id": "wt_1",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ markdown: "# nope" }),
+      },
+      env,
+    )
+    expect(forbiddenWrite.status).toBe(403)
   })
 })

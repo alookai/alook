@@ -239,7 +239,12 @@ export class TurnStreamBridge {
       ...(durationMs !== undefined ? { durationMs } : {}),
       blocks: settledBlocks,
     });
-    const finalText = clamped.blocks.filter((b): b is Extract<WorkTurnBlock, { kind: "text" }> => b.kind === "text").map((b) => b.text).join("\n\n");
+    let trailingStart = clamped.blocks.length;
+    while (trailingStart > 0 && clamped.blocks[trailingStart - 1]?.kind === "text") trailingStart -= 1;
+    const finalText = clamped.blocks
+      .slice(trailingStart)
+      .map((b) => (b as Extract<WorkTurnBlock, { kind: "text" }>).text)
+      .join("\n\n");
     return {
       type: "work:turn_done", channelId: this.opts.channelId, turnId: this.opts.turnId,
       status: clamped.status, blocks: clamped.blocks, finalText,

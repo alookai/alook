@@ -1,7 +1,7 @@
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION, formatHandle, isDmRef, isGroupDm, isThread, MAX_GROUP_DM_MEMBERS, PARTICIPANT_SOURCE, requestsCommunityContract, WS_EVENTS, type CommunityCliServerMember } from "@alook/shared"
+import { COMMUNITY_RESOURCE_CONTRACT_VERSION, formatHandle, isDmRef, isGroupDm, isThread, isWorkThread, MAX_GROUP_DM_MEMBERS, PARTICIPANT_SOURCE, requestsCommunityContract, WS_EVENTS, type CommunityCliServerMember } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
-import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe, fanOutToUsers } from "../../services/fanout"
 import { postGroupDmSystemMessage, validateGroupDmInvitees } from "../../services/group-dm"
@@ -79,7 +79,7 @@ async function handleBotChannelMember(
 
   const { channel, isPrivate } = access.value
 
-  if (isGroupDm(channel.type)) {
+  if (isGroupDm(channel.type) || isWorkThread(channel.type)) {
     const groupMembers = await queries.communityGroupDm.listGroupDmMembersWithMeta(db, channelId)
     const onlineSet = await fetchOnlineUserIds(
       env,
@@ -151,18 +151,17 @@ async function handleBotChannelMember(
 export const channelMembersRoutes = new Hono<AppEnv>()
   .get("/:id/members", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
-    if (actor.kind === "work_thread_machine") {
-      return c.json({ error: "forbidden: not available to work threads" }, 403)
-    }
+    const isCliActor = isAgentActor(actor)
     const db = getDb(c.env.DB)
     const url = new URL(c.req.url)
 
-    if (actor.kind === "bot" && !requestsCommunityContract(c.req.raw.headers)) {
+    if (isCliActor && !requestsCommunityContract(c.req.raw.headers)) {
       return handleBotChannelMember(db, c.env, actor.userId, url)
     }
     const ref = url.searchParams.get("ref")
-    const target = actor.kind === "bot" && ref ? { ref } : { id: c.req.param("id") ?? "" }
-    const resolved = await resolveMessageTarget(db, actor.userId, target, actor.kind)
+    const target = isCliActor && ref ? { ref } : { id: c.req.param("id") ?? "" }
+    const callerKind = actor.kind === "bot" ? "bot" : "human"
+    const resolved = await resolveMessageTarget(db, actor.userId, target, callerKind)
     if (!resolved.ok) return Response.json({ error: resolved.error }, { status: resolved.status })
     const limit = parseBoundedInt(url.searchParams.get("limit"), 200, 200)
     const cursor = url.searchParams.get("cursor")?.trim() || undefined

@@ -1,7 +1,7 @@
 import { COMMUNITY_RESOURCE_CONTRACT_VERSION, LOCAL_MACHINE_ID_HEADER, MAX_FORUM_TAG_LENGTH, requestedCommunityContract, requestsCommunityContract } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
-import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { readCommunityConversationEntry } from "../../services/conversation-entry"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { handleBotSend, handleHumanSend } from "../../services/message-send"
@@ -38,23 +38,22 @@ function parseStrictIntParam(
 export const channelMessagesRoutes = new Hono<AppEnv>()
   .get("/:id/messages", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
-    if (actor.kind === "work_thread_machine") {
-      return c.json({ error: "forbidden: not available to work threads" }, 403)
-    }
+    const isCliActor = isAgentActor(actor)
     const db = getDb(c.env.DB)
     const params = new URL(c.req.url).searchParams
     const pathId = c.req.param("id")
 
     const refParam = params.get("ref")
     const descriptor =
-      actor.kind === "bot" && refParam
+      isCliActor && refParam
         ? { ref: refParam }
         : { id: pathId === REF_PLACEHOLDER_ID ? "" : (pathId ?? "") }
     if (descriptor.id !== undefined && !descriptor.id) {
       return c.json({ error: "missing channel id" }, 400)
     }
 
-    const resolved = await resolveMessageTarget(db, actor.userId, descriptor, actor.kind)
+    const callerKind = actor.kind === "bot" ? "bot" : "human"
+    const resolved = await resolveMessageTarget(db, actor.userId, descriptor, callerKind)
     if (!resolved.ok) {
       return Response.json(
         { error: resolved.error, ...(resolved.hint ? { hint: resolved.hint } : {}) },
@@ -71,7 +70,7 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
       return c.json({ error: "entry requires current human resource contract" }, 400)
     }
 
-    if (actor.kind === "bot" && !requestsCommunityContract(c.req.raw.headers)) {
+    if (isCliActor && !requestsCommunityContract(c.req.raw.headers)) {
       const before = parseStrictIntParam(params.get("before"), 0)
       if (!before.ok) return c.json({ error: "invalid before parameter" }, 400)
       const after = parseStrictIntParam(params.get("after"), 0)
@@ -208,11 +207,11 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
 
     let channelId: string
     const refParam = new URL(c.req.url).searchParams.get("ref")
-    if (actor.kind === "bot" && refParam) {
+    if ((actor.kind === "bot" || actor.kind === "work_thread_machine") && refParam) {
       const resolved = await resolveTargetForMember(db, userId, refParam, {
         createDmIfMissing: false,
         createThreadIfMissing: false,
-        callerKind: "bot",
+        callerKind: actor.kind === "bot" ? "bot" : "human",
       })
       if ("error" in resolved) return Response.json({ error: resolved.message }, { status: resolved.error })
       channelId = resolved.channelId

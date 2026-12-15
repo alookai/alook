@@ -107,6 +107,10 @@ export async function resolveUnreadNoticeChannel(
     return formatCanonicalRef({ type: "group_dm", groupId: ch.id });
   }
 
+  if (storedType === "work_thread") {
+    return formatCanonicalRef({ type: "work_thread", workThreadId: ch.id });
+  }
+
   if (ch.parentChannelId && ch.parentMessageId) {
     const [parentRows, rootRows, prefetchedServerHandle] = await Promise.all([
       db

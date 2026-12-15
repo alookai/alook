@@ -16,7 +16,9 @@ import {
   Pencil,
   Pin,
   Pointer,
+  Square,
   Trash2,
+  Users,
 } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { ConversationSurface } from "@/components/community/channels/conversation-surface"
@@ -25,15 +27,18 @@ import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/c
 import type { ComposerHandle } from "@/components/community/messages/composer/composer"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { cn } from "@/lib/utils"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useBreakpoint } from "@/hooks/use-mobile"
+import { useBots } from "@/hooks/community/use-bots"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useDmMessages } from "@/hooks/community/use-messages"
 import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
-import { useDeleteMessage, useUploadFile } from "@/hooks/community/mutations"
+import { useAddReactionApi, useDeleteMessage, useToggleReactionApi, useUploadFile } from "@/hooks/community/mutations"
 import {
   useDeleteWorkThread,
   useDequeueWorkPrompt,
@@ -57,9 +62,11 @@ import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
 import { buildTextSelectionQuote, type BlockQuotePayload, type QuotableMessageSnapshot } from "@/lib/community/messages/message-selection-quote"
+import { avatarInitial } from "@/lib/community/media/avatar"
 import { formatWorkTurnCopyText } from "@/lib/community/work/work-turn-presentation"
 import { materializeMessageStream, type CanonicalMessage } from "@/lib/community/messages/message-stream"
 import type { Msg, ReplyTarget } from "@/lib/community/models/message"
+import type { Member } from "@/lib/community/models/people"
 import { useMessageOverlayIds } from "@/stores/community/message-stream"
 import { isImeComposingKeyEvent, useWorkEscapeStop } from "@/hooks/community/use-work-escape-stop"
 import { useWorkFooterTrayInset } from "@/hooks/community/use-work-footer-tray-inset"
@@ -82,7 +89,7 @@ import {
 import { rememberWorkRuntimeDefaults } from "./work-draft-store"
 import type { WorkPendingInputResponse } from "./work-pending-input-card"
 import { WorkMachineLabel } from "./work-running-bars"
-import { WorkThreadRuntimeBar, type WorkActiveSendMode } from "./work-thread-runtime-bar"
+import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
 import {
   WorkFooterTrays,
   WorkHeaderWaitingBadge,
@@ -91,6 +98,8 @@ import {
   WorkPendingTerminalTurnRow,
   WorkThreadComposer,
   WorkThreadFooterBanners,
+  WorkThreadMembersPanel,
+  WorkThreadTypingIndicator,
 } from "./work-thread-view-sections"
 import { WorkTurnRetryContext, type WorkTurnRetryContextValue } from "./work-turn-retry-context"
 
@@ -125,6 +134,7 @@ function extractLeafFolder(cwd: string | null | undefined): string | null {
 const EMPTY_CANONICAL_MESSAGES: CanonicalMessage[] = []
 const EMPTY_CANONICAL_MAP: ReadonlyMap<string, CanonicalMessage> = new Map()
 const EMPTY_OPTIMISTIC_MESSAGES: Msg[] = []
+const EMPTY_OWNER_BOT_MEMBERS: Member[] = []
 
 export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack, onDeleted, onColdEntryMissing }: {
   channelId: string; routeCommitted?: boolean; onMobileBack: () => void; onDeleted: () => void; onColdEntryMissing?: () => void
@@ -136,6 +146,32 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const conversationActive = useConversationActivity()
   const uiHandlers = useUiHandlers()
   const { machines } = useMachines()
+  const { bots } = useBots()
+  const ownerBotMembers = useMemo<Member[]>(() => {
+    const members: Member[] = []
+    for (const bot of bots) {
+      if (bot.isActive === false || !bot.discriminator) continue
+      members.push({
+        id: bot.id,
+        userId: bot.id,
+        name: bot.name,
+        discriminator: bot.discriminator,
+        avatar: bot.image ?? avatarInitial(bot.name),
+        avatarVersion: bot.avatarVersion,
+        status: bot.presence ?? "offline",
+        statusEmoji: bot.statusEmoji ?? null,
+        statusText: bot.statusText ?? "",
+        sub: "",
+        role: "member",
+        kind: "bot",
+      })
+    }
+    return members.length > 0 ? members : EMPTY_OWNER_BOT_MEMBERS
+  }, [bots])
+  const ownerBotById = useMemo(
+    () => new Map(ownerBotMembers.map((bot) => [bot.userId, bot])),
+    [ownerBotMembers],
+  )
   const threadsQuery = useWorkThreads()
   const thread = useMemo(() => threadsQuery.data?.threads.find((t) => t.channelId === channelId) ?? null, [channelId, threadsQuery.data?.threads])
   const project = useMemo(
@@ -188,6 +224,8 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const pendingTerminalTurns = useWorkPendingTerminalTurns(channelId)
   const wsConnectionStatus = useWorkWsConnectionStatus()
   const uploadFile = useUploadFile()
+  const toggleReaction = useToggleReactionApi()
+  const addReaction = useAddReactionApi()
   const deleteMessage = useDeleteMessage()
   const sendTurn = useSendWorkTurn(currentUser.id)
   const dequeuePrompt = useDequeueWorkPrompt()
@@ -226,12 +264,15 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     target: null,
   })
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false)
+  const [membersPanelState, setMembersPanelState] = useState<{ channelId: string; open: boolean }>({
+    channelId,
+    open: false,
+  })
   const [runtimePickerState, setRuntimePickerState] = useState<{ channelId: string; open: boolean }>({
     channelId,
     open: false,
   })
   const [localSubmitVersion, setLocalSubmitVersion] = useState(0)
-  const [sendModePreference, setSendModePreference] = useState<WorkActiveSendMode>("steer")
   const [removingQueueState, setRemovingQueueState] = useState<{ channelId: string; ids: ReadonlySet<string> }>(() => ({
     channelId,
     ids: new Set(),
@@ -240,6 +281,13 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const renaming = renameState.channelId === channelId && renameState.active
   const renameDraft = renameState.channelId === channelId ? renameState.draft : ""
   const replyTo = replyState.channelId === channelId ? replyState.target : null
+  const membersOpen = membersPanelState.channelId === channelId && membersPanelState.open
+  const setMembersOpen = useCallback(
+    (open: boolean) => {
+      setMembersPanelState({ channelId, open })
+    },
+    [channelId],
+  )
   const removingQueueIds = removingQueueState.channelId === channelId ? removingQueueState.ids : EMPTY_STRING_SET
 
   const persistedTurnIds = useMemo(() => {
@@ -267,7 +315,12 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     if (dmOverlay.outboxByNonce.size > 0) return null
     for (let i = dmFeed.messages.length - 1; i >= 0; i -= 1) {
       const msg = dmFeed.messages[i]!
-      if (msg.workTurn || msg.deletedAt || msg.type === "system") {
+      if (
+        msg.workTurn
+        || msg.deletedAt
+        || msg.type === "system"
+        || (msg.authorId !== undefined && msg.authorId !== currentUser.id)
+      ) {
         continue
       }
       if (
@@ -293,7 +346,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
       return null
     }
     return null
-  }, [dmFeed.messages, dmOverlay.outboxByNonce.size, optimisticTempIds])
+  }, [currentUser.id, dmFeed.messages, dmOverlay.outboxByNonce.size, optimisticTempIds])
 
   const failedTurnMessageIdsAfterRetryable = useMemo(() => {
     if (!lastRetryableUserMessage) return EMPTY_STRING_ARRAY
@@ -334,25 +387,39 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
       text,
     }
   }, [channelId, thread, visiblePendingTerminals])
+  const handleToggleReaction = useCallback(
+    (messageId: string, emoji: string) => toggleReaction({ dmId: channelId, messageId, emoji, userId: currentUser.id }),
+    [channelId, currentUser.id, toggleReaction],
+  )
+  const handleReact = useCallback(
+    (messageId: string, emoji: string) => addReaction({ dmId: channelId, messageId, emoji, userId: currentUser.id }),
+    [addReaction, channelId, currentUser.id],
+  )
   const resolveUserName = useCallback(
-    (userId: string) => (userId === currentUser.id ? (currentUser.name || "You") : userId),
-    [currentUser.id, currentUser.name],
+    (userId: string) => {
+      if (userId === currentUser.id) return currentUser.name || "You"
+      return ownerBotById.get(userId)?.name ?? registry?.collections.profiles.get(userId)?.name ?? userId
+    },
+    [currentUser.id, currentUser.name, ownerBotById, registry],
   )
   const handleReply = useCallback((messageId: string) => {
     const msg = dmFeed.messages.find((m) => m.id === messageId)
     if (!msg) return
     const text = (msg.content ?? "").trim() || (msg.workTurn ? formatWorkTurnFallbackText(msg.workTurn) : "")
+    const authorId = msg.workTurn ? undefined : (msg.authorId ?? currentUser.id)
     setReplyState({
       channelId,
       target: {
         id: msg.id,
-        ...(msg.workTurn ? {} : { authorId: msg.authorId ?? currentUser.id }),
-        authorName: msg.workTurn ? compactRuntimeLabel(msg.workTurn.runtime) : (msg.authorName || currentUser.name || "You"),
+        ...(authorId ? { authorId } : {}),
+        authorName: msg.workTurn
+          ? compactRuntimeLabel(msg.workTurn.runtime)
+          : (msg.authorName || resolveUserName(authorId ?? currentUser.id)),
         text,
       },
     })
     composerRef.current?.focusEditor()
-  }, [channelId, currentUser.id, currentUser.name, dmFeed.messages])
+  }, [channelId, currentUser.id, dmFeed.messages, resolveUserName])
   const handleCopy = useCallback((messageId: string, selectedText?: string) => {
     const msg = dmFeed.messages.find((m) => m.id === messageId)
     const content = msg
@@ -476,7 +543,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const effectiveSendMode: "send" | "steer" | "queue" = !isBusyTurn
     ? "send"
     : machineOnline
-      ? sendModePreference
+      ? "steer"
       : "queue"
 
   if (runtimePickerState.open && (runtimePickerState.channelId !== channelId || isActiveThread)) {
@@ -624,7 +691,9 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
       ? "Steer active turn…"
       : effectiveSendMode === "queue"
         ? "Queue follow-up prompt…"
-        : `Ask ${compactRuntime}…`
+        : ownerBotMembers.length > 0 && machineOnline
+          ? `Ask ${compactRuntime}, or @bot to jump in…`
+          : `Ask ${compactRuntime}…`
 
   return (
     <WorkTurnRetryContext.Provider value={workTurnRetryContextValue}>
@@ -715,35 +784,74 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
               </>
             }
             actions={
-              <DropdownMenu open={headerMenuOpen} onOpenChange={setHeaderMenuOpen}>
-                <Tooltip>
-                  <DropdownMenuTrigger
-                    render={
-                      <TooltipTrigger
-                        render={
-                          <Button variant="ghost" size="icon-sm" aria-label="Thread actions" className="-mr-3 size-11 sm:mr-0 sm:size-7" />
-                        }
-                      />
-                    }
-                  >
-                    <MoreHorizontal className="size-4 text-muted-foreground" />
-                  </DropdownMenuTrigger>
-                  <TooltipContent>Thread actions</TooltipContent>
-                </Tooltip>
-                <DropdownMenuContent align="end" className="w-44">
-                  <DropdownMenuItem onClick={() => { setRenameState({ channelId, active: true, draft: thread.title }) }}><Pencil className="size-4" /><span>Rename</span></DropdownMenuItem>
-                  <DropdownMenuItem onClick={handleTogglePin}>
-                    {thread.pinnedAt ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-                    <span>{thread.pinnedAt ? "Unpin thread" : "Pin thread"}</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={handleToggleArchive}>
-                    {thread.archivedAt ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
-                    <span>{thread.archivedAt ? "Unarchive thread" : "Archive thread"}</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="destructive" onClick={() => deleteThread.mutate(channelId, { onSuccess: onDeleted, onError: (e) => toastApiError(e, "Failed to delete thread") })}><Trash2 className="size-4" /><span>Delete thread</span></DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <div className="flex items-center gap-0.5 sm:gap-1">
+                {isActive && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={stopThread.isPending}
+                          title="Stop (Esc)"
+                          data-testid="work-thread-stop-button"
+                          className="h-8 min-h-8 shrink-0 gap-1.5 border border-destructive/25 px-2.5 text-xs font-medium text-destructive hover:bg-destructive/10 hover:text-destructive sm:h-7 sm:min-h-0"
+                          onClick={handleStopThread}
+                        />
+                      }
+                    >
+                      <Square className="size-2.5 fill-current" />
+                      <span>{stopThread.isPending ? "Stopping…" : "Stop"}</span>
+                    </TooltipTrigger>
+                    <TooltipContent>Stop (Esc)</TooltipContent>
+                  </Tooltip>
+                )}
+                <IconButton
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Members"
+                  aria-pressed={membersOpen}
+                  data-testid="work-thread-members-button"
+                  onClick={() => setMembersOpen(!membersOpen)}
+                  tooltip="Members"
+                  className={cn(
+                    "text-muted-foreground hover:text-foreground",
+                    membersOpen && "bg-accent text-foreground",
+                  )}
+                >
+                  <Users className="size-4" />
+                </IconButton>
+                <DropdownMenu open={headerMenuOpen} onOpenChange={setHeaderMenuOpen}>
+                  <Tooltip>
+                    <DropdownMenuTrigger
+                      render={
+                        <TooltipTrigger
+                          render={
+                            <Button variant="ghost" size="icon-sm" aria-label="Thread actions" className="-mr-3 size-11 sm:mr-0 sm:size-7" />
+                          }
+                        />
+                      }
+                    >
+                      <MoreHorizontal className="size-4 text-muted-foreground" />
+                    </DropdownMenuTrigger>
+                    <TooltipContent>Thread actions</TooltipContent>
+                  </Tooltip>
+                  <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuItem onClick={() => { setRenameState({ channelId, active: true, draft: thread.title }) }}><Pencil className="size-4" /><span>Rename</span></DropdownMenuItem>
+                    <DropdownMenuItem onClick={handleTogglePin}>
+                      {thread.pinnedAt ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+                      <span>{thread.pinnedAt ? "Unpin thread" : "Pin thread"}</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={handleToggleArchive}>
+                      {thread.archivedAt ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
+                      <span>{thread.archivedAt ? "Unarchive thread" : "Archive thread"}</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" onClick={() => deleteThread.mutate(channelId, { onSuccess: onDeleted, onError: (e) => toastApiError(e, "Failed to delete thread") })}><Trash2 className="size-4" /><span>Delete thread</span></DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
             }
           />
         }
@@ -759,6 +867,8 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
           retryingInitialLoad: dmFeed.isFetching,
           localSubmitVersion,
           onOpenThread: ignoreOpenThread,
+          onToggleReaction: handleToggleReaction,
+          onReact: handleReact,
           onReply: handleReply,
           onCopy: handleCopy,
           onQuote: handleQuote,
@@ -885,15 +995,18 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
               canChangeAgent={false}
               open={runtimePickerOpen}
               onOpenChange={setRuntimePickerOpen}
-              stopping={stopThread.isPending}
-              activeSendMode={effectiveSendMode === "send" ? sendModePreference : effectiveSendMode}
-              onChangeSendMode={setSendModePreference}
               onUpdateThread={handleUpdateThread}
-              onStop={handleStopThread}
+              trailing={
+                <WorkThreadTypingIndicator
+                  channelId={channelId}
+                  resolveUserName={resolveUserName}
+                />
+              }
             />
             <WorkThreadComposer
               composerRef={composerRef}
               channelId={channelId}
+              members={ownerBotMembers}
               isWaitingInput={isWaitingInput}
               activeTurnId={thread.activeTurnId}
               threadPendingInput={visibleThreadPendingInput}
@@ -905,6 +1018,15 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
               onAcceptSend={handleAcceptSend}
             />
           </>
+        }
+        sidePanel={
+          <WorkThreadMembersPanel
+            channelId={channelId}
+            open={membersOpen}
+            currentUserId={currentUser.id}
+            onOpenChange={setMembersOpen}
+            onOpenProfile={uiHandlers.openProfile}
+          />
         }
       />
     </WorkTurnRetryContext.Provider>

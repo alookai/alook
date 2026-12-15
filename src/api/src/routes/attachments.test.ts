@@ -455,7 +455,7 @@ describe("GET attachment download and thumbnail routes", () => {
       machineId: "m_1",
     })
     const payload = new TextEncoder().encode("work-thread-secret")
-    mockGetWorkThreadAttachmentById.mockResolvedValueOnce(
+    mockGetReadableAttachmentById.mockResolvedValueOnce(
       persistedRow({
         id: "att_wt_1",
         filename: "report.txt",
@@ -478,15 +478,14 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(ok.status).toBe(200)
     expect(ok.headers.get("X-Alook-Filename")).toBe("report.txt")
     expect(await ok.text()).toBe("work-thread-secret")
-    expect(mockGetWorkThreadAttachmentById).toHaveBeenCalledWith(
+    expect(mockGetReadableAttachmentById).toHaveBeenCalledWith(
       expect.anything(),
-      "wt_dl_1",
       "att_wt_1",
+      "u1",
     )
-    expect(mockGetReadableAttachmentById).not.toHaveBeenCalled()
 
-    mockGetWorkThreadAttachmentById.mockResolvedValueOnce(null)
-    const crossChannel = await app.request(
+    mockGetReadableAttachmentById.mockResolvedValueOnce(null)
+    const unreadable = await app.request(
       "https://alook.ai/api/community/channels/wt_dl_1/attachments/att_other",
       {
         headers: {
@@ -496,9 +495,9 @@ describe("GET attachment download and thumbnail routes", () => {
       },
       makeEnv(),
     )
-    expect(crossChannel.status).toBe(404)
+    expect(unreadable.status).toBe(404)
 
-    const thumbBlocked = await app.request(
+    const thumbAllowed = await app.request(
       "https://alook.ai/api/community/channels/wt_dl_1/attachments/att_wt_1/thumbnail",
       {
         headers: {
@@ -508,7 +507,7 @@ describe("GET attachment download and thumbnail routes", () => {
       },
       makeEnv(),
     )
-    expect(thumbBlocked.status).toBe(403)
+    expect(thumbAllowed.status).toBe(200)
   })
 
   it("returns private immutable cache + ETag + 304 and stored thumbnail Content-Type for displayMode=sticker", async () => {

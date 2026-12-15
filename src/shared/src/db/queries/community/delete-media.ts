@@ -1,9 +1,11 @@
 import { advanceReadStateRevisionsForUsersBuilder, humanUserExistsCondition } from "./read-state-revision";
 import { and, eq, exists, inArray, isNull, or, notExists, notInArray, sql } from "drizzle-orm"
 import {
+  communityAttachment,
   communityChannel,
   communityMention,
   communityMessage,
+  communityMessageAttachment,
   communityReadState,
   communityServer,
   communityServerFolder,
@@ -20,6 +22,7 @@ import { buildPruneServerRailStatement } from "./server-rail"
 export type DeleteCommunityMediaResult = {
   deleted: boolean
   readStateRevisions: AccountReadStateRevisionByUser[]
+  cleanupKeys?: string[]
 }
 
 export type DeleteServerWithMediaResult = DeleteCommunityMediaResult & {
@@ -87,7 +90,20 @@ async function deleteChannelWithMediaAttempt(
         inArray(communityMention.messageId, scopedMessageIds),
       )),
   ] as const
-  const [impactedPointers, impactedMentions] = await Promise.all(impactedHumanQueries)
+  const candidateAttachmentsPromise = db
+    .select({
+      r2Key: communityAttachment.r2Key,
+      thumbnailR2Key: communityAttachment.thumbnailR2Key,
+    })
+    .from(communityMessage)
+    .innerJoin(communityMessageAttachment, eq(communityMessageAttachment.messageId, communityMessage.id))
+    .innerJoin(communityAttachment, eq(communityAttachment.id, communityMessageAttachment.attachmentId))
+    .where(inArray(communityMessage.channelId, scopedChannelIds))
+  const [impactedPointers, impactedMentions, candidateAttachments] = await Promise.all([
+    impactedHumanQueries[0],
+    impactedHumanQueries[1],
+    candidateAttachmentsPromise,
+  ])
   const currentImpactedUserIds = impactedHumanQueries[0].union(impactedHumanQueries[1]).as("current_impacted_humans")
   const impactedUserIds = [...new Set([
     ...impactedPointers,
@@ -160,11 +176,41 @@ async function deleteChannelWithMediaAttempt(
       if (attempt >= 4) throw new Error("channel read-state audience did not stabilize")
       return deleteChannelWithMediaAttempt(db, input, attempt + 1)
     }
+    return {
+      deleted: false,
+      readStateRevisions: [],
+      cleanupKeys: [],
+    }
   }
 
+  const candidateR2Keys = [...new Set(candidateAttachments.map((a) => a.r2Key).filter((k): k is string => Boolean(k)))]
+  const candidateThumbKeys = [...new Set(candidateAttachments.map((a) => a.thumbnailR2Key).filter((k): k is string => Boolean(k)))]
+  const [survivingR2Rows, survivingThumbRows] = await Promise.all([
+    candidateR2Keys.length > 0
+      ? db
+          .selectDistinct({ key: communityAttachment.r2Key })
+          .from(communityAttachment)
+          .where(inArray(communityAttachment.r2Key, jsonTextSet(db, candidateR2Keys)))
+      : Promise.resolve([]),
+    candidateThumbKeys.length > 0
+      ? db
+          .selectDistinct({ key: communityAttachment.thumbnailR2Key })
+          .from(communityAttachment)
+          .where(inArray(communityAttachment.thumbnailR2Key, jsonTextSet(db, candidateThumbKeys)))
+      : Promise.resolve([]),
+  ])
+  const survivingKeys = new Set<string>([
+    ...survivingR2Rows.map((r) => r.key),
+    ...survivingThumbRows.map((r) => r.key).filter((k): k is string => Boolean(k)),
+  ])
+  const cleanupKeys = [...new Set([...candidateR2Keys, ...candidateThumbKeys])].filter(
+    (key) => !survivingKeys.has(key),
+  )
+
   return {
-    deleted,
-    readStateRevisions: deleted ? revisions : [],
+    deleted: true,
+    readStateRevisions: revisions,
+    cleanupKeys,
   }
 }
 

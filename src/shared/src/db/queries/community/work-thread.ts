@@ -4,13 +4,20 @@ import { nanoid } from "nanoid";
 import type { Database } from "../..";
 import { runBatchDynamic } from "../../batch";
 import { jsonTextSet } from "../json-set";
-import { communityAttachment, communityChannel, communityChannelMember, communityMessage, communityMessageAttachment } from "../../community-schema";
+import { communityAttachment, communityChannel, communityChannelMember, communityMention, communityMessage, communityMessageAttachment, communityNotificationSetting } from "../../community-schema";
+import { communityBotBinding } from "../../community-machine-schema";
+import { user } from "../../schema";
 import { workProject, workThreadMeta } from "../../work-threads-schema";
+import { extractMentionedUserIds } from "../../../lib/community-mentions";
+import { isUniqueConstraintError } from "../../../lib/db-errors";
+import { formatHandle } from "../../../lib/discriminator";
+import { MENTION_KIND } from "../../../constants/community";
 import {
   WORK_ERROR_MAX_LENGTH,
   WORK_THREAD_MAX_QUEUED_PROMPTS,
   WORK_TURN_NONCE_PREFIX,
   clampWorkTurnEmbed,
+  hasWorkTurnEmbed,
   stripWorkTurnBlocksDetails,
   truncateUtf8,
   type WorkQueuedPrompt,
@@ -20,6 +27,7 @@ import {
   type WorkTurnEmbed,
   type WorkTurnTerminalStatus,
 } from "../../../community/work-threads";
+import { generateGroupDmId } from "./group-dm";
 import { createMessage, getMessageByAuthorAndNonce } from "./message";
 import {
   createAssistantWorkMessageWithAttachmentFallback,
@@ -43,7 +51,7 @@ const MAX_QUEUE_CAS_ATTEMPTS = 3;
 export type CompleteWorkTurnResult =
   | {
       isDuplicate: false;
-      message: NonNullable<Awaited<ReturnType<typeof createMessage>>>;
+      message: NonNullable<Awaited<ReturnType<typeof createMessage>>> | null;
       thread: WorkThreadRecord;
       wasWaitingInput?: boolean;
     }
@@ -144,61 +152,70 @@ export async function createWorkThread(
     effort?: string | null;
   },
 ): Promise<WorkThreadRecord> {
-  const channelId = nanoid();
   const now = new Date().toISOString();
   const title = input.title?.trim() ?? "";
+  let channelId = "";
 
-  await db.batch([
-    db.insert(communityChannel).values({
-      id: channelId,
-      serverId: null,
-      categoryId: null,
-      name: title,
-      type: "work_thread",
-      topic: "",
-      position: 0,
-      parentChannelId: null,
-      creatorId: ownerUserId,
-      messageCount: 0,
-      archived: 0,
-      parentMessageId: null,
-      lastMessageAt: null,
-      createdAt: now,
-    }),
-    db.insert(communityChannelMember).values({
-      id: nanoid(),
-      channelId,
-      userId: ownerUserId,
-      relation: "access",
-      source: "added",
-      addedBy: ownerUserId,
-      addedAt: now,
-      hasUnread: 0,
-    }),
-    db.insert(workThreadMeta).values({
-      channelId,
-      ownerUserId,
-      projectId: input.projectId ?? null,
-      machineId: input.machineId ?? null,
-      cwd: input.cwd ?? null,
-      gitBranch: input.gitBranch ?? null,
-      runtime: input.runtime,
-      model: input.model ?? null,
-      effort: input.effort ?? null,
-      externalSessionId: null,
-      status: "idle",
-      activeTurnId: null,
-      lastError: null,
-      pinnedAt: null,
-      archivedAt: null,
-      queuedJson: null,
-      lastUsageJson: null,
-      totalUsageJson: null,
-      metaMessageIdsJson: "[]",
-      createdAt: now,
-      updatedAt: now,
-    }),
-  ]);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const candidateId = generateGroupDmId();
+    try {
+      await db.batch([
+        db.insert(communityChannel).values({
+          id: candidateId,
+          serverId: null,
+          categoryId: null,
+          name: title,
+          type: "work_thread",
+          topic: "",
+          position: 0,
+          parentChannelId: null,
+          creatorId: ownerUserId,
+          messageCount: 0,
+          archived: 0,
+          parentMessageId: null,
+          lastMessageAt: null,
+          createdAt: now,
+        }),
+        db.insert(communityChannelMember).values({
+          id: nanoid(),
+          channelId: candidateId,
+          userId: ownerUserId,
+          relation: "access",
+          source: "added",
+          addedBy: ownerUserId,
+          addedAt: now,
+          hasUnread: 0,
+        }),
+        db.insert(workThreadMeta).values({
+          channelId: candidateId,
+          ownerUserId,
+          projectId: input.projectId ?? null,
+          machineId: input.machineId ?? null,
+          cwd: input.cwd ?? null,
+          gitBranch: input.gitBranch ?? null,
+          runtime: input.runtime,
+          model: input.model ?? null,
+          effort: input.effort ?? null,
+          externalSessionId: null,
+          status: "idle",
+          activeTurnId: null,
+          lastError: null,
+          pinnedAt: null,
+          archivedAt: null,
+          queuedJson: null,
+          lastUsageJson: null,
+          totalUsageJson: null,
+          metaMessageIdsJson: "[]",
+          createdAt: now,
+          updatedAt: now,
+        }),
+      ]);
+      channelId = candidateId;
+      break;
+    } catch (error) {
+      if (!isUniqueConstraintError(error) || attempt === 4) throw error;
+    }
+  }
 
   return {
     channelId,
@@ -483,14 +500,27 @@ export async function completeWorkTurn(
     blocks: stripWorkTurnBlocksDetails(input.blocks),
   });
 
+  const attachmentIds = await resolveOwnedWorkAttachmentIds(db, existing.ownerUserId, input.attachmentIds);
+  const hasVisibleWorkBlocks = embed.blocks.some(
+    (block) => (block.kind !== "text" && block.kind !== "reasoning") || (block.kind === "text" && block.text.trim().length > 0),
+  );
+  const isSilentCompletedTurn =
+    input.status === "completed"
+    && !clampedError
+    && !input.finalText.trim()
+    && !hasVisibleWorkBlocks
+    && attachmentIds.length === 0;
+
   const assistantMessageId = nanoid();
-  const retention = planWorkTurnMetaRetention(db, {
-    channelId: input.channelId,
-    existingMetaMessageIdsJson: existingRow.metaMessageIdsJson,
-    assistantMessageId,
-    hasPrunableMeta: embed.blocks.length > 0 || embed.usage !== undefined,
-    now,
-  });
+  const retention = isSilentCompletedTurn
+    ? null
+    : planWorkTurnMetaRetention(db, {
+        channelId: input.channelId,
+        existingMetaMessageIdsJson: existingRow.metaMessageIdsJson,
+        assistantMessageId,
+        hasPrunableMeta: embed.blocks.length > 0 || embed.usage !== undefined,
+        now,
+      });
 
   const metaUpdate = db
     .update(workThreadMeta)
@@ -513,7 +543,7 @@ export async function completeWorkTurn(
             totalUsageJson: buildAccumulateTotalUsageSql(workThreadMeta.totalUsageJson, input.turnId, input.usage),
           }
         : {}),
-      ...(retention.metaMessageIdsJsonSql ? { metaMessageIdsJson: retention.metaMessageIdsJsonSql } : {}),
+      ...(retention?.metaMessageIdsJsonSql ? { metaMessageIdsJson: retention.metaMessageIdsJsonSql } : {}),
       // Only transition active state when this turn is still the active turn.
       status: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.status === "failed" ? "failed" : "idle"} ELSE ${workThreadMeta.status} END`,
       activeTurnId: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN NULL ELSE ${workThreadMeta.activeTurnId} END`,
@@ -531,7 +561,16 @@ export async function completeWorkTurn(
       ]
     : [];
 
-  const attachmentIds = await resolveOwnedWorkAttachmentIds(db, existing.ownerUserId, input.attachmentIds);
+  if (isSilentCompletedTurn) {
+    await runBatchDynamic(db, [metaUpdate, ...projectUpdate]);
+    const refreshed = (await getWorkThreadByChannelId(db, input.channelId)) ?? existing;
+    return {
+      isDuplicate: false,
+      message: null,
+      thread: refreshed,
+      wasWaitingInput: existing.status === "waiting_input" && refreshed.status !== "waiting_input",
+    };
+  }
 
   try {
     const message = await createAssistantWorkMessageWithAttachmentFallback(db, {
@@ -546,7 +585,7 @@ export async function completeWorkTurn(
       clientNonce,
       skipAuthorWatermark: true,
       includeAuthorProfile: true,
-      extraStatements: [metaUpdate, ...projectUpdate, ...retention.pruneStatements],
+      extraStatements: [metaUpdate, ...projectUpdate, ...(retention?.pruneStatements ?? [])],
     });
     const refreshed = (await getWorkThreadByChannelId(db, input.channelId)) ?? existing;
     return {
@@ -953,6 +992,253 @@ export async function getWorkThreadAttachmentById(
     )
     .limit(1);
   return rows[0]?.attachment ?? null;
+}
+
+export const MAX_CONSECUTIVE_BOT_WORK_TURNS = 3;
+
+export interface ActiveOwnerBotIdentity {
+  id: string;
+  userId: string;
+  name: string;
+  discriminator: string;
+}
+
+export async function listActiveOwnerBotsForWorkThread(
+  db: Database,
+  ownerUserId: string,
+): Promise<ActiveOwnerBotIdentity[]> {
+  const rows = await db
+    .select({
+      id: user.id,
+      name: user.name,
+      discriminator: user.discriminator,
+    })
+    .from(user)
+    .innerJoin(
+      communityBotBinding,
+      and(eq(communityBotBinding.userId, user.id), eq(communityBotBinding.isActive, true)),
+    )
+    .where(and(eq(user.ownerUserId, ownerUserId), eq(user.isBot, true)));
+  return rows.map((row) => ({
+    id: row.id,
+    userId: row.id,
+    name: row.name,
+    discriminator: row.discriminator,
+  }));
+}
+
+export async function isActiveOwnerBot(
+  db: Database,
+  botUserId: string,
+  ownerUserId: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: user.id })
+    .from(user)
+    .innerJoin(
+      communityBotBinding,
+      and(eq(communityBotBinding.userId, user.id), eq(communityBotBinding.isActive, true)),
+    )
+    .where(and(eq(user.id, botUserId), eq(user.ownerUserId, ownerUserId), eq(user.isBot, true)))
+    .limit(1);
+  return rows.length > 0;
+}
+
+export async function enrollAndExtractOwnerBotMentions(
+  db: Database,
+  input: {
+    channelId: string;
+    ownerUserId: string;
+    content: string;
+    messageId?: string;
+    authorId?: string;
+    ownerBots?: readonly ActiveOwnerBotIdentity[];
+  },
+): Promise<{
+  mentionedBotUserIds: string[];
+  ownerBots: ActiveOwnerBotIdentity[];
+  ownerBotHandles: string[];
+}> {
+  const ownerBots = input.ownerBots
+    ? [...input.ownerBots]
+    : await listActiveOwnerBotsForWorkThread(db, input.ownerUserId);
+  const ownerBotHandles = ownerBots.map((bot) => formatHandle(bot.name, bot.discriminator));
+  if (ownerBots.length === 0 || !input.content.includes("@")) {
+    return { mentionedBotUserIds: [], ownerBots, ownerBotHandles };
+  }
+  const rawIds = extractMentionedUserIds(input.content, ownerBots);
+  const mentionedBotUserIds = [...new Set(rawIds)].filter((uid) => uid !== input.authorId);
+  if (mentionedBotUserIds.length === 0) {
+    return { mentionedBotUserIds: [], ownerBots, ownerBotHandles };
+  }
+
+  const statements: BatchItem<"sqlite">[] = [];
+  for (const botUserId of mentionedBotUserIds) {
+    statements.push(
+      db
+        .insert(communityChannelMember)
+        .values({
+          id: nanoid(),
+          channelId: input.channelId,
+          userId: botUserId,
+          relation: "access",
+          source: "added",
+          addedBy: input.ownerUserId,
+          addedAt: "",
+        })
+        .onConflictDoNothing(),
+      db
+        .insert(communityNotificationSetting)
+        .values({
+          id: nanoid(),
+          userId: botUserId,
+          serverId: null,
+          channelId: input.channelId,
+          level: "mentions",
+        })
+        .onConflictDoNothing(),
+    );
+    if (input.messageId) {
+      statements.push(
+        db
+          .insert(communityMention)
+          .values({
+            messageId: input.messageId,
+            userId: botUserId,
+            kind: MENTION_KIND.MENTION,
+          })
+          .onConflictDoNothing(),
+      );
+    }
+  }
+  if (statements.length > 0) {
+    await runBatchDynamic(db, statements);
+  }
+  return { mentionedBotUserIds, ownerBots, ownerBotHandles };
+}
+
+export async function listWorkThreadAllNotifyBotIds(
+  db: Database,
+  channelId: string,
+  ownerUserId: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({ userId: communityChannelMember.userId })
+    .from(communityChannelMember)
+    .innerJoin(
+      communityNotificationSetting,
+      and(
+        eq(communityNotificationSetting.channelId, communityChannelMember.channelId),
+        eq(communityNotificationSetting.userId, communityChannelMember.userId),
+      ),
+    )
+    .innerJoin(
+      user,
+      and(
+        eq(user.id, communityChannelMember.userId),
+        eq(user.isBot, true),
+        eq(user.ownerUserId, ownerUserId),
+        isNull(user.deletedAt),
+      ),
+    )
+    .innerJoin(
+      communityBotBinding,
+      and(
+        eq(communityBotBinding.userId, communityChannelMember.userId),
+        eq(communityBotBinding.isActive, true),
+      ),
+    )
+    .where(and(
+      eq(communityChannelMember.channelId, channelId),
+      eq(communityChannelMember.relation, "access"),
+      eq(communityNotificationSetting.level, "all"),
+    ));
+  return rows.map((r) => r.userId);
+}
+
+export async function listAccessibleWorkThreadsForUser(
+  db: Database,
+  userId: string,
+): Promise<Array<{ channelId: string; title: string; updatedAt: string }>> {
+  const rows = await db
+    .select({
+      channelId: communityChannel.id,
+      title: communityChannel.name,
+      updatedAt: workThreadMeta.updatedAt,
+    })
+    .from(communityChannelMember)
+    .innerJoin(
+      communityChannel,
+      and(
+        eq(communityChannel.id, communityChannelMember.channelId),
+        eq(communityChannel.type, "work_thread"),
+      ),
+    )
+    .innerJoin(workThreadMeta, eq(workThreadMeta.channelId, communityChannel.id))
+    .where(and(
+      eq(communityChannelMember.userId, userId),
+      eq(communityChannelMember.relation, "access"),
+      isNull(workThreadMeta.archivedAt),
+    ))
+    .orderBy(desc(workThreadMeta.updatedAt));
+  return rows;
+}
+
+function isWorkTurnRow(row: { clientNonce: string | null; embeds: string | null }): boolean {
+  if (row.clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX)) return true;
+  if (!row.embeds) return false;
+  try {
+    const parsed = JSON.parse(row.embeds) as unknown;
+    return Array.isArray(parsed) && hasWorkTurnEmbed(parsed);
+  } catch {
+    return false;
+  }
+}
+
+export async function countConsecutiveBotWorkTurnsSinceLastHuman(
+  db: Database,
+  channelId: string,
+): Promise<number> {
+  const rows = await db
+    .select({
+      clientNonce: communityMessage.clientNonce,
+      embeds: communityMessage.embeds,
+      authorIsBot: user.isBot,
+    })
+    .from(communityMessage)
+    .leftJoin(user, eq(user.id, communityMessage.authorId))
+    .where(and(eq(communityMessage.channelId, channelId), isNull(communityMessage.deletedAt)))
+    .orderBy(desc(communityMessage.seq))
+    .limit(20);
+
+  let workTurns = 0;
+  for (const row of rows) {
+    if (isWorkTurnRow(row)) {
+      workTurns += 1;
+      continue;
+    }
+    if (!row.authorIsBot) {
+      break;
+    }
+  }
+  return workTurns;
+}
+
+export async function listExistingWorkThreadChannelIds(
+  db: Database,
+  machineId: string,
+  channelIds: readonly string[],
+): Promise<Set<string>> {
+  const unique = [...new Set(channelIds.filter(Boolean))];
+  if (unique.length === 0) return new Set();
+  const rows = await db
+    .select({
+      channelId: workThreadMeta.channelId,
+      machineId: workThreadMeta.machineId,
+    })
+    .from(workThreadMeta)
+    .where(inArray(workThreadMeta.channelId, jsonTextSet(db, unique)));
+  return new Set(rows.filter((r) => r.machineId === machineId).map((r) => r.channelId));
 }
 
 export {

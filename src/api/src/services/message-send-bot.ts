@@ -1,9 +1,10 @@
-import { buildPiiRedactionsEmbed, CommunityAgentSendRequestSchema, createLogger, formatHandle, formatSeq, PARTICIPANT_SOURCE, WS_EVENTS, type CommunityAgentCursor, type CommunityCliAckResponse } from "@alook/shared"
+import { buildPiiRedactionsEmbed, CommunityAgentSendRequestSchema, createLogger, formatHandle, formatSeq, PARTICIPANT_SOURCE, WS_EVENTS, type CommunityAgentCursor, type CommunityCliAckResponse, type WorkAttachmentRef } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { flattenError } from "zod"
 import { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack"
 import { createMessageWithThread } from "./create-channels"
-import { fanOutToUsers } from "./fanout"
+import { broadcastToUserSafe, fanOutToUsers } from "./fanout"
+import { generateApiId } from "./member-dto"
 import {
   createCommunityMessage,
   getCommunityMessageReplay,
@@ -20,6 +21,7 @@ import {
   resolveMessageTarget,
   type ApiMessageTargetDescriptor,
 } from "./resolve-ref"
+import { dispatchWorkCommand } from "./work-thread"
 
 const log = createLogger({ service: "api-community-message-send" })
 
@@ -58,11 +60,17 @@ export async function handleBotSend(
     )
   }
   const target = resolved.value.target
+  let targetWorkThread:
+    | Awaited<ReturnType<typeof queries.communityWorkThread.getWorkThreadByChannelId>>
+    | null = null
   if (target.kind === "work_thread") {
-    return Response.json(
-      { error: "use /api/work/threads/[id]/send for work threads" },
-      { status: 400 },
+    targetWorkThread = await withD1Retry(
+      () => queries.communityWorkThread.getWorkThreadByChannelId(db, target.channelId),
+      { route: "community/messages:work-thread-meta" },
     )
+    if (!targetWorkThread) {
+      return Response.json({ error: "work thread not found" }, { status: 404 })
+    }
   }
   if (body.nonce?.startsWith("srv:")) {
     return Response.json({ error: "invalid nonce" }, { status: 400 })
@@ -501,6 +509,22 @@ export async function handleBotSend(
     ? (messageId: string) => pagePublication!.statements(messageId)
     : undefined
 
+  const workMentionedBotUserIds =
+    targetWorkThread && effectiveContent.includes("@")
+      ? (
+          await withD1Retry(
+            () =>
+              queries.communityWorkThread.enrollAndExtractOwnerBotMentions(db, {
+                channelId,
+                ownerUserId: targetWorkThread!.ownerUserId,
+                content: effectiveContent,
+                authorId: botUserId,
+              }),
+            { route: "community/messages:work-thread-bot-mentions" },
+          )
+        ).mentionedBotUserIds
+      : undefined
+
   const result = await createCommunityMessage(deps, {
     authorId: botUserId,
     authorKind: "bot",
@@ -528,7 +552,9 @@ export async function handleBotSend(
           embeds: preparedQuestion.embeds,
           explicitMentionedUserIds: preparedQuestion.explicitMentionedUserIds,
         }
-      : {}),
+      : targetWorkThread
+        ? { explicitMentionedUserIds: workMentionedBotUserIds ?? [] }
+        : {}),
     ...(!preparedQuestion && botEmbedsJson ? { embeds: botEmbedsJson } : {}),
     ...(extraStatementsForMessage ? { extraStatementsForMessage } : {}),
   })
@@ -546,6 +572,123 @@ export async function handleBotSend(
       })
     }
     return Response.json({ error: result.error }, { status: result.status })
+  }
+
+  // Auto-wake idle online Thread Agent (work:send) or steer a currently running turn (work:steer)
+  // when a participating bot posts without mentioning another owner bot (bounded by
+  // MAX_CONSECUTIVE_BOT_WORK_TURNS = 3 since last human message; waiting_input/offline persists in history).
+  const isWaitingInput =
+    Boolean(targetWorkThread)
+    && targetWorkThread!.status === "waiting_input"
+    && Boolean(targetWorkThread!.activeTurnId)
+  const isRunning =
+    Boolean(targetWorkThread)
+    && targetWorkThread!.status === "running"
+    && Boolean(targetWorkThread!.activeTurnId)
+  if (
+    targetWorkThread
+    && !result.deduped
+    && !isWaitingInput
+    && targetWorkThread.machineId
+    && (workMentionedBotUserIds?.length ?? 0) === 0
+  ) {
+    const maxBotHops = queries.communityWorkThread.MAX_CONSECUTIVE_BOT_WORK_TURNS ?? 3
+    try {
+      const consecutiveBotTurns = await queries.communityWorkThread.countConsecutiveBotWorkTurnsSinceLastHuman(
+        db,
+        channelId,
+      )
+      if (consecutiveBotTurns < maxBotHops) {
+        const ownerUserId = targetWorkThread.ownerUserId
+        const [botUser, ownerUser, machine] = await Promise.all([
+          result.authorResourceProfile
+            ? Promise.resolve({
+                name: result.authorResourceProfile.name,
+                discriminator: result.authorResourceProfile.discriminator,
+              })
+            : queries.user.getUserSelf(db, botUserId),
+          queries.user.getUserSelf(db, ownerUserId),
+          queries.communityMachine.getMachineByIdForUser(db, ownerUserId, targetWorkThread.machineId),
+        ])
+        if (machine && machine.status === "online") {
+          const botHandle = botUser?.name
+            ? formatHandle(botUser.name, botUser.discriminator ?? "0000")
+            : botUserId
+          const botAttachments: WorkAttachmentRef[] = (result.attachments ?? []).map((att) => ({
+            id: att.id,
+            filename: att.filename,
+            contentType: att.contentType ?? "application/octet-stream",
+            size: att.size ?? 0,
+          }))
+          if (isRunning && targetWorkThread.activeTurnId) {
+            const mentionHandle = botHandle.startsWith("@") ? botHandle : `@${botHandle}`
+            await dispatchWorkCommand(env, machine.id, {
+              type: "work:steer",
+              channelId,
+              turnId: targetWorkThread.activeTurnId,
+              steerId: generateApiId(),
+              prompt: `[Bot ${mentionHandle} — NOT the owner]\n${effectiveContent}`,
+              ...(botAttachments.length > 0 ? { attachments: botAttachments } : {}),
+            })
+          } else {
+            const turnId = generateApiId()
+            const claimed = await queries.communityWorkThread.startWorkTurn(db, {
+              channelId,
+              ownerUserId,
+              turnId,
+            })
+            if (claimed && "thread" in claimed) {
+              const updated = claimed.thread
+              const ownerHandle = ownerUser?.name
+                ? formatHandle(ownerUser.name, ownerUser.discriminator ?? "0000")
+                : undefined
+              const [, dispatched] = await Promise.all([
+                broadcastToUserSafe(deps, ownerUserId, {
+                  type: WS_EVENTS.WORK_THREAD_UPDATED,
+                  channelId,
+                  thread: queries.communityWorkThread.toWorkThreadSummary(updated),
+                }),
+                dispatchWorkCommand(env, machine.id, {
+                  type: "work:send",
+                  channelId,
+                  turnId,
+                  cwd: updated.cwd,
+                  runtime: updated.runtime,
+                  model: updated.model,
+                  effort: updated.effort,
+                  externalSessionId: updated.externalSessionId,
+                  prompt: effectiveContent,
+                  ...(botAttachments.length > 0 ? { attachments: botAttachments } : {}),
+                  sender: {
+                    role: "bot",
+                    handle: botHandle,
+                    ...(botUser?.name ? { displayName: botUser.name } : {}),
+                  },
+                  ...(ownerHandle ? { ownerHandle } : {}),
+                }),
+              ])
+              if (!dispatched.ok || dispatched.data.sent === 0) {
+                const failed = await queries.communityWorkThread.failWorkTurn(db, {
+                  channelId,
+                  ownerUserId,
+                  turnId,
+                  error: dispatched.ok ? "Target machine is offline" : dispatched.error,
+                })
+                if (failed) {
+                  await broadcastToUserSafe(deps, ownerUserId, {
+                    type: WS_EVENTS.WORK_THREAD_UPDATED,
+                    channelId,
+                    thread: queries.communityWorkThread.toWorkThreadSummary(failed),
+                  })
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch (err) {
+      log.warn("work_thread_bot_auto_wake_failed", { channelId, botUserId, err: String(err) })
+    }
   }
 
   const orderedAttachments = (result.attachments ?? []).map((a) => ({

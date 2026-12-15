@@ -225,6 +225,7 @@ export {
   AgentInterruptRequestSchema,
   DM_SERVER,
   GROUP_SERVER,
+  WORK_SERVER,
   LOCAL_SERVER,
   LOCAL_CLONES_CHANNEL,
   LOCAL_CLONES_REF,

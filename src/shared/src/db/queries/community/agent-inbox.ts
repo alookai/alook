@@ -32,6 +32,7 @@ import {
   extractForwardedMessageFromEmbeds,
   formatForwardedMessageAgentText,
 } from "../../../community/forward";
+import { formatWorkAgentIdentity } from "../../../community/work-threads";
 import { formatHandle } from "../../../lib/discriminator";
 import {
   listVisibleTopLevelChannelsForUser,
@@ -269,6 +270,7 @@ async function resolveScopeRefs(
       rootSeq,
       peerSegment,
       groupId: storedType === "group_dm" ? ch.id : parent?.type === "group_dm" ? parent.id : undefined,
+      workThreadId: storedType === "work_thread" ? ch.id : undefined,
     });
     // Scope identity is required for delivery. A fabricated sentinel would look
     // like a route to downstream tokenizers while leaking an internal id, and a
@@ -297,6 +299,26 @@ function scopeRefKey(scope: { channelId: string }): string {
  * is unambiguous). No `id` field is ever included on the wire — messages
  * are addressed by channel + seq only (contract doc, `community-cli-contract.ts`).
  */
+function formatWorkTurnSender(embeds: readonly unknown[]): string | null {
+  for (const entry of embeds) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const record = entry as Record<string, unknown>;
+    if (record.kind !== "work_turn") continue;
+    const runtime = typeof record.runtime === "string" ? record.runtime : null;
+    return formatWorkAgentIdentity(runtime);
+  }
+  return null;
+}
+
+function formatAgentSender(
+  author: { name: string; discriminator: string } | undefined,
+  embeds?: readonly unknown[],
+): string {
+  const workAgent = embeds ? formatWorkTurnSender(embeds) : null;
+  if (workAgent) return workAgent;
+  return author ? `@${formatHandle(author.name, author.discriminator)}` : "Deleted user";
+}
+
 export async function toAgentMessages(
   db: Database,
   rows: RawAgentMessage[],
@@ -354,11 +376,11 @@ export async function toAgentMessages(
     if (!scope) throw new Error("Channel identity unavailable");
     const channel = scope.ref;
     const author = userById.get(r.authorId);
-    const sender = author ? `@${formatHandle(author.name, author.discriminator)}` : "Deleted user";
     // Absent (not empty array) when a message has no attachments — smaller
     // wire payload; documented invariant in the plan.
     const atts = resolvedAttachments?.get(r.id);
     const rawEmbeds = parseRawEmbedsArray(r.embeds);
+    const sender = formatAgentSender(author, rawEmbeds);
     const decisionCard = r.type === DECISION_CARD_MESSAGE_TYPE
       ? extractDecisionCardFromEmbeds(rawEmbeds).card
       : undefined;
@@ -533,8 +555,10 @@ async function resolveAgentDeliverableChannelsByPolicy(
     const allIds: string[] = [];
     const mentionsIds: string[] = [];
     for (const ch of typeRows) {
-      if (ch.type === "work_thread" || (narrowSet.has(ch.id) && !notifiedChannelIds.has(ch.id))) continue;
-      const level = resolveEffectiveNotificationLevel(settings, ch);
+      if (narrowSet.has(ch.id) && !notifiedChannelIds.has(ch.id)) continue;
+      const level = ch.type === "work_thread"
+        ? (settings.byChannelId.get(ch.id) ?? "mentions")
+        : resolveEffectiveNotificationLevel(settings, ch);
       if (level === "all") allIds.push(ch.id);
       else if (level === "mentions") mentionsIds.push(ch.id);
     }
@@ -566,7 +590,9 @@ async function resolveAgentDeliverableChannelsByPolicy(
       });
     }
     if (reachIsParticipantSet(ch.type)) continue;
-    const rawLevel = resolveEffectiveNotificationLevel(settings, ch);
+    const rawLevel = ch.type === "work_thread"
+      ? (settings.byChannelId.get(ch.id) ?? "mentions")
+      : resolveEffectiveNotificationLevel(settings, ch);
     const level = readOnlyAnchorIds.has(ch.id) && rawLevel === "all" ? "mentions" : rawLevel;
     if (level === "all" || level === "mentions") {
       nonThreadLevelById.set(ch.id, level);
@@ -871,6 +897,7 @@ export async function getInboxSnapshotForAgent(
         firstPendingSeq: pending.firstPendingSeq,
         latestSeq: pending.latestSeq,
         mentionCount: pending.mentionCount,
+        latestEmbeds: communityMessage.embeds,
         sender: {
           id: user.id,
           name: user.name,
@@ -897,7 +924,10 @@ export async function getInboxSnapshotForAgent(
     pendingCount: r.pendingCount,
     firstPendingSeq: r.firstPendingSeq,
     latestSeq: r.latestSeq,
-    latestSender: r.sender?.id ? `@${formatHandle(r.sender.name, r.sender.discriminator)}` : "Deleted user",
+    latestSender: formatAgentSender(
+      r.sender?.id ? { name: r.sender.name, discriminator: r.sender.discriminator } : undefined,
+      parseRawEmbedsArray(r.latestEmbeds),
+    ),
     hasMention: r.mentionCount > 0,
   }));
 }

@@ -2,7 +2,12 @@
 
 import { useCallback, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react"
 import { toast } from "sonner"
-import type { WorkAttachmentRef, WorkPendingInput, WorkQueuedPrompt, WorkThreadSummary } from "@alook/shared"
+import {
+  type WorkAttachmentRef,
+  type WorkPendingInput,
+  type WorkQueuedPrompt,
+  type WorkThreadSummary,
+} from "@alook/shared"
 import type { ComposerHandle, ComposerSendMeta, SendAttachment } from "@/components/community/messages/composer/composer"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import type { useUploadFile } from "@/hooks/community/mutations"
@@ -88,7 +93,7 @@ export function rollbackWorkChannelOptimisticSend(
 export function settleWorkOptimisticLiveTurn(
   channelId: string,
   optimisticTurnId: string | null,
-  res: { localDispatched?: boolean; turnId?: string } | null | undefined,
+  res: { localDispatched?: boolean; turnId?: string | null } | null | undefined,
 ): void {
   if (!optimisticTurnId) return
   if (res?.localDispatched || !res?.turnId) {
@@ -323,13 +328,14 @@ export function useWorkThreadSend({
         .map((att) => `${att.file.name}:${att.file.size}:${att.file.lastModified}`)
         .join(",")
       const fingerprint = `${channelId}\0${sendMode}\0${trimmed}\0${attachmentFingerprint}\0${effectiveReplyToId ?? ""}`
+      const reusePendingNonce = sendMode !== "send"
       const clientNonce =
-        !isOptimisticIdleSend
+        reusePendingNonce
         && pendingNonceRef.current?.channelId === channelId
         && pendingNonceRef.current.fingerprint === fingerprint
           ? pendingNonceRef.current.clientNonce
           : crypto.randomUUID()
-      if (!isOptimisticIdleSend) {
+      if (reusePendingNonce) {
         pendingNonceRef.current = { channelId, fingerprint, clientNonce }
       }
       const optimisticTurnId = isOptimisticIdleSend ? `opt-${clientNonce}` : null

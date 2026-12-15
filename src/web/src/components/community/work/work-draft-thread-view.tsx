@@ -59,7 +59,6 @@ import { WorkDraftOptimisticStream } from "./work-thread-view-sections"
 
 const EMPTY_COMPOSER_MEMBERS: never[] = []
 const MAX_WORK_ATTACHMENTS = 10
-const ignoreStop = () => {}
 
 type PendingDraftSend = {
   revision: number
@@ -556,9 +555,7 @@ export function WorkDraftThreadView({
             canChangeAgent={!activePendingSend}
             open={runtimePickerOpen}
             onOpenChange={setRuntimePickerOpen}
-            stopping={false}
             onUpdateThread={handleUpdateDraft}
-            onStop={ignoreStop}
           />
           <Composer
             key={draftScopeKey}

@@ -7,7 +7,7 @@ import type { Member } from "@/lib/community/models/people"
 import type { Msg } from "@/lib/community/models/message"
 import { createSuggestionBridge, type SuggestionBridgePopupState } from "@/lib/community/messages/suggestion-bridge"
 
-export type MentionContext = "channel" | "thread" | "dm"
+export type MentionContext = "channel" | "thread" | "dm" | "work"
 
 type MemberMentionItem = {
   kind: "member"
@@ -90,7 +90,7 @@ export function rankMentionItems(
   if (context === "dm") return []
 
   const q = query.toLowerCase()
-  const virtual = VIRTUAL_ITEMS.filter((v) => !q || v.label.startsWith(q))
+  const virtual = context === "work" ? [] : VIRTUAL_ITEMS.filter((v) => !q || v.label.startsWith(q))
 
   // Every member mention is serialized with its `#dddd` discriminator (via
   // `renderText`), so each pill resolves to the EXACT user — no name-collision

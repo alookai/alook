@@ -62,6 +62,20 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
     void rateLimitPromise.catch(() => undefined)
 
     if (actor.kind === "work_thread_machine") {
+      const pathChannelId = c.req.param("id")
+      const hasCrossChannelPath = Boolean(
+        pathChannelId && pathChannelId !== "resolve" && pathChannelId !== actor.workThreadId,
+      )
+      const hasCrossTargetQuery = [...new URL(c.req.url).searchParams.keys()].some((k) =>
+        /^(?:target|ref|channel|channelid|channel_id)$/i.test(k),
+      )
+      if (hasCrossChannelPath || hasCrossTargetQuery) {
+        await rateLimitPromise.catch(() => undefined)
+        return c.json(
+          { error: "forbidden: work thread uploads are restricted to the bound work thread" },
+          403,
+        )
+      }
       try {
         const rate = await rateLimitPromise
         if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec)

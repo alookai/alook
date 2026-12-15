@@ -19,7 +19,7 @@ vi.mock("node:os", async (importOriginal) => {
   };
 });
 
-import { expandHomePath, listWorkDirs, resolveScratchDir } from "./cwd-check.js";
+import { expandHomePath, listWorkDirs, removeScratchDir, resolveScratchDir } from "./cwd-check.js";
 
 const tempDirs: string[] = [];
 
@@ -107,6 +107,23 @@ describe("cwd-check: expandHomePath, listWorkDirs, and resolveScratchDir", () =>
     expect(resolvedLegacy).toBe(legacyDir);
     expect(fs.existsSync(path.join(fakeHome, ".alook", "ideas", "wt_legacy_1"))).toBe(false);
     expect(fs.readFileSync(path.join(resolvedLegacy, "notes.txt"), "utf8")).toBe("keep me");
+
+    // removeScratchDir deletes both ~/.alook/ideas/<id> and legacy ~/.alook/scratch/<id> fail-soft without touching siblings.
+    const siblingDir = resolveScratchDir("wt_keep_1");
+    expect(removeScratchDir("wt_fresh_1")).toBe(true);
+    expect(fs.existsSync(freshDir)).toBe(false);
+    expect(removeScratchDir("wt_legacy_1")).toBe(true);
+    expect(fs.existsSync(legacyDir)).toBe(false);
+    expect(fs.existsSync(siblingDir)).toBe(true);
+    expect(removeScratchDir("wt_does_not_exist")).toBe(false);
+    expect(removeScratchDir("..")).toBe(false);
+    expect(removeScratchDir("")).toBe(false);
+
+    const customRoot = makeTempDir("alook-custom-scratch-");
+    const customDir = resolveScratchDir("wt_custom_1", customRoot);
+    expect(fs.existsSync(customDir)).toBe(true);
+    expect(removeScratchDir("wt_custom_1", customRoot)).toBe(true);
+    expect(fs.existsSync(customDir)).toBe(false);
   });
 
   it("caps opendir directory scanning at 2,000 entries and always closes the directory handle", async () => {

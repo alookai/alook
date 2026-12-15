@@ -79,7 +79,8 @@ export type SendWorkTurnInput = {
 export type SendWorkTurnResult = {
   mode?: "send" | "steer" | "queue"
   thread?: WorkThreadSummary
-  turnId?: string
+  turnId?: string | null
+  deduped?: boolean
   steerId?: string
   queuedPrompt?: WorkQueuedPrompt
   localDispatched?: boolean

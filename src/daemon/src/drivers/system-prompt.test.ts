@@ -141,5 +141,13 @@ describe("buildCliSystemPrompt", () => {
     expect(cloneRendered).toContain("message mark list");
     expect(cloneRendered).toContain(".context_timeline/");
     expect(cloneRendered).toContain("clone list");
+    expect(cloneRendered).toContain("/.work/<id>");
+  });
+
+  it("documents /.work/<id> Workbench threads, notification opt-in, and private-ref leak prevention in AGENTS.md", () => {
+    const mainRendered = buildCliSystemPrompt(baseConfig);
+    expect(mainRendered).toContain("/.work/<id>");
+    expect(mainRendered).toContain("setting notification --target /.work/<id> --level all");
+    expect(mainRendered).toMatch(/Never paste private DM, `\/\.group\/<id>`, `\/\.work\/<id>`, or `\/\.local\/clones` refs/);
   });
 });

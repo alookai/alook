@@ -3,7 +3,8 @@ import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getPrimaryDb } from "../../services/db"
-import { broadcastToUserSafe } from "../../services/fanout"
+import { broadcastDeliveriesSafe, broadcastToUserSafe, fanOutToUsers } from "../../services/fanout"
+import { scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
 import {
   dispatchWorkCommand,
   fetchLiveWorkTurn,
@@ -147,20 +148,68 @@ export const workThreadsRoutes = new Hono<AppEnv>()
     const db = getPrimaryDb(c.env.DB)
     const existing = await queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId)
     if (!existing) return c.json({ error: "work thread not found" }, 404)
+    const participatingUserIds =
+      typeof queries.communityChannel?.listChannelMemberUserIds === "function"
+        ? await queries.communityChannel.listChannelMemberUserIds(db, channelId).catch(() => [])
+        : []
     const result = await queries.communityDeleteMedia.deleteChannelWithMedia(db, {
       channelId,
       serverId: null,
     })
     if (!result.deleted) return c.json({ error: "work thread not found" }, 404)
-    scheduleWorkSessionClose(c.env, tryGetExecutionCtx(c), existing.machineId, channelId)
+    const execCtx = tryGetExecutionCtx(c)
+    if (result.cleanupKeys?.length && c.env.COMMUNITY_MEDIA) {
+      if (execCtx) {
+        scheduleCommunityMediaCleanup(c.env.COMMUNITY_MEDIA, execCtx, {
+          db,
+          keys: result.cleanupKeys,
+          warning: {
+            event: "work_thread_delete_media_cleanup_failed",
+            fields: { channelId },
+          },
+        })
+      } else {
+        await queries.reliability
+          .enqueuePendingMediaCleanupKeys(db, result.cleanupKeys, {
+            lastError: "context_unavailable",
+          })
+          .catch(() => undefined)
+      }
+    }
+    scheduleWorkSessionClose(c.env, execCtx, existing.machineId, channelId, {
+      cleanupScratch: true,
+    })
     const fanoutDeps = makeFanoutDeps(c, db)
+    const deleteRecipients = [...new Set([userId, ...participatingUserIds])]
     await Promise.allSettled([
-      broadcastToUserSafe(fanoutDeps, userId, {
-        type: WS_EVENTS.CHANNEL_DELETE,
-        serverId: null,
-        channelId,
-        parentChannelId: null,
-      }),
+      ...(result.readStateRevisions?.length
+        ? [
+            broadcastDeliveriesSafe(
+              fanoutDeps,
+              result.readStateRevisions.map((revision) => ({
+                userId: revision.userId,
+                event: {
+                  type: WS_EVENTS.READ_STATE_ADVANCED,
+                  revision: revision.revision,
+                  inboxChanged: true,
+                },
+              })),
+            ),
+          ]
+        : []),
+      deleteRecipients.length === 1
+        ? broadcastToUserSafe(fanoutDeps, deleteRecipients[0]!, {
+            type: WS_EVENTS.CHANNEL_DELETE,
+            serverId: null,
+            channelId,
+            parentChannelId: null,
+          })
+        : fanOutToUsers(fanoutDeps, deleteRecipients, {
+            type: WS_EVENTS.CHANNEL_DELETE,
+            serverId: null,
+            channelId,
+            parentChannelId: null,
+          }),
       broadcastToUserSafe(fanoutDeps, userId, {
         type: WS_EVENTS.WORK_THREAD_UPDATED,
         channelId,

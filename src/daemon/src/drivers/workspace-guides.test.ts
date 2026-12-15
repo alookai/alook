@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSy
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { WORK_THREAD_CLI_GUIDE_CONTENT } from "@alook/shared/community-cli-contract";
 import { INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
 import {
   ALOOK_DOC_GUIDE_CONTENT,
@@ -14,8 +15,10 @@ import {
   ALOOK_MEMORY_GUIDE_FILENAME,
   ALOOK_RICH_FORMAT_GUIDE_CONTENT,
   ALOOK_RICH_FORMAT_GUIDE_FILENAME,
+  ALOOK_WORK_THREAD_GUIDE_FILENAME,
   LEGACY_ALOOK_PAGE_GUIDE_CONTENT,
   LEGACY_ALOOK_PAGE_GUIDE_FILENAME,
+  syncWorkThreadGuide,
   syncWorkThreadInlineHtmlGuide,
   syncWorkspaceGuides,
 } from "./workspace-guides.js";
@@ -79,6 +82,14 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("$ALOOK_CLI commit");
   });
 
+  it("documents /.work/<id> Workbench threads, leak guard, channel list --server .work, and notification opt-in in alook-doc.md", () => {
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("| /.work/<id> |");
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("| /.work/<id>#N |");
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("Workbench thread (`/.work/<id>`)");
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("setting notification --target /.work/<id> --level all");
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("channel list --server .work");
+  });
+
   it("removes legacy alook-page.md only when it matches the previous managed content", () => {
     const dir = mkdtempSync(join(tmpdir(), "alook-workspace-guides-legacy-"));
     try {
@@ -123,6 +134,15 @@ describe("syncWorkspaceGuides", () => {
       writeFileSync(target, "stale inline html guide", "utf8");
       expect(syncWorkThreadInlineHtmlGuide(guidesDir)).toBe(target);
       expect(readFileSync(target, "utf8")).toBe(ALOOK_INLINE_HTML_GUIDE_CONTENT);
+
+      const workGuideTarget = syncWorkThreadGuide(guidesDir);
+      expect(isAbsolute(workGuideTarget)).toBe(true);
+      expect(workGuideTarget).toBe(resolve(guidesDir, ALOOK_WORK_THREAD_GUIDE_FILENAME));
+      expect(readFileSync(workGuideTarget, "utf8")).toBe(WORK_THREAD_CLI_GUIDE_CONTENT);
+
+      writeFileSync(workGuideTarget, "stale work thread guide", "utf8");
+      expect(syncWorkThreadGuide(guidesDir)).toBe(workGuideTarget);
+      expect(readFileSync(workGuideTarget, "utf8")).toBe(WORK_THREAD_CLI_GUIDE_CONTENT);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

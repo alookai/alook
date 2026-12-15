@@ -88,6 +88,7 @@ function buildApp() {
     .use("/community/*", communityResponseMiddleware)
     .get("/community/human-only", requireHumanAuth(), (c) => c.json(c.get("humanAuth")!, 200))
     .get("/community/dual", requireCommunityActor(), (c) => c.json(c.get("actor")!, 200))
+    .post("/community/dual", requireCommunityActor(), (c) => c.json(c.get("actor")!, 200))
     .get(
       "/community/dual-inactive",
       requireCommunityActor({ allowInactiveBot: true }),
@@ -407,12 +408,13 @@ describe("Hono community auth middleware", () => {
     })
   })
 
-  it("fails closed on Bearer cmk_ even with a valid session cookie unless allowWorkThreadMachine is enabled", async () => {
+  it("fails closed on Bearer cmk_ for writes and human-only routes even with a valid session cookie, while admitting GET on requireCommunityActor", async () => {
     const app = buildApp()
 
-    const invalidProbeWithCookie = await app.request(
+    const invalidWriteProbeWithCookie = await app.request(
       "https://alook.ai/api/community/dual",
       {
+        method: "POST",
         headers: {
           ...VALID_CONTRACT,
           Authorization: "Bearer cmk_invalid_probe",
@@ -421,7 +423,7 @@ describe("Hono community auth middleware", () => {
       },
       testEnv,
     )
-    expect(invalidProbeWithCookie.status).toBe(403)
+    expect(invalidWriteProbeWithCookie.status).toBe(403)
     expect(mockGetSessionWithUserByToken).not.toHaveBeenCalled()
     expect(mockFindActiveCredentialByBearer).not.toHaveBeenCalled()
 
@@ -439,7 +441,20 @@ describe("Hono community auth middleware", () => {
     expect(humanOnlyWithCmkAndCookie.status).toBe(403)
     expect(mockGetSessionWithUserByToken).not.toHaveBeenCalled()
 
-    const validCmkOnDefaultRoute = await app.request(
+    const validCmkOnDefaultWrite = await app.request(
+      "https://alook.ai/api/community/dual",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer cmk_valid",
+          [WORK_THREAD_HEADER]: "wt_1",
+        },
+      },
+      testEnv,
+    )
+    expect(validCmkOnDefaultWrite.status).toBe(403)
+
+    const validCmkOnDefaultGet = await app.request(
       "https://alook.ai/api/community/dual",
       {
         headers: {
@@ -449,7 +464,12 @@ describe("Hono community auth middleware", () => {
       },
       testEnv,
     )
-    expect(validCmkOnDefaultRoute.status).toBe(403)
+    expect(validCmkOnDefaultGet.status).toBe(200)
+    expect(await validCmkOnDefaultGet.json()).toMatchObject({
+      kind: "work_thread_machine",
+      userId: "owner_1",
+      workThreadId: "wt_1",
+    })
   })
 
   it("admits valid Bearer cmk_ on allowWorkThreadMachine routes and enforces scope, headers, contract, and D1 503", async () => {

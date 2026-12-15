@@ -28,7 +28,15 @@ export function useBots(options?: { refetchInterval?: number | false; enabled?: 
   const profiles = useCanonicalProfilesByUserId(query.data?.bots.map((bot) => bot.id) ?? [])
   const bots = useMemo(() => (query.data?.bots ?? []).map((bot) => {
     const profile = readCommunityProfile(profiles.get(bot.id), bot.id)
-    return { ...bot, name: profile.name, description: profile.aboutMe, image: profile.avatar, avatarVersion: profile.avatarVersion, presence: profiles.get(bot.id)?.presence }
+    return {
+      ...bot,
+      name: profile.name,
+      ...(profile.discriminator ? { discriminator: profile.discriminator } : {}),
+      description: profile.aboutMe,
+      image: profile.avatar,
+      avatarVersion: profile.avatarVersion,
+      presence: profiles.get(bot.id)?.presence,
+    }
   }), [profiles, query.data])
   const missingProfiles = query.data?.bots.some(bot => !profiles.get(bot.id)?.name) === true
   return { ...query, bots, profilesPending: missingProfiles }

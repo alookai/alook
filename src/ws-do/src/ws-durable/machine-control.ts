@@ -37,7 +37,7 @@ import { clearAllPendingRestarts } from "./machine-restart"
 
 const BOT_WAKE_TYPING_TTL_MS = 30_000
 
-async function broadcastWakeTyping(context: WsDurableContext, commands: readonly unknown[]): Promise<void> {
+export async function broadcastWakeTyping(context: WsDurableContext, commands: readonly unknown[]): Promise<void> {
   const dedup = new Map<string, { agentId: string; channelId: string; name?: string; discriminator?: string }>()
   for (const raw of commands) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue

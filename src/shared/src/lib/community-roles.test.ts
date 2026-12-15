@@ -52,7 +52,7 @@ describe("CHANNEL_TRAITS (B0 trait model)", () => {
       thread: { addressing: "by-root-seq", visibility: "inherit-parent", reach: "participant-set", creation: "get-or-create", messageProperties: ["emoji", "mark"] },
       dm: { addressing: "by-peer-identity", visibility: "dm-participant", reach: "dm-pair", creation: "get-or-create", messageProperties: ["emoji", "mark"] },
       group_dm: { addressing: "by-group-id", visibility: "group-member", reach: "group-roster", creation: "reject-on-collision", messageProperties: ["emoji", "mark"] },
-      work_thread: { addressing: "unaddressable", visibility: "owner-only", reach: "owner-only", creation: "reject-on-collision", messageProperties: [] },
+      work_thread: { addressing: "by-work-id", visibility: "group-member", reach: "group-roster", creation: "reject-on-collision", messageProperties: ["emoji", "mark"] },
     })
   })
 

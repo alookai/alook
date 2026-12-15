@@ -18,6 +18,7 @@ import {
   type WorkPendingInput,
   type WorkSessionPhase,
   type WorkSessionUsage,
+  type WorkTurnSender,
   type WorkTurnTerminalStatus,
 } from "@alook/shared/community-cli-contract";
 import type { CredentialBroker } from "../credentials/index.js";
@@ -97,10 +98,23 @@ export const validSessionId = (raw: string | null | undefined): string | null =>
   return t && t.length <= 256 ? t : null;
 };
 
-export function formatWorkPrompt(prompt: string, attachments?: readonly WorkAttachmentRef[]): string {
-  if (!attachments?.length) return prompt;
-  const block = `[Attached files]\n${attachments.map((a) => `- id=${a.id} filename=${JSON.stringify(a.filename)} (${a.contentType}, ${a.size} bytes) — download: \`$ALOOK_CLI message attachment download --id ${a.id} --out <path>\``).join("\n")}`;
-  return prompt.trim() ? `${prompt}\n\n${block}` : block;
+export function formatWorkPrompt(
+  prompt: string,
+  attachments?: readonly WorkAttachmentRef[],
+  sender?: WorkTurnSender,
+): string {
+  let body = prompt;
+  if (attachments?.length) {
+    const block = `[Attached files]\n${attachments.map((a) => `- id=${a.id} filename=${JSON.stringify(a.filename)} (${a.contentType}, ${a.size} bytes) — download: \`$ALOOK_CLI message attachment download --id ${a.id} --out <path>\``).join("\n")}`;
+    body = prompt.trim() ? `${prompt}\n\n${block}` : block;
+  }
+  if (!sender) return body;
+  const cleaned = sender.handle.replace(/[\r\n]+/g, " ").trim();
+  const handle = cleaned ? (cleaned.startsWith("@") ? cleaned : `@${cleaned}`) : "";
+  const prefix = sender.role === "owner"
+    ? `[Owner${handle ? ` ${handle}` : ""}]`
+    : `[Bot${handle ? ` ${handle}` : ""} — NOT the owner]`;
+  return body ? `${prefix}\n${body}` : prefix;
 }
 
 export function createWorkDriverHost(channelId: string, cli?: WorkThreadCliCredential): AgentDriverHost {
