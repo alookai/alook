@@ -932,9 +932,9 @@ export async function handleWorkUplinkFrame(
         })
         await broadcastWorkThreadUpdated(context, identity.userId, popped.thread, { sessionPhase: "running" })
         const ownerProfile = popped.message.authorProfile?.resourceProfile
-        const queuedOwnerHandle = ownerProfile?.name && ownerProfile?.discriminator
-          ? `${ownerProfile.name}#${ownerProfile.discriminator}`
-          : undefined
+        const ownerName = ownerProfile?.name?.trim()
+        const ownerDisc = ownerProfile?.discriminator?.trim()
+        const queuedOwnerHandle = ownerName && ownerDisc ? `${ownerName}#${ownerDisc}` : undefined
         try {
           if (ws.readyState !== WebSocket.OPEN) {
             throw new Error("WebSocket is not open")
@@ -950,8 +950,9 @@ export async function handleWorkUplinkFrame(
             externalSessionId: popped.thread.externalSessionId,
             prompt: popped.prompt.content,
             ...(popped.prompt.attachments?.length ? { attachments: popped.prompt.attachments } : {}),
-            ...(queuedOwnerHandle ? { ownerHandle: queuedOwnerHandle } : {}),
-            sender: { role: "owner", handle: queuedOwnerHandle ?? "" },
+            ...(queuedOwnerHandle
+              ? { ownerHandle: queuedOwnerHandle, sender: { role: "owner", handle: queuedOwnerHandle } }
+              : {}),
           }))
         } catch (err) {
           if (state) rollbackTrackedWorkTurn(state, popped.thread.channelId, nextTurnId)

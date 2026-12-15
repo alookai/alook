@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { WorkHostCommandSchema } from "@alook/shared"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {
   broadcastAssistantWorkMessage,
@@ -2831,6 +2832,50 @@ describe("machine-work DO streaming and lifecycle", () => {
       ownerHandle: "Gus#1813",
       sender: { role: "owner", handle: "Gus#1813" },
     })
+    expect(WorkHostCommandSchema.safeParse(queuedSend).success).toBe(true)
+
+    // 1b. Queued follow-up with missing/blank owner profile omits ownerHandle & sender and still passes WorkHostCommandSchema
+    sentFrames.length = 0
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      wasWaitingInput: false,
+      thread: baseThread,
+      message: {
+        id: "msg-no-prof-a1",
+        seq: 3,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:02.000Z",
+        content: "Done",
+        authorProfile: ownerProfile,
+      },
+    })
+    mocks.popAndStartQueuedWorkTurn.mockResolvedValueOnce({
+      thread: { ...baseThread, status: "running", activeTurnId: "turn-next-2", queuedPrompts: [] },
+      prompt: { id: "qp-2", content: "follow up without profile", createdAt: "2026-01-01T00:00:02.000Z" },
+      message: {
+        id: "msg-queued-u3",
+        seq: 4,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:02.000Z",
+        content: "follow up without profile",
+        authorProfile: {
+          resourceProfile: { id: "owner-1", name: "   ", discriminator: "1813", avatar: null, avatarVersion: 0 },
+        },
+      },
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-q-1",
+      turnId: "turn-no-prof-1",
+      status: "completed",
+      finalText: "Done",
+      blocks: [{ kind: "text", text: "Done" }],
+    }, identity, ws)
+    const blankProfileSend = sentFrames.map((s) => JSON.parse(s) as Record<string, unknown>).find((f) => f.type === "work:send")
+    expect(blankProfileSend).toBeDefined()
+    expect(blankProfileSend?.ownerHandle).toBeUndefined()
+    expect(blankProfileSend?.sender).toBeUndefined()
+    expect(WorkHostCommandSchema.safeParse(blankProfileSend).success).toBe(true)
 
     // 2. Closed socket: broadcastWakeTyping must NOT emit typing when attempted === 0
     mocks.notify.mockClear()

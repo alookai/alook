@@ -53,6 +53,7 @@ function createSilentWorkTurnExitTracker() {
       }
     },
     getSnapshot: () => exiting,
+    getPendingExit: () => lastShown,
     sync(input: SilentWorkTurnExitInput) {
       if (input.showActive) {
         clearTimer()
@@ -118,13 +119,13 @@ export function useSilentWorkTurnExit(
 
   useEffect(() => () => tracker.dispose(), [tracker])
 
+  const activeExiting = input.showActive ? null : (exiting ?? tracker.getPendingExit())
   if (
-    input.showActive
-    || !exiting
-    || exiting.channelId !== input.channelId
-    || input.persistedTurnIds?.has(exiting.turnId)
+    !activeExiting
+    || activeExiting.channelId !== input.channelId
+    || input.persistedTurnIds?.has(activeExiting.turnId)
   ) {
     return null
   }
-  return exiting
+  return activeExiting
 }

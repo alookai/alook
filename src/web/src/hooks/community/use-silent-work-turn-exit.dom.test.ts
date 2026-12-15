@@ -13,11 +13,15 @@ describe("useSilentWorkTurnExit", () => {
     vi.useFakeTimers()
     try {
       let renders = 0
+      const observedDuringExit: Array<string | null> = []
+      let captureExitFrames = false
       const persisted = new Set<string>()
       const { result, rerender } = renderHook(
         (props: Parameters<typeof useSilentWorkTurnExit>[0]) => {
           renders += 1
-          return useSilentWorkTurnExit(props)
+          const snap = useSilentWorkTurnExit(props)
+          if (captureExitFrames) observedDuringExit.push(snap?.turnId ?? null)
+          return snap
         },
         {
           initialProps: {
@@ -48,7 +52,9 @@ describe("useSilentWorkTurnExit", () => {
       expect(result.current).toBeNull()
       expect(renders).toBe(baselineRenders + 1)
 
-      // Silent completion holds the snapshot for the 230ms exit transition.
+      // Silent completion holds the snapshot from the very first render frame
+      // (zero null unmount gap before useEffect commits) for the 230ms exit transition.
+      captureExitFrames = true
       rerender({
         channelId: "wt_1",
         showActive: false,
@@ -58,6 +64,9 @@ describe("useSilentWorkTurnExit", () => {
         skipSnapshot: false,
         persistedTurnIds: persisted,
       })
+      captureExitFrames = false
+      expect(observedDuringExit.length).toBeGreaterThanOrEqual(1)
+      expect(observedDuringExit.every((id) => id === "turn_1")).toBe(true)
       expect(result.current).toMatchObject({
         channelId: "wt_1",
         turnId: "turn_1",
