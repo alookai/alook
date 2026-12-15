@@ -13,7 +13,7 @@
     { "tag": "v1", "new_sqlite_classes": ["ArtifactObject", "SiteHubObject"] },
     { "tag": "v2", "deleted_classes": ["ArtifactObject", "SiteHubObject"] }
   ],
-  "services": [{ "binding": "ALOOK_WEB", "service": "alook-web" }],
+  "services": [{ "binding": "ALOOK_WEB", "service": "alook-api" }],
   "routes": [
     { "pattern": "page.alook.ai", "custom_domain": true },
     { "pattern": "*.alook.page/*", "zone_name": "alook.page" }

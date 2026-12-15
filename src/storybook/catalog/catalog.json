@@ -7,7 +7,7 @@
     "src/web/blog/src/app"
   ],
   "summary": {
-    "server-output": 7,
+    "server-output": 6,
     "composition": 419,
     "environment": 19,
     "direct": 194,
@@ -1408,16 +1408,6 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/app/og/route.tsx",
-      "application": "Web",
-      "candidates": [
-        "GET"
-      ],
-      "kind": "server-output",
-      "examples": [],
-      "reason": "Next ImageResponse/metadata renderer produces an HTTP image response, not a React DOM component. Its server/SEO response contract is outside this local component renderer; this exclusion is distinct from a rendered UI or a pure provider."
     },
     {
       "source": "src/web/src/app/onboarding-preview/page.tsx",

@@ -1,11 +1,10 @@
 // Independent iframe and origin policy for static HTML Alook Pages.
 // Kept strictly separate from `html-preview-policy.ts` so HTML attachment
 // sandboxing rules are never relaxed.
-export const OPEN_ARTIFACT_SANDBOX =
-  "allow-scripts allow-same-origin allow-forms allow-downloads allow-popups"
-
-export const OPEN_ARTIFACT_FRAME_ALLOW =
-  "clipboard-read; clipboard-write; fullscreen"
+export {
+  OPEN_ARTIFACT_FRAME_ALLOW,
+  OPEN_ARTIFACT_SANDBOX,
+} from "@alook/shared/public-share-constants"
 
 export type OpenArtifactThemeScheme = "light" | "dark"
 

@@ -2129,7 +2129,7 @@ describe("alook-api Wrangler route contract", () => {
     return entries
   }
 
-  it("binds alook.ai/api/* in production and staging.alook.ai/api/* on env.staging while keeping crons empty", () => {
+  it("binds migrated API, public-share, native-auth, and preview routes in production and staging while keeping crons empty", () => {
     const apiModule = directWorkerModules.find((module) => module.name === "api")
     expect(apiModule).toBeDefined()
     const wranglerConfig = apiModule!.wranglerConfig
@@ -2144,6 +2144,10 @@ describe("alook-api Wrangler route contract", () => {
 
     expect(readTomlTableEntries(prod, "[[routes]]")).toEqual([
       { pattern: '"alook.ai/api/*"', zone_name: '"alook.ai"' },
+      { pattern: '"alook.ai/p/*"', zone_name: '"alook.ai"' },
+      { pattern: '"alook.ai/auth/native/*"', zone_name: '"alook.ai"' },
+      { pattern: '"alook.ai/c/preview/*"', zone_name: '"alook.ai"' },
+      { pattern: '"alook.page/*"', zone_name: '"alook.page"' },
     ])
     expect(prod).not.toMatch(/^[ \t]*routes[ \t]*=/m)
     expect(readTomlTableEntries(prod, "[triggers]")).toEqual([
@@ -2159,6 +2163,9 @@ describe("alook-api Wrangler route contract", () => {
     ])
     expect(readTomlTableEntries(staging, "[[env.staging.routes]]")).toEqual([
       { pattern: '"staging.alook.ai/api/*"', zone_name: '"alook.ai"' },
+      { pattern: '"staging.alook.ai/p/*"', zone_name: '"alook.ai"' },
+      { pattern: '"staging.alook.ai/auth/native/*"', zone_name: '"alook.ai"' },
+      { pattern: '"staging.alook.ai/c/preview/*"', zone_name: '"alook.ai"' },
     ])
     expect(readTomlTableEntries(staging, "[env.staging.triggers]")).toEqual([
       { crons: "[]" },

@@ -26,9 +26,25 @@ export const ZONE_BACKENDS = resolveZoneBackends(0)
 
 export const BLOG_ROUTE_PREFIXES = Object.freeze(["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"])
 export const API_ROUTE_PREFIX = "/api"
+export const API_SUBPATH_PREFIXES = Object.freeze(["/p/", "/auth/native/", "/c/preview/"])
+export const PUBLIC_SHARE_HOSTS = Object.freeze(["alook.page", "alook.page.localhost"])
+
+function requestHostname(request) {
+  const rawHost = request?.headers?.host
+  if (typeof rawHost !== "string" || !rawHost.trim()) return ""
+  try {
+    return new URL(`http://${rawHost.trim()}`).hostname.toLowerCase()
+  } catch {
+    return ""
+  }
+}
 
 export function selectZone(pathname) {
-  if (pathname === API_ROUTE_PREFIX || pathname.startsWith(`${API_ROUTE_PREFIX}/`)) {
+  if (
+    pathname === API_ROUTE_PREFIX
+    || pathname.startsWith(`${API_ROUTE_PREFIX}/`)
+    || API_SUBPATH_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+  ) {
     return "api"
   }
 
@@ -38,6 +54,9 @@ export function selectZone(pathname) {
 }
 
 export function selectZoneForRequest(request) {
+  if (PUBLIC_SHARE_HOSTS.includes(requestHostname(request))) {
+    return "api"
+  }
   const pathname = new URL(request.url ?? "/", "http://dev.alook.local").pathname
   return selectZone(pathname)
 }

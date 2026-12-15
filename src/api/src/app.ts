@@ -3,6 +3,7 @@ import { communityResponseMiddleware } from "./middleware/community-contract"
 import { apiErrorHandler, requestIdMiddleware } from "./middleware/error-handler"
 import { privateMediaCacheMiddleware } from "./middleware/private-media-cache"
 import { attachmentsRoutes } from "./routes/attachments"
+import { attachmentPreviewRoutes } from "./routes/attachment-preview"
 import { authRoutes } from "./routes/auth"
 import { automationRoutes } from "./routes/automation"
 import { billingRoutes } from "./routes/billing"
@@ -14,6 +15,7 @@ import { healthRoutes } from "./routes/health"
 import { internalRoutes } from "./routes/internal"
 import { invitesRoutes } from "./routes/invites"
 import { machinesRoutes } from "./routes/machines"
+import { nativeOauthWebRoutes } from "./routes/native-oauth-web"
 import { runtimesRoutes } from "./routes/runtimes"
 import { newsletterRoutes, pricingRoutes, privacyRoutes } from "./routes/marketing"
 import { messagesRoutes } from "./routes/messages"
@@ -27,6 +29,7 @@ import {
 import { notificationsDevicesRoutes } from "./routes/notifications-devices"
 import { pagesRoutes } from "./routes/pages"
 import { publicPagesRoutes } from "./routes/public-pages"
+import { publicShareRoutes } from "./routes/public-share"
 import {
   daemonLatestVersionRoutes,
   desktopUpdateRoutes,
@@ -41,10 +44,7 @@ import { workRoutes } from "./routes/work"
 import { wsTokenRoutes } from "./routes/ws-token"
 import type { AppEnv } from "./types"
 
-const app = new Hono<AppEnv>()
-  .basePath("/api")
-  .onError(apiErrorHandler)
-  .use("*", requestIdMiddleware)
+const apiApp = new Hono<AppEnv>()
   .use("/community/*", privateMediaCacheMiddleware)
   .use("/community/*", communityResponseMiddleware)
   .route("/health", healthRoutes)
@@ -82,6 +82,14 @@ const app = new Hono<AppEnv>()
   .route("/privacy", privacyRoutes)
   .route("/internal", internalRoutes)
   .route("/work", workRoutes)
+
+const app = new Hono<AppEnv>()
+  .onError(apiErrorHandler)
+  .use("*", requestIdMiddleware)
+  .route("/api", apiApp)
+  .route("/p", publicShareRoutes)
+  .route("/auth/native", nativeOauthWebRoutes)
+  .route("/c/preview", attachmentPreviewRoutes)
 
 export type AppType = typeof app
 export { app }

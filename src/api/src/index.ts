@@ -1,10 +1,89 @@
+import { ALOOK_PUBLIC_LOGO_SVG } from "@alook/shared/public-share-constants"
 import { app } from "./app"
 import type { ApiEnv } from "./types"
 
-const PUBLIC_SHARE_HOST = "alook.page"
+const PUBLIC_SHARE_HOSTS = new Set(["alook.page", "alook.page.localhost"])
+const PUBLIC_SHARE_ROOT_TOKEN_PATH = /^\/([A-Za-z0-9_-]{43})$/
+const PUBLIC_SHARE_PREFIX_TOKEN_PATH = /^\/p\/([A-Za-z0-9_-]{43})$/
 const PUBLIC_SHARE_API_PREFIX = "/api/public/pages/"
+const MAIN_SITE_ORIGIN = "https://alook.ai/"
 const WS_TOKEN_PATH = "/api/ws/token"
 const DAEMON_LATEST_VERSION_PATH = "/api/daemon/latest-version"
+
+function isLocalHostname(hostname: string): boolean {
+  return hostname === "localhost" || hostname.endsWith(".localhost") || hostname.startsWith("127.")
+}
+
+async function handlePublicShareHost(
+  request: Request,
+  url: URL,
+  env: ApiEnv,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  if (request.headers.get("x-forwarded-proto") === "http" && !isLocalHostname(url.hostname.toLowerCase())) {
+    const httpsUrl = new URL(url.toString())
+    httpsUrl.protocol = "https:"
+    return new Response(null, { status: 301, headers: { Location: httpsUrl.toString() } })
+  }
+
+  const { pathname } = url
+  const isReadMethod = request.method === "GET" || request.method === "HEAD"
+
+  if (pathname === "/robots.txt" && isReadMethod) {
+    return new Response(request.method === "HEAD" ? null : "User-agent: *\nDisallow: /\n", {
+      status: 200,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "public, max-age=3600",
+      },
+    })
+  }
+  if (pathname === "/alook.svg" && isReadMethod) {
+    return new Response(request.method === "HEAD" ? null : ALOOK_PUBLIC_LOGO_SVG, {
+      status: 200,
+      headers: {
+        "Content-Type": "image/svg+xml; charset=utf-8",
+        "Cache-Control": "public, max-age=86400",
+      },
+    })
+  }
+  if (pathname === "/favicon.ico" && isReadMethod) {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Cache-Control": "public, max-age=86400",
+      },
+    })
+  }
+  if (pathname.startsWith(PUBLIC_SHARE_API_PREFIX)) {
+    return await app.fetch(request, env, ctx)
+  }
+  if (pathname.startsWith("/api/")) {
+    return Response.json(
+      { error: "Not found" },
+      {
+        status: 404,
+        headers: { "Cache-Control": "no-store" },
+      },
+    )
+  }
+
+  const rootToken = PUBLIC_SHARE_ROOT_TOKEN_PATH.exec(pathname)
+  if (rootToken) {
+    const rewrittenUrl = new URL(url.toString())
+    rewrittenUrl.pathname = `/p/${rootToken[1]}`
+    const rewritten = new Request(rewrittenUrl.toString(), request)
+    return await app.fetch(rewritten, env, ctx)
+  }
+  if (PUBLIC_SHARE_PREFIX_TOKEN_PATH.test(pathname)) {
+    return await app.fetch(request, env, ctx)
+  }
+
+  return new Response(null, {
+    status: 302,
+    headers: { Location: MAIN_SITE_ORIGIN },
+  })
+}
 
 function isUpstreamDisconnectError(err: unknown): boolean {
   const seen = new Set<unknown>()
@@ -75,11 +154,8 @@ const worker: ExportedHandler<ApiEnv> = {
     sanitized.headers.delete("X-Alook-Internal")
 
     const url = new URL(sanitized.url)
-    if (url.hostname === PUBLIC_SHARE_HOST && !url.pathname.startsWith(PUBLIC_SHARE_API_PREFIX)) {
-      return new Response("Not Found", {
-        status: 404,
-        headers: { "Cache-Control": "no-store" },
-      })
+    if (PUBLIC_SHARE_HOSTS.has(url.hostname.toLowerCase())) {
+      return await handlePublicShareHost(sanitized, url, env, ctx)
     }
 
     if (isLegacyDaemonPath(url.pathname)) {

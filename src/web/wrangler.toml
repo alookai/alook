@@ -120,7 +120,7 @@ BLOG_DISCOVERY_REQUIRED = "true"
 ALOOK_PUBLIC_SHARE_ORIGIN = "https://alook.page"
 
 [triggers]
-crons = ["17 * * * *"]
+crons = []
 
 [env.staging]
 name = "alook-web-staging"

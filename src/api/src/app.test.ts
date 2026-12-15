@@ -70,6 +70,112 @@ describe("alook-api Hono app and worker entry", () => {
     expect(wsFetch).not.toHaveBeenCalled()
   })
 
+  it("handles alook.page host routing with Disallow-all robots.txt, SVG/favicon assets, root token rewrite, HTTPS 301, and 302 fallback", async () => {
+    const validToken = "T".repeat(43)
+    const seenUrls: string[] = []
+    const appFetchSpy = vi.spyOn(app, "fetch").mockImplementation(async (request) => {
+      seenUrls.push(request.url)
+      return new Response("dispatched", { status: 200 })
+    })
+
+    try {
+      const robots = await worker.fetch!(
+        new Request("https://alook.page/robots.txt") as WorkerRequest,
+        {} as ApiEnv,
+        {} as ExecutionContext,
+      )
+      expect(robots.status).toBe(200)
+      expect(robots.headers.get("content-type")).toBe("text/plain; charset=utf-8")
+      expect(robots.headers.get("cache-control")).toBe("public, max-age=3600")
+      expect(await robots.text()).toBe("User-agent: *\nDisallow: /\n")
+
+      const robotsHead = await worker.fetch!(
+        new Request("https://alook.page/robots.txt", { method: "HEAD" }) as WorkerRequest,
+        {} as ApiEnv,
+        {} as ExecutionContext,
+      )
+      expect(robotsHead.status).toBe(200)
+      expect(await robotsHead.text()).toBe("")
+
+      const logo = await worker.fetch!(
+        new Request("https://alook.page/alook.svg") as WorkerRequest,
+        {} as ApiEnv,
+        {} as ExecutionContext,
+      )
+      expect(logo.status).toBe(200)
+      expect(logo.headers.get("content-type")).toBe("image/svg+xml; charset=utf-8")
+      expect(await logo.text()).toContain("<svg ")
+
+      const favicon = await worker.fetch!(
+        new Request("https://alook.page/favicon.ico") as WorkerRequest,
+        {} as ApiEnv,
+        {} as ExecutionContext,
+      )
+      expect(favicon.status).toBe(204)
+
+      const httpUpgrade = await worker.fetch!(
+        new Request(`http://alook.page/${validToken}`, {
+          headers: { "x-forwarded-proto": "http" },
+        }) as WorkerRequest,
+        {} as ApiEnv,
+        {} as ExecutionContext,
+      )
+      expect(httpUpgrade.status).toBe(301)
+      expect(httpUpgrade.headers.get("location")).toBe(`https://alook.page/${validToken}`)
+
+      const localHttp = await worker.fetch!(
+        new Request(`http://alook.page.localhost/${validToken}`, {
+          headers: { "x-forwarded-proto": "http" },
+        }) as WorkerRequest,
+        {} as ApiEnv,
+        {} as ExecutionContext,
+      )
+      expect(localHttp.status).toBe(200)
+
+      const rootToken = await worker.fetch!(
+        new Request(`https://alook.page/${validToken}`) as WorkerRequest,
+        {} as ApiEnv,
+        {} as ExecutionContext,
+      )
+      expect(rootToken.status).toBe(200)
+
+      const prefixToken = await worker.fetch!(
+        new Request(`https://alook.page/p/${validToken}`) as WorkerRequest,
+        {} as ApiEnv,
+        {} as ExecutionContext,
+      )
+      expect(prefixToken.status).toBe(200)
+
+      const publicViewerApi = await worker.fetch!(
+        new Request(`https://alook.page/api/public/pages/${validToken}/viewer-token`, {
+          method: "POST",
+        }) as WorkerRequest,
+        {} as ApiEnv,
+        {} as ExecutionContext,
+      )
+      expect(publicViewerApi.status).toBe(200)
+
+      expect(seenUrls).toEqual([
+        `http://alook.page.localhost/p/${validToken}`,
+        `https://alook.page/p/${validToken}`,
+        `https://alook.page/p/${validToken}`,
+        `https://alook.page/api/public/pages/${validToken}/viewer-token`,
+      ])
+
+      for (const path of ["/", "/sign-in", "/c/demo", "/short", "/p/short"]) {
+        const redirect = await worker.fetch!(
+          new Request(`https://alook.page${path}`) as WorkerRequest,
+          {} as ApiEnv,
+          {} as ExecutionContext,
+        )
+        expect(redirect.status).toBe(302)
+        expect(redirect.headers.get("location")).toBe("https://alook.ai/")
+      }
+    } finally {
+      appFetchSpy.mockRestore()
+    }
+  })
+
   it("short-circuits retired legacy /api/daemon/* paths with zero-I/O 404 while excluding /api/daemon/latest-version", async () => {
     const throwingEnv = new Proxy({} as ApiEnv, {
       get(_target, prop) {
