@@ -1,4 +1,4 @@
-import { useEffect } from "react"
+import { useEffect, useInsertionEffect } from "react"
 import { renderToString } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render } from "@/test/react-dom-harness"
@@ -225,5 +225,84 @@ describe("useCommunityApplicationLocation", () => {
     )
     expect(observedParams.at(-1)).toBe(paramsAfterSyncCommit)
     expect(effectRuns).toHaveBeenCalledTimes(2)
+  })
+
+  it("reconciles after a 2-phase external Next.js router.replace commit without double-committing when already synced", () => {
+    mocks.pathname = "/c/me"
+    mocks.search = ""
+    window.history.replaceState(null, "", "/c/me")
+
+    const observed: Array<{ href: string; onlyHref: string; onlyPathname: string }> = []
+    const effectRuns = vi.fn()
+
+    function NextHistoryUpdater({ url }: { url: string | null }) {
+      useInsertionEffect(() => {
+        if (url) window.history.replaceState(null, "", url)
+      }, [url])
+      return null
+    }
+
+    function Probe() {
+      const location = useCommunityApplicationLocation()
+      const onlyHref = useCommunityApplicationHref()
+      const onlyPathname = useCommunityApplicationPathname()
+      observed.push({ href: location.href, onlyHref, onlyPathname })
+      useEffect(() => {
+        effectRuns(location.href, onlyPathname)
+      }, [location.href, onlyPathname])
+      return null
+    }
+
+    const view = render(
+      <CommunityApplicationNavigation value={true}>
+        <NextHistoryUpdater url={null} />
+        <Probe />
+      </CommunityApplicationNavigation>,
+    )
+    expect(observed.at(-1)).toEqual({
+      href: "/c/me",
+      onlyHref: "/c/me",
+      onlyPathname: "/c/me",
+    })
+    expect(effectRuns).toHaveBeenCalledTimes(1)
+
+    mocks.pathname = "/c/me/machines"
+    mocks.search = "tab=pair"
+    act(() => {
+      view.rerender(
+        <CommunityApplicationNavigation value={true}>
+          <NextHistoryUpdater url="/c/me/machines?tab=pair" />
+          <Probe />
+        </CommunityApplicationNavigation>,
+      )
+    })
+
+    expect(window.location.pathname + window.location.search).toBe("/c/me/machines?tab=pair")
+    expect(observed.at(-1)).toEqual({
+      href: "/c/me/machines?tab=pair",
+      onlyHref: "/c/me/machines?tab=pair",
+      onlyPathname: "/c/me/machines",
+    })
+    expect(effectRuns).toHaveBeenCalledTimes(2)
+    expect(effectRuns).toHaveBeenLastCalledWith("/c/me/machines?tab=pair", "/c/me/machines")
+
+    act(() => {
+      commitCommunityApplicationHistory("push", "/c/me/dm-88")
+    })
+    expect(effectRuns).toHaveBeenCalledTimes(3)
+    expect(effectRuns).toHaveBeenLastCalledWith("/c/me/dm-88", "/c/me/dm-88")
+
+    mocks.pathname = "/c/me/dm-88"
+    mocks.search = ""
+    act(() => {
+      view.rerender(
+        <CommunityApplicationNavigation value={true}>
+          <NextHistoryUpdater url={null} />
+          <Probe />
+        </CommunityApplicationNavigation>,
+      )
+    })
+    expect(effectRuns).toHaveBeenCalledTimes(3)
+    view.unmount()
   })
 })
