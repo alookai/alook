@@ -140,7 +140,6 @@ vi.mock("./shell-overlays-bundle", async () => {
   const mod = await import("../social/profile-card")
   return {
     ProfileCard: mod.ProfileCard,
-    ProfileRunningBotsCard: mod.ProfileRunningBotsCard,
   }
 })
 beforeAll(async () => {
@@ -368,7 +367,6 @@ describe("ShellFrame subscription isolation and rail/profile efficiency", () => 
                   profileMessage: vi.fn(),
                   updateOwnStatus: vi.fn(),
                   openOwnerProfile: vi.fn(),
-                  openBotAudit: vi.fn(),
                   openUserSettings: vi.fn(),
                   openProfile: vi.fn(),
                   previewImage: vi.fn(),

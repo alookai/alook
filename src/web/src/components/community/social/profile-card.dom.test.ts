@@ -40,14 +40,6 @@ vi.mock("@/hooks/community/use-community-ws", () => ({
   communityWsInterruptAgent: mocks.interruptAgent,
 }))
 
-vi.mock("@/hooks/community/use-running-owned-bots", () => ({
-  useRunningOwnedBots: () => ({
-    runningBots: [{ id: "working-bot" }],
-    initialLoading: false,
-    unavailable: false,
-  }),
-}))
-
 vi.mock("./bot-mark-sticker", () => ({
   BotMarkSticker: ({
     botId,
@@ -76,14 +68,6 @@ vi.mock("./bot-mark-sticker", () => ({
         : null,
     )
   },
-}))
-
-vi.mock("./profile-running-bots-card", () => ({
-  ProfileRunningBotsCard: () => createElement(
-    "section",
-    { "data-testid": "community-profile-running-bots-card" },
-    "Running bots",
-  ),
 }))
 
 afterEach(() => {
@@ -267,14 +251,6 @@ describe("ProfileCard contextual metadata", () => {
     expect(view.queryByRole("textbox")).toBeNull()
     expect(view.queryByRole("button", { name: "Send message" })).toBeNull()
     expect(view.queryByRole("button", { name: "Open DM" })).toBeNull()
-  })
-
-  it("mounts the running-bots zone only for the signed-in user's profile", () => {
-    const self = renderProfile({}, undefined, true)
-    const peer = renderProfile()
-
-    expect(self).toContain('data-testid="community-profile-running-bots-card"')
-    expect(peer).not.toContain('data-testid="community-profile-running-bots-card"')
   })
 
   it("omits the badge when no context label exists", () => {

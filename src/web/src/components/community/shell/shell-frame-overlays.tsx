@@ -94,7 +94,6 @@ export function ShellFrameOverlays({
             isSelf={!!profile.data.userId && profile.data.userId === currentUser.id}
             onUpdateStatus={controller.updateOwnStatus}
             onOpenOwnerProfile={controller.openOwnerProfile}
-            onOpenBotAudit={controller.openBotAudit}
           />
         )}
         {nextPreview && <ImageLightbox image={controller.preview} onClose={controller.closePreview} />}

@@ -507,11 +507,6 @@ describe("useShellProfileController", () => {
       y: 5,
       data: { userId: "owner" },
     })
-
-    act(() => hook.current.openBotAudit("remote"))
-    expect(hook.cancelPendingNavigation).toHaveBeenCalledOnce()
-    expect(hook.pushed).toContain("/c/me/bots?audit=remote")
-    expect(hook.current.profile).toBeNull()
   })
 
   it("cancels the old navigation when a valid profile DM action starts", async () => {

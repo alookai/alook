@@ -22,7 +22,6 @@ import { DmHero } from "@/components/community/channels/dm/dm-hero"
 import { MessageList } from "@/components/community/messages/list/message-list"
 import { Composer } from "@/components/community/messages/composer/composer"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "@/components/community/messages/composer/conversation-footer-shell"
-import { ProfileRunningBotsCardView } from "@/components/community/social/profile-running-bots-card"
 import { ProfileCard } from "@/components/community/social/profile-card"
 import type { OpenProfile, Profile } from "@/components/community/social/profile-types"
 import { MemberList } from "@/components/community/members/member-list"
@@ -204,12 +203,6 @@ function InteractiveShell({
       setUnread((items) => ({ ...items, [id]: 0 }))
     }}
     onMarkChannelRead={async (id) => { setUnread((items) => ({ ...items, [id]: 0 })) }} onMarkAllRead={() => { setUnread({}); setPresentVersion((value) => value + 1) }} />
-  const runningBots = [...DEMO_PROFILES.values()].filter((person) => person.kind === "bot" && person.ownerUserId === "demo-gus").map((person) => ({ id: person.id, name: person.name!, image: person.avatar ?? null, activityEmoji: person.statusEmoji!, activityText: person.statusText! }))
-  const profileCompanion = <ProfileRunningBotsCardView runningBots={runningBots} onOpenBotAudit={(id) => {
-    const anchor = document.activeElement?.getBoundingClientRect()
-    setExtension("none")
-    setProfile({ id, x: anchor?.right ?? window.innerWidth / 2, y: anchor?.top ?? window.innerHeight / 2 })
-  }} />
   const selfProfile = <ProfileCard extension data={profileData("demo-gus")} x={0} y={0} bp={breakpoint} onClose={() => setExtension("none")} />
   const sidebar = homePage ? <DmSidebar dms={DEMO_DMS} activeDm={direct ? conversation : null} onPickDm={pickDm} onShowFriends={() => showHome("friends")} onShowBots={() => showHome("bots")} onShowMachines={() => showHome("machines")} friendsActive={homePage === "friends"} botsActive={homePage === "bots"} machinesActive={homePage === "machines"} />
     : <ChannelSidebarTreeOwner key={serverId} scopeKey={`landing:${serverId}`} categories={categories.map((group) => ({ ...group, channels: group.channels.map((item) => ({ ...item, active: item.id === conversation, unread: (unread[item.id] ?? 0) > 0 })) }))} serverName={server.name} activeChannel={conversation} setActiveChannel={pickConversation} isAdmin={false} currentUserId="demo-gus" />
@@ -251,7 +244,7 @@ function InteractiveShell({
     sidebar={sidebar} main={<div className="flex min-h-0 flex-1 flex-col bg-background">{homePage && homePage !== "dm" ? <WorkspaceHome page={homePage} onBack={() => setSurface("list")} onDm={messagePerson} onOpenProfile={openProfile} onMachines={() => showHome("machines")} /> : conversationView}</div>}
     userBar={<UserBar breakpoint={breakpoint} user={{ id: "demo-gus", name: "Gus", avatar: DEMO_PROFILES.get("demo-gus")!.avatar!, runningBotCount: 1 }} inbox={inbox} hasUnread={totalUnread > 0} unreadCount={totalUnread}
       inboxOpen={extension === "inbox"} onInboxOpenChange={(open) => setExtension(open ? "inbox" : "none")} onOpenProfile={() => setExtension((current) => current === "profile" ? "none" : "profile")} onEditProfile={() => setExtension("profile")}
-      extension={{ active: extension, inbox, profile: selfProfile, profileCompanion, update: null, updateBadgePhase: null, eligibleMachines: [], onOpenUpdate: () => {}, onRequestUpdate: () => {}, onDismiss: () => setExtension("none") }} />}
+      extension={{ active: extension, inbox, profile: selfProfile, update: null, updateBadgePhase: null, eligibleMachines: [], onOpenUpdate: () => {}, onRequestUpdate: () => {}, onDismiss: () => setExtension("none") }} />}
     overlays={<ThemeScopeProvider scope={activeServerThemeScope} mountPortalHost={Boolean(activeServerThemeScope)}>
       {!annotationRemoved && !homePage && conversation === "demo-general" && (
         <LandingShellBotAnnotation scrollRoot={scrollRoot} visible={!annotationDismissed} onExited={() => setAnnotationRemoved(true)} />

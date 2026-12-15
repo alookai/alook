@@ -23,41 +23,9 @@ vi.mock("@/components/ui/popover", () => ({
   ),
 }))
 
-vi.mock("@/components/community/social/profile-secondary-position", () => ({
-  useProfileSecondaryPosition: () => ({
-    popoverRef: { current: null },
-    cardRef: { current: null },
-    previewRef: { current: null },
-    position: { placement: "right", left: 328, top: 0, height: 260 },
-    ready: true,
-  }),
-}))
-
 import { UserBarPopover } from "./user-bar-popover"
 
 describe("UserBarPopover", () => {
-  it("keeps the complete profile as the anchor and docks its companion independently", () => {
-    const renderer = render(
-      <UserBarPopover
-        anchor={{ current: null }}
-        onDismiss={vi.fn()}
-        onEscape={vi.fn()}
-        companion={createElement("section", { "data-testid": "companion" }, "Running bots")}
-      >
-        <article data-testid="profile">Full profile</article>
-      </UserBarPopover>,
-    )
-
-    const profile = renderer.getByTestId("profile")
-    const dock = renderer.getByTestId(tid.userBarProfileSecondaryDock)
-    expect(profile.parentElement?.nextElementSibling).toBe(dock)
-    expect(dock).toHaveAttribute("data-placement", "right")
-    expect(dock).toHaveAttribute("data-measurement-ready", "true")
-    expect(dock.style.left).toBe("328px")
-    expect(dock.style.height).toBe("260px")
-    expect(renderer.getByTestId("companion")).toBeInTheDocument()
-  })
-
   it("pins the popover above the user bar and shifts inside safe bounds without flipping sideways", () => {
     positionerPropsSpy.mockClear()
     const anchor = { current: document.createElement("div") }

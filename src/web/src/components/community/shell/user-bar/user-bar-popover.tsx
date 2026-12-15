@@ -1,9 +1,8 @@
 "use client"
 
-import { useState, type ReactNode, type RefObject } from "react"
+import { useRef, useState, type ReactNode, type RefObject } from "react"
 import { Popover, PopoverPortal, PopoverPositioner, PopoverPopup } from "@/components/ui/popover"
 import { tid } from "@/lib/community/testids"
-import { useProfileSecondaryPosition } from "@/components/community/social/profile-secondary-position"
 import { useUserBarMorph } from "@/hooks/community/use-user-bar-morph"
 import {
   hasOpenInboxChildOverlay,
@@ -13,11 +12,10 @@ import {
 import { USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
 import inboxStyles from "../inbox/community-inbox-popover.module.css"
 
-export function UserBarPopover({ open = true, anchor, children, companion, inbox, modeKey, dismissNonce = 0, onDismiss, onEscape, dismissSuspended = false }: {
+export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, dismissNonce = 0, onDismiss, onEscape, dismissSuspended = false }: {
   open?: boolean
   anchor: RefObject<HTMLElement | null>
   children: ReactNode
-  companion?: ReactNode
   inbox?: boolean
   modeKey?: string
   dismissNonce?: number
@@ -29,17 +27,15 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
   const effectiveDismissNonce = dismissNonce + localDismissNonce
   const [retained, setRetained] = useState<{
     children: ReactNode
-    companion?: ReactNode
     inbox?: boolean
     modeKey?: string
     dismissNonce: number
   } | null>(null)
   const snapshot = open && children
-    ? { children, companion, inbox, modeKey, dismissNonce: retained ? retained.dismissNonce : effectiveDismissNonce }
+    ? { children, inbox, modeKey, dismissNonce: retained ? retained.dismissNonce : effectiveDismissNonce }
     : null
   if (snapshot && (
     retained?.children !== snapshot.children
-    || retained?.companion !== snapshot.companion
     || retained?.inbox !== snapshot.inbox
     || retained?.modeKey !== snapshot.modeKey
   )) {
@@ -50,14 +46,7 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
   // by clicking an Inbox channel/DM link unmount immediately so stale Inbox
   // message rows never overlap the destination channel.
   const displayed = snapshot ?? (retained && retained.dismissNonce !== effectiveDismissNonce ? retained : null)
-
-  const {
-    popoverRef,
-    cardRef,
-    previewRef,
-    position,
-    ready,
-  } = useProfileSecondaryPosition(Boolean(displayed?.companion), "user-bar-profile", 0, 0)
+  const cardRef = useRef<HTMLDivElement | null>(null)
 
   const bindCardRef = useUserBarMorph({
     cardRef,
@@ -126,11 +115,10 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
           className={displayed.inbox ? "pointer-events-none" : undefined}
         >
           <PopoverPopup
-            ref={popoverRef}
             role="presentation"
             data-alook-userbar-popover=""
             data-inbox={displayed.inbox ? "true" : undefined}
-            className={`relative max-w-[calc(var(--app-safe-width)-1rem)] border-0 bg-transparent p-0 shadow-none ${displayed.inbox ? "pointer-events-none w-[28.5rem]" : "w-80 origin-bottom-left"} ${displayed.companion && !ready ? "overflow-hidden" : "overflow-visible"}`}
+            className={`relative max-w-[calc(var(--app-safe-width)-1rem)] overflow-visible border-0 bg-transparent p-0 shadow-none ${displayed.inbox ? "pointer-events-none w-[28.5rem]" : "w-80 origin-bottom-left"}`}
             initialFocus={() => cardRef.current?.querySelector<HTMLElement>(`[data-testid="${tid.userBarExtension}"]`) ?? false}
             finalFocus={false}
           >
@@ -144,25 +132,6 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
             >
               {displayed.children}
             </div>
-            {displayed.companion && (
-              <div
-                ref={previewRef}
-                data-testid={tid.userBarProfileSecondaryDock}
-                data-placement={position?.placement}
-                data-measurement-ready={ready ? "true" : "false"}
-                aria-hidden={!ready}
-                className="absolute w-full"
-                style={{
-                  left: position?.left ?? 0,
-                  top: position?.top ?? 0,
-                  height: position?.height,
-                  visibility: ready ? "visible" : "hidden",
-                  pointerEvents: ready ? undefined : "none",
-                }}
-              >
-                {displayed.companion}
-              </div>
-            )}
           </PopoverPopup>
         </PopoverPositioner>
       </PopoverPortal>

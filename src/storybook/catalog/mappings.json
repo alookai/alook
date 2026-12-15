@@ -1903,10 +1903,10 @@
     "examples": [
       {
         "story": "web-pages-design-references--brand-board",
-        "region": "Preloadable lazy loader wrapper for ProfileCard and ProfileRunningBotsCard"
+        "region": "Preloadable lazy loader wrapper for ProfileCard"
       }
     ],
-    "reason": "Thin dynamic-import wrapper around ProfileCard and ProfileRunningBotsCard with no standalone UI surface."
+    "reason": "Thin dynamic-import wrapper around ProfileCard with no standalone UI surface."
   },
   "src/web/src/components/community/social/profile-card.tsx": {
     "kind": "composition",
@@ -1917,16 +1917,6 @@
       }
     ],
     "reason": "The actual BrandVisual profile stage mounts ProfileCard with its supported embedded preview input. The people specimen board only supplies callback placeholders and does not mount this card."
-  },
-  "src/web/src/components/community/social/profile-running-bots-card.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-shell-details--running-bots",
-        "region": "Original running-bots card view with local rows"
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
   "src/web/src/components/community/social/status-editor.tsx": {
     "kind": "composition",

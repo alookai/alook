@@ -46,7 +46,6 @@ const controller = {
   canMessage: true,
   updateOwnStatus: vi.fn(),
   openOwnerProfile: vi.fn(),
-  openBotAudit: vi.fn(),
   preview: { url: "/image.png", alt: "image" },
   closePreview: vi.fn(),
   attachmentPreview: { id: "a1", filename: "notes.txt" },
@@ -124,7 +123,6 @@ describe("ShellFrameOverlays", () => {
     expect("initialStatusEmoji" in profileCard).toBe(false)
     expect("initialStatusText" in profileCard).toBe(false)
     expect(profileCard.onOpenOwnerProfile).toBe(controller.openOwnerProfile)
-    expect(profileCard.onOpenBotAudit).toBe(controller.openBotAudit)
     expect(profileCard.canMessage).toBe(true)
     expect(hostProps.get("crop-dialog")?.maskShape).toBe("circle")
     expect(hostProps.get("dialog-content")?.["aria-labelledby"]).toBeTruthy()

@@ -35,11 +35,10 @@ const machines = [{
 }]
 
 describe("UserBarExtensionSlot", () => {
-  it("renders profile and companion content inside the slot with bounded max-height", () => {
+  it("renders profile content inside the slot with bounded max-height", () => {
     const renderer = render(createElement(UserBarExtensionSlot, {
       active: "profile",
       profile: createElement("div", { "data-testid": "profile-content" }, "Profile"),
-      profileCompanion: createElement("div", { "data-testid": "profile-companion" }, "Running bots"),
       update: null,
       eligibleMachines: [],
       onDismiss: vi.fn(),
@@ -51,7 +50,6 @@ describe("UserBarExtensionSlot", () => {
     expect(slot.style.maxHeight).toContain("28rem")
     expect(slot.style.height).toBe("")
     expect(renderer.getByTestId("profile-content")).toBeInTheDocument()
-    expect(renderer.getByTestId("profile-companion")).toBeInTheDocument()
   })
 
   it("disables dismissal and focus while retained for the closing animation", async () => {

@@ -254,11 +254,6 @@
       "count": 6
     }
   },
-  "src/components/community/social/profile-running-bots-card.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "src/components/compare/compare-detail-view.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2

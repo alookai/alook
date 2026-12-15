@@ -55,8 +55,8 @@ const STORY_NOW_MS = Date.parse("2026-12-15T12:58:00.000Z")
 const minsAgo = (mins: number) => new Date(STORY_NOW_MS - mins * 60_000).toISOString()
 
 const OVERDRIVE_SNAPSHOT: ActiveSessionsSnapshot = {
-  total: 8,
-  tier: "overdrive",
+  total: 24,
+  tier: "liftoff",
   botGroups: [
     {
       botId: "bot-alli",
@@ -154,7 +154,7 @@ const SAMPLE_MESSAGES = [
     authorName: "Aria",
     avatar: "avatar:beam:Aria",
     time: "12:51",
-    body: "Bottom-left counter climbs through Warm (1–2), Charged (3–5), and Overdrive (6+) as bots, parallel tasks, and Workbench threads spin up.",
+    body: "Bottom-left counter climbs through Warm Ink (1–3), Theme Blue (4–9), Astral Gradient (10–19), and Space Liftoff (20+) as bots, parallel tasks, and Workbench threads spin up.",
   },
   {
     id: "m2",
@@ -305,27 +305,26 @@ function RailShellSpecimen({
 function TierColumn({
   count,
   label,
+  rangeHint,
   tierHint,
 }: {
   count: number
   label: string
+  rangeHint: string
   tierHint: string
 }) {
   return (
     <div className="flex flex-col items-center gap-2">
       <div className="flex h-16 w-14 flex-col items-center justify-center rounded-2xl border border-border/45 bg-(--tn-paper)">
-        {count === 0 ? (
-          <span className="font-mono text-[10px] text-muted-foreground/60">hidden</span>
-        ) : (
-          <ActiveSessionsRailCounterView
-            snapshot={makeTierSnapshot(count)}
-            initialOpen={false}
-          />
-        )}
+        <ActiveSessionsRailCounterView
+          snapshot={makeTierSnapshot(count)}
+          initialOpen={false}
+        />
       </div>
       <div className="flex flex-col items-center gap-0.5 text-center">
         <span className="font-mono text-xs font-semibold text-foreground tabular-nums">{label}</span>
-        <span className="text-[11px] text-muted-foreground">{tierHint}</span>
+        <span className="font-mono text-[10px] text-muted-foreground/85 tabular-nums">{rangeHint}</span>
+        <span className="text-[11px] leading-tight text-muted-foreground">{tierHint}</span>
       </div>
     </div>
   )
@@ -333,38 +332,43 @@ function TierColumn({
 
 function TiersComparisonBoard() {
   const tiers = [
-    { count: 0, label: "0", tierHint: "Hidden" },
-    { count: 1, label: "1", tierHint: "Warm" },
-    { count: 4, label: "4", tierHint: "Charged" },
-    { count: 8, label: "8", tierHint: "Overdrive" },
-    { count: 12, label: "12", tierHint: "Overdrive 2d" },
-    { count: 104, label: "99+", tierHint: "Cap fit" },
+    { count: 2, label: "2", rangeHint: "1–3", tierHint: "Calm Ink" },
+    { count: 5, label: "5", rangeHint: "4–5", tierHint: "Theme Blue" },
+    { count: 8, label: "8", rangeHint: "6–9", tierHint: "Loosening" },
+    { count: 10, label: "10", rangeHint: "a=0.0", tierHint: "1 spark" },
+    { count: 13, label: "13", rangeHint: "a=0.3", tierHint: "2 sparks" },
+    { count: 16, label: "16", rangeHint: "a=0.6", tierHint: "3 sparks" },
+    { count: 19, label: "19", rangeHint: "a=0.9", tierHint: "4 sparks" },
+    { count: 20, label: "20", rangeHint: "20+", tierHint: "Orbital" },
+    { count: 104, label: "99+", rangeHint: "Cap", tierHint: "Orbital" },
   ]
 
   return (
-    <div className="flex min-h-screen flex-col justify-center gap-5 bg-background p-7">
-      {(["light", "dark"] as const).map((mode) => (
-        <div
-          key={mode}
-          data-tn-mode={mode}
-          data-theme-mode={mode}
-          className={`alook-tn ${mode === "dark" ? "dark" : ""} rounded-3xl border border-border bg-(--tn-paper) p-5 text-foreground`}
-        >
-          <div className="mb-4 flex items-baseline justify-between gap-4">
-            <h2 className="text-sm font-semibold tracking-tight text-foreground">
-              {mode === "light" ? "Light — Alook 5×7 Matte Dot-Matrix Numeral" : "Dark — Alook 5×7 Matte Dot-Matrix Numeral"}
-            </h2>
-            <span className="font-mono text-xs text-muted-foreground">
-              zero box · zero border · zero glow
-            </span>
+    <div className="flex min-h-screen items-center justify-center bg-background p-6">
+      <div className="flex w-full max-w-4xl flex-col gap-5">
+        {(["dark", "light"] as const).map((mode) => (
+          <div
+            key={mode}
+            data-tn-mode={mode}
+            data-theme-mode={mode}
+            className={`alook-tn ${mode === "dark" ? "dark" : ""} rounded-3xl border border-border bg-(--tn-paper) p-6 text-foreground`}
+          >
+            <div className="mb-5 flex items-baseline justify-between gap-3">
+              <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                {mode === "dark" ? "Dark — Continuous Cosmic Ascent (1–99+)" : "Light — Continuous Cosmic Ascent (1–99+)"}
+              </h2>
+              <span className="font-mono text-[11px] text-muted-foreground">
+                1–3 ink · 4–5 blue · 6–9 loosening · 10→19 escalating · 20+ orbit
+              </span>
+            </div>
+            <div className="grid grid-cols-9 gap-2.5">
+              {tiers.map((item) => (
+                <TierColumn key={`${mode}-${item.label}`} {...item} />
+              ))}
+            </div>
           </div>
-          <div className="grid grid-cols-6 gap-4">
-            {tiers.map((item) => (
-              <TierColumn key={`${mode}-${item.label}`} {...item} />
-            ))}
-          </div>
-        </div>
-      ))}
+        ))}
+      </div>
     </div>
   )
 }
@@ -434,5 +438,83 @@ export const MobileDarkPopover: Story = {
     const darkScope = canvasElement.querySelector('[data-tn-mode="dark"]')
     await expect(darkScope).not.toBeNull()
     await assertPopoverBotTasksAlignment()
+  },
+}
+
+function DigitMotionBoard() {
+  const [count, setCount] = useState(2)
+  const snapshot = useMemo(() => makeTierSnapshot(count), [count])
+  return (
+    <div className="flex min-h-screen flex-col justify-center gap-6 bg-background p-8">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          data-testid="dot-motion-dec"
+          onClick={() => setCount((c) => Math.max(1, c - 1))}
+          className="rounded-md border border-border bg-card px-3 py-1.5 font-mono text-xs text-foreground hover:bg-accent"
+        >
+          -1
+        </button>
+        <button
+          type="button"
+          data-testid="dot-motion-inc"
+          onClick={() => setCount((c) => c + 1)}
+          className="rounded-md border border-border bg-card px-3 py-1.5 font-mono text-xs text-foreground hover:bg-accent"
+        >
+          +1
+        </button>
+        {[
+          { value: 2, label: "2" },
+          { value: 5, label: "5" },
+          { value: 8, label: "8" },
+          { value: 12, label: "12" },
+          { value: 16, label: "16" },
+          { value: 20, label: "20" },
+          { value: 100, label: "99+" },
+        ].map((target) => (
+          <button
+            key={target.value}
+            type="button"
+            data-testid={`dot-motion-set-${target.value}`}
+            onClick={() => setCount(target.value)}
+            className="rounded-md border border-border bg-card px-2.5 py-1.5 font-mono text-xs text-foreground hover:bg-accent"
+          >
+            {target.label}
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-6">
+        {(["dark", "light"] as const).map((mode) => (
+          <div
+            key={mode}
+            data-tn-mode={mode}
+            data-theme-mode={mode}
+            className={`alook-tn ${mode === "dark" ? "dark" : ""} flex flex-col items-center gap-4 rounded-3xl border border-border bg-(--tn-paper) p-8 text-foreground`}
+          >
+            <span className="font-mono text-xs text-muted-foreground">
+              {mode === "dark" ? "Dark — Cosmic Ascent Dot-Matrix" : "Light — Cosmic Ascent Dot-Matrix"}
+            </span>
+            <div className="flex h-20 w-20 items-center justify-center rounded-2xl border border-border/50 bg-background/40">
+              <ActiveSessionsRailCounterView snapshot={snapshot} initialOpen={false} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export const DigitMotionShowcase: Story = {
+  render: () => <DigitMotionBoard />,
+  play: async ({ canvasElement }) => {
+    const incBtn = canvasElement.querySelector<HTMLButtonElement>('[data-testid="dot-motion-inc"]')!
+    incBtn.click()
+    await waitFor(async () => {
+      const matrices = canvasElement.querySelectorAll('[data-slot="active-sessions-dot-matrix"]')
+      await expect(matrices.length).toBe(2)
+      await expect(matrices[0]).toHaveAttribute("data-transition-direction", "up")
+      await expect(matrices[0]!.querySelectorAll('circle[data-dot-phase="lit"]').length).toBeGreaterThan(0)
+      await expect(matrices[0]!.querySelectorAll('circle[data-dot-phase="flash"]').length).toBeGreaterThan(0)
+    })
   },
 }

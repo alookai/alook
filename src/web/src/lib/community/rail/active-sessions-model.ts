@@ -2,7 +2,7 @@ import type { BotCloneSummary, WorkProjectSummary, WorkThreadSummary } from "@al
 import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
 import type { CommunityProfile } from "@/lib/community/models/people"
 
-export type ActiveSessionsHeatTier = "warm" | "charged" | "overdrive"
+export type ActiveSessionsHeatTier = "warm" | "charged" | "astral" | "liftoff"
 export type OwnedBotSessionInput = { id: string; isActive?: boolean }
 
 export type ActiveSessionsSnapshot = {
@@ -32,7 +32,10 @@ export const isCountableWorkThread = (t: Pick<WorkThreadSummary, "status" | "arc
   !t.archivedAt && t.status === "running"
 
 export const resolveActiveSessionsHeatTier = (total: number): ActiveSessionsHeatTier =>
-  total >= 6 ? "overdrive" : total >= 3 ? "charged" : "warm"
+  total >= 20 ? "liftoff" : total >= 10 ? "astral" : total >= 4 ? "charged" : "warm"
+
+export const resolveActiveSessionsAscent = (total: number): number =>
+  total < 10 ? 0 : Math.min(1, (total - 10) / 10)
 
 export const formatActiveSessionsCount = (total: number): string => {
   const safe = Math.max(0, Math.floor(total))

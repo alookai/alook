@@ -415,7 +415,7 @@ describe("Mobile touch popup & hover-first architecture contracts", () => {
     const guardedSelectorPatterns: RegExp[] = [
       /\[data-slot(?:\$=|=)"(?:dropdown-menu-item|context-menu-item|menu-item|menu-checkbox-item|menu-radio-item|menu-sub-trigger|select-item|people-picker-row|forward-channel-row|forward-dm-row|field-label)"\]/,
       /\[data-channel-tree-row\]/,
-      /\[data-testid\^="community-(?:dm-row|forum-sidebar-thread|profile-running-bot)-"\]/,
+      /\[data-testid\^="community-(?:dm-row|forum-sidebar-thread)-"\]/,
       /\[data-sonner-toast\]/,
       /\[class~="hover:bg-accent\/4[05]"\]/,
       /\.slashItem\b/,

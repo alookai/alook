@@ -3,7 +3,6 @@ import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "@alook/shared"
 import { BusinessFixtures } from "../../preview/business-fixtures"
-import { ProfileRunningBotsCardView } from "@/components/community/social/profile-running-bots-card"
 import { UserBarExtensionSlot } from "@/components/community/shell/user-bar/user-bar-extension-slot"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
 import { InboxPopover, type InboxTab } from "@/components/community/shell/inbox/community-inbox-popover"
@@ -601,7 +600,6 @@ function InteractiveTodoInbox({ surface, includeUnreads = true }: { surface: "de
 const meta = { title: "Web/Business/Shell details", tags: ["ai-generated"], decorators: [(Story) => <BusinessFixtures><Story /></BusinessFixtures>] } satisfies Meta
 export default meta
 type Story = StoryObj<typeof meta>
-export const RunningBots: Story = { render: () => <div className="max-w-sm"><ProfileRunningBotsCardView runningBots={[{ id: "demo-alli", name: "Alli", image: "avatar:beam:demo-alli", activityEmoji: "💻", activityText: "Reviewing the project" }]} onOpenBotAudit={fn()} /></div> }
 export const UserBarInboxExtension: Story = { render: () => <div className="max-w-sm"><UserBarExtensionSlot active="inbox" inbox={<EmptyInbox />} update={null} eligibleMachines={[]} onDismiss={fn()} onRequestUpdate={fn()} animate={false} /></div> }
 export const UserBarUnread: Story = { render: () => <div className="max-w-72 p-4"><UserBar breakpoint="desktop" hasUnread user={{ id: "viewer-1", name: "Gus", avatar: "G", presence: "online" }} inbox={<EmptyInbox />} unreadCount={3} inboxOpen={false} onInboxOpenChange={fn()} onEditProfile={fn()} /></div> }
 export const InboxTodoDesktop: Story = { render: () => <div className="p-4"><InteractiveTodoInbox surface="desktop" includeUnreads={false} /></div> }

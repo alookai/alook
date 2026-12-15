@@ -403,49 +403,6 @@ describe("ShellFrameView", () => {
     renderer.unmount()
   })
 
-  it("gives the desktop User Bar popup a separate companion only while a bot is working", () => {
-    mocks.runningBots = [{ id: "bot_1" }]
-    const selfProfile = {
-      ...profile,
-      profile: {
-        data: { name: "User", userId: "u1", mutual: 0 },
-        x: 0,
-        y: 0,
-      },
-    } as never
-    const renderer = render(createElement(ShellFrameView, {
-      ...extensionProps,
-      userBarExtension: { active: "profile", update: null },
-      breakpoint: "desktop",
-      checkpoint: committedCheckpoint("/c/me", "list"),
-      sidebar: () => createElement("sidebar-content"),
-      rail,
-      profile: selfProfile,
-      inbox,
-    }, createElement("main-content")))
-
-    const workingExtension = latestProps(mocks.userBarProps).extension as Record<string, unknown>
-    expect(workingExtension.profile).toBeTruthy()
-    expect(workingExtension.profileCompanion).toBeTruthy()
-
-    mocks.runningBots = []
-    renderer.rerender(createElement(ShellFrameView, {
-      ...extensionProps,
-      userBarExtension: { active: "profile", update: null },
-      breakpoint: "desktop",
-      checkpoint: committedCheckpoint("/c/me", "list"),
-      sidebar: () => createElement("sidebar-content"),
-      rail,
-      profile: selfProfile,
-      inbox,
-    }, createElement("main-content")))
-
-    const idleExtension = latestProps(mocks.userBarProps).extension as Record<string, unknown>
-    expect(idleExtension.profile).toBeTruthy()
-    expect(idleExtension.profileCompanion).toBeNull()
-    renderer.unmount()
-  })
-
   it("keeps rail, sidebar, and UserBar in the unknown list shell", async () => {
     const renderer = render(createElement(ShellFrameView, {
       ...extensionProps,

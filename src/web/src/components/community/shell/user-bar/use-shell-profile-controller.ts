@@ -274,12 +274,6 @@ export function useShellProfileController({
     )
   }, [openProfileAt, profile])
 
-  const openBotAudit = useCallback((botId: string) => {
-    cancelPendingNavigation()
-    router.push(`/c/me/bots?audit=${encodeURIComponent(botId)}`)
-    setProfile(null)
-  }, [cancelPendingNavigation, router, setProfile])
-
   const previewImage = useCallback((image: ImagePreview) => setPreview(image), [setPreview])
   const previewAttachment = useCallback(
     (attachment: FileAttachment) => setAttachmentPreview(attachment),
@@ -498,7 +492,6 @@ export function useShellProfileController({
     currentUser,
     openProfile,
     openOwnerProfile,
-    openBotAudit,
     previewImage,
     previewAttachment,
     previewForwardedMessages,
