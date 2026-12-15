@@ -788,14 +788,22 @@
     "examples": [
       {
         "story": "web-business-service-worker-update-overlay--updating",
-        "region": "Fullscreen updating overlay with unified 192px loading visual and status copy"
+        "region": "Fullscreen updating overlay (<30s) with unified 192px loading visual and asymptotic progress bar"
+      },
+      {
+        "story": "web-business-service-worker-update-overlay--updating-over-30-s",
+        "region": "Fullscreen updating overlay (>30s) with asymptotic progress bar and rollout hint"
+      },
+      {
+        "story": "web-business-service-worker-update-overlay--ready",
+        "region": "Fullscreen updating overlay in ready handoff state with progress bar filled to 100%"
       },
       {
         "story": "web-business-service-worker-update-overlay--failed",
-        "region": "Fullscreen failed update alert with paused 192px visual and Retry action"
+        "region": "Fullscreen failed update alert with paused 192px visual, background check copy, and Retry action"
       }
     ],
-    "reason": "The authored stories mount the pure BusinessSchemaUpdateOverlay visual component in updating and failed states."
+    "reason": "The authored stories mount the pure BusinessSchemaUpdateOverlay visual component in updating (<30s and >30s), ready, and failed states."
   },
   "src/web/src/components/runtime/service-worker-registration.tsx": {
     "kind": "nonvisual",

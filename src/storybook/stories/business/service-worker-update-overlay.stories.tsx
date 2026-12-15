@@ -14,7 +14,8 @@ const meta = {
     layout: "fullscreen",
     docs: {
       description: {
-        component: "Fullscreen service worker update and recovery overlay using the unified 192px AlookLoading visual.",
+        component:
+          "Fullscreen service worker update and recovery overlay using the unified 192px AlookLoading visual, asymptotic progress bar, >30s rollout hint, and failed auto-recovery prompt.",
       },
     },
   },
@@ -33,6 +34,25 @@ type Story = StoryObj<typeof meta>
 export const Updating: Story = {
   args: {
     phase: "updating",
+    paused: true,
+    initialElapsedMs: 12_000,
+  },
+}
+
+export const UpdatingOver30s: Story = {
+  args: {
+    phase: "updating",
+    paused: true,
+    initialElapsedMs: 45_000,
+  },
+}
+
+export const Ready: Story = {
+  args: {
+    phase: "updating",
+    paused: true,
+    ready: true,
+    initialElapsedMs: 60_000,
   },
 }
 

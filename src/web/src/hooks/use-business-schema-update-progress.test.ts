@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest"
+import {
+  BUSINESS_SCHEMA_PROGRESS_CAP,
+  BUSINESS_SCHEMA_PROGRESS_INITIAL,
+  BUSINESS_SCHEMA_ROLLOUT_HINT_DELAY_MS,
+  computeBusinessSchemaUpdateProgress,
+} from "./use-business-schema-update-progress"
+
+describe("computeBusinessSchemaUpdateProgress", () => {
+  it("starts at the initial foothold and eases asymptotically below 90%", () => {
+    expect(computeBusinessSchemaUpdateProgress(-500, false)).toBe(BUSINESS_SCHEMA_PROGRESS_INITIAL)
+    expect(computeBusinessSchemaUpdateProgress(0, false)).toBe(BUSINESS_SCHEMA_PROGRESS_INITIAL)
+
+    const at10s = computeBusinessSchemaUpdateProgress(10_000, false)
+    const at30s = computeBusinessSchemaUpdateProgress(BUSINESS_SCHEMA_ROLLOUT_HINT_DELAY_MS, false)
+    const at60s = computeBusinessSchemaUpdateProgress(60_000, false)
+    const at180s = computeBusinessSchemaUpdateProgress(180_000, false)
+    const at300s = computeBusinessSchemaUpdateProgress(300_000, false)
+    const atExtreme = computeBusinessSchemaUpdateProgress(10_000_000, false)
+
+    expect(at10s).toBeGreaterThan(BUSINESS_SCHEMA_PROGRESS_INITIAL)
+    expect(at30s).toBeGreaterThan(at10s)
+    expect(at30s).toBeCloseTo(46.88, 1)
+    expect(at60s).toBeGreaterThan(at30s)
+    expect(at180s).toBeGreaterThan(at60s)
+    expect(at180s).toBeGreaterThan(85)
+    expect(at300s).toBeGreaterThan(at180s)
+    expect(at300s).toBeLessThan(BUSINESS_SCHEMA_PROGRESS_CAP)
+    expect(atExtreme).toBeLessThanOrEqual(BUSINESS_SCHEMA_PROGRESS_CAP)
+  })
+
+  it("fills immediately to 100% when ready regardless of elapsed time", () => {
+    expect(computeBusinessSchemaUpdateProgress(0, true)).toBe(100)
+    expect(computeBusinessSchemaUpdateProgress(15_000, true)).toBe(100)
+    expect(computeBusinessSchemaUpdateProgress(300_000, true)).toBe(100)
+  })
+})

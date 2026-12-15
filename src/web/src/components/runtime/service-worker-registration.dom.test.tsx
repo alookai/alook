@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { BusinessSchemaUpdateOverlay } from "./business-schema-update-overlay"
 import { ServiceWorkerRegistration } from "./service-worker-registration"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
@@ -7,6 +7,10 @@ import { businessDocumentVersionBootstrapScript, CURRENT_DOCUMENT_REQUEST, DOCUM
 import { WEB_BUILD_ID } from "@/lib/web-build"
 import { businessSchemaLifecycle, registerBusinessSchemaOwner, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { hasNativeBackOwner, requestNativeBack } from "@/components/ui/native-back-layer"
+
+beforeAll(async () => {
+  await import("./business-schema-update-overlay")
+})
 
 beforeEach(() => {
   businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
@@ -28,6 +32,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -72,19 +77,106 @@ it("keeps a compatible build visible without the full-screen update layer but re
   } finally { view.unmount() }
 })
 
-it("renders the unified 192px BusinessSchemaUpdateOverlay in updating and failed states", () => {
+it("renders the unified 192px BusinessSchemaUpdateOverlay in updating, >30s hint, ready, and failed states", async () => {
+  vi.useFakeTimers()
   const onRetry = vi.fn()
   const view = render(<BusinessSchemaUpdateOverlay phase="updating" onRetry={onRetry} />)
   try {
     expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true")
     expect(screen.getByText("Updating…")).toBeVisible()
     expect(view.container.querySelector('[style*="width: 192px"]')).not.toBeNull()
+    const progressbar = screen.getByRole("progressbar", { name: "Update progress" })
+    expect(progressbar).toHaveAttribute("aria-valuemin", "0")
+    expect(progressbar).toHaveAttribute("aria-valuemax", "100")
+    expect(Number(progressbar.getAttribute("aria-valuenow"))).toBe(6)
+    expect(screen.queryByText(/Still rolling out a new version/i)).not.toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000)
+    })
+    const midValue = Number(screen.getByRole("progressbar", { name: "Update progress" }).getAttribute("aria-valuenow"))
+    expect(midValue).toBeGreaterThan(20)
+    expect(midValue).toBeLessThan(40)
+    expect(screen.queryByText(/Still rolling out a new version/i)).not.toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000)
+    })
+    const over30Value = Number(screen.getByRole("progressbar", { name: "Update progress" }).getAttribute("aria-valuenow"))
+    expect(over30Value).toBeGreaterThanOrEqual(45)
+    expect(over30Value).toBeLessThan(90)
+    expect(screen.getByText(/Still rolling out a new version/i)).toBeVisible()
+
+    view.rerender(<BusinessSchemaUpdateOverlay phase="updating" ready onRetry={onRetry} />)
+    expect(screen.getByRole("progressbar", { name: "Update progress" })).toHaveAttribute("aria-valuenow", "100")
+    expect(screen.queryByText(/Still rolling out a new version/i)).not.toBeInTheDocument()
+
     view.rerender(<BusinessSchemaUpdateOverlay phase="failed" onRetry={onRetry} />)
     expect(screen.getByRole("alert")).toBeVisible()
     expect(screen.queryByRole("status")).not.toBeInTheDocument()
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
+    expect(screen.getByText("Couldn't update this page.")).toBeVisible()
+    expect(screen.getByText(/Checking for the new version in the background/i)).toBeVisible()
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))
     expect(onRetry).toHaveBeenCalledOnce()
   } finally { view.unmount() }
+})
+
+it("passes lifecycle ready state into the lazy overlay so the progress bar fills to 100%", async () => {
+  vi.stubEnv("NODE_ENV", "development")
+  const base = window
+  vi.stubGlobal("window", new Proxy(base, { get(target, key) {
+    return key === "location" ? { href: "https://alook.test/c/me", replace: vi.fn() } : Reflect.get(target, key, target)
+  } }))
+  const view = render(<ServiceWorkerRegistration />)
+  try {
+    await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })))
+    await waitFor(() => expect(screen.getByRole("progressbar", { name: "Update progress" })).toBeVisible())
+    expect(Number(screen.getByRole("progressbar", { name: "Update progress" }).getAttribute("aria-valuenow"))).toBeLessThan(90)
+
+    await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1, ready: true })))
+    await waitFor(() => expect(screen.getByRole("progressbar", { name: "Update progress" })).toHaveAttribute("aria-valuenow", "100"))
+  } finally { view.unmount() }
+})
+
+it("pauses overlay progress while hidden and resets cleanly on failed -> updating retry", async () => {
+  vi.useFakeTimers()
+  const onRetry = vi.fn()
+  const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+  let visibility: DocumentVisibilityState = "visible"
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
+  const view = render(<BusinessSchemaUpdateOverlay phase="updating" onRetry={onRetry} />)
+  try {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    const beforeHide = Number(screen.getByRole("progressbar", { name: "Update progress" }).getAttribute("aria-valuenow"))
+    expect(beforeHide).toBeGreaterThan(15)
+
+    visibility = "hidden"
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"))
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(Number(screen.getByRole("progressbar", { name: "Update progress" }).getAttribute("aria-valuenow"))).toBe(beforeHide)
+    expect(screen.queryByText(/Still rolling out a new version/i)).not.toBeInTheDocument()
+
+    visibility = "visible"
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"))
+      await vi.advanceTimersByTimeAsync(20_000)
+    })
+    expect(screen.getByText(/Still rolling out a new version/i)).toBeVisible()
+
+    view.rerender(<BusinessSchemaUpdateOverlay phase="failed" onRetry={onRetry} />)
+    view.rerender(<BusinessSchemaUpdateOverlay phase="updating" onRetry={onRetry} />)
+    expect(Number(screen.getByRole("progressbar", { name: "Update progress" }).getAttribute("aria-valuenow"))).toBe(6)
+    expect(screen.queryByText(/Still rolling out a new version/i)).not.toBeInTheDocument()
+  } finally {
+    view.unmount()
+    if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
+    else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
+  }
 })
 
 it("registers and cleans up a direct Tauri Android back guard only while the update overlay is visible on Android mobile", async () => {

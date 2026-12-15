@@ -324,9 +324,12 @@ it("performs schema retirement if protocol requirements escalate during a build-
 it("rejects a worker without build authority for a requested same-protocol build", async () => {
   const h = workerFixture()
   requestDocumentBuildUpdate("next-build")
-  await vi.advanceTimersByTimeAsync(30_000)
+  await vi.advanceTimersByTimeAsync(299_000)
+  expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "updating", expectedBuildId: "next-build" })
+  await vi.advanceTimersByTimeAsync(1_000)
   expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "failed", expectedBuildId: "next-build" })
   expect(h.messages.some(message => message.type === CURRENT_DOCUMENT_REQUEST)).toBe(false)
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
   expect(vi.getTimerCount()).toBe(0)
 })
 
@@ -622,13 +625,13 @@ it("unregisters and falls back to location.replace when CURRENT_DOCUMENT_REQUEST
   expect(vi.getTimerCount()).toBe(0)
 })
 
-it("preserves owners across a 30s deploy-skew timeout and auto-recovers cleanly when an eligible worker arrives", async () => {
+it("preserves owners across a 5m deploy-skew timeout and auto-recovers cleanly when an eligible worker arrives", async () => {
   const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
   const retire = vi.fn(async () => {})
   const unregister = registerBusinessSchemaOwner(retire)
   try {
     requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
-    await vi.advanceTimersByTimeAsync(29_000)
+    await vi.advanceTimersByTimeAsync(299_000)
     expect(businessSchemaLifecycle.get().phase).toBe("updating")
     expect(retire).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1_000)
@@ -642,6 +645,12 @@ it("preserves owners across a 30s deploy-skew timeout and auto-recovers cleanly 
     h.setBuild("build-vnext")
     expect(recoverBusinessSchemaUpdate({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-vnext" })).toBe(true)
     await vi.advanceTimersByTimeAsync(0)
+    expect(businessSchemaLifecycle.get()).toEqual({
+      phase: "updating",
+      expectedVersion: BUSINESS_SCHEMA_VERSION + 1,
+      expectedBuildId: "build-vnext",
+      ready: true,
+    })
     expect(retire).toHaveBeenCalledExactlyOnceWith(true)
     expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
       { type: CURRENT_DOCUMENT_REQUEST, schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-vnext", explicitRetry: false },
@@ -649,4 +658,210 @@ it("preserves owners across a 30s deploy-skew timeout and auto-recovers cleanly 
     h.windowEvents.dispatchEvent(new Event("pagehide"))
     expect(vi.getTimerCount()).toBe(0)
   } finally { unregister() }
+})
+
+it("polls registration.update every 5s while visible across a ~3m rollout with zero flicker and sets ready on handoff", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+  const docEvents = new EventTarget()
+  const doc = Object.assign(docEvents, { visibilityState: "visible" as DocumentVisibilityState })
+  vi.stubGlobal("document", doc)
+  const phases: string[] = []
+  const subscription = businessSchemaLifecycle.subscribe(() => {
+    phases.push(`${businessSchemaLifecycle.get().phase}:${Boolean(businessSchemaLifecycle.get().ready)}`)
+  })
+  const retire = vi.fn(async () => {})
+  const unregister = registerBusinessSchemaOwner(retire)
+  try {
+    h.registration.update.mockResolvedValueOnce(undefined)
+    h.registration.update.mockRejectedValueOnce(new Error("transient 502"))
+    h.registration.update.mockResolvedValue(undefined)
+
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.registration.update).toHaveBeenCalledTimes(1)
+
+    // 5s: transient poll rejection does not flicker to failed
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(h.registration.update).toHaveBeenCalledTimes(2)
+    expect(businessSchemaLifecycle.get().phase).toBe("updating")
+
+    // Advance through 3 minutes (180s total) with continuous 5s polling
+    await vi.advanceTimersByTimeAsync(170_000)
+    expect(businessSchemaLifecycle.get().phase).toBe("updating")
+    expect(retire).not.toHaveBeenCalled()
+    expect(phases.every(entry => !entry.startsWith("failed:"))).toBe(true)
+
+    // Deploy lands on the next 5s poll at 180s
+    h.setVersion(BUSINESS_SCHEMA_VERSION + 1)
+    h.setBuild("build-landed")
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(businessSchemaLifecycle.get()).toEqual({
+      phase: "updating",
+      expectedVersion: BUSINESS_SCHEMA_VERSION + 1,
+      expectedBuildId: "build-landed",
+      ready: true,
+    })
+    expect(retire).toHaveBeenCalledExactlyOnceWith(true)
+    expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
+      { type: CURRENT_DOCUMENT_REQUEST, schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-landed", explicitRetry: false },
+    ])
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    subscription.unsubscribe()
+    unregister()
+  }
+})
+
+it("pauses updating polling and 5m budget while hidden and deduplicates visibilitychange + focus return rechecks", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+  const docEvents = new EventTarget()
+  const doc = Object.assign(docEvents, { visibilityState: "visible" as DocumentVisibilityState })
+  vi.stubGlobal("document", doc)
+
+  requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(h.registration.update).toHaveBeenCalledTimes(1)
+
+  // Spend 100s visible (200s remaining), then hide for 400s (beyond 5m wall clock)
+  await vi.advanceTimersByTimeAsync(100_000)
+  const callsBeforeHide = h.registration.update.mock.calls.length
+  expect(callsBeforeHide).toBe(21)
+
+  doc.visibilityState = "hidden"
+  docEvents.dispatchEvent(new Event("visibilitychange"))
+  expect(vi.getTimerCount()).toBe(0)
+
+  await vi.advanceTimersByTimeAsync(400_000)
+  expect(h.registration.update).toHaveBeenCalledTimes(callsBeforeHide)
+  expect(businessSchemaLifecycle.get().phase).toBe("updating")
+
+  // Return to visible + simultaneous focus burst triggers exactly one update() call
+  doc.visibilityState = "visible"
+  docEvents.dispatchEvent(new Event("visibilitychange"))
+  h.windowEvents.dispatchEvent(new Event("focus"))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(h.registration.update).toHaveBeenCalledTimes(callsBeforeHide + 1)
+
+  // Remaining visible budget is 200s -> still updating at 199s, fails at 200s
+  await vi.advanceTimersByTimeAsync(199_000)
+  expect(businessSchemaLifecycle.get().phase).toBe("updating")
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(businessSchemaLifecycle.get()).toEqual({ phase: "failed", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it("silently polls every 15s while visible in failed phase, pauses while hidden, and auto-recovers once /sw.js lands", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+  const docEvents = new EventTarget()
+  const doc = Object.assign(docEvents, { visibilityState: "visible" as DocumentVisibilityState })
+  vi.stubGlobal("document", doc)
+  const retire = vi.fn(async () => {})
+  const unregister = registerBusinessSchemaOwner(retire)
+  const phases: string[] = []
+  const subscription = businessSchemaLifecycle.subscribe(() => {
+    phases.push(businessSchemaLifecycle.get().phase)
+  })
+  try {
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(businessSchemaLifecycle.get()).toEqual({ phase: "failed", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })
+    phases.length = 0
+    const callsAtFailure = h.registration.update.mock.calls.length
+
+    // 14s: not yet polled
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(h.registration.update).toHaveBeenCalledTimes(callsAtFailure)
+
+    // 15s: silent poll misses with zero flicker out of failed
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(h.registration.update).toHaveBeenCalledTimes(callsAtFailure + 1)
+    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    expect(phases).toEqual([])
+
+    // Hide tab: silent polling pauses completely
+    doc.visibilityState = "hidden"
+    docEvents.dispatchEvent(new Event("visibilitychange"))
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(h.registration.update).toHaveBeenCalledTimes(callsAtFailure + 1)
+
+    // New waiting worker lands while hidden; returning to visible + focus deduplicates and auto-recovers
+    const waitingWorker = {
+      postMessage: vi.fn((message: { type: string }, ports?: Array<{ postMessage(data: unknown): void }>) => {
+        if (message.type === WORKER_VERSION_PROBE) {
+          ports?.[0]?.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-late-land" })
+        } else if (message.type === "SKIP_WAITING") {
+          h.setVersion(BUSINESS_SCHEMA_VERSION + 1)
+          h.setBuild("build-late-land")
+          ;(h.registration as { waiting: unknown }).waiting = null
+          h.serviceWorker.dispatchEvent(new Event("controllerchange"))
+        }
+      }),
+    }
+    ;(h.registration as { waiting: unknown }).waiting = waitingWorker
+
+    doc.visibilityState = "visible"
+    docEvents.dispatchEvent(new Event("visibilitychange"))
+    h.windowEvents.dispatchEvent(new Event("focus"))
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(retire).toHaveBeenCalledExactlyOnceWith(true)
+    expect(businessSchemaLifecycle.get()).toEqual({
+      phase: "updating",
+      expectedVersion: BUSINESS_SCHEMA_VERSION + 1,
+      expectedBuildId: "build-late-land",
+      ready: true,
+    })
+    expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
+      { type: CURRENT_DOCUMENT_REQUEST, schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-late-land", explicitRetry: false },
+    ])
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    subscription.unsubscribe()
+    unregister()
+  }
+})
+
+it("does not flicker out of failed on 15s silent poll when the same already-failed build marker is still active, but auto-recovers on a newer build", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION + 1, "broken-build")
+  const docEvents = new EventTarget()
+  const doc = Object.assign(docEvents, { visibilityState: "visible" as DocumentVisibilityState })
+  vi.stubGlobal("document", doc)
+  const retire = vi.fn().mockRejectedValueOnce(new Error("IDB failure")).mockResolvedValue(undefined)
+  const unregister = registerBusinessSchemaOwner(retire)
+  const phases: string[] = []
+  const subscription = businessSchemaLifecycle.subscribe(() => {
+    phases.push(businessSchemaLifecycle.get().phase)
+  })
+  try {
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    phases.length = 0
+
+    // 15s poll sees the same broken-build marker -> stays silently in failed with zero flicker
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    expect(phases).toEqual([])
+    expect(retire).toHaveBeenCalledTimes(1)
+
+    // Newer build lands -> next 15s poll auto-recovers
+    h.setBuild("fixed-build")
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(businessSchemaLifecycle.get()).toEqual({
+      phase: "updating",
+      expectedVersion: BUSINESS_SCHEMA_VERSION + 1,
+      expectedBuildId: "fixed-build",
+      ready: true,
+    })
+    expect(retire).toHaveBeenCalledTimes(2)
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    subscription.unsubscribe()
+    unregister()
+  }
 })
