@@ -9,6 +9,8 @@ import {
 import { ConversationActivityContext, useConversationPresentation } from "@/contexts/view-activity"
 import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
 import { tid } from "@/lib/community/testids"
+import { useThemePackDecorations } from "@/lib/theme/pack-decorations"
+import { useThemeScope } from "@/lib/theme/theme-scope"
 
 type ConversationSurfaceSubtype = "dm" | "text" | "thread"
 
@@ -54,6 +56,8 @@ export function ConversationSurface({
   const keyboard = useNativeKeyboard()
   const presented = useConversationPresentation()
   const overlayGpuKeyboard = presented && keyboard?.mode === "overlay-gpu"
+  const themeScope = useThemeScope()
+  const ConversationBackdrop = useThemePackDecorations(themeScope.packId)?.conversationBackdrop
 
   return (
     <>
@@ -65,14 +69,23 @@ export function ConversationSurface({
         aria-busy={!isSecondary && loadingPending ? true : undefined}
         aria-label={!isSecondary && loadingPending ? loadingPendingLabel : undefined}
         data-community-conversation-subtype={subtype && subtype !== "dm" ? subtype : undefined}
-        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+        className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col"
       >
+        {ConversationBackdrop && (
+          <div
+            aria-hidden
+            data-slot="community-conversation-backdrop"
+            className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
+          >
+            <ConversationBackdrop mode={themeScope.mode} />
+          </div>
+        )}
         {headerTray}
         <ConversationFooterSlotProvider reserveAccessorySlot>
           {(bodyOverride !== undefined || messageListProps) && (
             <div
               data-slot="community-message-list-clip"
-              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+              className="relative z-1 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             >
               <div
                 data-slot="community-message-list-keyboard-layer"
@@ -87,7 +100,10 @@ export function ConversationSurface({
               </div>
             </div>
           )}
-          <ConversationFooterShell {...footerProps}>
+          <ConversationFooterShell
+            {...footerProps}
+            className={footerProps?.className ? `relative z-1 ${footerProps.className}` : "relative z-1"}
+          >
             {inputActive !== undefined
               ? (
                   <ConversationActivityContext value={inputActive}>

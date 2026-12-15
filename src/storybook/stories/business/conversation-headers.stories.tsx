@@ -438,23 +438,11 @@ export const MobileTechnostalgia: Story = {
   render: () => <ConversationHeadersMatrix pack="technostalgia" mobile />,
 }
 
-function isolateShipmas(root: HTMLDivElement | null) {
-  if (!root) return
-  const surface = root.closest("[data-storybook-product-surface]")
-  const ancestors = [root.ownerDocument.body, surface].filter(
-    (node): node is HTMLElement => node instanceof HTMLElement && node.classList.contains(technostalgia.theme),
-  )
-  for (const node of ancestors) node.classList.remove(technostalgia.theme)
-  return () => {
-    for (const node of ancestors) node.classList.add(technostalgia.theme)
-  }
-}
-
 export const ShipmasBadges: Story = {
-  parameters: { docs: { story: { inline: false } } },
+  parameters: { isolatedThemeSurface: true, docs: { story: { inline: false } } },
   globals: { theme: "dark" },
   render: () => (
-    <div ref={isolateShipmas} className={`${shipmas.theme} w-full max-w-2xl bg-background text-foreground`} data-server-theme="shipmas">
+    <div className={`${shipmas.theme} w-full max-w-2xl bg-background text-foreground`} data-alook-theme="shipmas">
       <ChannelHeader channel="release-team" kind="text" isPrivate rightPanel={null} onToggle={fn()} notifLevel="Only @mentions" onSetNotifLevel={fn()} />
       <ChannelHeader channel="announcements" kind="forum" isReadOnly rightPanel={null} onToggle={fn()} notifLevel="Nothing" onSetNotifLevel={fn()} />
     </div>
@@ -476,7 +464,7 @@ export const ShipmasBadges: Story = {
 }
 
 export const ShipmasSurfaceContract: Story = {
-  parameters: { docs: { story: { inline: false } } },
+  parameters: { isolatedThemeSurface: true, docs: { story: { inline: false } } },
   globals: { theme: "dark" },
   render: () => {
     const runningBot = {
@@ -489,9 +477,8 @@ export const ShipmasSurfaceContract: Story = {
     }
     return (
       <div
-        ref={isolateShipmas}
         className={`${shipmas.theme} flex w-full max-w-3xl flex-col gap-4 rounded-xl bg-background p-4 text-foreground`}
-        data-server-theme="shipmas"
+        data-alook-theme="shipmas"
       >
         <div className="flex flex-col gap-2">
           <div className="overflow-hidden rounded-lg border border-border bg-background">

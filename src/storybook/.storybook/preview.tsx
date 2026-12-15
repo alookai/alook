@@ -18,7 +18,10 @@ function getAuditHooks(): StoryAuditRuntimeHooks | undefined {
 const preview: Preview = {
   beforeAll: installDocumentAppearance,
   beforeEach: (context) => {
-    const cleanupAppearance = installStoryDocumentAppearance(context.title)
+    const cleanupAppearance = installStoryDocumentAppearance(
+      context.title,
+      Boolean(context.parameters.isolatedThemeSurface),
+    )
     const cleanupAudit = getAuditHooks()?.beforeEach?.(context)
     return () => {
       cleanupAudit?.()
@@ -41,7 +44,15 @@ const preview: Preview = {
     options: { storySort: { order: ["Catalog", "Web", ["Foundations", "Business", "Pages"], "Blog"] } },
     a11y: { test: "todo" },
   },
-  decorators: [(Story, context) => <WorkbenchFrame mode={context.globals.theme === "dark" ? "dark" : "light"} blog={context.title.startsWith("Blog/")}><Story /></WorkbenchFrame>],
+  decorators: [(Story, context) => (
+    <WorkbenchFrame
+      mode={context.globals.theme === "dark" ? "dark" : "light"}
+      blog={context.title.startsWith("Blog/")}
+      isolatedSurface={Boolean(context.parameters.isolatedThemeSurface)}
+    >
+      <Story />
+    </WorkbenchFrame>
+  )],
 }
 
 export default preview

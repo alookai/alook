@@ -13,6 +13,25 @@ interface ThemePaletteToken {
   readonly variable: string
 }
 
+export interface ThemePackSwatchSpec {
+  readonly bg: string
+  readonly border: string
+  readonly shadow?: string
+  readonly barBg: string
+  readonly barBorder: string
+  readonly barJustify?: "start" | "around"
+  readonly dots: readonly { readonly color: string; readonly glow?: string }[]
+  readonly active: string
+  readonly activeShadow?: string
+  readonly muted: string
+  readonly linePrimary: string
+  readonly lineSecondary: string
+  readonly cta: string
+  readonly ctaBorder?: string
+  readonly ctaShadow?: string
+  readonly ctaRadius?: string
+}
+
 export interface ThemePackDefinition {
   readonly id: ThemePackId
   readonly label: string
@@ -21,10 +40,11 @@ export interface ThemePackDefinition {
   readonly defaultMode: ThemeMode
   readonly startupBackground: Readonly<Record<ThemeMode, string>>
   readonly paletteTokens: readonly ThemePaletteToken[]
+  readonly swatch: ThemePackSwatchSpec
   readonly customizability: ThemePackCustomizability
 }
 
-export type ThemePackId = "technostalgia" | "shipmas"
+export type ThemePackId = "technostalgia" | "shipmas" | "ai-builders"
 
 export const DEFAULT_THEME_PACK_ID: ThemePackId = "technostalgia"
 
@@ -53,6 +73,23 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
       dark: "#000000",
     },
     paletteTokens: STANDARD_PALETTE_TOKENS,
+    swatch: {
+      bg: "#f6f1e6",
+      border: "1px solid rgba(42, 35, 28, 0.16)",
+      barBg: "#efe8d8",
+      barBorder: "1px solid rgba(42, 35, 28, 0.1)",
+      barJustify: "start",
+      dots: [
+        { color: "rgba(42, 35, 28, 0.24)" },
+        { color: "rgba(42, 35, 28, 0.24)" },
+      ],
+      active: "rgba(42, 35, 28, 0.16)",
+      muted: "rgba(42, 35, 28, 0.1)",
+      linePrimary: "rgba(42, 35, 28, 0.45)",
+      lineSecondary: "rgba(42, 35, 28, 0.22)",
+      cta: "rgba(42, 35, 28, 0.8)",
+      ctaRadius: "3px",
+    },
     customizability: {
       accent: true,
       surfaceTint: true,
@@ -72,6 +109,68 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
       dark: "#0f0d09",
     },
     paletteTokens: STANDARD_PALETTE_TOKENS,
+    swatch: {
+      bg: "#0f0d09",
+      border: "2px solid #120d09",
+      shadow: "2px 2px 0 #ff5433",
+      barBg: "#15110c",
+      barBorder: "1px solid rgba(246, 231, 200, 0.16)",
+      barJustify: "around",
+      dots: [
+        { color: "#f6c453", glow: "0 0 6px #f6c453" },
+        { color: "#e84d3d", glow: "0 0 6px #e84d3d" },
+        { color: "#5bc7c0", glow: "0 0 6px #5bc7c0" },
+        { color: "#fff0c2", glow: "0 0 6px #fff0c2" },
+        { color: "#73c99b", glow: "0 0 6px #73c99b" },
+      ],
+      active: "#f6e7c8",
+      activeShadow: "1.5px 1.5px 0 #ff5433",
+      muted: "rgba(246, 231, 200, 0.28)",
+      linePrimary: "rgba(246, 231, 200, 0.8)",
+      lineSecondary: "rgba(111, 194, 176, 0.78)",
+      cta: "#f2b84b",
+      ctaBorder: "1.5px solid #120d09",
+      ctaShadow: "1.5px 1.5px 0 #ff5433",
+      ctaRadius: "2px",
+    },
+    customizability: {
+      accent: true,
+      surfaceTint: true,
+      radiusScale: true,
+      fontPreset: true,
+      surfaceTexture: true,
+    },
+  },
+  {
+    id: "ai-builders",
+    label: "AI Builders",
+    description: "Obsidian dark canvas with geometric AI and Singapore Marina Bay backdrops.",
+    supportedModes: ["dark"],
+    defaultMode: "dark",
+    startupBackground: {
+      light: "#05070b",
+      dark: "#05070b",
+    },
+    paletteTokens: STANDARD_PALETTE_TOKENS,
+    swatch: {
+      bg: "#07090e",
+      border: "1px solid rgba(255, 255, 255, 0.16)",
+      barBg: "#030508",
+      barBorder: "1px solid rgba(255, 255, 255, 0.1)",
+      barJustify: "start",
+      dots: [
+        { color: "#4a9eff", glow: "0 0 6px rgba(74, 158, 255, 0.85)" },
+        { color: "#93c5fd" },
+        { color: "rgba(255, 255, 255, 0.26)" },
+      ],
+      active: "rgba(74, 158, 255, 0.26)",
+      activeShadow: "inset 2px 0 0 #4a9eff",
+      muted: "rgba(255, 255, 255, 0.16)",
+      linePrimary: "rgba(245, 247, 250, 0.85)",
+      lineSecondary: "rgba(147, 197, 253, 0.78)",
+      cta: "#ffffff",
+      ctaRadius: "4px",
+    },
     customizability: {
       accent: true,
       surfaceTint: true,
