@@ -1,4 +1,4 @@
-import type { CommunityMessagePosted, MentionType, CommunityResourceProfile } from "@alook/shared"
+import { ATTACHMENT_DISPLAY_MODE_STICKER, COMMUNITY_MEME_ATTACHMENT_TARGET_ID, type CommunityMessagePosted, type MentionType, type CommunityResourceProfile } from "@alook/shared"
 import type { Attachment, Msg } from "../models/message"
 import type { UploadFileResult } from "../media/attachment-upload"
 import { presentMessageAttachment } from "../media/attachment-presentation"
@@ -11,9 +11,10 @@ export function toAttachmentVm(
   channelId: string,
   a: { id: string; filename: string; contentType: string; size: number; hasThumbnail?: boolean; width?: number; height?: number; displayMode?: "sticker" | null },
 ): Attachment {
+  const urlTargetId = a.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER ? COMMUNITY_MEME_ATTACHMENT_TARGET_ID : channelId
   return presentMessageAttachment({
-    name: a.filename, url: attachmentUrl(channelId, a.id), contentType: a.contentType, sizeBytes: a.size,
-    ...(a.hasThumbnail ? { thumbnailUrl: attachmentThumbnailUrl(channelId, a.id) } : {}),
+    name: a.filename, url: attachmentUrl(urlTargetId, a.id), contentType: a.contentType, sizeBytes: a.size,
+    ...(a.hasThumbnail ? { thumbnailUrl: attachmentThumbnailUrl(urlTargetId, a.id) } : {}),
     width: a.width, height: a.height,
     ...(a.displayMode != null ? { displayMode: a.displayMode } : {}),
   })

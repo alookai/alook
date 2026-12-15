@@ -51,6 +51,8 @@ export function MessageImageAttachment({
       alt={attachment.name}
       width={attachment.width}
       height={attachment.height}
+      loading={isSticker ? "eager" : "lazy"}
+      fetchPriority={isSticker ? "high" : undefined}
       onActivate={handleActivate}
       frameClassName={cn(
         "block max-w-full",
