@@ -3,7 +3,6 @@
   "policy": "monotonic_correlated_exists_in_scan_ratchet",
   "maxSubqueriesBySite": {
     "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:delete:1": 1,
-    "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:delete:3": 1,
     "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:update:2": 1,
     "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:selectDistinct:2": 1,
     "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:selectDistinct:3": 1,

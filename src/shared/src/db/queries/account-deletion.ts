@@ -1,5 +1,5 @@
 import { advanceReadStateRevisionsForUsersBuilder } from "./community/read-state-revision";
-import { and, eq, exists, inArray, isNull, isNotNull, notExists, or, sql, type SQLWrapper } from "drizzle-orm"
+import { and, eq, exists, inArray, isNull, isNotNull, or, sql, type SQLWrapper } from "drizzle-orm"
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
 import {
   account,
@@ -23,6 +23,7 @@ import {
   communityDiagnosticReport,
   communityMachineCredential,
 } from "../community-machine-schema"
+import { communityPage } from "../page-schema"
 import type { Database } from ".."
 
 const deviceCode = sqliteTable("deviceCode", {
@@ -269,6 +270,15 @@ export async function getAccountDeletionSnapshot(
   }
 }
 
+function deleteOwnedPagesBuilder(
+  db: Database,
+  identitiesQuery: SQLWrapper,
+) {
+  return db
+    .delete(communityPage)
+    .where(inArray(communityPage.ownerUserId, identitiesQuery))
+}
+
 function deleteWorkThreadChannelsBuilder(
   db: Database,
   identitiesQuery: SQLWrapper,
@@ -302,6 +312,22 @@ export async function deleteAccountRows(
     .select({ id: communityMessage.channelId })
     .from(communityMessage)
     .where(inArray(communityMessage.authorId, identitiesQuery))
+  const unreferencedOwnedAttachmentIdsQuery = db
+    .select({ id: communityAttachment.id })
+    .from(communityAttachment)
+    .leftJoin(
+      communityMessageAttachment,
+      eq(communityMessageAttachment.attachmentId, communityAttachment.id),
+    )
+    .leftJoin(
+      communityPage,
+      eq(communityPage.archiveAttachmentId, communityAttachment.id),
+    )
+    .where(and(
+      inArray(communityAttachment.uploaderId, identitiesQuery),
+      isNull(communityMessageAttachment.attachmentId),
+      isNull(communityPage.archiveAttachmentId),
+    ))
   const statements = [
     db.update(communityChannel).set({
       messageCount: sql<number>`(
@@ -370,14 +396,10 @@ export async function deleteAccountRows(
         )`,
       )]
       : []),
+    deleteOwnedPagesBuilder(db, identitiesQuery),
     db.delete(communityServer).where(inArray(communityServer.ownerId, identitiesQuery)),
     deleteWorkThreadChannelsBuilder(db, identitiesQuery),
-    db.delete(communityAttachment).where(and(
-      inArray(communityAttachment.uploaderId, identitiesQuery),
-      notExists(db.select({ id: communityMessageAttachment.messageId })
-        .from(communityMessageAttachment)
-        .where(eq(communityMessageAttachment.attachmentId, communityAttachment.id))),
-    )),
+    db.delete(communityAttachment).where(inArray(communityAttachment.id, unreferencedOwnedAttachmentIdsQuery)),
     db.delete(communityDiagnosticReport).where(inArray(communityDiagnosticReport.ownerUserId, identitiesQuery)),
     db.delete(communityFriendship).where(inArray(communityFriendship.needsOwnerApproval, identitiesQuery)),
     db.delete(deviceCode).where(inArray(deviceCode.userId, identitiesQuery)),
