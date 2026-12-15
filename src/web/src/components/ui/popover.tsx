@@ -117,6 +117,7 @@ function PopoverContent({
   side,
   sideOffset = 6,
   align = "start",
+  alignOffset,
   finalFocus,
   ref,
   render,
@@ -125,6 +126,7 @@ function PopoverContent({
   side?: "top" | "bottom" | "left" | "right" | "inline-end" | "inline-start"
   sideOffset?: number
   align?: "start" | "center" | "end"
+  alignOffset?: number
 }) {
   const renderPopup = useNativeBackPopupRender<PopoverPrimitive.Popup.State>(render)
   const popupRef = React.useRef<HTMLDivElement>(null)
@@ -142,6 +144,7 @@ function PopoverContent({
         side={side}
         sideOffset={sideOffset}
         align={align}
+        alignOffset={alignOffset}
         style={{ zIndex: 60 }}
       >
         <PopoverPrimitive.Popup
