@@ -77,6 +77,33 @@ const identity: CommunityMachineIdentity = {
   credentialHash: "hash-1",
 }
 
+function assertOutboundWorkFrameValid(raw: string): void {
+  const parsed = JSON.parse(raw) as { type?: unknown }
+  if (typeof parsed?.type === "string" && parsed.type.startsWith("work:")) {
+    const result = WorkHostCommandSchema.safeParse(parsed)
+    expect(result.success, `invalid outbound ${parsed.type} frame: ${raw}`).toBe(true)
+  }
+}
+
+function makeMockMachineWs(opts?: {
+  sentFrames?: string[]
+  readyState?: number
+  onSend?: (raw: string) => void
+  authenticated?: boolean
+}): WebSocket {
+  return {
+    readyState: opts?.readyState ?? WebSocket.OPEN,
+    send: vi.fn((raw: string) => {
+      assertOutboundWorkFrameValid(raw)
+      opts?.sentFrames?.push(raw)
+      opts?.onSend?.(raw)
+    }),
+    ...(opts?.authenticated
+      ? { deserializeAttachment: () => ({ type: "community-machine", authenticated: true }) }
+      : {}),
+  } as unknown as WebSocket
+}
+
 function makeContext(): WsDurableContext {
   return {
     env: { DB: {} },
@@ -356,7 +383,7 @@ describe("machine-work DO streaming and lifecycle", () => {
     }))
 
     const sentFrames: string[] = []
-    const fakeWs = { readyState: 1, send: (frame: string) => sentFrames.push(frame) } as unknown as WebSocket
+    const fakeWs = makeMockMachineWs({ sentFrames })
     mocks.completeWorkTurn.mockResolvedValueOnce({
       isDuplicate: false,
       thread: {
@@ -493,7 +520,7 @@ describe("machine-work DO streaming and lifecycle", () => {
   it("preserves auto-drained queued turn T2 when work:reconcile([]) arrives concurrently with work:turn_done(T1)", async () => {
     const ctx = makeContext()
     const sentFrames: string[] = []
-    const fakeWs = { readyState: 1, send: (frame: string) => sentFrames.push(frame) } as unknown as WebSocket
+    const fakeWs = makeMockMachineWs({ sentFrames })
 
     const baseThread = {
       channelId: "wt-1",
@@ -926,7 +953,7 @@ describe("machine-work DO streaming and lifecycle", () => {
   it("recovers unsynced local work:turn_done via reconcileUnsyncedLocalWorkTurn, broadcasts user+assistant+thread, drains queue, and dedupes replays", async () => {
     const ctx = makeContext()
     const sentFrames: string[] = []
-    const fakeWs = { readyState: 1, send: (frame: string) => sentFrames.push(frame) } as unknown as WebSocket
+    const fakeWs = makeMockMachineWs({ sentFrames })
     const profile = {
       id: "owner-1",
       name: "Owner",
@@ -1113,12 +1140,11 @@ describe("machine-work DO streaming and lifecycle", () => {
 
   it("P1-2: calls failWorkTurn and broadcasts WORK_THREAD_UPDATED when auto-drain ws.send throws", async () => {
     const ctx = makeContext()
-    const throwingWs = {
-      readyState: 1,
-      send: () => {
+    const throwingWs = makeMockMachineWs({
+      onSend: () => {
         throw new Error("socket closed mid-write")
       },
-    } as unknown as WebSocket
+    })
     const profile = {
       id: "owner-1",
       name: "Owner",
@@ -1564,7 +1590,7 @@ describe("machine-work DO streaming and lifecycle", () => {
 
   it("strips target, diff, and outputPreview from tool_call blocks on work:stream, work:reconcile, and work:turn_done while preserving reasoning and tool metadata", async () => {
     const ctx = makeContext()
-    const ws = { readyState: 1, send: vi.fn() } as unknown as WebSocket
+    const ws = makeMockMachineWs()
 
     const sendReq = new Request("http://internal/work/command", {
       method: "POST",
@@ -1688,7 +1714,7 @@ describe("machine-work DO streaming and lifecycle", () => {
 
   it("seeds DO liveTurns on skipDaemonForward work:send and work:session/work:waiting_input, and isolates cold-start work:stream recovery per channel", async () => {
     const ctx = makeContext()
-    const ws = { readyState: 1, send: vi.fn() } as unknown as WebSocket
+    const ws = makeMockMachineWs()
     const forward = vi.fn(() => ({ sent: 1, unsupported: 0 }))
 
     // 1. Local-Win verified send seeds liveTurns without forwarding to daemon
@@ -1871,7 +1897,7 @@ describe("machine-work DO streaming and lifecycle", () => {
 
   it("rolls back liveTurns on offline work:send, seeds liveTurns on cold work:waiting_input, stops mid-emit recovery on session_close, and clamps oversized broadcasts", async () => {
     const ctx = makeContext()
-    const ws = { readyState: 1, send: vi.fn() } as unknown as WebSocket
+    const ws = makeMockMachineWs()
 
     // 1. Offline work:send (forward returns sent: 0) rolls back liveTurns and dispatchedTurns
     const offlineForward = vi.fn(() => ({ sent: 0, unsupported: 0 }))
@@ -2048,7 +2074,7 @@ describe("machine-work DO streaming and lifecycle", () => {
 
   it("ignores late skipDaemonForward work:send seed when turnId already finished via work:turn_done", async () => {
     const ctx = makeContext()
-    const ws = { readyState: 1, send: vi.fn() } as unknown as WebSocket
+    const ws = makeMockMachineWs()
     const forward = vi.fn(() => ({ sent: 1, unsupported: 0 }))
     const profile = {
       id: "owner-1",
@@ -2391,10 +2417,7 @@ describe("machine-work DO streaming and lifecycle", () => {
   it("auto-enrolls and wakes only mentioned owner bots on work:turn_done, fans out MESSAGE_CREATE to enrolled members, forwards cleanupScratch on session_close, and cleans deleted threads on work:reconcile", async () => {
     const ctx = makeContext()
     const sentFrames: string[] = []
-    const ws = {
-      readyState: WebSocket.OPEN,
-      send: vi.fn((raw: string) => { sentFrames.push(raw) }),
-    } as unknown as WebSocket
+    const ws = makeMockMachineWs({ sentFrames })
 
     mocks.completeWorkTurn.mockResolvedValueOnce({
       isDuplicate: false,
@@ -2716,11 +2739,7 @@ describe("machine-work DO streaming and lifecycle", () => {
 
   it("P1-8 & P2: wakes @mentions on reconciledLocal user messages & queued follow-ups (with ownerHandle/sender), skips level='nothing' bots, and skips typing when no socket is open", async () => {
     const sentFrames: string[] = []
-    const ws = {
-      readyState: WebSocket.OPEN,
-      send: (frame: string) => { sentFrames.push(frame) },
-      deserializeAttachment: () => ({ type: "community-machine", authenticated: true }),
-    } as unknown as WebSocket
+    const ws = makeMockMachineWs({ sentFrames, authenticated: true })
     const ctx = makeContext()
     ;(ctx as unknown as { ctx?: { getWebSockets: () => WebSocket[] } }).ctx = { getWebSockets: () => [ws] }
 
@@ -2879,11 +2898,7 @@ describe("machine-work DO streaming and lifecycle", () => {
 
     // 2. Closed socket: broadcastWakeTyping must NOT emit typing when attempted === 0
     mocks.notify.mockClear()
-    const closedWs = {
-      readyState: WebSocket.CLOSED,
-      send: vi.fn(),
-      deserializeAttachment: () => ({ type: "community-machine", authenticated: true }),
-    } as unknown as WebSocket
+    const closedWs = makeMockMachineWs({ readyState: WebSocket.CLOSED, authenticated: true })
     const closedCtx = makeContext()
     ;(closedCtx as unknown as { ctx?: { getWebSockets: () => WebSocket[] } }).ctx = { getWebSockets: () => [closedWs] }
     mocks.completeWorkTurn.mockResolvedValueOnce({
@@ -2924,5 +2939,22 @@ describe("machine-work DO streaming and lifecycle", () => {
       return payload?.type === "community:typing.start"
     })
     expect(typingCalls).toHaveLength(0)
+
+    // 3. Guard self-test: shared mock ws.send rejects malformed outbound work:* frames (e.g. empty sender.handle)
+    const guardedWs = makeMockMachineWs()
+    expect(() =>
+      guardedWs.send(JSON.stringify({
+        type: "work:send",
+        channelId: "wt-q-1",
+        turnId: "turn-bad-1",
+        cwd: "/repo",
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "hi",
+        sender: { role: "owner", handle: "" },
+      })),
+    ).toThrow(/invalid outbound work:send frame/)
   })
 })
