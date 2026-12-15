@@ -171,7 +171,7 @@
 
 @media (min-width: 640px) {
   .deckRoot {
-    --deck-fan-pad-top: 92px;
+    --deck-fan-pad-top: 96px;
   }
 
   .deckRoot[data-fanned="false"] {
@@ -179,11 +179,11 @@
   }
 
   .deckRoot[data-fan-depth="1"] {
-    --deck-fan-pad-top: 48px;
+    --deck-fan-pad-top: 50px;
   }
 
   .deckRoot[data-fan-depth="2"] {
-    --deck-fan-pad-top: 72px;
+    --deck-fan-pad-top: 76px;
   }
 
   .deckContainer {

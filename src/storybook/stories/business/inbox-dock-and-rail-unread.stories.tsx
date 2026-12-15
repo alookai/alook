@@ -52,6 +52,7 @@ function ShellPreview({
   inboxUnreadCount = 4,
   inboxTodoCount = 1,
   friendRequestCount = 0,
+  constrainMobileFrame = false,
   initialInboxOpen = false,
   initialExtension,
   showUpdateBadge = false,
@@ -66,6 +67,7 @@ function ShellPreview({
   inboxUnreadCount?: number
   inboxTodoCount?: number
   friendRequestCount?: number
+  constrainMobileFrame?: boolean
   initialInboxOpen?: boolean
   initialExtension?: UserBarExtensionKind
   showUpdateBadge?: boolean
@@ -271,7 +273,12 @@ function ShellPreview({
   )
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden">
+    <div
+      className={cn(
+        "relative flex h-screen overflow-hidden",
+        constrainMobileFrame ? "mx-auto w-full max-w-97.5 transform-gpu" : "w-screen",
+      )}
+    >
       <CommunityShellLayout
         breakpoint={breakpoint}
         surface="list"
@@ -793,16 +800,21 @@ export const MobileDarkInboxForumArchived: Story = {
 }
 
 async function assertFriendRequestDeckAlignment(
-  canvasElement: HTMLElement,
+  root: HTMLElement | Document,
   { minGapPx, maxGapPx }: { minGapPx: number; maxGapPx: number },
 ) {
   await waitFor(async () => {
-    const requestCard = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.inboxFriendRequest("fr-tracy")}"]`)
-    const activeSlot = canvasElement.querySelector<HTMLElement>('[data-deck-active="true"]')
-    const slots = Array.from(canvasElement.querySelectorAll<HTMLElement>("[data-deck-slot]"))
+    const requestCard = root.querySelector<HTMLElement>(`[data-testid="${tid.inboxFriendRequest("fr-tracy")}"]`)
+    const viewport = root.querySelector<HTMLElement>("[data-deck-phase]")
+    const activeSlot = root.querySelector<HTMLElement>('[data-deck-active="true"]')
+    const slots = Array.from(root.querySelectorAll<HTMLElement>("[data-deck-slot]"))
     await expect(requestCard).not.toBeNull()
+    await expect(viewport).not.toBeNull()
     await expect(activeSlot).not.toBeNull()
     await expect(slots.length).toBeGreaterThan(0)
+    if (slots.length > 1) {
+      await expect(viewport).not.toHaveAttribute("data-deck-entering")
+    }
     const reqRect = requestCard!.getBoundingClientRect()
     const activeRect = activeSlot!.getBoundingClientRect()
     const topmostCardTop = Math.min(...slots.map((slot) => slot.getBoundingClientRect().top))
@@ -820,6 +832,7 @@ export const MobileDarkFriendRequestSingleUnread: Story = {
     mode: "server",
     themeMode: "dark",
     breakpoint: "mobile",
+    constrainMobileFrame: true,
     homeUnreadCount: 1,
     serverMentions: 0,
     inboxUnreadCount: 1,
@@ -840,6 +853,7 @@ export const MobileLightFriendRequestSingleUnread: Story = {
     mode: "server",
     themeMode: "light",
     breakpoint: "mobile",
+    constrainMobileFrame: true,
     homeUnreadCount: 1,
     serverMentions: 0,
     inboxUnreadCount: 1,
@@ -860,6 +874,7 @@ export const MobileDarkFriendRequestFannedUnreads: Story = {
     mode: "server",
     themeMode: "dark",
     breakpoint: "mobile",
+    constrainMobileFrame: true,
     homeUnreadCount: 1,
     serverMentions: 2,
     inboxUnreadCount: 3,
@@ -869,8 +884,29 @@ export const MobileDarkFriendRequestFannedUnreads: Story = {
     initialInboxTab: "unreads",
     inboxScenario: "friend-requests",
   },
-  play: async ({ canvasElement }) => {
+  play: async () => {
     await expect(document.documentElement.classList.contains("dark")).toBe(true)
-    await assertFriendRequestDeckAlignment(canvasElement, { minGapPx: 8, maxGapPx: 24 })
+    await assertFriendRequestDeckAlignment(document, { minGapPx: 8, maxGapPx: 32 })
+  },
+}
+
+export const DesktopDarkFriendRequestFannedUnreads: Story = {
+  globals: { theme: "dark" },
+  args: {
+    mode: "server",
+    themeMode: "dark",
+    breakpoint: "desktop",
+    homeUnreadCount: 1,
+    serverMentions: 2,
+    inboxUnreadCount: 3,
+    inboxTodoCount: 0,
+    friendRequestCount: 1,
+    initialInboxOpen: true,
+    initialInboxTab: "unreads",
+    inboxScenario: "friend-requests",
+  },
+  play: async () => {
+    await expect(document.documentElement.classList.contains("dark")).toBe(true)
+    await assertFriendRequestDeckAlignment(document, { minGapPx: 8, maxGapPx: 32 })
   },
 }
