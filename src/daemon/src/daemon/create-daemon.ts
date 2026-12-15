@@ -1,4 +1,5 @@
 import { homedir } from "os";
+import { join } from "node:path";
 import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
 import { CredentialBroker, startCredentialProxy } from "../credentials/index.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
@@ -383,6 +384,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
 
   const workThreads = new WorkThreadManager({
+    guidesDir: join(workingDirectoryBase, "guides"),
     cliCredential: {
       broker,
       proxyUrl: proxy.url,

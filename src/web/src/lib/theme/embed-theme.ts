@@ -1,34 +1,7 @@
+import { HTML_PREVIEW_THEME_VARIABLES } from "@alook/shared/html-preview-rules"
 import { DEFAULT_THEME_PACK_ID, THEME_PACK_ATTR, resolveThemePackId, type ThemeMode, type ThemePackId } from "./registry"
 
-export const EMBED_THEME_VARIABLES = [
-  "background",
-  "foreground",
-  "card",
-  "card-foreground",
-  "popover",
-  "popover-foreground",
-  "primary",
-  "primary-foreground",
-  "secondary",
-  "secondary-foreground",
-  "muted",
-  "muted-foreground",
-  "accent",
-  "accent-foreground",
-  "border",
-  "input",
-  "ring",
-  "destructive",
-  "warning",
-  "radius",
-  "link",
-  "surface-base",
-  "surface-raised",
-  "surface-recessed",
-  "surface-border",
-  "font-sans",
-  "font-mono",
-] as const
+export const EMBED_THEME_VARIABLES = HTML_PREVIEW_THEME_VARIABLES
 
 export interface ComputedEmbedTheme {
   themeId: ThemePackId

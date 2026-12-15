@@ -1,0 +1,40 @@
+export const HTML_PREVIEW_THEME_VARIABLES = [
+  "background",
+  "foreground",
+  "card",
+  "card-foreground",
+  "popover",
+  "popover-foreground",
+  "primary",
+  "primary-foreground",
+  "secondary",
+  "secondary-foreground",
+  "muted",
+  "muted-foreground",
+  "accent",
+  "accent-foreground",
+  "border",
+  "input",
+  "ring",
+  "destructive",
+  "warning",
+  "radius",
+  "link",
+  "surface-base",
+  "surface-raised",
+  "surface-recessed",
+  "surface-border",
+  "font-sans",
+  "font-mono",
+] as const
+
+const HTML_PREVIEW_THEME_VARIABLE_LIST = HTML_PREVIEW_THEME_VARIABLES.map((name) => `\`--${name}\``).join(", ")
+
+export const INLINE_HTML_PREVIEW_RULES = [
+  `- **Theme & dark/light adaptation**: The host injects Alook theme CSS variables on \`:root\` (${HTML_PREVIEW_THEME_VARIABLE_LIST}), sets \`:root { color-scheme: light|dark }\`, and toggles \`html.dark\`. Use \`var(...)\` directly (and \`html.dark\` or \`color-scheme\` when dark-specific tweaks are needed); do not hardcode colors to a single light or dark scheme.`,
+  "- **Transparent canvas & no outer chrome**: Do not add background colors to `html`, `body`, or the outermost wrapper, and do not add an outer card, border, banner title, or side padding (this rule takes priority over other page-background authoring rules). Internal boxes that need a background use a theme variable, `16px` padding, and `var(--radius)` corners.",
+  "- **Responsive width & chart height**: Adapt to the available width across mobile and desktop screens; do not hardcode a desktop page width. Give charts fixed pixel heights.",
+  "- **Content-driven height & forbidden viewport units**: Let content set the page height. Do not use `vh`, `dvh`, `svh`, or `lvh` in CSS or inline `style` attributes (the preview validator rejects them with HTTP `422`), and do not set `height: 100%` on `html` or `body` (causes resize measurement loops). Alook automatically measures frame height in CSS pixels (`80–2000px` inline); no height parameter is needed.",
+  "- **Self-contained & sandbox CSP**: Author a single self-contained UTF-8 `.html` file (`<= 2 MiB`) with inline CSS and JavaScript; do not depend on local paths on the sender's computer. Previews run in a sandboxed iframe (`allow-scripts allow-forms`, CSP `connect-src 'none'`, `frame-src 'none'`, `form-action 'none'`), so `fetch`/XHR/WebSockets are blocked — embed all data inline.",
+  "- **Embed marker**: Place `[alook-html-preview](attachment-id)` in its own standalone paragraph (with a blank line before and after, without `<...>` angle brackets, and never inside a code block).",
+].join("\n")

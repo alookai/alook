@@ -1,7 +1,9 @@
 import { lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
 
 export const ALOOK_RICH_FORMAT_GUIDE_FILENAME = "alook-rich-format.md";
+export const ALOOK_INLINE_HTML_GUIDE_FILENAME = "alook-inline-html.md";
 export const ALOOK_DOC_GUIDE_FILENAME = "alook-doc.md";
 export const ALOOK_LOCAL_CLONES_GUIDE_FILENAME = "alook-local-clones.md";
 export const ALOOK_MEMORY_GUIDE_FILENAME = "alook-memory.md";
@@ -25,7 +27,9 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "",
   "## Inline HTML",
   "",
-  "Upload a self-contained UTF-8 `<path>.html` file with `$ALOOK_CLI message attachment upload --file <path>.html`. Inline CSS and JavaScript in the file; do not depend on local paths on the sender's computer. Include the returned ID with `--attachment <id>` when sending; see Message formatting for its inline reference syntax. Use the Alook theme CSS variables injected by the host on `:root`: `--background`, `--foreground`, `--card`, `--card-foreground`, `--popover`, `--popover-foreground`, `--primary`, `--primary-foreground`, `--secondary`, `--secondary-foreground`, `--muted`, `--muted-foreground`, `--accent`, `--accent-foreground`, `--border`, `--input`, `--ring`, `--destructive`, `--warning`, `--radius`, `--font-sans`, and `--font-mono`. Use their values directly with `var(...)`; do not hardcode page theme colors to one light or dark scheme. Do not add background colors to `html`, `body`, or the outermost element. Do not add an outer card, border, banner title, or side padding. This rule takes priority over other page-background authoring rules. An internal box that needs a background uses a theme variable, 16px padding, and `var(--radius)` corners. Adapt to the available width and different screen sizes; do not hardcode a desktop page width. Give charts fixed pixel heights. Let content set the page height. Do not use `vh`, `dvh`, `svh`, or `lvh`, and do not set `height:100%` on `html` or `body`. The current preview validator rejects those viewport units; percentage heights on the document roots can cause a measurement loop. Alook measures the frame height automatically in CSS pixels, currently 80–2000px inline. Sending a message requires no height parameter. Keep the original HTML within the current 2 MiB preview limit.",
+  "Upload with `$ALOOK_CLI message attachment upload --file <path>.html` and include the returned ID with `--attachment <id>` when calling `message send`.",
+  "",
+  INLINE_HTML_PREVIEW_RULES,
   "",
   "## Ask for a decision",
   "",
@@ -64,6 +68,15 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "    - Reuse the returned `page_id` across channels without re-uploading.",
   "- **Manage**: `$ALOOK_CLI page list` / `$ALOOK_CLI page delete --id <page_id>`.",
   "  - `page delete` permanently destroys the hosted files and unlinks all cards; deleting a message removes only that link.",
+  "",
+].join("\n");
+
+export const ALOOK_INLINE_HTML_GUIDE_CONTENT = [
+  "# Alook Inline HTML Guide",
+  "",
+  "Use this guide whenever you author an inline HTML preview in an Alook Work Thread. Upload the `.html` file with `$ALOOK_CLI message attachment upload --file <path>.html` (it attaches automatically to your reply), then embed it using the returned attachment ID.",
+  "",
+  INLINE_HTML_PREVIEW_RULES,
   "",
 ].join("\n");
 
@@ -346,6 +359,13 @@ function removeLegacyManagedGuide(workingDirectory: string): boolean {
     if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return false;
     throw error;
   }
+}
+
+export function syncWorkThreadInlineHtmlGuide(guidesDir: string): string {
+  mkdirSync(guidesDir, { recursive: true });
+  const target = resolve(guidesDir, ALOOK_INLINE_HTML_GUIDE_FILENAME);
+  syncManagedFile(target, ALOOK_INLINE_HTML_GUIDE_CONTENT);
+  return target;
 }
 
 export function syncWorkspaceGuides(workingDirectory: string): boolean {

@@ -5,6 +5,7 @@ import type { CommunityMessageAttachment } from "../community/resources"
 import { CHAT_REMARK_PLUGINS } from "./chat-markdown"
 
 export const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024
+export { HTML_PREVIEW_THEME_VARIABLES, INLINE_HTML_PREVIEW_RULES } from "./html-preview-rules"
 
 export function isHtmlPreviewFile(name: string, contentType?: string | null): boolean {
   const type = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""

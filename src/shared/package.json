@@ -36,6 +36,7 @@
     "./chat-syntax": "./src/lib/chat-syntax-plugin.ts",
     "./spoiler-syntax": "./src/lib/spoiler-syntax.ts",
     "./html-preview": "./src/lib/html-preview.ts",
+    "./html-preview-rules": "./src/lib/html-preview-rules.ts",
     "./redaction": "./src/lib/redaction.ts",
     "./billing": "./src/billing/billing.ts",
     "./native-oauth": "./src/lib/native-oauth-contract.ts",
