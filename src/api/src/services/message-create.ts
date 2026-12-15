@@ -1,4 +1,4 @@
-import { ATTACHMENT_DISPLAY_MODE_STICKER, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, isMentionType, isUniqueConstraintError, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH, MENTION_KIND, PARTICIPANT_SOURCE, reachIsParticipantSet, WORK_TURN_PROMPT_MAX_LENGTH, WS_EVENTS, type AttachmentDisplayMode, type CommunityResourceProfile, type MentionType } from "@alook/shared"
+import { ATTACHMENT_DISPLAY_MODE_STICKER, COMMUNITY_MEME_ATTACHMENT_TARGET_ID, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, isMentionType, isUniqueConstraintError, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH, MENTION_KIND, PARTICIPANT_SOURCE, reachIsParticipantSet, WORK_TURN_PROMPT_MAX_LENGTH, WS_EVENTS, type AttachmentDisplayMode, type CommunityResourceProfile, type MentionType } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { extractChatMentionHandles } from "@alook/shared/chat-markdown"
 import { getInFlightCommittedDispatch } from "./committed-dispatch-cache"
@@ -64,19 +64,21 @@ async function hydrateStoredAttachments(
   messageId: string,
 ): Promise<ApiCreatedAttachment[]> {
   const rows = await queries.communityAttachment.listByMessageIds(db, [messageId])
-  return rows.map((row) => ({
-    id: row.id,
-    filename: row.filename,
-    url: attachmentUrl(row.targetId, row.id),
-    ...(row.thumbnailR2Key ? { thumbnailUrl: attachmentThumbnailUrl(row.targetId, row.id) } : {}),
-    contentType: row.contentType,
-    size: row.size,
-    width: row.width,
-    height: row.height,
-    ...(row.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
-      ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER }
-      : {}),
-  }))
+  return rows.map((row) => {
+    const isSticker = row.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
+    const urlTarget = isSticker ? COMMUNITY_MEME_ATTACHMENT_TARGET_ID : row.targetId
+    return {
+      id: row.id,
+      filename: row.filename,
+      url: attachmentUrl(urlTarget, row.id),
+      ...(row.thumbnailR2Key ? { thumbnailUrl: attachmentThumbnailUrl(urlTarget, row.id) } : {}),
+      contentType: row.contentType,
+      size: row.size,
+      width: row.width,
+      height: row.height,
+      ...(isSticker ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER } : {}),
+    }
+  })
 }
 
 export async function getCommunityMessageReplay(params: {

@@ -335,7 +335,8 @@ describe("alook-api memes & stickers workerd runtime", () => {
       displayMode: "sticker",
       width: 160,
       height: 120,
-      thumbnailUrl: `/api/community/channels/${chA.id}/attachments/${collected.meme.attachmentId}/thumbnail`,
+      url: `/api/community/channels/memes/attachments/${collected.meme.attachmentId}`,
+      thumbnailUrl: `/api/community/channels/memes/attachments/${collected.meme.attachmentId}/thumbnail`,
     })
 
     const sendChB = await worker.fetch(
@@ -492,6 +493,7 @@ describe("alook-api memes & stickers workerd runtime", () => {
     expect(sentStickerMsg.message.attachments[0]).toMatchObject({
       id: attUploaded.id,
       displayMode: "sticker",
+      url: `/api/community/channels/memes/attachments/${attUploaded.id}`,
     })
 
     // 11. Account deletion cleanly deletes owned memes + R2 keys (r2_key + thumbnail_r2_key) without trigger/FK error

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import {
   ATTACHMENT_DISPLAY_MODE_STICKER,
+  COMMUNITY_MEME_ATTACHMENT_TARGET_ID,
   createLogger,
   isThread,
   MAX_ATTACHMENT_SIZE_BYTES,
@@ -406,8 +407,10 @@ export function mapUserMemeRowToDto(
     size: row.size ?? 0,
     width: row.width ?? null,
     height: row.height ?? null,
-    url: attachmentUrl("memes", row.attachmentId),
-    thumbnailUrl: row.thumbnailR2Key ? attachmentThumbnailUrl("memes", row.attachmentId) : null,
+    url: attachmentUrl(COMMUNITY_MEME_ATTACHMENT_TARGET_ID, row.attachmentId),
+    thumbnailUrl: row.thumbnailR2Key
+      ? attachmentThumbnailUrl(COMMUNITY_MEME_ATTACHMENT_TARGET_ID, row.attachmentId)
+      : null,
     displayMode: ATTACHMENT_DISPLAY_MODE_STICKER,
     sourceHash: row.sourceHash,
     lastUsedAt: row.lastUsedAt ?? null,
