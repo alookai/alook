@@ -52,6 +52,10 @@ mod updater;
 mod zoom;
 
 #[cfg(target_os = "macos")]
+mod macos_app_install;
+#[cfg(any(target_os = "macos", test))]
+mod macos_app_install_core;
+#[cfg(target_os = "macos")]
 mod macos_single_instance;
 #[cfg(target_os = "macos")]
 mod macos_window;
@@ -67,10 +71,12 @@ pub fn run() {
         commands::show_main_window(app);
     }));
     #[cfg(target_os = "macos")]
-    let builder = builder.plugin(macos_single_instance::init(|app, args, _cwd| {
-        system_notifications::intake_args(app, &args);
-        commands::show_main_window(app);
-    }));
+    let builder = builder
+        .plugin(macos_app_install::init())
+        .plugin(macos_single_instance::init(|app, args, _cwd| {
+            system_notifications::intake_args(app, &args);
+            commands::show_main_window(app);
+        }));
     let builder = builder
         .manage(file_save_runtime::FileSaveState::default())
         .plugin(tauri_plugin_deep_link::init())
@@ -280,6 +286,8 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         zoom::restore(app)?;
         commands::setup_tray(app)?;
         updater::auto_check_updates(app.handle().clone());
+        #[cfg(target_os = "macos")]
+        macos_app_install::schedule_dmg_auto_eject(app.handle());
 
         if let Some(window) = app.get_webview_window("main") {
             match window.theme() {
