@@ -363,7 +363,7 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
                 </div>
 
                 <details className={`${styles.previewSurface} overflow-hidden rounded-xl`}>
-                  <summary className={`${styles.embedSummary} flex cursor-pointer list-none items-center justify-between gap-3 px-3.5 py-2.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring`}>
+                  <summary className={`${styles.embedSummary} flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium`}>
                     <span className="inline-flex items-center gap-2">
                       <Code2Icon className="size-4" aria-hidden="true" />
                       <span>Embed this free generator (&lt;iframe&gt;)</span>

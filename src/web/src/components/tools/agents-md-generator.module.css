@@ -109,8 +109,23 @@
   border-color: rgb(110 135 255 / 26%);
 }
 
+.page a:focus-visible,
+.page summary:focus-visible,
+.embedPage a:focus-visible,
+.embedPage summary:focus-visible {
+  outline: 2px solid var(--tn-blue, var(--ring));
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
 .embedSummary::-webkit-details-marker {
   display: none;
+}
+
+.page .embedSummary:focus-visible {
+  outline: none;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 2px var(--tn-blue, var(--ring));
 }
 
 .comparisonTable {
