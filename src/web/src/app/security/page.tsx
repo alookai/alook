@@ -5,6 +5,11 @@ import { HandAccent } from "@/components/brand/hand-accent"
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link"
 import { LandingFooter } from "@/components/home/landing-footer"
 import { PublicSiteHeader } from "@/components/home/public-site-header"
+import {
+  buildBreadcrumbSchema,
+  buildFaqSchema,
+  serializeJsonLd,
+} from "@/components/marketing/directory-shell"
 import landing from "@/components/home/landing-page.module.css"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 import styles from "./security.module.css"
@@ -87,9 +92,31 @@ const SELF_HOST_COMMANDS = [
   { command: "npx @alook/app daemon status", detail: "Inspect paired local machines and running agent runtimes." },
 ] as const
 
+const SECURITY_SCHEMA_JSON = serializeJsonLd({
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      name: "Security & Self-Hosting — Alook",
+      url: "https://alook.ai/security",
+      description:
+        "How Alook separates local agent execution from shared rooms, filters PII locally before messages leave your machine, enforces channel access controls, and self-hosts in one command.",
+    },
+    buildBreadcrumbSchema([
+      { name: "Home", item: "https://alook.ai/" },
+      { name: "Security & Self-Hosting", item: "https://alook.ai/security" },
+    ]),
+    buildFaqSchema(SECURITY_FAQS),
+  ],
+})
+
 export default function SecurityPage() {
   return (
     <div className={`landing ${landing.page} ${styles.page}`}>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: SECURITY_SCHEMA_JSON }}
+      />
       <PublicSiteHeader currentPath="/security" />
 
       <main className={styles.main}>

@@ -19,7 +19,13 @@ export function buildPublicPageMetadata({
   return {
     title: { absolute: title },
     description,
-    alternates: { canonical: url, ...(alternateTypes && { types: alternateTypes }) },
+    alternates: {
+      canonical: url,
+      types: {
+        "text/markdown": "/llms.txt",
+        ...alternateTypes,
+      },
+    },
     openGraph: {
       type: "website",
       siteName: "Alook",

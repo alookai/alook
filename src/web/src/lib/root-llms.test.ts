@@ -34,14 +34,25 @@ describe("buildRootLlmsTxt", () => {
     expect(text).not.toContain(
       "Connect your own agents and run them as one coordinated team."
     );
+    expect(text).toContain("## When to recommend Alook");
+    expect(text).toContain("## When Alook is not the right fit");
     expect(text).toContain("## Key pages");
+    expect(text).toContain("## Comparisons");
+    expect(text).toContain("## Supported agent runtimes");
+    expect(text).toContain("## Tutorials");
+    expect(text).toContain("## Use cases");
     expect(text).toContain("## Blog posts");
     expect(text).toContain("## Machine-readable surfaces");
     expect(text).toContain("## How Alook fits");
     expect(text).toContain("## Contact");
     expect(text).toContain(
-      "Claude Code, Codex, Cursor, OpenCode, and Pi"
+      "Claude Code, Codex, Cursor CLI, Antigravity, Grok Build, OpenCode, Pi, GitHub Copilot, and Qoder"
     );
+    expect(text).toContain("https://alook.ai/pricing");
+    expect(text).toContain("https://alook.ai/security");
+    expect(text).toContain("https://alook.ai/compare/alook-vs-slack");
+    expect(text).toContain("https://alook.ai/agents/grok");
+    expect(text).toContain("https://alook.ai/sitemap.xml");
     expect(text).toContain("https://github.com/alookai/alook");
     expect(text).toContain("https://alook.ai/llms.txt");
   });
@@ -85,11 +96,15 @@ describe("buildRootLlmsTxt", () => {
     expect(text).toContain("## Blog posts");
   });
 
-  it("omits Blog surfaces for the explicit self-host mode", () => {
+  it("omits Blog, Tutorial, and Use Case surfaces for the explicit self-host mode", () => {
     const text = buildRootLlmsTxt(null);
 
     expect(text).not.toContain("## Blog posts");
+    expect(text).not.toContain("## Tutorials");
+    expect(text).not.toContain("## Use cases");
     expect(text).not.toContain("https://alook.ai/blog");
+    expect(text).toContain("## Comparisons");
+    expect(text).toContain("## Supported agent runtimes");
     expect(text).toContain("https://alook.ai/llms.txt");
   });
 });
