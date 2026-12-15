@@ -240,26 +240,26 @@ export function resolveUserLocalCliFallback(
   const env = deps.env ?? process.env;
   const home = deps.homeDir || (platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME) || homedir();
   const existsFn = deps.existsSync ?? fs.existsSync;
+  const joinForBase = (base: string, ...segs: string[]) =>
+    /^[A-Za-z]:|\\/.test(base) ? path.win32.join(base, ...segs) : path.posix.join(base, ...segs);
   if (platform === "win32") {
-    const winJoin = (base: string, ...segs: string[]) =>
-      /^[A-Za-z]:|\\/.test(base) ? path.win32.join(base, ...segs) : path.join(base, ...segs);
     if (binary === "claude") {
-      return firstExistingPath([winJoin(home, ".local", "bin", "claude.exe")], existsFn);
+      return firstExistingPath([joinForBase(home, ".local", "bin", "claude.exe")], existsFn);
     }
     if (binary === "agy") {
-      const localAppData = env.LOCALAPPDATA?.trim() || winJoin(home, "AppData", "Local");
-      return firstExistingPath([winJoin(localAppData, "agy", "bin", "agy.exe")], existsFn);
+      const localAppData = env.LOCALAPPDATA?.trim() || joinForBase(home, "AppData", "Local");
+      return firstExistingPath([joinForBase(localAppData, "agy", "bin", "agy.exe")], existsFn);
     }
     return null;
   }
   const candidates = binary === "claude"
-    ? [path.join(home, ".local", "bin", "claude"), path.join(home, ".claude", "local", "claude")]
+    ? [joinForBase(home, ".local", "bin", "claude"), joinForBase(home, ".claude", "local", "claude")]
     : binary === "opencode"
-      ? [path.join(home, ".opencode", "bin", "opencode"), path.join(home, ".local", "bin", "opencode")]
+      ? [joinForBase(home, ".opencode", "bin", "opencode"), joinForBase(home, ".local", "bin", "opencode")]
       : binary === "cursor-agent"
-        ? [path.join(home, ".local", "bin", "cursor-agent")]
+        ? [joinForBase(home, ".local", "bin", "cursor-agent")]
         : binary === "agy"
-          ? [path.join(home, ".local", "bin", "agy")]
+          ? [joinForBase(home, ".local", "bin", "agy")]
           : [];
   const checkPosix = deps.existsSync ?? isRunnablePosixFile;
   for (const candidate of candidates) {
