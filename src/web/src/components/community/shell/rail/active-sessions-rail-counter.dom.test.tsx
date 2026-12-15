@@ -1,8 +1,8 @@
-import { cloneElement, isValidElement, type ReactElement, type ReactNode } from "react"
+import { cloneElement, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { RUNNING_PRESETS, type BotCloneSummary, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { communityKeys } from "@/lib/query-keys"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
@@ -44,8 +44,10 @@ const mocks = vi.hoisted(() => ({
   } | null,
   profiles: new Map<string, CommunityProfile>(),
   apiFetchSpy: vi.fn(),
+  useRealPopover: false,
   popoverOpen: false,
   popoverModal: undefined as boolean | "trap-focus" | undefined,
+  popoverLastTriggerPressCancel: undefined as ReturnType<typeof vi.fn> | undefined,
   popoverOnOpenChange: undefined as ((next: boolean, details?: { reason?: string; cancel?: () => void }) => void) | undefined,
 }))
 
@@ -90,44 +92,48 @@ vi.mock("@/lib/community/bots/bots", async (importOriginal) => {
     }),
   }
 })
-vi.mock("@/components/ui/popover", () => ({
-  Popover: ({
-    open,
-    modal,
-    onOpenChange,
-    children,
-  }: {
-    open?: boolean
-    modal?: boolean | "trap-focus"
-    onOpenChange?: (next: boolean, details?: { reason?: string; cancel?: () => void }) => void
-    children: ReactNode
-  }) => {
-    mocks.popoverOpen = Boolean(open)
-    mocks.popoverModal = modal
-    mocks.popoverOnOpenChange = onOpenChange
-    return children
-  },
-  PopoverTrigger: ({ render: triggerRender }: { render?: ReactElement<{ onClick?: () => void }> }) => {
-    if (triggerRender && isValidElement(triggerRender)) {
-      return cloneElement(triggerRender, {
-        onClick: () => {
-          triggerRender.props.onClick?.()
-          mocks.popoverOnOpenChange?.(!mocks.popoverOpen, { reason: "trigger-press" })
-        },
-      })
-    }
-    return null
-  },
-  PopoverContent: ({
-    children,
-    side: _side,
-    sideOffset: _sideOffset,
-    align: _align,
-    alignOffset: _alignOffset,
-    ...props
-  }: { children: ReactNode; side?: string; sideOffset?: number; align?: string; alignOffset?: number } & Record<string, unknown>) =>
-    mocks.popoverOpen ? <div {...props}>{children}</div> : null,
-}))
+vi.mock("@/components/ui/popover", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/ui/popover")>()
+  return {
+    ...actual,
+    Popover: (props: ComponentProps<typeof actual.Popover>) => {
+      if (mocks.useRealPopover) return <actual.Popover {...props} />
+      mocks.popoverOpen = Boolean(props.open)
+      mocks.popoverModal = props.modal
+      mocks.popoverOnOpenChange = props.onOpenChange as typeof mocks.popoverOnOpenChange
+      return props.children
+    },
+    PopoverTrigger: (props: ComponentProps<typeof actual.PopoverTrigger>) => {
+      if (mocks.useRealPopover) return <actual.PopoverTrigger {...props} />
+      const triggerRender = props.render as ReactElement<{ onClick?: () => void }> | undefined
+      if (triggerRender && isValidElement(triggerRender)) {
+        return cloneElement(triggerRender, {
+          onClick: () => {
+            triggerRender.props.onClick?.()
+            const cancel = vi.fn()
+            mocks.popoverLastTriggerPressCancel = cancel
+            mocks.popoverOnOpenChange?.(!mocks.popoverOpen, { reason: "trigger-press", cancel })
+          },
+        })
+      }
+      return null
+    },
+    PopoverContent: (props: ComponentProps<typeof actual.PopoverContent>) => {
+      if (mocks.useRealPopover) return <actual.PopoverContent {...props} />
+      const {
+        children,
+        side: _side,
+        sideOffset: _sideOffset,
+        align: _align,
+        alignOffset: _alignOffset,
+        initialFocus: _initialFocus,
+        finalFocus: _finalFocus,
+        ...rest
+      } = props as Record<string, unknown>
+      return mocks.popoverOpen ? <div {...rest}>{children as ReactNode}</div> : null
+    },
+  }
+})
 
 function makeProject(overrides: Partial<WorkProjectSummary> & { id: string; name: string }): WorkProjectSummary {
   return {
@@ -315,7 +321,9 @@ describe("ActiveSessionsRailCounterView", () => {
     mocks.hydrated = true
     mocks.isMobile = false
     mocks.hoverCapable = true
+    mocks.useRealPopover = false
     mocks.popoverOpen = false
+    mocks.popoverLastTriggerPressCancel = undefined
     mocks.popoverOnOpenChange = undefined
     await import("./active-sessions-popover-content")
   })
@@ -464,10 +472,10 @@ describe("ActiveSessionsRailCounterView", () => {
     fireEvent.pointerLeave(popover)
     act(() => { vi.advanceTimersByTime(125) })
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    vi.useRealTimers()
   })
 
-  it("pins as a non-modal persistent desktop floating panel (ignores outside-press, keeps open on row click, closes via × / trigger / Escape)", async () => {
-    vi.useFakeTimers()
+  it("pins as a non-modal persistent desktop floating panel (cancels hover-click close, ignores outside-press/focus-out/Escape, closes only via × or second trigger click)", async () => {
     const onOpenBot = vi.fn()
     const onOpenThread = vi.fn()
     const { getByTestId, queryByTestId } = render(
@@ -477,7 +485,9 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(mocks.popoverModal).toBe(false)
     const trigger = getByTestId(tid.serverRailActiveSessions)
     fireEvent.pointerEnter(trigger.parentElement!)
-    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
+    await waitFor(() => {
+      expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-alli"))).toBeInTheDocument()
+    })
     expect(queryByTestId(tid.serverRailActiveSessionsClose)).toBeNull()
 
     // Pure hover closes on outside-press
@@ -486,21 +496,26 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(hoverCancel).not.toHaveBeenCalled()
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
 
-    // Hover then click -> pinned persistent floating panel
+    // Hover then click -> cancels Base UI's close attempt and locks into persistent floating pinned mode
     fireEvent.pointerEnter(trigger.parentElement!)
     fireEvent.click(trigger)
+    expect(mocks.popoverLastTriggerPressCancel).toHaveBeenCalledOnce()
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toHaveAttribute("data-pinned", "true")
     expect(getByTestId(tid.serverRailActiveSessionsClose)).toBeInTheDocument()
 
-    // Pointer leave & outside-press do NOT close pinned desktop panel
+    // Pointer leave, outside-press, focus-out, and Escape do NOT close pinned desktop floating panel
+    vi.useFakeTimers()
     fireEvent.pointerLeave(trigger.parentElement!)
     act(() => { vi.advanceTimersByTime(250) })
+    vi.useRealTimers()
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
 
-    const outsideCancel = vi.fn()
-    act(() => { mocks.popoverOnOpenChange?.(false, { reason: "outside-press", cancel: outsideCancel }) })
-    expect(outsideCancel).toHaveBeenCalledOnce()
-    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
+    for (const reason of ["outside-press", "focus-out", "escape-key"] as const) {
+      const cancel = vi.fn()
+      act(() => { mocks.popoverOnOpenChange?.(false, { reason, cancel }) })
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
+    }
 
     // Clicking chevron toggles tasks WITHOUT triggering onOpenBot
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotTasksToggle("bot-alli")))
@@ -519,16 +534,105 @@ describe("ActiveSessionsRailCounterView", () => {
     fireEvent.click(getByTestId(tid.serverRailActiveSessionsClose))
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
 
-    // Trigger re-click and Escape also close pinned panel
+    // Trigger click pins, second trigger click closes
     fireEvent.click(trigger)
-    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toHaveAttribute("data-pinned", "true")
     fireEvent.click(trigger)
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+  })
 
-    fireEvent.click(trigger)
-    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
-    act(() => { mocks.popoverOnOpenChange?.(false, { reason: "escape-key" }) })
-    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+  it("preserves external focus across real Base UI hover open/leave and keeps desktop-pinned floating panel open across outside actions until re-clicked or closed", async () => {
+    mocks.useRealPopover = true
+    const user = setupUser()
+    const onOutsideClick = vi.fn()
+    const { getByLabelText, getByRole, getByTestId } = render(
+      <div>
+        <input aria-label="Composer draft" />
+        <button type="button" onClick={onOutsideClick}>Outside action</button>
+        <ActiveSessionsRailCounterView snapshot={makeSnapshot()} />
+      </div>,
+    )
+
+    const composer = getByLabelText("Composer draft")
+    const outsideButton = getByRole("button", { name: "Outside action" })
+    const trigger = getByTestId(tid.serverRailActiveSessions)
+
+    composer.focus()
+    expect(document.activeElement).toBe(composer)
+
+    // Hover opens preview card without stealing focus to the first bot collapse toggle
+    fireEvent.pointerEnter(trigger.parentElement!, { pointerType: "mouse" })
+    await waitFor(() => {
+      expect(screen.getByTestId(tid.serverRailActiveSessionsBotTasksToggle("bot-alli"))).toBeInTheDocument()
+    })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(document.activeElement).toBe(composer)
+
+    // Hover leave closes preview card without yanking focus to the rail trigger
+    fireEvent.pointerLeave(trigger.parentElement!, { pointerType: "mouse" })
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    }, { timeout: 1000 })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(document.activeElement).toBe(composer)
+
+    // Hover then click locks into persistent non-modal floating pinned mode
+    fireEvent.pointerEnter(trigger.parentElement!, { pointerType: "mouse" })
+    await waitFor(() => {
+      expect(screen.getByTestId(tid.serverRailActiveSessionsPopover)).toBeInTheDocument()
+    })
+    await user.click(trigger)
+    await waitFor(() => {
+      expect(screen.getByTestId(tid.serverRailActiveSessionsPopover)).toHaveAttribute("data-pinned", "true")
+      expect(screen.getByTestId(tid.serverRailActiveSessionsClose)).toBeInTheDocument()
+    })
+
+    // External interactions remain free (no backdrop, no inert) and do NOT close pinned floating card
+    expect(document.querySelector('[data-slot="popover-backdrop"]')).toBeNull()
+    expect(document.querySelector("[inert]")).toBeNull()
+
+    await user.click(outsideButton)
+    expect(onOutsideClick).toHaveBeenCalledOnce()
+    expect(screen.getByTestId(tid.serverRailActiveSessionsPopover)).toHaveAttribute("data-pinned", "true")
+
+    await user.click(composer)
+    await user.type(composer, "hello")
+    expect(document.activeElement).toBe(composer)
+    expect(composer).toHaveValue("hello")
+    expect(screen.getByTestId(tid.serverRailActiveSessionsPopover)).toHaveAttribute("data-pinned", "true")
+
+    await user.keyboard("{Escape}")
+    expect(screen.getByTestId(tid.serverRailActiveSessionsPopover)).toHaveAttribute("data-pinned", "true")
+
+    // Second click on the rail counter closes the pinned floating card
+    await user.click(trigger)
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    })
+
+    // Keyboard Enter on focused trigger still opens and moves focus into the popover
+    trigger.focus()
+    await user.keyboard("{Enter}")
+    const popover = await screen.findByTestId(tid.serverRailActiveSessionsPopover)
+    await waitFor(() => {
+      expect(popover.contains(document.activeElement)).toBe(true)
+    })
+
+    // Explicit × button closes the pinned floating card
+    await user.click(screen.getByTestId(tid.serverRailActiveSessionsClose))
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    })
+
+    // Hovering after an earlier keyboard open STILL must not steal focus from the composer
+    composer.focus()
+    expect(document.activeElement).toBe(composer)
+    fireEvent.pointerEnter(trigger.parentElement!, { pointerType: "mouse" })
+    await waitFor(() => {
+      expect(screen.getByTestId(tid.serverRailActiveSessionsPopover)).toBeInTheDocument()
+    })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(document.activeElement).toBe(composer)
   })
 
   it("ignores touch pointerenter on hover-capable devices so touch taps never trigger hover state", () => {
@@ -563,10 +667,17 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
     expect(queryByTestId(tid.serverRailActiveSessionsClose)).toBeNull()
 
-    // Mobile auto-closes on outside-press
+    // Mobile auto-closes on outside-press and Escape
     const outsideCancel = vi.fn()
     act(() => { mocks.popoverOnOpenChange?.(false, { reason: "outside-press", cancel: outsideCancel }) })
     expect(outsideCancel).not.toHaveBeenCalled()
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+
+    fireEvent.click(trigger)
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
+    const escapeCancel = vi.fn()
+    act(() => { mocks.popoverOnOpenChange?.(false, { reason: "escape-key", cancel: escapeCancel }) })
+    expect(escapeCancel).not.toHaveBeenCalled()
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
 
     // Mobile auto-closes on Bot row click

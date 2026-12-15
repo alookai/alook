@@ -115,9 +115,15 @@ export function useActiveSessionsMeterInteraction({ total, enableHover, persistW
   const close = useCallback(() => { clearCloseTimer(); setMode("closed") }, [clearCloseTimer])
 
   const handleOpenChange = useCallback((nextOpen: boolean, details?: { reason?: string; cancel?: () => void }) => {
-    if (details?.reason === "outside-press" && persistWhenPinned && mode === "pinned") { details.cancel?.(); return }
+    if (details?.reason === "trigger-press") {
+      clearCloseTimer()
+      if (mode === "hover") { details.cancel?.(); setMode("pinned"); return }
+      setMode(mode === "pinned" ? "closed" : "pinned")
+      return
+    }
+    if (!nextOpen && persistWhenPinned && mode === "pinned") { details?.cancel?.(); return }
     clearCloseTimer()
-    setMode((m) => (details?.reason === "trigger-press" ? (m === "pinned" ? "closed" : "pinned") : (nextOpen ? "pinned" : "closed")))
+    setMode(nextOpen ? "pinned" : "closed")
   }, [clearCloseTimer, mode, persistWhenPinned])
 
   return { open: mode !== "closed", pinned: mode === "pinned", transition, close, handlePointerEnter, handlePointerLeave, handleOpenChange }

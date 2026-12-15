@@ -178,6 +178,8 @@ export function ActiveSessionsRailCounterView({ snapshot, initialOpen = false, l
         align={isMobile ? "start" : "end"}
         alignOffset={isMobile ? 6 : undefined}
         sideOffset={10}
+        initialFocus={pinned ? (openType) => openType === "keyboard" : false}
+        finalFocus={false}
         data-testid={tid.serverRailActiveSessionsPopover}
         data-slot="community-server-rail-active-sessions-popover"
         data-pinned={pinned && !isMobile ? "true" : undefined}

@@ -2485,6 +2485,7 @@ html[data-community-shell-active] .alook-tn [data-testid="community-settings-cha
   .alook-tn :is([data-slot="radio-group-indicator"] > span, [data-slot="checkbox-indicator"] > svg),
   .alook-tn [data-slot="dm-bot-task-spinner"],
   .alook-tn [data-testid="community-scroll-to-present"],
+  [data-slot="active-sessions-dot-matrix"][data-energized="true"],
   [data-slot="active-sessions-dot-matrix"] circle[data-dot-phase] {
     animation: none !important;
   }
