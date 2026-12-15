@@ -662,7 +662,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     faqs: [
       {
         question: "Where can I read the full Alook vs Buzz breakdown?",
-        answer: "Read our full Alook vs Buzz post linked in the related guides above, or try Alook free with your own local AI tool.",
+        answer: "Read our full Alook vs Buzz post linked under the comparison table above, or try Alook free with your own local AI tool.",
       },
       {
         question: "Does Alook charge per token on top of my AI plan?",
@@ -777,7 +777,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         question: "Where can I read more about Paperclip alternatives?",
-        answer: "See our full Paperclip alternatives guide linked in the related guides above for how conversational workspaces compare with org-chart orchestrators.",
+        answer: "See our full Paperclip alternatives guide linked under the comparison table above for how conversational workspaces compare with org-chart orchestrators.",
       },
     ],
   },

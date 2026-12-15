@@ -88,4 +88,27 @@ describe("Compare marketing pages", () => {
       unmount()
     }
   })
+
+  it("points Buzz and Paperclip FAQ guide references to the links under the comparison table above", () => {
+    for (const [slug, expectedHref] of [
+      ["alook-vs-buzz", "/blog/alook-vs-buzz"],
+      ["alook-vs-paperclip", "/blog/paperclip-alternatives"],
+    ] as const) {
+      const page = getComparisonPage(slug)!
+      const { container, unmount } = render(<CompareDetailView page={page} />)
+      expect(container.querySelector(`a[href="${expectedHref}"]`)).not.toBeNull()
+      const faqText = page.faqs.map((faq) => faq.answer).join("\n")
+      expect(faqText).toContain("linked under the comparison table above")
+      expect(faqText).not.toContain("linked in the related guides above")
+      const schema = container.querySelector('script[type="application/ld+json"]')?.textContent ?? ""
+      expect(schema).toContain("linked under the comparison table above")
+      unmount()
+    }
+
+    for (const page of COMPARE_PAGES) {
+      for (const faq of page.faqs) {
+        expect(faq.answer).not.toContain("linked in the related guides above")
+      }
+    }
+  })
 })
