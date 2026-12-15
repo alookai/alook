@@ -256,7 +256,7 @@ describe("common committed community frame", () => {
     })
   })
 
-  it("commits in-app DM navigation synchronously without waiting for Next.js usePathname and avoids double-commit on catch-up", async () => {
+  it("commits in-app DM navigation on the post-paint macrotask without Frame 1 collapse, Next.js wait, or double-commit", async () => {
     mocks.segments = ["me", "friends"]
     mocks.pathname = "/c/me/friends"
     window.history.replaceState(null, "", "/c/me/friends")
@@ -279,6 +279,11 @@ describe("common committed community frame", () => {
 
     expect(window.location.pathname).toBe("/c/me/dm-sync")
     expect(mocks.push).not.toHaveBeenCalled()
+    const frame1Body = view.container.querySelector('[data-dm-target="dm-sync"]')
+    expect(frame1Body).toHaveAttribute("data-committed", "false")
+    expect(frame1Body).toHaveAttribute("data-frame-revision", "0")
+    expect(mocks.commitRouteSpy).not.toHaveBeenCalled()
+
     await waitFor(() => {
       const body = view.container.querySelector('[data-dm-target="dm-sync"]')
       expect(body).toHaveAttribute("data-committed", "true")

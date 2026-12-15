@@ -1,6 +1,6 @@
 "use client"
 
-import { useContext, useEffect, useMemo, useSyncExternalStore } from "react"
+import { useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import { usePathname, useSearchParams } from "next/navigation"
 import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
 import {
@@ -23,7 +23,11 @@ function useResolvedCommunityApplicationHref() {
     applicationNavigation ? readCommunityApplicationHref : returnNull,
     returnNull,
   )
+  const previousNextRef = useRef({ pathname: nextPathname, search: nextSearch })
   useEffect(() => {
+    const previous = previousNextRef.current
+    if (previous.pathname === nextPathname && previous.search === nextSearch) return
+    previousNextRef.current = { pathname: nextPathname, search: nextSearch }
     if (applicationNavigation) notifyCommunityApplicationLocation()
   }, [applicationNavigation, nextPathname, nextSearch])
   const isAppHref = applicationNavigation && appHref !== null
@@ -47,7 +51,10 @@ export function useCommunityApplicationPathname(): string {
     applicationNavigation ? readCommunityApplicationPathname : returnNull,
     returnNull,
   )
+  const previousPathnameRef = useRef(nextPathname)
   useEffect(() => {
+    if (previousPathnameRef.current === nextPathname) return
+    previousPathnameRef.current = nextPathname
     if (applicationNavigation) notifyCommunityApplicationLocation()
   }, [applicationNavigation, nextPathname])
   return applicationNavigation && appPathname !== null ? appPathname : nextPathname
