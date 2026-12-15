@@ -239,14 +239,14 @@ describe("central-directory report artifact extraction", () => {
   })
 
   it("keeps the fixed download action's fatal digest check and every downstream validator", () => {
-    const workflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8").split("  merge-reports:")[1]!.split("  ci-gate:")[0]!
+    const workflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8").split("  ui-e2e-gate:")[1]!
     expect(workflow).toContain("actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333")
     expect(workflow).toContain("skip-decompress: true")
     expect(workflow).toContain("digest-mismatch: error")
     expect(workflow).toContain("path: downloaded-blob-report-archives")
     const extraction = workflow.indexOf("python3 scripts/ci/runners/extract-report-artifacts.py --root downloaded-blob-report-archives --output downloaded-blob-reports")
     const validation = workflow.indexOf("e2e-shard-artifacts.mjs verify-artifacts")
-    const merge = workflow.indexOf("playwright merge-reports")
+    const merge = workflow.indexOf("playwright\" merge-reports")
     const finalValidation = workflow.indexOf("e2e-shard-artifacts.mjs verify-merged")
     expect(extraction).toBeGreaterThan(0)
     expect(validation).toBeGreaterThan(extraction)
