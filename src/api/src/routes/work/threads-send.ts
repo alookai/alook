@@ -1,14 +1,131 @@
-import { buildWorkThreadSystemPromptAppend, SendWorkTurnSchema, WORK_LOCAL_MACHINE_HEADER, WORK_THREAD_TITLE_MAX_LENGTH, WORK_TURN_NONCE_PREFIX, WS_EVENTS, type WorkAttachmentRef } from "@alook/shared"
-import { queries } from "@alook/shared/db"
-import { Hono } from "hono"
+import {
+  buildWorkThreadSystemPromptAppend,
+  createLogger,
+  hasWorkTurnEmbed,
+  SendWorkTurnSchema,
+  WORK_LOCAL_MACHINE_HEADER,
+  WORK_THREAD_TITLE_MAX_LENGTH,
+  WORK_TURN_NONCE_PREFIX,
+  WS_EVENTS,
+  type WorkAttachmentRef,
+} from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
+import { Hono, type Context } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
+import { scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
 import { generateApiId } from "../../services/member-dto"
 import { createCommunityMessage, getCommunityMessageReplay } from "../../services/message-create"
 import { dispatchWorkCommand } from "../../services/work-thread"
 import type { AppEnv } from "../../types"
-import { makeDispatchDeps, makeFanoutDeps, parseJsonBody } from "../route-helpers"
+import { makeDispatchDeps, makeFanoutDeps, parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
+
+const log = createLogger({ service: "api-work-threads-send" })
+
+type ResolvedWorkUserMessage = {
+  row: {
+    id: string
+    seq: number
+    channelId: string
+    content: string
+    createdAt: string
+  }
+  attachments: Array<{
+    id: string
+    filename: string
+    contentType: string | null
+    size: number | null
+  }>
+  deduped?: boolean
+}
+
+function isValidRetryCandidateMessage(candidate: {
+  type: string
+  content: string
+  embeds: unknown
+  clientNonce: string | null
+  deletedAt: string | null
+  attachments: readonly unknown[]
+}): boolean {
+  if (candidate.deletedAt || candidate.type !== "default") return false
+  const isWorkTurnMessage =
+    Boolean(candidate.clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX))
+    || hasWorkTurnEmbed(Array.isArray(candidate.embeds) ? candidate.embeds : undefined)
+  if (isWorkTurnMessage) return false
+  return Boolean(candidate.content.trim() || candidate.attachments.length > 0)
+}
+
+async function clearFailedWorkTurnMessagesAfterRetry(
+  c: Context<AppEnv>,
+  db: Database,
+  fanoutDeps: ReturnType<typeof makeFanoutDeps>,
+  params: { channelId: string; userId: string; afterSeq: number; excludeTurnId?: string },
+): Promise<string[]> {
+  let candidates: Array<{ id: string; seq: number }>
+  try {
+    candidates = await queries.communityWorkThread.listFailedWorkTurnMessagesAfterSeq(db, {
+      channelId: params.channelId,
+      afterSeq: params.afterSeq,
+      ...(params.excludeTurnId ? { excludeTurnId: params.excludeTurnId } : {}),
+    })
+  } catch (err) {
+    log.warn("work_retry_list_failed_turns_failed", {
+      channelId: params.channelId,
+      afterSeq: params.afterSeq,
+      err: String(err),
+    })
+    return []
+  }
+
+  const clearedMessageIds: string[] = []
+  for (const failedMsg of candidates) {
+    try {
+      const del = await queries.communityMessageDelete.softDeleteMessage(db, {
+        messageId: failedMsg.id,
+        channelId: params.channelId,
+      })
+      if (!del.deleted) continue
+      clearedMessageIds.push(failedMsg.id)
+      if (del.orphanedR2Keys.length > 0 && c.env.COMMUNITY_MEDIA) {
+        const executionContext = tryGetExecutionCtx(c)
+        if (executionContext) {
+          scheduleCommunityMediaCleanup(c.env.COMMUNITY_MEDIA, executionContext, {
+            db,
+            keys: del.orphanedR2Keys,
+            warning: {
+              event: "work_retry_media_cleanup_failed",
+              fields: { messageId: failedMsg.id, channelId: params.channelId },
+            },
+          })
+        } else {
+          await queries.reliability
+            .enqueuePendingMediaCleanupKeys(db, del.orphanedR2Keys, {
+              lastError: "context_unavailable",
+            })
+            .catch(() => undefined)
+        }
+      }
+      await broadcastToUserSafe(fanoutDeps, params.userId, {
+        type: WS_EVENTS.MESSAGE_DELETE,
+        channelId: params.channelId,
+        serverId: null,
+        messageId: failedMsg.id,
+        seq: failedMsg.seq,
+        deletedAt: del.deletedAt ?? new Date().toISOString(),
+        lastMessageAt: del.lastMessageAt,
+        wasPinned: del.wasPinned,
+      })
+    } catch (err) {
+      log.warn("work_retry_clear_failed_turn_error", {
+        channelId: params.channelId,
+        messageId: failedMsg.id,
+        err: String(err),
+      })
+    }
+  }
+  return clearedMessageIds
+}
 
 export const workThreadsSendRoutes = new Hono<AppEnv>().post(
   "/:id/send",
@@ -23,7 +140,8 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
     if (!parsed.success) {
       return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid work turn payload" }, 400)
     }
-    if (!parsed.data.content.trim() && !parsed.data.attachments?.length) {
+    const retryMessageId = parsed.data.retryMessageId
+    if (!retryMessageId && !parsed.data.content.trim() && !parsed.data.attachments?.length) {
       return c.json({ error: "Message content or attachment is required" }, 400)
     }
 
@@ -185,13 +303,14 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       )
     }
 
-    const effectiveClientNonce =
-      parsed.data.clientNonce
-      ?? (parsed.data.localDispatched === true && mode === "send" && parsed.data.turnId
-        ? `srv:work-local-user:${parsed.data.turnId}`
-        : undefined)
+    const effectiveClientNonce = retryMessageId
+      ? undefined
+      : parsed.data.clientNonce
+        ?? (parsed.data.localDispatched === true && mode === "send" && parsed.data.turnId
+          ? `srv:work-local-user:${parsed.data.turnId}`
+          : undefined)
 
-    const [replay, machine, priorTurnReplay] = await Promise.all([
+    const [replay, machine, priorTurnReplay, retryCandidate] = await Promise.all([
       effectiveClientNonce
         ? getCommunityMessageReplay({
             db,
@@ -209,6 +328,13 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
             clientNonce: `${WORK_TURN_NONCE_PREFIX}${parsed.data.turnId}`,
           })
         : Promise.resolve(null),
+      retryMessageId
+        ? queries.communityWorkThread.getWorkThreadMessageForRetry(db, {
+            channelId,
+            messageId: retryMessageId,
+            authorId: userId,
+          })
+        : Promise.resolve(null),
     ])
     const isVerifiedLocalDispatch =
       Boolean(machine) && parsed.data.localDispatched === true && localMachineHeader === machine!.id
@@ -217,26 +343,82 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       (replay && (thread.status !== "failed" || isVerifiedLocalDispatch))
       || (isVerifiedLocalDispatch && priorTurnReplay)
     ) {
+      const replayTurnId = isVerifiedLocalDispatch
+        ? (parsed.data.turnId ?? thread.activeTurnId)
+        : thread.activeTurnId
+      const clearedMessageIds =
+        retryMessageId
+        && retryCandidate
+        && isValidRetryCandidateMessage(retryCandidate)
+        && !retryCandidate.hasNewerHumanMessage
+          ? await clearFailedWorkTurnMessagesAfterRetry(c, db, fanoutDeps, {
+              channelId,
+              userId,
+              afterSeq: retryCandidate.seq,
+              ...(replayTurnId ? { excludeTurnId: replayTurnId } : {}),
+            })
+          : []
+      const reusedSummary = replay
+        ? {
+            id: replay.row.id,
+            seq: replay.row.seq,
+            channelId: replay.row.channelId,
+            createdAt: replay.row.createdAt,
+          }
+        : retryCandidate
+          ? {
+              id: retryCandidate.id,
+              seq: retryCandidate.seq,
+              channelId: retryCandidate.channelId,
+              createdAt: retryCandidate.createdAt,
+            }
+          : null
       return c.json(
         {
-          message: replay
-            ? {
-                id: replay.row.id,
-                seq: replay.row.seq,
-                channelId: replay.row.channelId,
-                createdAt: replay.row.createdAt,
-              }
-            : null,
+          message: reusedSummary,
           thread: queries.communityWorkThread.toWorkThreadSummary(thread),
-          turnId: isVerifiedLocalDispatch
-            ? (parsed.data.turnId ?? thread.activeTurnId)
-            : thread.activeTurnId,
+          turnId: replayTurnId,
           deduped: true,
           localDispatched: isVerifiedLocalDispatch,
+          ...(retryMessageId ? { clearedMessageIds } : {}),
         },
         200,
       )
     }
+
+    let retryMsgResult: ResolvedWorkUserMessage | null = null
+    if (retryMessageId) {
+      if (thread.status !== "failed") {
+        return c.json(
+          {
+            error: isBusy
+              ? "A turn is already running in this work thread"
+              : "Only failed work turns can be retried",
+          },
+          409,
+        )
+      }
+      if (!retryCandidate || retryCandidate.deletedAt) {
+        return c.json({ error: "Message not found" }, 404)
+      }
+      if (!isValidRetryCandidateMessage(retryCandidate)) {
+        return c.json({ error: "Message cannot be retried" }, 400)
+      }
+      if (retryCandidate.hasNewerHumanMessage) {
+        return c.json({ error: "Only the latest user message can be retried" }, 409)
+      }
+      retryMsgResult = {
+        row: {
+          id: retryCandidate.id,
+          seq: retryCandidate.seq,
+          channelId: retryCandidate.channelId,
+          content: retryCandidate.content,
+          createdAt: retryCandidate.createdAt,
+        },
+        attachments: retryCandidate.attachments,
+      }
+    }
+
     if (isBusy) {
       return c.json({ error: "A turn is already running in this work thread" }, 409)
     }
@@ -245,7 +427,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
 
     if (isVerifiedLocalDispatch) {
       const turnId = parsed.data.turnId!
-      let msgResult = replay
+      let msgResult: ResolvedWorkUserMessage | null = retryMsgResult ?? replay
       if (!msgResult) {
         const created = await createCommunityMessage(dispatchDeps, {
           authorId: userId,
@@ -270,6 +452,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         runtime: parsed.data.runtime,
         model: parsed.data.model,
         effort: parsed.data.effort,
+        ...(retryMessageId ? { requireFailedStatus: true } : {}),
       })
       if (claimed && "rejected" in claimed) {
         return c.json({ error: "Cannot change agent after a thread has started" }, 400)
@@ -285,6 +468,14 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId),
         ])
         if (completedTurn || (msgResult.deduped && refreshed?.activeTurnId === turnId)) {
+          const clearedMessageIds = retryMessageId
+            ? await clearFailedWorkTurnMessagesAfterRetry(c, db, fanoutDeps, {
+                channelId,
+                userId,
+                afterSeq: msgResult.row.seq,
+                excludeTurnId: turnId,
+              })
+            : []
           return c.json(
             {
               message: {
@@ -297,11 +488,19 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
               turnId,
               deduped: true,
               localDispatched: true,
+              ...(retryMessageId ? { clearedMessageIds } : {}),
             },
             200,
           )
         }
-        return c.json({ error: "A turn is already running in this work thread" }, 409)
+        return c.json(
+          {
+            error: retryMessageId && refreshed?.status !== "running" && refreshed?.status !== "waiting_input"
+              ? "Only failed work turns can be retried"
+              : "A turn is already running in this work thread",
+          },
+          409,
+        )
       }
 
       let updated = claimed.thread
@@ -342,6 +541,14 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           skipDaemonForward: true,
         }),
       ])
+      const clearedMessageIds = retryMessageId
+        ? await clearFailedWorkTurnMessagesAfterRetry(c, db, fanoutDeps, {
+            channelId,
+            userId,
+            afterSeq: msgResult.row.seq,
+            excludeTurnId: turnId,
+          })
+        : []
       return c.json(
         {
           message: {
@@ -353,6 +560,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
           thread: queries.communityWorkThread.toWorkThreadSummary(updated),
           turnId,
           localDispatched: true,
+          ...(retryMessageId ? { clearedMessageIds } : {}),
         },
         201,
       )
@@ -366,11 +574,21 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       runtime: parsed.data.runtime,
       model: parsed.data.model,
       effort: parsed.data.effort,
+      ...(retryMessageId ? { requireFailedStatus: true } : {}),
     })
     if (claimed && "rejected" in claimed) {
       return c.json({ error: "Cannot change agent after a thread has started" }, 400)
     }
-    if (!claimed) return c.json({ error: "A turn is already running in this work thread" }, 409)
+    if (!claimed) {
+      return c.json(
+        {
+          error: retryMessageId
+            ? "Only failed work turns can be retried"
+            : "A turn is already running in this work thread",
+        },
+        409,
+      )
+    }
     let updated = claimed.thread
     const { previous } = claimed
 
@@ -390,7 +608,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       })
     }
 
-    let msgResult = replay
+    let msgResult: ResolvedWorkUserMessage | null = retryMsgResult ?? replay
     if (!msgResult) {
       try {
         const created = await createCommunityMessage(dispatchDeps, {
@@ -488,7 +706,20 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         channelId,
         ownerUserId: userId,
         turnId,
-        error: dispatched.ok ? "Target machine is offline" : dispatched.error,
+        ...(retryMessageId
+          ? {
+              status: previous.status,
+              error: previous.lastError,
+              restore: {
+                runtime: previous.runtime,
+                model: previous.model,
+                effort: previous.effort,
+                externalSessionId: previous.externalSessionId,
+              },
+            }
+          : {
+              error: dispatched.ok ? "Target machine is offline" : dispatched.error,
+            }),
       })
       if (failed) {
         await broadcastToUserSafe(fanoutDeps, userId, {
@@ -503,6 +734,15 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       )
     }
 
+    const clearedMessageIds = retryMessageId
+      ? await clearFailedWorkTurnMessagesAfterRetry(c, db, fanoutDeps, {
+          channelId,
+          userId,
+          afterSeq: msgResult.row.seq,
+          excludeTurnId: turnId,
+        })
+      : []
+
     return c.json(
       {
         message: {
@@ -514,6 +754,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         thread: queries.communityWorkThread.toWorkThreadSummary(updated),
         turnId,
         localDispatched: false,
+        ...(retryMessageId ? { clearedMessageIds } : {}),
       },
       201,
     )

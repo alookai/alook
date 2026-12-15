@@ -11,7 +11,9 @@ import {
   markWorkLiveTurnCloudSynced,
   patchWorkLiveTurnMeta,
   promoteOptimisticWorkLiveTurn,
+  removeFailedLocalWorkTurns,
   resetWorkStreamStore,
+  restoreFailedLocalWorkTurns,
   rollbackOptimisticWorkLiveTurn,
   startOptimisticWorkLiveTurn,
   waitForWorkTurnFinalized,
@@ -599,5 +601,51 @@ describe("workStreamStore (Route B)", () => {
     expect(workStreamStore.state.get("ch_lw_2")?.turnId).toBe("opt-lw-2")
     rollbackOptimisticWorkLiveTurn("ch_lw_2", "opt-lw-2")
     expect(workStreamStore.state.get("ch_lw_2")).toBeUndefined()
+  })
+
+  it("removes and restores failed local live + pending terminal turns while preserving non-failed terminals and finalized/active guards", () => {
+    // Seed a completed pending terminal turn + a failed pending terminal turn + a failed live terminal turn
+    applyLocalWorkTurnDone("ch_rf_1", {
+      turnId: "t_done_ok",
+      status: "completed",
+      blocks: [],
+      finalText: "ok",
+    })
+    applyLocalWorkTurnDone("ch_rf_1", {
+      turnId: "t_fail_1",
+      status: "failed",
+      blocks: [],
+      finalText: "",
+      error: "First error",
+    })
+    applyLocalWorkTurnDone("ch_rf_1", {
+      turnId: "t_fail_2",
+      status: "failed",
+      blocks: [],
+      finalText: "",
+      error: "Second error",
+    })
+
+    expect(workStreamStore.state.get("ch_rf_1")?.turnId).toBe("t_fail_2")
+    expect(getWorkPendingTerminalTurns("ch_rf_1").map((t) => t.turnId)).toEqual(["t_done_ok", "t_fail_1"])
+
+    const removed = removeFailedLocalWorkTurns("ch_rf_1")
+    expect(removed.liveTurn?.turnId).toBe("t_fail_2")
+    expect(removed.pendingTerminals.map((t) => t.turnId)).toEqual(["t_fail_1"])
+    expect(workStreamStore.state.get("ch_rf_1")).toBeUndefined()
+    expect(getWorkPendingTerminalTurns("ch_rf_1").map((t) => t.turnId)).toEqual(["t_done_ok"])
+
+    // Restore brings both failed turns back without duplicating t_done_ok
+    restoreFailedLocalWorkTurns("ch_rf_1", removed)
+    expect(workStreamStore.state.get("ch_rf_1")?.turnId).toBe("t_fail_2")
+    expect(getWorkPendingTerminalTurns("ch_rf_1").map((t) => t.turnId)).toEqual(["t_done_ok", "t_fail_1"])
+
+    // Restore does NOT overwrite an active turn and skips finalized turns
+    const removed2 = removeFailedLocalWorkTurns("ch_rf_1")
+    clearWorkLiveTurn("ch_rf_1", "t_fail_1")
+    startOptimisticWorkLiveTurn("ch_rf_1", "t_active_new")
+    restoreFailedLocalWorkTurns("ch_rf_1", removed2)
+    expect(workStreamStore.state.get("ch_rf_1")?.turnId).toBe("t_active_new")
+    expect(getWorkPendingTerminalTurns("ch_rf_1").map((t) => t.turnId)).toEqual(["t_done_ok"])
   })
 })

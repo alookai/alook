@@ -82,4 +82,54 @@ describe("community-work-turn-embed", () => {
       expect(sharedBarrel[name]).toBe(embed[name]);
     }
   });
+
+  it("validates SendWorkTurnSchema retryMessageId compatibility with empty content and send mode only", () => {
+    expect(
+      workThreads.SendWorkTurnSchema.parse({
+        retryMessageId: "msg_user_1",
+      }),
+    ).toEqual({
+      content: "",
+      retryMessageId: "msg_user_1",
+    });
+
+    expect(
+      workThreads.SendWorkTurnSchema.parse({
+        content: "",
+        mode: "send",
+        retryMessageId: "  msg_user_2  ",
+        turnId: "wt_retry_1234",
+        localDispatched: true,
+      }),
+    ).toMatchObject({
+      content: "",
+      mode: "send",
+      retryMessageId: "msg_user_2",
+      turnId: "wt_retry_1234",
+      localDispatched: true,
+    });
+
+    expect(
+      workThreads.SendWorkTurnSchema.safeParse({
+        content: "retry",
+        mode: "steer",
+        retryMessageId: "msg_user_1",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      workThreads.SendWorkTurnSchema.safeParse({
+        content: "retry",
+        mode: "queue",
+        retryMessageId: "msg_user_1",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      workThreads.SendWorkTurnSchema.safeParse({
+        content: "retry",
+        retryMessageId: "   ",
+      }).success,
+    ).toBe(false);
+  });
 });

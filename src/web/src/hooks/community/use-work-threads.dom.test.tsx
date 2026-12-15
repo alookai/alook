@@ -2129,6 +2129,81 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
     })
     expect(mocks.apiFetch.mock.calls.some(([path]) => String(path).endsWith("/live"))).toBe(false)
   })
+
+  it("forwards retryMessageId on local-bridge localDispatched mirror without bogus clientNonce and invokes onLocalHardReject on cloud 409", async () => {
+    await primeHealthyBridge("m_1", "u_owner")
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const failedThread = makeThread({ status: "failed", activeTurnId: null, lastError: "Timed out" })
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [failedThread],
+    })
+
+    const localCalls: Array<{ path?: string; body?: Record<string, unknown> }> = []
+    mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: { path?: string; body?: Record<string, unknown> }) => {
+      if (cmd === "daemon_local_bridge_work_command") {
+        localCalls.push({ path: args?.path, body: args?.body })
+        return { ok: true, status: 202, body: { ok: true } }
+      }
+      return undefined
+    })
+
+    mocks.apiFetch.mockResolvedValueOnce({
+      thread: makeThread({ status: "running", activeTurnId: "wt_local_retry" }),
+      turnId: "wt_local_retry",
+      localDispatched: true,
+      clearedMessageIds: ["m_err_1"],
+    })
+
+    let api!: { send: ReturnType<typeof useSendWorkTurn>["mutateAsync"] }
+    render(withQueryClient(queryClient, <MutationProbe onReady={(a) => { api = a }} />))
+
+    const res = await act(async () =>
+      api.send({
+        channelId: "ch_wt_1",
+        content: "Retry me",
+        retryMessageId: "m_user_retry",
+        retryClientNonce: "cn_orig_1",
+        attachmentRefs: [{ id: "att_1", filename: "a.png", contentType: "image/png", size: 64 }],
+      }),
+    )
+    expect(res.localDispatched).toBe(true)
+    expect(localCalls[0]?.path).toBe("/v1/work/send")
+    expect(localCalls[0]?.body).toMatchObject({
+      channelId: "ch_wt_1",
+      prompt: "Retry me",
+      clientNonce: "cn_orig_1",
+      attachments: [{ id: "att_1", filename: "a.png", contentType: "image/png", size: 64 }],
+    })
+
+    await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(1))
+    const mirrorBody = JSON.parse((mocks.apiFetch.mock.calls[0]?.[1] as { body: string }).body) as Record<string, unknown>
+    expect(mirrorBody).toMatchObject({
+      content: "Retry me",
+      retryMessageId: "m_user_retry",
+      turnId: res.turnId,
+      localDispatched: true,
+    })
+    expect(mirrorBody.clientNonce).toBeUndefined()
+    expect(mirrorBody.retryClientNonce).toBeUndefined()
+
+    // Hard 409 cloud rejection on retry invokes onLocalHardReject callback
+    mocks.apiFetch.mockRejectedValueOnce(new ApiError("Only failed work turns can be retried", 409))
+    const onLocalHardReject = vi.fn()
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [failedThread],
+    })
+    await act(async () =>
+      api.send({
+        channelId: "ch_wt_1",
+        content: "Retry conflict",
+        retryMessageId: "m_user_retry",
+        onLocalHardReject,
+      }),
+    )
+    await waitFor(() => expect(onLocalHardReject).toHaveBeenCalledTimes(1))
+  })
 })
 
 describe("work prefs cache lifecycle invalidation (P1-1)", () => {

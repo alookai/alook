@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import {
   isPresenceOnline,
   WORK_THREAD_TITLE_MAX_LENGTH,
+  type WorkAttachmentRef,
   type WorkQueuedPrompt,
 } from "@alook/shared"
 import { GitBranch, PinOff } from "lucide-react"
@@ -74,6 +75,7 @@ import {
   isRenderablePendingInput,
   OPTIMISTIC_QUEUE_ID_PREFIX,
   useWorkThreadSend,
+  type RetryableWorkUserMessage,
 } from "./use-work-thread-send"
 import { rememberWorkRuntimeDefaults } from "./work-draft-store"
 import type { WorkPendingInputResponse } from "./work-pending-input-card"
@@ -92,7 +94,23 @@ import { WorkTurnRetryContext, type WorkTurnRetryContextValue } from "./work-tur
 
 const EMPTY_QUEUED_PROMPTS: readonly WorkQueuedPrompt[] = []
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
+const EMPTY_STRING_ARRAY: readonly string[] = []
 const ignoreOpenThread = () => {}
+
+function toWorkAttachmentRefs(attachments: Msg["attachments"]): WorkAttachmentRef[] | undefined {
+  if (!attachments || attachments.length === 0) return undefined
+  const refs: WorkAttachmentRef[] = []
+  for (const att of attachments) {
+    if (!att.id) continue
+    refs.push({
+      id: att.id,
+      filename: att.name || "attachment",
+      contentType: att.contentType || "application/octet-stream",
+      size: att.sizeBytes ?? 0,
+    })
+  }
+  return refs.length > 0 ? refs : undefined
+}
 
 function extractLeafFolder(cwd: string | null | undefined): string | null {
   if (!cwd) return null
@@ -156,7 +174,13 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     ),
     [dmFeed.entryCanRead, dmFeed.messages.length, dmOverlay],
   )
-  const visibleMessages = dmFeed.messages.length > 0 ? dmFeed.messages : optimisticPreEntryMessages
+  const optimisticTempIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const entry of dmOverlay.outboxByNonce.values()) {
+      ids.add(entry.tempId)
+    }
+    return ids
+  }, [dmOverlay.outboxByNonce])
   const liveTurnId = useWorkLiveTurnId(channelId)
   const liveTurnTerminalId = useWorkLiveTurnTerminalId(channelId)
   const pendingTerminalTurns = useWorkPendingTerminalTurns(channelId)
@@ -237,15 +261,51 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   }, [liveTurnTerminalId, pendingTerminalTurns, persistedTurnIds])
   useClearPersistedLocalTerminalTurn(channelId, persistedLocalTerminalKey)
 
-  const lastRetryableUserPrompt = useMemo(() => {
+  const lastRetryableUserMessage = useMemo<RetryableWorkUserMessage | null>(() => {
+    if (dmOverlay.outboxByNonce.size > 0) return null
     for (let i = dmFeed.messages.length - 1; i >= 0; i -= 1) {
       const msg = dmFeed.messages[i]!
-      if (msg.workTurn || msg.deletedAt) continue
+      if (msg.workTurn || msg.deletedAt || msg.type === "system") {
+        continue
+      }
+      if (
+        !msg.id
+        || msg.failed
+        || optimisticTempIds.has(msg.id)
+        || msg.id.startsWith("opt:")
+        || msg.id.startsWith("optimistic:")
+      ) {
+        return null
+      }
       const text = (msg.content ?? "").trim()
-      if (text) return text
+      const attachments = toWorkAttachmentRefs(msg.attachments)
+      if (text || attachments?.length) {
+        return {
+          id: msg.id,
+          ...(msg.seq !== undefined ? { seq: msg.seq } : {}),
+          content: msg.content ?? "",
+          ...(msg.clientNonce ? { clientNonce: msg.clientNonce } : {}),
+          ...(attachments?.length ? { attachments } : {}),
+        }
+      }
+      return null
     }
     return null
-  }, [dmFeed.messages])
+  }, [dmFeed.messages, dmOverlay.outboxByNonce.size, optimisticTempIds])
+
+  const failedTurnMessageIdsAfterRetryable = useMemo(() => {
+    if (!lastRetryableUserMessage) return EMPTY_STRING_ARRAY
+    const retryIdx = dmFeed.messages.findIndex((msg) => msg.id === lastRetryableUserMessage.id)
+    if (retryIdx < 0) return EMPTY_STRING_ARRAY
+    const ids: string[] = []
+    for (let i = retryIdx + 1; i < dmFeed.messages.length; i += 1) {
+      const msg = dmFeed.messages[i]!
+      if (!msg.deletedAt && msg.workTurn?.status === "failed") {
+        ids.push(msg.id)
+      }
+    }
+    return ids.length > 0 ? ids : EMPTY_STRING_ARRAY
+  }, [dmFeed.messages, lastRetryableUserMessage])
 
   const handleQuote = useCallback((messageId: string, quotedText: string) => {
     const quote = buildTextSelectionQuote(messageId, quotedText)
@@ -426,7 +486,12 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     setLocalSubmitVersion((v) => v + 1)
   }, [])
 
-  const { handleAcceptSend, handleRetryFailedTurn, optimisticQueuedPrompts } = useWorkThreadSend({
+  const {
+    handleAcceptSend,
+    handleRetryFailedTurn,
+    optimisticQueuedPrompts,
+    optimisticallyClearedMessageIds,
+  } = useWorkThreadSend({
     channelId,
     thread,
     dmStreamScope,
@@ -436,7 +501,8 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     machineOnline,
     effectiveSendMode,
     replyTo,
-    lastRetryableUserPrompt,
+    lastRetryableUserMessage,
+    failedTurnMessageIdsAfterRetryable,
     sendTurn,
     uploadFile,
     onRespondPendingInput: handleRespondPendingInput,
@@ -444,10 +510,24 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     onLocalSubmit: handleLocalSubmit,
   })
 
+  const visibleMessages = useMemo(() => {
+    const base = dmFeed.messages.length > 0 ? dmFeed.messages : optimisticPreEntryMessages
+    if (base.length === 0) return base
+    let needsFilter = false
+    for (const msg of base) {
+      if (msg.deletedAt || optimisticallyClearedMessageIds.has(msg.id)) {
+        needsFilter = true
+        break
+      }
+    }
+    if (!needsFilter) return base
+    return base.filter((msg) => !msg.deletedAt && !optimisticallyClearedMessageIds.has(msg.id))
+  }, [dmFeed.messages, optimisticPreEntryMessages, optimisticallyClearedMessageIds])
+
   const activeTurnPersisted = Boolean(thread?.activeTurnId && persistedTurnIds.has(thread.activeTurnId))
   const liveTurnPersisted = Boolean(liveTurnId && persistedTurnIds.has(liveTurnId))
   const showLiveTurn = Boolean(thread && ((isActiveThread && !activeTurnPersisted) || (liveTurnId && !liveTurnPersisted)))
-  const lastMsg = dmFeed.messages.at(-1)
+  const lastMsg = visibleMessages.at(-1)
   const retryDisabled = !machineOnline || sendTurn.isPending
   const retryDisabledReason = !machineOnline ? "Machine offline" : undefined
   const retryablePersistedMessageId =
@@ -455,7 +535,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     && !showLiveTurn
     && visiblePendingTerminals.length === 0
     && lastMsg?.workTurn?.status === "failed"
-    && lastRetryableUserPrompt
+    && lastRetryableUserMessage
       ? lastMsg.id
       : null
 
@@ -681,7 +761,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                   thread={thread}
                   isMobile={isMobile}
                   onRetryFailed={
-                    !isActive && !showLiveTurn && idx === visiblePendingTerminals.length - 1 && lastRetryableUserPrompt
+                    !isActive && !showLiveTurn && idx === visiblePendingTerminals.length - 1 && lastRetryableUserMessage
                       ? handleRetryFailedTurn
                       : undefined
                   }
@@ -694,7 +774,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                   channelId={channelId}
                   thread={thread}
                   isMobile={isMobile}
-                  onRetryFailed={lastRetryableUserPrompt ? handleRetryFailedTurn : undefined}
+                  onRetryFailed={lastRetryableUserMessage ? handleRetryFailedTurn : undefined}
                   retryDisabled={retryDisabled}
                   retryDisabledReason={retryDisabledReason}
                 />
@@ -752,7 +832,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                 showThreadError={showThreadError}
                 machineDisplayName={activeMachine?.displayName ?? "Machine"}
                 lastError={thread.lastError}
-                hasRetryablePrompt={Boolean(lastRetryableUserPrompt)}
+                hasRetryablePrompt={Boolean(lastRetryableUserMessage)}
                 retryDisabled={retryDisabled}
                 retryDisabledReason={retryDisabledReason}
                 onRetryFailedTurn={handleRetryFailedTurn}

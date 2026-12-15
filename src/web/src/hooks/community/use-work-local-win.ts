@@ -66,6 +66,10 @@ export type SendWorkTurnInput = {
   attachmentRefs?: WorkAttachmentRef[]
   replyToId?: string
   clientNonce?: string
+  retryMessageId?: string
+  retryClientNonce?: string
+  priorTurnIds?: readonly string[]
+  onLocalHardReject?: () => void
   runtime?: string
   model?: string | null
   effort?: string | null
@@ -79,6 +83,7 @@ export type SendWorkTurnResult = {
   steerId?: string
   queuedPrompt?: WorkQueuedPrompt
   localDispatched?: boolean
+  clearedMessageIds?: string[]
 }
 
 export type RespondWorkInputPayload = {
@@ -477,7 +482,14 @@ export async function sendWorkTurnLocalFirst(
   input: SendWorkTurnInput,
   currentUserId?: string | null,
 ): Promise<SendWorkTurnResult> {
-  const { channelId, attachmentRefs, ...cloudBase } = input
+  const {
+    channelId,
+    attachmentRefs,
+    retryClientNonce,
+    priorTurnIds: extraPriorTurnIds,
+    onLocalHardReject,
+    ...cloudBase
+  } = input
   const mode = input.mode ?? "send"
   if (mode === "queue") {
     return apiFetch<SendWorkTurnResult>(
@@ -495,7 +507,12 @@ export async function sendWorkTurnLocalFirst(
   if (mode === "send" && isLocal && attachmentsCompatible && prevThread?.machineId) {
     const machineId = prevThread.machineId
     const turnId = generateLocalWorkId("wt")
-    const clientNonce = input.clientNonce ?? generateLocalWorkId("wt")
+    const isRetry = Boolean(input.retryMessageId)
+    const clientNonce = isRetry
+      ? (retryClientNonce && !retryClientNonce.toLowerCase().startsWith("srv:")
+          ? retryClientNonce
+          : undefined)
+      : (input.clientNonce ?? generateLocalWorkId("wt"))
     const runtime = input.runtime ?? prevThread.runtime
     const runtimeChanged = runtime !== prevThread.runtime
     const externalSessionId = runtimeChanged ? null : (prevThread.externalSessionId ?? null)
@@ -504,6 +521,11 @@ export async function sendWorkTurnLocalFirst(
 
     const collectUnpersistedPriorTerminals = () => {
       const ids = new Set<string>()
+      for (const id of extraPriorTurnIds ?? []) {
+        if (id && id !== turnId && isWorkTurnLocallyTerminal(id) && !isWorkTurnFinalized(id)) {
+          ids.add(id)
+        }
+      }
       for (const turn of getWorkPendingTerminalTurns(channelId)) {
         if (turn.turnId !== turnId && isWorkTurnLocallyTerminal(turn.turnId) && !isWorkTurnFinalized(turn.turnId)) {
           ids.add(turn.turnId)
@@ -527,7 +549,7 @@ export async function sendWorkTurnLocalFirst(
       channelId,
       turnId,
       prompt: input.content,
-      clientNonce,
+      ...(clientNonce ? { clientNonce } : {}),
       ...(attachmentRefs?.length ? { attachments: attachmentRefs } : {}),
       runtime,
       cwd: prevThread.cwd,
@@ -614,7 +636,7 @@ export async function sendWorkTurnLocalFirst(
             },
             body: JSON.stringify({
               ...cloudBase,
-              clientNonce,
+              ...(!isRetry && clientNonce ? { clientNonce } : {}),
               turnId,
               localDispatched: true,
             }),
@@ -622,6 +644,9 @@ export async function sendWorkTurnLocalFirst(
         )
       const handleCloudSynced = (cloudRes: SendWorkTurnResult) => {
         markWorkLiveTurnCloudSynced(channelId, turnId)
+        for (const id of extraPriorTurnIds ?? []) {
+          if (id && id !== turnId) clearWorkLiveTurn(channelId, id)
+        }
         void localWorkAckSync({ machineId, channelId, turnId })
         if (cloudRes.thread) {
           patchWorkThreadCacheSafe(queryClient, cloudRes.thread, { source: "server" })
@@ -630,10 +655,13 @@ export async function sendWorkTurnLocalFirst(
       const handleHardRejection = (err: unknown) => {
         void cancelUnsyncedOnce()
         clearWorkLiveTurn(channelId, turnId)
-        getCommunityDbRegistry(queryClient)?.runtime.messageStream.actions.dispatch(
-          { kind: "dm", id: channelId },
-          { type: "terminalReject", nonce: clientNonce },
-        )
+        if (!isRetry && clientNonce) {
+          getCommunityDbRegistry(queryClient)?.runtime.messageStream.actions.dispatch(
+            { kind: "dm", id: channelId },
+            { type: "terminalReject", nonce: clientNonce },
+          )
+        }
+        onLocalHardReject?.()
         const status = getHttpStatus(err)
         if (status === 404) {
           pruneWorkThreadFromCache(queryClient, channelId)
