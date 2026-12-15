@@ -39,7 +39,7 @@ export function MessageImageAttachment({
   const handleActivate = !isSticker && onOpen
     ? (e: React.MouseEvent<HTMLButtonElement>) => onOpen(captureFlightRect(e.currentTarget.closest("[data-remote-image-frame]")?.querySelector("img") ?? e.currentTarget) ?? findLightboxSourceRect(sourceKey))
     : undefined
-  const showHoverSavePill = hoverCapable && saveMeme.canSave && !contextMenuDisabled && (isSticker || ((attachment.width ?? 0) >= 160 && (attachment.height ?? 0) >= 96))
+  const showHoverSavePill = isSticker && hoverCapable && saveMeme.canSave && !contextMenuDisabled
   const frameStyle = isSticker ? stickerImageFrameStyle(attachment.width, attachment.height) : attachmentImageFrameStyle(attachment.width, attachment.height)
 
   const imageElement = (
@@ -82,12 +82,9 @@ export function MessageImageAttachment({
 
   return (
     <div
-      data-slot={isSticker ? "message-sticker-attachment" : "message-image-attachment-wrap"}
+      data-slot="message-sticker-attachment"
       style={{ width: frameStyle.width }}
-      className={cn(
-        "group/media relative max-w-full self-start align-top",
-        !isSticker && "[--attachment-image-max-height:200px] sm:[--attachment-image-max-height:240px]",
-      )}
+      className="group/media relative max-w-full self-start align-top"
     >
       {imageElement}
       <button
@@ -97,7 +94,7 @@ export function MessageImageAttachment({
         disabled={saveMeme.saving || saveMeme.saved}
         aria-label={saveMeme.saved ? `Saved ${attachment.name} to Memes` : `Save ${attachment.name} to Memes`}
         onClick={(e) => { e.stopPropagation(); saveMeme.save() }}
-        className={`pointer-events-none absolute ${isSticker ? "top-1 right-1" : "top-2 right-2"} z-2 inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-background/95 px-2.5 text-xs font-medium text-foreground opacity-0 shadow-(--e1) transition-opacity duration-150 group-hover/media:pointer-events-auto group-hover/media:opacity-100 group-focus-within/media:pointer-events-auto group-focus-within/media:opacity-100 hover:bg-accent focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:text-muted-foreground motion-reduce:transition-none`}
+        className="pointer-events-none absolute top-1 right-1 z-2 inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-background/95 px-2.5 text-xs font-medium text-foreground opacity-0 shadow-(--e1) transition-opacity duration-150 group-hover/media:pointer-events-auto group-hover/media:opacity-100 group-focus-within/media:pointer-events-auto group-focus-within/media:opacity-100 hover:bg-accent focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:text-muted-foreground motion-reduce:transition-none"
       >
         {saveMeme.saving ? <LoaderCircle aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" /> : saveMeme.saved ? <Check aria-hidden="true" className="size-3" /> : <Heart aria-hidden="true" className="size-3" />}
         <span>{saveMeme.saved ? "Saved" : "Save"}</span>

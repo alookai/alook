@@ -52,7 +52,6 @@ export const tid = {
   composerAttach: "community-composer-attach",
   composerMemesTrigger: "community-composer-memes-trigger",
   memesPopover: "community-memes-popover",
-  memesSearchInput: "community-memes-search-input",
   memesUploadButton: "community-memes-upload-button",
   memesUploadInput: "community-memes-upload-input",
   memesGrid: "community-memes-grid",

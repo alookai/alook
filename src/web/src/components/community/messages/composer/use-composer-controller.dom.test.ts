@@ -1410,7 +1410,7 @@ describe("useComposerController", () => {
       clipboardData: { items: [], getData: () => "paste" } }
     await act(async () => {
       if (kind === "meme") retained.onSelectMeme?.({
-        id: "m1", attachmentId: "a1", sourceHash: "h1", tag: "hi",
+        id: "m1", attachmentId: "a1", sourceHash: "h1",
         contentType: "image/webp", size: 100, width: 120, height: 120,
         url: "/api/a1", thumbnailUrl: null, displayMode: "sticker",
         lastUsedAt: null, createdAt: 1765792800000,

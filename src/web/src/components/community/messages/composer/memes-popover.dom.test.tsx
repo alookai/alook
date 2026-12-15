@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { MAX_MEME_TAG_LENGTH, type CommunityMemeResource } from "@alook/shared"
+import type { CommunityMemeResource } from "@alook/shared"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { EMPTY_CHANNEL_REF_STATE } from "@/lib/community/messages/channel-ref-extension"
 import { EMPTY_MENTION_STATE } from "@/lib/community/messages/mention-extension"
@@ -30,7 +30,6 @@ const sampleMemes: CommunityMemeResource[] = [
     id: "meme_1",
     attachmentId: "att_gif_1",
     sourceHash: "hash_1",
-    tag: "cooking",
     contentType: "image/gif",
     size: 48_000,
     width: 320,
@@ -45,7 +44,6 @@ const sampleMemes: CommunityMemeResource[] = [
     id: "meme_2",
     attachmentId: "att_webp_2",
     sourceHash: "hash_2",
-    tag: "lgtm",
     contentType: "image/webp",
     size: 24_000,
     width: 320,
@@ -94,14 +92,9 @@ function baseComposerProps(overrides: Partial<ComposerViewProps> = {}): Composer
 beforeEach(() => {
   mocks.hoverCapable = true
   mocks.reducedMotion = false
-  mocks.apiFetch.mockReset().mockImplementation(async (path: string, opts?: { method?: string; body?: unknown }) => {
+  mocks.apiFetch.mockReset().mockImplementation(async (path: string, opts?: { method?: string }) => {
     const method = opts?.method ?? "GET"
     if (path === "/api/community/memes" && method === "GET") return { memes: sampleMemes }
-    if (path.startsWith("/api/community/memes/") && method === "PATCH") {
-      const id = path.split("/").pop()!
-      const { tag } = JSON.parse(String(opts?.body ?? "{}")) as { tag: string }
-      return { meme: { ...sampleMemes[0]!, id, tag } }
-    }
     if (path.startsWith("/api/community/memes/") && method === "DELETE") {
       return { deleted: true, id: path.split("/").pop()! }
     }
@@ -138,7 +131,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     expect(view.getByTestId(tid.composerSend)).toBeEnabled()
   })
 
-  it("renders pure Memes grid with static GIF first frame, hover animation, search, tag edit (clamped to 64 chars), delete, and instant click send", async () => {
+  it("renders pure Memes grid with static GIF first frame, hover animation, hover delete (no tag/search UI), and instant click send", async () => {
     const queryClient = createQueryClient()
     const onSelectMeme = vi.fn()
     const onClose = vi.fn()
@@ -151,6 +144,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     await waitFor(() => expect(view.getByTestId(tid.memesGrid)).toBeVisible())
     expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" }))
     expect(view.queryByRole("tab")).toBeNull()
+    expect(view.queryByRole("searchbox")).toBeNull()
 
     const gifTile = view.getByTestId(tid.memeTile("meme_1"))
     const gifImg = gifTile.querySelector("img")!
@@ -162,24 +156,9 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     fireEvent.pointerLeave(gifTile.parentElement!)
     await waitFor(() => expect(gifImg.getAttribute("src")).toBe("https://cdn.alook.test/cooking-thumb.webp"))
 
-    const search = view.getByTestId(tid.memesSearchInput)
-    fireEvent.change(search, { target: { value: "lgtm" } })
-    expect(view.queryByTestId(tid.memeTile("meme_1"))).toBeNull()
-    expect(view.getByTestId(tid.memeTile("meme_2"))).toBeVisible()
-    fireEvent.change(search, { target: { value: "" } })
-
-    fireEvent.click(screen.getByRole("button", { name: "Edit tag for cooking" }))
-    const tagInput = screen.getByRole("textbox", { name: "Sticker tag" })
-    fireEvent.change(tagInput, { target: { value: `  ${"a".repeat(MAX_MEME_TAG_LENGTH + 10)}  ` } })
-    fireEvent.keyDown(tagInput, { key: "Enter" })
-    await waitFor(() =>
-      expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes/meme_1", {
-        method: "PATCH",
-        body: JSON.stringify({ tag: "a".repeat(MAX_MEME_TAG_LENGTH) }),
-      }),
-    )
-
-    fireEvent.click(screen.getByRole("button", { name: "Remove lgtm sticker" }))
+    const removeButtons = screen.getAllByRole("button", { name: "Remove sticker" })
+    expect(removeButtons).toHaveLength(2)
+    fireEvent.click(removeButtons[1]!)
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes/meme_2", { method: "DELETE" }))
     expect(onSelectMeme).not.toHaveBeenCalled()
 
@@ -188,9 +167,11 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
-  it("prevents iOS zoom on search/tag inputs, keeps search focused on clear, and isolates file drop from composer", async () => {
+  it("supports touch long-press delete bar on mobile and isolates file drop from composer", async () => {
+    mocks.hoverCapable = false
     const queryClient = createQueryClient()
     const parentDrop = vi.fn()
+    const onSelectMeme = vi.fn()
 
     const view = render(
       createElement(
@@ -199,28 +180,23 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
         createElement(
           "div",
           { onDrop: parentDrop },
-          createElement(MemesPopoverContent, { onSelectMeme: vi.fn(), onClose: vi.fn() }),
+          createElement(MemesPopoverContent, { onSelectMeme, onClose: vi.fn() }),
         ),
       ),
     )
 
     await waitFor(() => expect(view.getByTestId(tid.memesGrid)).toBeVisible())
+    expect(screen.queryByRole("button", { name: "Remove sticker" })).toBeNull()
 
-    const search = view.getByTestId(tid.memesSearchInput) as HTMLInputElement
-    expect(search.className).toContain("text-base")
-    expect(search.className).toContain("sm:text-sm")
-    expect(search.getAttribute("enterkeyhint")).toBe("search")
+    const tile = view.getByTestId(tid.memeTile("meme_1"))
+    fireEvent.pointerDown(tile, { pointerType: "touch" })
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove" })).toBeVisible(), { timeout: 1500 })
+    fireEvent.pointerUp(tile, { pointerType: "touch" })
+    fireEvent.click(tile)
+    expect(onSelectMeme).not.toHaveBeenCalled()
 
-    search.focus()
-    fireEvent.change(search, { target: { value: "cook" } })
-    fireEvent.click(screen.getByRole("button", { name: "Clear search" }))
-    expect(search.value).toBe("")
-    expect(document.activeElement).toBe(search)
-
-    fireEvent.click(screen.getByRole("button", { name: "Edit tag for cooking" }))
-    const tagInput = screen.getByRole("textbox", { name: "Sticker tag" })
-    expect(tagInput.className).toContain("text-base")
-    expect(tagInput.className).toContain("sm:text-xs")
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }))
+    await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes/meme_1", { method: "DELETE" }))
 
     const file = new File(["gif"], "party.gif", { type: "image/gif" })
     fireEvent.drop(view.getByTestId(tid.memesPopover), {

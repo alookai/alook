@@ -34,7 +34,6 @@ function stickerSvg(accent: string, badge: string, eyeOffset = 0): string {
 
 function makeMeme(
   slug: string,
-  tag: string,
   accent: string,
   badge: string,
   animated: boolean,
@@ -45,7 +44,6 @@ function makeMeme(
     id: `sb-meme-${slug}`,
     attachmentId: `att-sb-${slug}`,
     sourceHash: `hash-${slug}`,
-    tag,
     contentType: animated ? "image/gif" : "image/webp",
     size: animated ? 142_000 : 38_000,
     width: 320,
@@ -59,22 +57,22 @@ function makeMeme(
 }
 
 const STORY_MEMES: CommunityMemeResource[] = [
-  makeMeme("cooking", "cooking", "#FF9915", "COOKING", true, 2, 0),
-  makeMeme("lgtm", "lgtm", "#6F9A72", "LGTM", true, 1, 1),
-  makeMeme("tea", "tea", "#3D67A8", "SIP TEA", true, -1, 2),
-  makeMeme("think", "thinking", "#E6A23C", "IDEA!", false, 3, 3),
-  makeMeme("ship", "ship", "#C44D3B", "SHIP IT", true, 2, 4),
-  makeMeme("yay", "party", "#9A6BB7", "YAY!", false, 0, 5),
+  makeMeme("cooking", "#FF9915", "COOKING", true, 2, 0),
+  makeMeme("lgtm", "#6F9A72", "LGTM", true, 1, 1),
+  makeMeme("tea", "#3D67A8", "SIP TEA", true, -1, 2),
+  makeMeme("think", "#E6A23C", "IDEA!", false, 3, 3),
+  makeMeme("ship", "#C44D3B", "SHIP IT", true, 2, 4),
+  makeMeme("yay", "#9A6BB7", "YAY!", false, 0, 5),
 ]
 
 const MOBILE_KEYBOARD_MEMES: CommunityMemeResource[] = [
   ...STORY_MEMES,
-  makeMeme("coffee", "coffee", "#D67D3E", "COFFEE", true, 1, 6),
-  makeMeme("nice", "nice", "#4D8B6F", "NICE!", true, -1, 7),
-  makeMeme("deploy", "deploy", "#4A6FA5", "DEPLOY", true, 2, 8),
-  makeMeme("wait", "wait", "#C9963B", "HMM...", false, 0, 9),
-  makeMeme("rocket", "rocket", "#B84739", "LAUNCH", true, 1, 10),
-  makeMeme("cheers", "cheers", "#845EA3", "CHEERS", false, -1, 11),
+  makeMeme("coffee", "#D67D3E", "COFFEE", true, 1, 6),
+  makeMeme("nice", "#4D8B6F", "NICE!", true, -1, 7),
+  makeMeme("deploy", "#4A6FA5", "DEPLOY", true, 2, 8),
+  makeMeme("wait", "#C9963B", "HMM...", false, 0, 9),
+  makeMeme("rocket", "#B84739", "LAUNCH", true, 1, 10),
+  makeMeme("cheers", "#845EA3", "CHEERS", false, -1, 11),
 ]
 
 const memeToMsg = (id: string, authorName: string, meme: CommunityMemeResource): RenderMsg => ({
@@ -86,7 +84,7 @@ const memeToMsg = (id: string, authorName: string, meme: CommunityMemeResource):
   attachments: [{
     id: meme.attachmentId,
     kind: "image",
-    name: `${meme.tag || "sticker"}.gif`,
+    name: `${meme.id}.gif`,
     url: meme.url,
     thumbnailUrl: meme.thumbnailUrl ?? undefined,
     contentType: meme.contentType,
@@ -112,11 +110,6 @@ function createMemeMswHandlers(memes: CommunityMemeResource[]) {
         meme: { ...found, id: `${isJson ? "collected" : "uploaded"}-${Date.now()}`, attachmentId: body.sourceAttachmentId ?? found.attachmentId, createdAt: Date.now() },
         deduped: false,
       }, { status: 201 })
-    }),
-    http.patch("*/api/community/memes/:id", async ({ params, request }) => {
-      const body = (await request.json().catch(() => ({}))) as { tag?: string }
-      const existing = memes.find((m) => m.id === params.id) ?? memes[0]!
-      return communityJson({ meme: { ...existing, tag: body.tag ?? "" } })
     }),
     http.delete("*/api/community/memes/:id", ({ params }) => communityJson({ deleted: true, id: String(params.id ?? "") })),
     ...previewNetworkHandlers,
@@ -181,7 +174,7 @@ function MemesPopoverSurfaceShowcase() {
   return (
     <div className="mx-auto flex max-w-md flex-col items-end gap-3 p-6">
       <div data-slot="popover-content" className="w-auto overflow-hidden rounded-[20px] border border-border shadow-(--e2)">
-        <MemesPopoverContent onSelectMeme={(meme) => setLastPicked(meme.tag || meme.id)} onClose={noop} />
+        <MemesPopoverContent onSelectMeme={(meme) => setLastPicked(meme.id)} onClose={noop} />
       </div>
       {lastPicked && <p className="text-xs text-muted-foreground">Sent sticker: #{lastPicked}</p>}
     </div>
@@ -291,10 +284,8 @@ async function assertMobileKeyboardMemesGeometry(canvasElement: HTMLElement) {
   await waitFor(async () => {
     await expect(document.querySelector<HTMLElement>(`[data-testid="${tid.memesGrid}"]`)).not.toBeNull()
   })
-  const searchInput = document.querySelector<HTMLInputElement>(`[data-testid="${tid.memesSearchInput}"]`)
-  await expect(searchInput).not.toBeNull()
-  await userEvent.click(searchInput!)
-  await expect(document.activeElement).toBe(searchInput)
+  const uploadButton = document.querySelector<HTMLButtonElement>(`[data-testid="${tid.memesUploadButton}"]`)
+  await expect(uploadButton).not.toBeNull()
 
   await waitFor(async () => {
     const frame = canvasElement.querySelector<HTMLElement>('[data-slot="mobile-keyboard-frame"]')
@@ -304,10 +295,10 @@ async function assertMobileKeyboardMemesGeometry(canvasElement: HTMLElement) {
     const scrollViewport = document.querySelector<HTMLElement>(`[data-testid="${tid.memesPopover}"] [data-slot="scroll-area-viewport"]`)
     await expect(frame && composerBase && keyboard && popover && scrollViewport).toBeTruthy()
 
-    const [frameRect, composerRect, keyboardRect, popoverRect, searchRect, viewportRect] =
-      [frame!, composerBase!, keyboard!, popover!, searchInput!, scrollViewport!].map((el) => el.getBoundingClientRect())
+    const [frameRect, composerRect, keyboardRect, popoverRect, uploadRect, viewportRect] =
+      [frame!, composerBase!, keyboard!, popover!, uploadButton!, scrollViewport!].map((el) => el.getBoundingClientRect())
 
-    await expect(searchRect!.top).toBeGreaterThanOrEqual(frameRect!.top + 59)
+    await expect(uploadRect!.top).toBeGreaterThanOrEqual(frameRect!.top + 59)
     await expect(popoverRect!.top).toBeGreaterThanOrEqual(frameRect!.top + 59)
     await expect(popoverRect!.bottom).toBeLessThanOrEqual(composerRect!.top + 0.5)
     await expect(popoverRect!.bottom).toBeLessThanOrEqual(keyboardRect!.top + 0.5)
@@ -315,11 +306,6 @@ async function assertMobileKeyboardMemesGeometry(canvasElement: HTMLElement) {
     await expect(popoverRect!.right).toBeLessThanOrEqual(frameRect!.right + 0.5)
     await expect(viewportRect!.height).toBeGreaterThanOrEqual(72)
     await expect(Math.max(0, document.documentElement.scrollWidth - window.innerWidth)).toBe(0)
-    if (window.innerWidth < 640) {
-      await expect(Number.parseFloat(getComputedStyle(searchInput!).fontSize)).toBeGreaterThanOrEqual(16)
-    } else {
-      await expect(searchInput!.className).toContain("text-base")
-    }
   })
 }
 

@@ -42,7 +42,6 @@ const collectedMeme = {
   id: "meme_saved_1",
   attachmentId: "att_copy_1",
   sourceHash: "hash_copy_1",
-  tag: "cooking",
   contentType: "image/gif",
   size: 64_000,
   width: 320,
@@ -122,8 +121,8 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     expect(saveBtn).toHaveTextContent("Saved")
 
     // Deleting the collected meme clears its session-collected state so the attachment can be saved again (#371#56).
-    await waitFor(() => expect(screen.getByRole("button", { name: "Remove cooking sticker" })).toBeTruthy())
-    fireEvent.click(screen.getByRole("button", { name: "Remove cooking sticker" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove sticker" })).toBeTruthy())
+    fireEvent.click(screen.getByRole("button", { name: "Remove sticker" }))
     await waitFor(() => expect(saveBtn.getAttribute("data-saved")).toBe("false"))
   })
 
@@ -216,16 +215,15 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     await waitFor(() => expect(saveBtn.getAttribute("data-saved")).toBe("true"))
   })
 
-  it("omits the hover Save pill on tiny regular image thumbnails so clicks to open the lightbox are never intercepted", () => {
-    const tinyPhoto: Extract<Attachment, { kind: "image" }> = {
-      id: "att_tiny_1", kind: "image", name: "inbox-lightbox-test.png",
-      url: "https://cdn.alook.test/tiny.png", contentType: "image/png", width: 64, height: 64,
+  it("omits the hover Save pill on regular images of any size while keeping Save to Memes in the context menu", async () => {
+    const regularPhoto: Extract<Attachment, { kind: "image" }> = {
+      id: "att_large_1", kind: "image", name: "screenshot.png",
+      url: "https://cdn.alook.test/large.png", contentType: "image/png", width: 320, height: 240,
     }
-    const tinyView = renderCommunity(createElement(MessageImageAttachment, { attachment: tinyPhoto, testId: "tiny-photo" }))
-    expect(tinyView.queryByTestId(tid.attachmentSaveMeme)).toBeNull()
-    tinyView.unmount()
-
-    const largeView = renderCommunity(createElement(MessageImageAttachment, { attachment: { ...tinyPhoto, id: "att_large_1", width: 320, height: 240 }, testId: "large-photo" }))
-    expect(largeView.getByTestId(tid.attachmentSaveMeme)).toBeTruthy()
+    const view = renderCommunity(createElement(MessageImageAttachment, { attachment: regularPhoto, onOpen: vi.fn(), testId: "large-photo" }))
+    expect(view.queryByTestId(tid.attachmentSaveMeme)).toBeNull()
+    fireEvent.contextMenu(view.getByTestId("large-photo"), { button: 2 })
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Save to Memes" })).toBeTruthy())
+    expect(screen.getByRole("menuitem", { name: "Open" })).toBeTruthy()
   })
 })

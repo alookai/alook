@@ -5,7 +5,6 @@ import { QueryClientContext, useMutation, useQuery, useQueryClient } from "@tans
 import { toast } from "sonner"
 import {
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
-  MAX_MEME_TAG_LENGTH,
   MAX_USER_MEMES,
   type CommunityMemeCreateResponse,
   type CommunityMemeDeleteResponse,
@@ -19,9 +18,6 @@ import { communityKeys } from "@/lib/query-keys"
 
 const MEMES_PATH = "/api/community/memes"
 const COLLECTED_KEY = [...communityKeys.memes(), "collected"] as const
-
-const normalizeTag = (raw: string | null | undefined) =>
-  raw ? raw.trim().replace(/\s+/g, " ").slice(0, MAX_MEME_TAG_LENGTH) : ""
 
 export function isAnimatedMeme(item: { contentType?: string | null; url?: string | null; thumbnailUrl?: string | null }): boolean {
   const mime = item.contentType?.toLowerCase() ?? ""
@@ -55,8 +51,8 @@ export function useMemesPanel(enabled: boolean) {
   })
 
   const upload = useMutation({
-    mutationFn: async (input: { file: File; tag?: string }) => {
-      const prepared = await prepareMemeUpload(input.file)
+    mutationFn: async (file: File) => {
+      const prepared = await prepareMemeUpload(file)
       const body = new FormData()
       body.append("file", prepared.file)
       if (prepared.thumbnailBlob && prepared.thumbnailBlob.size <= MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES) {
@@ -65,8 +61,6 @@ export function useMemesPanel(enabled: boolean) {
       }
       if (prepared.width > 0) body.append("width", String(Math.round(prepared.width)))
       if (prepared.height > 0) body.append("height", String(Math.round(prepared.height)))
-      const tag = normalizeTag(input.tag)
-      if (tag) body.append("tag", tag)
       return apiFetch<CommunityMemeCreateResponse>(MEMES_PATH, { method: "POST", body })
     },
     onSuccess: (data) => {
@@ -74,16 +68,6 @@ export function useMemesPanel(enabled: boolean) {
       toast(data.deduped ? "Already in Memes" : "Added to Memes")
     },
     onError: (error) => toastMemeMutationError(error, "Couldn’t upload sticker"),
-  })
-
-  const updateTag = useMutation({
-    mutationFn: ({ id, tag }: { id: string; tag: string }) =>
-      apiFetch<{ meme: CommunityMemeResource }>(`${MEMES_PATH}/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ tag: normalizeTag(tag) }),
-      }),
-    onSuccess: ({ meme }) => setMemes((list) => list.map((m) => (m.id === meme.id ? meme : m))),
-    onError: (error) => toastApiError(error, "Couldn’t update tag"),
   })
 
   const remove = useMutation({
@@ -112,7 +96,7 @@ export function useMemesPanel(enabled: boolean) {
     })
   }, [setMemes])
 
-  return { query, upload, updateTag, remove, markUsedLocally }
+  return { query, upload, remove, markUsedLocally }
 }
 
 export function useSaveAttachmentToMemes(attachmentId: string | undefined) {

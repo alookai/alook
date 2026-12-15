@@ -668,7 +668,7 @@ export function useComposerController(
   const selectMeme = useCallback((meme: CommunityMemeResource) => {
     if (sendInFlightRef.current || !protocol.get().active) return
     const stickerAttachment: SendAttachment = {
-      file: new File([], `${meme.tag ? meme.tag.replace(/[^a-z0-9_-]+/gi, "-") : "sticker"}.${meme.contentType.split("/")[1]?.replace("jpeg", "jpg") || "webp"}`, { type: meme.contentType }),
+      file: new File([], `sticker.${meme.contentType.split("/")[1]?.replace("jpeg", "jpg") || "webp"}`, { type: meme.contentType }),
       previewObjectUrl: meme.url,
       width: meme.width ?? undefined,
       height: meme.height ?? undefined,
