@@ -606,6 +606,14 @@ function useMessageRowView({
             ) : m.workTurn ? (
               <WorkTurnBlocks
                 messageId={m.id}
+                authorId={m.authorId}
+                piiSpans={m.piiSpans}
+                onOpenProfile={onOpenProfile}
+                perspective={
+                  viewerUserId
+                    ? m.authorId === viewerUserId ? "sender" : "recipient"
+                    : "neutral"
+                }
                 blocks={m.workTurn.blocks}
                 attachments={m.attachments}
                 fallbackText={m.workTurn.status === "failed" ? undefined : visibleContent}

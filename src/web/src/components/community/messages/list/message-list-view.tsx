@@ -9,7 +9,9 @@ import { tid } from "@/lib/community/testids"
 import { renderMessageListHero } from "./message-list-row"
 import { ComposerAccessoryRail, MessageSelectionFooter } from "../composer/composer-accessory-rail"
 import { SelectionQuotePill } from "../message-selection-quote-overlay"
-import type { ResolvedMessageSelectionQuote } from "@/lib/community/messages/message-selection-quote"
+import { MessageListSelectModeContext } from "../markdown/message-block-action-bar"
+import { MessageSelectionQuoteHostContext } from "@/hooks/community/use-message-selection-quote"
+import type { MessageSelectionQuoteHost, ResolvedMessageSelectionQuote } from "@/lib/community/messages/message-selection-quote"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { MessageListController } from "./message-list-controller"
 import type { ResolvedMessageListProps } from "./message-list-types"
@@ -26,6 +28,7 @@ const ForwardMessageDialog = createPreloadableLazy(
 type SelectionQuoteViewState = {
   selectionQuote: ResolvedMessageSelectionQuote | null
   quoteSelection: () => void
+  iframeSelectionHost?: MessageSelectionQuoteHost
 }
 
 export function renderMessageListView(
@@ -41,6 +44,18 @@ export function renderMessageListView(
   const showSkeleton = controller.initialPosition.showSkeleton && !showError
   const isEmpty = (props.messages.length === 0 && !(props.privateEvents?.length)) || controller.items.length === 0
   const activeQuote = !controller.selectMode ? selectionQuoteState?.selectionQuote ?? null : null
+  const hasSelectedWorkTurn = controller.selectMode
+    && props.messages.some((message) => controller.selectedIds.has(message.id) && Boolean(message.workTurn))
+  const canForward = Boolean(props.channelId && !props.disableForward && !hasSelectedWorkTurn)
+  const trailingContent = props.trailingContent ? (
+    <MessageListSelectModeContext value={controller.selectMode}>
+      {selectionQuoteState?.iframeSelectionHost ? (
+        <MessageSelectionQuoteHostContext.Provider value={selectionQuoteState.iframeSelectionHost}>
+          {props.trailingContent}
+        </MessageSelectionQuoteHostContext.Provider>
+      ) : props.trailingContent}
+    </MessageListSelectModeContext>
+  ) : null
   return (
     <div
       data-message-list-skeleton={showSkeleton ? "" : undefined}
@@ -58,7 +73,7 @@ export function renderMessageListView(
           selectedCount={controller.selectedIds.size}
           onCancel={controller.exitSelect}
           onCopy={() => { void controller.copySelectedMessages() }}
-          onForward={props.channelId ? () => controller.setForwardOpen(true) : undefined}
+          onForward={canForward ? () => controller.setForwardOpen(true) : undefined}
           onShare={() => controller.setShareOpen(true)}
         />,
         footerSlot,
@@ -165,14 +180,16 @@ export function renderMessageListView(
                         </div>
                       ) : props.historyStartKnown ? <div className="mb-6">{renderMessageListHero(props)}</div> : null}
                     </div>
-                    {props.trailingContent ? <div data-message-trailing-content="">{props.trailingContent}</div> : null}
+                    {trailingContent ? (
+                      <div data-message-trailing-content="">{trailingContent}</div>
+                    ) : null}
                     <div aria-hidden="true" data-message-empty-tail className="shrink-0" style={{ height: capsuleHeight }} />
                   </>
                 : <>
                     {renderRows()}
-                    {props.trailingContent ? (
+                    {trailingContent ? (
                       <div data-message-trailing-content="" style={capsuleHeight > 0 ? { marginTop: -capsuleHeight, paddingBottom: capsuleHeight } : undefined}>
-                        {props.trailingContent}
+                        {trailingContent}
                       </div>
                     ) : null}
                   </>}

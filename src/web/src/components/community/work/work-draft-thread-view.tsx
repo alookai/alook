@@ -30,9 +30,18 @@ import {
 } from "@/hooks/community/use-work-threads"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
-import { clearComposerDraft } from "@/lib/community/messages/composer-draft"
+import { buildPlainTextComposerDoc, clearComposerDraft, writeComposerDraft } from "@/lib/community/messages/composer-draft"
 import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
 import { toastApiError } from "@/lib/api/client"
+import { enqueueWorkThreadPromptRestore } from "@/stores/community/work-prompt-restore"
+import { startOptimisticWorkLiveTurn } from "@/stores/community/work-stream"
+import {
+  clearUploadedWorkAttachmentCache,
+  rollbackWorkChannelOptimisticSend,
+  settleWorkOptimisticLiveTurn,
+  stripPreviewObjectUrls,
+  uploadWorkAttachments,
+} from "./use-work-thread-send"
 import {
   extractAvailableWorkRuntimeIds,
   getWorkDraftRevision,
@@ -46,10 +55,21 @@ import {
 } from "./work-draft-store"
 import { WorkMachineLabel } from "./work-running-bars"
 import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
+import { WorkDraftOptimisticStream } from "./work-thread-view-sections"
 
 const EMPTY_COMPOSER_MEMBERS: never[] = []
 const MAX_WORK_ATTACHMENTS = 10
 const ignoreStop = () => {}
+
+type PendingDraftSend = {
+  revision: number
+  content: string
+  attachmentNames: readonly string[]
+  createdAt: string
+  runtime: string
+  model: string | null
+  effort: string | null
+}
 
 function extractLeafFolder(cwd: string | null | undefined): string | null {
   if (!cwd) return null
@@ -83,14 +103,12 @@ export function WorkDraftThreadView({
 
   const composerRef = useRef<ComposerHandle | null>(null)
   const mountedRef = useIsMountedRef()
-  const submittingRef = useRef(false)
-  const createdChannelRef = useRef<{ revision: number; channelId: string } | null>(null)
+  const submittingRevisionRef = useRef<number | null>(null)
   const uploadedIdsRef = useRef<{ channelId: string; map: WeakMap<File, string> }>({
     channelId: WORK_DRAFT_CHANNEL_ID,
     map: new WeakMap(),
   })
-  const pendingNonceRef = useRef<{ channelId: string; fingerprint: string; clientNonce: string } | null>(null)
-  const [creating, setCreating] = useState(false)
+  const [pendingSend, setPendingSend] = useState<PendingDraftSend | null>(null)
   const [runtimePickerOpen, setRuntimePickerOpen] = useState(false)
 
   const defaultMachine = useMemo(
@@ -134,6 +152,8 @@ export function WorkDraftThreadView({
     availableRuntimes,
   })
 
+  const activePendingSend = pendingSend && pendingSend.revision === draft.revision ? pendingSend : null
+
   const draftThread = useMemo<WorkThreadSummary>(
     () => ({
       channelId: WORK_DRAFT_CHANNEL_ID,
@@ -145,7 +165,7 @@ export function WorkDraftThreadView({
       runtime: resolvedRuntime,
       model: resolvedModel,
       effort: resolvedEffort,
-      status: "idle",
+      status: activePendingSend ? "running" : "idle",
       activeTurnId: null,
       externalSessionId: null,
       lastError: null,
@@ -156,6 +176,7 @@ export function WorkDraftThreadView({
       updatedAt: "",
     }),
     [
+      activePendingSend,
       project?.id,
       resolvedCwd,
       resolvedEffort,
@@ -207,143 +228,176 @@ export function WorkDraftThreadView({
     [draft.runtime, resolvedEffort, resolvedModel, resolvedProjectId, resolvedRuntime, updateProject],
   )
 
-  const handleDeferredSubmit = useCallback(
-    async (markdown: string, attachments?: SendAttachment[]) => {
+  const restoreFailedDraft = useCallback(
+    (markdown: string, attachments?: SendAttachment[]) => {
+      if (!mountedRef.current || (!markdown && !attachments?.length)) return
+      const handle = composerRef.current
+      if (!handle || !handle.isEmpty()) return
+      handle.restoreDraft(markdown, attachments)
+    },
+    [mountedRef],
+  )
+
+  const handleAcceptSend = useCallback(
+    (markdown: string, attachments?: SendAttachment[]): boolean => {
       const trimmed = markdown.trim()
-      if (!trimmed && (!attachments || attachments.length === 0)) return
-      if (submittingRef.current) {
-        throw new Error("Already submitting")
-      }
+      if (!trimmed && (!attachments || attachments.length === 0)) return false
+      if (submittingRevisionRef.current === draft.revision) return false
       if (!resolvedMachine) {
-        const message = "Connect a machine before starting a thread."
-        toast.error(message)
-        throw new Error(message)
+        toast.error("Connect a machine before starting a thread.")
+        return false
       }
       if (attachments && attachments.length > MAX_WORK_ATTACHMENTS) {
-        const message = `You can attach at most ${MAX_WORK_ATTACHMENTS} files per turn.`
-        toast.error(message)
-        throw new Error(message)
+        toast.error(`You can attach at most ${MAX_WORK_ATTACHMENTS} files per turn.`)
+        return false
       }
 
       const submitRevision = draft.revision
-      submittingRef.current = true
-      setCreating(true)
-      try {
-        let targetChannelId =
-          createdChannelRef.current?.revision === submitRevision
-            ? createdChannelRef.current.channelId
-            : null
+      const submitRuntime = resolvedRuntime
+      const submitModel = resolvedModel
+      const submitEffort = resolvedEffort
+      const submitCwd = resolvedCwd
+      const submitProjectId = project?.id ?? null
+      const submitMachineId = resolvedMachine.id
+      const attachmentNames = (attachments ?? []).map((att) => att.file.name || "attachment")
 
-        if (!targetChannelId) {
+      submittingRevisionRef.current = submitRevision
+      setPendingSend({
+        revision: submitRevision,
+        content: trimmed,
+        attachmentNames,
+        createdAt: new Date().toISOString(),
+        runtime: submitRuntime,
+        model: submitModel,
+        effort: submitEffort,
+      })
+
+      void (async () => {
+        let targetChannelId: string | null = null
+        let clientNonce: string | null = null
+        let optimisticTurnId: string | null = null
+        let handedAttachmentsToStream = false
+        let navigated = false
+        let stage: "start" | "upload" | "send" = "start"
+
+        try {
           const autoTitle = trimmed
             ? trimmed.split(/\r?\n/, 1)[0]?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH)
             : undefined
           const { thread } = await createThread.mutateAsync({
-            projectId: project?.id ?? null,
-            machineId: resolvedMachine.id,
-            cwd: resolvedCwd,
+            projectId: submitProjectId,
+            machineId: submitMachineId,
+            cwd: submitCwd,
             ...(autoTitle ? { title: autoTitle } : {}),
-            runtime: resolvedRuntime,
-            model: resolvedModel,
-            effort: resolvedEffort,
+            runtime: submitRuntime,
+            model: submitModel,
+            effort: submitEffort,
           })
           targetChannelId = thread.channelId
-          createdChannelRef.current = {
-            revision: submitRevision,
-            channelId: targetChannelId,
+
+          if (!mountedRef.current || getWorkDraftRevision() !== submitRevision) {
+            return
           }
-        }
 
-        let attachmentIds: string[] | undefined
-        let attachmentRefs: WorkAttachmentRef[] | undefined
-        if (attachments && attachments.length > 0) {
-          if (uploadedIdsRef.current.channelId !== targetChannelId) {
-            uploadedIdsRef.current = { channelId: targetChannelId, map: new WeakMap() }
-          }
-          const uploadCache = uploadedIdsRef.current.map
-          const uploaded = await Promise.all(
-            attachments.map(async (att) => {
-              const cached = uploadCache.get(att.file)
-              const id =
-                cached
-                ?? (
-                  await uploadFile.mutateAsync({
-                    target: { dmId: targetChannelId },
-                    file: att.file,
-                    thumbnailBlob: att.thumbnailBlob,
-                    width: att.width,
-                    height: att.height,
-                  })
-                ).id
-              if (!cached) uploadCache.set(att.file, id)
-              return {
-                id,
-                filename: att.file.name || "attachment",
-                contentType: att.file.type || "application/octet-stream",
-                size: att.file.size,
-              } satisfies WorkAttachmentRef
-            }),
-          )
-          attachmentIds = uploaded.map((u) => u.id)
-          attachmentRefs = uploaded
-        }
+          clientNonce = crypto.randomUUID()
+          optimisticTurnId = `opt-${clientNonce}`
 
-        const fingerprint = `${targetChannelId}\0${trimmed}\0${(attachmentIds ?? []).join(",")}`
-        const clientNonce =
-          pendingNonceRef.current?.channelId === targetChannelId
-          && pendingNonceRef.current.fingerprint === fingerprint
-            ? pendingNonceRef.current.clientNonce
-            : crypto.randomUUID()
-        pendingNonceRef.current = { channelId: targetChannelId, fingerprint, clientNonce }
-
-        await sendTurn.mutateAsync({
-          channelId: targetChannelId,
-          content: trimmed,
-          clientNonce,
-          runtime: resolvedRuntime,
-          model: resolvedModel,
-          effort: resolvedEffort,
-          ...(attachmentIds?.length ? { attachments: attachmentIds } : {}),
-          ...(attachmentRefs?.length ? { attachmentRefs } : {}),
-        })
-
-        if (registry?.runtime && (trimmed || attachments?.length)) {
-          acceptMessageIntent(
-            registry.runtime,
-            { kind: "dm", id: targetChannelId },
-            {
-              content: trimmed,
-              author: {
-                id: currentUser.id,
-                name: currentUser.name,
-                avatar: currentUser.avatar ?? null,
+          if (registry?.runtime && (trimmed || attachments?.length)) {
+            acceptMessageIntent(
+              registry.runtime,
+              { kind: "dm", id: targetChannelId },
+              {
+                content: trimmed,
+                author: {
+                  id: currentUser.id,
+                  name: currentUser.name,
+                  avatar: currentUser.avatar ?? "",
+                },
+                nonce: clientNonce,
+                attachments,
               },
-              nonce: clientNonce,
-              attachments,
-            },
-          )
-        }
+            )
+            handedAttachmentsToStream = Boolean(attachments?.length)
+          }
+          startOptimisticWorkLiveTurn(targetChannelId, optimisticTurnId, {
+            sessionPhase: "reading",
+            optimisticPending: true,
+          })
 
-        pendingNonceRef.current = null
-        createdChannelRef.current = null
-        if (attachments && uploadedIdsRef.current.channelId === targetChannelId) {
-          for (const att of attachments) uploadedIdsRef.current.map.delete(att.file)
-        }
-        clearComposerDraft(composerDraftStorageScope)
-        if (composerDraftStorageScope !== draftScopeKey) {
-          clearComposerDraft(draftScopeKey)
-        }
-        if (mountedRef.current && getWorkDraftRevision() === submitRevision) {
+          clearComposerDraft(composerDraftStorageScope)
+          if (composerDraftStorageScope !== draftScopeKey) {
+            clearComposerDraft(draftScopeKey)
+          }
+
+          navigated = true
           onCreatedThread(targetChannelId)
           resetWorkDraft()
+
+          let attachmentIds: string[] | undefined
+          let attachmentRefs: WorkAttachmentRef[] | undefined
+          if (attachments && attachments.length > 0) {
+            stage = "upload"
+            const uploaded = await uploadWorkAttachments(targetChannelId, attachments, uploadedIdsRef, uploadFile)
+            attachmentIds = uploaded.attachmentIds
+            attachmentRefs = uploaded.attachmentRefs
+          }
+
+          stage = "send"
+          const res = await sendTurn.mutateAsync({
+            channelId: targetChannelId,
+            content: trimmed,
+            clientNonce,
+            runtime: submitRuntime,
+            model: submitModel,
+            effort: submitEffort,
+            ...(attachmentIds?.length ? { attachments: attachmentIds } : {}),
+            ...(attachmentRefs?.length ? { attachmentRefs } : {}),
+          })
+          settleWorkOptimisticLiveTurn(targetChannelId, optimisticTurnId, res)
+          clearUploadedWorkAttachmentCache(targetChannelId, attachments, uploadedIdsRef)
+        } catch (err) {
+          if (targetChannelId) {
+            rollbackWorkChannelOptimisticSend(registry, targetChannelId, clientNonce, optimisticTurnId)
+          }
+          const cleanAttachments = stripPreviewObjectUrls(attachments)
+          if (navigated && targetChannelId) {
+            const delivered = enqueueWorkThreadPromptRestore(targetChannelId, {
+              text: markdown,
+              attachments: cleanAttachments,
+            })
+            if (!delivered && trimmed) {
+              const threadDraftKey = `work-thread/${targetChannelId}`
+              const scopedKey = registry ? `${registry.accountId}:${threadDraftKey}` : threadDraftKey
+              writeComposerDraft(scopedKey, buildPlainTextComposerDoc(markdown))
+            }
+          } else if (mountedRef.current && getWorkDraftRevision() === submitRevision) {
+            setPendingSend(null)
+            restoreFailedDraft(markdown, cleanAttachments)
+          }
+          toastApiError(
+            err,
+            stage === "upload"
+              ? "Failed to upload attachment"
+              : stage === "send"
+                ? "Failed to send prompt"
+                : "Failed to start thread",
+          )
+        } finally {
+          if (attachments?.length && !handedAttachmentsToStream) {
+            for (const att of attachments) {
+              if (att.previewObjectUrl) URL.revokeObjectURL(att.previewObjectUrl)
+            }
+          }
+          if (submittingRevisionRef.current === submitRevision) {
+            submittingRevisionRef.current = null
+          }
+          if (mountedRef.current) {
+            setPendingSend((prev) => (prev?.revision === submitRevision ? null : prev))
+          }
         }
-      } catch (err) {
-        toastApiError(err, "Failed to start thread")
-        throw err
-      } finally {
-        submittingRef.current = false
-        if (mountedRef.current) setCreating(false)
-      }
+      })()
+
+      return true
     },
     [
       composerDraftStorageScope,
@@ -356,12 +410,13 @@ export function WorkDraftThreadView({
       mountedRef,
       onCreatedThread,
       project?.id,
-      registry?.runtime,
+      registry,
       resolvedCwd,
       resolvedEffort,
       resolvedMachine,
       resolvedModel,
       resolvedRuntime,
+      restoreFailedDraft,
       sendTurn,
       uploadFile,
     ],
@@ -448,37 +503,49 @@ export function WorkDraftThreadView({
           viewportClassName="h-full overflow-x-clip overflow-y-auto overscroll-contain [overflow-anchor:none]"
           contentClassName="flex min-h-full flex-col pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)"
         >
-          <div
-            data-slot="work-draft-hero"
-            data-testid="work-draft-hero"
-            className="alook-fade-in mt-auto flex flex-col items-start gap-2 pt-4 pb-6"
-          >
-            <button
-              type="button"
-              data-slot="work-empty-icon"
-              data-testid="work-draft-empty-icon"
-              aria-label={`Choose agent (${compactRuntime})`}
-              title="Switch agent or model"
-              onClick={() => setRuntimePickerOpen(true)}
-              className="grid size-12 shrink-0 cursor-pointer place-items-center rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          {activePendingSend ? (
+            <WorkDraftOptimisticStream
+              author={currentUser}
+              content={activePendingSend.content}
+              attachmentNames={activePendingSend.attachmentNames}
+              createdAt={activePendingSend.createdAt}
+              runtime={activePendingSend.runtime}
+              model={activePendingSend.model}
+              effort={activePendingSend.effort}
+            />
+          ) : (
+            <div
+              data-slot="work-draft-hero"
+              data-testid="work-draft-hero"
+              className="alook-fade-in mt-auto flex flex-col items-start gap-2 pt-4 pb-6"
             >
-              {resolvedRuntime ? (
-                <ProviderLogo provider={resolvedRuntime} className="size-6" />
-              ) : (
-                <Pointer className="size-6" aria-hidden="true" />
-              )}
-            </button>
-            <h1 className="text-base font-semibold tracking-tight text-foreground">
-              New thread
-            </h1>
-            <p className="max-w-md text-xs text-muted-foreground">
-              {resolvedCwd
-                ? `Running ${compactRuntime} directly in ${resolvedCwd}.`
-                : resolvedMachine
-                  ? `Running ${compactRuntime} directly on ${resolvedMachine.displayName}.`
-                  : "Connect a machine in Home → Machines to run sessions."}
-            </p>
-          </div>
+              <button
+                type="button"
+                data-slot="work-empty-icon"
+                data-testid="work-draft-empty-icon"
+                aria-label={`Choose agent (${compactRuntime})`}
+                title="Switch agent or model"
+                onClick={() => setRuntimePickerOpen(true)}
+                className="grid size-12 shrink-0 cursor-pointer place-items-center rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                {resolvedRuntime ? (
+                  <ProviderLogo provider={resolvedRuntime} className="size-6" />
+                ) : (
+                  <Pointer className="size-6" aria-hidden="true" />
+                )}
+              </button>
+              <h1 className="text-base font-semibold tracking-tight text-foreground">
+                New thread
+              </h1>
+              <p className="max-w-md text-xs text-muted-foreground">
+                {resolvedCwd
+                  ? `Running ${compactRuntime} directly in ${resolvedCwd}.`
+                  : resolvedMachine
+                    ? `Running ${compactRuntime} directly on ${resolvedMachine.displayName}.`
+                    : "Connect a machine in Home → Machines to run sessions."}
+              </p>
+            </div>
+          )}
         </ScrollArea>
       }
       footer={
@@ -486,10 +553,10 @@ export function WorkDraftThreadView({
           <WorkThreadRuntimeBar
             thread={draftThread}
             machines={machines}
-            canChangeAgent
+            canChangeAgent={!activePendingSend}
             open={runtimePickerOpen}
             onOpenChange={setRuntimePickerOpen}
-            stopping={creating}
+            stopping={false}
             onUpdateThread={handleUpdateDraft}
             onStop={ignoreStop}
           />
@@ -499,20 +566,18 @@ export function WorkDraftThreadView({
             channel={WORK_DRAFT_CHANNEL_ID}
             context="dm"
             members={EMPTY_COMPOSER_MEMBERS}
-            sendContract="deferred"
+            sendContract="accepted"
             hideAttach={false}
             hideEmoji={true}
             autoFocus={bp === "desktop"}
             deferEditorMount={isMobile}
             draftKey={draftScopeKey}
             placeholder={
-              creating
-                ? "Starting thread…"
-                : resolvedMachine
-                  ? `Ask ${compactRuntime}…`
-                  : "Connect a machine to start…"
+              resolvedMachine
+                ? `Ask ${compactRuntime}…`
+                : "Connect a machine to start…"
             }
-            onDeferredSubmit={handleDeferredSubmit}
+            onAcceptSend={handleAcceptSend}
           />
         </>
       }

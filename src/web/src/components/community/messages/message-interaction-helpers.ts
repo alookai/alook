@@ -1,5 +1,6 @@
 import { hasHorizontalScrollableAncestor } from "@/components/ui/swipe-gesture-policy"
 import type { RenderMsg } from "@/lib/community/models/message"
+import { extractVisibleFinalText } from "@/lib/community/work/work-turn-presentation"
 
 export const MESSAGE_CONTROL_SELECTOR = "button, a, input, textarea, select, [role=button], [data-message-controls]"
 const MESSAGE_REACTION_STRIP_SELECTOR = "[data-message-reaction-strip]"
@@ -15,19 +16,30 @@ export type SwipeVisualState = {
 }
 
 export function messageCanShare(m: RenderMsg, compact?: boolean): boolean {
-  return !compact
-    && !m.approval
-    && !m.botCreation
-    && !m.serverSetup
-    && !m.botTrigger
-    && !m.decisionCard
-    && !m.botError
-    && !m.workTurn
-    && (
-      !!(m.content ?? "").trim()
-      || !!m.forwarded
-      || !!m.attachments?.some((a) => a.kind === "image")
+  if (
+    compact
+    || m.approval
+    || m.botCreation
+    || m.serverSetup
+    || m.botTrigger
+    || m.decisionCard
+    || m.botError
+  ) {
+    return false
+  }
+  if (m.workTurn) {
+    return Boolean(
+      (m.content ?? "").trim()
+      || extractVisibleFinalText(m.workTurn.blocks)
+      || m.workTurn.error?.trim()
+      || m.attachments?.some((a) => a.kind === "image"),
     )
+  }
+  return Boolean(
+    (m.content ?? "").trim()
+    || m.forwarded
+    || m.attachments?.some((a) => a.kind === "image"),
+  )
 }
 
 export function shouldActivateMessageOverlays(target: EventTarget | null): boolean {

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
+import type { BlockQuotePayload, QuotableMessageSnapshot } from "@/lib/community/messages/message-selection-quote"
 import type { FileAttachment, ImagePreview, Msg } from "@/lib/community/models/message"
 import type { PrivateEventItem } from "@/lib/community/private-events"
 import type { OpenProfile } from "@/components/community/social/profile-types"
@@ -37,6 +37,7 @@ export type MessageListProps = {
   onReply?: (id: string) => void
   onQuote?: (id: string, quotedText: string) => void
   onQuoteBlock?: (id: string, block: BlockQuotePayload) => void
+  resolveExtraQuotableMessage?: (messageId: string) => QuotableMessageSnapshot | null
   onSubmitDecisionCard?: (messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null; queued?: boolean }>
   resolveAuthorMentionText?: (authorId: string) => string | null
   onInsertMentionText?: (text: string) => void
@@ -45,6 +46,7 @@ export type MessageListProps = {
   onCreateThread?: (id: string) => void
   onCopy?: (id: string, selectedText?: string) => void
   onDelete?: (id: string) => Promise<void>
+  disableForward?: boolean
   canModerateDelete?: boolean
   onRetry?: (id: string) => void
   onDismiss?: (id: string) => void

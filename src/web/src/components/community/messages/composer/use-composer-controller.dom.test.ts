@@ -50,13 +50,17 @@ vi.mock("@/lib/image-thumbnail", () => ({
 vi.mock("@/hooks/use-hover-capable", () => ({
   useHoverCapable: () => mocks.hoverCapable,
 }))
-vi.mock("@/lib/community/messages/composer-draft", () => ({
-  clearComposerDraft: (...args: unknown[]) => mocks.clearDraft(...args),
-  flushComposerDraft: vi.fn(),
-  readComposerDraft: (...args: unknown[]) => mocks.readDraft(...args),
-  scheduleComposerDraftWrite: (...args: unknown[]) => mocks.writeDraft(...args),
-  writeComposerDraft: (...args: unknown[]) => mocks.writeDraft(...args),
-}))
+vi.mock("@/lib/community/messages/composer-draft", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/community/messages/composer-draft")>()
+  return {
+    ...actual,
+    clearComposerDraft: (...args: unknown[]) => mocks.clearDraft(...args),
+    flushComposerDraft: vi.fn(),
+    readComposerDraft: (...args: unknown[]) => mocks.readDraft(...args),
+    scheduleComposerDraftWrite: (...args: unknown[]) => mocks.writeDraft(...args),
+    writeComposerDraft: (...args: unknown[]) => mocks.writeDraft(...args),
+  }
+})
 vi.mock("@/lib/community/messages/composer-attachment-session", () => ({
   appendComposerAttachmentSession: (...args: unknown[]) => mocks.appendAttachmentSession(...args),
   clearComposerAttachmentSession: (...args: unknown[]) => mocks.clearAttachmentSession(...args),

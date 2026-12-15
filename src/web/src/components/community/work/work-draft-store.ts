@@ -1,5 +1,6 @@
 import { Store, useSelector } from "@tanstack/react-store"
 import { registerWorkLifecycleHooks } from "@/lib/community/work/work-lifecycle-hooks"
+import { clearWorkThreadPromptRestores } from "@/stores/community/work-prompt-restore"
 
 export const WORK_DRAFT_CHANNEL_ID = "new"
 
@@ -61,6 +62,7 @@ function invalidateDraftOptionsMemoryCache(): void {
 
 function resetDraftStateForAccountSwitch(): void {
   invalidateDraftOptionsMemoryCache()
+  clearWorkThreadPromptRestores()
   workDraftStore.setState((prev) => ({
     ...INITIAL_WORK_DRAFT,
     revision: prev.revision + 1,

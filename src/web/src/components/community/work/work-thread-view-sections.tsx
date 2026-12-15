@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useState, type RefObject } from "react"
+import { memo, useContext, useMemo, useState, type ReactNode, type RefObject } from "react"
 import { toast } from "sonner"
 import { useSelector } from "@tanstack/react-store"
 import type {
@@ -13,15 +13,25 @@ import type {
 import { ListOrdered } from "lucide-react"
 import { AlertCircle, Check, ChevronDown, CircleHelp, Copy, RefreshCw, RotateCcw, WifiOff } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
+import { Avatar } from "@/components/community/community-avatar"
 import { Composer, type ComposerHandle, type ComposerSendMeta, type SendAttachment } from "@/components/community/messages/composer/composer"
+import { MessageBody } from "@/components/community/messages/markdown/message-body"
 import { MessageCellLayout } from "@/components/community/messages/markdown/renderers/message-cell-layout"
+import {
+  MessageBlockActionsContext,
+  MessageListSelectModeContext,
+  type MessageBlockActionsContextValue,
+} from "@/components/community/messages/markdown/message-block-action-bar"
 import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
+import type { OpenProfile } from "@/components/community/social/profile-types"
+import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { useWorkElapsedNow, useWorkLiveSnapshot } from "@/hooks/community/use-work-threads"
 import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
+import { formatMessageTime } from "@/lib/community/format-time"
 import type { ReplyTarget } from "@/lib/community/models/message"
 import { formatWorkTurnCopyText } from "@/lib/community/work/work-turn-presentation"
 import { hasPendingWorkUndoAction } from "@/lib/community/work/work-undo"
@@ -47,6 +57,7 @@ import { WorkTurnBlocks } from "./work-turn-blocks"
 
 const EMPTY_BLOCKS: readonly WorkTurnBlock[] = []
 const EMPTY_SUBAGENTS: readonly WorkSubagentProgress[] = []
+const EMPTY_CELL_SLOTS = { actions: null, reply: null, selection: null, footer: null, header: null, content: null } as const
 const EMPTY_COMPOSER_MEMBERS: never[] = []
 
 export function resolvePendingInputAllowsFreeText(pendingInput: WorkPendingInput | null | undefined): boolean {
@@ -383,6 +394,26 @@ export const WorkFooterTrays = memo(function WorkFooterTrays({
   )
 })
 
+function WorkTurnRow({
+  avatar,
+  actions = null,
+  rowClassName,
+  children,
+}: {
+  avatar: ReactNode
+  actions?: ReactNode
+  rowClassName?: string
+  children: ReactNode
+}) {
+  return (
+    <div className={cn("relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1", rowClassName)}>
+      <MessageCellLayout renderer="current" slots={{ ...EMPTY_CELL_SLOTS, actions, avatar }}>
+        {children}
+      </MessageCellLayout>
+    </div>
+  )
+}
+
 function WorkTurnCopyActionBar({
   copyText,
   testId,
@@ -413,10 +444,60 @@ function WorkTurnCopyActionBar({
   )
 }
 
+function useWorkTurnBlockActions(
+  messageId: string,
+  onQuoteBlock?: (messageId: string, block: BlockQuotePayload) => void,
+): MessageBlockActionsContextValue {
+  const selectMode = useContext(MessageListSelectModeContext)
+  return useMemo<MessageBlockActionsContextValue>(() => ({
+    enabled: true,
+    messageId,
+    ...(!selectMode && onQuoteBlock ? { onQuoteBlock: (block) => onQuoteBlock(messageId, block) } : {}),
+  }), [messageId, onQuoteBlock, selectMode])
+}
+
+function WorkLiveAvatar({ runtime, loading = false }: { runtime: string; loading?: boolean }) {
+  return (
+    <div
+      data-slot="work-live-avatar"
+      data-loading={loading ? "true" : undefined}
+      className={cn(
+        "relative grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5",
+        loading && "alook-work-avatar-loading",
+      )}
+    >
+      {loading && (
+        <>
+          <span
+            aria-hidden="true"
+            data-slot="work-avatar-loading-ring"
+            className="alook-work-avatar-ring pointer-events-none absolute inset-0"
+          />
+          <span
+            aria-hidden="true"
+            data-slot="work-avatar-loading-halo"
+            className="alook-work-avatar-halo pointer-events-none absolute -inset-px"
+          />
+        </>
+      )}
+      <span
+        className={cn(
+          "relative z-10 grid place-items-center",
+          loading && "alook-work-avatar-icon",
+        )}
+      >
+        <ProviderLogo provider={runtime} className="size-5" />
+      </span>
+    </div>
+  )
+}
+
 export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnRow({
   turn,
   thread,
   isMobile: _isMobile,
+  onQuoteBlock,
+  onOpenProfile,
   onRetryFailed,
   retryDisabled = false,
   retryDisabledReason,
@@ -424,52 +505,49 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
   turn: WorkLiveTurnState
   thread: WorkThreadSummary
   isMobile: boolean
+  onQuoteBlock?: (messageId: string, block: BlockQuotePayload) => void
+  onOpenProfile?: OpenProfile
   onRetryFailed?: () => void
   retryDisabled?: boolean
   retryDisabledReason?: string
 }) {
+  const rowMessageId = `live:${turn.turnId}`
+  const blockActions = useWorkTurnBlockActions(rowMessageId, onQuoteBlock)
   if (!turn.terminal) return null
   const workMeta = formatWorkTurnMetadata(thread.model, thread.effort)
   const turnDurationMs = turn.terminal.durationMs ?? Math.max(0, turn.terminal.finishedAtMs - turn.startedAtMs)
   const copyText = formatWorkTurnCopyText(turn.blocks, turn.terminal.finalText)
   return (
     <div
+      data-msg-id={rowMessageId}
       data-testid={`work-pending-terminal-${turn.turnId}`}
       data-terminal={turn.terminal.status}
       className="flow-root pt-4 pb-0"
     >
-      <div className="group/work-turn relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1 transition-colors hover:bg-accent/40">
-        <MessageCellLayout
-          renderer="current"
-          slots={{
-            actions: (
-              <WorkTurnCopyActionBar
-                copyText={copyText}
-                testId={`work-pending-copy-${turn.turnId}`}
-              />
-            ),
-            reply: null, selection: null, footer: null, header: null, content: null,
-            avatar: (
-              <div
-                data-slot="work-turn-avatar"
-                className="grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5"
-              >
-                <ProviderLogo provider={thread.runtime} className="size-5" />
-              </div>
-            ),
-          }}
-        >
-          <div data-slot="work-turn-header" className="relative flex h-6 min-w-0 items-center gap-2">
-            <MessageAuthorLine
-              authorName={compactRuntimeLabel(thread.runtime)}
-              color="var(--foreground)"
-              metadata={workMeta.label}
-              metadataTitle={workMeta.title}
-              variant="message"
-            />
-          </div>
+      <WorkTurnRow
+        rowClassName="group/work-turn transition-colors hover:bg-accent/40"
+        actions={
+          <WorkTurnCopyActionBar
+            copyText={copyText}
+            testId={`work-pending-copy-${turn.turnId}`}
+          />
+        }
+        avatar={<WorkLiveAvatar runtime={thread.runtime} />}
+      >
+        <div data-slot="work-turn-header" className="relative flex h-6 min-w-0 items-center gap-2">
+          <MessageAuthorLine
+            authorName={compactRuntimeLabel(thread.runtime)}
+            color="var(--foreground)"
+            metadata={workMeta.label}
+            metadataTitle={workMeta.title}
+            variant="message"
+          />
+        </div>
+        <MessageBlockActionsContext value={blockActions}>
           <WorkTurnBlocks
-            messageId={`live:${turn.turnId}`}
+            messageId={rowMessageId}
+            onOpenProfile={onOpenProfile}
+            perspective="recipient"
             blocks={turn.blocks}
             fallbackText={turn.terminal.finalText}
             status={turn.terminal.status}
@@ -481,8 +559,8 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
             retryDisabled={retryDisabled}
             retryDisabledReason={retryDisabledReason}
           />
-        </MessageCellLayout>
-      </div>
+        </MessageBlockActionsContext>
+      </WorkTurnRow>
     </div>
   )
 })
@@ -491,6 +569,8 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   channelId,
   thread,
   isMobile: _isMobile,
+  onQuoteBlock,
+  onOpenProfile,
   onRetryFailed,
   retryDisabled = false,
   retryDisabledReason,
@@ -498,6 +578,8 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   channelId: string
   thread: WorkThreadSummary
   isMobile: boolean
+  onQuoteBlock?: (messageId: string, block: BlockQuotePayload) => void
+  onOpenProfile?: OpenProfile
   onRetryFailed?: () => void
   retryDisabled?: boolean
   retryDisabledReason?: string
@@ -510,6 +592,8 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   const isLiveRunning = Boolean(!terminal && (isActive || matching))
   const fallbackStartedMs = Date.parse(thread.updatedAt)
   const startedAtMs = matching?.startedAtMs ?? (Number.isFinite(fallbackStartedMs) ? fallbackStartedMs : null)
+  const rowMessageId = `live:${matching?.turnId ?? thread.activeTurnId ?? "turn"}`
+  const blockActions = useWorkTurnBlockActions(rowMessageId, onQuoteBlock)
   if (!isActive && !matching) return null
   const effectivePhase = matching?.sessionPhase ?? thread.sessionPhase
   const phaseLabel = formatWorkSessionPhase(effectivePhase, thread.status)
@@ -526,53 +610,22 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   const workMeta = formatWorkTurnMetadata(thread.model, thread.effort)
 
   return (
-    <div data-testid="work-live-turn" data-terminal={terminal ? terminal.status : undefined} className="alook-work-turn-enter flow-root pt-4 pb-0">
-      <div className={cn("group/work-turn relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1 transition-colors", terminal && "hover:bg-accent/40")}>
-        <MessageCellLayout
-          renderer="current"
-          slots={{
-            actions: terminal ? (
-              <WorkTurnCopyActionBar
-                copyText={terminalCopyText}
-                testId={`work-live-copy-${matching?.turnId ?? thread.activeTurnId ?? "turn"}`}
-              />
-            ) : null,
-            reply: null, selection: null, footer: null, header: null, content: null,
-            avatar: (
-              <div
-                data-slot="work-live-avatar"
-                data-loading={isWaitingForContent ? "true" : undefined}
-                className={cn(
-                  "relative grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground transition-transform active:translate-y-0.5",
-                  isWaitingForContent && "alook-work-avatar-loading",
-                )}
-              >
-                {isWaitingForContent && (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      data-slot="work-avatar-loading-ring"
-                      className="alook-work-avatar-ring pointer-events-none absolute inset-0"
-                    />
-                    <span
-                      aria-hidden="true"
-                      data-slot="work-avatar-loading-halo"
-                      className="alook-work-avatar-halo pointer-events-none absolute -inset-px"
-                    />
-                  </>
-                )}
-                <span
-                  className={cn(
-                    "relative z-10 grid place-items-center",
-                    isWaitingForContent && "alook-work-avatar-icon",
-                  )}
-                >
-                  <ProviderLogo provider={thread.runtime} className="size-5" />
-                </span>
-              </div>
-            ),
-          }}
-        >
+    <div
+      data-msg-id={rowMessageId}
+      data-testid="work-live-turn"
+      data-terminal={terminal ? terminal.status : undefined}
+      className="alook-work-turn-enter flow-root pt-4 pb-0"
+    >
+      <WorkTurnRow
+        rowClassName={cn("group/work-turn transition-colors", terminal && "hover:bg-accent/40")}
+        actions={terminal ? (
+          <WorkTurnCopyActionBar
+            copyText={terminalCopyText}
+            testId={`work-live-copy-${matching?.turnId ?? thread.activeTurnId ?? "turn"}`}
+          />
+        ) : null}
+        avatar={<WorkLiveAvatar runtime={thread.runtime} loading={isWaitingForContent} />}
+      >
           <div data-slot="work-turn-header" className="relative flex h-6 min-w-0 items-center gap-2">
             <MessageAuthorLine
               authorName={compactRuntimeLabel(thread.runtime)}
@@ -613,22 +666,25 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
               </span>
             )}
           </div>
-          <WorkTurnBlocks
-            messageId={`live:${matching?.turnId ?? thread.activeTurnId ?? "turn"}`}
-            blocks={blocks}
-            fallbackText={terminal?.finalText}
-            status={terminal?.status}
-            error={terminal?.error}
-            durationMs={terminalDurationMs}
-            startedAtMs={startedAtMs}
-            workspaceCwd={thread.cwd}
-            streaming={!terminal && (isActive || Boolean(matching)) && !isWaitingInput}
-            onRetry={terminal?.status === "failed" && !isActive ? onRetryFailed : undefined}
-            retryDisabled={retryDisabled}
-            retryDisabledReason={retryDisabledReason}
-          />
-        </MessageCellLayout>
-      </div>
+          <MessageBlockActionsContext value={blockActions}>
+            <WorkTurnBlocks
+              messageId={rowMessageId}
+              onOpenProfile={onOpenProfile}
+              perspective="recipient"
+              blocks={blocks}
+              fallbackText={terminal?.finalText}
+              status={terminal?.status}
+              error={terminal?.error}
+              durationMs={terminalDurationMs}
+              startedAtMs={startedAtMs}
+              workspaceCwd={thread.cwd}
+              streaming={!terminal && (isActive || Boolean(matching)) && !isWaitingInput}
+              onRetry={terminal?.status === "failed" && !isActive ? onRetryFailed : undefined}
+              retryDisabled={retryDisabled}
+              retryDisabledReason={retryDisabledReason}
+            />
+          </MessageBlockActionsContext>
+      </WorkTurnRow>
     </div>
   )
 })
@@ -716,3 +772,82 @@ export const WorkThreadFooterBanners = memo(function WorkThreadFooterBanners({
     </>
   )
 })
+
+export function WorkDraftOptimisticStream({
+  author,
+  content,
+  attachmentNames,
+  createdAt,
+  runtime,
+  model,
+  effort,
+}: {
+  author: { id: string; name?: string | null; avatar?: string | null }
+  content: string
+  attachmentNames: readonly string[]
+  createdAt: string
+  runtime: string
+  model: string | null
+  effort: string | null
+}) {
+  const workMeta = formatWorkTurnMetadata(model, effort)
+  return (
+    <div data-testid="work-draft-optimistic-stream" className="flex flex-col pb-6">
+      <div data-testid="work-draft-optimistic-user-message" className="flow-root pt-4 pb-0">
+        <WorkTurnRow
+          avatar={
+            <div className="shrink-0 self-start">
+              <Avatar label={author.avatar ?? author.name ?? "Y"} seed={author.id} size={40} />
+            </div>
+          }
+        >
+          <div className="relative flex min-w-0 items-baseline gap-2">
+            <MessageAuthorLine
+              authorName={author.name || "You"}
+              color="var(--foreground)"
+              variant="message"
+              timestamp={formatMessageTime(createdAt)}
+              timestampProps={{ dateTime: createdAt }}
+            />
+          </div>
+          <div className="min-w-0">
+            {content && <MessageBody text={content} authorId={author.id} perspective="sender" />}
+            {attachmentNames.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {attachmentNames.map((name, idx) => (
+                  <span
+                    key={`${name}-${idx}`}
+                    className="inline-flex max-w-56 items-center truncate rounded-md border border-border/60 bg-muted/60 px-2 py-0.5 font-mono text-xs text-muted-foreground"
+                  >
+                    {name}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </WorkTurnRow>
+      </div>
+      <div data-testid="work-draft-optimistic-live-turn" className="alook-work-turn-enter flow-root pt-4 pb-0">
+        <WorkTurnRow avatar={<WorkLiveAvatar runtime={runtime} loading />}>
+          <div data-slot="work-turn-header" className="relative flex h-6 min-w-0 items-center gap-2">
+            <MessageAuthorLine
+              authorName={compactRuntimeLabel(runtime)}
+              color="var(--foreground)"
+              metadata={workMeta.label}
+              metadataTitle={workMeta.title}
+              variant="message"
+            />
+            <span
+              data-testid="work-live-status"
+              data-state="working"
+              className="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full bg-muted/75 px-2 font-sans text-xs font-medium leading-none whitespace-nowrap text-foreground/80 select-none dark:bg-muted/65"
+            >
+              <WorkRunningBars size="sm" tone="muted" align="center" className="h-2.5" />
+              <span data-slot="work-live-status-label" className="leading-none">Reading</span>
+            </span>
+          </div>
+        </WorkTurnRow>
+      </div>
+    </div>
+  )
+}

@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
+import { act, render, screen } from "@/test/react-dom-harness"
 import {
-  DEFAULT_THEME_PACK_ID,
   THEME_PACK_ATTR,
   THEME_PACK_CHANGE_EVENT,
-  THEME_PACK_STORAGE_KEY,
 } from "./registry"
 import { DEFAULT_THEME_PACK_BODY_CLASS } from "./theme-styles"
+
+const LEGACY_THEME_PACK_STORAGE_KEY = "alook-theme-pack"
 
 const mocks = vi.hoisted(() => ({
   pathname: "/c",
@@ -30,14 +30,13 @@ vi.mock("next-themes", () => ({
 import { ThemePackProvider, useThemePack } from "./theme-context"
 
 function Probe() {
-  const { packId, activePackId, isAppRoute, effectiveMode, setPackId } = useThemePack()
+  const { packId, activePackId, isAppRoute, effectiveMode } = useThemePack()
   return (
     <div>
       <span data-testid="pack-id">{packId}</span>
       <span data-testid="active-pack-id">{activePackId}</span>
       <span data-testid="is-app-route">{String(isAppRoute)}</span>
       <span data-testid="effective-mode">{effectiveMode}</span>
-      <button type="button" onClick={() => setPackId(DEFAULT_THEME_PACK_ID)}>Reset</button>
     </div>
   )
 }
@@ -47,19 +46,20 @@ beforeEach(() => {
   mocks.theme = "light"
   mocks.resolvedTheme = "light"
   mocks.systemTheme = "light"
-  localStorage.removeItem(THEME_PACK_STORAGE_KEY)
+  localStorage.removeItem(LEGACY_THEME_PACK_STORAGE_KEY)
   document.documentElement.removeAttribute(THEME_PACK_ATTR)
   document.body.className = ""
 })
 
 afterEach(() => {
-  localStorage.removeItem(THEME_PACK_STORAGE_KEY)
+  localStorage.removeItem(LEGACY_THEME_PACK_STORAGE_KEY)
   document.documentElement.removeAttribute(THEME_PACK_ATTR)
   document.body.className = ""
 })
 
 describe("ThemePackProvider", () => {
-  it("applies active theme pack metadata and body class on /c routes", () => {
+  it("applies default theme pack metadata and ignores stale personal localStorage server themes on /c routes", () => {
+    localStorage.setItem(LEGACY_THEME_PACK_STORAGE_KEY, "shipmas")
     const events: Event[] = []
     const onPackChange = (event: Event) => events.push(event)
     window.addEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
@@ -72,12 +72,10 @@ describe("ThemePackProvider", () => {
       expect(screen.getByTestId("pack-id")).toHaveTextContent("technostalgia")
       expect(screen.getByTestId("active-pack-id")).toHaveTextContent("technostalgia")
       expect(screen.getByTestId("is-app-route")).toHaveTextContent("true")
+      expect(screen.getByTestId("effective-mode")).toHaveTextContent("light")
       expect(document.documentElement.getAttribute(THEME_PACK_ATTR)).toBe("technostalgia")
       expect(document.body.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
       expect(events.length).toBeGreaterThanOrEqual(1)
-
-      fireEvent.click(screen.getByRole("button", { name: "Reset" }))
-      expect(localStorage.getItem(THEME_PACK_STORAGE_KEY)).toBe("technostalgia")
     } finally {
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
     }
@@ -125,7 +123,7 @@ describe("ThemePackProvider", () => {
     }
   })
 
-  it("bootstrap script resolves stored dark theme, sets root chrome color, and replaces media-scoped theme-color metas", async () => {
+  it("bootstrap script resolves stored dark theme, ignores stale server pack storage, and replaces media-scoped theme-color metas", async () => {
     const { themePackBootstrapScript } = await import("./registry")
     const lightMeta = document.createElement("meta")
     lightMeta.name = "theme-color"
@@ -141,9 +139,11 @@ describe("ThemePackProvider", () => {
     document.documentElement.style.removeProperty("--app-startup-background")
     document.documentElement.style.backgroundColor = ""
     document.documentElement.style.colorScheme = ""
+    localStorage.setItem(LEGACY_THEME_PACK_STORAGE_KEY, "shipmas")
     localStorage.setItem("theme", "dark")
     try {
       new Function(themePackBootstrapScript)()
+      expect(document.documentElement.getAttribute(THEME_PACK_ATTR)).toBe("technostalgia")
       expect(document.documentElement.style.getPropertyValue("--app-startup-background")).toBe("#000000")
       expect(document.documentElement.style.backgroundColor).toBe("rgb(0, 0, 0)")
       expect(document.documentElement.style.colorScheme).toBe("dark")
@@ -153,6 +153,7 @@ describe("ThemePackProvider", () => {
       expect(metas[0]!.hasAttribute("media")).toBe(false)
     } finally {
       localStorage.removeItem("theme")
+      localStorage.removeItem(LEGACY_THEME_PACK_STORAGE_KEY)
       document.head.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.remove())
       document.documentElement.style.backgroundColor = ""
       document.documentElement.style.colorScheme = ""

@@ -107,17 +107,22 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
       }}
       className={cn(
         styles.bar,
-        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-top-2 max-sm:after:bottom-0 max-sm:after:content-['']",
+        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-top-2 max-sm:after:bottom-0 max-sm:after:content-['']",
       )}
     >
       <span id={descriptionId} className="sr-only">{srDescription}</span>
-      <Inbox
-        aria-hidden="true"
-        className={cn(
-          "size-4 shrink-0",
-          hasAttention || open ? "text-foreground" : "text-muted-foreground",
-        )}
-      />
+      <span
+        data-slot="inbox-dock-icon"
+        className="grid w-7 shrink-0 place-items-center"
+      >
+        <Inbox
+          aria-hidden="true"
+          className={cn(
+            "size-4 shrink-0",
+            hasAttention || open ? "text-foreground" : "text-muted-foreground",
+          )}
+        />
+      </span>
       <span className={cn(
         "shrink-0 text-sm leading-none tracking-tight",
         hasAttention || open ? "font-semibold text-foreground" : "font-medium text-foreground/85",
@@ -137,7 +142,7 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
         data-count={String(effectiveUnreadCount)}
         data-unread={hasAttention && !open ? "true" : "false"}
         data-partial={effectivePartial ? "true" : "false"}
-        className="ml-auto flex shrink-0 items-center gap-1.5"
+        className="ml-auto flex shrink-0 items-center gap-1"
       >
         {hasAttention ? (
           <span
@@ -159,14 +164,19 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
             ⌘I
           </span>
         )}
-        <ChevronUpIcon
-          aria-hidden="true"
-          className={cn(
-            styles.chevron,
-            "size-3.5 shrink-0",
-            hasAttention || open ? "text-muted-foreground" : "text-muted-foreground/60",
-          )}
-        />
+        <span
+          data-slot="inbox-dock-chevron"
+          className="grid w-11 shrink-0 place-items-center sm:w-7"
+        >
+          <ChevronUpIcon
+            aria-hidden="true"
+            className={cn(
+              styles.chevron,
+              "size-3.5 shrink-0",
+              hasAttention || open ? "text-muted-foreground" : "text-muted-foreground/60",
+            )}
+          />
+        </span>
       </span>
     </button>
   )

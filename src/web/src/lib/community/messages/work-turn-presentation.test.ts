@@ -95,14 +95,20 @@ describe("workTurn presentation & estimation (Route B)", () => {
     expect(presented.replyTo?.authorName).toBe("Codex (automatic)")
     expect(presented.replyTo?.authorId).toBeUndefined()
 
-    // workTurn messages are owner-private and excluded from Share; empty content falls back cleanly
-    expect(messageCanShare({ ...workMsg, content: "Fixed" })).toBe(false)
+    // workTurn messages with visible prose/content/error participate in Share & Select messages; empty turns stay excluded
+    expect(messageCanShare({ ...workMsg, content: "Fixed" })).toBe(true)
+    expect(messageCanShare({
+      ...workMsg,
+      content: "",
+      workTurn: { ...WORK_TURN, blocks: [], error: null },
+    })).toBe(false)
     const failedTurn: WorkTurnEmbed = {
       ...WORK_TURN,
       status: "failed",
       error: "Process exited with code 1",
       blocks: [],
     }
+    expect(messageCanShare({ ...workMsg, content: "", workTurn: failedTurn })).toBe(true)
     expect(formatSelectedMessagesForCopy([{ ...workMsg, content: "", workTurn: failedTurn }])).toBe(
       "Process exited with code 1",
     )

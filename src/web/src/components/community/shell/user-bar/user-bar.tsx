@@ -74,13 +74,20 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
 }) {
   const nativeMobile = useHydratedClient() && isMobile()
   const hasInboxBar = Boolean(inboxBar)
-  const userBarHeightCss = nativeMobile
-    ? hasInboxBar
+  const mobile = breakpoint === "mobile"
+  const joinedMobileExtension = mobile && Boolean(
+    extension
+    && extension.active !== "none"
+    && extension.active !== "inbox",
+  )
+  const baseUserBarHeightCss = nativeMobile
+    ? COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS
+    : COMMUNITY_USER_BAR_HEIGHT_CSS
+  const userBarHeightCss = hasInboxBar && !joinedMobileExtension
+    ? nativeMobile
       ? COMMUNITY_USER_BAR_NATIVE_MOBILE_WITH_INBOX_HEIGHT_CSS
-      : COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS
-    : hasInboxBar
-      ? COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT_CSS
-      : COMMUNITY_USER_BAR_HEIGHT_CSS
+      : COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT_CSS
+    : baseUserBarHeightCss
   const extensionId = useId()
   const profileTriggerRef = useRef<HTMLButtonElement>(null)
   const profileNameTriggerRef = useRef<HTMLButtonElement>(null)
@@ -91,12 +98,6 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
   const baseRef = useRef<HTMLDivElement>(null)
   const [pendingExtensionFocus, setPendingExtensionFocus] = useAtom(useCreateAtom<UserBarExtensionKind>("none"))
   const [popoverDismissNonce, setPopoverDismissNonce] = useState(0)
-  const mobile = breakpoint === "mobile"
-  const joinedMobileExtension = mobile && Boolean(
-    extension
-    && extension.active !== "none"
-    && extension.active !== "inbox",
-  )
   const hasOpenExtension = Boolean(
     inboxOpen
     || inboxOpening
@@ -157,6 +158,18 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
       }}
     />
   ) : null
+  const renderedInboxBar = isValidElement<{
+    ariaControls?: string
+    onRequestFocus?: () => void
+  }>(inboxBar)
+    ? cloneElement(inboxBar, {
+      ariaControls: extensionId,
+      onRequestFocus: () => {
+        if (!inboxOpen && !inboxOpening) setPendingExtensionFocus("inbox")
+        else if (inboxOpening) setPendingExtensionFocus("none")
+      },
+    })
+    : inboxBar
   return (
     <div
       data-alook="user-bar"
@@ -190,30 +203,30 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
           </UserBarPopover>
         )}
       <div ref={stackRef} className="relative flex w-full flex-col">
-        {isValidElement<{
-          ariaControls?: string
-          onRequestFocus?: () => void
-        }>(inboxBar)
-          ? cloneElement(inboxBar, {
-            ariaControls: extensionId,
-            onRequestFocus: () => {
-              if (!inboxOpen && !inboxOpening) setPendingExtensionFocus("inbox")
-              else if (inboxOpening) setPendingExtensionFocus("none")
-            },
-          })
-          : inboxBar}
+        {hasInboxBar && (mobile ? (
+          <div
+            data-slot="community-inbox-bar-collapse"
+            data-collapsed={joinedMobileExtension ? "true" : undefined}
+            aria-hidden={joinedMobileExtension || undefined}
+            inert={joinedMobileExtension}
+            className={styles.inboxCollapse}
+          >
+            <div className={styles.inboxCollapseInner}>
+              {renderedInboxBar}
+            </div>
+          </div>
+        ) : renderedInboxBar)}
         <div
           ref={baseRef}
           data-slot="community-user-bar-base"
           data-inbox-dock-joined={hasInboxBar ? "true" : undefined}
+          data-extension-joined={joinedMobileExtension ? "true" : undefined}
           className={cn(
             styles.base,
             "flex items-center gap-3 border border-border/40 bg-muted px-2",
-            hasInboxBar
-              ? "rounded-b-xl border-t-0"
-              : joinedMobileExtension
-                ? "rounded-b-xl"
-                : "rounded-xl",
+            hasInboxBar || joinedMobileExtension
+              ? "rounded-b-xl"
+              : "rounded-xl",
           )}
         >
           <Inner
@@ -259,18 +272,22 @@ export function UserBarSkeleton({ showInboxBar = false }: { showInboxBar?: boole
       className="@container/user-bar flex w-full min-w-0 max-w-full shrink-0 flex-col overflow-x-clip px-3 pb-3 pt-0 sm:px-2 sm:pb-3"
     >
       {showInboxBar && (
-        <SkeletonGroup className="flex h-9 w-full items-center justify-between rounded-t-xl border border-border/40 bg-muted px-3">
+        <SkeletonGroup className="flex h-9 w-full items-center justify-between rounded-t-xl border border-b-0 border-border/40 bg-muted px-2">
           <div className="flex items-center gap-2">
-            <Skeleton className="size-4 rounded" />
+            <div className="grid w-7 shrink-0 place-items-center">
+              <Skeleton className="size-4 rounded" />
+            </div>
             <Skeleton className="h-3.5 w-11 rounded" />
           </div>
-          <Skeleton className="h-3.5 w-8 rounded" />
+          <div className="grid w-11 shrink-0 place-items-center sm:w-7">
+            <Skeleton className="h-3.5 w-4 rounded" />
+          </div>
         </SkeletonGroup>
       )}
       <SkeletonGroup className={cn(
         styles.base,
         showInboxBar
-          ? "flex items-center gap-3 rounded-b-xl border border-t-0 border-border/40 bg-muted px-2"
+          ? "flex items-center gap-3 rounded-b-xl border border-border/40 bg-muted px-2"
           : "flex items-center gap-3 rounded-xl border border-border/40 bg-muted px-2",
       )}>
         <div className="flex min-w-0 flex-1 items-center justify-between gap-2">

@@ -17,6 +17,7 @@ import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { tid } from "@/lib/community/testids"
 import { emitThemeInteraction } from "@/lib/theme/pack-registry-runtime"
 import {
+  buildPlainTextComposerDoc,
   clearComposerDraft,
   flushComposerDraft,
   readComposerDraft,
@@ -633,14 +634,7 @@ export function useComposerController(
       if (!protocol.get().active || !editor || (!text && !hasAttachments)) return
       if (hasSendableContent(editor.state.doc) || latestRef.current.readPendingFiles().length > 0) return
       if (text) {
-        const doc: JSONContent = {
-          type: "doc",
-          content: text.split(/\r?\n/).map((line) =>
-            line.length > 0
-              ? { type: "paragraph", content: [{ type: "text", text: line }] }
-              : { type: "paragraph" },
-          ),
-        }
+        const doc: JSONContent = buildPlainTextComposerDoc(text)
         suppressSuggestions(() => {
           editor.commands.setContent(doc, { emitUpdate: true })
           syncDocState(editor)

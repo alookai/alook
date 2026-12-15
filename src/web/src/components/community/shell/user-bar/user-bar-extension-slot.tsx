@@ -176,10 +176,9 @@ export function UserBarExtensionSlot({
         "relative min-h-0 origin-bottom outline-none",
         unframedInbox && "pointer-events-none flex flex-col justify-end overflow-visible border-0 bg-transparent shadow-none",
         presentation === "slot" && active === "inbox" && styles.mobileInboxSlot,
-        !unframed && "overflow-hidden border-border/40 bg-popover text-popover-foreground shadow-(--e2)",
         !unframed && (presentation === "popup"
-          ? "rounded-xl border"
-          : "rounded-t-xl border-x border-t [clip-path:inset(-2rem_-2rem_0)]"),
+          ? "overflow-hidden rounded-xl border border-border/40 bg-popover text-popover-foreground shadow-(--e2)"
+          : "overflow-hidden rounded-t-xl rounded-b-none border-x border-t border-b-0 border-border/40 bg-muted text-popover-foreground shadow-(--e2) [clip-path:inset(-2rem_-2rem_0)]"),
         animate && "motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150",
       )}
       style={{

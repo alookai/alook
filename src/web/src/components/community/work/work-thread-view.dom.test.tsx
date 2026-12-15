@@ -19,6 +19,8 @@ import {
   startOptimisticWorkLiveTurn,
   workStreamStore,
 } from "@/stores/community/work-stream"
+import { MessageListSelectModeContext, useMessageBlockActions } from "@/components/community/messages/markdown/message-block-action-bar"
+import { enqueueWorkThreadPromptRestore } from "@/stores/community/work-prompt-restore"
 import { WorkThreadView } from "./work-thread-view"
 import { useWorkTurnRetry } from "./work-turn-retry-context"
 
@@ -64,6 +66,7 @@ const mocks = vi.hoisted(() => ({
   readSnapshotFetching: false,
   entryBoundaryPending: false,
   timelineReadObserver: vi.fn(),
+  latestResolveExtraQuotableMessage: null as null | ((messageId: string) => { id: string; authorName: string; content: string } | undefined),
 }))
 
 vi.mock("@/lib/api/client", async (importOriginal) => {
@@ -181,11 +184,15 @@ vi.mock("@/components/community/channels/conversation-surface", () => ({
       alignTop?: boolean
       trailingContent?: React.ReactNode
       messages?: Array<{ id: string }>
+      resolveExtraQuotableMessage?: (messageId: string) => { id: string; authorName: string; content: string } | undefined
     }
     footer: React.ReactNode
   }) {
     const retryCtx = useWorkTurnRetry()
     mocks.surfaceRenderCount += 1
+    useEffect(() => {
+      mocks.latestResolveExtraQuotableMessage = messageListProps?.resolveExtraQuotableMessage ?? null
+    }, [messageListProps?.resolveExtraQuotableMessage])
     return (
       <div
         data-testid="mock-conversation-surface"
@@ -213,7 +220,18 @@ vi.mock("@/components/community/channels/conversation-surface", () => ({
   },
 }))
 vi.mock("@/components/community/messages/markdown/message-body", () => ({
-  MessageBody: ({ text }: { text: string }) => <div>{text}</div>,
+  MessageBody: ({ text, onOpenProfile }: { text: string; onOpenProfile?: (userId: string) => void }) => {
+    const blockActions = useMessageBlockActions()
+    return (
+      <div
+        data-block-actions-enabled={String(blockActions.enabled)}
+        data-has-quote-block={String(Boolean(blockActions.onQuoteBlock))}
+        data-has-open-profile={String(Boolean(onOpenProfile))}
+      >
+        {text}
+      </div>
+    )
+  },
 }))
 const RealComposerControllerHarness = forwardRef<
   ComposerHandle,
@@ -2124,5 +2142,89 @@ describe("WorkThreadView (Route B)", () => {
     expect(mocks.timelineReadObserver).toHaveBeenLastCalledWith(
       expect.objectContaining({ channelId: "ch_wt_1", snapshotStatus: "ready" }),
     )
+  })
+
+  it("wires MessageBlockActionsContext, onOpenProfile, data-msg-id, and resolveExtraQuotableMessage for live and pending-terminal turns", () => {
+    mocks.threads = [runningThread({ status: "running", activeTurnId: "wt_live_2" })]
+    applyLocalWorkTurnDone("ch_wt_1", {
+      turnId: "wt_pending_1",
+      status: "completed",
+      blocks: [{ kind: "text", text: "Pending terminal code reply" }],
+      finalText: "Pending terminal code reply",
+    })
+    startOptimisticWorkLiveTurn("ch_wt_1", "wt_live_2", { sessionPhase: "running", localPendingSync: true })
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_wt_1",
+      turnId: "wt_live_2",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Live streaming code reply" },
+    })
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const pendingRow = view.getByTestId("work-pending-terminal-wt_pending_1")
+    const liveRow = view.getByTestId("work-live-turn")
+
+    expect(pendingRow).toHaveAttribute("data-msg-id", "live:wt_pending_1")
+    expect(liveRow).toHaveAttribute("data-msg-id", "live:wt_live_2")
+
+    const pendingBody = pendingRow.querySelector<HTMLElement>("[data-block-actions-enabled]")!
+    const liveBody = liveRow.querySelector<HTMLElement>("[data-block-actions-enabled]")!
+    expect(pendingBody).toHaveAttribute("data-block-actions-enabled", "true")
+    expect(pendingBody).toHaveAttribute("data-has-quote-block", "true")
+    expect(pendingBody).toHaveAttribute("data-has-open-profile", "true")
+    expect(liveBody).toHaveAttribute("data-block-actions-enabled", "true")
+    expect(liveBody).toHaveAttribute("data-has-quote-block", "true")
+    expect(liveBody).toHaveAttribute("data-has-open-profile", "true")
+
+    expect(mocks.latestResolveExtraQuotableMessage).toBeTypeOf("function")
+    expect(mocks.latestResolveExtraQuotableMessage!("live:wt_pending_1")).toMatchObject({
+      id: "live:wt_pending_1",
+      authorName: "Codex",
+    })
+    expect(mocks.latestResolveExtraQuotableMessage!("live:wt_live_2")).toMatchObject({
+      id: "live:wt_live_2",
+      authorName: "Codex",
+    })
+  })
+
+  it("restores an early-navigation failed draft directly into an already-mounted WorkThreadView composer", async () => {
+    mocks.useRealComposerController = true
+    mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
+
+    render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
+    const editor = mocks.latestComposerController!.editor!
+    expect(editor.getText().trim()).toBe("")
+
+    let delivered = false
+    act(() => {
+      delivered = enqueueWorkThreadPromptRestore("ch_wt_1", {
+        text: "Recovered prompt after background send failure",
+      })
+    })
+    expect(delivered).toBe(true)
+    expect(editor.getText()).toContain("Recovered prompt after background send failure")
+  })
+
+  it("disables block quoting on live turns during selectMode and strips synthetic live: messageId when quoting", () => {
+    mocks.threads = [runningThread({ status: "running", activeTurnId: "wt_live_q" })]
+    startOptimisticWorkLiveTurn("ch_wt_1", "wt_live_q", { sessionPhase: "running", localPendingSync: true })
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_wt_1",
+      turnId: "wt_live_q",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Live quotable code" },
+    })
+
+    const view = render(
+      <MessageListSelectModeContext value={true}>
+        <WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />
+      </MessageListSelectModeContext>,
+    )
+    const liveBody = view.getByTestId("work-live-turn").querySelector<HTMLElement>("[data-block-actions-enabled]")!
+    expect(liveBody).toHaveAttribute("data-block-actions-enabled", "true")
+    expect(liveBody).toHaveAttribute("data-has-quote-block", "false")
   })
 })

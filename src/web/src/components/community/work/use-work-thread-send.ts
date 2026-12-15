@@ -21,7 +21,82 @@ import {
   workStreamStore,
 } from "@/stores/community/work-stream"
 import type { WorkPendingInputResponse } from "./work-pending-input-card"
+import { useWorkThreadPromptRestore } from "@/hooks/community/use-work-thread-prompt-restore"
 import { resolvePendingInputAllowsFreeText } from "./work-thread-view-sections"
+
+export function stripPreviewObjectUrls(attachments?: SendAttachment[]): SendAttachment[] | undefined {
+  if (!attachments?.length) return undefined
+  return attachments.map(({ previewObjectUrl: _revoked, ...rest }) => rest)
+}
+
+export async function uploadWorkAttachments(
+  channelId: string,
+  attachments: readonly SendAttachment[],
+  cacheRef: RefObject<{ channelId: string; map: WeakMap<File, string> }>,
+  uploadFile: ReturnType<typeof useUploadFile>,
+): Promise<{ attachmentIds: string[]; attachmentRefs: WorkAttachmentRef[] }> {
+  if (cacheRef.current.channelId !== channelId) {
+    cacheRef.current = { channelId, map: new WeakMap() }
+  }
+  const uploadCache = cacheRef.current.map
+  const uploaded = await Promise.all(attachments.map(async (att) => {
+    const cached = uploadCache.get(att.file)
+    const id = cached ?? (await uploadFile.mutateAsync({
+      target: { dmId: channelId },
+      file: att.file,
+      thumbnailBlob: att.thumbnailBlob,
+      width: att.width,
+      height: att.height,
+    })).id
+    if (!cached) uploadCache.set(att.file, id)
+    return {
+      id,
+      filename: att.file.name || "attachment",
+      contentType: att.file.type || "application/octet-stream",
+      size: att.file.size,
+    } satisfies WorkAttachmentRef
+  }))
+  return { attachmentIds: uploaded.map((u) => u.id), attachmentRefs: uploaded }
+}
+
+export function clearUploadedWorkAttachmentCache(
+  channelId: string,
+  attachments: readonly SendAttachment[] | undefined,
+  cacheRef: RefObject<{ channelId: string; map: WeakMap<File, string> }>,
+): void {
+  if (!attachments || cacheRef.current.channelId !== channelId) return
+  for (const att of attachments) cacheRef.current.map.delete(att.file)
+}
+
+export function rollbackWorkChannelOptimisticSend(
+  registry: CommunityDbRegistry | null | undefined,
+  channelId: string,
+  clientNonce: string | null,
+  optimisticTurnId: string | null,
+): void {
+  if (optimisticTurnId) {
+    rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
+  }
+  if (clientNonce && registry?.runtime) {
+    registry.runtime.messageStream.actions.dispatch(
+      { kind: "dm", id: channelId },
+      { type: "terminalReject", nonce: clientNonce },
+    )
+  }
+}
+
+export function settleWorkOptimisticLiveTurn(
+  channelId: string,
+  optimisticTurnId: string | null,
+  res: { localDispatched?: boolean; turnId?: string } | null | undefined,
+): void {
+  if (!optimisticTurnId) return
+  if (res?.localDispatched || !res?.turnId) {
+    rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
+  } else {
+    promoteOptimisticWorkLiveTurn(channelId, optimisticTurnId, res.turnId, "running")
+  }
+}
 
 const MAX_WORK_ATTACHMENTS = 10
 export const OPTIMISTIC_QUEUE_ID_PREFIX = "opt-q-"
@@ -182,6 +257,8 @@ export function useWorkThreadSend({
     [channelIdRef, composerRef],
   )
 
+  useWorkThreadPromptRestore(channelId, composerRef)
+
   const handleAcceptSend = useCallback(
     (
       markdown: string,
@@ -312,18 +389,15 @@ export function useWorkThreadSend({
       }
 
       const rollbackOptimisticSend = () => {
-        if (optimisticTurnId) {
-          rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
-        }
         if (optimisticQueueId) {
           removeOptimisticQueuedPrompt(channelId, optimisticQueueId)
         }
-        if (hasOptimisticUserBubble) {
-          registry?.runtime.messageStream.actions.dispatch(
-            dmStreamScope,
-            { type: "terminalReject", nonce: clientNonce },
-          )
-        }
+        rollbackWorkChannelOptimisticSend(
+          registry,
+          channelId,
+          hasOptimisticUserBubble ? clientNonce : null,
+          optimisticTurnId,
+        )
       }
 
       void (async () => {
@@ -332,32 +406,12 @@ export function useWorkThreadSend({
           let attachmentRefs: WorkAttachmentRef[] | undefined
           if (attachments && attachments.length > 0) {
             try {
-              if (uploadedIdsRef.current.channelId !== channelId) {
-                uploadedIdsRef.current = { channelId, map: new WeakMap() }
-              }
-              const uploadCache = uploadedIdsRef.current.map
-              const uploaded = await Promise.all(attachments.map(async (att) => {
-                const cached = uploadCache.get(att.file)
-                const id = cached ?? (await uploadFile.mutateAsync({
-                  target: { dmId: channelId },
-                  file: att.file,
-                  thumbnailBlob: att.thumbnailBlob,
-                  width: att.width,
-                  height: att.height,
-                })).id
-                if (!cached) uploadCache.set(att.file, id)
-                return {
-                  id,
-                  filename: att.file.name || "attachment",
-                  contentType: att.file.type || "application/octet-stream",
-                  size: att.file.size,
-                } satisfies WorkAttachmentRef
-              }))
-              attachmentIds = uploaded.map((u) => u.id)
-              attachmentRefs = uploaded
+              const uploaded = await uploadWorkAttachments(channelId, attachments, uploadedIdsRef, uploadFile)
+              attachmentIds = uploaded.attachmentIds
+              attachmentRefs = uploaded.attachmentRefs
             } catch (err) {
               rollbackOptimisticSend()
-              restoreFailedPrompt(channelId, markdown, attachments)
+              restoreFailedPrompt(channelId, markdown, stripPreviewObjectUrls(attachments))
               toastApiError(err, "Failed to upload attachment")
               return
             }
@@ -375,21 +429,11 @@ export function useWorkThreadSend({
             if (!isOptimisticIdleSend && pendingNonceRef.current?.channelId === channelId) {
               pendingNonceRef.current = null
             }
-            if (optimisticTurnId) {
-              if (res?.localDispatched) {
-                rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
-              } else if (res?.turnId) {
-                promoteOptimisticWorkLiveTurn(channelId, optimisticTurnId, res.turnId, "running")
-              } else {
-                rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
-              }
-            }
-            if (attachments && uploadedIdsRef.current.channelId === channelId) {
-              for (const att of attachments) uploadedIdsRef.current.map.delete(att.file)
-            }
+            settleWorkOptimisticLiveTurn(channelId, optimisticTurnId, res)
+            clearUploadedWorkAttachmentCache(channelId, attachments, uploadedIdsRef)
           } catch (err) {
             rollbackOptimisticSend()
-            restoreFailedPrompt(channelId, markdown, attachments)
+            restoreFailedPrompt(channelId, markdown, stripPreviewObjectUrls(attachments))
             toastApiError(err, sendMode === "queue" ? "Failed to queue prompt" : "Failed to send prompt")
           }
         } finally {
@@ -420,7 +464,7 @@ export function useWorkThreadSend({
       machineOnline,
       onLocalSubmit,
       onRespondPendingInput,
-      registry?.runtime,
+      registry,
       removeOptimisticQueuedPrompt,
       replyTo,
       restoreFailedPrompt,

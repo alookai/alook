@@ -4143,7 +4143,8 @@
         "MessageBlockActionBar",
         "MessageBlockActionBarStyleContext",
         "MessageBlockActionButton",
-        "MessageBlockActionsContext"
+        "MessageBlockActionsContext",
+        "MessageListSelectModeContext"
       ],
       "kind": "composition",
       "examples": [
@@ -5460,7 +5461,8 @@
       "source": "src/web/src/components/community/schedule/schedule-agenda-view.tsx",
       "application": "Web",
       "candidates": [
-        "ScheduleAgendaView"
+        "ScheduleAgendaView",
+        "ScheduleLedgerEventBody"
       ],
       "kind": "composition",
       "examples": [
@@ -7197,16 +7199,19 @@
       "source": "src/web/src/components/community/work/work-thread-view-sections.tsx",
       "application": "Web",
       "candidates": [
+        "WorkDraftOptimisticStream",
         "WorkElapsedText",
         "WorkFooterTrays",
         "WorkHeaderWaitingBadge",
+        "WorkLiveAvatar",
         "WorkLiveSnapshotSync",
         "WorkLiveTurnRow",
         "WorkPendingTerminalTurnRow",
         "WorkSubagentsStrip",
         "WorkThreadComposer",
         "WorkThreadFooterBanners",
-        "WorkTurnCopyActionBar"
+        "WorkTurnCopyActionBar",
+        "WorkTurnRow"
       ],
       "kind": "environment",
       "examples": [],
@@ -11628,6 +11633,42 @@
       "id": "web-business-inboxdockandrailunread--mobile-dark-unread",
       "title": "Web/Business/InboxDockAndRailUnread",
       "name": "Mobile Dark Unread",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
+      "id": "web-business-inboxdockandrailunread--mobile-dark-profile",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Mobile Dark Profile",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
+      "id": "web-business-inboxdockandrailunread--mobile-dark-update",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Mobile Dark Update",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
+      "id": "web-business-inboxdockandrailunread--mobile-light-profile",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Mobile Light Profile",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
+      "id": "web-business-inboxdockandrailunread--mobile-light-update",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Mobile Light Update",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
+      "id": "web-business-inboxdockandrailunread--mobile-dark-inbox-pinned",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Mobile Dark Inbox Pinned",
+      "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
+    },
+    {
+      "id": "web-business-inboxdockandrailunread--mobile-dark-single-unread",
+      "title": "Web/Business/InboxDockAndRailUnread",
+      "name": "Mobile Dark Single Unread",
       "source": "src/storybook/stories/business/inbox-dock-and-rail-unread.stories.tsx"
     },
     {

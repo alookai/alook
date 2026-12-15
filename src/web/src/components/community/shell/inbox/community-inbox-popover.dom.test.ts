@@ -2673,4 +2673,35 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(offsets.get("unreads:ch:c1")).toBe(180)
     reopened.unmount()
   })
+
+  it("renders the Pinned tab trigger without a count badge even when pinned chats exist", () => {
+    const view = renderInboxMessages(React.createElement(InboxPopover, {
+      unreads: [],
+      unreadDms: [],
+      mentions: [],
+      marked: [],
+      pinnedDms: [{
+        channelId: "dm-pin-1",
+        kind: "dm",
+        name: "Harriett",
+        userId: "u-harriett",
+        discriminator: "9391",
+        avatar: "H",
+        preview: "Ready to review",
+        activityAt: "2026-12-14T08:00:00.000Z",
+        pinnedAt: "2026-12-14T07:00:00.000Z",
+        unread: false,
+      }],
+      activeTab: "pinned",
+      hasProjectedUnreads: false,
+      hasProjectedMentions: false,
+    }))
+
+    const tabList = view.getByTestId(tid.inboxTabList)
+    const pinnedTab = tabList.querySelector<HTMLElement>('tabs-trigger[value="pinned"]')!
+    expect(pinnedTab).not.toBeNull()
+    expect(pinnedTab.textContent?.trim()).toBe("Pinned")
+    expect(pinnedTab.querySelector("tabs-count")).toBeNull()
+    view.unmount()
+  })
 })

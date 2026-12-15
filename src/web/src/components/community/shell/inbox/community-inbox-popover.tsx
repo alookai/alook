@@ -1824,16 +1824,7 @@ export const InboxPopover = memo(function InboxPopover({
               ) : null}
             </span>
           </TabsTrigger>
-          <TabsTrigger value="pinned">
-            <span className="inline-flex items-center gap-1.5">
-              Pinned
-              {pinnedDms.length > 0 && (
-                <TabsCount aria-label={`${pinnedDms.length} pinned ${pinnedDms.length === 1 ? "chat" : "chats"}`}>
-                  {pinnedDms.length}
-                </TabsCount>
-              )}
-            </span>
-          </TabsTrigger>
+          <TabsTrigger value="pinned">Pinned</TabsTrigger>
           <TabsTrigger value="marked">Marked</TabsTrigger>
         </TabsList>
         {showMarkAllRead && (

@@ -11,30 +11,46 @@
   border-top-right-radius: var(--radius-xl, 0.75rem);
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
-  border-width: 1px;
+  border-width: 1px 1px 0 1px;
   border-style: solid;
   border-color: color-mix(in oklab, var(--border) 40%, transparent);
-  border-bottom-color: color-mix(in oklab, var(--border) 45%, transparent);
   background: var(--muted);
-  padding-inline: 0.75rem;
+  padding-inline: 0.5rem;
   text-align: left;
   user-select: none;
   transition:
     background-color 150ms ease-out,
-    border-color 150ms ease-out;
+    border-color 240ms cubic-bezier(0.32, 0.72, 0, 1),
+    border-top-left-radius 80ms ease-out 160ms,
+    border-top-right-radius 80ms ease-out 160ms;
+}
+
+.bar > * {
+  transition: opacity 140ms ease-out 90ms;
+}
+
+:global([data-slot="community-inbox-bar-collapse"][data-collapsed="true"]) .bar {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  transition:
+    background-color 150ms ease-out,
+    border-color 180ms ease-out,
+    border-top-left-radius 60ms ease-out,
+    border-top-right-radius 60ms ease-out;
+}
+
+:global([data-slot="community-inbox-bar-collapse"][data-collapsed="true"]) .bar > * {
+  opacity: 0;
+  transition: opacity 110ms ease-out;
 }
 
 :global(.alook-tn) .bar {
-  background: color-mix(in oklab, var(--tn-text) 4.5%, var(--tn-paper));
+  background: var(--community-user-bar-surface, color-mix(in oklab, var(--tn-text) 4.5%, var(--tn-paper)));
   border-color: transparent;
-  border-bottom-color: color-mix(in oklab, var(--tn-text) 8%, transparent);
 }
 
-:global(.alook-tn[data-tn-mode="dark"]) .bar,
-:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .bar {
-  background: #121212;
-  border-color: transparent;
-  border-bottom-color: rgb(255 255 255 / 9%);
+:global(.alook-tn [data-slot="community-inbox-bar-collapse"][data-collapsed="true"]) .bar {
+  border-color: color-mix(in oklab, var(--border) 40%, transparent);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -116,8 +132,11 @@
 
 @media (prefers-reduced-motion: reduce) {
   .bar,
+  .bar > *,
+  :global([data-slot="community-inbox-bar-collapse"][data-collapsed="true"]) .bar,
+  :global([data-slot="community-inbox-bar-collapse"][data-collapsed="true"]) .bar > *,
   .chevron {
-    transition: opacity 100ms ease, background-color 100ms ease, border-color 100ms ease;
+    transition: none;
   }
 
   .bar:not([data-inbox-open="true"]):hover .chevron {

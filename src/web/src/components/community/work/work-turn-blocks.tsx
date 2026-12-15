@@ -1,10 +1,12 @@
 "use client"
 
 import { memo, useMemo, useRef, useState } from "react"
-import type { WorkToolCallBlock, WorkTurnBlock, WorkTurnTerminalStatus } from "@alook/shared"
+import type { PiiRedactionSpan, WorkToolCallBlock, WorkTurnBlock, WorkTurnTerminalStatus } from "@alook/shared"
 import { SquareSlash, Wrench } from "lucide-react"
 import { AlertCircle, Brain, Check, ChevronRight, FileText, Pencil, RotateCcw, Search, Terminal } from "@/components/icons/lucide"
 import { MessageBody } from "@/components/community/messages/markdown/message-body"
+import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
+import type { OpenProfile } from "@/components/community/social/profile-types"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useWorkElapsedNow } from "@/hooks/community/use-work-elapsed-now"
@@ -189,6 +191,9 @@ const ToolCallGroupRow = memo(function ToolCallGroupRow({
 
 const WorkTurnTraceFold = memo(function WorkTurnTraceFold({
   messageId,
+  authorId,
+  onOpenProfile,
+  perspective,
   workBlocks,
   streaming,
   hasFinalText,
@@ -197,6 +202,9 @@ const WorkTurnTraceFold = memo(function WorkTurnTraceFold({
   workspaceCwd,
 }: {
   messageId: string
+  authorId?: string
+  onOpenProfile?: OpenProfile
+  perspective?: MessagePerspective
   workBlocks: readonly WorkTurnBlock[]
   streaming: boolean
   hasFinalText: boolean
@@ -361,6 +369,9 @@ const WorkTurnTraceFold = memo(function WorkTurnTraceFold({
                             <MessageBody
                               text={stripLeadingBlankLines(block.text)}
                               messageId={`${messageId}:reasoning:${idx}`}
+                              authorId={authorId}
+                              onOpenProfile={onOpenProfile}
+                              perspective={perspective}
                               streaming={isLiveReasoning}
                             />
                           </div>
@@ -371,7 +382,14 @@ const WorkTurnTraceFold = memo(function WorkTurnTraceFold({
                   if (!block.text.trim()) return null
                   return (
                     <div key={`n-${idx}`} data-slot="work-intermediate-note" data-work-prose="" className="min-w-0 text-xs leading-relaxed text-muted-foreground">
-                      <MessageBody text={stripLeadingBlankLines(block.text)} messageId={`${messageId}:note:${idx}`} streaming={false} />
+                      <MessageBody
+                        text={stripLeadingBlankLines(block.text)}
+                        messageId={`${messageId}:note:${idx}`}
+                        authorId={authorId}
+                        onOpenProfile={onOpenProfile}
+                        perspective={perspective}
+                        streaming={false}
+                      />
                     </div>
                   )
                 })}
@@ -386,6 +404,10 @@ const WorkTurnTraceFold = memo(function WorkTurnTraceFold({
 
 export const WorkTurnBlocks = memo(function WorkTurnBlocks({
   messageId,
+  authorId,
+  piiSpans,
+  onOpenProfile,
+  perspective,
   blocks,
   attachments,
   fallbackText,
@@ -401,6 +423,10 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
   retryDisabledReason,
 }: {
   messageId: string
+  authorId?: string
+  piiSpans?: readonly PiiRedactionSpan[]
+  onOpenProfile?: OpenProfile
+  perspective?: MessagePerspective
   blocks: readonly WorkTurnBlock[]
   attachments?: readonly Attachment[]
   fallbackText?: string
@@ -463,7 +489,16 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
       )}
       {segments.length === 0 && normalizedFallbackText.trim() ? (
         <div data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
-          <MessageBody text={normalizedFallbackText} messageId={messageId} attachments={attachments} streaming={streaming} />
+          <MessageBody
+            text={normalizedFallbackText}
+            messageId={messageId}
+            authorId={authorId}
+            piiSpans={normalizedFallbackText === fallbackText ? piiSpans : undefined}
+            attachments={attachments}
+            onOpenProfile={onOpenProfile}
+            perspective={perspective}
+            streaming={streaming}
+          />
         </div>
       ) : (
         segments.map((segment, segIdx) => {
@@ -474,6 +509,9 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
               <WorkTurnTraceFold
                 key={`w-${segment.startIndex}`}
                 messageId={`${messageId}:w:${segment.startIndex}`}
+                authorId={authorId}
+                onOpenProfile={onOpenProfile}
+                perspective={perspective}
                 workBlocks={segment.blocks}
                 streaming={streaming && isLastWorkSegment}
                 hasFinalText={hasProseAfter}
@@ -484,16 +522,26 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
             )
           }
           const isLastSegment = segIdx === segments.length - 1
-          return segment.blocks.map((seg, blockIdx) => (
-            <div key={`x-${seg.index}`} data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
-              <MessageBody
-                text={stripLeadingBlankLines(seg.text)}
-                messageId={`${messageId}:${seg.index}`}
-                attachments={attachments}
-                streaming={streaming && isLastSegment && blockIdx === segment.blocks.length - 1}
-              />
-            </div>
-          ))
+          return segment.blocks.map((seg, blockIdx) => {
+            const renderedSegText = stripLeadingBlankLines(seg.text)
+            const segPiiSpans = segments.length === 1 && segment.blocks.length === 1 && renderedSegText === fallbackText
+              ? piiSpans
+              : undefined
+            return (
+              <div key={`x-${seg.index}`} data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
+                <MessageBody
+                  text={renderedSegText}
+                  messageId={`${messageId}:${seg.index}`}
+                  authorId={authorId}
+                  piiSpans={segPiiSpans}
+                  attachments={attachments}
+                  onOpenProfile={onOpenProfile}
+                  perspective={perspective}
+                  streaming={streaming && isLastSegment && blockIdx === segment.blocks.length - 1}
+                />
+              </div>
+            )
+          })
         })
       )}
       {status === "failed" && (

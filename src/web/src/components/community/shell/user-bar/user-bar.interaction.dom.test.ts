@@ -670,4 +670,73 @@ describe("UserBar Inbox switching", () => {
     act(() => { trigger.focus() })
     expect(onInboxPrefetch).toHaveBeenCalledTimes(2)
   })
+
+  it.each(["profile", "update"] as const)(
+    "collapses the mobile Inbox dock strip while %s extension is open and keeps UserBar base intact",
+    (activeExtension) => {
+      const makeExtension = (active: "none" | "inbox" | "profile" | "update") => ({
+        active,
+        inbox: createElement("div", null, "Inbox content"),
+        profile: createElement("div", null, "Profile content"),
+        update: {
+          phase: "expanded" as const,
+          latestVersion: "0.2.0",
+          targetMachineIds: ["m1"],
+          acceptedMachineIds: [],
+          pendingMachineIds: [],
+          failedMachineIds: [],
+          offlineMachineIds: [],
+        },
+        updateBadgePhase: "available" as const,
+        eligibleMachines: [{ id: "m1", displayName: "MacBook", daemonVersion: "0.1.9" }],
+        onOpenUpdate: vi.fn(),
+        onRequestUpdate: vi.fn(),
+        onDismiss: vi.fn(),
+      })
+
+      const InboxBarStub = () => createElement("div", null, "Inbox bar")
+      const view = render(createElement(UserBar, {
+        breakpoint: "mobile",
+        user: { id: "u1", name: "User", avatar: "U" },
+        inboxBar: createElement(InboxBarStub),
+        inbox: createElement("div", null, "Inbox content"),
+        hasUnread: true,
+        inboxOpen: false,
+        extension: makeExtension(activeExtension),
+      }))
+
+      const dock = view.getByTestId(tid.userBar)
+      const base = dock.querySelector<HTMLElement>('[data-slot="community-user-bar-base"]')!
+      const inboxCollapse = dock.querySelector<HTMLElement>('[data-slot="community-inbox-bar-collapse"]')!
+      expect(base).toHaveAttribute("data-extension-joined", "true")
+      expect(inboxCollapse).toHaveAttribute("data-collapsed", "true")
+      expect(inboxCollapse).toHaveAttribute("aria-hidden", "true")
+      expect(inboxCollapse.hasAttribute("inert")).toBe(true)
+
+      view.rerender(createElement(UserBar, {
+        breakpoint: "mobile",
+        user: { id: "u1", name: "User", avatar: "U" },
+        inboxBar: createElement(InboxBarStub),
+        inbox: createElement("div", null, "Inbox content"),
+        hasUnread: true,
+        inboxOpen: true,
+        extension: makeExtension("inbox"),
+      }))
+      expect(base).not.toHaveAttribute("data-extension-joined")
+      expect(inboxCollapse).not.toHaveAttribute("data-collapsed")
+      expect(inboxCollapse).not.toHaveAttribute("aria-hidden")
+      expect(inboxCollapse.hasAttribute("inert")).toBe(false)
+
+      view.rerender(createElement(UserBar, {
+        breakpoint: "desktop",
+        user: { id: "u1", name: "User", avatar: "U" },
+        inboxBar: createElement(InboxBarStub),
+        inbox: createElement("div", null, "Inbox content"),
+        hasUnread: true,
+        inboxOpen: false,
+        extension: makeExtension(activeExtension),
+      }))
+      expect(dock.querySelector('[data-slot="community-inbox-bar-collapse"]')).toBeNull()
+    },
+  )
 })
