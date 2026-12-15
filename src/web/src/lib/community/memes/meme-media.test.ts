@@ -106,4 +106,36 @@ describe("meme-media", () => {
     const gif = makeFileWithBytes(new Uint8Array(MAX_MEME_SIZE_BYTES + 10), "huge.gif", "image/gif")
     await expect(prepareMemeUpload(gif)).rejects.toThrow(/2 MB or smaller/i)
   })
+
+  it("falls back to JPEG (.jpg) for opaque images and keeps PNG (.png) for transparent images when Safari WebP encoding returns PNG", async () => {
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 1024, height: 768, close: vi.fn() })))
+    const pngBlob = new Blob([new Uint8Array(400)], { type: "image/png" })
+    const jpegBlob = new Blob([new Uint8Array(90)], { type: "image/jpeg" })
+    let alphaByte = 255
+    class SafariOffscreenCanvas {
+      getContext() {
+        return {
+          drawImage: vi.fn(),
+          clearRect: vi.fn(),
+          getImageData: () => ({ data: new Uint8ClampedArray([255, 128, 64, alphaByte]) }),
+        }
+      }
+      convertToBlob(opts?: { type?: string }) {
+        if (opts?.type === "image/jpeg") return Promise.resolve(jpegBlob)
+        return Promise.resolve(pngBlob)
+      }
+    }
+    vi.stubGlobal("OffscreenCanvas", SafariOffscreenCanvas)
+
+    const opaque = await prepareMemeUpload(makeFileWithBytes(new Uint8Array(1000), "IMG_5042.png", "image/png"))
+    expect(opaque.file.type).toBe("image/jpeg")
+    expect(opaque.file.name).toBe("IMG_5042.jpg")
+    expect(opaque.width).toBe(512)
+    expect(opaque.height).toBe(384)
+
+    alphaByte = 128
+    const transparent = await prepareMemeUpload(makeFileWithBytes(new Uint8Array(1000), "logo.png", "image/png"))
+    expect(transparent.file.type).toBe("image/png")
+    expect(transparent.file.name).toBe("logo.png")
+  })
 })

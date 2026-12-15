@@ -111,6 +111,7 @@ export function groupAttachments(
     height?: number | null
     uploaderId?: string | null
     piiFilters?: string | null
+    displayMode?: string | null
   }>
 ): Record<string, CommunityMessageAttachment[]> {
   const map: Record<string, CommunityMessageAttachment[]> = {}
@@ -126,6 +127,7 @@ export function groupAttachments(
       sizeBytes: a.size,
       width: a.width ?? null,
       height: a.height ?? null,
+      ...(a.displayMode === "sticker" ? { displayMode: "sticker" as const } : {}),
       ...(parsedPiiFilters ? {
         piiFiltered: true as const,
         piiFilters: parsedPiiFilters,

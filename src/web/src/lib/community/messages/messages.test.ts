@@ -83,6 +83,15 @@ describe("groupAttachments", () => {
     expect(Object.keys(result)).toEqual(["m1"])
     expect(result.m1).toEqual([{ id: "att1", name: "linked.png", url: "/api/community/channels/c1/attachments/att1", thumbnailUrl: null, contentType: "image/png", sizeBytes: 100, width: null, height: null }])
   })
+
+  it("forwards displayMode='sticker' while omitting null or non-sticker values", () => {
+    const result = groupAttachments([
+      { id: "att-s", messageId: "m1", targetId: "c1", filename: "meme.gif", r2Key: "k1", contentType: "image/gif", size: 512, width: 320, height: 320, displayMode: "sticker" },
+      { id: "att-p", messageId: "m1", targetId: "c1", filename: "photo.png", r2Key: "k2", contentType: "image/png", size: 1024, width: 640, height: 480, displayMode: null },
+    ])
+    expect(result.m1?.[0]?.displayMode).toBe("sticker")
+    expect(result.m1?.[1]).not.toHaveProperty("displayMode")
+  })
 })
 
 describe("parseCommunityMessageWindow anchorSeq", () => {

@@ -324,8 +324,8 @@ test.describe("mobile layout", () => {
       }
     })
 
-    // Verify idle right-slot memes trigger stays compact (32px) with clean clearance inside
-    // the Shipmas composer border before typing swaps the slot to the Shipmas send keycap.
+    // Verify idle right-side memes trigger stays compact (32px) alongside the Shipmas send keycap
+    // with clean clearance inside the Shipmas composer border.
     const mobileIdleMemes = await page.evaluate((memesTestId) => {
       const base = document.querySelector<HTMLElement>('[data-mobile-page-active="true"] [data-slot="community-composer-base"]')
         ?? document.querySelector<HTMLElement>('[data-slot="community-composer-base"]')

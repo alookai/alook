@@ -152,7 +152,7 @@ function ComposerOptionAWorkbench() {
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-4 p-4">
       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span>Option A: empty composer shows Sticker; typing switches back to Send.</span>
+        <span>Sticker and Send stay side-by-side on the right at rest and while typing.</span>
         <Button type="button" variant="outline" size="sm" onClick={() => setHasDraft((v) => !v)}>
           {hasDraft ? "Clear draft" : "Simulate typing"}
         </Button>
@@ -162,7 +162,7 @@ function ComposerOptionAWorkbench() {
       </div>
       <DemoComposerView
         sendDisabled={!hasDraft}
-        memesTriggerVisible={!hasDraft}
+        memesTriggerVisible={true}
         onSend={() => setHasDraft(false)}
         onSelectMeme={(meme) => setSentMessages((cur) => [...cur, memeToMsg(`sb-msg-${cur.length + 1}`, "Gus", meme)])}
         editorContent={

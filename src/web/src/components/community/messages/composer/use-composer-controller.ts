@@ -690,8 +690,7 @@ export function useComposerController(
       })
   }, [clearTypingTimer, protocol, sendInFlightAtom])
 
-  const memesTriggerVisible =
-    enableMemes && !isForumThreadBody && !hideAttach && !docState.sendable && pendingFiles.length === 0 && !sendInFlight
+  const memesTriggerVisible = enableMemes && !isForumThreadBody && !hideAttach
 
   return {
     ...attachmentInputHandlers,

@@ -127,18 +127,43 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     await waitFor(() => expect(saveBtn.getAttribute("data-saved")).toBe("false"))
   })
 
-  it("pauses animated sticker on thumbnailUrl under prefers-reduced-motion and plays on click", () => {
-    mocks.reducedMotion = true
+  it("auto-plays animated stickers and regular image/gif attachments and never opens lightbox on sticker click", () => {
+    const onOpen = vi.fn()
+    const regularGif: Extract<Attachment, { kind: "image" }> = {
+      id: "att_gif_2",
+      kind: "image",
+      name: "party.gif",
+      url: "https://cdn.alook.test/party.gif",
+      thumbnailUrl: "https://cdn.alook.test/party-thumb.webp",
+      contentType: "image/gif",
+      width: 320,
+      height: 240,
+    }
     const view = renderCommunity(
-      createElement(MessageImageAttachment, { attachment: stickerAttachment, testId: "sticker-reduced" }),
+      createElement("div", null,
+        createElement(MessageImageAttachment, { attachment: stickerAttachment, onOpen, testId: "sticker-auto" }),
+        createElement(MessageImageAttachment, { attachment: regularGif, onOpen, testId: "gif-auto" }),
+      ),
     )
 
-    const img = view.getByTestId("sticker-reduced")
-    expect(img.getAttribute("src")).toBe("https://cdn.alook.test/alook-cooking-first.webp")
-    expect(view.container.querySelector('[data-slot="sticker-paused-badge"]')).not.toBeNull()
+    expect(view.getByTestId("sticker-auto").getAttribute("src")).toBe("https://cdn.alook.test/alook-cooking.gif")
+    expect(view.container.querySelector('[data-slot="sticker-paused-badge"]')).toBeNull()
+    expect(view.getByTestId("sticker-auto").closest("button")).toBeNull()
+    fireEvent.click(view.getByTestId("sticker-auto"))
+    expect(onOpen).not.toHaveBeenCalled()
 
-    fireEvent.click(view.getByRole("button", { name: "Play alook-cooking.gif" }))
-    expect(view.getByTestId("sticker-reduced").getAttribute("src")).toBe("https://cdn.alook.test/alook-cooking.gif")
+    expect(view.getByTestId("gif-auto").getAttribute("src")).toBe("https://cdn.alook.test/party.gif")
+  })
+
+  it("shows only Save to Memes in sticker context menu (no Open or Download)", async () => {
+    const view = renderCommunity(
+      createElement(MessageImageAttachment, { attachment: stickerAttachment, onOpen: vi.fn(), testId: "sticker-menu" }),
+    )
+
+    fireEvent.contextMenu(view.getByTestId("sticker-menu"), { button: 2 })
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Save to Memes" })).toBeTruthy())
+    expect(screen.queryByRole("menuitem", { name: "Open" })).toBeNull()
+    expect(screen.queryByRole("menuitem", { name: "Download" })).toBeNull()
   })
 
   it("hides the hover Save pill on touch-only mobile devices (zero occlusion at rest)", () => {

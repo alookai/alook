@@ -115,24 +115,26 @@ afterEach(() => {
 })
 
 describe("Option A Sticker trigger and pure Memes popover", () => {
-  it("shows Sticker trigger when empty, never fetches on mount, and swaps to Send when text/files exist", () => {
+  it("shows Sticker and Send side-by-side at rest and while typing, without fetching on mount", () => {
     const queryClient = createQueryClient()
     const view = render(
       createElement(QueryClientProvider, { client: queryClient },
-        createElement(ComposerView, baseComposerProps({ memesTriggerVisible: true }))),
+        createElement(ComposerView, baseComposerProps({ memesTriggerVisible: true, sendDisabled: true }))),
     )
 
     expect(view.getByTestId(tid.composerMemesTrigger)).toBeVisible()
-    expect(view.queryByTestId(tid.composerSend)).toBeNull()
+    expect(view.getByTestId(tid.composerMemesTrigger)).toBeEnabled()
+    expect(view.getByTestId(tid.composerSend)).toBeVisible()
+    expect(view.getByTestId(tid.composerSend)).toBeDisabled()
     expect(view.queryByRole("button", { name: "Emoji picker" })).toBeNull()
     expect(mocks.apiFetch).not.toHaveBeenCalled()
 
     view.rerender(
       createElement(QueryClientProvider, { client: queryClient },
-        createElement(ComposerView, baseComposerProps({ memesTriggerVisible: false, sendDisabled: false }))),
+        createElement(ComposerView, baseComposerProps({ memesTriggerVisible: true, sendDisabled: false }))),
     )
 
-    expect(view.queryByTestId(tid.composerMemesTrigger)).toBeNull()
+    expect(view.getByTestId(tid.composerMemesTrigger)).toBeVisible()
     expect(view.getByTestId(tid.composerSend)).toBeEnabled()
   })
 

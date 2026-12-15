@@ -655,8 +655,9 @@ describe("ComposerView", () => {
 
     renderer.rerender(createElement(
       ComposerView,
-      baseProps({ showSend: true, sendDisabled: false, onSend }),
+      baseProps({ showSend: true, sendDisabled: false, memesTriggerVisible: true, onSelectMeme: vi.fn(), onSend }),
     ))
+    expect(renderer.container.querySelector(`[data-testid="${tid.composerMemesTrigger}"]`)).not.toBeNull()
     const activeSend = renderer.container.querySelector<HTMLButtonElement>(
       `[data-testid="${tid.composerSend}"]`,
     )!

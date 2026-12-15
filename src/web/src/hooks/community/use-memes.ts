@@ -60,7 +60,8 @@ export function useMemesPanel(enabled: boolean) {
       const body = new FormData()
       body.append("file", prepared.file)
       if (prepared.thumbnailBlob && prepared.thumbnailBlob.size <= MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES) {
-        body.append("thumbnail", prepared.thumbnailBlob, `thumbnail.${prepared.thumbnailBlob.type === "image/png" ? "png" : "webp"}`)
+        const ext = prepared.thumbnailBlob.type === "image/jpeg" ? "jpg" : prepared.thumbnailBlob.type === "image/png" ? "png" : "webp"
+        body.append("thumbnail", prepared.thumbnailBlob, `thumbnail.${ext}`)
       }
       if (prepared.width > 0) body.append("width", String(Math.round(prepared.width)))
       if (prepared.height > 0) body.append("height", String(Math.round(prepared.height)))

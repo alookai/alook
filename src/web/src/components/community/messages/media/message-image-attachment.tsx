@@ -1,12 +1,10 @@
 "use client"
 
-import { useState } from "react"
 import { toast } from "sonner"
 import { Check, Heart, ImageOff, LoaderCircle } from "@/components/icons/lucide"
 import { RemoteContentImage } from "@/components/remote-image/remote-image"
-import { isAnimatedMeme, useSaveAttachmentToMemes } from "@/hooks/community/use-memes"
+import { useSaveAttachmentToMemes } from "@/hooks/community/use-memes"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
-import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { captureFlightRect, findLightboxSourceRect, type FlightRect } from "@/lib/motion/lightbox-flight"
@@ -32,18 +30,15 @@ export function MessageImageAttachment({
 }) {
   const download = useFileDownload(attachment)
   const hoverCapable = useHoverCapable()
-  const reducedMotion = useReducedMotion()
-  const [reducedMotionPlaying, setReducedMotionPlaying] = useState(false)
   const saveMeme = useSaveAttachmentToMemes(attachment.id)
 
   const isSticker = attachment.displayMode === "sticker"
-  const pausedForReducedMotion = isSticker && isAnimatedMeme(attachment) && reducedMotion && !reducedMotionPlaying && Boolean(attachment.thumbnailUrl)
-  const src = isSticker ? (pausedForReducedMotion ? (attachment.thumbnailUrl ?? attachment.url) : attachment.url) : (attachment.thumbnailUrl ?? attachment.url)
-  const handleActivate = pausedForReducedMotion
-    ? () => setReducedMotionPlaying(true)
-    : onOpen
-      ? (e: React.MouseEvent<HTMLButtonElement>) => onOpen(captureFlightRect(e.currentTarget.closest("[data-remote-image-frame]")?.querySelector("img") ?? e.currentTarget) ?? findLightboxSourceRect(sourceKey))
-      : undefined
+  const src = (isSticker || attachment.contentType?.toLowerCase() === "image/gif")
+    ? attachment.url
+    : (attachment.thumbnailUrl ?? attachment.url)
+  const handleActivate = !isSticker && onOpen
+    ? (e: React.MouseEvent<HTMLButtonElement>) => onOpen(captureFlightRect(e.currentTarget.closest("[data-remote-image-frame]")?.querySelector("img") ?? e.currentTarget) ?? findLightboxSourceRect(sourceKey))
+    : undefined
   const showHoverSavePill = hoverCapable && saveMeme.canSave && !contextMenuDisabled && (isSticker || ((attachment.width ?? 0) >= 160 && (attachment.height ?? 0) >= 96))
   const frameStyle = isSticker ? stickerImageFrameStyle(attachment.width, attachment.height) : attachmentImageFrameStyle(attachment.width, attachment.height)
 
@@ -51,13 +46,12 @@ export function MessageImageAttachment({
     <RemoteContentImage
       data-testid={testId}
       data-attachment-display-mode={isSticker ? "sticker" : undefined}
-      lightboxSourceKey={sourceKey}
+      lightboxSourceKey={isSticker ? undefined : sourceKey}
       src={src}
       alt={attachment.name}
       width={attachment.width}
       height={attachment.height}
       onActivate={handleActivate}
-      activateLabel={pausedForReducedMotion ? `Play ${attachment.name}` : undefined}
       frameClassName={cn(
         "block max-w-full",
         isSticker
@@ -71,17 +65,18 @@ export function MessageImageAttachment({
       renderFrame={(frame) => (
         <AttachmentContextMenu
           attachmentName={attachment.name} trigger={frame}
-          onOpen={onOpen ? () => onOpen(findLightboxSourceRect(sourceKey)) : undefined}
-          onDownload={() => { void download.start((r) => { if (r.status === "error") toast.error("Couldn’t save this attachment") }) }}
+          onOpen={!isSticker && onOpen ? () => onOpen(findLightboxSourceRect(sourceKey)) : undefined}
+          onDownload={isSticker ? undefined : () => { void download.start((r) => { if (r.status === "error") toast.error("Couldn’t save this attachment") }) }}
           downloading={download.state.status === "downloading"}
           onSaveToMemes={saveMeme.canSave ? saveMeme.save : undefined}
-          savedToMemes={saveMeme.saved} savingToMemes={saveMeme.saving} disabled={contextMenuDisabled}
+          savedToMemes={saveMeme.saved} savingToMemes={saveMeme.saving}
+          allowTouchMenu={isSticker} disabled={contextMenuDisabled}
         />
       )}
     />
   )
 
-  if (!showHoverSavePill && !pausedForReducedMotion) return imageElement
+  if (!showHoverSavePill) return imageElement
 
   return (
     <div
@@ -93,25 +88,18 @@ export function MessageImageAttachment({
       )}
     >
       {imageElement}
-      {pausedForReducedMotion && (
-        <span aria-hidden="true" data-slot="sticker-paused-badge" className="pointer-events-none absolute bottom-1.5 left-1.5 z-2 origin-bottom-left scale-80 rounded bg-foreground/75 px-1.5 py-0.5 text-xs leading-none font-semibold tracking-wide text-background uppercase">
-          GIF
-        </span>
-      )}
-      {showHoverSavePill && (
-        <button
-          type="button"
-          data-testid={tid.attachmentSaveMeme}
-          data-saved={saveMeme.saved ? "true" : "false"}
-          disabled={saveMeme.saving || saveMeme.saved}
-          aria-label={saveMeme.saved ? `Saved ${attachment.name} to Memes` : `Save ${attachment.name} to Memes`}
-          onClick={(e) => { e.stopPropagation(); saveMeme.save() }}
-          className={`pointer-events-none absolute ${isSticker ? "top-1 right-1" : "top-2 right-2"} z-2 inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-background/95 px-2.5 text-xs font-medium text-foreground opacity-0 shadow-(--e1) transition-opacity duration-150 group-hover/media:pointer-events-auto group-hover/media:opacity-100 group-focus-within/media:pointer-events-auto group-focus-within/media:opacity-100 hover:bg-accent focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:text-muted-foreground motion-reduce:transition-none`}
-        >
-          {saveMeme.saving ? <LoaderCircle aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" /> : saveMeme.saved ? <Check aria-hidden="true" className="size-3" /> : <Heart aria-hidden="true" className="size-3" />}
-          <span>{saveMeme.saved ? "Saved" : "Save"}</span>
-        </button>
-      )}
+      <button
+        type="button"
+        data-testid={tid.attachmentSaveMeme}
+        data-saved={saveMeme.saved ? "true" : "false"}
+        disabled={saveMeme.saving || saveMeme.saved}
+        aria-label={saveMeme.saved ? `Saved ${attachment.name} to Memes` : `Save ${attachment.name} to Memes`}
+        onClick={(e) => { e.stopPropagation(); saveMeme.save() }}
+        className={`pointer-events-none absolute ${isSticker ? "top-1 right-1" : "top-2 right-2"} z-2 inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-background/95 px-2.5 text-xs font-medium text-foreground opacity-0 shadow-(--e1) transition-opacity duration-150 group-hover/media:pointer-events-auto group-hover/media:opacity-100 group-focus-within/media:pointer-events-auto group-focus-within/media:opacity-100 hover:bg-accent focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:text-muted-foreground motion-reduce:transition-none`}
+      >
+        {saveMeme.saving ? <LoaderCircle aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" /> : saveMeme.saved ? <Check aria-hidden="true" className="size-3" /> : <Heart aria-hidden="true" className="size-3" />}
+        <span>{saveMeme.saved ? "Saved" : "Save"}</span>
+      </button>
     </div>
   )
 }

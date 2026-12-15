@@ -258,7 +258,7 @@ export function ComposerView({
       variant="ghost" size="icon" type="button" data-testid={tid.composerMemesTrigger}
       disabled={memesDisabled} aria-label="Open memes"
       onPointerEnter={() => { void memesPopoverLazy.preload() }} onFocus={() => { void memesPopoverLazy.preload() }}
-      className="absolute right-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+      className="absolute right-15.5 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground sm:right-14"
     >
       <Sticker className="size-5" />
     </Button>
@@ -408,7 +408,7 @@ export function ComposerView({
           className={`chat-composer relative py-3 ${
             isForumThreadBody
               ? "px-2"
-              : showSend ? "pl-12 pr-16 sm:pr-14" : "px-12"
+              : showSend ? (showMemesSlot ? "pl-12 pr-25 sm:pr-24" : "pl-12 pr-16 sm:pr-14") : "px-12"
           }`}
           data-testid={inputTestId ?? tid.composerInput}
           onClick={(event) => {
@@ -509,7 +509,7 @@ export function ComposerView({
             </IconButton>
           )
         )}
-        {showMemesSlot && onSelectMeme ? (
+        {showMemesSlot && onSelectMeme && (
           <Popover open={memesOpen} onOpenChange={setMemesOpen}>
             {hoverCapable ? (
               <Tooltip>
@@ -532,14 +532,15 @@ export function ComposerView({
               {memesOpen && <memesPopoverLazy.Component onSelectMeme={onSelectMeme} onClose={() => setMemesOpen(false)} />}
             </PopoverContent>
           </Popover>
-        ) : showSend ? (
+        )}
+        {showSend && (
           <ComposerSendButton
             testId={sendTestId ?? tid.composerSend}
             disabled={sendDisabled}
             sending={sending}
             onClick={onSend}
           />
-        ) : null}
+        )}
       </div>
     </div>
   )
