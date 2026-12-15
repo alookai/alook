@@ -9,7 +9,6 @@ import { act, fireEvent, render, setupUser, waitFor } from "@/test/react-dom-har
 const mocks = vi.hoisted(() => ({
   mentionProps: vi.fn(),
   channelProps: vi.fn(),
-  emojiProps: vi.fn(),
 }))
 
 vi.mock("@tiptap/react", () => ({
@@ -27,17 +26,17 @@ vi.mock("@/components/icons/lucide", () => ({
     createElement("span", { ...props, "data-loader-circle-icon": "" }),
   PlusCircle: (props: Record<string, unknown>) =>
     createElement("span", { ...props, "data-plus-icon": "" }),
-  Smile: (props: Record<string, unknown>) => createElement("span", { ...props, "data-smile-icon": "" }),
+  Sticker: (props: Record<string, unknown>) => createElement("span", { ...props, "data-sticker-icon": "" }),
   X: (props: Record<string, unknown>) => createElement("span", { ...props, "data-x-icon": "" }),
 }))
 vi.mock("@/components/ui/skeleton", () => ({
   Skeleton: (props: Record<string, unknown>) => createElement("div", { ...props, "data-skeleton": "" }),
 }))
-vi.mock("../emoji-picker", () => ({
-  EmojiPickerPopover: (props: Record<string, unknown>) => {
-    mocks.emojiProps(props)
-    return createElement("div", { "data-emoji-picker": "" }, props.children as ReactNode)
-  },
+vi.mock("./memes-popover-lazy", () => ({
+  LazyMemesPopoverContent: (props: { onClose?: () => void }) =>
+    createElement("div", { "data-memes-popover": "" },
+      createElement("button", { type: "button", onClick: props.onClose }, "Close memes")),
+  preloadMemesPopover: vi.fn(() => Promise.resolve()),
 }))
 vi.mock("./composer-suggestion-popups", () => ({
   CommunityMentionList: (props: Record<string, unknown>) => {
@@ -82,12 +81,10 @@ function baseProps(
     onFileSelect: vi.fn(),
     editor: null,
     hideAttach: false,
-    hideEmoji: false,
     showSend: false,
     sendDisabled: true,
     onSend: vi.fn(),
     onUploadFile: vi.fn(),
-    onEmojiPick: vi.fn(),
     ...overrides,
   }
 }
@@ -576,40 +573,35 @@ describe("ComposerView", () => {
       renderer.container.querySelector(`[data-testid="${tid.composerAttach}"]`)
         ?.getAttribute("aria-label"),
     ).toBe("Add file")
-    for (const label of ["Cancel reply", "Remove file", "Add file", "Emoji picker"]) {
+    for (const label of ["Cancel reply", "Remove file", "Add file"]) {
       expect(
         renderer.container.querySelectorAll(`button[aria-label="${label}"]`).length,
         label,
       ).toBeGreaterThan(0)
     }
     expect(renderer.container.querySelectorAll("dropdown-menu")).toHaveLength(0)
-    expect(renderer.container.querySelectorAll("[data-emoji-picker]")).toHaveLength(1)
+    expect(renderer.container.querySelector('button[aria-label="Emoji picker"]')).toBeNull()
   })
 
   it("opens the file picker directly and honors forum/hide flags", async () => {
     const onUploadFile = vi.fn()
-    const onEmojiPick = vi.fn()
     const renderer = render(createElement(
       ComposerView,
-      baseProps({ onUploadFile, onEmojiPick }),
+      baseProps({ onUploadFile }),
     ))
     fireEvent.click(renderer.container.querySelector(
       `[data-testid="${tid.composerAttach}"]`,
     )!)
-    ;(mocks.emojiProps.mock.calls.at(-1)?.[0].onPick as (emoji: string) => void)("🌱")
     expect(onUploadFile).toHaveBeenCalledOnce()
-    expect(onEmojiPick).toHaveBeenCalledWith("🌱")
 
     renderer.rerender(createElement(
       ComposerView,
       baseProps({
         isForumThreadBody: true,
         hideAttach: true,
-        hideEmoji: true,
       }),
     ))
     expect(renderer.container.querySelectorAll("dropdown-menu")).toHaveLength(0)
-    expect(renderer.container.querySelectorAll("[data-emoji-picker]")).toHaveLength(0)
     expect(renderer.container.querySelector(`[data-testid="${tid.composerAttach}"]`)).toBeNull()
   })
 
@@ -644,7 +636,7 @@ describe("ComposerView", () => {
       ComposerView,
       baseProps({ showSend: true, sendDisabled: true, onSend }),
     ))
-    expect(renderer.container.querySelector("[data-emoji-picker]")).toBeNull()
+    expect(renderer.container.querySelector('button[aria-label="Emoji picker"]')).toBeNull()
     const send = renderer.container.querySelector<HTMLButtonElement>(
       `[data-testid="${tid.composerSend}"]`,
     )!
@@ -690,22 +682,18 @@ describe("ComposerView", () => {
     ["long CJK draft", "界".repeat(100)],
   ])("keeps composer controls enabled and clickable with %s and hides chat actions in forum mode", (_label, longDraft) => {
     const onUploadFile = vi.fn()
-    const onEmojiPick = vi.fn()
     const onSend = vi.fn()
     const draftContent = createElement("div", { contentEditable: true, role: "textbox", "aria-label": "Draft", suppressContentEditableWarning: true }, longDraft)
     const view = render(createElement(ComposerView, baseProps({
       editorContent: draftContent,
       onUploadFile,
-      onEmojiPick,
     })))
     const attach = view.getByTestId(tid.composerAttach)
     expect(attach).toBeEnabled()
     expect(view.getByRole("textbox", { name: "Draft" })).toHaveTextContent(longDraft)
 
     fireEvent.click(attach)
-    ;(mocks.emojiProps.mock.calls.at(-1)?.[0].onPick as (emoji: string) => void)("👍")
     expect(onUploadFile).toHaveBeenCalledOnce()
-    expect(onEmojiPick).toHaveBeenCalledWith("👍")
 
     view.rerender(createElement(ComposerView, baseProps({
       editorContent: draftContent,
@@ -722,11 +710,10 @@ describe("ComposerView", () => {
     view.rerender(createElement(ComposerView, baseProps({
       isForumThreadBody: true,
       hideAttach: true,
-      hideEmoji: true,
       editorContent: draftContent,
     })))
     expect(view.queryByTestId(tid.composerAttach)).toBeNull()
-    expect(view.container.querySelector("[data-emoji-picker]")).toBeNull()
+    expect(view.queryByTestId(tid.composerMemesTrigger)).toBeNull()
     expect(view.getByRole("textbox", { name: "Draft" })).toHaveTextContent(longDraft)
   })
 

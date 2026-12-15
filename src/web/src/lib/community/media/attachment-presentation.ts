@@ -421,6 +421,7 @@ export function presentMessageAttachment(
     ...(attachment.thumbnailUrl != null ? { thumbnailUrl: attachment.thumbnailUrl } : {}),
     ...(attachment.width != null ? { width: attachment.width } : {}),
     ...(attachment.height != null ? { height: attachment.height } : {}),
+    ...(attachment.displayMode != null ? { displayMode: attachment.displayMode } : {}),
   }
   return { ...metadata, kind, size: formatAttachmentSize(attachment.sizeBytes ?? undefined) }
 }

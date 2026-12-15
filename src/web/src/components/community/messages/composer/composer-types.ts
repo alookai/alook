@@ -75,7 +75,7 @@ type ComposerBaseProps = {
   deferEditorMount?: boolean
   mode?: ComposerMode
   placeholder?: string
-  hideEmoji?: boolean
+  enableMemes?: boolean
   hideAttach?: boolean
   onDirty?: (hasContent: boolean) => void
   onDraftChange?: () => void

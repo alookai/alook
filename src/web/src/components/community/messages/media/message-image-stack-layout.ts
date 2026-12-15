@@ -140,7 +140,7 @@ export function groupVisibleAttachments(
   }
 
   for (const entry of visibleAttachments) {
-    if (entry.attachment.kind === "image") {
+    if (entry.attachment.kind === "image" && entry.attachment.displayMode !== "sticker") {
       imageRun.push({ attachment: entry.attachment, index: entry.index })
     } else {
       flushImageRun()

@@ -2391,6 +2391,11 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
     padding-bottom: max(var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px));
     padding-left: var(--app-safe-area-left);
   }
+
+  /* Keep Memes search/tag inputs >= 16px on mobile so iOS Safari never auto-zooms even though --text-base is 15px. */
+  [data-slot="memes-popover-panel"] input {
+    font-size: 16px;
+  }
 }
 
 @media (min-width: 640px) {

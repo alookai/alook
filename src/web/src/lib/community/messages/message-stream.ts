@@ -85,7 +85,7 @@ function unchanged(state: MessageOverlayIds): MessageOverlayTransition {
 
 function revokeEffects(intent: OutboxIntent): MessageOverlayEffect[] {
   const urls = intent.localUploads.flatMap(({ previewObjectUrl }) =>
-    previewObjectUrl === undefined ? [] : [previewObjectUrl])
+    previewObjectUrl !== undefined && previewObjectUrl.startsWith("blob:") ? [previewObjectUrl] : [])
   return [...new Set(urls)].map((url) => ({
     type: "revokeObjectUrl" as const,
     url,
@@ -138,8 +138,10 @@ function localUploadAttachments(
   uploads: readonly LocalUploadInput[],
 ): Msg["attachments"] {
   const attachments = uploads.flatMap((upload) => upload.previewObjectUrl ? [presentMessageAttachment({
+    ...(upload.existingAttachmentId ? { id: upload.existingAttachmentId } : {}),
     name: upload.file.name, url: upload.previewObjectUrl, contentType: upload.file.type, sizeBytes: upload.file.size,
     width: upload.width, height: upload.height,
+    ...(upload.displayMode != null ? { displayMode: upload.displayMode } : {}),
   })] : [])
   return attachments.length > 0 ? attachments : undefined
 }

@@ -7,6 +7,7 @@ import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, assertCommunityLiveSnapshotOwnerCurrent, type CommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { runWorkAccountResetHooks } from "@/lib/community/work/work-lifecycle-hooks"
+import { clearMemeCache } from "./memes/meme-cache"
 import type { QueryClient } from "@tanstack/react-query"
 
 export function retireCommunityAccount(
@@ -16,6 +17,7 @@ export function retireCommunityAccount(
   registry.runtime.lifecycle.setState((state) => state.active ? { active: false, generation: state.generation + 1 } : state)
   if (registry.accountId) clearComposerAttachmentSessionsForAccount(registry.accountId)
   if (options?.clearLocalStorage ?? true) clearAccountLocalStorage(registry.accountId)
+  void clearMemeCache()
   registry.runtime.transport.send = null
   runWorkAccountResetHooks(registry.queryClient)
   void registry.queryClient.cancelQueries()

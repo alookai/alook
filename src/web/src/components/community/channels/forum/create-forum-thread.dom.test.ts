@@ -26,7 +26,7 @@ vi.mock("../../messages/composer/composer", () => ({
       "data-mode": (props.mode as string) ?? "chat",
       "data-send-contract": props.sendContract as string,
       "data-has-deferred-submit": String(typeof props.onDeferredSubmit === "function"),
-      "data-hide-emoji": String(!!props.hideEmoji),
+      "data-enable-memes": String(!!props.enableMemes),
       "data-placeholder": (props.placeholder as string) ?? "",
       onSubmit: props.onDeferredSubmit,
     })
@@ -74,13 +74,13 @@ describe("CreateForumThread — copy + structure", () => {
     expect(html).not.toContain('placeholder="Title"')
   })
 
-  it("renders the composer in forumThreadBody mode with hideEmoji + the body placeholder", () => {
+  it("renders the composer in forumThreadBody mode without memes + the body placeholder", () => {
     const html = render()
     expect(html).toContain('data-testid="mock-composer"')
     expect(html).toContain('data-mode="forumThreadBody"')
     expect(html).toContain('data-send-contract="deferred"')
     expect(html).toContain('data-has-deferred-submit="true"')
-    expect(html).toContain('data-hide-emoji="true"')
+    expect(html).toContain('data-enable-memes="false"')
     expect(html).toContain('data-placeholder="What do you want to discuss?"')
   })
 

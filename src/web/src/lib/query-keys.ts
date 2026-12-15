@@ -188,6 +188,10 @@ export const communityKeys = {
   // ── Work Threads (Home DMs | Threads) ───────────────────────────────────
   workThreads: () =>
     [...communityKeys.all, "work-threads"] as const,
+
+  // ── Personal Memes / Stickers ───────────────────────────────────────────
+  memes: () =>
+    [...communityKeys.all, "memes"] as const,
 } as const
 
 const reservedServerIdSegments = new Set<string>([

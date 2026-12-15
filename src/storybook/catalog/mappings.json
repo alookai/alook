@@ -2554,6 +2554,30 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/community/messages/composer/memes-popover-content.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-meme-stickers--memes-popover-light",
+        "region": "Pure Memes popover: tag search, upload button, 4-column static-first-frame sticker grid with GIF badge and click-to-send"
+      },
+      {
+        "story": "web-business-meme-stickers--memes-popover-dark",
+        "region": "Pure Memes popover in dark Technostalgia surface"
+      }
+    ],
+    "reason": "The authored story directly mounts MemesPopoverContent with MSW-backed local meme fixtures."
+  },
+  "src/web/src/components/community/messages/composer/memes-popover-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-meme-stickers--composer-option-a-light",
+        "region": "Option A empty composer Sticker trigger lazily mounting MemesPopoverContent on demand"
+      }
+    ],
+    "reason": "The authored story mounts ComposerView with Option A Sticker trigger that lazily loads MemesPopoverContent on open."
+  },
   "src/web/src/components/community/messages/emoji-picker-interactive.tsx": {
     "kind": "composition",
     "examples": [

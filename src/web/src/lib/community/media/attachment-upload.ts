@@ -28,6 +28,7 @@ export type UploadFileResult = {
   hasThumbnail?: boolean
   width?: number
   height?: number
+  displayMode?: "sticker" | null
 }
 
 export function appendGeneratedThumbnail(

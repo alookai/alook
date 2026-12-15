@@ -122,7 +122,6 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
       members={EMPTY_COMPOSER_MEMBERS}
       sendContract="accepted"
       hideAttach={isWaitingInput}
-      hideEmoji={true}
       replyingTo={replyTo ?? undefined}
       onCancelReply={onCancelReply}
       autoFocus={autoFocus}

@@ -568,7 +568,6 @@ export function WorkDraftThreadView({
             members={EMPTY_COMPOSER_MEMBERS}
             sendContract="accepted"
             hideAttach={false}
-            hideEmoji={true}
             autoFocus={bp === "desktop"}
             deferEditorMount={isMobile}
             draftKey={draftScopeKey}

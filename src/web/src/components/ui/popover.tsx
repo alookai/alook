@@ -118,6 +118,8 @@ function PopoverContent({
   sideOffset = 6,
   align = "start",
   alignOffset,
+  collisionPadding,
+  collisionAvoidance,
   finalFocus,
   ref,
   render,
@@ -127,6 +129,8 @@ function PopoverContent({
   sideOffset?: number
   align?: "start" | "center" | "end"
   alignOffset?: number
+  collisionPadding?: PopoverPrimitive.Positioner.Props["collisionPadding"]
+  collisionAvoidance?: PopoverPrimitive.Positioner.Props["collisionAvoidance"]
 }) {
   const renderPopup = useNativeBackPopupRender<PopoverPrimitive.Popup.State>(render)
   const popupRef = React.useRef<HTMLDivElement>(null)
@@ -145,6 +149,8 @@ function PopoverContent({
         sideOffset={sideOffset}
         align={align}
         alignOffset={alignOffset}
+        collisionPadding={collisionPadding}
+        collisionAvoidance={collisionAvoidance}
         style={{ zIndex: 60 }}
       >
         <PopoverPrimitive.Popup

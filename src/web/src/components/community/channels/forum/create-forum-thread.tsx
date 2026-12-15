@@ -245,7 +245,6 @@ export function CreateForumThread({
           sendContract="deferred"
           ref={bodyComposerRef}
           mode="forumThreadBody"
-          hideEmoji
           hideAttach
           channel=""
           context="channel"

@@ -1157,18 +1157,6 @@ describe("useComposerController", () => {
     view.onUploadFile()
     expect(filePickerClick).toHaveBeenCalledOnce()
     expect(focus).not.toHaveBeenCalled()
-
-    view.onEmojiPick("🌱")
-    expect(editor.chain).toHaveBeenCalled()
-    expect(chainFocus).toHaveBeenCalled()
-    expect(insertContent).toHaveBeenCalledWith("🌱")
-    expect(run).toHaveBeenCalled()
-    expect(chainFocus.mock.invocationCallOrder.at(-1)).toBeLessThan(
-      insertContent.mock.invocationCallOrder.at(-1),
-    )
-    expect(insertContent.mock.invocationCallOrder.at(-1)).toBeLessThan(
-      run.mock.invocationCallOrder.at(-1),
-    )
   })
 
   it("uses the same single-flight gate for submitNow and checks editor plus files", async () => {
@@ -1409,10 +1397,10 @@ describe("useComposerController", () => {
     view.unmount()
   })
 
-  it.each(["emoji", "upload", "file", "drop", "paste", "remove", "cancel", "send", "drag-enter", "drag-over"] as const)("rejects a retained %s input callback after activity is lost", async kind => {
+  it.each(["meme", "upload", "file", "drop", "paste", "remove", "cancel", "send", "drag-enter", "drag-over"] as const)("rejects a retained %s input callback after activity is lost", async kind => {
     const accept = vi.fn(() => true), cancel = vi.fn()
     const node = (active: boolean) => createElement(ConversationActivityContext.Provider, { value: active },
-      createElement(Harness, { ...acceptedProps(accept), onCancelReply: cancel }))
+      createElement(Harness, { ...acceptedProps(accept), enableMemes: true, onCancelReply: cancel }))
     const view = render(node(true))
     const retained = controllerView
     const attachment = mocks.useFileAttachments.mock.results.at(-1)!.value
@@ -1421,7 +1409,12 @@ describe("useComposerController", () => {
     const event = { preventDefault: vi.fn(), stopPropagation: vi.fn(), currentTarget: { value: "picked" },
       clipboardData: { items: [], getData: () => "paste" } }
     await act(async () => {
-      if (kind === "emoji") retained.onEmojiPick("x")
+      if (kind === "meme") retained.onSelectMeme?.({
+        id: "m1", attachmentId: "a1", sourceHash: "h1", tag: "hi",
+        contentType: "image/webp", size: 100, width: 120, height: 120,
+        url: "/api/a1", thumbnailUrl: null, displayMode: "sticker",
+        lastUsedAt: null, createdAt: 1765792800000,
+      })
       if (kind === "upload") retained.onUploadFile()
       if (kind === "file") retained.onFileSelect(event as unknown as Parameters<typeof retained.onFileSelect>[0])
       if (kind === "drop") retained.onDrop(event as unknown as Parameters<typeof retained.onDrop>[0])

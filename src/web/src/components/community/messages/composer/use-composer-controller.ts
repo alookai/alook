@@ -41,6 +41,9 @@ import {
   serializeComposerDocument,
   serializeComposerTextWithoutQuotes,
 } from "./composer-schema"
+import { createOptimisticMemePreviewUrl } from "@/lib/community/memes/meme-cache"
+import { memeFileName, type CommunityMemeResource } from "@/lib/community/memes/types"
+import type { SendAttachment } from "@/lib/community/models/message"
 import type { ComposerHandle, ComposerProps } from "./composer-types"
 import { mentionNodesForCaretInsertion, textNodeForCaretInsertion } from "./caret-text-insertion"
 import type { ComposerViewProps } from "./composer-view"
@@ -82,7 +85,7 @@ export function useComposerController(
     shouldAutoFocus,
     mode = "chat",
     placeholder,
-    hideEmoji = false,
+    enableMemes = false,
     hideAttach = false,
     onDirty,
     onDraftChange,
@@ -663,6 +666,54 @@ export function useComposerController(
 
   useComposerReplyMention({ editor, channelType, isForumThreadBody, replyingTo, members, suppressSuggestions })
 
+  const selectMeme = useCallback((meme: CommunityMemeResource) => {
+    if (sendInFlightRef.current) return
+    const current = protocol.get()
+    if (!current.active) return
+    const { generation, scopeVersion } = current
+    sendInFlightRef.current = true
+    sendInFlightAtom.set(true)
+    void (async () => {
+      try {
+        const previewObjectUrl = await createOptimisticMemePreviewUrl(meme.url)
+        const live = protocol.get()
+        if (!live.active || live.generation !== generation || live.scopeVersion !== scopeVersion) {
+          if (previewObjectUrl.startsWith("blob:")) URL.revokeObjectURL(previewObjectUrl)
+          return
+        }
+        const stickerAttachment: SendAttachment = {
+          file: new File([], memeFileName(meme), { type: meme.contentType }),
+          previewObjectUrl,
+          width: meme.width ?? undefined,
+          height: meme.height ?? undefined,
+          existingAttachmentId: meme.attachmentId,
+          displayMode: "sticker",
+        }
+        const { sendContract: contract, onAcceptSend: acceptSend, onDeferredSubmit: deferredSubmit } = latestRef.current
+        if (contract === "accepted") {
+          const acceptedResult = acceptSend?.("", [stickerAttachment])
+          if (acceptedResult) clearTypingTimer()
+          else if (previewObjectUrl.startsWith("blob:")) URL.revokeObjectURL(previewObjectUrl)
+        } else {
+          await deferredSubmit?.("", [stickerAttachment])
+        }
+      } catch {
+        // Keep composer ready on unexpected send failure.
+      } finally {
+        sendInFlightRef.current = false
+        sendInFlightAtom.set(false)
+      }
+    })()
+  }, [clearTypingTimer, protocol, sendInFlightAtom])
+
+  const memesTriggerVisible =
+    enableMemes &&
+    !isForumThreadBody &&
+    !hideAttach &&
+    !docState.sendable &&
+    pendingFiles.length === 0 &&
+    !sendInFlight
+
   return {
     ...attachmentInputHandlers,
     isForumThreadBody,
@@ -680,20 +731,18 @@ export function useComposerController(
     placeholder: resolvedPlaceholder,
     showPlaceholder: docState.bareEmpty && !isComposing,
     hideAttach,
-    hideEmoji,
     showSend: !isForumThreadBody,
     sending: sendInFlight,
     sendDisabled:
       !active || sendInFlight || pendingFiles.some((file) => file.preparationFailed) || (!docState.sendable && pendingFiles.length === 0),
+    memesTriggerVisible,
+    memesDisabled: !active || sendInFlight,
     inputTestId,
     sendTestId,
     attachTestId,
     fileInputTestId,
     outerClassName,
     onSend: send,
-    onEmojiPick: (emoji) => {
-      if (!protocol.get().active) return
-      editor?.chain().focus().insertContent(emoji).run()
-    },
+    onSelectMeme: enableMemes ? selectMeme : undefined,
   }
 }

@@ -148,7 +148,6 @@ describe("Composer committed send lifecycle", () => {
       members: [],
       sendContract: "accepted" as const,
       hideAttach: true,
-      hideEmoji: true,
     }
 
     const renderer = render(React.createElement(Composer, {
@@ -232,7 +231,7 @@ describe("Composer committed send lifecycle", () => {
       useLayoutEffect(() => { runtime = value }, [value])
       return React.createElement(Composer, {
         channel: "general", context: "channel", members: [], sendContract: "accepted",
-        hideAttach: true, hideEmoji: true, replyingTo: replyTo, onAcceptSend: accept,
+        hideAttach: true, replyingTo: replyTo, onAcceptSend: accept,
       } satisfies ComposerProps)
     }
     const createPreview = vi.fn(() => "blob:new-rejected")

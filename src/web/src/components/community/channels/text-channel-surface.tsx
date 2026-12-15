@@ -230,6 +230,7 @@ export function TextChannelSurface({
                 channelRefCandidates={channelRefCandidates}
                 onJumpToQuote={controller.jumpToQuote}
                 sendContract="accepted"
+                enableMemes
                 onAcceptSend={controller.acceptMessage}
                 onTyping={controller.handleTyping}
                 replyingTo={controller.replyTo ?? undefined}

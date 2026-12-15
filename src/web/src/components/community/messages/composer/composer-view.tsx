@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react"
 import { EditorContent, type Editor } from "@tiptap/react"
-import { Camera, Smile, FileIcon, ImageIcon, LoaderCircle, PlusCircle, X } from "@/components/icons/lucide";
+import { Camera, FileIcon, ImageIcon, LoaderCircle, PlusCircle, Sticker, X } from "@/components/icons/lucide";
 import { isMobile } from "@alook/shared"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
@@ -37,7 +37,8 @@ import type {
   MentionPopupState,
 } from "@/lib/community/messages/mention-extension"
 import { tid } from "@/lib/community/testids"
-import { EmojiPickerPopover } from "../emoji-picker"
+import type { CommunityMemeResource } from "@/lib/community/memes/types"
+import { LazyMemesPopoverContent, preloadMemesPopover } from "./memes-popover-lazy"
 import {
   ChannelRefList,
   CommunityMentionList,
@@ -183,10 +184,11 @@ export type ComposerViewProps = {
   placeholder?: string
   showPlaceholder?: boolean
   hideAttach: boolean
-  hideEmoji: boolean
   showSend: boolean
   sending?: boolean
   sendDisabled: boolean
+  memesTriggerVisible?: boolean
+  memesDisabled?: boolean
   inputTestId?: string
   sendTestId?: string
   attachTestId?: string
@@ -194,7 +196,7 @@ export type ComposerViewProps = {
   outerClassName?: string
   onSend: () => void
   onUploadFile: () => void
-  onEmojiPick: (emoji: string) => void
+  onSelectMeme?: (meme: CommunityMemeResource) => void
 }
 
 export function ComposerView({
@@ -220,10 +222,11 @@ export function ComposerView({
   placeholder,
   showPlaceholder = false,
   hideAttach,
-  hideEmoji,
   showSend,
   sending = false,
   sendDisabled,
+  memesTriggerVisible = false,
+  memesDisabled = false,
   inputTestId,
   sendTestId,
   attachTestId,
@@ -231,25 +234,37 @@ export function ComposerView({
   outerClassName,
   onSend,
   onUploadFile,
-  onEmojiPick,
+  onSelectMeme,
 }: ComposerViewProps) {
   const hydratedClient = useHydratedClient()
   const nativeMobile = hydratedClient && isMobile()
   const showAndroidAttachmentMenu = hydratedClient && shouldShowMobileAttachmentMenu()
   const hoverCapable = useHoverCapable()
   const [attachMenuOpen, setAttachMenuOpen] = useState(false)
+  const [memesOpen, setMemesOpen] = useState(false)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const photoLibraryInputRef = useRef<HTMLInputElement>(null)
+  const showMemesSlot = showSend && Boolean(onSelectMeme) && memesTriggerVisible
+  if (!showMemesSlot && memesOpen) {
+    setMemesOpen(false)
+  }
   const handleAttachmentInputChange: ChangeEventHandler<HTMLInputElement> = (event) => {
     onFileSelect(event)
     event.currentTarget.value = ""
   }
-  const emojiButton = (
-    <Button variant="ghost" size="icon"
+  const memesTriggerButton = (
+    <Button
+      variant="ghost"
+      size="icon"
+      type="button"
+      data-testid={tid.composerMemesTrigger}
+      disabled={memesDisabled}
+      onPointerEnter={() => { void preloadMemesPopover() }}
+      onFocus={() => { void preloadMemesPopover() }}
       className="absolute right-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
-      aria-label="Emoji picker"
+      aria-label="Open memes"
     >
-      <Smile className="size-5" />
+      <Sticker className="size-5" />
     </Button>
   )
   const preserveEditorFocusOnMouseDown: MouseEventHandler<HTMLElement> = (event) => {
@@ -498,28 +513,42 @@ export function ComposerView({
             </IconButton>
           )
         )}
-        {!hideEmoji && !showSend && (
-          hoverCapable ? (
-            <Tooltip>
-              <EmojiPickerPopover side="top" align="end" onPick={onEmojiPick}>
-                <TooltipTrigger render={emojiButton} />
-              </EmojiPickerPopover>
-              <TooltipContent>Emoji</TooltipContent>
-            </Tooltip>
-          ) : (
-            <EmojiPickerPopover side="top" align="end" onPick={onEmojiPick}>
-              {emojiButton}
-            </EmojiPickerPopover>
-          )
-        )}
-        {showSend && (
+        {showMemesSlot && onSelectMeme ? (
+          <Popover open={memesOpen} onOpenChange={setMemesOpen}>
+            {hoverCapable ? (
+              <Tooltip>
+                <PopoverTrigger render={<TooltipTrigger render={memesTriggerButton} />} />
+                <TooltipContent>Memes</TooltipContent>
+              </Tooltip>
+            ) : (
+              <PopoverTrigger render={memesTriggerButton} />
+            )}
+            <PopoverContent
+              side="top"
+              align="end"
+              sideOffset={16}
+              collisionPadding={{ top: 8, bottom: 8, left: 12, right: 12 }}
+              collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }}
+              initialFocus={(openType) => openType === "keyboard"}
+              aria-label="Memes"
+              className="flex max-h-[min(22rem,var(--available-height,calc(100dvh-var(--app-safe-area-top,0px)-6rem)))] w-auto max-w-[min(20rem,var(--available-width,calc(100vw-1.5rem)))] flex-col overflow-hidden p-0"
+            >
+              {memesOpen && (
+                <LazyMemesPopoverContent
+                  onSelectMeme={onSelectMeme}
+                  onClose={() => setMemesOpen(false)}
+                />
+              )}
+            </PopoverContent>
+          </Popover>
+        ) : showSend ? (
           <ComposerSendButton
             testId={sendTestId ?? tid.composerSend}
             disabled={sendDisabled}
             sending={sending}
             onClick={onSend}
           />
-        )}
+        ) : null}
       </div>
     </div>
   )

@@ -6,6 +6,7 @@ import type React from "react"
 import { toast } from "sonner"
 import { ImageOff } from "@/components/icons/lucide"
 import { RemoteContentImage } from "@/components/remote-image/remote-image"
+import { useSaveAttachmentToMemes } from "@/hooks/community/use-meme-actions"
 import { useMessageImageStackThrow, type StackThrowPhase } from "@/hooks/community/use-message-image-stack-throw"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useHoverCollapseDwell } from "@/hooks/use-hover-dwell"
@@ -99,6 +100,7 @@ function StackCard({
   onReady?: () => void
 }) {
   const download = useFileDownload(item.attachment)
+  const saveMeme = useSaveAttachmentToMemes(item.attachment.id)
   const rest = IMAGE_STACK_REST_TRANSFORMS[slot] ?? IMAGE_STACK_REST_TRANSFORMS[IMAGE_STACK_REST_TRANSFORMS.length - 1]
   const isThrowingOut = throwPhase === "throw" && throwDirection !== null
   const isSettlingHidden = throwPhase === "settle"
@@ -190,6 +192,9 @@ function StackCard({
               })
             }}
             downloading={download.state.status === "downloading"}
+            onSaveToMemes={saveMeme.canSave ? saveMeme.save : undefined}
+            savedToMemes={saveMeme.saved}
+            savingToMemes={saveMeme.saving}
             disabled={selectMode}
           />
         )}
@@ -555,6 +560,7 @@ export function MessageImageStack({
         withImageGallery(
           {
             key,
+            ...(item.attachment.id ? { attachmentId: item.attachment.id } : {}),
             originalUrl: item.attachment.url,
             thumbnailUrl: item.attachment.thumbnailUrl,
             name: item.attachment.name,
