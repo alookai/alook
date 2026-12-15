@@ -116,9 +116,11 @@ describe("AgentsMdGeneratorPage v2", () => {
     )
 
     render(<AgentsMdGeneratorPage />)
+    expect(screen.getByRole("button", { name: "Auto-fill" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Upload local manifest" })).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "fastapi/fastapi" }))
 
-    expect((screen.getByLabelText("Public GitHub repo") as HTMLInputElement).value).toBe("fastapi/fastapi")
+    expect((screen.getByLabelText("Auto-fill from your repo") as HTMLInputElement).value).toBe("fastapi/fastapi")
     await waitFor(() => expect(screen.getByTestId("repo-import-summary")).toHaveTextContent("fastapi/fastapi"))
     expect(screen.getByTestId("agents-md-preview").textContent).toContain("# AGENTS.md — fastapi")
   })
@@ -147,7 +149,7 @@ describe("AgentsMdGeneratorPage v2", () => {
 
   it("switches to Audit Existing tab and loads samples from the expandable dropdown", async () => {
     render(<AgentsMdGeneratorPage />)
-    expect(screen.getByText("Runs in your browser — local manifests never leave your machine.")).toBeInTheDocument()
+    expect(screen.getByText("Reads package.json, pyproject.toml, Cargo.toml, or go.mod to prefill stack & build/test commands. Local manifests never leave your browser.")).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole("tab", { name: "Audit Existing" }))
     expect(screen.queryByRole("button", { name: "Try risky sample" })).toBeNull()

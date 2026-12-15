@@ -176,12 +176,12 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
         ) : (
           <>
             <Card className={`${styles.panelCard} mb-5 gap-3 p-4`} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void handleManifestFile(e.dataTransfer.files?.[0]) }}>
+              <Label htmlFor="github-repo-import" className="font-heading text-sm font-semibold">Auto-fill from your repo</Label>
               <div className="flex flex-wrap items-center gap-2">
-                <Label htmlFor="github-repo-import" className="sr-only">Public GitHub repo</Label>
-                <Input id="github-repo-import" value={repoInput} onChange={(e) => setRepoInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void handleGitHubImport() } }} placeholder="Import from GitHub (owner/repo or URL) — or drop package.json / pyproject.toml / Cargo.toml / go.mod" className="h-9 min-w-56 flex-1 font-mono text-sm" />
-                <Button type="button" variant="secondary" size="sm" className="h-9 px-3" disabled={importing || !repoInput.trim()} onClick={() => void handleGitHubImport()}>{importing ? "Importing…" : "Import repo"}</Button>
+                <Input id="github-repo-import" value={repoInput} onChange={(e) => setRepoInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void handleGitHubImport() } }} placeholder="GitHub owner/repo or URL — or drop package.json / pyproject.toml / Cargo.toml / go.mod" className="h-9 min-w-56 flex-1 font-mono text-sm" />
+                <Button type="button" variant="secondary" size="sm" className="h-9 px-3" disabled={importing || !repoInput.trim()} onClick={() => void handleGitHubImport()}>{importing ? "Auto-filling…" : "Auto-fill"}</Button>
                 <input ref={manifestInputRef} type="file" accept=".json,.toml,.mod,text/plain,application/json" className="sr-only" aria-label="Upload local repo manifest" onChange={(e) => { void handleManifestFile(e.target.files?.[0]); e.target.value = "" }} />
-                <Button type="button" variant="outline" size="sm" className="h-9 px-3" onClick={() => manifestInputRef.current?.click()}><Upload className="size-3.5" aria-hidden="true" />Local manifest</Button>
+                <Button type="button" variant="outline" size="sm" className="h-9 px-3" onClick={() => manifestInputRef.current?.click()}><Upload className="size-3.5" aria-hidden="true" />Upload local manifest</Button>
                 <Button type="button" variant="ghost" size="sm" className="h-9 px-2.5 text-xs" onClick={() => setPasteOpen((v) => !v)}>Paste manifest</Button>
               </div>
               {pasteOpen ? (
@@ -194,7 +194,7 @@ function AgentsMdGeneratorWorkbench({ isEmbed }: { isEmbed: boolean }) {
               ) : null}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-                  <span>Runs in your browser — local manifests never leave your machine.</span>
+                  <span>Reads package.json, pyproject.toml, Cargo.toml, or go.mod to prefill stack &amp; build/test commands. Local manifests never leave your browser.</span>
                   <span className="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label="Example GitHub repositories">
                     <span>Try:</span>
                     {EXAMPLE_GITHUB_REPOS.map((repo, index) => (
