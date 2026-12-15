@@ -193,6 +193,7 @@ export type {
   HostControlChannel,
   AgentSessionReport,
   AgentActivityState,
+  AgentAttachmentRef,
   HostAgentActivity,
   HostBotAuditEventFrame,
   BotAuditEventPayload,

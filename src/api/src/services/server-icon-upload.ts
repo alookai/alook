@@ -51,11 +51,13 @@ function mimeAllowed(contentType: string, allowed: readonly string[]): boolean {
 
 export async function readUploadFormDataWithMeta(
   request: Request,
+  maxBytesOverride?: number,
 ): Promise<ApiReadUploadFormDataResult> {
   const maxBytes =
-    MAX_ATTACHMENT_SIZE_BYTES
-    + MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES
-    + PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES
+    maxBytesOverride
+    ?? (MAX_ATTACHMENT_SIZE_BYTES
+      + MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES
+      + PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES)
   const declaredLength = Number(request.headers.get("content-length"))
   if (declaredLength > maxBytes) throw new ApiUploadTooLargeError()
   let bytes = 0

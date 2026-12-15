@@ -9,7 +9,10 @@ import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../middleware/auth"
 import { getDb, getPrimaryDb } from "../services/db"
-import { scheduleCommunityMediaCleanup } from "../services/media-cleanup"
+import {
+  deleteCommunityMediaObjects,
+  scheduleCommunityMediaCleanup,
+} from "../services/media-cleanup"
 import {
   collectAttachmentToUserMeme,
   mapUserMemeRowToDto,
@@ -17,6 +20,7 @@ import {
 } from "../services/meme-storage"
 import { checkRateLimit } from "../services/rate-limit"
 import type { AppEnv } from "../types"
+import { tryGetExecutionCtx } from "./route-helpers"
 
 const log = createLogger({ service: "api-community-memes-routes" })
 
@@ -58,7 +62,7 @@ export const memesRoutes = new Hono<AppEnv>()
           req: c.req.raw,
           db,
           bucket: c.env.COMMUNITY_MEDIA,
-          executionCtx: c.executionCtx,
+          executionCtx: tryGetExecutionCtx(c),
           userId,
         })
         if (!result.ok) {
@@ -81,7 +85,7 @@ export const memesRoutes = new Hono<AppEnv>()
         const result = await collectAttachmentToUserMeme({
           db,
           bucket: c.env.COMMUNITY_MEDIA,
-          executionCtx: c.executionCtx,
+          executionCtx: tryGetExecutionCtx(c),
           userId,
           sourceAttachmentId: parsed.data.sourceAttachmentId,
           tag: parsed.data.tag,
@@ -161,14 +165,25 @@ export const memesRoutes = new Hono<AppEnv>()
         return c.json({ error: "meme not found" }, 404)
       }
       if (result.orphanedR2Keys.length > 0) {
-        scheduleCommunityMediaCleanup(c.env.COMMUNITY_MEDIA, c.executionCtx, {
-          keys: result.orphanedR2Keys,
-          warning: {
-            event: "meme_delete_r2_cleanup_failed",
-            fields: { userId, memeId },
-          },
-          db,
-        })
+        const executionCtx = tryGetExecutionCtx(c)
+        if (executionCtx) {
+          scheduleCommunityMediaCleanup(c.env.COMMUNITY_MEDIA, executionCtx, {
+            keys: result.orphanedR2Keys,
+            warning: {
+              event: "meme_delete_r2_cleanup_failed",
+              fields: { userId, memeId },
+            },
+            db,
+          })
+        } else {
+          void deleteCommunityMediaObjects(c.env.COMMUNITY_MEDIA, result.orphanedR2Keys).catch(
+            async () => {
+              await queries.reliability
+                .enqueuePendingMediaCleanupKeys(db, result.orphanedR2Keys)
+                .catch(() => undefined)
+            },
+          )
+        }
       }
       return c.json({ deleted: true as const, id: memeId })
     } catch (err) {

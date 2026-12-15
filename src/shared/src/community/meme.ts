@@ -193,6 +193,17 @@ export function parseJpegDimensions(bytes: Uint8Array): { width: number; height:
   return null;
 }
 
+const MAX_STICKER_IMAGE_DIMENSION_PX = 8192
+
+function validStickerDimensions(width: number, height: number): boolean {
+  return (
+    width > 0
+    && height > 0
+    && width <= MAX_STICKER_IMAGE_DIMENSION_PX
+    && height <= MAX_STICKER_IMAGE_DIMENSION_PX
+  )
+}
+
 function parsePngDimensions(bytes: Uint8Array): { width: number; height: number } | null {
   if (
     bytes.length < 24
@@ -211,11 +222,14 @@ function parsePngDimensions(bytes: Uint8Array): { width: number; height: number 
   ) {
     return null;
   }
+  const ihdrLength =
+    ((bytes[8]! << 24) | (bytes[9]! << 16) | (bytes[10]! << 8) | bytes[11]!) >>> 0;
+  if (ihdrLength !== 13) return null;
   const width =
     ((bytes[16]! << 24) | (bytes[17]! << 16) | (bytes[18]! << 8) | bytes[19]!) >>> 0;
   const height =
     ((bytes[20]! << 24) | (bytes[21]! << 16) | (bytes[22]! << 8) | bytes[23]!) >>> 0;
-  if (width === 0 || height === 0) return null;
+  if (!validStickerDimensions(width, height)) return null;
   return { width, height };
 }
 
@@ -233,7 +247,7 @@ function parseGifDimensions(bytes: Uint8Array): { width: number; height: number 
   }
   const width = bytes[6]! | (bytes[7]! << 8);
   const height = bytes[8]! | (bytes[9]! << 8);
-  if (width === 0 || height === 0) return null;
+  if (!validStickerDimensions(width, height)) return null;
   return { width, height };
 }
 
@@ -263,12 +277,12 @@ function parseWebpHeader(
     if (bytes.length < 30) return null;
     const chunkSize =
       (bytes[16]! | (bytes[17]! << 8) | (bytes[18]! << 16) | (bytes[19]! << 24)) >>> 0;
-    if (chunkSize < 10) return null;
+    if (chunkSize !== 10) return null;
     const flags = bytes[20]!;
     const animated = (flags & 0x02) !== 0;
     const width = 1 + (bytes[24]! | (bytes[25]! << 8) | (bytes[26]! << 16));
     const height = 1 + (bytes[27]! | (bytes[28]! << 8) | (bytes[29]! << 16));
-    if (width === 0 || height === 0) return null;
+    if (!validStickerDimensions(width, height)) return null;
     return { width, height, animated };
   }
 
@@ -277,7 +291,7 @@ function parseWebpHeader(
     if (bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return null;
     const width = (bytes[26]! | (bytes[27]! << 8)) & 0x3fff;
     const height = (bytes[28]! | (bytes[29]! << 8)) & 0x3fff;
-    if (width === 0 || height === 0) return null;
+    if (!validStickerDimensions(width, height)) return null;
     return { width, height, animated: false };
   }
 
@@ -286,7 +300,7 @@ function parseWebpHeader(
     const bits = (bytes[21]! | (bytes[22]! << 8) | (bytes[23]! << 16) | (bytes[24]! << 24)) >>> 0;
     const width = (bits & 0x3fff) + 1;
     const height = ((bits >>> 14) & 0x3fff) + 1;
-    if (width === 0 || height === 0) return null;
+    if (!validStickerDimensions(width, height)) return null;
     return { width, height, animated: false };
   }
 
@@ -327,7 +341,7 @@ export function sniffStickerImage(bytes: Uint8Array): SniffedMemeImage | null {
   }
 
   const jpeg = parseJpegDimensions(bytes);
-  if (jpeg) {
+  if (jpeg && validStickerDimensions(jpeg.width, jpeg.height)) {
     return {
       contentType: "image/jpeg",
       width: jpeg.width,

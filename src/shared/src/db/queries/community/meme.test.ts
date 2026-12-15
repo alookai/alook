@@ -38,9 +38,12 @@ function createMigratedSqlite(): Sqlite.Database {
 describe("community_user_meme D1 queries and 0159 trigger guard", () => {
   let sqlite: Sqlite.Database;
   let db: Database;
+  let batchCalls = 0;
 
   beforeEach(() => {
+    batchCalls = 0;
     sqlite = createMigratedSqlite();
+    Object.assign(sqlite, { batch: () => undefined });
     const sqliteDb = drizzle(sqlite, { schema });
     Object.assign(sqliteDb, {
       batch: async (
@@ -49,12 +52,14 @@ describe("community_user_meme D1 queries and 0159 trigger guard", () => {
           all: () => unknown[];
           run: () => unknown;
         }>,
-      ) =>
-        sqlite.transaction(() =>
+      ) => {
+        batchCalls += 1;
+        return sqlite.transaction(() =>
           statements.map((statement) =>
             statement.config.returning ? statement.all() : statement.run(),
           ),
-        )(),
+        )();
+      },
     });
     db = sqliteDb as unknown as Database;
     const now = "2026-12-15T00:00:00.000Z";
@@ -114,7 +119,8 @@ describe("community_user_meme D1 queries and 0159 trigger guard", () => {
     });
     expect(second.kind).toBe("created");
 
-    // Dedupe on (owner_user_id, source_hash) cleans up the provisional attachment row
+    // Dedupe on (owner_user_id, source_hash) cleans up the provisional attachment row in the same 1-RTT batch
+    const batchesBeforeDup = batchCalls;
     const duplicate = await createUserMemeWithAttachment(db, {
       id: "meme_dup",
       attachmentId: "att_meme_dup",
@@ -131,6 +137,7 @@ describe("community_user_meme D1 queries and 0159 trigger guard", () => {
       createdAt: 3_000,
     });
     expect(duplicate).toEqual({ kind: "conflict" });
+    expect(batchCalls - batchesBeforeDup).toBe(1);
     expect(sqlite.prepare("SELECT id FROM community_attachment WHERE id = 'att_meme_dup'").get()).toBeUndefined();
 
     // Per-user cap rejects over-cap inserts and cleans up the provisional attachment row

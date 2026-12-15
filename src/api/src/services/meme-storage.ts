@@ -14,7 +14,11 @@ import {
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import type { ApiExecutionContextLike } from "./broadcast"
-import { scheduleCommunityMediaCleanup } from "./media-cleanup"
+import {
+  communityMediaCleanupErrorCategory,
+  deleteCommunityMediaObjects,
+  scheduleCommunityMediaCleanup,
+} from "./media-cleanup"
 import { attachmentThumbnailUrl, attachmentUrl, generateApiId } from "./member-dto"
 import { withR2Retry } from "./r2-retry"
 import { ApiUploadTooLargeError, readUploadFormDataWithMeta } from "./server-icon-upload"
@@ -22,6 +26,8 @@ import { ApiUploadTooLargeError, readUploadFormDataWithMeta } from "./server-ico
 const log = createLogger({ service: "api-community-memes" })
 
 const MEME_URL_CHANNEL_PLACEHOLDER = "memes"
+const MEME_MULTIPART_MAX_BYTES =
+  MAX_MEME_SIZE_BYTES + MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES + PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES
 
 const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
   "image/webp": "webp",
@@ -79,10 +85,82 @@ function isFileLike(value: string | File | null): value is File {
   )
 }
 
-function parseOptionalDimension(raw: string | File | null): number | null {
-  if (typeof raw !== "string" || raw.length === 0) return null
-  const n = Number(raw)
-  return Number.isInteger(n) && n > 0 ? n : null
+function scheduleOptionalCleanup(
+  bucket: R2Bucket,
+  executionCtx: ApiExecutionContextLike | undefined,
+  input: {
+    keys: string[]
+    warning: { event: string; fields: Record<string, string | number> }
+    db: Database
+  },
+): void {
+  if (input.keys.length === 0) return
+  if (executionCtx) {
+    scheduleCommunityMediaCleanup(bucket, executionCtx, input)
+    return
+  }
+  void deleteCommunityMediaObjects(bucket, input.keys).catch(async (error) => {
+    const errorCategory = communityMediaCleanupErrorCategory(error)
+    log.warn(input.warning.event, {
+      ...input.warning.fields,
+      keyCount: input.keys.length,
+      errorCategory,
+    })
+    await queries.reliability
+      .enqueuePendingMediaCleanupKeys(input.db, input.keys, { lastError: errorCategory })
+      .catch(() => undefined)
+  })
+}
+
+function scheduleAmbiguousWriteCleanup(
+  bucket: R2Bucket,
+  executionCtx: ApiExecutionContextLike | undefined,
+  input: { keys: string[]; db: Database; userId: string },
+): void {
+  const uniqueKeys = [...new Set(input.keys.filter((key) => key.length > 0))]
+  if (uniqueKeys.length === 0) return
+  const work = (async () => {
+    try {
+      const referenced = await queries.reliability.findReferencedAttachmentMediaKeys(
+        input.db,
+        uniqueKeys,
+      )
+      const unreferenced = uniqueKeys.filter((key) => !referenced.has(key))
+      if (unreferenced.length === 0) return
+      try {
+        await deleteCommunityMediaObjects(bucket, unreferenced)
+      } catch (r2Error) {
+        const errorCategory = communityMediaCleanupErrorCategory(r2Error)
+        log.warn("meme_create_ambiguous_r2_delete_failed", {
+          userId: input.userId,
+          keyCount: unreferenced.length,
+          errorCategory,
+        })
+        await queries.reliability
+          .enqueuePendingMediaCleanupKeys(input.db, unreferenced, { lastError: errorCategory })
+          .catch(() => undefined)
+      }
+    } catch (refError) {
+      const errorCategory = communityMediaCleanupErrorCategory(refError)
+      log.warn("meme_create_ambiguous_ref_check_failed", {
+        userId: input.userId,
+        keyCount: uniqueKeys.length,
+        errorCategory,
+      })
+      await queries.reliability
+        .enqueuePendingMediaCleanupKeys(input.db, uniqueKeys, { lastError: errorCategory })
+        .catch(() => undefined)
+    }
+  })()
+  if (executionCtx) {
+    try {
+      executionCtx.waitUntil(work)
+      return
+    } catch {
+      log.warn("meme_create_ambiguous_wait_until_unavailable", { userId: input.userId })
+    }
+  }
+  void work
 }
 
 function resolveMemeFilename(rawName: string | null | undefined, contentType: string): string {
@@ -155,7 +233,7 @@ async function putMemeObject(
 async function persistOwnedMeme(input: {
   db: Database
   bucket: R2Bucket
-  executionCtx: ApiExecutionContextLike
+  executionCtx: ApiExecutionContextLike | undefined
   userId: string
   bytes: Uint8Array
   contentType: string
@@ -195,6 +273,7 @@ async function persistOwnedMeme(input: {
   const newR2Key = buildMemeR2Key(input.userId, fileId)
   const newThumbKey = input.thumbnail ? buildMemeThumbnailR2Key(input.userId, fileId) : null
   const writtenKeys: string[] = []
+  let dbWriteAttempted = false
 
   try {
     if (input.thumbnail && newThumbKey) {
@@ -218,6 +297,7 @@ async function persistOwnedMeme(input: {
       writtenKeys.push(newR2Key)
     }
 
+    dbWriteAttempted = true
     const created = await queries.communityMeme.createUserMemeWithAttachment(input.db, {
       ownerUserId: input.userId,
       r2Key: newR2Key,
@@ -240,7 +320,7 @@ async function persistOwnedMeme(input: {
       }
     }
 
-    scheduleCommunityMediaCleanup(input.bucket, input.executionCtx, {
+    scheduleOptionalCleanup(input.bucket, input.executionCtx, {
       keys: writtenKeys,
       warning: {
         event: "meme_create_rollback_r2_cleanup_failed",
@@ -272,14 +352,22 @@ async function persistOwnedMeme(input: {
     }
   } catch (err) {
     if (writtenKeys.length > 0) {
-      scheduleCommunityMediaCleanup(input.bucket, input.executionCtx, {
-        keys: writtenKeys,
-        warning: {
-          event: "meme_create_error_r2_cleanup_failed",
-          fields: { userId: input.userId },
-        },
-        db: input.db,
-      })
+      if (dbWriteAttempted) {
+        scheduleAmbiguousWriteCleanup(input.bucket, input.executionCtx, {
+          keys: writtenKeys,
+          db: input.db,
+          userId: input.userId,
+        })
+      } else {
+        scheduleOptionalCleanup(input.bucket, input.executionCtx, {
+          keys: writtenKeys,
+          warning: {
+            event: "meme_create_error_r2_cleanup_failed",
+            fields: { userId: input.userId },
+          },
+          db: input.db,
+        })
+      }
     }
     throw err
   }
@@ -288,7 +376,7 @@ async function persistOwnedMeme(input: {
 export async function collectAttachmentToUserMeme(input: {
   db: Database
   bucket: R2Bucket
-  executionCtx: ApiExecutionContextLike
+  executionCtx: ApiExecutionContextLike | undefined
   userId: string
   sourceAttachmentId: string
   tag?: string
@@ -402,13 +490,13 @@ export async function uploadUserMeme(input: {
   req: Request
   db: Database
   bucket: R2Bucket
-  executionCtx: ApiExecutionContextLike
+  executionCtx: ApiExecutionContextLike | undefined
   userId: string
 }): Promise<MemeMutationResult> {
   let formData: FormData
   let rawBytes = 0
   try {
-    const parsed = await readUploadFormDataWithMeta(input.req)
+    const parsed = await readUploadFormDataWithMeta(input.req, MEME_MULTIPART_MAX_BYTES)
     formData = parsed.formData
     rawBytes = parsed.rawBytes
   } catch (error) {
@@ -494,8 +582,8 @@ export async function uploadUserMeme(input: {
     }
   }
 
-  const width = sniffed.width || parseOptionalDimension(formData.get("width")) || 0
-  const height = sniffed.height || parseOptionalDimension(formData.get("height")) || 0
+  const width = sniffed.width
+  const height = sniffed.height
   const sourceHash = sha256Hex(bytes)
 
   return persistOwnedMeme({

@@ -12,7 +12,11 @@ const mockCountUserMemes = vi.fn()
 const mockCreateUserMemeWithAttachment = vi.fn()
 const mockUpdateUserMemeTag = vi.fn()
 const mockDeleteUserMeme = vi.fn()
+const mockTouchUserMemesLastUsed = vi.fn()
+const mockFindReferencedAttachmentMediaKeys = vi.fn()
 const mockEnqueuePendingMediaCleanupKeys = vi.fn()
+const mockListByMessageIds = vi.fn()
+const mockCreateMessage = vi.fn()
 const mockR2Get = vi.fn()
 const mockR2Put = vi.fn()
 const mockR2Delete = vi.fn()
@@ -40,6 +44,11 @@ vi.mock("@alook/shared/db", async () => {
       communityAttachment: {
         ...actual.queries.communityAttachment,
         getReadableAttachmentById: (...args: unknown[]) => mockGetReadableAttachmentById(...args),
+        listByMessageIds: (...args: unknown[]) => mockListByMessageIds(...args),
+      },
+      communityMessage: {
+        ...actual.queries.communityMessage,
+        createMessage: (...args: unknown[]) => mockCreateMessage(...args),
       },
       communityMeme: {
         ...actual.queries.communityMeme,
@@ -49,16 +58,21 @@ vi.mock("@alook/shared/db", async () => {
         createUserMemeWithAttachment: (...args: unknown[]) => mockCreateUserMemeWithAttachment(...args),
         updateUserMemeTag: (...args: unknown[]) => mockUpdateUserMemeTag(...args),
         deleteUserMeme: (...args: unknown[]) => mockDeleteUserMeme(...args),
+        touchUserMemesLastUsed: (...args: unknown[]) => mockTouchUserMemesLastUsed(...args),
       },
       reliability: {
         ...actual.queries.reliability,
-        enqueuePendingMediaCleanupKeys: (...args: unknown[]) => mockEnqueuePendingMediaCleanupKeys(...args),
+        findReferencedAttachmentMediaKeys: (...args: unknown[]) =>
+          mockFindReferencedAttachmentMediaKeys(...args),
+        enqueuePendingMediaCleanupKeys: (...args: unknown[]) =>
+          mockEnqueuePendingMediaCleanupKeys(...args),
       },
     },
   }
 })
 
 import { app } from "../app"
+import { createCommunityMessage } from "../services/message-create"
 
 const SECRET = "memes-route-test-secret"
 
@@ -150,6 +164,8 @@ describe("community/memes routes", () => {
       size: value.byteLength,
     }))
     mockR2Delete.mockResolvedValue(undefined)
+    mockFindReferencedAttachmentMediaKeys.mockResolvedValue(new Set())
+    mockEnqueuePendingMediaCleanupKeys.mockResolvedValue(1)
   })
 
   it("lists memes for the authenticated user via GET /api/community/memes", async () => {
@@ -398,5 +414,202 @@ describe("community/memes routes", () => {
     await expect(delRes.json()).resolves.toEqual({ deleted: true, id: "m1" })
     await flush()
     expect(mockR2Delete).toHaveBeenCalledWith(["memes/u1/k1", "meme-thumbnails/u1/k1"])
+  })
+
+  it("never blindly deletes R2 objects on ambiguous post-commit D1 throws, enqueues when ref-check fails, and cleans up pre-write R2 failures", async () => {
+    const webp = makeAnimatedWebp(128, 128)
+    const png = makePng(64, 64)
+
+    // Case 1: D1 throws ambiguously AFTER commit (written key IS referenced in D1) -> must NOT call bucket.delete
+    mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
+    mockCountUserMemes.mockResolvedValueOnce(0)
+    mockCreateUserMemeWithAttachment.mockRejectedValueOnce(new Error("D1_TRANSPORT_TIMEOUT"))
+    mockFindReferencedAttachmentMediaKeys.mockImplementationOnce(async (_db, keys: string[]) => new Set(keys))
+
+    const form1 = new FormData()
+    form1.append("file", new File([new Uint8Array(webp)], "ok.webp", { type: "image/webp" }))
+    const ctx1 = makeCtx()
+    const res1 = await app.fetch(
+      new Request("https://alook.ai/api/community/memes", {
+        method: "POST",
+        headers: baseHeaders(),
+        body: form1,
+      }),
+      makeEnv(),
+      ctx1.ctx,
+    )
+    expect(res1.status).toBe(500)
+    await ctx1.flush()
+    expect(mockFindReferencedAttachmentMediaKeys).toHaveBeenCalledTimes(1)
+    expect(mockR2Delete).not.toHaveBeenCalled()
+    expect(mockEnqueuePendingMediaCleanupKeys).not.toHaveBeenCalled()
+
+    // Case 2: D1 throws ambiguously AND ref-check D1 call also throws -> must NOT call bucket.delete, must enqueue pending cleanup
+    mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
+    mockCountUserMemes.mockResolvedValueOnce(0)
+    mockCreateUserMemeWithAttachment.mockRejectedValueOnce(new Error("D1_TRANSPORT_TIMEOUT"))
+    mockFindReferencedAttachmentMediaKeys.mockRejectedValueOnce(new Error("D1_STILL_DOWN"))
+
+    const form2 = new FormData()
+    form2.append("file", new File([new Uint8Array(webp)], "ok2.webp", { type: "image/webp" }))
+    const ctx2 = makeCtx()
+    const res2 = await app.fetch(
+      new Request("https://alook.ai/api/community/memes", {
+        method: "POST",
+        headers: baseHeaders(),
+        body: form2,
+      }),
+      makeEnv(),
+      ctx2.ctx,
+    )
+    expect(res2.status).toBe(500)
+    await ctx2.flush()
+    expect(mockR2Delete).not.toHaveBeenCalled()
+    expect(mockEnqueuePendingMediaCleanupKeys).toHaveBeenCalledWith(
+      expect.anything(),
+      [expect.stringMatching(/^memes\/u1\//)],
+      expect.objectContaining({ lastError: "Error" }),
+    )
+
+    // Case 3: Pre-write partial R2 failure (main put succeeds, thumb put fails before D1 write) -> cleans up written main key directly
+    mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
+    mockCountUserMemes.mockResolvedValueOnce(0)
+    mockR2Put
+      .mockResolvedValueOnce({ size: webp.byteLength })
+      .mockRejectedValueOnce(new Error("R2_THUMB_PUT_FAILED"))
+
+    const form3 = new FormData()
+    form3.append("file", new File([new Uint8Array(webp)], "ok3.webp", { type: "image/webp" }))
+    form3.append("thumbnail", new File([new Uint8Array(png)], "thumb.png", { type: "image/png" }))
+    const ctx3 = makeCtx()
+    const res3 = await app.fetch(
+      new Request("https://alook.ai/api/community/memes", {
+        method: "POST",
+        headers: baseHeaders(),
+        body: form3,
+      }),
+      makeEnv(),
+      ctx3.ctx,
+    )
+    expect(res3.status).toBe(500)
+    await ctx3.flush()
+    expect(mockR2Delete).toHaveBeenCalledWith([expect.stringMatching(/^memes\/u1\//)])
+  })
+
+  it("rejects oversized meme multipart requests before buffering 25MiB and works via app.request without ExecutionContext", async () => {
+    const oversized = await app.request(
+      "https://alook.ai/api/community/memes",
+      {
+        method: "POST",
+        headers: baseHeaders({
+          "content-type": "multipart/form-data; boundary=---test",
+          "content-length": String(4 * 1024 * 1024),
+        }),
+        body: "-----test--",
+      },
+      makeEnv(),
+    )
+    expect(oversized.status).toBe(413)
+
+    mockDeleteUserMeme.mockResolvedValueOnce({
+      deleted: true,
+      attachmentId: "att_m2",
+      orphanedR2Keys: ["memes/u1/k2"],
+    })
+    const delNoCtx = await app.request(
+      "https://alook.ai/api/community/memes/m2",
+      {
+        method: "DELETE",
+        headers: baseHeaders(),
+      },
+      makeEnv(),
+    )
+    expect(delNoCtx.status).toBe(200)
+    await Promise.resolve()
+    expect(mockR2Delete).toHaveBeenCalledWith(["memes/u1/k2"])
+  })
+
+  it("touches meme last_used_at in waitUntil only for human sticker sends and skips for bot sends", async () => {
+    const authorProfile = {
+      name: "Actor",
+      email: "actor@test.local",
+      image: null,
+      avatarVersion: 0,
+      resourceProfile: {
+        id: "actor_1",
+        name: "Actor",
+        discriminator: "0001",
+        avatar: null,
+        avatarVersion: 0,
+      },
+    }
+    mockCreateMessage.mockResolvedValue({
+      id: "msg_sticker_1",
+      authorId: "bot_1",
+      content: "",
+      type: "default",
+      mentionType: null,
+      replyToId: null,
+      embeds: null,
+      createdAt: "2026-12-15T00:00:00.000Z",
+      deletedAt: null,
+      channelId: "ch_1",
+      seq: 1,
+      friendshipId: null,
+      clientNonce: null,
+      authorProfile,
+    })
+    mockListByMessageIds.mockResolvedValue([
+      {
+        id: "att_st_1",
+        targetId: "ch_1",
+        filename: "wave.webp",
+        r2Key: "attachments/sha256/abc",
+        thumbnailR2Key: null,
+        contentType: "image/webp",
+        size: 100,
+        width: 120,
+        height: 120,
+        displayMode: "sticker",
+      },
+    ])
+    mockTouchUserMemesLastUsed.mockResolvedValue(1)
+
+    const botCtx = makeCtx()
+    const botRes = await createCommunityMessage(
+      { db: {} as never, env: makeEnv() as never, executionCtx: botCtx.ctx },
+      {
+        authorId: "bot_1",
+        authorKind: "bot",
+        target: { kind: "dm", channelId: "ch_1", otherUserId: "u_other" },
+        body: { content: "" },
+        attachmentIds: ["att_st_1"],
+        deferBroadcast: true,
+      },
+    )
+    expect(botRes.ok).toBe(true)
+    await botCtx.flush()
+    expect(mockTouchUserMemesLastUsed).not.toHaveBeenCalled()
+
+    const humanCtx = makeCtx()
+    const humanRes = await createCommunityMessage(
+      { db: {} as never, env: makeEnv() as never, executionCtx: humanCtx.ctx },
+      {
+        authorId: "u1",
+        authorKind: "human",
+        target: { kind: "dm", channelId: "ch_1", otherUserId: "u_other" },
+        body: { content: "" },
+        attachmentIds: ["att_st_1"],
+        deferBroadcast: true,
+      },
+    )
+    expect(humanRes.ok).toBe(true)
+    await humanCtx.flush()
+    expect(mockTouchUserMemesLastUsed).toHaveBeenCalledWith(
+      expect.anything(),
+      "u1",
+      ["att_st_1"],
+      expect.any(Number),
+    )
   })
 })

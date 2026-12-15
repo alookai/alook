@@ -1,4 +1,4 @@
-import { COMMUNITY_INBOX_CONTEXT_HEADER, CommunityAgentAckRequestSchema, CommunityAgentInboxPullRequestSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, DEFAULT_INBOX_PAGE_SIZE, MAX_INBOX_PAGE_SIZE, WS_EVENTS } from "@alook/shared"
+import { ATTACHMENT_DISPLAY_MODE_STICKER, COMMUNITY_INBOX_CONTEXT_HEADER, CommunityAgentAckRequestSchema, CommunityAgentInboxPullRequestSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, DEFAULT_INBOX_PAGE_SIZE, MAX_INBOX_PAGE_SIZE, WS_EVENTS, type AgentAttachmentRef } from "@alook/shared"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { flattenError } from "zod"
@@ -139,15 +139,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
           const attachmentsByMessageIdPromise = queries.communityAttachment
             .listByMessageIds(db, messageIds)
             .then((attachmentRows) => {
-              const map = new Map<
-                string,
-                Array<{
-                  id: string
-                  filename: string
-                  contentType: string | null
-                  size: number | null
-                }>
-              >()
+              const map = new Map<string, AgentAttachmentRef[]>()
               for (const attachment of attachmentRows) {
                 if (!attachment.messageId) continue
                 const list = map.get(attachment.messageId) ?? []
@@ -156,6 +148,9 @@ export const usersInboxRoutes = new Hono<AppEnv>()
                   filename: attachment.filename,
                   contentType: attachment.contentType,
                   size: attachment.size,
+                  ...(attachment.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
+                    ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER }
+                    : {}),
                 })
                 map.set(attachment.messageId, list)
               }
@@ -431,14 +426,19 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       () => queries.communityAttachment.listByMessageIds(db, messageIds),
       { route: "community/users/me/inbox/pull:attachments" },
     ).then((attachmentRows) => {
-      const map = new Map<
-        string,
-        Array<{ id: string; filename: string; contentType: string | null; size: number | null }>
-      >()
+      const map = new Map<string, AgentAttachmentRef[]>()
       for (const a of attachmentRows) {
         if (!a.messageId) continue
         const list = map.get(a.messageId) ?? []
-        list.push({ id: a.id, filename: a.filename, contentType: a.contentType, size: a.size })
+        list.push({
+          id: a.id,
+          filename: a.filename,
+          contentType: a.contentType,
+          size: a.size,
+          ...(a.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
+            ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER }
+            : {}),
+        })
         map.set(a.messageId, list)
       }
       return map

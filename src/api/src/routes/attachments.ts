@@ -20,6 +20,7 @@ import type { AppEnv } from "../types"
 
 const downloadLog = createLogger({ service: "community-attachments-download" })
 const thumbnailLog = createLogger({ service: "community-attachment-thumbnail-download" })
+const ALLOWED_THUMBNAIL_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"])
 
 type AttachmentLoadResult =
   | { kind: "missing" }
@@ -302,10 +303,16 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         return new Response(null, { status: 499 })
       }
 
+      const normalizedThumbType = fetched.contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+      const safeThumbContentType = ALLOWED_THUMBNAIL_CONTENT_TYPES.has(normalizedThumbType)
+        ? normalizedThumbType
+        : "image/jpeg"
+
       return new Response(fetched.buffer, {
         headers: {
-          "Content-Type": fetched.contentType || "image/jpeg",
+          "Content-Type": safeThumbContentType,
           "Content-Disposition": "inline",
+          "Content-Security-Policy": "sandbox; default-src 'none'",
           "Cache-Control": API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
           "X-Content-Type-Options": "nosniff",
           ...(fetched.etag ? { ETag: fetched.etag } : {}),

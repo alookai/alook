@@ -182,6 +182,47 @@ function scheduleAfterCommit(
   }
 }
 
+async function cleanupAccountDeletionMemeMedia(
+  db: Database,
+  env: Pick<ApiAccountDeletionEnv, "COMMUNITY_MEDIA">,
+  candidateMemeMediaKeys: readonly string[],
+): Promise<void> {
+  if (candidateMemeMediaKeys.length === 0) return
+  try {
+    const stillReferenced = await queries.reliability.findReferencedAttachmentMediaKeys(
+      db,
+      candidateMemeMediaKeys,
+    )
+    const orphanedMemeKeys = candidateMemeMediaKeys.filter((key) => !stillReferenced.has(key))
+    if (orphanedMemeKeys.length === 0) return
+    try {
+      await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA, orphanedMemeKeys)
+    } catch (r2Error) {
+      const errorCategory = communityMediaCleanupErrorCategory(r2Error)
+      log.warn("account_deletion_meme_r2_cleanup_failed", {
+        keyCount: orphanedMemeKeys.length,
+        errorCategory,
+      })
+      await queries.reliability
+        .enqueuePendingMediaCleanupKeys(db, orphanedMemeKeys, {
+          lastError: errorCategory,
+        })
+        .catch(() => undefined)
+    }
+  } catch (refError) {
+    const errorCategory = communityMediaCleanupErrorCategory(refError)
+    log.warn("account_deletion_meme_ref_check_failed", {
+      keyCount: candidateMemeMediaKeys.length,
+      errorCategory,
+    })
+    await queries.reliability
+      .enqueuePendingMediaCleanupKeys(db, candidateMemeMediaKeys, {
+        lastError: errorCategory,
+      })
+      .catch(() => undefined)
+  }
+}
+
 export async function executeAccountDeletion(
   db: Database,
   env: ApiAccountDeletionEnv,
@@ -220,52 +261,20 @@ export async function executeAccountDeletion(
     try {
       deletion = await queries.accountDeletion.deleteAccountRows(finalDb, finalSnapshot)
     } catch (error) {
-      const remaining = await queries.user.getUserInternal(getPrimaryDb(env.DB), userId)
+      const verifyDb = getPrimaryDb(env.DB)
+      const remaining = await queries.user.getUserInternal(verifyDb, userId)
       if (remaining) throw error
+      await cleanupAccountDeletionMemeMedia(verifyDb, env, candidateMemeMediaKeys)
       scheduleAfterCommit(env, executionContext, finalSnapshot, [])
       return { kind: "deleted" }
     }
     if (!deletion.deleted) {
-      const remaining = await queries.user.getUserInternal(getPrimaryDb(env.DB), userId)
+      const verifyDb = getPrimaryDb(env.DB)
+      const remaining = await queries.user.getUserInternal(verifyDb, userId)
       if (remaining) return { kind: "pending" }
     }
 
-    if (candidateMemeMediaKeys.length > 0) {
-      try {
-        const stillReferenced = await queries.reliability.findReferencedAttachmentMediaKeys(
-          finalDb,
-          candidateMemeMediaKeys,
-        )
-        const orphanedMemeKeys = candidateMemeMediaKeys.filter((key) => !stillReferenced.has(key))
-        if (orphanedMemeKeys.length > 0) {
-          try {
-            await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA, orphanedMemeKeys)
-          } catch (r2Error) {
-            const errorCategory = communityMediaCleanupErrorCategory(r2Error)
-            log.warn("account_deletion_meme_r2_cleanup_failed", {
-              keyCount: orphanedMemeKeys.length,
-              errorCategory,
-            })
-            await queries.reliability
-              .enqueuePendingMediaCleanupKeys(finalDb, orphanedMemeKeys, {
-                lastError: errorCategory,
-              })
-              .catch(() => undefined)
-          }
-        }
-      } catch (refError) {
-        const errorCategory = communityMediaCleanupErrorCategory(refError)
-        log.warn("account_deletion_meme_ref_check_failed", {
-          keyCount: candidateMemeMediaKeys.length,
-          errorCategory,
-        })
-        await queries.reliability
-          .enqueuePendingMediaCleanupKeys(finalDb, candidateMemeMediaKeys, {
-            lastError: errorCategory,
-          })
-          .catch(() => undefined)
-      }
-    }
+    await cleanupAccountDeletionMemeMedia(finalDb, env, candidateMemeMediaKeys)
 
     scheduleAfterCommit(env, executionContext, finalSnapshot, deletion.readStateRevisions)
     return { kind: "deleted" }

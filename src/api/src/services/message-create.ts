@@ -749,9 +749,12 @@ export async function createCommunityMessage(
   ])
   if (!row) throw new Error("message not found after insert")
 
-  const stickerAttachmentIds = attachments
-    .filter((attachment) => attachment.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER)
-    .map((attachment) => attachment.id)
+  const stickerAttachmentIds =
+    authorKind === "human"
+      ? attachments
+          .filter((attachment) => attachment.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER)
+          .map((attachment) => attachment.id)
+      : []
   if (
     stickerAttachmentIds.length > 0
     && typeof queries.communityMeme?.touchUserMemesLastUsed === "function"

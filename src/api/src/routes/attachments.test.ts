@@ -579,7 +579,31 @@ describe("GET attachment download and thumbnail routes", () => {
     )
     expect(thumbRes.status).toBe(200)
     expect(thumbRes.headers.get("Content-Type")).toBe("image/webp")
+    expect(thumbRes.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
     expect(thumbRes.headers.get("Cache-Control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
     expect(thumbRes.headers.get("ETag")).toBe('"thumb-etag"')
+
+    // Disallowed thumbnail httpMetadata contentType (e.g. text/html or image/svg+xml) falls back to image/jpeg + sandbox CSP
+    mockGetReadableAttachmentById.mockResolvedValueOnce(
+      persistedRow({
+        id: "att_sticker",
+        filename: "wave.gif",
+        contentType: "image/gif",
+        displayMode: "sticker",
+        thumbnailR2Key: "meme-thumbnails/u1/k1",
+      }),
+    )
+    mockR2Get.mockResolvedValueOnce(
+      r2Object({ httpEtag: '"thumb-bad"', httpMetadata: { contentType: "image/svg+xml" } }, stickerBytes),
+    )
+
+    const sanitizedThumb = await app.request(
+      "https://alook.ai/api/community/channels/memes/attachments/att_sticker/thumbnail",
+      { headers: { Cookie: humanCookie() } },
+      makeEnv(),
+    )
+    expect(sanitizedThumb.status).toBe(200)
+    expect(sanitizedThumb.headers.get("Content-Type")).toBe("image/jpeg")
+    expect(sanitizedThumb.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
   })
 })

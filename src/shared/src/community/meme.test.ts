@@ -142,7 +142,7 @@ describe("meme image sniffing and tag normalization", () => {
     });
   });
 
-  it("rejects non-image payloads, SVG/HTML, and corrupt headers", () => {
+  it("rejects non-image payloads, SVG/HTML, corrupt IHDR/VP8X headers, and >8192px dimensions", () => {
     const enc = new TextEncoder();
     expect(sniffStickerImage(new Uint8Array(0))).toBeNull();
     expect(sniffStickerImage(enc.encode("<svg xmlns='http://www.w3.org/2000/svg'/>"))).toBeNull();
@@ -150,6 +150,28 @@ describe("meme image sniffing and tag normalization", () => {
     expect(sniffStickerImage(makePng(0, 100))).toBeNull();
     expect(sniffStickerImage(makeGif(0, 10))).toBeNull();
     expect(sniffStickerImage(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]))).toBeNull();
+
+    // PNG IHDR length must be strictly 13
+    const badIhdr = makePng(64, 64);
+    badIhdr[11] = 14;
+    expect(sniffStickerImage(badIhdr)).toBeNull();
+
+    // WebP VP8X chunk size must be strictly 10
+    const badVp8x = makeWebpVp8x(64, 64, true);
+    badVp8x[16] = 12;
+    expect(sniffStickerImage(badVp8x)).toBeNull();
+
+    // Max dimension cap (<= 8192 px)
+    expect(sniffStickerImage(makePng(8192, 8192))).toEqual({
+      contentType: "image/png",
+      width: 8192,
+      height: 8192,
+      animated: false,
+    });
+    expect(sniffStickerImage(makePng(8193, 64))).toBeNull();
+    expect(sniffStickerImage(makeGif(8193, 64))).toBeNull();
+    expect(sniffStickerImage(makeWebpVp8x(8193, 64, true))).toBeNull();
+    expect(sniffStickerImage(makeJpeg(8193, 64))).toBeNull();
   });
 
   it("accepts only static jpeg/png/webp thumbnails and rejects gif or animated webp thumbnails", () => {

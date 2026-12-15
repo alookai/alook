@@ -182,41 +182,43 @@ export async function createUserMemeWithAttachment(
     })
     .returning({ id: communityUserMeme.id });
 
+  const cleanupProvisionalAttachment = db
+    .delete(communityAttachment)
+    .where(
+      and(
+        eq(communityAttachment.id, attachmentId),
+        notExists(
+          db
+            .select({ one: sql<number>`1` })
+            .from(communityUserMeme)
+            .where(eq(communityUserMeme.attachmentId, communityAttachment.id)),
+        ),
+        notExists(
+          db
+            .select({ one: sql<number>`1` })
+            .from(communityMessageAttachment)
+            .where(eq(communityMessageAttachment.attachmentId, communityAttachment.id)),
+        ),
+        notExists(
+          db
+            .select({ one: sql<number>`1` })
+            .from(communityPage)
+            .where(eq(communityPage.archiveAttachmentId, communityAttachment.id)),
+        ),
+      ),
+    );
+
   const [insertedAttachments, insertedMemes] = (await runBatchDynamic(db, [
     insertAttachment,
     insertMeme,
-  ])) as [Array<{ id: string }>, Array<{ id: string }>];
+    cleanupProvisionalAttachment,
+  ])) as [Array<{ id: string }>, Array<{ id: string }>, unknown];
 
   if (insertedAttachments.length === 0) {
     return { kind: "uploader_missing" };
   }
 
   if (insertedMemes.length === 0) {
-    await db
-      .delete(communityAttachment)
-      .where(
-        and(
-          eq(communityAttachment.id, attachmentId),
-          notExists(
-            db
-              .select({ one: sql<number>`1` })
-              .from(communityMessageAttachment)
-              .where(eq(communityMessageAttachment.attachmentId, communityAttachment.id)),
-          ),
-          notExists(
-            db
-              .select({ one: sql<number>`1` })
-              .from(communityPage)
-              .where(eq(communityPage.archiveAttachmentId, communityAttachment.id)),
-          ),
-          notExists(
-            db
-              .select({ one: sql<number>`1` })
-              .from(communityUserMeme)
-              .where(eq(communityUserMeme.attachmentId, communityAttachment.id)),
-          ),
-        ),
-      );
     return { kind: "conflict" };
   }
 
