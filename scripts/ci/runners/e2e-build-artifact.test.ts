@@ -250,7 +250,7 @@ describe("UI E2E build artifact", () => {
       attempt: 2,
       headSha: HEAD_SHA,
     })
-    const listing = spawnSync("tar", ["-tzf", large.archive], {
+    const listing = spawnSync("tar", ["--zstd", "-tf", large.archive], {
       encoding: "utf8",
       maxBuffer: 4 * 1024 * 1024,
     })
@@ -398,7 +398,8 @@ describe("UI E2E build artifact", () => {
     const artifact = fixture()
     writeFileSync(join(artifact.root, "unexpected.txt"), "unexpected")
     const tar = spawnSync("tar", [
-      "-czf",
+      "--zstd",
+      "-cf",
       artifact.archive,
       "-C",
       artifact.root,
@@ -425,7 +426,8 @@ describe("UI E2E build artifact", () => {
     const artifact = fixture()
     rmSync(join(artifact.root, BUILD_OUTPUT_ROOTS[1], "worker.js"))
     const tar = spawnSync("tar", [
-      "-czf",
+      "--zstd",
+      "-cf",
       artifact.archive,
       "-C",
       artifact.root,

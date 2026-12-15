@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url"
 import { queryTurboTasks, taskEnvironment } from "./run-turbo.mjs"
 
 export const BUILD_ARTIFACT_VERSION = 2
-export const BUILD_ARCHIVE_NAME = "ui-e2e-build.tgz"
+export const BUILD_ARCHIVE_NAME = "ui-e2e-build.tar.zst"
 export const BUILD_MANIFEST_NAME = "ui-e2e-build-manifest.json"
 export const BUILD_OUTPUT_ROOTS = [
   "src/web/.open-next",
@@ -122,6 +122,7 @@ function runTar(args) {
     stderrFd = openSync(stderrPath, "w")
     const result = spawnSync("tar", args, {
       stdio: ["ignore", stdoutFd, stderrFd],
+      env: { ...process.env, ZSTD_CLEVEL: "1", ZSTD_NBTHREADS: "0" },
     })
     closeSync(stdoutFd)
     stdoutFd = undefined
@@ -149,10 +150,11 @@ function normalizedArchiveMember(value) {
   return value.endsWith("/") ? value.slice(0, -1) : value
 }
 
-export function verifyArchiveMembers(archive, roots = BUILD_OUTPUT_ROOTS) {
-  const members = runTar(["-tzf", archive])
+function validateMemberList(rawListing, roots = BUILD_OUTPUT_ROOTS) {
+  const members = rawListing
     .split("\n")
     .filter(Boolean)
+    .map((line) => line.replace(/^a /, ""))
     .map(normalizedArchiveMember)
   if (members.length === 0) throw new Error("build archive is empty")
   for (const member of members) {
@@ -175,6 +177,10 @@ export function verifyArchiveMembers(archive, roots = BUILD_OUTPUT_ROOTS) {
     }
   }
   return members
+}
+
+export function verifyArchiveMembers(archive, roots = BUILD_OUTPUT_ROOTS) {
+  return validateMemberList(runTar(["--zstd", "-tf", archive]), roots)
 }
 
 function exactManifestKeys(manifest) {
@@ -226,8 +232,12 @@ export function createBuildArtifact({ root, directory, runId, attempt, headSha, 
   mkdirSync(paths.artifactDirectory, { recursive: true })
   rmSync(paths.archive, { force: true })
   rmSync(paths.manifest, { force: true })
-  runTar(["-czf", paths.archive, "-C", repositoryRoot, ...outputRoots])
-  verifyArchiveMembers(paths.archive, outputRoots)
+  const createdListing = runTar(["--zstd", "-cvf", paths.archive, "-C", repositoryRoot, ...outputRoots])
+  if (createdListing.trim().length > 0) {
+    validateMemberList(createdListing, outputRoots)
+  } else {
+    verifyArchiveMembers(paths.archive, outputRoots)
+  }
 
   const manifest = {
     version: BUILD_ARTIFACT_VERSION,
@@ -306,7 +316,7 @@ export function verifyBuildArtifact({ root, directory, runId, attempt, headSha, 
   for (const outputRoot of outputRoots) {
     rmSync(resolve(repositoryRoot, outputRoot), { recursive: true, force: true })
   }
-  runTar(["-xzpf", paths.archive, "-C", repositoryRoot])
+  runTar(["--zstd", "-xpf", paths.archive, "-C", repositoryRoot])
   assertBuildOutputs(repositoryRoot, outputRoots)
   return manifest
 }

@@ -711,13 +711,13 @@ function moduleUnitInput(path) {
 export function unitShardCount(plan) {
   if (!plan.jobs.test_linux) return 0
   if (plan.suites.smoke.length > 0) return 1
-  if (plan.full) return 5
+  if (plan.full) return 8
   const webSelected = plan.suites.unit_tasks.includes("@alook/web#test")
   if (webSelected && (
     plan.suites.unit_tasks.includes("@alook/shared#test")
     || plan.changes.some((change) => !change.status.startsWith("M") && !change.status.startsWith("A"))
     || plan.paths.some((path) => !moduleUnitInput(path))
-  )) return 5
+  )) return 8
   if (webSelected && plan.paths.length >= 25) return 2
   return 1
 }
@@ -865,8 +865,13 @@ function readPackageAtRef(ref, path) {
   })
 }
 
-function resizablePanelsVersionChanged(args) {
+function resizablePanelsVersionChanged(args, changes) {
   if (!args.base || !args.head || args.base === args.head) return false
+  if (Array.isArray(changes) && !changes.some((change) =>
+    change.path === "src/web/package.json" || change.old_path === "src/web/package.json",
+  )) {
+    return false
+  }
   return packageDependencyVersionChanged(
     readPackageAtRef(args.base, "src/web/package.json"),
     readPackageAtRef(args.head, "src/web/package.json"),
@@ -921,13 +926,14 @@ export function runCli(argv) {
   let plan
   let fallbackReason = ""
   try {
-    plan = buildExecutionPlan(readChangedFiles(args), {
+    const changes = readChangedFiles(args)
+    plan = buildExecutionPlan(changes, {
       baseSha: args.base || "",
       headSha: args.head || "",
       forceFull: args.forceFull,
       mainSmoke: args.mainSmoke,
       diagnosticOnly: args.diagnosticOnly,
-      resizablePanelsChanged: resizablePanelsVersionChanged(args),
+      resizablePanelsChanged: resizablePanelsVersionChanged(args, changes),
       nativeTasks: queryNativeTasks({ baseSha: args.base, headSha: args.head }),
     })
   } catch (error) {
