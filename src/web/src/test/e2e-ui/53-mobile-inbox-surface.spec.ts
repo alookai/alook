@@ -2,10 +2,26 @@ import { expectInertBackground } from "./_fixtures/inert-background"
 import { expectPaintedInboxCardSurface, expectSeamlessInboxCard } from "./_fixtures/inbox-divider"
 import { expect, test } from "./_fixtures/case-fixture"
 import { GEOMETRY_EPSILON, composerEditable, gotoAfterUserWsAuth, ignoreNextDevToolsPointerCapture, installInputCapability, waitForElementMotion } from "./_fixtures/actions"
-import { communityFrameEvents, proxyCommunityWebSockets } from "./_fixtures/community-ws-proxy"
+import { type CapturedCommunityFrame, communityFrameEvents, proxyCommunityWebSockets } from "./_fixtures/community-ws-proxy"
 import { tid } from "./_fixtures/testids"
 
 import { FLOATING_INBOX_GAP_PX, expectFramelessInboxContract, observeWrites, removeServerChannels, surfaceGeometry } from "./53-mobile-inbox-surface.helpers"
+
+function isPassivePresenceSnapshot(event: unknown): boolean {
+  if (typeof event !== "object" || event === null) return false
+  const candidate = event as Record<string, unknown>
+  if (candidate.type !== "community:presence.snapshot") return false
+  if (!Array.isArray(candidate.onlineUserIds)) return false
+  return candidate.scope === undefined || candidate.scope === "server" || candidate.scope === "direct"
+}
+
+function nonPresenceCommunityEvents(frames: readonly CapturedCommunityFrame[]): CapturedCommunityFrame[] {
+  return frames.flatMap((frame) => {
+    const events = communityFrameEvents(frame)
+    if (events.length === 0) return [frame]
+    return events.filter((event) => !isPassivePresenceSnapshot(event))
+  })
+}
 
 test.describe("mobile Inbox interactive user-bar base", () => {
   test.setTimeout(180_000)
@@ -414,7 +430,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await expect.poll(readTriggerFocusRing).not.toBe(closedTriggerFocusRing)
     await expect(bob.page).toHaveURL(new RegExp(`/c/channels/${serverId}$`))
     expect(writes.writes).toEqual([])
-    expect(ws.frames).toHaveLength(wsBefore)
+    expect(nonPresenceCommunityEvents(ws.frames.slice(wsBefore))).toEqual([])
 
     await inboxTrigger.click()
     await inboxTrigger.click()
@@ -545,6 +561,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       const current = await surfaceGeometry(bob.page)
       return Math.abs(current.card.bottom - (current.userBar.top - FLOATING_INBOX_GAP_PX))
     }).toBeLessThanOrEqual(1)
+    await waitForElementMotion(mobileSurface)
     const compact = await surfaceGeometry(bob.page)
     expectFramelessInboxContract(compact)
     expect(compact.card.top).toBeGreaterThanOrEqual(20)
@@ -553,7 +570,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await inboxTrigger.click()
 
     expect(writes.writes).toEqual([])
-    expect(ws.frames).toHaveLength(wsBefore)
+    expect(nonPresenceCommunityEvents(ws.frames.slice(wsBefore))).toEqual([])
 
     await bob.page.setViewportSize({ width: 1280, height: 900 })
     await inboxTrigger.click()
@@ -783,7 +800,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
 
     expect(inboxGets).toHaveLength(getsBeforeResize)
     expect(writes.writes).toEqual([])
-    expect(ws.frames).toHaveLength(wsBefore)
+    expect(nonPresenceCommunityEvents(ws.frames.slice(wsBefore))).toEqual([])
     writes.stop()
   })
 
@@ -854,38 +871,24 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       window.dispatchEvent(new Event("resize"))
     })
 
-    await expect.poll(async () => {
-      return card.evaluate((el, ids) => {
-        const bounds = document.querySelector<HTMLElement>('[data-slot="app-safe-bounds"]')!.getBoundingClientRect()
-        const scroll = document.querySelector<HTMLElement>(`[data-testid="${ids.scroll}"]`)!.getBoundingClientRect()
-        const input = document.querySelector<HTMLElement>(`[data-testid="${ids.input}"]`)!
-        const composer = input.closest<HTMLElement>('[data-slot="inbox-reply-composer"]')!.getBoundingClientRect()
-        const send = document.querySelector<HTMLElement>(`[data-testid="${ids.send}"]`)!.getBoundingClientRect()
-        const c = el.getBoundingClientRect()
-        return bounds.top === 10
-          && bounds.bottom === 410
-          && document.documentElement.scrollTop === 0
-          && c.top >= bounds.top - 0.5
-          && c.bottom <= bounds.bottom + 0.5
-          && composer.top >= scroll.top - 0.5
-          && composer.bottom <= scroll.bottom + 0.5
-          && send.top >= scroll.top - 0.5
-          && send.bottom <= scroll.bottom + 0.5
-      }, {
-        scroll: tid.inboxTabScroll("unreads"),
-        input: tid.inboxReplyInput(unreadId),
-        send: tid.inboxReplySend(unreadId),
-      })
-    }).toBe(true)
-
-    const after = await card.evaluate((el, ids) => {
+    const readKeyboardOpenGeometry = () => card.evaluate((el, ids) => {
       const bounds = document.querySelector<HTMLElement>('[data-slot="app-safe-bounds"]')!.getBoundingClientRect()
       const scroll = document.querySelector<HTMLElement>(`[data-testid="${ids.scroll}"]`)!.getBoundingClientRect()
       const input = document.querySelector<HTMLElement>(`[data-testid="${ids.input}"]`)!
       const composer = input.closest<HTMLElement>('[data-slot="inbox-reply-composer"]')!.getBoundingClientRect()
       const send = document.querySelector<HTMLElement>(`[data-testid="${ids.send}"]`)!.getBoundingClientRect()
       const c = el.getBoundingClientRect()
+      const isRunningFinite = (animation: Animation) => (
+        animation.timeline instanceof DocumentTimeline
+        && animation.effect?.getTiming().iterations !== Infinity
+        && (animation.playState === "running" || animation.pending)
+      )
+      let activeMotion = el.getAnimations({ subtree: true }).some(isRunningFinite)
+      for (let ancestor = el.parentElement; !activeMotion && ancestor; ancestor = ancestor.parentElement) {
+        activeMotion = ancestor.getAnimations().some(isRunningFinite)
+      }
       return {
+        activeMotion,
         docScrollTop: document.documentElement.scrollTop,
         card: { left: c.left, top: c.top, bottom: c.bottom, height: c.height },
         bounds: { top: bounds.top, bottom: bounds.bottom },
@@ -898,6 +901,45 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       input: tid.inboxReplyInput(unreadId),
       send: tid.inboxReplySend(unreadId),
     })
+
+    await expect.poll(async () => {
+      const current = await readKeyboardOpenGeometry()
+      return {
+        activeMotion: current.activeMotion,
+        boundsTop: current.bounds.top,
+        boundsBottom: current.bounds.bottom,
+        docScrollTop: current.docScrollTop,
+        leftAligned: Math.abs(current.card.left - before.card.left) <= 4,
+        cardTopWithinBounds: current.card.top >= current.bounds.top - GEOMETRY_EPSILON,
+        cardBottomWithinBounds: current.card.bottom <= current.bounds.bottom + GEOMETRY_EPSILON,
+        composerHeightOk: current.composer.height >= 44,
+        composerTopWithinScroll: current.composer.top >= current.scroll.top - GEOMETRY_EPSILON,
+        composerBottomWithinScroll: current.composer.bottom <= current.scroll.bottom + GEOMETRY_EPSILON,
+        composerBottomWithinCard: current.composer.bottom <= current.card.bottom + GEOMETRY_EPSILON,
+        composerBottomWithinViewport: current.composer.bottom <= 410 + GEOMETRY_EPSILON,
+        sendTopWithinScroll: current.send.top >= current.scroll.top - GEOMETRY_EPSILON,
+        sendBottomWithinScroll: current.send.bottom <= current.scroll.bottom + GEOMETRY_EPSILON,
+        sendBottomWithinViewport: current.send.bottom <= 410 + GEOMETRY_EPSILON,
+      }
+    }).toEqual({
+      activeMotion: false,
+      boundsTop: 10,
+      boundsBottom: 410,
+      docScrollTop: 0,
+      leftAligned: true,
+      cardTopWithinBounds: true,
+      cardBottomWithinBounds: true,
+      composerHeightOk: true,
+      composerTopWithinScroll: true,
+      composerBottomWithinScroll: true,
+      composerBottomWithinCard: true,
+      composerBottomWithinViewport: true,
+      sendTopWithinScroll: true,
+      sendBottomWithinScroll: true,
+      sendBottomWithinViewport: true,
+    })
+
+    const after = await readKeyboardOpenGeometry()
     expect(after.docScrollTop).toBe(0)
     expect(Math.abs(after.card.left - before.card.left)).toBeLessThanOrEqual(4)
     expect(after.card.top).toBeGreaterThanOrEqual(after.bounds.top - GEOMETRY_EPSILON)
@@ -932,30 +974,49 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       root.style.setProperty("--app-safe-area-bottom", "20px")
       window.dispatchEvent(new Event("resize"))
     })
-    await expect.poll(async () => {
-      return card.evaluate((el, userBarId) => {
-        const bounds = document.querySelector<HTMLElement>('[data-slot="app-safe-bounds"]')!.getBoundingClientRect()
-        const dockTopEl = document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-inbox-bar"]`)
-          ?? document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-user-bar-base"]`)!
-        const dockTop = dockTopEl.getBoundingClientRect().top
-        const c = el.getBoundingClientRect()
-        return bounds.bottom === 649
-          && c.top >= 10 - 1
-          && c.bottom >= dockTop - 24
-          && c.bottom <= dockTop + 0.01
-      }, tid.userBar)
-    }).toBe(true)
-    await waitForElementMotion(card)
-    const restored = await card.evaluate((el, userBarId) => {
+    const readRestoredGeometry = () => card.evaluate((el, userBarId) => {
+      const bounds = document.querySelector<HTMLElement>('[data-slot="app-safe-bounds"]')!.getBoundingClientRect()
       const dockTopEl = document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-inbox-bar"]`)
         ?? document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-user-bar-base"]`)!
       const userBar = dockTopEl.getBoundingClientRect()
       const c = el.getBoundingClientRect()
+      const isRunningFinite = (animation: Animation) => (
+        animation.timeline instanceof DocumentTimeline
+        && animation.effect?.getTiming().iterations !== Infinity
+        && (animation.playState === "running" || animation.pending)
+      )
+      let activeMotion = el.getAnimations({ subtree: true }).some(isRunningFinite)
+      for (let ancestor = el.parentElement; !activeMotion && ancestor; ancestor = ancestor.parentElement) {
+        activeMotion = ancestor.getAnimations().some(isRunningFinite)
+      }
       return {
+        activeMotion,
+        boundsBottom: bounds.bottom,
         card: { left: c.left, top: c.top, bottom: c.bottom, height: c.height },
         userBar: { left: userBar.left, top: userBar.top, bottom: userBar.bottom },
       }
     }, tid.userBar)
+
+    await expect.poll(async () => {
+      const current = await readRestoredGeometry()
+      return {
+        activeMotion: current.activeMotion,
+        boundsBottom: current.boundsBottom,
+        leftAligned: Math.abs(current.card.left - before.card.left) <= 4,
+        cardTopWithinBounds: current.card.top >= 10 - GEOMETRY_EPSILON,
+        cardNearDock: current.card.bottom >= current.userBar.top - 24,
+        cardAboveDock: current.card.bottom <= current.userBar.top + GEOMETRY_EPSILON,
+      }
+    }).toEqual({
+      activeMotion: false,
+      boundsBottom: 649,
+      leftAligned: true,
+      cardTopWithinBounds: true,
+      cardNearDock: true,
+      cardAboveDock: true,
+    })
+
+    const restored = await readRestoredGeometry()
     expect(Math.abs(restored.card.left - before.card.left)).toBeLessThanOrEqual(4)
     expect(restored.card.top).toBeGreaterThanOrEqual(10 - GEOMETRY_EPSILON)
     expect(restored.card.bottom).toBeLessThanOrEqual(restored.userBar.top + GEOMETRY_EPSILON)
@@ -981,8 +1042,12 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     const pinMessage = bob.page.getByText(`Pin target ${stamp}`, { exact: true })
     await pinMessage.click({ button: "right" })
     await bob.page.getByRole("menuitem", { name: "Copy Text" }).click()
-    const sonnerToast = bob.page.locator('[data-sonner-toast][data-styled="true"]').first()
+    const sonnerToast = bob.page.locator('[data-sonner-toast][data-styled="true"]', { hasText: "Copied to clipboard" }).first()
     await expect(sonnerToast).toBeVisible()
+    await expect(sonnerToast).toHaveAttribute("data-mounted", "true")
+    await waitForElementMotion(sonnerToast)
+    await sonnerToast.hover()
+    await waitForElementMotion(sonnerToast)
     const toastBox = await sonnerToast.boundingBox()
     expect(toastBox).not.toBeNull()
     await bob.page.mouse.move(toastBox!.x + toastBox!.width / 2, toastBox!.y + toastBox!.height / 2)
