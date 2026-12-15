@@ -161,4 +161,71 @@ describe("minimal account deletion real D1 batch", () => {
       .toEqual({ revision: 1 })
     expect(await runtimeEnv.DB.prepare("PRAGMA foreign_key_check").all()).toMatchObject({ results: [] })
   })
+
+  it("deletes owned pages and preserves surviving users' page archives across real D1 foreign keys and triggers", async () => {
+    const stamp = crypto.randomUUID().replaceAll("-", "")
+    const owner = `adp_owner_${stamp}`
+    const bot = `adp_bot_${stamp}`
+    const survivor = `adp_survivor_${stamp}`
+    const dm = `adp_dm_${stamp}`
+    const ownerMsg = `adp_owner_msg_${stamp}`
+    const ownedPageOnlyAtt = `adp_att_owned_only_${stamp}`
+    const ownedPageMsgAtt = `adp_att_owned_msg_${stamp}`
+    const survivorPageAtt = `adp_att_survivor_${stamp}`
+    const ownedPageOnly = `adp_page_only_${stamp}`
+    const ownedPageMsg = `adp_page_msg_${stamp}`
+    const survivorPage = `adp_page_survivor_${stamp}`
+    const survivorKey = `community/survivor-page/${stamp}.zip`
+    const now = "2026-09-08T00:00:00.000Z"
+    survivors.push(survivor)
+    survivingChannels.push(dm)
+
+    await run(
+      "INSERT INTO user (id, email, name, discriminator) VALUES (?, ?, 'Owner', '8701'), (?, ?, 'Bot', '8702'), (?, ?, 'Survivor', '8703')",
+      owner, `${owner}@example.com`, bot, `${bot}@example.com`, survivor, `${survivor}@example.com`,
+    )
+    await run("UPDATE user SET isBot = 1, ownerUserId = ? WHERE id = ?", owner, bot)
+    await run("INSERT INTO community_channel (id, type, message_count, last_message_at, created_at) VALUES (?, 'dm', 1, ?, ?)", dm, now, now)
+    await run(
+      "INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES (?, ?, 'page refs', ?, ?, 1)",
+      ownerMsg, owner, now, dm,
+    )
+    await run(
+      "INSERT INTO community_attachment (id, uploader_id, r2_key, filename, created_at) VALUES (?, ?, ?, 'only.zip', ?), (?, ?, ?, 'msg.zip', ?), (?, ?, ?, 'survivor.zip', ?)",
+      ownedPageOnlyAtt, bot, `community/owned-only/${stamp}.zip`, now,
+      ownedPageMsgAtt, owner, `community/owned-msg/${stamp}.zip`, now,
+      survivorPageAtt, owner, survivorKey, now,
+    )
+    await run(
+      "INSERT INTO community_page (id, artifact_id, archive_attachment_id, owner_user_id, bot_id, type, title, created_at) VALUES (?, ?, ?, ?, ?, 'page', 'Owned Only', ?), (?, ?, ?, ?, ?, 'page', 'Owned Msg', ?), (?, ?, ?, ?, NULL, 'page', 'Survivor Page', ?)",
+      ownedPageOnly, `art_only_${stamp}`, ownedPageOnlyAtt, owner, bot, now,
+      ownedPageMsg, `art_msg_${stamp}`, ownedPageMsgAtt, owner, bot, now,
+      survivorPage, `art_surv_${stamp}`, survivorPageAtt, survivor, now,
+    )
+    await run(
+      "INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES (?, ?, 0), (?, ?, 1)",
+      ownerMsg, ownedPageMsgAtt,
+      ownerMsg, survivorPageAtt,
+    )
+
+    const db = createDb(runtimeEnv.DB)
+    const snapshot = await queries.accountDeletion.getAccountDeletionSnapshot(db, owner)
+    expect(snapshot).not.toBeNull()
+    expect(snapshot!.media.communityExactKeys).not.toContain(survivorKey)
+
+    const result = await queries.accountDeletion.deleteAccountRows(db, snapshot!)
+    expect(result.deleted).toBe(true)
+    expect(await first("SELECT id FROM user WHERE id IN (?, ?)", owner, bot)).toBeNull()
+    expect(await first("SELECT id FROM community_page WHERE id IN (?, ?)", ownedPageOnly, ownedPageMsg)).toBeNull()
+    expect(await first("SELECT id FROM community_attachment WHERE id IN (?, ?)", ownedPageOnlyAtt, ownedPageMsgAtt)).toBeNull()
+    expect(await first("SELECT id, archive_attachment_id FROM community_page WHERE id = ?", survivorPage)).toEqual({
+      id: survivorPage,
+      archive_attachment_id: survivorPageAtt,
+    })
+    expect(await first("SELECT id, r2_key FROM community_attachment WHERE id = ?", survivorPageAtt)).toEqual({
+      id: survivorPageAtt,
+      r2_key: survivorKey,
+    })
+    expect(await runtimeEnv.DB.prepare("PRAGMA foreign_key_check").all()).toMatchObject({ results: [] })
+  })
 })

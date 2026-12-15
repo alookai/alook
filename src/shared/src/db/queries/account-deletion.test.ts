@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import * as coreSchema from "../schema"
 import * as communitySchema from "../community-schema"
 import * as machineSchema from "../community-machine-schema"
+import * as pageSchema from "../page-schema"
 import type { Database } from ".."
+import { softDeleteMessage } from "./community/message-delete"
 import {
   deleteAccountRows,
   beginAccountDeletion,
@@ -19,7 +21,7 @@ import {
   type DeletionChallenge,
 } from "./account-deletion"
 
-const schema = { ...coreSchema, ...communitySchema, ...machineSchema }
+const schema = { ...coreSchema, ...communitySchema, ...machineSchema, ...pageSchema }
 
 function challenge(overrides: Partial<DeletionChallenge> = {}): DeletionChallenge {
   return {
@@ -299,5 +301,132 @@ describe("account deletion snapshot and delete queries", () => {
       deleted: true,
       readStateRevisions: [],
     })
+  })
+
+  it("keeps community_attachment alive when deleting the last message reference of a community_page archive", async () => {
+    const now = "2026-09-08T00:00:00.000Z"
+    run("INSERT INTO user (id, email, name, discriminator) VALUES ('page_owner', 'page_owner@example.com', 'PageOwner', '8401')")
+    run("INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES ('page_bot', 'page_bot@example.com', 'PageBot', '8402', 1, 'page_owner')")
+    run("INSERT INTO community_channel (id, type, message_count, last_message_at, created_at) VALUES ('page_dm', 'dm', 2, ?, ?)", now, now)
+    run(
+      "INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES ('msg_soft', 'page_owner', 'with page archive', ?, 'page_dm', 1), ('msg_hard', 'page_bot', 'hard delete', ?, 'page_dm', 2)",
+      now, now,
+    )
+    run(
+      "INSERT INTO community_attachment (id, uploader_id, r2_key, filename, created_at) VALUES ('att_page_soft', 'page_bot', 'community/pages/soft.zip', 'soft.zip', ?), ('att_page_hard', 'page_bot', 'community/pages/hard.zip', 'hard.zip', ?), ('att_msg_only', 'page_bot', 'community/msgs/only.txt', 'only.txt', ?)",
+      now, now, now,
+    )
+    run(
+      "INSERT INTO community_page (id, artifact_id, archive_attachment_id, owner_user_id, bot_id, type, title, created_at) VALUES ('page_soft', 'art_soft', 'att_page_soft', 'page_owner', 'page_bot', 'page', 'Soft', ?), ('page_hard', 'art_hard', 'att_page_hard', 'page_owner', 'page_bot', 'page', 'Hard', ?)",
+      now, now,
+    )
+    run(
+      "INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES ('msg_soft', 'att_page_soft', 0), ('msg_soft', 'att_msg_only', 1), ('msg_hard', 'att_page_hard', 0)",
+    )
+
+    const softResult = await softDeleteMessage(db, { messageId: "msg_soft", channelId: "page_dm" })
+    expect(softResult.deleted).toBe(true)
+    expect(softResult.orphanedR2Keys).toEqual(["community/msgs/only.txt"])
+    expect(sqlite.prepare("SELECT id, r2_key FROM community_attachment ORDER BY id").all()).toEqual([
+      { id: "att_page_hard", r2_key: "community/pages/hard.zip" },
+      { id: "att_page_soft", r2_key: "community/pages/soft.zip" },
+    ])
+
+    run("DELETE FROM community_message WHERE id = 'msg_hard'")
+    expect(sqlite.prepare("SELECT id, r2_key FROM community_attachment ORDER BY id").all()).toEqual([
+      { id: "att_page_hard", r2_key: "community/pages/hard.zip" },
+      { id: "att_page_soft", r2_key: "community/pages/soft.zip" },
+    ])
+    expect(sqlite.prepare("SELECT id FROM community_page ORDER BY id").all()).toEqual([
+      { id: "page_hard" },
+      { id: "page_soft" },
+    ])
+    expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([])
+  })
+
+  it("deletes an account owning community_pages and cleans up unreferenced page attachments with foreign_keys ON", async () => {
+    const now = "2026-09-08T00:00:00.000Z"
+    run(
+      "INSERT INTO user (id, email, name, discriminator) VALUES ('acct_owner', 'acct_owner@example.com', 'AcctOwner', '8501'), ('surviving_peer', 'peer@example.com', 'Peer', '8503')",
+    )
+    run("INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES ('acct_bot', 'acct_bot@example.com', 'AcctBot', '8502', 1, 'acct_owner')")
+    run("INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES ('acct_srv', 'AcctSrv', '8504', 'acct_owner', ?)", now)
+    run("INSERT INTO community_channel (id, server_id, name, type, message_count, last_message_at, created_at) VALUES ('acct_srv_ch', 'acct_srv', 'general', 'text', 1, ?, ?)", now, now)
+    run("INSERT INTO community_channel (id, type, message_count, last_message_at, created_at) VALUES ('acct_dm', 'dm', 2, ?, ?)", now, now)
+    run(
+      "INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES ('srv_msg', 'acct_bot', 'srv', ?, 'acct_srv_ch', 1), ('dm_owner_msg', 'acct_owner', 'dm', ?, 'acct_dm', 1), ('dm_peer_msg', 'surviving_peer', 'peer', ?, 'acct_dm', 2)",
+      now, now, now,
+    )
+    run(
+      "INSERT INTO community_attachment (id, uploader_id, r2_key, filename, created_at) VALUES ('att_page_only', 'acct_bot', 'community/p1.zip', 'p1.zip', ?), ('att_page_dm', 'acct_owner', 'community/p2.zip', 'p2.zip', ?), ('att_page_srv', 'acct_bot', 'community/p3.zip', 'p3.zip', ?), ('att_page_shared_msg', 'acct_owner', 'community/p4.zip', 'p4.zip', ?)",
+      now, now, now, now,
+    )
+    run(
+      "INSERT INTO community_page (id, artifact_id, archive_attachment_id, owner_user_id, bot_id, type, title, created_at) VALUES ('p_only', 'art_1', 'att_page_only', 'acct_owner', 'acct_bot', 'page', 'Only', ?), ('p_dm', 'art_2', 'att_page_dm', 'acct_owner', 'acct_bot', 'page', 'DM', ?), ('p_srv', 'art_3', 'att_page_srv', 'acct_owner', 'acct_bot', 'page', 'Srv', ?), ('p_shared', 'art_4', 'att_page_shared_msg', 'acct_owner', 'acct_bot', 'page', 'Shared', ?)",
+      now, now, now, now,
+    )
+    run(
+      "INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES ('dm_owner_msg', 'att_page_dm', 0), ('srv_msg', 'att_page_srv', 0), ('dm_peer_msg', 'att_page_shared_msg', 0)",
+    )
+    run("INSERT INTO community_message_page (message_id, page_id) VALUES ('dm_peer_msg', 'p_shared')")
+
+    const snapshot = await getAccountDeletionSnapshot(db, "acct_owner")
+    expect(snapshot).not.toBeNull()
+    const result = await deleteAccountRows(db, snapshot!)
+    expect(result.deleted).toBe(true)
+
+    expect(sqlite.prepare("SELECT id FROM user ORDER BY id").all()).toEqual([{ id: "surviving_peer" }])
+    expect(sqlite.prepare("SELECT id FROM community_page").all()).toEqual([])
+    expect(sqlite.prepare("SELECT id FROM community_attachment ORDER BY id").all()).toEqual([
+      { id: "att_page_shared_msg" },
+    ])
+    expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([])
+  })
+
+  it("preserves another surviving user's community_page attachment and R2 key when deleting a referencing account", async () => {
+    const now = "2026-09-08T00:00:00.000Z"
+    run(
+      "INSERT INTO user (id, email, name, discriminator) VALUES ('leaving_user', 'leaving@example.com', 'Leaving', '8601'), ('staying_user', 'staying@example.com', 'Staying', '8602')",
+    )
+    run("INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES ('staying_bot', 'staying_bot@example.com', 'StayingBot', '8603', 1, 'staying_user')")
+    run("INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES ('leaving_srv', 'LeavingSrv', '8604', 'leaving_user', ?)", now)
+    run("INSERT INTO community_channel (id, server_id, name, type, message_count, last_message_at, created_at) VALUES ('leaving_srv_ch', 'leaving_srv', 'general', 'text', 1, ?, ?)", now, now)
+    run("INSERT INTO community_channel (id, type, message_count, last_message_at, created_at) VALUES ('shared_dm', 'dm', 1, ?, ?)", now, now)
+    run(
+      "INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES ('leaving_dm_msg', 'leaving_user', 'ref1', ?, 'shared_dm', 1), ('leaving_srv_msg', 'leaving_user', 'ref2', ?, 'leaving_srv_ch', 1)",
+      now, now,
+    )
+    run(
+      "INSERT INTO community_attachment (id, uploader_id, r2_key, filename, created_at) VALUES ('other_page_att_1', 'staying_bot', 'community/other-page/archive-1.zip', 'archive-1.zip', ?), ('other_page_att_2', 'leaving_user', 'community/other-page/archive-2.zip', 'archive-2.zip', ?)",
+      now, now,
+    )
+    run(
+      "INSERT INTO community_page (id, artifact_id, archive_attachment_id, owner_user_id, bot_id, type, title, created_at) VALUES ('other_page_1', 'art_other_1', 'other_page_att_1', 'staying_user', 'staying_bot', 'page', 'Other 1', ?), ('other_page_2', 'art_other_2', 'other_page_att_2', 'staying_user', 'staying_bot', 'page', 'Other 2', ?)",
+      now, now,
+    )
+    run(
+      "INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES ('leaving_dm_msg', 'other_page_att_1', 0), ('leaving_srv_msg', 'other_page_att_2', 0)",
+    )
+
+    const snapshot = await getAccountDeletionSnapshot(db, "leaving_user")
+    expect(snapshot).not.toBeNull()
+    expect(snapshot!.media.communityExactKeys).not.toContain("community/other-page/archive-1.zip")
+    expect(snapshot!.media.communityExactKeys).not.toContain("community/other-page/archive-2.zip")
+    expect(snapshot!.media.communityPrefixes.some((prefix) => "community/other-page/archive-1.zip".startsWith(prefix))).toBe(false)
+    expect(snapshot!.media.communityPrefixes.some((prefix) => "community/other-page/archive-2.zip".startsWith(prefix))).toBe(false)
+
+    const result = await deleteAccountRows(db, snapshot!)
+    expect(result.deleted).toBe(true)
+
+    expect(sqlite.prepare("SELECT id FROM user WHERE id = 'leaving_user'").get()).toBeUndefined()
+    expect(sqlite.prepare("SELECT id, archive_attachment_id FROM community_page ORDER BY id").all()).toEqual([
+      { id: "other_page_1", archive_attachment_id: "other_page_att_1" },
+      { id: "other_page_2", archive_attachment_id: "other_page_att_2" },
+    ])
+    expect(sqlite.prepare("SELECT id, r2_key FROM community_attachment ORDER BY id").all()).toEqual([
+      { id: "other_page_att_1", r2_key: "community/other-page/archive-1.zip" },
+      { id: "other_page_att_2", r2_key: "community/other-page/archive-2.zip" },
+    ])
+    expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([])
   })
 })
