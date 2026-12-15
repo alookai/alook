@@ -10058,7 +10058,8 @@
       "application": "Web",
       "candidates": [
         "LazyBusinessSchemaUpdateOverlayContent",
-        "ServiceWorkerRegistration"
+        "ServiceWorkerRegistration",
+        "UpdateOverlayErrorBoundary"
       ],
       "kind": "nonvisual",
       "examples": [],

@@ -11,7 +11,7 @@ import {
   qualifyPersister,
   withEligiblePersister,
 } from "./persisted-account-store"
-import { cacheStore, cacheTransaction, IDB_RESTORE_TIMEOUT_MS, withIdbTimeout } from "./query-cache-store"
+import { cacheStore, cacheTransaction, IDB_RESTORE_TIMEOUT_MS, IDB_RETIRE_TIMEOUT_MS, withIdbTimeout } from "./query-cache-store"
 import { PERSIST_MAX_AGE_MS } from "./query-client"
 
 const MAX_PERSISTED_APPLICATION_ROWS = 400
@@ -112,7 +112,7 @@ function scrubApplicationDisplayClient(client: PersistedClient, userId: string |
 }
 
 export async function clearApplicationPersistedCache(userId: string | null): Promise<void> {
-  await cacheTransaction("readwrite", (store) => clearAccountRows(store, userId))
+  await cacheTransaction("readwrite", (store) => clearAccountRows(store, userId), { timeoutMs: IDB_RETIRE_TIMEOUT_MS })
   publishCacheInvalidation()
 }
 
@@ -255,7 +255,7 @@ export function createApplicationIdbPersister(
       const retired = await withEligiblePersister(key, userId, eligibility, "readwrite", false, async (store) => {
         await clearAccountRows(store, userId)
         return true
-      })
+      }, { timeoutMs: IDB_RETIRE_TIMEOUT_MS })
       if (retired) publishCacheInvalidation()
     },
   })

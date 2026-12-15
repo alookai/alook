@@ -277,6 +277,9 @@ it.each(["probe", "probe-no-port", "unrelated", "missing-source", "source-withou
     const navigates = scenario === "navigate" || scenario === "legacy-request" || scenario === "retry-marker"
     expect(reply).toHaveBeenCalledWith({ navigating: navigates })
     expect(pending).toHaveLength(1)
+    if (scenario !== "missing-source" && scenario !== "source-without-id" && scenario !== "wrong-version" && scenario !== "wrong-build" && scenario !== "missing-shell") {
+      expect(clients.matchAll).toHaveBeenCalledWith({ type: "window", includeUncontrolled: true })
+    }
     expect(client.navigate).toHaveBeenCalledTimes(navigates || scenario === "navigation-refused" || scenario === "navigation-rejected" ? 1 : 0)
     if (navigates) expect(client.navigate).toHaveBeenCalledWith(businessUpdateUrl("https://example.test/c/me", BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID))
   }

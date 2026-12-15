@@ -69,16 +69,16 @@ export function CompareHubView() {
           <Image
             src="/landing/posters/server.webp"
             alt="Alook shared team workspace showing humans and local AI agents collaborating in one channel"
-            width={1600}
-            height={1000}
-            className={`${styles.roomProofImg} ${styles.roomProofLight}`}
+            width={1120}
+            height={660}
+            className={styles.roomProofLight}
           />
           <Image
             src="/landing/posters/server-dark.webp"
             alt="Alook shared team workspace in dark mode showing humans and local AI agents collaborating in one channel"
-            width={1600}
-            height={1000}
-            className={`${styles.roomProofImg} ${styles.roomProofDark}`}
+            width={1120}
+            height={660}
+            className={styles.roomProofDark}
           />
           <figcaption className={styles.roomProofCaption}>
             One shared room for teammates, external clients, and local AI agents — no per-seat fees.

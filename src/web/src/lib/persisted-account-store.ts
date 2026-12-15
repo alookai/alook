@@ -18,7 +18,7 @@ import {
   isPersistedChannelFences,
   type PersistedChannelFence,
 } from "./persisted-account-identity"
-import { cacheTransaction } from "./query-cache-store"
+import { cacheTransaction, withIdbRejectTimeout } from "./query-cache-store"
 
 export const CACHE_INVALIDATION_STORAGE_KEY = "alook:qc:invalidation"
 export const cacheInvalidation = createNativeStore(0)
@@ -188,8 +188,13 @@ export async function withEligiblePersister<T>(
     current: Map<string, PersistedChannelFence>,
     expected: Map<string, PersistedChannelFence>,
   ) => Promise<T>,
+  options?: { timeoutMs?: number },
 ): Promise<T> {
-  const expected = await eligibility
+  const timeoutMs = options?.timeoutMs
+  const startedAt = timeoutMs !== undefined ? Date.now() : 0
+  const expected = timeoutMs !== undefined ? await withIdbRejectTimeout(eligibility, timeoutMs) : await eligibility
+  const remainingTimeoutMs = timeoutMs !== undefined ? Math.max(0, timeoutMs - Math.max(0, Date.now() - startedAt)) : undefined
+  if (remainingTimeoutMs === 0) throw new DOMException("IndexedDB transaction timed out", "TimeoutError")
   return cacheTransaction(mode, async (store) => {
     const current = await readEligibility(store, key, userId)
     if (
@@ -201,5 +206,5 @@ export async function withEligiblePersister<T>(
       return staleValue
     }
     return operation(store, current.channels, expected.channels)
-  })
+  }, remainingTimeoutMs !== undefined ? { timeoutMs: remainingTimeoutMs } : undefined)
 }

@@ -42,7 +42,7 @@ import {
   readEligibility,
   withEligiblePersister,
 } from "./persisted-account-store"
-import { cacheStore, cacheTransaction, IDB_RESTORE_TIMEOUT_MS, withIdbTimeout } from "./query-cache-store"
+import { cacheStore, cacheTransaction, IDB_RESTORE_TIMEOUT_MS, IDB_RETIRE_TIMEOUT_MS, withIdbTimeout } from "./query-cache-store"
 import { clearVideoPreviewChannels, invalidateVideoMemoryDimensionsCache, isVideoPreviewCacheKey, videoPreviewSizeBytes } from "./community/media/video-preview-cache"
 import {
   clearHtmlPreviewHeightChannels,
@@ -764,7 +764,7 @@ export function createIdbPersister(
     retireAccount: async () => {
       discardInitialSnapshot()
       invalidateQueuedPersist()
-      const retired = await withEligiblePersister(key, userId, eligibility, "readwrite", false, async (store) => { await clearAccountRows(store, userId); return true })
+      const retired = await withEligiblePersister(key, userId, eligibility, "readwrite", false, async (store) => { await clearAccountRows(store, userId); return true }, { timeoutMs: IDB_RETIRE_TIMEOUT_MS })
       if (retired) publishCacheInvalidation()
     },
   })
@@ -789,7 +789,7 @@ async function retireChannelRows(store: IDBObjectStore, key: string, userId: str
 export async function clearPersistedCache(userId: string | null): Promise<void> {
   invalidateVideoMemoryDimensionsCache()
   invalidateHtmlPreviewHeightMemoryCache()
-  await cacheTransaction("readwrite", (store) => clearAccountRows(store, userId))
+  await cacheTransaction("readwrite", (store) => clearAccountRows(store, userId), { timeoutMs: IDB_RETIRE_TIMEOUT_MS })
   publishCacheInvalidation()
 }
 

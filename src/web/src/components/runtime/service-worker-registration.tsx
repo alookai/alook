@@ -1,9 +1,9 @@
 "use client"
 
-import { Suspense, lazy, useCallback, useEffect, useRef } from "react"
+import { Component, Suspense, lazy, useCallback, useEffect, useRef, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
 import { useSelector } from "@tanstack/react-store"
-import { businessSchemaLifecycle, recoverBusinessSchemaUpdate, refreshServiceWorkerRegistration, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, retryBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
+import { businessSchemaLifecycle, recoverBusinessSchemaUpdate, refreshServiceWorkerRegistration, reloadBusinessSchemaUpdate, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, retryBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { DOCUMENT_UPDATE_AVAILABLE, WORKER_VERSION_PROBE, isBusinessDocumentPath, isCurrentBusinessDocument, probeBusinessIdentity, type BusinessDocumentIdentity } from "@/lib/service-worker/business-upgrade"
 import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
@@ -15,6 +15,23 @@ const LazyBusinessSchemaUpdateOverlayContent = lazy(() =>
     default: module.BusinessSchemaUpdateOverlayContent,
   })),
 )
+
+class UpdateOverlayErrorBoundary extends Component<
+  { fallback: ReactNode; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  componentDidCatch() {}
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children
+  }
+}
 
 export function ServiceWorkerRegistration() {
   const pathname = usePathname()
@@ -111,14 +128,28 @@ export function ServiceWorkerRegistration() {
     return () => { disposed = true; cleanup() }
   }, [])
   if (!overlayVisible) return null
+  const suspenseFallback = (
+    <>
+      {phase === "updating" && <p className="text-sm font-medium text-muted-foreground">Updating…</p>}
+      {phase === "failed" && <><p>Couldn&apos;t update this page.</p><button type="button" className="inline-flex h-8 items-center justify-center rounded-full border border-input bg-background px-3 text-sm font-medium" onClick={retryBusinessSchemaUpdate}>Retry</button></>}
+    </>
+  )
+  const errorFallback = (
+    <>
+      {phase === "updating" && (
+        <>
+          <p className="text-sm font-medium text-muted-foreground">Updating…</p>
+          <button type="button" className="inline-flex h-8 items-center justify-center rounded-full border border-input bg-background px-3 text-sm font-medium" onClick={reloadBusinessSchemaUpdate}>Reload now</button>
+        </>
+      )}
+      {phase === "failed" && <><p>Couldn&apos;t update this page.</p><button type="button" className="inline-flex h-8 items-center justify-center rounded-full border border-input bg-background px-3 text-sm font-medium" onClick={retryBusinessSchemaUpdate}>Retry</button></>}
+    </>
+  )
   return <div ref={overlayRef} className="fixed inset-0 z-100 flex flex-col items-center justify-center gap-4 bg-background p-8 text-foreground" data-testid={tid.businessSchemaUpdate} role={phase === "failed" ? "alert" : "status"} aria-busy={phase === "updating"}>
-    <Suspense fallback={
-      <>
-        {phase === "updating" && <p className="text-sm font-medium text-muted-foreground">Updating…</p>}
-        {phase === "failed" && <><p>Couldn&apos;t update this page.</p><button type="button" className="inline-flex h-8 items-center justify-center rounded-full border border-input bg-background px-3 text-sm font-medium" onClick={retryBusinessSchemaUpdate}>Retry</button></>}
-      </>
-    }>
-      <LazyBusinessSchemaUpdateOverlayContent phase={phase} ready={Boolean(update.ready)} onRetry={retryBusinessSchemaUpdate} />
-    </Suspense>
+    <UpdateOverlayErrorBoundary fallback={errorFallback}>
+      <Suspense fallback={suspenseFallback}>
+        <LazyBusinessSchemaUpdateOverlayContent phase={phase} ready={Boolean(update.ready)} onRetry={retryBusinessSchemaUpdate} onReload={reloadBusinessSchemaUpdate} />
+      </Suspense>
+    </UpdateOverlayErrorBoundary>
   </div>
 }

@@ -80,7 +80,8 @@ it("keeps a compatible build visible without the full-screen update layer but re
 it("renders the unified 192px BusinessSchemaUpdateOverlay in updating, >30s hint, ready, and failed states", async () => {
   vi.useFakeTimers()
   const onRetry = vi.fn()
-  const view = render(<BusinessSchemaUpdateOverlay phase="updating" onRetry={onRetry} />)
+  const onReload = vi.fn()
+  const view = render(<BusinessSchemaUpdateOverlay phase="updating" onRetry={onRetry} onReload={onReload} />)
   try {
     expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true")
     expect(screen.getByText("Updating…")).toBeVisible()
@@ -90,6 +91,7 @@ it("renders the unified 192px BusinessSchemaUpdateOverlay in updating, >30s hint
     expect(progressbar).toHaveAttribute("aria-valuemax", "100")
     expect(Number(progressbar.getAttribute("aria-valuenow"))).toBe(6)
     expect(screen.queryByText(/Still rolling out a new version/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000)
@@ -98,6 +100,7 @@ it("renders the unified 192px BusinessSchemaUpdateOverlay in updating, >30s hint
     expect(midValue).toBeGreaterThan(20)
     expect(midValue).toBeLessThan(40)
     expect(screen.queryByText(/Still rolling out a new version/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000)
@@ -106,12 +109,17 @@ it("renders the unified 192px BusinessSchemaUpdateOverlay in updating, >30s hint
     expect(over30Value).toBeGreaterThanOrEqual(45)
     expect(over30Value).toBeLessThan(90)
     expect(screen.getByText(/Still rolling out a new version/i)).toBeVisible()
+    const reloadButton = screen.getByRole("button", { name: "Reload now" })
+    expect(reloadButton).toBeVisible()
+    fireEvent.click(reloadButton)
+    expect(onReload).toHaveBeenCalledOnce()
 
-    view.rerender(<BusinessSchemaUpdateOverlay phase="updating" ready onRetry={onRetry} />)
+    view.rerender(<BusinessSchemaUpdateOverlay phase="updating" ready onRetry={onRetry} onReload={onReload} />)
     expect(screen.getByRole("progressbar", { name: "Update progress" })).toHaveAttribute("aria-valuenow", "100")
     expect(screen.queryByText(/Still rolling out a new version/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Reload now" })).not.toBeInTheDocument()
 
-    view.rerender(<BusinessSchemaUpdateOverlay phase="failed" onRetry={onRetry} />)
+    view.rerender(<BusinessSchemaUpdateOverlay phase="failed" onRetry={onRetry} onReload={onReload} />)
     expect(screen.getByRole("alert")).toBeVisible()
     expect(screen.queryByRole("status")).not.toBeInTheDocument()
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
@@ -137,6 +145,42 @@ it("passes lifecycle ready state into the lazy overlay so the progress bar fills
     await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1, ready: true })))
     await waitFor(() => expect(screen.getByRole("progressbar", { name: "Update progress" })).toHaveAttribute("aria-valuenow", "100"))
   } finally { view.unmount() }
+})
+
+it("degrades cleanly to inline reload and retry fallback when the lazy overlay chunk fails to load", async () => {
+  vi.stubEnv("NODE_ENV", "development")
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+  const replace = vi.fn()
+  const base = window
+  vi.stubGlobal("window", new Proxy(base, { get(target, key) {
+    return key === "location" ? { href: "https://alook.test/c/me", replace } : Reflect.get(target, key, target)
+  } }))
+  vi.stubGlobal("navigator", {})
+  vi.resetModules()
+  vi.doMock("./business-schema-update-overlay", () => {
+    throw new Error("ChunkLoadError: Loading chunk failed (404)")
+  })
+  try {
+    const [{ ServiceWorkerRegistration: IsolatedRegistration }, { businessSchemaLifecycle: isolatedLifecycle }] = await Promise.all([
+      import("./service-worker-registration"),
+      import("@/lib/business-schema-lifecycle"),
+    ])
+    const view = render(<IsolatedRegistration />)
+    try {
+      await act(async () => isolatedLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })))
+      await waitFor(() => expect(screen.getByRole("button", { name: "Reload now" })).toBeVisible())
+      expect(screen.getByText("Updating…")).toBeVisible()
+      fireEvent.click(screen.getByRole("button", { name: "Reload now" }))
+      await waitFor(() => expect(replace).toHaveBeenCalledOnce())
+
+      await act(async () => isolatedLifecycle.setState(() => ({ phase: "failed", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })))
+      expect(screen.getByRole("button", { name: "Retry" })).toBeVisible()
+    } finally { view.unmount() }
+  } finally {
+    vi.doUnmock("./business-schema-update-overlay")
+    vi.resetModules()
+    errorSpy.mockRestore()
+  }
 })
 
 it("pauses overlay progress while hidden and resets cleanly on failed -> updating retry", async () => {

@@ -9,6 +9,7 @@ const meta = {
   tags: ["ai-generated"],
   args: {
     onRetry: fn(),
+    onReload: fn(),
   },
   parameters: {
     layout: "fullscreen",
