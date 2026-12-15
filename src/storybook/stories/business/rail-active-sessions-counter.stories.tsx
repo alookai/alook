@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { expect, fn } from "storybook/test"
+import { expect, fn, waitFor } from "storybook/test"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { readHandlers } from "../../preview/read-handlers"
 import { CommunityShellLayout } from "@/components/community/shell/community-shell-layout"
@@ -18,7 +18,38 @@ import {
   resolveActiveSessionsHeatTier,
   type ActiveSessionsSnapshot,
 } from "@/lib/community/rail/active-sessions-model"
+import { tid } from "@/lib/community/testids"
 import type { Breakpoint } from "@/hooks/use-mobile"
+
+async function assertPopoverBotTasksAlignment() {
+  const folder = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>(
+      `[data-testid="${tid.serverRailActiveSessionsBotTasksFolder("bot-alli")}"]`,
+    )
+    if (!el) throw new Error("Waiting for bot-alli tasks folder inside Active Sessions popover")
+    return el
+  })
+  const group = document.querySelector<HTMLElement>(
+    `[data-testid="${tid.serverRailActiveSessionsBotGroup("bot-alli")}"]`,
+  )
+  const avatar = group?.querySelector<HTMLElement>('[data-slot="active-sessions-bot-avatar"] [data-slot="avatar"]')
+  const name = group?.querySelector<HTMLElement>('[data-slot="active-sessions-bot-row"] .truncate')
+  const spinner = folder.querySelector<HTMLElement>('[data-slot="dm-bot-task-spinner"]')
+  const purpose = folder.querySelector<HTMLElement>('[data-slot="dm-bot-tasks-purpose"]')
+  await expect(avatar).not.toBeNull()
+  await expect(name).not.toBeNull()
+  await expect(spinner).not.toBeNull()
+  await expect(purpose).not.toBeNull()
+  await expect(parseFloat(getComputedStyle(folder).borderLeftWidth)).toBe(0)
+  const avatarRect = avatar!.getBoundingClientRect()
+  const spinnerRect = spinner!.getBoundingClientRect()
+  await expect(
+    Math.abs((spinnerRect.left + spinnerRect.width / 2) - (avatarRect.left + avatarRect.width / 2)),
+  ).toBeLessThanOrEqual(0.5)
+  await expect(
+    Math.abs(purpose!.getBoundingClientRect().left - name!.getBoundingClientRect().left),
+  ).toBeLessThanOrEqual(0.5)
+}
 
 const STORY_NOW_MS = Date.parse("2026-12-15T12:58:00.000Z")
 const minsAgo = (mins: number) => new Date(STORY_NOW_MS - mins * 60_000).toISOString()
@@ -374,6 +405,7 @@ export const DesktopDarkPopover: Story = {
   play: async ({ canvasElement }) => {
     const darkScope = canvasElement.querySelector('[data-tn-mode="dark"]')
     await expect(darkScope).not.toBeNull()
+    await assertPopoverBotTasksAlignment()
   },
 }
 
@@ -401,5 +433,6 @@ export const MobileDarkPopover: Story = {
   play: async ({ canvasElement }) => {
     const darkScope = canvasElement.querySelector('[data-tn-mode="dark"]')
     await expect(darkScope).not.toBeNull()
+    await assertPopoverBotTasksAlignment()
   },
 }

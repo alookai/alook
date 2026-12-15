@@ -589,6 +589,33 @@ export const AllLiveSurfacesShowcase: Story = {
     for (const label of checkedLabels) {
       await expect(label.scrollHeight).toBeLessThanOrEqual(label.clientHeight)
     }
+
+    // Assert 0px horizontal alignment of bot task indicator center to bot avatar center,
+    // task purpose & Show more left edges to bot name left edge, and zero vertical tree line.
+    const expandedFolder = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmBotTasksFolder("bot_evan")}"]`)
+    const botAvatar = workingOwnerRow!.querySelector<HTMLElement>('[data-slot="avatar"]')
+    const botName = workingOwnerRow!.querySelector<HTMLElement>("span.truncate")
+    const spinner = expandedFolder?.querySelector<HTMLElement>('[data-slot="dm-bot-task-spinner"]')
+    const idleDot = expandedFolder?.querySelector<HTMLElement>('[data-slot="dm-bot-task-idle-dot"]')
+    const purpose = expandedFolder?.querySelector<HTMLElement>('[data-slot="dm-bot-tasks-purpose"]')
+    const showMoreBtn = expandedFolder?.querySelector<HTMLElement>('[data-slot="dm-bot-tasks-show-more"]')
+    await expect(expandedFolder).not.toBeNull()
+    await expect(botAvatar).not.toBeNull()
+    await expect(botName).not.toBeNull()
+    await expect(spinner).not.toBeNull()
+    await expect(idleDot).not.toBeNull()
+    await expect(purpose).not.toBeNull()
+    await expect(showMoreBtn).not.toBeNull()
+    await expect(parseFloat(getComputedStyle(expandedFolder!).borderLeftWidth)).toBe(0)
+    const avatarRect = botAvatar!.getBoundingClientRect()
+    const avatarCenterX = avatarRect.left + avatarRect.width / 2
+    const spinnerRect = spinner!.getBoundingClientRect()
+    const idleDotRect = idleDot!.getBoundingClientRect()
+    const botNameLeftX = botName!.getBoundingClientRect().left
+    await expect(Math.abs(spinnerRect.left + spinnerRect.width / 2 - avatarCenterX)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(idleDotRect.left + idleDotRect.width / 2 - avatarCenterX)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(purpose!.getBoundingClientRect().left - botNameLeftX)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(showMoreBtn!.getBoundingClientRect().left - botNameLeftX)).toBeLessThanOrEqual(0.5)
   },
 }
 
