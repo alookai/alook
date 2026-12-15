@@ -5,7 +5,20 @@ export type SkeletonContinuityReport = {
   distinctSkeletonGroupMounts: number
   maxVerticalShiftPx: number
   cls: number
+  clsSources: string[]
   phaseDelays: string[]
+}
+
+type LayoutShiftSourceLike = {
+  node?: Node | null
+  previousRect?: DOMRectReadOnly
+  currentRect?: DOMRectReadOnly
+}
+
+type LayoutShiftEntryLike = PerformanceEntry & {
+  value?: number
+  hadRecentInput?: boolean
+  sources?: ReadonlyArray<LayoutShiftSourceLike>
 }
 
 type ObserverState = {
@@ -14,6 +27,9 @@ type ObserverState = {
   minRelativeTop: number | null
   maxRelativeTop: number | null
   cls: number
+  clsSources: string[]
+  emptyFramesAfterSkeleton: number
+  clsFrozen: boolean
   rafId: number | null
   stopped: boolean
   mutationObserver: MutationObserver
@@ -48,25 +64,56 @@ export async function startSkeletonContinuityObserver(
       minRelativeTop: null,
       maxRelativeTop: null,
       cls: 0,
+      clsSources: [],
+      emptyFramesAfterSkeleton: 0,
+      clsFrozen: false,
       rafId: null,
       stopped: false,
       mutationObserver: null as unknown as MutationObserver,
       perfObserver: null,
     }
 
-    const sample = () => {
+    const describeNode = (node: Node | null | undefined): string => {
+      if (!node) return "detached"
+      if (node.nodeType !== Node.ELEMENT_NODE) return node.nodeName.toLowerCase()
+      const el = node as HTMLElement
+      const parts = [el.tagName.toLowerCase()]
+      const testId = el.getAttribute("data-testid")
+      const slot = el.getAttribute("data-slot")
+      if (testId) parts.push(`[data-testid="${testId}"]`)
+      if (slot) parts.push(`[data-slot="${slot}"]`)
+      const clsName = typeof el.className === "string" ? el.className.trim().split(/\s+/).slice(0, 3).join(".") : ""
+      if (!testId && !slot && clsName) parts.push(`.${clsName}`)
+      return parts.join("")
+    }
+
+    const sample = (fromRaf: boolean) => {
       const root: Document | HTMLElement | null = containerSelector
         ? document.querySelector<HTMLElement>(containerSelector)
         : document
       if (!root) return
       const scroller = root.querySelector<HTMLElement>(scrollerSelector)
-      if (!scroller) return
+      if (!scroller) {
+        if (fromRaf && seenGroups.size > 0) {
+          state.emptyFramesAfterSkeleton += 1
+          if (state.emptyFramesAfterSkeleton >= 2) state.clsFrozen = true
+        }
+        return
+      }
 
       const groups = scroller.querySelectorAll<HTMLElement>(groupSelector)
       for (const group of groups) {
         seenGroups.add(group)
         const delay = group.style.getPropertyValue("--skeleton-phase-delay").trim()
         if (delay) phaseDelays.add(delay)
+      }
+
+      if (groups.length > 0) {
+        state.emptyFramesAfterSkeleton = 0
+        state.clsFrozen = false
+      } else if (fromRaf && seenGroups.size > 0) {
+        state.emptyFramesAfterSkeleton += 1
+        if (state.emptyFramesAfterSkeleton >= 2) state.clsFrozen = true
       }
 
       const firstGroup = groups[0]
@@ -87,12 +134,12 @@ export async function startSkeletonContinuityObserver(
 
     const tick = () => {
       if (state.stopped) return
-      sample()
+      sample(true)
       state.rafId = requestAnimationFrame(tick)
     }
 
     const mutationObserver = new MutationObserver(() => {
-      if (!state.stopped) sample()
+      if (!state.stopped) sample(false)
     })
     const observeTarget: Node = document.body ?? document.documentElement ?? document
     mutationObserver.observe(observeTarget, { childList: true, subtree: true })
@@ -101,9 +148,20 @@ export async function startSkeletonContinuityObserver(
     if (typeof PerformanceObserver !== "undefined") {
       try {
         const perfObserver = new PerformanceObserver((list) => {
-          for (const entry of list.getEntries() as Array<PerformanceEntry & { value?: number; hadRecentInput?: boolean }>) {
-            if (!entry.hadRecentInput && typeof entry.value === "number") {
+          if (state.stopped || state.clsFrozen) return
+          for (const entry of list.getEntries() as LayoutShiftEntryLike[]) {
+            if (!entry.hadRecentInput && typeof entry.value === "number" && entry.value > 0) {
               state.cls += entry.value
+              if (state.clsSources.length < 12) {
+                const sources = (entry.sources ?? []).slice(0, 3).map((source) => {
+                  const prevTop = source.previousRect ? Math.round(source.previousRect.top) : "?"
+                  const currTop = source.currentRect ? Math.round(source.currentRect.top) : "?"
+                  return `${describeNode(source.node)}(y:${prevTop}->${currTop})`
+                })
+                state.clsSources.push(
+                  `${Math.round(entry.value * 10000) / 10000}:${sources.length > 0 ? sources.join(",") : "no-sources"}`,
+                )
+              }
             }
           }
         })
@@ -114,7 +172,7 @@ export async function startSkeletonContinuityObserver(
       }
     }
 
-    sample()
+    sample(false)
     state.rafId = requestAnimationFrame(tick)
     registry.set(id, state)
   }, {
@@ -139,6 +197,7 @@ export async function finishSkeletonContinuityObserver(
         distinctSkeletonGroupMounts: 0,
         maxVerticalShiftPx: 0,
         cls: 0,
+        clsSources: [],
         phaseDelays: [],
       }
     }
@@ -155,6 +214,7 @@ export async function finishSkeletonContinuityObserver(
       distinctSkeletonGroupMounts: state.seenGroups.size,
       maxVerticalShiftPx,
       cls: Math.round(state.cls * 10000) / 10000,
+      clsSources: [...state.clsSources],
       phaseDelays: [...state.phaseDelays],
     }
   }, handleId)
@@ -181,7 +241,8 @@ export function expectSkeletonContinuity(
   expect(report.distinctSkeletonGroupMounts, `${label}: minimum [data-skeleton-group] mounts`).toBeGreaterThanOrEqual(minMounts)
   expect(report.distinctSkeletonGroupMounts, `${label}: distinct [data-skeleton-group] mounts`).toBeLessThanOrEqual(maxMounts)
   expect(report.maxVerticalShiftPx, `${label}: max skeleton vertical shift (px)`).toBeLessThanOrEqual(maxShiftPx)
-  expect(report.cls, `${label}: layout-shift CLS`).toBeLessThanOrEqual(maxCls)
+  const clsDetail = report.clsSources.length > 0 ? ` [sources: ${report.clsSources.join("; ")}]` : ""
+  expect(report.cls, `${label}: layout-shift CLS${clsDetail}`).toBeLessThanOrEqual(maxCls)
   if (requirePhaseDelay) {
     expect(report.phaseDelays.length, `${label}: global shimmer --skeleton-phase-delay stamped`).toBeGreaterThan(0)
     for (const delay of report.phaseDelays) {

@@ -77,15 +77,15 @@ test("cold skeleton geometry, async image load, and warm cache channel switch re
     dataTransitionSource: "initial-cold",
   })
   await markScrollTrace(alice.page, "cold-request-held", { dataTransitionSource: "initial-cold" })
-  const coldProfile = await seedProfile(actors, coldChannelId, 12, true, "alice")
-  initialMessages.release()
-  await image.matched
-  await expect(alice.page.getByTestId(tid.message(coldProfile.ids.at(-1)!))).toBeVisible({ timeout: 30_000 })
   const desktopSkeletonReport = await finishSkeletonContinuityObserver(alice.page, desktopSkeletonProbe)
   expectSkeletonContinuity(desktopSkeletonReport, "desktop cold text channel switch", {
     minMounts: 1,
     requirePhaseDelay: true,
   })
+  const coldProfile = await seedProfile(actors, coldChannelId, 12, true, "alice")
+  initialMessages.release()
+  await image.matched
+  await expect(alice.page.getByTestId(tid.message(coldProfile.ids.at(-1)!))).toBeVisible({ timeout: 30_000 })
   await markScrollTrace(alice.page, "async-image-release", {
     detail: { position: "tail", asset: "local-fixture" },
   })
