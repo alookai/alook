@@ -5,7 +5,6 @@ import { drizzle } from "drizzle-orm/better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import * as coreSchema from "../../schema"
 import * as communitySchema from "../../community-schema"
-import * as memeSchema from "../../meme-schema"
 import * as pageSchema from "../../page-schema"
 import * as reliabilitySchema from "../../reliability-schema"
 import type { Database } from "../.."
@@ -29,7 +28,7 @@ import {
   reschedulePendingMediaCleanupKey,
 } from "./reliability"
 
-const schema = { ...coreSchema, ...communitySchema, ...memeSchema, ...pageSchema, ...reliabilitySchema }
+const schema = { ...coreSchema, ...communitySchema, ...pageSchema, ...reliabilitySchema }
 const migrationsDir = resolve(import.meta.dirname, "../../../../../web/migrations")
 
 function createMigratedSqlite(): Sqlite.Database {

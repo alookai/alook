@@ -32,11 +32,10 @@ vi.mock("@/components/icons/lucide", () => ({
 vi.mock("@/components/ui/skeleton", () => ({
   Skeleton: (props: Record<string, unknown>) => createElement("div", { ...props, "data-skeleton": "" }),
 }))
-vi.mock("./memes-popover-lazy", () => ({
-  LazyMemesPopoverContent: (props: { onClose?: () => void }) =>
+vi.mock("./memes-popover-content", () => ({
+  MemesPopoverContent: (props: { onClose?: () => void }) =>
     createElement("div", { "data-memes-popover": "" },
       createElement("button", { type: "button", onClick: props.onClose }, "Close memes")),
-  preloadMemesPopover: vi.fn(() => Promise.resolve()),
 }))
 vi.mock("./composer-suggestion-popups", () => ({
   CommunityMentionList: (props: Record<string, unknown>) => {
@@ -656,8 +655,9 @@ describe("ComposerView", () => {
 
     renderer.rerender(createElement(
       ComposerView,
-      baseProps({ showSend: true, sendDisabled: false, onSend }),
+      baseProps({ showSend: true, sendDisabled: false, memesTriggerVisible: true, onSelectMeme: vi.fn(), onSend }),
     ))
+    expect(renderer.container.querySelector(`[data-testid="${tid.composerMemesTrigger}"]`)).not.toBeNull()
     const activeSend = renderer.container.querySelector<HTMLButtonElement>(
       `[data-testid="${tid.composerSend}"]`,
     )!

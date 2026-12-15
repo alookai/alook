@@ -41,8 +41,7 @@ import {
   serializeComposerDocument,
   serializeComposerTextWithoutQuotes,
 } from "./composer-schema"
-import { createOptimisticMemePreviewUrl } from "@/lib/community/memes/meme-cache"
-import { memeFileName, type CommunityMemeResource } from "@/lib/community/memes/types"
+import type { CommunityMemeResource } from "@alook/shared"
 import type { SendAttachment } from "@/lib/community/models/message"
 import type { ComposerHandle, ComposerProps } from "./composer-types"
 import { mentionNodesForCaretInsertion, textNodeForCaretInsertion } from "./caret-text-insertion"
@@ -667,52 +666,31 @@ export function useComposerController(
   useComposerReplyMention({ editor, channelType, isForumThreadBody, replyingTo, members, suppressSuggestions })
 
   const selectMeme = useCallback((meme: CommunityMemeResource) => {
-    if (sendInFlightRef.current) return
-    const current = protocol.get()
-    if (!current.active) return
-    const { generation, scopeVersion } = current
+    if (sendInFlightRef.current || !protocol.get().active) return
+    const stickerAttachment: SendAttachment = {
+      file: new File([], `sticker.${meme.contentType.split("/")[1]?.replace("jpeg", "jpg") || "webp"}`, { type: meme.contentType }),
+      previewObjectUrl: meme.url,
+      width: meme.width ?? undefined,
+      height: meme.height ?? undefined,
+      existingAttachmentId: meme.attachmentId,
+      displayMode: "sticker",
+    }
+    const { sendContract: contract, onAcceptSend: acceptSend, onDeferredSubmit: deferredSubmit } = latestRef.current
+    if (contract === "accepted") {
+      if (acceptSend?.("", [stickerAttachment])) clearTypingTimer()
+      return
+    }
     sendInFlightRef.current = true
     sendInFlightAtom.set(true)
-    void (async () => {
-      try {
-        const previewObjectUrl = await createOptimisticMemePreviewUrl(meme.url)
-        const live = protocol.get()
-        if (!live.active || live.generation !== generation || live.scopeVersion !== scopeVersion) {
-          if (previewObjectUrl.startsWith("blob:")) URL.revokeObjectURL(previewObjectUrl)
-          return
-        }
-        const stickerAttachment: SendAttachment = {
-          file: new File([], memeFileName(meme), { type: meme.contentType }),
-          previewObjectUrl,
-          width: meme.width ?? undefined,
-          height: meme.height ?? undefined,
-          existingAttachmentId: meme.attachmentId,
-          displayMode: "sticker",
-        }
-        const { sendContract: contract, onAcceptSend: acceptSend, onDeferredSubmit: deferredSubmit } = latestRef.current
-        if (contract === "accepted") {
-          const acceptedResult = acceptSend?.("", [stickerAttachment])
-          if (acceptedResult) clearTypingTimer()
-          else if (previewObjectUrl.startsWith("blob:")) URL.revokeObjectURL(previewObjectUrl)
-        } else {
-          await deferredSubmit?.("", [stickerAttachment])
-        }
-      } catch {
-        // Keep composer ready on unexpected send failure.
-      } finally {
+    void Promise.resolve(deferredSubmit?.("", [stickerAttachment]))
+      .catch(() => undefined)
+      .finally(() => {
         sendInFlightRef.current = false
         sendInFlightAtom.set(false)
-      }
-    })()
+      })
   }, [clearTypingTimer, protocol, sendInFlightAtom])
 
-  const memesTriggerVisible =
-    enableMemes &&
-    !isForumThreadBody &&
-    !hideAttach &&
-    !docState.sendable &&
-    pendingFiles.length === 0 &&
-    !sendInFlight
+  const memesTriggerVisible = enableMemes && !isForumThreadBody && !hideAttach
 
   return {
     ...attachmentInputHandlers,

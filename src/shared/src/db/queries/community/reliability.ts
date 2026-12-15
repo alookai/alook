@@ -1,7 +1,6 @@
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, notExists, or, sql } from "drizzle-orm"
 import type { Database } from "../.."
-import { communityAttachment, communityMessageAttachment } from "../../community-schema"
-import { communityUserMeme } from "../../meme-schema"
+import { communityAttachment, communityMessageAttachment, communityUserMeme } from "../../community-schema"
 import { communityPage } from "../../page-schema"
 import {
   apiIdempotencyKey,
@@ -272,6 +271,29 @@ export async function findBoundAttachmentIds(
   return bound
 }
 
+export function unreferencedAttachmentPredicate(db: Database) {
+  return and(
+    notExists(
+      db
+        .select({ one: sql<number>`1` })
+        .from(communityMessageAttachment)
+        .where(eq(communityMessageAttachment.attachmentId, communityAttachment.id)),
+    ),
+    notExists(
+      db
+        .select({ one: sql<number>`1` })
+        .from(communityPage)
+        .where(eq(communityPage.archiveAttachmentId, communityAttachment.id)),
+    ),
+    notExists(
+      db
+        .select({ one: sql<number>`1` })
+        .from(communityUserMeme)
+        .where(eq(communityUserMeme.attachmentId, communityAttachment.id)),
+    ),
+  )!
+}
+
 export async function deleteUnboundOrphanAttachment(
   db: Database,
   attachmentId: string,
@@ -283,24 +305,7 @@ export async function deleteUnboundOrphanAttachment(
       and(
         eq(communityAttachment.id, attachmentId),
         lt(communityAttachment.createdAt, cutoffIso),
-        notExists(
-          db
-            .select({ one: sql<number>`1` })
-            .from(communityMessageAttachment)
-            .where(eq(communityMessageAttachment.attachmentId, communityAttachment.id)),
-        ),
-        notExists(
-          db
-            .select({ one: sql<number>`1` })
-            .from(communityPage)
-            .where(eq(communityPage.archiveAttachmentId, communityAttachment.id)),
-        ),
-        notExists(
-          db
-            .select({ one: sql<number>`1` })
-            .from(communityUserMeme)
-            .where(eq(communityUserMeme.attachmentId, communityAttachment.id)),
-        ),
+        unreferencedAttachmentPredicate(db),
       ),
     )
     .returning({

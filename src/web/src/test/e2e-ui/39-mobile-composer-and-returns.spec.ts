@@ -210,7 +210,8 @@ test.describe("mobile composer send", () => {
     await expect(editable).toHaveAttribute("enterkeyhint", "send")
     await expect(memesTrigger).toBeVisible()
     await expect(memesTrigger).toBeEnabled()
-    await expect(send).toHaveCount(0)
+    await expect(send).toBeVisible()
+    await expect(send).toBeDisabled()
     await expect(page.getByTestId(tid.composerInput).locator("..").getByRole("button", { name: "Emoji picker" })).toHaveCount(0)
 
     await editable.evaluate((element) => {
@@ -220,10 +221,12 @@ test.describe("mobile composer send", () => {
     await expect(editable).toHaveAttribute("data-e2e-editor-identity", "stable")
     await expect(editable).toHaveAttribute("enterkeyhint", "send")
     await expect(memesTrigger).toBeVisible()
+    await expect(send).toBeVisible()
     await page.setViewportSize({ width: 390, height: 844 })
     await expect(editable).toHaveAttribute("data-e2e-editor-identity", "stable")
     await expect(editable).toHaveAttribute("enterkeyhint", "send")
     await expect(memesTrigger).toBeVisible()
+    await expect(send).toBeVisible()
 
     const firstLine = `narrow PC first ${Date.now()}`
     const secondLine = "narrow PC second"
@@ -299,8 +302,11 @@ test.describe("mobile composer send", () => {
     await expect(editable).toHaveAttribute("enterkeyhint", "enter")
     await expect(memesTrigger).toBeVisible()
     await expect(memesTrigger).toBeEnabled()
-    await expect(send).toHaveCount(0)
-    await expect.poll(() => memesTrigger.evaluate((button) => {
+    await expect(send).toBeVisible()
+    await expect(send).toBeDisabled()
+    await expect(send).toHaveCSS("width", "44px")
+    await expect(send).toHaveCSS("height", "44px")
+    await expect.poll(() => send.evaluate((button) => {
       const size = button.getBoundingClientRect()
       return Number.parseFloat(getComputedStyle(button).borderRadius) >= size.width / 2
     })).toBe(true)
@@ -308,6 +314,9 @@ test.describe("mobile composer send", () => {
     await expect(composer).toHaveCSS("border-radius", "24px")
     await expect(composer.getByRole("button", { name: "Emoji picker" })).toHaveCount(0)
     const singleLineHeight = await composer.evaluate((element) => element.getBoundingClientRect().height)
+    await expect(send).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+    await expect(send.locator('[data-slot="composer-send-fill"]')).toHaveCSS("opacity", "0")
+    await expect(send.locator("svg")).toHaveAttribute("viewBox", "0 0 24 24")
 
     if (testInfo) {
       await testInfo.attach("390-touch-send-disabled.png", {
@@ -324,10 +333,12 @@ test.describe("mobile composer send", () => {
       await expect(editable).toHaveAttribute("data-e2e-editor-identity", "stable")
       await expect(editable).toHaveAttribute("enterkeyhint", "enter")
       await expect(memesTrigger).toBeVisible()
+      await expect(send).toBeVisible()
       await page.setViewportSize({ width: 390, height: 844 })
       await expect(editable).toHaveAttribute("data-e2e-editor-identity", "stable")
       await expect(editable).toHaveAttribute("enterkeyhint", "enter")
       await expect(memesTrigger).toBeVisible()
+      await expect(send).toBeVisible()
     }
 
     if (parentRoot) {
@@ -345,9 +356,10 @@ test.describe("mobile composer send", () => {
       buffer: Buffer.from("pending attachment eligibility"),
     })
     await expect(root.getByRole("button", { name: "Remove file" })).toBeVisible()
+    await expect(memesTrigger).toBeVisible()
     await expect(send).toBeEnabled()
     await root.getByRole("button", { name: "Remove file" }).click()
-    await expect(send).toHaveCount(0)
+    await expect(send).toBeDisabled()
     await expect(memesTrigger).toBeVisible()
 
     const firstLine = `${label} first ${Date.now()}`
@@ -400,7 +412,7 @@ test.describe("mobile composer send", () => {
     await expect(page.getByTestId(tid.message(payload.message.id))).toContainText(firstLine)
     await expect(page.getByTestId(tid.message(payload.message.id))).toContainText(secondLine)
     await expect(editable).toHaveText("")
-    await expect(send).toHaveCount(0)
+    await expect(send).toBeDisabled()
     await expect(memesTrigger).toBeVisible()
     expect(messagePosts).toBe(1)
     await expect.poll(() => hasMessageFrame(frames, channelId, payload.message.id)).toBe(true)

@@ -1,5 +1,6 @@
 import {
   ATTACHMENT_DISPLAY_MODE_STICKER,
+  COMMUNITY_MEME_ATTACHMENT_TARGET_ID,
   canonicalCommunityUserImage,
   CommunityResourceProfileSchema,
   parsePiiAttachmentFiltersJson,
@@ -189,18 +190,18 @@ export function groupAttachments(
   for (const a of attachments) {
     if (!a.messageId) continue
     const parsedPiiFilters = parsePiiAttachmentFiltersJson(a.piiFilters)
+    const isSticker = a.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
+    const urlTarget = isSticker ? COMMUNITY_MEME_ATTACHMENT_TARGET_ID : a.targetId
     const entry: CommunityMessageAttachment = {
       id: a.id,
       name: a.filename,
-      url: attachmentUrl(a.targetId, a.id),
-      thumbnailUrl: a.thumbnailR2Key ? attachmentThumbnailUrl(a.targetId, a.id) : null,
+      url: attachmentUrl(urlTarget, a.id),
+      thumbnailUrl: a.thumbnailR2Key ? attachmentThumbnailUrl(urlTarget, a.id) : null,
       contentType: a.contentType,
       sizeBytes: a.size,
       width: a.width ?? null,
       height: a.height ?? null,
-      ...(a.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
-        ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER }
-        : {}),
+      ...(isSticker ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER } : {}),
       ...(parsedPiiFilters
         ? {
             piiFiltered: true as const,

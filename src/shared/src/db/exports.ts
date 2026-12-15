@@ -11,6 +11,8 @@ export {
   communityServerFolderItem,
   communityBotActivityEvent,
   communityPushDevice,
+  communityUserMeme,
+  type CommunityUserMemeRow,
 } from "./community-schema";
 export {
   workProject,
@@ -18,7 +20,3 @@ export {
   type WorkProjectRow,
   type WorkThreadMetaRow,
 } from "./work-threads-schema";
-export {
-  communityUserMeme,
-  type CommunityUserMemeRow,
-} from "./meme-schema";

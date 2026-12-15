@@ -26,39 +26,46 @@ export function AttachmentContextMenu({
   onSaveToMemes,
   savedToMemes,
   savingToMemes,
+  allowTouchMenu = false,
   disabled,
 }: {
   attachmentName: string
   trigger: ReactElement
   onOpen?: () => void
-  onDownload: () => void
+  onDownload?: () => void
   downloading?: boolean
   onSaveToMemes?: () => void
   savedToMemes?: boolean
   savingToMemes?: boolean
+  allowTouchMenu?: boolean
   disabled?: boolean
 }) {
   const [touchInput, setTouchInput] = useState(false)
-  const menuDisabled = disabled || touchInput
+  if (!onDownload && !onSaveToMemes) return trigger
+  const menuDisabled = disabled || (!allowTouchMenu && touchInput)
 
   return (
     <ContextMenu disabled={menuDisabled}>
       <ContextMenuTrigger
         render={trigger}
         data-attachment-context-menu={menuDisabled ? undefined : "true"}
-        className="select-text"
-        style={{ WebkitTouchCallout: "default" }}
+        className={allowTouchMenu ? "select-none" : "select-text"}
+        style={{ WebkitTouchCallout: allowTouchMenu ? "none" : "default" }}
         onPointerDownCapture={(event) => {
           if (event.pointerType) setTouchInput(event.pointerType !== "mouse")
         }}
         onTouchStart={(event) => {
           setTouchInput(true)
-          event.preventBaseUIHandler()
+          if (!allowTouchMenu) event.preventBaseUIHandler()
         }}
         onContextMenu={(event) => {
           const input = event.nativeEvent
           const touch = "pointerType" in input && (input.pointerType === "touch" || input.pointerType === "pen")
-          if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target) || touch || !isSecondaryContextPointer(input)) {
+          if (
+            !(event.target instanceof Node)
+            || !event.currentTarget.contains(event.target)
+            || (!allowTouchMenu && (touch || !isSecondaryContextPointer(input)))
+          ) {
             event.preventBaseUIHandler()
           }
         }}
@@ -74,14 +81,18 @@ export function AttachmentContextMenu({
         }}
       />
       {!menuDisabled && <ContextMenuContent aria-label={`Attachment actions for ${attachmentName}`}>
-        <ContextMenuItem disabled={!onOpen} onClick={onOpen}>
-          <FolderOpen aria-hidden className="size-4" />
-          Open
-        </ContextMenuItem>
-        <ContextMenuItem disabled={downloading} onClick={onDownload}>
-          <Download aria-hidden className="size-4" />
-          Download
-        </ContextMenuItem>
+        {onDownload && (
+          <>
+            <ContextMenuItem disabled={!onOpen} onClick={onOpen}>
+              <FolderOpen aria-hidden className="size-4" />
+              Open
+            </ContextMenuItem>
+            <ContextMenuItem disabled={downloading} onClick={onDownload}>
+              <Download aria-hidden className="size-4" />
+              Download
+            </ContextMenuItem>
+          </>
+        )}
         {onSaveToMemes && (
           <ContextMenuItem disabled={savingToMemes || savedToMemes} onClick={onSaveToMemes}>
             {savedToMemes ? <Check aria-hidden className="size-4" /> : <Heart aria-hidden className="size-4" />}

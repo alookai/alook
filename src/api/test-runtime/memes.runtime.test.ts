@@ -202,7 +202,7 @@ describe("alook-api memes & stickers workerd runtime", () => {
       new Request("https://alook.ai/api/community/memes", {
         method: "POST",
         headers: collector.headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ sourceAttachmentId: srcAtt.id, tag: "  retro bot  " }),
+        body: JSON.stringify({ sourceAttachmentId: srcAtt.id }),
       }),
     )
     expect(collectRes.status).toBe(201)
@@ -211,7 +211,6 @@ describe("alook-api memes & stickers workerd runtime", () => {
       meme: {
         id: string
         attachmentId: string
-        tag: string
         contentType: string
         size: number
         width: number
@@ -226,7 +225,6 @@ describe("alook-api memes & stickers workerd runtime", () => {
     }
     expect(collected.deduped).toBe(false)
     expect(collected.meme.attachmentId).not.toBe(srcAtt.id)
-    expect(collected.meme.tag).toBe("retro bot")
     expect(collected.meme.contentType).toBe("image/webp")
     expect(collected.meme.width).toBe(160)
     expect(collected.meme.height).toBe(120)
@@ -235,7 +233,7 @@ describe("alook-api memes & stickers workerd runtime", () => {
       `/api/community/channels/memes/attachments/${collected.meme.attachmentId}/thumbnail`,
     )
 
-    // Verify copied R2 keys are owned by collector (zero coupling to sender's keys)
+    // Verify collector owns an independent community_attachment row pointing at content-addressed R2 keys
     const copiedAttRow = await runtimeEnv.DB.prepare(
       "SELECT uploader_id, r2_key, thumbnail_r2_key, display_mode FROM community_attachment WHERE id = ?",
     )
@@ -248,10 +246,8 @@ describe("alook-api memes & stickers workerd runtime", () => {
       }>()
     expect(copiedAttRow?.uploader_id).toBe(collector.user.id)
     expect(copiedAttRow?.display_mode).toBe("sticker")
-    expect(copiedAttRow?.r2_key).toMatch(new RegExp(`^memes/${collector.user.id}/`))
-    expect(copiedAttRow?.thumbnail_r2_key).toMatch(
-      new RegExp(`^meme-thumbnails/${collector.user.id}/`),
-    )
+    expect(copiedAttRow?.r2_key).toMatch(/^attachments\/sha256\/[0-9a-f]{64}$/)
+    expect(copiedAttRow?.thumbnail_r2_key).toMatch(/^attachment-thumbnails\/sha256\/[0-9a-f]{64}$/)
     if (copiedAttRow?.r2_key) r2KeysToClean.push(copiedAttRow.r2_key)
     if (copiedAttRow?.thumbnail_r2_key) r2KeysToClean.push(copiedAttRow.thumbnail_r2_key)
 
@@ -260,7 +256,7 @@ describe("alook-api memes & stickers workerd runtime", () => {
       new Request("https://alook.ai/api/community/memes", {
         method: "POST",
         headers: collector.headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ sourceAttachmentId: srcAtt.id, tag: "ignored-dup" }),
+        body: JSON.stringify({ sourceAttachmentId: srcAtt.id }),
       }),
     )
     expect(dedupeRes.status).toBe(200)
@@ -337,7 +333,8 @@ describe("alook-api memes & stickers workerd runtime", () => {
       displayMode: "sticker",
       width: 160,
       height: 120,
-      thumbnailUrl: `/api/community/channels/${chA.id}/attachments/${collected.meme.attachmentId}/thumbnail`,
+      url: `/api/community/channels/memes/attachments/${collected.meme.attachmentId}`,
+      thumbnailUrl: `/api/community/channels/memes/attachments/${collected.meme.attachmentId}/thumbnail`,
     })
 
     const sendChB = await worker.fetch(
@@ -381,29 +378,7 @@ describe("alook-api memes & stickers workerd runtime", () => {
     expect(listJson.memes[0]?.id).toBe(collected.meme.id)
     expect(typeof listJson.memes[0]?.lastUsedAt).toBe("number")
 
-    // 6. PATCH tag (owner-only)
-    const nonOwnerPatch = await worker.fetch(
-      new Request(`https://alook.ai/api/community/memes/${collected.meme.id}`, {
-        method: "PATCH",
-        headers: peerB.headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ tag: "stolen" }),
-      }),
-    )
-    expect(nonOwnerPatch.status).toBe(404)
-
-    const ownerPatch = await worker.fetch(
-      new Request(`https://alook.ai/api/community/memes/${collected.meme.id}`, {
-        method: "PATCH",
-        headers: collector.headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ tag: "alook-wave" }),
-      }),
-    )
-    expect(ownerPatch.status).toBe(200)
-    await expect(ownerPatch.json()).resolves.toMatchObject({
-      meme: { id: collected.meme.id, tag: "alook-wave" },
-    })
-
-    // 7. Delete collector's message in Channel A -> meme & backing attachment survive (0159 trigger guard)
+    // 6. Delete collector's message in Channel A -> meme & backing attachment survive (0159 trigger guard)
     const delChAMsg = await worker.fetch(
       new Request(`https://alook.ai/api/community/messages/${sendChAJson.message.id}`, {
         method: "DELETE",
@@ -423,12 +398,12 @@ describe("alook-api memes & stickers workerd runtime", () => {
     expect(delMemeWhileSent.status).toBe(200)
     expect(await runtimeEnv.COMMUNITY_MEDIA.head(copiedAttRow!.r2_key)).not.toBeNull()
 
-    // 9. Direct multipart upload of GIF89a + unreferenced DELETE cleans up DB + R2 main & thumbnail
+    // 9. Direct multipart upload of GIF89a + unreferenced DELETE cleans up DB + R2 main & distinct thumbnail
     const gifBytes = makeGif89a(128, 128, 9)
+    const distinctThumbPng = makePng(48, 48)
     const gifForm = new FormData()
     gifForm.append("file", new File([new Uint8Array(gifBytes)], "loop.gif", { type: "image/gif" }))
-    gifForm.append("thumbnail", new File([new Uint8Array(staticPng)], "frame0.png", { type: "image/png" }))
-    gifForm.append("tag", "gif-loop")
+    gifForm.append("thumbnail", new File([new Uint8Array(distinctThumbPng)], "frame0.png", { type: "image/png" }))
     const uploadMemeRes = await worker.fetch(
       new Request("https://alook.ai/api/community/memes", {
         method: "POST",
@@ -493,13 +468,14 @@ describe("alook-api memes & stickers workerd runtime", () => {
     expect(sentStickerMsg.message.attachments[0]).toMatchObject({
       id: attUploaded.id,
       displayMode: "sticker",
+      url: `/api/community/channels/memes/attachments/${attUploaded.id}`,
     })
 
     // 11. Account deletion cleanly deletes owned memes + R2 keys (r2_key + thumbnail_r2_key) without trigger/FK error
     const doomedUser = await createAuthedHuman("DoomedMemeOwner")
     const doomedForm = new FormData()
     doomedForm.append("file", new File([new Uint8Array(makeAnimatedWebp(100, 100, 42))], "doomed.webp", { type: "image/webp" }))
-    doomedForm.append("thumbnail", new File([new Uint8Array(staticPng)], "doomed.png", { type: "image/png" }))
+    doomedForm.append("thumbnail", new File([new Uint8Array(makePng(40, 40))], "doomed.png", { type: "image/png" }))
     const doomedUpload = await worker.fetch(
       new Request("https://alook.ai/api/community/memes", {
         method: "POST",

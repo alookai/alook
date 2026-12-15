@@ -61,7 +61,7 @@ export function MessageEmbedList({
                   testId={tid.messageImage(message.id, i)}
                   attachment={a}
                   contextMenuDisabled={selectMode}
-                  onOpen={onPreviewImage && ((originRect) => onPreviewImage({
+                  onOpen={a.displayMode === "sticker" || !onPreviewImage ? undefined : ((originRect) => onPreviewImage({
                     ...withImageGallery({
                       key: `${message.id}:${i}`,
                       ...(a.id ? { attachmentId: a.id } : {}),
@@ -70,7 +70,6 @@ export function MessageEmbedList({
                       name: a.name,
                       width: a.width,
                       height: a.height,
-                      ...(a.displayMode != null ? { displayMode: a.displayMode } : {}),
                     }, [message]),
                     ...(originRect ? { originRect } : {}),
                   }))}

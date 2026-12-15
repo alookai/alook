@@ -1,38 +1,30 @@
 import { createElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, waitFor } from "@/test/react-dom-harness"
+import { fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { toast } from "sonner"
 import { ApiError } from "@/lib/errors"
-import { clearMemeCache } from "@/lib/community/memes/meme-cache"
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
+import { MemesPopoverContent } from "../composer/memes-popover-content"
 import { stickerImageFrameStyle } from "./attachment-layout"
 import { ImageLightbox } from "./image-lightbox"
 import { MessageImageAttachment } from "./message-image-attachment"
 import { groupVisibleAttachments } from "./message-image-stack-layout"
 
 const mocks = vi.hoisted(() => ({
-  collectUserMeme: vi.fn(),
+  apiFetch: vi.fn(),
   hoverCapable: true,
   reducedMotion: false,
 }))
 
-vi.mock("@/lib/community/memes/api", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/community/memes/api")>()
-  return {
-    ...actual,
-    collectUserMeme: (...args: unknown[]) => mocks.collectUserMeme(...args),
-  }
+vi.mock("@/lib/api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/client")>()
+  return { ...actual, apiFetch: (...args: unknown[]) => mocks.apiFetch(...args) }
 })
 
-vi.mock("@/hooks/use-hover-capable", () => ({
-  useHoverCapable: () => mocks.hoverCapable,
-}))
-
-vi.mock("@/hooks/use-reduced-motion", () => ({
-  useReducedMotion: () => mocks.reducedMotion,
-}))
+vi.mock("@/hooks/use-hover-capable", () => ({ useHoverCapable: () => mocks.hoverCapable }))
+vi.mock("@/hooks/use-reduced-motion", () => ({ useReducedMotion: () => mocks.reducedMotion }))
 
 const stickerAttachment: Extract<Attachment, { kind: "image" }> = {
   id: "att_sticker_1",
@@ -46,34 +38,33 @@ const stickerAttachment: Extract<Attachment, { kind: "image" }> = {
   displayMode: "sticker",
 }
 
-beforeEach(async () => {
+const collectedMeme = {
+  id: "meme_saved_1",
+  attachmentId: "att_copy_1",
+  sourceHash: "hash_copy_1",
+  contentType: "image/gif",
+  size: 64_000,
+  width: 320,
+  height: 320,
+  url: "https://cdn.alook.test/alook-cooking.gif",
+  thumbnailUrl: "https://cdn.alook.test/alook-cooking-first.webp",
+  displayMode: "sticker" as const,
+  lastUsedAt: null,
+  createdAt: 1765792800000,
+}
+
+beforeEach(() => {
   mocks.hoverCapable = true
   mocks.reducedMotion = false
-  mocks.collectUserMeme.mockReset().mockResolvedValue({
-    meme: {
-      id: "meme_saved_1",
-      attachmentId: "att_copy_1",
-      sourceHash: "hash_copy_1",
-      tag: "",
-      contentType: "image/gif",
-      size: 64_000,
-      width: 320,
-      height: 320,
-      url: "https://cdn.alook.test/alook-cooking.gif",
-      thumbnailUrl: "https://cdn.alook.test/alook-cooking-first.webp",
-      displayMode: "sticker",
-      lastUsedAt: null,
-      createdAt: 1765792800000,
-    },
-    deduped: false,
+  mocks.apiFetch.mockReset().mockImplementation(async (path: string, opts?: { method?: string }) => {
+    const method = opts?.method ?? "GET"
+    if (path === "/api/community/memes" && method === "GET") return { memes: [collectedMeme] }
+    if (path.startsWith("/api/community/memes/") && method === "DELETE") return { deleted: true, id: path.split("/").pop()! }
+    return { meme: collectedMeme, deduped: false }
   })
-  vi.stubGlobal("caches", undefined)
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })))
-  await clearMemeCache()
 })
 
-afterEach(async () => {
-  await clearMemeCache()
+afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -96,12 +87,12 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     expect(groups.every((group) => group.kind === "single")).toBe(true)
   })
 
-  it("renders a single sticker frameless on transparent background with max edge <= 160px and desktop hover Save pill", async () => {
+  it("renders a single sticker frameless on transparent background with max edge <= 160px, saves on click, and resets saved state on delete", async () => {
     const view = renderCommunity(
-      createElement(MessageImageAttachment, {
-        attachment: stickerAttachment,
-        testId: "sticker-img",
-      }),
+      createElement("div", null,
+        createElement(MessageImageAttachment, { attachment: stickerAttachment, testId: "sticker-img" }),
+        createElement(MemesPopoverContent, { onSelectMeme: vi.fn(), onClose: vi.fn() }),
+      ),
     )
 
     const img = view.getByTestId("sticker-img")
@@ -120,51 +111,72 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     expect(saveBtn.getAttribute("data-saved")).toBe("false")
 
     fireEvent.click(saveBtn)
-    await waitFor(() => expect(mocks.collectUserMeme).toHaveBeenCalledWith({ sourceAttachmentId: "att_sticker_1" }))
-    await waitFor(() => expect(saveBtn.getAttribute("data-saved")).toBe("true"))
-    expect(saveBtn).toHaveTextContent("Saved")
-  })
-
-  it("pauses animated sticker on thumbnailUrl under prefers-reduced-motion and plays on click", () => {
-    mocks.reducedMotion = true
-    const view = renderCommunity(
-      createElement(MessageImageAttachment, {
-        attachment: stickerAttachment,
-        testId: "sticker-reduced",
+    await waitFor(() =>
+      expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", {
+        method: "POST",
+        body: JSON.stringify({ sourceAttachmentId: "att_sticker_1" }),
       }),
     )
+    await waitFor(() => expect(saveBtn.getAttribute("data-saved")).toBe("true"))
+    expect(saveBtn).toHaveTextContent("Saved")
 
-    const img = view.getByTestId("sticker-reduced")
-    expect(img.getAttribute("src")).toBe("https://cdn.alook.test/alook-cooking-first.webp")
-    expect(view.container.querySelector('[data-slot="sticker-paused-badge"]')).not.toBeNull()
+    // Deleting the collected meme clears its session-collected state so the attachment can be saved again (#371#56).
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove sticker" })).toBeTruthy())
+    fireEvent.click(screen.getByRole("button", { name: "Remove sticker" }))
+    await waitFor(() => expect(saveBtn.getAttribute("data-saved")).toBe("false"))
+  })
 
-    const playTrigger = view.getByRole("button", { name: "Play alook-cooking.gif" })
-    fireEvent.click(playTrigger)
-    expect(view.getByTestId("sticker-reduced").getAttribute("src")).toBe("https://cdn.alook.test/alook-cooking.gif")
+  it("auto-plays animated stickers and regular image/gif attachments and never opens lightbox on sticker click", () => {
+    const onOpen = vi.fn()
+    const regularGif: Extract<Attachment, { kind: "image" }> = {
+      id: "att_gif_2",
+      kind: "image",
+      name: "party.gif",
+      url: "https://cdn.alook.test/party.gif",
+      thumbnailUrl: "https://cdn.alook.test/party-thumb.webp",
+      contentType: "image/gif",
+      width: 320,
+      height: 240,
+    }
+    const view = renderCommunity(
+      createElement("div", null,
+        createElement(MessageImageAttachment, { attachment: stickerAttachment, onOpen, testId: "sticker-auto" }),
+        createElement(MessageImageAttachment, { attachment: regularGif, onOpen, testId: "gif-auto" }),
+      ),
+    )
+
+    expect(view.getByTestId("sticker-auto").getAttribute("src")).toBe("https://cdn.alook.test/alook-cooking.gif")
+    expect(view.container.querySelector('[data-slot="sticker-paused-badge"]')).toBeNull()
+    expect(view.getByTestId("sticker-auto").closest("button")).toBeNull()
+    fireEvent.click(view.getByTestId("sticker-auto"))
+    expect(onOpen).not.toHaveBeenCalled()
+
+    expect(view.getByTestId("gif-auto").getAttribute("src")).toBe("https://cdn.alook.test/party.gif")
+  })
+
+  it("shows only Save to Memes in sticker context menu (no Open or Download)", async () => {
+    const view = renderCommunity(
+      createElement(MessageImageAttachment, { attachment: stickerAttachment, onOpen: vi.fn(), testId: "sticker-menu" }),
+    )
+
+    fireEvent.contextMenu(view.getByTestId("sticker-menu"), { button: 2 })
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Save to Memes" })).toBeTruthy())
+    expect(screen.queryByRole("menuitem", { name: "Open" })).toBeNull()
+    expect(screen.queryByRole("menuitem", { name: "Download" })).toBeNull()
   })
 
   it("hides the hover Save pill on touch-only mobile devices (zero occlusion at rest)", () => {
     mocks.hoverCapable = false
     const view = renderCommunity(
-      createElement(MessageImageAttachment, {
-        attachment: stickerAttachment,
-        testId: "sticker-mobile",
-      }),
+      createElement(MessageImageAttachment, { attachment: stickerAttachment, testId: "sticker-mobile" }),
     )
-
     expect(view.queryByTestId(tid.attachmentSaveMeme)).toBeNull()
   })
 
   it("exposes 1-click Save to Memes in ImageLightbox toolbar for mobile and desktop", async () => {
     const view = renderCommunity(
       createElement(ImageLightbox, {
-        image: {
-          attachmentId: "att_photo_42",
-          originalUrl: "https://cdn.alook.test/photo.webp",
-          name: "photo.webp",
-          width: 400,
-          height: 400,
-        },
+        image: { attachmentId: "att_photo_42", originalUrl: "https://cdn.alook.test/photo.webp", name: "photo.webp", width: 400, height: 400 },
         onClose: vi.fn(),
       }),
     )
@@ -173,18 +185,20 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     expect(lightboxSave.getAttribute("data-saved")).toBe("false")
     fireEvent.click(lightboxSave)
 
-    await waitFor(() => expect(mocks.collectUserMeme).toHaveBeenCalledWith({ sourceAttachmentId: "att_photo_42" }))
+    await waitFor(() =>
+      expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", {
+        method: "POST",
+        body: JSON.stringify({ sourceAttachmentId: "att_photo_42" }),
+      }),
+    )
     await waitFor(() => expect(lightboxSave.getAttribute("data-saved")).toBe("true"))
   })
 
   it("handles deduped: true gracefully and shows clear errors on 409 limit / 413 size", async () => {
     const toastSpy = vi.spyOn(toast, "error").mockImplementation(() => "")
-    mocks.collectUserMeme.mockRejectedValueOnce(new ApiError("meme limit reached (max 200)", 409))
+    mocks.apiFetch.mockRejectedValueOnce(new ApiError("meme limit reached (max 200)", 409))
     const view = renderCommunity(
-      createElement(MessageImageAttachment, {
-        attachment: stickerAttachment,
-        testId: "sticker-409",
-      }),
+      createElement(MessageImageAttachment, { attachment: stickerAttachment, testId: "sticker-409" }),
     )
 
     const saveBtn = view.getByTestId(tid.attachmentSaveMeme)
@@ -192,58 +206,46 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.stringMatching(/max 200/i)))
     expect(saveBtn.getAttribute("data-saved")).toBe("false")
 
-    mocks.collectUserMeme.mockRejectedValueOnce(new ApiError("too large", 413))
+    mocks.apiFetch.mockRejectedValueOnce(new ApiError("too large", 413))
     fireEvent.click(saveBtn)
     await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.stringMatching(/2 MB or smaller/i)))
 
-    mocks.collectUserMeme.mockResolvedValueOnce({
-      meme: {
-        id: "meme_existing",
-        attachmentId: "att_sticker_1",
-        sourceHash: "hash_existing",
-        tag: "cooking",
-        contentType: "image/gif",
-        size: 64_000,
-        width: 320,
-        height: 320,
-        url: "https://cdn.alook.test/alook-cooking.gif",
-        thumbnailUrl: "https://cdn.alook.test/alook-cooking-first.webp",
-        displayMode: "sticker",
-        lastUsedAt: null,
-        createdAt: 1765792800000,
-      },
-      deduped: true,
-    })
+    mocks.apiFetch.mockResolvedValueOnce({ meme: { ...collectedMeme, id: "meme_existing", attachmentId: "att_sticker_1" }, deduped: true })
     fireEvent.click(saveBtn)
     await waitFor(() => expect(saveBtn.getAttribute("data-saved")).toBe("true"))
   })
 
-  it("omits the hover Save pill on tiny regular image thumbnails so clicks to open the lightbox are never intercepted", () => {
-    const tinyPhoto: Extract<Attachment, { kind: "image" }> = {
-      id: "att_tiny_1",
-      kind: "image",
-      name: "inbox-lightbox-test.png",
-      url: "https://cdn.alook.test/tiny.png",
-      contentType: "image/png",
-      width: 64,
-      height: 64,
+  it("omits the hover Save pill on regular images of any size while keeping Save to Memes in the context menu", async () => {
+    const regularPhoto: Extract<Attachment, { kind: "image" }> = {
+      id: "att_large_1", kind: "image", name: "screenshot.png",
+      url: "https://cdn.alook.test/large.png", contentType: "image/png", width: 320, height: 240,
     }
-    const largePhoto: Extract<Attachment, { kind: "image" }> = {
-      ...tinyPhoto,
-      id: "att_large_1",
-      width: 320,
-      height: 240,
-    }
+    const view = renderCommunity(createElement(MessageImageAttachment, { attachment: regularPhoto, onOpen: vi.fn(), testId: "large-photo" }))
+    expect(view.queryByTestId(tid.attachmentSaveMeme)).toBeNull()
+    fireEvent.contextMenu(view.getByTestId("large-photo"), { button: 2 })
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Save to Memes" })).toBeTruthy())
+    expect(screen.getByRole("menuitem", { name: "Open" })).toBeTruthy()
+  })
 
-    const tinyView = renderCommunity(
-      createElement(MessageImageAttachment, { attachment: tinyPhoto, testId: "tiny-photo" }),
-    )
-    expect(tinyView.queryByTestId(tid.attachmentSaveMeme)).toBeNull()
-    tinyView.unmount()
+  it("does not seed a truncated memes list cache when saving before the Memes popover has ever fetched", async () => {
+    const olderMeme = { ...collectedMeme, id: "meme_older", attachmentId: "att_older", sourceHash: "hash_older" }
+    mocks.apiFetch.mockImplementation(async (path: string, opts?: { method?: string }) => {
+      if (path === "/api/community/memes" && (opts?.method ?? "GET") === "GET") return { memes: [collectedMeme, olderMeme] }
+      return { meme: collectedMeme, deduped: false }
+    })
 
-    const largeView = renderCommunity(
-      createElement(MessageImageAttachment, { attachment: largePhoto, testId: "large-photo" }),
+    const view = renderCommunity(createElement(MessageImageAttachment, { attachment: stickerAttachment, testId: "cold-save-sticker" }))
+    const saveBtn = view.getByTestId(tid.attachmentSaveMeme)
+    fireEvent.click(saveBtn)
+    await waitFor(() => expect(saveBtn.getAttribute("data-saved")).toBe("true"))
+
+    view.rerender(
+      createElement("div", null,
+        createElement(MessageImageAttachment, { attachment: stickerAttachment, testId: "cold-save-sticker" }),
+        createElement(MemesPopoverContent, { onSelectMeme: vi.fn(), onClose: vi.fn() }),
+      ),
     )
-    expect(largeView.getByTestId(tid.attachmentSaveMeme)).toBeTruthy()
+    await waitFor(() => expect(view.getByTestId(tid.memeTile("meme_older"))).toBeVisible())
+    expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" }))
   })
 })

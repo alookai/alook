@@ -7,8 +7,11 @@ import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { messageChannelReadableSql } from "./channel";
 
-export async function createAttachment(db: Database, data: typeof communityAttachment.$inferInsert) {
-  const [row] = await db.insert(communityAttachment).select(db.select({
+export function buildInsertAttachmentStatement(
+  db: Database,
+  data: typeof communityAttachment.$inferInsert,
+) {
+  return db.insert(communityAttachment).select(db.select({
     id: sql<string>`${data.id ?? nanoid()}`.as("id"),
     uploaderId: user.id,
     r2Key: sql<string>`${data.r2Key}`.as("r2_key"),
@@ -21,7 +24,11 @@ export async function createAttachment(db: Database, data: typeof communityAttac
     piiFilters: sql<string | null>`${data.piiFilters ?? null}`.as("pii_filters"),
     displayMode: sql<string | null>`${data.displayMode ?? null}`.as("display_mode"),
     createdAt: sql<string>`${data.createdAt ?? new Date().toISOString()}`.as("created_at"),
-  }).from(user).where(and(eq(user.id, data.uploaderId), isNull(user.deletedAt)))).returning();
+  }).from(user).where(and(eq(user.id, data.uploaderId), isNull(user.deletedAt))));
+}
+
+export async function createAttachment(db: Database, data: typeof communityAttachment.$inferInsert) {
+  const [row] = await buildInsertAttachmentStatement(db, data).returning();
   if (!row) throw new Error("attachment uploader no longer exists");
   return row;
 }

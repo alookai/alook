@@ -10,7 +10,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Check, ChevronLeftIcon, ChevronRightIcon, CircleCheck, Download, Heart, Loader2, MinusIcon, PlusIcon, RefreshCw, RotateCcwIcon, XIcon } from "@/components/icons/lucide";
-import { useSaveAttachmentToMemes } from "@/hooks/community/use-meme-actions"
+import { useSaveAttachmentToMemes } from "@/hooks/community/use-memes"
 import type { ImagePreview } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { fileDownloadStatusText, useFileDownload } from "@/lib/file-download"
@@ -221,22 +221,13 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         <Separator orientation="vertical" aria-hidden className="mx-0.5 h-5 data-vertical:self-auto" />
         {saveMeme.canSave && (
           <IconButton
-            variant="ghost"
-            size="icon"
-            data-testid={tid.lightboxSaveMeme}
-            data-saved={saveMeme.saved ? "true" : "false"}
-            className="size-11 sm:size-9"
-            disabled={saveMeme.saving || saveMeme.saved}
+            variant="ghost" size="icon" data-testid={tid.lightboxSaveMeme} data-saved={saveMeme.saved ? "true" : "false"}
+            className="size-11 sm:size-9" disabled={saveMeme.saving || saveMeme.saved} aria-busy={saveMeme.saving}
             aria-label={saveMeme.saved ? `Saved ${image.name} to Memes` : `Save ${image.name} to Memes`}
-            aria-busy={saveMeme.saving}
             tooltip={saveMeme.saved ? "Saved to Memes" : saveMeme.saving ? "Saving…" : "Save to Memes"}
             onClick={saveMeme.save}
           >
-            {saveMeme.saving
-              ? <Loader2 className="animate-spin motion-reduce:animate-none" />
-              : saveMeme.saved
-                ? <Check />
-                : <Heart />}
+            {saveMeme.saving ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : saveMeme.saved ? <Check /> : <Heart />}
           </IconButton>
         )}
         <IconButton

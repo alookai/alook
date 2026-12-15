@@ -141,6 +141,8 @@ export async function readUploadFormDataWithMeta(
   }
 }
 
+const ALLOWED_COMMUNITY_IMAGE_FIELDS = new Set(["file", "thumbnail", "width", "height"])
+
 export async function uploadCommunityImageFile(
   req: Request,
   bucket: Pick<R2Bucket, "put">,
@@ -151,47 +153,19 @@ export async function uploadCommunityImageFile(
     label: "icon" | "avatar"
   },
 ): Promise<ApiServerIconUploadResult> {
-  let formData: FormData
-  let rawBytes = 0
-  try {
-    const parsedBody = await readUploadFormDataWithMeta(req)
-    formData = parsedBody.formData
-    rawBytes = parsedBody.rawBytes
-  } catch (error) {
-    if (error instanceof ApiUploadTooLargeError) {
-      return { ok: false, status: 413, error: "upload request too large" }
-    }
-    log.warn("server_icon_multipart_parse_failed", {
-      contentType: req.headers.get("content-type"),
-      contentLength: req.headers.get("content-length"),
-      cause: error instanceof Error ? error.message : String(error),
-    })
-    return {
-      ok: false,
-      status: 400,
-      error: "could not read uploaded file — try saving it locally and uploading again",
-    }
-  }
-
-  const fields = new Set<string>()
-  for (const key of formData.keys()) {
-    if (!["file", "thumbnail", "width", "height"].includes(key) || fields.has(key)) {
-      return { ok: false, status: 400, error: "unexpected or repeated upload field" }
-    }
-    fields.add(key)
-  }
-
-  const file = formData.get("file")
-  if (!isFileLike(file)) return { ok: false, status: 400, error: "no file provided" }
-  const thumbnailEntry = formData.get("thumbnail")
-  if (thumbnailEntry !== null && !isFileLike(thumbnailEntry)) {
-    return { ok: false, status: 400, error: "invalid thumbnail" }
-  }
-
-  const payloadBytes = file.size + (isFileLike(thumbnailEntry) ? thumbnailEntry.size : 0)
-  if (rawBytes > payloadBytes + PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES) {
-    return { ok: false, status: 400, error: "multipart overhead too large" }
-  }
+  const uploaded = await readMultipartFileUpload(req, {
+    allowedFields: ALLOWED_COMMUNITY_IMAGE_FIELDS,
+    parseErrorMessage: "could not read uploaded file — try saving it locally and uploading again",
+    onParseError: (error) => {
+      log.warn("server_icon_multipart_parse_failed", {
+        contentType: req.headers.get("content-type"),
+        contentLength: req.headers.get("content-length"),
+        cause: error instanceof Error ? error.message : String(error),
+      })
+    },
+  })
+  if (!uploaded.ok) return uploaded
+  const { file } = uploaded
 
   if (file.size > MAX_SERVER_ICON_SIZE_BYTES) {
     return {

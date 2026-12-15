@@ -79,7 +79,7 @@ const deferredComposerShell = forwardRef<
       >
         <div
           data-alook="composer"
-          className={`chat-composer relative py-3 ${isForumThreadBody ? "px-2" : "px-12"}`}
+          className={`chat-composer relative py-3 ${isForumThreadBody ? "px-2" : enableMemes && !hideAttach ? "pl-12 pr-25 sm:pr-24" : "px-12"}`}
           data-testid={inputTestId ?? tid.composerInput}
         >
           <div className="relative">
@@ -106,7 +106,7 @@ const deferredComposerShell = forwardRef<
         {enableMemes && !hideAttach && !isForumThreadBody && (
           <span
             aria-hidden="true"
-            className="absolute right-2 bottom-2 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground"
+            className="absolute right-15.5 bottom-2 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground sm:right-14"
           >
             <Sticker className="size-5" />
           </span>
