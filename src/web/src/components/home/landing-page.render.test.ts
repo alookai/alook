@@ -4,13 +4,23 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
 import { LandingPage } from "./landing-page"
+import { DiscordAlternativePage } from "./discord-alternative-page"
 import LandingProfileContent from "./landing-profile-content"
 
 vi.mock("./landing-page.module.css", () => ({
   default: new Proxy({}, { get: (_target, key) => String(key) }),
 }))
-vi.mock("./hero-section", () => ({ HeroSection: () => null }))
-vi.mock("./homepage-faq", () => ({ HomepageFaq: () => null }))
+vi.mock("@/lib/auth-client", () => ({
+  useSession: () => ({ data: null }),
+}))
+vi.mock("./hero-section", async () => {
+  const { createElement } = await import("react")
+  return {
+    HeroSection: ({ headline }: { headline?: React.ReactNode }) =>
+      createElement("h1", { "data-testid": "mock-hero-h1" }, headline),
+  }
+})
+vi.mock("./homepage-faq", () => ({ HomepageFaq: () => null, LandingFaqSection: () => null }))
 vi.mock("./landing-reach-motion", () => ({ LandingReachMotion: () => null }))
 vi.mock("./marketing-nav", () => ({ MarketingNav: () => null }))
 vi.mock("./landing-shell-motion", async () => {
@@ -45,6 +55,7 @@ describe("landing identity profile preview", () => {
       const social = footer!.querySelector('[aria-label="Alook social links"]')
       const navigation = footer!.querySelector('nav[aria-label="Footer navigation"]')
       expect(brand?.textContent).toBe("Alook")
+      expect(brand?.querySelector('img[src="/alook.svg"]')?.getAttribute("alt")).toBe("Alook")
       expect(brand?.getAttribute("href")).toBe("/")
       expect(slogan).toBeDefined()
       expect(social).not.toBeNull()
@@ -134,7 +145,20 @@ describe("standalone interactive second screen", () => {
       expect(loading?.parentElement?.getAttribute("aria-busy")).toBe("true")
       const product = document.querySelector('section[aria-label="Explore Alook features"] [role="tabpanel"]')
       expect(product).not.toBeNull()
-      expect(product!.querySelector('img[src="/landing/posters/server.webp"]')).not.toBeNull()
+      const poster = product!.querySelector('img[src="/landing/posters/server.webp"]')
+      expect(poster).not.toBeNull()
+      expect(poster?.getAttribute("alt")?.trim()).toBeTruthy()
+      const homeH1 = (document.querySelector('[data-testid="mock-hero-h1"]')?.textContent ?? "").replace(/\s+/g, " ").trim()
+      expect(homeH1).toMatch(/^New Discord for humans and /)
+      expect(homeH1).not.toContain("humansand")
+      const discordDom = new JSDOM(renderToStaticMarkup(createElement(DiscordAlternativePage)), { url: "https://alook.invalid/discord-alternative" })
+      try {
+        const discordH1 = (discordDom.window.document.querySelector('[data-testid="mock-hero-h1"]')?.textContent ?? "").replace(/\s+/g, " ").trim()
+        expect(discordH1).toMatch(/^Discord alternative for people & /)
+        expect(discordH1).not.toContain("alternativefor")
+      } finally {
+        discordDom.window.close()
+      }
       const useCasesSection = document.querySelector("#use-cases")
       expect(useCasesSection).not.toBeNull()
       const useCaseHrefs = Array.from(useCasesSection!.querySelectorAll("a"), link => link.getAttribute("href"))

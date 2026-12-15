@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import type { BlogDiscoveryManifestV1 } from "@/lib/blog-discovery-manifest";
 import { AGENT_RUNTIME_PAGES } from "./agents";
+import { LATEST_CHANGELOG_DATE } from "./changelog";
 import { COMPARE_PAGES } from "./compare";
 import { stepGuides } from "./step-guides";
 import { useCases } from "./usecases";
@@ -40,6 +41,7 @@ export function buildRootSitemap(manifest: BlogDiscoveryManifestV1 | null): Meta
 		{ url: `${SITE_URL}/download`, changeFrequency: "weekly", priority: 0.8 },
 		{ url: `${SITE_URL}/pricing`, changeFrequency: "monthly", priority: 0.8 },
 		{ url: `${SITE_URL}/security`, changeFrequency: "monthly", priority: 0.7 },
+		{ url: `${SITE_URL}/changelog`, lastModified: LATEST_CHANGELOG_DATE, changeFrequency: "weekly", priority: 0.7 },
 		{ url: `${SITE_URL}/compare`, changeFrequency: "weekly", priority: 0.8 },
 		...compareEntries,
 		{ url: `${SITE_URL}/agents`, changeFrequency: "weekly", priority: 0.8 },

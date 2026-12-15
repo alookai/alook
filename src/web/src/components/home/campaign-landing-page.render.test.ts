@@ -30,6 +30,7 @@ import {
 } from "./campaign-landing-content"
 
 const VARIANTS: readonly CampaignLandingVariant[] = [
+  "multiplayer-ai",
   "chatgpt-group-chat",
   "claude-group-chat",
 ]
@@ -52,10 +53,10 @@ describe("CampaignLandingPage render", () => {
       const hero = doc.querySelector('[data-testid="landing-hero"]')
       expect(hero).not.toBeNull()
 
-      const h1Text = hero!.querySelector("h1")?.textContent ?? ""
-      expect(h1Text).toContain(content.hero.headlineAccent)
-      expect(h1Text).toContain(content.hero.headlineMiddle)
-      expect(h1Text).toContain(content.hero.headlineTail)
+      const h1Text = (hero!.querySelector("h1")?.textContent ?? "").replace(/\s+/g, " ").trim()
+      expect(h1Text).toBe(
+        `${content.hero.headlineAccent} ${content.hero.headlineMiddle} ${content.hero.headlineTail}`,
+      )
 
       const sublineWords = content.hero.subline
         .replace(/—/g, " ")

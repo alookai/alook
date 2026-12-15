@@ -42,7 +42,9 @@ describe("landing testimonials", () => {
       expect(link.getAttribute("target")).toBe("_blank")
       expect(link.getAttribute("rel")).toBe("noopener noreferrer")
       expect(link.getAttribute("tabindex")).toBeNull()
+      expect(link.getAttribute("aria-label")).toMatch(/^Author \d+ \(@author\d+\) on X \(new tab\)$/)
     }
+    expect(container.textContent).not.toMatch(/open original post|opens in a new tab/i)
     expect(screen.getAllByRole("listitem")).toHaveLength(20)
     expect(container.querySelector("button, details, iframe, script")).toBeNull()
     // The loop copy repeats each lane once for the seamless pan; it stays out of reach.
@@ -51,6 +53,9 @@ describe("landing testimonials", () => {
     for (const copy of copies) {
       expect(copy.getAttribute("aria-hidden")).toBe("true")
       expect(copy.hasAttribute("inert")).toBe(true)
+      const copyLink = copy.querySelector("a")
+      expect(copyLink?.getAttribute("tabindex")).toBe("-1")
+      expect(copyLink?.getAttribute("aria-label")).toBeNull()
     }
     expect(container.querySelectorAll("li:not([data-loop-copy]) blockquote")).toHaveLength(20)
     expect(container.querySelectorAll('li:not([data-loop-copy]) [aria-hidden="true"] a')).toHaveLength(0)

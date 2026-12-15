@@ -22,7 +22,20 @@ describe("canonical site metadata", () => {
       types: { "text/markdown": "/llms.txt" },
     })
     expect(siteStructuredData.find((entry) => entry["@type"] === "WebApplication")).not.toHaveProperty("slogan")
-    expect(siteStructuredData.find((entry) => entry["@type"] === "Organization")).toHaveProperty("slogan")
+    expect(siteStructuredData.find((entry) => entry["@type"] === "Organization")).toMatchObject({
+      "@type": "Organization",
+      name: "Alook",
+      alternateName: ["Alook AI", "alook.ai"],
+      url: "https://alook.ai",
+      sameAs: [
+        "https://github.com/alookai/alook",
+        "https://x.com/alook_ai",
+        "https://discord.com/invite/24PHyEHU3M",
+        "https://apps.apple.com/app/alook-ai/id6808140039",
+        "https://play.google.com/store/apps/details?id=ai.alook.android",
+      ],
+      slogan: expect.any(String),
+    })
     expect(siteViewport).toMatchObject({
       width: "device-width",
       initialScale: 1,

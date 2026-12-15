@@ -15,6 +15,7 @@ export function buildBlogPostMetadata(post: BlogPost): Metadata {
     description: post.excerpt,
     alternates: { canonical: `https://alook.ai/blog/${post.slug}` },
     openGraph: {
+      siteName: "Alook",
       title: searchTitle,
       description: post.excerpt,
       url: `https://alook.ai/blog/${post.slug}`,

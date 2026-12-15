@@ -34,12 +34,27 @@ function stickerPlacement(name: string) {
   }
 }
 
-export function TestimonialSticker({ post, loadAvatar = true }: { post: LandingTestimonial; loadAvatar?: boolean }) {
+export function TestimonialSticker({
+  post,
+  loadAvatar = true,
+  loopCopy = false,
+}: {
+  post: LandingTestimonial
+  loadAvatar?: boolean
+  loopCopy?: boolean
+}) {
   const sticker = stickerPlacement(post.name)
   const [imageFailed, setImageFailed] = useState(false)
   const showImage = loadAvatar && Boolean(post.avatar) && !imageFailed
   return (
-    <a href={post.url} target="_blank" rel="noopener noreferrer" className={styles.message}>
+    <a
+      href={post.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      tabIndex={loopCopy ? -1 : undefined}
+      aria-label={loopCopy ? undefined : `${post.name} (@${post.handle}) on X (new tab)`}
+      className={styles.message}
+    >
       <PaperSticker tilt={sticker.tilt} tint={sticker.tint} className={styles.sticker}>
         <span
           data-slot="avatar"
@@ -53,7 +68,7 @@ export function TestimonialSticker({ post, loadAvatar = true }: { post: LandingT
             <img
               data-slot="avatar-image"
               src={post.avatar}
-              alt=""
+              alt={loopCopy ? "" : post.name}
               width={40}
               height={40}
               loading="lazy"
@@ -80,7 +95,6 @@ export function TestimonialSticker({ post, loadAvatar = true }: { post: LandingT
           </div>
           <span className={styles.handle}>@{post.handle}</span>
           <blockquote lang={post.lang ?? "en"}>{post.quote}</blockquote>
-          <span className="sr-only">Open original post by {post.name} (opens in a new tab)</span>
         </div>
       </PaperSticker>
     </a>
@@ -121,7 +135,7 @@ export function LandingTestimonials({
                     inert={copy ? true : undefined}
                     style={{ "--sticker-jitter": `${sticker.jitter}px` } as CSSProperties}
                   >
-                    <TestimonialSticker post={post} loadAvatar={avatarsReady} />
+                    <TestimonialSticker post={post} loadAvatar={avatarsReady} loopCopy={Boolean(copy)} />
                   </li>
                 )
               }))}

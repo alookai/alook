@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_RUNTIME_PAGES } from "./agents";
+import { LATEST_CHANGELOG_DATE } from "./changelog";
 import { COMPARE_PAGES } from "./compare";
 import { stepGuides } from "./step-guides";
 import { useCases } from "./usecases";
@@ -45,6 +46,8 @@ describe("sitemap", () => {
     expect(urls).not.toContain("https://alook.ai/templates");
     expect(urls.some((url) => url.startsWith("https://alook.ai/templates/"))).toBe(false);
     expect(urls).toContain("https://alook.ai/pricing");
+    expect(urls).toContain("https://alook.ai/security");
+    expect(urls).toContain("https://alook.ai/changelog");
     expect(urls).toContain("https://alook.ai/download");
     expect(urls).toContain("https://alook.ai/compare");
     expect(urls.filter(url => url.startsWith("https://alook.ai/compare/"))).toEqual(COMPARE_PAGES.map(page => `https://alook.ai/compare/${page.slug}`));
@@ -82,11 +85,15 @@ describe("sitemap", () => {
   it("omits unverifiable modification dates from static routes", async () => {
     const entries = buildRootSitemap(manifest);
     const datedUrls = new Set([
+      "https://alook.ai/changelog",
       "https://alook.ai/blog",
       "https://alook.ai/blog/revised",
       "https://alook.ai/blog/published",
       ...COMPARE_PAGES.map((page) => `https://alook.ai/compare/${page.slug}`),
     ]);
+
+    expect(entries.find((entry) => entry.url === "https://alook.ai/changelog"))
+      .toHaveProperty("lastModified", LATEST_CHANGELOG_DATE);
 
     for (const entry of entries) {
       if (!datedUrls.has(entry.url)) {

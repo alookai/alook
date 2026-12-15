@@ -1,0 +1,252 @@
+.page.page {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  background: var(--landing-section-bg);
+  color: var(--foreground);
+}
+
+.main {
+  flex: 1;
+  width: min(100% - 48px, 960px);
+  margin: 0 auto;
+  padding: 56px 0 96px;
+}
+
+.hero {
+  max-width: 680px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-family: var(--font-dm-mono), var(--font-mono), monospace;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.hero h1 {
+  margin: 16px auto 0;
+  font-family: var(--font-heading);
+  font-size: clamp(2.25rem, 4.4vw, 3.5rem);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.subline {
+  max-width: 52ch;
+  margin: 16px auto 0;
+  color: var(--muted-foreground);
+  font-size: 17px;
+  line-height: 1.6;
+  text-wrap: balance;
+}
+
+.heroLinks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 24px;
+  margin-top: 24px;
+}
+
+.heroLink,
+.inlineLink,
+.releaseLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  transition: opacity 150ms ease;
+}
+
+.heroLink {
+  min-height: 44px;
+}
+
+.releaseLink {
+  min-height: 36px;
+  color: var(--muted-foreground);
+  font-family: var(--font-dm-mono), var(--font-mono), monospace;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .heroLink:hover,
+  .inlineLink:hover,
+  .releaseLink:hover {
+    opacity: 0.72;
+  }
+}
+
+.heroLink:focus-visible,
+.inlineLink:focus-visible,
+.releaseLink:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  margin-top: 56px;
+}
+
+.entry {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.versionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.versionBadge {
+  font-family: var(--font-dm-mono), var(--font-mono), monospace;
+  font-size: 12px;
+}
+
+.date {
+  color: var(--muted-foreground);
+  font-family: var(--font-dm-mono), var(--font-mono), monospace;
+  font-size: 13px;
+}
+
+.entryCard {
+  border: 1px solid var(--tn-line, var(--border));
+  border-radius: 18px;
+  background: var(--tn-paper-raised, var(--card));
+  box-shadow: var(--e1);
+  padding: 24px;
+  gap: 16px;
+}
+
+:global(.dark) .entryCard,
+[data-tn-mode="dark"] .entryCard {
+  background: var(--card);
+  border-color: var(--border);
+}
+
+.entryHeader {
+  padding: 0;
+}
+
+.entryTitle {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  color: var(--foreground);
+}
+
+.entryBody {
+  padding: 0;
+}
+
+.highlights {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.highlights li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--muted-foreground);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.bulletDot {
+  width: 6px;
+  height: 6px;
+  margin-top: 10px;
+  border-radius: 1.5px;
+  flex-shrink: 0;
+  background: var(--landing-accent, var(--primary));
+}
+
+.footerStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 16px;
+  margin-top: 56px;
+  padding-top: 24px;
+  border-top: 1px solid var(--tn-line, var(--border));
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+
+@media (max-width: 639px) {
+  .main {
+    width: min(100% - 32px, 520px);
+    padding: 40px 0 64px;
+  }
+
+  .timeline {
+    gap: 20px;
+    margin-top: 40px;
+  }
+
+  .entry {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .meta {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 0;
+  }
+
+  .releaseLink {
+    min-height: 44px;
+  }
+
+  .entryCard {
+    padding: 20px;
+  }
+
+  .entryTitle {
+    font-size: 17px;
+  }
+
+  .highlights li {
+    font-size: 14px;
+  }
+}
