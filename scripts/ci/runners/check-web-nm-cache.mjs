@@ -12,8 +12,10 @@ const REQUIRED_BINS = [
 const REQUIRED_DIRS = [
   "src/web/node_modules",
   "src/ws-do/node_modules",
+  "src/queue-worker/node_modules",
   "src/api/node_modules",
   "src/shared/node_modules",
+  "src/ui-perf-check/node_modules",
   "tests/utils/node_modules",
 ]
 
@@ -29,6 +31,10 @@ export function checkWebNmCache(root = process.cwd()) {
   const webReq = createRequire(resolve(root, "src/web/package.json"))
   const esbuild = webReq("esbuild")
   if (!esbuild?.version) throw new Error("esbuild module is incomplete")
+  const queueWorkerReq = createRequire(resolve(root, "src/queue-worker/package.json"))
+  queueWorkerReq.resolve("@alook/shared")
+  const uiPerfReq = createRequire(resolve(root, "src/ui-perf-check/package.json"))
+  uiPerfReq.resolve("typescript")
   const wranglerReq = createRequire(webReq.resolve("wrangler"))
   const workerdBin = wranglerReq("workerd")?.default
   if (typeof workerdBin !== "string" || !existsSync(workerdBin)) {

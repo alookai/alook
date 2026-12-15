@@ -9,7 +9,7 @@ import {
   proxyCommunityWebSockets,
 } from "./_fixtures/community-ws-proxy"
 
-import { inboxChangedEventsSince, readStateEventsSince, unreadBumpsSince } from "./_fixtures/multi-device-read-state"
+import { inboxChangedEventsSince, readStateEventsSince } from "./_fixtures/multi-device-read-state"
 
 test("one human account converges read state across two browser profiles", async ({ caseActors, caseResources }) => {
   test.setTimeout(180_000)
@@ -428,171 +428,143 @@ test("hidden eager channel and DM mounts defer cross-device reads until visible"
   deviceA.page.off("response", trackDmReads)
 })
 
-test("a visible live tail clears both devices while an unseen tail stays unread", async ({ caseActors }) => {
-  test.setTimeout(180_000)
+test("human author-send replaces both profiles while notification policy preserves unread", async ({ caseActors }) => {
+  test.setTimeout(150_000)
 
   const actors = await caseActors(["alice", "bob"])
   const { asUser } = actors
   const { seedChannel, seedJoinServer, seedMessage, seedServer } = actors.seed
 
   const stamp = Date.now()
-  const serverId = await seedServer("alice", `Visible read sync ${stamp}`)
-  const channelId = await seedChannel("alice", serverId, `visible-sync-${stamp}`)
-  const siblingId = await seedChannel("alice", serverId, `visible-sibling-${stamp}`)
+  const serverId = await seedServer("alice", `Writer sync ${stamp}`)
+  const authorChannelId = await seedChannel("alice", serverId, `author-sync-${stamp}`)
+  const notificationChannelId = await seedChannel("alice", serverId, `notify-sync-${stamp}`)
   await seedJoinServer("alice", "bob", serverId)
-  for (let index = 0; index < 28; index += 1) {
-    await seedMessage("alice", channelId, `visible baseline ${index} ${stamp}`)
-  }
+  await seedMessage("alice", authorChannelId, `author unread ${stamp}`)
+  await seedMessage("alice", notificationChannelId, `notification unread ${stamp}`)
 
   const deviceA = await asUser("bob")
   const deviceB = await asUser("bob")
   const proxyA = await proxyCommunityWebSockets(deviceA.context)
   const proxyB = await proxyCommunityWebSockets(deviceB.context)
-  await gotoAfterUserWsAuth(deviceA.page, `/c/channels/${serverId}/${channelId}?seq=1`)
-  await gotoAfterUserWsAuth(deviceB.page, `/c/channels/${serverId}/${siblingId}`)
+  await gotoAfterUserWsAuth(deviceA.page, "/c/me")
+  await gotoAfterUserWsAuth(deviceB.page, "/c/me")
+  await Promise.all([
+    expect(deviceA.page.getByTestId(tid.serverIcon(serverId))).toBeVisible({ timeout: 30_000 }),
+    expect(deviceB.page.getByTestId(tid.serverIcon(serverId))).toBeVisible({ timeout: 30_000 }),
+  ])
   await deviceB.page.getByRole("button", { name: "Inbox" }).click()
-  await expect(deviceB.page.getByTestId(tid.inboxUnreadChannel(channelId))).toBeVisible()
+  await expect(deviceB.page.getByTestId(tid.inboxUnreadChannel(authorChannelId))).toBeVisible()
+  await expect(deviceB.page.getByTestId(tid.inboxUnreadChannel(notificationChannelId))).toBeVisible()
 
-  const scroller = deviceA.page.getByTestId(tid.messageScroller)
-  await expect(deviceA.page.getByTestId(tid.scrollToPresent)).toBeVisible()
-  const baselineRead = deviceA.page.waitForResponse((response) =>
-    response.request().method() === "PUT"
-    && new URL(response.url()).pathname === `/api/community/channels/${channelId}/read`,
-  )
-  await deviceA.page.getByTestId(tid.scrollToPresent).click()
-  await expect(deviceA.page.getByTestId(tid.scrollToPresent)).toHaveCount(0)
-  expect((await baselineRead).status()).toBe(200)
-  await expect(deviceB.page.getByTestId(tid.inboxUnreadChannel(channelId))).toHaveCount(0)
+  const authorStarts = [proxyA.frames.length, proxyB.frames.length]
+  const authorStatus = await deviceA.page.evaluate(async ({ businessHeaders, channelId, content }) => {
+    const response = await fetch(`/api/community/channels/${channelId}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...businessHeaders },
+      body: JSON.stringify({ content }),
+    }).then(response => { if (response.ok && response.headers.get("X-Alook-Community-Contract") !== businessHeaders["X-Alook-Community-Contract"]) throw new Error("Fixture browser response did not confirm current business version"); return response })
+    return response.status
+  }, { ...{ channelId: authorChannelId, content: `bob author send ${stamp}` }, businessHeaders: CURRENT_COMMUNITY_FIXTURE_HEADERS })
+  expect(authorStatus).toBe(201)
 
-  const visibleStarts = [proxyA.frames.length, proxyB.frames.length]
-  const visibleRead = deviceA.page.waitForResponse((response) =>
-    response.request().method() === "PUT"
-    && new URL(response.url()).pathname === `/api/community/channels/${channelId}/read`,
-  )
-  const visibleBody = `visible live tail ${stamp}`
-  await seedMessage("alice", channelId, visibleBody)
-  await expect(deviceA.page.getByText(visibleBody, { exact: true })).toBeVisible()
-  for (const [proxy, start] of [[proxyA, visibleStarts[0]], [proxyB, visibleStarts[1]]] as const) {
-    await expect.poll(() => unreadBumpsSince(proxy.frames, start!, channelId).length, {
+  for (const [proxy, start] of [[proxyA, authorStarts[0]], [proxyB, authorStarts[1]]] as const) {
+    await expect.poll(() => readStateEventsSince(proxy.frames, start!).length, {
       timeout: 20_000,
-    }).toBeGreaterThan(0)
+    }).toBe(1)
+    const event = readStateEventsSince(proxy.frames, start!)[0]!
+    expect("readStates" in event).toBe(false)
   }
-  expect((await visibleRead).status()).toBe(200)
-  await expect.poll(() => readStateEventsSince(proxyB.frames, visibleStarts[1]!).length, {
-    timeout: 20_000,
-  }).toBeGreaterThan(0)
-  await expect(deviceB.page.getByTestId(tid.inboxUnreadChannel(channelId))).toHaveCount(0)
+  const authorEvents = [
+    readStateEventsSince(proxyA.frames, authorStarts[0]!)[0]!,
+    readStateEventsSince(proxyB.frames, authorStarts[1]!)[0]!,
+  ]
+  expect(authorEvents[0].revision).toBe(authorEvents[1].revision)
+  await expect(deviceB.page.getByTestId(tid.inboxUnreadChannel(authorChannelId))).toHaveCount(0)
+  await expect(deviceB.page.getByTestId(tid.inboxUnreadChannel(notificationChannelId))).toBeVisible()
 
-  const setDeviceAVisibility = async (state: "hidden" | "visible") => {
-    await deviceA.page.evaluate((nextState) => {
-      Object.defineProperty(document, "visibilityState", {
-        configurable: true,
-        get: () => nextState,
-      })
-      document.dispatchEvent(new Event("visibilitychange"))
-    }, state)
-    await expect.poll(() => deviceA.page.evaluate(() => document.visibilityState))
-      .toBe(state)
-  }
-  const beforeHidden = await (await confirmCommunityFixtureApiResponse(deviceA.page.request.get(
-    "/api/community/users/me/read-state", { headers: CURRENT_COMMUNITY_FIXTURE_HEADERS },
-  ))).json() as {
-    revision: number
-    readStates: Array<{ channelId: string; lastReadSeq: number }>
-  }
-  const beforeHiddenSeq = beforeHidden.readStates
-    .find((row) => row.channelId === channelId)?.lastReadSeq
-  expect(beforeHiddenSeq).toBeGreaterThan(0)
+  const notificationStarts = [proxyA.frames.length, proxyB.frames.length]
+  const notificationStatus = await deviceA.page.evaluate(async ({ value: channelId, businessHeaders }) => {
+    const response = await fetch(`/api/community/users/me/notifications/channel/${channelId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...businessHeaders },
+      body: JSON.stringify({ level: "mentions" }),
+    }).then(response => { if (response.ok && response.headers.get("X-Alook-Community-Contract") !== businessHeaders["X-Alook-Community-Contract"]) throw new Error("Fixture browser response did not confirm current business version"); return response })
+    return response.status
+  }, { value: notificationChannelId, businessHeaders: CURRENT_COMMUNITY_FIXTURE_HEADERS })
+  expect(notificationStatus).toBe(200)
 
-  const hiddenReadResponses: number[] = []
-  const trackHiddenReads = (response: { request: () => { method: () => string }; url: () => string; status: () => number }) => {
-    if (
-      response.request().method() === "PUT"
-      && new URL(response.url()).pathname === `/api/community/channels/${channelId}/read`
-    ) hiddenReadResponses.push(response.status())
-  }
-  deviceA.page.on("response", trackHiddenReads)
-  await setDeviceAVisibility("hidden")
-  const hiddenStarts = [proxyA.frames.length, proxyB.frames.length]
-  const hiddenBody = `hidden live tail ${stamp}`
-  await seedMessage("alice", channelId, hiddenBody)
-  await expect(deviceA.page.getByText(hiddenBody, { exact: true })).toBeVisible()
-  for (const [proxy, start] of [[proxyA, hiddenStarts[0]], [proxyB, hiddenStarts[1]]] as const) {
-    await expect.poll(() => unreadBumpsSince(proxy.frames, start!, channelId).length, {
+  for (const [proxy, start] of [[proxyA, notificationStarts[0]], [proxyB, notificationStarts[1]]] as const) {
+    await expect.poll(() => inboxChangedEventsSince(proxy.frames, start!).filter(
+      (event) => event.reason === "notification_policy",
+    ).length, {
       timeout: 20_000,
-    }).toBeGreaterThan(0)
+    }).toBe(1)
+    const event = inboxChangedEventsSince(proxy.frames, start!)
+      .find((candidate) => candidate.reason === "notification_policy")!
+    expect(event).toMatchObject({
+      type: "community:inbox.changed",
+      reason: "notification_policy",
+      inboxChanged: true,
+    })
+    expect(event.revision).toBeGreaterThan(authorEvents[0].revision)
+    expect("readStates" in event).toBe(false)
   }
-  await expect(deviceB.page.getByTestId(tid.inboxUnreadChannel(channelId))).toBeVisible()
-  await deviceA.page.waitForTimeout(1_000) // hidden active-profile read exclusion window
-  expect(hiddenReadResponses).toEqual([])
-  const afterHidden = await (await confirmCommunityFixtureApiResponse(deviceA.page.request.get(
+  const notificationEvents = [
+    inboxChangedEventsSince(proxyA.frames, notificationStarts[0]!)
+      .find((event) => event.reason === "notification_policy")!,
+    inboxChangedEventsSince(proxyB.frames, notificationStarts[1]!)
+      .find((event) => event.reason === "notification_policy")!,
+  ]
+  expect(notificationEvents[0].revision).toBe(notificationEvents[1].revision)
+  await expect(deviceB.page.getByTestId(tid.inboxUnreadChannel(notificationChannelId))).toHaveCount(0)
+
+  const writerSnapshot = await (await confirmCommunityFixtureApiResponse(deviceB.page.request.get(
     "/api/community/users/me/read-state", { headers: CURRENT_COMMUNITY_FIXTURE_HEADERS },
-  ))).json() as {
-    revision: number
-    readStates: Array<{ channelId: string; lastReadSeq: number }>
-  }
-  expect(afterHidden.revision).toBe(beforeHidden.revision)
-  expect(afterHidden.readStates.find((row) => row.channelId === channelId)?.lastReadSeq)
-    .toBe(beforeHiddenSeq)
+  ))).json() as { readStates: Array<{ channelId: string; lastReadSeq: number }> }
+  expect(writerSnapshot.readStates.find((state) => state.channelId === authorChannelId)?.lastReadSeq)
+    .toBeGreaterThan(0)
+  expect(writerSnapshot.readStates.find((state) => state.channelId === notificationChannelId)?.lastReadSeq ?? 0)
+    .toBe(0)
 
-  const foregroundRead = deviceA.page.waitForResponse((response) =>
-    response.request().method() === "PUT"
-    && new URL(response.url()).pathname === `/api/community/channels/${channelId}/read`,
-  )
-  await setDeviceAVisibility("visible")
-  expect((await foregroundRead).status()).toBe(200)
-  await expect(deviceB.page.getByTestId(tid.inboxUnreadChannel(channelId))).toHaveCount(0)
-  deviceA.page.off("response", trackHiddenReads)
+  const restoreStarts = [proxyA.frames.length, proxyB.frames.length]
+  const restoreStatus = await deviceA.page.evaluate(async ({ value: channelId, businessHeaders }) => {
+    const response = await fetch(`/api/community/users/me/notifications/channel/${channelId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...businessHeaders },
+      body: JSON.stringify({ level: "all" }),
+    }).then(response => { if (response.ok && response.headers.get("X-Alook-Community-Contract") !== businessHeaders["X-Alook-Community-Contract"]) throw new Error("Fixture browser response did not confirm current business version"); return response })
+    return response.status
+  }, { value: notificationChannelId, businessHeaders: CURRENT_COMMUNITY_FIXTURE_HEADERS })
+  expect(restoreStatus).toBe(200)
 
-  const beforeUnseen = await (await confirmCommunityFixtureApiResponse(deviceA.page.request.get(
-    "/api/community/users/me/read-state", { headers: CURRENT_COMMUNITY_FIXTURE_HEADERS },
-  ))).json() as {
-    revision: number
-    readStates: Array<{ channelId: string; lastReadSeq: number }>
-  }
-  const beforeUnseenSeq = beforeUnseen.readStates.find((row) => row.channelId === channelId)?.lastReadSeq
-  expect(beforeUnseenSeq).toBeGreaterThan(0)
-
-  await scroller.evaluate((element) => {
-    element.scrollTop = 0
-    element.dispatchEvent(new Event("scroll"))
-  })
-  await expect(deviceA.page.getByTestId(tid.scrollToPresent)).toBeVisible()
-  const unseenReadResponses: number[] = []
-  const trackUnseenReads = (response: { request: () => { method: () => string }; url: () => string; status: () => number }) => {
-    if (
-      response.request().method() === "PUT"
-      && new URL(response.url()).pathname === `/api/community/channels/${channelId}/read`
-    ) unseenReadResponses.push(response.status())
-  }
-  deviceA.page.on("response", trackUnseenReads)
-  const unseenStarts = [proxyA.frames.length, proxyB.frames.length]
-  const unseenBody = `unseen live tail ${stamp}`
-  await seedMessage("alice", channelId, unseenBody)
-  for (const [proxy, start] of [[proxyA, unseenStarts[0]], [proxyB, unseenStarts[1]]] as const) {
-    await expect.poll(() => unreadBumpsSince(proxy.frames, start!, channelId).length, {
+  for (const [proxy, start] of [[proxyA, restoreStarts[0]], [proxyB, restoreStarts[1]]] as const) {
+    await expect.poll(() => inboxChangedEventsSince(proxy.frames, start!).filter(
+      (event) => event.reason === "notification_policy",
+    ).length, {
       timeout: 20_000,
-    }).toBeGreaterThan(0)
+    }).toBe(1)
+    const event = inboxChangedEventsSince(proxy.frames, start!)
+      .find((candidate) => candidate.reason === "notification_policy")!
+    expect(event).toMatchObject({
+      type: "community:inbox.changed",
+      reason: "notification_policy",
+      inboxChanged: true,
+    })
+    expect(event.revision).toBeGreaterThan(notificationEvents[0].revision)
+    expect("readStates" in event).toBe(false)
   }
-  await expect(deviceB.page.getByTestId(tid.inboxUnreadChannel(channelId))).toBeVisible()
-  await deviceA.page.waitForTimeout(1_000) // unseen-tail read exclusion window
-  expect(unseenReadResponses).toEqual([])
-  const afterUnseen = await (await confirmCommunityFixtureApiResponse(deviceA.page.request.get(
+  const restoreEvents = [
+    inboxChangedEventsSince(proxyA.frames, restoreStarts[0]!)
+      .find((event) => event.reason === "notification_policy")!,
+    inboxChangedEventsSince(proxyB.frames, restoreStarts[1]!)
+      .find((event) => event.reason === "notification_policy")!,
+  ]
+  expect(restoreEvents[0].revision).toBe(restoreEvents[1].revision)
+  await expect(deviceB.page.getByTestId(tid.inboxUnreadChannel(notificationChannelId))).toBeVisible()
+  const restoredSnapshot = await (await confirmCommunityFixtureApiResponse(deviceB.page.request.get(
     "/api/community/users/me/read-state", { headers: CURRENT_COMMUNITY_FIXTURE_HEADERS },
-  ))).json() as {
-    revision: number
-    readStates: Array<{ channelId: string; lastReadSeq: number }>
-  }
-  expect(afterUnseen.revision).toBe(beforeUnseen.revision)
-  expect(afterUnseen.readStates.find((row) => row.channelId === channelId)?.lastReadSeq)
-    .toBe(beforeUnseenSeq)
-
-  const catchUpRead = deviceA.page.waitForResponse((response) =>
-    response.request().method() === "PUT"
-    && new URL(response.url()).pathname === `/api/community/channels/${channelId}/read`,
-  )
-  await deviceA.page.getByTestId(tid.scrollToPresent).click()
-  expect((await catchUpRead).status()).toBe(200)
-  await expect(deviceB.page.getByTestId(tid.inboxUnreadChannel(channelId))).toHaveCount(0)
-  deviceA.page.off("response", trackUnseenReads)
+  ))).json() as { readStates: Array<{ channelId: string; lastReadSeq: number }> }
+  expect(restoredSnapshot.readStates.find((state) => state.channelId === notificationChannelId)?.lastReadSeq ?? 0)
+    .toBe(0)
 })
