@@ -36,6 +36,7 @@ const SKIPPED_DIRS = new Set([
   "dist",
   ".next",
   ".open-next",
+  "out",
   ".turbo",
   ".wrangler",
   ".render-deps",

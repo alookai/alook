@@ -105,7 +105,7 @@ const COVERAGE_EXCLUDES = [
   /^src\/web\/open-next\.config\.ts$/,
   /^src\/web\/public\/(?:sw\.js(?:\.map)?$|community-shell\/)/,
   /(?:^|\/)node_modules\//,
-  /(?:^|\/)(?:\.next|\.open-next|\.wrangler|dist|bundled|__mocks__)\//,
+  /(?:^|\/)(?:\.next|\.open-next|out|\.wrangler|dist|bundled|__mocks__)\//,
   /(?:^|\/)test-runtime\//,
   /(?:^|\/)test-harness\.ts$/,
   /(?:^|\/)react-dom-(?:harness|setup)\.ts$/,

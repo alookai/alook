@@ -9,7 +9,6 @@ export function webTestConfig(config: ViteUserConfig) {
       alias: {
         "@": path.resolve(import.meta.dirname, "src"),
         "@blog": path.resolve(import.meta.dirname, "blog/src"),
-        "#open-next-worker": path.resolve(import.meta.dirname, "src/test-runtime/open-next-node-stub.ts"),
       },
     },
     test: { testTimeout: 30_000, hookTimeout: 30_000 },

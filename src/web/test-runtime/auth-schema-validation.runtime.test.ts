@@ -1,12 +1,13 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
+import type { WebDbRuntimeEnv } from "./runtime-env"
 import { env } from "cloudflare:workers"
 import { applySetCookies } from "better-auth/cookies"
 import { makeSignature } from "better-auth/crypto"
 import { afterEach, describe, expect, it } from "vitest"
 import { createAuth, getAuth } from "@alook/api/services"
 
-const runtimeEnv = env as unknown as CloudflareEnv
+const runtimeEnv = env as unknown as WebDbRuntimeEnv
 const users: string[] = []
 
 afterEach(async () => {

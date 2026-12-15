@@ -6,6 +6,7 @@ import { resolve } from "node:path"
 import { createPhaseGate, createZoneIngress, DEV_ZONE_HEADER, parsePortOffset, resolveZoneBackends } from "./dev-zone-ingress.mjs"
 import {
   createDevZoneRouterConfig,
+  createLocalApiWorkerConfig,
   createPortOffsetWorkerConfigs,
   exactWorkerDevArgs,
   mainWorkerConfigPaths,
@@ -188,11 +189,17 @@ const offsetWorkerConfigs = workerMode && !manifest && portOffset > 0
       portOffset,
     })
   : undefined
+const localApiWorkerConfig = devZoneRouter && !offsetWorkerConfigs
+  ? createLocalApiWorkerConfig({ apiDir: resolve(process.cwd(), "../api") })
+  : undefined
 if (devZoneRouter) {
   process.once("exit", () => devZoneRouter.cleanup())
 }
 if (offsetWorkerConfigs) {
   process.once("exit", () => offsetWorkerConfigs.cleanup())
+}
+if (localApiWorkerConfig) {
+  process.once("exit", () => localApiWorkerConfig.cleanup())
 }
 
 const mainWorkerConfigs = mainWorkerConfigPaths({
@@ -204,7 +211,9 @@ const mainWorkerConfigs = mainWorkerConfigPaths({
         webConfigPath: offsetWorkerConfigs.webConfigPath,
         ...(offsetWorkerConfigs.apiConfigPath ? { apiConfigPath: offsetWorkerConfigs.apiConfigPath } : {}),
       }
-    : {}),
+    : localApiWorkerConfig
+      ? { apiConfigPath: localApiWorkerConfig.configPath }
+      : {}),
 })
 const workerCommand = wranglerEntry ? process.execPath : packageManagerCli
 const workerArgs = (configPaths, endpoint) => wranglerEntry
@@ -284,10 +293,10 @@ async function verifyRelease(name, deadline) {
   let lastError
   while (Date.now() < deadline) {
     try {
-      const health = await phaseResponse(3001, "/api/health", deadline)
-      const healthBody = await health.text()
+      const main = await phaseResponse(3001, "/", deadline)
+      if (main.status !== 200 || !(main.headers.get("content-type") ?? "").includes("text/html")) throw new Error("Main phase document readiness did not match")
+      await main.body?.cancel()
       assertLive(deadline)
-      if (health.status !== 200 || healthBody !== '{"status":"ok"}') throw new Error("Main phase exact health did not match")
       const blog = await phaseResponse(3002, "/blog", deadline)
       if (blog.status !== 200 || !(blog.headers.get("content-type") ?? "").includes("text/html")) throw new Error("Blog phase document readiness did not match")
       await blog.body?.cancel()

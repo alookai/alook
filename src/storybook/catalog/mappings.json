@@ -4112,7 +4112,7 @@
     ],
     "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
   },
-  "src/web/src/app/(public-community)/c/invite/[token]/invite-accept-client.tsx": {
+  "src/web/src/app/(public-community)/c/invite-shell/invite-accept-client.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -4122,15 +4122,25 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/app/(public-community)/c/invite/[token]/page.tsx": {
+  "src/web/src/app/(public-community)/c/invite-shell/invite-shell-client.tsx": {
     "kind": "nonvisual",
     "examples": [
       {
         "story": "web-pages-invitation--preview",
-        "region": "Server wrapper for the same invitation client; no new visual markup"
+        "region": "Client pathname parser wrapper for InviteAcceptClient; delegates visual output to the invitation client"
       }
     ],
-    "reason": "Server parameter/tracking wrapper delegates visual output to the original InviteAcceptClient, mounted by the invitation stories. The wrapper and SignupTracker are not claimed as mounted or validated."
+    "reason": "Client pathname parser extracts the invite token from /c/invite/:token and delegates visual output to the original InviteAcceptClient, mounted by the invitation stories."
+  },
+  "src/web/src/app/(public-community)/c/invite-shell/page.tsx": {
+    "kind": "nonvisual",
+    "examples": [
+      {
+        "story": "web-pages-invitation--preview",
+        "region": "Static shell wrapper for the same invitation client; no new visual markup"
+      }
+    ],
+    "reason": "Static shell wrapper delegates visual output to the original InviteAcceptClient via InviteShellClient, mounted by the invitation stories. The wrapper and SignupTracker are not claimed as mounted or validated."
   },
   "src/web/src/app/contact/page.tsx": {
     "kind": "composition",
@@ -4231,26 +4241,6 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
-  "src/web/src/app/onboarding-preview/page.tsx": {
-    "kind": "nonvisual",
-    "examples": [
-      {
-        "story": "web-business-product-compositions--onboarding-machines-and-billing",
-        "region": "Setup preview flow launcher mounts the actual walkthrough component"
-      }
-    ],
-    "reason": "This route only redirects to the machines onboarding preview. The actual onboarding surface and dialogs are exposed in Product compositions/Onboarding."
-  },
-  "src/web/src/app/pricing-concept/page.tsx": {
-    "kind": "nonvisual",
-    "examples": [
-      {
-        "story": "web-pages-pricing--plans",
-        "region": "Destination PricingFrame and PricingDetails; this route itself only redirects and is not mounted as a visual example"
-      }
-    ],
-    "reason": "The original route only calls permanentRedirect to /pricing and has no independent painted output. The actual destination PricingFrame and PricingDetails composition is exposed under Pages/Pricing; a redirect is not a renderable concept page."
   },
   "src/web/src/app/pricing/page.tsx": {
     "kind": "nonvisual",
@@ -4481,16 +4471,6 @@
       }
     ],
     "reason": "Authenticated IndexedDB persistence, restoration and account retirement owner. The workbench deliberately uses the existing isolated preview Fixtures instead; QueryProvider itself is not mounted or accepted."
-  },
-  "src/web/src/app/c/[...path]/page.tsx": {
-    "kind": "nonvisual",
-    "examples": [
-      {
-        "story": "web-pages-community-shell--bots-empty",
-        "region": "Actual ShellFrame/module visual output; session-pending story supplies the pre-auth view"
-      }
-    ],
-    "reason": "Next route validator returns null or notFound; it adds no painted layout. Actual module owners are exposed separately in the community stories."
   },
   "src/web/src/app/c/community-layout-client.tsx": {
     "kind": "environment",

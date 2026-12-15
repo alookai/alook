@@ -21,7 +21,7 @@ export async function seedLocalHistory(input: {
   const state = readLifecycleState(SERVICE_STATE_PATH)
   const web = new URL(WEB_URL)
   const persistence = resolve(STATE_DIR, "v3")
-  const configPath = resolve(REPO_ROOT, "src/web/wrangler.toml")
+  const configPath = resolve(REPO_ROOT, "src/api/wrangler.toml")
   if (!["localhost", "127.0.0.1"].includes(web.hostname) || state?.status !== "healthy"
     || !state.services.some(service => service.name === "web-zones" && service.healthUrl === `${web.origin}/api/health`)
     || readFileSync(SERVICE_STATE_PATH, "utf8") !== input.lifecycle || !existsSync(resolve(persistence, "d1"))
@@ -31,7 +31,7 @@ export async function seedLocalHistory(input: {
     process.kill(service.pid, 0)
   }
   let cancelled = false
-  let proxyPending: ReturnType<typeof getPlatformProxy<Pick<CloudflareEnv, "DB">>> | undefined
+  let proxyPending: ReturnType<typeof getPlatformProxy<{ DB: D1Database }>> | undefined
   let work: ReturnType<typeof fillHistoricalProfile> | undefined
   const owned = input.resources.own(null, async () => {
     cancelled = true
@@ -46,7 +46,7 @@ export async function seedLocalHistory(input: {
   let failed = false
   try {
     assertActive()
-    proxyPending = getPlatformProxy<Pick<CloudflareEnv, "DB">>({
+    proxyPending = getPlatformProxy<{ DB: D1Database }>({
       configPath, persist: { path: persistence }, remoteBindings: false, envFiles: [],
     })
     const proxy = await proxyPending

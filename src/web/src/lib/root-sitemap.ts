@@ -1,5 +1,5 @@
 import type { MetadataRoute } from "next";
-import type { BlogDiscoveryManifestV1 } from "@/lib/blog-discovery-manifest";
+import type { BlogDiscoveryManifestV1 } from "./blog-discovery-manifest";
 import { AGENT_RUNTIME_PAGES } from "./agents";
 import { LATEST_CHANGELOG_DATE } from "./changelog";
 import { COMPARE_PAGES } from "./compare";

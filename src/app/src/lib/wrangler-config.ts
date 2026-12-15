@@ -90,9 +90,20 @@ export function patchWranglerConfigs(ports: DevPortProfile): void {
   webContent = removeServiceBinding(webContent, "BLOG_WORKER");
   writeFileSync(webToml, webContent);
 
+  const apiToml = join(SELF_HOSTED_DIR, "api", "wrangler.toml");
+  setDevPort(apiToml, ports.api);
+  let apiContent = readFileSync(apiToml, "utf-8");
+  for (const service of SELF_HOSTED_SERVICES) {
+    if ("urlVariable" in service && service.key !== "api") {
+      apiContent = setVar(apiContent, service.urlVariable, `http://localhost:${ports[service.key]}`);
+    }
+  }
+  apiContent = setVar(apiContent, "NODE_ENV", "development");
+  writeFileSync(apiToml, apiContent);
+
   for (const service of SELF_HOSTED_SERVICES) {
     const config = join(SELF_HOSTED_DIR, service.directory, "wrangler.toml");
-    if (service.key !== "web") setDevPort(config, ports[service.key]);
+    if (service.key !== "web" && service.key !== "api") setDevPort(config, ports[service.key]);
     setInspectorPort(config, service.inspectorPort);
   }
 }

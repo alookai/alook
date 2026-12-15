@@ -6,17 +6,7 @@ compatibility_date = "2026-09-07"
 compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"]
 minify = true
 upload_source_maps = false
-# Disable esbuild keep_names — otherwise __name(...) wrappers leak into
-# stringified inline scripts (ThemeScript, next-themes) and throw
-# "__name is not defined" at runtime in the browser.
 keep_names = false
-
-# Pin dynamic API/SSR requests explicitly to US West near backend bindings
-# (WNAM D1 primary + all 4 WNAM R2 buckets) so placement cannot drift to Europe
-# (observed `mode = "smart"` -> `remote-WAW`). Static `[assets]` without
-# `run_worker_first` continue to be served at the edge.
-[placement]
-region = "aws:us-west-1"
 
 [observability]
 enabled = true
@@ -38,86 +28,27 @@ enabled = true
 [version_metadata]
 binding = "CF_VERSION_METADATA"
 
-# OpenNext required bindings
 [assets]
-directory = ".open-next/assets"
+directory = "out"
 binding = "ASSETS"
-
-[[services]]
-binding = "WORKER_SELF_REFERENCE"
-service = "alook-web"
-
-[[services]]
-binding = "ALOOK_PAGE_HOST"
-service = "alook-page-host"
-
-# OpenNext internal cache
-[[r2_buckets]]
-binding = "NEXT_INC_CACHE_R2_BUCKET"
-bucket_name = "alook-next-cache"
-
-[[durable_objects.bindings]]
-name = "NEXT_CACHE_DO_QUEUE"
-class_name = "DOQueueHandler"
-
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["DOQueueHandler"]
-
-# App bindings
-[[d1_databases]]
-binding = "DB"
-database_id = "1593b87c-d8a8-4cdf-b6c0-c80d94442654"
-database_name = "alook-app"
-
-[[r2_buckets]]
-binding = "EMAIL_BUCKET"
-bucket_name = "alook-emails"
-
-[[r2_buckets]]
-binding = "COMMUNITY_MEDIA"
-bucket_name = "alook-community-media"
-
-[[r2_buckets]]
-binding = "BUG_REPORTS"
-bucket_name = "alook-bug-reports"
-
-# WS Durable Object is in a separate worker — access via Service Binding
-[[services]]
-binding = "WS_DO_WORKER"
-service = "alook-ws-do"
-
-[[services]]
-binding = "EMAIL_WORKER"
-service = "alook-email-worker"
+html_handling = "drop-trailing-slash"
+not_found_handling = "none"
+run_worker_first = false
 
 [[services]]
 binding = "BLOG_WORKER"
 service = "alook-blog"
 
-# Versioned background-task producer. The consumer is `alook-queue-worker`.
-[[queues.producers]]
-binding = "TASK_QUEUE"
-queue = "alook-queue"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DOQueueHandler"]
 
-# Dev-only direct path to the `alook-queue-worker` HTTP dev endpoint — local
-# Cloudflare Queues can't bridge separate `wrangler dev`/`next dev` processes,
-# so `queue-transport.ts` uses
-# this binding (with an HTTP fallback, like `WS_DO_WORKER`) instead of
-# `TASK_QUEUE` when `NODE_ENV === "development"`. Unused in production.
-[[services]]
-binding = "QUEUE_WORKER"
-service = "alook-queue-worker"
-
-[[kv_namespaces]]
-binding = "CACHE_KV"
-id = "3aaa92b4c2c74185b888977e5552e9bf"
+[[migrations]]
+tag = "v2"
+deleted_classes = ["DOQueueHandler"]
 
 [vars]
-RUNTIME_MODEL_OPTIONS = '{"claude":["claude-opus-4-6","claude-sonnet-4-6","claude-haiku-4-5"],"codex":["gpt-5.4","gpt-5.3-codex"]}'
-MIN_CLI_VERSION = "0.1.47"
 BLOG_DISCOVERY_REQUIRED = "true"
-ALOOK_PUBLIC_SHARE_ORIGIN = "https://alook.page"
 
 [triggers]
 crons = []
@@ -131,66 +62,18 @@ preview_urls = false
 pattern = "staging.alook.ai"
 custom_domain = true
 
-[env.staging.placement]
-region = "aws:us-west-1"
-
 [env.staging.version_metadata]
 binding = "CF_VERSION_METADATA"
 
 [env.staging.assets]
-directory = ".open-next/assets"
+directory = "out"
 binding = "ASSETS"
-
-[[env.staging.services]]
-binding = "WORKER_SELF_REFERENCE"
-service = "alook-web-staging"
-
-[[env.staging.services]]
-binding = "WS_DO_WORKER"
-service = "alook-ws-do-staging"
-
-[[env.staging.services]]
-binding = "QUEUE_WORKER"
-service = "alook-queue-worker-staging"
-
-[[env.staging.r2_buckets]]
-binding = "NEXT_INC_CACHE_R2_BUCKET"
-bucket_name = "alook-next-cache-staging"
-
-[[env.staging.r2_buckets]]
-binding = "EMAIL_BUCKET"
-bucket_name = "alook-emails-staging"
-
-[[env.staging.r2_buckets]]
-binding = "COMMUNITY_MEDIA"
-bucket_name = "alook-community-media-staging"
-
-[[env.staging.r2_buckets]]
-binding = "BUG_REPORTS"
-bucket_name = "alook-bug-reports-staging"
-
-[[env.staging.durable_objects.bindings]]
-name = "NEXT_CACHE_DO_QUEUE"
-class_name = "DOQueueHandler"
-
-[[env.staging.d1_databases]]
-binding = "DB"
-database_id = "e0740361-1859-494d-8b21-9e0279e549c2"
-database_name = "alook-app-staging"
-
-[[env.staging.queues.producers]]
-binding = "TASK_QUEUE"
-queue = "alook-queue-staging"
-
-[[env.staging.kv_namespaces]]
-binding = "CACHE_KV"
-id = "7d61a5184cc64cb4b43f7f9770470f19"
+html_handling = "drop-trailing-slash"
+not_found_handling = "none"
+run_worker_first = false
 
 [env.staging.vars]
-RUNTIME_MODEL_OPTIONS = '{"claude":["claude-opus-4-6","claude-sonnet-4-6","claude-haiku-4-5"],"codex":["gpt-5.4","gpt-5.3-codex"]}'
-MIN_CLI_VERSION = "0.1.47"
 BLOG_DISCOVERY_REQUIRED = "false"
-RATE_LIMIT_MAX_MULTIPLIER = "100"
 
 [env.staging.triggers]
 crons = []

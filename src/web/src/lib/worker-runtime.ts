@@ -1,193 +1,201 @@
-import { finalizeCommunityDocumentResponse, finalizePublicWorkerResponse } from "./public-worker-response"
+import { requestBlogDiscoveryManifest, type BlogDiscoveryRpc } from "./blog-worker-client"
+import { isCommunityApplicationPath } from "./community/navigation/application-route"
+import { buildRootLlmsTxt, LLMS_TXT_SITE_URL } from "./root-llms"
+import { buildRootSitemap, serializeRootSitemap } from "./root-sitemap"
 
-const PUBLIC_DOCUMENTS = new Set(["/", "/pricing", "/privacy"])
-
-function isPublicRoute(pathname: string): boolean {
-  return PUBLIC_DOCUMENTS.has(pathname)
+export interface WebWorkerEnv {
+  ASSETS?: Fetcher
+  BLOG_WORKER?: Fetcher
+  BLOG_DISCOVERY_REQUIRED?: string
+  CF_VERSION_METADATA?: WorkerVersionMetadata
 }
 
-function isUpstreamDisconnectError(err: unknown): boolean {
-  const seen = new Set<unknown>()
-  let cur: unknown = err
-  for (let depth = 0; depth < 4 && cur !== undefined && cur !== null; depth++) {
-    if (typeof cur === "object") {
-      if (seen.has(cur)) break
-      seen.add(cur)
-    }
-    const message = cur instanceof Error ? cur.message : typeof cur === "string" ? cur : null
-    if (message && /network connection lost/i.test(message)) return true
-    cur = typeof cur === "object" && "cause" in cur ? (cur as { cause?: unknown }).cause : undefined
+const PRIVATE_DOCUMENT_CACHE_CONTROL = "private, no-cache, no-store, max-age=0, must-revalidate"
+const PUBLIC_DISCOVERY_CACHE_CONTROL = "public, max-age=3600"
+const INVITE_TOKEN_PATH_PATTERN = /^\/c\/invite\/[^/]+\/?$/
+const BLOG_WORKER_PREFIXES = ["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"] as const
+
+function isLocalHostname(hostname: string): boolean {
+  return hostname === "localhost" || hostname.endsWith(".localhost") || hostname.startsWith("127.")
+}
+
+function isBlogWorkerPath(pathname: string): boolean {
+  return BLOG_WORKER_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
+}
+
+function buildAssetSubrequest(request: Request, pathname: string): Request {
+  const assetUrl = new URL(request.url)
+  assetUrl.pathname = pathname
+  assetUrl.search = ""
+  const headers = new Headers()
+  const acceptEncoding = request.headers.get("Accept-Encoding")
+  if (acceptEncoding) headers.set("Accept-Encoding", acceptEncoding)
+  return new Request(assetUrl.toString(), { method: request.method, headers })
+}
+
+async function fetchHtmlAsset(
+  request: Request,
+  assets: Fetcher,
+  pathname: string,
+  status: number,
+  extraHeaders: Record<string, string>,
+): Promise<Response | null> {
+  const response = await assets.fetch(buildAssetSubrequest(request, pathname))
+  if (!response.ok) {
+    void response.body?.cancel?.().catch(() => undefined)
+    return null
   }
-  return false
-}
-
-function isClientAbortError(err: unknown, signal: AbortSignal | undefined): boolean {
-  if (!signal?.aborted) return false
-  if (signal.reason !== undefined && err === signal.reason) return true
-  if (isUpstreamDisconnectError(err)) return true
-  const seen = new Set<unknown>()
-  let cur: unknown = err
-  for (let depth = 0; depth < 4 && cur !== undefined && cur !== null; depth++) {
-    if (typeof cur === "object") {
-      if (seen.has(cur)) break
-      seen.add(cur)
-      if ("name" in cur && (cur as { name?: unknown }).name === "AbortError") return true
-      cur = "cause" in cur ? (cur as { cause?: unknown }).cause : undefined
-    } else {
-      break
-    }
+  const headers = new Headers({
+    "Content-Type": "text/html; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+    ...extraHeaders,
+  })
+  const body = request.method === "HEAD" ? null : response.body
+  if (request.method === "HEAD") {
+    void response.body?.cancel?.().catch(() => undefined)
   }
-  return false
+  return new Response(body, { status, headers })
 }
 
-function clientClosedResponse(): Response {
-  return new Response(null, {
-    status: 499,
-    headers: { "Cache-Control": "no-store" },
+async function serveNotFound(request: Request, assets: Fetcher | undefined): Promise<Response> {
+  const notFoundHeaders = {
+    "Cache-Control": "no-store",
+    "X-Robots-Tag": "noindex",
+  }
+  if (assets) {
+    const html = await fetchHtmlAsset(request, assets, "/404", 404, notFoundHeaders)
+    if (html) return html
+  }
+  return new Response(request.method === "HEAD" ? null : "Not Found\n", {
+    status: 404,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+      ...notFoundHeaders,
+    },
   })
 }
 
-async function fetchWithClientAbortGuard(
-  openNextFetch: NonNullable<ExportedHandler<CloudflareEnv>["fetch"]>,
-  request: Parameters<NonNullable<ExportedHandler<CloudflareEnv>["fetch"]>>[0],
-  env: CloudflareEnv,
-  ctx: ExecutionContext,
-  clientSignal: AbortSignal | undefined,
+async function serveDiscoverySurface(
+  request: Request,
+  env: WebWorkerEnv,
+  surface: "sitemap.xml" | "llms.txt",
 ): Promise<Response> {
-  if (clientSignal?.aborted) {
-    return clientClosedResponse()
-  }
-
-  if (!clientSignal) {
-    return await openNextFetch(request, env, ctx)
-  }
-
-  // @opennextjs/aws destroys OpenNextNodeResponse without calling writeHeaders()
-  // when request.signal aborts pre-header, leaving its outer fetch Promise
-  // permanently unresolved and causing workerd to cancel the Worker as hung.
-  // Register the abort listener BEFORE invoking openNextFetch so both sync
-  // aborts and downstream AbortError rejections resolve cleanly to 499.
-  let settledBy: "abort" | "openNext" | null = null
-  let onAbort: (() => void) | undefined
-  const abortPromise = new Promise<Response>((resolve) => {
-    onAbort = () => {
-      if (settledBy === null) settledBy = "abort"
-      resolve(clientClosedResponse())
-    }
-    clientSignal.addEventListener("abort", onAbort, { once: true })
-  })
-
   try {
-    let openNextPromise: Promise<Response>
-    try {
-      openNextPromise = Promise.resolve(openNextFetch(request, env, ctx))
-    } catch (err) {
-      if (isClientAbortError(err, clientSignal)) {
-        settledBy = "abort"
-        return clientClosedResponse()
-      }
-      throw err
-    }
-
-    const guardedOpenNext = openNextPromise.then(
-      (res) => {
-        if (settledBy === "abort") {
-          void res.body?.cancel?.().catch(() => {})
-          return clientClosedResponse()
-        }
-        settledBy = "openNext"
-        return res
+    const manifest = await requestBlogDiscoveryManifest({
+      worker: env.BLOG_WORKER as unknown as BlogDiscoveryRpc | undefined,
+      required: String(env.BLOG_DISCOVERY_REQUIRED) !== "false",
+    })
+    const body = surface === "sitemap.xml"
+      ? serializeRootSitemap(buildRootSitemap(manifest))
+      : buildRootLlmsTxt(manifest, LLMS_TXT_SITE_URL)
+    return new Response(request.method === "HEAD" ? null : body, {
+      status: 200,
+      headers: {
+        "Content-Type": surface === "sitemap.xml"
+          ? "application/xml; charset=utf-8"
+          : "text/markdown; charset=utf-8",
+        "Cache-Control": PUBLIC_DISCOVERY_CACHE_CONTROL,
       },
-      (err) => {
-        if (settledBy === "abort" || isClientAbortError(err, clientSignal)) {
-          settledBy = "abort"
-          return clientClosedResponse()
-        }
-        throw err
+    })
+  } catch (error) {
+    console.error(JSON.stringify({
+      message: "blog discovery unavailable",
+      surface,
+      error: error instanceof Error ? error.message : String(error),
+    }))
+    return new Response(
+      request.method === "HEAD" ? null : "Blog discovery is temporarily unavailable.\n",
+      {
+        status: 503,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+        },
       },
     )
-
-    return await Promise.race([abortPromise, guardedOpenNext])
-  } finally {
-    if (onAbort) {
-      clientSignal.removeEventListener("abort", onAbort)
-    }
   }
 }
 
-function isRetiredLegacyDaemonPath(pathname: string): boolean {
-  const normalized = pathname.replace(/\/{2,}/g, "/")
-  if (normalized === "/api/ws/daemon" || normalized.startsWith("/api/ws/daemon/")) {
-    return true
-  }
-  if (normalized === "/api/daemon" || normalized.startsWith("/api/daemon/")) {
-    return normalized !== "/api/daemon/latest-version" && normalized !== "/api/daemon/latest-version/"
-  }
-  return false
-}
-
-export function createWebWorkerHandler(
-  openNextHandler: ExportedHandler<CloudflareEnv>,
-): ExportedHandler<CloudflareEnv> {
+export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
   return {
-    async fetch(request, env, ctx) {
-      const clientSignal = request.signal
-      request = new Request(request, clientSignal ? { signal: clientSignal } : undefined) as typeof request
-      request.headers.delete("X-Alook-Internal")
-      const url = new URL(request.url)
+    async fetch(request, env) {
+      const headers = new Headers(request.headers)
+      headers.delete("X-Alook-Internal")
+      const sanitized = new Request(request, { headers })
+      const url = new URL(sanitized.url)
+      const hostname = url.hostname.toLowerCase()
 
-      // Zero-I/O early exit for retired legacy daemon polling & WS paths so they
-      // never invoke OpenNext /_not-found R2+Cache lookups or WS_DO_WORKER.
-      if (isRetiredLegacyDaemonPath(url.pathname)) {
-        return new Response(JSON.stringify({ error: "Not Found" }), {
-          status: 404,
+      if (
+        sanitized.headers.get("x-forwarded-proto") === "http" &&
+        !isLocalHostname(hostname)
+      ) {
+        const httpsUrl = new URL(sanitized.url)
+        httpsUrl.protocol = "https:"
+        return new Response(null, {
+          status: 301,
           headers: {
-            "Content-Type": "application/json",
+            Location: httpsUrl.toString(),
+            "Cache-Control": PUBLIC_DISCOVERY_CACHE_CONTROL,
+          },
+        })
+      }
+
+      if (isBlogWorkerPath(url.pathname) && env.BLOG_WORKER) {
+        return await env.BLOG_WORKER.fetch(sanitized)
+      }
+
+      const method = sanitized.method.toUpperCase()
+      if (method !== "GET" && method !== "HEAD") {
+        return new Response(null, {
+          status: 405,
+          headers: {
+            Allow: "GET, HEAD",
             "Cache-Control": "no-store",
           },
         })
       }
 
-      const isWsUpgrade = request.headers.get("Upgrade")?.toLowerCase() === "websocket"
-      const isWsPath = url.pathname === "/api/ws" || url.pathname.startsWith("/api/ws/")
-
-      if (isWsUpgrade && isWsPath) {
-        if (clientSignal?.aborted) {
-          return clientClosedResponse()
-        }
-        try {
-          return await env.WS_DO_WORKER.fetch(request)
-        } catch (err) {
-          if (isClientAbortError(err, clientSignal)) {
-            return clientClosedResponse()
-          }
-          if (!isUpstreamDisconnectError(err)) throw err
-          console.warn({
-            level: "warn",
-            msg: "ws_proxy_upstream_disconnect",
-            service: "web-worker-runtime",
-            pathname: url.pathname,
-            error: err instanceof Error ? err.message : String(err),
-            ts: new Date().toISOString(),
-          })
-          return new Response("Bad Gateway", {
-            status: 502,
-            headers: { "Cache-Control": "no-store" },
-          })
-        }
+      if (url.pathname === "/sitemap.xml") {
+        return await serveDiscoverySurface(sanitized, env, "sitemap.xml")
+      }
+      if (url.pathname === "/llms.txt") {
+        return await serveDiscoverySurface(sanitized, env, "llms.txt")
       }
 
-      const response = await fetchWithClientAbortGuard(
-        openNextHandler.fetch!,
-        request,
-        env,
-        ctx,
-        clientSignal,
-      )
-      return finalizeCommunityDocumentResponse(
-        finalizePublicWorkerResponse(response, isPublicRoute(url.pathname), request),
-        request,
-      )
+      if (url.pathname === "/c/demo" && env.ASSETS) {
+        const demo = await fetchHtmlAsset(sanitized, env.ASSETS, "/demo", 200, {
+          "Cache-Control": PRIVATE_DOCUMENT_CACHE_CONTROL,
+          "X-Robots-Tag": "noindex, nofollow",
+        })
+        if (demo) return demo
+      }
+
+      if (INVITE_TOKEN_PATH_PATTERN.test(url.pathname) && env.ASSETS) {
+        const inviteShell = await fetchHtmlAsset(sanitized, env.ASSETS, "/c/invite-shell", 200, {
+          "Cache-Control": PRIVATE_DOCUMENT_CACHE_CONTROL,
+          "Referrer-Policy": "no-referrer",
+          "X-Robots-Tag": "noindex, nofollow",
+        })
+        if (inviteShell) return inviteShell
+      }
+
+      const normalizedPath = url.pathname.length > 1
+        ? url.pathname.replace(/\/+$/, "")
+        : url.pathname
+      if (
+        (normalizedPath === "/c" || normalizedPath.startsWith("/c/")) &&
+        isCommunityApplicationPath(normalizedPath) &&
+        env.ASSETS
+      ) {
+        const shell = await fetchHtmlAsset(sanitized, env.ASSETS, "/c", 200, {
+          "Cache-Control": PRIVATE_DOCUMENT_CACHE_CONTROL,
+          "X-Robots-Tag": "noindex, nofollow",
+        })
+        if (shell) return shell
+      }
+
+      return await serveNotFound(sanitized, env.ASSETS)
     },
   }
 }

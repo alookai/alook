@@ -1,24 +1,23 @@
-import handler, { DOQueueHandler } from "../../custom-worker"
-import { afterEach, describe, expect, it, vi } from "vitest"
-
-afterEach(() => vi.unstubAllEnvs())
+import handler from "../../custom-worker"
+import { describe, expect, it, vi } from "vitest"
 
 describe("custom Worker composition", () => {
-  it("composes the generated OpenNext module with the production runtime seam", async () => {
-    const wsFetch = vi.fn(async () => new Response("ws"))
-    const env = { WS_DO_WORKER: { fetch: wsFetch } } as unknown as CloudflareEnv
+  it("exports only fetch without scheduled or Durable Object classes", async () => {
+    const assetsFetch = vi.fn(async () => new Response("<main>404</main>", {
+      status: 200,
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    }))
+    const env = { ASSETS: { fetch: assetsFetch } } as unknown as CloudflareEnv
 
     const response = await handler.fetch!(
-      new Request("https://worker.test/pricing"),
+      new Request("https://alook.ai/nonexistent"),
       env,
       {} as ExecutionContext,
     )
 
-    expect(DOQueueHandler).toBeDefined()
-    expect(await response.text()).toBe("node-open-next")
-    expect(response.headers.get("x-open-next")).toBe("node-stub")
-    expect(response.headers.get("Cache-Control")).toBe("public, max-age=0, must-revalidate")
-    expect(wsFetch).not.toHaveBeenCalled()
+    expect(response.status).toBe(404)
+    expect(await response.text()).toContain("404")
+    expect("DOQueueHandler" in handler).toBe(false)
     expect(handler.scheduled).toBeUndefined()
   })
 })

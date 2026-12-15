@@ -9,7 +9,7 @@
       "count": 1
     }
   },
-  "src/app/(public-community)/c/invite/[token]/invite-accept-client.tsx": {
+  "src/app/(public-community)/c/invite-shell/invite-accept-client.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
     }

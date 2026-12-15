@@ -1,10 +1,11 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
+import type { WebDbRuntimeEnv } from "./runtime-env"
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDb, queries } from "@alook/shared/db";
 
-const runtimeEnv = env as unknown as CloudflareEnv;
+const runtimeEnv = env as unknown as WebDbRuntimeEnv;
 const prefixes: string[] = [];
 const triggers: string[] = [];
 const baseline = "2026-09-01T00:00:00.000Z";

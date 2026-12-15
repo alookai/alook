@@ -1843,7 +1843,6 @@ describe("compatibility and CLI fail-closed behavior", () => {
 
   it.each([
     "src/web/package.json",
-    "src/web/open-next.config.ts",
     "src/web/blog/open-next.config.ts",
     "src/web/next.config.ts",
     "src/web/blog/next.config.ts",

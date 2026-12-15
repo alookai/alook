@@ -3,6 +3,7 @@ import type { Command } from "commander";
 
 export const SELF_HOSTED_SERVICES = [
   { key: "web", directory: "web", label: "Web", option: "--port-web <port>", argument: "portWeb", description: "Web server port", defaultPort: 15210, inspectorPort: 19229 },
+  { key: "api", directory: "api", label: "API", option: "--port-api <port>", argument: "portApi", description: "API worker port", defaultPort: 15214, inspectorPort: 19233, urlVariable: "DEV_API_URL" },
   { key: "emailWorker", directory: "email-worker", label: "Email Worker", option: "--port-email <port>", argument: "portEmail", description: "Email worker port", defaultPort: 15211, inspectorPort: 19231, urlVariable: "DEV_EMAIL_WORKER_URL" },
   { key: "wsDo", directory: "ws-do", label: "WS-DO", option: "--port-ws <port>", argument: "portWs", description: "WebSocket worker port", defaultPort: 15212, inspectorPort: 19230, urlVariable: "DEV_WS_DO_URL" },
   { key: "queueWorker", directory: "queue-worker", label: "Queue Worker", option: "--port-wake <port>", argument: "portWake", description: "Wake worker port", defaultPort: 15213, inspectorPort: 19232, urlVariable: "DEV_QUEUE_WORKER_URL" },

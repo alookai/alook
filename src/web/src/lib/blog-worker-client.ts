@@ -1,7 +1,6 @@
-import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { parseBlogDiscoveryManifest, type BlogDiscoveryManifestV1 } from "@/lib/blog-discovery-manifest";
+import { parseBlogDiscoveryManifest, type BlogDiscoveryManifestV1 } from "./blog-discovery-manifest";
 
-type BlogDiscoveryRpc = {
+export type BlogDiscoveryRpc = {
 	getDiscoveryManifest(): Promise<unknown>;
 };
 
@@ -40,12 +39,4 @@ export async function requestBlogDiscoveryManifest({
 	const value = await withTimeout(worker.getDiscoveryManifest(), timeoutMs);
 	const serialized = JSON.stringify(value);
 	return parseBlogDiscoveryManifest(value, serialized);
-}
-
-export async function getBlogDiscoveryManifest(): Promise<BlogDiscoveryManifestV1 | null> {
-	const { env } = await getCloudflareContext({ async: true });
-	return requestBlogDiscoveryManifest({
-		worker: env.BLOG_WORKER as unknown as BlogDiscoveryRpc | undefined,
-		required: String(env.BLOG_DISCOVERY_REQUIRED) !== "false",
-	});
 }

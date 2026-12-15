@@ -1,12 +1,11 @@
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { describe, expect, it, vi } from "vitest"
 
 vi.mock("@/components/privacy/privacy-policy-content", () => ({ PRIVACY_POLICY: { title: "Privacy Policy" }, PrivacyPolicyContent: () => null }))
-vi.mock("@serwist/turbopack", () => ({ withSerwist: <T,>(config: T) => config }))
-vi.mock("@opennextjs/cloudflare", () => ({ initOpenNextCloudflareForDev: () => {} }))
 
 import { metadata as contact } from "@/app/contact/page"
 import { metadata as privacy } from "@/app/privacy/page"
-import nextConfig from "../../../next.config"
 
 const SITE = "https://alook.ai"
 
@@ -18,11 +17,9 @@ describe("audit warning repairs", () => {
     expect(metadata.description!.length).toBeGreaterThanOrEqual(100)
   })
 
-  it("permanently redirects retired /templates routes to /usecases", async () => {
-    const redirects = await nextConfig.redirects?.()
-    expect(redirects).toEqual(expect.arrayContaining([
-      { source: "/templates", destination: "/usecases", statusCode: 301 },
-      { source: "/templates/:path*", destination: "/usecases", statusCode: 301 },
-    ]))
+  it("permanently redirects retired /templates routes to /usecases", () => {
+    const redirects = readFileSync(path.resolve(import.meta.dirname, "../../../public/_redirects"), "utf8")
+    expect(redirects).toContain("/templates /usecases 301")
+    expect(redirects).toContain("/templates/* /usecases 301")
   })
 })

@@ -86,7 +86,7 @@ describe("packed artifact verifier", () => {
     const webDest = join(appRoot, "bundled", "web");
     const packageWrite = bundleFs.writeFileSync.mock.calls.find(([path]) => path === join(webDest, "package.json"));
     expect(packageWrite).toBeDefined();
-    expect(JSON.parse(String(packageWrite![1]))).toEqual({ type: "module", imports: JSON.parse(packageSource).imports });
+    expect(JSON.parse(String(packageWrite![1]))).toEqual({ type: "module" });
     expect(mkdirSync).toHaveBeenCalledWith(join(webDest, "src", "lib"), { recursive: true });
     const copies = new Map(cpSync.mock.calls.map(([source, destination]) => [source, destination]));
     const pending = [[join(monoRoot, "src", "web", "src", "lib", "worker-runtime.ts"), join(webDest, "src", "lib", "worker-runtime.ts")]];
@@ -95,13 +95,14 @@ describe("packed artifact verifier", () => {
       if (visited.has(source)) continue;
       visited.add(source);
       expect(copies.get(source), `packaged runtime dependency: ${source}`).toBe(destination);
+      if (!source.endsWith(".ts")) continue;
       const module = ts.createSourceFile(source, readFileSync(source, "utf8"), ts.ScriptTarget.Latest);
       for (const statement of module.statements) {
         if ((!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement))
-          || (ts.isImportDeclaration(statement) ? statement.importClause?.isTypeOnly : statement.isTypeOnly)) continue;
+          || (ts.isImportDeclaration(statement) ? statement.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword : statement.isTypeOnly)) continue;
         const specifier = statement.moduleSpecifier;
         if (!specifier || !ts.isStringLiteral(specifier) || !specifier.text.startsWith(".")) continue;
-        const dependency = `${specifier.text}.ts`;
+        const dependency = specifier.text.endsWith(".json") ? specifier.text : `${specifier.text}.ts`;
         pending.push([join(dirname(source), dependency), join(dirname(destination), dependency)]);
       }
     }

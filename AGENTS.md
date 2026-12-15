@@ -24,7 +24,7 @@ Packages declared in `pnpm-workspace.yaml` share one version, including private 
 ```bash
 pnpm bump 0.0.11      # explicit version (v prefix optional)
 pnpm bump patch        # auto-increment patch/minor/major
-pnpm bump patch --min-cli  # also update MIN_CLI_VERSION in src/web/wrangler.toml
+pnpm bump patch --min-cli  # also update MIN_CLI_VERSION in src/api/wrangler.toml
 pnpm bump patch --desktop  # trigger desktop build
 ```
 This updates the declared workspace cohort (excluding `tests/utils`) and commits `release: vX.Y.Z`. Package version alignment does not add a publishing or deployment target.

@@ -21,7 +21,7 @@
     "src/web/src/app/(auth)/sign-in/sign-in-client.tsx": 8,
     "src/web/src/app/(auth)/sign-in/sign-in-mobile-typewriter.tsx": 2,
     "src/web/src/app/(auth)/sign-in/social-sign-in.tsx": 2,
-    "src/web/src/app/(public-community)/c/invite/[token]/invite-accept-client.tsx": 2,
+    "src/web/src/app/(public-community)/c/invite-shell/invite-accept-client.tsx": 2,
     "src/web/src/app/brand-visual/app-components.tsx": 2,
     "src/web/src/app/brand-visual/app-onboarding.tsx": 4,
     "src/web/src/app/brand-visual/brand-visual.tsx": 2,

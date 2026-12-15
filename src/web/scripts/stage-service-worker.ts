@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url"
 import { isMainAppPublicAssetPath, isNextBuildManifestPath } from "../src/lib/service-worker/public-cache"
 import { communityShellDirectory, communityShellHash } from "../src/lib/service-worker/community-shell"
 import { extractCommunityAuthenticatedEntryAssets } from "./community-entry-assets"
-import { dedupeServerChunks } from "./dedupe-server-chunks"
 
 export function communityShellBootAssets(html: string): Set<string> {
   const assets = new Set<string>()
@@ -29,7 +28,7 @@ export function stageCommunityShell(webRoot: string): string {
   if (!html.includes(`<meta name="alook-web-build" content="${buildId}"`)) throw new Error("Compiled document does not match the completed Web build identity")
   const hash = createHash("sha256").update(html).digest("hex")
   const filename = hash
-  const directory = resolve(webRoot, `public${communityShellDirectory}`)
+  const directory = resolve(webRoot, `out${communityShellDirectory}`)
   mkdirSync(directory, { recursive: true })
   for (const old of readdirSync(directory)) {
     if (communityShellHash(`${communityShellDirectory}${old}`)) rmSync(resolve(directory, old))
@@ -55,14 +54,14 @@ export async function stageServiceWorker(webRoot: string): Promise<void> {
       ".next/static/chunks/**/*.{js,css}",
       ".next/static/media/**/*.{woff,woff2,ttf,png,jpg,jpeg,webp,svg,ico}",
       ".next/static/*/_{buildManifest,clientMiddlewareManifest,ssgManifest}.js",
-      "public/community-shell/*",
+      "out/community-shell/*",
       "src/app/favicon.ico",
     ],
-    modifyURLPrefix: { "src/app/favicon.ico": "/favicon.ico" },
+    modifyURLPrefix: { "src/app/favicon.ico": "/favicon.ico", "out/": "/" },
     maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
     manifestTransforms: [async entries => ({
       manifest: entries.filter(entry => {
-        const pathname = entry.url.replace(/^\.next\//, "/_next/").replace(/^public\//, "/")
+        const pathname = entry.url.replace(/^\.next\//, "/_next/").replace(/^out\//, "/")
         return pathname === shellUrl
           || pathname === "/favicon.ico"
           || isNextBuildManifestPath(pathname)
@@ -81,8 +80,7 @@ export async function stageServiceWorker(webRoot: string): Promise<void> {
     || response.headers.get("Service-Worker-Allowed") !== "/") throw new Error("Generated public service worker metadata is invalid")
   const bytes = Buffer.from(await response.arrayBuffer())
   if (!bytes.length || !bytes.includes(shellUrl)) throw new Error("Generated service worker is missing the current community shell")
-  writeFileSync(resolve(webRoot, "public/sw.js"), bytes)
-  dedupeServerChunks(webRoot)
+  writeFileSync(resolve(webRoot, "out/sw.js"), bytes)
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -1,9 +1,7 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import { getImageProps } from "next/image"
-
-vi.mock("@opennextjs/cloudflare", () => ({ initOpenNextCloudflareForDev: vi.fn() }))
 
 import config from "../next.config"
 import { matchesWorkerFirst, parseRunWorkerFirstRules } from "./verify-blog-dry-run"
@@ -78,8 +76,28 @@ describe("HTTP cache configuration", () => {
     expect(matchingPolicies("blog/public/_headers", pathname)).toHaveLength(1)
   })
 
-  it.each(["/c", "/c/me", "/c/channels/server/channel", "/c/invite/token", "/api/community/users/me/profile"])("does not declare a static public document policy for %s", (pathname) => {
+  it.each(["/c", "/c/me", "/c/me/bots", "/c/me/machines", "/c/invite-shell"])("declares a private no-store document policy for %s", (pathname) => {
+    expect(matchingPolicies("public/_headers", pathname)).toEqual([
+      "private, no-cache, no-store, max-age=0, must-revalidate",
+    ])
+  })
+
+  it.each(["/c/channels/server/channel", "/c/invite/token", "/api/community/users/me/profile"])("does not declare a static public document policy for %s", (pathname) => {
     expect(matchingPolicies("public/_headers", pathname)).toEqual([])
+  })
+
+  it("declares CORS on /fonts/*, JSON Content-Type on .well-known Apple/Android manifests, and static _redirects rules", () => {
+    const headers = readFileSync(path.join(root, "public/_headers"), "utf8")
+    expect(headers).toContain("/fonts/*\n  Access-Control-Allow-Origin: *")
+    expect(headers).toContain("/.well-known/apple-app-site-association\n  Content-Type: application/json")
+    expect(headers).toContain("/.well-known/assetlinks.json\n  Content-Type: application/json")
+
+    const redirects = readFileSync(path.join(root, "public/_redirects"), "utf8")
+    expect(redirects).toContain("/templates /usecases 301")
+    expect(redirects).toContain("/templates/* /usecases 301")
+    expect(redirects).toContain("/pricing-concept /pricing 301")
+    expect(redirects).toContain("/onboarding-preview /c/me/machines?onboarding-preview=1 302")
+    expect(redirects).toContain("/c/demo /demo 200")
   })
 
   it("renders Main raster images directly without the unconfigured optimization endpoint", () => {

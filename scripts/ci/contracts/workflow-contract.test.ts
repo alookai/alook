@@ -1232,7 +1232,7 @@ describe("Turbo CI execution", () => {
     expect(buildJob).toContain("src/web/blog/.next/cache")
     expect(buildJob).toContain("src/web/blog/public/blog/_generated")
     expect(buildJob).toContain("path: .ci/d1-migrated-state")
-    expect(buildJob).toContain("key: d1-migrated-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/web/migrations/**', 'src/web/wrangler.toml', 'package.json', 'pnpm-lock.yaml') }}")
+    expect(buildJob).toContain("key: d1-migrated-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/web/migrations/**', 'src/api/wrangler.toml', 'package.json', 'pnpm-lock.yaml') }}")
     expect(buildJob).not.toContain("path: src/web/.wrangler/state")
     expect(buildJob).toContain(
       "key: next-e2e-web-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}",
@@ -1491,9 +1491,7 @@ describe("Turbo CI execution", () => {
       expect(module.runtimeConfig).toContain(`sequence: { groupOrder: ${index + 10} }`)
     }
     expect(directWorkerModules[3].runtimeConfig).toContain('main: "./custom-worker.ts"')
-    expect(directWorkerModules[3].runtimeConfig).toContain(
-      '"test-runtime/open-next-worker-stub.ts"',
-    )
+    expect(directWorkerModules[3].runtimeConfig).toContain('wrangler: { configPath: "./wrangler.toml" }')
   })
 
   it("keeps sharded unit execution receipts and rejects invalid merged coverage before upload", () => {
@@ -1583,8 +1581,8 @@ describe("Turbo CI execution", () => {
     expect(wsRuntime).toContain("resets expired storage and rejects invalid Durable Object requests")
 
     expect(existsSync(resolve(import.meta.dirname, "../../../src/web/src/lib/worker-runtime.test.ts"))).toBe(false)
-    expect(webRuntime).toContain("adds browser and CDN revalidation headers to public route %s")
-    expect(webRuntime).toContain("forwards WebSocket upgrade %s through the configured service binding")
+    expect(webRuntime).toContain("serves /c/* application routes with SPA fallback and private no-store headers")
+    expect(webRuntime).toContain("dynamically merges BLOG_WORKER posts into /sitemap.xml and /llms.txt")
 
     expect(emailNode).not.toContain('describe("fetch() routing"')
     expect(emailNode).not.toContain('describe("IMAP management routes"')

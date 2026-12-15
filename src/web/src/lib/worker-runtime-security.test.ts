@@ -1,276 +1,173 @@
-import { expect, it, vi } from "vitest"
-import { createWebWorkerHandler } from "./worker-runtime"
+import { describe, expect, it, vi } from "vitest"
+import { createWebWorkerHandler, type WebWorkerEnv } from "./worker-runtime"
 
-it("strips forged internal authorization before any public request reaches OpenNext", async () => {
-  const upstream = vi.fn(async (request: Request) => {
-    expect(request.headers.has("X-Alook-Internal")).toBe(false)
-    return new Response(null, { status: 404 })
-  })
-  const worker = createWebWorkerHandler({ fetch: upstream })
-  for (const path of ["/api/internal/account-maintenance", "/api/internal//account-maintenance", "/api/internal/account-maintenance/"]) {
-    const response = await worker.fetch!(new Request(`https://app.test${path}`, {
-      method: "POST", headers: { "x-alook-internal": "1" },
-    }), {} as CloudflareEnv, {} as ExecutionContext)
-    expect(response.status).toBe(404)
-  }
-  expect(upstream).toHaveBeenCalledTimes(3)
-})
+function makeAssets(pages: Record<string, string>) {
+  return {
+    fetch: vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url)
+      const body = pages[url.pathname]
+      if (body === undefined) return new Response("missing", { status: 404 })
+      return new Response(body, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } })
+    }),
+  } as unknown as Fetcher
+}
 
-it.each([
-  ["/api/ws?token=secret-token", "/api/ws", new Error("Network connection lost.")],
-  ["/api/ws/community?token=secret-token", "/api/ws/community", new Error("proxy failed", { cause: new Error("Network connection lost.") })],
-])("catches WS upstream disconnect on %s, warns without query string, and returns 502", async (rawPath, expectedPathname, err) => {
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-  const upstream = vi.fn(async () => new Response("should-not-run"))
-  const wsFetch = vi.fn(async () => { throw err })
-  const worker = createWebWorkerHandler({ fetch: upstream })
-  try {
-    const response = await worker.fetch!(
-      new Request(`https://app.test${rawPath}`, {
-        headers: { Upgrade: "websocket" },
-      }),
-      { WS_DO_WORKER: { fetch: wsFetch } } as unknown as CloudflareEnv,
-      {} as ExecutionContext,
-    )
+describe("thin edge Worker runtime", () => {
+  const handler = createWebWorkerHandler()
 
-    expect(response.status).toBe(502)
-    expect(response.headers.get("Cache-Control")).toBe("no-store")
-    expect(wsFetch).toHaveBeenCalledTimes(1)
-    expect(upstream).not.toHaveBeenCalled()
-    expect(warn).toHaveBeenCalledTimes(1)
-    const logged = warn.mock.calls[0]?.[0] as Record<string, unknown>
-    expect(logged).toMatchObject({
-      level: "warn",
-      msg: "ws_proxy_upstream_disconnect",
-      pathname: expectedPathname,
+  it("strips X-Alook-Internal before forwarding to BLOG_WORKER", async () => {
+    let seenHeader: string | null = "uncalled"
+    const blogFetch = vi.fn(async (request: Request) => {
+      seenHeader = request.headers.get("X-Alook-Internal")
+      return new Response("blog-ok", { status: 200 })
     })
-    expect(JSON.stringify(logged)).not.toContain("secret-token")
-  } finally {
-    warn.mockRestore()
-  }
-})
+    const env: WebWorkerEnv = {
+      BLOG_WORKER: { fetch: blogFetch } as unknown as Fetcher,
+    }
+    const response = await handler.fetch!(
+      new Request("https://alook.ai/blog/post", { headers: { "X-Alook-Internal": "1" } }),
+      env,
+      {} as ExecutionContext,
+    )
+    expect(response.status).toBe(200)
+    expect(seenHeader).toBeNull()
+  })
 
-it("rethrows non-disconnect errors from WS_DO_WORKER.fetch", async () => {
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-  const worker = createWebWorkerHandler({ fetch: vi.fn() })
-  try {
-    await expect(
-      worker.fetch!(
-        new Request("https://app.test/api/ws/community", {
-          headers: { Upgrade: "websocket" },
-        }),
-        { WS_DO_WORKER: { fetch: vi.fn(async () => { throw new TypeError("binding misconfigured") }) } } as unknown as CloudflareEnv,
+  it("redirects non-local HTTP requests to HTTPS 301 while allowing localhost HTTP", async () => {
+    const assets = makeAssets({ "/404": "<main>404</main>" })
+    const prod = await handler.fetch!(
+      new Request("http://alook.ai/missing", { headers: { "x-forwarded-proto": "http" } }),
+      { ASSETS: assets },
+      {} as ExecutionContext,
+    )
+    expect(prod.status).toBe(301)
+    expect(prod.headers.get("Location")).toBe("https://alook.ai/missing")
+
+    const local = await handler.fetch!(
+      new Request("http://localhost:3000/missing", { headers: { "x-forwarded-proto": "http" } }),
+      { ASSETS: assets },
+      {} as ExecutionContext,
+    )
+    expect(local.status).toBe(404)
+  })
+
+  it("serves /c/* SPA fallback only for valid application routes using extensionless ASSETS.fetch", async () => {
+    const assets = makeAssets({
+      "/c": '<main data-community-shell="public">shell</main>',
+      "/c/invite-shell": "<main>invite</main>",
+      "/demo": "<main>demo</main>",
+      "/404": "<main>404</main>",
+    })
+
+    const channel = await handler.fetch!(
+      new Request("https://alook.ai/c/channels/s1/c1", { headers: { "If-None-Match": '"old"' } }),
+      { ASSETS: assets },
+      {} as ExecutionContext,
+    )
+    expect(channel.status).toBe(200)
+    expect(channel.headers.get("Cache-Control")).toBe("private, no-cache, no-store, max-age=0, must-revalidate")
+    expect(channel.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await channel.text()).toContain("shell")
+
+    const invite = await handler.fetch!(
+      new Request("https://alook.ai/c/invite/secret-token"),
+      { ASSETS: assets },
+      {} as ExecutionContext,
+    )
+    expect(invite.status).toBe(200)
+    expect(invite.headers.get("Referrer-Policy")).toBe("no-referrer")
+    expect(invite.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await invite.text()).toContain("invite")
+
+    const demo = await handler.fetch!(
+      new Request("https://alook.ai/c/demo"),
+      { ASSETS: assets },
+      {} as ExecutionContext,
+    )
+    expect(demo.status).toBe(200)
+    expect(await demo.text()).toContain("demo")
+
+    const bogus = await handler.fetch!(
+      new Request("https://alook.ai/c/nonexistent/deep"),
+      { ASSETS: assets },
+      {} as ExecutionContext,
+    )
+    expect(bogus.status).toBe(404)
+    expect(bogus.headers.get("Cache-Control")).toBe("no-store")
+    expect(bogus.headers.get("X-Robots-Tag")).toBe("noindex")
+    expect(await bogus.text()).toContain("404")
+
+    const fetchedPaths = vi.mocked(assets.fetch).mock.calls.map(([req]) => new URL((req as Request).url).pathname)
+    expect(fetchedPaths).toEqual(["/c", "/c/invite-shell", "/demo", "/404"])
+    expect(fetchedPaths.every((p) => !p.endsWith(".html"))).toBe(true)
+  })
+
+  it("merges live BLOG_WORKER discovery into /sitemap.xml and /llms.txt and fails closed with 503", async () => {
+    const manifest = {
+      version: 1,
+      posts: [{
+        slug: "launch-post",
+        title: "Launch Post",
+        date: "2026-10-01",
+        author: "Gus",
+        excerpt: "Summary.",
+      }],
+    }
+    const blogWorker = {
+      fetch: vi.fn(),
+      getDiscoveryManifest: vi.fn(async () => manifest),
+    } as unknown as Fetcher
+
+    const sitemap = await handler.fetch!(
+      new Request("https://alook.ai/sitemap.xml"),
+      { BLOG_WORKER: blogWorker, BLOG_DISCOVERY_REQUIRED: "true" },
+      {} as ExecutionContext,
+    )
+    expect(sitemap.status).toBe(200)
+    expect(sitemap.headers.get("Content-Type")).toBe("application/xml; charset=utf-8")
+    expect(sitemap.headers.get("Cache-Control")).toBe("public, max-age=3600")
+    expect(await sitemap.text()).toContain("https://alook.ai/blog/launch-post")
+
+    const llms = await handler.fetch!(
+      new Request("https://alook.ai/llms.txt"),
+      { BLOG_WORKER: blogWorker, BLOG_DISCOVERY_REQUIRED: "true" },
+      {} as ExecutionContext,
+    )
+    expect(llms.status).toBe(200)
+    expect(llms.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8")
+    expect(llms.headers.get("Cache-Control")).toBe("public, max-age=3600")
+    expect(await llms.text()).toContain("[Launch Post](https://alook.ai/blog/launch-post)")
+
+    const optional = await handler.fetch!(
+      new Request("https://alook.ai/llms.txt"),
+      { BLOG_DISCOVERY_REQUIRED: "false" },
+      {} as ExecutionContext,
+    )
+    expect(optional.status).toBe(200)
+    expect(await optional.text()).not.toContain("## Blog posts")
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    try {
+      const failed = await handler.fetch!(
+        new Request("https://alook.ai/sitemap.xml"),
+        { BLOG_DISCOVERY_REQUIRED: "true" },
         {} as ExecutionContext,
-      ),
-    ).rejects.toThrow("binding misconfigured")
-    expect(warn).not.toHaveBeenCalled()
-  } finally {
-    warn.mockRestore()
-  }
-})
-
-it("resolves with 499 when request.signal aborts before OpenNext resolves (prevents workerd hung cancel)", async () => {
-  const ac = new AbortController()
-  const lateCancel = vi.fn(async () => {})
-  let forwardedSignal: AbortSignal | undefined
-  let resolveOpenNext!: (res: Response) => void
-  const upstream = vi.fn(
-    (req: Request) => {
-      forwardedSignal = req.signal
-      return new Promise<Response>((resolve) => {
-        resolveOpenNext = resolve
-      })
-    },
-  )
-  const worker = createWebWorkerHandler({ fetch: upstream })
-
-  const pending = worker.fetch!(
-    new Request("https://app.test/api/community/channels/c1/attachments/att_1", {
-      signal: ac.signal,
-    }),
-    {} as CloudflareEnv,
-    {} as ExecutionContext,
-  )
-  expect(forwardedSignal?.aborted).toBe(false)
-  ac.abort()
-  const response = await pending
-
-  expect(forwardedSignal?.aborted).toBe(true)
-  expect(response.status).toBe(499)
-  expect(response.headers.get("Cache-Control")).toBe("no-store")
-  expect(upstream).toHaveBeenCalledTimes(1)
-
-  // If OpenNext resolves later with a streamed body, cancel it cleanly to avoid leaking the stream.
-  resolveOpenNext(new Response(new ReadableStream({ cancel: lateCancel }), { status: 200 }))
-  await Promise.resolve()
-  await Promise.resolve()
-  expect(lateCancel).toHaveBeenCalledOnce()
-})
-
-it("short-circuits pre-aborted requests with 499 without calling OpenNext", async () => {
-  const ac = new AbortController()
-  ac.abort()
-  const upstream = vi.fn(async () => new Response("should-not-run"))
-  const worker = createWebWorkerHandler({ fetch: upstream })
-
-  const response = await worker.fetch!(
-    new Request("https://app.test/api/community/channels/c1/attachments/att_1", {
-      signal: ac.signal,
-    }),
-    {} as CloudflareEnv,
-    {} as ExecutionContext,
-  )
-
-  expect(response.status).toBe(499)
-  expect(response.headers.get("Cache-Control")).toBe("no-store")
-  expect(upstream).not.toHaveBeenCalled()
-})
-
-it("returns 499 when OpenNext rejects with Network connection lost after client abort, and still rethrows non-abort errors", async () => {
-  const ac = new AbortController()
-  const worker = createWebWorkerHandler({
-    fetch: async () => {
-      ac.abort()
-      throw new Error("Network connection lost.")
-    },
+      )
+      expect(failed.status).toBe(503)
+      expect(failed.headers.get("Cache-Control")).toBe("no-store")
+      expect(await failed.text()).not.toContain("<urlset")
+    } finally {
+      errorSpy.mockRestore()
+    }
   })
-  const aborted = await worker.fetch!(
-    new Request("https://app.test/api/community/channels/c1/attachments/att_1", {
-      signal: ac.signal,
-    }),
-    {} as CloudflareEnv,
-    {} as ExecutionContext,
-  )
-  expect(aborted.status).toBe(499)
-  expect(aborted.headers.get("Cache-Control")).toBe("no-store")
 
-  const failingWorker = createWebWorkerHandler({
-    fetch: async () => {
-      throw new Error("Network connection lost.")
-    },
-  })
-  await expect(
-    failingWorker.fetch!(
-      new Request("https://app.test/api/community/channels/c1/attachments/att_1"),
-      {} as CloudflareEnv,
-      {} as ExecutionContext,
-    ),
-  ).rejects.toThrow("Network connection lost.")
-})
-
-it("handles synchronous abort inside openNextFetch, downstream AbortError rejection, and WS handshake AbortError as 499", async () => {
-  // 1. Synchronous abort during openNextFetch before returning an unresolved Promise
-  const syncAc = new AbortController()
-  const syncWorker = createWebWorkerHandler({
-    fetch: () => {
-      syncAc.abort()
-      return new Promise<Response>(() => {})
-    },
-  })
-  const syncRes = await syncWorker.fetch!(
-    new Request("https://app.test/api/community/channels/c1/attachments/att_1", { signal: syncAc.signal }),
-    {} as CloudflareEnv,
-    {} as ExecutionContext,
-  )
-  expect(syncRes.status).toBe(499)
-
-  // 2. Downstream listener rejects with AbortError on client disconnect
-  const abortErrAc = new AbortController()
-  const abortErrWorker = createWebWorkerHandler({
-    fetch: (req) =>
-      new Promise<Response>((_resolve, reject) => {
-        req.signal.addEventListener("abort", () => {
-          reject(new DOMException("The operation was aborted.", "AbortError"))
-        })
-      }),
-  })
-  const abortErrPending = abortErrWorker.fetch!(
-    new Request("https://app.test/api/community/channels/c1/attachments/att_1", { signal: abortErrAc.signal }),
-    {} as CloudflareEnv,
-    {} as ExecutionContext,
-  )
-  abortErrAc.abort()
-  const abortErrRes = await abortErrPending
-  expect(abortErrRes.status).toBe(499)
-
-  // 3. WS upgrade handshake AbortError on client disconnect returns 499 (no uncaught error, no false 502 warn)
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-  const wsAc = new AbortController()
-  const wsWorker = createWebWorkerHandler({ fetch: vi.fn() })
-  try {
-    const wsPending = wsWorker.fetch!(
-      new Request("https://app.test/api/ws/community", {
-        headers: { Upgrade: "websocket" },
-        signal: wsAc.signal,
-      }),
-      {
-        WS_DO_WORKER: {
-          fetch: (req: Request) =>
-            new Promise<Response>((_resolve, reject) => {
-              req.signal.addEventListener("abort", () => {
-                reject(new DOMException("The operation was aborted.", "AbortError"))
-              })
-            }),
-        },
-      } as unknown as CloudflareEnv,
+  it("rejects non-GET/HEAD methods on non-blog paths with 405", async () => {
+    const response = await handler.fetch!(
+      new Request("https://alook.ai/c/me", { method: "POST" }),
+      {},
       {} as ExecutionContext,
     )
-    wsAc.abort()
-    const wsRes = await wsPending
-    expect(wsRes.status).toBe(499)
-    expect(wsRes.headers.get("Cache-Control")).toBe("no-store")
-    expect(warn).not.toHaveBeenCalled()
-  } finally {
-    warn.mockRestore()
-  }
-})
-
-it("returns zero-I/O 404 for retired /api/daemon/* and /api/ws/daemon without touching OpenNext or WS_DO_WORKER, while keeping /api/daemon/latest-version and active /api/ws/* paths", async () => {
-  const openNextFetch = vi.fn(async () => new Response("ok", { status: 200 }))
-  const wsFetch = vi.fn(async () => new Response("ws-ok", { status: 200 }))
-  const worker = createWebWorkerHandler({ fetch: openNextFetch })
-  const env = { WS_DO_WORKER: { fetch: wsFetch } } as unknown as CloudflareEnv
-
-  for (const [method, path, headers] of [
-    ["POST", "/api/daemon/tasks/poll", {}],
-    ["POST", "/api/daemon/heartbeat", {}],
-    ["POST", "/api/daemon/sweep", {}],
-    ["POST", "/api/daemon//tasks/poll", {}],
-    ["GET", "/api/daemon", {}],
-    ["GET", "/api/ws/daemon", { Upgrade: "websocket" }],
-    ["GET", "/api/ws/daemon/extra", { Upgrade: "websocket" }],
-    ["GET", "/api/ws/daemon", {}],
-  ] as const) {
-    const res = await worker.fetch!(
-      new Request(`https://app.test${path}`, { method, headers }),
-      env,
-      {} as ExecutionContext,
-    )
-    expect(res.status).toBe(404)
-    expect(res.headers.get("Cache-Control")).toBe("no-store")
-  }
-  expect(openNextFetch).not.toHaveBeenCalled()
-  expect(wsFetch).not.toHaveBeenCalled()
-
-  // Active /api/daemon/latest-version still routes to OpenNext.
-  const latestRes = await worker.fetch!(
-    new Request("https://app.test/api/daemon/latest-version", { method: "GET" }),
-    env,
-    {} as ExecutionContext,
-  )
-  expect(latestRes.status).toBe(200)
-  expect(openNextFetch).toHaveBeenCalledTimes(1)
-  expect(wsFetch).not.toHaveBeenCalled()
-
-  // Active /api/ws/community-daemon and /api/ws/user upgrades still route to WS_DO_WORKER.
-  for (const wsPath of ["/api/ws/community-daemon", "/api/ws/user"]) {
-    const res = await worker.fetch!(
-      new Request(`https://app.test${wsPath}`, { headers: { Upgrade: "websocket" } }),
-      env,
-      {} as ExecutionContext,
-    )
-    expect(res.status).toBe(200)
-  }
-  expect(wsFetch).toHaveBeenCalledTimes(2)
-  expect(openNextFetch).toHaveBeenCalledTimes(1)
+    expect(response.status).toBe(405)
+    expect(response.headers.get("Allow")).toBe("GET, HEAD")
+  })
 })

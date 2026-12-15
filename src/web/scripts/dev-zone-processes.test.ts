@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest"
 import { createZoneIngress, ZONE_BACKENDS } from "./dev-zone-ingress.mjs"
 import {
   createDevZoneRouterConfig,
+  createLocalApiWorkerConfig,
   createPortOffsetWorkerConfigs,
   DEV_ZONE_HEADER,
   exactWorkerDevArgs,
@@ -53,6 +54,7 @@ describe("development zone Worker processes", () => {
       "3002",
       "--inspector-port",
       "9231",
+      "--infer-origin-from-routes=false",
       "--show-interactive-dev-session=false",
     ])
   })
@@ -80,6 +82,7 @@ describe("development zone Worker processes", () => {
       "3001",
       "--inspector-port",
       "9229",
+      "--infer-origin-from-routes=false",
       "--show-interactive-dev-session=false",
     ])
   })
@@ -127,6 +130,7 @@ describe("development zone Worker processes", () => {
         "3001",
         "--inspector-port",
         "9229",
+        "--infer-origin-from-routes=false",
         "--show-interactive-dev-session=false",
       ])
     } finally {
@@ -166,6 +170,10 @@ describe("development zone Worker processes", () => {
     try {
       expect(existsSync(configs.webConfigPath)).toBe(true)
       expect(existsSync(configs.apiConfigPath!)).toBe(true)
+      const apiConfigText = readFileSync(configs.apiConfigPath!, "utf8")
+      expect(apiConfigText).not.toContain("[[routes]]")
+      expect(apiConfigText).not.toContain('pattern = "alook.ai/api/*"')
+      expect(apiConfigText).toContain('name = "alook-api"')
       const webVars = readFileSync(resolve(configs.dir, "web/.dev.vars"), "utf8")
       const apiVars = readFileSync(resolve(configs.dir, "api/.dev.vars"), "utf8")
       expect(webVars).toContain("BETTER_AUTH_URL=http://localhost:3100")
@@ -176,6 +184,20 @@ describe("development zone Worker processes", () => {
       configs.cleanup()
     }
     expect(existsSync(configs.dir)).toBe(false)
+
+    const localApi = createLocalApiWorkerConfig({
+      apiDir: resolve(import.meta.dirname, "../../api"),
+    })
+    try {
+      expect(existsSync(localApi.configPath)).toBe(true)
+      const localApiText = readFileSync(localApi.configPath, "utf8")
+      expect(localApiText).not.toContain("[[routes]]")
+      expect(localApiText).not.toContain('pattern = "alook.ai/api/*"')
+      expect(localApiText).toContain('name = "alook-api"')
+    } finally {
+      localApi.cleanup()
+    }
+    expect(existsSync(localApi.dir)).toBe(false)
   })
 
   it("spawns alook-api on :8791 sharing web state and routes /api/* to it in public-static-qa manifest mode", async () => {

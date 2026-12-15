@@ -1,4 +1,4 @@
-import contractText0 from "../../../app/c/[...path]/page.tsx?raw"
+import contractText0 from "../../../app/c/page.tsx?raw"
 import contractText1 from "../messages/message-context-sheet.tsx?raw"
 import contractText2 from "../shell/community-module-route.tsx?raw"
 import contractText3 from "../shell/community-route-frame.tsx?raw"
@@ -12,7 +12,7 @@ import { existsSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
 const contractSources: Record<string, string> = {
-  "../../../app/c/[...path]/page.tsx": contractText0,
+  "../../../app/c/page.tsx": contractText0,
   "../messages/message-context-sheet.tsx": contractText1,
   "../shell/community-module-route.tsx": contractText2,
   "../shell/community-route-frame.tsx": contractText3,
@@ -48,7 +48,11 @@ describe("adaptive navigation cutover contracts", () => {
 
   it("shares one channel subtree consumer across the layout and shell and removes the nested leaf", () => {
     const layout = readSource("../shell/community-route-frame.tsx")
-    const flatPage = readSource("../../../app/c/[...path]/page.tsx")
+    const flatPage = readSource("../../../app/c/page.tsx")
+    const catchAllPage = new URL(
+      "../../../app/c/[...path]/page.tsx",
+      import.meta.url,
+    )
     const nestedPage = new URL(
       "../../../app/c/channels/[serverId]/[channelId]/[childChannelId]/page.tsx",
       import.meta.url,
@@ -62,6 +66,7 @@ describe("adaptive navigation cutover contracts", () => {
     expect(layout).not.toContain("parentChannelId={routeParent" + "ChannelId}")
     expect(flatPage).toContain("return null")
     expect(flatPage).not.toContain("<ChannelRoute")
+    expect(existsSync(catchAllPage)).toBe(false)
     expect(existsSync(nestedPage)).toBe(false)
   })
 

@@ -37,6 +37,8 @@ function syncWorkerVars(filePath: string, encryptionKey: string, emptyKeys: stri
 
 export function ensureSecrets(webPort: number): void {
   const webVars = join(SELF_HOSTED_DIR, "web", ".dev.vars");
+  const apiDir = join(SELF_HOSTED_DIR, "api");
+  const apiVars = join(apiDir, ".dev.vars");
   const emailVars = join(SELF_HOSTED_DIR, "email-worker", ".dev.vars");
   const queueVars = join(SELF_HOSTED_DIR, "queue-worker", ".dev.vars");
 
@@ -67,6 +69,16 @@ export function ensureSecrets(webPort: number): void {
 
   const encryptionKey = extractKey(webVars, "ENCRYPTION_KEY");
   if (!encryptionKey) throw new Error("Failed to establish the shared ENCRYPTION_KEY");
+
+  if (existsSync(apiDir)) {
+    const authSecret = extractKey(webVars, "BETTER_AUTH_SECRET") ?? generateSecret();
+    const authUrl = extractKey(webVars, "BETTER_AUTH_URL") ?? `http://localhost:${webPort}`;
+    let apiContent = existsSync(apiVars) ? readFileSync(apiVars, "utf-8") : "";
+    apiContent = setKey(apiContent, "BETTER_AUTH_SECRET", authSecret);
+    apiContent = setKey(apiContent, "BETTER_AUTH_URL", authUrl);
+    apiContent = setKey(apiContent, "ENCRYPTION_KEY", encryptionKey);
+    writeFileSync(apiVars, apiContent, { mode: 0o600 });
+  }
 
   syncWorkerVars(emailVars, encryptionKey);
   syncWorkerVars(queueVars, encryptionKey, [

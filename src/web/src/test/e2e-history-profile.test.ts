@@ -23,8 +23,8 @@ const { and, asc, eq } = createRequire(import.meta.resolve("@alook/shared"))("dr
 }
 
 const root = mkdtempSync(resolve(tmpdir(), "alook-history-contract-"))
-const options = { configPath: resolve(import.meta.dirname, "../../wrangler.toml"), persist: { path: resolve(root, "v3") }, remoteBindings: false, envFiles: [] }
-let proxy: Awaited<ReturnType<typeof getPlatformProxy<Pick<CloudflareEnv, "DB">>>>
+const options = { configPath: resolve(import.meta.dirname, "../../../api/wrangler.toml"), persist: { path: resolve(root, "v3") }, remoteBindings: false, envFiles: [] }
+let proxy: Awaited<ReturnType<typeof getPlatformProxy<{ DB: D1Database }>>>
 let reader: typeof proxy | undefined
 let db: ReturnType<typeof createDb>
 const channels: string[] = []
@@ -32,7 +32,7 @@ const users: string[] = []
 const attachments: string[] = []
 
 beforeAll(async () => {
-  proxy = await getPlatformProxy<Pick<CloudflareEnv, "DB">>(options)
+  proxy = await getPlatformProxy<{ DB: D1Database }>(options)
   const migrations = await readD1Migrations(resolve(import.meta.dirname, "../../migrations"))
   for (const migration of migrations) await proxy.env.DB.batch(migration.queries.map(query => proxy.env.DB.prepare(query)))
   db = createDb(proxy.env.DB)
@@ -111,7 +111,7 @@ describe("case historical profile through native local D1", () => {
     const input = await fixture()
     const result = await fillHistoricalProfile(db, input)
     expect(result).toEqual({ ids: Array.from({ length: 300 }, (_, index) => `${input.idPrefix}_${String(index).padStart(6, "0")}`), count: 300, firstSeq: 1, lastSeq: 300 })
-    reader = await getPlatformProxy<Pick<CloudflareEnv, "DB">>(options)
+    reader = await getPlatformProxy<{ DB: D1Database }>(options)
     const otherDb = createDb(reader.env.DB)
     const middle = await otherDb.select({ id: communityMessage.id, seq: communityMessage.seq, content: communityMessage.content }).from(communityMessage)
       .where(and(eq(communityMessage.channelId, input.channelId), eq(communityMessage.seq, 150)))

@@ -48,6 +48,7 @@ export function extractPackage(tarball, destination) {
 
 export function verifyExtractedPackage(packageRoot, scratchRoot) {
   const webRoot = join(packageRoot, "bundled", "web");
+  const apiRoot = join(packageRoot, "bundled", "api");
   const runtimePath = join(webRoot, "src", "lib", "worker-runtime.ts");
   const entryPath = join(webRoot, "custom-worker.ts");
   if (!existsSync(entryPath)) throw new Error(`Packed artifact is missing ${entryPath}`);
@@ -78,6 +79,19 @@ export function verifyExtractedPackage(packageRoot, scratchRoot) {
   }
   if (!existsSync(positiveOut) || readdirSync(positiveOut).length === 0) {
     throw new Error("Packed artifact Wrangler dry-run produced no output");
+  }
+
+  if (existsSync(join(apiRoot, "wrangler.toml"))) {
+    const apiOut = join(scratchRoot, "positive-api-wrangler");
+    const apiResult = runWrangler(apiRoot, apiOut);
+    const apiOutput = outputOf(apiResult);
+    writeFileSync(join(scratchRoot, "positive-api-wrangler.log"), apiOutput);
+    if (apiResult.status !== 0) {
+      throw new Error(`Packed API artifact Wrangler dry-run failed:\n${apiOutput}`);
+    }
+    if (!existsSync(apiOut) || readdirSync(apiOut).length === 0) {
+      throw new Error("Packed API artifact Wrangler dry-run produced no output");
+    }
   }
 
   return {

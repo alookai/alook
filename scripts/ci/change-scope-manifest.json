@@ -815,7 +815,6 @@
       "file": "scripts/ci/contracts/open-next-composable-cache.test.ts",
       "prefixes": [
         "src/web/package.json",
-        "src/web/open-next.config.ts",
         "src/web/blog/open-next.config.ts",
         "src/web/next.config.ts",
         "src/web/blog/next.config.ts"
@@ -825,7 +824,6 @@
       "file": "scripts/ci/contracts/open-next-preview-props.test.ts",
       "prefixes": [
         "src/web/package.json",
-        "src/web/open-next.config.ts",
         "src/web/blog/open-next.config.ts",
         "src/web/next.config.ts",
         "src/web/blog/next.config.ts"
@@ -835,7 +833,6 @@
       "file": "scripts/ci/contracts/open-next-query-encoding.test.ts",
       "prefixes": [
         "src/web/package.json",
-        "src/web/open-next.config.ts",
         "src/web/blog/open-next.config.ts",
         "src/web/next.config.ts",
         "src/web/blog/next.config.ts"
@@ -1021,7 +1018,8 @@
     },
     "@alook/web#test:runtime": {
       "projects": [
-        "web-runtime"
+        "web-runtime",
+        "web-db-runtime"
       ],
       "selection": "project"
     },

@@ -53,14 +53,13 @@ export const DEV_PASSWORD = "dev-password-000";
  */
 export interface DevPortProfile {
   web: number;
+  api: number;
   emailWorker: number;
   wsDo: number;
   queueWorker: number;
 }
 
-export interface MonorepoDevPortProfile extends DevPortProfile {
-  api: number;
-}
+export type MonorepoDevPortProfile = DevPortProfile;
 
 // Ports used by `pnpm dev:*` / `wrangler dev` in this monorepo — must match
 // each worker's wrangler.toml `[dev] port` (web via Next, api via

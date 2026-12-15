@@ -1,5 +1,6 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
+import type { WebDbRuntimeEnv } from "./runtime-env"
 import { env } from "cloudflare:workers"
 import { afterEach, describe, expect, it } from "vitest"
 import { createDb, queries } from "@alook/shared/db"
@@ -9,7 +10,7 @@ import {
   userAvatarUrl,
 } from "../src/lib/community/storage"
 
-const runtimeEnv = env as unknown as CloudflareEnv
+const runtimeEnv = env as unknown as WebDbRuntimeEnv
 const users: string[] = []
 const mediaKeys: string[] = []
 

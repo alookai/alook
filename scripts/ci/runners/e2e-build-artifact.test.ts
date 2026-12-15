@@ -44,13 +44,14 @@ function fixture(zones?: string[], producerNode?: string) {
   writeFileSync(join(root, "src/web/source.ts"), "export const value = 1\n")
   symlinkSync(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir")
   writeFileSync(join(root, "turbo.json"), JSON.stringify({ globalEnv: ["CI", "ALOOK_TASK_NODE", "ALOOK_TASK_PLATFORM", "ALOOK_TASK_WORKSPACE"], tasks: {
-    "@alook/web#build": { env: ["NEXT_PUBLIC_*"], inputs: ["package.json", "source.ts"], outputs: [".open-next/**"] },
+    "@alook/web#build": { env: ["NEXT_PUBLIC_*"], inputs: ["package.json", "source.ts"], outputs: ["out/**"] },
     "@alook/web#build:blog": { env: ["NEXT_PUBLIC_*"], inputs: ["package.json", "source.ts"], outputs: ["blog/.open-next/**"] },
   } }))
   writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
   for (const output of BUILD_OUTPUT_ROOTS) {
     mkdirSync(join(root, output, "assets"), { recursive: true })
-    writeFileSync(join(root, output, "worker.js"), `export default ${JSON.stringify(output)}\n`)
+    const entryFile = output === "src/web/out" ? "index.html" : "worker.js"
+    writeFileSync(join(root, output, entryFile), `export default ${JSON.stringify(output)}\n`)
     writeFileSync(join(root, output, "assets", "asset.txt"), output)
   }
   const result = createBuildArtifact({
@@ -140,7 +141,7 @@ describe("UI E2E build artifact", () => {
 
   it("preserves archived executable modes under a restrictive consumer umask", () => {
     const artifact = fixture()
-    const entry = join(artifact.root, BUILD_OUTPUT_ROOTS[0]!, "worker.js")
+    const entry = join(artifact.root, BUILD_OUTPUT_ROOTS[0]!, "index.html")
     chmodSync(entry, 0o751)
     const options = { root: artifact.root, directory: ".ci/ui-e2e-build", runId: "123", attempt: 2, headSha: HEAD_SHA }
     createBuildArtifact(options)
@@ -159,7 +160,7 @@ describe("UI E2E build artifact", () => {
     const options = { root: artifact.root, directory: ".ci/ui-e2e-build", runId: "123", attempt: 2, headSha: HEAD_SHA }
     expect(() => verifyBuildArtifact(options)).toThrow("roots mismatch")
     expect(verifyBuildArtifact({ ...options, zones: ["web"] }).roots).toEqual([BUILD_OUTPUT_ROOTS[0]])
-    expect(readFileSync(join(artifact.root, BUILD_OUTPUT_ROOTS[0], "worker.js"), "utf8")).toContain("export default")
+    expect(readFileSync(join(artifact.root, BUILD_OUTPUT_ROOTS[0], "index.html"), "utf8")).toContain("export default")
     expect(verifyArchiveMembers(artifact.archive, [BUILD_OUTPUT_ROOTS[0]]).some(path => path.includes("/blog/"))).toBe(false)
   })
 
@@ -281,7 +282,8 @@ describe("UI E2E build artifact", () => {
       ...identity,
     })).toThrow("mismatch")
     for (const output of BUILD_OUTPUT_ROOTS) {
-      expect(() => readFileSync(join(artifact.root, output, "worker.js"), "utf8")).toThrow()
+      const entryFile = output === "src/web/out" ? "index.html" : "worker.js"
+      expect(() => readFileSync(join(artifact.root, output, entryFile), "utf8")).toThrow()
     }
   })
 
@@ -446,7 +448,7 @@ describe("UI E2E build artifact", () => {
       runId: "123",
       attempt: 2,
       headSha: HEAD_SHA,
-    })).toThrow(`missing OpenNext worker entrypoint: ${BUILD_OUTPUT_ROOTS[1]}/worker.js`)
+    })).toThrow(`missing build entrypoint: ${BUILD_OUTPUT_ROOTS[1]}/worker.js`)
   })
 
   it("requires both worker entrypoints and exposes strict create/verify CLI commands", () => {
@@ -458,7 +460,7 @@ describe("UI E2E build artifact", () => {
       runId: "123",
       attempt: 2,
       headSha: HEAD_SHA,
-    })).toThrow("OpenNext worker entrypoint is missing")
+    })).toThrow("build entrypoint is missing")
 
     removeBuildOutputs(artifact.root)
     expect(() => runCli([

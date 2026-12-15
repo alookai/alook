@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+export const dynamic = "force-static";
+
 // Replace __PLACEHOLDER__ with the SHA-256 fingerprint of your Android signing certificate
 const ASSET_LINKS = [
   {

@@ -1,10 +1,11 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
+import type { WebDbRuntimeEnv } from "./runtime-env"
 import { env } from "cloudflare:workers"
 import { createDb, queries } from "@alook/shared/db"
 import { describe, expect, it } from "vitest"
 
-const runtimeEnv = env as unknown as CloudflareEnv
+const runtimeEnv = env as unknown as WebDbRuntimeEnv
 
 function registration(id: string, instanceKeyHash: string) {
   return {

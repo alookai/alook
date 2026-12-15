@@ -1,6 +1,5 @@
 import type { createSerwistRoute } from "@serwist/turbopack"
 import { createHash } from "node:crypto"
-import { createRequire } from "node:module"
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
@@ -10,7 +9,7 @@ vi.mock("@serwist/turbopack", () => ({ createSerwistRoute: (options: Record<stri
   mocks.options = options
   return { GET: async () => {
     const { readdirSync } = await import("node:fs")
-    const shell = readdirSync(`${options.cwd}/public/community-shell`)[0]
+    const shell = readdirSync(`${options.cwd}/out/community-shell`)[0]
     return new Response(mocks.script ? `self.shell="/community-shell/${shell}"` : "", { status: mocks.status, headers: { "Content-Type": mocks.type, "Service-Worker-Allowed": "/" } })
   } }
 } }))
@@ -22,31 +21,14 @@ beforeEach(() => { mocks.status = 200; mocks.type = "application/javascript"; mo
 const html = '<html><head><link rel="stylesheet" href="/_next/static/chunks/styles-a.css"><link rel="preload" as="font" href="/_next/static/media/font-a.woff2"><script src="/_next/static/chunks/app-a.js"></script><meta name="alook-web-build" content="fixture-build"></head><body><main data-community-shell="public">Neutral</main></body></html>'
 function fixture() {
   const root = mkdtempSync(resolve(tmpdir(), "alook-public-shell-")); roots.push(root)
-  mkdirSync(resolve(root, ".next/server/app"), { recursive: true }); mkdirSync(resolve(root, "public"))
+  mkdirSync(resolve(root, ".next/server/app"), { recursive: true }); mkdirSync(resolve(root, "out"))
   writeFileSync(resolve(root, ".next/BUILD_ID"), "fixture-build")
   writeFileSync(resolve(root, ".next/prerender-manifest.json"), JSON.stringify({ routes: { "/c": {} } }))
   writeFileSync(resolve(root, ".next/server/app/c.html"), html)
-  writeFileSync(resolve(root, "public/sw.js"), "old-worker")
+  writeFileSync(resolve(root, "out/sw.js"), "old-worker")
   return root
 }
 describe("complete build shell and worker staging", () => {
-  it("deduplicates standalone chunks through the normal post-build staging entry", async () => {
-    const root = fixture()
-    const chunks = resolve(root, ".next/standalone/src/web/.next/server/chunks")
-    mkdirSync(chunks, { recursive: true })
-    const source = 'module.exports=[123,context=>{context.exports.value="same"}];\n'
-    writeFileSync(resolve(chunks, "a.js"), source)
-    writeFileSync(resolve(chunks, "b.js"), source)
-    await stageServiceWorker(root)
-    expect(readFileSync(resolve(chunks, "a.js"), "utf8")).toBe(source)
-    const require = createRequire(resolve(root, "entry.cjs"))
-    const canonical = require(resolve(chunks, "a.js"))
-    const alias = require(resolve(chunks, "b.js"))
-    expect(alias).toBe(canonical)
-    const context = { exports: {} }
-    alias[1](context)
-    expect(context.exports).toEqual({ value: "same" })
-  })
   it("builds a classic worker from explicit public asset globs", async () => {
     await stageServiceWorker(fixture())
     const options = mocks.options as RouteOptions | null
@@ -56,10 +38,10 @@ describe("complete build shell and worker staging", () => {
       ".next/static/chunks/**/*.{js,css}",
       ".next/static/media/**/*.{woff,woff2,ttf,png,jpg,jpeg,webp,svg,ico}",
       ".next/static/*/_{buildManifest,clientMiddlewareManifest,ssgManifest}.js",
-      "public/community-shell/*",
+      "out/community-shell/*",
       "src/app/favicon.ico",
     ])
-    expect(options?.modifyURLPrefix).toEqual({ "src/app/favicon.ico": "/favicon.ico" })
+    expect(options?.modifyURLPrefix).toEqual({ "src/app/favicon.ico": "/favicon.ico", "out/": "/" })
     expect(options?.maximumFileSizeToCacheInBytes).toBe(10 * 1024 * 1024)
     expect(options?.esbuildOptions).toEqual({ format: "iife", sourcemap: false, minify: true, define: {
       "process.env.NODE_ENV": JSON.stringify("production"), "process.env.NEXT_PUBLIC_WEB_BUILD_ID": JSON.stringify("fixture-build"),
@@ -103,8 +85,8 @@ describe("complete build shell and worker staging", () => {
       ".next/static/PGQscKRC0WsRFC5mS4zSH/unknown.js",
       ".next/static/private/nested/_buildManifest.js",
     ].map((url, i) => ({ url, revision: `excluded-${i}`, size: i + 1 }))
-    const shell = { url: `public/community-shell/${createHash("sha256").update(html).digest("hex")}`, revision: "shell" }
-    excluded.push({ url: `public/community-shell/${"a".repeat(64)}`, revision: "old-shell", size: 1 })
+    const shell = { url: `out/community-shell/${createHash("sha256").update(html).digest("hex")}`, revision: "shell" }
+    excluded.push({ url: `out/community-shell/${"a".repeat(64)}`, revision: "old-shell", size: 1 })
     excluded.push({ url: `${shell.url}?account=a`, revision: "query-shell", size: 1 })
     const result = await options!.manifestTransforms![0]([...publicEntries, shell, ...excluded])
     expect(result).toEqual({ manifest: [...publicEntries, shell], warnings: [] })
@@ -114,17 +96,17 @@ describe("complete build shell and worker staging", () => {
   it("publishes exact prerendered bytes at an immutable hash URL before building the worker", async () => {
     const root = fixture(); await stageServiceWorker(root)
     const hash = createHash("sha256").update(html).digest("hex")
-    expect(readFileSync(resolve(root, `public/community-shell/${hash}`), "utf8")).toBe(html)
-    expect(readFileSync(resolve(root, "public/sw.js"), "utf8")).toContain(`/community-shell/${hash}`)
+    expect(readFileSync(resolve(root, `out/community-shell/${hash}`), "utf8")).toBe(html)
+    expect(readFileSync(resolve(root, "out/sw.js"), "utf8")).toContain(`/community-shell/${hash}`)
     expect(mocks.options?.cwd).toBe(root)
   })
   it("updates the shell hash with bytes and removes only old generated shell assets", () => {
     const root = fixture(); const old = stageCommunityShell(root)
-    writeFileSync(resolve(root, "public/community-shell/keep.txt"), "unowned")
+    writeFileSync(resolve(root, "out/community-shell/keep.txt"), "unowned")
     writeFileSync(resolve(root, ".next/server/app/c.html"), `${html}updated`)
     expect(stageCommunityShell(root)).not.toBe(old)
-    expect(readdirSync(resolve(root, "public/community-shell"))).toContain("keep.txt")
-    expect(readdirSync(resolve(root, "public/community-shell"))).not.toContain(old.split("/").at(-1))
+    expect(readdirSync(resolve(root, "out/community-shell"))).toContain("keep.txt")
+    expect(readdirSync(resolve(root, "out/community-shell"))).not.toContain(old.split("/").at(-1))
   })
   it.each(["missing-document", "dynamic-document", "missing-marker"])("rejects %s instead of publishing a stale worker", async mode => {
     const root = fixture()
@@ -132,14 +114,14 @@ describe("complete build shell and worker staging", () => {
     if (mode === "dynamic-document") writeFileSync(resolve(root, ".next/prerender-manifest.json"), JSON.stringify({ routes: {} }))
     if (mode === "missing-marker") writeFileSync(resolve(root, ".next/server/app/c.html"), "private document")
     await expect(stageServiceWorker(root)).rejects.toThrow()
-    expect(readFileSync(resolve(root, "public/sw.js"), "utf8")).toBe("old-worker")
+    expect(readFileSync(resolve(root, "out/sw.js"), "utf8")).toBe("old-worker")
   })
   it.each(["missing", "empty", "development", "different-document"])("rejects a %s build identity before publishing a worker", async mode => {
     const root = fixture()
     if (mode === "missing") rmSync(resolve(root, ".next/BUILD_ID"))
     else writeFileSync(resolve(root, ".next/BUILD_ID"), mode === "empty" ? "" : mode === "development" ? "development" : "another-build")
     await expect(stageServiceWorker(root)).rejects.toThrow()
-    expect(readFileSync(resolve(root, "public/sw.js"), "utf8")).toBe("old-worker")
+    expect(readFileSync(resolve(root, "out/sw.js"), "utf8")).toBe("old-worker")
     expect(mocks.options).toBeNull()
   })
   it.each(["status", "type", "empty-script"])("rejects bad worker %s before replacing the current script", async field => {
@@ -148,7 +130,7 @@ describe("complete build shell and worker staging", () => {
     if (field === "type") mocks.type = "text/html"
     if (field === "empty-script") mocks.script = false
     await expect(stageServiceWorker(root)).rejects.toThrow()
-    expect(readFileSync(resolve(root, "public/sw.js"), "utf8")).toBe("old-worker")
+    expect(readFileSync(resolve(root, "out/sw.js"), "utf8")).toBe("old-worker")
   })
   it("derives core Wave 2 entry assets from the compiled loader chunk while excluding Wave 1 and lazy-feature chunks", async () => {
     const root = fixture()
@@ -179,7 +161,7 @@ describe("complete build shell and worker staging", () => {
     expect(derived).not.toContain("/_next/static/chunks/lazy-mermaid.js")
     expect(derived).not.toContain("/_next/static/chunks/lazy-dialog.js")
 
-    const shell = { url: `public/community-shell/${createHash("sha256").update(html).digest("hex")}`, revision: "shell" }
+    const shell = { url: `out/community-shell/${createHash("sha256").update(html).digest("hex")}`, revision: "shell" }
     const manifestResult = await options!.manifestTransforms![0]([
       { url: ".next/static/chunks/app-a.js", revision: "w1", size: 10 },
       { url: ".next/static/chunks/wave2-core-a.js", revision: "w2", size: 10 },
@@ -196,6 +178,6 @@ describe("complete build shell and worker staging", () => {
     mkdirSync(chunksDir, { recursive: true })
     writeFileSync(resolve(chunksDir, "app-a.js"), "console.log('wave1 without entry loader')")
     await expect(stageServiceWorker(root)).rejects.toThrow("Compiled community authenticated entry Wave 2 asset list is missing or empty")
-    expect(readFileSync(resolve(root, "public/sw.js"), "utf8")).toBe("old-worker")
+    expect(readFileSync(resolve(root, "out/sw.js"), "utf8")).toBe("old-worker")
   })
 })

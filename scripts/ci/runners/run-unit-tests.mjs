@@ -9,6 +9,7 @@ import { validatePlanEnvelope } from "./validate-execution-plan.mjs"
 const ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)))
 export const WORKERD_RUNTIME_PROJECTS = new Set([
   "web-runtime",
+  "web-db-runtime",
   "ws-do-runtime",
   "queue-worker-runtime",
   "email-worker-runtime",
@@ -17,6 +18,7 @@ export const WORKERD_RUNTIME_PROJECTS = new Set([
 ])
 const PROJECT_FILE_WEIGHTS = {
   "web-runtime": 7.5,
+  "web-db-runtime": 7.5,
   "ws-do-runtime": 5.0,
   "queue-worker-runtime": 10.0,
   "email-worker-runtime": 10.0,

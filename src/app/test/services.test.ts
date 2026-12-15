@@ -23,7 +23,7 @@ vi.mock("../src/lib/wrangler.js", () => ({
 vi.mock("../src/lib/constants.js", () => ({
   SELF_HOSTED_DIR: testDir,
   PID_FILE: join(testDir, ".pids.json"),
-  DEFAULT_PORTS: { web: 3000, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 },
+  DEFAULT_PORTS: { web: 3000, api: 8791, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 },
   WEB_URL: (port: number) => `http://localhost:${port}`,
 }));
 
@@ -40,7 +40,7 @@ describe("services", () => {
     };
   }
 
-  function mockChildren(pids: Array<number | undefined> = [101, 102, 103, 104]) {
+  function mockChildren(pids: Array<number | undefined> = [101, 102, 103, 104, 105]) {
     const children = pids.map(fakeChild);
     childMocks.spawn.mockImplementation(() => children.shift()!);
     return children;
@@ -146,12 +146,12 @@ describe("services", () => {
       const logs: string[] = [];
       const spy = vi.spyOn(console, "log").mockImplementation((m?: unknown) => { logs.push(String(m)); });
 
-      await startServices({ web: 3000, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 });
+      await startServices({ web: 3000, api: 8791, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 });
       expect(logs.join("\n")).toContain("already running");
       spy.mockRestore();
     });
 
-    it("spawns all four development services from the project tree", async () => {
+    it("spawns all five development services from the project tree", async () => {
       process.env.NODE_ENV = "development";
       process.env.ALOOK_PROJECT_ROOT = "/test/project";
       vi.resetModules();
@@ -159,11 +159,11 @@ describe("services", () => {
       vi.spyOn(console, "log").mockImplementation(() => {});
       const { startServices } = await import("../src/lib/services.js");
 
-      await startServices({ web: 3000, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 });
+      await startServices({ web: 3000, api: 8791, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 });
 
-      expect(childMocks.spawn).toHaveBeenCalledTimes(4);
+      expect(childMocks.spawn).toHaveBeenCalledTimes(5);
       expect(childMocks.spawn).toHaveBeenNthCalledWith(
-        4,
+        5,
         "npx",
         expect.arrayContaining(["wrangler", "dev", "--port", "8790"]),
         expect.objectContaining({
@@ -175,7 +175,7 @@ describe("services", () => {
       );
     });
 
-    it("spawns all four packaged services from generated Wrangler commands", async () => {
+    it("spawns all five packaged services from generated Wrangler commands", async () => {
       process.env.NODE_ENV = "production";
       delete process.env.ALOOK_PROJECT_ROOT;
       vi.resetModules();
@@ -183,14 +183,14 @@ describe("services", () => {
       vi.spyOn(console, "log").mockImplementation(() => {});
       const { startServices } = await import("../src/lib/services.js");
 
-      await startServices({ web: 3000, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 });
+      await startServices({ web: 3000, api: 8791, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 });
 
-      expect(childMocks.wranglerProcess).toHaveBeenCalledTimes(4);
+      expect(childMocks.wranglerProcess).toHaveBeenCalledTimes(5);
       expect(childMocks.wranglerProcess).toHaveBeenLastCalledWith(
         expect.arrayContaining(["dev", "--port", "8790"]),
       );
       expect(childMocks.spawn).toHaveBeenNthCalledWith(
-        4,
+        5,
         "wrangler",
         expect.arrayContaining(["dev", "--port", "8790"]),
         expect.objectContaining({
@@ -208,7 +208,7 @@ describe("services", () => {
         vi.spyOn(process, "platform", "get").mockReturnValue(platform);
         process.env.NODE_ENV = "production";
         vi.resetModules();
-        mockChildren([101, undefined, 103, 104]);
+        mockChildren([101, undefined, 103, 104, 105]);
         vi.spyOn(process, "kill").mockImplementation(() => true);
         const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
           throw new Error(`exit:${code}`);
@@ -219,12 +219,13 @@ describe("services", () => {
 
         await expect(startServices({
           web: 3000,
+          api: 8791,
           emailWorker: 8787,
           wsDo: 8789,
           queueWorker: 8790,
         })).rejects.toThrow("exit:1");
-        expect(childMocks.spawn).toHaveBeenCalledTimes(4);
-        expectTerminatedPids([101, 103, 104], platform);
+        expect(childMocks.spawn).toHaveBeenCalledTimes(5);
+        expectTerminatedPids([101, 103, 104, 105], platform);
         expect(exit).toHaveBeenCalledOnce();
         expect(exit).toHaveBeenCalledWith(1);
       },
@@ -241,7 +242,7 @@ describe("services", () => {
         stdout: { on: vi.fn() },
         unref: vi.fn(),
       });
-      const children = [fakeChild(101), failedChild, fakeChild(103), fakeChild(104)];
+      const children = [fakeChild(101), failedChild, fakeChild(103), fakeChild(104), fakeChild(105)];
       childMocks.spawn.mockImplementation(() => {
         const next = children.shift()!;
         if (next === failedChild) {
@@ -263,6 +264,7 @@ describe("services", () => {
 
       await expect(startServices({
         web: 3000,
+        api: 8791,
         emailWorker: 8787,
         wsDo: 8789,
         queueWorker: 8790,
@@ -270,13 +272,13 @@ describe("services", () => {
 
       const output = errors.join("\n");
       expect(output).toContain("Error: failed to start one or more services.");
-      expect(output).toContain("Email Worker");
-      expect(output).toContain("wrangler dev --local --port 8787");
-      expect(output).toContain(`cwd=${join(testDir, "email-worker")}`);
+      expect(output).toContain("API");
+      expect(output).toContain("wrangler dev --local --port 8791");
+      expect(output).toContain(`cwd=${join(testDir, "api")}`);
       expect(output).toContain("spawn wrangler ENOENT");
       expect(failedChild.listenerCount("error")).toBe(0);
       expect(failedChild.listenerCount("spawn")).toBe(0);
-      expectTerminatedPids([101, 103, 104], "linux");
+      expectTerminatedPids([101, 103, 104, 105], "linux");
       expect(exit).toHaveBeenCalledOnce();
       expect(exit).toHaveBeenCalledWith(1);
     });
@@ -292,7 +294,7 @@ describe("services", () => {
         stdout: { on: vi.fn() },
         unref: vi.fn(),
       });
-      const children = [fakeChild(101), silentChild, fakeChild(103), fakeChild(104)];
+      const children = [fakeChild(101), silentChild, fakeChild(103), fakeChild(104), fakeChild(105)];
       childMocks.spawn.mockImplementation(() => children.shift()!);
 
       vi.spyOn(process, "kill").mockImplementation(() => true);
@@ -306,19 +308,20 @@ describe("services", () => {
 
       await expect(startServices({
         web: 3000,
+        api: 8791,
         emailWorker: 8787,
         wsDo: 8789,
         queueWorker: 8790,
       })).rejects.toThrow("exit:1");
 
       const output = errors.join("\n");
-      expect(output).toContain("Email Worker");
-      expect(output).toContain("wrangler dev --local --port 8787");
-      expect(output).toContain(`cwd=${join(testDir, "email-worker")}`);
+      expect(output).toContain("API");
+      expect(output).toContain("wrangler dev --local --port 8791");
+      expect(output).toContain(`cwd=${join(testDir, "api")}`);
       expect(output).toContain("process did not start");
       expect(silentChild.listenerCount("error")).toBe(0);
       expect(silentChild.listenerCount("spawn")).toBe(0);
-      expectTerminatedPids([101, 103, 104], "linux");
+      expectTerminatedPids([101, 103, 104, 105], "linux");
       expect(exit).toHaveBeenCalledOnce();
       expect(exit).toHaveBeenCalledWith(1);
     });
@@ -344,7 +347,7 @@ describe("services", () => {
         const { startServices } = await import("../src/lib/services.js");
 
         await startServices(
-          { web: 3000, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 },
+          { web: 3000, api: 8791, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 },
           { foreground: true },
         );
         const { PID_FILE } = await import("../src/lib/constants.js");
@@ -352,8 +355,8 @@ describe("services", () => {
         expect(() => handlers.get("SIGINT")!()).toThrow("exit:0");
         expect(handlers.get("SIGINT")!()).toBeUndefined();
 
-        expect(childMocks.spawn).toHaveBeenCalledTimes(4);
-        expectTerminatedPids([101, 102, 103, 104], platform);
+        expect(childMocks.spawn).toHaveBeenCalledTimes(5);
+        expectTerminatedPids([101, 102, 103, 104, 105], platform);
         expect(existsSync(PID_FILE)).toBe(false);
         expect(exit).toHaveBeenCalledTimes(1);
         expect(exit).toHaveBeenCalledWith(0);

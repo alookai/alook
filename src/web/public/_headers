@@ -34,6 +34,9 @@
 /contact/gus-photo.jpeg
   Cache-Control: public, max-age=300, must-revalidate
 
+/fonts/*
+  Access-Control-Allow-Origin: *
+
 /fonts/jgs5/jgs5.ttf
   Cache-Control: public, max-age=300, must-revalidate
 
@@ -51,6 +54,33 @@
   Content-Type: text/html; charset=utf-8
   X-Content-Type-Options: nosniff
   X-Robots-Tag: noindex
+
+/c
+  Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate
+
+/c/me
+  Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate
+
+/c/me/bots
+  Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate
+
+/c/me/machines
+  Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate
+
+/c/invite-shell
+  Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate
+  Referrer-Policy: no-referrer
+  X-Robots-Tag: noindex, nofollow
+
+/robots.txt
+  Cache-Control: public, max-age=3600
+  Content-Type: text/plain; charset=utf-8
+
+/.well-known/apple-app-site-association
+  Content-Type: application/json
+
+/.well-known/assetlinks.json
+  Content-Type: application/json
 
 /*.md
   Cache-Control: public, max-age=3600

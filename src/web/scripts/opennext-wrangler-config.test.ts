@@ -123,16 +123,34 @@ describe("OpenNext and Wrangler refresh", () => {
     }
   })
 
-  it("keeps the Web queue wiring and the Blog ASSETS-only contract", () => {
+  it("keeps Web static-export edge bindings + v2 DO deletion and the Blog ASSETS-only contract", () => {
     const webToml = readRepositoryFile("src/web/wrangler.toml")
     const webProdToml = webToml.split(/^[ \t]*\[env\./m)[0]
-    expect(webProdToml.match(/name\s*=\s*"NEXT_CACHE_DO_QUEUE"/g)).toHaveLength(1)
-    expect(webProdToml).toMatch(/name\s*=\s*"NEXT_CACHE_DO_QUEUE"\nclass_name\s*=\s*"DOQueueHandler"/)
+    expect(webProdToml).toContain('directory = "out"')
+    expect(webProdToml).toContain('html_handling = "drop-trailing-slash"')
+    expect(webProdToml).toContain('not_found_handling = "none"')
+    expect(webProdToml).toContain("run_worker_first = false")
     expect(webProdToml).toContain('new_sqlite_classes = ["DOQueueHandler"]')
-    expect(webProdToml).toContain('binding = "WORKER_SELF_REFERENCE"')
-    expect(webProdToml).toContain('binding = "WS_DO_WORKER"')
+    expect(webProdToml).toContain('deleted_classes = ["DOQueueHandler"]')
     expect(webProdToml).toContain('binding = "BLOG_WORKER"')
-    expect(webToml).not.toContain("NEXT_TAG_CACHE_D1")
+    for (const removed of [
+      "NEXT_CACHE_DO_QUEUE",
+      "NEXT_TAG_CACHE_D1",
+      "NEXT_INC_CACHE_R2_BUCKET",
+      "WORKER_SELF_REFERENCE",
+      "WS_DO_WORKER",
+      "EMAIL_WORKER",
+      "ALOOK_PAGE_HOST",
+      "QUEUE_WORKER",
+      "TASK_QUEUE",
+      "CACHE_KV",
+      "EMAIL_BUCKET",
+      "COMMUNITY_MEDIA",
+      "BUG_REPORTS",
+      "d1_databases",
+    ]) {
+      expect(webToml).not.toContain(removed)
+    }
 
     const blogToml = readRepositoryFile("src/web/blog/wrangler.toml")
     expect(bindingNames(blogToml)).toEqual(["ASSETS"])
@@ -193,12 +211,11 @@ describe("OpenNext and Wrangler refresh", () => {
     }
   })
 
-  it("pins explicit US-West placement only on the DB-backed Web Worker while keeping static assets at the edge", () => {
+  it("keeps the thin Web Worker and Blog Worker unpinned at the edge while keeping static assets first", () => {
     const webToml = readRepositoryFile("src/web/wrangler.toml")
-    expect(webToml.match(/^\[placement\]\s*$/gm)).toHaveLength(1)
-    expect(webToml).toMatch(/^\[placement\]\nregion\s*=\s*"aws:us-west-1"\s*$/m)
+    expect(webToml).not.toMatch(/^\[placement\]\s*$/m)
     expect(webToml).not.toMatch(/^[ \t]*mode\s*=\s*"smart"\s*$/m)
-    expect(webToml).not.toMatch(/^[ \t]*run_worker_first\s*=/m)
+    expect(webToml).toContain("run_worker_first = false")
 
     const blogToml = readRepositoryFile("src/web/blog/wrangler.toml")
     expect(blogToml).not.toMatch(/^\[placement\]\s*$/m)
@@ -350,7 +367,7 @@ describe("OpenNext and Wrangler refresh", () => {
       ])
     })
 
-    it("isolates web [env.staging] with staging.alook.ai, staging resources, multiplier=100, omitted optional bindings, and no cron", () => {
+    it("isolates web [env.staging] with staging.alook.ai, static-export assets, omitted optional bindings, and no cron", () => {
       const { prod, staging } = splitStagingSection(readRepositoryFile("src/web/wrangler.toml"))
       expect(prod).not.toContain("RATE_LIMIT_MAX_MULTIPLIER")
 
@@ -364,55 +381,25 @@ describe("OpenNext and Wrangler refresh", () => {
       expect(readTableEntries(staging, "[[env.staging.routes]]")).toEqual([
         { pattern: '"staging.alook.ai"', custom_domain: "true" },
       ])
-      expect(readTableEntries(staging, "[env.staging.placement]")).toEqual([
-        { region: '"aws:us-west-1"' },
-      ])
+      expect(readTableEntries(staging, "[env.staging.placement]")).toEqual([])
       expect(readTableEntries(staging, "[env.staging.version_metadata]")).toEqual([
         { binding: '"CF_VERSION_METADATA"' },
       ])
       expect(readTableEntries(staging, "[env.staging.assets]")).toEqual([
-        { directory: '".open-next/assets"', binding: '"ASSETS"' },
+        {
+          directory: '"out"',
+          binding: '"ASSETS"',
+          html_handling: '"drop-trailing-slash"',
+          not_found_handling: '"none"',
+          run_worker_first: "false",
+        },
       ])
-      expect(readTableEntries(staging, "[[env.staging.services]]")).toEqual([
-        { binding: '"WORKER_SELF_REFERENCE"', service: '"alook-web-staging"' },
-        { binding: '"WS_DO_WORKER"', service: '"alook-ws-do-staging"' },
-        { binding: '"QUEUE_WORKER"', service: '"alook-queue-worker-staging"' },
-      ])
-      for (const omitted of ["BLOG_WORKER", "EMAIL_WORKER", "ALOOK_PAGE_HOST"]) {
+      expect(readTableEntries(staging, "[[env.staging.services]]")).toEqual([])
+      for (const omitted of ["BLOG_WORKER", "EMAIL_WORKER", "ALOOK_PAGE_HOST", "DB", "CACHE_KV", "NEXT_CACHE_DO_QUEUE"]) {
         expect(staging).not.toContain(omitted)
       }
-      expect(readTableEntries(staging, "[[env.staging.d1_databases]]")).toEqual([
-        {
-          binding: '"DB"',
-          database_id: '"e0740361-1859-494d-8b21-9e0279e549c2"',
-          database_name: '"alook-app-staging"',
-        },
-      ])
-      expect(readTableEntries(staging, "[[env.staging.kv_namespaces]]")).toEqual([
-        {
-          binding: '"CACHE_KV"',
-          id: '"7d61a5184cc64cb4b43f7f9770470f19"',
-        },
-      ])
-      expect(readTableEntries(staging, "[[env.staging.r2_buckets]]")).toEqual([
-        { binding: '"NEXT_INC_CACHE_R2_BUCKET"', bucket_name: '"alook-next-cache-staging"' },
-        { binding: '"EMAIL_BUCKET"', bucket_name: '"alook-emails-staging"' },
-        { binding: '"COMMUNITY_MEDIA"', bucket_name: '"alook-community-media-staging"' },
-        { binding: '"BUG_REPORTS"', bucket_name: '"alook-bug-reports-staging"' },
-      ])
-      expect(readTableEntries(staging, "[[env.staging.durable_objects.bindings]]")).toEqual([
-        { name: '"NEXT_CACHE_DO_QUEUE"', class_name: '"DOQueueHandler"' },
-      ])
-      expect(readTableEntries(staging, "[[env.staging.queues.producers]]")).toEqual([
-        { binding: '"TASK_QUEUE"', queue: '"alook-queue-staging"' },
-      ])
       const stagingVars = readTableEntries(staging, "[env.staging.vars]")
-      expect(stagingVars).toHaveLength(1)
-      expect(stagingVars[0]).toMatchObject({
-        BLOG_DISCOVERY_REQUIRED: '"false"',
-        RATE_LIMIT_MAX_MULTIPLIER: '"100"',
-      })
-      expect(stagingVars[0]).not.toHaveProperty("ALOOK_PUBLIC_SHARE_ORIGIN")
+      expect(stagingVars).toEqual([{ BLOG_DISCOVERY_REQUIRED: '"false"' }])
       expect(readTableEntries(staging, "[env.staging.triggers]")).toEqual([
         { crons: "[]" },
       ])
@@ -457,6 +444,7 @@ describe("OpenNext and Wrangler refresh", () => {
           binding: '"DB"',
           database_id: '"e0740361-1859-494d-8b21-9e0279e549c2"',
           database_name: '"alook-app-staging"',
+          migrations_dir: '"../web/migrations"',
         },
       ])
       expect(readTableEntries(staging, "[[env.staging.r2_buckets]]")).toEqual([

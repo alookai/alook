@@ -2,10 +2,15 @@ import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@/test/react-dom-harness"
 
-const mocks = vi.hoisted(() => ({ replace: vi.fn(), track: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  replace: vi.fn(),
+  track: vi.fn(),
+  pathname: "/c/invite/tok-invite" as string | null,
+}))
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mocks.replace }),
+  usePathname: () => mocks.pathname,
 }))
 vi.mock("@/lib/product-analytics", () => ({
   captureProductAnalytics: mocks.track,
@@ -14,19 +19,25 @@ vi.mock("./invite-accept-client", () => ({
   InviteAcceptClient: ({ token }: { token: string }) => <div data-testid="invite-client">{token}</div>,
 }))
 
-import InvitePage from "./page"
+import InviteShellPage, { metadata } from "./page"
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.pathname = "/c/invite/tok-invite"
   document.cookie = "is_new_signup=; max-age=0; path=/"
   document.cookie = "is_sign_in=; max-age=0; path=/"
   document.cookie = "is_pending_onboarding=; max-age=0; path=/"
 })
 
-describe("InvitePage signup tracking", () => {
-  it("tracks sign_up once and suppresses auto-onboarding without setting a pending cookie", async () => {
+describe("InviteShellPage signup tracking and token parsing", () => {
+  it("keeps no-referrer and noindex metadata", () => {
+    expect(metadata.referrer).toBe("no-referrer")
+    expect(metadata.robots).toEqual({ index: false, follow: false })
+  })
+
+  it("tracks sign_up once and suppresses auto-onboarding without setting a pending cookie", () => {
     document.cookie = "is_new_signup=email; path=/"
-    render(await InvitePage({ params: Promise.resolve({ token: "tok-invite" }) }))
+    render(<InviteShellPage />)
 
     expect(screen.getByTestId("invite-client")).toHaveTextContent("tok-invite")
     expect(document.cookie).not.toContain("is_new_signup=")
@@ -35,14 +46,22 @@ describe("InvitePage signup tracking", () => {
     expect(mocks.replace).not.toHaveBeenCalled()
   })
 
-  it("tracks sign_in_success for returning users and does not set a pending onboarding cookie", async () => {
+  it("tracks sign_in_success for returning users and does not set a pending onboarding cookie", () => {
     document.cookie = "is_sign_in=google; path=/"
-    render(await InvitePage({ params: Promise.resolve({ token: "tok-invite" }) }))
+    render(<InviteShellPage />)
 
     expect(screen.getByTestId("invite-client")).toHaveTextContent("tok-invite")
     expect(document.cookie).not.toContain("is_sign_in=")
     expect(document.cookie).not.toContain("is_pending_onboarding=")
     expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_in_success", method: "google" })
     expect(mocks.replace).not.toHaveBeenCalled()
+  })
+
+  it("renders not-found fallback when pathname omits an invite token", () => {
+    mocks.pathname = "/c/invite-shell"
+    render(<InviteShellPage />)
+
+    expect(screen.queryByTestId("invite-client")).toBeNull()
+    expect(screen.getByText(/page not found|404/i)).toBeInTheDocument()
   })
 })
