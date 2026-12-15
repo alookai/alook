@@ -51,7 +51,6 @@ export const FORBIDDEN_PUBLIC_CSS_SUBSTRINGS: readonly string[] = [
   "--tn-sticker-mask",
   "alook-tn-grid",
   "alook-tn-page",
-  "community-profile-running-bots-card",
   "community-reaction-chip-",
   "data-tn-page-mode",
   "--shipmas-",

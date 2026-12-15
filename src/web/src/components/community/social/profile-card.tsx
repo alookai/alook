@@ -27,16 +27,14 @@ import { tid } from "@/lib/community/testids"
 import { communityWsInterruptAgent } from "@/hooks/community/use-community-ws"
 import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
 import { BotMarkSticker } from "./bot-mark-sticker"
-import { ProfileRunningBotsCard } from "./profile-running-bots-card"
 import styles from "./profile-card.module.css"
-import { useRunningOwnedBots, type RunningOwnedBot } from "@/hooks/community/use-running-owned-bots"
 import { useBots } from "@/hooks/community/use-bots"
 import {
   resolveAuditPreviewPlacement,
   useProfileSecondaryPosition,
 } from "./profile-secondary-position"
 
-export { ProfileRunningBotsCard, resolveAuditPreviewPlacement }
+export { resolveAuditPreviewPlacement }
 
 // Live cards resolve status from the global profile map. Seed props are used
 // only by static, id-less showcase cards.
@@ -91,7 +89,6 @@ type ProfileCardProps = {
 
   onUpdateStatus?: (emoji: string | null, text: string | null) => void
   onOpenOwnerProfile?: (owner: OwnerProfileRef) => void
-  onOpenBotAudit?: (botId: string) => void
   initialStatusEmoji?: string | null
   initialStatusText?: string | null
   activityStatusEmoji?: string | null
@@ -99,19 +96,12 @@ type ProfileCardProps = {
   // Static card surface for contexts such as product previews. The regular
   // profile interaction still uses the anchored popover / mobile sheet.
   secondaryCard?: ReactNode
-  runningBots?: RunningOwnedBot[]
   embedded?: boolean
   extension?: boolean
 }
 
 export function ProfileCard(props: ProfileCardProps) {
-  if (props.isSelf && props.data.userId) {
-    if (props.runningBots !== undefined) {
-      return <ProfileCardContent {...props} hasSelfRunningBots={props.runningBots.length > 0} />
-    }
-    return <SelfProfileCard {...props} />
-  }
-  return <ProfileCardContent {...props} hasSelfRunningBots={false} />
+  return <ProfileCardContent {...props} />
 }
 
 function OwnedBotMarkSticker(props: ComponentProps<typeof BotMarkSticker>) {
@@ -123,17 +113,10 @@ function OwnedBotMarkSticker(props: ComponentProps<typeof BotMarkSticker>) {
   }} />
 }
 
-function SelfProfileCard(props: ProfileCardProps) {
-  const { runningBots } = useRunningOwnedBots()
-  return <ProfileCardContent {...props} runningBots={runningBots} hasSelfRunningBots={runningBots.length > 0} />
-}
-
 // Profile card — popover anchored at the click point on desktop, bottom sheet on mobile.
 // Identity, about, status, and presence are read from the global profile map
 // whenever a userId is present. Static cards use their supplied display data.
-function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = false, friendAction = null, onAddFriend, onAcceptFriend, isSelf, onUpdateStatus, onOpenOwnerProfile, onOpenBotAudit, initialStatusEmoji, initialStatusText, activityStatusEmoji, activityStatusText, secondaryCard, runningBots, embedded, extension, hasSelfRunningBots }: ProfileCardProps & {
-  hasSelfRunningBots: boolean
-}) {
+function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = false, friendAction = null, onAddFriend, onAcceptFriend, isSelf, onUpdateStatus, onOpenOwnerProfile, initialStatusEmoji, initialStatusText, activityStatusEmoji, activityStatusText, secondaryCard, embedded, extension }: ProfileCardProps) {
   const registry = useOptionalCommunityDbRegistry()
   const [msg, setMsg] = useAtom(useCreateAtom(""))
   const [open, setOpen] = useAtom(useCreateAtom(true))
@@ -185,8 +168,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
     : null
   const botRuntimeLabel = botRuntime ? runtimeLabel(botRuntime) : null
   const showOwnedBotCard = Boolean(botIdentity?.ownedByViewer && data.userId)
-  const showSelfRunningBots = Boolean(isSelf && data.userId && hasSelfRunningBots)
-  const showSecondaryCards = Boolean(secondaryCard) || showOwnedBotCard || showSelfRunningBots
+  const showSecondaryCards = Boolean(secondaryCard) || showOwnedBotCard
   const {
     popoverRef,
     cardRef,
@@ -480,12 +462,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
     </>
   )
 
-  const secondaryCards = secondaryCard ?? (showSelfRunningBots ? (
-    <ProfileRunningBotsCard
-      runningBots={runningBots}
-      onOpenBotAudit={onOpenBotAudit}
-    />
-  ) : showOwnedBotCard && data.userId ? (
+  const secondaryCards = secondaryCard ?? (showOwnedBotCard && data.userId ? (
     <OwnedBotMarkSticker
       botId={data.userId}
       active={botRuntimeState.isWorking}

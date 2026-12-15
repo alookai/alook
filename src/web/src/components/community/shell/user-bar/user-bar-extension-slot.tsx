@@ -25,7 +25,6 @@ type Props = {
   active: Exclude<UserBarExtensionKind, "none">
   inbox?: ReactNode
   profile?: ReactNode
-  profileCompanion?: ReactNode
   update: UserBarUpdateState | null
   eligibleMachines: readonly MachineSummary[]
   onDismiss: () => void
@@ -45,7 +44,6 @@ export function UserBarExtensionSlot({
   active,
   inbox,
   profile,
-  profileCompanion,
   update,
   eligibleMachines,
   onDismiss,
@@ -195,7 +193,6 @@ export function UserBarExtensionSlot({
           className={cn("flex min-h-0 flex-col gap-2", unframedMobileProfile ? "p-0" : "p-2")}
           style={{ maxHeight: boundedHeight }}
         >
-          {profileCompanion && <div className="flex min-h-0 flex-col">{profileCompanion}</div>}
           <div className="shrink-0">{profile}</div>
         </div>
       )}

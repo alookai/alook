@@ -6434,7 +6434,9 @@
       "source": "src/web/src/components/community/shell/rail/active-sessions-popover-content.tsx",
       "application": "Web",
       "candidates": [
+        "ActiveSessionsLivePopoverBody",
         "ActiveSessionsPopoverBody",
+        "ActiveSessionsPopoverBodyView",
         "SectionHeading"
       ],
       "kind": "composition",
@@ -7046,17 +7048,16 @@
       "source": "src/web/src/components/community/social/profile-card-lazy.tsx",
       "application": "Web",
       "candidates": [
-        "LazyProfileCard",
-        "LazyProfileRunningBotsCard"
+        "LazyProfileCard"
       ],
       "kind": "composition",
       "examples": [
         {
           "story": "web-pages-design-references--brand-board",
-          "region": "Preloadable lazy loader wrapper for ProfileCard and ProfileRunningBotsCard"
+          "region": "Preloadable lazy loader wrapper for ProfileCard"
         }
       ],
-      "reason": "Thin dynamic-import wrapper around ProfileCard and ProfileRunningBotsCard with no standalone UI surface."
+      "reason": "Thin dynamic-import wrapper around ProfileCard with no standalone UI surface."
     },
     {
       "source": "src/web/src/components/community/social/profile-card.tsx",
@@ -7064,8 +7065,7 @@
       "candidates": [
         "OwnedBotMarkSticker",
         "ProfileCard",
-        "ProfileCardContent",
-        "SelfProfileCard"
+        "ProfileCardContent"
       ],
       "kind": "composition",
       "examples": [
@@ -7075,24 +7075,6 @@
         }
       ],
       "reason": "The actual BrandVisual profile stage mounts ProfileCard with its supported embedded preview input. The people specimen board only supplies callback placeholders and does not mount this card."
-    },
-    {
-      "source": "src/web/src/components/community/social/profile-running-bots-card.tsx",
-      "application": "Web",
-      "candidates": [
-        "BotRow",
-        "ProfileRunningBotsCard",
-        "ProfileRunningBotsCardLive",
-        "ProfileRunningBotsCardView"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-shell-details--running-bots",
-          "region": "Original running-bots card view with local rows"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/social/server-setup-request-card.tsx",
@@ -12317,6 +12299,12 @@
       "source": "src/storybook/stories/business/rail-active-sessions-counter.stories.tsx"
     },
     {
+      "id": "web-business-railactivesessionscounter--digit-motion-showcase",
+      "title": "Web/Business/RailActiveSessionsCounter",
+      "name": "Digit Motion Showcase",
+      "source": "src/storybook/stories/business/rail-active-sessions-counter.stories.tsx"
+    },
+    {
       "id": "web-business-reference-links--channel",
       "title": "Web/Business/Reference links",
       "name": "Channel",
@@ -12477,12 +12465,6 @@
       "title": "Web/Business/Share card",
       "name": "Rich Blocks Card",
       "source": "src/storybook/stories/business/share-card.stories.tsx"
-    },
-    {
-      "id": "web-business-shell-details--running-bots",
-      "title": "Web/Business/Shell details",
-      "name": "Running Bots",
-      "source": "src/storybook/stories/business/shell-details.stories.tsx"
     },
     {
       "id": "web-business-shell-details--user-bar-inbox-extension",

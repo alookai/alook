@@ -10,7 +10,7 @@ const viewport = vi.hoisted(() => ({ breakpoint: "desktop" as "desktop" | "mobil
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => viewport.breakpoint, useIsMobile: () => viewport.breakpoint === "mobile" }))
 vi.mock("@/components/community/shell/community-shell-layout", () => ({ CommunityShellLayout: ({ rail, sidebar, main, userBar, overlays }: Record<string, ReactNode>) => <div>{rail}{sidebar}{main}{userBar}{overlays}</div> }))
 vi.mock("@/components/community/shell/inbox/community-inbox-popover", () => ({ InboxPopover: ({ unreads, onOpenChannel }: { unreads: UnreadServer[]; onOpenChannel: (server: UnreadServer, channel: UnreadServer["channels"][number]) => void }) => <div>{unreads.flatMap((server) => server.channels.map((channel) => <button key={channel.channelId} onClick={() => onOpenChannel(server, channel)}>{channel.channelName} {channel.mentionCount}</button>))}</div> }))
-vi.mock("@/components/community/shell/user-bar/user-bar", () => ({ UserBar: ({ unreadCount, inbox, inboxOpen, onInboxOpenChange, onOpenProfile, extension }: { onOpenProfile: () => void; extension: { active: string; profile: ReactNode; profileCompanion: ReactNode }; unreadCount: number; inbox: ReactNode; inboxOpen: boolean; onInboxOpenChange: (open: boolean) => void }) => <div><button onClick={onOpenProfile}>Profile</button>{extension.active === "profile" && <>{extension.profileCompanion}{extension.profile}</>}<span>{unreadCount} unread conversations or requests</span><button onClick={() => onInboxOpenChange(!inboxOpen)}>Inbox</button>{inboxOpen && inbox}</div> }))
+vi.mock("@/components/community/shell/user-bar/user-bar", () => ({ UserBar: ({ unreadCount, inbox, inboxOpen, onInboxOpenChange, onOpenProfile, extension }: { onOpenProfile: () => void; extension: { active: string; profile: ReactNode }; unreadCount: number; inbox: ReactNode; inboxOpen: boolean; onInboxOpenChange: (open: boolean) => void }) => <div><button onClick={onOpenProfile}>Profile</button>{extension.active === "profile" && extension.profile}<span>{unreadCount} unread conversations or requests</span><button onClick={() => onInboxOpenChange(!inboxOpen)}>Inbox</button>{inboxOpen && inbox}</div> }))
 vi.mock("@/components/community/messages/composer/composer", () => ({ Composer: ({ onAcceptSend }: { onAcceptSend: (text: string) => boolean }) => <button onClick={() => onAcceptSend("A local test message")}>Send test message</button> }))
 vi.mock("@/components/community/messages/list/message-list", () => ({ MessageList: ({ onOpenProfile, messages, unreadCount, onJumpToPresent, typingUsers, onScrollRoot, newDividerBefore }: { onOpenProfile?: OpenProfile; newDividerBefore?: string; onScrollRoot?: (el: HTMLDivElement | null) => void; typingUsers?: string[]; messages: { id: string; content: string }[]; unreadCount: number; onJumpToPresent: () => void }) => <div ref={onScrollRoot} data-testid="mock-message-scroll"><button onClick={(event) => onOpenProfile?.("Alli", event, undefined, "demo-alli")}>Open Alli profile</button><span data-testid="new-divider">{newDividerBefore}</span><span data-testid="typing-names">{typingUsers?.join(", ")}</span>{messages.map((message) => <p key={message.id}>{message.content}</p>)}{unreadCount > 0 && <button onClick={onJumpToPresent}>Catch up {unreadCount}</button>}</div> }))
 
@@ -109,15 +109,13 @@ describe("interactive landing workspace", () => {
     expect(screen.queryByRole("button", { name: "Catch up 2" })).toBeNull()
     expect(screen.getByText(DEMO_MESSAGES["demo-design-review"].at(-1)!.content!)).toBeVisible()
   })
-  it("toggles the user profile and lists only Gus’s five running bots", async () => {
+  it("toggles the user profile cleanly without a legacy running-bots card", async () => {
     render(<LandingInteractiveShell />)
     await setupUser().click(screen.getByRole("button", { name: "Profile" }))
-    expect(screen.getByRole("region", { name: "Running bots" })).toBeVisible()
-    expect(screen.getByLabelText("5 running bots")).toBeVisible()
-    expect(screen.getByRole("button", { name: /^Open activity for Alli/ })).toBeVisible()
-    expect(screen.queryByRole("button", { name: /^Open activity for Maya/ })).toBeNull()
-    await setupUser().click(screen.getByRole("button", { name: "Profile" }))
+    expect(screen.getByTestId("community-profile-card")).toBeVisible()
     expect(screen.queryByRole("region", { name: "Running bots" })).toBeNull()
+    await setupUser().click(screen.getByRole("button", { name: "Profile" }))
+    expect(screen.queryByTestId("community-profile-card")).toBeNull()
   })
   it("opens Friends, My Bots and Machines as populated pages", async () => {
     render(<LandingInteractiveShell />)

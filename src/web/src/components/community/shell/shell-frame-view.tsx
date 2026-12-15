@@ -21,7 +21,7 @@ import { ShellFrameOverlays } from "./shell-frame-overlays"
 import { CommunityShellLayout } from "./community-shell-layout"
 import { DmSidebarSlot } from "./dm-sidebar-slot"
 import { ServerSidebarSlot } from "./server-sidebar-slot"
-import { LazyProfileCard, LazyProfileRunningBotsCard } from "../social/profile-card-lazy"
+import { LazyProfileCard } from "../social/profile-card-lazy"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import type { CommunityCheckpointPlan } from "@/lib/community/navigation/community-route"
 import type { ShellFrameProps } from "./shell-frame-types"
@@ -312,33 +312,20 @@ export function ShellFrameView({
         onClose={profile.closeProfile}
         onMessage={profile.profileMessage}
         isSelf
-        runningBots={runningBots}
         onUpdateStatus={profile.updateOwnStatus}
         onOpenOwnerProfile={profile.openOwnerProfile}
-        onOpenBotAudit={profile.openBotAudit}
         extension
       />
     ) : null
   ), [
     breakpoint,
     profile.closeProfile,
-    profile.openBotAudit,
     profile.openOwnerProfile,
     profile.profile,
     profile.profileMessage,
     profile.updateOwnStatus,
     profileInExtension,
-    runningBots,
   ])
-  const profileCompanionElement = useMemo(() => (
-    profileInExtension && runningBots.length > 0 ? (
-      <LazyProfileRunningBotsCard
-        runningBots={runningBots}
-        onOpenBotAudit={profile.openBotAudit}
-        showShadow={breakpoint !== "mobile"}
-      />
-    ) : null
-  ), [breakpoint, profile.openBotAudit, profileInExtension, runningBots])
   const daemonUpdateRequest = daemonUpdate.request
   const onRequestDaemonUpdate = useCallback(() => { void daemonUpdateRequest() }, [daemonUpdateRequest])
   const dismissSuspended = Boolean(
@@ -351,7 +338,6 @@ export function ShellFrameView({
     active: userBarExtension.active,
     inbox: inboxElement,
     profile: profileElement,
-    profileCompanion: profileCompanionElement,
     update: daemonUpdate.update,
     updateBadgePhase: userBarUpdateBadgePhase(userBarExtension),
     eligibleMachines: daemonUpdate.eligibleMachines,
@@ -367,7 +353,6 @@ export function ShellFrameView({
     inboxElement,
     onRequestDaemonUpdate,
     onUserBarOpenUpdate,
-    profileCompanionElement,
     profileElement,
     userBarExtension,
   ])

@@ -13,6 +13,7 @@ import {
   buildActiveSessionsSnapshot,
   formatActiveSessionsCount,
   isCountableWorkThread,
+  resolveActiveSessionsAscent,
   resolveActiveSessionsHeatTier,
   type ActiveSessionsSnapshot,
 } from "@/lib/community/rail/active-sessions-model"
@@ -26,11 +27,26 @@ const mocks = vi.hoisted(() => ({
   hydrated: true,
   isMobile: false,
   hoverCapable: true,
-  registry: null as { accountId: string; runtime: { ws: ReturnType<typeof createCommunityWsStore> } } | null,
+  navigatePath: vi.fn(),
+  setCurrentChannelId: vi.fn(),
+  cachedDmIds: new Map<string, string>(),
+  createDm: vi.fn(),
+  toastApiError: vi.fn(),
+  registry: null as {
+    accountId: string
+    runtime: {
+      ws: ReturnType<typeof createCommunityWsStore>
+      ui: {
+        get: () => { uiHandlers: { navigatePath: (href: string) => void } }
+        actions: { setCurrentChannelId: (id: string | null) => void }
+      }
+    }
+  } | null,
   profiles: new Map<string, CommunityProfile>(),
   apiFetchSpy: vi.fn(),
   popoverOpen: false,
-  popoverOnOpenChange: undefined as ((next: boolean, details?: { reason?: string }) => void) | undefined,
+  popoverModal: undefined as boolean | "trap-focus" | undefined,
+  popoverOnOpenChange: undefined as ((next: boolean, details?: { reason?: string; cancel?: () => void }) => void) | undefined,
 }))
 
 vi.mock("@/hooks/use-hydrated-client", () => ({
@@ -56,6 +72,13 @@ vi.mock("@/lib/community-db/projections", () => ({
 }))
 vi.mock("@/lib/api/client", () => ({
   apiFetch: (...args: unknown[]) => mocks.apiFetchSpy(...args),
+  toastApiError: (...args: unknown[]) => mocks.toastApiError(...args),
+}))
+vi.mock("@/hooks/community/mutations", () => ({
+  useCreateOrGetDm: () => ({ mutateAsync: mocks.createDm }),
+}))
+vi.mock("@/lib/community/channels/dm-cache", () => ({
+  findCachedActiveDmId: (_qc: unknown, userId: string) => mocks.cachedDmIds.get(userId) ?? null,
 }))
 vi.mock("@/lib/community/bots/bots", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/community/bots/bots")>()
@@ -70,14 +93,17 @@ vi.mock("@/lib/community/bots/bots", async (importOriginal) => {
 vi.mock("@/components/ui/popover", () => ({
   Popover: ({
     open,
+    modal,
     onOpenChange,
     children,
   }: {
     open?: boolean
-    onOpenChange?: (next: boolean, details?: { reason?: string }) => void
+    modal?: boolean | "trap-focus"
+    onOpenChange?: (next: boolean, details?: { reason?: string; cancel?: () => void }) => void
     children: ReactNode
   }) => {
     mocks.popoverOpen = Boolean(open)
+    mocks.popoverModal = modal
     mocks.popoverOnOpenChange = onOpenChange
     return children
   },
@@ -184,13 +210,22 @@ function makeSnapshot(overrides: Partial<ActiveSessionsSnapshot> = {}): ActiveSe
 }
 
 describe("active-sessions-model", () => {
-  it("classifies heat tiers and formats 99+ cap", () => {
+  it("classifies 4 cosmic ascent heat tiers, continuous 10-20+ ascent, and formats 99+ cap", () => {
     expect(resolveActiveSessionsHeatTier(1)).toBe("warm")
-    expect(resolveActiveSessionsHeatTier(2)).toBe("warm")
-    expect(resolveActiveSessionsHeatTier(3)).toBe("charged")
-    expect(resolveActiveSessionsHeatTier(5)).toBe("charged")
-    expect(resolveActiveSessionsHeatTier(6)).toBe("overdrive")
-    expect(resolveActiveSessionsHeatTier(104)).toBe("overdrive")
+    expect(resolveActiveSessionsHeatTier(3)).toBe("warm")
+    expect(resolveActiveSessionsHeatTier(4)).toBe("charged")
+    expect(resolveActiveSessionsHeatTier(9)).toBe("charged")
+    expect(resolveActiveSessionsHeatTier(10)).toBe("astral")
+    expect(resolveActiveSessionsHeatTier(19)).toBe("astral")
+    expect(resolveActiveSessionsHeatTier(20)).toBe("liftoff")
+    expect(resolveActiveSessionsHeatTier(104)).toBe("liftoff")
+
+    expect(resolveActiveSessionsAscent(9)).toBe(0)
+    expect(resolveActiveSessionsAscent(10)).toBe(0)
+    expect(resolveActiveSessionsAscent(15)).toBe(0.5)
+    expect(resolveActiveSessionsAscent(19)).toBe(0.9)
+    expect(resolveActiveSessionsAscent(20)).toBe(1)
+    expect(resolveActiveSessionsAscent(104)).toBe(1)
 
     expect(formatActiveSessionsCount(1)).toBe("1")
     expect(formatActiveSessionsCount(99)).toBe("99")
@@ -299,30 +334,59 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
   })
 
-  it("renders a pure matte 5x7 dot-matrix counter with 3 heat tiers (incl. default theme semantic colors) and zero text labels", () => {
-    const warmSnap = makeSnapshot({ total: 2, tier: "warm" })
+  it("renders 5x7 dot-matrix counter across 1-3 warm, 4-5 blue, 6-9 energized loosening, 10-19 continuous ascent, and 20+/99+ orbital cap", () => {
     const { getByTestId, rerender } = render(
-      <ActiveSessionsRailCounterView snapshot={warmSnap} />,
+      <ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 2 })} />,
     )
 
-    const trigger = getByTestId(tid.serverRailActiveSessions)
-    const valueEl = trigger.querySelector('[data-slot="community-server-rail-active-sessions-value"]')!
-    expect(trigger.querySelector('[data-slot="active-sessions-dot-matrix"]')).not.toBeNull()
-    expect(trigger.querySelectorAll("circle").length).toBeGreaterThan(8)
-    expect(trigger.textContent).toBe("")
-    expect(trigger).toHaveAttribute("aria-label", "2 running")
-    expect(trigger).toHaveAttribute("data-heat-tier", "warm")
-    expect(valueEl.className).toContain("text-foreground/75")
+    const trigger = () => getByTestId(tid.serverRailActiveSessions)
+    const matrix = () => trigger().querySelector('[data-slot="active-sessions-dot-matrix"]')!
+    const valueEl = () => trigger().querySelector('[data-slot="community-server-rail-active-sessions-value"]')!
 
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 4, tier: "charged" })} />)
-    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("data-heat-tier", "charged")
-    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "4 running")
-    expect(getByTestId(tid.serverRailActiveSessions).querySelector('[data-slot="community-server-rail-active-sessions-value"]')?.className).toContain("text-warning")
+    expect(matrix()).not.toBeNull()
+    expect(trigger().querySelectorAll("circle").length).toBeGreaterThan(8)
+    expect(trigger().textContent).toBe("")
+    expect(trigger()).toHaveAttribute("aria-label", "2 running")
+    expect(trigger()).toHaveAttribute("data-heat-tier", "warm")
+    expect(valueEl().className).toContain("text-foreground/75")
+    expect(matrix()).not.toHaveAttribute("data-energized")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(0)
 
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 105, tier: "overdrive" })} />)
-    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("data-heat-tier", "overdrive")
-    expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "99+ running")
-    expect(getByTestId(tid.serverRailActiveSessions).querySelector('[data-slot="community-server-rail-active-sessions-value"]')?.className).toContain("text-destructive")
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 5 })} />)
+    expect(trigger()).toHaveAttribute("data-heat-tier", "charged")
+    expect(valueEl().className).toContain("text-primary")
+    expect(matrix()).not.toHaveAttribute("data-energized")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(0)
+
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 8 })} />)
+    expect(trigger()).toHaveAttribute("data-heat-tier", "charged")
+    expect(matrix()).toHaveAttribute("data-energized", "true")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(1)
+
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 10 })} />)
+    expect(trigger()).toHaveAttribute("data-heat-tier", "astral")
+    expect(matrix()).not.toHaveAttribute("data-energized")
+    expect(matrix()).toHaveAttribute("data-ascent", "0.0")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(1)
+
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 13 })} />)
+    expect(matrix()).toHaveAttribute("data-ascent", "0.3")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(2)
+
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 16 })} />)
+    expect(matrix()).toHaveAttribute("data-ascent", "0.6")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(3)
+
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 19 })} />)
+    expect(trigger()).toHaveAttribute("data-heat-tier", "astral")
+    expect(matrix()).toHaveAttribute("data-ascent", "0.9")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(4)
+
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 105 })} />)
+    expect(trigger()).toHaveAttribute("data-heat-tier", "liftoff")
+    expect(trigger()).toHaveAttribute("aria-label", "99+ running")
+    expect(matrix()).toHaveAttribute("data-ascent", "1.0")
+    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(4)
   })
 
   it("opens on desktop hover, mirrors DM & Workbench collapsible groups without a header, omits clone wording, and has zero links", async () => {
@@ -402,23 +466,62 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
   })
 
-  it("pins seamlessly when clicking trigger while hovered open, stays open on leave, and closes cleanly on second click or Escape", () => {
+  it("pins as a non-modal persistent desktop floating panel (ignores outside-press, keeps open on row click, closes via × / trigger / Escape)", async () => {
     vi.useFakeTimers()
+    const onOpenBot = vi.fn()
+    const onOpenThread = vi.fn()
     const { getByTestId, queryByTestId } = render(
-      <ActiveSessionsRailCounterView snapshot={makeSnapshot()} />,
+      <ActiveSessionsRailCounterView snapshot={makeSnapshot()} onOpenBot={onOpenBot} onOpenThread={onOpenThread} />,
     )
 
+    expect(mocks.popoverModal).toBe(false)
     const trigger = getByTestId(tid.serverRailActiveSessions)
     fireEvent.pointerEnter(trigger.parentElement!)
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
+    expect(queryByTestId(tid.serverRailActiveSessionsClose)).toBeNull()
 
+    // Pure hover closes on outside-press
+    const hoverCancel = vi.fn()
+    act(() => { mocks.popoverOnOpenChange?.(false, { reason: "outside-press", cancel: hoverCancel }) })
+    expect(hoverCancel).not.toHaveBeenCalled()
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+
+    // Hover then click -> pinned persistent floating panel
+    fireEvent.pointerEnter(trigger.parentElement!)
     fireEvent.click(trigger)
-    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toHaveAttribute("data-pinned", "true")
+    expect(getByTestId(tid.serverRailActiveSessionsClose)).toBeInTheDocument()
 
+    // Pointer leave & outside-press do NOT close pinned desktop panel
     fireEvent.pointerLeave(trigger.parentElement!)
     act(() => { vi.advanceTimersByTime(250) })
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
 
+    const outsideCancel = vi.fn()
+    act(() => { mocks.popoverOnOpenChange?.(false, { reason: "outside-press", cancel: outsideCancel }) })
+    expect(outsideCancel).toHaveBeenCalledOnce()
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
+
+    // Clicking chevron toggles tasks WITHOUT triggering onOpenBot
+    fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotTasksToggle("bot-alli")))
+    expect(onOpenBot).not.toHaveBeenCalled()
+
+    // Clicking Bot row & Workbench Thread row fire callbacks and keep pinned desktop panel open
+    fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotRow("bot-alli")))
+    expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-alli")
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
+
+    fireEvent.click(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-1")))
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("wt-1")
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
+
+    // Compact × button closes pinned panel
+    fireEvent.click(getByTestId(tid.serverRailActiveSessionsClose))
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+
+    // Trigger re-click and Escape also close pinned panel
+    fireEvent.click(trigger)
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
     fireEvent.click(trigger)
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
 
@@ -443,11 +546,13 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
   })
 
-  it("uses tap-to-open on mobile and ignores hover events", () => {
+  it("uses tap-to-open on mobile, ignores hover, and auto-closes on outside-press or row click", () => {
     mocks.isMobile = true
     mocks.hoverCapable = false
+    const onOpenBot = vi.fn()
+    const onOpenThread = vi.fn()
     const { getByTestId, queryByTestId } = render(
-      <ActiveSessionsRailCounterView snapshot={makeSnapshot()} />,
+      <ActiveSessionsRailCounterView snapshot={makeSnapshot()} onOpenBot={onOpenBot} onOpenThread={onOpenThread} />,
     )
 
     const trigger = getByTestId(tid.serverRailActiveSessions)
@@ -456,9 +561,64 @@ describe("ActiveSessionsRailCounterView", () => {
 
     fireEvent.click(trigger)
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).not.toBeNull()
+    expect(queryByTestId(tid.serverRailActiveSessionsClose)).toBeNull()
 
-    fireEvent.click(trigger)
+    // Mobile auto-closes on outside-press
+    const outsideCancel = vi.fn()
+    act(() => { mocks.popoverOnOpenChange?.(false, { reason: "outside-press", cancel: outsideCancel }) })
+    expect(outsideCancel).not.toHaveBeenCalled()
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+
+    // Mobile auto-closes on Bot row click
+    fireEvent.click(trigger)
+    fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotRow("bot-alli")))
+    expect(onOpenBot).toHaveBeenCalledExactlyOnceWith("bot-alli")
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+
+    // Mobile auto-closes on Thread row click
+    fireEvent.click(trigger)
+    fireEvent.click(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-1")))
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("wt-1")
+    expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+  })
+
+  it("runs directional dot-matrix raster transitions on count changes, anchors unchanged digits, skips 99+ no-op changes, and settles cleanly", () => {
+    vi.useFakeTimers()
+    const { getByTestId, rerender } = render(
+      <ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 12 })} />,
+    )
+
+    const matrix = () => getByTestId(tid.serverRailActiveSessions).querySelector('[data-slot="active-sessions-dot-matrix"]')!
+    expect(matrix()).not.toHaveAttribute("data-transition-direction")
+    expect(matrix().querySelectorAll('circle[data-dot-phase="lit"]')).toHaveLength(0)
+
+    // 12 -> 13: full 5x7 matrix flashes on changed ones digit only; tens digit "1" stays locked in "keep"
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 13 })} />)
+    expect(matrix()).toHaveAttribute("data-transition-direction", "up")
+    expect(matrix().querySelectorAll('circle[data-dot-phase="lit"]').length).toBeGreaterThan(0)
+    expect(matrix().querySelectorAll('circle[data-dot-phase="halo"]').length).toBe(
+      matrix().querySelectorAll('circle[data-dot-phase="lit"]').length,
+    )
+    expect(matrix().querySelectorAll('circle[data-dot-phase="flash"]').length).toBeGreaterThan(0)
+    expect(matrix().querySelectorAll('circle[data-dot-phase="keep"]').length).toBe(10)
+
+    act(() => { vi.advanceTimersByTime(660) })
+    expect(matrix()).not.toHaveAttribute("data-transition-direction")
+    expect(matrix().querySelectorAll('circle[data-dot-phase="lit"]')).toHaveLength(0)
+    expect(matrix().querySelectorAll('circle[data-dot-phase="flash"]')).toHaveLength(0)
+    expect(matrix().querySelectorAll('circle[data-dot-phase="halo"]')).toHaveLength(0)
+
+    // 13 -> 12: downward transition settles cleanly
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 12 })} />)
+    expect(matrix()).toHaveAttribute("data-transition-direction", "down")
+    act(() => { vi.advanceTimersByTime(660) })
+    expect(matrix()).not.toHaveAttribute("data-transition-direction")
+
+    // 100 -> 101 ("99+" -> "99+"): formatted label unchanged, zero spurious transition
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 100 })} />)
+    act(() => { vi.advanceTimersByTime(660) })
+    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 101 })} />)
+    expect(matrix()).not.toHaveAttribute("data-transition-direction")
   })
 })
 
@@ -468,10 +628,21 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     mocks.isMobile = false
     mocks.hoverCapable = true
     mocks.apiFetchSpy.mockReset()
+    mocks.navigatePath.mockReset()
+    mocks.setCurrentChannelId.mockReset()
+    mocks.cachedDmIds = new Map()
+    mocks.createDm.mockReset()
+    mocks.toastApiError.mockReset()
     mocks.profiles = new Map()
     mocks.registry = {
       accountId: "u_owner",
-      runtime: { ws: createCommunityWsStore("u_owner") },
+      runtime: {
+        ws: createCommunityWsStore("u_owner"),
+        ui: {
+          get: () => ({ uiHandlers: { navigatePath: mocks.navigatePath } }),
+          actions: { setCurrentChannelId: mocks.setCurrentChannelId },
+        },
+      },
     }
   })
 
@@ -616,5 +787,53 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     )
 
     expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
+  })
+
+  it("navigates to cached or created Bot DM and Workbench thread when live popover rows are clicked", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
+      bots: [
+        { id: "bot-cached", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true },
+        { id: "bot-new", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true },
+      ],
+    })
+    mocks.cachedDmIds.set("bot-cached", "dm-cached-1")
+    client.setQueryData(communityKeys.workThreads(), {
+      projects: [makeProject({ id: "p1", name: "alook" })],
+      threads: [makeThread({ channelId: "wt-live-1", title: "Jump target thread", projectId: "p1", status: "running" })],
+    })
+    mocks.profiles.set("bot-cached", { id: "bot-cached", name: "Alli", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text })
+    mocks.profiles.set("bot-new", { id: "bot-new", name: "Claudette", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text })
+    mocks.createDm.mockResolvedValue({ conversation: { id: "dm-created-2" } })
+
+    const { getByTestId } = render(
+      <QueryClientProvider client={client}>
+        <ActiveSessionsRailCounter isWorkThreadsRoute={false} />
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => {
+      expect(getByTestId(tid.serverRailActiveSessionsBotRow("bot-cached"))).toBeInTheDocument()
+    })
+
+    // Cached Bot DM navigates directly without creating
+    fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotRow("bot-cached")))
+    expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/dm-cached-1")
+    expect(mocks.createDm).not.toHaveBeenCalled()
+
+    // Uncached Bot DM creates/fetches via useCreateOrGetDm and navigates
+    fireEvent.click(getByTestId(tid.serverRailActiveSessionsBotRow("bot-new")))
+    await waitFor(() => {
+      expect(mocks.createDm).toHaveBeenCalledExactlyOnceWith({ userId: "bot-new" })
+      expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/dm-created-2")
+    })
+
+    // Workbench thread row clears channel selection and navigates to /c/me/threads/<id>
+    fireEvent.click(getByTestId(tid.serverRailActiveSessionsThreadRow("wt-live-1")))
+    expect(mocks.setCurrentChannelId).toHaveBeenCalledWith(null)
+    expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/threads/wt-live-1")
   })
 })

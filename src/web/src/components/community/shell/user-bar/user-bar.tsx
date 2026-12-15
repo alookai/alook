@@ -46,7 +46,6 @@ type UserBarExtension = {
   active: UserBarExtensionKind
   inbox: ReactNode
   profile: ReactNode
-  profileCompanion?: ReactNode
   update: UserBarUpdateState | null
   updateBadgePhase: Exclude<UserBarUpdatePhase, "expanded"> | null
   eligibleMachines: readonly MachineSummary[]
@@ -139,7 +138,6 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
       active={extension.active}
       inbox={extension.inbox}
       profile={extension.profile}
-      profileCompanion={mobile ? extension.profileCompanion : undefined}
       update={extension.update}
       eligibleMachines={extension.eligibleMachines}
       onDismiss={dismissExtensionWithFocus}
@@ -194,7 +192,6 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
             inbox={extension.active === "inbox"}
             modeKey={extension.active}
             dismissNonce={popoverDismissNonce}
-            companion={extension.active === "profile" ? extension.profileCompanion : undefined}
             onDismiss={extension.onDismiss}
             onEscape={dismissExtensionWithFocus}
             dismissSuspended={extension.dismissSuspended}

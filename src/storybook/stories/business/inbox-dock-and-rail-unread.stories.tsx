@@ -344,7 +344,6 @@ function ShellPreview({
                   bp={breakpoint}
                   onClose={() => setActiveExtension("none")}
                   isSelf
-                  runningBots={[]}
                   initialStatusEmoji="⚡"
                   initialStatusText="Polishing UI"
                   extension

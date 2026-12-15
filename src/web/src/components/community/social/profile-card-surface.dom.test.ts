@@ -46,21 +46,6 @@ vi.mock("./bot-mark-sticker", () => ({
   BotMarkSticker: () => React.createElement("bot-mark-sticker"),
 }))
 
-vi.mock("./profile-running-bots-card", () => ({
-  ProfileRunningBotsCard: () => React.createElement(
-    "section",
-    { "data-testid": "community-profile-running-bots-card" },
-  ),
-}))
-
-vi.mock("@/hooks/community/use-running-owned-bots", () => ({
-  useRunningOwnedBots: () => ({
-    runningBots: [{ id: "working-bot" }],
-    initialLoading: false,
-    unavailable: false,
-  }),
-}))
-
 vi.mock("@/hooks/community/use-bots", () => ({
   useBots: () => ({ bots: [{ id: "user_1", runtime: "claude" }] }),
 }))
@@ -153,7 +138,7 @@ describe("ProfileCard surface contracts", () => {
     expect(renderer.container.querySelectorAll("popover-root")).toHaveLength(0)
   })
 
-  it("renders the self extension without the running-bots zone or an overlay", () => {
+  it("renders the self extension without any secondary card or overlay", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const renderer = render(React.createElement(
       QueryClientProvider,
@@ -172,7 +157,7 @@ describe("ProfileCard surface contracts", () => {
     const profile = renderer.getByTestId("community-profile-card")
     expect(profile).toHaveTextContent("Ren")
     expect(renderer.getAllByTestId("community-profile-card")).toHaveLength(1)
-    expect(renderer.queryByTestId("community-profile-running-bots-card")).toBeNull()
+    expect(renderer.queryByTestId("community-bot-audit-preview-dock")).toBeNull()
     expect(renderer.container.querySelectorAll("sheet-root")).toHaveLength(0)
     renderer.unmount()
   })

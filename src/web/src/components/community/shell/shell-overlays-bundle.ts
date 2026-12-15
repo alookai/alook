@@ -1,6 +1,6 @@
 "use client"
 
-export { ProfileCard, ProfileRunningBotsCard } from "../social/profile-card"
+export { ProfileCard } from "../social/profile-card"
 export { InboxPopover } from "./inbox/community-inbox-popover"
 export { QuickSwitcherDialogContent } from "./quick-switcher-dialog-content"
 export { CreateServerDialog } from "../settings/create-server-dialog"

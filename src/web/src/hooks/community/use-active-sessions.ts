@@ -10,6 +10,7 @@ import { botsOptions } from "@/lib/community/bots/bots"
 import {
   buildActiveSessionsSnapshot,
   EMPTY_ACTIVE_SESSIONS_SNAPSHOT,
+  formatActiveSessionsCount,
   type ActiveSessionsSnapshot,
   type OwnedBotSessionInput,
 } from "@/lib/community/rail/active-sessions-model"
@@ -72,31 +73,37 @@ export function useActiveSessions({ enabled, isWorkThreadsRoute = false }: { ena
   )
 }
 
-export function useActiveSessionsMeterInteraction({ total, enableHover, initialOpen }: { total: number; enableHover: boolean; initialOpen: boolean }) {
+export type ActiveSessionsDigitTransition = { from: string; to: string; direction: "up" | "down"; seq: number }
+
+export function useActiveSessionsMeterInteraction({ total, enableHover, persistWhenPinned, initialOpen }: {
+  total: number; enableHover: boolean; persistWhenPinned: boolean; initialOpen: boolean
+}) {
   const [mode, setMode] = useState<"closed" | "hover" | "pinned">(() => (initialOpen ? "pinned" : "closed"))
-  const [popping, setPopping] = useState(false)
+  const [transition, setTransition] = useState<ActiveSessionsDigitTransition | null>(null)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const prevTotalRef = useRef(total)
+  const transitionSeqRef = useRef(0)
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null) { clearTimeout(closeTimerRef.current); closeTimerRef.current = null }
   }, [])
-
   useEffect(() => clearCloseTimer, [clearCloseTimer])
 
   useEffect(() => {
     const prev = prevTotalRef.current
     prevTotalRef.current = total
-    if (total <= prev || prev <= 0) return
-    setPopping(true)
-    const timer = setTimeout(() => setPopping(false), 220)
-    return () => clearTimeout(timer)
+    if (total === prev || prev <= 0 || total <= 0) return
+    const from = formatActiveSessionsCount(prev), to = formatActiveSessionsCount(total)
+    if (from === to) return
+    transitionSeqRef.current += 1
+    setTransition({ from, to, direction: total > prev ? "up" : "down", seq: transitionSeqRef.current })
+    const doneTimer = setTimeout(() => setTransition(null), 640)
+    return () => clearTimeout(doneTimer)
   }, [total])
 
   const handlePointerEnter = useCallback((e?: { pointerType?: string }) => {
     if (!enableHover || e?.pointerType === "touch") return
-    clearCloseTimer()
-    setMode((m) => (m === "closed" ? "hover" : m))
+    clearCloseTimer(); setMode((m) => (m === "closed" ? "hover" : m))
   }, [clearCloseTimer, enableHover])
 
   const handlePointerLeave = useCallback((e?: { pointerType?: string }) => {
@@ -105,10 +112,13 @@ export function useActiveSessionsMeterInteraction({ total, enableHover, initialO
     closeTimerRef.current = setTimeout(() => { closeTimerRef.current = null; setMode((m) => (m === "hover" ? "closed" : m)) }, 120)
   }, [clearCloseTimer, enableHover])
 
-  const handleOpenChange = useCallback((nextOpen: boolean, details?: { reason?: string }) => {
+  const close = useCallback(() => { clearCloseTimer(); setMode("closed") }, [clearCloseTimer])
+
+  const handleOpenChange = useCallback((nextOpen: boolean, details?: { reason?: string; cancel?: () => void }) => {
+    if (details?.reason === "outside-press" && persistWhenPinned && mode === "pinned") { details.cancel?.(); return }
     clearCloseTimer()
     setMode((m) => (details?.reason === "trigger-press" ? (m === "pinned" ? "closed" : "pinned") : (nextOpen ? "pinned" : "closed")))
-  }, [clearCloseTimer])
+  }, [clearCloseTimer, mode, persistWhenPinned])
 
-  return { open: mode !== "closed", popping, handlePointerEnter, handlePointerLeave, handleOpenChange }
+  return { open: mode !== "closed", pinned: mode === "pinned", transition, close, handlePointerEnter, handlePointerLeave, handleOpenChange }
 }

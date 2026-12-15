@@ -6,12 +6,12 @@ import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
 
-export type RunningOwnedBot = BotSummary & {
+type RunningOwnedBot = BotSummary & {
   activityEmoji: string
   activityText: string
 }
 
-export function resolveRunningOwnedBots(
+function resolveRunningOwnedBots(
   bots: readonly BotSummary[],
   profilesByUserId: ReadonlyMap<string, CommunityProfile>,
 ): RunningOwnedBot[] {
