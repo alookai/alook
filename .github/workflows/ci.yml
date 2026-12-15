@@ -553,13 +553,6 @@ jobs:
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
             turbo-${{ runner.os }}-${{ runner.arch }}-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: node_modules/.cache/vitest-fs-cache
-          key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', 'vitest*.mts', 'src/**/vitest*.mts', 'scripts/ci/vitest-isolate-cleanup.mjs') }}-${{ github.sha }}
-          restore-keys: |
-            vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', 'vitest*.mts', 'src/**/vitest*.mts', 'scripts/ci/vitest-isolate-cleanup.mjs') }}-
-            vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - run: pnpm install --frozen-lockfile
       - name: Download execution plan
         if: needs.scope.result == 'success'
