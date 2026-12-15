@@ -30,6 +30,8 @@ export const blogTopics = [
       { slug: "ai-agent-collaboration-platforms", userJob: "Choose an agent collaboration platform by application, workflow, and workspace needs" },
       { slug: "multi-agent-workflow-patterns", userJob: "Pick a workflow pattern for my multi-agent setup" },
       { slug: "paperclip-alternatives", userJob: "Choose a Paperclip alternative for direct agent work, coding review, reusable research, or shared team conversations" },
+      { slug: "grok-bot-alternatives", userJob: "Compare local, open-source, and team-ready Grok Bot alternatives by runtime control and monthly cost" },
+      { slug: "meta-muse-alternatives", userJob: "Compare local, private, and team-ready Meta Muse alternatives by privacy boundaries, pricing, and collaboration" },
     ],
   },
   {

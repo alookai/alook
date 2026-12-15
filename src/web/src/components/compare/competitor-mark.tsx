@@ -1,4 +1,4 @@
-import { Box, Hash, Link2, MessageSquare, Network } from "@/components/icons/lucide"
+import { Box, Globe, Hash, Link2, MessageSquare, Network } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import type { ComparisonPage } from "@/lib/compare"
 
@@ -14,6 +14,8 @@ export function CompetitorMark({
       return <ProviderLogo provider="openclaw" className={className} />
     case "grok":
       return <ProviderLogo provider="grok" className={className} />
+    case "muse":
+      return <Globe className={className} aria-hidden="true" />
     case "slack":
       return <Hash className={className} aria-hidden="true" />
     case "paperclip":

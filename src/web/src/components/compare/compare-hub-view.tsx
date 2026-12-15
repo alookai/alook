@@ -26,7 +26,7 @@ const HUB_SCHEMA_JSON = serializeJsonLd({
       "@type": "CollectionPage",
       name: "Alook vs. Other AI Agent Platforms",
       url: "https://alook.ai/compare",
-      description: "Compare Alook with MyClaw, OpenClaw, Grok Bot, Slack AI Agents, Buzz, and Paperclip across runtime location, billing, privacy, and team collaboration.",
+      description: "Compare Alook with MyClaw, OpenClaw, Grok Bot, Meta Muse, Slack AI Agents, Buzz, and Paperclip across runtime location, billing, privacy, and team collaboration.",
     },
     {
       "@type": "ItemList",

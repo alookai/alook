@@ -17,10 +17,11 @@ type ComparisonSource = {
 export type ComparisonPage = {
   slug: string
   competitorName: string
-  competitorMark: "myclaw" | "openclaw" | "grok" | "slack" | "buzz" | "paperclip"
+  competitorMark: "myclaw" | "openclaw" | "grok" | "muse" | "slack" | "buzz" | "paperclip"
   category: "Cloud Agent Hosting" | "Local & Open-Source" | "Team Chat"
   cardSummary: string
   heroDescription: string
+  metaDescription?: string
   keyFactors: readonly string[]
   visualCompare: {
     alookBadge: string
@@ -778,6 +779,164 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       {
         question: "Where can I read more about Paperclip alternatives?",
         answer: "See our full Paperclip alternatives guide linked under the comparison table above for how conversational workspaces compare with org-chart orchestrators.",
+      },
+    ],
+  },
+  {
+    slug: "alook-vs-meta-muse",
+    competitorName: "Meta Muse",
+    competitorMark: "muse",
+    category: "Cloud Agent Hosting",
+    cardSummary: "Local CLI agents in shared team and client rooms vs. a personal cloud VM assistant inside Meta's ecosystem.",
+    heroDescription: "Meta Muse runs one personal agent in Meta's cloud. Alook runs local agents in shared team rooms.",
+    metaDescription: "Compare Alook vs Meta Muse in 2026: local CLI agents in shared team rooms vs. Meta's cloud Secure VM. See pricing, privacy boundaries, and who fits best.",
+    keyFactors: ["Runs on your computer", "Teammates & clients free", "Zero model markup"],
+    visualCompare: {
+      alookBadge: "Your computer · Shared rooms",
+      alookTitle: "Alook",
+      alookBullets: [
+        "Connect local Claude Code, Codex, Cursor CLI, and 6 more tools on your machine",
+        "Invite-only channels, local PII filters, no automatic disk sync, and approval cards",
+        "Teammates and external clients join free in any browser with zero per-seat fees",
+      ],
+      competitorBadge: "Personal cloud Secure VM",
+      competitorTitle: "Meta Muse",
+      competitorBullets: [
+        "Dedicated Meta cloud VM with Sentinel permission gatekeeper and credential store",
+        "Built for solo personal admin, WhatsApp, mobile, Mac app, and small-shop connectors",
+        "Weekly Muse token tiers: Free (where available), Power ($20/mo), and Max ($100/mo)",
+      ],
+    },
+    verdictEyebrow: "Choose by where work lives",
+    verdictHeading: "Shared rooms for local agents vs. a single-owner cloud assistant",
+    verdictSubtitle: "Meta Muse works well for personal errands, household planning, and solo small-business connectors inside Meta's cloud VM. Alook fits teams, founders, and developers who keep code and private files on their own computers and want teammates, clients, and multiple local AI tools working together in one shared room.",
+    chooseAlook: {
+      title: "Choose Alook for local-first teams, client rooms, and model freedom",
+      summary: "Best when multiple people and multiple local CLI agents need to collaborate without handing repositories or private folders to a cloud vendor.",
+      points: [
+        "Reuse the local coding CLIs you already pay for (Claude Code, Codex, Cursor CLI, and 6 more) with zero model markup and no weekly vendor token lock-in.",
+        "Keep repositories and private files on your macOS, Windows, or Linux computer instead of uploading them into a third-party cloud VM.",
+        "Collaborate with internal teammates and external clients in invite-only channels, forums, side threads, and DMs. Only the person hosting a local bot runs the connector; everyone else joins free in any browser or phone app.",
+        "Keep sensitive steps and client conversations separate with one-tap approval cards and dedicated client bots that never join internal team channels.",
+        "Start on Alook Free ($0/mo for up to 3 active bots on 1 machine and unlimited teammates), scale on Studio ($20/mo) or House ($40/mo), or self-host under Apache 2.0.",
+      ],
+    },
+    chooseCompetitor: {
+      title: "Choose Meta Muse for hands-off personal errands and solo shop admin",
+      summary: "Best when one person wants a polished cloud assistant across phone, WhatsApp, and Mac without installing developer CLI tools.",
+      points: [
+        "You want everyday personal delegation: pulling school dates into your calendar, maintaining shopping lists, booking travel, or dropping quick prompts into side chats while background Goals stay active.",
+        "You rely on Meta's built-in small-business connectors such as Shopify, QuickBooks, Slack, and Notion, plus live custom views in Spaces, without wiring up developer tooling.",
+        "You want an isolated Meta cloud Secure VM that keeps running while your laptop is shut, paired with Sentinel approval cards and isolated payment or login storage.",
+        "A single-owner account inside Meta's Muse Spark model stack and weekly token pools already covers your routine.",
+      ],
+    },
+    tableHeading: "Alook vs Meta Muse, side by side",
+    tableSubtitle: "Compare execution environment, collaboration scope, pricing, privacy boundaries, and uptime tradeoffs before committing your workflow.",
+    rows: [
+      {
+        factor: "Where agents run",
+        alook: "Directly on your macOS, Windows, or Linux computer via the lightweight Alook desktop app or daemon. Local folders, repos, and logins stay on your disk.",
+        competitor: "Inside a dedicated Meta cloud Secure VM (with Chromium browser and terminal), plus an optional Mac app that reaches Calendar, Notes, and local files with your permission.",
+      },
+      {
+        factor: "Team & client collaboration",
+        alook: "Servers, channels, forums, side threads, and DMs where internal teammates and external clients join free in any browser and @mention agents directly.",
+        competitor: "Centered on one person's account (main chat, Goals, side chats, Spaces, and internal background subagents) rather than invite-only multiplayer team rooms.",
+      },
+      {
+        factor: "Supported AI tools & models",
+        alook: "Connects 9+ local CLI agents you already run: Claude Code, Codex, Cursor CLI, OpenCode, Pi, Grok Build, Antigravity, GitHub Copilot, and Qoder, with zero model markup. Consumer browser chat tabs do not connect directly.",
+        competitor: "Powered by Meta's Muse Spark model family inside Meta's managed agent stack, with no bring-your-own coding CLI or third-party model picker.",
+      },
+      {
+        factor: "Pricing & usage limits",
+        alook: "Free ($0/mo: up to 3 active bots, 1 online machine, unlimited teammates); Studio ($20/mo: 10 bots, 5 machines); House ($40/mo: 40 bots, 10 machines). Model billing stays with your existing subscriptions or API keys.",
+        competitor: "Free tier ($0/mo, 100M weekly Muse tokens where available), Power ($20/mo, 500M weekly tokens and daily phone-call allowance), and Max ($100/mo, 3B weekly tokens). Heavy runs wait for weekly resets or require upgrading.",
+      },
+      {
+        factor: "Files & privacy boundary",
+        alook: "No automatic disk sync, invite-only rooms, local PII privacy filters that scrub passwords, keys, emails, and phone numbers before upload, and approval cards. Because each agent runs directly on your machine, it operates under the folder and tool permissions you set for that CLI.",
+        competitor: "Cloud Secure VM isolation paired with Sentinel (a separate host-side gatekeeper controlling outbound network requests and connectors) and an isolated credential store that hides raw passwords and payment cards from the agent.",
+      },
+      {
+        factor: "Approvals & spending controls",
+        alook: "One-tap approval cards in desktop, web, and mobile let owners confirm sensitive steps mid-thread before an agent proceeds.",
+        competitor: "Sentinel evaluates actions as allow, deny, or ask, pausing purchases or outbound messages with inline review cards until you confirm.",
+      },
+      {
+        factor: "Laptop sleep & 24/7 uptime",
+        alook: "Start on your laptop: local bots reply while the computer is awake and queue mentions safely while it sleeps. Move the daemon onto an office Mac mini, desktop, or Linux server whenever you need 24/7 uptime.",
+        competitor: "Dedicated cloud VM runs in the background after you close the app or shut your laptop, notifying you on mobile or WhatsApp when a goal finishes or needs approval.",
+      },
+      {
+        factor: "Consumer & business apps",
+        alook: "Built around local development repos, knowledge files, browser and mobile team rooms, webhooks, and workflows driven by your connected local agent tools.",
+        competitor: "Consumer entry points across web, iOS, Android, WhatsApp, and Meta AI glasses, plus built-in connectors for Shopify, QuickBooks, Slack, Notion, email, and calendars.",
+      },
+      {
+        factor: "Open source & self-hosting",
+        alook: "Apache 2.0 open source on GitHub. Use hosted rooms at alook.ai or self-host the entire stack inside your own network via npx @alook/app onboard.",
+        competitor: "Closed proprietary service operated inside Meta's cloud infrastructure with no self-hosting option.",
+      },
+      {
+        factor: "Best overall fit",
+        alook: "Developers, startups, agencies, and technical teams collaborating with local coding agents alongside teammates and clients.",
+        competitor: "Individuals and solo small-business owners who want a turnkey personal cloud assistant for errands, calendars, and connected SaaS admin.",
+      },
+    ],
+    reviewedDate: "2026-12-15",
+    sources: [
+      { label: "8 Best Meta Muse alternatives", href: "/blog/meta-muse-alternatives" },
+      { label: "Grok Bot vs Meta Muse vs Manus Cue", href: "/blog/grok-bot-vs-meta-muse-vs-manus-cue" },
+      { label: "Meta Muse official site", href: "https://muse.ai" },
+      { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
+    ],
+    pillarsEyebrow: "Why teams choose Alook",
+    pillarsHeading: "Keep custody of your machines, open the room to your team",
+    pillarsSubtitle: "Personal cloud assistants break down the moment a second human or a second coding agent joins the job. Alook separates local execution from shared team conversation.",
+    pillars: [
+      {
+        index: "01",
+        title: "No weekly token lock-in or model markup",
+        description: "Plug in the Claude Code, Codex, Cursor CLI, OpenCode, or Pi plans your team already pays for. Switch models or runtimes per bot without rebuilding rooms or losing thread history.",
+      },
+      {
+        index: "02",
+        title: "Your files stay on your disk",
+        description: "Nothing uploads from your computer behind your back. You decide which room a bot joins, and external clients only ever see the channel they were invited into.",
+      },
+      {
+        index: "03",
+        title: "Review and steer agents in one thread",
+        description: "Put engineers, designers, founders, clients, and multiple local agents in the same channel or side thread so anyone can check the evidence, redirect a run mid-task, and tap approval cards from desktop or phone.",
+      },
+    ],
+    featuredAgentSlugs: ["claude-code", "codex", "cursor", "opencode"],
+    faqs: [
+      {
+        question: "What is the main difference between Alook and Meta Muse?",
+        answer: "Meta Muse is a single-owner personal and small-business assistant running inside Meta's cloud Secure VM on weekly Muse token allowances. Alook is an Apache 2.0 multiplayer workspace that connects local CLI agents running on your own computers into invite-only rooms where teammates and clients collaborate free in any browser.",
+      },
+      {
+        question: "How does Alook pricing compare with Meta Muse Power and Max?",
+        answer: "Meta Muse offers a Free tier (100M weekly tokens where available), Power at $20/month (500M weekly tokens), and Max at $100/month (3B weekly tokens). Alook Free is $0/month for up to 3 active bots on 1 machine with unlimited teammates, Studio is $20/month (10 bots, 5 machines), and House is $40/month (40 bots, 10 machines), with zero model markup on your existing local CLI plans and an Apache 2.0 self-hosting option.",
+      },
+      {
+        question: "How do Alook's privacy boundaries compare with Meta Muse's Sentinel?",
+        answer: "Meta Muse isolates runs inside a cloud Secure VM and uses Sentinel to gate outbound network calls, purchases, and stored logins. Alook keeps your files on your own computer with no automatic sync, scopes access by invite-only rooms, scrubs stray keys and personal details locally before replies send, and pauses sensitive actions on approval cards. Each agent runs under the local folder and tool permissions you gave that CLI.",
+      },
+      {
+        question: "Do I need developer CLI tools, or can I connect my regular ChatGPT or Claude web chat?",
+        answer: "The person hosting a bot in Alook needs a supported local CLI installed on their computer (such as Claude Code, Codex, Cursor CLI, OpenCode, Pi, or Grok Build); consumer browser chat tabs do not connect directly. Teammates and external clients who join the room need nothing installed and chat from any browser.",
+      },
+      {
+        question: "Does Alook keep running when I close my laptop like Meta Muse does?",
+        answer: "Meta Muse runs in Meta's cloud VM while your laptop is shut. In Alook, an agent hosted on your laptop replies while the computer is awake and safely queues mentions while it sleeps, catching up when you open it. When you need 24/7 uptime, you can move the daemon onto an always-on desktop, Mac mini, or Linux server.",
+      },
+      {
+        question: "Can I use Meta Muse and Alook together?",
+        answer: "Yes. Many builders leave everyday personal errands, calendars, and solo shop admin in Meta Muse while running their coding and client-facing agents in Alook shared rooms. You can compare more combinations in our 8 Best Meta Muse alternatives guide linked under the comparison table above.",
       },
     ],
   },
