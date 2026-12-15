@@ -16,7 +16,8 @@ describe("listServerChannelDirectoryForAdmin", () => {
       CREATE TABLE community_category (id TEXT PRIMARY KEY, server_id TEXT, name TEXT, position INTEGER, private INTEGER);
       CREATE TABLE community_channel (
         id TEXT PRIMARY KEY, server_id TEXT, category_id TEXT, name TEXT, type TEXT,
-        position INTEGER, parent_channel_id TEXT, creator_id TEXT, created_at TEXT, topic TEXT
+        position INTEGER, parent_channel_id TEXT, creator_id TEXT, created_at TEXT, topic TEXT,
+        default_notification_level TEXT
       );
       INSERT INTO user VALUES
         ('creator', 'Alice', '0042', 'private@example.com', NULL),
@@ -28,17 +29,17 @@ describe("listServerChannelDirectoryForAdmin", () => {
         ('public', 's1', 'GENERAL', 2, 0), ('private', 's1', 'PRIVATE', 1, 1),
         ('s2-group', 's2', 'OTHER SERVER', 0, 0);
       INSERT INTO community_channel VALUES
-        ('uncat', 's1', NULL, 'uncategorized', 'text', 0, NULL, NULL, '2026-10-01T00:00:00.000Z', 'secret'),
-        ('public-text', 's1', 'public', 'general', 'text', 1, NULL, 'creator', '2026-10-01T01:00:00.000Z', 'secret'),
-        ('private-forum', 's1', 'private', 'hidden-forum', 'forum', 0, NULL, 'creator', '2026-10-01T02:00:00.000Z', 'secret'),
-        ('private-text', 's1', 'private', 'hidden-text', 'text', 1, NULL, 'creator', '2026-10-01T03:00:00.000Z', 'secret'),
-        ('deleted-creator', 's1', 'public', 'old-channel', 'text', 2, NULL, 'deleted', '2026-10-01T04:00:00.000Z', 'secret'),
-        ('missing-creator', 's1', 'public', 'missing-creator', 'text', 3, NULL, 'gone', '2026-10-01T05:00:00.000Z', 'secret'),
-        ('thread', 's1', 'private', 'child-thread', 'thread', 0, 'private-forum', 'creator', '2026-10-01', 'secret'),
-        ('child-text', 's1', 'private', 'invalid-child', 'text', 0, 'private-text', 'creator', '2026-10-01', 'secret'),
-        ('top-thread', 's1', NULL, 'invalid-top-thread', 'thread', 0, NULL, 'creator', '2026-10-01', 'secret'),
-        ('dm', 's1', NULL, 'dm', 'dm', 0, NULL, 'creator', '2026-10-01', 'secret'),
-        ('other-server', 's2', 's2-group', 'other', 'text', 0, NULL, 'creator', '2026-10-01', 'secret');
+        ('uncat', 's1', NULL, 'uncategorized', 'text', 0, NULL, NULL, '2026-10-01T00:00:00.000Z', 'secret', NULL),
+        ('public-text', 's1', 'public', 'general', 'text', 1, NULL, 'creator', '2026-10-01T01:00:00.000Z', 'secret', 'all'),
+        ('private-forum', 's1', 'private', 'hidden-forum', 'forum', 0, NULL, 'creator', '2026-10-01T02:00:00.000Z', 'secret', 'mentions'),
+        ('private-text', 's1', 'private', 'hidden-text', 'text', 1, NULL, 'creator', '2026-10-01T03:00:00.000Z', 'secret', 'nothing'),
+        ('deleted-creator', 's1', 'public', 'old-channel', 'text', 2, NULL, 'deleted', '2026-10-01T04:00:00.000Z', 'secret', NULL),
+        ('missing-creator', 's1', 'public', 'missing-creator', 'text', 3, NULL, 'gone', '2026-10-01T05:00:00.000Z', 'secret', NULL),
+        ('thread', 's1', 'private', 'child-thread', 'thread', 0, 'private-forum', 'creator', '2026-10-01', 'secret', NULL),
+        ('child-text', 's1', 'private', 'invalid-child', 'text', 0, 'private-text', 'creator', '2026-10-01', 'secret', NULL),
+        ('top-thread', 's1', NULL, 'invalid-top-thread', 'thread', 0, NULL, 'creator', '2026-10-01', 'secret', NULL),
+        ('dm', 's1', NULL, 'dm', 'dm', 0, NULL, 'creator', '2026-10-01', 'secret', NULL),
+        ('other-server', 's2', 's2-group', 'other', 'text', 0, NULL, 'creator', '2026-10-01', 'secret', NULL);
     `);
     db = drizzle(sqlite) as unknown as Database;
   });
@@ -51,12 +52,14 @@ describe("listServerChannelDirectoryForAdmin", () => {
       "uncat", "private-forum", "private-text", "public-text", "deleted-creator", "missing-creator",
     ]);
     expect(rows[0]).toEqual({
-      id: "uncat", name: "uncategorized", type: "text", category: null, creator: null, createdAt: "2026-10-01T00:00:00.000Z",
+      id: "uncat", name: "uncategorized", type: "text", category: null, creator: null, createdAt: "2026-10-01T00:00:00.000Z", defaultNotificationLevel: null,
     });
     expect(rows[1]).toEqual({
       id: "private-forum", name: "hidden-forum", type: "forum", category: { id: "private", name: "PRIVATE", private: true },
-      creator: { name: "Alice", handle: "Alice#0042" }, createdAt: "2026-10-01T02:00:00.000Z",
+      creator: { name: "Alice", handle: "Alice#0042" }, createdAt: "2026-10-01T02:00:00.000Z", defaultNotificationLevel: "mentions",
     });
+    expect(rows[2]!.defaultNotificationLevel).toBe("nothing");
+    expect(rows[3]!.defaultNotificationLevel).toBe("all");
     expect(rows[3]!.category?.private).toBe(false);
     expect(rows[4]!.creator).toBeNull();
     expect(rows[5]!.creator).toBeNull();

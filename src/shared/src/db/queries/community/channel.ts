@@ -5,7 +5,7 @@ import {
   buildDeleteChannelPinsForChannelStatement,
   buildDeleteChannelPinsForUsersInChannelsStatement,
 } from "./thread-pin";
-import { sortServerRailRows } from "../../../community/server-rail";
+import { sortServerRailRows } from "../../../community/server-rail"; import { isChannelDefaultNotificationLevel } from "../../../community/notification-level";
 import { aliasedTable, eq, and, asc, desc, exists, isNotNull, isNull, inArray, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
@@ -771,7 +771,7 @@ export async function listServerChannelDirectoryForAdmin(db: Database, serverId:
       type: communityChannel.type,
       category: { id: communityCategory.id, name: communityCategory.name, private: communityCategory.private },
       creator: { name: user.name, discriminator: user.discriminator },
-      createdAt: communityChannel.createdAt,
+      createdAt: communityChannel.createdAt, defaultNotificationLevel: communityChannel.defaultNotificationLevel,
     })
     .from(communityChannel)
     .innerJoin(communityServerMember, and(
@@ -791,7 +791,7 @@ export async function listServerChannelDirectoryForAdmin(db: Database, serverId:
     ))
     .orderBy(asc(communityCategory.position), asc(communityCategory.id), asc(communityChannel.position), asc(communityChannel.id));
   return rows.map(({ creator, category, ...row }) => ({
-    ...row,
+    ...row, defaultNotificationLevel: isChannelDefaultNotificationLevel(row.defaultNotificationLevel) ? row.defaultNotificationLevel : null,
     category: category ? { ...category, private: !!category.private } : null,
     creator: creator ? { name: creator.name, handle: formatHandle(creator.name, creator.discriminator) } : null,
   }));
