@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 422,
+    "composition": 421,
     "environment": 20,
     "direct": 196,
     "nonvisual": 31
@@ -3870,7 +3870,6 @@
       "source": "src/web/src/components/community/messages/composer/memes-popover-content.tsx",
       "application": "Web",
       "candidates": [
-        "MemeGridTile",
         "MemesPopoverContent"
       ],
       "kind": "direct",
@@ -3885,22 +3884,6 @@
         }
       ],
       "reason": "The authored story directly mounts MemesPopoverContent with MSW-backed local meme fixtures."
-    },
-    {
-      "source": "src/web/src/components/community/messages/composer/memes-popover-lazy.tsx",
-      "application": "Web",
-      "candidates": [
-        "LazyMemesPopoverContent",
-        "MemesPopoverSkeleton"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-meme-stickers--composer-option-a-light",
-          "region": "Option A empty composer Sticker trigger lazily mounting MemesPopoverContent on demand"
-        }
-      ],
-      "reason": "The authored story mounts ComposerView with Option A Sticker trigger that lazily loads MemesPopoverContent on open."
     },
     {
       "source": "src/web/src/components/community/messages/decision-card.tsx",

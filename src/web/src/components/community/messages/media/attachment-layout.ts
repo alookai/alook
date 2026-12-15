@@ -27,17 +27,8 @@ export function stickerImageFrameStyle(
   maxEdge = 160,
 ): { width: string; maxWidth: string; aspectRatio: string } {
   if (!width || !height || width <= 0 || height <= 0) {
-    return {
-      width: `${Math.min(128, maxEdge)}px`,
-      maxWidth: "100%",
-      aspectRatio: "1/1",
-    }
+    return { width: `${Math.min(128, maxEdge)}px`, maxWidth: "100%", aspectRatio: "1/1" }
   }
-  const scale = Math.min(1, maxEdge / Math.max(width, height))
-  const displayWidth = Math.max(1, Math.round(width * scale))
-  return {
-    width: `${displayWidth}px`,
-    maxWidth: "100%",
-    aspectRatio: `${width}/${height}`,
-  }
+  const displayWidth = Math.max(1, Math.round(width * Math.min(1, maxEdge / Math.max(width, height))))
+  return { width: `${displayWidth}px`, maxWidth: "100%", aspectRatio: `${width}/${height}` }
 }

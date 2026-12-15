@@ -12,7 +12,7 @@ import {
 } from "react"
 import { EditorContent, type Editor } from "@tiptap/react"
 import { Camera, FileIcon, ImageIcon, LoaderCircle, PlusCircle, Sticker, X } from "@/components/icons/lucide";
-import { isMobile } from "@alook/shared"
+import { isMobile, type CommunityMemeResource } from "@alook/shared"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -37,8 +37,7 @@ import type {
   MentionPopupState,
 } from "@/lib/community/messages/mention-extension"
 import { tid } from "@/lib/community/testids"
-import type { CommunityMemeResource } from "@/lib/community/memes/types"
-import { LazyMemesPopoverContent, preloadMemesPopover } from "./memes-popover-lazy"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import {
   ChannelRefList,
   CommunityMentionList,
@@ -49,6 +48,10 @@ import { useHydratedClient } from "@/hooks/use-hydrated-client"
 
 const COMPOSER_OUTER_CLASS =
   "relative pl-[var(--community-composer-inline-start)] pr-[var(--community-composer-inline-end)] pb-3 pt-0"
+
+const memesPopoverLazy = createPreloadableLazy(
+  () => import("./memes-popover-content").then((mod) => mod.MemesPopoverContent),
+)
 
 export function shouldShowMobileAttachmentMenu(userAgent?: string): boolean {
   const ua = userAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "")
@@ -245,24 +248,17 @@ export function ComposerView({
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const photoLibraryInputRef = useRef<HTMLInputElement>(null)
   const showMemesSlot = showSend && Boolean(onSelectMeme) && memesTriggerVisible
-  if (!showMemesSlot && memesOpen) {
-    setMemesOpen(false)
-  }
+  if (!showMemesSlot && memesOpen) setMemesOpen(false)
   const handleAttachmentInputChange: ChangeEventHandler<HTMLInputElement> = (event) => {
     onFileSelect(event)
     event.currentTarget.value = ""
   }
   const memesTriggerButton = (
     <Button
-      variant="ghost"
-      size="icon"
-      type="button"
-      data-testid={tid.composerMemesTrigger}
-      disabled={memesDisabled}
-      onPointerEnter={() => { void preloadMemesPopover() }}
-      onFocus={() => { void preloadMemesPopover() }}
+      variant="ghost" size="icon" type="button" data-testid={tid.composerMemesTrigger}
+      disabled={memesDisabled} aria-label="Open memes"
+      onPointerEnter={() => { void memesPopoverLazy.preload() }} onFocus={() => { void memesPopoverLazy.preload() }}
       className="absolute right-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
-      aria-label="Open memes"
     >
       <Sticker className="size-5" />
     </Button>
@@ -533,12 +529,7 @@ export function ComposerView({
               aria-label="Memes"
               className="flex max-h-[min(22rem,var(--available-height,calc(100dvh-var(--app-safe-area-top,0px)-6rem)))] w-auto max-w-[min(20rem,var(--available-width,calc(100vw-1.5rem)))] flex-col overflow-hidden p-0"
             >
-              {memesOpen && (
-                <LazyMemesPopoverContent
-                  onSelectMeme={onSelectMeme}
-                  onClose={() => setMemesOpen(false)}
-                />
-              )}
+              {memesOpen && <memesPopoverLazy.Component onSelectMeme={onSelectMeme} onClose={() => setMemesOpen(false)} />}
             </PopoverContent>
           </Popover>
         ) : showSend ? (

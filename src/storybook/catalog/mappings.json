@@ -2594,16 +2594,6 @@
     ],
     "reason": "The authored story directly mounts MemesPopoverContent with MSW-backed local meme fixtures."
   },
-  "src/web/src/components/community/messages/composer/memes-popover-lazy.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-meme-stickers--composer-option-a-light",
-        "region": "Option A empty composer Sticker trigger lazily mounting MemesPopoverContent on demand"
-      }
-    ],
-    "reason": "The authored story mounts ComposerView with Option A Sticker trigger that lazily loads MemesPopoverContent on open."
-  },
   "src/web/src/components/community/messages/emoji-picker-interactive.tsx": {
     "kind": "composition",
     "examples": [

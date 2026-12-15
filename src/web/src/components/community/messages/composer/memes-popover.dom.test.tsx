@@ -1,45 +1,29 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { MAX_MEME_TAG_LENGTH, type CommunityMemeResource } from "@alook/shared"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { EMPTY_CHANNEL_REF_STATE } from "@/lib/community/messages/channel-ref-extension"
 import { EMPTY_MENTION_STATE } from "@/lib/community/messages/mention-extension"
 import { tid } from "@/lib/community/testids"
-import type { CommunityMemeResource } from "@/lib/community/memes/types"
-import { clearMemeCache } from "@/lib/community/memes/meme-cache"
 import { acceptMessageIntent, prepareMessageIntent } from "@/lib/community/messages/message-send-intent"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { ComposerView, type ComposerViewProps } from "./composer-view"
 import { MemesPopoverContent } from "./memes-popover-content"
 
-const apiMocks = vi.hoisted(() => ({
-  fetchUserMemes: vi.fn(),
-  uploadUserMeme: vi.fn(),
-  updateUserMemeTag: vi.fn(),
-  deleteUserMeme: vi.fn(),
+const mocks = vi.hoisted(() => ({
+  apiFetch: vi.fn(),
   hoverCapable: true,
   reducedMotion: false,
 }))
 
-vi.mock("@/lib/community/memes/api", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/community/memes/api")>()
-  return {
-    ...actual,
-    fetchUserMemes: (...args: unknown[]) => apiMocks.fetchUserMemes(...args),
-    uploadUserMeme: (...args: unknown[]) => apiMocks.uploadUserMeme(...args),
-    updateUserMemeTag: (...args: unknown[]) => apiMocks.updateUserMemeTag(...args),
-    deleteUserMeme: (...args: unknown[]) => apiMocks.deleteUserMeme(...args),
-    collectUserMeme: vi.fn(),
-  }
+vi.mock("@/lib/api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/client")>()
+  return { ...actual, apiFetch: (...args: unknown[]) => mocks.apiFetch(...args) }
 })
 
-vi.mock("@/hooks/use-hover-capable", () => ({
-  useHoverCapable: () => apiMocks.hoverCapable,
-}))
-
-vi.mock("@/hooks/use-reduced-motion", () => ({
-  useReducedMotion: () => apiMocks.reducedMotion,
-}))
+vi.mock("@/hooks/use-hover-capable", () => ({ useHoverCapable: () => mocks.hoverCapable }))
+vi.mock("@/hooks/use-reduced-motion", () => ({ useReducedMotion: () => mocks.reducedMotion }))
 
 const sampleMemes: CommunityMemeResource[] = [
   {
@@ -107,22 +91,25 @@ function baseComposerProps(overrides: Partial<ComposerViewProps> = {}): Composer
   }
 }
 
-beforeEach(async () => {
-  apiMocks.hoverCapable = true
-  apiMocks.reducedMotion = false
-  apiMocks.fetchUserMemes.mockReset().mockResolvedValue({ memes: sampleMemes })
-  apiMocks.uploadUserMeme.mockReset()
-  apiMocks.updateUserMemeTag.mockReset().mockImplementation(async ({ id, tag }: { id: string; tag: string }) => ({
-    meme: { ...sampleMemes[0]!, id, tag },
-  }))
-  apiMocks.deleteUserMeme.mockReset().mockImplementation(async (id: string) => ({ deleted: true, id }))
-  vi.stubGlobal("caches", undefined)
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })))
-  await clearMemeCache()
+beforeEach(() => {
+  mocks.hoverCapable = true
+  mocks.reducedMotion = false
+  mocks.apiFetch.mockReset().mockImplementation(async (path: string, opts?: { method?: string; body?: unknown }) => {
+    const method = opts?.method ?? "GET"
+    if (path === "/api/community/memes" && method === "GET") return { memes: sampleMemes }
+    if (path.startsWith("/api/community/memes/") && method === "PATCH") {
+      const id = path.split("/").pop()!
+      const { tag } = JSON.parse(String(opts?.body ?? "{}")) as { tag: string }
+      return { meme: { ...sampleMemes[0]!, id, tag } }
+    }
+    if (path.startsWith("/api/community/memes/") && method === "DELETE") {
+      return { deleted: true, id: path.split("/").pop()! }
+    }
+    return { meme: sampleMemes[0]!, deduped: false }
+  })
 })
 
-afterEach(async () => {
-  await clearMemeCache()
+afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -138,7 +125,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     expect(view.getByTestId(tid.composerMemesTrigger)).toBeVisible()
     expect(view.queryByTestId(tid.composerSend)).toBeNull()
     expect(view.queryByRole("button", { name: "Emoji picker" })).toBeNull()
-    expect(apiMocks.fetchUserMemes).not.toHaveBeenCalled()
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
 
     view.rerender(
       createElement(QueryClientProvider, { client: queryClient },
@@ -149,7 +136,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     expect(view.getByTestId(tid.composerSend)).toBeEnabled()
   })
 
-  it("renders pure Memes grid with static GIF first frame, hover animation, reduced-motion guard, search, tag edit, delete, and instant click send", async () => {
+  it("renders pure Memes grid with static GIF first frame, hover animation, search, tag edit (clamped to 64 chars), delete, and instant click send", async () => {
     const queryClient = createQueryClient()
     const onSelectMeme = vi.fn()
     const onClose = vi.fn()
@@ -160,8 +147,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     )
 
     await waitFor(() => expect(view.getByTestId(tid.memesGrid)).toBeVisible())
-    expect(apiMocks.fetchUserMemes).toHaveBeenCalledOnce()
-    // Pure Memes panel: zero Emoji tab bar.
+    expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" }))
     expect(view.queryByRole("tab")).toBeNull()
 
     const gifTile = view.getByTestId(tid.memeTile("meme_1"))
@@ -169,32 +155,32 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     expect(gifImg.getAttribute("src")).toBe("https://cdn.alook.test/cooking-thumb.webp")
     expect(gifTile.parentElement?.querySelector('[data-slot="meme-gif-badge"]')).not.toBeNull()
 
-    // Desktop hover swaps GIF tile to animated URL.
     fireEvent.pointerEnter(gifTile.parentElement!)
     await waitFor(() => expect(gifImg.getAttribute("src")).toBe("https://cdn.alook.test/cooking.gif"))
     fireEvent.pointerLeave(gifTile.parentElement!)
     await waitFor(() => expect(gifImg.getAttribute("src")).toBe("https://cdn.alook.test/cooking-thumb.webp"))
 
-    // Tag search filters grid.
     const search = view.getByTestId(tid.memesSearchInput)
     fireEvent.change(search, { target: { value: "lgtm" } })
     expect(view.queryByTestId(tid.memeTile("meme_1"))).toBeNull()
     expect(view.getByTestId(tid.memeTile("meme_2"))).toBeVisible()
     fireEvent.change(search, { target: { value: "" } })
 
-    // Inline 1-word tag edit calls PATCH.
     fireEvent.click(screen.getByRole("button", { name: "Edit tag for cooking" }))
     const tagInput = screen.getByRole("textbox", { name: "Sticker tag" })
-    fireEvent.change(tagInput, { target: { value: "chef" } })
+    fireEvent.change(tagInput, { target: { value: `  ${"a".repeat(MAX_MEME_TAG_LENGTH + 10)}  ` } })
     fireEvent.keyDown(tagInput, { key: "Enter" })
-    await waitFor(() => expect(apiMocks.updateUserMemeTag).toHaveBeenCalledWith({ id: "meme_1", tag: "chef" }))
+    await waitFor(() =>
+      expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes/meme_1", {
+        method: "PATCH",
+        body: JSON.stringify({ tag: "a".repeat(MAX_MEME_TAG_LENGTH) }),
+      }),
+    )
 
-    // Delete button calls DELETE without sending sticker.
     fireEvent.click(screen.getByRole("button", { name: "Remove lgtm sticker" }))
-    await waitFor(() => expect(apiMocks.deleteUserMeme).toHaveBeenCalledWith("meme_2"))
+    await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes/meme_2", { method: "DELETE" }))
     expect(onSelectMeme).not.toHaveBeenCalled()
 
-    // Single click sends immediately (zero confirmation) and closes popover.
     fireEvent.click(view.getByTestId(tid.memeTile("meme_1")))
     expect(onSelectMeme).toHaveBeenCalledWith(expect.objectContaining({ id: "meme_1", attachmentId: "att_gif_1" }))
     expect(onClose).toHaveBeenCalledOnce()
@@ -203,10 +189,6 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
   it("prevents iOS zoom on search/tag inputs, keeps search focused on clear, and isolates file drop from composer", async () => {
     const queryClient = createQueryClient()
     const parentDrop = vi.fn()
-    apiMocks.uploadUserMeme.mockResolvedValue({
-      meme: sampleMemes[0]!,
-      deduped: false,
-    })
 
     const view = render(
       createElement(
@@ -233,13 +215,11 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     expect(search.value).toBe("")
     expect(document.activeElement).toBe(search)
 
-    // Tag editor also uses >=16px mobile text-base to prevent iOS zoom.
     fireEvent.click(screen.getByRole("button", { name: "Edit tag for cooking" }))
     const tagInput = screen.getByRole("textbox", { name: "Sticker tag" })
     expect(tagInput.className).toContain("text-base")
     expect(tagInput.className).toContain("sm:text-xs")
 
-    // File drop on memes popover does not bubble up to composer drop handler.
     const file = new File(["gif"], "party.gif", { type: "image/gif" })
     fireEvent.drop(view.getByTestId(tid.memesPopover), {
       dataTransfer: { types: ["Files"], files: [file] },
@@ -248,7 +228,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
   })
 
   it("keeps GIF thumbnail static on hover when prefers-reduced-motion is enabled", async () => {
-    apiMocks.reducedMotion = true
+    mocks.reducedMotion = true
     const queryClient = createQueryClient()
 
     const view = render(
@@ -277,7 +257,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
         author: { id: "u_1", name: "Alli", avatar: "A" },
         attachments: [{
           file: new File([], "cooking.gif", { type: "image/gif" }),
-          previewObjectUrl: "blob:cached-cooking",
+          previewObjectUrl: "https://cdn.alook.test/cooking.gif",
           width: 320,
           height: 320,
           existingAttachmentId: "att_gif_1",
