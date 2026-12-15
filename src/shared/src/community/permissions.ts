@@ -61,6 +61,8 @@ export type MessageSurfaceAccess =
   | {
       surface: "channel"
       channel: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannelForMember>>>
+      isPrivate?: boolean
+      parentChannel?: SurfaceAccessContext["parentChannel"]
     }
 
 const ok = <T>(value: T): { ok: true; value: T } => ({ ok: true, value })
@@ -384,7 +386,12 @@ function evaluateMessageSurfaceAccessContext(
 
   if (isGroupDmSideThread) {
     if (!canRead) return err(404, "not found")
-    return ok({ surface: "channel", channel })
+    return ok({
+      surface: "channel",
+      channel,
+      isPrivate: ctx.anchorCategoryPrivate,
+      ...(ctx.parentChannel ? { parentChannel: ctx.parentChannel } : {}),
+    })
   }
 
   if (!canRead) return err(403, "forbidden")
@@ -424,7 +431,12 @@ function evaluateMessageSurfaceAccessContext(
     }
   }
 
-  return ok({ surface: "channel", channel })
+  return ok({
+    surface: "channel",
+    channel,
+    isPrivate: ctx.anchorCategoryPrivate,
+    ...(ctx.parentChannel ? { parentChannel: ctx.parentChannel } : {}),
+  })
 }
 
 type DMGate = (

@@ -257,13 +257,20 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
     })
     .returning();
 
-  const scopeUpdate = db
+  const scopeUpdateBase = db
     .update(communityChannel)
     .set({
       lastMessageAt: now,
       messageCount: sql`${communityChannel.messageCount} + 1`,
     })
     .where(eq(communityChannel.id, data.channelId));
+  const scopeUpdate =
+    typeof (scopeUpdateBase as { returning?: unknown }).returning === "function"
+      ? scopeUpdateBase.returning({
+          messageCount: communityChannel.messageCount,
+          lastMessageAt: communityChannel.lastMessageAt,
+        })
+      : scopeUpdateBase;
 
   type InsertedMessage = Awaited<typeof insertMsg>[number];
   const buildAuthorWatermark = () => {
@@ -548,24 +555,34 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
   const joinedParticipants = (results: any[]): string[] => results
     .slice(participantStart, participantStart + participantStatements.length)
     .flatMap((rows: Array<{ userId: string }>) => rows.map((row) => row.userId));
+  const parseChannelMetrics = (rows: unknown): { messageCount: number; lastMessageAt: string | null } | undefined => {
+    const first = Array.isArray(rows) ? (rows[0] as { messageCount?: unknown; lastMessageAt?: unknown } | undefined) : undefined;
+    if (!first || typeof first.messageCount !== "number") return undefined;
+    return {
+      messageCount: first.messageCount,
+      lastMessageAt: typeof first.lastMessageAt === "string" ? first.lastMessageAt : null,
+    };
+  };
   const createdThread = data.forumThread ? { id: data.forumThread.id, name: data.forumThread.name, createdAt: now } : undefined;
   if (!humanRevision) {
     const results = (await db.batch(baseStatements as any)) as any[];
+    const updatedChannelMetrics = parseChannelMetrics(results[2]);
     const authorProfile = authorProfileIndex >= 0
       ? parseAuthorProfile(results[authorProfileIndex] as AuthorProfileRow[] | undefined)
       : undefined;
-    return { ...(results[1] as InsertedMessage[])[0]!, ...(authorProfile ? { authorProfile } : {}), joinedParticipantUserIds: joinedParticipants(results), createdThread };
+    return { ...(results[1] as InsertedMessage[])[0]!, ...(authorProfile ? { authorProfile } : {}), ...(updatedChannelMetrics ? { updatedChannelMetrics } : {}), joinedParticipantUserIds: joinedParticipants(results), createdThread };
   }
 
   const results = (await db.batch(baseStatements as any)) as any[];
   const msg = (results[1] as InsertedMessage[])[0]!;
+  const updatedChannelMetrics = parseChannelMetrics(results[2]);
   const authorProfile = authorProfileIndex >= 0
     ? parseAuthorProfile(results[authorProfileIndex] as AuthorProfileRow[] | undefined)
     : undefined;
   const revisionRows = results[humanRevisionIndex] as Array<{ revision: number }> | undefined;
   const revision = revisionRows?.[0]?.revision;
   if (revision === undefined) throw new Error("human author read-state revision missing");
-  return { ...msg, readStateRevision: revision, ...(authorProfile ? { authorProfile } : {}), joinedParticipantUserIds: joinedParticipants(results), createdThread };
+  return { ...msg, readStateRevision: revision, ...(authorProfile ? { authorProfile } : {}), ...(updatedChannelMetrics ? { updatedChannelMetrics } : {}), joinedParticipantUserIds: joinedParticipants(results), createdThread };
 }
 
 const messageProjection = {

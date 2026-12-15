@@ -97,13 +97,24 @@ export async function handleHumanSend(
   const isDirectChannelId = descriptor.ref === undefined
   const canParallelizeTargetResolve =
     isDirectChannelId || (!descriptor.createDmIfMissing && !descriptor.createThreadIfMissing)
-  let rateLimit: Awaited<ReturnType<typeof checkRateLimit>>
+  const rateLimitPromise = checkRateLimit(env, "community:msgSend", userId)
+  void rateLimitPromise.catch(() => undefined)
+  const ensureRateLimitAllowed = async (): Promise<Response | null> => {
+    const rateLimit = await rateLimitPromise
+    if (!rateLimit.allowed) {
+      return Response.json(
+        { error: "rate limited" },
+        { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } },
+      )
+    }
+    return null
+  }
+
   let resolved: Awaited<ReturnType<typeof resolveMessageTarget>>
   let prefetchedReplay: Awaited<ReturnType<typeof getCommunityMessageReplay>> = null
   let prefetchedSeq: number | undefined
   if (isDirectChannelId) {
-    ;[rateLimit, resolved, prefetchedReplay, prefetchedSeq] = await Promise.all([
-      checkRateLimit(env, "community:msgSend", userId),
+    ;[resolved, prefetchedReplay, prefetchedSeq] = await Promise.all([
       resolveMessageTarget(db, userId, descriptor, "human", "communicate"),
       clientNonce !== undefined
         ? getCommunityMessageReplay({
@@ -119,25 +130,11 @@ export async function handleHumanSend(
         : Promise.resolve(undefined),
     ])
   } else if (canParallelizeTargetResolve) {
-    ;[rateLimit, resolved] = await Promise.all([
-      checkRateLimit(env, "community:msgSend", userId),
-      resolveMessageTarget(db, userId, descriptor, "human", "communicate"),
-    ])
-  } else {
-    rateLimit = await checkRateLimit(env, "community:msgSend", userId)
-    if (!rateLimit.allowed) {
-      return Response.json(
-        { error: "rate limited" },
-        { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } },
-      )
-    }
     resolved = await resolveMessageTarget(db, userId, descriptor, "human", "communicate")
-  }
-  if (!rateLimit.allowed) {
-    return Response.json(
-      { error: "rate limited" },
-      { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } },
-    )
+  } else {
+    const rateLimited = await ensureRateLimitAllowed()
+    if (rateLimited) return rateLimited
+    resolved = await resolveMessageTarget(db, userId, descriptor, "human", "communicate")
   }
   if (!resolved.ok) return Response.json({ error: resolved.error }, { status: resolved.status })
 
@@ -159,6 +156,8 @@ export async function handleHumanSend(
     const forumBody = raw as { content?: unknown; mentionType?: unknown }
     const content = typeof forumBody.content === "string" ? forumBody.content : ""
     if (!content.trim()) return Response.json({ error: "content is required" }, { status: 400 })
+    const rateLimited = await ensureRateLimitAllowed()
+    if (rateLimited) return rateLimited
     const created = await createMessageWithThread(deps, {
       authorId: userId,
       authorKind: "human",
@@ -220,12 +219,16 @@ export async function handleHumanSend(
   }
 
   if (options.prepare) {
+    const rateLimited = await ensureRateLimitAllowed()
+    if (rateLimited) return rateLimited
     const prepared = await options.prepare()
     raw = { ...(raw && typeof raw === "object" ? raw : {}), ...prepared }
     attachmentIds = prepared.attachments
   }
 
   const resolvedChannel = resolved.value.access.channel
+  const resolvedChannelAccess =
+    resolved.value.access.surface === "channel" ? resolved.value.access : undefined
   const result = await createCommunityMessage(deps, {
     authorId: userId,
     authorKind: "human",
@@ -235,11 +238,32 @@ export async function handleHumanSend(
     clientNonce,
     skipNoncePrecheck: true,
     ...(resolvedChannel ? { resolvedChannel } : {}),
+    ...(resolvedChannelAccess?.isPrivate !== undefined
+      ? { resolvedChannelIsPrivate: resolvedChannelAccess.isPrivate }
+      : {}),
+    ...(resolvedChannelAccess?.parentChannel !== undefined
+      ? { resolvedParentChannel: resolvedChannelAccess.parentChannel }
+      : {}),
+    ...(resolved.value.canonicalRef ? { resolvedChannelRef: resolved.value.canonicalRef } : {}),
+    beforeWrite: async () => {
+      const rateLimit = await rateLimitPromise
+      return rateLimit.allowed
+        ? null
+        : { ok: false, status: 429, error: "rate limited", retryAfterSec: rateLimit.retryAfterSec }
+    },
     ...(prefetchedSeq !== undefined ? { initialSeq: prefetchedSeq } : {}),
     attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
     ...(preserveReadState ? { preserveReadState: true } : {}),
   })
-  if (!result.ok) return Response.json({ error: result.error }, { status: result.status })
+  if (!result.ok) {
+    if (result.status === 429) {
+      return Response.json(
+        { error: result.error },
+        { status: 429, headers: { "Retry-After": String(result.retryAfterSec ?? 60) } },
+      )
+    }
+    return Response.json({ error: result.error }, { status: result.status })
+  }
   const [mapped, localWakes] = await Promise.all([
     mapPostedMessageForApi(db, target.channelId, { ...result.row, clientNonce }, contract, {
       hasAttachments: result.deduped === true || attachmentIds.length > 0,

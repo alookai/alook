@@ -1,4 +1,4 @@
-import { communityChannelResourceFromStorage, DM_SERVER, FORUM_ARCHIVE_TAG, GROUP_DM_ID_RE, GROUP_SERVER, isGroupDm, parseNameAndTag, parseRef, type CommunityChannelResource } from "@alook/shared"
+import { communityChannelResourceFromStorage, DM_SERVER, formatCanonicalRef, formatHandle, FORUM_ARCHIVE_TAG, GROUP_DM_ID_RE, GROUP_SERVER, isGroupDm, parseNameAndTag, parseRef, type CommunityChannelResource } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { requireMessageBearingSurface } from "./channel-write-guard"
 import { createThreadForUser } from "./create-channels"
@@ -12,8 +12,8 @@ import {
 } from "./permissions"
 
 export type ApiTargetResolution =
-  | { kind: "channel"; channelId: string }
-  | { kind: "dm"; channelId: string; otherUserId: string }
+  | { kind: "channel"; channelId: string; canonicalRef?: string }
+  | { kind: "dm"; channelId: string; otherUserId: string; canonicalRef?: string }
   | { error: 400 | 403 | 404; message: string; hint?: Array<{ id: string; path: string }> }
 
 export interface ApiResolveTargetOpts {
@@ -67,15 +67,17 @@ export async function resolveTargetForMember(
     )
     if (!peer) return { error: 404, message: "user not found" }
     const peerId = peer.id
+    const dmCanonicalRef =
+      formatCanonicalRef({ type: "dm", peerSegment: formatHandle(peer.name, peer.discriminator) }) ?? undefined
 
     const existing = await queries.communityDm.getDMBetween(db, userId, peerId)
-    if (existing) return { kind: "dm", channelId: existing.id, otherUserId: peerId }
+    if (existing) return { kind: "dm", channelId: existing.id, otherUserId: peerId, ...(dmCanonicalRef ? { canonicalRef: dmCanonicalRef } : {}) }
     if (!opts?.createDmIfMissing) return { error: 404, message: "dm not found" }
 
     const guard = await guardDmOpen(db, userId, peerId, { callerKind: opts.callerKind })
     if (!guard.ok) return { error: guard.status, message: guard.error }
     const dm = await queries.communityDm.createOrGetDM(db, { userId1: userId, userId2: peerId })
-    return { kind: "dm", channelId: dm.id, otherUserId: peerId }
+    return { kind: "dm", channelId: dm.id, otherUserId: peerId, ...(dmCanonicalRef ? { canonicalRef: dmCanonicalRef } : {}) }
   }
 
   if (parsed.server === GROUP_SERVER) {
@@ -95,7 +97,7 @@ export async function resolveTargetForMember(
         { route: "community/resolve-ref:group-single" },
       )
       if (resolved.kind === "group_not_found") return { error: 404, message: "group not found" }
-      if (resolved.kind === "channel") return { kind: "channel", channelId: resolved.channelId }
+      if (resolved.kind === "channel") return { kind: "channel", channelId: resolved.channelId, ...(resolved.canonicalRef ? { canonicalRef: resolved.canonicalRef } : {}) }
       if (resolved.kind === "root_message_not_found") {
         return {
           error: 404,
@@ -114,7 +116,7 @@ export async function resolveTargetForMember(
           threadResult.status === 400 || threadResult.status === 403 ? threadResult.status : 404
         return { error: status, message: threadResult.error }
       }
-      return { kind: "channel", channelId: threadResult.value.id }
+      return { kind: "channel", channelId: threadResult.value.id, ...(resolved.canonicalRef ? { canonicalRef: resolved.canonicalRef } : {}) }
     }
 
     const group = await withD1Retry(() => queries.communityChannel.getChannel(db, parsed.channel), {
@@ -194,7 +196,7 @@ export async function resolveTargetForMember(
         message: `no message with seq #${parsed.threadRootSeq} in this channel`,
       }
     }
-    if (resolved.kind === "channel") return { kind: "channel", channelId: resolved.channelId }
+    if (resolved.kind === "channel") return { kind: "channel", channelId: resolved.channelId, ...(resolved.canonicalRef ? { canonicalRef: resolved.canonicalRef } : {}) }
     if (!opts?.createThreadIfMissing || !opts.fanoutDeps) {
       return { error: 404, message: "thread not found" }
     }
@@ -207,7 +209,7 @@ export async function resolveTargetForMember(
         threadResult.status === 400 || threadResult.status === 403 ? threadResult.status : 404
       return { error: status, message: threadResult.error }
     }
-    return { kind: "channel", channelId: threadResult.value.id }
+    return { kind: "channel", channelId: threadResult.value.id, ...(resolved.canonicalRef ? { canonicalRef: resolved.canonicalRef } : {}) }
   }
 
   const servers = await withD1Retry(
@@ -409,6 +411,7 @@ export interface ApiDoorTarget {
   target: ApiMessageTarget
   isDm: boolean
   access: ApiMessageSurfaceAccess
+  canonicalRef?: string
   archivedForumPost?: NonNullable<Awaited<ReturnType<typeof readArchivedForumPost>>>
 }
 
@@ -424,6 +427,7 @@ export async function resolveMessageTarget(
   intent: "read" | "communicate" = "read",
 ): Promise<ApiDoorResult<ApiDoorTarget>> {
   let channelId: string
+  let canonicalRef: string | undefined
   if (descriptor.ref !== undefined) {
     const resolved = await resolveTargetForMember(db, userId, descriptor.ref, {
       createDmIfMissing: descriptor.createDmIfMissing,
@@ -435,6 +439,7 @@ export async function resolveMessageTarget(
       return { ok: false, status: resolved.error, error: resolved.message, hint: resolved.hint }
     }
     channelId = resolved.channelId
+    canonicalRef = resolved.canonicalRef
   } else {
     channelId = descriptor.id
   }
@@ -452,6 +457,7 @@ export async function resolveMessageTarget(
         target: { kind: "dm", channelId, otherUserId: access.value.dm.otherUserId },
         isDm: true,
         access: access.value,
+        ...(canonicalRef ? { canonicalRef } : {}),
       },
     }
   }
@@ -463,6 +469,7 @@ export async function resolveMessageTarget(
         target: { kind: "group_dm", channelId },
         isDm: false,
         access: access.value,
+        ...(canonicalRef ? { canonicalRef } : {}),
       },
     }
   }
@@ -474,6 +481,7 @@ export async function resolveMessageTarget(
         target: { kind: "work_thread", channelId },
         isDm: false,
         access: access.value,
+        ...(canonicalRef ? { canonicalRef } : {}),
       },
     }
   }
@@ -505,6 +513,7 @@ export async function resolveMessageTarget(
       target,
       isDm: false,
       access: access.value,
+      ...(canonicalRef ? { canonicalRef } : {}),
       ...(archivedForumPost ? { archivedForumPost } : {}),
     },
   }

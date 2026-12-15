@@ -92,12 +92,9 @@ const AGENT_MESSAGE_COLUMNS = {
   embeds: communityMessage.embeds,
 } as const;
 
-type ScopeInfo = {
-  ref: string;
-  isThread: boolean;
-  isDm: boolean;
-  isForum: boolean;
-};
+export type PrefetchedScopeInfo = { ref: string; isThread: boolean; isDm: boolean; isForum: boolean };
+export type PrefetchedAgentUser = { id: string; name: string; discriminator: string };
+type ScopeInfo = PrefetchedScopeInfo;
 
 /**
  * Batch-resolve a set of channel ids into their `ChannelRef` path strings —
@@ -294,32 +291,64 @@ function scopeRefKey(scope: { channelId: string }): string {
  * is unambiguous). No `id` field is ever included on the wire — messages
  * are addressed by channel + seq only (contract doc, `community-cli-contract.ts`).
  */
+export type ToAgentMessageOptions = {
+  prefetchedChannels?: ReadonlyMap<string, PrefetchedScopeChannel>;
+  prefetchedScopeRefs?: ReadonlyMap<string, PrefetchedScopeInfo>;
+  prefetchedUsers?: ReadonlyMap<string, PrefetchedAgentUser>;
+  prefetchedReplyRefs?: ReadonlyMap<string, ReplyRef | null>;
+};
+
 export async function toAgentMessages(
   db: Database,
   rows: RawAgentMessage[],
   viewerId: string,
   attachmentsByMessageId?: Map<string, AgentAttachmentRef[]> | Promise<Map<string, AgentAttachmentRef[]>>,
-  opts?: { prefetchedChannels?: ReadonlyMap<string, PrefetchedScopeChannel> },
+  opts?: ToAgentMessageOptions,
 ): Promise<Message[]> {
   if (rows.length === 0) return [];
 
+  const missingScopes = opts?.prefetchedScopeRefs
+    ? rows.filter((r) => !opts.prefetchedScopeRefs!.has(r.channelId))
+    : rows;
   const authorIds = [...new Set(rows.map((r) => r.authorId))];
-  const [refs, users, replyByMessageId, resolvedAttachments] = await Promise.all([
-    resolveScopeRefs(db, rows, viewerId, opts?.prefetchedChannels),
+  const missingAuthorIds = opts?.prefetchedUsers
+    ? authorIds.filter((id) => !opts.prefetchedUsers!.has(id))
+    : authorIds;
+  const missingReplyRows = opts?.prefetchedReplyRefs
+    ? rows.filter((r) => r.replyToId && !opts.prefetchedReplyRefs!.has(`${r.channelId}\u0000${r.replyToId}`))
+    : rows;
+  const [fetchedRefs, fetchedUsers, fetchedReplyByMessageId, resolvedAttachments] = await Promise.all([
+    missingScopes.length > 0
+      ? resolveScopeRefs(db, missingScopes, viewerId, opts?.prefetchedChannels)
+      : Promise.resolve(new Map<string, ScopeInfo>()),
     // Chunk the `inArray` for D1's 100-param limit — a page of up to 201 agent
     // messages can carry >100 distinct authors; no order/limit → concat.
-    Promise.all(
-      chunk(authorIds, D1_MAX_IN_PARAMS).map((ids) =>
-        db
-          .select({ id: user.id, name: user.name, discriminator: user.discriminator })
-          .from(user)
-          .where(inArray(user.id, ids))
-      )
-    ).then((r) => r.flat()),
-    resolveReplyRefs(db, rows),
+    missingAuthorIds.length > 0
+      ? Promise.all(
+          chunk(missingAuthorIds, D1_MAX_IN_PARAMS).map((ids) =>
+            db
+              .select({ id: user.id, name: user.name, discriminator: user.discriminator })
+              .from(user)
+              .where(inArray(user.id, ids))
+          )
+        ).then((r) => r.flat())
+      : Promise.resolve([]),
+    missingReplyRows.some((r) => r.replyToId)
+      ? resolveReplyRefs(db, missingReplyRows)
+      : Promise.resolve(new Map<string, ReplyRef>()),
     attachmentsByMessageId ? Promise.resolve(attachmentsByMessageId) : Promise.resolve(undefined),
   ]);
-  const userById = new Map(users.map((u) => [u.id, u]));
+  const refs = new Map<string, ScopeInfo>(opts?.prefetchedScopeRefs);
+  for (const [k, v] of fetchedRefs) refs.set(k, v);
+  const userById = new Map<string, PrefetchedAgentUser>(opts?.prefetchedUsers);
+  for (const u of fetchedUsers) userById.set(u.id, u);
+  const replyByMessageId = new Map<string, ReplyRef>();
+  if (opts?.prefetchedReplyRefs) {
+    for (const [k, v] of opts.prefetchedReplyRefs) {
+      if (v) replyByMessageId.set(k, v);
+    }
+  }
+  for (const [k, v] of fetchedReplyByMessageId) replyByMessageId.set(k, v);
 
   return rows.map((r) => {
     const scope = refs.get(scopeRefKey(r));
@@ -512,9 +541,12 @@ export async function toAgentMessage(
   db: Database, row: RawAgentMessage, viewerId: string,
   attachments?: AgentAttachmentRef[],
   prefetchedChannels?: ReadonlyMap<string, PrefetchedScopeChannel>,
+  opts?: Omit<ToAgentMessageOptions, "prefetchedChannels">,
 ): Promise<Message> {
   const map = attachments && attachments.length > 0 ? new Map([[row.id, attachments]]) : undefined;
-  const [msg] = await toAgentMessages(db, [row], viewerId, map, prefetchedChannels ? { prefetchedChannels } : undefined);
+  const mergedOpts: ToAgentMessageOptions | undefined =
+    prefetchedChannels || opts ? { ...opts, ...(prefetchedChannels ? { prefetchedChannels } : {}) } : undefined;
+  const [msg] = await toAgentMessages(db, [row], viewerId, map, mergedOpts);
   return msg!;
 }
 

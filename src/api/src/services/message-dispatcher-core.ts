@@ -36,6 +36,13 @@ export interface ApiCommittedMessageCore {
 export interface ApiCommittedMessageDispatchContext {
   message?: ApiCommittedMessageCore["message"]
   channel?: ApiCommittedMessageCore["channel"]
+  channelIsPrivate?: boolean
+  parentChannel?: {
+    creatorId: string | null
+    botDefaultPermission: string | null
+  } | null
+  channelRef?: string
+  attentionIds?: readonly string[]
   attachments?: ApiCommittedMessageCore["attachments"]
   clientNonce?: ApiCommittedMessageCore["clientNonce"]
   authorResourceProfile?: CommunityResourceProfile
@@ -71,12 +78,30 @@ export function uniqueIds(values: readonly string[]): string[] {
 async function resolveRecipients(
   db: Database,
   channel: ApiCommittedMessageCore["channel"],
+  committed?: ApiCommittedMessageDispatchContext,
 ): Promise<string[]> {
+  const preloadedChannel =
+    committed?.channelIsPrivate !== undefined
+      ? {
+          ...channel,
+          ...(channel.parentChannelId
+            ? committed.parentChannel
+              ? {
+                  anchorScope: {
+                    isPrivate: committed.channelIsPrivate,
+                    creatorId: committed.parentChannel.creatorId,
+                    botDefaultPermission: committed.parentChannel.botDefaultPermission,
+                  },
+                }
+              : {}
+            : { isPrivate: committed.channelIsPrivate }),
+        }
+      : channel
   return queries.communityMembersResolver.resolveChannelContentRecipientUserIds(
     db,
     channel.id,
     (phase, query) => withD1Retry(query, { route: RECIPIENT_RETRY_ROUTE[phase] }),
-    channel,
+    preloadedChannel,
   )
 }
 
@@ -94,10 +119,12 @@ export async function loadCommittedMessageCore(
       ? committed.channel
       : undefined
 
-  const attentionTargetsPromise = withD1Retry(
-    () => queries.communityMention.listMessageAttentionTargets(db, messageId),
-    { route: "message-dispatcher:attention" },
-  )
+  const attentionTargetsPromise =
+    committed?.attentionIds !== undefined
+      ? Promise.resolve(committed.attentionIds.map((userId) => ({ userId })))
+      : withD1Retry(() => queries.communityMention.listMessageAttentionTargets(db, messageId), {
+          route: "message-dispatcher:attention",
+        })
   const attachmentsPromise =
     committed?.attachments !== undefined
       ? Promise.resolve(committed.attachments)
@@ -138,7 +165,7 @@ export async function loadCommittedMessageCore(
         attentionTargetsPromise,
         attachmentsPromise,
         clientNoncePromise,
-        resolveRecipients(db, channel),
+        resolveRecipients(db, channel, committed),
         reachIsParticipantSet(channel.type)
           ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
               db,
@@ -190,7 +217,7 @@ export async function loadCommittedMessageCore(
     }
     channel = loadedChannel
     ;[contentCandidates, participantCandidates] = await Promise.all([
-      resolveRecipients(db, channel),
+      resolveRecipients(db, channel, committed),
       reachIsParticipantSet(channel.type)
         ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
             db,

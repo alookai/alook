@@ -67,6 +67,7 @@ export interface ApiPrefetchedMessageContext {
 
 export interface ApiMessageContextOptions {
   skipEmpty?: boolean
+  skipRootAttachments?: boolean
   rootReactions?: boolean
   rootMessages?: readonly (Pick<ApiMessagePayloadRow, "id" | "type" | "friendshipId"> & {
     channelId?: string
@@ -357,6 +358,7 @@ export async function mapPostedMessageForApi(
   }
   return readCommunityMessageResource(db, row.authorId, { ...row, channelId }, contract, {
     rootReactions: false,
+    ...(options?.hasAttachments === false ? { skipRootAttachments: true } : {}),
   })
 }
 
@@ -371,7 +373,7 @@ export async function loadApiMessageContext(
     typeof db.batch === "function"
     && typeof queries.communityBatchReads?.batchLoadMessageContext === "function"
   const skipRoot = Boolean(options.skipEmpty && !ids.length)
-  const includeRootAttachments = !skipRoot
+  const includeRootAttachments = !skipRoot && !options.skipRootAttachments
   const includeRootReactions = options.rootReactions !== false && !skipRoot
 
   let attachments: MessageAttachmentRow[]

@@ -1,6 +1,7 @@
 import { aliasedTable, and, eq, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import { parseNameAndTag } from "../../../lib/discriminator";
+import { formatCanonicalRef, type ChannelRef } from "../../../community/cli-contract";
+import { formatHandle, parseNameAndTag } from "../../../lib/discriminator";
 import {
   communityChannel,
   communityChannelMember,
@@ -16,14 +17,14 @@ export type ResolvedServerRefTarget =
   | { kind: "channel_not_found" }
   | { kind: "invalid_thread_parent" }
   | { kind: "root_message_not_found" }
-  | { kind: "thread_not_found"; parentChannelId: string; rootMessageId: string }
-  | { kind: "channel"; channelId: string };
+  | { kind: "thread_not_found"; parentChannelId: string; rootMessageId: string; canonicalRef?: ChannelRef }
+  | { kind: "channel"; channelId: string; canonicalRef?: ChannelRef };
 
 export type ResolvedGroupRefTarget =
   | { kind: "group_not_found" }
   | { kind: "root_message_not_found" }
-  | { kind: "thread_not_found"; parentChannelId: string; rootMessageId: string }
-  | { kind: "channel"; channelId: string };
+  | { kind: "thread_not_found"; parentChannelId: string; rootMessageId: string; canonicalRef?: ChannelRef }
+  | { kind: "channel"; channelId: string; canonicalRef?: ChannelRef };
 
 /**
  * Resolve `/server#disc/channel` or `/server#disc/channel/#seq` in a single
@@ -60,10 +61,13 @@ export async function resolveServerRefTargetForMember(
   let row:
     | {
         serverId: string;
+        serverName: string;
+        serverDiscriminator: string;
         memberRole: string | null;
         userFoundId: string | null;
         userIsBot: boolean | null;
         channelId: string | null;
+        channelName: string | null;
         channelParentId: string | null;
         botDefaultPermission: string | null;
         permNoneId: string | null;
@@ -80,10 +84,13 @@ export async function resolveServerRefTargetForMember(
     [row] = await db
       .select({
         serverId: communityServer.id,
+        serverName: communityServer.name,
+        serverDiscriminator: communityServer.discriminator,
         memberRole: communityServerMember.role,
         userFoundId: selfUser.id,
         userIsBot: selfUser.isBot,
         channelId: communityChannel.id,
+        channelName: communityChannel.name,
         channelParentId: communityChannel.parentChannelId,
         botDefaultPermission: communityChannel.botDefaultPermission,
         permNoneId: permNone.id,
@@ -158,10 +165,13 @@ export async function resolveServerRefTargetForMember(
     const [baseRow] = await db
       .select({
         serverId: communityServer.id,
+        serverName: communityServer.name,
+        serverDiscriminator: communityServer.discriminator,
         memberRole: communityServerMember.role,
         userFoundId: selfUser.id,
         userIsBot: selfUser.isBot,
         channelId: communityChannel.id,
+        channelName: communityChannel.name,
         channelParentId: communityChannel.parentChannelId,
         botDefaultPermission: communityChannel.botDefaultPermission,
         permNoneId: permNone.id,
@@ -236,23 +246,17 @@ export async function resolveServerRefTargetForMember(
         || row.permReadId !== null));
   if (!permissionAllowed) return { kind: "channel_not_found" };
 
+  const serverHandle = formatHandle(row.serverName, row.serverDiscriminator);
+  const resolvedChannelName = row.channelName ?? input.channelName;
   if (input.threadRootSeq === undefined) {
-    return { kind: "channel", channelId: row.channelId };
+    const canonicalRef = formatCanonicalRef({ type: "text", serverHandle, name: resolvedChannelName }) ?? undefined;
+    return { kind: "channel", channelId: row.channelId, ...(canonicalRef ? { canonicalRef } : {}) };
   }
-  if (row.channelParentId) {
-    return { kind: "invalid_thread_parent" };
-  }
-  if (input.threadRootSeq === 0 || !row.rootMessageId) {
-    return { kind: "root_message_not_found" };
-  }
-  if (row.threadChannelId) {
-    return { kind: "channel", channelId: row.threadChannelId };
-  }
-  return {
-    kind: "thread_not_found",
-    parentChannelId: row.channelId,
-    rootMessageId: row.rootMessageId,
-  };
+  if (row.channelParentId) return { kind: "invalid_thread_parent" };
+  if (input.threadRootSeq === 0 || !row.rootMessageId) return { kind: "root_message_not_found" };
+  const threadRef = formatCanonicalRef({ type: "thread", serverHandle, parentName: resolvedChannelName, rootSeq: input.threadRootSeq }) ?? undefined;
+  if (row.threadChannelId) return { kind: "channel", channelId: row.threadChannelId, ...(threadRef ? { canonicalRef: threadRef } : {}) };
+  return { kind: "thread_not_found", parentChannelId: row.channelId, rootMessageId: row.rootMessageId, ...(threadRef ? { canonicalRef: threadRef } : {}) };
 }
 
 /**
@@ -345,17 +349,11 @@ export async function resolveGroupRefTargetForMember(
 
   if (!row) return { kind: "group_not_found" };
   if (input.threadRootSeq === undefined) {
-    return { kind: "channel", channelId: row.channelId };
+    const canonicalRef = formatCanonicalRef({ type: "group_dm", groupId: row.channelId }) ?? undefined;
+    return { kind: "channel", channelId: row.channelId, ...(canonicalRef ? { canonicalRef } : {}) };
   }
-  if (input.threadRootSeq === 0 || !row.rootMessageId) {
-    return { kind: "root_message_not_found" };
-  }
-  if (row.threadChannelId) {
-    return { kind: "channel", channelId: row.threadChannelId };
-  }
-  return {
-    kind: "thread_not_found",
-    parentChannelId: row.channelId,
-    rootMessageId: row.rootMessageId,
-  };
+  if (input.threadRootSeq === 0 || !row.rootMessageId) return { kind: "root_message_not_found" };
+  const threadRef = formatCanonicalRef({ type: "thread", groupId: input.groupId, rootSeq: input.threadRootSeq }) ?? undefined;
+  if (row.threadChannelId) return { kind: "channel", channelId: row.threadChannelId, ...(threadRef ? { canonicalRef: threadRef } : {}) };
+  return { kind: "thread_not_found", parentChannelId: row.channelId, rootMessageId: row.rootMessageId, ...(threadRef ? { canonicalRef: threadRef } : {}) };
 }
