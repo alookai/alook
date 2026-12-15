@@ -17,6 +17,15 @@ import ChangelogPage from "@/app/changelog/page";
 import PricingPage from "@/app/pricing/page";
 import { PRICING_FAQS } from "@/app/pricing/pricing-faqs";
 import SecurityPage from "@/app/security/page";
+import ToolsHubPage from "@/app/tools/page";
+import AgentsMdGeneratorPage from "@/app/tools/agents-md-generator/page";
+import ClaudeCodeSessionViewerPage from "@/app/tools/claude-code-session-viewer/page";
+import McpConfigConverterPage from "@/app/tools/mcp-config-converter/page";
+import SkillMdGeneratorPage from "@/app/tools/skill-md-generator/page";
+import { AGENTS_MD_GENERATOR_FAQS } from "@/lib/tools/agents-md-guide";
+import { MCP_CONVERTER_FAQS } from "@/lib/tools/mcp-config-guide";
+import { SESSION_VIEWER_FAQS } from "@/lib/tools/session-viewer-guide";
+import { SKILL_MD_FAQS } from "@/lib/tools/skill-md-guide";
 
 function extractJsonLdBlocks(html: string): unknown[] {
   const matches = html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g);
@@ -94,5 +103,107 @@ describe("json-ld helpers and public page schemas", () => {
       "@type": "WebPage",
       url: "https://alook.ai/changelog",
     });
+  });
+
+  it("renders WebApplication, BreadcrumbList, and 6-item FAQPage JSON-LD on AgentsMdGeneratorPage", () => {
+    const html = renderToStaticMarkup(AgentsMdGeneratorPage());
+    const blocks = extractJsonLdBlocks(html);
+    expect(blocks).toHaveLength(1);
+    const graph = (blocks[0] as { "@graph": Array<Record<string, unknown>> })["@graph"];
+    expect(graph.map((node) => node["@type"])).toEqual([
+      "WebApplication",
+      "BreadcrumbList",
+      "FAQPage",
+    ]);
+    expect(graph[0]).toMatchObject({
+      "@type": "WebApplication",
+      url: "https://alook.ai/tools/agents-md-generator",
+      isAccessibleForFree: true,
+      applicationCategory: "DeveloperApplication",
+      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    });
+    expect(graph[1]).toMatchObject({
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Home", item: "https://alook.ai/" },
+        { "@type": "ListItem", position: 2, name: "Tools", item: "https://alook.ai/tools" },
+        { "@type": "ListItem", position: 3, name: "AGENTS.md Generator", item: "https://alook.ai/tools/agents-md-generator" },
+      ],
+    });
+    const faqNode = graph[2] as { mainEntity: Array<{ name: string; acceptedAnswer: { text: string } }> };
+    expect(faqNode.mainEntity).toHaveLength(AGENTS_MD_GENERATOR_FAQS.length);
+    expect(faqNode.mainEntity.map((entry) => entry.name)).toEqual(
+      AGENTS_MD_GENERATOR_FAQS.map((item) => item.question),
+    );
+  });
+
+  it("renders CollectionPage and 2-level BreadcrumbList JSON-LD on ToolsHubPage", () => {
+    const html = renderToStaticMarkup(ToolsHubPage());
+    const blocks = extractJsonLdBlocks(html);
+    expect(blocks).toHaveLength(1);
+    const graph = (blocks[0] as { "@graph": Array<Record<string, unknown>> })["@graph"];
+    expect(graph.map((node) => node["@type"])).toEqual(["CollectionPage", "BreadcrumbList"]);
+    expect(graph[0]).toMatchObject({
+      "@type": "CollectionPage",
+      url: "https://alook.ai/tools",
+    });
+    expect(graph[1]).toMatchObject({
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Home", item: "https://alook.ai/" },
+        { "@type": "ListItem", position: 2, name: "Tools", item: "https://alook.ai/tools" },
+      ],
+    });
+  });
+
+  it("renders WebApplication, 3-level BreadcrumbList, and 6-item FAQPage JSON-LD on ClaudeCodeSessionViewerPage", () => {
+    const html = renderToStaticMarkup(ClaudeCodeSessionViewerPage());
+    const blocks = extractJsonLdBlocks(html);
+    expect(blocks).toHaveLength(1);
+    const graph = (blocks[0] as { "@graph": Array<Record<string, unknown>> })["@graph"];
+    expect(graph.map((node) => node["@type"])).toEqual([
+      "WebApplication",
+      "BreadcrumbList",
+      "FAQPage",
+    ]);
+    expect(graph[0]).toMatchObject({
+      "@type": "WebApplication",
+      url: "https://alook.ai/tools/claude-code-session-viewer",
+      isAccessibleForFree: true,
+      applicationCategory: "DeveloperApplication",
+      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    });
+    expect(graph[1]).toMatchObject({
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Home", item: "https://alook.ai/" },
+        { "@type": "ListItem", position: 2, name: "Tools", item: "https://alook.ai/tools" },
+        {
+          "@type": "ListItem",
+          position: 3,
+          name: "Claude Code Session Viewer",
+          item: "https://alook.ai/tools/claude-code-session-viewer",
+        },
+      ],
+    });
+    const faqNode = graph[2] as { mainEntity: Array<{ name: string; acceptedAnswer: { text: string } }> };
+    expect(faqNode.mainEntity).toHaveLength(SESSION_VIEWER_FAQS.length);
+    expect(faqNode.mainEntity.map((entry) => entry.name)).toEqual(
+      SESSION_VIEWER_FAQS.map((item) => item.question),
+    );
+  });
+
+  it("renders WebApplication, 3-level BreadcrumbList, and 6-item FAQPage JSON-LD on McpConfigConverterPage and SkillMdGeneratorPage", () => {
+    const mcpGraph = (extractJsonLdBlocks(renderToStaticMarkup(McpConfigConverterPage()))[0] as { "@graph": Array<Record<string, unknown>> })["@graph"];
+    expect(mcpGraph.map((n) => n["@type"])).toEqual(["WebApplication", "BreadcrumbList", "FAQPage"]);
+    expect(mcpGraph[0]).toMatchObject({ "@type": "WebApplication", url: "https://alook.ai/tools/mcp-config-converter" });
+    expect((mcpGraph[1] as { itemListElement: unknown[] }).itemListElement).toHaveLength(3);
+    expect((mcpGraph[2] as { mainEntity: unknown[] }).mainEntity).toHaveLength(MCP_CONVERTER_FAQS.length);
+
+    const skillGraph = (extractJsonLdBlocks(renderToStaticMarkup(SkillMdGeneratorPage()))[0] as { "@graph": Array<Record<string, unknown>> })["@graph"];
+    expect(skillGraph.map((n) => n["@type"])).toEqual(["WebApplication", "BreadcrumbList", "FAQPage"]);
+    expect(skillGraph[0]).toMatchObject({ "@type": "WebApplication", url: "https://alook.ai/tools/skill-md-generator" });
+    expect((skillGraph[1] as { itemListElement: unknown[] }).itemListElement).toHaveLength(3);
+    expect((skillGraph[2] as { mainEntity: unknown[] }).mainEntity).toHaveLength(SKILL_MD_FAQS.length);
   });
 });

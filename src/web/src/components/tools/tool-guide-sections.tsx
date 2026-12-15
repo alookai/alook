@@ -1,0 +1,168 @@
+import type { ReactNode } from "react"
+import Link from "next/link"
+import { LandingFooter } from "@/components/home/landing-footer"
+import { PublicSiteHeader } from "@/components/home/public-site-header"
+import { ZoneLink } from "@/components/layout/public-layout"
+import { DirectoryFaqSection } from "@/components/marketing/directory-shell"
+import { Card } from "@/components/ui/card"
+import { Separator } from "@/components/ui/separator"
+import { buildBreadcrumbSchema, buildFaqSchema, serializeJsonLd } from "@/lib/seo/json-ld"
+import { TOOL_CONTAINER_CLASS } from "@/lib/tools/tool-shared"
+import { TOOLS_HUB_URL, getOtherTools, toolUrl } from "@/lib/tools/tools-catalog"
+import { ToolPageFrame } from "./tool-page-shell"
+
+export const TOOL_GUIDE_LINK_CLASS = "font-medium text-foreground underline underline-offset-4 transition-opacity hover:opacity-75"
+
+function ToolLocalFreeStamp({ className }: { className?: string }) {
+  return (
+    <div data-slot="tool-local-free-stamp" className={`pointer-events-none inline-flex -rotate-6 flex-col items-center rounded-sm border-2 border-current p-1 text-primary opacity-90 mix-blend-multiply select-none dark:mix-blend-normal ${className ?? ""}`}>
+      <div className="flex flex-col items-center rounded-xs border border-dashed border-current/70 px-3 py-1.5 text-center">
+        <span className="font-mono text-xs leading-none font-bold tracking-wider whitespace-nowrap">100% LOCAL &amp; FREE</span>
+        <Separator className="my-1 bg-current/35" />
+        <span className="font-mono text-xs leading-none font-medium tracking-tight whitespace-nowrap opacity-85">IN BROWSER · ZERO UPLOAD</span>
+      </div>
+    </div>
+  )
+}
+
+export function ToolHeroHeader({ breadcrumbLabel, eyebrow, heading, subtitle }: { breadcrumbLabel?: string; eyebrow: string; heading: ReactNode; subtitle: string }) {
+  return (
+    <div className={`${TOOL_CONTAINER_CLASS} relative`}>
+      <header className={`hero mx-auto max-w-190 text-center ${breadcrumbLabel ? "pt-5 pb-5 sm:pt-8 sm:pb-7" : "pt-6 pb-8 sm:pt-10 sm:pb-10"}`}>
+        {breadcrumbLabel ? (
+          <nav aria-label="Breadcrumb" className="mb-3 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+            <Link href="/tools" prefetch={false} className="font-medium text-muted-foreground transition-colors hover:text-foreground">All tools</Link>
+            <span aria-hidden="true">/</span>
+            <span aria-current="page" className="font-medium text-foreground">{breadcrumbLabel}</span>
+          </nav>
+        ) : null}
+        <div className="mb-5 flex justify-end pr-1.5 lg:mb-0 lg:block lg:pr-0">
+          <ToolLocalFreeStamp className={breadcrumbLabel ? "lg:absolute lg:top-10 lg:right-2" : "lg:absolute lg:top-8 lg:right-2"} />
+        </div>
+        <p className="m-0 font-mono text-xs font-medium text-muted-foreground">{eyebrow}</p>
+        <h1 className="mx-auto mt-3 font-heading text-3xl font-semibold tracking-tight leading-tight text-balance sm:text-5xl">{heading}</h1>
+        <p className="mx-auto mt-3 max-w-[58ch] text-base leading-relaxed text-muted-foreground text-balance">{subtitle}</p>
+      </header>
+    </div>
+  )
+}
+
+function GuideBand({ headingId, eyebrow, heading, intro, children }: { headingId: string; eyebrow: string; heading: string; intro?: string; children: ReactNode }) {
+  return (
+    <section className="border-t border-border py-14" aria-labelledby={headingId}>
+      <div className={TOOL_CONTAINER_CLASS}>
+        <div className="mb-7 max-w-180">
+          <p className="m-0 font-mono text-xs font-medium text-muted-foreground">{eyebrow}</p>
+          <h2 id={headingId} className="mt-2 font-heading text-2xl font-semibold tracking-tight leading-tight sm:text-3xl">{heading}</h2>
+          {intro ? <p className="mt-3 text-base leading-relaxed text-muted-foreground">{intro}</p> : null}
+        </div>
+        {children}
+      </div>
+    </section>
+  )
+}
+
+export type ToolRoutePageProps = {
+  slug: string; title: string; description: string; breadcrumbName: string; breadcrumbLabel: string
+  eyebrow: string; heading: ReactNode; subtitle: string
+  embedTitle: string; embedSubtitle: string; embedPoweredBy: string; workbench: ReactNode
+  comparison: { headingId: string; eyebrow: string; heading: string; intro: string; columns: readonly [string, string, string]; rows: ReadonlyArray<readonly [string, string, string]>; monoMiddle?: boolean; footnote?: ReactNode }
+  twoColumn: { headingId: string; eyebrow: string; heading: string; intro?: string; leftTitle: string; leftItems: ReadonlyArray<{ title: string; body: string }>; rightTitle: string; rightItems: ReadonlyArray<{ title: string; body: string }> }
+  editorial: { headingId: string; eyebrow: string; heading: string; paragraphs: ReadonlyArray<ReactNode>; extraLinks: ReadonlyArray<{ href: string; label: string; isBlog?: boolean }> }
+  faqHeadingId: string; faqHeading: ReactNode; faqs: ReadonlyArray<{ question: string; answer: string }>
+}
+
+export function ToolRoutePage(props: ToolRoutePageProps) {
+  const url = toolUrl(props.slug)
+  const schemaJson = serializeJsonLd({
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "WebApplication", name: props.title, url, description: props.description, applicationCategory: "DeveloperApplication", operatingSystem: "Any", isAccessibleForFree: true, offers: { "@type": "Offer", price: "0", priceCurrency: "USD" }, publisher: { "@type": "Organization", name: "Alook", url: "https://alook.ai" } },
+      buildBreadcrumbSchema([{ name: "Home", item: "https://alook.ai/" }, { name: "Tools", item: TOOLS_HUB_URL }, { name: props.breadcrumbName, item: url }]),
+      buildFaqSchema(props.faqs),
+    ],
+  })
+  const { comparison, twoColumn, editorial } = props
+
+  return (
+    <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: schemaJson }} />
+      <ToolPageFrame
+        embedTitle={props.embedTitle}
+        embedUrl={url}
+        embedSubtitle={props.embedSubtitle}
+        embedPoweredBy={props.embedPoweredBy}
+        header={<PublicSiteHeader currentPath={`/tools/${props.slug}`} />}
+        hero={<ToolHeroHeader breadcrumbLabel={props.breadcrumbLabel} eyebrow={props.eyebrow} heading={props.heading} subtitle={props.subtitle} />}
+        workbench={props.workbench}
+        guide={
+          <>
+            <GuideBand headingId={comparison.headingId} eyebrow={comparison.eyebrow} heading={comparison.heading} intro={comparison.intro}>
+              <Card className="gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 shadow-xs">
+                <div className="overflow-x-auto scrollbar-none">
+                  <table className="w-full border-collapse text-left text-sm leading-relaxed">
+                    <thead>
+                      <tr className="border-b border-border bg-muted/40 font-mono text-xs text-muted-foreground">
+                        {comparison.columns.map((col) => <th key={col} scope="col" className="px-4 py-3 font-semibold">{col}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {comparison.rows.map(([c1, c2, c3]) => (
+                        <tr key={c1} className="border-b border-border last:border-b-0">
+                          <td className="px-4 py-3 align-top font-semibold text-foreground sm:w-52">{c1}</td>
+                          <td className={`px-4 py-3 align-top text-muted-foreground ${comparison.monoMiddle ? "font-mono text-xs" : ""}`}>{c2}</td>
+                          <td className="px-4 py-3 align-top text-muted-foreground">{c3}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+              {comparison.footnote ? <p className="mt-4 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{comparison.footnote}</p> : null}
+            </GuideBand>
+
+            <GuideBand headingId={twoColumn.headingId} eyebrow={twoColumn.eyebrow} heading={twoColumn.heading} intro={twoColumn.intro}>
+              <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+                {([[twoColumn.leftTitle, twoColumn.leftItems], [twoColumn.rightTitle, twoColumn.rightItems]] as const).map(([colTitle, items]) => (
+                  <Card key={colTitle} className="gap-4 rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-6">
+                    <h3 className="m-0 font-heading text-lg font-semibold">{colTitle}</h3>
+                    <ul className="m-0 flex list-none flex-col gap-4 p-0">
+                      {items.map((item) => (
+                        <li key={item.title}>
+                          <h4 className="m-0 text-base font-semibold text-foreground">{item.title}</h4>
+                          <p className="mt-1 mb-0 text-sm leading-relaxed text-muted-foreground">{item.body}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  </Card>
+                ))}
+              </div>
+            </GuideBand>
+
+            <GuideBand headingId={editorial.headingId} eyebrow={editorial.eyebrow} heading={editorial.heading}>
+              <div className="flex max-w-[72ch] flex-col gap-4 text-base leading-relaxed text-muted-foreground">
+                {editorial.paragraphs.map((p, i) => <p key={i} className="m-0">{p}</p>)}
+              </div>
+              <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-5 text-sm text-muted-foreground">
+                <span>Explore more tools &amp; guides:</span>
+                <Link href="/tools" prefetch={false} className={TOOL_GUIDE_LINK_CLASS}>All free tools</Link>
+                {getOtherTools(props.slug).map((tool) => (
+                  <span key={tool.slug} className="inline-flex items-center gap-x-4"><span aria-hidden="true">·</span><Link href={tool.href} prefetch={false} className={TOOL_GUIDE_LINK_CLASS}>{tool.shortName}</Link></span>
+                ))}
+                {editorial.extraLinks.map((link) => (
+                  <span key={link.href} className="inline-flex items-center gap-x-4">
+                    <span aria-hidden="true">·</span>
+                    {link.isBlog ? <ZoneLink href={link.href} zone="main" className={TOOL_GUIDE_LINK_CLASS}>{link.label}</ZoneLink> : <Link href={link.href} className={TOOL_GUIDE_LINK_CLASS}>{link.label}</Link>}
+                  </span>
+                ))}
+              </div>
+            </GuideBand>
+
+            <DirectoryFaqSection headingId={props.faqHeadingId} heading={props.faqHeading} faqs={props.faqs} muted />
+          </>
+        }
+        footer={<LandingFooter />}
+      />
+    </>
+  )
+}
