@@ -120,7 +120,7 @@ export function useSaveAttachmentToMemes(attachmentId: string | undefined) {
     void apiFetch<CommunityMemeCreateResponse>(MEMES_PATH, { method: "POST", body: JSON.stringify({ sourceAttachmentId: attachmentId }) })
       .then((data) => {
         queryClient.setQueryData<Record<string, string>>(COLLECTED_KEY, (prev) => ({ ...prev, [attachmentId]: data.meme.id, [data.meme.attachmentId]: data.meme.id }))
-        queryClient.setQueryData<CommunityMemesListResponse>(communityKeys.memes(), (c) => ({ memes: upsertMeme(c?.memes ?? [], data.meme) }))
+        queryClient.setQueryData<CommunityMemesListResponse>(communityKeys.memes(), (c) => (c ? { memes: upsertMeme(c.memes, data.meme) } : undefined))
         toast(data.deduped ? "Already in Memes" : "Saved to Memes")
       })
       .catch((error) => toastMemeMutationError(error, "Couldn’t save to Memes"))

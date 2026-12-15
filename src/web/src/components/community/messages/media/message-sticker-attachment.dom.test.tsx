@@ -226,4 +226,26 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     await waitFor(() => expect(screen.getByRole("menuitem", { name: "Save to Memes" })).toBeTruthy())
     expect(screen.getByRole("menuitem", { name: "Open" })).toBeTruthy()
   })
+
+  it("does not seed a truncated memes list cache when saving before the Memes popover has ever fetched", async () => {
+    const olderMeme = { ...collectedMeme, id: "meme_older", attachmentId: "att_older", sourceHash: "hash_older" }
+    mocks.apiFetch.mockImplementation(async (path: string, opts?: { method?: string }) => {
+      if (path === "/api/community/memes" && (opts?.method ?? "GET") === "GET") return { memes: [collectedMeme, olderMeme] }
+      return { meme: collectedMeme, deduped: false }
+    })
+
+    const view = renderCommunity(createElement(MessageImageAttachment, { attachment: stickerAttachment, testId: "cold-save-sticker" }))
+    const saveBtn = view.getByTestId(tid.attachmentSaveMeme)
+    fireEvent.click(saveBtn)
+    await waitFor(() => expect(saveBtn.getAttribute("data-saved")).toBe("true"))
+
+    view.rerender(
+      createElement("div", null,
+        createElement(MessageImageAttachment, { attachment: stickerAttachment, testId: "cold-save-sticker" }),
+        createElement(MemesPopoverContent, { onSelectMeme: vi.fn(), onClose: vi.fn() }),
+      ),
+    )
+    await waitFor(() => expect(view.getByTestId(tid.memeTile("meme_older"))).toBeVisible())
+    expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" }))
+  })
 })
