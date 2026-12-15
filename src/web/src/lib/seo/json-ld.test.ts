@@ -115,6 +115,13 @@ describe("json-ld helpers and public page schemas", () => {
       applicationCategory: "DeveloperApplication",
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
     });
+    expect(graph[1]).toMatchObject({
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Home", item: "https://alook.ai/" },
+        { "@type": "ListItem", position: 2, name: "AGENTS.md Generator", item: "https://alook.ai/tools/agents-md-generator" },
+      ],
+    });
     const faqNode = graph[2] as { mainEntity: Array<{ name: string; acceptedAnswer: { text: string } }> };
     expect(faqNode.mainEntity).toHaveLength(AGENTS_MD_GENERATOR_FAQS.length);
     expect(faqNode.mainEntity.map((entry) => entry.name)).toEqual(

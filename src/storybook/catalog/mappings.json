@@ -4234,6 +4234,16 @@
     ],
     "reason": "The authored story mounts AgentsMdGeneratorPage directly, which renders the interactive workbench in standard mode; ?embed=1 mode and clipboard/download interactions are verified in DOM tests."
   },
+  "src/web/src/components/tools/agents-md-auditor-panel.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--agents-md-generator",
+        "region": "Audit Existing tab inside AgentsMdGeneratorPage (mode switcher defaults to Generate)"
+      }
+    ],
+    "reason": "Rendered inside AgentsMdGeneratorPage when switching to the Audit Existing tab; scoring diagnostics and sample presets are covered by unit and DOM tests."
+  },
   "src/web/src/app/demo/demo-page-client.tsx": {
     "kind": "composition",
     "examples": [

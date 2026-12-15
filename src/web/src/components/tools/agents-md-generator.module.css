@@ -51,7 +51,8 @@
   background: rgb(91 124 255 / 16%);
 }
 
-.radioCard {
+.radioCard,
+.previewSurface {
   border: 1px solid var(--tn-line, var(--border));
   background: var(--tn-paper, var(--background));
 }
@@ -62,11 +63,6 @@
 [data-tn-mode="dark"] .previewSurface {
   background: #0c0c0f;
   border-color: rgb(255 255 255 / 12%);
-}
-
-.previewSurface {
-  border: 1px solid var(--tn-line, var(--border));
-  background: var(--tn-paper, var(--background));
 }
 
 .previewCode {
@@ -122,10 +118,26 @@
   display: none;
 }
 
-.page .embedSummary:focus-visible {
+.page .embedSummary:focus-visible,
+.embedPage .embedSummary:focus-visible {
   outline: none;
   border-radius: 12px;
   box-shadow: inset 0 0 0 2px var(--tn-blue, var(--ring));
+}
+
+.scoreFill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--tn-blue, var(--primary));
+  transition: width 200ms ease-out;
+}
+
+.scoreFill[data-tone="warn"] {
+  background: var(--warning, #c4872a);
+}
+
+.scoreFill[data-tone="error"] {
+  background: var(--destructive);
 }
 
 .comparisonTable {
@@ -169,6 +181,11 @@
 @media (max-width: 639px) {
   .chipButton {
     min-height: 44px;
+  }
+
+  .panelCard .formatList [data-slot="tabs-trigger"][role="tab"] {
+    padding-inline: 8px;
+    font-size: 12px;
   }
 
   .comparisonTable thead {
@@ -225,5 +242,11 @@
 
   .comparisonTable td:last-child {
     padding-bottom: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scoreFill {
+    transition: none;
   }
 }

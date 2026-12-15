@@ -10194,6 +10194,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/tools/agents-md-auditor-panel.tsx",
+      "application": "Web",
+      "candidates": [
+        "AgentsMdAuditorPanel"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--agents-md-generator",
+          "region": "Audit Existing tab inside AgentsMdGeneratorPage (mode switcher defaults to Generate)"
+        }
+      ],
+      "reason": "Rendered inside AgentsMdGeneratorPage when switching to the Audit Existing tab; scoring diagnostics and sample presets are covered by unit and DOM tests."
+    },
+    {
       "source": "src/web/src/components/tools/agents-md-generator-tool.tsx",
       "application": "Web",
       "candidates": [

@@ -43,7 +43,6 @@ const AGENTS_MD_TOOL_SCHEMA_JSON = serializeJsonLd({
     },
     buildBreadcrumbSchema([
       { name: "Home", item: "https://alook.ai/" },
-      { name: "Tools", item: AGENTS_MD_TOOL_URL },
       { name: "AGENTS.md Generator", item: AGENTS_MD_TOOL_URL },
     ]),
     buildFaqSchema(AGENTS_MD_GENERATOR_FAQS),
@@ -92,14 +91,15 @@ function AgentsMdPracticalGuide() {
           </Card>
 
           <p className="mt-4 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">
-            When Claude Code and Codex both edit the same repository, choose the{" "}
-            <strong className="font-semibold text-foreground">Both (bridge)</strong> format above. Commit your real rules in{" "}
-            <code>AGENTS.md</code> and keep <code>CLAUDE.md</code> as a two-line pointer starting
-            with <code>@AGENTS.md</code>. In monorepos, keep root rules short and add nested{" "}
-            <code>AGENTS.md</code> files inside individual services or web packages so agents only
-            load commands for the folder they are touching. Whenever an agent trips over the same
-            package-specific command twice, add one tight bullet to that package&apos;s file and
-            prune outdated notes during PR review so your root guide stays under 120 lines.
+            When Claude Code, Codex, Cursor, and Copilot all edit the same repository, choose the{" "}
+            <strong className="font-semibold text-foreground">Multi-tool bundle</strong> format
+            above—or auto-fill real commands from your GitHub repo or local{" "}
+            <code>package.json</code>, <code>pyproject.toml</code>, <code>Cargo.toml</code>, or{" "}
+            <code>go.mod</code>. Commit your real rules in <code>AGENTS.md</code> and keep{" "}
+            <code>CLAUDE.md</code> as a two-line pointer starting with <code>@AGENTS.md</code>.
+            Already have a file? Switch to the{" "}
+            <strong className="font-semibold text-foreground">Audit Existing</strong> tab to score
+            token efficiency, secret leaks, and shell guardrails locally in your browser.
           </p>
         </div>
       </section>
@@ -233,8 +233,8 @@ export default function AgentsMdGeneratorPage() {
                 AGENTS.md &amp; CLAUDE.md <HandAccent>generator</HandAccent>
               </h1>
               <p className="mx-auto mt-3 max-w-[58ch] text-base leading-relaxed text-muted-foreground text-balance">
-                Configure your stack, coding agents, and review guardrails to export a clean repo
-                guide in seconds.
+                Import your repo, generate multi-agent instructions, or audit an existing file in
+                seconds.
               </p>
             </header>
           </div>

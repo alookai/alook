@@ -99,7 +99,7 @@ export const AGENTS_MD_GENERATOR_FAQS: readonly AgentsMdFaqItem[] = [
   {
     question: "Does this generator upload my project settings or require an account?",
     answer:
-      "No. Everything runs locally in your browser with zero login and zero backend calls. Your project name, commands, and generated Markdown stay on your screen until you copy or download the file.",
+      "No. Everything runs locally in your browser with zero login and zero backend storage. Dropping a local package.json, pyproject.toml, Cargo.toml, go.mod, or auditing an existing AGENTS.md stays completely on your machine. Only optional public GitHub URL imports fetch public metadata directly from GitHub's REST API.",
   },
   {
     question: "When do we need shared rooms in addition to AGENTS.md?",
