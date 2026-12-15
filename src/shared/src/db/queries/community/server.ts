@@ -357,6 +357,7 @@ function unreadRailMentionWhere(userId: string) {
         id: communityChannel.id,
         serverId: communityChannel.serverId,
         parentChannelId: communityChannel.parentChannelId,
+        defaultNotificationLevel: communityChannel.defaultNotificationLevel,
       },
       { id: communityMessage.id },
     ),

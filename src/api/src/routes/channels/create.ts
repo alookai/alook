@@ -37,6 +37,7 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
           topic?: unknown
           postingPolicy?: unknown
           botDefaultPermission?: unknown
+          defaultNotificationLevel?: unknown
           memberIds?: unknown
           userId?: unknown
           messageId?: unknown
@@ -66,6 +67,7 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
               topic: body.topic,
               postingPolicy: body.postingPolicy,
               botDefaultPermission: body.botDefaultPermission,
+              defaultNotificationLevel: body.defaultNotificationLevel,
               memberIds: body.memberIds,
             })
             if (!result.ok) {

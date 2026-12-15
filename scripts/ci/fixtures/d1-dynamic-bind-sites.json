@@ -375,6 +375,12 @@
     "key": "src/shared/src/db/queries/community/category.ts:reorderCategories:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel-admin-directory.ts:listServerChannelDirectoryForAdmin:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel-admin-directory.ts:listServerChannelDirectoryForAdmin:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel-permission-cleanup.ts:cleanupDroppedPermissionState:inArray:1"
   },
   {
@@ -460,12 +466,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:listReadableServerChannelMemberUserIds:inArray:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:listServerChannelDirectoryForAdmin:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:listServerChannelDirectoryForAdmin:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:resolveTopLevelChannelsForRefBatch:inArray:1"
@@ -802,6 +802,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/notification-eligibility.ts:loadNotificationSettingLookupsForUsers:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/notification-eligibility.ts:loadNotificationSettingLookupsForUsers:inArray:3"
   },
   {
     "key": "src/shared/src/db/queries/community/notification-eligibility.ts:resolveNotificationEligibilityForUsers:inArray:1"

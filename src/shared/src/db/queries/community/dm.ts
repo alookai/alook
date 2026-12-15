@@ -98,6 +98,7 @@ export async function createOrGetDM(
       createdAt: sql<string>`${now}`.as("created_at"),
       postingPolicy: sql<string>`'everyone'`.as("posting_policy"),
       botDefaultPermission: sql<string>`'write'`.as("bot_default_permission"),
+      defaultNotificationLevel: sql`NULL`.as("default_notification_level"),
     }).from(sql`(SELECT 1)`)
       .where(notExists(dmChannelQuery(db, data.userId1, data.userId2)))
   ).returning();

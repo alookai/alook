@@ -92,7 +92,7 @@ export function ChannelHeaderSkeleton({
 export type ChannelNotifLevel = typeof USE_SERVER_DEFAULT | NotifLevel
 
 export function ChannelHeader({
-  channel, rightPanel, onToggle, notifLevel, onSetNotifLevel, inheritedNotifLevel, defaultNotifLabel,
+  channel, rightPanel, onToggle, notifLevel, onSetNotifLevel, inheritedNotifLevel, defaultNotifLabel, defaultNotifHint,
   kind = "text", server, mobileBack, mobileBackDisplay = "viewport", onBack, tools,
   onRename, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
   leadingIcon, badge, extraActions, allowFreeformRename, renameValue, renameTitle, noServerDefaultNotif,
@@ -111,6 +111,7 @@ export function ChannelHeader({
   onSetNotifLevel?: (l: ChannelNotifLevel) => void
   inheritedNotifLevel?: NotifLevel
   defaultNotifLabel?: string
+  defaultNotifHint?: string
   onRename?: (name: string) => void | Promise<void>
   onLeave?: () => void | Promise<void>
   showLeave?: boolean
@@ -242,6 +243,7 @@ export function ChannelHeader({
             includeServerDefault={!noServerDefaultNotif}
             inheritedLevel={inheritedNotifLevel}
             defaultLabel={defaultNotifLabel}
+            defaultHint={defaultNotifHint}
           />
           <ChannelOverflowMenu
             channel={channel}
@@ -441,12 +443,32 @@ function ServerCrumb({ id, name, icon, className = "" }: { id: string; name: str
 const MUTED_LEVEL: NotifLevel = NOTIF_LEVELS.find((l) => l.value === "nothing")!.display
 const MENTIONS_LEVEL: NotifLevel = NOTIF_LEVELS.find((l) => l.value === "mentions")!.display
 
-function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true, inheritedLevel, defaultLabel = "Use server default" }: {
+export function NotifBellGlyph({ state }: { state: "all" | "mentions" | "muted" }) {
+  if (state === "muted") return <BellOff className="size-4" aria-hidden="true" />
+  if (state === "mentions") {
+    return (
+      <span className="relative inline-flex items-center justify-center">
+        <Bell className="size-4" aria-hidden="true" />
+        <span
+          aria-hidden="true"
+          data-notif-indicator="mentions"
+          className="pointer-events-none absolute -right-1.5 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-background text-primary ring-1 ring-border/80"
+        >
+          <AtSign className="size-2.5" />
+        </span>
+      </span>
+    )
+  }
+  return <Bell className="size-4" aria-hidden="true" />
+}
+
+function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true, inheritedLevel, defaultLabel = "Use default", defaultHint }: {
   level: ChannelNotifLevel
   onSetLevel?: (l: ChannelNotifLevel) => void
   includeServerDefault?: boolean
   inheritedLevel?: NotifLevel
   defaultLabel?: string
+  defaultHint?: string
 }) {
   const hoverCapable = useHoverCapable()
   const effectiveLevel: NotifLevel = level === USE_SERVER_DEFAULT
@@ -461,7 +483,7 @@ function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true, 
       ? [{
           value: USE_SERVER_DEFAULT,
           label: defaultLabel,
-          hint: inheritedOption ? `Currently: ${inheritedOption.label}` : undefined,
+          hint: defaultHint ?? (inheritedOption ? `Currently: ${inheritedOption.label}` : undefined),
         }]
       : []),
     ...NOTIF_LEVELS.map((l) => ({ value: l.display, label: l.label, hint: l.hint })),
@@ -483,22 +505,7 @@ function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true, 
       aria-label="Channel notifications"
     />
   )
-  const triggerIcon = isMuted ? (
-    <BellOff className="size-4" />
-  ) : isMentionsOnly ? (
-    <span className="relative inline-flex items-center justify-center">
-      <Bell className="size-4" />
-      <span
-        aria-hidden="true"
-        data-notif-indicator="mentions"
-        className="pointer-events-none absolute -right-1.5 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-background text-primary ring-1 ring-border/80"
-      >
-        <AtSign className="size-2.5" />
-      </span>
-    </span>
-  ) : (
-    <Bell className="size-4" />
-  )
+  const triggerIcon = <NotifBellGlyph state={notifState} />
   return (
     <DropdownMenu>
       {hoverCapable ? (

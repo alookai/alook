@@ -28,7 +28,8 @@ describe("resolveChannelByNameForMember — native SQLite scope", () => {
         parent_message_id TEXT, last_message_at TEXT,
         created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
         posting_policy TEXT NOT NULL DEFAULT 'everyone',
-        bot_default_permission TEXT NOT NULL DEFAULT 'write'
+        bot_default_permission TEXT NOT NULL DEFAULT 'write',
+        default_notification_level TEXT
       );
       CREATE TABLE community_channel_member (
         id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, user_id TEXT NOT NULL,
@@ -103,6 +104,7 @@ describe("resolveChannelByNameForMember — native SQLite scope", () => {
       createdAt: "2026-01-01T00:00:00.000Z",
       postingPolicy: "everyone",
       botDefaultPermission: "write",
+      defaultNotificationLevel: null,
     }]);
   });
 });

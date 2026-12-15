@@ -133,6 +133,7 @@ export function mapAttentionWorkThreadRows(rows: readonly RawAttentionWorkThread
       archived: row.archived,
       postingPolicy: row.postingPolicy,
       botDefaultPermission: row.botDefaultPermission,
+      defaultNotificationLevel: row.defaultNotificationLevel,
       parentMessageId: row.parentMessageId,
       lastMessageAt: row.lastMessageAt,
       createdAt: row.createdAt,

@@ -37,7 +37,6 @@ import {
   type ChannelPermission,
   type ChannelPermissionOverrideRelation,
 } from "../../../lib/community-capabilities"
-import { formatHandle } from "../../../lib/discriminator";
 import { user } from "../../schema";
 import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
@@ -59,6 +58,7 @@ export const CHANNEL_COLUMNS = {
   archived: communityChannel.archived,
   postingPolicy: communityChannel.postingPolicy,
   botDefaultPermission: communityChannel.botDefaultPermission,
+  defaultNotificationLevel: communityChannel.defaultNotificationLevel,
   parentMessageId: communityChannel.parentMessageId,
   lastMessageAt: communityChannel.lastMessageAt,
   createdAt: communityChannel.createdAt,
@@ -394,8 +394,7 @@ export async function createChannel(
     name: string;
     type?: string;
     topic?: string;
-    postingPolicy?: string;
-    botDefaultPermission?: string;
+    postingPolicy?: string; botDefaultPermission?: string; defaultNotificationLevel?: string | null;
     parentChannelId?: string | null;
     creatorId?: string | null;
     parentMessageId?: string | null;
@@ -414,6 +413,7 @@ export async function createChannel(
       topic: data.topic ?? "",
       ...(data.postingPolicy ? { postingPolicy: data.postingPolicy } : {}),
       ...(data.botDefaultPermission ? { botDefaultPermission: data.botDefaultPermission } : {}),
+      ...(data.defaultNotificationLevel !== undefined ? { defaultNotificationLevel: data.defaultNotificationLevel } : {}),
       parentChannelId: data.parentChannelId ?? null,
       creatorId: data.creatorId ?? null,
       parentMessageId: data.parentMessageId ?? null,
@@ -543,7 +543,7 @@ export async function getMessageSurfaceAccessContext(
     id: parentChannel.id, serverId: parentChannel.serverId, categoryId: parentChannel.categoryId, name: parentChannel.name,
     type: parentChannel.type, topic: parentChannel.topic, position: parentChannel.position, parentChannelId: parentChannel.parentChannelId,
     creatorId: parentChannel.creatorId, messageCount: parentChannel.messageCount, archived: parentChannel.archived,
-    postingPolicy: parentChannel.postingPolicy, botDefaultPermission: parentChannel.botDefaultPermission,
+    postingPolicy: parentChannel.postingPolicy, botDefaultPermission: parentChannel.botDefaultPermission, defaultNotificationLevel: parentChannel.defaultNotificationLevel,
     parentMessageId: parentChannel.parentMessageId, lastMessageAt: parentChannel.lastMessageAt, createdAt: parentChannel.createdAt,
   } as const;
 
@@ -732,8 +732,7 @@ export async function updateChannel(
     topic?: string;
     categoryId?: string | null;
     archived?: number;
-    postingPolicy?: string;
-    botDefaultPermission?: string;
+    postingPolicy?: string; botDefaultPermission?: string; defaultNotificationLevel?: string | null;
     lastMessageAt?: string;
     messageCount?: number;
   }
@@ -763,39 +762,7 @@ export async function listServerChannels(db: Database, serverId: string) {
   return rows;
 }
 
-export async function listServerChannelDirectoryForAdmin(db: Database, serverId: string, userId: string) {
-  const rows = await db
-    .select({
-      id: communityChannel.id,
-      name: communityChannel.name,
-      type: communityChannel.type,
-      category: { id: communityCategory.id, name: communityCategory.name, private: communityCategory.private },
-      creator: { name: user.name, discriminator: user.discriminator },
-      createdAt: communityChannel.createdAt,
-    })
-    .from(communityChannel)
-    .innerJoin(communityServerMember, and(
-      eq(communityServerMember.serverId, communityChannel.serverId),
-      eq(communityServerMember.userId, userId),
-      inArray(communityServerMember.role, [ROLES.OWNER, ROLES.ADMIN]),
-    ))
-    .leftJoin(communityCategory, and(
-      eq(communityCategory.id, communityChannel.categoryId),
-      eq(communityCategory.serverId, serverId),
-    ))
-    .leftJoin(user, and(eq(user.id, communityChannel.creatorId), isNull(user.deletedAt)))
-    .where(and(
-      eq(communityChannel.serverId, serverId),
-      isNull(communityChannel.parentChannelId),
-      inArray(communityChannel.type, ["text", "forum"]),
-    ))
-    .orderBy(asc(communityCategory.position), asc(communityCategory.id), asc(communityChannel.position), asc(communityChannel.id));
-  return rows.map(({ creator, category, ...row }) => ({
-    ...row,
-    category: category ? { ...category, private: !!category.private } : null,
-    creator: creator ? { name: creator.name, handle: formatHandle(creator.name, creator.discriminator) } : null,
-  }));
-}
+export { listServerChannelDirectoryForAdmin } from "./channel-admin-directory";
 
 /**
  * `resolveTargetForMember`'s channel-name resolver: matches by NAME only,

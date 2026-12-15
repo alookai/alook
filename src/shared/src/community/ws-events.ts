@@ -166,7 +166,7 @@ const communityChannelCreateSchema = z.strictObject({
 
 const communityChannelUpdateSchema = z.strictObject({
   type: z.literal("community:channel.update"), serverId: nullableString, channelId: string,
-  changes: CommunityChannelResourceSchema.pick({ name: true, topic: true, categoryId: true, creatorId: true, type: true, postingPolicy: true, botDefaultPermission: true }).partial().extend({ type: channelTypeSchema.optional() }),
+  changes: CommunityChannelResourceSchema.pick({ name: true, topic: true, categoryId: true, creatorId: true, type: true, postingPolicy: true, botDefaultPermission: true, defaultNotificationLevel: true }).partial().extend({ type: channelTypeSchema.optional() }),
 })
 
 const communityChannelDeleteSchema = z.strictObject({

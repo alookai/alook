@@ -1,15 +1,22 @@
 import { createElement } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen, setupUser, within } from "@/test/react-dom-harness"
+import { render, screen, setupUser, waitFor, within } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
-import { ServerSettingsChannels } from "./server-settings-channels"
+import { CHANNEL_DEFAULT_NOTIFICATION_INHERIT } from "@/lib/community/channels/default-notification-options"
+import { ServerSettingsChannels, ServerSettingsChannelsView } from "./server-settings-channels"
 
 const query = vi.hoisted(() => ({ channels: undefined as unknown, isError: false, isFetching: false, forbidden: false, refetch: vi.fn() }))
+const renameMutateAsync = vi.hoisted(() => vi.fn())
+const toastApiErrorMock = vi.hoisted(() => vi.fn())
 vi.mock("@/hooks/community/use-server-admin-channels", () => ({ useServerAdminChannels: () => query }))
+vi.mock("@/hooks/community/mutations", () => ({ useRenameChannel: () => ({ mutateAsync: renameMutateAsync, isPending: false }) }))
+vi.mock("@/lib/api/client", () => ({ toastApiError: toastApiErrorMock }))
 
 beforeEach(() => {
   Object.assign(query, { channels: undefined, isError: false, isFetching: false, forbidden: false })
   query.refetch.mockReset()
+  renameMutateAsync.mockReset().mockResolvedValue({ id: "public", name: "general", defaultNotificationLevel: null })
+  toastApiErrorMock.mockReset()
 })
 
 describe("read-only channel metadata", () => {
@@ -109,5 +116,91 @@ describe("read-only channel metadata", () => {
     } finally {
       toLocaleSpy.mockRestore()
     }
+  })
+
+  it("renders ChannelSidebar-parity groups/rows with compact bell popup and PATCHes defaultNotificationLevel", async () => {
+    const baseChannel = { id: "ch-announcements", name: "announcements", type: "text" as const, category: { id: "cat-public", name: "Workspace", private: false }, creator: { name: "Gus", handle: "gus#1813" }, createdAt: "2026-10-01T00:00:00.000Z" }
+    query.channels = [{ ...baseChannel, defaultNotificationLevel: null }]
+    const user = setupUser()
+    const rendered = render(createElement(ServerSettingsChannels, { serverId: "server-1", serverDefaultNotificationLevel: "mentions" }))
+
+    expect(screen.getByTestId(tid.settingsChannelsServerDefault)).toHaveTextContent("Server default:Only @mentions")
+    expect(screen.getByRole("button", { name: "Group: Workspace" })).toHaveAttribute("data-slot", "channel-category-header")
+    expect(screen.getByTestId(tid.settingsChannel("ch-announcements")).querySelector('[data-slot="settings-channel-row"]')).not.toBeNull()
+
+    const bellTrigger = screen.getByTestId(tid.settingsChannelNotifSelect("ch-announcements"))
+    expect(bellTrigger).toHaveAttribute("data-notif-level", "inherit")
+
+    for (const [value, expectedLevel] of [
+      ["all", "all"],
+      ["mentions", "mentions"],
+      ["nothing", "nothing"],
+      [CHANNEL_DEFAULT_NOTIFICATION_INHERIT, null],
+    ] as const) {
+      await waitFor(() => expect(bellTrigger).not.toBeDisabled())
+      await user.click(bellTrigger)
+      const option = await screen.findByTestId(tid.settingsChannelNotifOption("ch-announcements", value))
+      await waitFor(() => expect(getComputedStyle(option).pointerEvents).not.toBe("none"))
+      if (value === "all") {
+        expect(screen.getByTestId(tid.settingsChannelNotifOption("ch-announcements", CHANNEL_DEFAULT_NOTIFICATION_INHERIT)))
+          .toHaveTextContent("Inherits Only @mentions")
+      }
+      await user.click(option)
+      await waitFor(() => expect(renameMutateAsync).toHaveBeenLastCalledWith({
+        serverId: "server-1",
+        channelId: "ch-announcements",
+        defaultNotificationLevel: expectedLevel,
+      }))
+      query.channels = [{ ...baseChannel, defaultNotificationLevel: expectedLevel }]
+      rendered.rerender(createElement(ServerSettingsChannels, { serverId: "server-1", serverDefaultNotificationLevel: "mentions" }))
+      expect(bellTrigger).toHaveAttribute("data-notif-level", expectedLevel ?? "inherit")
+      if (expectedLevel === "mentions") expect(bellTrigger.querySelector('[data-notif-indicator="mentions"]')).not.toBeNull()
+    }
+  })
+
+  it("rolls back optimistic bell state and surfaces toastApiError on failed PATCH", async () => {
+    let rejectPatch!: (error: Error) => void
+    renameMutateAsync.mockReturnValueOnce(new Promise((_, reject) => { rejectPatch = reject }))
+    query.channels = [{ id: "ch-general", name: "general", type: "text", category: { id: "cat-public", name: "Workspace", private: false }, creator: null, createdAt: "2026-10-01T00:00:00.000Z", defaultNotificationLevel: null }]
+    const user = setupUser()
+    render(createElement(ServerSettingsChannels, { serverId: "server-1", serverDefaultNotificationLevel: "mentions" }))
+    const trigger = screen.getByTestId(tid.settingsChannelNotifSelect("ch-general"))
+    await user.click(trigger)
+    await user.click(await screen.findByTestId(tid.settingsChannelNotifOption("ch-general", "all")))
+    expect(trigger).toHaveAttribute("data-notif-level", "all")
+    expect(trigger).toBeDisabled()
+
+    const failure = new Error("forbidden")
+    rejectPatch(failure)
+    await waitFor(() => {
+      expect(trigger).toHaveAttribute("data-notif-level", "inherit")
+      expect(trigger).not.toBeDisabled()
+      expect(toastApiErrorMock).toHaveBeenCalledWith(failure, "Failed to update channel notifications")
+    })
+  })
+
+  it("renders AdminChannel defaultNotificationLevel and disables the bell for unjoined private channels without invoking onSetChannelDefaultNotificationLevel", async () => {
+    const onSet = vi.fn()
+    const user = setupUser()
+    render(
+      createElement(ServerSettingsChannelsView, {
+        channels: [
+          { id: "ch-public", name: "announcements", type: "text", category: { id: "cat-public", name: "Workspace", private: false }, creator: null, createdAt: "2026-10-01T00:00:00.000Z", defaultNotificationLevel: "all", hasChannelAccess: true },
+          { id: "ch-unjoined-private", name: "secret-ops", type: "text", category: { id: "cat-private", name: "Private Core", private: true }, creator: null, createdAt: "2026-10-01T00:00:00.000Z", defaultNotificationLevel: "nothing", hasChannelAccess: false },
+        ],
+        serverDefaultNotificationLevel: "mentions",
+        onSetChannelDefaultNotificationLevel: onSet,
+      }),
+    )
+    const publicBell = screen.getByTestId(tid.settingsChannelNotifSelect("ch-public"))
+    expect(publicBell).toHaveAttribute("data-notif-level", "all")
+    expect(publicBell).not.toBeDisabled()
+
+    const unjoinedBell = screen.getByTestId(tid.settingsChannelNotifSelect("ch-unjoined-private"))
+    expect(unjoinedBell).toHaveAttribute("data-notif-level", "nothing")
+    expect(unjoinedBell).toBeDisabled()
+    await user.click(unjoinedBell)
+    expect(screen.queryByTestId(tid.settingsChannelNotifOption("ch-unjoined-private", "all"))).not.toBeInTheDocument()
+    expect(onSet).not.toHaveBeenCalled()
   })
 })

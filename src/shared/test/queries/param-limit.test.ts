@@ -286,7 +286,7 @@ describe("listUnreadMessagesForAgent bound parameters", () => {
   it("90 allowed channels stay constant-bind via json_each without chunking", async () => {
     const channelIds = Array.from({ length: 90 }, (_, index) => `channel_${index}`);
     const metaRows = channelIds.map((id) => [id, "text", "srv_1", null]);
-    const { db, statements } = makeD1Capture([[], [], metaRows, []]);
+    const { db, statements } = makeD1Capture([[], [], [], metaRows, []]);
 
     await expect(
       agentInboxQueries.listUnreadMessagesForAgent(db as never, "user_1", {
@@ -307,7 +307,7 @@ describe("getLatestUnreadMessageForAgent bound parameters", () => {
   it("87 allowed channels stay constant-bind via json_each", async () => {
     const channelIds = Array.from({ length: 87 }, (_, index) => `channel_${index}`);
     const metaRows = channelIds.map((id) => [id, "text", "srv_1", null]);
-    const { db, statements } = makeD1Capture([[], [], metaRows, []]);
+    const { db, statements } = makeD1Capture([[], [], [], metaRows, []]);
 
     await expect(
       agentInboxQueries.getLatestUnreadMessageForAgent(db as never, "user_1", {
@@ -326,6 +326,7 @@ describe("getLatestUnreadMessageForAgent bound parameters", () => {
     const channelIds = Array.from({ length: 88 }, (_, index) => `channel_${index}`);
     const metaRows = channelIds.map((id) => [id, "text", "srv_1", null]);
     const { db, statements } = makeD1Capture([
+      [],
       [],
       [],
       metaRows,

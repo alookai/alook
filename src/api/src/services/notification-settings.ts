@@ -1,4 +1,4 @@
-import { parseNameAndTag, type NotificationSettingResult } from "@alook/shared"
+import { isChannelDefaultNotificationLevel, parseNameAndTag, type NotificationSettingResult } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { requireMessageSurfaceAccess } from "./permissions"
 import { resolveTargetErrorResponse, resolveTargetForMember } from "./resolve-ref"
@@ -101,7 +101,12 @@ export async function buildChannelNotificationSettingResult(
   db: Database,
   userId: string,
   target: string,
-  channel: { id: string; serverId: string | null; parentChannelId: string | null },
+  channel: {
+    id: string
+    serverId: string | null
+    parentChannelId: string | null
+    defaultNotificationLevel?: string | null
+  },
 ): Promise<NotificationSettingResult> {
   const lookup = await queries.communityNotificationEligibility.loadUserNotificationSettingLookup(
     db,
@@ -113,6 +118,13 @@ export async function buildChannelNotificationSettingResult(
     lookup,
     channel,
   )
+  const channelDefault =
+    (isChannelDefaultNotificationLevel(channel.defaultNotificationLevel)
+      ? channel.defaultNotificationLevel
+      : lookup.channelDefaultByChannelId?.get(channel.id))
+    ?? (channel.parentChannelId
+      ? lookup.channelDefaultByChannelId?.get(channel.parentChannelId)
+      : undefined)
   const rawDefault = channel.serverId
     ? lookup.serverDefaultByServerId?.get(channel.serverId)
     : undefined
@@ -126,6 +138,7 @@ export async function buildChannelNotificationSettingResult(
     scope: "channel",
     override,
     effective,
+    ...(channelDefault ? { channelDefault } : {}),
     ...(serverDefault ? { serverDefault } : {}),
   }
 }

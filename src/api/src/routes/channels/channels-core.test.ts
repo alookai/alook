@@ -31,6 +31,7 @@ const mockClaimIdempotencyKey = vi.fn()
 const mockCompleteIdempotencyKey = vi.fn()
 const mockCountServerChannels = vi.fn()
 const mockCheckRateLimit = vi.fn()
+const mockAdvanceChannelDefaultNotif = vi.fn()
 
 vi.mock("../../services/db", () => ({
   getDb: vi.fn(() => ({ kind: "read-db", select: vi.fn() })),
@@ -129,6 +130,11 @@ vi.mock("@alook/shared/db", async () => {
         ...actual.queries.communityThread,
         listParticipantsForChannels: (...args: unknown[]) =>
           mockListParticipantsForChannels(...args),
+      },
+      communityNotificationSetting: {
+        ...actual.queries.communityNotificationSetting,
+        advanceReadStateRevisionsForChannelDefaultNotificationChange: (...args: unknown[]) =>
+          mockAdvanceChannelDefaultNotif(...args),
       },
       reliability: {
         ...actual.queries.reliability,
@@ -239,6 +245,7 @@ describe("community/channels core & presence routes", () => {
     mockCompleteIdempotencyKey.mockResolvedValue(undefined)
     mockCountServerChannels.mockResolvedValue(1)
     mockIsChannelPrivate.mockResolvedValue(false)
+    mockAdvanceChannelDefaultNotif.mockResolvedValue([])
   })
 
   it("rejects bot on POST /api/community/channels with 403 before JSON parsing", async () => {
@@ -907,5 +914,285 @@ describe("community/channels core & presence routes", () => {
     )
     expect(topLevelHumanRes.status).toBe(200)
     expect(mockUpdateChannel).toHaveBeenCalledWith(expect.anything(), "ch_text", { name: "Release-Notes" })
+  })
+
+  it("PATCH /api/community/channels/:id validates, persists, advances read-state revisions, and broadcasts defaultNotificationLevel", async () => {
+    const wsFetch = vi.fn(async () => Response.json({ ok: true, sent: 1 }))
+    const topLevelCtx = (
+      role: "admin" | "member" = "admin",
+      defaultNotificationLevel: string | null = null,
+      opts?: { isPrivate?: boolean; creatorId?: string | null; isCreator?: boolean; isChannelMember?: boolean },
+    ) => ({
+      channel: {
+        id: "ch_text",
+        serverId: "srv_1",
+        name: "general",
+        type: "text",
+        parentChannelId: null,
+        archived: 0,
+        postingPolicy: "everyone",
+        botDefaultPermission: "write",
+        defaultNotificationLevel,
+        creatorId: opts?.creatorId ?? null,
+      },
+      anchor: { id: "ch_text", serverId: "srv_1", name: "general", type: "text", parentChannelId: null, archived: 0 },
+      role,
+      isCreator: opts?.isCreator ?? false,
+      isPrivate: opts?.isPrivate ?? false,
+      isChannelMember: opts?.isChannelMember ?? false,
+      permission: "write",
+    })
+
+    // 1. Admin sets defaultNotificationLevel -> 200, updates channel, advances revisions, broadcasts READ_STATE_ADVANCED + CHANNEL_UPDATE
+    mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", null))
+    mockUpdateChannel.mockResolvedValueOnce({
+      id: "ch_text",
+      serverId: "srv_1",
+      name: "general",
+      type: "text",
+      defaultNotificationLevel: "mentions",
+    })
+    mockAdvanceChannelDefaultNotif.mockResolvedValueOnce([{ userId: "human_2", revision: 9 }])
+    mockListMemberUserIds.mockResolvedValueOnce(["human_1", "human_2"])
+
+    const setRes = await app.request(
+      "https://alook.ai/api/community/channels/ch_text",
+      {
+        method: "PATCH",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ defaultNotificationLevel: "mentions" }),
+      },
+      makeEnv(wsFetch),
+    )
+    expect(setRes.status).toBe(200)
+    expect(mockUpdateChannel).toHaveBeenCalledWith(expect.anything(), "ch_text", {
+      defaultNotificationLevel: "mentions",
+    })
+    expect(mockAdvanceChannelDefaultNotif).toHaveBeenCalledWith(expect.anything(), "srv_1", "ch_text", {
+      isPrivate: false,
+      creatorId: null,
+    })
+    expect(wsFetch).toHaveBeenCalled()
+
+    // 1b. Private channel passes isPrivate + creatorId so read-state advance stays scoped to private audience
+    mockAdvanceChannelDefaultNotif.mockClear()
+    mockResolveChannelAccessContext.mockResolvedValueOnce(
+      topLevelCtx("admin", null, { isPrivate: true, creatorId: "creator_1", isChannelMember: true }),
+    )
+    mockUpdateChannel.mockResolvedValueOnce({
+      id: "ch_text",
+      serverId: "srv_1",
+      name: "general",
+      type: "text",
+      defaultNotificationLevel: "nothing",
+    })
+    mockAdvanceChannelDefaultNotif.mockResolvedValueOnce([{ userId: "creator_1", revision: 10 }])
+    const privRes = await app.request(
+      "https://alook.ai/api/community/channels/ch_text",
+      {
+        method: "PATCH",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ defaultNotificationLevel: "nothing" }),
+      },
+      makeEnv(wsFetch),
+    )
+    expect(privRes.status).toBe(200)
+    expect(mockAdvanceChannelDefaultNotif).toHaveBeenCalledWith(expect.anything(), "srv_1", "ch_text", {
+      isPrivate: true,
+      creatorId: "creator_1",
+    })
+
+    // 2. Admin clears back to null (inherit server default) -> 200
+    mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", "mentions"))
+    mockUpdateChannel.mockResolvedValueOnce({
+      id: "ch_text",
+      serverId: "srv_1",
+      name: "general",
+      type: "text",
+      defaultNotificationLevel: null,
+    })
+    mockAdvanceChannelDefaultNotif.mockResolvedValueOnce([])
+    mockListMemberUserIds.mockResolvedValueOnce(["human_1"])
+
+    const clearRes = await app.request(
+      "https://alook.ai/api/community/channels/ch_text",
+      {
+        method: "PATCH",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ defaultNotificationLevel: null }),
+      },
+      makeEnv(wsFetch),
+    )
+    expect(clearRes.status).toBe(200)
+    expect(mockUpdateChannel).toHaveBeenLastCalledWith(expect.anything(), "ch_text", {
+      defaultNotificationLevel: null,
+    })
+
+    // 3. No-op update (null -> null) does NOT advance read-state revisions
+    mockAdvanceChannelDefaultNotif.mockClear()
+    mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", null))
+    mockUpdateChannel.mockResolvedValueOnce({
+      id: "ch_text",
+      serverId: "srv_1",
+      name: "general",
+      type: "text",
+      defaultNotificationLevel: null,
+    })
+    mockListMemberUserIds.mockResolvedValueOnce(["human_1"])
+    const noopRes = await app.request(
+      "https://alook.ai/api/community/channels/ch_text",
+      {
+        method: "PATCH",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ defaultNotificationLevel: null }),
+      },
+      makeEnv(wsFetch),
+    )
+    expect(noopRes.status).toBe(200)
+    expect(mockAdvanceChannelDefaultNotif).not.toHaveBeenCalled()
+
+    // 4. Non-admin member -> 403
+    mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("member", null))
+    const forbiddenRes = await app.request(
+      "https://alook.ai/api/community/channels/ch_text",
+      {
+        method: "PATCH",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ defaultNotificationLevel: "nothing" }),
+      },
+      makeEnv(wsFetch),
+    )
+    expect(forbiddenRes.status).toBe(403)
+
+    // 5. Invalid level -> 400
+    mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", null))
+    const badValueRes = await app.request(
+      "https://alook.ai/api/community/channels/ch_text",
+      {
+        method: "PATCH",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ defaultNotificationLevel: "default" }),
+      },
+      makeEnv(wsFetch),
+    )
+    expect(badValueRes.status).toBe(400)
+
+    // 6. Thread / group_dm / dm / work_thread -> 400
+    for (const unsupported of [
+      { id: "thr_1", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 0 },
+      { id: "grp_1", serverId: null, name: "Group", type: "group_dm", parentChannelId: null, archived: 0 },
+      { id: "dm_1", serverId: null, name: null, type: "dm", parentChannelId: null, archived: 0 },
+      { id: "wt_1", serverId: null, name: "Work", type: "work_thread", parentChannelId: null, archived: 0 },
+    ]) {
+      mockResolveChannelAccessContext.mockResolvedValueOnce({
+        channel: unsupported,
+        anchor: unsupported,
+        role: "admin",
+        isCreator: true,
+        isPrivate: false,
+        isChannelMember: true,
+        permission: "write",
+      })
+      const unsupportedRes = await app.request(
+        `https://alook.ai/api/community/channels/${unsupported.id}`,
+        {
+          method: "PATCH",
+          headers: humanHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ defaultNotificationLevel: "mentions" }),
+        },
+        makeEnv(wsFetch),
+      )
+      expect(unsupportedRes.status).toBe(400)
+    }
+  })
+
+  it("POST /api/community/channels accepts optional defaultNotificationLevel for admins and rejects invalid/non-admin values", async () => {
+    mockGetServer.mockResolvedValue({
+      id: "srv_1",
+      name: "Lab",
+      ownerId: "human_1",
+      policy: {},
+    })
+
+    // Admin creating with defaultNotificationLevel: "mentions" -> 201
+    mockGetMember.mockResolvedValueOnce({ userId: "human_1", role: "admin", serverId: "srv_1" })
+    mockCreateChannel.mockResolvedValueOnce({
+      id: "ch_alerts",
+      serverId: "srv_1",
+      name: "alerts",
+      type: "text",
+      topic: "",
+      position: 1,
+      categoryId: null,
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: "human_1",
+      archived: false,
+      lastMessageAt: null,
+      messageCount: 0,
+      botDefaultPermission: "write",
+      postingPolicy: "everyone",
+      defaultNotificationLevel: "mentions",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    })
+    mockListMemberUserIds.mockResolvedValueOnce(["human_1"])
+
+    const okRes = await app.request(
+      "https://alook.ai/api/community/channels",
+      {
+        method: "POST",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          type: "text",
+          serverId: "srv_1",
+          name: "alerts",
+          defaultNotificationLevel: "mentions",
+        }),
+      },
+      makeEnv(),
+    )
+    expect(okRes.status).toBe(201)
+    expect(mockCreateChannel).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ defaultNotificationLevel: "mentions" }),
+    )
+    const okBody = (await okRes.json()) as { channel: { defaultNotificationLevel?: string | null } }
+    expect(okBody.channel.defaultNotificationLevel).toBe("mentions")
+
+    // Non-admin member setting non-null defaultNotificationLevel -> 403
+    mockGetMember.mockResolvedValueOnce({ userId: "human_1", role: "member", serverId: "srv_1" })
+    const memberRes = await app.request(
+      "https://alook.ai/api/community/channels",
+      {
+        method: "POST",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          type: "text",
+          serverId: "srv_1",
+          name: "alerts-2",
+          defaultNotificationLevel: "nothing",
+        }),
+      },
+      makeEnv(),
+    )
+    expect(memberRes.status).toBe(403)
+
+    // Invalid defaultNotificationLevel -> 400
+    mockGetMember.mockResolvedValueOnce({ userId: "human_1", role: "admin", serverId: "srv_1" })
+    const invalidRes = await app.request(
+      "https://alook.ai/api/community/channels",
+      {
+        method: "POST",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          type: "text",
+          serverId: "srv_1",
+          name: "alerts-3",
+          defaultNotificationLevel: "bogus",
+        }),
+      },
+      makeEnv(),
+    )
+    expect(invalidRes.status).toBe(400)
   })
 })

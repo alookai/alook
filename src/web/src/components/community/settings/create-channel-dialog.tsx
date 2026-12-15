@@ -3,7 +3,7 @@
 import { useId } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { Bot, ChevronRight, CircleHelp, Lock } from "@/components/icons/lucide"
+import { Bell, Bot, ChevronRight, CircleHelp, Lock } from "@/components/icons/lucide"
 import { EntityIcon } from "../entity-icon"
 import { CreateDialogShell } from "./create-dialog-shell"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -13,8 +13,9 @@ import { tid } from "@/lib/community/testids"
 import { onEnterSubmit } from "@/lib/ime"
 import { SlugHint } from "./slug-hint"
 import { previewSlug } from "@/lib/community/channels/slug-preview"
-import type { ChannelBotDefaultPermission, ChannelPostingPolicy, ChannelType } from "@alook/shared"
+import type { ChannelBotDefaultPermission, ChannelDefaultNotificationLevel, ChannelPostingPolicy, ChannelType, ServerDefaultNotificationLevel } from "@alook/shared"
 import { CHANNEL_BOT_PERMISSION_OPTIONS } from "@/lib/community/channels/bot-permission-options"
+import { CHANNEL_DEFAULT_NOTIFICATION_INHERIT, fromChannelDefaultNotificationSelectValue, getChannelDefaultNotificationOptions } from "@/lib/community/channels/default-notification-options"
 import { Input } from "@/components/ui/input"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -27,8 +28,10 @@ import { Switch } from "@/components/ui/switch"
 export function CreateChannelDialog({
   category,
   initial,
+  serverDefaultNotificationLevel = "all",
   canEditPostingPolicy = false,
   canEditBotDefaultPermission = canEditPostingPolicy,
+  canEditDefaultNotificationLevel = canEditPostingPolicy,
   onClose,
   onCreate,
 }: {
@@ -38,15 +41,19 @@ export function CreateChannelDialog({
     type: ChannelType
     postingPolicy?: ChannelPostingPolicy
     botDefaultPermission?: ChannelBotDefaultPermission
+    defaultNotificationLevel?: ChannelDefaultNotificationLevel | null
   }
+  serverDefaultNotificationLevel?: ServerDefaultNotificationLevel
   canEditPostingPolicy?: boolean
   canEditBotDefaultPermission?: boolean
+  canEditDefaultNotificationLevel?: boolean
   onClose: () => void
   onCreate: (channel: {
     name: string
     type: ChannelType
     postingPolicy?: ChannelPostingPolicy
     botDefaultPermission?: ChannelBotDefaultPermission
+    defaultNotificationLevel?: ChannelDefaultNotificationLevel | null
   }) => void
 }) {
   const editing = !!initial
@@ -54,22 +61,26 @@ export function CreateChannelDialog({
   const initialName = initial?.name ?? ""
   const initialPostingPolicy: ChannelPostingPolicy = initial?.postingPolicy ?? "everyone"
   const initialBotDefaultPermission: ChannelBotDefaultPermission = initial?.botDefaultPermission ?? "write"
+  const initialDefaultNotif: ChannelDefaultNotificationLevel | null = initial?.defaultNotificationLevel ?? null
   const [type, setType] = useAtom(useCreateAtom<ChannelType>(initialType))
   const [name, setName] = useAtom(useCreateAtom(initialName))
   const [postingPolicy, setPostingPolicy] = useAtom(useCreateAtom<ChannelPostingPolicy>(initialPostingPolicy))
   const [botDefaultPermission, setBotDefaultPermission] = useAtom(useCreateAtom<ChannelBotDefaultPermission>(initialBotDefaultPermission))
+  const [defaultNotificationLevel, setDefaultNotificationLevel] = useAtom(useCreateAtom<ChannelDefaultNotificationLevel | null>(initialDefaultNotif))
   const [advancedOpen, setAdvancedOpen] = useAtom(useCreateAtom(false))
   const advancedPanelId = useId()
-  const hasAdvancedOptions = canEditPostingPolicy || canEditBotDefaultPermission
+  const hasAdvancedOptions = canEditPostingPolicy || canEditBotDefaultPermission || canEditDefaultNotificationLevel
   const trimmedName = name.trim()
   const dirty = editing
     ? trimmedName !== initialName.trim()
       || (canEditPostingPolicy && postingPolicy !== initialPostingPolicy)
       || (canEditBotDefaultPermission && botDefaultPermission !== initialBotDefaultPermission)
+      || (canEditDefaultNotificationLevel && defaultNotificationLevel !== initialDefaultNotif)
     : name !== initialName
       || type !== initialType
       || (canEditPostingPolicy && postingPolicy !== initialPostingPolicy)
       || (canEditBotDefaultPermission && botDefaultPermission !== initialBotDefaultPermission)
+      || (canEditDefaultNotificationLevel && defaultNotificationLevel !== initialDefaultNotif)
 
   const options: { value: ChannelType; label: string; desc: string }[] = [
     { value: "text", label: "Text", desc: "Send messages, images, emoji, and opinions" },
@@ -77,12 +88,18 @@ export function CreateChannelDialog({
   ]
   const selectedBotPermissionOption =
     CHANNEL_BOT_PERMISSION_OPTIONS.find((o) => o.value === botDefaultPermission) ?? CHANNEL_BOT_PERMISSION_OPTIONS[0]!
+  const defaultNotifOptions = getChannelDefaultNotificationOptions(serverDefaultNotificationLevel)
+  const defaultNotifValue = defaultNotificationLevel ?? CHANNEL_DEFAULT_NOTIFICATION_INHERIT
+  const selectedDefaultNotifOption = defaultNotifOptions.find((o) => o.value === defaultNotifValue) ?? defaultNotifOptions[0]!
   const showBotPermissionTightenHelp =
     editing && initialBotDefaultPermission === "write" && botDefaultPermission !== "write"
   const advancedSummary = [
     canEditPostingPolicy && postingPolicy === "admins_only" ? "Read-only" : null,
     canEditBotDefaultPermission && botDefaultPermission !== "write"
       ? `Bots: ${selectedBotPermissionOption.label}`
+      : null,
+    canEditDefaultNotificationLevel && defaultNotificationLevel !== null
+      ? `Notifications: ${selectedDefaultNotifOption.shortLabel}`
       : null,
   ].filter(Boolean).join(" · ")
 
@@ -94,6 +111,9 @@ export function CreateChannelDialog({
       type,
       ...(canEditPostingPolicy ? { postingPolicy } : {}),
       ...(canEditBotDefaultPermission ? { botDefaultPermission } : {}),
+      ...(canEditDefaultNotificationLevel && defaultNotificationLevel !== initialDefaultNotif
+        ? { defaultNotificationLevel }
+        : {}),
     })
     onClose()
   }
@@ -187,6 +207,27 @@ export function CreateChannelDialog({
                 <p className="text-xs leading-snug text-muted-foreground">
                   {selectedBotPermissionOption.desc}
                 </p>
+              </div>
+            </div>
+          )}
+          {canEditDefaultNotificationLevel && (
+            <div className={cn("flex items-center gap-2.5", (editing || canEditPostingPolicy || canEditBotDefaultPermission) && "border-t border-border/60 pt-3")}>
+              <Bell className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div id="channel-default-notif-label" className="whitespace-nowrap text-sm font-medium text-foreground">Default notifications</div>
+                  <Select items={defaultNotifOptions} value={defaultNotifValue} onValueChange={(v) => { if (v) setDefaultNotificationLevel(fromChannelDefaultNotificationSelectValue(v)) }}>
+                    <SelectTrigger aria-labelledby="channel-default-notif-label" data-testid={tid.channelDefaultNotifSelect} size="sm" className="ml-auto shrink-0 bg-background">
+                      <SelectValue>{selectedDefaultNotifOption.label}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="end" alignItemWithTrigger={false}>
+                      {defaultNotifOptions.map((o) => (
+                        <SelectItem key={o.value} value={o.value} data-testid={tid.channelDefaultNotifOption(o.value)}>{o.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <p className="text-xs leading-snug text-muted-foreground">{selectedDefaultNotifOption.desc}</p>
               </div>
             </div>
           )}

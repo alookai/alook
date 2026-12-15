@@ -21,7 +21,8 @@ import { useReadOnlyChannelPosters } from "@/hooks/community/use-channel-posters
 import { ServerMemberProvider } from "@/hooks/community/server-member-context"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import { canManageServer, USE_SERVER_DEFAULT, type ChannelBotDefaultPermission, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
+import { canManageServer, USE_SERVER_DEFAULT, type ChannelBotDefaultPermission, type ChannelPostingPolicy } from "@alook/shared"
+import { resolveChannelInheritedNotification } from "@/lib/community/channels/default-notification-options"
 import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-community-route"
 import { resolveChannelDisplayName } from "@/lib/community/channels/channel-display-name"
 import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
@@ -638,11 +639,8 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
   }, [currentServer])
   const notifs = useNotificationSettings(false)
   const channelNotif = notifs.channel
-  const serverDefaultNotif = notifs.server?.[serverId] as NotifLevel | undefined
-  const threadInheritedNotif = (
-    (currentChannelMeta?.parentChannelId ? channelNotif[currentChannelMeta.parentChannelId] : undefined)
-    ?? serverDefaultNotif
-  ) as NotifLevel | undefined
+  const channelInheritedNotif = resolveChannelInheritedNotification({ userServerLevel: notifs.server?.[serverId], channelDefaultLevel: channelInServer?.defaultNotificationLevel ?? titleIdentity?.defaultNotificationLevel ?? null, serverDefaultLevel: currentServer?.defaultNotificationLevel ?? null })
+  const threadInheritedNotif = resolveChannelInheritedNotification({ userParentLevel: currentChannelMeta?.parentChannelId ? channelNotif[currentChannelMeta.parentChannelId] : undefined, userServerLevel: notifs.server?.[serverId], parentDefaultLevel: routeModel.parent?.defaultNotificationLevel ?? null, serverDefaultLevel: currentServer?.defaultNotificationLevel ?? null })
   const { mutate: setChannelNotif } = useSetChannelNotif()
 
   const navigateServerRoot = useCallback(() => {
@@ -742,7 +740,8 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
                       canShowLeaveChannel={canShowLeaveChannel}
                       onLeaveChannel={onLeaveChannel}
                       notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
-                      inheritedNotificationLevel={serverDefaultNotif}
+                      inheritedNotificationLevel={channelInheritedNotif.level}
+                      defaultNotificationHint={channelInheritedNotif.defaultHint}
                       onSetNotificationLevel={setNotificationLevel}
                       composerMembers={composerMembers}
                       composerMentionCandidates={composerMentionCandidates}
@@ -772,7 +771,8 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
                 canShowLeaveChannel={canShowLeaveChannel}
                 onLeaveChannel={onLeaveChannel}
                 notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
-                inheritedNotificationLevel={serverDefaultNotif}
+                inheritedNotificationLevel={channelInheritedNotif.level}
+                defaultNotificationHint={channelInheritedNotif.defaultHint}
                 onSetNotificationLevel={setNotificationLevel}
                 composerMembers={composerMembers}
                 composerMentionCandidates={composerMentionCandidates}
@@ -840,7 +840,8 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
               canShowLeaveChannel={canShowLeaveChannel}
               onLeaveChannel={onLeaveChannel}
               notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
-              inheritedNotificationLevel={threadInheritedNotif}
+              inheritedNotificationLevel={threadInheritedNotif.level}
+              defaultNotificationHint={threadInheritedNotif.defaultHint}
               onSetNotificationLevel={setNotificationLevel}
               composerMembers={composerMembers}
               composerMentionCandidates={composerMentionCandidates}
@@ -902,7 +903,8 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
                     canShowLeaveChannel={canShowLeaveChannel}
                     onLeaveChannel={onLeaveChannel}
                     notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
-                    inheritedNotificationLevel={serverDefaultNotif}
+                    inheritedNotificationLevel={channelInheritedNotif.level}
+                    defaultNotificationHint={channelInheritedNotif.defaultHint}
                     onSetNotificationLevel={setNotificationLevel}
                     composerMembers={composerMembers}
                     composerMentionCandidates={composerMentionCandidates}
@@ -944,7 +946,8 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
             canShowLeaveChannel={canShowLeaveChannel}
             onLeaveChannel={onLeaveChannel}
             notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
-            inheritedNotificationLevel={serverDefaultNotif}
+            inheritedNotificationLevel={channelInheritedNotif.level}
+            defaultNotificationHint={channelInheritedNotif.defaultHint}
             onSetNotificationLevel={setNotificationLevel}
             composerMembers={composerMembers}
             composerMentionCandidates={composerMentionCandidates}

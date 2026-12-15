@@ -16,7 +16,8 @@ import {
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
 import type { ChannelRow, CategoryRow } from "@/lib/community-db/schema"
-import { UNCATEGORIZED_CATEGORY_ID, CommunityChannelResourceSchema, CommunityCategoryResourceSchema, type CommunityCategoryResource, type CommunityChannelResource, type ChannelBotDefaultPermission, type ChannelCategoryMove, type ChannelPostingPolicy, type ChannelType } from "@alook/shared"
+import { UNCATEGORIZED_CATEGORY_ID, CommunityChannelResourceSchema, CommunityCategoryResourceSchema, type CommunityCategoryResource, type CommunityChannelResource, type ChannelBotDefaultPermission, type ChannelCategoryMove, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy, type ChannelType } from "@alook/shared"
+import { patchCachedAdminChannel } from "../use-server-admin-channels"
 
 // Prefix marks an optimistic row so every consumer can tell it from a real
 // `ch_…` id without a separate flag, and guarantees it never collides with one.
@@ -42,6 +43,7 @@ export type CreateChannelArgs = {
   type: ChannelType
   postingPolicy?: ChannelPostingPolicy
   botDefaultPermission?: ChannelBotDefaultPermission
+  defaultNotificationLevel?: ChannelDefaultNotificationLevel | null
 }
 export type CreateChannelResult = { channel: CommunityChannelResource }
 
@@ -99,6 +101,7 @@ export function useCreateChannel() {
           parentChannelId: null, parentMessageId: null, creatorId: db.accountId,
           postingPolicy: args.postingPolicy ?? "everyone",
           botDefaultPermission: args.botDefaultPermission ?? "write",
+          ...(args.defaultNotificationLevel !== undefined ? { defaultNotificationLevel: args.defaultNotificationLevel } : {}),
           position, archived: false, muted: false, tags: [], pending: true, lastMessageAt: null }
         db.collections.channels.insert(pending)
       }, async (proof, options) => {
@@ -111,6 +114,7 @@ export function useCreateChannel() {
             name: args.name,
             ...(args.postingPolicy ? { postingPolicy: args.postingPolicy } : {}),
             ...(args.botDefaultPermission ? { botDefaultPermission: args.botDefaultPermission } : {}),
+            ...(args.defaultNotificationLevel !== undefined ? { defaultNotificationLevel: args.defaultNotificationLevel } : {}),
           }),
           ...options,
         })
@@ -131,12 +135,14 @@ export type RenameChannelArgs = {
   name?: string
   postingPolicy?: ChannelPostingPolicy
   botDefaultPermission?: ChannelBotDefaultPermission
+  defaultNotificationLevel?: ChannelDefaultNotificationLevel | null
 }
 export type RenameChannelResult = {
   id: string
   name: string
   postingPolicy?: ChannelPostingPolicy
   botDefaultPermission?: ChannelBotDefaultPermission
+  defaultNotificationLevel?: ChannelDefaultNotificationLevel | null
 }
 
 export function useRenameChannel() {
@@ -162,6 +168,7 @@ export function useRenameChannel() {
       if (args.name !== undefined) payload.name = args.name
       if (args.postingPolicy !== undefined) payload.postingPolicy = args.postingPolicy
       if (args.botDefaultPermission !== undefined) payload.botDefaultPermission = args.botDefaultPermission
+      if (args.defaultNotificationLevel !== undefined) payload.defaultNotificationLevel = args.defaultNotificationLevel
       const persist = async () => {
         try {
           const result = await apiFetch<RenameChannelResult>(`/api/community/channels/${args.channelId}`, {
@@ -170,6 +177,9 @@ export function useRenameChannel() {
             ...communityRequestOptions(queryClient, token, undefined, () => origin.assert(original)),
           })
           origin.assert(original)
+          const confirmedDefaultNotif = result.defaultNotificationLevel !== undefined
+            ? result.defaultNotificationLevel
+            : args.defaultNotificationLevel
           await completeCommunityPublication(
             queryClient,
             () => publishCommunityChannelPatch(
@@ -180,10 +190,17 @@ export function useRenameChannel() {
                 ...(result.name !== undefined ? { name: result.name } : {}),
                 ...(result.postingPolicy !== undefined ? { postingPolicy: result.postingPolicy } : {}),
                 ...(result.botDefaultPermission !== undefined ? { botDefaultPermission: result.botDefaultPermission } : {}),
+                ...(confirmedDefaultNotif !== undefined ? { defaultNotificationLevel: confirmedDefaultNotif } : {}),
               }),
               { token, signal: undefined },
             ),
           )
+          if (args.serverId && (result.name !== undefined || confirmedDefaultNotif !== undefined)) {
+            patchCachedAdminChannel(queryClient, args.serverId, args.channelId, {
+              ...(result.name !== undefined ? { name: result.name } : {}),
+              ...(confirmedDefaultNotif !== undefined ? { defaultNotificationLevel: confirmedDefaultNotif } : {}),
+            })
+          }
           if (args.postingPolicy !== undefined || args.botDefaultPermission !== undefined) {
             void queryClient.invalidateQueries({
               queryKey: communityKeys.channelPermissions(args.channelId),
@@ -203,6 +220,7 @@ export function useRenameChannel() {
         if (args.name !== undefined) row.name = args.name.trim()
         if (args.postingPolicy !== undefined) row.postingPolicy = args.postingPolicy
         if (args.botDefaultPermission !== undefined) row.botDefaultPermission = args.botDefaultPermission
+        if (args.defaultNotificationLevel !== undefined) row.defaultNotificationLevel = args.defaultNotificationLevel
       }))
       if (transaction.mutations.length === 0) return persist()
       try {

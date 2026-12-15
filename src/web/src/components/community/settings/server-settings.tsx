@@ -230,7 +230,7 @@ export function ServerSettings({
             />
           </SettingsShellPanel>
         )}
-        {isAdmin && visibleSection === "channels" && <SettingsShellPanel value="channels" fill><ServerSettingsChannels key={serverId} serverId={serverId} /></SettingsShellPanel>}
+        {isAdmin && visibleSection === "channels" && <SettingsShellPanel value="channels" fill><ServerSettingsChannels key={serverId} serverId={serverId} serverDefaultNotificationLevel={defaultNotificationLevel} /></SettingsShellPanel>}
         {isAdmin && (
           <SettingsShellPanel value="members" className="h-full">
             <SettingsMembers
