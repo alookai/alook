@@ -83,11 +83,11 @@ describe("analytics consent browser contract", () => {
     expect(Reflect.get(browser, "ga-disable-G-STBCL8F4ZY")).toBe(true)
   })
 
-  it.each(["/", "/download", "/pricing", "/security", "/contact", "/privacy", "/discord-alternative", "/multiplayer-ai", "/chatgpt-group-chat", "/claude-group-chat", "/usecases", "/usecases/public", "/blog", "/blog/public/child"])("retains public path %s", path => {
+  it.each(["/", "/download", "/pricing", "/security", "/changelog", "/contact", "/privacy", "/discord-alternative", "/multiplayer-ai", "/chatgpt-group-chat", "/claude-group-chat", "/usecases", "/usecases/public", "/blog", "/blog/public/child"])("retains public path %s", path => {
     expect(isPublicAnalyticsPath(path)).toBe(true)
   })
 
-  it.each(["/c", "/c/me", "/sign-in", "/auth/callback", "/templates", "/templates/public", "/usecases/public/child", "/pricing/extra", "/security/extra", "/discord-alternative/extra", "/multiplayer-ai/extra", "/chatgpt-group-chat/extra", "/claude-group-chat/extra"])("retains private path %s", path => {
+  it.each(["/c", "/c/me", "/sign-in", "/auth/callback", "/templates", "/templates/public", "/usecases/public/child", "/pricing/extra", "/security/extra", "/changelog/extra", "/discord-alternative/extra", "/multiplayer-ai/extra", "/chatgpt-group-chat/extra", "/claude-group-chat/extra"])("retains private path %s", path => {
     expect(isPublicAnalyticsPath(path)).toBe(false)
   })
 

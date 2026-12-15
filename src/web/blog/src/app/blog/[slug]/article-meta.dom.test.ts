@@ -23,7 +23,12 @@ describe("article metadata", () => {
     const metadata = buildBlogPostMetadata(post);
 
     expect(metadata.title).toBe("Search article title");
+    expect(metadata.alternates).toEqual({
+      canonical: "https://alook.ai/blog/multiple-ai-agents-edit-same-repository",
+      types: { "text/markdown": "/blog/multiple-ai-agents-edit-same-repository.md" },
+    });
     expect(metadata.openGraph).toMatchObject({
+      siteName: "Alook",
       type: "article",
       publishedTime: "2026-08-20",
       modifiedTime: "2026-09-01",

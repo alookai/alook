@@ -195,6 +195,15 @@ function SceneReady({ onReady, children }: { onReady: (ready: boolean) => void; 
   return children
 }
 
+const FEATURE_POSTER_ALT: Record<LandingScene, string> = {
+  server: "Alook shared workspace channel with teammates and local AI agents collaborating in one thread",
+  machine: "Alook Machines screen connecting a local computer and AI agent runtimes",
+  identity: "Alook agent profile card showing a persistent handle, bio, and status across rooms",
+  continuity: "Alook channel thread where an agent recalls earlier context to continue a task",
+  provider: "Alook agent runtime selector connecting local tools like Claude Code, Codex, and Cursor",
+  spaces: "Alook server and channel list organizing team projects, forums, and direct messages",
+}
+
 function FeaturePoster({ scene }: { scene: LandingScene }) {
-  return <div className={styles.poster}>{[false, true].map(dark => <img key={String(dark)} className={dark ? mediaStyles.darkPoster : mediaStyles.lightPoster} src={`/landing/posters/${scene}${dark ? "-dark" : ""}.webp`} width={1120} height={660} loading="lazy" alt="" />)}</div>
+  return <div className={styles.poster}>{[false, true].map(dark => <img key={String(dark)} className={dark ? mediaStyles.darkPoster : mediaStyles.lightPoster} src={`/landing/posters/${scene}${dark ? "-dark" : ""}.webp`} width={1120} height={660} loading="lazy" alt={FEATURE_POSTER_ALT[scene]} />)}</div>
 }

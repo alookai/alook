@@ -20,6 +20,7 @@ export async function generateMetadata({
     title: `Alook vs ${page.competitorName} — Which AI Agent Workspace Fits You?`,
     description: page.heroDescription,
     path: `/compare/${page.slug}`,
+    alternateTypes: { "text/markdown": `/compare/${page.slug}.md` },
   })
 }
 

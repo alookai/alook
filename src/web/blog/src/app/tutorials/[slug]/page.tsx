@@ -64,7 +64,7 @@ export default async function StepGuidePage({ params }: { params: Promise<{ slug
     <div className={styles.layout}>
       <article className={styles.article} data-step-guide={guide.slug}>
         <header className={styles.header}>
-          <h1>Use <span className={styles.titleProduct}><span aria-hidden="true"><ProviderLogo provider={first} className={styles.titleIcon} /></span>{firstAgent.name}</span> and <span className={styles.titleProduct}><span aria-hidden="true"><ProviderLogo provider={second} className={styles.titleIcon} /></span>{secondAgent.name}</span> together in <span className={styles.titleProduct}><Image src="/alook.svg" alt="" width={36} height={36} className={styles.titleIcon} /><span className={styles.titleBrand}>Alook</span></span></h1>
+          <h1>Use <span className={styles.titleProduct}><span aria-hidden="true"><ProviderLogo provider={first} className={styles.titleIcon} /></span>{firstAgent.name}</span> and <span className={styles.titleProduct}><span aria-hidden="true"><ProviderLogo provider={second} className={styles.titleIcon} /></span>{secondAgent.name}</span> together in <span className={styles.titleProduct}><Image src="/alook.svg" alt="Alook" width={36} height={36} className={styles.titleIcon} /><span className={styles.titleBrand}>Alook</span></span></h1>
           <p className={styles.intro}>{guide.description}</p>
           <Prerequisites>
             <strong>Only one person needs to connect a computer.</strong> Teammates and external clients join your shared Alook room free in any browser with zero terminal setup.{" "}

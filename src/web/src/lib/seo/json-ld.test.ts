@@ -13,6 +13,7 @@ vi.mock("@/components/layout/github-outbound-link", () => ({
   GithubOutboundLink: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }));
 
+import ChangelogPage from "@/app/changelog/page";
 import PricingPage from "@/app/pricing/page";
 import { PRICING_FAQS } from "@/app/pricing/pricing-faqs";
 import SecurityPage from "@/app/security/page";
@@ -78,5 +79,20 @@ describe("json-ld helpers and public page schemas", () => {
     ]);
     const faqNode = graph[2] as { mainEntity: Array<{ name: string }> };
     expect(faqNode.mainEntity).toHaveLength(3);
+  });
+
+  it("renders WebPage and BreadcrumbList JSON-LD on ChangelogPage", () => {
+    const html = renderToStaticMarkup(ChangelogPage());
+    const blocks = extractJsonLdBlocks(html);
+    expect(blocks).toHaveLength(1);
+    const graph = (blocks[0] as { "@graph": Array<Record<string, unknown>> })["@graph"];
+    expect(graph.map((node) => node["@type"])).toEqual([
+      "WebPage",
+      "BreadcrumbList",
+    ]);
+    expect(graph[0]).toMatchObject({
+      "@type": "WebPage",
+      url: "https://alook.ai/changelog",
+    });
   });
 });

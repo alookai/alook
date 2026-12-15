@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 420,
+    "composition": 421,
     "environment": 20,
     "direct": 194,
     "nonvisual": 33
@@ -1206,6 +1206,21 @@
         }
       ],
       "reason": "Authenticated IndexedDB persistence, restoration and account retirement owner. The workbench deliberately uses the existing isolated preview Fixtures instead; QueryProvider itself is not mounted or accepted."
+    },
+    {
+      "source": "src/web/src/app/changelog/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChangelogPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--changelog",
+          "region": "Original product changelog page"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/app/chatgpt-group-chat/page.tsx",
@@ -13170,6 +13185,12 @@
       "id": "web-pages-public-pages--security",
       "title": "Web/Pages/Public pages",
       "name": "Security",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
+      "id": "web-pages-public-pages--changelog",
+      "title": "Web/Pages/Public pages",
+      "name": "Changelog",
       "source": "src/storybook/stories/pages/public.stories.tsx"
     },
     {

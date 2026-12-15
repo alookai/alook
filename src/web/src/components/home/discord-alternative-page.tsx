@@ -25,7 +25,7 @@ export function DiscordAlternativePage() {
               <HandAccent className={styles.landingHeroAccent}>
                 {DISCORD_ALTERNATIVE_HERO.headlineAccent}
               </HandAccent>
-            </span>
+            </span>{" "}
             <br />
             <span className={styles.landingHeroTail}>
               {DISCORD_ALTERNATIVE_HERO.headlineConnector}{" "}

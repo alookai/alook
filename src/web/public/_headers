@@ -51,3 +51,24 @@
   Content-Type: text/html; charset=utf-8
   X-Content-Type-Options: nosniff
   X-Robots-Tag: noindex
+
+/*.md
+  Cache-Control: public, max-age=3600
+  Content-Type: text/markdown; charset=utf-8
+  X-Content-Type-Options: nosniff
+  X-Robots-Tag: noindex
+
+/index.md
+  Link: <https://alook.ai/>; rel="canonical"
+
+/pricing.md
+  Link: <https://alook.ai/pricing>; rel="canonical"
+
+/security.md
+  Link: <https://alook.ai/security>; rel="canonical"
+
+/compare/:slug.md
+  Link: <https://alook.ai/compare/:slug>; rel="canonical"
+
+/agents/:slug.md
+  Link: <https://alook.ai/agents/:slug>; rel="canonical"
