@@ -51,8 +51,14 @@ import {
   parseRouteList,
   validateRouteBenchRunOptions,
 } from '../src/route-bench/cli-args.mjs'
+import vm from 'node:vm'
 import { routeBenchMarkdown, summarizeRouteBench } from '../src/route-bench/report.mjs'
 import { runRouteBench } from '../src/route-bench/runner.mjs'
+import {
+  VIRTUAL_SCROLL_CONTAINERS,
+  messageScrollerSelector,
+  scrollVirtualizedListToTarget,
+} from '../src/route-bench/virtual-scroll.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const MIGRATIONS_DIR = resolve(REPO_ROOT, 'src/web/migrations')
@@ -535,5 +541,437 @@ test('report aggregation computes accurate P50/P95 and blocks any secret/cookie/
     assert.ok(routeBenchMarkdown(pureSummary).includes('High-Cardinality Route-Switch Benchmark'))
   } finally {
     await rm(outDir, { recursive: true, force: true })
+  }
+})
+
+function createVirtualizedFakePage({
+  containerTestId = 'community-channel-sidebar-scroll',
+  wrapInOuterTestId = null,
+  clientHeight = 400,
+  scrollHeight = 4000,
+  initialScrollTop = 0,
+  items = [],
+  onScrollHook = null,
+}) {
+  class FakeHTMLElement {
+    constructor({ attrs = {}, style = {}, clientHeight: ch = 0, scrollHeight: sh = 0, rect = { x: 0, y: 0, width: 240, height: 36 } } = {}) {
+      this.attrs = { ...attrs }
+      this.style = { display: 'block', visibility: 'visible', overflowY: 'visible', ...style }
+      this.clientHeight = ch
+      this.scrollHeight = sh
+      this._scrollTop = 0
+      this._rect = rect
+      this.parent = null
+      this.children = []
+    }
+    appendChild(child) {
+      child.parent = this
+      this.children.push(child)
+      return child
+    }
+    get scrollTop() {
+      return this._scrollTop
+    }
+    set scrollTop(value) {
+      const maxTop = Math.max(0, this.scrollHeight - this.clientHeight)
+      const clamped = Math.max(0, Math.min(maxTop, Number(value) || 0))
+      this._scrollTop = clamped
+      onScrollHook?.(this)
+      syncMountedItems()
+    }
+    getAttribute(name) {
+      return Object.hasOwn(this.attrs, name) ? this.attrs[name] : null
+    }
+    matches(selector) {
+      if (selector === '*') return true
+      const attrMatch = selector.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/)
+      if (attrMatch) {
+        const [, key, val] = attrMatch
+        if (!Object.hasOwn(this.attrs, key)) return false
+        return val === undefined ? true : this.attrs[key] === val
+      }
+      return false
+    }
+    closest(selectorList) {
+      const selectors = selectorList.split(',').map(s => s.trim()).filter(Boolean)
+      let cur = this
+      while (cur) {
+        if (selectors.some(sel => cur.matches(sel))) return cur
+        cur = cur.parent
+      }
+      return null
+    }
+    getClientRects() {
+      if (this.style.display === 'none' || this.style.visibility === 'hidden') return []
+      return [this._rect]
+    }
+    querySelectorAll(selector) {
+      const results = []
+      const walk = (node) => {
+        for (const child of node.children) {
+          if (child.matches(selector)) results.push(child)
+          walk(child)
+        }
+      }
+      walk(this)
+      return results
+    }
+  }
+
+  const root = new FakeHTMLElement({ attrs: { id: 'root' } })
+  const viewport = new FakeHTMLElement({
+    attrs: wrapInOuterTestId
+      ? { 'data-slot': 'scroll-area-viewport' }
+      : { 'data-testid': containerTestId, 'data-slot': 'scroll-area-viewport' },
+    style: { overflowY: 'auto' },
+    clientHeight,
+    scrollHeight,
+    rect: { x: 0, y: 0, width: 260, height: clientHeight },
+  })
+  const spacer = new FakeHTMLElement({
+    attrs: { id: 'spacer' },
+    clientHeight: scrollHeight,
+    scrollHeight,
+  })
+  viewport.appendChild(spacer)
+
+  if (wrapInOuterTestId) {
+    const outer = new FakeHTMLElement({
+      attrs: { 'data-testid': wrapInOuterTestId },
+      style: { overflowY: 'hidden' },
+      clientHeight,
+      scrollHeight: clientHeight,
+      rect: { x: 0, y: 0, width: 260, height: clientHeight },
+    })
+    outer.appendChild(viewport)
+    root.appendChild(outer)
+  } else {
+    root.appendChild(viewport)
+  }
+
+  const syncMountedItems = () => {
+    spacer.children = []
+    for (const item of items) {
+      if (item.isMounted(viewport.scrollTop, viewport.clientHeight)) {
+        const el = new FakeHTMLElement({
+          attrs: { 'data-testid': item.testId },
+          rect: { x: 8, y: item.y - viewport.scrollTop, width: 240, height: 36 },
+        })
+        spacer.appendChild(el)
+      }
+    }
+  }
+
+  viewport._scrollTop = initialScrollTop
+  syncMountedItems()
+
+  const domSandbox = {
+    HTMLElement: FakeHTMLElement,
+    document: {
+      querySelectorAll: (selector) => root.querySelectorAll(selector),
+    },
+    getComputedStyle: (el) => el.style,
+    requestAnimationFrame: (cb) => setTimeout(() => cb(performance.now()), 0),
+  }
+
+  const runInDom = (fn, arg) => {
+    const compiled = vm.runInNewContext(`(${fn.toString()})`, domSandbox)
+    return compiled(arg)
+  }
+
+  const makeLocator = (selector) => {
+    const find = () => root.querySelectorAll(selector)
+    const loc = {
+      first: () => loc,
+      count: async () => find().length,
+      isVisible: async () => {
+        const el = find()[0]
+        if (!el) return false
+        return !el.closest('[hidden], [inert], [aria-hidden="true"]') && el.getClientRects().length > 0
+      },
+      scrollIntoViewIfNeeded: async () => {
+        const el = find()[0]
+        if (!el) throw new Error(`Element not mounted: ${selector}`)
+      },
+      boundingBox: async () => {
+        const el = find()[0]
+        return el ? { ...el._rect } : null
+      },
+    }
+    return loc
+  }
+
+  return {
+    viewport,
+    page: {
+      locator: (selector) => makeLocator(selector),
+      evaluate: async (fn, arg) => runInDom(fn, arg),
+      waitForFunction: async (fn, arg, { timeout = 5000 } = {}) => {
+        const deadline = Date.now() + timeout
+        while (Date.now() < deadline) {
+          if (await runInDom(fn, arg)) return
+          await new Promise(r => setTimeout(r, 10))
+        }
+        throw new Error(`waitForFunction timed out after ${timeout}ms`)
+      },
+    },
+  }
+}
+
+test('scrollVirtualizedListToTarget scans virtualized lists forward, resets scrollTop=0 for earlier targets, resolves inner viewport, and reports diagnostics on timeout', async () => {
+  assert.equal(
+    messageScrollerSelector('lt_scale_ch_t_0001_0001'),
+    '[data-slot="community-conversation-surface"][data-channel-id="lt_scale_ch_t_0001_0001"] [data-testid="community-message-scroller"]',
+  )
+
+  const lateSelector = '[data-testid="community-channel-row-lt_scale_ch_f_0001_0001"]'
+  const earlySelector = '[data-testid="community-channel-row-lt_scale_ch_t_0001_0001"]'
+
+  const { page, viewport } = createVirtualizedFakePage({
+    containerTestId: 'community-channel-sidebar-scroll',
+    clientHeight: 400,
+    scrollHeight: 4000,
+    initialScrollTop: 0,
+    items: [
+      {
+        testId: 'community-channel-row-lt_scale_ch_t_0001_0001',
+        y: 40,
+        isMounted: (top) => top <= 200,
+      },
+      {
+        testId: 'community-channel-row-lt_scale_ch_f_0001_0001',
+        y: 2600,
+        isMounted: (top) => top >= 2400 && top <= 3100,
+      },
+    ],
+  })
+
+  // 1. Late target ONLY mounts when scrollTop >= 2400; forward scan mounts and reveals it.
+  assert.equal(await page.locator(lateSelector).count(), 0)
+  const forwardRes = await scrollVirtualizedListToTarget(page, {
+    containerSelector: VIRTUAL_SCROLL_CONTAINERS.channelSidebar,
+    targetSelector: lateSelector,
+    timeoutMs: 3000,
+  })
+  assert.equal(forwardRes.found, true)
+  assert.equal(forwardRes.fastPath, false)
+  assert.ok(forwardRes.steps > 0)
+  assert.ok(viewport.scrollTop >= 2400)
+  assert.equal(await page.locator(lateSelector).count(), 1)
+  assert.equal(await page.locator(lateSelector).isVisible(), true)
+
+  // 2. Fast path finds already-mounted visible target immediately without full rescan.
+  const fastRes = await scrollVirtualizedListToTarget(page, {
+    containerSelector: VIRTUAL_SCROLL_CONTAINERS.channelSidebar,
+    targetSelector: lateSelector,
+    timeoutMs: 3000,
+  })
+  assert.equal(fastRes.found, true)
+  assert.equal(fastRes.fastPath, true)
+  assert.equal(fastRes.passes, 0)
+  assert.equal(fastRes.steps, 0)
+
+  // 3. Starting at scrollTop=3000 (where early target is unmounted), reset to scrollTop=0 finds it.
+  viewport.scrollTop = 3000
+  assert.equal(await page.locator(earlySelector).count(), 0)
+  const resetRes = await scrollVirtualizedListToTarget(page, {
+    containerSelector: VIRTUAL_SCROLL_CONTAINERS.channelSidebar,
+    targetSelector: earlySelector,
+    timeoutMs: 3000,
+  })
+  assert.equal(resetRes.found, true)
+  assert.equal(resetRes.fastPath, false)
+  assert.equal(viewport.scrollTop, 0)
+  assert.equal(await page.locator(earlySelector).count(), 1)
+  assert.equal(await page.locator(earlySelector).isVisible(), true)
+
+  // 4. Wrapper container resolves inner [data-slot="scroll-area-viewport"] automatically.
+  const nested = createVirtualizedFakePage({
+    wrapInOuterTestId: 'wrapper-scroll',
+    clientHeight: 300,
+    scrollHeight: 3000,
+    initialScrollTop: 0,
+    items: [
+      {
+        testId: 'nested-target-row',
+        y: 2000,
+        isMounted: (top) => top >= 1800,
+      },
+    ],
+  })
+  const nestedSelector = '[data-testid="nested-target-row"]'
+  assert.equal(await nested.page.locator(nestedSelector).count(), 0)
+  const nestedRes = await scrollVirtualizedListToTarget(nested.page, {
+    containerSelector: '[data-testid="wrapper-scroll"]',
+    targetSelector: nestedSelector,
+    timeoutMs: 3000,
+  })
+  assert.equal(nestedRes.found, true)
+  assert.equal(await nested.page.locator(nestedSelector).isVisible(), true)
+
+  // 5. Missing target throws a crisp diagnostic error with viewport geometry & pass count.
+  await assert.rejects(
+    () => scrollVirtualizedListToTarget(page, {
+      containerSelector: VIRTUAL_SCROLL_CONTAINERS.channelSidebar,
+      targetSelector: '[data-testid="community-channel-row-missing-target"]',
+      timeoutMs: 350,
+    }),
+    (err) => {
+      assert.match(err.message, /timed out/i)
+      assert.match(err.message, /community-channel-sidebar-scroll/)
+      assert.match(err.message, /community-channel-row-missing-target/)
+      assert.match(err.message, /scrollHeight=4000/)
+      assert.match(err.message, /clientHeight=400/)
+      assert.match(err.message, /scrollTop=\d+/)
+      assert.match(err.message, /passes=\d+/)
+      return true
+    },
+  )
+})
+
+test('runRouteBench writes partial report.json and summary.md in try/finally on mid-run failure and still rejects', async () => {
+  const seed = 'partial-report-seed-must-never-leak-777'
+  const authSecret = 'partial-report-auth-secret-must-never-leak-666'
+  const accounts = buildRouteBenchAccounts({
+    baseUrl: 'https://staging.alook.ai',
+    count: 2,
+    sessionSeed: seed,
+    betterAuthSecret: authSecret,
+  })
+  const secretValues = collectSecretRedactionValues({ sessionSeed: seed, betterAuthSecret: authSecret, accounts })
+
+  const outDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-partial-'))
+  try {
+    const partialSamples = [18, 26].map((v, idx) => ({
+      ok: true,
+      routeType: 'text',
+      mode: 'cold',
+      sampleIndex: idx,
+      targetId: `lt_scale_ch_t_0001_000${idx + 2}`,
+      apiTtfbMaxMs: v,
+      apiRequests: [{ method: 'GET', path: '/api/community/channels/x/messages?entry=1', status: 200, ttfbMs: v }],
+      clickToPaintMs: v * 1.1,
+      inpMs: 12,
+      loafCount: 0,
+      loafMaxMs: 0,
+      loafBlockingMs: 0,
+      clickToInteractiveMs: v * 1.8,
+      beforeMetrics: { jsHeapUsedMb: 38, domNodes: 1100, cdpNodes: 1900 },
+      afterMetrics: { jsHeapUsedMb: 40 + idx, domNodes: 1150 + idx * 10, cdpNodes: 1950 + idx * 10 },
+      heapDeltaMb: 2 + idx,
+      domNodesDelta: 50 + idx * 10,
+    }))
+
+    await assert.rejects(
+      () => runRouteBench(
+        {
+          baseUrl: 'https://staging.alook.ai',
+          scale: 'small',
+          routes: 'text,forum',
+          coldSamples: 2,
+          warmSamples: 1,
+          sessionSeed: seed,
+          authSecret,
+          outDir,
+        },
+        {
+          verifySession: async () => {},
+          verifyFixture: async () => ({ serverCount: 15 }),
+          executeBrowserProbe: async ({ onSample, onState }) => {
+            onState?.({
+              browserVersion: 'test-chromium',
+              pageErrors: 0,
+              phase: 'route-sample',
+              routeType: 'text',
+              mode: 'cold',
+              sampleIndex: 0,
+              targetId: partialSamples[0].targetId,
+              peaks: {
+                peakJsHeapUsedMb: 41,
+                peakDomNodes: 1160,
+                peakCdpNodes: 1960,
+                initialJsHeapUsedMb: 38,
+                finalJsHeapUsedMb: 41,
+                initialDomNodes: 1100,
+                finalDomNodes: 1160,
+              },
+            })
+            for (const s of partialSamples) onSample?.(s)
+            onState?.({
+              phase: 'route-sample',
+              routeType: 'forum',
+              mode: 'cold',
+              sampleIndex: 0,
+              targetId: 'lt_scale_ch_f_0001_0001',
+            })
+            throw new Error('scrollVirtualizedListToTarget timed out after 30000ms: target="community-channel-row-lt_scale_ch_f_0001_0001"')
+          },
+        },
+      ),
+      /scrollVirtualizedListToTarget timed out/i,
+    )
+
+    const reportDisk = await readFile(join(outDir, 'report.json'), 'utf8')
+    const summaryDisk = await readFile(join(outDir, 'summary.md'), 'utf8')
+    const metadataDisk = await readFile(join(outDir, 'metadata.json'), 'utf8')
+    const samplesDisk = await readFile(join(outDir, 'samples.jsonl'), 'utf8')
+
+    assertNoSecretLeak(reportDisk, secretValues, 'report.json')
+    assertNoSecretLeak(summaryDisk, secretValues, 'summary.md')
+    assertNoSecretLeak(metadataDisk, secretValues, 'metadata.json')
+    assertNoSecretLeak(samplesDisk, secretValues, 'samples.jsonl')
+
+    const parsedReport = JSON.parse(reportDisk)
+    assert.equal(parsedReport.status, 'failed')
+    assert.equal(parsedReport.completedSamples, 2)
+    assert.equal(parsedReport.expectedSamples, 6)
+    assert.equal(parsedReport.totals.attempted, 2)
+    assert.equal(parsedReport.totals.succeeded, 2)
+    assert.equal(parsedReport.failedAt?.phase, 'route-sample')
+    assert.equal(parsedReport.failedAt?.routeType, 'forum')
+    assert.equal(parsedReport.failedAt?.targetId, 'lt_scale_ch_f_0001_0001')
+    assert.match(parsedReport.error, /scrollVirtualizedListToTarget timed out/i)
+    assert.equal(parsedReport.byRouteAndMode.text.cold.succeeded, 2)
+    assert.equal(parsedReport.byRouteAndMode.forum.cold.attempted, 0)
+
+    assert.match(summaryDisk, /Status: FAILED/)
+    assert.match(summaryDisk, /Completed 2\/6 samples/)
+    assert.match(summaryDisk, /route=forum/)
+    assert.match(summaryDisk, /\| `text` \| cold \| 2\/2 \|/)
+  } finally {
+    await rm(outDir, { recursive: true, force: true })
+  }
+
+  // Secret leak in mid-run failure error string MUST be rejected by assertNoSecretLeak and NOT persisted.
+  const leakDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-leak-'))
+  try {
+    await assert.rejects(
+      () => runRouteBench(
+        {
+          baseUrl: 'https://staging.alook.ai',
+          scale: 'small',
+          routes: 'text',
+          coldSamples: 1,
+          warmSamples: 1,
+          sessionSeed: seed,
+          authSecret,
+          outDir: leakDir,
+        },
+        {
+          verifySession: async () => {},
+          verifyFixture: async () => ({ serverCount: 15 }),
+          executeBrowserProbe: async () => {
+            throw new Error(`Probe aborted with leaked auth token: ${authSecret}`)
+          },
+        },
+      ),
+      /Secret leak detected/i,
+    )
+
+    const writtenFiles = await readdir(leakDir)
+    assert.equal(writtenFiles.includes('report.json'), false, 'Leaked report.json must never be written to disk')
+    assert.equal(writtenFiles.includes('summary.md'), false, 'Leaked summary.md must never be written to disk')
+  } finally {
+    await rm(leakDir, { recursive: true, force: true })
   }
 })
