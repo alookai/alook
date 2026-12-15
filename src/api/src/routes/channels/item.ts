@@ -218,14 +218,8 @@ export const channelItemRoutes = new Hono<AppEnv>()
       }
       changes.categoryId = body.categoryId
     }
-    if (body.postingPolicy !== undefined) {
-      if (isGroup || isThread(channel.type) || !channel.serverId || channel.parentChannelId) {
-        return c.json({ error: "postingPolicy is only supported on top-level server channels" }, 400)
-      }
-      if (!isChannelPostingPolicy(body.postingPolicy)) {
-        return c.json({ error: "postingPolicy must be 'everyone' or 'admins_only'" }, 400)
-      }
-      const canManagePolicy = evaluateChannelCapability(
+    const canManagePolicy = () =>
+      evaluateChannelCapability(
         { userId, role: access.value.member.role },
         "channel.manage_posting_policy",
         {
@@ -235,7 +229,14 @@ export const channelItemRoutes = new Hono<AppEnv>()
           postingPolicy: channel.postingPolicy,
         },
       )
-      if (!canManagePolicy) return c.json({ error: "admin permission required" }, 403)
+    if (body.postingPolicy !== undefined) {
+      if (isGroup || isThread(channel.type) || !channel.serverId || channel.parentChannelId) {
+        return c.json({ error: "postingPolicy is only supported on top-level server channels" }, 400)
+      }
+      if (!isChannelPostingPolicy(body.postingPolicy)) {
+        return c.json({ error: "postingPolicy must be 'everyone' or 'admins_only'" }, 400)
+      }
+      if (!canManagePolicy()) return c.json({ error: "admin permission required" }, 403)
       changes.postingPolicy = body.postingPolicy
     }
     if (body.botDefaultPermission !== undefined) {
@@ -248,17 +249,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       if (!isChannelBotDefaultPermission(body.botDefaultPermission)) {
         return c.json({ error: "botDefaultPermission must be 'write', 'read', or 'none'" }, 400)
       }
-      const canManagePolicy = evaluateChannelCapability(
-        { userId, role: access.value.member.role },
-        "channel.manage_posting_policy",
-        {
-          isPrivate: access.value.isPrivate,
-          isCreator: access.value.isCreator,
-          isChannelMember: true,
-          postingPolicy: channel.postingPolicy,
-        },
-      )
-      if (!canManagePolicy) return c.json({ error: "admin permission required" }, 403)
+      if (!canManagePolicy()) return c.json({ error: "admin permission required" }, 403)
       changes.botDefaultPermission = body.botDefaultPermission
     }
     if (body.defaultNotificationLevel !== undefined) {
@@ -280,17 +271,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
           400,
         )
       }
-      const canManagePolicy = evaluateChannelCapability(
-        { userId, role: access.value.member.role },
-        "channel.manage_posting_policy",
-        {
-          isPrivate: access.value.isPrivate,
-          isCreator: access.value.isCreator,
-          isChannelMember: true,
-          postingPolicy: channel.postingPolicy,
-        },
-      )
-      if (!canManagePolicy) return c.json({ error: "admin permission required" }, 403)
+      if (!canManagePolicy()) return c.json({ error: "admin permission required" }, 403)
       changes.defaultNotificationLevel = body.defaultNotificationLevel
     }
 
