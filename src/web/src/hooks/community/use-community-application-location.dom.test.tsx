@@ -1,0 +1,229 @@
+import { useEffect } from "react"
+import { renderToString } from "react-dom/server"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { act, render } from "@/test/react-dom-harness"
+import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
+import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
+import {
+  useCommunityApplicationHref,
+  useCommunityApplicationLocation,
+  useCommunityApplicationPathname,
+} from "./use-community-application-location"
+
+const mocks = vi.hoisted(() => ({
+  pathname: "/c/me/friends",
+  search: "",
+}))
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => mocks.pathname,
+  useSearchParams: () => new URLSearchParams(mocks.search),
+}))
+
+describe("useCommunityApplicationLocation", () => {
+  beforeEach(() => {
+    mocks.pathname = "/c/me/friends"
+    mocks.search = ""
+    window.history.replaceState(null, "", "/c/me/friends")
+  })
+
+  it("updates synchronously on pushState, replaceState, and popstate while preserving history spies", () => {
+    const snapshots: Array<{ href: string; pathname: string; search: string; seq: string | null; onlyPathname: string; onlyHref: string }> = []
+    function Probe() {
+      const location = useCommunityApplicationLocation()
+      const onlyPathname = useCommunityApplicationPathname()
+      const onlyHref = useCommunityApplicationHref()
+      snapshots.push({
+        href: location.href,
+        pathname: location.pathname,
+        search: location.search,
+        seq: location.searchParams.get("seq"),
+        onlyPathname,
+        onlyHref,
+      })
+      return null
+    }
+
+    const pushSpy = vi.spyOn(window.history, "pushState")
+    const replaceSpy = vi.spyOn(window.history, "replaceState")
+    const addListenerSpy = vi.spyOn(window, "addEventListener")
+    const removeListenerSpy = vi.spyOn(window, "removeEventListener")
+
+    const view = render(
+      <CommunityApplicationNavigation value={true}>
+        <Probe />
+      </CommunityApplicationNavigation>,
+    )
+
+    expect(snapshots.at(-1)).toEqual({
+      href: "/c/me/friends",
+      pathname: "/c/me/friends",
+      search: "",
+      seq: null,
+      onlyPathname: "/c/me/friends",
+      onlyHref: "/c/me/friends",
+    })
+    expect(addListenerSpy).toHaveBeenCalledWith("popstate", expect.any(Function))
+
+    act(() => {
+      commitCommunityApplicationHistory("push", "/c/me/dm-42?seq=7&tab=files#message-7")
+    })
+    expect(pushSpy).toHaveBeenCalledWith(null, "", "/c/me/dm-42?seq=7&tab=files#message-7")
+    expect(snapshots.at(-1)).toEqual({
+      href: "/c/me/dm-42?seq=7&tab=files",
+      pathname: "/c/me/dm-42",
+      search: "seq=7&tab=files",
+      seq: "7",
+      onlyPathname: "/c/me/dm-42",
+      onlyHref: "/c/me/dm-42?seq=7&tab=files",
+    })
+
+    act(() => {
+      commitCommunityApplicationHistory("replace", "/c/me/dm-42?")
+    })
+    expect(replaceSpy).toHaveBeenCalledWith(null, "", "/c/me/dm-42?")
+    expect(snapshots.at(-1)).toEqual({
+      href: "/c/me/dm-42",
+      pathname: "/c/me/dm-42",
+      search: "",
+      seq: null,
+      onlyPathname: "/c/me/dm-42",
+      onlyHref: "/c/me/dm-42",
+    })
+
+    window.history.replaceState(null, "", "/c/channels/s1/c1?seq=9")
+    act(() => {
+      window.dispatchEvent(new Event("popstate"))
+    })
+    expect(snapshots.at(-1)).toEqual({
+      href: "/c/channels/s1/c1?seq=9",
+      pathname: "/c/channels/s1/c1",
+      search: "seq=9",
+      seq: "9",
+      onlyPathname: "/c/channels/s1/c1",
+      onlyHref: "/c/channels/s1/c1?seq=9",
+    })
+
+    view.unmount()
+    expect(removeListenerSpy).toHaveBeenCalledWith("popstate", expect.any(Function))
+    pushSpy.mockRestore()
+    replaceSpy.mockRestore()
+    addListenerSpy.mockRestore()
+    removeListenerSpy.mockRestore()
+  })
+
+  it("falls back completely to Next.js hooks when CommunityApplicationNavigation is false", () => {
+    mocks.pathname = "/c/me/bots"
+    mocks.search = "filter=active"
+    window.history.replaceState(null, "", "/c/me/friends")
+
+    let observedHref = ""
+    let observedPathname = ""
+    function Probe() {
+      observedHref = useCommunityApplicationHref()
+      observedPathname = useCommunityApplicationPathname()
+      return null
+    }
+
+    const view = render(<Probe />)
+    expect(observedHref).toBe("/c/me/bots?filter=active")
+    expect(observedPathname).toBe("/c/me/bots")
+
+    act(() => {
+      commitCommunityApplicationHistory("push", "/c/me/dm-9")
+    })
+    expect(observedHref).toBe("/c/me/bots?filter=active")
+    expect(observedPathname).toBe("/c/me/bots")
+
+    mocks.pathname = "/c/me/machines"
+    mocks.search = ""
+    view.rerender(<Probe />)
+    expect(observedHref).toBe("/c/me/machines")
+    expect(observedPathname).toBe("/c/me/machines")
+  })
+
+  it("falls back to Next.js hooks when window.location is not a community application path", () => {
+    mocks.pathname = "/c/me/machines"
+    mocks.search = "tab=pair"
+    window.history.replaceState(null, "", "/")
+
+    let observedHref = ""
+    let observedPathname = ""
+    function Probe() {
+      observedHref = useCommunityApplicationHref()
+      observedPathname = useCommunityApplicationPathname()
+      return null
+    }
+
+    const view = render(
+      <CommunityApplicationNavigation value={true}>
+        <Probe />
+      </CommunityApplicationNavigation>,
+    )
+    expect(observedHref).toBe("/c/me/machines?tab=pair")
+    expect(observedPathname).toBe("/c/me/machines")
+
+    act(() => {
+      commitCommunityApplicationHistory("replace", "/c/invite/token-1")
+    })
+    expect(observedHref).toBe("/c/me/machines?tab=pair")
+    expect(observedPathname).toBe("/c/me/machines")
+    view.unmount()
+  })
+
+  it("uses the Next.js snapshot during SSR renderToString", () => {
+    mocks.pathname = "/c/channels/s1/c1"
+    mocks.search = "seq=5"
+    window.history.replaceState(null, "", "/c/me/friends")
+
+    function Probe() {
+      const { href, pathname, searchParams } = useCommunityApplicationLocation()
+      return <output>{`${href}|${pathname}|${searchParams.get("seq")}`}</output>
+    }
+
+    const html = renderToString(
+      <CommunityApplicationNavigation value={true}>
+        <Probe />
+      </CommunityApplicationNavigation>,
+    )
+    expect(html).toContain("/c/channels/s1/c1?seq=5|/c/channels/s1/c1|5")
+  })
+
+  it("keeps href and searchParams references stable when Next.js hooks catch up later", () => {
+    const effectRuns = vi.fn()
+    const observedParams: unknown[] = []
+
+    function Probe() {
+      const { href, pathname, searchParams } = useCommunityApplicationLocation()
+      observedParams.push(searchParams)
+      useEffect(() => {
+        effectRuns(href, pathname, searchParams.toString())
+      }, [href, pathname, searchParams])
+      return null
+    }
+
+    const view = render(
+      <CommunityApplicationNavigation value={true}>
+        <Probe />
+      </CommunityApplicationNavigation>,
+    )
+    expect(effectRuns).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      commitCommunityApplicationHistory("push", "/c/me/dm-7?seq=12")
+    })
+    expect(effectRuns).toHaveBeenCalledTimes(2)
+    expect(effectRuns).toHaveBeenLastCalledWith("/c/me/dm-7?seq=12", "/c/me/dm-7", "seq=12")
+    const paramsAfterSyncCommit = observedParams.at(-1)
+
+    mocks.pathname = "/c/me/dm-7"
+    mocks.search = "seq=12"
+    view.rerender(
+      <CommunityApplicationNavigation value={true}>
+        <Probe />
+      </CommunityApplicationNavigation>,
+    )
+    expect(observedParams.at(-1)).toBe(paramsAfterSyncCommit)
+    expect(effectRuns).toHaveBeenCalledTimes(2)
+  })
+})

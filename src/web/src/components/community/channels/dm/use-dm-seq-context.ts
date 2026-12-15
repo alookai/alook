@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
-import { usePathname, useSearchParams } from "next/navigation"
+import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { dmHref, removeCommunityParam } from "@/lib/community/navigation/community-route"
 
@@ -38,9 +38,8 @@ export function useDmSeqContext({
   targetLoadError?: unknown
   onScrollToMessageId?: (id: string) => void
 }) {
-  const pathname = usePathname()
+  const { pathname, searchParams } = useCommunityApplicationLocation()
   const router = useRouter()
-  const searchParams = useSearchParams()
   const seqParam = searchParams?.get("seq") ?? null
   const search = searchParams?.toString() ?? ""
 

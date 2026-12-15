@@ -6,6 +6,7 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 
 import { useCallback, useEffect, useRef } from "react"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
+import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
 import { toast } from "sonner"
 import { HomeMobileHeader } from "../home-mobile-header"
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query"
@@ -110,7 +111,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     next.searchParams.delete("billing")
     next.searchParams.set("settings", "billing")
     const href = `${next.pathname}${next.search}${next.hash}`
-    if (routeCommitted) window.history.pushState(null, "", href)
+    if (routeCommitted) commitCommunityApplicationHistory("push", href)
     else router.push(href)
   }, [routeCommitted, router, searchParams])
   const { bots } = useBots()

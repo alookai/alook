@@ -8,7 +8,7 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
-import { usePathname, useSearchParams } from "next/navigation"
+import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
@@ -123,8 +123,7 @@ export function ServerSidebarSlot({ serverId, href, routeCommitted = true }: { s
 
 function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; href: string; routeCommitted: boolean }) {
   const { navigation, ownerDeleteRouteScope } = useCommunityRouteFrame()
-  const searchParams = useSearchParams()
-  const pathname = usePathname()
+  const { pathname, searchParams } = useCommunityApplicationLocation()
   const modulePlan = resolveCommunityModulePlan(href)
   const routeChannelId = modulePlan.main.kind === "server-conversation" ? modulePlan.main.leafId : null
   const queryClient = useQueryClient()

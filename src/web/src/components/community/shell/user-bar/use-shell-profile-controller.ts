@@ -13,7 +13,8 @@ import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import { resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { useCanonicalCommunityProfile, useChannelRosterRows } from "@/lib/community-db/projections"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { usePathname, useSearchParams } from "next/navigation"
+import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
+import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
 import { readBillingReturn } from "@/lib/billing/billing-return"
 import { formatHandle, parseNameAndTag } from "@alook/shared"
 import { toast } from "sonner"
@@ -82,8 +83,7 @@ export function useShellProfileController({
 }: Options) {
   const communityRuntime = useCommunityRuntime()
   const source = useCommunityViewSource(JSON.stringify(["shell-profile", view, activeServerId]))
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
+  const { pathname, searchParams } = useCommunityApplicationLocation()
   const billingReturn = readBillingReturn(searchParams.get("billing"))
   const billingRequested = searchParams.get("settings") === "billing" || Boolean(billingReturn)
   const [editingProfile, setEditingProfile] = useAtom(useCreateAtom(false))
@@ -96,7 +96,7 @@ export function useShellProfileController({
       const next = new URLSearchParams(searchParams.toString())
       next.delete("settings")
       next.delete("billing")
-      window.history.replaceState(null, "", `${pathname}${next.size ? `?${next}` : ""}${window.location.hash}`)
+      commitCommunityApplicationHistory("replace", `${pathname}${next.size ? `?${next}` : ""}${window.location.hash}`)
     }
   }, [billingRequested, pathname, searchParams, setEditingProfile, setUserSettingsDirty])
   const userSettingsOpen = editingProfile || billingRequested

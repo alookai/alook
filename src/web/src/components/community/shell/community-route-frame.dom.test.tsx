@@ -1,12 +1,15 @@
-import { createElement, type ReactNode } from "react"
+import { createElement, useEffect, type ReactNode } from "react"
 import { renderToString } from "react-dom/server"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityRouteFrame } from "./community-route-frame"
 import { useCommunityRouteFrame } from "./community-route-context"
 import { CommunitySessionPendingFrame } from "./community-session-pending-frame"
+import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-community-route"
+import { getLastMeLeaf } from "@/lib/community/navigation/last-me-location"
 import { tid } from "@/lib/community/testids"
 
 const mocks = vi.hoisted(() => ({
@@ -19,6 +22,8 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   replace: vi.fn(),
   channel: vi.fn(),
+  commitRouteSpy: vi.fn(),
+  lastFrame: null as { href: string; revision: number; publishedHref: string; navigationPending: boolean; pendingHref: string | null } | null,
 }))
 vi.mock("next/navigation", () => ({
   useSelectedLayoutSegments: () => mocks.segments,
@@ -74,7 +79,28 @@ vi.mock("./shell-frame-overlays", () => ({ ShellFrameOverlays: () => null }))
 vi.mock("@/components/community/channels/dm/dm-loading-frame", () => ({
   DmLoadingFrame: () => createElement("div", { "data-testid": "dm-loading-frame" }),
 }))
-vi.mock("@/components/community/channels/dm/dm-route", () => ({ DmRoute: ({ dmId, routeCommitted }: { dmId: string; routeCommitted: boolean }) => createElement("main", { "data-dm-target": dmId, "data-committed": String(routeCommitted) }) }))
+vi.mock("@/components/community/channels/dm/dm-route", () => ({
+  DmRoute: ({ dmId, routeCommitted }: { dmId: string; routeCommitted: boolean }) => {
+    const { frame, navigation } = useCommunityRouteFrame()
+    mocks.lastFrame = {
+      href: frame.href,
+      revision: frame.revision,
+      publishedHref: navigation.publishedHref,
+      navigationPending: navigation.navigationPending,
+      pendingHref: navigation.pendingHref,
+    }
+    useEffect(() => {
+      if (!routeCommitted) return
+      mocks.commitRouteSpy(dmId)
+      commitCommunityChannelRoute(mocks.userId, null, dmId)
+    }, [dmId, routeCommitted])
+    return createElement("main", {
+      "data-dm-target": dmId,
+      "data-committed": String(routeCommitted),
+      "data-frame-revision": String(frame.revision),
+    })
+  },
+}))
 vi.mock("@/components/community/channels/channel-route", () => ({
   ChannelRoute: (props: { serverParam: string; channelId: string }) => {
     mocks.channel(props)
@@ -100,6 +126,10 @@ beforeEach(async () => {
   mocks.channel.mockClear()
   mocks.push.mockClear()
   mocks.replace.mockClear()
+  mocks.commitRouteSpy.mockClear()
+  mocks.lastFrame = null
+  window.localStorage.clear()
+  window.history.replaceState(null, "", "/")
 })
 
 function tree(serverId: string | null = null) {
@@ -224,5 +254,61 @@ describe("common committed community frame", () => {
     expect(mocks.channel).toHaveBeenLastCalledWith({
       serverParam: "b", channelId: "channel-b", targetHref: "/c/channels/b/channel-b?seq=9", routeCommitted: true,
     })
+  })
+
+  it("commits in-app DM navigation synchronously without waiting for Next.js usePathname and avoids double-commit on catch-up", async () => {
+    mocks.segments = ["me", "friends"]
+    mocks.pathname = "/c/me/friends"
+    window.history.replaceState(null, "", "/c/me/friends")
+
+    const appTree = () => (
+      <CommunityApplicationNavigation value={true}>
+        <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>
+          <CommunityRouteFrame sidebar={<Sidebar serverId={null} />}>
+            <div data-testid="main">{mocks.segments.join("/")}</div>
+          </CommunityRouteFrame>
+        </CommunityTestProvider>
+      </CommunityApplicationNavigation>
+    )
+
+    const view = render(appTree())
+    await act(async () => {})
+    expect(mocks.commitRouteSpy).not.toHaveBeenCalled()
+
+    act(() => owner.runtime.ui.get().uiHandlers.navigatePath?.("/c/me/dm-sync"))
+
+    expect(window.location.pathname).toBe("/c/me/dm-sync")
+    expect(mocks.push).not.toHaveBeenCalled()
+    await waitFor(() => {
+      const body = view.container.querySelector('[data-dm-target="dm-sync"]')
+      expect(body).toHaveAttribute("data-committed", "true")
+      expect(body).toHaveAttribute("data-frame-revision", "1")
+    })
+    expect(mocks.lastFrame).toEqual({
+      href: "/c/me/dm-sync",
+      revision: 1,
+      publishedHref: "/c/me/dm-sync",
+      navigationPending: false,
+      pendingHref: null,
+    })
+    expect(mocks.commitRouteSpy).toHaveBeenCalledExactlyOnceWith("dm-sync")
+    expect(getLastMeLeaf()).toBe("dm-sync")
+
+    mocks.segments = ["me", "dm-sync"]
+    mocks.pathname = "/c/me/dm-sync"
+    view.rerender(appTree())
+    await act(async () => {})
+
+    const bodyAfterCatchUp = view.container.querySelector('[data-dm-target="dm-sync"]')
+    expect(bodyAfterCatchUp).toHaveAttribute("data-committed", "true")
+    expect(bodyAfterCatchUp).toHaveAttribute("data-frame-revision", "1")
+    expect(mocks.lastFrame).toEqual({
+      href: "/c/me/dm-sync",
+      revision: 1,
+      publishedHref: "/c/me/dm-sync",
+      navigationPending: false,
+      pendingHref: null,
+    })
+    expect(mocks.commitRouteSpy).toHaveBeenCalledExactlyOnceWith("dm-sync")
   })
 })

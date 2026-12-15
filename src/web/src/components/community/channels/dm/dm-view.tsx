@@ -5,7 +5,7 @@ import { EmptyState } from "../../empty-state"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQueryClient } from "@tanstack/react-query"
-import { usePathname, useSearchParams } from "next/navigation"
+import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
 import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
 import { deriveThreadName, messagePreviewText, type MentionType } from "@alook/shared"
 import { dmHref } from "@/lib/community/navigation/community-route"
@@ -96,8 +96,7 @@ import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
 import { useDmSeqContext } from "./use-dm-seq-context"
 
 function useDmAnchorSeq(dmId: string, routeCommitted: boolean, embedded: boolean): number | null {
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
+  const { pathname, searchParams } = useCommunityApplicationLocation()
   const routeMatchesDm = !embedded && pathname === dmHref(dmId)
   const routeAnchorSeq = routeMatchesDm
     ? (parsePositiveSeqParam(searchParams?.get("seq") ?? null) ?? null)

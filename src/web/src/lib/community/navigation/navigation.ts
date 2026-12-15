@@ -4,6 +4,7 @@ import { useContext, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
 import { isCommunityApplicationPath } from "./application-route"
+import { commitCommunityApplicationHistory } from "./application-location"
 
 export function useCommunityHistoryRouter() {
   const router = useRouter()
@@ -16,7 +17,7 @@ export function useCommunityHistoryRouter() {
         else router[method](href)
         return
       }
-      window.history[method === "push" ? "pushState" : "replaceState"](null, "", `${url.pathname}${url.search}${url.hash}`)
+      commitCommunityApplicationHistory(method, `${url.pathname}${url.search}${url.hash}`)
     }
     return { ...router,
       push: (href: string, options?: { scroll?: boolean }) => navigate("push", href, options),
