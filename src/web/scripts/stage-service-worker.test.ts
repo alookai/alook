@@ -4,20 +4,26 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ options: null as Record<string, unknown> | null, status: 200, type: "application/javascript", script: true }))
+const mocks = vi.hoisted(() => ({ options: null as Record<string, unknown> | null, status: 200, type: "application/javascript", script: true, shellHash: "" }))
 vi.mock("@serwist/turbopack", () => ({ createSerwistRoute: (options: Record<string, unknown>) => {
   mocks.options = options
   return { GET: async () => {
     const { readdirSync } = await import("node:fs")
-    const shell = readdirSync(`${options.cwd}/out/community-shell`)[0]
-    return new Response(mocks.script ? `self.shell="/community-shell/${shell}"` : "", { status: mocks.status, headers: { "Content-Type": mocks.type, "Service-Worker-Allowed": "/" } })
+    const stagedFiles = readdirSync(`${options.cwd}/out/community-shell`)
+    if (!stagedFiles.includes(mocks.shellHash)) throw new Error("Missing staged community shell hash")
+    const body = mocks.script ? new TextEncoder().encode(`self.shell="/community-shell/${mocks.shellHash}"`).buffer : new ArrayBuffer(0)
+    return {
+      status: mocks.status,
+      headers: new Headers({ "Content-Type": mocks.type, "Service-Worker-Allowed": "/" }),
+      arrayBuffer: async () => body,
+    }
   } }
 } }))
 import { stageCommunityShell, stageServiceWorker } from "./stage-service-worker"
 type RouteOptions = Parameters<typeof createSerwistRoute>[0]
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
-beforeEach(() => { mocks.status = 200; mocks.type = "application/javascript"; mocks.script = true; mocks.options = null })
+beforeEach(() => { mocks.status = 200; mocks.type = "application/javascript"; mocks.script = true; mocks.options = null; mocks.shellHash = createHash("sha256").update(html).digest("hex") })
 const html = '<html><head><link rel="stylesheet" href="/_next/static/chunks/styles-a.css"><link rel="preload" as="font" href="/_next/static/media/font-a.woff2"><script src="/_next/static/chunks/app-a.js"></script><meta name="alook-web-build" content="fixture-build"></head><body><main data-community-shell="public">Neutral</main></body></html>'
 function fixture() {
   const root = mkdtempSync(resolve(tmpdir(), "alook-public-shell-")); roots.push(root)
