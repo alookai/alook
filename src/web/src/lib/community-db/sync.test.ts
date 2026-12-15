@@ -5,6 +5,7 @@ import { publishConversationEntry } from "@/lib/community/navigation/conversatio
 import { dmListRowFixture, categoryResourceFixture, serverRailResponseFixture, serverResourceFixture, messageSeedFixture, channelResourceFixture, messageResourceFixture, fullResourceBundleFixture, resourceBundleFixture, serverDirectoryFixture } from "@/test/community-resource-fixtures"
 import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { normalizeThreadResources } from "@/lib/community/channels/forum-feed-window"
+import { projectHomeRailAttention } from "@/lib/community/channels/forum-sidebar"
 import { projectPostedMessage } from "@/lib/community/messages/message-wire"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -149,6 +150,83 @@ describe("community DB sync", () => {
     seed(1)
     await commitAttentionOptimisticSnapshot(db, next)
     expect(db.collections.attentionScopes.get("dm")?.unreadCount).toBe(1)
+  })
+
+  it("preserves confirmed unreadCount when conversation entry or read-state sync does not change effective lastReadSeq", async () => {
+    const db = await registry()
+    const dmId = "dm-home-badge"
+    ingestReadStateSnapshot(db, { revision: 0, readStates: [] })
+    const scope = { scopeId: dmId, channelId: dmId, serverId: null, parentChannelId: null, ordinaryUnread: true, passiveUnread: true, lastUnreadSeq: 2, attentionCount: 0, lastAttentionSeq: null, unreadCount: 2 }
+    ingestAttentionSnapshot(db, { included: { servers: [], channels: [], dms: [], profiles: [], messages: [] }, resources: resourceBundleFixture({ viewerId: db.accountId! }), scopes: [scope], items: [], limit: 100, truncated: false })
+
+    const baseEntry = conversationEntryFromChannel({
+      id: dmId,
+      type: "dm",
+      serverId: null,
+      name: null,
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: null,
+      archived: false,
+      lastMessageAt: "2026-10-27T00:00:02.000Z",
+    }, db.accountId!)
+    const entry = {
+      ...baseEntry,
+      profiles: [profileResourceFixture({ id: "peer", name: "Peer", discriminator: "0042", avatarVersion: 0 })],
+      messages: [
+        messageResourceFixture({ id: "m1", channelId: dmId, authorId: "peer", seq: 1, content: "First" }),
+        messageResourceFixture({ id: "m2", channelId: dmId, authorId: "peer", seq: 2, content: "Second" }),
+      ],
+      page: { ...baseEntry.page, latestSeq: 2 },
+    }
+    publishConversationEntry(db.queryClient, { channelId: dmId, serverId: null }, entry, { token: captureCommunityLiveSnapshotToken(db.queryClient, dmId) }, "route")
+
+    expect(db.collections.attentionScopes.get(dmId)?.unreadCount).toBe(2)
+    expect(projectHomeRailAttention([...db.collections.attentionScopes.values()])).toEqual({ unread: true, count: 2 })
+
+    ingestReadStateSnapshot(db, { revision: 1, readStates: [] })
+    expect(db.collections.attentionScopes.get(dmId)?.unreadCount).toBe(2)
+    expect(projectHomeRailAttention([...db.collections.attentionScopes.values()])).toEqual({ unread: true, count: 2 })
+
+    ingestReadStateSnapshot(db, {
+      mode: "delta",
+      revision: 2,
+      readStates: [{ channelId: dmId, lastReadMessageId: null, lastReadAt: null, lastReadSeq: 0 }],
+    })
+    expect(db.collections.attentionScopes.get(dmId)?.unreadCount).toBe(2)
+
+    await publishCommunityConversationReadState(
+      db.queryClient,
+      { channelId: dmId, lastReadMessageId: "m1", lastReadAt: "2026-10-27T00:00:01.000Z", lastReadSeq: 1 },
+      3,
+      { token: captureCommunityLiveSnapshotToken(db.queryClient) },
+      "advance",
+    )
+    expect(db.collections.attentionScopes.get(dmId)?.unreadCount).toBeUndefined()
+
+    ingestAttentionSnapshot(db, {
+      included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+      resources: resourceBundleFixture({ viewerId: db.accountId! }),
+      scopes: [{ ...scope, lastUnreadSeq: 3, unreadCount: 2 }],
+      items: [],
+      limit: 100,
+      truncated: false,
+    })
+    await publishCommunityConversationReadState(
+      db.queryClient,
+      { channelId: dmId, lastReadMessageId: "m1", lastReadAt: "2026-10-27T00:00:01.000Z", lastReadSeq: 1 },
+      4,
+      { token: captureCommunityLiveSnapshotToken(db.queryClient) },
+    )
+    expect(db.collections.attentionScopes.get(dmId)?.unreadCount).toBe(2)
+
+    await publishCommunityConversationReadState(
+      db.queryClient,
+      { channelId: dmId, lastReadMessageId: null, lastReadAt: null, lastReadSeq: 0 },
+      5,
+      { token: captureCommunityLiveSnapshotToken(db.queryClient) },
+    )
+    expect(db.collections.attentionScopes.get(dmId)?.unreadCount).toBeUndefined()
   })
 
   it("keeps unloaded and partial member data unknown but prunes a fresh complete roster without requiring profiles", async () => {
