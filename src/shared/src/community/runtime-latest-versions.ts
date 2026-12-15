@@ -2,6 +2,7 @@ import {
   KNOWN_RUNTIME_IDS,
   RUNTIME_LATEST_VERSION_SOURCES,
   type KnownRuntimeId,
+  type RuntimeLatestVersionSource,
   type RuntimeLatestVersionsResponse,
 } from "../contracts/runtime-update-contract";
 
@@ -53,7 +54,7 @@ function parseEntry(raw: string | null): StoredEntry | null {
     const versions: Record<string, string | null> = {};
     for (const id of KNOWN_RUNTIME_IDS) {
       const value = (parsed.versions as Record<string, unknown>)[id];
-      versions[id] = RUNTIME_LATEST_VERSION_SOURCES[id].kind === "npm" && isValidVer(value) ? value : null;
+      versions[id] = RUNTIME_LATEST_VERSION_SOURCES[id].kind !== "none" && isValidVer(value) ? value : null;
     }
     return { versions, fetchedAt: parsed.fetchedAt, expiresAt: parsed.expiresAt };
   } catch {
@@ -61,30 +62,50 @@ function parseEntry(raw: string | null): StoredEntry | null {
   }
 }
 
-async function fetchNpmLatest(pkg: string, fetchFn: typeof fetch, timeoutMs: number): Promise<string> {
+async function fetchJsonPayload(url: string, fetchFn: typeof fetch, timeoutMs: number): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const pkgPath = pkg.startsWith("@") && pkg.includes("/")
-      ? `@${pkg.slice(1).split("/").map(encodeURIComponent).join("/")}`
-      : encodeURIComponent(pkg);
-    const res = await fetchFn(`https://registry.npmjs.org/${pkgPath}/latest`, {
+    const res = await fetchFn(url, {
       method: "GET",
       headers: { Accept: "application/json" },
       signal: controller.signal,
     });
     if (!res.ok) {
       await res.body?.cancel().catch(() => undefined);
-      throw new Error(`npm registry returned ${res.status}`);
+      throw new Error(`upstream returned ${res.status}`);
     }
-    const data = (await res.json()) as { version?: unknown };
-    if (!isValidVer(data?.version)) {
-      throw new Error("invalid npm latest version payload");
-    }
-    return data.version;
+    return await res.json();
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchSourceLatest(
+  source: Exclude<RuntimeLatestVersionSource, { readonly kind: "none" }>,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<string> {
+  if (source.kind === "npm") {
+    const pkg = source.packageName;
+    const pkgPath = pkg.startsWith("@") && pkg.includes("/")
+      ? `@${pkg.slice(1).split("/").map(encodeURIComponent).join("/")}`
+      : encodeURIComponent(pkg);
+    const data = (await fetchJsonPayload(`https://registry.npmjs.org/${pkgPath}/latest`, fetchFn, timeoutMs)) as { version?: unknown };
+    if (!isValidVer(data?.version)) throw new Error("invalid npm latest version payload");
+    return data.version;
+  }
+  if (source.kind === "json-version") {
+    const data = (await fetchJsonPayload(source.url, fetchFn, timeoutMs)) as { version?: unknown };
+    if (!isValidVer(data?.version)) throw new Error("invalid json-version payload");
+    return data.version;
+  }
+  const data = (await fetchJsonPayload(source.url, fetchFn, timeoutMs)) as { agents?: unknown };
+  const agent = Array.isArray(data?.agents)
+    ? (data.agents as Array<{ id?: unknown; version?: unknown }>).find((entry) => entry?.id === source.agentId)
+    : undefined;
+  if (!isValidVer(agent?.version)) throw new Error("invalid acp-registry payload");
+  return agent.version;
 }
 
 export async function getRuntimeLatestVersions(
@@ -109,10 +130,10 @@ export async function getRuntimeLatestVersions(
 
   const targets = KNOWN_RUNTIME_IDS.flatMap((id) => {
     const source = RUNTIME_LATEST_VERSION_SOURCES[id];
-    return source.kind === "npm" ? [{ id, pkg: source.packageName }] : [];
+    return source.kind !== "none" ? [{ id, source }] : [];
   });
   const settled = await Promise.allSettled(
-    targets.map(async ({ id, pkg }) => ({ id, version: await fetchNpmLatest(pkg, fetchFn, timeoutMs) })),
+    targets.map(async ({ id, source }) => ({ id, version: await fetchSourceLatest(source, fetchFn, timeoutMs) })),
   );
 
   const fresh = new Map<KnownRuntimeId, string>();
@@ -128,7 +149,7 @@ export async function getRuntimeLatestVersions(
   const fetchedAt = new Date(nowMs).toISOString();
   const versions: Record<string, string | null> = {};
   for (const id of KNOWN_RUNTIME_IDS) {
-    versions[id] = RUNTIME_LATEST_VERSION_SOURCES[id].kind === "npm"
+    versions[id] = RUNTIME_LATEST_VERSION_SOURCES[id].kind !== "none"
       ? (fresh.get(id) ?? cached?.versions[id] ?? null)
       : null;
   }

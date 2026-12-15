@@ -99,6 +99,14 @@ describe("parseSemver, parseStableSemver & hasNewerSemver", () => {
     expect(compareSemver(parseSemver("1.0.0")!, parseSemver("1.0.0")!)).toBe(0);
   });
 
+  it("compares Cursor-style calendar versions without treating commit suffixes as prereleases", () => {
+    expect(hasNewerSemver("2026.12.10-abc1234", "2026.12.10")).toBe(false);
+    expect(hasNewerSemver("2026.02.09-abc1234", "2026.02.09")).toBe(false);
+    expect(hasNewerSemver("2026.02.09-abc1234", "2026.12.10")).toBe(true);
+    expect(hasNewerSemver("2026.12.10", "2026.12.09")).toBe(false);
+    expect(hasNewerSemver("cursor-agent 2026.02.09-deadbeef", "2026.03.01")).toBe(true);
+  });
+
   it("fails closed on null, empty, multi-word errors, or malformed versions", () => {
     for (const [curr, latest] of [
       ["1.0.2", null],

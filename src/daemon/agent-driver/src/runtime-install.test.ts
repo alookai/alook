@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { detectInstallMethod } from "./sdk.js";
+import { detectInstallMethod, detectRuntimeInstallInfo } from "./sdk.js";
 
 describe("detectInstallMethod", () => {
   it("marks app-managed backends and macOS .app bundles as app_managed", () => {
-    expect(detectInstallMethod("agy", "/usr/local/bin/agy", { platform: "darwin" })).toEqual({
+    expect(detectInstallMethod("codex-app", null, { platform: "darwin" })).toEqual({
       installMethod: "app_managed",
       updateCapability: "app_managed",
     });
-    expect(detectInstallMethod("codex-app", null, { platform: "darwin" })).toEqual({
+    expect(detectInstallMethod("cursor-sdk", null, { platform: "darwin" })).toEqual({
       installMethod: "app_managed",
       updateCapability: "app_managed",
     });
@@ -20,9 +20,27 @@ describe("detectInstallMethod", () => {
       installMethod: "app_managed",
       updateCapability: "app_managed",
     });
+    expect(
+      detectInstallMethod("cursor", "/Applications/Cursor.app/Contents/Resources/app/bin/cursor-agent", {
+        platform: "darwin",
+        realpathSync: (p) => p,
+      }),
+    ).toEqual({
+      installMethod: "app_managed",
+      updateCapability: "app_managed",
+    });
+    expect(
+      detectInstallMethod("agy", "/Applications/Antigravity.app/Contents/MacOS/agy", {
+        platform: "darwin",
+        realpathSync: (p) => p,
+      }),
+    ).toEqual({
+      installMethod: "app_managed",
+      updateCapability: "app_managed",
+    });
   });
 
-  it("allows self-update for claude, opencode, and codex-cli >= 0.126.0 on POSIX and Windows .exe", () => {
+  it("allows self-update for claude, opencode, codex-cli >= 0.126.0, agy, grok, and cursor on POSIX and Windows .exe", () => {
     expect(
       detectInstallMethod("claude", "/Users/dev/.local/bin/claude", {
         platform: "darwin",
@@ -73,6 +91,36 @@ describe("detectInstallMethod", () => {
       installMethod: "native",
       updateCapability: "supported",
       executablePath: "C:\\Users\\dev\\.local\\bin\\claude.exe",
+    });
+    expect(
+      detectInstallMethod("agy", "/Users/dev/.local/bin/agy", {
+        platform: "darwin",
+        realpathSync: (p) => p,
+      }),
+    ).toEqual({
+      installMethod: "native",
+      updateCapability: "supported",
+      executablePath: "/Users/dev/.local/bin/agy",
+    });
+    expect(
+      detectInstallMethod("cursor", "/Users/dev/.local/bin/cursor-agent", {
+        platform: "darwin",
+        realpathSync: (p) => p,
+      }),
+    ).toEqual({
+      installMethod: "native",
+      updateCapability: "supported",
+      executablePath: "/Users/dev/.local/bin/cursor-agent",
+    });
+    expect(
+      detectInstallMethod("grok", "/usr/local/bin/grok", {
+        platform: "darwin",
+        realpathSync: () => "/usr/local/lib/node_modules/@xai-official/grok/dist/cli.js",
+      }),
+    ).toEqual({
+      installMethod: "npm",
+      updateCapability: "supported",
+      executablePath: "/usr/local/bin/grok",
     });
   });
 
@@ -154,8 +202,42 @@ describe("detectInstallMethod", () => {
       updateCapability: "manual",
     });
     expect(
-      detectInstallMethod("grok", "/usr/local/bin/grok", { platform: "darwin", realpathSync: (p) => p }),
+      detectInstallMethod("qoder", "/usr/local/bin/qoder", { platform: "darwin", realpathSync: (p) => p }),
     ).toEqual({ installMethod: "unknown", updateCapability: "manual" });
+  });
+
+  it("resolves agy fallback paths on Windows LOCALAPPDATA and POSIX ~/.local/bin", () => {
+    const winExe = "C:\\Users\\dev\\AppData\\Local\\agy\\bin\\agy.exe";
+    expect(
+      detectRuntimeInstallInfo("agy", {
+        platform: "win32",
+        homeDir: "C:\\Users\\dev",
+        env: { LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local" },
+        which: () => null,
+        existsSync: (p) => p === winExe,
+        realpathSync: (p) => p,
+      }),
+    ).toEqual({
+      installMethod: "native",
+      updateCapability: "supported",
+      executablePath: winExe,
+    });
+
+    const posixBin = "/Users/dev/.local/bin/agy";
+    expect(
+      detectRuntimeInstallInfo("agy", {
+        platform: "darwin",
+        homeDir: "/Users/dev",
+        env: {},
+        which: () => null,
+        existsSync: (p) => p === posixBin,
+        realpathSync: (p) => p,
+      }),
+    ).toEqual({
+      installMethod: "native",
+      updateCapability: "supported",
+      executablePath: posixBin,
+    });
   });
 
   it("ignores host process.platform when an explicit platform option is supplied", () => {

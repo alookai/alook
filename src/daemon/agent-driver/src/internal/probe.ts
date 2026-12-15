@@ -18,6 +18,7 @@ export interface ProbeDeps {
   homeDir?: string;
   which?: (cmd: string) => string | null;
   env?: NodeJS.ProcessEnv;
+  existsSync?: (filePath: string) => boolean;
 }
 
 function isRunnablePosixFile(candidate: string): boolean {
@@ -64,9 +65,9 @@ export function resolveCommandOnPath(command: string, deps: ProbeDeps = {}): str
   }
 }
 
-function firstExistingPath(candidates: string[]): string | null {
+function firstExistingPath(candidates: string[], existsFn: (p: string) => boolean = fs.existsSync): string | null {
   for (const c of candidates) {
-    if (c && fs.existsSync(c)) return c;
+    if (c && existsFn(c)) return c;
   }
   return null;
 }
@@ -236,10 +237,18 @@ export function resolveUserLocalCliFallback(
   deps: ProbeDeps = {},
   platform: NodeJS.Platform = process.platform,
 ): string | null {
-  const home = deps.homeDir || (platform === "win32" ? process.env.USERPROFILE || process.env.HOME : process.env.HOME) || homedir();
+  const env = deps.env ?? process.env;
+  const home = deps.homeDir || (platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME) || homedir();
+  const existsFn = deps.existsSync ?? fs.existsSync;
   if (platform === "win32") {
+    const winJoin = (base: string, ...segs: string[]) =>
+      /^[A-Za-z]:|\\/.test(base) ? path.win32.join(base, ...segs) : path.join(base, ...segs);
     if (binary === "claude") {
-      return firstExistingPath([path.join(home, ".local", "bin", "claude.exe")]);
+      return firstExistingPath([winJoin(home, ".local", "bin", "claude.exe")], existsFn);
+    }
+    if (binary === "agy") {
+      const localAppData = env.LOCALAPPDATA?.trim() || winJoin(home, "AppData", "Local");
+      return firstExistingPath([winJoin(localAppData, "agy", "bin", "agy.exe")], existsFn);
     }
     return null;
   }
@@ -249,15 +258,18 @@ export function resolveUserLocalCliFallback(
       ? [path.join(home, ".opencode", "bin", "opencode"), path.join(home, ".local", "bin", "opencode")]
       : binary === "cursor-agent"
         ? [path.join(home, ".local", "bin", "cursor-agent")]
-        : [];
+        : binary === "agy"
+          ? [path.join(home, ".local", "bin", "agy")]
+          : [];
+  const checkPosix = deps.existsSync ?? isRunnablePosixFile;
   for (const candidate of candidates) {
-    if (isRunnablePosixFile(candidate)) return candidate;
+    if (checkPosix(candidate)) return candidate;
   }
   if (binary === "claude" && platform === "darwin") {
     return firstExistingPath([
       resolveHomePath("Applications/Claude Code URL Handler.app/Contents/MacOS/claude", deps),
       "/Applications/Claude Code URL Handler.app/Contents/MacOS/claude",
-    ]);
+    ], existsFn);
   }
   return null;
 }

@@ -14,6 +14,9 @@ const SELF_UPDATE_ARGS: Partial<Record<BuiltinBackendId, readonly string[]>> = {
   claude: ["update"],
   "codex-cli": ["update"],
   opencode: ["upgrade"],
+  agy: ["update"],
+  grok: ["update"],
+  cursor: ["update"],
 };
 
 export interface RuntimeUpdateSpawnSpec {
@@ -128,7 +131,10 @@ export class RuntimeUpdater {
     const timeoutMs = this.deps.timeoutMs ?? DEFAULT_RUNTIME_UPDATE_TIMEOUT_MS;
     const killGraceMs = this.deps.killGraceMs ?? KILL_GRACE_MS;
     const spawnFn = this.deps.spawnProcess ?? spawn;
-    const childEnv = { ...envWithNodeDirOnPath(baseEnv, nodePath, platform), CI: "1" };
+    const childEnv: NodeJS.ProcessEnv = { ...envWithNodeDirOnPath(baseEnv, nodePath, platform), CI: "1" };
+    for (const key of Object.keys(childEnv)) {
+      if (/^AGY_CLI_DISABLE_AUTO_UPDATE$/i.test(key)) delete childEnv[key];
+    }
 
     return new Promise((resolve) => {
       let settled = false;

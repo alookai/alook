@@ -48,19 +48,25 @@ export type MachineUpdateRuntimeCommand = z.infer<typeof MachineUpdateRuntimeCom
 
 export type RuntimeLatestVersionSource =
   | { readonly kind: "npm"; readonly packageName: string }
+  | { readonly kind: "json-version"; readonly url: string }
+  | { readonly kind: "acp-registry"; readonly agentId: string; readonly url: string }
   | { readonly kind: "none" };
 
 const NONE: RuntimeLatestVersionSource = { kind: "none" };
+const ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
 export const RUNTIME_LATEST_VERSION_SOURCES: Readonly<Record<KnownRuntimeId, RuntimeLatestVersionSource>> = {
   claude: { kind: "npm", packageName: "@anthropic-ai/claude-code" },
   "codex-cli": { kind: "npm", packageName: "@openai/codex" },
   opencode: { kind: "npm", packageName: "opencode-ai" },
   pi: { kind: "npm", packageName: "@earendil-works/pi-coding-agent" },
+  grok: { kind: "npm", packageName: "@xai-official/grok" },
+  agy: {
+    kind: "json-version",
+    url: "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json",
+  },
+  cursor: { kind: "acp-registry", agentId: "cursor", url: ACP_REGISTRY_URL },
   "codex-app": NONE,
-  agy: NONE,
-  cursor: NONE,
-  grok: NONE,
   qoder: NONE,
   copilot: NONE,
   "cursor-sdk": NONE,

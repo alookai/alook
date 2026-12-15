@@ -12,6 +12,8 @@ const STABLE_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const SEMVER_RE =
   /^(?:[A-Za-z][A-Za-z0-9._-]*\s+)?v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\s+\([^)]+\))?$/i;
+const CALVER_RE =
+  /^(?:[A-Za-z][A-Za-z0-9._-]*\s+)?v?(20\d{2})\.(0?[1-9]|1[0-2])\.(0?[1-9]|[12]\d|3[01])(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?:\s+\([^)]+\))?$/i;
 const NUM_RE = /^(0|[1-9]\d*)$/;
 
 function toTuple(match: RegExpExecArray | null): [number, number, number] | null {
@@ -77,11 +79,23 @@ export function compareSemver(a: ParsedSemver, b: ParsedSemver): number {
   return 0;
 }
 
+function parseCalendarVersion(raw: string | null | undefined): ReleaseVersion | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const match = CALVER_RE.exec(trimmed);
+  return toTuple(match);
+}
+
 export function hasNewerSemver(
   current: string | null | undefined,
   latest: string | null | undefined,
 ): boolean {
   if (latest == null) return false;
+  const calCurrent = parseCalendarVersion(current);
+  const calLatest = parseCalendarVersion(latest);
+  if (calCurrent && calLatest) {
+    return compareVersions(calLatest, calCurrent) > 0;
+  }
   const parsedCurrent = parseSemver(current);
   const parsedLatest = parseSemver(latest);
   return parsedCurrent !== null && parsedLatest !== null && compareSemver(parsedLatest, parsedCurrent) > 0;

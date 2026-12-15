@@ -98,6 +98,27 @@ describe("RuntimeUpdater", () => {
     ]);
   });
 
+  it("strips AGY_CLI_DISABLE_AUTO_UPDATE from childEnv when running agy update", async () => {
+    let capturedEnv: NodeJS.ProcessEnv | undefined;
+    const updater = new RuntimeUpdater({
+      platform: "darwin",
+      env: { PATH: "/usr/local/bin", AGY_CLI_DISABLE_AUTO_UPDATE: "1", agy_cli_disable_auto_update: "true" },
+      onRuntimeUpdated: vi.fn(),
+      probeRuntime: async () => healthyProbe("1.5.31", "native", "supported"),
+      detectInstall: () => ({ installMethod: "native", updateCapability: "supported", executablePath: "/Users/dev/.local/bin/agy" }),
+      spawnProcess: ((_file: string, _args: readonly string[], options: { env?: NodeJS.ProcessEnv }) => {
+        capturedEnv = options.env;
+        const fake = createFakeChild();
+        queueMicrotask(() => fake.emitClose(0));
+        return fake.child;
+      }) as unknown as typeof spawn,
+    });
+
+    await updater.handleCommand({ type: "machine:update_runtime", runtimeId: "agy" });
+    expect(capturedEnv).toBeDefined();
+    expect(Object.keys(capturedEnv!).some((k) => /^AGY_CLI_DISABLE_AUTO_UPDATE$/i.test(k))).toBe(false);
+  });
+
   it("allows only CLI self-update subcommands and rejects manual, non-allowlisted, relative, and Windows shim paths", () => {
     expect(
       resolveAllowlistedUpdateSpawnSpec(
@@ -127,7 +148,29 @@ describe("RuntimeUpdater", () => {
         { platform: "win32" },
       ),
     ).toEqual({ file: "C:\\Users\\dev\\.local\\bin\\claude.exe", args: ["update"] });
+    expect(
+      resolveAllowlistedUpdateSpawnSpec(
+        "agy",
+        { installMethod: "native", updateCapability: "supported", executablePath: "/Users/dev/.local/bin/agy" },
+        { platform: "darwin" },
+      ),
+    ).toEqual({ file: "/Users/dev/.local/bin/agy", args: ["update"] });
+    expect(
+      resolveAllowlistedUpdateSpawnSpec(
+        "grok",
+        { installMethod: "npm", updateCapability: "supported", executablePath: "/usr/local/bin/grok" },
+        { platform: "linux" },
+      ),
+    ).toEqual({ file: "/usr/local/bin/grok", args: ["update"] });
+    expect(
+      resolveAllowlistedUpdateSpawnSpec(
+        "cursor",
+        { installMethod: "native", updateCapability: "supported", executablePath: "/Users/dev/.local/bin/cursor-agent" },
+        { platform: "darwin" },
+      ),
+    ).toEqual({ file: "/Users/dev/.local/bin/cursor-agent", args: ["update"] });
 
+    expect(resolveAllowlistedUpdateSpawnSpec("codex-app", { installMethod: "app_managed", updateCapability: "app_managed" }, { platform: "darwin" })).toBeNull();
     expect(resolveAllowlistedUpdateSpawnSpec("agy", { installMethod: "app_managed", updateCapability: "app_managed" }, { platform: "darwin" })).toBeNull();
     expect(resolveAllowlistedUpdateSpawnSpec("pi", { installMethod: "npm", updateCapability: "supported", executablePath: "/usr/local/bin/pi" }, { platform: "darwin" })).toBeNull();
     expect(resolveAllowlistedUpdateSpawnSpec("claude", { installMethod: "brew", updateCapability: "manual", executablePath: "/opt/homebrew/bin/claude" }, { platform: "darwin" })).toBeNull();

@@ -40,6 +40,12 @@ const MANUAL_NPM_COMMANDS: Readonly<Record<string, string>> = {
   "codex-cli": "npm install -g @openai/codex@latest",
   opencode: "npm install -g opencode-ai@latest",
   pi: "npm install -g @earendil-works/pi-coding-agent@latest",
+  grok: "npm install -g @xai-official/grok@latest",
+}
+
+const MANUAL_SELF_COMMANDS: Readonly<Record<string, string>> = {
+  agy: "agy update",
+  cursor: "cursor-agent update",
 }
 
 export interface MachineWithOptionalCapabilities extends MachineSummary {
@@ -70,10 +76,11 @@ export function getManualRuntimeUpdateCommand(
   runtimeId: string,
   installMethod: RuntimeInstallMethod | null | undefined,
 ): string | null {
+  if (installMethod === "app_managed") return null
   if (installMethod === "brew" && MANUAL_BREW_COMMANDS[runtimeId]) {
     return MANUAL_BREW_COMMANDS[runtimeId]
   }
-  return MANUAL_NPM_COMMANDS[runtimeId] ?? null
+  return MANUAL_NPM_COMMANDS[runtimeId] ?? MANUAL_SELF_COMMANDS[runtimeId] ?? null
 }
 
 export function canTriggerOneClickRuntimeUpdate(

@@ -45,14 +45,24 @@ interface DetectInstallMethodOptions {
   readonly realpathSync?: (filePath: string) => string;
 }
 
-const APP_MANAGED = new Set<BuiltinBackendId>(["codex-app", "agy", "cursor", "cursor-sdk"]);
+const APP_MANAGED = new Set<BuiltinBackendId>(["codex-app", "cursor-sdk"]);
 const UPDATABLE_BIN: Partial<Record<BuiltinBackendId, string>> = {
   claude: "claude",
   "codex-cli": "codex",
   opencode: "opencode",
   pi: "pi",
+  agy: "agy",
+  grok: "grok",
+  cursor: "cursor-agent",
 };
-const SELF_UPDATABLE = new Set<BuiltinBackendId>(["claude", "codex-cli", "opencode"]);
+const SELF_UPDATABLE = new Set<BuiltinBackendId>([
+  "claude",
+  "codex-cli",
+  "opencode",
+  "agy",
+  "grok",
+  "cursor",
+]);
 const CODEX_MIN_SELF_UPDATE_VERSION = [0, 126, 0] as const;
 
 function meetsMinVersion(version: string | undefined, min: readonly [number, number, number]): boolean {
@@ -242,7 +252,7 @@ export function createAgentDriverSdkWithRegistry<Specs>(
           };
         }
         const unhealthyProvenance = result.installMethod === undefined && result.updateCapability === undefined
-          && (input.backend === "agy" || input.backend === "cursor" || input.backend === "codex-app" || input.backend === "cursor-sdk")
+          && APP_MANAGED.has(input.backend as BuiltinBackendId)
           ? { installMethod: "app_managed" as const, updateCapability: "app_managed" as const }
           : undefined;
         const unhealthyInstallMethod = result.installMethod ?? unhealthyProvenance?.installMethod;

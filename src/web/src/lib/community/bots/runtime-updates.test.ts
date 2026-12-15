@@ -45,7 +45,12 @@ describe("runtime-updates selectors & formatters", () => {
     expect(getManualRuntimeUpdateCommand("codex-cli", "unknown")).toBe("npm install -g @openai/codex@latest")
     expect(getManualRuntimeUpdateCommand("opencode", "npm")).toBe("npm install -g opencode-ai@latest")
     expect(getManualRuntimeUpdateCommand("pi", "npm")).toBe("npm install -g @earendil-works/pi-coding-agent@latest")
+    expect(getManualRuntimeUpdateCommand("grok", "npm")).toBe("npm install -g @xai-official/grok@latest")
+    expect(getManualRuntimeUpdateCommand("agy", "unknown")).toBe("agy update")
+    expect(getManualRuntimeUpdateCommand("cursor", "unknown")).toBe("cursor-agent update")
     expect(getManualRuntimeUpdateCommand("cursor", "app_managed")).toBeNull()
+    expect(getManualRuntimeUpdateCommand("agy", "app_managed")).toBeNull()
+    expect(getManualRuntimeUpdateCommand("qoder", "unknown")).toBeNull()
   })
 
   it("enables latest-versions fetch for online machines with supported or manual updatable runtimes only", () => {
@@ -91,9 +96,9 @@ describe("runtime-updates selectors & formatters", () => {
       ],
     })
     const unknownManualNoCmd = makeMachine({
-      id: "m-grok",
+      id: "m-qoder",
       availableRuntimes: [
-        { id: "grok", version: "1.0.0", status: "healthy", installMethod: "unknown", updateCapability: "manual" },
+        { id: "qoder", version: "1.0.0", status: "healthy", installMethod: "unknown", updateCapability: "manual" },
       ],
     })
 

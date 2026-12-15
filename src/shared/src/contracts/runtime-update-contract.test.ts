@@ -31,12 +31,15 @@ describe("runtime-update-contract", () => {
 
   it("covers every known runtime in RUNTIME_LATEST_VERSION_SOURCES and marks non-updatable runtimes as none", () => {
     expect(Object.keys(RUNTIME_LATEST_VERSION_SOURCES).sort()).toEqual([...KNOWN_RUNTIME_IDS].sort());
-    for (const id of ["agy", "cursor", "codex-app", "cursor-sdk", "grok", "qoder", "copilot", "pi-durable"] as const) {
+    for (const id of ["codex-app", "cursor-sdk", "qoder", "copilot", "pi-durable"] as const) {
       expect(RUNTIME_LATEST_VERSION_SOURCES[id]).toEqual({ kind: "none" });
     }
     const npmIds = KNOWN_RUNTIME_IDS.filter((id) => RUNTIME_LATEST_VERSION_SOURCES[id].kind === "npm").sort();
-    expect(npmIds).toEqual(["claude", "codex-cli", "opencode", "pi"]);
+    expect(npmIds).toEqual(["claude", "codex-cli", "grok", "opencode", "pi"]);
     expect(RUNTIME_LATEST_VERSION_SOURCES.claude).toEqual({ kind: "npm", packageName: "@anthropic-ai/claude-code" });
+    expect(RUNTIME_LATEST_VERSION_SOURCES.grok).toEqual({ kind: "npm", packageName: "@xai-official/grok" });
+    expect(RUNTIME_LATEST_VERSION_SOURCES.agy.kind).toBe("json-version");
+    expect(RUNTIME_LATEST_VERSION_SOURCES.cursor).toMatchObject({ kind: "acp-registry", agentId: "cursor" });
     expect(isKnownRuntimeId("claude")).toBe(true);
     expect(isKnownRuntimeId("not-a-runtime")).toBe(false);
 
