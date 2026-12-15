@@ -21,7 +21,6 @@ import {
   type MessageContent,
   type ReplyRef,
   type Seq,
-  type ChannelRef,
 } from "../../../community/cli-contract";
 import {
   DECISION_CARD_MESSAGE_TYPE,
@@ -59,13 +58,22 @@ import {
   type NotificationSettingLookup,
 } from "./notification-eligibility";
 
-export type PrefetchedScopeChannel = {
-  id: string;
-  name: string | null;
-  type: string | null;
-  serverId: string | null;
-  parentChannelId: string | null;
-  parentMessageId: string | null;
+import {
+  resolveUnreadNoticeChannel,
+  type PrefetchedAgentUser,
+  type PrefetchedScopeChannel,
+  type PrefetchedScopeInfo,
+  type ToAgentMessageOptions,
+  type UnreadNoticeChannelHint,
+} from "./agent-notice-ref";
+
+export {
+  resolveUnreadNoticeChannel,
+  type PrefetchedAgentUser,
+  type PrefetchedScopeChannel,
+  type PrefetchedScopeInfo,
+  type ToAgentMessageOptions,
+  type UnreadNoticeChannelHint,
 };
 
 type RawAgentMessage = {
@@ -92,8 +100,6 @@ const AGENT_MESSAGE_COLUMNS = {
   embeds: communityMessage.embeds,
 } as const;
 
-export type PrefetchedScopeInfo = { ref: string; isThread: boolean; isDm: boolean; isForum: boolean };
-export type PrefetchedAgentUser = { id: string; name: string; discriminator: string };
 type ScopeInfo = PrefetchedScopeInfo;
 
 /**
@@ -291,13 +297,6 @@ function scopeRefKey(scope: { channelId: string }): string {
  * is unambiguous). No `id` field is ever included on the wire — messages
  * are addressed by channel + seq only (contract doc, `community-cli-contract.ts`).
  */
-export type ToAgentMessageOptions = {
-  prefetchedChannels?: ReadonlyMap<string, PrefetchedScopeChannel>;
-  prefetchedScopeRefs?: ReadonlyMap<string, PrefetchedScopeInfo>;
-  prefetchedUsers?: ReadonlyMap<string, PrefetchedAgentUser>;
-  prefetchedReplyRefs?: ReadonlyMap<string, ReplyRef | null>;
-};
-
 export async function toAgentMessages(
   db: Database,
   rows: RawAgentMessage[],
@@ -427,114 +426,6 @@ async function resolveReplyRefs(
     });
   }
   return out;
-}
-
-/**
- * Strict single-scope ref resolver for `UnreadNotice.channel`
- * (`buildUnreadWakeCommand`, minimal-wake-queue-unread-notice plan §4).
- * A wake command's notice channel must NEVER be a placeholder — a missing
- * channel, missing DM, missing parent
- * channel, or missing parent message for a thread all resolve to `null` so
- * the caller treats it as `notice_channel_unresolvable` (ack/skip) rather
- * than waking an agent with a bogus ref it can't `inboxPull` against.
- */
-export type UnreadNoticeChannelHint = PrefetchedScopeChannel;
-
-export async function resolveUnreadNoticeChannel(
-  db: Database,
-  scope: { channelId: string; channel?: UnreadNoticeChannelHint },
-  botUserId?: string
-): Promise<ChannelRef | null> {
-  const ch = scope.channel && scope.channel.id === scope.channelId
-    ? scope.channel
-    : (await db
-        .select({
-          id: communityChannel.id,
-          name: communityChannel.name,
-          type: communityChannel.type,
-          serverId: communityChannel.serverId,
-          parentChannelId: communityChannel.parentChannelId,
-          parentMessageId: communityChannel.parentMessageId,
-        })
-        .from(communityChannel)
-        .where(eq(communityChannel.id, scope.channelId))
-        .limit(1))[0];
-  if (!ch) return null;
-
-  // Same single canonical-ref emitter as `resolveScopeRefs` (B1): this function
-  // does the I/O to gather the addressing context (DM peer, thread parent+root,
-  // forum parent, server name), then hands it to `formatCanonicalRef` to pick
-  // the ref SHAPE from the addressing trait. Its stricter no-placeholder
-  // contract (see doc comment: a missing field is `notice_channel_unresolvable`,
-  // never a bogus ref) matches the emitter's `null`-on-missing-field return —
-  // so any unresolved piece below returns null exactly as before.
-  const storedType = (ch.type ?? "text") as StoredChannelType;
-
-  // DM channel — the notice ref is `/.dm/<peer#0042>`, the OTHER access member.
-  if (storedType === "dm") {
-    if (!botUserId) return null;
-    const peerRows = await db
-      .select({ name: user.name, discriminator: user.discriminator })
-      .from(communityChannelMember)
-      .innerJoin(user, eq(user.id, communityChannelMember.userId))
-      .where(
-        and(
-          eq(communityChannelMember.channelId, ch.id),
-          eq(communityChannelMember.relation, "access"),
-          ne(communityChannelMember.userId, botUserId)
-        )
-      )
-      .limit(1);
-    const peer = peerRows[0];
-    if (!peer) return null;
-    return formatCanonicalRef({ type: "dm", peerSegment: formatHandle(peer.name, peer.discriminator) });
-  }
-
-  if (storedType === "group_dm") {
-    return formatCanonicalRef({ type: "group_dm", groupId: ch.id });
-  }
-
-  if (ch.parentChannelId && ch.parentMessageId) {
-    const [parentRows, rootRows, prefetchedServerHandle] = await Promise.all([
-      db
-        .select({ id: communityChannel.id, type: communityChannel.type, name: communityChannel.name, serverId: communityChannel.serverId })
-        .from(communityChannel)
-        .where(eq(communityChannel.id, ch.parentChannelId))
-        .limit(1),
-      db
-        .select({ seq: communityMessage.seq })
-        .from(communityMessage)
-        .where(eq(communityMessage.id, ch.parentMessageId))
-        .limit(1),
-      ch.serverId ? getServerHandle(db, ch.serverId) : Promise.resolve(null),
-    ]);
-    const parent = parentRows[0];
-    const root = rootRows[0];
-    if (!parent || !root) return null;
-    if (parent.type === "group_dm") {
-      return formatCanonicalRef({ type: "thread", groupId: parent.id, rootSeq: root.seq });
-    }
-    if (!parent.serverId) return null;
-    const serverHandle = parent.serverId === ch.serverId
-      ? prefetchedServerHandle
-      : await getServerHandle(db, parent.serverId);
-    if (!serverHandle) return null;
-    return formatCanonicalRef({ type: "thread", serverHandle, parentName: parent.name, rootSeq: root.seq });
-  }
-
-  if (!ch.serverId) return null;
-  const serverHandle = await getServerHandle(db, ch.serverId);
-  if (!serverHandle) return null;
-  return formatCanonicalRef({ type: storedType, serverHandle, name: ch.name ?? undefined });
-}
-
-async function getServerHandle(db: Database, serverId: string): Promise<string | null> {
-  const rows = await db
-    .select({ name: communityServer.name, discriminator: communityServer.discriminator })
-    .from(communityServer)
-    .where(eq(communityServer.id, serverId))
-    .limit(1);
-  return rows[0] ? formatHandle(rows[0].name, rows[0].discriminator) : null;
 }
 
 export async function toAgentMessage(
