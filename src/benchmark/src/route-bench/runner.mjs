@@ -16,6 +16,19 @@ import { buildScaleTopology } from './topology.mjs'
 import { runRouteBenchBrowser, verifyFixturePresent } from './browser-probe.mjs'
 import { routeBenchMarkdown, summarizeRouteBench } from './report.mjs'
 
+const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g')
+
+function sanitizeFailureMessage(error) {
+  const raw = error instanceof Error ? error.message : String(error ?? 'Unknown route-bench error')
+  const cleaned = raw
+    .replace(ANSI_ESCAPE_RE, '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+  if (!cleaned) return 'Unknown route-bench error'
+  return cleaned.length > 1200 ? `${cleaned.slice(0, 1197)}...` : cleaned
+}
+
 export async function runRouteBench(rawOptions = {}, { executeBrowserProbe, verifySession, verifyFixture } = {}) {
   const options = validateRouteBenchRunOptions(rawOptions)
   const baseUrlInput = options.baseUrl ?? process.env.LOADTEST_BASE_URL ?? DEFAULT_LOADTEST_BASE_URL
@@ -35,85 +48,160 @@ export async function runRouteBench(rawOptions = {}, { executeBrowserProbe, veri
     accounts,
   })
 
-  await (verifySession ?? verifyRouteBenchSession)(baseUrl, viewerAccount, options.timeoutMs)
-  const preflight = await (verifyFixture ?? verifyFixturePresent)({
-    baseUrl,
-    viewerAccount,
-    topology,
-    timeoutMs: options.timeoutMs,
-  })
-
   const runId = randomUUID()
   const outDir = resolve(options.outDir ?? `artifacts/route-bench-${options.scale}-${runId.slice(0, 8)}`)
   await prepareRunDirectory(outDir)
 
+  const expectedSamples = options.routes.length * (options.coldSamples + options.warmSamples)
   const startedMs = performance.now()
   const startedAt = new Date().toISOString()
-  const outcome = await (executeBrowserProbe ?? runRouteBenchBrowser)({
-    baseUrl,
-    viewerAccount,
-    topology,
-    routes: options.routes,
-    coldSamples: options.coldSamples,
-    warmSamples: options.warmSamples,
-    timeoutMs: options.timeoutMs,
-    headless: options.headless,
-    executablePath: options.executablePath ?? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-  })
-  const finishedAt = new Date().toISOString()
-  const elapsedMs = Math.max(1, Math.round(performance.now() - startedMs))
 
-  const metadata = {
-    schemaVersion: 1,
-    kind: 'high-cardinality-route-bench',
-    runId,
-    startedAt,
-    finishedAt,
-    elapsedMs,
-    pageErrors: outcome.pageErrors ?? 0,
-    config: {
+  const collectedSamples = []
+  const liveState = {
+    browserVersion: null,
+    pageErrors: 0,
+    peaks: null,
+    phase: 'verify-session',
+    routeType: null,
+    mode: null,
+    sampleIndex: null,
+    targetId: null,
+  }
+
+  let preflight = null
+  let outcome = null
+  let runError = null
+  let report = null
+  let summaryMd = ''
+
+  try {
+    liveState.phase = 'verify-session'
+    await (verifySession ?? verifyRouteBenchSession)(baseUrl, viewerAccount, options.timeoutMs)
+
+    liveState.phase = 'verify-fixture'
+    preflight = await (verifyFixture ?? verifyFixturePresent)({
       baseUrl,
-      scale: options.scale,
+      viewerAccount,
+      topology,
+      timeoutMs: options.timeoutMs,
+    })
+
+    liveState.phase = 'browser-probe'
+    outcome = await (executeBrowserProbe ?? runRouteBenchBrowser)({
+      baseUrl,
+      viewerAccount,
+      topology,
       routes: options.routes,
       coldSamples: options.coldSamples,
       warmSamples: options.warmSamples,
       timeoutMs: options.timeoutMs,
-      viewerUserId: viewerAccount.userId,
-    },
-    dataset: {
-      ...topology.summaryCounts,
-      hotMessagesPerTarget: topology.preset.hotMessagesPerTarget,
-      observedServerCount: preflight?.serverCount ?? topology.summaryCounts.servers,
-    },
-    runner: {
-      node: process.version,
-      platform: process.platform,
-      arch: process.arch,
-      cpus: os.cpus().length,
-      browser: outcome.browserVersion ?? null,
-    },
+      headless: options.headless,
+      executablePath: options.executablePath ?? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+      onSample: (sample) => {
+        if (sample) collectedSamples.push(sample)
+      },
+      onState: (patch) => {
+        if (patch && typeof patch === 'object') {
+          Object.assign(liveState, patch)
+        }
+      },
+    })
+    liveState.phase = 'completed'
+  } catch (error) {
+    runError = error
+  } finally {
+    const finishedAt = new Date().toISOString()
+    const elapsedMs = Math.max(1, Math.round(performance.now() - startedMs))
+
+    const samples = Array.isArray(outcome?.samples)
+      ? outcome.samples
+      : collectedSamples.length > 0
+        ? collectedSamples
+        : Array.isArray(runError?.partialSamples)
+          ? runError.partialSamples
+          : []
+
+    const peaks = outcome?.peaks ?? liveState.peaks ?? null
+    const pageErrors = outcome?.pageErrors ?? liveState.pageErrors ?? 0
+    const browserVersion = outcome?.browserVersion ?? liveState.browserVersion ?? null
+    const sanitizedError = runError ? sanitizeFailureMessage(runError) : null
+    const failedAt = runError
+      ? {
+          phase: liveState.phase,
+          routeType: liveState.routeType,
+          mode: liveState.mode,
+          sampleIndex: liveState.sampleIndex,
+          targetId: liveState.targetId,
+        }
+      : null
+
+    const metadata = {
+      schemaVersion: 1,
+      kind: 'high-cardinality-route-bench',
+      status: runError || pageErrors > 0 || samples.some(item => !item.ok) ? 'failed' : 'passed',
+      error: sanitizedError,
+      failedAt,
+      completedSamples: samples.length,
+      expectedSamples,
+      runId,
+      startedAt,
+      finishedAt,
+      elapsedMs,
+      pageErrors,
+      config: {
+        baseUrl,
+        scale: options.scale,
+        routes: options.routes,
+        coldSamples: options.coldSamples,
+        warmSamples: options.warmSamples,
+        expectedSamples,
+        timeoutMs: options.timeoutMs,
+        viewerUserId: viewerAccount.userId,
+      },
+      dataset: {
+        ...topology.summaryCounts,
+        hotMessagesPerTarget: topology.preset.hotMessagesPerTarget,
+        observedServerCount: preflight?.serverCount ?? topology.summaryCounts.servers,
+      },
+      runner: {
+        node: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        cpus: os.cpus().length,
+        browser: browserVersion,
+      },
+    }
+
+    report = summarizeRouteBench({
+      metadata,
+      samples,
+      peaks,
+      status: runError ? 'failed' : undefined,
+      error: sanitizedError,
+      failedAt,
+      completedSamples: samples.length,
+      expectedSamples,
+    })
+
+    const metadataJson = `${JSON.stringify(metadata, null, 2)}\n`
+    const samplesJsonl = samples.map(item => JSON.stringify(item)).join('\n') + (samples.length ? '\n' : '')
+    const reportJson = `${JSON.stringify(report, null, 2)}\n`
+    summaryMd = routeBenchMarkdown(report)
+
+    assertNoSecretLeak(metadataJson, secretValues, 'metadata.json')
+    assertNoSecretLeak(samplesJsonl, secretValues, 'samples.jsonl')
+    assertNoSecretLeak(reportJson, secretValues, 'report.json')
+    assertNoSecretLeak(summaryMd, secretValues, 'summary.md')
+
+    await writeFile(`${outDir}/metadata.json`, metadataJson)
+    await writeFile(`${outDir}/samples.jsonl`, samplesJsonl)
+    await writeFile(`${outDir}/report.json`, reportJson)
+    await writeFile(`${outDir}/summary.md`, summaryMd)
   }
 
-  const report = summarizeRouteBench({
-    metadata,
-    samples: outcome.samples,
-    peaks: outcome.peaks,
-  })
-
-  const metadataJson = `${JSON.stringify(metadata, null, 2)}\n`
-  const samplesJsonl = outcome.samples.map(item => JSON.stringify(item)).join('\n') + (outcome.samples.length ? '\n' : '')
-  const reportJson = `${JSON.stringify(report, null, 2)}\n`
-  const summaryMd = routeBenchMarkdown(report)
-
-  assertNoSecretLeak(metadataJson, secretValues, 'metadata.json')
-  assertNoSecretLeak(samplesJsonl, secretValues, 'samples.jsonl')
-  assertNoSecretLeak(reportJson, secretValues, 'report.json')
-  assertNoSecretLeak(summaryMd, secretValues, 'summary.md')
-
-  await writeFile(`${outDir}/metadata.json`, metadataJson)
-  await writeFile(`${outDir}/samples.jsonl`, samplesJsonl)
-  await writeFile(`${outDir}/report.json`, reportJson)
-  await writeFile(`${outDir}/summary.md`, summaryMd)
+  if (runError) {
+    throw runError
+  }
 
   return { report, summaryMd, outDir }
 }

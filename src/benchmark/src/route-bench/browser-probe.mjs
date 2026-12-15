@@ -1,6 +1,11 @@
 import { chromium } from 'playwright'
 import { api } from '../client.mjs'
 import { COMMUNITY_CONTRACT_VERSION } from '../community-contract.mjs'
+import {
+  VIRTUAL_SCROLL_CONTAINERS,
+  messageScrollerSelector,
+  scrollVirtualizedListToTarget,
+} from './virtual-scroll.mjs'
 
 export function filterEntriesSince(entries, clickTs) {
   if (!Array.isArray(entries) || typeof clickTs !== 'number' || !Number.isFinite(clickTs)) {
@@ -382,7 +387,13 @@ async function openFreshBenchSession({ browser, baseUrl, viewerAccount, topology
     waitUntil: 'domcontentloaded',
     timeout: timeoutMs,
   })
-  await page.locator(`[data-testid="community-server-icon-${anchor.serverId}"]`).waitFor({ state: 'visible', timeout: timeoutMs })
+  const anchorServerSelector = `[data-testid="community-server-icon-${anchor.serverId}"]`
+  await scrollVirtualizedListToTarget(page, {
+    containerSelector: VIRTUAL_SCROLL_CONTAINERS.serverRail,
+    targetSelector: anchorServerSelector,
+    targetLocator: page.locator(anchorServerSelector).first(),
+    timeoutMs,
+  })
   await waitConversationInteractive(page, {
     channelId: anchor.channelId,
     pathFragment: `/c/channels/${anchor.serverId}/${anchor.channelId}`,
@@ -409,6 +420,8 @@ async function clickMeasured({
   sampleIndex,
   targetId,
   locator,
+  targetSelector,
+  scrollContainerSelector,
   targetPathFragment,
   targetChannelId,
   surfaceKind,
@@ -416,8 +429,17 @@ async function clickMeasured({
   timeoutMs,
 }) {
   const { page, cdp, network } = session
-  await locator.waitFor({ state: 'visible', timeout: timeoutMs })
-  await locator.scrollIntoViewIfNeeded({ timeout: timeoutMs })
+  if (scrollContainerSelector) {
+    await scrollVirtualizedListToTarget(page, {
+      containerSelector: scrollContainerSelector,
+      targetSelector,
+      targetLocator: locator,
+      timeoutMs,
+    })
+  } else {
+    await locator.waitFor({ state: 'visible', timeout: timeoutMs })
+    await locator.scrollIntoViewIfNeeded({ timeout: timeoutMs })
+  }
   await waitNextPaint(page)
 
   const beforeMetrics = await samplePageResources(cdp, page)
@@ -508,16 +530,34 @@ async function clickMeasured({
   }
 }
 
+async function scrollToTarget(page, containerSelector, targetSelector, timeoutMs) {
+  const locator = page.locator(targetSelector).first()
+  await scrollVirtualizedListToTarget(page, {
+    containerSelector,
+    targetSelector,
+    targetLocator: locator,
+    timeoutMs,
+  })
+  return locator
+}
+
 async function navigateUntimedToAnchor(session, topology, timeoutMs) {
   const { page } = session
   const anchor = topology.hotTargets.anchor
-  const serverIcon = page.locator(`[data-testid="community-server-icon-${anchor.serverId}"]`).first()
-  await serverIcon.scrollIntoViewIfNeeded({ timeout: timeoutMs })
+  const serverIcon = await scrollToTarget(
+    page,
+    VIRTUAL_SCROLL_CONTAINERS.serverRail,
+    `[data-testid="community-server-icon-${anchor.serverId}"]`,
+    timeoutMs,
+  )
   await serverIcon.click({ timeout: timeoutMs })
-  const anchorRow = page.locator(`[data-testid="community-channel-row-${anchor.channelId}"]`).first()
-  await anchorRow.waitFor({ state: 'visible', timeout: timeoutMs })
+  const anchorRow = await scrollToTarget(
+    page,
+    VIRTUAL_SCROLL_CONTAINERS.channelSidebar,
+    `[data-testid="community-channel-row-${anchor.channelId}"]`,
+    timeoutMs,
+  )
   if (!page.url().includes(anchor.channelId)) {
-    await anchorRow.scrollIntoViewIfNeeded({ timeout: timeoutMs })
     await anchorRow.click({ timeout: timeoutMs })
   }
   await waitConversationInteractive(page, {
@@ -531,13 +571,20 @@ async function navigateUntimedToHotForum(session, topology, timeoutMs) {
   const { page } = session
   const hotForum = topology.hotTargets.forum[0]
   if (!page.url().includes(hotForum.serverId)) {
-    const serverIcon = page.locator(`[data-testid="community-server-icon-${hotForum.serverId}"]`).first()
-    await serverIcon.scrollIntoViewIfNeeded({ timeout: timeoutMs })
+    const serverIcon = await scrollToTarget(
+      page,
+      VIRTUAL_SCROLL_CONTAINERS.serverRail,
+      `[data-testid="community-server-icon-${hotForum.serverId}"]`,
+      timeoutMs,
+    )
     await serverIcon.click({ timeout: timeoutMs })
   }
-  const forumRow = page.locator(`[data-testid="community-channel-row-${hotForum.forumId}"]`).first()
-  await forumRow.waitFor({ state: 'visible', timeout: timeoutMs })
-  await forumRow.scrollIntoViewIfNeeded({ timeout: timeoutMs })
+  const forumRow = await scrollToTarget(
+    page,
+    VIRTUAL_SCROLL_CONTAINERS.channelSidebar,
+    `[data-testid="community-channel-row-${hotForum.forumId}"]`,
+    timeoutMs,
+  )
   await forumRow.click({ timeout: timeoutMs })
   await waitForumInteractive(page, { forumId: hotForum.forumId, timeoutMs })
 }
@@ -547,9 +594,12 @@ async function navigateUntimedToDmBaseline(session, topology, timeoutMs) {
   const homeBtn = page.locator('[data-testid="community-home-button"]').first()
   await homeBtn.click({ timeout: timeoutMs })
   const baselineDm = topology.dms[topology.dms.length - 1]
-  const baselineRow = page.locator(`[data-testid="community-dm-row-${baselineDm.id}"]`).first()
-  await baselineRow.waitFor({ state: 'visible', timeout: timeoutMs })
-  await baselineRow.scrollIntoViewIfNeeded({ timeout: timeoutMs })
+  const baselineRow = await scrollToTarget(
+    page,
+    VIRTUAL_SCROLL_CONTAINERS.dmList,
+    `[data-testid="community-dm-row-${baselineDm.id}"]`,
+    timeoutMs,
+  )
   await baselineRow.click({ timeout: timeoutMs })
   await waitConversationInteractive(page, {
     channelId: baselineDm.id,
@@ -562,7 +612,8 @@ async function runSingleRouteSample({ session, routeType, mode, sampleIndex, tar
   const { page } = session
   if (routeType === 'server') {
     await navigateUntimedToAnchor(session, topology, timeoutMs)
-    const locator = page.locator(`[data-testid="community-server-icon-${target.serverId}"]`).first()
+    const targetSelector = `[data-testid="community-server-icon-${target.serverId}"]`
+    const locator = page.locator(targetSelector).first()
     return clickMeasured({
       session,
       routeType,
@@ -570,6 +621,8 @@ async function runSingleRouteSample({ session, routeType, mode, sampleIndex, tar
       sampleIndex,
       targetId: target.serverId,
       locator,
+      targetSelector,
+      scrollContainerSelector: VIRTUAL_SCROLL_CONTAINERS.serverRail,
       targetPathFragment: `/c/channels/${target.serverId}`,
       targetChannelId: target.landingChannelId,
       surfaceKind: 'conversation',
@@ -584,7 +637,8 @@ async function runSingleRouteSample({ session, routeType, mode, sampleIndex, tar
 
   if (routeType === 'text') {
     await navigateUntimedToAnchor(session, topology, timeoutMs)
-    const locator = page.locator(`[data-testid="community-channel-row-${target.channelId}"]`).first()
+    const targetSelector = `[data-testid="community-channel-row-${target.channelId}"]`
+    const locator = page.locator(targetSelector).first()
     return clickMeasured({
       session,
       routeType,
@@ -592,6 +646,8 @@ async function runSingleRouteSample({ session, routeType, mode, sampleIndex, tar
       sampleIndex,
       targetId: target.channelId,
       locator,
+      targetSelector,
+      scrollContainerSelector: VIRTUAL_SCROLL_CONTAINERS.channelSidebar,
       targetPathFragment: `/c/channels/${target.serverId}/${target.channelId}`,
       targetChannelId: target.channelId,
       surfaceKind: 'conversation',
@@ -606,7 +662,8 @@ async function runSingleRouteSample({ session, routeType, mode, sampleIndex, tar
 
   if (routeType === 'forum') {
     await navigateUntimedToAnchor(session, topology, timeoutMs)
-    const locator = page.locator(`[data-testid="community-channel-row-${target.forumId}"]`).first()
+    const targetSelector = `[data-testid="community-channel-row-${target.forumId}"]`
+    const locator = page.locator(targetSelector).first()
     return clickMeasured({
       session,
       routeType,
@@ -614,6 +671,8 @@ async function runSingleRouteSample({ session, routeType, mode, sampleIndex, tar
       sampleIndex,
       targetId: target.forumId,
       locator,
+      targetSelector,
+      scrollContainerSelector: VIRTUAL_SCROLL_CONTAINERS.channelSidebar,
       targetPathFragment: `/c/channels/${target.serverId}/${target.forumId}`,
       targetChannelId: target.forumId,
       surfaceKind: 'forum',
@@ -624,7 +683,8 @@ async function runSingleRouteSample({ session, routeType, mode, sampleIndex, tar
 
   if (routeType === 'post') {
     await navigateUntimedToHotForum(session, topology, timeoutMs)
-    const locator = page.locator(`[data-testid="community-forum-post-${target.postId}"]`).first()
+    const targetSelector = `[data-testid="community-forum-post-${target.postId}"]`
+    const locator = page.locator(targetSelector).first()
     return clickMeasured({
       session,
       routeType,
@@ -632,6 +692,8 @@ async function runSingleRouteSample({ session, routeType, mode, sampleIndex, tar
       sampleIndex,
       targetId: target.postId,
       locator,
+      targetSelector,
+      scrollContainerSelector: VIRTUAL_SCROLL_CONTAINERS.forumPostList,
       targetPathFragment: `/c/channels/${target.serverId}/${target.postId}`,
       targetChannelId: target.postId,
       surfaceKind: 'conversation',
@@ -646,7 +708,8 @@ async function runSingleRouteSample({ session, routeType, mode, sampleIndex, tar
 
   if (routeType === 'dm') {
     await navigateUntimedToDmBaseline(session, topology, timeoutMs)
-    const locator = page.locator(`[data-testid="community-dm-row-${target.dmId}"]`).first()
+    const targetSelector = `[data-testid="community-dm-row-${target.dmId}"]`
+    const locator = page.locator(targetSelector).first()
     return clickMeasured({
       session,
       routeType,
@@ -654,6 +717,8 @@ async function runSingleRouteSample({ session, routeType, mode, sampleIndex, tar
       sampleIndex,
       targetId: target.dmId,
       locator,
+      targetSelector,
+      scrollContainerSelector: VIRTUAL_SCROLL_CONTAINERS.dmList,
       targetPathFragment: `/c/me/${target.dmId}`,
       targetChannelId: target.dmId,
       surfaceKind: 'conversation',
@@ -673,7 +738,8 @@ async function runSingleRouteSample({ session, routeType, mode, sampleIndex, tar
       await page.locator('[data-testid="community-thread-split-panel"]').waitFor({ state: 'hidden', timeout: timeoutMs }).catch(() => {})
     }
     await navigateUntimedToAnchor(session, topology, timeoutMs)
-    const locator = page.locator(`[data-testid="community-thread-indicator-${target.parentMessageId}"]`).first()
+    const targetSelector = `[data-testid="community-thread-indicator-${target.parentMessageId}"]`
+    const locator = page.locator(targetSelector).first()
     return clickMeasured({
       session,
       routeType,
@@ -681,6 +747,8 @@ async function runSingleRouteSample({ session, routeType, mode, sampleIndex, tar
       sampleIndex,
       targetId: target.threadId,
       locator,
+      targetSelector,
+      scrollContainerSelector: messageScrollerSelector(target.parentChannelId),
       targetPathFragment: `/c/channels/${target.serverId}/${target.threadId}`,
       targetChannelId: target.threadId,
       surfaceKind: 'thread',
@@ -740,6 +808,17 @@ export function planRouteBenchTargetSequence({ targets, coldSamples, warmSamples
   }
 }
 
+function targetIdForRoute(routeType, target) {
+  if (!target) return null
+  if (routeType === 'server') return target.serverId ?? null
+  if (routeType === 'text') return target.channelId ?? null
+  if (routeType === 'forum') return target.forumId ?? null
+  if (routeType === 'post') return target.postId ?? null
+  if (routeType === 'dm') return target.dmId ?? null
+  if (routeType === 'thread') return target.threadId ?? null
+  return null
+}
+
 export async function runRouteBenchBrowser({
   baseUrl,
   viewerAccount,
@@ -750,6 +829,8 @@ export async function runRouteBenchBrowser({
   timeoutMs = 30000,
   headless = true,
   executablePath,
+  onSample,
+  onState,
 }) {
   const browser = await chromium.launch({
     headless,
@@ -761,6 +842,7 @@ export async function runRouteBenchBrowser({
     ],
   })
 
+  const browserVersion = browser.version()
   const samples = []
   let totalPageErrors = 0
   let initialMetrics = null
@@ -778,10 +860,31 @@ export async function runRouteBenchBrowser({
     if (m.cdpNodes > peakCdpNodes) peakCdpNodes = m.cdpNodes
   }
 
+  const snapshotPeaks = () => ({
+    peakJsHeapUsedMb,
+    peakDomNodes,
+    peakCdpNodes,
+    initialJsHeapUsedMb: initialMetrics?.jsHeapUsedMb ?? null,
+    finalJsHeapUsedMb: finalMetrics?.jsHeapUsedMb ?? null,
+    initialDomNodes: initialMetrics?.domNodes ?? null,
+    finalDomNodes: finalMetrics?.domNodes ?? null,
+  })
+
   let session = null
+  const emitState = (patch = {}) => {
+    onState?.({
+      browserVersion,
+      pageErrors: totalPageErrors + (session?.pageErrors?.length ?? 0),
+      peaks: snapshotPeaks(),
+      ...patch,
+    })
+  }
+
   try {
+    emitState({ phase: 'open-session', routeType: null, mode: null, sampleIndex: null, targetId: null })
     session = await openFreshBenchSession({ browser, baseUrl, viewerAccount, topology, timeoutMs })
     trackMetrics(await samplePageResources(session.cdp, session.page))
+    emitState({ phase: 'session-ready', routeType: null, mode: null, sampleIndex: null, targetId: null })
 
     for (const routeType of routes) {
       const targets = topology.hotTargets[routeType]
@@ -792,15 +895,17 @@ export async function runRouteBenchBrowser({
       const plan = planRouteBenchTargetSequence({ targets, coldSamples, warmSamples })
       const hydratedTargetsInCurrentContext = []
 
-      // Cold switches: each sample visits an unvisited target; if coldSamples > targets.length,
-      // recycle into a fresh browser context so IDB + TanStack Query cache are genuinely empty.
       for (const step of plan.coldPlan) {
+        const targetId = targetIdForRoute(routeType, step.target)
         if (step.recycleContext) {
           totalPageErrors += session.pageErrors.length
           await session.close()
+          session = null
+          emitState({ phase: 'recycle-session', routeType, mode: 'cold', sampleIndex: step.sampleIndex, targetId })
           session = await openFreshBenchSession({ browser, baseUrl, viewerAccount, topology, timeoutMs })
           hydratedTargetsInCurrentContext.length = 0
         }
+        emitState({ phase: 'route-sample', routeType, mode: 'cold', sampleIndex: step.sampleIndex, targetId })
         const sample = await runSingleRouteSample({
           session,
           routeType,
@@ -813,17 +918,20 @@ export async function runRouteBenchBrowser({
         trackMetrics(sample.beforeMetrics)
         trackMetrics(sample.afterMetrics)
         samples.push(sample)
+        onSample?.(sample)
+        emitState({ phase: 'route-sample', routeType, mode: 'cold', sampleIndex: step.sampleIndex, targetId })
         if (sample.ok && !hydratedTargetsInCurrentContext.includes(step.target)) {
           hydratedTargetsInCurrentContext.push(step.target)
         }
       }
 
-      // Warm switches: strictly cycle over targets already hydrated in the active context.
       const warmTargets = hydratedTargetsInCurrentContext.length > 0
         ? hydratedTargetsInCurrentContext
         : [targets[plan.hydratedIndices[0] ?? 0]]
       for (let i = 0; i < warmSamples; i++) {
         const target = warmTargets[i % warmTargets.length]
+        const targetId = targetIdForRoute(routeType, target)
+        emitState({ phase: 'route-sample', routeType, mode: 'warm', sampleIndex: i, targetId })
         const sample = await runSingleRouteSample({
           session,
           routeType,
@@ -836,25 +944,22 @@ export async function runRouteBenchBrowser({
         trackMetrics(sample.beforeMetrics)
         trackMetrics(sample.afterMetrics)
         samples.push(sample)
+        onSample?.(sample)
+        emitState({ phase: 'route-sample', routeType, mode: 'warm', sampleIndex: i, targetId })
       }
     }
 
     totalPageErrors += session.pageErrors.length
+    const finalPeaks = snapshotPeaks()
+    emitState({ phase: 'completed', routeType: null, mode: null, sampleIndex: null, targetId: null })
     return {
-      browserVersion: browser.version(),
+      browserVersion,
       pageErrors: totalPageErrors,
       samples,
-      peaks: {
-        peakJsHeapUsedMb,
-        peakDomNodes,
-        peakCdpNodes,
-        initialJsHeapUsedMb: initialMetrics?.jsHeapUsedMb ?? null,
-        finalJsHeapUsedMb: finalMetrics?.jsHeapUsedMb ?? null,
-        initialDomNodes: initialMetrics?.domNodes ?? null,
-        finalDomNodes: finalMetrics?.domNodes ?? null,
-      },
+      peaks: finalPeaks,
     }
   } finally {
+    emitState()
     if (session) await session.close().catch(() => {})
     await browser.close().catch(() => {})
   }
