@@ -13,6 +13,7 @@ import { useForumFeed } from "@/hooks/community/use-forum-feed"
 import { useConversationEntry } from "@/hooks/community/use-conversation-entry"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
+import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { isConversationAccessError } from "@/lib/community/navigation/conversation-read"
 import { ConversationResolutionErrorFrame } from "../conversation-resolution-error-frame"
@@ -71,6 +72,7 @@ function ForumSurfaceContent({
   const initialLoadError = accessError || (!feed.displayReady && (
     feed.isError || !!feed.initialLoadError || !!readState.error || retrying
   ))
+  useReportSkeletonVisibility(!initialLoadError && feed.posts.length === 0 && (!feed.selectionReady || feed.isPending))
   const readMessages = useMemo(
     () =>
       feed.posts.flatMap((post) => (

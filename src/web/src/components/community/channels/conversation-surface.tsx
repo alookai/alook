@@ -8,6 +8,7 @@ import {
 } from "@/components/community/messages/composer/conversation-footer-shell"
 import { ConversationActivityContext, useConversationPresentation } from "@/contexts/view-activity"
 import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
+import { useSuppressHydratedSkeleton } from "@/hooks/use-pending-skeleton-host"
 import { tid } from "@/lib/community/testids"
 import { useThemePackDecorations } from "@/lib/theme/pack-decorations"
 import { useThemeScope } from "@/lib/theme/theme-scope"
@@ -53,6 +54,7 @@ export function ConversationSurface({
 }) {
   const Body = embedded ? "div" : "main"
   const isSecondary = embedded || secondary
+  const suppressSkeleton = useSuppressHydratedSkeleton()
   const keyboard = useNativeKeyboard()
   const presented = useConversationPresentation()
   const overlayGpuKeyboard = presented && keyboard?.mode === "overlay-gpu"
@@ -63,11 +65,11 @@ export function ConversationSurface({
     <>
       {header}
       <Body
-        data-slot="community-conversation-surface"
+        data-slot={suppressSkeleton ? undefined : "community-conversation-surface"}
         data-channel-id={channelId}
-        data-testid={!isSecondary && loadingPending ? tid.conversationResolutionPending : undefined}
-        aria-busy={!isSecondary && loadingPending ? true : undefined}
-        aria-label={!isSecondary && loadingPending ? loadingPendingLabel : undefined}
+        data-testid={!isSecondary && loadingPending && !suppressSkeleton ? tid.conversationResolutionPending : undefined}
+        aria-busy={!isSecondary && loadingPending && !suppressSkeleton ? true : undefined}
+        aria-label={!isSecondary && loadingPending && !suppressSkeleton ? loadingPendingLabel : undefined}
         data-community-conversation-subtype={subtype && subtype !== "dm" ? subtype : undefined}
         className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col"
       >

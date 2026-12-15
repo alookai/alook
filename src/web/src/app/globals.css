@@ -1235,7 +1235,7 @@
     color-mix(in oklab, var(--shimmer-peak) 25%, transparent) 70%,
     transparent 85%
   );
-  animation: alook-skeleton-sweep 1.8s linear infinite;
+  animation: alook-skeleton-sweep 1.8s linear var(--skeleton-phase-delay, 0ms) infinite;
 }
 
 :where([data-slot="skeleton"], [data-skeleton-shimmer="true"]):is(.animate-none, [data-skeleton-static="true"])::after {

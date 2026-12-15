@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity, renderCommunityHook } from "@/test/community-owner-harness"
 import { DmRoute } from "./dm-route"
+import { useReportSkeletonVisibility, useSuppressHydratedSkeleton } from "@/hooks/use-pending-skeleton-host"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityReadErrorSchema } from "@alook/shared"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -27,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   breakpoint: "desktop",
   last: "dm-a",
   cold: false,
+  dmLoading: false,
   replace: vi.fn(), clear: vi.fn(), purge: vi.fn(), cancel: vi.fn(), consume: vi.fn(),
 }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace }) }))
@@ -48,8 +50,23 @@ vi.mock("@/lib/community/navigation/last-community-route", () => ({
     return cold
   },
 }))
-vi.mock("./dm-view", () => ({ DmView: ({ dmId }: { dmId: string }) => React.createElement("main", { "data-channel-id": dmId }, dmId) }))
-vi.mock("./dm-loading-frame", () => ({ DmLoadingFrame: ({ reserveBackSlot }: { reserveBackSlot: boolean }) => React.createElement("div", { "data-testid": "dm-pending", "data-back": String(reserveBackSlot) }) }))
+vi.mock("./dm-view", () => ({
+  DmView: ({ dmId }: { dmId: string }) => {
+    useReportSkeletonVisibility(mocks.dmLoading)
+    const suppressSkeleton = useSuppressHydratedSkeleton()
+    return React.createElement(
+      "main",
+      { "data-channel-id": dmId },
+      mocks.dmLoading && !suppressSkeleton
+        ? React.createElement("div", { "data-skeleton-group": "true" }, "inner-skeleton")
+        : dmId,
+    )
+  },
+}))
+vi.mock("./dm-loading-frame", () => ({
+  DmLoadingFrame: ({ reserveBackSlot }: { reserveBackSlot: boolean }) =>
+    React.createElement("div", { "data-testid": "dm-pending", "data-skeleton-group": "true", "data-back": String(reserveBackSlot) }),
+}))
 vi.mock("./dm-route-error-frame", () => ({ DmRouteErrorFrame: ({ onRetry, retrying, reserveBackSlot }: { onRetry: () => void; retrying: boolean; reserveBackSlot?: boolean }) => React.createElement("button", { onClick: onRetry, disabled: retrying, "data-back": String(reserveBackSlot) }, "Retry") }))
 
 afterEach(()=>vi.unstubAllGlobals())
@@ -62,6 +79,7 @@ beforeEach(() => {
   mocks.breakpoint = "desktop"
   mocks.last = "dm-a"
   mocks.cold = false
+  mocks.dmLoading = false
   for (const callback of [mocks.replace, mocks.clear, mocks.purge, mocks.cancel, mocks.consume, mocks.verification.retry]) callback.mockClear()
 })
 
@@ -192,4 +210,55 @@ it.each([["blocked",403],["not_allowed",403],["not_found",404]] as const)("uses 
       expect(mocks.clear).toHaveBeenCalledOnce()
     }
   } finally {view.unmount();metadata.unmount();await registry.queryClient.cancelQueries()}
+})
+
+it("keeps a single live skeleton subtree across cold DM verification into message loading", () => {
+  const mountedGroups = new Set<HTMLElement>()
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (!(node instanceof HTMLElement)) continue
+        if (node.matches("[data-skeleton-group]")) mountedGroups.add(node)
+        for (const nested of node.querySelectorAll<HTMLElement>("[data-skeleton-group]")) mountedGroups.add(nested)
+      }
+    }
+  })
+  observer.observe(document.body, { childList: true, subtree: true })
+
+  mocks.dmLoading = true
+  const view = render(React.createElement(DmRoute, { dmId: "dm-cold" }))
+  try {
+    const initialFrame = screen.getByTestId("dm-pending")
+    expect(view.container.querySelector("main")).toBeNull()
+
+    mocks.verification.status = "readable"
+    view.rerender(React.createElement(DmRoute, { dmId: "dm-cold" }))
+    expect(screen.getByTestId("dm-pending")).toBe(initialFrame)
+    expect(view.container.querySelectorAll("[data-skeleton-group]")).toHaveLength(1)
+
+    mocks.dmLoading = false
+    view.rerender(React.createElement(DmRoute, { dmId: "dm-cold" }))
+    expect(screen.queryByTestId("dm-pending")).toBeNull()
+    expect(view.container.querySelector("main")).toHaveAttribute("data-channel-id", "dm-cold")
+    expect(mountedGroups.size).toBeLessThanOrEqual(1)
+  } finally {
+    observer.disconnect()
+    view.unmount()
+  }
+})
+
+it("forwards ?seq=N from targetHref into real DM metadata verification as anchorSeq=N", async () => {
+  mocks.realMetadata = true
+  const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+  const fetch = vi.fn(() => new Promise<Response>(() => {}))
+  vi.stubGlobal("fetch", fetch)
+  const view = render(React.createElement(DmRoute, { dmId: "dm-seq", targetHref: "/c/me/dm-seq?seq=42" }))
+  try {
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    const urls = fetch.mock.calls.map(([input]) => String(input))
+    expect(urls.some((url) => url.includes("/api/community/channels/dm-seq/messages") && url.includes("anchorSeq=42"))).toBe(true)
+  } finally {
+    view.unmount()
+    await registry.queryClient.cancelQueries()
+  }
 })

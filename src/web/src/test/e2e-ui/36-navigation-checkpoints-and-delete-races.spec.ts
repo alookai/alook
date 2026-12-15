@@ -1,6 +1,11 @@
 import type { Page, WebSocket } from "@playwright/test"
 import { type CaseActors, type CaseResources, expect, test } from "./_fixtures/case-fixture"
 import { tid } from "./_fixtures/testids"
+import {
+  expectSkeletonContinuity,
+  finishSkeletonContinuityObserver,
+  startSkeletonContinuityObserver,
+} from "./_fixtures/skeleton-continuity-observer"
 import { holdRoute } from "./_fixtures/held-route"
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, communityFixtureFetch, confirmCommunityFixtureApiResponse, currentCommunityFixtureError } from "./_fixtures/business-contract"
 import { gotoAfterUserWsAuth, openServer } from "./_fixtures/actions"
@@ -669,6 +674,9 @@ test.describe("community navigation checkpoint matrix", () => {
     })
 
     const leafGate = await holdRoute(page, `**/api/community/channels/${channelB}/messages*`, caseResources)
+    const channelBSkeletonProbe = await startSkeletonContinuityObserver(page, {
+      scrollerSelector: `[data-testid="${tid.messageScroller}"]`,
+    })
     await page.getByTestId(tid.channelRow(channelB)).click()
     await expect.poll(leafGate.held).toBeGreaterThan(0)
     const pendingMain = page.locator(
@@ -697,6 +705,11 @@ test.describe("community navigation checkpoint matrix", () => {
     await leafGate.release()
     await expect(channelHeader(page, channelBName)).toBeVisible({ timeout: 30_000 })
     await expect(targetReady).toBeVisible()
+    const channelBSkeletonReport = await finishSkeletonContinuityObserver(page, channelBSkeletonProbe)
+    expectSkeletonContinuity(channelBSkeletonReport, "cold text channel checkpoint switch", {
+      minMounts: 1,
+      requirePhaseDelay: true,
+    })
 
     await page.setViewportSize({ width: 390, height: 844 })
     await page.getByRole("banner").getByRole("button", { name: "Back" }).click()
@@ -710,6 +723,11 @@ test.describe("community navigation checkpoint matrix", () => {
 
     await page.goto("/c/me/friends")
     await expect(page.getByPlaceholder("Search friends")).toBeVisible({ timeout: 30_000 })
+    const homeMachinesProbe = await startSkeletonContinuityObserver(page, {
+      scrollerSelector: '[data-slot="community-main-motion"]',
+      groupSelector: '[data-skeleton-group]:has([data-slot="community-machines-heading"])',
+      rowSelector: '[data-slot="community-machines-heading"] [data-slot="skeleton"]',
+    })
     await page.getByRole("link", { name: "Machines", exact: true }).click()
     await expect.poll(machineDataGate.held).toBeGreaterThan(0)
     await expect(page.getByPlaceholder("Search friends")).toHaveCount(0)
@@ -720,6 +738,15 @@ test.describe("community navigation checkpoint matrix", () => {
     expect(new URL(page.url()).pathname).toBe("/c/me/machines")
     await machineDataGate.release()
     await expect(page.getByRole("heading", { name: "Connect your first computer", exact: true })).toBeVisible()
+    const homeMachinesReport = await finishSkeletonContinuityObserver(page, homeMachinesProbe)
+    // Cross-route CommunityPendingFrame -> lazy route Suspense may mount up to 2 groups on cold bundle;
+    // verify zero vertical jump, zero CLS, and global shimmer phase synchronization across the boundary.
+    expectSkeletonContinuity(homeMachinesReport, "Home Friends -> Machines switch", {
+      minMounts: 1,
+      maxMounts: 2,
+      maxShiftPx: 1,
+      requirePhaseDelay: true,
+    })
     await expect(page.getByTestId(tid.onboardingSurface)).toBeVisible()
     expect(new URL(page.url()).pathname).toBe("/c/me/machines")
     const cachedMachineContent = page.getByRole("heading", { name: "Connect your first computer", exact: true })

@@ -24,7 +24,6 @@ import { toast } from "sonner"
 import { isAbortError } from "@/lib/errors"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { DmHeader, DmHeaderSkeleton } from "@/components/community/channels/dm/dm-header"
-import { DmLoadingFrame } from "@/components/community/channels/dm/dm-loading-frame"
 import { DmRouteErrorFrame } from "@/components/community/channels/dm/dm-route-error-frame"
 import { DmHero } from "@/components/community/channels/dm/dm-hero"
 import { GroupDmHeader, GroupDmHero, GroupDmSidePanel } from "@/components/community/channels/dm/group-dm-chrome"
@@ -93,6 +92,7 @@ import { useNativeSystemNotificationConversationDismissal } from "@/hooks/commun
 import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-community-route"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { ConversationResolutionErrorFrame } from "../conversation-resolution-error-frame"
+import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
 import { useDmSeqContext } from "./use-dm-seq-context"
 
 function useDmAnchorSeq(dmId: string, routeCommitted: boolean, embedded: boolean): number | null {
@@ -674,19 +674,21 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   })
 
   const hasDisplayableCache = historyAllowed && (messages.length > 0 || initialDisplayReady)
-  if (!dm && !hasDisplayableCache && !metadata.revoked && !metadata.denied && !dmBlocked && navigationBlocked && !initialLoadError && metadata.status !== "retryable-error" && !isGroupDm) {
-    return <DmLoadingFrame reserveBackSlot />
-  }
+  const dmIdentityPending = !dm && !hasDisplayableCache && !metadata.revoked && !metadata.denied && !dmBlocked && navigationBlocked && !initialLoadError && metadata.status !== "retryable-error" && !isGroupDm
+  const dmFullFramePending = !readDenied && !isGroupDm && !historyAllowed && loadingOwnership.fullFramePending
+  const dmPending = dmIdentityPending || dmFullFramePending
 
-  if (!readDenied && !isGroupDm) {
-    if (!historyAllowed && loadingOwnership.fullFramePending) {
-      return <DmLoadingFrame reserveBackSlot />
-    }
+  const missingPeerError = !readDenied && !isGroupDm && !dmPending && !historyAllowed && (loadingOwnership.missingPeer || !dm)
+  const hasBodyOverride = dmBlocked
+    || readDenied
+    || metadata.status === "retryable-error"
+    || (!historyAllowed && Boolean(initialLoadError))
+  const dmLoadingPending = !missingPeerError && !hasBodyOverride && (dmPending || !historyAllowed || loadingOwnership.messageBodyLoading)
+  useReportSkeletonVisibility(dmLoadingPending)
 
-    if (!historyAllowed && (loadingOwnership.missingPeer || !dm)) {
-      return <DmRouteErrorFrame onRetry={() => { void dmsQuery.refetch({ cancelRefetch: false }) }}
-        retrying={dmsQuery.isFetching} reserveBackSlot />
-    }
+  if (missingPeerError) {
+    return <DmRouteErrorFrame onRetry={() => { void dmsQuery.refetch({ cancelRefetch: false }) }}
+      retrying={dmsQuery.isFetching} reserveBackSlot />
   }
 
   const bodyOverride = dmBlocked
@@ -705,6 +707,8 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       channelId={dmId}
       subtype="dm"
       embedded={embedded}
+      loadingPending={dmLoadingPending}
+      loadingPendingLabel="Loading direct message"
       header={isGroupDm ? (
         <GroupDmHeader
           group={group}
@@ -737,7 +741,8 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         channel: displayName,
         messages,
         privateEvents: privateEvents.length > 0 ? privateEvents : undefined,
-        loading: !historyAllowed || loadingOwnership.messageBodyLoading,
+        loading: dmLoadingPending,
+        initialScrollReady: !dmPending && dmFeed.initialDisplayReady,
         retryingInitialLoad: retryingInitialLoad || messagesFetching,
         newDividerBefore,
         onOpenThread: isGroupDm ? handleOpenGroupDmThread : ignoreDmThread,

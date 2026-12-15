@@ -176,4 +176,78 @@ describe("SkeletonGroup", () => {
     expect(inner2.style.getPropertyValue("--skeleton-sweep-width")).toBe("240px")
     expect(innerBar2.style.getPropertyValue("--skeleton-offset-x")).toBe("16px")
   })
+
+  it("synchronizes deterministic global shimmer phase delay across staggered mounts and keeps it stable on resize", () => {
+    const observers: ResizeObserverCallbackEntry[] = []
+    class FakeResizeObserver {
+      entry: ResizeObserverCallbackEntry
+      constructor(callback: ResizeObserverCallback) {
+        this.entry = { callback, target: null, disconnected: false }
+        observers.push(this.entry)
+      }
+      observe(target: Element) {
+        this.entry.target = target
+      }
+      unobserve() {}
+      disconnect() {
+        this.entry.disconnected = true
+      }
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver)
+
+    let fakeNow = 2500
+    const timelineDescriptor = Object.getOwnPropertyDescriptor(document, "timeline")
+    Object.defineProperty(document, "timeline", {
+      configurable: true,
+      get: () => ({ currentTime: fakeNow }),
+    })
+
+    try {
+      const first = render(
+        <SkeletonGroup data-testid="phase-a">
+          <Skeleton className="h-4 w-24" />
+        </SkeletonGroup>,
+      )
+      const groupA = first.getByTestId("phase-a")
+      // 2500 % 1800 = 700 -> -700ms
+      expect(groupA.style.getPropertyValue("--skeleton-phase-delay")).toBe("-700ms")
+
+      // Advancing clock and resizing must NOT overwrite or restart phase on an already-mounted group.
+      fakeNow = 3000
+      mockRect(groupA, { left: 0, width: 320 })
+      act(() => {
+        observers[0]!.callback([], {} as ResizeObserver)
+      })
+      expect(groupA.style.getPropertyValue("--skeleton-phase-delay")).toBe("-700ms")
+
+      // A second group mounted 500ms later gets -1200ms (3000 % 1800 = 1200), matching group A's live phase.
+      const second = render(
+        <SkeletonGroup data-testid="phase-b">
+          <Skeleton className="h-4 w-24" />
+        </SkeletonGroup>,
+      )
+      const groupB = second.getByTestId("phase-b")
+      expect(groupB.style.getPropertyValue("--skeleton-phase-delay")).toBe("-1200ms")
+
+      // Exact period boundary wraps cleanly to 0ms (never -1800ms or -0ms).
+      fakeNow = 3600
+      const third = render(
+        <SkeletonGroup data-testid="phase-c">
+          <Skeleton className="h-4 w-24" />
+        </SkeletonGroup>,
+      )
+      expect(third.getByTestId("phase-c").style.getPropertyValue("--skeleton-phase-delay")).toBe("0ms")
+
+      first.unmount()
+      expect(groupA.style.getPropertyValue("--skeleton-phase-delay")).toBe("")
+      second.unmount()
+      third.unmount()
+    } finally {
+      if (timelineDescriptor) {
+        Object.defineProperty(document, "timeline", timelineDescriptor)
+      } else {
+        Reflect.deleteProperty(document, "timeline")
+      }
+    }
+  })
 })

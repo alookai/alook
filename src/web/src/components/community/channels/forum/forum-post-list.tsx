@@ -16,6 +16,7 @@ import { VirtualRows } from "../../messages/list/virtual-cursor-list"
 import { useInitialPositionTransition } from "../../messages/list/initial-position-transition"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
+import { useSuppressHydratedSkeleton } from "@/hooks/use-pending-skeleton-host"
 
 const OVERSCAN = 8
 const FORUM_LIST_SPACING_CLASS = "p-0"
@@ -179,10 +180,11 @@ function ForumPostListOwner({ posts, loading, tag, positionScope, hasMore, loadi
     hasMore, isFetching: isFetching || loadingMore, isError, onLoad: onLoadMore, edge: "end",
   })
   const active = useConversationActivity()
+  const suppressSkeleton = useSuppressHydratedSkeleton()
   const readPositionReady = active && (!posts.length ? !loading : positionReady)
   return <ScrollAreaRoot className="relative flex min-h-0 flex-1 flex-col">
-    <ScrollAreaViewport ref={bindScrollRoot} role="main" data-testid={tid.forumPostList} data-community-conversation-subtype="forum"
-      aria-busy={presentation.showSkeleton || undefined} aria-label={presentation.showSkeleton ? "Loading forum" : undefined}
+    <ScrollAreaViewport ref={bindScrollRoot} role="main" data-testid={suppressSkeleton ? undefined : tid.forumPostList} data-community-conversation-subtype="forum"
+      aria-busy={presentation.showSkeleton && !suppressSkeleton || undefined} aria-label={presentation.showSkeleton && !suppressSkeleton ? "Loading forum" : undefined}
       className={`min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 [overflow-anchor:none] ${FORUM_LIST_SPACING_CLASS}`}>
       <ScrollAreaContent
         ref={listContentRef}
@@ -191,7 +193,7 @@ function ForumPostListOwner({ posts, loading, tag, positionScope, hasMore, loadi
         data-read-position-ready={readPositionReady ? "true" : "false"}
         className="flex min-h-full flex-col"
       >
-        {!posts.length && loading ? <div>{loadingContent}</div>
+        {!posts.length && loading ? (suppressSkeleton ? null : <div>{loadingContent}</div>)
           : !posts.length ? <div className="flex min-h-full flex-1 flex-col"><EmptyState icon={ListChevronsUpDown} label={tag ? "No posts with this tag yet. Start one with New Post." : "No posts yet. Start one with New Post."} /></div>
           : <VirtualRows directDomUpdatesMode="position" items={posts} virtualizer={virtualizer}
             renderItem={(post, index) => <ForumPostListItem first={index === 0} onActivate={onOpenPost ? () => onOpenPost(post.id) : undefined}>{renderPost(post, index)}</ForumPostListItem>}

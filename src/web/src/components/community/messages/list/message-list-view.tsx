@@ -5,6 +5,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
+import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/navigation/conversation-layout"
 import { tid } from "@/lib/community/testids"
 import { renderMessageListHero } from "./message-list-row"
 import { ComposerAccessoryRail, MessageSelectionFooter } from "../composer/composer-accessory-rail"
@@ -39,6 +40,7 @@ export function renderMessageListView(
   accessoryFooterSlot: HTMLDivElement | null = null,
   capsuleHeight = 0,
   selectionQuoteState?: SelectionQuoteViewState,
+  suppressSkeleton = false,
 ) {
   const showError = props.messages.length === 0 && !!props.initialLoadError
   const showSkeleton = controller.initialPosition.showSkeleton && !showError
@@ -58,7 +60,7 @@ export function renderMessageListView(
   ) : null
   return (
     <div
-      data-message-list-skeleton={showSkeleton ? "" : undefined}
+      data-message-list-skeleton={showSkeleton && !suppressSkeleton ? "" : undefined}
       className="relative flex min-h-0 min-w-0 flex-1 flex-col"
     >
       {activeQuote && selectionQuoteState && (
@@ -150,7 +152,7 @@ export function renderMessageListView(
         >
           <ScrollAreaViewport
             ref={controller.scrollRef}
-            data-testid={tid.messageScroller}
+            data-testid={suppressSkeleton ? undefined : tid.messageScroller}
             data-composer-occlusion={capsuleHeight}
             data-pagination-enabled={controller.paginationEnabled ? "true" : "false"}
             aria-busy={showSkeleton}
@@ -172,7 +174,7 @@ export function renderMessageListView(
               <ConversationResolutionErrorFrame as="div" retrying={!!props.retryingInitialLoad}
                 onRetry={props.onRetryInitialLoad ?? (() => {})} />
             ) : controller.initialPosition.phase === "skeleton" ? (
-              <MessageListSkeletonContent variant={props.variant} capsuleHeight={capsuleHeight} />
+              suppressSkeleton ? null : <MessageListSkeletonContent variant={props.variant} capsuleHeight={capsuleHeight} />
             ) : (
               <>
                 {isEmpty
@@ -208,7 +210,7 @@ export function renderMessageListView(
   )
 }
 
-export function MessageListSkeleton({ variant = "channel", capsuleHeight = 0 }: { variant?: "channel" | "dm"; capsuleHeight?: number }) {
+export function MessageListSkeleton({ variant = "channel", capsuleHeight = CONVERSATION_TAIL_SPACE_PX }: { variant?: "channel" | "dm"; capsuleHeight?: number }) {
   return (
     <div
       aria-busy="true"
@@ -240,7 +242,7 @@ export function MessageListSkeleton({ variant = "channel", capsuleHeight = 0 }: 
   )
 }
 
-function MessageListSkeletonContent({ variant, capsuleHeight = 0 }: { variant: "channel" | "dm"; capsuleHeight?: number }) {
+function MessageListSkeletonContent({ variant, capsuleHeight = CONVERSATION_TAIL_SPACE_PX }: { variant: "channel" | "dm"; capsuleHeight?: number }) {
   const clusters: number[][] = [
     [220, 140],
     [180],

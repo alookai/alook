@@ -1,6 +1,11 @@
 import { type CaseActors, expect, test } from "./_fixtures/case-fixture"
 import { composerEditable, gotoAfterUserWsAuth, sendMessage } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
+import {
+  expectSkeletonContinuity,
+  finishSkeletonContinuityObserver,
+  startSkeletonContinuityObserver,
+} from "./_fixtures/skeleton-continuity-observer"
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, confirmCommunityFixtureApiResponse } from "./_fixtures/business-contract"
 
 // Journey 9 — threads. Creating a thread from a message surfaces a thread
@@ -146,9 +151,38 @@ test.describe("text sidebar threads", () => {
     await expect(page.getByTestId(tid.channelRow(privateId))).toHaveCount(0)
     await expect(sidebarRow(forumThread)).toBeVisible()
     await expect(sidebarRow(forumThread)).toContainText("Forum topic remains")
-    await sidebarRow(threads[6]).click()
-    await expect.poll(() => new URL(page.url()).pathname).toBe(`/c/channels/${serverId}/${threads[6]}`)
-    await expect(sidebarRow(threads[6])).toHaveAttribute("aria-current", "page")
+    let releaseThreadEntry!: () => void
+    const threadEntryGate = new Promise<void>((resolve) => { releaseThreadEntry = resolve })
+    const threadMessagesPath = `/api/community/channels/${threads[6]}/messages`
+    const isThreadMessages = (url: URL) => url.pathname === threadMessagesPath
+    await page.route(isThreadMessages, async (route) => {
+      await threadEntryGate
+      try { await route.continue() } catch {}
+    })
+    try {
+      const threadRequested = page.waitForRequest((request) =>
+        request.method() === "GET" && isThreadMessages(new URL(request.url())),
+      )
+      const threadSkeletonProbe = await startSkeletonContinuityObserver(page, {
+        containerSelector: `[data-testid="${tid.threadSplitPanel}"]`,
+        scrollerSelector: `[data-testid="${tid.messageScroller}"]`,
+      })
+      await sidebarRow(threads[6]).click()
+      await threadRequested
+      await expect(page.getByTestId(tid.threadSplitPanel).locator('[data-slot="skeleton"]').first()).toBeVisible({ timeout: 20_000 })
+      releaseThreadEntry()
+      await expect.poll(() => new URL(page.url()).pathname).toBe(`/c/channels/${serverId}/${threads[6]}`)
+      await expect(sidebarRow(threads[6])).toHaveAttribute("aria-current", "page")
+      await expect(page.getByTestId(tid.threadSplitPanel).getByText("Reply for topic 7", { exact: false })).toBeVisible()
+      const threadSkeletonReport = await finishSkeletonContinuityObserver(page, threadSkeletonProbe)
+      expectSkeletonContinuity(threadSkeletonReport, "cold sidebar thread switch", {
+        minMounts: 1,
+        requirePhaseDelay: true,
+      })
+    } finally {
+      releaseThreadEntry()
+      await page.unroute(isThreadMessages)
+    }
     await page.reload({ waitUntil: "commit" })
     await expect(sidebarRow(threads[6])).toHaveAttribute("aria-current", "page")
     await page.goto(`/c/channels/${serverId}/${threads[0]}`, { waitUntil: "commit" })

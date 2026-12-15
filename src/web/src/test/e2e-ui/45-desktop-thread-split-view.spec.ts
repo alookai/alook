@@ -3,6 +3,11 @@ import { composerEditable } from "./_fixtures/actions"
 import { waitForCommittedGeometry } from "./_fixtures/message-scroll-characterization"
 
 import { tid } from "./_fixtures/testids"
+import {
+  expectSkeletonContinuity,
+  finishSkeletonContinuityObserver,
+  startSkeletonContinuityObserver,
+} from "./_fixtures/skeleton-continuity-observer"
 import type { CaseActors } from "./_fixtures/case-fixture"
 
 const THREAD_PANEL_MIN_WIDTH = 360
@@ -263,6 +268,10 @@ test.describe("desktop thread split view", () => {
       await requested
       const parent = page.getByTestId(tid.threadSplitParent)
       await expect(page.getByTestId(tid.threadSplit)).toHaveAttribute("data-layout", "split")
+      const parentSkeletonProbe = await startSkeletonContinuityObserver(page, {
+        containerSelector: `[data-testid="${tid.threadSplitParent}"]`,
+        scrollerSelector: `[data-testid="${tid.forumPostList}"]`,
+      })
       const list = parent.getByTestId(tid.forumPostList)
       await expect(list).toBeVisible()
       await expect(list.getByText(forumTitle, { exact: true })).toHaveCount(0)
@@ -271,6 +280,11 @@ test.describe("desktop thread split view", () => {
       await expect(list.getByText(forumTitle, { exact: true })).toBeVisible()
       await expect(page.getByTestId(tid.threadSplitPanel).getByText("Forum reply", { exact: false }))
         .toBeVisible()
+      const parentSkeletonReport = await finishSkeletonContinuityObserver(page, parentSkeletonProbe)
+      expectSkeletonContinuity(parentSkeletonReport, "cold forum split parent placeholder", {
+        minMounts: 1,
+        requirePhaseDelay: true,
+      })
     } finally {
       releaseEntry()
       await page.unrouteAll({ behavior: "wait" })

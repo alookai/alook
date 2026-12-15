@@ -39,4 +39,26 @@ describe("ConversationResolutionPendingFrame", () => {
     expect(markup).toContain(`aria-label="${label}"`)
     expect(markup).not.toContain('data-community-conversation-subtype="unknown"')
   })
+
+  it.each(["text", "thread"] as const)("aligns %s pending frame geometry with ConversationSurface 40px tail clearance", (subtype) => {
+    const markup = renderToStaticMarkup(createElement(
+      ConversationResolutionPendingFrame,
+      { subtype },
+    ))
+
+    expect(markup).toContain('data-slot="community-conversation-surface"')
+    expect(markup).toContain('data-slot="community-conversation-footer"')
+    expect(markup).toContain('data-composer-occlusion="40"')
+    expect(markup).toContain("height:40px")
+  })
+
+  it("unifies ForumListSkeleton post cards under one SkeletonGroup", () => {
+    const markup = renderToStaticMarkup(createElement(
+      ConversationResolutionPendingFrame,
+      { subtype: "forum" },
+    ))
+
+    // 1 group for the toolbar + 1 unified group for the 3 post cards = 2 total.
+    expect(markup.match(/data-skeleton-group=""/g)).toHaveLength(2)
+  })
 })

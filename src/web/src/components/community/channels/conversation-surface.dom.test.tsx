@@ -6,6 +6,7 @@ import { registerLoadedThemePack } from "@/lib/theme/pack-registry-runtime"
 import aiBuildersPack from "@/lib/theme/packs/ai-builders"
 import { createThemeScope, ThemeScopeProvider } from "@/lib/theme/theme-scope"
 import { ConversationSurface } from "./conversation-surface"
+import { PendingSkeletonHostContext } from "@/hooks/use-pending-skeleton-host"
 import { MessageList } from "@/components/community/messages/list/message-list"
 import { ConversationFooterShell } from "@/components/community/messages/composer/conversation-footer-shell"
 
@@ -263,6 +264,44 @@ describe("ConversationSurface", () => {
     expect(backdropSlot).toHaveClass("-z-10")
     expect(backdropSlot.querySelector('[data-theme-decoration="ai-builders-conversation"]')).not.toBeNull()
     expect(screen.getByTestId("ab-header-tray")).toBeInTheDocument()
+    view.unmount()
+  })
+
+  it("omits data-slot=\"community-conversation-surface\" while suppressed by PendingSkeletonHost and restores it when revealed", () => {
+    const surfaceElement = (
+      <ConversationSurface
+        channelId="dm_suppressed"
+        subtype="dm"
+        loadingPending
+        loadingPendingLabel="Loading direct message"
+        header={<header data-testid="suppressed-header">Header</header>}
+        messageListProps={{
+          channel: "Alice",
+          messages: [],
+          loading: true,
+          onOpenThread: vi.fn(),
+        }}
+        footer={<div data-testid="suppressed-footer">Composer</div>}
+      />
+    )
+    const view = render(
+      <PendingSkeletonHostContext.Provider value={{ suppressSkeleton: true, claimSkeleton: () => () => {} }}>
+        {surfaceElement}
+      </PendingSkeletonHostContext.Provider>,
+    )
+    expect(view.container.querySelector('[data-slot="community-conversation-surface"]')).toBeNull()
+    expect(view.container.querySelector("main")).toHaveAttribute("data-channel-id", "dm_suppressed")
+    expect(view.container.querySelector("main")).not.toHaveAttribute("aria-busy")
+
+    view.rerender(
+      <PendingSkeletonHostContext.Provider value={{ suppressSkeleton: false, claimSkeleton: () => () => {} }}>
+        {surfaceElement}
+      </PendingSkeletonHostContext.Provider>,
+    )
+    const revealed = view.container.querySelector('[data-slot="community-conversation-surface"]')!
+    expect(revealed).not.toBeNull()
+    expect(revealed).toHaveAttribute("data-channel-id", "dm_suppressed")
+    expect(revealed).toHaveAttribute("aria-busy", "true")
     view.unmount()
   })
 })

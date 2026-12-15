@@ -39,11 +39,16 @@ import { usePreloadServerThemePacks } from "@/hooks/use-preload-server-theme-pac
 import { useServerThemeScope } from "@/lib/theme/theme-scope"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { sortDmsByActivity } from "@/lib/community/channels/dm-order"
+import { clearLoadedDmRoute, getLoadedDmRoute, registerLoadedDmRoute } from "./dm-route-cache"
 
 function loadDmRoute() {
   return import("./community-me-routes-bundle")
-    .then((m) => ({ default: m.DmRoute }))
+    .then((m) => {
+      registerLoadedDmRoute(m.DmRoute)
+      return { default: m.DmRoute }
+    })
     .catch((error: unknown) => {
+      clearLoadedDmRoute()
       LazyDmRoute = lazy(loadDmRoute)
       throw error
     })
@@ -52,7 +57,18 @@ function loadDmRoute() {
 let LazyDmRoute = lazy(loadDmRoute)
 
 function resetDmRoute() {
+  clearLoadedDmRoute()
   LazyDmRoute = lazy(loadDmRoute)
+}
+
+function DmRouteSlot(props: {
+  dmId: string
+  targetHref?: string
+  routeCommitted?: boolean
+}) {
+  const [SyncedDmRoute] = useState(() => getLoadedDmRoute())
+  if (SyncedDmRoute) return <SyncedDmRoute {...props} />
+  return <LazyDmRoute {...props} />
 }
 
 const HOME_NAV_ORDER: Record<string, number> = {
@@ -370,7 +386,7 @@ export function ShellFrameView({
         onError={resetDmRoute}
       >
         <Suspense key={dmRetryNonce} fallback={<CommunityPendingFrame href={mainHref} reserveBackSlot={surface === "detail"} />}>
-          <LazyDmRoute key={profile.currentUser.id} dmId={mainDmId} targetHref={mainHref}
+          <DmRouteSlot key={profile.currentUser.id} dmId={mainDmId} targetHref={mainHref}
             routeCommitted={routeCommitted} />
         </Suspense>
       </CommunityChunkErrorBoundary>
@@ -428,7 +444,7 @@ export function ShellFrameView({
           : checkpoint.sidebar.kind === "me-skeleton" ? <DmSidebarSkeleton /> : null}
       </>}
       main={(
-        <div ref={mainMotionRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div ref={mainMotionRef} data-slot="community-main-motion" className="flex min-h-0 min-w-0 flex-1 flex-col">
           {main}
         </div>
       )}

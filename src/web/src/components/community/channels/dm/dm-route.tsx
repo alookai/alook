@@ -8,6 +8,7 @@ import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigati
 import { DmView } from "./dm-view"
 import { DmRouteErrorFrame } from "./dm-route-error-frame"
 import { DmLoadingFrame } from "./dm-loading-frame"
+import { PendingSkeletonHost } from "../conversation-resolution-pending-frame"
 import { ThreadChannelSurface } from "../thread-channel-surface"
 import { ThreadSplitView } from "../thread-split-view"
 import { MobilePage } from "@/components/community/shell/mobile-page"
@@ -15,6 +16,7 @@ import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { ConversationActivityContext, ConversationPresentationContext } from "@/contexts/view-activity"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
+import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import { useChannelMemberViewModel } from "@/components/community/members/channel-member-view-model"
 import { useGroupDmThreadRouteLifecycle } from "@/hooks/community/use-group-dm-thread-route"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
@@ -28,6 +30,7 @@ import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useUiHandlers } from "@/stores/community"
 import { toastApiError } from "@/lib/api/client"
 import { dmHref } from "@/lib/community/navigation/community-route"
+import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { clearLastMeLocation, getLastMeLeaf, ME_ROOT } from "@/lib/community/navigation/last-me-location"
 import {
@@ -174,7 +177,23 @@ export function DmRoute({
   const fallbackBreakpoint = useBreakpoint()
   const breakpoint = routeFrame?.breakpoint ?? fallbackBreakpoint
   const navigation = routeFrame?.navigation ?? null
-  const verification = useChannelMetadata(null, dmId)
+  const search = targetHref !== undefined
+    ? (targetHref.split("?")[1] ?? "")
+    : (typeof window !== "undefined" && window.location.pathname === dmHref(dmId) ? window.location.search.slice(1) : "")
+  const routeAnchorSeq = parsePositiveSeqParam(new URLSearchParams(search).get("seq")) ?? null
+  const [capturedAnchor, setCapturedAnchor] = useState({ dmId, anchorSeq: routeAnchorSeq })
+  let anchorSeq = routeAnchorSeq ?? capturedAnchor.anchorSeq
+  if (capturedAnchor.dmId !== dmId) {
+    setCapturedAnchor({ dmId, anchorSeq: routeAnchorSeq })
+    anchorSeq = routeAnchorSeq
+  } else if (routeAnchorSeq !== null && capturedAnchor.anchorSeq !== routeAnchorSeq) {
+    setCapturedAnchor({ dmId, anchorSeq: routeAnchorSeq })
+    anchorSeq = routeAnchorSeq
+  } else if (routeAnchorSeq === null && !routeCommitted && capturedAnchor.anchorSeq !== null) {
+    setCapturedAnchor({ dmId, anchorSeq: null })
+    anchorSeq = null
+  }
+  const verification = useChannelMetadata(null, dmId, anchorSeq != null ? { anchorSeq } : undefined)
   const routeChannel = useRouteChannelProjection(dmId)
   const knownDmRow = useDmProjection()?.find(dm => dm.id === dmId)
   const knownDm = Boolean(knownDmRow)
@@ -191,7 +210,6 @@ export function DmRoute({
   const [mobileSeen, setMobileSeen] = useState(breakpoint === "mobile")
   if (breakpoint === "mobile" && !mobileSeen) setMobileSeen(true)
 
-  const search = targetHref ? (targetHref.split("?")[1] ?? "") : ""
   const forceFullscreen = new URLSearchParams(search).get(THREAD_VIEW_PARAM) === "full"
   const { modeMarkerRef, mode } = useThreadSplitMode({
     breakpoint,
@@ -250,11 +268,9 @@ export function DmRoute({
       <DmRouteErrorFrame onRetry={verification.retry} retrying={verification.retrying} reserveBackSlot />,
     )
   }
-  if (!blocked && !verification.identityKnown && !knownDm && verification.status !== "readable") {
-    return wrapMobilePage(<DmLoadingFrame reserveBackSlot />)
-  }
+  const dmReady = blocked || verification.identityKnown || knownDm || verification.status === "readable"
 
-  if (isGroupDmThread && parentGroupDmId) {
+  if (dmReady && isGroupDmThread && parentGroupDmId) {
     const threadName = routeChannel?.name ?? verification.data?.name ?? "Thread"
     const parentMessageId = routeChannel?.parentMessageId ?? verification.data?.parentMessageId ?? null
     const creatorId = routeChannel?.creatorId ?? verification.data?.creatorId ?? null
@@ -311,12 +327,22 @@ export function DmRoute({
   }
 
   return wrapMobilePage(
-    <DmView
-      key={`${currentUser.id}/${dmId}`}
-      dmId={dmId}
-      routeCommitted={routeCommitted}
-      onOpenThread={enterThread}
-      onExitGroupDm={() => router.replace(ME_ROOT)}
-    />,
+    <PendingSkeletonHost
+      scopeKey={`${currentUser.id}/${dmId}`}
+      hydrated={dmReady}
+      pendingFallback={<DmLoadingFrame reserveBackSlot />}
+    >
+      {({ wrapHydrated }) => wrapHydrated(
+        <ConversationResourceProvider value={verification.sharedResource}>
+          <DmView
+            key={`${currentUser.id}/${dmId}`}
+            dmId={dmId}
+            routeCommitted={routeCommitted}
+            onOpenThread={enterThread}
+            onExitGroupDm={() => router.replace(ME_ROOT)}
+          />
+        </ConversationResourceProvider>,
+      )}
+    </PendingSkeletonHost>,
   )
 }
