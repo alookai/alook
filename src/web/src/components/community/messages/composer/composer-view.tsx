@@ -523,12 +523,13 @@ export function ComposerView({
             <PopoverContent
               side="top"
               align="end"
+              alignOffset={-56}
               sideOffset={16}
               collisionPadding={{ top: 8, bottom: 8, left: 12, right: 12 }}
               collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }}
               initialFocus={(openType) => openType === "keyboard"}
               aria-label="Memes"
-              className="flex max-h-[min(22rem,var(--available-height,calc(100dvh-var(--app-safe-area-top,0px)-6rem)))] w-auto max-w-[min(20rem,var(--available-width,calc(100vw-1.5rem)))] flex-col overflow-hidden p-0"
+              className="flex max-h-[min(22rem,var(--available-height,calc(100dvh-var(--app-safe-area-top,0px)-6rem)))] w-auto max-w-[min(24rem,var(--available-width,calc(100vw-1.5rem)))] flex-col overflow-hidden p-0 sm:max-w-[min(20rem,var(--available-width,calc(100vw-1.5rem)))]"
             >
               {memesOpen && <memesPopoverLazy.Component onSelectMeme={onSelectMeme} onClose={() => setMemesOpen(false)} />}
             </PopoverContent>

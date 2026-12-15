@@ -54,7 +54,6 @@ export const tid = {
   memesPopover: "community-memes-popover",
   memesUploadButton: "community-memes-upload-button",
   memesUploadInput: "community-memes-upload-input",
-  memesBuiltinGrid: "community-memes-builtin-grid",
   memesGrid: "community-memes-grid",
   memeTile: (memeId: string) => `community-meme-tile-${memeId}`,
   attachmentSaveMeme: "community-attachment-save-meme",

@@ -146,6 +146,16 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" }))
     expect(view.queryByRole("tab")).toBeNull()
     expect(view.queryByRole("searchbox")).toBeNull()
+    expect(view.queryByText("Alook")).toBeNull()
+    expect(view.queryByText("My Memes")).toBeNull()
+
+    const orderedIds = Array.from(view.getByTestId(tid.memesGrid).querySelectorAll<HTMLElement>('[data-testid^="community-meme-tile-"]'))
+      .map((el) => el.dataset.testid)
+    expect(orderedIds).toEqual([
+      tid.memeTile("meme_1"),
+      tid.memeTile("meme_2"),
+      ...BUILTIN_MEMES.map((m) => tid.memeTile(m.slug)),
+    ])
 
     const gifTile = view.getByTestId(tid.memeTile("meme_1"))
     const gifImg = gifTile.querySelector("img")!
@@ -295,13 +305,11 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
         createElement(MemesPopoverContent, { onSelectMeme, onClose })),
     )
 
-    const builtinGrid = view.getByTestId(tid.memesBuiltinGrid)
-    expect(builtinGrid).toBeVisible()
-    for (const meme of BUILTIN_MEMES) {
-      expect(view.getByTestId(tid.memeTile(meme.slug))).toBeVisible()
-    }
-    await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" })))
-    expect(view.queryByTestId(tid.memesGrid)).toBeNull()
+    await waitFor(() => expect(view.getByTestId(tid.memesGrid)).toBeVisible())
+    expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" }))
+    const orderedIds = Array.from(view.getByTestId(tid.memesGrid).querySelectorAll<HTMLElement>('[data-testid^="community-meme-tile-"]'))
+      .map((el) => el.dataset.testid)
+    expect(orderedIds).toEqual(BUILTIN_MEMES.map((m) => tid.memeTile(m.slug)))
     expect(screen.queryByRole("button", { name: "Remove sticker" })).toBeNull()
 
     const cookingTile = view.getByTestId(tid.memeTile("alook-cooking"))
