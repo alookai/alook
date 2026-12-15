@@ -88,6 +88,8 @@ export default defineProject({
   ],
   test: {
     name: "api-runtime",
+    // workerd rejects oversized WebSocket RPC frames when @cloudflare/vitest-plugin inlines fsModuleCache warm modules.
+    fsModuleCache: false,
     include: ["test-runtime/**/*.runtime.test.ts"],
     setupFiles: [path.resolve(import.meta.dirname, "../ws-do/test-runtime/apply-migrations.ts")],
     fileParallelism: false,

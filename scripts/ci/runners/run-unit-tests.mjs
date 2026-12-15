@@ -233,7 +233,7 @@ export async function selectUnitSpecifications(ctx, plan, scope, { ci = false } 
   }
 }
 
-export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = false, coverageProvider = "v8", shard = null, blobFile, coverageDir } = {}) {
+export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = false, coverageProvider = "v8", fsModuleCache, shard = null, blobFile, coverageDir } = {}) {
   const defaultBlob = shard ? `.vitest-reports/unit-shard-${shard.index}.blob` : ".vitest-reports/unit.blob"
   return {
     root: ROOT,
@@ -241,6 +241,7 @@ export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = fal
     project: coverage ? undefined : scope.projects,
     passWithNoTests: coverage || Boolean(shard),
     related: plan.full || scope.smoke.length ? undefined : plan.paths.map((path) => resolve(ROOT, path)),
+    ...(fsModuleCache === undefined ? {} : { fsModuleCache }),
     ...(ci ? { silent: "passed-only" } : {}),
     ...(coverage ? {
       coverage: {
@@ -274,11 +275,13 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
   process.env.VITEST = "true"
   process.env.NODE_ENV ??= "test"
   const allRuntimeScope = Boolean(scope.projects?.length && scope.projects.every((name) => WORKERD_RUNTIME_PROJECTS.has(name)))
-  const primaryProvider = (allRuntimeScope || runtimeSplit === "only") ? "istanbul" : "v8"
+  const runtimeOnly = allRuntimeScope || runtimeSplit === "only"
+  const primaryProvider = runtimeOnly ? "istanbul" : "v8"
   const opts = buildUnitVitestOptions(plan, scope, {
     ci,
     coverage,
     coverageProvider: primaryProvider,
+    fsModuleCache: runtimeOnly ? false : undefined,
     shard,
     blobFile,
     coverageDir,
@@ -351,6 +354,7 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
         ci,
         coverage: true,
         coverageProvider: "istanbul",
+        fsModuleCache: false,
         shard,
         blobFile: primarySpecs.length > 0 ? null : blobFile,
         coverageDir: runtimeCoverageDir,

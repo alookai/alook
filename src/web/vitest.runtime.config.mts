@@ -59,6 +59,8 @@ export default defineProject({
   ],
   test: {
     name: "web-runtime",
+    // workerd rejects >16 MiB WebSocket RPC frames when @cloudflare/vitest-plugin inlines fsModuleCache warm modules.
+    fsModuleCache: false,
     include: ["test-runtime/**/*.runtime.test.ts"],
     setupFiles: ["test-runtime/apply-migrations.ts"],
     sequence: { groupOrder: 13 },

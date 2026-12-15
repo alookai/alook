@@ -259,6 +259,16 @@ describe("native unit selection boundary", () => {
     expect(local.silent).toBeUndefined()
     expect(local.reporters).toEqual(["default", "blob"])
     expect(local.coverage?.reporter).toEqual(["json", "text"])
+    expect(local.fsModuleCache).toBeUndefined()
+
+    const runtime = buildUnitVitestOptions(fixture, scope, {
+      ci: true,
+      coverage: true,
+      coverageProvider: "istanbul",
+      fsModuleCache: false,
+    })
+    expect(runtime.fsModuleCache).toBe(false)
+    expect(runtime.coverage?.provider).toBe("istanbul")
   })
 
   it("prints a one-line summary when writing --receipt in run mode and full JSON for --list", () => {

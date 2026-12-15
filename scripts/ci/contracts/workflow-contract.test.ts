@@ -1173,9 +1173,9 @@ describe("Turbo CI execution", () => {
   ]
 
   it("isolates Turbo cache writes per job, splits zone Next caches, and caches Chromium, tsc, scope-nm, and merge CLIs", () => {
-    // 9 turbo + 4 chromium + 2 vitest-fs + 2 next-e2e (web/blog) + 1 ui-perf-seed + 1 scope-nm + 1 tsc-buildinfo + 1 ci-ts + 1 pw-merge-cli = 22
+    // 9 turbo + 4 chromium + 1 vitest-fs + 2 next-e2e (web/blog) + 1 ui-perf-seed + 1 scope-nm + 1 tsc-buildinfo + 1 ci-ts + 1 pw-merge-cli = 21
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length + playwrightCachedJobs.length + 9)
+      .toHaveLength(cachedJobs.length + playwrightCachedJobs.length + 8)
     for (const job of cachedJobs) {
       const definition = ciJob(job)
       expect(definition).toContain("path: .turbo/cache")
@@ -1202,11 +1202,9 @@ describe("Turbo CI execution", () => {
     expect(ciJob("static-checks")).toContain("key: tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-")
     expect(ciJob("scope")).toContain("key: scope-nm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}")
     expect(ciJob("scope")).toContain("if [[ -x node_modules/.bin/turbo && -x src/web/node_modules/.bin/playwright ]]; then")
-    for (const job of ["test-linux-unit", "test-linux-runtime"]) {
-      const definition = ciJob(job)
-      expect(definition).toContain("path: node_modules/.cache/vitest-fs-cache")
-      expect(definition).toContain("key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-")
-    }
+    expect(ciJob("test-linux-unit")).toContain("path: node_modules/.cache/vitest-fs-cache")
+    expect(ciJob("test-linux-unit")).toContain("key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-")
+    expect(ciJob("test-linux-runtime")).not.toContain("node_modules/.cache/vitest-fs-cache")
     expect(ciJob("test-linux-unit")).toContain("execution_mode == 'main-smoke' && 'smoke' || 'full'")
     const buildJob = ciJob("ui-e2e-build")
     expect(buildJob).toContain("path: src/web/.next/cache")

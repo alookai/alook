@@ -9,6 +9,8 @@ export default defineProject({
   ],
   test: {
     name: "email-worker-runtime",
+    // workerd rejects oversized WebSocket RPC frames when @cloudflare/vitest-plugin inlines fsModuleCache warm modules.
+    fsModuleCache: false,
     include: ["test-runtime/**/*.runtime.test.ts"],
     sequence: { groupOrder: 11 },
   },

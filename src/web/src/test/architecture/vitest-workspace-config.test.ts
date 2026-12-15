@@ -11,11 +11,11 @@ describe("service test project ownership", () => {
       'import { createVitest } from "vitest/node"',
       'import { relative, sep } from "node:path"',
       'const ctx = await createVitest({root:process.cwd(),watch:false})',
-      'try { const specs=await ctx.globTestSpecifications(); process.stdout.write(JSON.stringify({files:specs.map(spec=>({project:spec.project.name,file:relative(process.cwd(),spec.moduleId).split(sep).join("/")})),projects:ctx.projects.map(project=>({name:project.name,group:project.config.sequence.groupOrder??0,maxWorkers:project.config.maxWorkers}))})) } finally { await ctx.close() }',
+      'try { const specs=await ctx.globTestSpecifications(); process.stdout.write(JSON.stringify({files:specs.map(spec=>({project:spec.project.name,file:relative(process.cwd(),spec.moduleId).split(sep).join("/")})),projects:ctx.projects.map(project=>({name:project.name,group:project.config.sequence.groupOrder??0,maxWorkers:project.config.maxWorkers,fsModuleCache:project.config.fsModuleCache}))})) } finally { await ctx.close() }',
     ].join("\n")
     const { files, projects } = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", source], {
       cwd: root, encoding: "utf8", maxBuffer: 4 * 1024 * 1024,
-    })) as { files: { project: string; file: string }[]; projects: { name: string; group: number; maxWorkers: number }[] }
+    })) as { files: { project: string; file: string }[]; projects: { name: string; group: number; maxWorkers: number; fsModuleCache: boolean }[] }
     const workersByGroup = new Map<number, Set<number>>()
     for (const project of projects) {
       if (!workersByGroup.has(project.group)) workersByGroup.set(project.group, new Set())
@@ -40,6 +40,9 @@ describe("service test project ownership", () => {
     ]))
     for (const project of ["web-runtime", "auth-runtime"]) {
       expect(files.some(file => file.project === project && file.file.includes("/test-runtime/"))).toBe(true)
+    }
+    for (const project of projects.filter(entry => entry.name.endsWith("-runtime"))) {
+      expect(project.fsModuleCache).toBe(false)
     }
     expect(files.filter(file => file.file.startsWith("src/web/blog/")).every(file => file.project.startsWith("blog-"))).toBe(true)
     expect(files.filter(file => file.file.startsWith("src/web/auth/")).every(file => file.project.startsWith("auth-"))).toBe(true)
