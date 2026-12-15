@@ -1124,9 +1124,9 @@ function UnreadsTab({
   return (
     <div ref={unreadsHostRef} data-testid={tid.inboxTabScroll("unreads")} className="pointer-events-none relative flex min-h-0 flex-col justify-end overflow-visible">
       {friendRequests.length > 0 && (
-        <ScrollAreaRoot className="pointer-events-auto mb-2 max-h-36 shrink-0 overflow-hidden">
+        <ScrollAreaRoot className="pointer-events-auto mb-1 max-h-36 shrink-0 overflow-hidden">
           <ScrollAreaViewport className="max-h-36 overflow-x-hidden overflow-y-auto overscroll-contain">
-            <ScrollAreaContent className="flex flex-col gap-1.5 px-1.5 py-1">
+            <ScrollAreaContent className="flex flex-col gap-1.5 px-4 py-1 sm:px-8">
               <div className={cn("w-fit rounded-full px-2.5 py-0.5 text-xs font-medium text-muted-foreground", styles.floatingPill)}>
                 Friend requests — {friendRequests.length}
               </div>

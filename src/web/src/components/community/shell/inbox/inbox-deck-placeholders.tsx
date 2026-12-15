@@ -24,7 +24,8 @@ export function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: b
     <div
       role="status"
       aria-label="Loading unread channels"
-      data-fanned="false"
+      data-fanned="true"
+      data-fan-depth="2"
       className={cn(styles.deckRoot, "pointer-events-none relative flex min-h-0 flex-col overflow-visible")}
     >
       <div className={cn("relative flex min-h-0 flex-col", styles.deckContainer)}>
