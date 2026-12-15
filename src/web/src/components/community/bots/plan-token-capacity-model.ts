@@ -3,21 +3,41 @@ import type { MachineBackendQuota } from "@/hooks/community/use-machines"
 import { compactRuntimeLabel, runtimeLabel } from "@/lib/community/bots/runtime-label"
 import type { BotMachineGroup } from "./bot-list-types"
 import { quotaBucketIdentity, quotaRowWindowLabel, selectPrimaryPoolLimits } from "./bot-quota-summary"
-import { computeCacheSharePct, usageDayPresentation } from "./bot-token-usage-model"
+import { usageDayPresentation } from "./bot-token-usage-model"
 
 export const MIN_QUOTA_DELTA_PCT = 5
 export const MIN_DAILY_DELTA_PCT = 1
+const MAX_DAILY_TREND_DAYS = 30
 type PlanCapacityCostCoverage = "full" | "partial" | "none"
 
-export type PlanTokenCapacityEstimate = {
-  key: string; machineId: string; machineLabel: string | null; planFamily: string; backendId: string
-  label: string; planName: string | null; windowLabel: string; status: "ready" | "collecting"
-  estimatedTokensPerFullPlan: number | null; uncachedTokensPerFullPlan: number | null; cachedTokensPerFullPlan: number | null
-  cacheSharePct: number | null; estimatedUsdPerFullPlan: number | null; costCoverage: PlanCapacityCostCoverage
-  totalQuotaDeltaPct: number; totalMatchedTokens: number; matchedDays: number
+export type PlanCapacityDailyPoint = {
+  day: string
+  quotaDeltaPct: number | null
+  spentUsd: number | null
+  estimatedUsdPerFullPlan: number | null
+  costCoverage: PlanCapacityCostCoverage
 }
 
-type DayTotals = { total: number; uncached: number; cache: number; usd: number; priced: number; unpriced: number }
+export type PlanTokenCapacityEstimate = {
+  key: string
+  machineId: string
+  machineLabel: string | null
+  planFamily: string
+  backendId: string
+  label: string
+  planName: string | null
+  windowLabel: string
+  status: "ready" | "collecting"
+  estimatedUsdPerFullPlan: number | null
+  costCoverage: PlanCapacityCostCoverage
+  totalQuotaDeltaPct: number
+  totalMatchedUsd: number
+  matchedDays: number
+  dailyPoints: PlanCapacityDailyPoint[]
+  latestIsToday?: boolean
+}
+
+type DayTotals = { total: number; usd: number; priced: number; unpriced: number }
 type QuotaObs = { day: string; planName: string | null; usedPercent: number; resetMs: number | null; limit: QuotaLimit }
 
 const HOUR_MS = 3_600_000
@@ -58,14 +78,14 @@ function daysBetween(a: string, b: string): number {
   return Number.isNaN(diff) ? 0 : Math.round(diff / DAY_MS)
 }
 
-function collectMachineTokenIndex(group: BotMachineGroup) {
+function collectMachineSpendIndex(group: BotMachineGroup) {
   let inProgressDay: string | null = null
   const byFamilyDay = new Map<string, Map<string, DayTotals>>()
   const getDay = (family: string, day: string): DayTotals => {
     let map = byFamilyDay.get(family)
     if (!map) byFamilyDay.set(family, (map = new Map()))
     let row = map.get(day)
-    if (!row) map.set(day, (row = { total: 0, uncached: 0, cache: 0, usd: 0, priced: 0, unpriced: 0 }))
+    if (!row) map.set(day, (row = { total: 0, usd: 0, priced: 0, unpriced: 0 }))
     return row
   }
 
@@ -76,20 +96,22 @@ function collectMachineTokenIndex(group: BotMachineGroup) {
       if (day.breakdowns?.length) {
         for (const entry of day.breakdowns) {
           if (entry.metrics.input === null && entry.metrics.output === null && entry.metrics.cache === null) continue
-          const uncached = (entry.metrics.input ?? 0) + (entry.metrics.output ?? 0)
-          const cache = entry.metrics.cache ?? 0
-          const total = uncached + cache
+          const total = (entry.metrics.input ?? 0) + (entry.metrics.output ?? 0) + (entry.metrics.cache ?? 0)
           const target = getDay(canonicalPlanFamily(entry.backendId), day.day)
-          target.total += total; target.uncached += uncached; target.cache += cache
+          target.total += total
           const est = total > 0 ? estimateBreakdownCostUsd(entry) : null
-          if (est) { target.usd += est.usd; target.priced += total }
-          else target.unpriced += total
+          if (est) {
+            target.usd += est.usd
+            target.priced += total
+          } else {
+            target.unpriced += total
+          }
         }
       } else {
         const pres = usageDayPresentation(day)
         if (!pres.unavailable && bot.runtime) {
           const target = getDay(canonicalPlanFamily(bot.runtime), day.day)
-          target.total += pres.knownTotal; target.uncached += pres.input + pres.output; target.cache += pres.cache
+          target.total += pres.knownTotal
           target.unpriced += pres.knownTotal
         }
       }
@@ -179,46 +201,98 @@ export function estimatePlanTokenCapacities(
     }
   }
 
-  const indexByMachine = new Map<string, ReturnType<typeof collectMachineTokenIndex>>()
+  const indexByMachine = new Map<string, ReturnType<typeof collectMachineSpendIndex>>()
   const results: PlanTokenCapacityEstimate[] = []
 
   for (const { group, family, entry } of candidates) {
     let idx = indexByMachine.get(group.machineId)
-    if (!idx) indexByMachine.set(group.machineId, (idx = collectMachineTokenIndex(group)))
+    if (!idx) indexByMachine.set(group.machineId, (idx = collectMachineSpendIndex(group)))
     const { obs, planName } = selectPrimaryObservations(entry, idx.inProgressDay)
     const latest = obs.at(-1)
     if (!latest) continue
 
+    const firstObs = obs[0]!
+    const spanDays = Math.min(MAX_DAILY_TREND_DAYS, Math.max(1, daysBetween(firstObs.day, latest.day) + 1))
+    const windowStartDay = calendarDayKeyDaysAgo(latest.day, spanDays - 1)
+
     const familyDays = idx.byFamilyDay.get(family)
-    let deltaPct = 0, total = 0, uncached = 0, cache = 0, usd = 0, priced = 0, unpriced = 0, matchedDays = 0
+    let totalDeltaPct = 0
+    let totalMatchedDays = 0
+    let pricedDeltaPct = 0
+    let pricedMatchedDays = 0
+    let totalMatchedUsd = 0
+    let unpricedOnPricedDays = 0
+    const validByDay = new Map<string, PlanCapacityDailyPoint>()
 
     for (let i = 1; i < obs.length; i += 1) {
       const prev = obs[i - 1]!
       const curr = obs[i]!
+      if (curr.day < windowStartDay) continue
       if (calendarDayKeyDaysAgo(curr.day, 1) !== prev.day) continue
       if (prev.planName && curr.planName && prev.planName !== curr.planName) continue
       if (prev.resetMs !== null && curr.resetMs !== null && Math.abs(curr.resetMs - prev.resetMs) > HOUR_MS) continue
       const dayDelta = curr.usedPercent - prev.usedPercent
       if (!Number.isFinite(dayDelta) || dayDelta < MIN_DAILY_DELTA_PCT) continue
-      const dayTokens = familyDays?.get(curr.day)
-      if (!dayTokens || dayTokens.total <= 0) continue
+      const dayTotals = familyDays?.get(curr.day)
+      if (!dayTotals || dayTotals.total <= 0) continue
 
-      matchedDays += 1
-      deltaPct += dayDelta
-      total += dayTokens.total
-      uncached += dayTokens.uncached
-      cache += dayTokens.cache
-      usd += dayTokens.usd
-      priced += dayTokens.priced
-      unpriced += dayTokens.unpriced
+      totalDeltaPct += dayDelta
+      totalMatchedDays += 1
+
+      if (dayTotals.priced > 0 && dayTotals.usd > 0) {
+        const dayCoverage: PlanCapacityCostCoverage = dayTotals.unpriced > 0 ? "partial" : "full"
+        const dayScale = 100 / dayDelta
+        validByDay.set(curr.day, {
+          day: curr.day,
+          quotaDeltaPct: Math.round(dayDelta * 10) / 10,
+          spentUsd: dayTotals.usd,
+          estimatedUsdPerFullPlan: dayTotals.usd * dayScale,
+          costCoverage: dayCoverage,
+        })
+        pricedDeltaPct += dayDelta
+        pricedMatchedDays += 1
+        totalMatchedUsd += dayTotals.usd
+        unpricedOnPricedDays += dayTotals.unpriced
+      }
     }
 
-    const ready = deltaPct >= MIN_QUOTA_DELTA_PCT && matchedDays >= 1 && total > 0
-    const scale = ready ? 100 / deltaPct : 0
-    const costCoverage: PlanCapacityCostCoverage = !ready || priced <= 0 ? "none" : unpriced > 0 ? "partial" : "full"
-    const totalQuotaDeltaPct = ready
-      ? Math.round(deltaPct * 10) / 10
-      : Math.min(MIN_QUOTA_DELTA_PCT - 0.1, Math.floor((Math.max(0, deltaPct) + 1e-9) * 10) / 10)
+    const dailyPoints: PlanCapacityDailyPoint[] = Array.from({ length: spanDays }, (_, index) => {
+      const day = calendarDayKeyDaysAgo(latest.day, spanDays - 1 - index)
+      return validByDay.get(day) ?? {
+        day,
+        quotaDeltaPct: null,
+        spentUsd: null,
+        estimatedUsdPerFullPlan: null,
+        costCoverage: "none",
+      }
+    })
+
+    const hasPricedReady = pricedDeltaPct >= MIN_QUOTA_DELTA_PCT && pricedMatchedDays >= 1 && totalMatchedUsd > 0
+    const isUnpricedReady = !hasPricedReady && pricedMatchedDays === 0 && totalDeltaPct >= MIN_QUOTA_DELTA_PCT
+    const status: "ready" | "collecting" = hasPricedReady || isUnpricedReady ? "ready" : "collecting"
+    const costCoverage: PlanCapacityCostCoverage = !hasPricedReady
+      ? "none"
+      : unpricedOnPricedDays > 0
+        ? "partial"
+        : "full"
+    const estimatedUsdPerFullPlan = hasPricedReady ? totalMatchedUsd * (100 / pricedDeltaPct) : null
+    const effectiveDelta = hasPricedReady
+      ? pricedDeltaPct
+      : isUnpricedReady
+        ? totalDeltaPct
+        : pricedMatchedDays > 0
+          ? pricedDeltaPct
+          : totalDeltaPct
+    const totalQuotaDeltaPct = status === "ready"
+      ? Math.round(effectiveDelta * 10) / 10
+      : Math.min(MIN_QUOTA_DELTA_PCT - 0.1, Math.floor((Math.max(0, effectiveDelta) + 1e-9) * 10) / 10)
+    const matchedDays = hasPricedReady
+      ? pricedMatchedDays
+      : isUnpricedReady
+        ? 0
+        : pricedMatchedDays > 0
+          ? pricedMatchedDays
+          : totalMatchedDays
 
     results.push({
       key: `${group.machineId}:${family}`,
@@ -229,24 +303,25 @@ export function estimatePlanTokenCapacities(
       label: family === "codex" ? compactRuntimeLabel("codex") : family === "cursor" ? runtimeLabel("cursor") : runtimeLabel(entry.scope.agentBackendId),
       planName,
       windowLabel: quotaRowWindowLabel(latest.limit),
-      status: ready ? "ready" : "collecting",
-      estimatedTokensPerFullPlan: ready ? Math.round(total * scale) : null,
-      uncachedTokensPerFullPlan: ready ? Math.round(uncached * scale) : null,
-      cachedTokensPerFullPlan: ready ? Math.round(cache * scale) : null,
-      cacheSharePct: ready ? computeCacheSharePct(total, cache) : null,
-      estimatedUsdPerFullPlan: costCoverage === "none" ? null : usd * scale,
+      status,
+      estimatedUsdPerFullPlan,
       costCoverage,
       totalQuotaDeltaPct,
-      totalMatchedTokens: total,
+      totalMatchedUsd,
       matchedDays,
+      dailyPoints,
+      latestIsToday: latest.day === idx.inProgressDay,
     })
   }
 
-  return results.sort((a, b) =>
-    a.status !== b.status
-      ? (a.status === "ready" ? -1 : 1)
-      : a.status === "ready"
-        ? (b.estimatedTokensPerFullPlan! - a.estimatedTokensPerFullPlan!) || a.label.localeCompare(b.label)
-        : (b.totalQuotaDeltaPct - a.totalQuotaDeltaPct) || a.label.localeCompare(b.label),
-  )
+  return results.sort((a, b) => {
+    const rank = (item: PlanTokenCapacityEstimate) =>
+      item.status === "ready" ? (item.estimatedUsdPerFullPlan !== null ? 2 : 1) : 0
+    const rankDiff = rank(b) - rank(a)
+    if (rankDiff !== 0) return rankDiff
+    if (a.estimatedUsdPerFullPlan !== null && b.estimatedUsdPerFullPlan !== null) {
+      return (b.estimatedUsdPerFullPlan - a.estimatedUsdPerFullPlan) || a.label.localeCompare(b.label)
+    }
+    return (b.totalQuotaDeltaPct - a.totalQuotaDeltaPct) || a.label.localeCompare(b.label)
+  })
 }

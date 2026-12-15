@@ -394,7 +394,11 @@ export const tid = {
   botUsagePanel: "community-bot-usage-panel",
   botUsageOverview: "community-bot-usage-overview",
   botPlanCapacity: "community-bot-plan-capacity",
+  botPlanCapacitySwitcher: "community-bot-plan-capacity-switcher",
+  botPlanCapacityAgent: (key: string) => `community-bot-plan-capacity-agent-${key}`,
   botPlanCapacityRow: (key: string) => `community-bot-plan-capacity-${key}`,
+  botPlanCapacityDay: (day: string) => `community-bot-plan-capacity-day-${day}`,
+  botPlanCapacityMeta: "community-bot-plan-capacity-meta",
   botUsageDetailMetric: (metric: "tokens" | "active_time") => `community-bot-usage-detail-metric-${metric}`,
   botUsageLeaderboardMetric: (metric: "tokens" | "active_time") =>
     `community-bot-usage-leaderboard-metric-${metric}`,
