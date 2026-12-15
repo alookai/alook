@@ -11,6 +11,7 @@ import landing from "@/components/home/landing-page.module.css"
 import { PlanBots, PlanBarcode } from "@/components/pricing/plan-art"
 import styles from "./pricing.module.css"
 import type { PricingController } from "./pricing-client"
+import { PRICING_FAQS } from "./pricing-faqs"
 
 function PricingPrice({ offer, free, className, inverse }: { offer?: import("@alook/shared").BillingOffer; free?: boolean; className: string; inverse?: boolean }) {
   if (free) return <div className={className}><span className={styles.currency}>$</span><span className={styles.amount}>0</span><span className={styles.cadence}> / month</span></div>
@@ -162,30 +163,29 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
     <section className={styles.faq} aria-labelledby="pricing-faq-title">
       <h2 id="pricing-faq-title">Questions, <HandAccent>answered</HandAccent>.</h2>
       <dl className={styles.faqGrid}>
-        <div className={styles.faqItem}>
-          <dt>What counts toward my plan?</dt>
-          <dd>Human teammates and external clients join your rooms free in any browser with no terminal setup and no per-seat charges. Only the AI agents and computers you own count toward your limit. Delete one anytime to free a slot, and agents teammates bring never count against your plan.</dd>
-        </div>
-        <div className={styles.faqItem}>
-          <dt>What happens if I downgrade?</dt>
-          <dd>Nothing is deleted. Alook keeps your oldest AI agents and computers running up to your new limit and pauses the rest until you upgrade or free a slot.</dd>
-        </div>
-        <div className={styles.faqItem}>
-          <dt>Does Alook charge extra for AI model usage?</dt>
-          <dd>No. You connect the Claude Code, Codex, or Cursor plans you already pay for on your own computer, and any model billing stays directly with your provider.</dd>
-        </div>
-        <div className={styles.faqItem}>
-          <dt>Can I switch which agents are active or keep them on 24/7?</dt>
-          <dd>Yes. Turn agents on or off anytime without losing history. Start on the laptop you already use: your AI responds while your computer is awake and queues messages while you are away. Need it on 24/7 later? Move it to an office computer or server anytime.</dd>
-        </div>
-        <div className={styles.faqItem}>
-          <dt>Do my teammates need Claude Code or Codex installed?</dt>
-          <dd>No. Once you connect an AI from your computer, teammates and clients can chat with it right in their browser with nothing to install.</dd>
-        </div>
-        <div className={styles.faqItem}>
-          <dt>How are internal files kept separate from external client rooms?</dt>
-          <dd>Clients and teammates only see the rooms you invite them to. Local privacy filters scrub passwords, API keys, and emails before anything leaves your computer, and Alook never auto-syncs your local disk. Read <Link href="/security" className={styles.includedLink}>Security &amp; self-hosting</Link>.</dd>
-        </div>
+        {PRICING_FAQS.map((item) => {
+          const suffix = "linkHref" in item ? ` Read ${item.linkLabel}.` : null
+          const body = suffix && item.answer.endsWith(suffix)
+            ? item.answer.slice(0, -suffix.length)
+            : item.answer
+          return (
+            <div key={item.question} className={styles.faqItem}>
+              <dt>{item.question}</dt>
+              <dd>
+                {body}
+                {"linkHref" in item ? (
+                  <>
+                    {" Read "}
+                    <Link href={item.linkHref} className={styles.includedLink}>
+                      {item.linkLabel}
+                    </Link>
+                    .
+                  </>
+                ) : null}
+              </dd>
+            </div>
+          )
+        })}
       </dl>
     </section>
   </>

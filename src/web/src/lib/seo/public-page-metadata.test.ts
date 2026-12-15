@@ -44,12 +44,25 @@ describe("public page metadata", () => {
 
   });
 
-  it("keeps nested public page canonical URLs under the site origin", () => {
+  it("keeps nested public page canonical URLs under the site origin and preserves text/markdown alternate", () => {
     const metadata = buildPublicPageMetadata({
       title: "Example — Alook",
       description: "Example description",
       path: "/example/nested",
     });
     expect(metadata.alternates?.canonical).toBe("https://alook.ai/example/nested");
+    expect(metadata.alternates?.types).toEqual({ "text/markdown": "/llms.txt" });
+  });
+
+  it("allows overriding the text/markdown alternate per page", () => {
+    const metadata = buildPublicPageMetadata({
+      title: "Example — Alook",
+      description: "Example description",
+      path: "/compare/alook-vs-slack",
+      alternateTypes: { "text/markdown": "/compare/alook-vs-slack.md" },
+    });
+    expect(metadata.alternates?.types).toEqual({
+      "text/markdown": "/compare/alook-vs-slack.md",
+    });
   });
 });
