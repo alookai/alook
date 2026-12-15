@@ -112,4 +112,36 @@ describe("Blog image preparation", () => {
     } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
   });
 
+  it("regenerates empty variant files and does not accept directories as cached variants", async () => {
+    const root = await mkdtemp(join(tmpdir(), "blog-images-stat-"));
+    try {
+      await mkdir(join(root, "src/content"), { recursive: true });
+      await mkdir(join(root, "public/blog/example"), { recursive: true });
+      const heroPath = join(root, "public/blog/example/hero.png");
+      await sharp({ create: { width: 1200, height: 800, channels: 3, background: "white" } }).png().toFile(heroPath);
+      await writeFile(join(root, "src/content/example.mdx"), '![Example](/blog/example/hero.png)');
+
+      const first = await prepareBlogImages(root);
+      const firstVariantRel = first["/blog/example/hero.png"].srcSet!
+        .split(", ")
+        .map((entry) => entry.split(" ")[0])
+        .find((url) => url.startsWith("/blog/_generated/"))!;
+      const firstVariantPath = join(root, "public", firstVariantRel);
+
+      // 0-byte file must not count as cached and must be regenerated
+      await writeFile(firstVariantPath, "");
+      const toFileSpy = vi.spyOn(sharp.prototype, "toFile");
+      await prepareBlogImages(root);
+      expect(toFileSpy).toHaveBeenCalledTimes(1);
+      expect((await sharp(await readFile(firstVariantPath)).metadata()).format).toBe("webp");
+
+      // A directory at the variant path has stat.size > 0 on POSIX, but isFile() must reject it
+      toFileSpy.mockClear();
+      await rm(firstVariantPath);
+      await mkdir(firstVariantPath);
+      await expect(prepareBlogImages(root)).rejects.toThrow();
+      expect(toFileSpy).toHaveBeenCalledTimes(1);
+    } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
+  });
+
 });

@@ -30,7 +30,13 @@ export function checkWebNmCache(root = process.cwd()) {
   }
   const webReq = createRequire(resolve(root, "src/web/package.json"))
   const esbuild = webReq("esbuild")
-  if (!esbuild?.version) throw new Error("esbuild module is incomplete")
+  if (!esbuild?.version || typeof esbuild.transformSync !== "function") {
+    throw new Error("esbuild module is incomplete")
+  }
+  const transformed = esbuild.transformSync("const x: number = 1", { loader: "ts" })
+  if (typeof transformed?.code !== "string") {
+    throw new Error("esbuild binary transform failed")
+  }
   const sharp = webReq("sharp")
   if (typeof sharp !== "function") throw new Error("sharp module is incomplete")
   const queueWorkerReq = createRequire(resolve(root, "src/queue-worker/package.json"))
@@ -39,8 +45,13 @@ export function checkWebNmCache(root = process.cwd()) {
   uiPerfReq.resolve("typescript")
   const wranglerReq = createRequire(webReq.resolve("wrangler"))
   const workerdBin = wranglerReq("workerd")?.default
-  if (typeof workerdBin !== "string" || !existsSync(workerdBin)) {
+  if (typeof workerdBin !== "string") {
     throw new Error(`missing workerd binary: ${String(workerdBin)}`)
+  }
+  try {
+    accessSync(workerdBin, process.platform === "win32" ? constants.F_OK : constants.X_OK)
+  } catch {
+    throw new Error(`missing or non-executable workerd binary: ${workerdBin}`)
   }
   const miniflareReq = createRequire(wranglerReq.resolve("miniflare"))
   const Database = miniflareReq("better-sqlite3")

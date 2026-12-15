@@ -1182,9 +1182,14 @@ describe("Turbo CI execution", () => {
   ]
 
   it("isolates Turbo cache writes per job, splits zone Next caches, and caches Chromium, tsc, web-nm, and merge CLIs", () => {
-    // 8 turbo + 4 chromium + 6 web-nm + 1 vitest-fs + 2 next-e2e (web/blog) + 1 d1-migrated + 1 ui-perf-seed + 1 tsc-buildinfo + 1 ci-ts + 1 pw-merge-cli = 26
+    // 8 turbo + 4 chromium + 1 vitest-fs + 6 web-nm + 1 d1-migrated + 1 ui-perf-seed + 1 tsc-buildinfo + 1 ci-ts + 1 pw-merge-cli = 24
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length + playwrightCachedJobs.length + webNmCachedJobs.length + 8)
+      .toHaveLength(cachedJobs.length + playwrightCachedJobs.length + webNmCachedJobs.length + 6)
+    // 2 main-only restore/save pairs: next-e2e-web, next-e2e-blog
+    expect(ciWorkflow.match(/uses: actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
+      .toHaveLength(2)
+    expect(ciWorkflow.match(/uses: actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
+      .toHaveLength(2)
     for (const job of cachedJobs) {
       const definition = ciJob(job)
       expect(definition).toContain("path: .turbo/cache")
@@ -1203,8 +1208,9 @@ describe("Turbo CI execution", () => {
       expect(definition).toContain(
         "turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-",
       )
+      expect(definition, job).not.toContain("turbo-${{ runner.os }}-${{ runner.arch }}-\n")
     }
-    expect(ciJob("static-checks")).not.toContain("turbo-${{ runner.os }}-${{ runner.arch }}-\n")
+    expect(ciWorkflow).not.toContain("turbo-${{ runner.os }}-${{ runner.arch }}-\n")
     expect(ciJob("static-checks")).not.toContain("**/node_modules/.cache/tsc")
     expect(ciJob("static-checks")).toContain("src/web/node_modules/.cache/tsc")
     expect(ciJob("static-checks")).toContain("src/daemon/agent-driver/node_modules/.cache/tsc")
@@ -1218,10 +1224,11 @@ describe("Turbo CI execution", () => {
       expect(definition, job).not.toContain("cache: pnpm")
     }
     expect(ciJob("storybook-audit")).not.toContain("web-nm-v2-")
-    expect(ciJob("test-linux-unit")).toContain("path: node_modules/.cache/vitest-fs-cache")
-    expect(ciJob("test-linux-unit")).toContain("key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-")
+    const linuxUnit = ciJob("test-linux-unit")
+    expect(linuxUnit).toContain("path: node_modules/.cache/vitest-fs-cache")
+    expect(linuxUnit).toContain("key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-")
     expect(ciJob("test-linux-runtime")).not.toContain("node_modules/.cache/vitest-fs-cache")
-    expect(ciJob("test-linux-unit")).toContain("execution_mode == 'main-smoke' && 'smoke' || 'full'")
+    expect(linuxUnit).toContain("execution_mode == 'main-smoke' && 'smoke' || 'full'")
     const buildJob = ciJob("ui-e2e-build")
     expect(buildJob).not.toContain("path: .turbo/cache")
     expect(buildJob).toContain("path: src/web/.next/cache")
@@ -1236,7 +1243,18 @@ describe("Turbo CI execution", () => {
     expect(buildJob).toContain(
       "key: next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'src/web/blog/scripts/prepare-images.mjs') }}-${{ github.sha }}",
     )
+    expect(buildJob).toContain(
+      "if: github.ref == 'refs/heads/main' && contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'web') && steps.next-e2e-web-cache.outputs.cache-hit != 'true'",
+    )
+    expect(buildJob).toContain(
+      "if: github.ref == 'refs/heads/main' && contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'blog') && steps.next-e2e-blog-cache.outputs.cache-hit != 'true'",
+    )
     expect(buildJob).not.toContain("next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-\n")
+    for (const rustJob of ["desktop-rust", "desktop-apple", "desktop-android"]) {
+      const def = ciJob(rustJob)
+      expect(def, rustJob).toContain("uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0")
+      expect(def, rustJob).toContain("save-if: ${{ github.ref == 'refs/heads/main' }}")
+    }
     expect(ciWorkflow).not.toContain('node-version: "22.23.4"')
     expect(ciJob("desktop-apple")).toContain("pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts")
     expect(ciJob("desktop-apple")).not.toContain("cache: pnpm")
@@ -1259,6 +1277,21 @@ describe("Turbo CI execution", () => {
       "key: ui-perf-seed-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed-hash.outputs.hash }}",
     )
     expect(uiPerfJob.indexOf("seed-cache.mjs hash")).toBeGreaterThan(uiPerfJob.indexOf("Install Web workspace dependencies"))
+  })
+
+  it("cleans closed PR caches and prunes superseded main per-SHA caches safely without pull_request_target or inline run interpolation", () => {
+    const cleanupPath = resolve(workflowRoot, "cache-cleanup.yml")
+    expect(existsSync(cleanupPath)).toBe(true)
+    const cleanupWorkflow = normalizeWorkflow(readFileSync(cleanupPath, "utf8"))
+    expect(cleanupWorkflow).toMatch(/^  pull_request:\n    types: \[closed\]/m)
+    expect(cleanupWorkflow).toContain("actions: write")
+    expect(cleanupWorkflow).not.toMatch(/^  pull_request_target:/m)
+    expect(cleanupWorkflow).not.toMatch(/^\s*(?:-\s*)?uses:/m)
+    const runBlocks = [...cleanupWorkflow.matchAll(/^\s*run:\s*\|\n((?: {10}.*\n|\n)*)/gm)].map(match => match[1])
+    expect(runBlocks.length).toBeGreaterThanOrEqual(1)
+    for (const block of runBlocks) {
+      expect(block).not.toContain("${{")
+    }
   })
 
   it("passes explicit validated manifest selections instead of re-running an affected classifier", () => {
