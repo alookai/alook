@@ -48,6 +48,7 @@ const mockListVisibleChannelIdsForUser = vi.fn()
 const mockGetChannel = vi.fn()
 const mockGetChannelForMember = vi.fn()
 const mockCreateMessage = vi.fn()
+const mockListByMessageIds = vi.fn()
 
 vi.mock("../../services/db", () => ({
   getDb: vi.fn(() => ({ kind: "read-db" })),
@@ -154,6 +155,7 @@ vi.mock("@alook/shared/db", async () => {
         ...actual.queries.communityMessageMark,
         listMarksForUser: (...args: unknown[]) => mockListMarksForUser(...args),
         countMarksForUser: (...args: unknown[]) => mockCountMarksForUser(...args),
+        listOtherBotMarks: vi.fn(async () => new Map()),
       },
       communityNotificationEligibility: {
         ...actual.queries.communityNotificationEligibility,
@@ -187,7 +189,7 @@ vi.mock("@alook/shared/db", async () => {
       },
       communityAttachment: {
         ...actual.queries.communityAttachment,
-        listByMessageIds: vi.fn(async () => []),
+        listByMessageIds: (...args: unknown[]) => mockListByMessageIds(...args),
       },
       communityUserProfile: {
         ...actual.queries.communityUserProfile,
@@ -241,6 +243,7 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
     })
     mockGetUserInternal.mockResolvedValue({ id: "b_1", isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+    mockListByMessageIds.mockResolvedValue([])
   })
 
   it("serves GET /me/dms, GET /me/dms/following-bots, PUT/DELETE /me/dms/:id/pin, POST /me/group-dms, and PUT/DELETE /me/threads/:id/pin", async () => {
@@ -572,5 +575,71 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
       env,
     )
     expect(unreadsReadAll.status).toBe(200)
+  })
+
+  it("forwards displayMode='sticker' on bot GET /me/marks and POST /me/inbox/pull attachment refs", async () => {
+    const env = makeEnv()
+
+    mockListAccessVisibleAnchorScopeForUser.mockResolvedValue({
+      anchorChannelIds: ["ch_1"],
+      topLevelServerChannels: [],
+      dmAndGroupChannels: [],
+    })
+    mockListMarksForUser.mockResolvedValueOnce([
+      {
+        message: { id: "msg_s1", channelId: "ch_1", seq: 1, authorId: "u_alice", content: "", createdAt: "2026-12-15T00:00:00.000Z" },
+        note: null,
+        following: 1,
+        updatedAt: null,
+        createdAt: "2026-12-15T00:00:00.000Z",
+      },
+    ])
+    mockListByMessageIds.mockResolvedValueOnce([
+      { id: "att_st", messageId: "msg_s1", filename: "wave.webp", contentType: "image/webp", size: 123, displayMode: "sticker" },
+      { id: "att_reg", messageId: "msg_s1", filename: "doc.txt", contentType: "text/plain", size: 10, displayMode: null },
+    ])
+    let capturedMarkAttachments: Map<string, unknown[]> | undefined
+    mockToAgentMessages.mockImplementationOnce(async (_db, _rows, _uid, atts) => {
+      capturedMarkAttachments = await Promise.resolve(atts)
+      return []
+    })
+
+    const marksRes = await app.request(
+      "https://alook.ai/api/community/users/me/marks",
+      { headers: { Authorization: "Bearer crk_valid" } },
+      env,
+    )
+    expect(marksRes.status).toBe(200)
+    expect(capturedMarkAttachments?.get("msg_s1")).toEqual([
+      { id: "att_st", filename: "wave.webp", contentType: "image/webp", size: 123, displayMode: "sticker" },
+      { id: "att_reg", filename: "doc.txt", contentType: "text/plain", size: 10 },
+    ])
+
+    mockLoadUserNotificationSettingLookup.mockResolvedValueOnce({
+      byServerId: new Map(),
+      byChannelId: new Map(),
+    })
+    mockCountMarksForUser.mockResolvedValueOnce(0)
+    mockListUnreadMessagesForAgent.mockResolvedValueOnce([
+      { id: "msg_s2", channelId: "ch_1", seq: 2, authorId: "u_alice", content: "", createdAt: "2026-12-15T00:01:00.000Z" },
+    ])
+    mockListByMessageIds.mockResolvedValueOnce([
+      { id: "att_st2", messageId: "msg_s2", filename: "cat.gif", contentType: "image/gif", size: 456, displayMode: "sticker" },
+    ])
+    let capturedPullAttachments: Map<string, unknown[]> | undefined
+    mockToAgentMessages.mockImplementationOnce(async (_db, _rows, _uid, atts) => {
+      capturedPullAttachments = await Promise.resolve(atts)
+      return []
+    })
+
+    const pullRes = await app.request(
+      "https://alook.ai/api/community/users/me/inbox/pull",
+      { method: "POST", headers: { Authorization: "Bearer crk_valid" } },
+      env,
+    )
+    expect(pullRes.status).toBe(200)
+    expect(capturedPullAttachments?.get("msg_s2")).toEqual([
+      { id: "att_st2", filename: "cat.gif", contentType: "image/gif", size: 456, displayMode: "sticker" },
+    ])
   })
 })

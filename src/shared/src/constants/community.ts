@@ -31,6 +31,16 @@ export const MAX_ATTACHMENTS_PER_MESSAGE = 10
 export const MAX_ATTACHMENT_SIZE_BYTES = 25 * 1024 * 1024
 export const MAX_ATTACHMENT_THUMBNAIL_EDGE_PX = 720
 export const MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES = 256 * 1024
+export const MAX_MEME_SIZE_BYTES = 2 * 1024 * 1024
+export const MAX_USER_MEMES = 200
+export const MAX_MEME_TAG_LENGTH = 64
+export const ATTACHMENT_DISPLAY_MODE_STICKER = "sticker" as const
+export const ALLOWED_MEME_MIME_TYPES = [
+  "image/webp",
+  "image/gif",
+  "image/png",
+  "image/jpeg",
+] as const
 export const MAX_SERVER_ICON_SIZE_BYTES = 1 * 1024 * 1024
 export const ALLOWED_ICON_MIME_TYPES = [
   "image/png",

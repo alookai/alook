@@ -1918,6 +1918,54 @@ describe("message attachment upload", () => {
     expect((request.thumbnail?.data as Uint8Array).byteLength).toBeLessThanOrEqual(256 * 1024)
   })
 
+  it("uploads a valid GIF/WebP sticker with --sticker and rejects non-image files locally", async () => {
+    const fs = await import("node:fs")
+    const os = await import("node:os")
+    const path = await import("node:path")
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-sticker-upload-"))
+    const webpFile = path.join(dir, "wave.webp")
+    const badFile = path.join(dir, "notes.txt")
+    const vp8x = new Uint8Array(30)
+    vp8x.set([0x52, 0x49, 0x46, 0x46], 0)
+    vp8x[4] = 22
+    vp8x.set([0x57, 0x45, 0x42, 0x50], 8)
+    vp8x.set([0x56, 0x50, 0x38, 0x58], 12)
+    vp8x[16] = 10
+    vp8x[20] = 0x02
+    vp8x[24] = 159 // 160 - 1
+    vp8x[27] = 119 // 120 - 1
+    fs.writeFileSync(webpFile, vp8x)
+    fs.writeFileSync(badFile, "not an image")
+
+    const uploadSpy = vi.fn(async (req: Parameters<ServerApi["attachmentUpload"]>[0]) => ({
+      id: "att_sticker_cli",
+      filename: req.file.filename,
+      contentType: req.file.contentType ?? "application/octet-stream",
+      size: req.file.data instanceof Uint8Array ? req.file.data.byteLength : req.file.data.size,
+      displayMode: req.displayMode,
+    }))
+    setApiForTesting(stubApi({ attachmentUpload: uploadSpy }))
+    try {
+      await main(["message", "attachment", "upload", "--file", webpFile, "--sticker"])
+      const req = uploadSpy.mock.calls[0]![0]
+      expect(req.displayMode).toBe("sticker")
+      expect(req.file.contentType).toBe("image/webp")
+      expect(req.width).toBe(160)
+      expect(req.height).toBe(120)
+      expect(parseEnvelope(cap.lines())).toMatchObject({
+        success: { id: "att_sticker_cli", displayMode: "sticker" },
+      })
+
+      await main(["message", "attachment", "upload", "--file", badFile, "--sticker"])
+      expect(parseEnvelope([cap.lines().at(-1)!])).toMatchObject({
+        error: expect.stringContaining("--sticker requires a valid webp, gif, png, or jpeg image"),
+      })
+      expect(uploadSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("generates a bounded JPEG when only the original byte limit is exceeded", async () => {
     const fs = await import("node:fs")
     const os = await import("node:os")

@@ -1,3 +1,7 @@
+import {
+  ATTACHMENT_DISPLAY_MODE_STICKER,
+  MAX_MEME_SIZE_BYTES,
+} from "@alook/shared/constants/community";
 import type { Command } from "commander";
 import { parseFullMessageRef, parseRef } from "../server/contract.js";
 import { formatAgentMessages } from "../util/agent-message.js";
@@ -92,24 +96,39 @@ async function cmdAttachmentUpload(opts: Record<string, unknown>): Promise<unkno
   } catch (err) {
     throw new CliError(`message attachment upload: cannot read file: ${(err as Error).message}`);
   }
-  if (bytes.byteLength > CLIENT_MAX_ATTACHMENT_BYTES) {
+  const isSticker = opts.sticker === true;
+  const maxBytes = isSticker ? MAX_MEME_SIZE_BYTES : CLIENT_MAX_ATTACHMENT_BYTES;
+  if (bytes.byteLength > maxBytes) {
     throw new CliError(
-      `message attachment upload: file too large — ${bytes.byteLength} bytes, max ${CLIENT_MAX_ATTACHMENT_BYTES}`,
+      `message attachment upload: file too large — ${bytes.byteLength} bytes, max ${maxBytes}`,
     );
   }
   const pathMod = await import("path");
   const filename = pathMod.basename(filePath);
-  const contentType = contentTypeFromFilename(filename);
+  const rawBytes = new Uint8Array(bytes);
+  let contentType = contentTypeFromFilename(filename);
 
   let thumbnail: { data: Uint8Array; filename: string; contentType: string } | undefined;
   let width: number | undefined;
   let height: number | undefined;
+  if (isSticker) {
+    const { sniffStickerImage } = await import("@alook/shared/community-meme");
+    const sniffed = sniffStickerImage(rawBytes);
+    if (!sniffed) {
+      throw new CliError(
+        "message attachment upload: --sticker requires a valid webp, gif, png, or jpeg image",
+      );
+    }
+    contentType = sniffed.contentType;
+    width = sniffed.width;
+    height = sniffed.height;
+  }
   if (["image/png", "image/jpeg", "image/webp", "image/gif"].includes(contentType)) {
     try {
       const { prepareCommunityImageUpload } = await import("./image-thumbnail.js");
       const prepared = await prepareCommunityImageUpload(bytes, contentType);
-      width = prepared.width;
-      height = prepared.height;
+      if (prepared.width !== undefined) width = prepared.width;
+      if (prepared.height !== undefined) height = prepared.height;
       if (prepared.thumbnail) {
         thumbnail = {
           data: prepared.thumbnail,
@@ -118,19 +137,22 @@ async function cmdAttachmentUpload(opts: Record<string, unknown>): Promise<unkno
         };
       }
     } catch (error) {
-      throw new CliError(
-        `message attachment upload: ${(error as Error).message}`,
-      );
+      if (!isSticker) {
+        throw new CliError(
+          `message attachment upload: ${(error as Error).message}`,
+        );
+      }
     }
   }
 
   const result = await api.attachmentUpload({
     agentId: agent,
     ...(target !== undefined ? { target } : {}),
-    file: { data: new Uint8Array(bytes), filename, contentType },
+    file: { data: rawBytes, filename, contentType },
     ...(thumbnail ? { thumbnail } : {}),
     ...(width !== undefined ? { width } : {}),
     ...(height !== undefined ? { height } : {}),
+    ...(isSticker ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER } : {}),
   });
   return result;
 }
@@ -235,6 +257,7 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
   )
     .option("--target <ref>", "optional legacy target (channel, DM, or thread ref)")
     .option("--file <path>", "local file to upload (required)")
+    .option("--sticker", "upload an image as a frameless sticker (webp/gif/png/jpeg, <= 2 MiB)")
     .addHelpText(
       "after",
       [

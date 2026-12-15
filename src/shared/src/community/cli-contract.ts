@@ -211,20 +211,20 @@ export type Target =
  *   - `time`    — ISO-8601 timestamp.
  * No `id`, no `type`.
  */
-/**
- * Read-side attachment ref surfaced by inbox pull / send response / resolve.
- * Bots only ever see id + friendly metadata; the routable URL, R2 key, and
- * per-uploader scope are server-only. `contentType` is `string | null` here
- * (matches legacy rows whose stored content_type was null); the write-side
- * upload/download response coerces to `"application/octet-stream"` so bots
- * have a non-null contract for their own writes.
- */
-export interface AgentAttachmentRef {
-  id: string;
-  filename: string;
-  contentType: string | null;
-  size: number | null;
-}
+import type {
+  AgentAttachmentDownloadResult,
+  AgentAttachmentRef,
+  AgentAttachmentUploadResult,
+  AttachmentUploadRequest,
+  FileHandle,
+} from "./cli-attachment-contract";
+export type {
+  AgentAttachmentDownloadResult,
+  AgentAttachmentRef,
+  AgentAttachmentUploadResult,
+  AttachmentUploadRequest,
+  FileHandle,
+};
 
 /** Cited message preview on a reply — seq + sender only, no body. */
 export interface ReplyRef {
@@ -262,27 +262,7 @@ export interface MessageContent {
   [extra: string]: unknown;
 }
 
-/** Local file to upload, as read by the daemon before hitting the wire. */
-export type FileHandle = {
-  data: Blob | Uint8Array;
-  filename: string;
-  contentType?: string;
-};
 
-export type AgentAttachmentUploadResult = {
-  id: string;
-  filename: string;
-  contentType: string;
-  size: number;
-  hasThumbnail?: boolean;
-};
-
-export type AgentAttachmentDownloadResult = {
-  path: string;
-  filename: string;
-  contentType: string;
-  size: number;
-};
 
 export interface Message {
   /** Per-channel sequence in display form, e.g. "#12". */
@@ -434,15 +414,7 @@ export interface SendRequest {
   nonce?: string;
 }
 
-/** Upload a local file and return a reusable ID; target is optional for legacy callers. */
-export interface AttachmentUploadRequest {
-  agentId: AgentId;
-  target?: ChannelRef;
-  file: FileHandle;
-  thumbnail?: FileHandle;
-  width?: number;
-  height?: number;
-}
+
 
 export interface AttachmentDownloadRequest {
   agentId: AgentId;

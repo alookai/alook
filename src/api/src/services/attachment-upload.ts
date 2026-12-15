@@ -1,11 +1,23 @@
 import { createHash } from "node:crypto"
-import { createLogger, isThread, MAX_ATTACHMENT_SIZE_BYTES, MAX_ATTACHMENT_THUMBNAIL_EDGE_PX, MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES, PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES } from "@alook/shared"
+import {
+  ATTACHMENT_DISPLAY_MODE_STICKER,
+  createLogger,
+  isThread,
+  MAX_ATTACHMENT_SIZE_BYTES,
+  MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
+  MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
+  MAX_MEME_SIZE_BYTES,
+  parseJpegDimensions,
+  sniffStickerImage,
+  validateMemeThumbnailBytes,
+  type AttachmentDisplayMode,
+} from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { isInlineAttachmentContentType } from "./attachment-media"
 import { requireChildSurface, requireMessageBearingSurface } from "./channel-write-guard"
 import { requireMessageSurfaceCommunicationAccess } from "./permissions"
 import { withR2Retry } from "./r2-retry"
-import { ApiUploadTooLargeError, readUploadFormDataWithMeta } from "./server-icon-upload"
+import { readMultipartFileUpload } from "./server-icon-upload"
 
 const log = createLogger({ service: "api-community-attachment-upload" })
 
@@ -19,6 +31,7 @@ export type ApiAttachmentUploadResult =
       size: number
       width?: number
       height?: number
+      displayMode?: AttachmentDisplayMode
     }
   | { ok: false; status: 400 | 413; error: string }
 
@@ -27,17 +40,7 @@ interface ParsedUpload {
   thumbnail?: File
   width?: number
   height?: number
-}
-
-function isFileLike(value: string | File | null): value is File {
-  return (
-    value !== null
-    && typeof value !== "string"
-    && typeof value.name === "string"
-    && typeof value.type === "string"
-    && typeof value.size === "number"
-    && typeof value.arrayBuffer === "function"
-  )
+  displayMode?: AttachmentDisplayMode
 }
 
 function parseDimension(raw: string | File | null): number | undefined {
@@ -46,157 +49,47 @@ function parseDimension(raw: string | File | null): number | undefined {
   return Number.isInteger(n) && n >= 0 ? n : undefined
 }
 
-const JPEG_SOF_MARKERS = new Set([
-  0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
+
+
+const ALLOWED_ATTACHMENT_UPLOAD_FIELDS = new Set([
+  "file",
+  "thumbnail",
+  "width",
+  "height",
+  "displayMode",
 ])
-
-function jpegDimensions(bytes: Uint8Array): { width: number; height: number } | null {
-  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null
-  let offset = 2
-  let dimensions: { width: number; height: number } | null = null
-  let frameComponentIds: Set<number> | null = null
-  let sawScan = false
-
-  while (offset < bytes.length) {
-    if (bytes[offset] !== 0xff) return null
-    while (bytes[offset] === 0xff) offset++
-    const marker = bytes[offset++]
-    if (marker === undefined || marker === 0x00 || marker === 0xd8) return null
-    if (marker === 0xd9) {
-      return sawScan && dimensions && offset === bytes.length ? dimensions : null
-    }
-    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) return null
-    if (offset + 1 >= bytes.length) return null
-    const length = (bytes[offset]! << 8) | bytes[offset + 1]!
-    if (length < 2 || offset + length > bytes.length) return null
-
-    if (JPEG_SOF_MARKERS.has(marker)) {
-      if (dimensions || length < 11) return null
-      const height = (bytes[offset + 3]! << 8) | bytes[offset + 4]!
-      const width = (bytes[offset + 5]! << 8) | bytes[offset + 6]!
-      const componentCount = bytes[offset + 7]!
-      if (
-        width === 0
-        || height === 0
-        || componentCount === 0
-        || componentCount > 4
-        || length !== 8 + 3 * componentCount
-      ) {
-        return null
-      }
-
-      frameComponentIds = new Set<number>()
-      for (let index = 0; index < componentCount; index++) {
-        const componentOffset = offset + 8 + index * 3
-        const id = bytes[componentOffset]!
-        const sampling = bytes[componentOffset + 1]!
-        if (frameComponentIds.has(id) || sampling === 0) return null
-        frameComponentIds.add(id)
-      }
-      dimensions = { width, height }
-    }
-
-    if (marker === 0xda) {
-      if (!dimensions || !frameComponentIds || length < 8) return null
-      const scanComponentCount = bytes[offset + 2]!
-      if (
-        scanComponentCount === 0
-        || scanComponentCount > frameComponentIds.size
-        || length !== 6 + 2 * scanComponentCount
-      ) {
-        return null
-      }
-
-      const scanComponentIds = new Set<number>()
-      for (let index = 0; index < scanComponentCount; index++) {
-        const id = bytes[offset + 3 + index * 2]!
-        if (!frameComponentIds.has(id) || scanComponentIds.has(id)) return null
-        scanComponentIds.add(id)
-      }
-
-      offset += length
-      let sawEntropyData = false
-      while (offset < bytes.length) {
-        if (bytes[offset] !== 0xff) {
-          sawEntropyData = true
-          offset++
-          continue
-        }
-
-        const markerOffset = offset
-        while (bytes[offset] === 0xff) offset++
-        const scanMarker = bytes[offset]
-        if (scanMarker === undefined) return null
-        if (scanMarker === 0x00) {
-          sawEntropyData = true
-          offset++
-          continue
-        }
-        if (scanMarker >= 0xd0 && scanMarker <= 0xd7) {
-          offset++
-          continue
-        }
-        if (!sawEntropyData) return null
-
-        sawScan = true
-        offset = markerOffset
-        break
-      }
-      if (!sawScan) return null
-      continue
-    }
-
-    offset += length
-  }
-  return null
-}
 
 async function readUploadFile(
   req: Request,
 ): Promise<ParsedUpload | { ok: false; status: 400 | 413; error: string }> {
-  let formData: FormData
-  let rawBytes = 0
-  try {
-    const parsedBody = await readUploadFormDataWithMeta(req)
-    formData = parsedBody.formData
-    rawBytes = parsedBody.rawBytes
-  } catch (error) {
-    if (error instanceof ApiUploadTooLargeError) {
-      return { ok: false, status: 413, error: "upload request too large" }
+  const uploaded = await readMultipartFileUpload(req, {
+    allowedFields: ALLOWED_ATTACHMENT_UPLOAD_FIELDS,
+    parseErrorMessage: "could not read uploaded file — try saving it locally and uploading again",
+    onParseError: (error) => {
+      log.warn("attachment_multipart_parse_failed", {
+        contentType: req.headers.get("content-type"),
+        contentLength: req.headers.get("content-length"),
+        cause: error instanceof Error ? error.message : String(error),
+      })
+    },
+  })
+  if (!uploaded.ok) return uploaded
+
+  const { formData, file, thumbnail } = uploaded
+  const rawDisplayMode = formData.get("displayMode")
+  let displayMode: AttachmentDisplayMode | undefined
+  if (rawDisplayMode !== null) {
+    if (rawDisplayMode !== ATTACHMENT_DISPLAY_MODE_STICKER) {
+      return { ok: false, status: 400, error: "invalid displayMode" }
     }
-    log.warn("attachment_multipart_parse_failed", {
-      contentType: req.headers.get("content-type"),
-      contentLength: req.headers.get("content-length"),
-      cause: error instanceof Error ? error.message : String(error),
-    })
-    return {
-      ok: false,
-      status: 400,
-      error: "could not read uploaded file — try saving it locally and uploading again",
-    }
-  }
-  const fields = new Set<string>()
-  for (const key of formData.keys()) {
-    if (!["file", "thumbnail", "width", "height"].includes(key) || fields.has(key)) {
-      return { ok: false, status: 400, error: "unexpected or repeated upload field" }
-    }
-    fields.add(key)
-  }
-  const file = formData.get("file")
-  if (!isFileLike(file)) return { ok: false, status: 400, error: "no file provided" }
-  const thumbnailEntry = formData.get("thumbnail")
-  if (thumbnailEntry !== null && !isFileLike(thumbnailEntry)) {
-    return { ok: false, status: 400, error: "invalid thumbnail" }
-  }
-  const payloadBytes = file.size + (isFileLike(thumbnailEntry) ? thumbnailEntry.size : 0)
-  if (rawBytes > payloadBytes + PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES) {
-    return { ok: false, status: 400, error: "multipart overhead too large" }
+    displayMode = ATTACHMENT_DISPLAY_MODE_STICKER
   }
   return {
     file,
-    ...(isFileLike(thumbnailEntry) ? { thumbnail: thumbnailEntry } : {}),
+    ...(thumbnail ? { thumbnail } : {}),
     width: parseDimension(formData.get("width")),
     height: parseDimension(formData.get("height")),
+    ...(displayMode ? { displayMode } : {}),
   }
 }
 
@@ -204,6 +97,7 @@ async function putAttachmentContent(
   bucket: R2Bucket,
   file: File,
   prefix: string,
+  contentType?: string,
 ): Promise<string> {
   const hash = createHash("sha256")
   const reader = file.stream().getReader()
@@ -224,6 +118,7 @@ async function putAttachmentContent(
         bucket.put(key, file, {
           onlyIf: { etagDoesNotMatch: "*" },
           sha256: digest,
+          ...(contentType ? { httpMetadata: { contentType } } : {}),
         }),
       { op: "put" },
     ))
@@ -245,18 +140,41 @@ export async function handleAttachmentUpload(
 ): Promise<ApiAttachmentUploadResult> {
   const parsed = await readUploadFile(req)
   if ("ok" in parsed && parsed.ok === false) return parsed
-  const { file, thumbnail, width, height } = parsed as ParsedUpload
+  const { file, thumbnail, displayMode } = parsed as ParsedUpload
+  let { width, height } = parsed as ParsedUpload
 
-  if (file.size > MAX_ATTACHMENT_SIZE_BYTES) {
+  const maxSizeBytes =
+    displayMode === ATTACHMENT_DISPLAY_MODE_STICKER ? MAX_MEME_SIZE_BYTES : MAX_ATTACHMENT_SIZE_BYTES
+  if (file.size > maxSizeBytes) {
     return {
       ok: false,
       status: 413,
-      error: `file too large (max ${Math.floor(MAX_ATTACHMENT_SIZE_BYTES / 1024 / 1024)}MB)`,
+      error: `file too large (max ${Math.floor(maxSizeBytes / 1024 / 1024)}MB)`,
     }
   }
-  const contentType = file.type || "application/octet-stream"
+
+  let contentType = file.type || "application/octet-stream"
+  if (displayMode === ATTACHMENT_DISPLAY_MODE_STICKER) {
+    const fileBytes = new Uint8Array(await file.arrayBuffer())
+    if (fileBytes.byteLength > MAX_MEME_SIZE_BYTES) {
+      return { ok: false, status: 413, error: "file too large (max 2MB)" }
+    }
+    const sniffed = sniffStickerImage(fileBytes)
+    if (!sniffed) {
+      return {
+        ok: false,
+        status: 400,
+        error: "sticker must be a valid webp, gif, png, or jpeg image",
+      }
+    }
+    contentType = sniffed.contentType
+    width = sniffed.width
+    height = sniffed.height
+  }
+
   const thumbnailRequired =
-    isInlineAttachmentContentType(contentType)
+    displayMode !== ATTACHMENT_DISPLAY_MODE_STICKER
+    && isInlineAttachmentContentType(contentType)
     && (file.size > MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES
       || (width !== undefined && width > MAX_ATTACHMENT_THUMBNAIL_EDGE_PX)
       || (height !== undefined && height > MAX_ATTACHMENT_THUMBNAIL_EDGE_PX))
@@ -265,23 +183,31 @@ export async function handleAttachmentUpload(
     return { ok: false, status: 400, error: "thumbnail required" }
   }
 
+  let thumbnailContentType: string | undefined
   if (thumbnail) {
     if (!isInlineAttachmentContentType(contentType)) {
       return { ok: false, status: 400, error: "thumbnail requires a supported raster image" }
-    }
-    if (thumbnail.type !== "image/jpeg") {
-      return { ok: false, status: 400, error: "thumbnail must be image/jpeg" }
     }
     if (thumbnail.size > MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES) {
       return { ok: false, status: 400, error: "thumbnail too large" }
     }
     const signature = new Uint8Array(await thumbnail.arrayBuffer())
-    const dimensions = jpegDimensions(signature)
-    if (!dimensions) {
-      return { ok: false, status: 400, error: "invalid jpeg thumbnail" }
-    }
-    if (Math.max(dimensions.width, dimensions.height) > MAX_ATTACHMENT_THUMBNAIL_EDGE_PX) {
-      return { ok: false, status: 400, error: "thumbnail dimensions too large" }
+    if (displayMode === ATTACHMENT_DISPLAY_MODE_STICKER) {
+      const validated = validateMemeThumbnailBytes(signature)
+      if (!validated.ok) return { ok: false, status: 400, error: validated.error }
+      thumbnailContentType = validated.contentType
+    } else {
+      if (thumbnail.type !== "image/jpeg") {
+        return { ok: false, status: 400, error: "thumbnail must be image/jpeg" }
+      }
+      const dimensions = parseJpegDimensions(signature)
+      if (!dimensions) {
+        return { ok: false, status: 400, error: "invalid jpeg thumbnail" }
+      }
+      if (Math.max(dimensions.width, dimensions.height) > MAX_ATTACHMENT_THUMBNAIL_EDGE_PX) {
+        return { ok: false, status: 400, error: "thumbnail dimensions too large" }
+      }
+      thumbnailContentType = "image/jpeg"
     }
   }
 
@@ -289,15 +215,15 @@ export async function handleAttachmentUpload(
   let thumbnailR2Key: string | null = null
   if (thumbnail) {
     const [mainResult, thumbResult] = await Promise.allSettled([
-      putAttachmentContent(bucket, file, "attachments"),
-      putAttachmentContent(bucket, thumbnail, "attachment-thumbnails"),
+      putAttachmentContent(bucket, file, "attachments", contentType),
+      putAttachmentContent(bucket, thumbnail, "attachment-thumbnails", thumbnailContentType),
     ])
     if (mainResult.status === "rejected") throw mainResult.reason
     if (thumbResult.status === "rejected") throw thumbResult.reason
     key = mainResult.value
     thumbnailR2Key = thumbResult.value
   } else {
-    key = await putAttachmentContent(bucket, file, "attachments")
+    key = await putAttachmentContent(bucket, file, "attachments", contentType)
   }
 
   return {
@@ -309,6 +235,7 @@ export async function handleAttachmentUpload(
     size: file.size,
     width,
     height,
+    ...(displayMode ? { displayMode } : {}),
   }
 }
 
@@ -370,6 +297,7 @@ export async function runHumanAttachmentUpload(
       size: result.size,
       width: result.width,
       height: result.height,
+      ...(result.displayMode ? { displayMode: result.displayMode } : {}),
     })
 
     return Response.json({
@@ -380,6 +308,7 @@ export async function runHumanAttachmentUpload(
       hasThumbnail: result.thumbnailR2Key !== null,
       ...(result.width !== undefined ? { width: result.width } : {}),
       ...(result.height !== undefined ? { height: result.height } : {}),
+      ...(result.displayMode ? { displayMode: result.displayMode } : {}),
     })
   } catch (err) {
     log.error("attachment_upload_failure", {

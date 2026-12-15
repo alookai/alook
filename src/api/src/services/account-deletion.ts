@@ -14,7 +14,10 @@ import {
 import { getPrimaryDb } from "./db"
 import { broadcastToUserSafe, fanOutToUsers } from "./fanout"
 import { forceCloseCommunityMachinesByDoNames } from "./machine-disconnect"
-import { deleteCommunityMediaObjects } from "./media-cleanup"
+import {
+  cleanupUnreferencedCommunityMediaKeys,
+  deleteCommunityMediaObjects,
+} from "./media-cleanup"
 import type { ApiWsDoEnv } from "./ws-do-client"
 
 const log = createLogger({ service: "api-account-deletion" })
@@ -179,6 +182,18 @@ function scheduleAfterCommit(
   }
 }
 
+async function cleanupAccountDeletionMemeMedia(
+  db: Database,
+  env: Pick<ApiAccountDeletionEnv, "COMMUNITY_MEDIA">,
+  candidateMemeMediaKeys: readonly string[],
+): Promise<void> {
+  await cleanupUnreferencedCommunityMediaKeys(db, env.COMMUNITY_MEDIA, {
+    keys: candidateMemeMediaKeys,
+    refCheckFailedEvent: "account_deletion_meme_ref_check_failed",
+    r2DeleteFailedEvent: "account_deletion_meme_r2_cleanup_failed",
+  })
+}
+
 export async function executeAccountDeletion(
   db: Database,
   env: ApiAccountDeletionEnv,
@@ -208,19 +223,29 @@ export async function executeAccountDeletion(
     await deleteAccountStorage(env, firstSnapshot)
     await deleteAccountStorage(env, finalSnapshot)
 
+    const candidateMemeMediaKeys =
+      typeof queries.communityMeme?.listOwnedMemeMediaKeysForAccount === "function"
+        ? await queries.communityMeme.listOwnedMemeMediaKeysForAccount(finalDb, userId)
+        : []
+
     let deletion: Awaited<ReturnType<typeof queries.accountDeletion.deleteAccountRows>>
     try {
       deletion = await queries.accountDeletion.deleteAccountRows(finalDb, finalSnapshot)
     } catch (error) {
-      const remaining = await queries.user.getUserInternal(getPrimaryDb(env.DB), userId)
+      const verifyDb = getPrimaryDb(env.DB)
+      const remaining = await queries.user.getUserInternal(verifyDb, userId)
       if (remaining) throw error
+      await cleanupAccountDeletionMemeMedia(verifyDb, env, candidateMemeMediaKeys)
       scheduleAfterCommit(env, executionContext, finalSnapshot, [])
       return { kind: "deleted" }
     }
     if (!deletion.deleted) {
-      const remaining = await queries.user.getUserInternal(getPrimaryDb(env.DB), userId)
+      const verifyDb = getPrimaryDb(env.DB)
+      const remaining = await queries.user.getUserInternal(verifyDb, userId)
       if (remaining) return { kind: "pending" }
     }
+
+    await cleanupAccountDeletionMemeMedia(finalDb, env, candidateMemeMediaKeys)
 
     scheduleAfterCommit(env, executionContext, finalSnapshot, deletion.readStateRevisions)
     return { kind: "deleted" }

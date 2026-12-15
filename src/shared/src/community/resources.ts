@@ -83,6 +83,7 @@ export const CommunityMessageAttachmentSchema = z.object({
   sizeBytes: z.number().int().nonnegative().nullable(),
   width: z.number().int().nonnegative().nullable(),
   height: z.number().int().nonnegative().nullable(),
+  displayMode: z.literal("sticker").nullable().optional(),
   piiFiltered: z.literal(true).optional(),
   piiFilters: PiiAttachmentFiltersSchema.optional(),
   piiBotId: id.optional(),

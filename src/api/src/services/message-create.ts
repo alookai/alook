@@ -1,4 +1,4 @@
-import { communityChannelResourceFromStorage, CommunityResourceWsEventSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, isMentionType, isUniqueConstraintError, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH, MENTION_KIND, PARTICIPANT_SOURCE, reachIsParticipantSet, WORK_TURN_PROMPT_MAX_LENGTH, WS_EVENTS, type CommunityResourceProfile, type MentionType } from "@alook/shared"
+import { ATTACHMENT_DISPLAY_MODE_STICKER, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, isMentionType, isUniqueConstraintError, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH, MENTION_KIND, PARTICIPANT_SOURCE, reachIsParticipantSet, WORK_TURN_PROMPT_MAX_LENGTH, WS_EVENTS, type AttachmentDisplayMode, type CommunityResourceProfile, type MentionType } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { extractChatMentionHandles } from "@alook/shared/chat-markdown"
 import { getInFlightCommittedDispatch } from "./committed-dispatch-cache"
@@ -32,6 +32,7 @@ export interface ApiCreatedAttachment {
   size: number | null
   width?: number | null
   height?: number | null
+  displayMode?: AttachmentDisplayMode
 }
 
 type FullMessageRow = NonNullable<
@@ -72,6 +73,9 @@ async function hydrateStoredAttachments(
     size: row.size,
     width: row.width,
     height: row.height,
+    ...(row.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
+      ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER }
+      : {}),
   }))
 }
 
@@ -744,6 +748,28 @@ export async function createCommunityMessage(
         }),
   ])
   if (!row) throw new Error("message not found after insert")
+
+  const stickerAttachmentIds =
+    authorKind === "human"
+      ? attachments
+          .filter((attachment) => attachment.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER)
+          .map((attachment) => attachment.id)
+      : []
+  if (
+    stickerAttachmentIds.length > 0
+    && typeof queries.communityMeme?.touchUserMemesLastUsed === "function"
+  ) {
+    const touchWork = queries.communityMeme
+      .touchUserMemesLastUsed(db, authorId, stickerAttachmentIds, Date.now())
+      .catch((error) => {
+        log.warn("meme_last_used_touch_failed", {
+          messageId: created.id,
+          authorId,
+          error: String(error),
+        })
+      })
+    deps.executionCtx?.waitUntil(touchWork)
+  }
 
   const postedRow = { ...row, clientNonce: created.clientNonce }
   const authorResourceProfile = createdAuthorProfile?.resourceProfile

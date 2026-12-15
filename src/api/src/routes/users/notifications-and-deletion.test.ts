@@ -31,6 +31,8 @@ const mockGetAccountDeletionSnapshot = vi.fn()
 const mockDeleteAccountRows = vi.fn()
 const mockGetBilling = vi.fn()
 const mockDisablePushDevice = vi.fn()
+const mockListOwnedMemeMediaKeysForAccount = vi.fn()
+const mockFindReferencedAttachmentMediaKeys = vi.fn()
 
 vi.mock("../../services/db", () => ({
   getDb: vi.fn(() => ({ kind: "read-db" })),
@@ -110,6 +112,16 @@ vi.mock("@alook/shared/db", async () => {
         ...actual.queries.communityPushDevice,
         disablePushDevice: (...args: unknown[]) => mockDisablePushDevice(...args),
       },
+      communityMeme: {
+        ...actual.queries.communityMeme,
+        listOwnedMemeMediaKeysForAccount: (...args: unknown[]) =>
+          mockListOwnedMemeMediaKeysForAccount(...args),
+      },
+      reliability: {
+        ...actual.queries.reliability,
+        findReferencedAttachmentMediaKeys: (...args: unknown[]) =>
+          mockFindReferencedAttachmentMediaKeys(...args),
+      },
     },
   }
 })
@@ -162,6 +174,8 @@ describe("community/users notifications & account deletion routes", () => {
       isBot: false,
       deletedAt: null,
     })
+    mockListOwnedMemeMediaKeysForAccount.mockResolvedValue([])
+    mockFindReferencedAttachmentMediaKeys.mockResolvedValue(new Set())
     mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
       userId: "u_owner",
       machineId: "m_1",
@@ -470,5 +484,72 @@ describe("community/users notifications & account deletion routes", () => {
       expect.stringContaining("appleid.apple.com/auth/revoke"),
       expect.anything(),
     )
+  })
+
+  it("cleans up orphaned meme R2 keys when deleteAccountRows throws ambiguously after committing deletion", async () => {
+    const deleteMock = vi.fn(async () => undefined)
+    const env = makeEnv({
+      COMMUNITY_MEDIA: {
+        delete: deleteMock,
+        list: vi.fn(async () => ({ objects: [], truncated: false })),
+      } as unknown as R2Bucket,
+      BUG_REPORTS: {
+        delete: vi.fn(async () => undefined),
+        list: vi.fn(async () => ({ objects: [], truncated: false })),
+      } as unknown as R2Bucket,
+    })
+
+    mockTakeDeletionChallenge.mockResolvedValue({
+      id: "ch_amb",
+      identifier: "account-deletion-otp:u_alice:alice@example.test",
+      value: "654321:0",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })
+    mockGetBilling.mockResolvedValue(null)
+    mockGetAccountDeletionSnapshot.mockResolvedValue({
+      identity: { id: "u_alice", email: "alice@example.test", isBot: false, avatarObjectKey: null },
+      identities: [{ id: "u_alice", email: "alice@example.test", isBot: false, avatarObjectKey: null }],
+      providers: [],
+      machineDoNames: [],
+      botBindings: [],
+      ownedServers: [],
+      readStateUserIds: [],
+      media: {
+        communityExactKeys: [],
+        communityPrefixes: [],
+        bugReportExactKeys: [],
+        bugReportPrefixes: [],
+      },
+    })
+    mockListOwnedMemeMediaKeysForAccount.mockResolvedValueOnce([
+      "memes/u_alice/k1",
+      "meme-thumbnails/u_alice/k1",
+      "memes/u_alice/forwarded_still_referenced",
+    ])
+    mockDeleteAccountRows.mockRejectedValueOnce(new Error("D1_POST_COMMIT_RESET"))
+    mockGetUserInternal.mockResolvedValueOnce(null)
+    mockFindReferencedAttachmentMediaKeys.mockResolvedValueOnce(
+      new Set(["memes/u_alice/forwarded_still_referenced"]),
+    )
+
+    const res = await app.request(
+      "https://alook.ai/api/community/users/me/account-deletion",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          Cookie: makeCookie(),
+          "Content-Type": "application/json",
+          ...CONTRACT,
+        },
+        body: JSON.stringify({ otp: "654321" }),
+      },
+      env,
+    )
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toEqual({ ok: true })
+    expect(deleteMock).toHaveBeenCalledWith(["memes/u_alice/k1", "meme-thumbnails/u_alice/k1"])
   })
 })

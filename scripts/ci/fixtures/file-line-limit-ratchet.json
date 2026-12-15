@@ -4,7 +4,7 @@
   "maxLines": 1000,
   "maxLinesByFile": {
     "src/shared/src/community/bot-webhook.ts": 1494,
-    "src/shared/src/community/cli-contract.ts": 1771,
+    "src/shared/src/community/cli-contract.ts": 1743,
     "src/shared/src/db/queries/community/agent-inbox.ts": 1105,
     "src/shared/src/db/queries/community/bot.ts": 1408,
     "src/shared/src/db/queries/community/channel.ts": 2737,

@@ -1,4 +1,4 @@
-import { COMMUNITY_INBOX_CONTEXT_HEADER, CommunityAgentAckRequestSchema, CommunityAgentInboxPullRequestSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, DEFAULT_INBOX_PAGE_SIZE, MAX_INBOX_PAGE_SIZE, WS_EVENTS } from "@alook/shared"
+import { ATTACHMENT_DISPLAY_MODE_STICKER, COMMUNITY_INBOX_CONTEXT_HEADER, CommunityAgentAckRequestSchema, CommunityAgentInboxPullRequestSchema, createLogger, DECISION_CARD_MESSAGE_TYPE, DEFAULT_INBOX_PAGE_SIZE, MAX_INBOX_PAGE_SIZE, WS_EVENTS, type AgentAttachmentRef } from "@alook/shared"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { flattenError } from "zod"
@@ -17,6 +17,34 @@ import { makeFanoutDeps, requireBotActor } from "../route-helpers"
 
 const MAX_PULL = 200
 const log = createLogger({ service: "api-community-inbox" })
+
+function groupAttachmentRefsByMessageId(
+  rows: ReadonlyArray<{
+    id: string
+    messageId: string | null
+    filename: string
+    contentType: string | null
+    size: number | null
+    displayMode?: string | null
+  }>,
+): Map<string, AgentAttachmentRef[]> {
+  const map = new Map<string, AgentAttachmentRef[]>()
+  for (const row of rows) {
+    if (!row.messageId) continue
+    const list = map.get(row.messageId) ?? []
+    list.push({
+      id: row.id,
+      filename: row.filename,
+      contentType: row.contentType,
+      size: row.size,
+      ...(row.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
+        ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER }
+        : {}),
+    })
+    map.set(row.messageId, list)
+  }
+  return map
+}
 
 function parseMarkEmbeds(raw: unknown): unknown {
   if (typeof raw !== "string") return raw ?? undefined
@@ -138,29 +166,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
         async () => {
           const attachmentsByMessageIdPromise = queries.communityAttachment
             .listByMessageIds(db, messageIds)
-            .then((attachmentRows) => {
-              const map = new Map<
-                string,
-                Array<{
-                  id: string
-                  filename: string
-                  contentType: string | null
-                  size: number | null
-                }>
-              >()
-              for (const attachment of attachmentRows) {
-                if (!attachment.messageId) continue
-                const list = map.get(attachment.messageId) ?? []
-                list.push({
-                  id: attachment.id,
-                  filename: attachment.filename,
-                  contentType: attachment.contentType,
-                  size: attachment.size,
-                })
-                map.set(attachment.messageId, list)
-              }
-              return map
-            })
+            .then(groupAttachmentRefsByMessageId)
           const attachmentsArg = isRealDb
             ? attachmentsByMessageIdPromise
             : await attachmentsByMessageIdPromise
@@ -430,19 +436,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     const attachmentsByMessageIdPromise = withD1Retry(
       () => queries.communityAttachment.listByMessageIds(db, messageIds),
       { route: "community/users/me/inbox/pull:attachments" },
-    ).then((attachmentRows) => {
-      const map = new Map<
-        string,
-        Array<{ id: string; filename: string; contentType: string | null; size: number | null }>
-      >()
-      for (const a of attachmentRows) {
-        if (!a.messageId) continue
-        const list = map.get(a.messageId) ?? []
-        list.push({ id: a.id, filename: a.filename, contentType: a.contentType, size: a.size })
-        map.set(a.messageId, list)
-      }
-      return map
-    })
+    ).then(groupAttachmentRefsByMessageId)
 
     const messages = await withD1Retry(
       () =>

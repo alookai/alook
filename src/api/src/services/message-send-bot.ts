@@ -236,6 +236,7 @@ export async function handleBotSend(
       filename: a.filename,
       contentType: a.contentType,
       size: a.size,
+      ...(a.displayMode ? { displayMode: a.displayMode } : {}),
     }))
     const [message, piggybackAck] = await Promise.all([
       queries.communityAgentInbox.toAgentMessage(
@@ -552,6 +553,7 @@ export async function handleBotSend(
     filename: a.filename,
     contentType: a.contentType,
     size: a.size,
+    ...(a.displayMode ? { displayMode: a.displayMode } : {}),
   }))
   const prefetchedReplyRef =
     replyToId

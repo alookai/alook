@@ -72,6 +72,9 @@
     "key": "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:inArray:9"
   },
   {
+    "key": "src/shared/src/db/queries/account-deletion.ts:deleteOwnedMemesBuilder:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/account-deletion.ts:deleteOwnedPagesBuilder:inArray:1"
   },
   {
@@ -702,6 +705,12 @@
     "key": "src/shared/src/db/queries/community/members-resolver.ts:resolveScopeMembers:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/meme.ts:listOwnedMemeMediaKeysForAccount:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/meme.ts:touchUserMemesLastUsed:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/mention.ts:buildUnreadMentionScopesAnchorScopedQuery:inArray:1"
   },
   {
@@ -829,6 +838,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/reliability.ts:findBoundAttachmentIds:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/reliability.ts:findBoundAttachmentIds:inArray:3"
   },
   {
     "key": "src/shared/src/db/queries/community/reliability.ts:findReferencedAttachmentMediaKeys:inArray:1"

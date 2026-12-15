@@ -89,6 +89,7 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           size: result.size,
           width: result.width,
           height: result.height,
+          ...(result.displayMode ? { displayMode: result.displayMode } : {}),
           ...(piiFiltersJson ? { piiFilters: piiFiltersJson } : {}),
         })
 
@@ -98,6 +99,9 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           contentType: result.contentType || "application/octet-stream",
           size: result.size,
           hasThumbnail: result.thumbnailR2Key !== null,
+          ...(result.width !== undefined ? { width: result.width } : {}),
+          ...(result.height !== undefined ? { height: result.height } : {}),
+          ...(result.displayMode ? { displayMode: result.displayMode } : {}),
         })
       } catch (err) {
         log.error("attachment_route_failure", {
@@ -158,6 +162,7 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           size: result.size,
           width: result.width,
           height: result.height,
+          ...(result.displayMode ? { displayMode: result.displayMode } : {}),
           ...(piiFiltersJson ? { piiFilters: piiFiltersJson } : {}),
         })
 
@@ -167,6 +172,9 @@ export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
           contentType: result.contentType || "application/octet-stream",
           size: result.size,
           hasThumbnail: result.thumbnailR2Key !== null,
+          ...(result.width !== undefined ? { width: result.width } : {}),
+          ...(result.height !== undefined ? { height: result.height } : {}),
+          ...(result.displayMode ? { displayMode: result.displayMode } : {}),
         })
       } catch (err) {
         log.error("attachment_route_failure", {

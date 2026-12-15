@@ -167,6 +167,7 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     }
     if (req.width !== undefined) form.append("width", String(req.width));
     if (req.height !== undefined) form.append("height", String(req.height));
+    if (req.displayMode) form.append("displayMode", req.displayMode);
     // Keep the existing API path and optional target query for legacy callers.
     const query = req.target === undefined ? "" : `?target=${encodeURIComponent(req.target)}`;
     const url = `${base}/api/community/channels/${REF_PLACEHOLDER_ID}/attachments${query}`;

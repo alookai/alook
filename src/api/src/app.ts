@@ -15,6 +15,7 @@ import { healthRoutes } from "./routes/health"
 import { internalRoutes } from "./routes/internal"
 import { invitesRoutes } from "./routes/invites"
 import { machinesRoutes } from "./routes/machines"
+import { memesRoutes } from "./routes/memes"
 import { nativeOauthWebRoutes } from "./routes/native-oauth-web"
 import { runtimesRoutes } from "./routes/runtimes"
 import { newsletterRoutes, pricingRoutes, privacyRoutes } from "./routes/marketing"
@@ -70,6 +71,7 @@ const apiApp = new Hono<AppEnv>()
   .route("/community/diagnostics", diagnosticsRoutes)
   .route("/community/platform", platformRoutes)
   .route("/community/pages", pagesRoutes)
+  .route("/community/memes", memesRoutes)
   .route("/community/billing", billingRoutes)
   .route("/public/pages", publicPagesRoutes)
   .route("/stripe", stripeWebhookRoutes)

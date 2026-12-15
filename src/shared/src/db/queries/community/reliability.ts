@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, notExists, or, sql } from "drizzle-orm"
 import type { Database } from "../.."
 import { communityAttachment, communityMessageAttachment } from "../../community-schema"
+import { communityUserMeme } from "../../meme-schema"
 import { communityPage } from "../../page-schema"
 import {
   apiIdempotencyKey,
@@ -250,7 +251,7 @@ export async function findBoundAttachmentIds(
 ): Promise<Set<string>> {
   const uniqueIds = [...new Set(attachmentIds.filter((id) => id.length > 0))]
   if (uniqueIds.length === 0) return new Set()
-  const [messageRows, pageRows] = await Promise.all([
+  const [messageRows, pageRows, memeRows] = await Promise.all([
     db
       .selectDistinct({ id: communityMessageAttachment.attachmentId })
       .from(communityMessageAttachment)
@@ -259,10 +260,15 @@ export async function findBoundAttachmentIds(
       .select({ id: communityPage.archiveAttachmentId })
       .from(communityPage)
       .where(inArray(communityPage.archiveAttachmentId, jsonTextSet(db, uniqueIds))),
+    db
+      .selectDistinct({ id: communityUserMeme.attachmentId })
+      .from(communityUserMeme)
+      .where(inArray(communityUserMeme.attachmentId, jsonTextSet(db, uniqueIds))),
   ])
   const bound = new Set<string>()
   for (const row of messageRows) bound.add(row.id)
   for (const row of pageRows) bound.add(row.id)
+  for (const row of memeRows) bound.add(row.id)
   return bound
 }
 
@@ -288,6 +294,12 @@ export async function deleteUnboundOrphanAttachment(
             .select({ one: sql<number>`1` })
             .from(communityPage)
             .where(eq(communityPage.archiveAttachmentId, communityAttachment.id)),
+        ),
+        notExists(
+          db
+            .select({ one: sql<number>`1` })
+            .from(communityUserMeme)
+            .where(eq(communityUserMeme.attachmentId, communityAttachment.id)),
         ),
       ),
     )

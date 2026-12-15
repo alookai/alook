@@ -24,6 +24,7 @@ export * as communityGroupDm from "./queries/community/group-dm";
 export * as communityInvite from "./queries/community/invite";
 export * as communityReaction from "./queries/community/reaction";
 export * as communityAttachment from "./queries/community/attachment";
+export * as communityMeme from "./queries/community/meme";
 export * as communityPin from "./queries/community/pin";
 export * as communityMessageMark from "./queries/community/mark";
 export * as communityMention from "./queries/community/mention";

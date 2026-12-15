@@ -701,6 +701,24 @@ describe("createProxyServerApi — callUpload via parseJsonResponse", () => {
     expect(form!.get("width")).toBe("640");
     expect(form!.get("height")).toBe("480");
   });
+
+  it("forwards displayMode=sticker in the multipart body when requested", async () => {
+    let form: FormData | undefined;
+    const fetchImpl: FetchLike = vi.fn(async (_url: string, init?: RequestInit) => {
+      form = init?.body as FormData;
+      return jsonBody(JSON.stringify({
+        id: "att_sticker", filename: "wave.webp", contentType: "image/webp", size: 30, displayMode: "sticker",
+      }), { status: 200 });
+    });
+    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const out = await api.attachmentUpload({
+      agentId: "a1",
+      file: { data: new Uint8Array(30), filename: "wave.webp", contentType: "image/webp" },
+      displayMode: "sticker",
+    });
+    expect(out.displayMode).toBe("sticker");
+    expect(form!.get("displayMode")).toBe("sticker");
+  });
 });
 
 describe("createProxyServerApi — callDownload", () => {

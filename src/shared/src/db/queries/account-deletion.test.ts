@@ -429,4 +429,38 @@ describe("account deletion snapshot and delete queries", () => {
     ])
     expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([])
   })
+
+  it("deletes an account owning community_user_meme rows without trigger/FK errors and preserves forwarded meme attachments", async () => {
+    const now = "2026-12-15T00:00:00.000Z"
+    run(
+      "INSERT INTO user (id, email, name, discriminator) VALUES ('meme_owner', 'meme_owner@example.com', 'MemeOwner', '8701'), ('meme_peer', 'meme_peer@example.com', 'MemePeer', '8702')",
+    )
+    run("INSERT INTO community_channel (id, type, message_count, last_message_at, created_at) VALUES ('meme_dm', 'dm', 2, ?, ?)", now, now)
+    run(
+      "INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES ('meme_owner_msg', 'meme_owner', '', ?, 'meme_dm', 1), ('meme_peer_fwd', 'meme_peer', '', ?, 'meme_dm', 2)",
+      now, now,
+    )
+    run(
+      "INSERT INTO community_attachment (id, uploader_id, r2_key, thumbnail_r2_key, filename, display_mode, created_at) VALUES ('att_meme_unsent', 'meme_owner', 'memes/meme_owner/unsent', 'meme-thumbnails/meme_owner/unsent', 'u.webp', 'sticker', ?), ('att_meme_own_msg', 'meme_owner', 'memes/meme_owner/own', 'meme-thumbnails/meme_owner/own', 'o.gif', 'sticker', ?), ('att_meme_fwd', 'meme_owner', 'memes/meme_owner/fwd', 'meme-thumbnails/meme_owner/fwd', 'f.gif', 'sticker', ?)",
+      now, now, now,
+    )
+    run(
+      "INSERT INTO community_user_meme (id, owner_user_id, attachment_id, source_hash, tag, created_at) VALUES ('um_unsent', 'meme_owner', 'att_meme_unsent', 'h1', 'u', 1000), ('um_own', 'meme_owner', 'att_meme_own_msg', 'h2', 'o', 2000), ('um_fwd', 'meme_owner', 'att_meme_fwd', 'h3', 'f', 3000)",
+    )
+    run(
+      "INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES ('meme_owner_msg', 'att_meme_own_msg', 0), ('meme_peer_fwd', 'att_meme_fwd', 0)",
+    )
+
+    const snapshot = await getAccountDeletionSnapshot(db, "meme_owner")
+    expect(snapshot).not.toBeNull()
+    const result = await deleteAccountRows(db, snapshot!)
+    expect(result.deleted).toBe(true)
+
+    expect(sqlite.prepare("SELECT id FROM user ORDER BY id").all()).toEqual([{ id: "meme_peer" }])
+    expect(sqlite.prepare("SELECT id FROM community_user_meme").all()).toEqual([])
+    expect(sqlite.prepare("SELECT id FROM community_attachment ORDER BY id").all()).toEqual([
+      { id: "att_meme_fwd" },
+    ])
+    expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([])
+  })
 })

@@ -1,4 +1,4 @@
-import { canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageReadSchema, createLogger, WS_EVENTS, type CommunityContract } from "@alook/shared"
+import { ATTACHMENT_DISPLAY_MODE_STICKER, canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageReadSchema, createLogger, WS_EVENTS, type CommunityContract } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -163,6 +163,9 @@ async function handleBotResolve(db: Database, botUserId: string, url: URL): Prom
         filename: a.filename,
         contentType: a.contentType,
         size: a.size,
+        ...(a.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
+          ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER }
+          : {}),
       }))
     }
     return Response.json({ message })
@@ -185,6 +188,9 @@ async function handleBotResolve(db: Database, botUserId: string, url: URL): Prom
     filename: a.filename,
     contentType: a.contentType,
     size: a.size,
+    ...(a.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
+      ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER }
+      : {}),
   }))
 
   const message = await queries.communityAgentInbox.toAgentMessage(db, row, botUserId, attachments)
