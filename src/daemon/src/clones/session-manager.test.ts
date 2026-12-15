@@ -1741,82 +1741,87 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
         deliverToMain: () => true,
       });
 
-    // 1. Silent clone auto-deletes after inactivityDeleteMs EVEN if woken by @handle/@everyone (never spoke -> lastSpokeAt unchanged)
-    const rt1 = makeRuntime(150, 10_000, 30);
-    const c1 = await rt1.createClone("bot-1", "Silent clone");
-    const c1WorkDir = opened[0]!.workingDirectory;
-    fs.mkdirSync(path.join(c1WorkDir, ".alook"), { recursive: true });
-    fs.writeFileSync(path.join(c1WorkDir, ".alook", "state.json"), "ok", "utf8");
-    const c1InitialSpokeAt = rt1.store.getClone("bot-1", c1.handle)!.lastSpokeAt;
+    vi.useFakeTimers();
+    try {
+      // 1. Silent clone auto-deletes after inactivityDeleteMs EVEN if woken by @handle/@everyone (never spoke -> lastSpokeAt unchanged)
+      const rt1 = makeRuntime(150, 10_000, 30);
+      const c1 = await rt1.createClone("bot-1", "Silent clone");
+      const c1WorkDir = opened[0]!.workingDirectory;
+      fs.mkdirSync(path.join(c1WorkDir, ".alook"), { recursive: true });
+      fs.writeFileSync(path.join(c1WorkDir, ".alook", "state.json"), "ok", "utf8");
+      const c1InitialSpokeAt = rt1.store.getClone("bot-1", c1.handle)!.lastSpokeAt;
 
-    await vi.waitFor(() => expect(rt1.activeCloneCount()).toBe(0));
-    expect(rt1.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(true);
-    expect(fs.existsSync(c1WorkDir)).toBe(true);
+      await vi.advanceTimersByTimeAsync(40);
+      expect(rt1.activeCloneCount()).toBe(0);
+      expect(rt1.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(true);
+      expect(fs.existsSync(c1WorkDir)).toBe(true);
 
-    // Wake c1 with @handle + @everyone without c1 speaking -> lastSpokeAt does NOT move, so c1 still expires at 150ms
-    rt1.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} @everyone silent wake` });
-    await vi.waitFor(() => expect(opened).toHaveLength(2));
-    expect(rt1.store.getClone("bot-1", c1.handle)?.lastSpokeAt).toBe(c1InitialSpokeAt);
+      // Wake c1 with @handle + @everyone without c1 speaking -> lastSpokeAt does NOT move, so c1 still expires at 150ms
+      rt1.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} @everyone silent wake` });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(opened).toHaveLength(2);
+      expect(rt1.store.getClone("bot-1", c1.handle)?.lastSpokeAt).toBe(c1InitialSpokeAt);
 
-    await vi.waitFor(() => {
+      await vi.advanceTimersByTimeAsync(150);
       expect(rt1.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(false);
-    }, { timeout: 2_000 });
-    expect(fs.existsSync(c1WorkDir)).toBe(false);
-    await rt1.closeAll();
+      expect(fs.existsSync(c1WorkDir)).toBe(false);
+      await rt1.closeAll();
 
-    // 2. Speaking extends lastSpokeAt past inactivityDeleteMs, until maxLifetimeMs hard cap expires it once idle
-    const rt2 = makeRuntime(160, 300, 40);
-    const c2 = await rt2.createClone("bot-1", "Chatty clone hitting 72h cap");
-    const c2CreatedAt = Date.parse(c2.createdAt);
-    await new Promise((r) => setTimeout(r, 90));
-    rt2.sendMessage("bot-1", { isMain: false, cloneHandle: c2.handle }, { threadSeq: null, text: "progress 1" });
-    expect(rt2.store.getClone("bot-1", c2.handle)!.lastSpokeAt).toBeGreaterThan(c2CreatedAt);
-    // Past original 160ms inactivity window -> still alive because clone spoke at +90ms!
-    await new Promise((r) => setTimeout(r, 110));
-    expect(rt2.listMembers("bot-1").members.some((m) => m.handle === c2.handle)).toBe(true);
-    // Speak again at +200ms -> still capped by maxLifetimeMs (300ms) once idle
-    rt2.sendMessage("bot-1", { isMain: false, cloneHandle: c2.handle }, { threadSeq: null, text: "progress 2" });
-    await vi.waitFor(() => {
+      // 2. Speaking extends lastSpokeAt past inactivityDeleteMs, until maxLifetimeMs hard cap expires it once idle
+      const rt2 = makeRuntime(160, 300, 40);
+      const c2 = await rt2.createClone("bot-1", "Chatty clone hitting 72h cap");
+      const c2CreatedAt = Date.parse(c2.createdAt);
+      await vi.advanceTimersByTimeAsync(90);
+      rt2.sendMessage("bot-1", { isMain: false, cloneHandle: c2.handle }, { threadSeq: null, text: "progress 1" });
+      expect(rt2.store.getClone("bot-1", c2.handle)!.lastSpokeAt).toBeGreaterThan(c2CreatedAt);
+      // Past original 160ms inactivity window -> still alive because clone spoke at +90ms!
+      await vi.advanceTimersByTimeAsync(110);
+      expect(rt2.listMembers("bot-1").members.some((m) => m.handle === c2.handle)).toBe(true);
+      // Speak again at +200ms -> still capped by maxLifetimeMs (300ms) once idle
+      rt2.sendMessage("bot-1", { isMain: false, cloneHandle: c2.handle }, { threadSeq: null, text: "progress 2" });
+      await vi.advanceTimersByTimeAsync(150);
       expect(rt2.listMembers("bot-1").members.some((m) => m.handle === c2.handle)).toBe(false);
-    }, { timeout: 2_000 });
-    await rt2.closeAll();
+      await rt2.closeAll();
 
-    // 3. Active/busy clone is NEVER killed mid-turn past expiry, then auto-deletes right after turn_completed
-    const rt3 = makeRuntime(100, 10_000, 30);
-    const c3 = await rt3.createClone("bot-1", "Busy clone");
-    holdBusyTurn = true;
-    rt3.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c3.handle} long busy turn` });
-    await vi.waitFor(() => expect(rt3.hasWorkingClones("bot-1")).toBe(true));
-    await new Promise((r) => setTimeout(r, 160));
-    expect(rt3.hasWorkingClones("bot-1")).toBe(true);
-    expect(rt3.listMembers("bot-1").members.some((m) => m.handle === c3.handle)).toBe(true);
-    // Release busy turn without speaking -> onCloneIdle immediately auto-deletes expired clone
-    holdBusyTurn = false;
-    releaseBusyTurn?.();
-    await vi.waitFor(() => {
+      // 3. Active/busy clone is NEVER killed mid-turn past expiry, then auto-deletes right after turn_completed
+      const rt3 = makeRuntime(100, 10_000, 30);
+      const c3 = await rt3.createClone("bot-1", "Busy clone");
+      holdBusyTurn = true;
+      rt3.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c3.handle} long busy turn` });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(rt3.hasWorkingClones("bot-1")).toBe(true);
+      await vi.advanceTimersByTimeAsync(160);
+      expect(rt3.hasWorkingClones("bot-1")).toBe(true);
+      expect(rt3.listMembers("bot-1").members.some((m) => m.handle === c3.handle)).toBe(true);
+      // Release busy turn without speaking -> onCloneIdle immediately auto-deletes expired clone
+      holdBusyTurn = false;
+      releaseBusyTurn?.();
+      await vi.advanceTimersByTimeAsync(20);
       expect(rt3.listMembers("bot-1").members.some((m) => m.handle === c3.handle)).toBe(false);
-    }, { timeout: 2_000 });
-    await rt3.closeAll();
+      await rt3.closeAll();
 
-    // 4. Persisted clone exceeding 6h silence OR 72h maxLifetime across daemon restart is lazily expired on reload (0-boot-IO)
-    const rt4 = makeRuntime(6 * 60 * 60_000, 72 * 60 * 60_000, 15 * 60_000);
-    const c4 = await rt4.createClone("bot-1", "Restart stale clone");
-    const c4WorkDir = opened.at(-1)!.workingDirectory;
-    await rt4.closeAll();
-    expect(fs.existsSync(c4WorkDir)).toBe(true);
+      // 4. Persisted clone exceeding 6h silence OR 72h maxLifetime across daemon restart is lazily expired on reload (0-boot-IO)
+      const rt4 = makeRuntime(6 * 60 * 60_000, 72 * 60 * 60_000, 15 * 60_000);
+      const c4 = await rt4.createClone("bot-1", "Restart stale clone");
+      const c4WorkDir = opened.at(-1)!.workingDirectory;
+      await rt4.closeAll();
+      expect(fs.existsSync(c4WorkDir)).toBe(true);
 
-    const clonesFile = path.join(stateDir, "bot-1.clones.json");
-    const saved = JSON.parse(fs.readFileSync(clonesFile, "utf8")) as Array<Record<string, unknown>>;
-    saved[0]!.lastSpokeAt = Date.now() - 7 * 60 * 60_000;
-    fs.writeFileSync(clonesFile, JSON.stringify(saved), "utf8");
+      const clonesFile = path.join(stateDir, "bot-1.clones.json");
+      const saved = JSON.parse(fs.readFileSync(clonesFile, "utf8")) as Array<Record<string, unknown>>;
+      saved[0]!.lastSpokeAt = Date.now() - 7 * 60 * 60_000;
+      fs.writeFileSync(clonesFile, JSON.stringify(saved), "utf8");
 
-    const rt5 = makeRuntime(6 * 60 * 60_000, 72 * 60 * 60_000, 15 * 60_000);
-    expect(fs.existsSync(c4WorkDir)).toBe(true);
-    expect(rt5.listMembers("bot-1").members.some((m) => m.handle === c4.handle)).toBe(false);
-    expect(fs.existsSync(c4WorkDir)).toBe(false);
-    const c5 = await rt5.createClone("bot-1", "Fresh after restart GC");
-    expect(c5.handle).toMatch(/^Elwira#8700#\d{4}$/);
-    await rt5.closeAll();
+      const rt5 = makeRuntime(6 * 60 * 60_000, 72 * 60 * 60_000, 15 * 60_000);
+      expect(fs.existsSync(c4WorkDir)).toBe(true);
+      expect(rt5.listMembers("bot-1").members.some((m) => m.handle === c4.handle)).toBe(false);
+      expect(fs.existsSync(c4WorkDir)).toBe(false);
+      const c5 = await rt5.createClone("bot-1", "Fresh after restart GC");
+      expect(c5.handle).toMatch(/^Elwira#8700#\d{4}$/);
+      await rt5.closeAll();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("P1-1: sendMessage and wakeClone delete expired hibernated/idle clones instead of resurrecting them after clock jump (macOS sleep/wake)", async () => {

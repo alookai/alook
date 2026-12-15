@@ -754,7 +754,15 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
   const perturbationStart = performance.now()
   const fontsReady = typeof document !== "undefined" ? (document.fonts as FontFaceSet | undefined)?.ready : undefined
   if (fontsReady !== undefined) {
-    await fontsReady.catch(() => undefined)
+    let fontsTimeoutId: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      fontsReady.catch(() => undefined),
+      new Promise<void>((resolve) => {
+        fontsTimeoutId = setTimeout(resolve, 2_500)
+      }),
+    ]).finally(() => {
+      if (fontsTimeoutId !== undefined) clearTimeout(fontsTimeoutId)
+    })
   }
   await waitAnimationFrames(2)
   await inspectStage("baseline", true)

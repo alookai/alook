@@ -35,6 +35,7 @@ const SKIPPED_DIRS = new Set([
   "dist",
   ".next",
   ".open-next",
+  "out",
   ".turbo",
   ".wrangler",
   ".render-deps",
@@ -69,7 +70,8 @@ function collectProductionSourceFiles(root: string, directory: string, out: stri
 }
 
 export function extractExportedTypeDeclarations(filePath: string, source: string): string[] {
-  const sf = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, scriptKindFor(filePath))
+  if (!/\bexport\b/.test(source) || !/\b(?:interface|type|enum)\b/.test(source)) return []
+  const sf = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, false, scriptKindFor(filePath))
   const seen = new Set<string>()
   for (const stmt of sf.statements) {
     if (

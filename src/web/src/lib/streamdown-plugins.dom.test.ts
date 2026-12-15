@@ -105,4 +105,31 @@ describe("streamdown-plugins off-flow mermaid scratch host", () => {
     expect(document.getElementById("dconcurrent-2")).toBeNull()
     expect(document.head.querySelector("[data-alook-mermaid-scratch]")).toBeNull()
   })
+
+  it("escapes control characters in scratch selectors and only removes direct document.body children", async () => {
+    const { mermaid } = await import("./streamdown-plugins")
+    const wrapper = document.createElement("div")
+    const nested = document.createElement("span")
+    nested.id = "dnested-1"
+    wrapper.appendChild(nested)
+    document.body.appendChild(wrapper)
+
+    let observedCssText = ""
+    mocks.render.mockImplementationOnce(async () => {
+      observedCssText = document.head.querySelector("[data-alook-mermaid-scratch]")?.textContent ?? ""
+      return { svg: "<svg />" }
+    })
+
+    await mermaid.getMermaid().render("nested-1", "graph TD; A-->B")
+    expect(document.getElementById("dnested-1")).toBe(nested)
+
+    mocks.render.mockImplementationOnce(async () => {
+      observedCssText = document.head.querySelector("[data-alook-mermaid-scratch]")?.textContent ?? ""
+      return { svg: "<svg />" }
+    })
+
+    await mermaid.getMermaid().render("line\nbreak\r\f\"id", "graph TD; A-->B")
+    expect(observedCssText).toContain('body > [id="dline\\a break\\d \\c \\"id"]')
+    expect(document.head.querySelector("[data-alook-mermaid-scratch]")).toBeNull()
+  })
 })

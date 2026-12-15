@@ -1,8 +1,11 @@
+import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import {
   buildUnitVitestOptions,
   formatReceiptOutput,
+  isNoCoverageCiContractSpec,
+  NO_COVERAGE_CI_CONTRACT_SPECS,
   parseUnitShard,
   partitionUnitSpecifications,
   projectFullReason,
@@ -368,5 +371,27 @@ describe("native unit selection boundary", () => {
       shard: { index: 3, total: 5 },
     })
     expect(shardedOpts.outputFile).toEqual({ blob: resolve(".vitest-reports/unit-shard-3.blob") })
+  })
+
+  it("isolates pure static AST contract tests from V8 coverage while keeping runner/src tests covered and preserving blob output", () => {
+    for (const relPath of NO_COVERAGE_CI_CONTRACT_SPECS) {
+      expect(existsSync(resolve(relPath))).toBe(true)
+    }
+    expect(isNoCoverageCiContractSpec(spec("ci-scripts", "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts"))).toBe(true)
+    expect(isNoCoverageCiContractSpec(spec("ci-scripts", "scripts/ci/runners/run-unit-tests.test.ts"))).toBe(false)
+    expect(isNoCoverageCiContractSpec(spec("ci-scripts", "scripts/ci/contracts/workflow-contract.test.ts"))).toBe(false)
+    expect(isNoCoverageCiContractSpec(spec("web-node", "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts"))).toBe(false)
+
+    const fixture = { ...plan("source.ts"), coverage: { include_roots: ["src/web/src/**"] } }
+    const blobOnly = buildUnitVitestOptions(fixture, { projects: ["ci-scripts"], fullProjects: [], smoke: [] }, {
+      ci: true,
+      coverage: false,
+      emitBlob: true,
+      shard: { index: 1, total: 1 },
+    })
+    expect(blobOnly.coverage).toBeUndefined()
+    expect(blobOnly.reporters).toEqual(["minimal", "blob"])
+    expect(blobOnly.outputFile).toEqual({ blob: resolve(".vitest-reports/unit-shard-1.blob") })
+    expect(blobOnly.passWithNoTests).toBe(true)
   })
 })
