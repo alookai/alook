@@ -20,6 +20,7 @@ import {
   workStreamStore,
 } from "@/stores/community/work-stream"
 import { WorkThreadView } from "./work-thread-view"
+import { useWorkTurnRetry } from "./work-turn-retry-context"
 
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
@@ -39,7 +40,15 @@ const mocks = vi.hoisted(() => ({
   navigatePath: vi.fn(),
   machineStatus: "online" as "online" | "offline",
   wsStatus: "connected" as "connected" | "reconnecting" | "failed",
-  messages: [] as Array<{ id: string; content?: string; workTurn?: { turnId: string; runtime: string } }>,
+  messages: [] as Array<{
+    id: string
+    seq?: number
+    content?: string
+    deletedAt?: string | null
+    clientNonce?: string
+    attachments?: Array<{ id?: string; name: string; url: string; contentType?: string; sizeBytes?: number; kind: "file" | "image"; size?: string }>
+    workTurn?: { turnId: string; runtime: string; status?: "completed" | "interrupted" | "failed"; error?: string | null; blocks?: unknown[] }
+  }>,
   threads: [] as WorkThreadSummary[],
   lastSubmit: null as null | ((markdown: string, attachments?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => boolean),
   surfaceRenderCount: 0,
@@ -140,15 +149,20 @@ vi.mock("@/hooks/community/use-community-ws", () => ({
   communityWsUnsubscribe: vi.fn(),
 }))
 vi.mock("@/components/community/channels/conversation-surface", () => ({
-  ConversationSurface: ({
+  ConversationSurface: function MockConversationSurface({
     header,
     messageListProps,
     footer,
   }: {
     header: React.ReactNode
-    messageListProps?: { alignTop?: boolean; trailingContent?: React.ReactNode }
+    messageListProps?: {
+      alignTop?: boolean
+      trailingContent?: React.ReactNode
+      messages?: Array<{ id: string }>
+    }
     footer: React.ReactNode
-  }) => {
+  }) {
+    const retryCtx = useWorkTurnRetry()
     mocks.surfaceRenderCount += 1
     return (
       <div
@@ -156,6 +170,20 @@ vi.mock("@/components/community/channels/conversation-surface", () => ({
         data-align-top={String(Boolean(messageListProps?.alignTop))}
       >
         {header}
+        {messageListProps?.messages?.map((m) => (
+          <div key={m.id} data-testid={`mock-msg-${m.id}`}>
+            {retryCtx?.retryableMessageId === m.id && (
+              <button
+                type="button"
+                data-testid={`mock-persisted-retry-${m.id}`}
+                disabled={retryCtx.disabled}
+                onClick={retryCtx.onRetry}
+              >
+                Retry persisted
+              </button>
+            )}
+          </div>
+        ))}
         {messageListProps?.trailingContent}
         {footer}
       </div>
@@ -1213,8 +1241,14 @@ describe("WorkThreadView (Route B)", () => {
       fireEvent.click(retryBtn)
     })
     expect(mocks.sendTurn).toHaveBeenCalledWith(
-      expect.objectContaining({ channelId: "ch_wt_1", content: "Fix the failing spec" }),
+      expect.objectContaining({
+        channelId: "ch_wt_1",
+        content: "Fix the failing spec",
+        retryMessageId: "m_user_1",
+      }),
     )
+    expect(mocks.sendTurn.mock.calls[0]?.[0]).not.toHaveProperty("clientNonce")
+    expect(activeRegistry!.runtime.messageStream.state.entries.get("dm:ch_wt_1")?.state.outboxByNonce.size ?? 0).toBe(0)
 
     // Offline machine disables Retry
     mocks.machineStatus = "offline"
@@ -1884,5 +1918,133 @@ describe("WorkThreadView (Route B)", () => {
     // Once undo is cleared, switching to ch_wt_3 auto-focuses desktop Composer normally
     view.rerender(<WorkThreadView channelId="ch_wt_3" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     await waitFor(() => expect(mocks.latestComposerController!.editor!.isFocused).toBe(true))
+  })
+
+  it("retries persisted failed turn without duplicating user message, clears failed error bubble, supports attachment-only retry, and rolls back on error", async () => {
+    mocks.threads = [runningThread({ status: "failed", activeTurnId: null, lastError: "Provider 500" })]
+    mocks.messages = [
+      { id: "m_u_old", seq: 1, content: "Earlier prompt" },
+      { id: "m_ok_2", seq: 2, content: "Done", workTurn: { turnId: "t_ok", runtime: "codex", status: "completed", blocks: [] } },
+      {
+        id: "m_u_att",
+        seq: 3,
+        content: "",
+        clientNonce: "cn_att_orig",
+        attachments: [{ id: "att_shot", name: "bug.png", url: "/a/att_shot", contentType: "image/png", sizeBytes: 420, kind: "image" }],
+      },
+      {
+        id: "m_err_4",
+        seq: 4,
+        content: "",
+        workTurn: { turnId: "t_fail_4", runtime: "codex", status: "failed", error: "Provider 500", blocks: [] },
+      },
+    ]
+
+    let rejectRetry!: (err: Error) => void
+    let resolveRetry!: (val: { turnId: string; clearedMessageIds: string[] }) => void
+    mocks.sendTurn
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRetry = reject }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveRetry = resolve }))
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+
+    // Persisted failed turn bubble exposes Retry even for an attachment-only user prompt
+    expect(view.getByTestId("mock-msg-m_err_4")).toBeInTheDocument()
+    expect(view.getByTestId("mock-persisted-retry-m_err_4")).not.toBeDisabled()
+
+    // 1. Click Retry -> immediately clears persisted error bubble, starts Working, inserts 0 optimistic user bubbles
+    act(() => {
+      fireEvent.click(view.getByTestId("mock-persisted-retry-m_err_4"))
+    })
+    expect(view.queryByTestId("mock-msg-m_err_4")).toBeNull()
+    expect(view.getByTestId("mock-msg-m_ok_2")).toBeInTheDocument()
+    expect(view.getByTestId("mock-msg-m_u_att")).toBeInTheDocument()
+    expect(view.getByTestId("work-live-turn")).toBeInTheDocument()
+    expect(activeRegistry!.runtime.messageStream.state.entries.get("dm:ch_wt_1")?.state.outboxByNonce.size ?? 0).toBe(0)
+    expect(mocks.sendTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channelId: "ch_wt_1",
+        content: "",
+        retryMessageId: "m_u_att",
+        retryClientNonce: "cn_att_orig",
+        attachmentRefs: [{ id: "att_shot", filename: "bug.png", contentType: "image/png", size: 420 }],
+      }),
+    )
+    expect(mocks.sendTurn.mock.calls[0]?.[0]).not.toHaveProperty("clientNonce")
+
+    // Reject retry -> rolls back Working live turn AND restores persisted failed error bubble + toast
+    await act(async () => {
+      rejectRetry(new Error("Machine unreachable"))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(view.queryByTestId("work-live-turn")).toBeNull()
+    expect(view.getByTestId("mock-msg-m_err_4")).toBeInTheDocument()
+    expect(mocks.toastError).toHaveBeenCalled()
+
+    // 2. Retry succeeds -> failed error bubble stays cleared and live turn promotes to real turnId
+    act(() => {
+      fireEvent.click(view.getByTestId("mock-persisted-retry-m_err_4"))
+    })
+    expect(view.queryByTestId("mock-msg-m_err_4")).toBeNull()
+    mocks.threads = [runningThread({ status: "running", activeTurnId: "t_retry_new", lastError: null })]
+    await act(async () => {
+      resolveRetry({ turnId: "t_retry_new", clearedMessageIds: ["m_err_4"] })
+      view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("t_retry_new")
+    expect(view.queryByTestId("mock-msg-m_err_4")).toBeNull()
+
+    // 3. Soft-deleted rows (after WS MESSAGE_DELETE / reload) stay hidden in Workbench (no tombstone)
+    mocks.messages = mocks.messages.map((m) => (m.id === "m_err_4" ? { ...m, deletedAt: "2026-12-15T00:00:00.000Z", workTurn: undefined } : m))
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.queryByTestId("mock-msg-m_err_4")).toBeNull()
+  })
+
+  it("clears failed local terminal turn on Retry instead of archiving it into pending terminals, and restores it on rejection", async () => {
+    mocks.threads = [runningThread({ status: "failed", activeTurnId: null, lastError: "Local daemon error" })]
+    mocks.messages = [{ id: "m_user_local", seq: 1, content: "Run build" }]
+    applyLocalWorkTurnDone("ch_wt_1", {
+      turnId: "t_local_fail",
+      status: "failed",
+      blocks: [],
+      finalText: "",
+      error: "Local daemon error",
+    })
+
+    let rejectRetry!: (err: Error) => void
+    mocks.sendTurn.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRetry = reject }))
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByText("Local daemon error")).toBeInTheDocument()
+
+    act(() => {
+      fireEvent.click(view.getByTestId("work-turn-retry-button"))
+    })
+
+    // Failed local terminal turn is removed (NOT archived into pendingTerminalTurns) while Working is shown
+    expect(getWorkPendingTerminalTurns("ch_wt_1")).toEqual([])
+    expect(view.queryByText("Local daemon error")).toBeNull()
+    expect(view.getByTestId("work-live-status")).toHaveAttribute("data-state", "working")
+    expect(activeRegistry!.runtime.messageStream.state.entries.get("dm:ch_wt_1")?.state.outboxByNonce.size ?? 0).toBe(0)
+    expect(mocks.sendTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channelId: "ch_wt_1",
+        content: "Run build",
+        retryMessageId: "m_user_local",
+        priorTurnIds: ["t_local_fail"],
+      }),
+    )
+
+    // Rejection restores the failed local terminal turn cleanly
+    await act(async () => {
+      rejectRetry(new Error("Offline"))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(view.getByText("Local daemon error")).toBeInTheDocument()
+    expect(workStreamStore.state.get("ch_wt_1")?.turnId).toBe("t_local_fail")
   })
 })

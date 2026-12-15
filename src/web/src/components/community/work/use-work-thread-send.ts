@@ -12,7 +12,10 @@ import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
 import type { ReplyTarget } from "@/lib/community/models/message"
 import {
+  clearWorkLiveTurn,
   promoteOptimisticWorkLiveTurn,
+  removeFailedLocalWorkTurns,
+  restoreFailedLocalWorkTurns,
   rollbackOptimisticWorkLiveTurn,
   startOptimisticWorkLiveTurn,
   workStreamStore,
@@ -23,6 +26,15 @@ import { resolvePendingInputAllowsFreeText } from "./work-thread-view-sections"
 const MAX_WORK_ATTACHMENTS = 10
 export const OPTIMISTIC_QUEUE_ID_PREFIX = "opt-q-"
 const EMPTY_OPTIMISTIC_QUEUED: readonly WorkQueuedPrompt[] = []
+const EMPTY_CLEARED_MESSAGE_IDS: ReadonlySet<string> = new Set()
+
+export type RetryableWorkUserMessage = {
+  id: string
+  seq?: number
+  content: string
+  clientNonce?: string
+  attachments?: WorkAttachmentRef[]
+}
 
 export function isRenderablePendingInput(
   pendingInput: WorkPendingInput | null | undefined,
@@ -70,7 +82,8 @@ export function useWorkThreadSend({
   machineOnline,
   effectiveSendMode,
   replyTo,
-  lastRetryableUserPrompt,
+  lastRetryableUserMessage,
+  failedTurnMessageIdsAfterRetryable,
   sendTurn,
   uploadFile,
   onRespondPendingInput,
@@ -86,7 +99,8 @@ export function useWorkThreadSend({
   machineOnline: boolean
   effectiveSendMode: "send" | "steer" | "queue"
   replyTo: ReplyTarget | null
-  lastRetryableUserPrompt: string | null
+  lastRetryableUserMessage: RetryableWorkUserMessage | null
+  failedTurnMessageIdsAfterRetryable: readonly string[]
   sendTurn: ReturnType<typeof useSendWorkTurn>
   uploadFile: ReturnType<typeof useUploadFile>
   onRespondPendingInput: (payload: WorkPendingInputResponse) => Promise<void>
@@ -103,6 +117,46 @@ export function useWorkThreadSend({
   const [optimisticQueuedByChannel, setOptimisticQueuedByChannel] = useState<
     Readonly<Record<string, readonly WorkQueuedPrompt[]>>
   >({})
+  const [optimisticallyClearedByChannel, setOptimisticallyClearedByChannel] = useState<
+    Readonly<Record<string, ReadonlySet<string>>>
+  >({})
+
+  const addOptimisticallyClearedMessageIds = useCallback((targetChannelId: string, messageIds: readonly string[]) => {
+    if (messageIds.length === 0) return
+    setOptimisticallyClearedByChannel((prev) => {
+      const existing = prev[targetChannelId]
+      const nextSet = new Set(existing)
+      let changed = false
+      for (const id of messageIds) {
+        if (!nextSet.has(id)) {
+          nextSet.add(id)
+          changed = true
+        }
+      }
+      if (!changed) return prev
+      return { ...prev, [targetChannelId]: nextSet }
+    })
+  }, [])
+
+  const removeOptimisticallyClearedMessageIds = useCallback((targetChannelId: string, messageIds: readonly string[]) => {
+    if (messageIds.length === 0) return
+    setOptimisticallyClearedByChannel((prev) => {
+      const existing = prev[targetChannelId]
+      if (!existing || existing.size === 0) return prev
+      const nextSet = new Set(existing)
+      let changed = false
+      for (const id of messageIds) {
+        if (nextSet.delete(id)) changed = true
+      }
+      if (!changed) return prev
+      if (nextSet.size === 0) {
+        const next = { ...prev }
+        delete next[targetChannelId]
+        return next
+      }
+      return { ...prev, [targetChannelId]: nextSet }
+    })
+  }, [])
 
   const removeOptimisticQueuedPrompt = useCallback((targetChannelId: string, queueId: string) => {
     setOptimisticQueuedByChannel((prev) => {
@@ -378,18 +432,109 @@ export function useWorkThreadSend({
   )
 
   const handleRetryFailedTurn = useCallback(() => {
-    if (!lastRetryableUserPrompt || !machineOnline || sendTurn.isPending) return
-    handleAcceptSend(lastRetryableUserPrompt)
-  }, [handleAcceptSend, lastRetryableUserPrompt, machineOnline, sendTurn.isPending])
+    if (!thread || !lastRetryableUserMessage || !machineOnline || sendTurn.isPending) return
+    const live = workStreamStore.state.get(channelId)
+    if (optimisticIdleSendInFlightRef.current.has(channelId) || live?.optimisticPending) {
+      return
+    }
+    const retryMsg = lastRetryableUserMessage
+    const failedMessageIdsToClear = failedTurnMessageIdsAfterRetryable.slice()
+    const suppressedLocalFailed = removeFailedLocalWorkTurns(channelId)
+    const suppressedLocalTurnIds: string[] = []
+    if (suppressedLocalFailed.liveTurn) suppressedLocalTurnIds.push(suppressedLocalFailed.liveTurn.turnId)
+    for (const turn of suppressedLocalFailed.pendingTerminals) {
+      if (!suppressedLocalTurnIds.includes(turn.turnId)) {
+        suppressedLocalTurnIds.push(turn.turnId)
+      }
+    }
+    const optimisticTurnId = `opt-retry-${crypto.randomUUID()}`
+    optimisticIdleSendInFlightRef.current.add(channelId)
+
+    if (channelIdRef.current === channelId) {
+      onLocalSubmit()
+    }
+    if (failedMessageIdsToClear.length > 0) {
+      addOptimisticallyClearedMessageIds(channelId, failedMessageIdsToClear)
+    }
+    startOptimisticWorkLiveTurn(channelId, optimisticTurnId, {
+      sessionPhase: "reading",
+      optimisticPending: true,
+    })
+
+    let rolledBack = false
+    const rollbackRetry = () => {
+      if (rolledBack) return
+      rolledBack = true
+      rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
+      restoreFailedLocalWorkTurns(channelId, suppressedLocalFailed)
+      if (failedMessageIdsToClear.length > 0) {
+        removeOptimisticallyClearedMessageIds(channelId, failedMessageIdsToClear)
+      }
+    }
+
+    void (async () => {
+      try {
+        const res = await sendTurn.mutateAsync({
+          channelId,
+          content: retryMsg.content,
+          retryMessageId: retryMsg.id,
+          ...(retryMsg.clientNonce ? { retryClientNonce: retryMsg.clientNonce } : {}),
+          ...(retryMsg.attachments?.length ? { attachmentRefs: retryMsg.attachments } : {}),
+          ...(suppressedLocalTurnIds.length > 0 ? { priorTurnIds: suppressedLocalTurnIds } : {}),
+          onLocalHardReject: rollbackRetry,
+        })
+        if (res?.localDispatched) {
+          rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
+        } else {
+          for (const turnId of suppressedLocalTurnIds) {
+            clearWorkLiveTurn(channelId, turnId)
+          }
+          if (Array.isArray(res?.clearedMessageIds) && failedMessageIdsToClear.length > 0) {
+            const serverCleared = new Set(res.clearedMessageIds)
+            const notCleared = failedMessageIdsToClear.filter((id) => !serverCleared.has(id))
+            if (notCleared.length > 0) {
+              removeOptimisticallyClearedMessageIds(channelId, notCleared)
+            }
+          }
+          if (res?.turnId) {
+            promoteOptimisticWorkLiveTurn(channelId, optimisticTurnId, res.turnId, "running")
+          } else {
+            rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
+          }
+        }
+      } catch (err) {
+        rollbackRetry()
+        toastApiError(err, "Failed to retry prompt")
+      } finally {
+        optimisticIdleSendInFlightRef.current.delete(channelId)
+      }
+    })()
+  }, [
+    addOptimisticallyClearedMessageIds,
+    channelId,
+    channelIdRef,
+    failedTurnMessageIdsAfterRetryable,
+    lastRetryableUserMessage,
+    machineOnline,
+    onLocalSubmit,
+    removeOptimisticallyClearedMessageIds,
+    sendTurn,
+    thread,
+  ])
 
   const optimisticQueuedPrompts = useMemo(
     () => optimisticQueuedByChannel[channelId] ?? EMPTY_OPTIMISTIC_QUEUED,
     [channelId, optimisticQueuedByChannel],
+  )
+  const optimisticallyClearedMessageIds = useMemo(
+    () => optimisticallyClearedByChannel[channelId] ?? EMPTY_CLEARED_MESSAGE_IDS,
+    [channelId, optimisticallyClearedByChannel],
   )
 
   return {
     handleAcceptSend,
     handleRetryFailedTurn,
     optimisticQueuedPrompts,
+    optimisticallyClearedMessageIds,
   }
 }

@@ -24,10 +24,13 @@ import { createMessage, getMessageByAuthorAndNonce } from "./message";
 import {
   createAssistantWorkMessageWithAttachmentFallback,
   getWorkThreadForOwner,
+  getWorkThreadMessageForRetry,
+  listFailedWorkTurnMessagesAfterSeq,
   parseQueuedPrompts,
   resolveOwnedWorkAttachmentIds,
   startWorkTurn,
   toWorkThreadRecord,
+  type RetryableWorkThreadMessageRow,
   type StartWorkTurnPrevious,
   type StartWorkTurnResult,
   type WorkThreadRecord,
@@ -101,7 +104,10 @@ export async function listWorkThreadsForOwner(
 
 export {
   getWorkThreadForOwner,
+  getWorkThreadMessageForRetry,
+  listFailedWorkTurnMessagesAfterSeq,
   startWorkTurn,
+  type RetryableWorkThreadMessageRow,
   type StartWorkTurnPrevious,
   type StartWorkTurnResult,
 };

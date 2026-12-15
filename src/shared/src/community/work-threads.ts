@@ -414,6 +414,7 @@ export const SendWorkTurnSchema = z
       .max(128)
       .refine((value) => !value.toLowerCase().startsWith("srv:"), "Invalid clientNonce")
       .optional(),
+    retryMessageId: z.string().trim().min(1).max(64).optional(),
     runtime: WorkRuntimeSchema.optional(),
     model: z.string().trim().min(1).max(128).nullable().optional(),
     effort: z.string().trim().min(1).max(32).nullable().optional(),
@@ -428,6 +429,13 @@ export const SendWorkTurnSchema = z
         code: "custom",
         path: ["turnId"],
         message: "turnId is required when localDispatched is true",
+      });
+    }
+    if (data.retryMessageId !== undefined && (data.mode ?? "send") !== "send") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["retryMessageId"],
+        message: "retryMessageId is only supported when mode is send",
       });
     }
   });

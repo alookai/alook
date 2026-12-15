@@ -1,4 +1,4 @@
-import { and, eq, exists, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, exists, gt, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type { Database } from "../..";
 import { communityChannel, communityMessage } from "../../community-schema";
@@ -10,6 +10,7 @@ import {
   WORK_TURN_NONCE_PREFIX,
   WorkQueuedPromptSchema,
   WorkSessionUsageSchema,
+  WorkTurnEmbedSchema,
   clampWorkTurnEmbed,
   stripWorkTurnBlocksDetails,
   truncateUtf8,
@@ -22,7 +23,7 @@ import {
   type WorkThreadSummary,
   type WorkTurnTerminalStatus,
 } from "../../../community/work-threads";
-import { listOwnedAttachmentsByIds } from "./attachment";
+import { listByMessageIds, listOwnedAttachmentsByIds } from "./attachment";
 import { createMessage, getMessageByAuthorAndNonce, isMessageAttachmentConflict } from "./message";
 import { planWorkTurnMetaRetention } from "./work-thread-meta-retention";
 import { buildAccumulateTotalUsageSql, parseTotalUsage } from "./work-thread-usage";
@@ -161,6 +162,7 @@ export async function startWorkTurn(
     runtime?: string;
     model?: string | null;
     effort?: string | null;
+    requireFailedStatus?: boolean;
   },
 ): Promise<StartWorkTurnResult | null> {
   const now = new Date().toISOString();
@@ -227,7 +229,9 @@ export async function startWorkTurn(
         and(
           eq(workThreadMeta.channelId, input.channelId),
           eq(workThreadMeta.ownerUserId, input.ownerUserId),
-          sql`${workThreadMeta.status} NOT IN ('running', 'waiting_input')`,
+          input.requireFailedStatus
+            ? eq(workThreadMeta.status, "failed")
+            : sql`${workThreadMeta.status} NOT IN ('running', 'waiting_input')`,
           turnNotCompleted,
           ...(runtimeAllowed ? [runtimeAllowed] : []),
         ),
@@ -547,4 +551,133 @@ export async function reconcileUnsyncedLocalWorkTurn(
     thread: refreshed,
     wasWaitingInput: existing.status === "waiting_input" && refreshed.status !== "waiting_input",
   };
+}
+
+export interface RetryableWorkThreadMessageRow {
+  id: string;
+  channelId: string;
+  seq: number;
+  authorId: string;
+  content: string;
+  type: string;
+  embeds: unknown;
+  clientNonce: string | null;
+  createdAt: string;
+  deletedAt: string | null;
+  attachments: WorkAttachmentRef[];
+}
+
+export async function getWorkThreadMessageForRetry(
+  db: Database,
+  input: {
+    channelId: string;
+    messageId: string;
+    authorId: string;
+  },
+): Promise<RetryableWorkThreadMessageRow | null> {
+  const rows = await db
+    .select({
+      id: communityMessage.id,
+      channelId: communityMessage.channelId,
+      seq: communityMessage.seq,
+      authorId: communityMessage.authorId,
+      content: communityMessage.content,
+      type: communityMessage.type,
+      embeds: communityMessage.embeds,
+      clientNonce: communityMessage.clientNonce,
+      createdAt: communityMessage.createdAt,
+      deletedAt: communityMessage.deletedAt,
+    })
+    .from(communityMessage)
+    .where(
+      and(
+        eq(communityMessage.id, input.messageId),
+        eq(communityMessage.channelId, input.channelId),
+        eq(communityMessage.authorId, input.authorId),
+      ),
+    )
+    .limit(1);
+  const row = rows[0];
+  if (!row || row.deletedAt) return null;
+  let parsedEmbeds: unknown = undefined;
+  if (row.embeds) {
+    try {
+      parsedEmbeds = JSON.parse(row.embeds);
+    } catch {
+      parsedEmbeds = undefined;
+    }
+  }
+  const attRows = await listByMessageIds(db, [row.id]);
+  const attachments: WorkAttachmentRef[] = attRows.map((att) => ({
+    id: att.id,
+    filename: att.filename,
+    contentType: att.contentType ?? "application/octet-stream",
+    size: att.size ?? 0,
+  }));
+  return {
+    id: row.id,
+    channelId: row.channelId,
+    seq: row.seq,
+    authorId: row.authorId,
+    content: row.content,
+    type: row.type,
+    embeds: parsedEmbeds,
+    clientNonce: row.clientNonce,
+    createdAt: row.createdAt,
+    deletedAt: row.deletedAt,
+    attachments,
+  };
+}
+
+function isFailedWorkTurnEmbed(rawEmbeds: string | null): boolean {
+  if (!rawEmbeds) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawEmbeds);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(parsed)) return false;
+  return parsed.some((entry) => {
+    const res = WorkTurnEmbedSchema.safeParse(entry);
+    return res.success && res.data.status === "failed";
+  });
+}
+
+export async function listFailedWorkTurnMessagesAfterSeq(
+  db: Database,
+  input: {
+    channelId: string;
+    afterSeq: number;
+    limit?: number;
+  },
+): Promise<Array<{ id: string; seq: number }>> {
+  const rows = await db
+    .select({
+      id: communityMessage.id,
+      seq: communityMessage.seq,
+      embeds: communityMessage.embeds,
+      clientNonce: communityMessage.clientNonce,
+    })
+    .from(communityMessage)
+    .where(
+      and(
+        eq(communityMessage.channelId, input.channelId),
+        gt(communityMessage.seq, input.afterSeq),
+        isNull(communityMessage.deletedAt),
+      ),
+    )
+    .orderBy(asc(communityMessage.seq))
+    .limit(input.limit ?? 20);
+
+  const failed: Array<{ id: string; seq: number }> = [];
+  for (const row of rows) {
+    if (!row.clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX)) {
+      break;
+    }
+    if (isFailedWorkTurnEmbed(row.embeds)) {
+      failed.push({ id: row.id, seq: row.seq });
+    }
+  }
+  return failed;
 }

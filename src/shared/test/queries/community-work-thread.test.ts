@@ -2106,4 +2106,154 @@ describe("work threads on migrated SQLite", () => {
       expect(linked3).toEqual([]);
     }
   });
+
+  it("scopes getWorkThreadMessageForRetry, filters listFailedWorkTurnMessagesAfterSeq with idx_message_channel_seq, and enforces requireFailedStatus in startWorkTurn", async () => {
+    const { db, sqlite } = database;
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+    });
+    const otherThread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+    });
+
+    const att = await attachmentQueries.createAttachment(db, {
+      uploaderId: "owner",
+      r2Key: "wt/retry-spec.png",
+      filename: "retry-spec.png",
+      contentType: "image/png",
+      size: 512,
+    });
+
+    // Turn 1: user prompt + completed assistant turn
+    const u1 = await messageQueries.createMessage(db, {
+      authorId: "owner",
+      authorKind: "human",
+      channelId: thread.channelId,
+      content: "First prompt",
+      clientNonce: "cn-u1",
+    });
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_retry_ok_1",
+    });
+    await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_retry_ok_1",
+      status: "completed",
+      finalText: "Done 1",
+      blocks: [{ kind: "text", text: "Done 1" }],
+    });
+
+    // Turn 2: attachment-only user prompt + interrupted turn + failed turn
+    const u2 = await messageQueries.createMessage(db, {
+      authorId: "owner",
+      authorKind: "human",
+      channelId: thread.channelId,
+      content: "",
+      attachmentIds: [att.id],
+      clientNonce: "cn-u2",
+    });
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_retry_int_2",
+    });
+    await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_retry_int_2",
+      status: "interrupted",
+      finalText: "Stopped",
+      blocks: [{ kind: "text", text: "Stopped" }],
+    });
+    // requireFailedStatus rejects idle thread
+    const rejectedIdle = await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_retry_idle_reject",
+      requireFailedStatus: true,
+    });
+    expect(rejectedIdle).toBeNull();
+
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_retry_fail_3",
+    });
+    const failedDone = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_retry_fail_3",
+      status: "failed",
+      finalText: "",
+      blocks: [],
+      error: "Provider overloaded",
+    });
+    expect(failedDone && !failedDone.isDuplicate).toBe(true);
+    const failedMsgId = failedDone && !failedDone.isDuplicate ? failedDone.message.id : "";
+
+    // Scoped retry lookup hydrates attachments and rejects wrong channel / wrong author
+    const retryTarget = await workThread.getWorkThreadMessageForRetry(db, {
+      channelId: thread.channelId,
+      messageId: u2.id,
+      authorId: "owner",
+    });
+    expect(retryTarget).toMatchObject({
+      id: u2.id,
+      seq: u2.seq,
+      content: "",
+      attachments: [
+        { id: att.id, filename: "retry-spec.png", contentType: "image/png", size: 512 },
+      ],
+    });
+    expect(
+      await workThread.getWorkThreadMessageForRetry(db, {
+        channelId: otherThread.channelId,
+        messageId: u2.id,
+        authorId: "owner",
+      }),
+    ).toBeNull();
+    expect(
+      await workThread.getWorkThreadMessageForRetry(db, {
+        channelId: thread.channelId,
+        messageId: u2.id,
+        authorId: "stranger",
+      }),
+    ).toBeNull();
+
+    // listFailedWorkTurnMessagesAfterSeq returns ONLY failed turn after u2 (skips interrupted, ignores u1's completed)
+    const failedAfterU2 = await workThread.listFailedWorkTurnMessagesAfterSeq(db, {
+      channelId: thread.channelId,
+      afterSeq: u2.seq,
+    });
+    expect(failedAfterU2.map((r) => r.id)).toEqual([failedMsgId]);
+
+    // Scanning from u1 stops at human message u2 so u2's failed turn is never deleted when retrying u1
+    const failedAfterU1 = await workThread.listFailedWorkTurnMessagesAfterSeq(db, {
+      channelId: thread.channelId,
+      afterSeq: u1.seq,
+    });
+    expect(failedAfterU1).toEqual([]);
+
+    // Verify SQLite uses idx_message_channel_seq for the range scan
+    const plan = sqlite
+      .prepare(
+        "EXPLAIN QUERY PLAN SELECT id, seq, embeds, client_nonce FROM community_message WHERE channel_id = ? AND seq > ? AND deleted_at IS NULL ORDER BY seq ASC LIMIT 20",
+      )
+      .all(thread.channelId, u2.seq) as Array<{ detail: string }>;
+    expect(plan.some((step) => step.detail.includes("idx_message_channel_seq"))).toBe(true);
+
+    // requireFailedStatus succeeds atomically on failed thread
+    const claimedRetry = await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_retry_ok_4",
+      requireFailedStatus: true,
+    });
+    expect(claimedRetry && "thread" in claimedRetry && claimedRetry.thread.status).toBe("running");
+  });
 });
