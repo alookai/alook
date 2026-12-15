@@ -313,17 +313,11 @@ function ChannelRouteFrame(target: RouteTarget) {
     uiHandlers.openProfile?.(name, event, discriminator, userId)
   }, [uiHandlers])
   const targetHref = `${channelHref(serverParam, channelId)}${searchParams.size ? `?${searchParams}` : ""}`
-  const returningToRetainedParent = Boolean(
-    primaryInParent && presented && breakpoint === "desktop"
-    && retainedDesktopParent?.viewerId === currentUser.id
-    && retainedDesktopParent.serverId === serverId
-    && retainedDesktopParent.channelId === channelId,
-  )
   const parentRouteActive = useConversationActivity()
-  const parentActivityActive = preserveMountedParent || returningToRetainedParent ? true : parentRouteActive
+  const parentActivityActive = preserveMountedParent ? true : parentRouteActive
   const shareServerMembers = Boolean(
     server && routeModel.routeLifecycle === "ready" && !resolvingParent
-    && (target.routeCommitted || preserveMountedParent || returningToRetainedParent
+    && (target.routeCommitted || preserveMountedParent
       || (target.resume && routeModel.isForum && routeModel.routeHydrated)),
   )
   const [splitParentRetryNonce, setSplitParentRetryNonce] = useState(0)
@@ -372,9 +366,7 @@ function ChannelRouteFrame(target: RouteTarget) {
   ) : splitParentChannel ? (
     <DeferredSplitParentMount parent={splitParentChannel} renderParent={renderSplitParent} />
   ) : null
-  const threadSlot = primaryInParent ? null : preserveMountedParent && split && !target.routeCommitted ? (
-    <ConversationResolutionPendingFrame subtype="thread" embedded compactActions />
-  ) : (
+  const threadSlot = primaryInParent ? null : (
     <ChannelTargetPane
       key={JSON.stringify([currentUser.id, serverId, channelId])}
       {...target}
