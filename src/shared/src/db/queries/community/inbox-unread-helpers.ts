@@ -411,13 +411,13 @@ export async function listUnreadChannelTailsByIds(
     .where(
       and(
         inArray(communityChannel.id, jsonTextSet(db, uniqueIds)),
-        eq(communityMessage.channelId, communityChannel.id),
         isNull(communityMessage.deletedAt),
         sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
         ne(communityMessage.authorId, userId),
         or(
           and(
-            isNotNull(communityReadState.id),
+            or(isNotNull(communityReadState.id), isNull(communityChannel.serverId)),
+            eq(communityMessage.channelId, communityChannel.id),
             gt(
               communityMessage.seq,
               sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`,
@@ -425,13 +425,9 @@ export async function listUnreadChannelTailsByIds(
           ),
           and(
             isNull(communityReadState.id),
-            or(
-              and(
-                isNotNull(communityServerMember.id),
-                gt(communityMessage.createdAt, communityServerMember.joinedAt),
-              ),
-              isNull(communityChannel.serverId),
-            ),
+            isNotNull(communityServerMember.id),
+            eq(communityMessage.channelId, communityChannel.id),
+            gt(communityMessage.createdAt, communityServerMember.joinedAt),
           ),
         ),
       ),
