@@ -2484,8 +2484,10 @@
       "source": "src/web/src/components/community/bots/plan-token-capacity-view.tsx",
       "application": "Web",
       "candidates": [
-        "PlanCapacityInfoButton",
-        "PlanCapacityRow",
+        "DashedLegend",
+        "PlanCapacityComparisonPanel",
+        "PlanCapacityNonReadyPanel",
+        "PlanCapacityReadout",
         "PlanTokenCapacityCard"
       ],
       "kind": "direct",
