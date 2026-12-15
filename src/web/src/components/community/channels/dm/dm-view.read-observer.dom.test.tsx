@@ -6,7 +6,11 @@ import { dmConversationEntryFixture, seedConversationEntry } from "@/test/conver
 import { messageResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
 import { installMessageScrollFixture, restoreMessageScrollFixture, resize } from "@/test/message-scroll-fixture"
 import { ConversationActivityContext } from "@/contexts/view-activity"
+import { CommunityRouteContext } from "@/contexts/community/route-frame"
+import { ingestMessages } from "@/lib/community-db/sync"
+import { communityKeys } from "@/lib/query-keys"
 import { READ_COORDINATOR_DEBOUNCE_MS } from "@/hooks/community/read-coordinator"
+import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { DmView } from "./dm-view"
 
 const apiFetchMock = vi.hoisted(() => vi.fn())
@@ -178,6 +182,154 @@ describe("DmView real read observer gating", () => {
       expect(readCalls).toEqual([
         { url: "/api/community/channels/dm-1/read", body: { lastReadMessageId: "m-2" } },
       ])
+    } finally {
+      view.unmount()
+      owner.client.clear()
+    }
+  })
+
+  it("defers PUT /read while an unpinned warm entry=1 is in flight so local reads never race ahead and retire the New divider", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    const base = dmConversationEntryFixture()
+    base.viewerId = "viewer"
+    base.channelId = "dm-1"
+    base.channel = { ...base.channel, id: "dm-1" }
+    base.access = { ...base.access, channelId: "dm-1" }
+    base.surfaceReceipt = { channelId: "dm-1", surfaceKind: "dm" }
+    base.readState = { channelId: "dm-1", lastReadMessageId: "m-1", lastReadAt: "2026-10-01T00:00:01.000Z", lastReadSeq: 1 }
+    base.readStateRevision = 5
+    base.messages = [
+      messageResourceFixture({ id: "m-1", channelId: "dm-1", authorId: "peer", seq: 1, content: "Already read", createdAt: "2026-10-01T00:00:01.000Z" }),
+    ]
+    base.profiles = [
+      profileResourceFixture({ id: "peer", name: "Peer" }),
+      profileResourceFixture({ id: "viewer", name: "Viewer" }),
+    ]
+    base.page = { ...base.page, latestSeq: 1, olderCursor: null, hasMoreOlder: false }
+    base.newBoundary = { afterSeq: 1, target: null }
+
+    const m2 = messageResourceFixture({ id: "m-2", channelId: "dm-1", authorId: "peer", seq: 2, content: "Late peer unread", createdAt: "2026-10-01T00:00:02.000Z" })
+    let serverLastReadSeq = 1
+    let serverRevision = 5
+    let releaseEntry: (() => void) | null = null
+    let entryRequests = 0
+    const readCalls: Array<{ url: string; body: unknown }> = []
+
+    apiFetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
+      if (url.includes("/messages?entry=1")) {
+        entryRequests += 1
+        if (entryRequests === 1) return Promise.resolve(base)
+        return new Promise((resolve) => {
+          releaseEntry = () => {
+            const afterSeq = serverLastReadSeq
+            resolve({
+              ...base,
+              messages: [...base.messages, m2],
+              readState: afterSeq >= 2
+                ? { channelId: "dm-1", lastReadMessageId: "m-2", lastReadAt: m2.createdAt, lastReadSeq: 2 }
+                : base.readState,
+              readStateRevision: serverRevision,
+              page: { ...base.page, latestSeq: 2 },
+              newBoundary: afterSeq >= 2
+                ? { afterSeq, target: null }
+                : { afterSeq, target: { id: "m-2", channelId: "dm-1", seq: 2, authorId: "peer" } },
+            })
+          }
+        })
+      }
+      if (url === "/api/community/channels/dm-1/read" && init?.method === "PUT") {
+        const body = init.body ? JSON.parse(init.body) as { lastReadMessageId: string } : undefined
+        readCalls.push({ url, body })
+        if (body?.lastReadMessageId === "m-2" && serverLastReadSeq < 2) {
+          serverLastReadSeq = 2
+          serverRevision += 1
+        }
+        return Promise.resolve({ changed: true, revision: serverRevision, targetSeq: 2 })
+      }
+      if (url === "/api/community/dms") {
+        return Promise.resolve({ dms: [{ id: "dm-1", userId: "peer", name: "Peer", avatar: "P" }] })
+      }
+      return Promise.resolve({ channel: {}, members: [] })
+    })
+
+    let showDm = true
+    const navigation = { entryIntent: { href: "/c/me/dm-1" } }
+    function Route() {
+      useChannelMetadata(null, "dm-1")
+      return showDm ? <DmView dmId="dm-1" routeCommitted /> : null
+    }
+    const renderTree = () => (
+      <CommunityTestProvider {...owner}>
+        <CommunityRouteContext value={{ navigation } as never}>
+          <ConversationActivityContext value={true}>
+            <Route />
+          </ConversationActivityContext>
+        </CommunityRouteContext>
+      </CommunityTestProvider>
+    )
+
+    const flush = async () => {
+      await act(async () => {
+        for (let i = 0; i < 6; i++) await Promise.resolve()
+        await vi.advanceTimersByTimeAsync(0)
+      })
+    }
+
+    const view = render(renderTree())
+    try {
+      await flush()
+      resize()
+      expect(view.container.querySelector('[data-msg-id="m-1"]')).not.toBeNull()
+      await act(async () => {
+        ingestMessages(owner.registry, "dm-1", [m2])
+        owner.runtime.messageStream.actions.dispatch({ kind: "dm", id: "dm-1" }, { type: "wsMessage", message: m2 })
+      })
+
+      showDm = false
+      navigation.entryIntent = { href: "/c/me/friends" }
+      view.rerender(renderTree())
+
+      let refresh!: Promise<void>
+      act(() => { refresh = owner.client.invalidateQueries({ queryKey: communityKeys.conversationEntries("dm-1") }) })
+      await flush()
+      expect(releaseEntry).not.toBeNull()
+
+      showDm = true
+      navigation.entryIntent = { href: "/c/me/dm-1" }
+      view.rerender(renderTree())
+      await flush()
+      resize()
+
+      const msg2 = view.container.querySelector<HTMLElement>('[data-msg-id="m-2"]')
+      expect(msg2).not.toBeNull()
+      expect(view.container.querySelector('[data-message-divider-for="m-2"] [data-new-divider]')).not.toBeNull()
+      expect(view.container.querySelector('[data-read-position-ready="true"]')).not.toBeNull()
+
+      await act(async () => {
+        if (activeObserversFor(msg2!).length > 0) intersect(msg2!)
+        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 50)
+      })
+      expect(readCalls).toEqual([])
+
+      await act(async () => {
+        releaseEntry!()
+        await refresh
+        for (let i = 0; i < 5; i++) await Promise.resolve()
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      resize()
+      expect(view.container.querySelector('[data-message-divider-for="m-2"] [data-new-divider]')).not.toBeNull()
+
+      const msg2After = view.container.querySelector<HTMLElement>('[data-msg-id="m-2"]')!
+      expect(activeObserversFor(msg2After).length).toBeGreaterThan(0)
+      await act(async () => {
+        intersect(msg2After)
+        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 50)
+      })
+      expect(readCalls).toEqual([
+        { url: "/api/community/channels/dm-1/read", body: { lastReadMessageId: "m-2" } },
+      ])
+      expect(view.container.querySelector('[data-message-divider-for="m-2"] [data-new-divider]')).not.toBeNull()
     } finally {
       view.unmount()
       owner.client.clear()

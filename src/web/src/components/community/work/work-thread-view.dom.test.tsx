@@ -60,6 +60,10 @@ const mocks = vi.hoisted(() => ({
   useRealComposerController: false,
   useRealComposerAutoFocus: false,
   latestComposerController: null as ReturnType<typeof useComposerController> | null,
+  readSnapshot: null as { channelId: string; lastReadMessageId: string | null; lastReadSeq: number; lastReadAt: string | null } | null,
+  readSnapshotFetching: false,
+  entryBoundaryPending: false,
+  timelineReadObserver: vi.fn(),
 }))
 
 vi.mock("@/lib/api/client", async (importOriginal) => {
@@ -134,14 +138,30 @@ vi.mock("@/hooks/community/use-messages", () => ({
     messages: mocks.messages,
     isLoading: false,
     isFetching: false,
+    isPending: false,
+    isError: false,
     hasMore: false,
     historyStartKnown: true,
     isFetchingOlder: false,
     hasMoreNewer: false,
     isFetchingNewer: false,
     presentPending: false,
+    readSnapshot: mocks.readSnapshot,
+    readSnapshotFetching: mocks.readSnapshotFetching,
+    entryBoundaryPending: mocks.entryBoundaryPending,
+    refetch: vi.fn(),
   }),
 }))
+vi.mock("@/hooks/community/use-read-observer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/community/use-read-observer")>()
+  return {
+    ...actual,
+    useTimelineReadObserver: (...args: Parameters<typeof actual.useTimelineReadObserver>) => {
+      mocks.timelineReadObserver(...args)
+      return actual.useTimelineReadObserver(...args)
+    },
+  }
+})
 vi.mock("@/hooks/community/mutations", () => ({
   useUploadFile: () => ({ mutateAsync: mocks.uploadFile }),
   useDeleteMessage: () => ({ mutateAsync: mocks.deleteMessage }),
@@ -363,6 +383,9 @@ describe("WorkThreadView (Route B)", () => {
     mocks.apiFetch.mockResolvedValue({ live: null })
     mocks.lastSubmit = null
     mocks.machineStatus = "online"
+    mocks.readSnapshot = null
+    mocks.readSnapshotFetching = false
+    mocks.entryBoundaryPending = false
     mocks.wsStatus = "connected"
     mocks.messages = []
     mocks.threads = [runningThread()]
@@ -476,6 +499,9 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Queue follow-up prompt…")
 
     mocks.machineStatus = "online"
+    mocks.readSnapshot = null
+    mocks.readSnapshotFetching = false
+    mocks.entryBoundaryPending = false
     mocks.wsStatus = "reconnecting"
     view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     expect(view.getByText("Preserved live output")).toBeInTheDocument()
@@ -2080,5 +2106,23 @@ describe("WorkThreadView (Route B)", () => {
     ]
     view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     expect(view.getByTestId("mock-persisted-retry-m_err_3")).not.toBeDisabled()
+  })
+
+  it("defers timeline read observer snapshotStatus while entryBoundaryPending is true and enables it once settled", () => {
+    mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
+    mocks.readSnapshot = { channelId: "ch_wt_1", lastReadMessageId: "m1", lastReadSeq: 1, lastReadAt: null }
+    mocks.readSnapshotFetching = false
+    mocks.entryBoundaryPending = true
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(mocks.timelineReadObserver).toHaveBeenLastCalledWith(
+      expect.objectContaining({ channelId: "ch_wt_1", snapshotStatus: "pending" }),
+    )
+
+    mocks.entryBoundaryPending = false
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(mocks.timelineReadObserver).toHaveBeenLastCalledWith(
+      expect.objectContaining({ channelId: "ch_wt_1", snapshotStatus: "ready" }),
+    )
   })
 })

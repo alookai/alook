@@ -512,7 +512,7 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     fetchOlder, fillHistory: underfillReady ? fillHistory : undefined, fetchNewer, messageNeighborhood, onReadingMessage, onReadingRange, jumpToPresent, loadNewTarget, readNewBoundary, newBoundary: entry.newBoundary, retiredNewTargetId: entry.retiredNewTargetId, presentVersion: selection.version, presentRequest: selection.request,
     anchorReconciled: entry.targetCovered || !!selection.window,
     navigationBlocked: !selectedWindowReady,
-    readSnapshot: entry.snapshot, readSnapshotFetching,
+    readSnapshot: entry.snapshot, readSnapshotFetching, entryBoundaryPending: entry.entryBoundaryPending,
     initialDisplayReady: entry.displayWindowReady && windowAvailable && !loading && !missingCanonical && !initialLoadError,
     preserveInitialPresentation: !!retrySelection.attempt && windowAvailable && (hasExplicitAnchor || entry.targetCovered || entry.retainedWindow),
     initialPositionKnown: windowAvailable && entry.snapshot !== null && !loading && !missingCanonical && !initialLoadError && !retrySelection.pending && !entry.initialPositionPending,

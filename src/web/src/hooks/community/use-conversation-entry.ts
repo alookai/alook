@@ -558,12 +558,17 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
   const frozenBoundary = resolvedBoundary.provisional ? selected.newBoundary : newBoundary
   const provisionalNewTargetId = resolvedBoundary.provisional ? newBoundary?.target?.id ?? null : null
   const provisionalNewTargetAfterSeq = resolvedBoundary.provisional && newBoundary?.target ? newBoundary.afterSeq : null
+  const provisionalConfirmed = !resolvedBoundary.provisional && frozenBoundary !== undefined
+    && (!selected.provisionalNewTarget || frozenBoundary.target?.id === selected.provisionalNewTarget.id)
   const provisionalNewTarget = useMemo(
     () => provisionalNewTargetId !== null && provisionalNewTargetAfterSeq !== null
       ? { id: provisionalNewTargetId, afterSeq: provisionalNewTargetAfterSeq }
-      : selected.provisionalNewTarget,
-    [provisionalNewTargetAfterSeq, provisionalNewTargetId, selected.provisionalNewTarget],
+      : provisionalConfirmed
+        ? null
+        : selected.provisionalNewTarget,
+    [provisionalConfirmed, provisionalNewTargetAfterSeq, provisionalNewTargetId, selected.provisionalNewTarget],
   )
+  const entryBoundaryPending = input.newAfterSeq === null && selected.newBoundary === undefined && query.isFetching
   useLayoutEffect(() => {
     if (!window || !snapshot || selected.window === window && selected.snapshot === snapshot && selected.covered === targetCovered
       && selected.newBoundary === frozenBoundary
@@ -599,13 +604,13 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
   const refreshedBoundary = query.isSuccess && !query.isFetching && query.data && isChannelMetadataTokenCurrent(query.data.proof)
     ? query.data.newBoundaryAtEntry : undefined
   const retiredNewTargetId = refreshedBoundary
-    ? (newBoundary?.target && refreshedBoundary.afterSeq >= newBoundary.afterSeq && refreshedBoundary.target?.id !== newBoundary.target.id
+    ? (newBoundary?.target && refreshedBoundary.afterSeq === newBoundary.afterSeq && refreshedBoundary.target?.id !== newBoundary.target.id
         ? newBoundary.target.id
         : provisionalNewTarget && refreshedBoundary.afterSeq >= provisionalNewTarget.afterSeq && refreshedBoundary.target?.id !== provisionalNewTarget.id
           ? provisionalNewTarget.id
           : undefined)
     : undefined
-  return { ...activeQuery, intent, resource, scope, canonical, canRead, displayWindowReady, windowReady, window, snapshot, newBoundary: canRead ? newBoundary : undefined, retiredNewTargetId, targetCovered, revoked, denied, anchorMissing,
+  return { ...activeQuery, intent, resource, scope, canonical, canRead, displayWindowReady, windowReady, window, snapshot, newBoundary: canRead ? newBoundary : undefined, retiredNewTargetId, entryBoundaryPending, targetCovered, revoked, denied, anchorMissing,
     initialPositionPending: !targetCovered,
     initialPositionMessageId: null,
     isPending: !!target && !window && !denied && !anchorMissing && !activeQuery.isError && activeQuery.errorUpdatedAt === 0,
