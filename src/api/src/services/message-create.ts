@@ -119,6 +119,7 @@ export async function createCommunityMessage(
     resolvedChannelIsPrivate?: boolean
     resolvedParentChannel?: ApiCommittedMessageDispatchContext["parentChannel"]
     resolvedChannelRef?: string
+    beforeHeavyReads?: () => Extract<ApiCreateMessageResult, { ok: false }> | null
     beforeWrite?: () => Promise<Extract<ApiCreateMessageResult, { ok: false }> | null>
     extraStatementsForMessage?: (messageId: string) => unknown[]
     forumThread?: Parameters<typeof queries.communityMessage.createMessage>[1]["forumThread"]
@@ -147,6 +148,7 @@ export async function createCommunityMessage(
     resolvedChannelIsPrivate,
     resolvedParentChannel,
     resolvedChannelRef,
+    beforeHeavyReads,
     beforeWrite,
     extraStatementsForMessage,
     type,
@@ -156,39 +158,52 @@ export async function createCommunityMessage(
     preserveReadState,
   } = params
 
+  const finishEarlyError = async (
+    errResult: Extract<ApiCreateMessageResult, { ok: false }>,
+  ): Promise<ApiCreateMessageResult> =>
+    beforeWrite ? ((await beforeWrite()) ?? errResult) : errResult
+
   const content = typeof body.content === "string" ? body.content : ""
   const maxContentLength =
     target.kind === "work_thread" ? WORK_TURN_PROMPT_MAX_LENGTH : MAX_MESSAGE_CONTENT_LENGTH
   if (content.length > maxContentLength) {
-    return {
+    return finishEarlyError({
       ok: false,
       status: 400,
       error: `content must be ≤ ${maxContentLength} characters`,
-    }
+    })
   }
 
   const attachmentIdCount = Array.isArray(attachmentIds) ? attachmentIds.length : 0
   if (attachmentIdCount > MAX_ATTACHMENTS_PER_MESSAGE) {
-    return {
+    return finishEarlyError({
       ok: false,
       status: 400,
       error: `too many attachments (max ${MAX_ATTACHMENTS_PER_MESSAGE})`,
-    }
+    })
   }
 
   const hasAttachments = attachmentIdCount > 0
   if (content.trim().length === 0 && !hasAttachments && !allowEmbedOnly) {
-    return { ok: false, status: 400, error: "content or attachments required" }
+    return finishEarlyError({ ok: false, status: 400, error: "content or attachments required" })
   }
 
   if (clientNonce !== undefined && !skipNoncePrecheck) {
+    const preReplayBlocked = beforeHeavyReads?.()
+    if (preReplayBlocked) return preReplayBlocked
     const replay = await getCommunityMessageReplay({
       db,
       authorId,
       channelId: target.channelId,
       clientNonce,
     })
-    if (replay) return replay
+    if (replay) {
+      if (beforeWrite) {
+        const blocked = await beforeWrite()
+        if (blocked) return blocked
+      }
+      return replay
+    }
   }
 
   const rawReplyToId = typeof body.replyToId === "string" ? body.replyToId : undefined
@@ -256,14 +271,19 @@ export async function createCommunityMessage(
   const mentionTargets = new Set<string>()
   const explicitMentionTargets = new Set<string>()
 
+  const preReadBlocked = beforeHeavyReads?.()
+  if (preReadBlocked) return preReadBlocked
+
   if (skipMentions || explicitMentionedUserIds !== undefined) {
     const validated = validateReplyMsg(await resolveReplyLookup())
-    if (!validated.ok) return validated.result
+    if (!validated.ok) return finishEarlyError(validated.result)
     resolvedReplyMsg = validated.msg
     if (replyToId && resolvedReplyMsg?.authorId && resolvedReplyMsg.authorId !== authorId) {
       replyTargets.add(resolvedReplyMsg.authorId)
     }
     if (!skipMentions && explicitMentionedUserIds !== undefined) {
+      const preFilterBlocked = beforeHeavyReads?.()
+      if (preFilterBlocked) return preFilterBlocked
       const candidatesToCheck = [...new Set([...explicitMentionedUserIds, ...replyTargets])].filter(
         (uid) => uid !== authorId,
       )
@@ -361,7 +381,7 @@ export async function createCommunityMessage(
         : Promise.resolve([] as string[]),
     ])
     const validated = validateReplyMsg(fetchedReplyMsg)
-    if (!validated.ok) return validated.result
+    if (!validated.ok) return finishEarlyError(validated.result)
     resolvedReplyMsg = validated.msg
     if (replyToId && resolvedReplyMsg?.authorId && resolvedReplyMsg.authorId !== authorId) {
       replyTargets.add(resolvedReplyMsg.authorId)
@@ -387,6 +407,9 @@ export async function createCommunityMessage(
     const canFilterBulkWake =
       bulkWakeCandidates.length > 0
       && typeof queries.communityChannel.filterChannelBulkWakeUserIds === "function"
+
+    const wave2Blocked = beforeHeavyReads?.()
+    if (wave2Blocked) return wave2Blocked
 
     const [readableMentionIds, allowedBulkWakeIds] = await Promise.all([
       matchedCandidateIds.length > 0
@@ -646,7 +669,7 @@ export async function createCommunityMessage(
       ? { channelIsPrivate: resolvedChannelIsPrivate }
       : {}),
     ...(resolvedParentChannel !== undefined ? { parentChannel: resolvedParentChannel } : {}),
-    ...(resolvedChannelRef ? { channelRef: resolvedChannelRef } : {}),
+    ...(target.kind !== "dm" && resolvedChannelRef ? { channelRef: resolvedChannelRef } : {}),
     attentionIds: committedAttentionIds,
     ...(!hasAttachments ? { attachments: [] } : {}),
     ...(created.clientNonce !== undefined ? { clientNonce: created.clientNonce } : {}),

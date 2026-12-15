@@ -389,7 +389,7 @@ function evaluateMessageSurfaceAccessContext(
     return ok({
       surface: "channel",
       channel,
-      isPrivate: ctx.anchorCategoryPrivate,
+      isPrivate: true,
       ...(ctx.parentChannel ? { parentChannel: ctx.parentChannel } : {}),
     })
   }

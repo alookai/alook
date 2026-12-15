@@ -4,6 +4,7 @@ import { createMessageWithThread } from "./create-channels"
 import {
   createCommunityMessage,
   getCommunityMessageReplay,
+  type ApiCreateMessageResult,
   type ApiMessageTarget,
 } from "./message-create"
 import { buildLocalMachineWakeCommands } from "./message-dispatcher"
@@ -97,18 +98,33 @@ export async function handleHumanSend(
   const isDirectChannelId = descriptor.ref === undefined
   const canParallelizeTargetResolve =
     isDirectChannelId || (!descriptor.createDmIfMissing && !descriptor.createThreadIfMissing)
-  const rateLimitPromise = checkRateLimit(env, "community:msgSend", userId)
+  let settledRateLimit: Awaited<ReturnType<typeof checkRateLimit>> | null = null
+  const rateLimitPromise = checkRateLimit(env, "community:msgSend", userId).then((rateLimit) => {
+    settledRateLimit = rateLimit
+    return rateLimit
+  })
   void rateLimitPromise.catch(() => undefined)
-  const ensureRateLimitAllowed = async (): Promise<Response | null> => {
-    const rateLimit = await rateLimitPromise
-    if (!rateLimit.allowed) {
-      return Response.json(
-        { error: "rate limited" },
-        { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } },
-      )
-    }
-    return null
-  }
+  const toRateLimitBlocked = (
+    rateLimit: Awaited<ReturnType<typeof checkRateLimit>>,
+  ): Extract<ApiCreateMessageResult, { ok: false }> | null =>
+    rateLimit.allowed
+      ? null
+      : { ok: false, status: 429, error: "rate limited", retryAfterSec: rateLimit.retryAfterSec }
+  const toRateLimitResponse = (
+    rateLimit: Awaited<ReturnType<typeof checkRateLimit>>,
+  ): Response | null =>
+    rateLimit.allowed
+      ? null
+      : Response.json(
+          { error: "rate limited" },
+          { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } },
+        )
+  const ensureRateLimitAllowed = async (): Promise<Response | null> =>
+    toRateLimitResponse(await rateLimitPromise)
+  const checkSettledRateLimit = (): Extract<ApiCreateMessageResult, { ok: false }> | null =>
+    settledRateLimit ? toRateLimitBlocked(settledRateLimit) : null
+  const checkSettledRateLimitResponse = (): Response | null =>
+    settledRateLimit ? toRateLimitResponse(settledRateLimit) : null
 
   let resolved: Awaited<ReturnType<typeof resolveMessageTarget>>
   let prefetchedReplay: Awaited<ReturnType<typeof getCommunityMessageReplay>> = null
@@ -136,16 +152,24 @@ export async function handleHumanSend(
     if (rateLimited) return rateLimited
     resolved = await resolveMessageTarget(db, userId, descriptor, "human", "communicate")
   }
-  if (!resolved.ok) return Response.json({ error: resolved.error }, { status: resolved.status })
+  if (!resolved.ok) {
+    const rateLimited = await ensureRateLimitAllowed()
+    if (rateLimited) return rateLimited
+    return Response.json({ error: resolved.error }, { status: resolved.status })
+  }
 
   const target = resolved.value.target
   if (target.kind === "work_thread") {
+    const rateLimited = await ensureRateLimitAllowed()
+    if (rateLimited) return rateLimited
     return Response.json(
       { error: "use /api/work/threads/[id]/send for work threads" },
       { status: 400 },
     )
   }
   if (clientNonce?.startsWith("srv:")) {
+    const rateLimited = await ensureRateLimitAllowed()
+    if (rateLimited) return rateLimited
     return Response.json({ error: "invalid clientNonce" }, { status: 400 })
   }
   let attachmentIds = Array.isArray(body.attachments)
@@ -155,7 +179,11 @@ export async function handleHumanSend(
   if (target.kind === "forum") {
     const forumBody = raw as { content?: unknown; mentionType?: unknown }
     const content = typeof forumBody.content === "string" ? forumBody.content : ""
-    if (!content.trim()) return Response.json({ error: "content is required" }, { status: 400 })
+    if (!content.trim()) {
+      const rateLimited = await ensureRateLimitAllowed()
+      if (rateLimited) return rateLimited
+      return Response.json({ error: "content is required" }, { status: 400 })
+    }
     const rateLimited = await ensureRateLimitAllowed()
     if (rateLimited) return rateLimited
     const created = await createMessageWithThread(deps, {
@@ -192,6 +220,10 @@ export async function handleHumanSend(
     )
   }
 
+  if (!isDirectChannelId && clientNonce !== undefined) {
+    const rateLimited = checkSettledRateLimitResponse()
+    if (rateLimited) return rateLimited
+  }
   const replay = isDirectChannelId
     ? prefetchedReplay
     : await getCommunityMessageReplay({
@@ -201,6 +233,8 @@ export async function handleHumanSend(
         clientNonce,
       })
   if (replay) {
+    const rateLimited = await ensureRateLimitAllowed()
+    if (rateLimited) return rateLimited
     return humanMessageConfirmation(
       db,
       contract,
@@ -244,13 +278,11 @@ export async function handleHumanSend(
     ...(resolvedChannelAccess?.parentChannel !== undefined
       ? { resolvedParentChannel: resolvedChannelAccess.parentChannel }
       : {}),
-    ...(resolved.value.canonicalRef ? { resolvedChannelRef: resolved.value.canonicalRef } : {}),
-    beforeWrite: async () => {
-      const rateLimit = await rateLimitPromise
-      return rateLimit.allowed
-        ? null
-        : { ok: false, status: 429, error: "rate limited", retryAfterSec: rateLimit.retryAfterSec }
-    },
+    ...(target.kind !== "dm" && resolved.value.canonicalRef
+      ? { resolvedChannelRef: resolved.value.canonicalRef }
+      : {}),
+    beforeHeavyReads: checkSettledRateLimit,
+    beforeWrite: async () => toRateLimitBlocked(await rateLimitPromise),
     ...(prefetchedSeq !== undefined ? { initialSeq: prefetchedSeq } : {}),
     attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
     ...(preserveReadState ? { preserveReadState: true } : {}),

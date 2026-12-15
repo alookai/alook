@@ -513,7 +513,9 @@ export async function handleBotSend(
     ...(resolvedChannelAccess?.parentChannel !== undefined
       ? { resolvedParentChannel: resolvedChannelAccess.parentChannel }
       : {}),
-    ...(resolved.value.canonicalRef ? { resolvedChannelRef: resolved.value.canonicalRef } : {}),
+    ...(target.kind !== "dm" && resolved.value.canonicalRef
+      ? { resolvedChannelRef: resolved.value.canonicalRef }
+      : {}),
     ...(latestSeq !== undefined ? { expectedSeq: latestSeq } : {}),
     attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
     clientNonce: body.nonce,
