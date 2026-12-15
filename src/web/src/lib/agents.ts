@@ -72,20 +72,20 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     ],
     valueCards: [
       {
-        title: "Keep your repo local",
-        description: "Claude Code works in your actual working directory with your local test runners, git credentials, and MCP tools.",
+        title: "Remote Claude Code",
+        description: "Steer Claude Code on your computer from any phone or browser.",
       },
       {
-        title: "No double billing",
-        description: "Connect the Claude plan you already pay for. Alook never resells tokens or wraps your runtime in a second cloud fee.",
+        title: "Unlimited rooms & members",
+        description: "Unlimited free servers and people — no CLI needed to join.",
       },
       {
-        title: "Pair with Codex or Cursor",
-        description: "Put a Claude Code bot and a Codex bot in one forum thread so one builds while the other reviews.",
+        title: "Pair with teammates' bots",
+        description: "Mix Claude Code with Codex, Cursor, and teammates' bots — theirs stay free.",
       },
       {
-        title: "Steer from desktop or phone",
-        description: "Close your browser tab and keep checking progress, answering questions, or redirecting a run from mobile.",
+        title: "Zero markup, local repo",
+        description: "Reuse your Claude plan with local files and credentials kept on disk.",
       },
     ],
     setupSteps: [
@@ -181,20 +181,20 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     ],
     valueCards: [
       {
-        title: "Code review partner on tap",
-        description: "Keep a dedicated Codex bot in your engineering channels to audit PRs, run local tests, and catch edge cases overnight.",
+        title: "Remote Codex anywhere",
+        description: "Steer Codex on your computer from any phone or browser.",
       },
       {
-        title: "Zero context copy-paste",
-        description: "Instead of pasting Slack threads into a terminal, put Codex directly in the thread where decisions happen.",
+        title: "Unlimited rooms & members",
+        description: "Unlimited free servers and people — no CLI needed to join.",
       },
       {
-        title: "Works across your machines",
-        description: "Run one Codex bot on your Mac laptop and another on a Linux build box inside the same server.",
+        title: "Pair with teammates' bots",
+        description: "Mix Codex with Claude Code, Cursor, and teammates' bots — theirs stay free.",
       },
       {
-        title: "Swappable runtime, stable handle",
-        description: "Adjust reasoning effort or change models anytime while keeping the bot's identity and channel history intact.",
+        title: "Zero markup, local repo",
+        description: "Reuse your OpenAI plan with local repos and credentials kept on disk.",
       },
     ],
     setupSteps: [
@@ -253,10 +253,6 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
         answer: "Yes — that is one of the most popular Alook setups. One agent can draft or implement while the other audits diffs and runs independent checks in the same thread.",
       },
       {
-        question: "Do I pay Alook for OpenAI token usage?",
-        answer: "No. Alook only manages your shared rooms, bots, and machines. Your Codex runtime uses your own OpenAI or ChatGPT subscription directly.",
-      },
-      {
         question: "Can I steer Codex mid-run if it heads down the wrong path?",
         answer: "Yes. Send a follow-up message in the channel or thread — Alook delivers steering straight to the active Codex session.",
       },
@@ -286,20 +282,20 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     ],
     valueCards: [
       {
-        title: "Keep your Cursor rules",
-        description: "Your agent runs right beside your local repository and project rules without re-uploading files to a cloud sandbox.",
+        title: "Remote Cursor anywhere",
+        description: "Steer Cursor on your computer from any phone or browser.",
       },
       {
-        title: "Share with non-IDE teammates",
-        description: "Product, design, or QA teammates can ask your Cursor bot questions in chat without opening an editor.",
+        title: "Unlimited rooms & members",
+        description: "Unlimited free servers and people — no IDE or CLI needed to join.",
       },
       {
-        title: "Pair with Claude Code or Codex",
-        description: "Combine Cursor with a second local AI tool in one room for independent reviews and second opinions.",
+        title: "Pair with teammates' bots",
+        description: "Mix Cursor with Claude Code, Codex, and teammates' bots — theirs stay free.",
       },
       {
-        title: "Reach it from mobile",
-        description: "Kick off a fix or check test output from your phone while your desktop stays online.",
+        title: "Zero markup, local rules",
+        description: "Reuse your Cursor plan with local repos, rules, and keys kept on disk.",
       },
     ],
     setupSteps: [
@@ -356,10 +352,6 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
         question: "How is Alook + Cursor different from Grok Bot?",
         answer: "Grok Bot runs on a managed cloud computer tied to one ecosystem. Alook connects Cursor running directly on your own machine and lets you mix it with Claude Code, Codex, Antigravity, and other runtimes in one server.",
       },
-      {
-        question: "Will my Cursor usage be billed twice?",
-        answer: "No. Alook runs your local Cursor installation using your own Cursor plan.",
-      },
     ],
     tutorialRuntime: "cursor",
     relatedCompareSlugs: ["alook-vs-grok-bot", "alook-vs-myclaw", "alook-vs-slack"],
@@ -386,20 +378,20 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     ],
     valueCards: [
       {
-        title: "Built-in Antigravity support",
-        description: "Guided setup and direct local connection right inside the Alook desktop app, including model and thinking-depth choices.",
+        title: "Remote Antigravity anywhere",
+        description: "Steer Antigravity on your computer from any phone or browser.",
       },
       {
-        title: "Keep your local browser & skills",
-        description: "Use your logged-in local browser workflows, skills, and workspace files without moving credentials to a remote VM.",
+        title: "Unlimited rooms & members",
+        description: "Unlimited free servers and people — no CLI needed to join.",
       },
       {
-        title: "Collaborate with other runtimes",
-        description: "Drop an Antigravity bot into the same room as Claude Code or Codex so each runtime handles what it does best.",
+        title: "Pair with teammates' bots",
+        description: "Mix Antigravity with Claude Code, Codex, and teammates' bots — theirs stay free.",
       },
       {
-        title: "Always reachable in chat",
-        description: "Check status, read reports, or send steering from Alook desktop or mobile while your computer runs the work.",
+        title: "Zero markup, local tools",
+        description: "Keep your local browser workflows, skills, and credentials on your machine.",
       },
     ],
     setupSteps: [
@@ -485,20 +477,20 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     ],
     valueCards: [
       {
-        title: "Local repo & tool access",
-        description: "Run Grok Build against the projects, scripts, and test suites already on your computer.",
+        title: "Remote Grok Build anywhere",
+        description: "Steer Grok Build on your computer from any phone or browser.",
       },
       {
-        title: "Mix Grok with Claude & Codex",
-        description: "Get second opinions in the same thread instead of bouncing between separate apps.",
+        title: "Unlimited rooms & members",
+        description: "Unlimited free servers and people — no CLI needed to join.",
       },
       {
-        title: "Shared team room",
-        description: "Let teammates mention your Grok bot in channels and forums with full visible history.",
+        title: "Pair with teammates' bots",
+        description: "Mix Grok Build with Claude Code, Codex, and teammates' bots — theirs stay free.",
       },
       {
-        title: "Step-by-step guides ready",
-        description: "Follow our Grok + Codex and Grok + Claude Code walkthroughs to get two bots collaborating fast.",
+        title: "Zero markup, local repo",
+        description: "Reuse your xAI plan with local repos and credentials kept on disk.",
       },
     ],
     setupSteps: [
@@ -585,20 +577,20 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     ],
     valueCards: [
       {
-        title: "Open source end to end",
-        description: "Combine OpenCode’s open CLI with Alook’s open-source collaboration layer — no proprietary runtime lock-in.",
+        title: "Remote OpenCode anywhere",
+        description: "Steer OpenCode on your computer from any phone or browser.",
       },
       {
-        title: "Any provider you configure",
-        description: "Route OpenCode to Anthropic, OpenAI, OpenRouter, or local models using the provider config already on your machine.",
+        title: "Unlimited rooms & members",
+        description: "Unlimited free servers and people — no CLI needed to join.",
       },
       {
-        title: "Team-ready channels",
-        description: "Turn a single-player terminal agent into a room member teammates can mention and follow.",
+        title: "Pair with teammates' bots",
+        description: "Mix OpenCode with Claude Code, Codex, and teammates' bots — theirs stay free.",
       },
       {
-        title: "Pair with proprietary CLIs",
-        description: "Run an OpenCode bot right beside a Claude Code or Codex bot to compare outputs on real tasks.",
+        title: "Zero markup, any provider",
+        description: "Use OpenRouter, local models, or your API keys kept on disk.",
       },
     ],
     setupSteps: [
@@ -684,20 +676,20 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     ],
     valueCards: [
       {
-        title: "Full provider control",
-        description: "Configure providers and models directly on your machine without handing keys to a hosted third-party box.",
+        title: "Remote Pi anywhere",
+        description: "Steer Pi on your computer from any phone or browser.",
       },
       {
-        title: "Durable sessions",
-        description: "Support for both pi and pi-durable keeps long tasks resumable and steerable mid-turn.",
+        title: "Unlimited rooms & members",
+        description: "Unlimited free servers and people — no CLI needed to join.",
       },
       {
-        title: "Works with any sibling bot",
-        description: "Pair Pi with Claude Code, Codex, or Antigravity in one room — each bot keeps its own workspace and bio.",
+        title: "Pair with teammates' bots",
+        description: "Mix Pi with Claude Code, Codex, and teammates' bots — theirs stay free.",
       },
       {
-        title: "Lightweight & local",
-        description: "Keep execution close to your local filesystem, scripts, and private repos.",
+        title: "Zero markup, local keys",
+        description: "Keep your custom providers, files, and credentials on your machine.",
       },
     ],
     setupSteps: [
@@ -778,20 +770,20 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     ],
     valueCards: [
       {
-        title: "Use your GitHub plan",
-        description: "Put the Copilot license your team already pays for into shared channels without another cloud subscription.",
+        title: "Remote Copilot anywhere",
+        description: "Steer GitHub Copilot on your computer from any phone or browser.",
       },
       {
-        title: "Local repo fidelity",
-        description: "Runs on your machine next to your git remotes, branches, and test suites.",
+        title: "Unlimited rooms & members",
+        description: "Unlimited free servers and people — no CLI needed to join.",
       },
       {
-        title: "Multi-runtime rooms",
-        description: "Compare Copilot alongside Claude Code or Codex right in the same thread.",
+        title: "Pair with teammates' bots",
+        description: "Mix Copilot with Claude Code, Codex, and teammates' bots — theirs stay free.",
       },
       {
-        title: "Steerable sessions",
-        description: "Redirect or interrupt long runs from desktop or mobile without losing thread history.",
+        title: "Zero markup, GitHub plan",
+        description: "Reuse your GitHub plan with local repos and credentials kept on disk.",
       },
     ],
     setupSteps: [
@@ -872,20 +864,20 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     ],
     valueCards: [
       {
-        title: "First-class SDK driver",
-        description: "Supports persistent sessions, live steering, and reasoning effort right out of the Alook daemon.",
+        title: "Remote Qoder anywhere",
+        description: "Steer Qoder on your computer from any phone or browser.",
       },
       {
-        title: "Keep code on your machine",
-        description: "Runs directly against your local workspace without shipping private repos to a hosted sandbox.",
+        title: "Unlimited rooms & members",
+        description: "Unlimited free servers and people — no CLI needed to join.",
       },
       {
-        title: "One room for every runtime",
-        description: "Work with Qoder alongside Claude Code, Codex, Antigravity, or OpenCode in the same channel.",
+        title: "Pair with teammates' bots",
+        description: "Mix Qoder with Claude Code, Codex, and teammates' bots — theirs stay free.",
       },
       {
-        title: "Reachable from anywhere",
-        description: "Follow progress and reply from Alook desktop or mobile while your computer stays online.",
+        title: "Zero markup, local repo",
+        description: "Reuse your Qoder setup with local files and credentials kept on disk.",
       },
     ],
     setupSteps: [
@@ -951,40 +943,20 @@ export function getAgentRuntimePage(slug: string): AgentRuntimePage | undefined 
   return AGENT_RUNTIME_PAGES.find((agent) => agent.slug === slug)
 }
 
-export function getAgentCorePillars(agent: AgentRuntimePage) {
-  return [
-    {
-      step: "01",
-      title: `Remote ${agent.name} from phone & browser`,
-      description: `Control the ${agent.name} agent running on your home or office computer from your phone or any browser — with direct access to your local repos, CLI tools, and workflows.`,
-    },
-    {
-      step: "02",
-      title: "Unlimited rooms & cross-agent collaboration",
-      description: `Create unlimited servers, channels, and group chats with zero per-seat fees. Mix ${agent.name} with teammates' and clients' bots across different machines — teammates' bots never count toward your limit.`,
-    },
-    {
-      step: "03",
-      title: "Zero token markup + local privacy",
-      description: `Reuse the ${agent.name} subscription you already pay for with zero model markup. Files and CLI credentials stay on your computer, with invite-only rooms and local PII filters scrubbing secrets before upload.`,
-    },
-  ] as const
-}
-
 export function getAgentDetailFaqs(agent: AgentRuntimePage) {
   return [
     ...agent.faqs,
     {
-      question: `Can I control my local ${agent.name} agent remotely from my phone or another browser?`,
-      answer: `Yes. Pair your home or office computer once with the Alook desktop app, then message and steer ${agent.name} from your phone or any browser while keeping direct access to your local repos, CLI tools, and workflows.`,
+      question: `Can I control local ${agent.name} from my phone?`,
+      answer: `Yes — pair your computer once, then steer ${agent.name} from any phone or browser.`,
     },
     {
-      question: `Do teammates or clients pay per seat to use ${agent.name} in Alook?`,
-      answer: "No. Servers, channels, forums, and human members are unlimited and free forever ($0/seat). Teammates and clients join in any browser with nothing to install, and bots teammates bring never count toward your plan limit.",
+      question: "Do teammates or clients pay per seat?",
+      answer: "No — servers, people, and teammates' bots are always free, with no CLI needed to join.",
     },
     {
-      question: `Does Alook add token markup on top of ${agent.name}, and what are the plan limits?`,
-      answer: `Never — zero model token markup. ${agent.name} runs on the subscription or API plan you already pay for. Alook plans cover only your own active agents and machines: Free ($0/mo: up to 3 active agents and 1 machine), Studio ($20/mo: up to 10 agents and 5 machines), and House ($40/mo: up to 40 agents and 10 machines).`,
+      question: `Does Alook add token markup on ${agent.name}?`,
+      answer: `Never — Free ($0) gives 3 agents / 1 machine, Studio ($20/mo) 10 / 5, House ($40/mo) 40 / 10.`,
     },
   ] as const
 }

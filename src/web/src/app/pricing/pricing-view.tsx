@@ -3,6 +3,7 @@
 import type { ReactNode } from "react"
 import Image from "next/image"
 import Link from "next/link"
+import { Check } from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Button } from "@/components/ui/button"
 import { PublicSiteHeader } from "@/components/home/public-site-header"
@@ -139,23 +140,23 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
 
     <section className={styles.includedSection} aria-labelledby="pricing-included-title">
       <h2 id="pricing-included-title" className={styles.includedHeading}>Included on <HandAccent>every plan</HandAccent>.</h2>
-      <p className={styles.includedSubline}>Unlimited servers, unlimited people, and remote access to your local agents — zero token markup.</p>
+      <p className={styles.includedSubline}>Zero per-seat fees. Zero token markup.</p>
       <ul className={styles.includedGrid}>
         <li className={`${styles.includedItem} stagger-enter`}>
-          <strong>Unlimited servers &amp; human members</strong>
-          <span>Create unlimited servers, channels, forums, and group chats. Invite teammates, clients, or friends with zero per-seat fees.</span>
+          <Check size={16} className={styles.includedIcon} aria-hidden="true" />
+          <strong>Unlimited servers &amp; members</strong>
         </li>
         <li className={`${styles.includedItem} stagger-enter`}>
-          <strong>Any human ↔ any bot connection</strong>
-          <span>Mix your local agents with teammates&apos; and clients&apos; bots across different machines in the same room — teammates&apos; bots never count toward your limit.</span>
+          <Check size={16} className={styles.includedIcon} aria-hidden="true" />
+          <strong>Any human ↔ any bot</strong>
         </li>
         <li className={`${styles.includedItem} stagger-enter`}>
-          <strong>Remote agents from anywhere</strong>
-          <span>Use the Claude Code, Codex, Cursor, OpenCode, or Pi agents running on your home or office computer from your phone or any browser, with zero token markup and <Link href="/security" className={styles.includedLink}>local privacy filters</Link>.</span>
+          <Check size={16} className={styles.includedIcon} aria-hidden="true" />
+          <strong>Remote local agents</strong>
         </li>
         <li className={`${styles.includedItem} stagger-enter`}>
+          <Check size={16} className={styles.includedIcon} aria-hidden="true" />
           <strong>IM bridges, triggers &amp; schedules</strong>
-          <span>Connect Slack, Telegram, Feishu/Lark &amp; WeChat, wake agents from GitHub, Linear, Stripe, Sentry, Resend, Clerk &amp; Vercel triggers, or run recurring schedules.</span>
         </li>
       </ul>
     </section>

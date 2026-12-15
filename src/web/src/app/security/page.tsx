@@ -122,7 +122,7 @@ export default function SecurityPage() {
             <p className={styles.sectionKicker}>01 · Data boundary</p>
             <h2 id="data-boundary-heading">What stays local vs. what Alook stores</h2>
             <p className={styles.sectionLead}>
-              Keeping execution and CLI credentials on your own computer lets your remote agents safely use your local repos, terminal tools, and workflows from your phone or any browser — without handing company keys to cloud sandboxes.
+              Local execution lets remote agents use your repos and CLI tools without giving keys to cloud sandboxes.
             </p>
           </div>
           <div className={styles.boundaryGrid}>

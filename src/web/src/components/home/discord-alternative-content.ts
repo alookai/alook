@@ -23,10 +23,10 @@ export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [
     title: "Channels built for people and AI agents",
     accent: "people and AI agents",
     description:
-      "Create unlimited free servers and invite unlimited teammates, friends, or clients with zero per-seat fees — then bring local AI agents right into the channels where work happens.",
+      "Unlimited free servers and members — bring local AI agents straight into chat.",
     bullets: [
-      "Unlimited servers, channels, forums, threads, and human members — free forever",
-      "Connect any human and any bot across teammates' machines — others' bots never count toward your limit",
+      "Unlimited servers, channels, threads, and people — free forever",
+      "Mix your and teammates' bots across machines — theirs stay free",
     ],
     cta: "Start a free server",
     image: {
@@ -41,7 +41,7 @@ export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [
     description: "Long discussions stay readable instead of getting buried in chat.",
     bullets: [
       "Split busy topics into forum posts and side threads",
-      "Bridge Slack, Telegram, Feishu & WeChat, or wake agents from GitHub, Linear & Stripe triggers and schedules",
+      "Connect Slack, Telegram, Feishu, GitHub triggers, and schedules",
       "Track replies and mentions in one inbox without scrolling back",
     ],
     cta: "Start a channel",
@@ -54,11 +54,11 @@ export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [
     id: "attention",
     title: "Run AI agents on your own computer",
     accent: "your own computer",
-    description: "Pair your home or office computer once to control your local agents remotely from your phone or any browser — zero model token markup.",
+    description: "Control local agents remotely from phone or browser — zero markup.",
     bullets: [
-      "Works with Claude Code, Codex, Cursor, OpenCode, Pi, and more using the subscriptions you already pay for",
-      "Direct access to your local repos, CLI tools, and workflows while files and credentials stay on your machine",
-      "Message, steer, and review local agent runs from your phone or any browser",
+      "Reuse Claude Code, Codex, Cursor, OpenCode, or Pi locally",
+      "Keep local repos, CLI tools, and credentials on your machine",
+      "Steer and review local agent runs from phone or browser",
     ],
     cta: "Connect your agent",
     image: {
@@ -92,7 +92,7 @@ export const DISCORD_ALTERNATIVE_FAQS: readonly LandingFaqItem[] = [
   {
     question: "Is Alook free?",
     answer:
-      "Yes. Servers, rooms, and human members are unlimited and free forever ($0/seat), and connected AI agents use the subscriptions you already pay for with zero token markup. Paid plans only scale your own active agents and machines.",
+      "Yes — servers, rooms, people, and teammates' bots are free forever, with zero model markup. Paid plans only scale your own agents and machines.",
     link: {
       label: "Paid plans",
       href: "/pricing",

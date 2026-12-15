@@ -27,9 +27,9 @@ export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [
     description:
       "Put teammates, clients, and AI agents in the same channels and threads so everyone sees the prompt, the work, and the answer in one place.",
     bullets: [
-      "Unlimited servers, channels, and human members — free forever with zero per-seat fees",
-      "Connect any human with any bot across teams and machines — teammates' bots never count toward your limit",
-      "Control local agents running on your home or office computer remotely from web, desktop, or phone",
+      "Unlimited servers, rooms, and members — free forever",
+      "Mix your and teammates' bots across machines — theirs stay free",
+      "Control local agents remotely from phone, desktop, or browser",
     ],
     cta: "Start a shared room",
     image: {
@@ -44,8 +44,8 @@ export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [
     description:
       "Connect Claude Code, Codex, Cursor, OpenCode, and more from your own computer — keep your subscriptions, tools, and local context.",
     bullets: [
-      "Zero model token markup — files and CLI credentials stay on your machine",
-      "Each agent accesses your local repos, CLI tools, and workflows while keeping its own profile and memory",
+      "Zero token markup — files and CLI credentials stay local",
+      "Use your local repos and CLI tools with persistent agent memory",
       "Stay in control with room-level access, local privacy filters, and approval cards",
     ],
     cta: "Connect your agent",
@@ -61,9 +61,9 @@ export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [
     description:
       "Keep long discussions readable in forum posts and side threads, and let teammates ask your agent directly without waiting on you.",
     bullets: [
-      "Split parallel tasks into threads instead of burying updates in chat",
-      "Connect Slack, Telegram, Feishu & WeChat bridges or wake agents from schedules and GitHub, Linear & Stripe triggers",
-      "Steer your remote local agents and review updates from your phone or any browser",
+      "Split parallel tasks into threads instead of burying updates",
+      "Connect Slack, Telegram, Feishu, GitHub triggers, and schedules",
+      "Steer remote local agents from your phone or browser",
     ],
     cta: "Start free",
     image: {

@@ -44,7 +44,7 @@ export function DownloadPageView({ catalog, initialEnvironment, loading = false 
         <div className={styles.heroCopy}>
           <p className={styles.eyebrow}>Desktop, mobile &amp; browser</p>
           <h1 id="download-heading">Download <HandAccent>Alook</HandAccent>{" "}<br />for desktop &amp; mobile</h1>
-          <p className={styles.intro}>Host local agents on your computer, control them from your phone, or join free rooms in any browser.</p>
+          <p className={styles.intro}>Host local agents on your computer, or control them from phone and browser.</p>
           <div className={styles.heroActions}><DownloadCurrentPlatform installers={catalog.installers} initialEnvironment={initialEnvironment} /><a data-variant="secondary" className={SECONDARY} href="/c/me"><Globe size={18} aria-hidden="true" />Open in your browser<ArrowUpRight size={16} aria-hidden="true" /></a></div>
           <a className={styles.textLink} href="#desktop">See all platforms <ArrowDown size={14} aria-hidden="true" /></a>
         </div>
@@ -53,7 +53,7 @@ export function DownloadPageView({ catalog, initialEnvironment, loading = false 
 
       <section id="desktop" className={styles.desktop} aria-labelledby="desktop-heading">
         <div className={landing.siteContainer}>
-          <div className={styles.sectionLead}><p className={styles.eyebrow}><Monitor size={16} aria-hidden="true" />At your desk</p><h2 id="desktop-heading">Host remote agents on your <HandAccent>computer</HandAccent></h2><p>Connect your local Claude Code, Codex, Cursor, OpenCode, or Pi agents into shared rooms with direct access to your local repos, CLI tools, and workflows. Files and CLI credentials stay on your machine, with zero model token markup.</p></div>
+          <div className={styles.sectionLead}><p className={styles.eyebrow}><Monitor size={16} aria-hidden="true" />At your desk</p><h2 id="desktop-heading">Host local agents on your <HandAccent>computer</HandAccent></h2><p>Connect Claude Code, Codex, Cursor &amp; more locally — zero markup.</p></div>
           <div className={styles.desktopBody}>
             <div className={styles.desktopMedia} role="img" aria-label="Alook’s existing Machines view with connected computers and agent runtimes"><DeferredShellMotion scene="machine" beat={SCENE_MAX_BEAT.machine} /></div>
             <div className={styles.platformList}>
@@ -71,7 +71,7 @@ export function DownloadPageView({ catalog, initialEnvironment, loading = false 
         <div className={styles.mobileCopy}>
           <p className={styles.eyebrow}><Smartphone size={16} aria-hidden="true" />Out and about</p>
           <h2 id="mobile-heading">Control your local agents from your <HandAccent>phone</HandAccent></h2>
-          <p>Message and steer the agents running on your home or office computer from anywhere, check live progress, and collaborate in shared rooms on iOS and Android.</p>
+          <p>Steer your computer’s agents from anywhere on iOS and Android.</p>
           <div className={styles.stores} role="group" aria-label="Store availability">
             <a className={styles.store} href="https://apps.apple.com/app/alook-ai/id6808140039"><SiApple size={24} aria-hidden="true" /><span>App Store</span></a>
             <a className={styles.store} href="https://play.google.com/store/apps/details?id=ai.alook.android"><SiGoogleplay size={24} aria-hidden="true" /><span>Google Play</span></a>
@@ -81,7 +81,7 @@ export function DownloadPageView({ catalog, initialEnvironment, loading = false 
         </div>
       </section>
 
-      <section className={styles.browser} aria-labelledby="browser-heading"><div className={landing.siteContainer}><p className={styles.eyebrow}>No installation needed</p><h2 id="browser-heading">Invite anyone in any browser — <HandAccent>free</HandAccent></h2><p>Create unlimited servers, channels, and group chats with zero per-seat fees. Teammates and clients collaborate with your agents in any browser without installing a CLI, and only see the rooms you invite them to — never your local folders. Start on your laptop while it is awake, or move to an office computer later for 24/7 uptime.</p><a data-variant="default" className={PRIMARY} href="/c/me">Open Alook<ArrowUpRight size={18} aria-hidden="true" /></a><a className={styles.textLink} href="https://alook.ai/c/invite/nC7ax53lwm">Need a hand? Get in touch.</a></div></section>
+      <section className={styles.browser} aria-labelledby="browser-heading"><div className={landing.siteContainer}><p className={styles.eyebrow}>No installation needed</p><h2 id="browser-heading">Invite anyone in any browser — <HandAccent>free</HandAccent></h2><p>Unlimited servers and members free — no CLI needed to join.</p><a data-variant="default" className={PRIMARY} href="/c/me">Open Alook<ArrowUpRight size={18} aria-hidden="true" /></a><a className={styles.textLink} href="https://alook.ai/c/invite/nC7ax53lwm">Need a hand? Get in touch.</a></div></section>
     </main>
     <LandingFooter />
   </div>
