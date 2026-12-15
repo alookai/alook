@@ -402,6 +402,7 @@ async function assertBottomCapacityCard(canvasElement: HTMLElement, expectedCard
   await expect(metaLine!.textContent).toContain("Claude")
   await expect(metaLine!.textContent).toContain("Codex")
   await expect(metaLine!.textContent).toContain("/wk")
+  await expect(metaLine!.textContent ?? "").not.toMatch(/\+\d|API equiv/i)
   const heightDuring = card!.getBoundingClientRect().height
   await expect(Math.abs(heightDuring - heightBefore)).toBeLessThanOrEqual(0.5)
 
@@ -429,6 +430,18 @@ async function assertBottomCapacityCard(canvasElement: HTMLElement, expectedCard
   const switcherSingle = docPos(switcher!)
   await expect(Math.abs(switcherSingle.x - switcherBefore.x)).toBeLessThanOrEqual(0.5)
   await expect(Math.abs(switcherSingle.y - switcherBefore.y)).toBeLessThanOrEqual(0.5)
+
+  // Single-agent day inspection shows plain-English causal readout with <= 0.5px height shift
+  const singleMetaLine = card!.querySelector<HTMLElement>(`[data-testid="${tid.botPlanCapacityMeta}"]`)
+  const singleDayButton = card!.querySelector<HTMLButtonElement>(`[data-testid="${tid.botPlanCapacityDay(inspectDay)}"]`)
+  await expect(singleMetaLine).not.toBeNull()
+  await expect(singleDayButton).not.toBeNull()
+  await userEvent.click(singleDayButton!)
+  await expect(singleMetaLine!.textContent ?? "").toMatch(/\/wk\s*\(\$[\d,.]+\+? for [\d.]+% of limit\)/)
+  await expect(singleMetaLine!.textContent ?? "").not.toMatch(/\+\d|API equiv/i)
+  const heightSingleInspect = card!.getBoundingClientRect().height
+  await expect(Math.abs(heightSingleInspect - heightBefore)).toBeLessThanOrEqual(0.5)
+  await userEvent.click(singleDayButton!)
 
   // Clicking last remaining active badge (Claude) is a no-op
   await userEvent.click(claudeBadge!)

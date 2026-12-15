@@ -208,13 +208,17 @@ function formatDayAriaLabel(entry: DayEntry, isMulti: boolean): string {
   const dayLabel = formatUsageDayLabel(entry.day)
   const fmt = (series: PlottedSeries, plotted: PlottedPoint) => {
     const partial = plotted.point.costCoverage === "partial" ? "+" : ""
-    return { usd: `~${formatEstimatedUsd(plotted.value)}${partial}${series.cycleUnit}`, delta: `+${formatPct(plotted.point.quotaDeltaPct!)} quota`, spent: `${formatEstimatedUsd(plotted.point.spentUsd!)}${partial} API equivalent` }
+    return {
+      usd: `~${formatEstimatedUsd(plotted.value)}${partial}${series.cycleUnit}`,
+      pct: formatPct(plotted.point.quotaDeltaPct!),
+      spent: `${formatEstimatedUsd(plotted.point.spentUsd!)}${partial}`,
+    }
   }
   if (!isMulti) {
     const f = fmt(entry.items[0]!.series, entry.items[0]!.plotted)
-    return `${dayLabel}: ${f.usd}, ${f.delta}, ${f.spent}`
+    return `${dayLabel}: ${f.usd} (${f.spent} for ${f.pct} of limit)`
   }
-  return `${dayLabel}: ${entry.items.map(({ series, plotted }) => { const f = fmt(series, plotted); return `${agentDisplayName(series.estimate)} ${f.usd} (${f.delta})` }).join(", ")}`
+  return `${dayLabel}: ${entry.items.map(({ series, plotted }) => { const f = fmt(series, plotted); return `${agentDisplayName(series.estimate)} ${f.usd} (${f.pct} of limit)` }).join(", ")}`
 }
 
 function DashedLegend({ label, mono = false }: { label: string; mono?: boolean }) {
@@ -275,22 +279,20 @@ function PlanCapacityReadout({ readyEstimates, activeEntry }: { readyEstimates: 
           {activeEntry.items.map(({ series, plotted }) => {
             const partial = plotted.point.costCoverage === "partial" ? "+" : ""
             const usdLabel = `~${formatEstimatedUsd(plotted.value)}${partial}${series.cycleUnit}`
+            const pctLabel = formatPct(plotted.point.quotaDeltaPct!)
             return isMulti ? (
               <span key={series.estimate.key} className="inline-flex items-center gap-1">
                 <span aria-hidden="true">·</span>
                 <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", series.tone.dotBg)} />
                 <span>{agentDisplayName(series.estimate)}</span>
                 <span className="font-mono font-medium tabular-nums text-foreground">{usdLabel}</span>
-                <span className="font-mono tabular-nums">(+{formatPct(plotted.point.quotaDeltaPct!)})</span>
+                <span className="font-mono tabular-nums">({pctLabel})</span>
               </span>
             ) : (
               <span key={series.estimate.key} className="contents">
                 <span aria-hidden="true">·</span>
                 <span className="font-mono font-medium tabular-nums text-foreground">{usdLabel}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">+{formatPct(plotted.point.quotaDeltaPct!)} quota</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">{formatEstimatedUsd(plotted.point.spentUsd!)}{partial} API equiv</span>
+                <span className="tabular-nums">({formatEstimatedUsd(plotted.point.spentUsd!)}{partial} for {pctLabel} of limit)</span>
               </span>
             )
           })}
