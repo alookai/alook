@@ -3,7 +3,7 @@
 import { useEffect } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { ArrowDown, ArrowUpRight } from "@/components/icons/lucide";
-import { IOS_TESTFLIGHT_URL, currentDownloadTargets, downloadArchitecture, downloadPlatformFromOS, UNKNOWN_DOWNLOAD_ENVIRONMENT, type DownloadEnvironment, type DownloadInstaller } from "@/lib/download-platforms"
+import { IOS_TESTFLIGHT_URL, currentDownloadTargets, detectDownloadEnvironmentFromUserAgent, downloadArchitecture, downloadPlatformFromOS, UNKNOWN_DOWNLOAD_ENVIRONMENT, type DownloadEnvironment, type DownloadInstaller } from "@/lib/download-platforms"
 import { buttonVariants } from "@/components/ui/button"
 
 // The shared keycap button (ui/Button styles + data-variant for the theme), on a native link.
@@ -25,15 +25,16 @@ const LABELS = {
   "android-apk": "Download for Android",
 } as const
 
-export function DownloadCurrentPlatform({ installers, initialEnvironment = UNKNOWN_DOWNLOAD_ENVIRONMENT }: { installers: DownloadInstaller[]; initialEnvironment?: DownloadEnvironment }) {
-  const [environment, setEnvironment] = useAtom(useCreateAtom(initialEnvironment))
+export function DownloadCurrentPlatform({ installers, initialEnvironment }: { installers: DownloadInstaller[]; initialEnvironment?: DownloadEnvironment }) {
+  const [environment, setEnvironment] = useAtom(useCreateAtom(initialEnvironment ?? UNKNOWN_DOWNLOAD_ENVIRONMENT))
   useEffect(() => {
     let current = true
+    const baseEnvironment = initialEnvironment ?? detectDownloadEnvironmentFromUserAgent(navigator.userAgent)
     const hints = (navigator as Navigator & { userAgentData?: ClientHints }).userAgentData
     const hintedPlatform = downloadPlatformFromOS(hints?.platform)
-    const platform = initialEnvironment.platform === "macos" && navigator.maxTouchPoints > 1
-      ? "ios" : hintedPlatform === "unknown" ? initialEnvironment.platform : hintedPlatform
-    const fallback: DownloadEnvironment = { platform, architecture: platform === initialEnvironment.platform ? initialEnvironment.architecture : "unknown" }
+    const platform = baseEnvironment.platform === "macos" && navigator.maxTouchPoints > 1
+      ? "ios" : hintedPlatform === "unknown" ? baseEnvironment.platform : hintedPlatform
+    const fallback: DownloadEnvironment = { platform, architecture: platform === baseEnvironment.platform ? baseEnvironment.architecture : "unknown" }
     setEnvironment(fallback)
     if (hints?.getHighEntropyValues) {
       void hints.getHighEntropyValues(["architecture", "bitness"]).then(values => {

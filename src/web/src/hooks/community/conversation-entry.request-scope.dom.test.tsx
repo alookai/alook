@@ -8,6 +8,9 @@ import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { communityKeys } from "@/lib/query-keys"
 import { ConversationActivityContext, ConversationPresentationContext } from "@/contexts/view-activity"
 import { useMessages } from "./use-messages"
+import { useChannelMetadata } from "./use-channel-metadata"
+import { ConversationResourceProvider } from "./conversation-resource-context"
+import { useConversationEntry } from "./use-conversation-entry"
 import { usePins, useThreads } from "./use-channel-panels"
 import { useFriends } from "./use-friends"
 import { useNotificationSettings } from "./use-notification-settings"
@@ -112,4 +115,44 @@ it("reads the complete active threads only on panel demand and keeps pin status 
   requested = false; hook.rerender()
   expect(hook.result.current.threads.data?.threads).toEqual([])
   hook.unmount()
+})
+
+it("never reuses an unanchored ConversationResourceProvider for a consumer requesting anchorSeq", async () => {
+  const owner = await createCommunityQueryOwner()
+  const held = new Promise(() => {})
+  load.mockImplementation(async () => held)
+
+  function AnchoredConsumer() {
+    const shared = useChannelMetadata(null, "dm_1")
+    return (
+      <ConversationResourceProvider value={shared.sharedResource}>
+        <InnerAnchoredProbe />
+      </ConversationResourceProvider>
+    )
+  }
+
+  function InnerAnchoredProbe() {
+    useConversationEntry({ channelId: "dm_1", serverId: null, anchorSeq: 42 })
+    return null
+  }
+
+  const hook = renderHook(() => null, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={owner.client}>
+        <CommunityDbProvider registry={owner.registry}>
+          <AnchoredConsumer />
+          {children}
+        </CommunityDbProvider>
+      </QueryClientProvider>
+    ),
+  })
+
+  try {
+    await waitFor(() => {
+      expect(load.mock.calls.some(([url]) => String(url).includes("/api/community/channels/dm_1/messages") && String(url).includes("anchorSeq=42"))).toBe(true)
+    })
+  } finally {
+    hook.unmount()
+    await owner.client.cancelQueries()
+  }
 })

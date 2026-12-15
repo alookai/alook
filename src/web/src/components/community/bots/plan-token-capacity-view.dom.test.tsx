@@ -206,12 +206,16 @@ describe("PlanTokenCapacityCard", () => {
 
     // Shared day 2026-12-11 compares both Claude and Codex on hover
     const dec11 = getByTestId(tid.botPlanCapacityDay("2026-12-11"))
+    expect(dec11.getAttribute("aria-label")).toBe("Dec 11: Claude ~$248/wk (10% of limit), Codex ~$142/wk (11% of limit)")
     const chartGroup = dec11.closest('[role="group"]')!
     fireEvent.mouseEnter(dec11)
     expect(meta.textContent).toContain("Claude")
     expect(meta.textContent).toContain("~$248/wk")
+    expect(meta.textContent).toContain("(10%)")
     expect(meta.textContent).toContain("Codex")
     expect(meta.textContent).toContain("~$142/wk")
+    expect(meta.textContent).toContain("(11%)")
+    expect(meta.textContent).not.toMatch(/\+1[01]%|API equiv/i)
 
     fireEvent.mouseLeave(chartGroup)
     expect(meta.textContent).toContain("Comparing 2 agents")
@@ -228,14 +232,16 @@ describe("PlanTokenCapacityCard", () => {
     expect(dec12.getAttribute("aria-pressed")).toBe("false")
     expect(meta.textContent).toContain("Comparing 2 agents")
 
-    // Single-agent mode inspection shows detailed API equiv readout with cycle unit
+    // Single-agent mode inspection shows plain-English causal readout with cycle unit
     fireEvent.click(getByTestId(tid.botPlanCapacityAgent("m1:codex")))
     const singleMeta = getByTestId(tid.botPlanCapacityMeta)
     const singleDec12 = getByTestId(tid.botPlanCapacityDay("2026-12-12"))
+    expect(singleDec12.getAttribute("aria-label")).toBe("Dec 12: ~$214/wk ($24.40 for 11.4% of limit)")
     fireEvent.focus(singleDec12)
+    expect(singleMeta.textContent).toContain("Dec 12")
     expect(singleMeta.textContent).toContain("~$214/wk")
-    expect(singleMeta.textContent).toContain("+11.4% quota")
-    expect(singleMeta.textContent).toContain("$24.40 API equiv")
+    expect(singleMeta.textContent).toContain("($24.40 for 11.4% of limit)")
+    expect(singleMeta.textContent).not.toMatch(/\+11\.4%|API equiv/i)
     fireEvent.blur(singleDec12)
     expect(singleMeta.textContent).toContain("Based on 3d · 31% quota")
   })

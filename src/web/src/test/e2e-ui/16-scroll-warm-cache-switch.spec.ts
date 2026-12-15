@@ -48,10 +48,12 @@ test("cold skeleton geometry, async image load, and warm cache channel switch re
     () => true,
   )
   await alice.page.goto(`/c/channels/${serverId}`, { waitUntil: "commit" })
+  const desktopColdRow = alice.page.getByTestId(tid.channelRow(coldChannelId))
+  await expect(desktopColdRow).toBeVisible({ timeout: 20_000 })
   const desktopSkeletonProbe = await startSkeletonContinuityObserver(alice.page, {
     scrollerSelector: `[data-testid="${tid.messageScroller}"]`,
   })
-  await alice.page.getByTestId(tid.channelRow(coldChannelId)).click()
+  await desktopColdRow.click()
   const initialUrl = await initialMessages.matched
   expect(initialUrl.searchParams.has("anchor")).toBe(false)
   const scroller = alice.page.getByTestId(tid.messageScroller)
@@ -104,10 +106,12 @@ test("cold skeleton geometry, async image load, and warm cache channel switch re
     () => true,
   )
   await mobile.page.goto(`/c/channels/${serverId}`, { waitUntil: "commit" })
+  const mobileColdRow = mobile.page.getByTestId(tid.channelRow(coldChannelId))
+  await expect(mobileColdRow).toBeVisible({ timeout: 20_000 })
   const mobileSkeletonProbe = await startSkeletonContinuityObserver(mobile.page, {
     scrollerSelector: `[data-testid="${tid.messageScroller}"]`,
   })
-  await mobile.page.getByTestId(tid.channelRow(coldChannelId)).click()
+  await mobileColdRow.click()
   await mobileInitialMessages.matched
   await expect(mobile.page.getByTestId(tid.messageScroller)
     .locator('[data-slot="skeleton"]').first()).toBeVisible({ timeout: 20_000 })

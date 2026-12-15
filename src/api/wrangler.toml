@@ -103,7 +103,7 @@ MIN_CLI_VERSION = "0.1.47"
 ALOOK_PUBLIC_SHARE_ORIGIN = "https://alook.page"
 
 [triggers]
-crons = []
+crons = ["17 * * * *"]
 
 [env.staging]
 name = "alook-api-staging"

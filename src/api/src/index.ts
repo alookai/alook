@@ -1,5 +1,6 @@
 import { ALOOK_PUBLIC_LOGO_SVG } from "@alook/shared/public-share-constants"
 import { app } from "./app"
+import { maintainAccounts } from "./services/account-maintenance/maintain"
 import type { ApiEnv } from "./types"
 
 const PUBLIC_SHARE_HOSTS = new Set(["alook.page", "alook.page.localhost"])
@@ -196,6 +197,9 @@ const worker: ExportedHandler<ApiEnv> = {
     }
 
     return await app.fetch(sanitized, env, ctx)
+  },
+  async scheduled(_event, env, ctx) {
+    await maintainAccounts(env, ctx)
   },
 }
 

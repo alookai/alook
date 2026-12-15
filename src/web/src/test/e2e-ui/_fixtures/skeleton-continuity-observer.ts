@@ -94,7 +94,8 @@ export async function startSkeletonContinuityObserver(
     const mutationObserver = new MutationObserver(() => {
       if (!state.stopped) sample()
     })
-    mutationObserver.observe(document.body, { childList: true, subtree: true })
+    const observeTarget: Node = document.body ?? document.documentElement ?? document
+    mutationObserver.observe(observeTarget, { childList: true, subtree: true })
     state.mutationObserver = mutationObserver
 
     if (typeof PerformanceObserver !== "undefined") {

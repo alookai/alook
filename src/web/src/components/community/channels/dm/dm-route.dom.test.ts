@@ -246,3 +246,19 @@ it("keeps a single live skeleton subtree across cold DM verification into messag
     view.unmount()
   }
 })
+
+it("forwards ?seq=N from targetHref into real DM metadata verification as anchorSeq=N", async () => {
+  mocks.realMetadata = true
+  const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+  const fetch = vi.fn(() => new Promise<Response>(() => {}))
+  vi.stubGlobal("fetch", fetch)
+  const view = render(React.createElement(DmRoute, { dmId: "dm-seq", targetHref: "/c/me/dm-seq?seq=42" }))
+  try {
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    const urls = fetch.mock.calls.map(([input]) => String(input))
+    expect(urls.some((url) => url.includes("/api/community/channels/dm-seq/messages") && url.includes("anchorSeq=42"))).toBe(true)
+  } finally {
+    view.unmount()
+    await registry.queryClient.cancelQueries()
+  }
+})

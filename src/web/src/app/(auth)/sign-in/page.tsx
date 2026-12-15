@@ -1,27 +1,22 @@
-import { cookies } from "next/headers"
-import { getCloudflareContext } from "@opennextjs/cloudflare"
-import { resolveMode } from "@alook/shared/mode"
-import { resolveAppleAuthConfig } from "@/lib/apple-auth"
-import { LAST_LOGIN_METHOD_COOKIE, normalizeLoginMethod } from "@/lib/last-login-method"
+import { Suspense } from "react"
+import { GradientBackground } from "@/components/brand/gradient-background"
 import SignInPageClient from "./sign-in-client"
 
-export default async function SignInPage() {
-  const [{ env }, cookieStore] = await Promise.all([
-    getCloudflareContext({ async: true }),
-    cookies(),
-  ])
-  const mode = resolveMode({ nodeEnv: env.NODE_ENV ?? process.env.NODE_ENV })
-  const isProd = mode === "production" || (mode === "dev" && env.DEV_AUTH_OTP === "1")
-  const appleEnabled = resolveAppleAuthConfig(env).enabled
-  const initialLastUsedMethod = normalizeLoginMethod(
-    cookieStore.get(LAST_LOGIN_METHOD_COOKIE)?.value,
-  )
-
+function SignInPageBackdrop() {
   return (
-    <SignInPageClient
-      isProd={isProd}
-      appleEnabled={appleEnabled}
-      initialLastUsedMethod={initialLastUsedMethod}
-    />
+    <div
+      data-slot="auth-page"
+      className="app-safe-auth-page relative flex min-h-svh flex-col sm:items-center sm:justify-center"
+    >
+      <GradientBackground />
+    </div>
+  )
+}
+
+export default function SignInPage() {
+  return (
+    <Suspense fallback={<SignInPageBackdrop />}>
+      <SignInPageClient />
+    </Suspense>
   )
 }

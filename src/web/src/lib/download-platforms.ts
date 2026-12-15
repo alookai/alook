@@ -38,6 +38,23 @@ export function downloadArchitecture(architecture = "", bitness?: string): Downl
   return "unsupported"
 }
 
+export function detectDownloadEnvironmentFromUserAgent(ua = ""): DownloadEnvironment {
+  if (!ua) return UNKNOWN_DOWNLOAD_ENVIRONMENT
+  let platform: DownloadPlatform = "unknown"
+  if (/android/i.test(ua)) platform = "android"
+  else if (/\b(?:iphone|ipad|ipod)\b/i.test(ua)) platform = "ios"
+  else if (/\b(?:macintosh|mac os x|macos)\b/i.test(ua)) platform = "macos"
+  else if (/\bwindows\b/i.test(ua)) platform = "windows"
+  else if (/\b(?:linux|ubuntu|debian|fedora|x11)\b/i.test(ua)) platform = "linux"
+
+  if (platform === "macos" || platform === "ios" || platform === "android" || platform === "unknown") {
+    return { platform, architecture: "unknown" }
+  }
+  if (/\b(?:arm64|aarch64)\b/i.test(ua)) return { platform, architecture: "arm64" }
+  if (/\b(?:x86_64|x64|win64|wow64|amd64)\b/i.test(ua)) return { platform, architecture: "x64" }
+  return { platform, architecture: "unknown" }
+}
+
 export function currentDownloadTargets(environment: DownloadEnvironment): DownloadTargetId[] {
   const { platform, architecture } = environment
   if (platform === "android") return ["android-apk"]

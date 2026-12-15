@@ -52,6 +52,7 @@ describe("LandingFooter", () => {
     expect(mainNav.querySelector('a[href="/blog"]')?.getAttribute("data-next-link")).toBeNull()
     expect(mainNav.querySelector('a[href="/tutorials"]')?.getAttribute("data-next-link")).toBeNull()
     expect(mainNav.querySelector('a[href="/usecases"]')?.getAttribute("data-next-link")).toBeNull()
+    expect(mainNav.querySelector('a[href="/changelog"]')?.getAttribute("data-next-link")).toBe("true")
     expect(mainNav.querySelector('a[href="/multiplayer-ai"]')?.getAttribute("data-next-link")).toBe("true")
     expect(mainNav.querySelector('a[href="/chatgpt-group-chat"]')?.getAttribute("data-next-link")).toBe("true")
     expect(mainNav.querySelector('a[href="/claude-group-chat"]')?.getAttribute("data-next-link")).toBe("true")
@@ -60,6 +61,7 @@ describe("LandingFooter", () => {
 
     const blog = render(<LandingFooter zone="blog" />)
     const blogNav = blog.container.querySelector("nav")!
+    expect(blogNav.querySelector('a[href="/changelog"]')).toBeNull()
     expect(blogNav.querySelector('a[href="/blog"]')?.getAttribute("data-next-link")).toBe("true")
     expect(blogNav.querySelector('a[href="/tutorials"]')?.getAttribute("data-next-link")).toBe("true")
     expect(blogNav.querySelector('a[href="/usecases"]')?.getAttribute("data-next-link")).toBe("true")

@@ -724,7 +724,7 @@ test.describe("community navigation checkpoint matrix", () => {
     await page.goto("/c/me/friends")
     await expect(page.getByPlaceholder("Search friends")).toBeVisible({ timeout: 30_000 })
     const homeMachinesProbe = await startSkeletonContinuityObserver(page, {
-      scrollerSelector: '[data-slot="community-main-panel-content"]',
+      scrollerSelector: '[data-slot="community-main-motion"]',
       groupSelector: '[data-skeleton-group]:has([data-slot="community-machines-heading"])',
       rowSelector: '[data-slot="community-machines-heading"] [data-slot="skeleton"]',
     })

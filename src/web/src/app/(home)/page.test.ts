@@ -1,8 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ headers: vi.fn(), getSession: vi.fn() }))
+const mocks = vi.hoisted(() => ({ headers: vi.fn() }))
 vi.mock("next/headers", () => ({ headers: mocks.headers }))
-vi.mock("@/lib/session", () => ({ getSession: mocks.getSession }))
 vi.mock("@/components/home/session-landing-page", () => ({ SessionLandingPage: () => null }))
 import Page from "./page"
 import { SessionLandingPage } from "@/components/home/session-landing-page"
@@ -23,6 +22,5 @@ describe("public homepage prerender", () => {
       url: "https://alook.ai",
     })
     expect(mocks.headers).not.toHaveBeenCalled()
-    expect(mocks.getSession).not.toHaveBeenCalled()
   })
 })

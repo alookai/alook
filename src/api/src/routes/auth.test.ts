@@ -253,4 +253,48 @@ describe("auth, native OAuth, and ws/token routes", () => {
       }),
     )
   })
+
+  it("serves public GET /api/auth/config for prod, dev OTP, Apple flags, and fails closed on partial Apple config", async () => {
+    const prodRes = await app.request(
+      "https://alook.ai/api/auth/config",
+      undefined,
+      { ...testEnv, NODE_ENV: "production" },
+    )
+    expect(prodRes.status).toBe(200)
+    expect(prodRes.headers.get("Cache-Control")).toBe("public, max-age=300")
+    await expect(prodRes.json()).resolves.toEqual({ isProd: true, appleEnabled: false })
+
+    const devAppleRes = await app.request(
+      "https://alook.ai/api/auth/config",
+      undefined,
+      {
+        ...testEnv,
+        NODE_ENV: "development",
+        APPLE_CLIENT_ID: "ai.alook.web",
+        APPLE_TEAM_ID: "TEAM123456",
+        APPLE_KEY_ID: "KEY1234567",
+        APPLE_PRIVATE_KEY: "private-key-never-exposed",
+      },
+    )
+    expect(devAppleRes.status).toBe(200)
+    expect(devAppleRes.headers.get("Cache-Control")).toBe("no-store")
+    const devAppleText = await devAppleRes.text()
+    expect(JSON.parse(devAppleText)).toEqual({ isProd: false, appleEnabled: true })
+    expect(devAppleText).not.toContain("private-key-never-exposed")
+
+    const devOtpRes = await app.request(
+      "https://alook.ai/api/auth/config",
+      undefined,
+      { ...testEnv, NODE_ENV: "development", DEV_AUTH_OTP: "1" },
+    )
+    expect(devOtpRes.status).toBe(200)
+    await expect(devOtpRes.json()).resolves.toEqual({ isProd: true, appleEnabled: false })
+
+    const partialAppleRes = await app.request(
+      "https://alook.ai/api/auth/config",
+      undefined,
+      { ...testEnv, NODE_ENV: "production", APPLE_CLIENT_ID: "ai.alook.web" },
+    )
+    expect(partialAppleRes.status).toBe(500)
+  })
 })

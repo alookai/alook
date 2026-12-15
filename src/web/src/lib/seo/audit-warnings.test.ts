@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
 
-vi.mock("@/lib/session", () => ({ getSession: () => { throw new Error("Public documents must not wait for an account session") } }))
 vi.mock("@/components/privacy/privacy-policy-content", () => ({ PRIVACY_POLICY: { title: "Privacy Policy" }, PrivacyPolicyContent: () => null }))
 vi.mock("@serwist/turbopack", () => ({ withSerwist: <T,>(config: T) => config }))
 vi.mock("@opennextjs/cloudflare", () => ({ initOpenNextCloudflareForDev: () => {} }))

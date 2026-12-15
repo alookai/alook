@@ -379,6 +379,7 @@ export {
   resolveTargetErrorResponse,
   type ApiResolveMessageRefResult,
 } from "./resolve-ref"
+export { syncResendSignupContact } from "./resend-contacts"
 export {
   buildScheduleOccurrences,
   hydrateScheduleEvents,

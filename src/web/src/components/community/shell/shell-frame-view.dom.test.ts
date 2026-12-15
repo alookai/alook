@@ -6,6 +6,8 @@ import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import * as themeStyles from "@/lib/theme/theme-styles"
 import { resolveSidebarRailOrderIndex, ShellFrameView } from "./shell-frame-view"
+import { clearLoadedDmRoute, registerLoadedDmRoute } from "./dm-route-cache"
+import { DmRoute } from "@/components/community/channels/dm/dm-route"
 import { CommunitySessionPendingFrame } from "./community-session-pending-frame"
 import { normalizeCommunityHref, resolveCommunityCheckpointPlan, type CommunityCheckpointPlan, type CommunitySurface } from "@/lib/community/navigation/community-route"
 import {
@@ -1675,5 +1677,35 @@ describe("ShellFrameView", () => {
     const thirdInboxBar = latestProps(mocks.userBarProps).inboxBar
     expect(Object.is(secondInboxBar, thirdInboxBar)).toBe(false)
     view.unmount()
+  })
+
+  it("renders a pre-loaded DmRoute synchronously without a Suspense pending frame flash", () => {
+    registerLoadedDmRoute(DmRoute)
+    mocks.pendingProps.mockClear()
+    const view = render(createElement(
+      ShellFrameView,
+      {
+        ...extensionProps,
+        breakpoint: "desktop" as const,
+        routeCommitted: false,
+        rail,
+        profile,
+        inbox,
+        sidebar: () => createElement("sidebar-content"),
+        checkpoint: {
+          ...committedCheckpoint("/c/me/dm-sync", "detail"),
+          main: { kind: "dm-route" as const, dmId: "dm-sync", href: "/c/me/dm-sync" },
+        },
+      },
+      createElement("old-next-page"),
+    ))
+    try {
+      expect(view.container.querySelector('[data-dm-target="dm-sync"]')).toHaveAttribute("data-committed", "false")
+      expect(view.container.querySelector('[data-slot="community-main-motion"]')).not.toBeNull()
+      expect(mocks.pendingProps).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      clearLoadedDmRoute()
+    }
   })
 })

@@ -430,7 +430,7 @@ describe("OpenNext and Wrangler refresh", () => {
       ])
       expect(prod).not.toMatch(/^[ \t]*routes[ \t]*=/m)
       expect(readTableEntries(prod, "[triggers]")).toEqual([
-        { crons: "[]" },
+        { crons: '["17 * * * *"]' },
       ])
 
       expect(readTableEntries(staging, "[env.staging]")).toEqual([

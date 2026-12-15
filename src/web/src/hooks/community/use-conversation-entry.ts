@@ -37,6 +37,7 @@ function buildConversationResourceScopeKey(target: ConversationEntryTarget | nul
     target.channelId,
     target.serverId ?? null,
     target.anchorMessageId ?? null,
+    target.anchorSeq ?? null,
     target.tag ?? null,
     target.preferTail !== false,
     target.newAfterSeq ?? null,

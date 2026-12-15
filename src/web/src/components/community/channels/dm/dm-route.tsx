@@ -30,6 +30,7 @@ import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useUiHandlers } from "@/stores/community"
 import { toastApiError } from "@/lib/api/client"
 import { dmHref } from "@/lib/community/navigation/community-route"
+import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { clearLastMeLocation, getLastMeLeaf, ME_ROOT } from "@/lib/community/navigation/last-me-location"
 import {
@@ -176,7 +177,23 @@ export function DmRoute({
   const fallbackBreakpoint = useBreakpoint()
   const breakpoint = routeFrame?.breakpoint ?? fallbackBreakpoint
   const navigation = routeFrame?.navigation ?? null
-  const verification = useChannelMetadata(null, dmId)
+  const search = targetHref !== undefined
+    ? (targetHref.split("?")[1] ?? "")
+    : (typeof window !== "undefined" && window.location.pathname === dmHref(dmId) ? window.location.search.slice(1) : "")
+  const routeAnchorSeq = parsePositiveSeqParam(new URLSearchParams(search).get("seq")) ?? null
+  const [capturedAnchor, setCapturedAnchor] = useState({ dmId, anchorSeq: routeAnchorSeq })
+  let anchorSeq = routeAnchorSeq ?? capturedAnchor.anchorSeq
+  if (capturedAnchor.dmId !== dmId) {
+    setCapturedAnchor({ dmId, anchorSeq: routeAnchorSeq })
+    anchorSeq = routeAnchorSeq
+  } else if (routeAnchorSeq !== null && capturedAnchor.anchorSeq !== routeAnchorSeq) {
+    setCapturedAnchor({ dmId, anchorSeq: routeAnchorSeq })
+    anchorSeq = routeAnchorSeq
+  } else if (routeAnchorSeq === null && !routeCommitted && capturedAnchor.anchorSeq !== null) {
+    setCapturedAnchor({ dmId, anchorSeq: null })
+    anchorSeq = null
+  }
+  const verification = useChannelMetadata(null, dmId, anchorSeq != null ? { anchorSeq } : undefined)
   const routeChannel = useRouteChannelProjection(dmId)
   const knownDmRow = useDmProjection()?.find(dm => dm.id === dmId)
   const knownDm = Boolean(knownDmRow)
@@ -193,7 +210,6 @@ export function DmRoute({
   const [mobileSeen, setMobileSeen] = useState(breakpoint === "mobile")
   if (breakpoint === "mobile" && !mobileSeen) setMobileSeen(true)
 
-  const search = targetHref ? (targetHref.split("?")[1] ?? "") : ""
   const forceFullscreen = new URLSearchParams(search).get(THREAD_VIEW_PARAM) === "full"
   const { modeMarkerRef, mode } = useThreadSplitMode({
     breakpoint,

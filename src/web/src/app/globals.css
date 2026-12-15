@@ -1370,6 +1370,26 @@
   scrollbar-width: none;
 }
 
+/* Non-scrolling bottom alpha mask for MessageList driven by ScrollAreaRoot's
+   overflow-y-end state; keeps ConversationBackdrop transparent and avoids
+   WKWebView/Chromium composited scroll-mask clipping on ScrollAreaViewport. */
+[data-slot="scroll-area"][data-overflow-y-end] > [data-slot="message-list-fade-layer"] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - min(12%, calc(var(--spacing) * 10))),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - min(12%, calc(var(--spacing) * 10))),
+    transparent 100%
+  );
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
 
 @layer base {
 

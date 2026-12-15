@@ -24,8 +24,6 @@ describe("minimal account deletion architecture", () => {
     const files = [
       "../api/src/services/account-deletion-challenge.ts",
       "../api/src/services/account-deletion.ts",
-      "src/lib/account-deletion/storage.ts",
-      "src/lib/account-deletion/execution.ts",
       "../shared/src/db/queries/account-deletion.ts",
     ].map(source).join("\n")
     expect(files).toContain("verification")
