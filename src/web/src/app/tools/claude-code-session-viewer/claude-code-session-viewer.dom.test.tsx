@@ -66,6 +66,21 @@ describe("ClaudeCodeSessionViewerPage", () => {
     expect(pills.length).toBeGreaterThanOrEqual(3)
     expect(screen.getByTestId("session-timeline").textContent).not.toContain("sk-ant-api03")
 
+    const inspectBridge = screen.getByTestId("session-inspect-bridge")
+    expect(inspectBridge.querySelector('a[href="/download"]')).toHaveTextContent("Connect your local agents free on Alook")
+    expect(screen.getByTestId("session-quick-export-btn")).toHaveTextContent("Export PR / Handoff")
+
+    for (const tablist of screen.getAllByRole("tablist")) {
+      expect(tablist).toHaveClass("flex-wrap", "overflow-visible")
+      expect(tablist).not.toHaveClass("overflow-x-auto")
+    }
+    const comparisonRows = container.querySelectorAll("table tbody tr")
+    expect(comparisonRows.length).toBeGreaterThanOrEqual(3)
+    for (const row of comparisonRows) {
+      expect(row).toHaveClass("flex", "flex-col", "sm:table-row")
+      expect(row.querySelectorAll("td > span.sm\\:hidden")).toHaveLength(2)
+    }
+
     for (const faq of SESSION_VIEWER_FAQS) {
       expect(screen.getByText(faq.question)).toBeInTheDocument()
     }
@@ -118,7 +133,10 @@ describe("ClaudeCodeSessionViewerPage", () => {
 
     render(<ClaudeCodeSessionViewerPage />)
 
-    fireEvent.click(screen.getByRole("tab", { name: "Export for Team" }))
+    fireEvent.click(screen.getByTestId("session-quick-export-btn"))
+    for (const tablist of screen.getAllByRole("tablist")) {
+      expect(tablist).toHaveClass("flex-wrap", "overflow-visible")
+    }
     expect(screen.getByTestId("export-redacted-badge").textContent).toContain("Redacted ·")
     expect(screen.getByTestId("session-export-preview").textContent).toContain("# AI Coding Session Transcript (Redacted)")
     expect(screen.getByTestId("session-export-preview").textContent).not.toContain("sk-ant-api03")
@@ -155,6 +173,7 @@ describe("ClaudeCodeSessionViewerPage", () => {
 
     expect(container.querySelector('[data-embed-mode="true"]')).not.toBeNull()
     expect(container.querySelector('[data-slot="tool-local-free-stamp"]')).toBeNull()
+    expect(screen.queryByTestId("session-inspect-bridge")).toBeNull()
     expect(screen.queryByTestId("mock-public-header")).toBeNull()
     expect(screen.queryByTestId("mock-landing-footer")).toBeNull()
     expect(screen.getByRole("link", { name: /Powered by Alook Session Viewer/i })).toHaveAttribute(

@@ -99,24 +99,28 @@ export function ToolRoutePage(props: ToolRoutePageProps) {
           <>
             <GuideBand headingId={comparison.headingId} eyebrow={comparison.eyebrow} heading={comparison.heading} intro={comparison.intro}>
               <Card className="gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 shadow-xs">
-                <div className="overflow-x-auto scrollbar-none">
-                  <table className="w-full border-collapse text-left text-sm leading-relaxed">
-                    <thead>
-                      <tr className="border-b border-border bg-muted/40 font-mono text-xs text-muted-foreground">
-                        {comparison.columns.map((col) => <th key={col} scope="col" className="px-4 py-3 font-semibold">{col}</th>)}
+                <table className="block w-full border-collapse text-left text-sm leading-relaxed sm:table">
+                  <thead className="hidden sm:table-header-group">
+                    <tr className="border-b border-border bg-muted/40 font-mono text-xs text-muted-foreground">
+                      {comparison.columns.map((col) => <th key={col} scope="col" className="px-4 py-3 font-semibold">{col}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody className="block sm:table-row-group">
+                    {comparison.rows.map(([c1, c2, c3]) => (
+                      <tr key={c1} className="flex flex-col gap-2.5 border-b border-border p-4 last:border-b-0 sm:table-row sm:p-0">
+                        <td className="block align-top font-semibold text-foreground sm:table-cell sm:w-52 sm:px-4 sm:py-3">{c1}</td>
+                        <td className={`block min-w-0 align-top text-muted-foreground sm:table-cell sm:px-4 sm:py-3 ${comparison.monoMiddle ? "font-mono text-xs wrap-anywhere" : "wrap-break-word"}`}>
+                          <span className="mb-0.5 block font-mono text-xs font-semibold text-foreground/80 sm:hidden">{comparison.columns[1]}</span>
+                          {c2}
+                        </td>
+                        <td className="block min-w-0 align-top wrap-break-word text-muted-foreground sm:table-cell sm:px-4 sm:py-3">
+                          <span className="mb-0.5 block font-mono text-xs font-semibold text-foreground/80 sm:hidden">{comparison.columns[2]}</span>
+                          {c3}
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {comparison.rows.map(([c1, c2, c3]) => (
-                        <tr key={c1} className="border-b border-border last:border-b-0">
-                          <td className="px-4 py-3 align-top font-semibold text-foreground sm:w-52">{c1}</td>
-                          <td className={`px-4 py-3 align-top text-muted-foreground ${comparison.monoMiddle ? "font-mono text-xs" : ""}`}>{c2}</td>
-                          <td className="px-4 py-3 align-top text-muted-foreground">{c3}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                    ))}
+                  </tbody>
+                </table>
               </Card>
               {comparison.footnote ? <p className="mt-4 max-w-[72ch] text-sm leading-relaxed text-muted-foreground">{comparison.footnote}</p> : null}
             </GuideBand>

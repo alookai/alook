@@ -100,10 +100,10 @@ export function RecentPosts({ posts, topics, hrefBase = "/blog", heading = "Rece
         <div
           ref={scrollerRef}
           data-testid="blog-topic-scroller"
-          className="thin-scrollbar scrollbar-none overflow-x-auto scroll-fade-x scroll-fade-6 scroll-px-4 px-4 max-sm:px-1"
+          className="thin-scrollbar scrollbar-none overflow-x-auto scroll-fade-x scroll-fade-6 scroll-px-4 px-4 max-sm:px-1 lg:overflow-visible lg:px-0 lg:mask-none"
         >
-          <Tabs value={selectedTopicId} onValueChange={(value) => selectTopic(String(value))} className={`${technostalgia.theme} w-max min-w-full py-1`}>
-            <TabsList aria-label={filterLabel} className="overflow-visible max-sm:**:[[role=tab]]:px-2.5 max-sm:**:[[role=tab]]:text-xs">
+          <Tabs value={selectedTopicId} onValueChange={(value) => selectTopic(String(value))} className={`${technostalgia.theme} w-max min-w-full py-1 lg:w-full`}>
+            <TabsList aria-label={filterLabel} className="overflow-visible max-sm:**:[[role=tab]]:px-2.5 max-sm:**:[[role=tab]]:text-xs lg:max-w-full lg:flex-wrap lg:rounded-2xl!">
               <TabsTrigger value={allTopicsId} ref={selectedTopicId === allTopicsId ? selectedRef : undefined}>All</TabsTrigger>
               {topics.map((topic) => (
                 <TabsTrigger key={topic.id} id={topic.id} value={topic.id} ref={selectedTopicId === topic.id ? selectedRef : undefined}>

@@ -61,6 +61,20 @@ describe("AgentsMdGeneratorPage v2", () => {
     expect(screen.getByTestId("active-output-path")).toHaveTextContent("AGENTS.md")
     expect(screen.getByTestId("agents-md-preview").textContent).toContain("# AGENTS.md — my-nextjs-app")
 
+    const tablists = screen.getAllByRole("tablist")
+    expect(tablists).toHaveLength(3)
+    for (const tablist of tablists) {
+      expect(tablist).toHaveClass("flex-wrap", "overflow-visible")
+      expect(tablist).not.toHaveClass("overflow-x-auto")
+    }
+
+    const comparisonRows = container.querySelectorAll("table tbody tr")
+    expect(comparisonRows.length).toBeGreaterThanOrEqual(4)
+    for (const row of comparisonRows) {
+      expect(row).toHaveClass("flex", "flex-col", "sm:table-row")
+      expect(row.querySelectorAll("td > span.sm\\:hidden")).toHaveLength(2)
+    }
+
     // Switch between multi-tool output tabs
     fireEvent.click(screen.getByRole("tab", { name: ".cursor/rules" }))
     expect(screen.getByTestId("active-output-path")).toHaveTextContent(".cursor/rules/project.mdc")

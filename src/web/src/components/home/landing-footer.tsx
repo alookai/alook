@@ -7,7 +7,7 @@ import { BRAND_SLOGAN } from "@/lib/brand-copy"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Badge } from "@/components/ui/badge"
 import { tid } from "@/lib/community/testids"
-import { getMarketingFooterColumns, MARKETING_SITE_LINK_CLASS_NAME, MARKETING_SITE_LINK_STYLE } from "./marketing-site-links"
+import { MARKETING_FOOTER_COLUMNS, MARKETING_SITE_LINK_CLASS_NAME, MARKETING_SITE_LINK_STYLE } from "./marketing-site-links"
 import styles from "./landing-page.module.css"
 
 const FOOTER_ACCENT = "Team and Friends"
@@ -60,7 +60,7 @@ export function LandingFooter({ zone = "main" }: { zone?: PublicZone }) {
               </div>
             </div>
             <nav className={styles.footerNavigation} aria-label="Footer navigation" data-testid={tid.landingFooterNavigation}>
-              {getMarketingFooterColumns(zone).map((column) => {
+              {MARKETING_FOOTER_COLUMNS.map((column) => {
                 const headingId = `footer-col-${column.title.toLowerCase()}`
                 return (
                   <div key={column.title} className={styles.footerColumn} role="group" aria-labelledby={headingId}>

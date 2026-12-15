@@ -62,8 +62,10 @@ describe("LandingFooter", () => {
 
     const blog = render(<LandingFooter zone="blog" />)
     const blogNav = blog.container.querySelector("nav")!
-    expect(blogNav.querySelector('a[href="/changelog"]')).toBeNull()
-    expect(blogNav.querySelector('a[href="/tools"]')).toBeNull()
+    expect(blogNav.querySelector('a[href="/changelog"]')).not.toBeNull()
+    expect(blogNav.querySelector('a[href="/changelog"]')?.getAttribute("data-next-link")).toBeNull()
+    expect(blogNav.querySelector('a[href="/tools"]')).not.toBeNull()
+    expect(blogNav.querySelector('a[href="/tools"]')?.getAttribute("data-next-link")).toBeNull()
     expect(blogNav.querySelector('a[href="/blog"]')?.getAttribute("data-next-link")).toBe("true")
     expect(blogNav.querySelector('a[href="/tutorials"]')?.getAttribute("data-next-link")).toBe("true")
     expect(blogNav.querySelector('a[href="/usecases"]')?.getAttribute("data-next-link")).toBe("true")

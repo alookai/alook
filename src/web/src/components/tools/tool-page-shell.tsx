@@ -22,7 +22,10 @@ export const TOOL_SURFACE_CLASS = "border border-border bg-background"
 export const TOOL_CHIP_CLASS = "h-auto min-h-11 rounded-lg px-3 py-1.5 text-xs sm:min-h-9 data-[selected=true]:border-primary/50 data-[selected=true]:bg-primary/10 data-[selected=true]:font-semibold"
 export const TOOL_SUMMARY_CLASS = "flex cursor-pointer list-none items-center justify-between gap-2 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
 const TOOL_PRE_CLASS = "m-0 p-4 font-mono text-xs leading-relaxed wrap-break-word whitespace-pre-wrap"
-const TOOL_ACTION_BTN = "min-h-11 sm:min-h-8"
+export const TOOL_ACTION_BTN = "min-h-11 sm:min-h-8"
+export const TOOL_TABS_LIST_CLASS = "h-auto max-w-full flex-wrap justify-start gap-1 overflow-visible rounded-2xl!"
+export const TOOL_BRIDGE_CLASS = "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/8 px-3.5 py-3 text-sm leading-snug"
+export const TOOL_BRIDGE_LINK_CLASS = "inline-flex items-center gap-1.5 font-semibold underline underline-offset-4 hover:opacity-75 sm:whitespace-nowrap"
 const TOOL_PAGE_FOCUS = "[&_a:focus-visible]:rounded-md [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-4 [&_a:focus-visible]:outline-ring [&_summary:focus-visible]:rounded-md [&_summary:focus-visible]:outline-2 [&_summary:focus-visible]:outline-offset-2 [&_summary:focus-visible]:outline-ring"
 
 const subWin = (event: "popstate" | "hashchange") => (onChange: () => void) => {
@@ -73,7 +76,7 @@ export function ToolWorkbenchSection({ ariaLabel, mode, onModeChange, modeAriaLa
       <div className={isEmbed ? "mx-auto w-full max-w-295" : TOOL_CONTAINER_CLASS}>
         <div className="mb-4 flex items-center">
           <Tabs value={mode} onValueChange={onModeChange}>
-            <TabsList aria-label={modeAriaLabel}>{modes.map((m) => <TabsTrigger key={m.id} value={m.id}>{m.label}</TabsTrigger>)}</TabsList>
+            <TabsList aria-label={modeAriaLabel} className={TOOL_TABS_LIST_CLASS}>{modes.map((m) => <TabsTrigger key={m.id} value={m.id}>{m.label}</TabsTrigger>)}</TabsList>
           </Tabs>
         </div>
         {children}
@@ -169,8 +172,8 @@ export function ToolOutputPanel(p: OutputPanelProps) {
     <Card className={`${TOOL_CARD_CLASS} gap-4 p-4 sm:p-5 ${isEmbed ? "" : "lg:sticky lg:top-19"}`}>
       {p.tabs.length > 1 ? (
         <Tabs value={p.activeTab} onValueChange={p.onTabChange}>
-          <TabsList aria-label={p.tabsAriaLabel} className="w-full justify-start overflow-x-auto scrollbar-none">
-            {p.tabs.map((t) => <TabsTrigger key={t.id} value={t.id} className={p.tabs.length >= 5 ? "shrink-0 px-2 text-xs" : "shrink-0"}>{t.label}</TabsTrigger>)}
+          <TabsList aria-label={p.tabsAriaLabel} className={TOOL_TABS_LIST_CLASS}>
+            {p.tabs.map((t) => <TabsTrigger key={t.id} value={t.id} className={p.tabs.length >= 5 ? "shrink-0 text-xs" : "shrink-0"}>{t.label}</TabsTrigger>)}
           </TabsList>
         </Tabs>
       ) : null}
@@ -196,7 +199,7 @@ export function ToolOutputPanel(p: OutputPanelProps) {
           <ScrollArea className="h-90 sm:h-112"><pre className={TOOL_PRE_CLASS} data-testid={p.previewTestId}><code>{p.content}</code></pre></ScrollArea>
         </div>
       </CardContent>
-      {!isEmbed && p.bridge ? <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/8 px-3.5 py-3 text-sm leading-snug">{p.bridge}</div> : null}
+      {!isEmbed && p.bridge ? <div className={TOOL_BRIDGE_CLASS}>{p.bridge}</div> : null}
       {!isEmbed && p.embed ? (
         <details className={`${TOOL_SURFACE_CLASS} overflow-hidden rounded-xl`}>
           <summary className={`${TOOL_SUMMARY_CLASS} px-3.5 py-2.5 text-sm font-medium`}>

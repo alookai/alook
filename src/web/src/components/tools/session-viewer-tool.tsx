@@ -15,7 +15,7 @@ import { SESSION_SAMPLES, buildSessionViewerEmbedCode, exportSession, filterSess
 import { DEFAULT_REDACTION_OPTIONS, tokenizeRedactedText, type RedactionOptions } from "@/lib/tools/session-redactor"
 import { MAX_SESSION_UPLOAD_BYTES } from "@/lib/tools/tool-browser-actions"
 import { pluralize } from "@/lib/tools/tool-shared"
-import { TOOL_CARD_CLASS, TOOL_CHIP_CLASS, TOOL_SUMMARY_CLASS, TOOL_SURFACE_CLASS, ToolOutputPanel, ToolTextInputCard, ToolWorkbenchSection } from "./tool-page-shell"
+import { TOOL_ACTION_BTN, TOOL_BRIDGE_CLASS, TOOL_BRIDGE_LINK_CLASS, TOOL_CARD_CLASS, TOOL_CHIP_CLASS, TOOL_SUMMARY_CLASS, TOOL_SURFACE_CLASS, ToolOutputPanel, ToolTextInputCard, ToolWorkbenchSection, useEmbedMode } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildSessionViewerEmbedCode()
 const MODES = [{ id: "inspect", label: "Inspect & Redact" }, { id: "export", label: "Export for Team" }] as const
@@ -65,6 +65,7 @@ function SessionTurnCard({ turn, index }: { turn: SessionTurn; index: number }) 
 }
 
 export function SessionViewerWorkbench() {
+  const isEmbed = useEmbedMode()
   const [mode, setMode] = useState<"inspect" | "export">("inspect")
   const [rawInput, setRawInput] = useState<string>(SESSION_SAMPLES[0].content)
   const [activeSampleId, setActiveSampleId] = useState<string | null>(SESSION_SAMPLES[0].id)
@@ -150,6 +151,20 @@ export function SessionViewerWorkbench() {
                 )}
               </ScrollArea>
             </CardContent>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3.5">
+              <span className="text-xs text-muted-foreground">Scrubbed locally for PRs &amp; handoffs.</span>
+              <Button type="button" size="sm" className={TOOL_ACTION_BTN} onClick={() => setMode("export")} data-testid="session-quick-export-btn">
+                Export PR / Handoff<ArrowRight className="size-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+            {!isEmbed ? (
+              <div className={TOOL_BRIDGE_CLASS} data-testid="session-inspect-bridge">
+                <span>Run Claude Code, Codex &amp; teammates in one live room.</span>
+                <Link href="/download" className={TOOL_BRIDGE_LINK_CLASS}>
+                  Connect your local agents free on Alook<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+                </Link>
+              </div>
+            ) : null}
           </Card>
         </div>
       ) : (
@@ -158,7 +173,7 @@ export function SessionViewerWorkbench() {
           extraBadge={<Badge variant="secondary" className="gap-1.5 font-mono text-xs" data-testid="export-redacted-badge"><Shield className="size-3.5 text-primary" aria-hidden="true" />Redacted · {pluralize(parsed.stats.redactionCounts.total, "item")} scrubbed</Badge>}
           pathLabel={activeExport.filename} pathTestId="export-filename" metaText={pluralize(activeExport.content.split("\n").length, "line")}
           previewTestId="session-export-preview" content={activeExport.content} filename={activeExport.filename} mimeType={activeExport.mime}
-          bridge={<><span>Tired of exporting static <code>.jsonl</code> files? Put your Claude Code, Codex &amp; teammates in one live Alook room with built-in local PII filters.</span><div className="flex flex-wrap items-center gap-3"><ZoneLink href="/blog/share-claude-code-session" zone="main" className="inline-flex items-center gap-1 font-semibold whitespace-nowrap underline underline-offset-4 hover:opacity-75">Read the session sharing guide<ArrowRight className="size-3.5" aria-hidden="true" /></ZoneLink><Link href="/download" className="inline-flex items-center gap-1 font-semibold whitespace-nowrap underline underline-offset-4 hover:opacity-75">Try Alook free<ArrowRight className="size-3.5" aria-hidden="true" /></Link></div></>}
+          bridge={<><span>Tired of exporting static <code>.jsonl</code> files? Put your Claude Code, Codex &amp; teammates in one live Alook room with built-in local PII filters.</span><div className="flex flex-wrap items-center gap-3"><ZoneLink href="/blog/share-claude-code-session" zone="main" className={TOOL_BRIDGE_LINK_CLASS}>Read the session sharing guide<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" /></ZoneLink><Link href="/download" className={TOOL_BRIDGE_LINK_CLASS}>Try Alook free<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" /></Link></div></>}
           embed={{ label: "Embed this free viewer (<iframe>)", snippet: EMBED_SNIPPET, testId: "session-viewer-embed-snippet" }}
         />
       )}

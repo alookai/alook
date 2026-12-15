@@ -16,7 +16,7 @@ import { useTransientState } from "@/hooks/use-transient-state"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { AUDIT_SAMPLES, auditAgentsMd } from "@/lib/tools/agents-md-auditor"
 import { AGENTS_MD_TOOL_URL, CODING_AGENTS, COLLABORATION_MODES, DEFAULT_GENERATOR_CONFIG, ENGINEERING_GUARDRAILS, OUTPUT_FORMATS, STARTER_PRESETS, TECH_STACKS, buildAgentsMdEmbedCode, decodeConfigFromHash, encodeConfigToHash, generateAgentsMd, getTechStackSpec, type CodingAgentId, type CollaborationMode, type GeneratedArtifactId, type GeneratorConfig, type GuardrailId, type OutputFormat, type TechStackId } from "@/lib/tools/agents-md-generator"
-import { TOOL_CARD_CLASS, TOOL_CHIP_CLASS, TOOL_SURFACE_CLASS, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolTextInputCard, ToolWorkbenchSection, useEmbedMode, useUrlConfigHash } from "./tool-page-shell"
+import { TOOL_BRIDGE_LINK_CLASS, TOOL_CARD_CLASS, TOOL_CHIP_CLASS, TOOL_SURFACE_CLASS, TOOL_TABS_LIST_CLASS, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolTextInputCard, ToolWorkbenchSection, useEmbedMode, useUrlConfigHash } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildAgentsMdEmbedCode()
 const MODES = [{ id: "generate", label: "Generate" }, { id: "audit", label: "Audit Existing" }] as const
@@ -105,7 +105,7 @@ export function AgentsMdGeneratorWorkbench() {
             <div className="flex flex-col gap-2">
               <span className="font-heading text-sm font-semibold" id="output-format-label">1. Output format</span>
               <Tabs value={config.format} onValueChange={(v) => { if (v === "agents-md" || v === "claude-md" || v === "multi-tool") updateConfig((p) => ({ ...p, format: v as OutputFormat })) }}>
-                <TabsList aria-labelledby="output-format-label" className="w-full">{OUTPUT_FORMATS.map((o) => <TabsTrigger key={o.id} value={o.id} className="flex-auto">{o.label}</TabsTrigger>)}</TabsList>
+                <TabsList aria-labelledby="output-format-label" className={`${TOOL_TABS_LIST_CLASS} w-full!`}>{OUTPUT_FORMATS.map((o) => <TabsTrigger key={o.id} value={o.id} className="flex-auto">{o.label}</TabsTrigger>)}</TabsList>
               </Tabs>
             </div>
 
@@ -171,7 +171,7 @@ export function AgentsMdGeneratorWorkbench() {
               pathLabel={activeFile.repoPath} pathTestId="active-output-path" metaText={`${activeFile.lineCount} lines · ~${activeFile.estimatedTokens} tokens`}
               previewTestId="agents-md-preview" content={activeFile.content} filename={activeFile.filename}
               extraAction={!isEmbed ? <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-8" onClick={() => void handleShareLink()}>{sharedCopied === "share" ? <><Check className="size-3.5" aria-hidden="true" />Link copied</> : <><Link2 className="size-3.5" aria-hidden="true" />Share link</>}</Button> : undefined}
-              bridge={<><span>Want Claude Code, Codex &amp; teammates in one live room?</span><Link href="/download" className="inline-flex items-center gap-1.5 font-semibold whitespace-nowrap underline underline-offset-4 hover:opacity-75">Connect your local agents free on Alook<ArrowRight className="size-3.5" aria-hidden="true" /></Link></>}
+              bridge={<><span>Want Claude Code, Codex &amp; teammates in one live room?</span><Link href="/download" className={TOOL_BRIDGE_LINK_CLASS}>Connect your local agents free on Alook<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" /></Link></>}
               embed={{ label: "Embed this free generator (<iframe>)", snippet: EMBED_SNIPPET, testId: "agents-md-embed-snippet" }}
             />
           </div>

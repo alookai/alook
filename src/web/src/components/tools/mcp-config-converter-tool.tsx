@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { MCP_CONFIG_EXAMPLES, MCP_OUTPUT_TABS, MCP_SERVER_PRESETS, auditMcpConfig, buildMcpConverterEmbedCode, parseMcpConfig, sanitizeMcpConfigSecrets, serializeMcpConfig, type McpOutputId } from "@/lib/tools/mcp-config-converter"
 import { pluralize } from "@/lib/tools/tool-shared"
-import { ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolTextInputCard, ToolWorkbenchSection } from "./tool-page-shell"
+import { TOOL_BRIDGE_LINK_CLASS, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolTextInputCard, ToolWorkbenchSection } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildMcpConverterEmbedCode()
 const MODES = [{ id: "convert", label: "Convert & Sync" }, { id: "audit", label: "Audit & Sanitize" }] as const
@@ -68,7 +68,7 @@ export function McpConfigWorkbench() {
               tabs={MCP_OUTPUT_TABS.map((t) => ({ id: t.id, label: t.label }))} activeTab={outputTab} onTabChange={(v) => setOutputTab(v as McpOutputId)} tabsAriaLabel="Target MCP client format"
               pathLabel={activeTabSpec.repoPath} pathTestId="mcp-output-path" metaText={pluralize(outputContent.split("\n").length, "line")}
               previewTestId="mcp-output-preview" content={outputContent} filename={activeTabSpec.filename} mimeType={activeTabSpec.mime} disabled={Boolean(parsed.error)}
-              bridge={<><span>Synced MCP across Claude Code &amp; Codex? Let both agents collaborate in the same team room on Alook.</span><Link href="/download" className="inline-flex items-center gap-1.5 font-semibold whitespace-nowrap underline underline-offset-4 hover:opacity-75">Connect your local agents free<ArrowRight className="size-3.5" aria-hidden="true" /></Link></>}
+              bridge={<><span>Synced MCP across Claude Code &amp; Codex? Let both agents collaborate in the same team room on Alook.</span><Link href="/download" className={TOOL_BRIDGE_LINK_CLASS}>Connect your local agents free<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" /></Link></>}
               embed={{ label: "Embed this free converter (<iframe>)", snippet: EMBED_SNIPPET, testId: "mcp-converter-embed-snippet" }}
             />
           ) : (
