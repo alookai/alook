@@ -33,6 +33,7 @@ import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import { buildPlainTextComposerDoc, clearComposerDraft, writeComposerDraft } from "@/lib/community/messages/composer-draft"
 import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
 import { toastApiError } from "@/lib/api/client"
+import { enqueueWorkThreadPromptRestore } from "@/stores/community/work-prompt-restore"
 import { startOptimisticWorkLiveTurn } from "@/stores/community/work-stream"
 import {
   clearUploadedWorkAttachmentCache,
@@ -42,7 +43,6 @@ import {
   uploadWorkAttachments,
 } from "./use-work-thread-send"
 import {
-  enqueueWorkThreadPromptRestore,
   extractAvailableWorkRuntimeIds,
   getWorkDraftRevision,
   patchWorkDraft,

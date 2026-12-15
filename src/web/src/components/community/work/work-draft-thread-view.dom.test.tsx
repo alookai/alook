@@ -3,14 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import type { ComposerHandle } from "@/components/community/messages/composer/composer"
 import {
+  subscribeWorkThreadPromptRestore,
+  type WorkThreadPromptRestorePayload,
+} from "@/stores/community/work-prompt-restore"
+import {
   extractAvailableWorkRuntimeIds,
   getWorkDraftRevision,
   openWorkDraft,
   patchWorkDraft,
   rememberWorkRuntimeDefaults,
   resetWorkDraft,
-  subscribeWorkThreadPromptRestore,
-  type WorkThreadPromptRestorePayload,
 } from "./work-draft-store"
 import { WorkDraftThreadView } from "./work-draft-thread-view"
 

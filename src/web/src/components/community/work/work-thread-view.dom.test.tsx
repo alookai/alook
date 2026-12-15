@@ -20,7 +20,7 @@ import {
   workStreamStore,
 } from "@/stores/community/work-stream"
 import { MessageListSelectModeContext, useMessageBlockActions } from "@/components/community/messages/markdown/message-block-action-bar"
-import { enqueueWorkThreadPromptRestore } from "./work-draft-store"
+import { enqueueWorkThreadPromptRestore } from "@/stores/community/work-prompt-restore"
 import { WorkThreadView } from "./work-thread-view"
 import { useWorkTurnRetry } from "./work-turn-retry-context"
 

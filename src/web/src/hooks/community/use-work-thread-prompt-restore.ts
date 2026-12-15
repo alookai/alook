@@ -1,12 +1,17 @@
 "use client"
 
 import { useEffect, type RefObject } from "react"
-import type { ComposerHandle } from "@/components/community/messages/composer/composer"
-import { subscribeWorkThreadPromptRestore } from "@/components/community/work/work-draft-store"
+import type { SendAttachment } from "@/lib/community/models/message"
+import { subscribeWorkThreadPromptRestore } from "@/stores/community/work-prompt-restore"
+
+type PromptRestoreHandle = {
+  isEmpty: () => boolean
+  restoreDraft: (text: string, attachments?: SendAttachment[]) => void
+}
 
 export function useWorkThreadPromptRestore(
   channelId: string,
-  composerRef: RefObject<ComposerHandle | null>,
+  composerRef: RefObject<PromptRestoreHandle | null>,
 ): void {
   useEffect(() => {
     return subscribeWorkThreadPromptRestore(channelId, (payload) => {

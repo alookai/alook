@@ -1,6 +1,6 @@
 import { Store, useSelector } from "@tanstack/react-store"
-import type { SendAttachment } from "@/components/community/messages/composer/composer"
 import { registerWorkLifecycleHooks } from "@/lib/community/work/work-lifecycle-hooks"
+import { clearWorkThreadPromptRestores } from "@/stores/community/work-prompt-restore"
 
 export const WORK_DRAFT_CHANNEL_ID = "new"
 
@@ -62,7 +62,7 @@ function invalidateDraftOptionsMemoryCache(): void {
 
 function resetDraftStateForAccountSwitch(): void {
   invalidateDraftOptionsMemoryCache()
-  pendingPromptRestores.clear()
+  clearWorkThreadPromptRestores()
   workDraftStore.setState((prev) => ({
     ...INITIAL_WORK_DRAFT,
     revision: prev.revision + 1,
@@ -403,46 +403,4 @@ export function useWorkDraft(): WorkDraftTarget {
 
 export function useWorkDraftProjectId(): string | null {
   return useSelector(workDraftStore, (state) => state.projectId)
-}
-
-export type WorkThreadPromptRestorePayload = {
-  text: string
-  attachments?: SendAttachment[]
-}
-
-const pendingPromptRestores = new Map<string, WorkThreadPromptRestorePayload>()
-const promptRestoreListeners = new Map<string, Set<(payload: WorkThreadPromptRestorePayload) => boolean>>()
-
-export function enqueueWorkThreadPromptRestore(
-  channelId: string,
-  payload: WorkThreadPromptRestorePayload,
-): boolean {
-  const listeners = promptRestoreListeners.get(channelId)
-  if (listeners) {
-    for (const listener of listeners) {
-      if (listener(payload)) return true
-    }
-  }
-  pendingPromptRestores.set(channelId, payload)
-  return false
-}
-
-export function subscribeWorkThreadPromptRestore(
-  channelId: string,
-  listener: (payload: WorkThreadPromptRestorePayload) => boolean,
-): () => void {
-  let set = promptRestoreListeners.get(channelId)
-  if (!set) {
-    set = new Set()
-    promptRestoreListeners.set(channelId, set)
-  }
-  set.add(listener)
-  const queued = pendingPromptRestores.get(channelId)
-  if (queued && listener(queued)) {
-    pendingPromptRestores.delete(channelId)
-  }
-  return () => {
-    set.delete(listener)
-    if (set.size === 0) promptRestoreListeners.delete(channelId)
-  }
 }
