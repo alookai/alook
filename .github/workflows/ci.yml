@@ -1885,7 +1885,8 @@ jobs:
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ github.workspace }}/playwright-report
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/merged-report.json
-        run: "$HOME/.cache/alook-pw-merge/node_modules/.bin/playwright" merge-reports --reporter html,json "${{ github.workspace }}/verified-blob-reports"
+        run: |
+          "$HOME/.cache/alook-pw-merge/node_modules/.bin/playwright" merge-reports --reporter html,json "${{ github.workspace }}/verified-blob-reports"
       - name: Verify merged Playwright report completeness
         if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.run_ui_e2e == 'true' && (needs.e2e-ui.result == 'success' || needs.e2e-ui.result == 'failure') }}
         env:
