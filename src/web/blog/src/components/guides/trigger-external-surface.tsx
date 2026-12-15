@@ -164,7 +164,7 @@ export function TriggerExternalSurface({
               </div>
             ) : null}
             {ext.logLines && ext.logLines.length > 0 ? (
-              <div className="overflow-x-auto thin-scrollbar rounded-md bg-[#0d1117] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[#e6edf3] dark:border dark:border-[#30363d]">
+              <div className="overflow-x-auto thin-scrollbar rounded-md border border-transparent bg-[#0d1117] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[#e6edf3] dark:border-[#30363d]">
                 {ext.logLines.map((line, i) => (
                   <div key={i} className={cn("whitespace-nowrap", i === 0 ? "text-[#ff7b72]" : "text-[#c9d1d9]")}>
                     {line}
@@ -428,7 +428,7 @@ export function TriggerExternalSurface({
             <div className="text-[13px] font-semibold leading-snug text-pretty">{ext.title}</div>
             <div className="text-xs leading-relaxed text-[#666] dark:text-[#a1a1a1] text-pretty">{ext.detail}</div>
             {ext.logLines && ext.logLines.length > 0 ? (
-              <div className="overflow-x-auto thin-scrollbar rounded-md bg-[#0a0a0a] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[#ededed] dark:border dark:border-[#262626]">
+              <div className="overflow-x-auto thin-scrollbar rounded-md border border-transparent bg-[#0a0a0a] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[#ededed] dark:border-[#262626]">
                 {ext.logLines.map((line, i) => (
                   <div key={i} className={cn("whitespace-nowrap", i === 0 ? "text-[#ff6166]" : "text-[#a1a1a1]")}>
                     {line}

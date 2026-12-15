@@ -59,6 +59,15 @@
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
+  --color-control-outline: var(--control-outline-bg);
+  --color-control-outline-hover: var(--control-outline-hover);
+  --color-control-outline-border: var(--control-outline-border);
+  --color-control-ghost-hover: var(--control-ghost-hover);
+  --color-control-field: var(--control-field-bg);
+  --color-control-field-hover: var(--control-field-hover);
+  --color-control-field-disabled: var(--control-field-disabled-bg);
+  --color-control-destructive: var(--control-destructive-bg);
+  --color-control-destructive-hover: var(--control-destructive-hover);
   --color-status-online: var(--status-online);
   --color-status-offline: var(--status-offline);
   --color-destructive: var(--destructive);
@@ -171,6 +180,15 @@
   --approval-pass: oklch(0.45 0.12 155);
   --border: oklch(0.86 0.01 80);
   --input: oklch(0.86 0.01 80);
+  --control-outline-bg: var(--background);
+  --control-outline-hover: var(--muted);
+  --control-outline-border: var(--border);
+  --control-ghost-hover: var(--muted);
+  --control-field-bg: transparent;
+  --control-field-hover: transparent;
+  --control-field-disabled-bg: color-mix(in oklab, var(--input) 50%, transparent);
+  --control-destructive-bg: color-mix(in oklab, var(--destructive) 10%, transparent);
+  --control-destructive-hover: color-mix(in oklab, var(--destructive) 20%, transparent);
   --ring: oklch(0.55 0.03 230);
   --chart-1: oklch(0.85 0.01 80);
   --chart-2: oklch(0.55 0.01 60);
@@ -251,6 +269,15 @@
   --approval-pass: oklch(0.8 0.14 155);
   --border: oklch(1 0.005 80 / 10%);
   --input: oklch(1 0.005 80 / 15%);
+  --control-outline-bg: color-mix(in oklab, var(--input) 30%, transparent);
+  --control-outline-hover: color-mix(in oklab, var(--input) 50%, transparent);
+  --control-outline-border: var(--input);
+  --control-ghost-hover: var(--muted);
+  --control-field-bg: color-mix(in oklab, var(--input) 30%, transparent);
+  --control-field-hover: color-mix(in oklab, var(--input) 50%, transparent);
+  --control-field-disabled-bg: color-mix(in oklab, var(--input) 80%, transparent);
+  --control-destructive-bg: color-mix(in oklab, var(--destructive) 20%, transparent);
+  --control-destructive-hover: color-mix(in oklab, var(--destructive) 30%, transparent);
   --ring: oklch(0.55 0.01 60);
   --chart-1: oklch(0.85 0.01 80);
   --chart-2: oklch(0.55 0.01 60);
@@ -1472,10 +1499,6 @@
   p {
     line-height: 1.6;
   }
-}
-
-.dark .markdown {
-  line-height: 1.75;
 }
 
 /* Markdown content styles */

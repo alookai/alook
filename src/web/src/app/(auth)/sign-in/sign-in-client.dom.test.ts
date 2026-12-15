@@ -376,10 +376,11 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(button).toHaveClass(
         "h-11",
         "justify-center",
-        "border-border",
-        "bg-background",
+        "border-control-outline-border",
+        "bg-control-outline",
         "w-full",
       )
+      expect(button.className).not.toMatch(/\bdark:(?:border|bg|hover):/)
       expect(button.querySelector("svg")).toBeNull()
     },
   )

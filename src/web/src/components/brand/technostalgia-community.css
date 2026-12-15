@@ -280,7 +280,6 @@ body[data-tn-page-mode="dark"] {
 [data-tn-mode="dark"] .alook-tn [data-slot="checkbox"][data-message-selection-checkbox] {
   border-color: rgba(255, 255, 255, 0.38) !important;
   background: rgba(255, 255, 255, 0.08) !important;
-  box-shadow: none;
 }
 
 .alook-tn [data-slot="checkbox"][data-message-selection-checkbox][data-checked] {
@@ -2238,6 +2237,8 @@ body[data-tn-page-mode="dark"] {
 
 /* Composer send button layered fill */
 .alook-tn button[class~="community-composer-send"][data-variant][data-slot="button"],
+.alook-tn[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant][data-slot="button"],
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant][data-slot="button"],
 .alook-tn[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled]),
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled]),
 .alook-tn button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled]) {

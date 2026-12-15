@@ -55,6 +55,10 @@
   --destructive: var(--tn-rose);
   --border: oklch(0.86 0.012 80);
   --input: oklch(0.86 0.012 80);
+  --control-outline-bg: var(--tn-paper-raised);
+  --control-outline-hover: var(--muted);
+  --control-outline-border: var(--tn-line);
+  --control-ghost-hover: var(--tn-blue-tint);
   --ring: var(--tn-blue);
   --link: var(--tn-blue-side);
   --status-online: #16a34a;
@@ -157,6 +161,10 @@
   --destructive: var(--tn-rose);
   --border: var(--tn-line);
   --input: var(--tn-line);
+  --control-outline-bg: var(--card);
+  --control-outline-hover: var(--popover);
+  --control-outline-border: rgb(255 255 255 / 18%);
+  --control-ghost-hover: var(--tn-blue-tint);
   --ring: var(--tn-blue-top);
   --link: var(--tn-blue-top);
   --sidebar: var(--tn-paper-raised);
@@ -196,7 +204,7 @@
   isolation: isolate;
 }
 
-.alook-tn :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]) {
+.alook-tn :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"]) {
   border-width: 0;
   border-radius: 999px;
   background: var(--tn-spec), linear-gradient(#e6dccb, var(--tn-plastic) 62%, #c3b190);
@@ -212,7 +220,7 @@
     filter 140ms ease-out;
 }
 
-.alook-tn :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"])::before {
+.alook-tn :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"])::before {
   position: absolute;
   z-index: -1;
   top: 2px;
@@ -225,11 +233,11 @@
   pointer-events: none;
 }
 
-.alook-tn :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]):active::before {
+.alook-tn :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"]):active::before {
   opacity: 0.55;
 }
 
-.alook-tn :is(button, a)[data-variant][data-size^="icon"]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"])::before {
+.alook-tn :is(button, a)[data-variant][data-size^="icon"]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"])::before {
   right: 5px;
   left: 5px;
 }
@@ -238,7 +246,7 @@
   filter: brightness(1.04);
 }
 
-.alook-tn :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
+.alook-tn :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
   transform: translateY(var(--tn-key-depth));
   box-shadow:
     inset 0 2px 0 rgb(255 255 255 / 35%),
@@ -264,26 +272,23 @@
 }
 
 .alook-tn :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]) {
-  border-width: 1px;
-  border-color: var(--tn-line);
-  background: var(--tn-paper-raised);
-  color: var(--tn-ink);
-  box-shadow: none;
+  border-radius: 999px;
   font-weight: 500;
+  text-shadow: none;
+  transition:
+    transform 90ms ease-out,
+    box-shadow 90ms ease-out,
+    background-color 140ms ease-out,
+    border-color 140ms ease-out,
+    color 140ms ease-out;
 }
 
 .alook-tn :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]):hover {
-  background: var(--muted);
   filter: none;
-}
-
-.alook-tn :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"])::before {
-  display: none;
 }
 
 .alook-tn :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
   transform: scale(0.98);
-  box-shadow: none;
 }
 
 .alook-tn :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]) {
@@ -298,7 +303,6 @@
 }
 
 .alook-tn :is(button, a)[data-variant][data-variant="ghost"]:hover {
-  background: var(--tn-blue-tint);
   filter: none;
 }
 
@@ -325,10 +329,9 @@
 }
 
 /* Dark keys: neon scatter with no visible border. */
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]),
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]) {
+.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"]),
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"]) {
   --neon: 140 160 200;
-  border-width: 0 !important;
   border-color: rgb(var(--neon) / 50%);
   background:
     radial-gradient(120% 140% at 50% 120%, rgb(var(--neon) / 30%), transparent 60%),
@@ -354,22 +357,6 @@
   color: #f2f5ff;
 }
 
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]),
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]) {
-  border-width: 1px;
-  border-color: rgb(255 255 255 / 18%);
-  background: var(--card);
-  color: var(--tn-text);
-  box-shadow: none;
-  text-shadow: none;
-}
-
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]):hover,
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]):hover {
-  background: var(--popover);
-  filter: none;
-}
-
 .alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]),
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]) {
   border-color: #d29a8b;
@@ -377,13 +364,13 @@
   color: #ffd9d2;
 }
 
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"])::before,
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"])::before {
+.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"])::before,
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"])::before {
   background: linear-gradient(var(--tn-key-reflection, rgb(255 255 255 / 16%)), transparent);
 }
 
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active,
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
+.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active,
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
   box-shadow: inset 0 2px 5px rgb(0 0 0 / 65%), inset 0 1px 0 rgb(var(--neon) / 20%) !important;
   text-shadow: none !important;
 }
@@ -410,10 +397,10 @@
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant]:is(:disabled, [aria-disabled="true"], [data-disabled]),
 .alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="default"]:is(:disabled, [aria-disabled="true"], [data-disabled]),
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="default"]:is(:disabled, [aria-disabled="true"], [data-disabled]) {
-  border-color: rgb(255 255 255 / 6%) !important;
+  border-color: transparent !important;
   background: #18181b !important;
   color: #7c8090 !important;
-  box-shadow: none !important;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 40%), inset 0 0 0 1px rgb(255 255 255 / 6%) !important;
   text-shadow: none !important;
 }
 
@@ -421,6 +408,7 @@
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant]:is([data-variant="ghost"], [data-variant="link"]):is(:disabled, [aria-disabled="true"], [data-disabled]) {
   background: transparent !important;
   border-color: transparent !important;
+  box-shadow: none !important;
 }
 
 /* Baseline clickable press response */

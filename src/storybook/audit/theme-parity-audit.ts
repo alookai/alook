@@ -1,0 +1,683 @@
+export type ThemeParityViolationKind =
+  | "border-width"
+  | "border-radius"
+  | "padding"
+  | "typography"
+  | "box-shadow-presence"
+  | "opacity"
+  | "layout-size"
+  | "semantic-border-collapse"
+  | "semantic-bg-collapse"
+
+export type ThemeParityViolation = {
+  kind: ThemeParityViolationKind
+  property: string
+  selector: string
+  lightValue: string
+  darkValue: string
+  detail: string
+}
+
+export type OklchColor = {
+  l: number
+  c: number
+  h: number
+  alpha: number
+}
+
+export type ElementThemeSnapshot = {
+  selector: string
+  visible: boolean
+  isSvgGroup: boolean
+  hasRunningAnimation: boolean
+  isScrollbarPart: boolean
+  allowDarkNeonGlow: boolean
+  borderWidths: readonly [number, number, number, number]
+  borderRadii: readonly [number, number, number, number]
+  paddings: readonly [number, number, number, number]
+  fontSize: number
+  fontWeight: string
+  lineHeight: string
+  hasBoxShadow: boolean
+  boxShadow: string
+  opacity: number
+  width: number
+  height: number
+  borderColors: readonly [string, string, string, string]
+  backgroundColor: string
+}
+
+export type ThemeParitySnapshot = {
+  elements: Map<Element, ElementThemeSnapshot>
+  neutralBorderTokens: OklchColor[]
+  neutralBgTokens: OklchColor[]
+}
+
+const PORTAL_SELECTORS = [
+  "[data-base-ui-portal]",
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[role="tooltip"]',
+  '[data-slot="popover-content"]',
+  '[data-slot="dialog-content"]',
+  '[data-slot="sheet-content"]',
+  '[data-slot="drawer-content"]',
+  '[data-slot="dropdown-menu-content"]',
+  '[data-slot="select-content"]',
+].join(", ")
+
+const SKIPPED_HTML_TAGS = new Set(["SCRIPT", "STYLE", "LINK", "META", "NOSCRIPT", "HEAD", "TITLE", "BR", "WBR"])
+const SKIPPED_SVG_TAGS = new Set([
+  "PATH",
+  "CIRCLE",
+  "ELLIPSE",
+  "RECT",
+  "LINE",
+  "POLYLINE",
+  "POLYGON",
+  "DEFS",
+  "LINEARGRADIENT",
+  "RADIALGRADIENT",
+  "STOP",
+  "CLIPPATH",
+  "MASK",
+  "FILTER",
+  "FETURBULENCE",
+  "FECOLORMATRIX",
+  "USE",
+  "SYMBOL",
+  "TITLE",
+  "DESC",
+])
+
+const BORDER_WIDTH_TOLERANCE_PX = 0.1
+const BORDER_RADIUS_TOLERANCE_PX = 0.5
+const PADDING_TOLERANCE_PX = 0.5
+const FONT_METRIC_TOLERANCE_PX = 0.2
+const OPACITY_TOLERANCE = 0.02
+const LAYOUT_SIZE_TOLERANCE_PX = 1.0
+
+const CHROMATIC_MIN_ALPHA = 0.15
+const CHROMATIC_MIN_CHROMA = 0.045
+const NEUTRAL_MAX_ALPHA = 0.05
+const NEUTRAL_MAX_CHROMA = 0.028
+
+const PARITY_TRANSITION_FREEZE_ATTR = "data-alook-theme-parity-freeze"
+
+export function installThemeParityTransitionFreeze(): () => void {
+  const style = document.createElement("style")
+  style.setAttribute(PARITY_TRANSITION_FREEZE_ATTR, "true")
+  style.textContent = "*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }"
+  document.head.appendChild(style)
+  return () => {
+    style.remove()
+  }
+}
+
+function srgbChannelToLinear(c: number): number {
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+}
+
+function srgbToOklch(r: number, g: number, b: number, alpha: number): OklchColor {
+  const lr = srgbChannelToLinear(Math.max(0, Math.min(1, r)))
+  const lg = srgbChannelToLinear(Math.max(0, Math.min(1, g)))
+  const lb = srgbChannelToLinear(Math.max(0, Math.min(1, b)))
+
+  const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb)
+  const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb)
+  const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb)
+
+  const okL = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+  const okA = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+  const okB = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+  const okC = Math.hypot(okA, okB)
+  const okH = ((Math.atan2(okB, okA) * 180) / Math.PI + 360) % 360
+
+  return { l: okL, c: okC, h: okH, alpha }
+}
+
+function parseAlphaToken(raw: string | undefined): number {
+  if (!raw) return 1
+  const trimmed = raw.trim()
+  if (trimmed === "none") return 0
+  if (trimmed.endsWith("%")) {
+    const parsed = Number.parseFloat(trimmed.slice(0, -1))
+    return Number.isFinite(parsed) ? Math.max(0, Math.min(1, parsed / 100)) : 1
+  }
+  const parsed = Number.parseFloat(trimmed)
+  return Number.isFinite(parsed) ? Math.max(0, Math.min(1, parsed)) : 1
+}
+
+function parseUnitNumber(raw: string, percentScale = 1): number {
+  const trimmed = raw.trim()
+  if (trimmed === "none") return 0
+  if (trimmed.endsWith("%")) {
+    const parsed = Number.parseFloat(trimmed.slice(0, -1))
+    return Number.isFinite(parsed) ? (parsed / 100) * percentScale : 0
+  }
+  const parsed = Number.parseFloat(trimmed)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function parseAngleDegrees(raw: string): number {
+  const trimmed = raw.trim()
+  if (trimmed === "none") return 0
+  if (trimmed.endsWith("deg")) return Number.parseFloat(trimmed.slice(0, -3)) || 0
+  if (trimmed.endsWith("rad")) return ((Number.parseFloat(trimmed.slice(0, -3)) || 0) * 180) / Math.PI
+  if (trimmed.endsWith("turn")) return (Number.parseFloat(trimmed.slice(0, -4)) || 0) * 360
+  if (trimmed.endsWith("grad")) return (Number.parseFloat(trimmed.slice(0, -4)) || 0) * 0.9
+  return Number.parseFloat(trimmed) || 0
+}
+
+export function parseCssColorToOklch(raw: string): OklchColor | null {
+  const value = raw.trim().toLowerCase()
+  if (!value || value === "transparent") {
+    return { l: 0, c: 0, h: 0, alpha: 0 }
+  }
+
+  const rgbMatch = /^rgba?\(\s*([^)]+)\s*\)$/.exec(value)
+  if (rgbMatch) {
+    const body = rgbMatch[1]!.trim()
+    const [channelsPart, alphaPart] = body.split("/")
+    const parts = channelsPart!.trim().split(/[\s,]+/).filter(Boolean)
+    if (parts.length < 3) return null
+    const r = parts[0]!.endsWith("%") ? parseUnitNumber(parts[0]!, 1) : parseUnitNumber(parts[0]!) / 255
+    const g = parts[1]!.endsWith("%") ? parseUnitNumber(parts[1]!, 1) : parseUnitNumber(parts[1]!) / 255
+    const b = parts[2]!.endsWith("%") ? parseUnitNumber(parts[2]!, 1) : parseUnitNumber(parts[2]!) / 255
+    const alpha = alphaPart !== undefined ? parseAlphaToken(alphaPart) : parseAlphaToken(parts[3])
+    return srgbToOklch(r, g, b, alpha)
+  }
+
+  const srgbMatch = /^color\(\s*srgb\s+([^)]+)\s*\)$/.exec(value)
+  if (srgbMatch) {
+    const [channelsPart, alphaPart] = srgbMatch[1]!.split("/")
+    const parts = channelsPart!.trim().split(/\s+/).filter(Boolean)
+    if (parts.length < 3) return null
+    return srgbToOklch(
+      parseUnitNumber(parts[0]!, 1),
+      parseUnitNumber(parts[1]!, 1),
+      parseUnitNumber(parts[2]!, 1),
+      parseAlphaToken(alphaPart),
+    )
+  }
+
+  const oklchMatch = /^oklch\(\s*([^)]+)\s*\)$/.exec(value)
+  if (oklchMatch) {
+    const [channelsPart, alphaPart] = oklchMatch[1]!.split("/")
+    const parts = channelsPart!.trim().split(/\s+/).filter(Boolean)
+    if (parts.length < 3) return null
+    const l = parseUnitNumber(parts[0]!, 1)
+    const c = parseUnitNumber(parts[1]!, 0.4)
+    const h = ((parseAngleDegrees(parts[2]!) % 360) + 360) % 360
+    return { l, c, h, alpha: parseAlphaToken(alphaPart) }
+  }
+
+  const oklabMatch = /^oklab\(\s*([^)]+)\s*\)$/.exec(value)
+  if (oklabMatch) {
+    const [channelsPart, alphaPart] = oklabMatch[1]!.split("/")
+    const parts = channelsPart!.trim().split(/\s+/).filter(Boolean)
+    if (parts.length < 3) return null
+    const l = parseUnitNumber(parts[0]!, 1)
+    const a = parseUnitNumber(parts[1]!, 0.4)
+    const b = parseUnitNumber(parts[2]!, 0.4)
+    const c = Math.hypot(a, b)
+    const h = ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360
+    return { l, c, h, alpha: parseAlphaToken(alphaPart) }
+  }
+
+  return null
+}
+
+function isChromaticOklch(color: OklchColor | null): boolean {
+  return color !== null && color.alpha >= CHROMATIC_MIN_ALPHA && color.c >= CHROMATIC_MIN_CHROMA
+}
+
+function isNeutralOklch(color: OklchColor | null, neutralTokens: readonly OklchColor[]): boolean {
+  if (!color) return false
+  if (color.alpha < NEUTRAL_MAX_ALPHA || color.c < NEUTRAL_MAX_CHROMA) return true
+  for (const token of neutralTokens) {
+    if (
+      Math.abs(color.l - token.l) <= 0.04 &&
+      Math.abs(color.c - token.c) <= 0.015 &&
+      Math.abs(color.alpha - token.alpha) <= 0.05
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+function resolveSurfaceTokens(surface: HTMLElement, tokenNames: readonly string[]): OklchColor[] {
+  const probe = document.createElement("span")
+  probe.setAttribute("data-alook-parity-probe", "true")
+  probe.style.cssText = "display:none!important;pointer-events:none!important;"
+  surface.appendChild(probe)
+  const resolved: OklchColor[] = []
+  try {
+    for (const token of tokenNames) {
+      probe.style.color = `var(${token})`
+      const computed = window.getComputedStyle(probe).color
+      const parsed = parseCssColorToOklch(computed)
+      if (parsed) resolved.push(parsed)
+    }
+  } finally {
+    probe.remove()
+  }
+  return resolved
+}
+
+function describeElement(el: Element): string {
+  const tag = el.tagName.toLowerCase()
+  const testId = el.getAttribute("data-testid")
+  if (testId) return `${tag}[data-testid="${testId}"]`
+  const slot = el.getAttribute("data-slot")
+  const variant = el.getAttribute("data-variant")
+  if (slot && variant) return `${tag}[data-slot="${slot}"][data-variant="${variant}"]`
+  if (slot) return `${tag}[data-slot="${slot}"]`
+  if (variant) return `${tag}[data-variant="${variant}"]`
+  const role = el.getAttribute("role")
+  if (role) return `${tag}[role="${role}"]`
+  const cls = typeof el.className === "string"
+    ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join(".")
+    : ""
+  return cls ? `${tag}.${cls}` : tag
+}
+
+function hasEffectiveBoxShadow(raw: string): boolean {
+  const trimmed = raw.trim().toLowerCase()
+  if (!trimmed || trimmed === "none") return false
+  const stripped = trimmed.replace(/\s+/g, " ")
+  if (stripped === "rgba(0, 0, 0, 0) 0px 0px 0px 0px" || stripped === "rgb(0, 0, 0) 0px 0px 0px 0px") {
+    return false
+  }
+  return true
+}
+
+function hasElementRunningAnimation(el: Element): boolean {
+  if (typeof el.getAnimations !== "function") return false
+  const own = el.getAnimations()
+  if (own.some((anim) => anim.playState === "running")) return true
+  if (el.closest("number-flow-react")) return true
+  return false
+}
+
+function isAllowedDarkNeonGlow(el: Element): boolean {
+  // INT-4: Technostalgia active reaction chip intentionally adds a dark neon glow
+  // (technostalgia-community.css:1025-1029).
+  const testId = el.getAttribute("data-testid")
+  if (testId && testId.startsWith("community-reaction-chip-") && el.getAttribute("aria-pressed") === "true") {
+    return Boolean(el.closest(".alook-tn"))
+  }
+  return false
+}
+
+function isLiveTimeDrivenElement(el: Element): boolean {
+  // INT-6: Continuous ticking or async demo surfaces whose dimensions/opacity
+  // evolve over wall-clock time independently of Light/Dark theme state.
+  if (el.closest("number-flow-react")) return true
+  if (el.classList.contains("ot-pct") || el.closest(".ot-pct")) return true
+  if (el.closest("[data-share-card-width]")) return true
+  if (el.closest('[data-testid="landing-hero-papers"], [data-testid="landing-closing-avatars"]')) return true
+  return false
+}
+
+function collectCandidateElements(root: HTMLElement): Set<Element> {
+  const collected = new Set<Element>()
+  const addSubtree = (container: Element) => {
+    const isSvg = container instanceof SVGElement
+    if (!isSvg && !SKIPPED_HTML_TAGS.has(container.tagName)) {
+      collected.add(container)
+    }
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_ELEMENT)
+    let current = walker.nextNode()
+    while (current) {
+      const el = current as Element
+      if (el.hasAttribute("data-alook-parity-probe") || el.hasAttribute(PARITY_TRANSITION_FREEZE_ATTR)) {
+        current = walker.nextNode()
+        continue
+      }
+      if (el instanceof SVGElement) {
+        if (el.tagName.toUpperCase() === "G" || el.tagName.toUpperCase() === "SVG") {
+          collected.add(el)
+        } else if (!SKIPPED_SVG_TAGS.has(el.tagName.toUpperCase())) {
+          collected.add(el)
+        }
+      } else if (!SKIPPED_HTML_TAGS.has(el.tagName)) {
+        collected.add(el)
+      }
+      current = walker.nextNode()
+    }
+  }
+
+  addSubtree(root)
+  for (const portal of document.body.querySelectorAll(PORTAL_SELECTORS)) {
+    if (!root.contains(portal)) {
+      addSubtree(portal)
+    }
+  }
+  return collected
+}
+
+function isElementVisibleForParity(el: Element, style: CSSStyleDeclaration): boolean {
+  if (!el.isConnected) return false
+  if (style.display === "none" || style.visibility === "hidden") return false
+  if (el instanceof SVGElement && el.tagName.toUpperCase() === "G") {
+    const rect = el.getBoundingClientRect()
+    return rect.width > 0.5 || rect.height > 0.5
+  }
+  if (Number.parseFloat(style.opacity) === 0) return false
+  const rect = el.getBoundingClientRect()
+  return rect.width > 0.5 && rect.height > 0.5
+}
+
+export function captureThemeParitySnapshot(
+  root: HTMLElement,
+  surface: HTMLElement = root.querySelector<HTMLElement>("[data-storybook-product-surface]") ?? document.documentElement,
+): ThemeParitySnapshot {
+  const candidates = collectCandidateElements(root)
+  const elements = new Map<Element, ElementThemeSnapshot>()
+
+  for (const el of candidates) {
+    const style = window.getComputedStyle(el)
+    const visible = isElementVisibleForParity(el, style)
+    const rect = visible ? el.getBoundingClientRect() : { width: 0, height: 0 }
+    const isSvgGroup = el instanceof SVGElement && el.tagName.toUpperCase() === "G"
+    const slot = el.getAttribute("data-slot")
+    const isScrollbarPart =
+      slot === "scroll-area-scrollbar" ||
+      slot === "scroll-area-thumb" ||
+      Boolean(el.closest('[data-slot="scroll-area-scrollbar"]'))
+
+    elements.set(el, {
+      selector: describeElement(el),
+      visible,
+      isSvgGroup,
+      hasRunningAnimation: hasElementRunningAnimation(el) || isLiveTimeDrivenElement(el),
+      isScrollbarPart,
+      allowDarkNeonGlow: isAllowedDarkNeonGlow(el),
+      borderWidths: [
+        Number.parseFloat(style.borderTopWidth) || 0,
+        Number.parseFloat(style.borderRightWidth) || 0,
+        Number.parseFloat(style.borderBottomWidth) || 0,
+        Number.parseFloat(style.borderLeftWidth) || 0,
+      ],
+      borderRadii: [
+        Number.parseFloat(style.borderTopLeftRadius) || 0,
+        Number.parseFloat(style.borderTopRightRadius) || 0,
+        Number.parseFloat(style.borderBottomRightRadius) || 0,
+        Number.parseFloat(style.borderBottomLeftRadius) || 0,
+      ],
+      paddings: [
+        Number.parseFloat(style.paddingTop) || 0,
+        Number.parseFloat(style.paddingRight) || 0,
+        Number.parseFloat(style.paddingBottom) || 0,
+        Number.parseFloat(style.paddingLeft) || 0,
+      ],
+      fontSize: Number.parseFloat(style.fontSize) || 0,
+      fontWeight: style.fontWeight,
+      lineHeight: style.lineHeight,
+      hasBoxShadow: hasEffectiveBoxShadow(style.boxShadow),
+      boxShadow: style.boxShadow,
+      opacity: Number.parseFloat(style.opacity) || 0,
+      width: rect.width,
+      height: rect.height,
+      borderColors: [
+        style.borderTopColor,
+        style.borderRightColor,
+        style.borderBottomColor,
+        style.borderLeftColor,
+      ],
+      backgroundColor: style.backgroundColor,
+    })
+  }
+
+  return {
+    elements,
+    neutralBorderTokens: resolveSurfaceTokens(surface, ["--border", "--input", "--muted", "--secondary"]),
+    neutralBgTokens: resolveSurfaceTokens(surface, [
+      "--muted",
+      "--input",
+      "--secondary",
+      "--background",
+      "--card",
+      "--popover",
+    ]),
+  }
+}
+
+const SIDE_NAMES = ["top", "right", "bottom", "left"] as const
+const CORNER_NAMES = ["top-left", "top-right", "bottom-right", "bottom-left"] as const
+
+export function compareThemeParitySnapshots(
+  light: ThemeParitySnapshot,
+  dark: ThemeParitySnapshot,
+  lightAfterRestore?: ThemeParitySnapshot,
+): ThemeParityViolation[] {
+  const violations: ThemeParityViolation[] = []
+
+  const isReversibleMetric = (
+    lightBefore: number,
+    darkValue: number,
+    lightAfter: number | undefined,
+    tolerance: number,
+  ): boolean => {
+    if (lightAfter === undefined) return true
+    return (
+      Math.abs(lightAfter - lightBefore) <= tolerance &&
+      Math.abs(darkValue - lightAfter) > tolerance
+    )
+  }
+
+  for (const [el, lightSnap] of light.elements.entries()) {
+    const darkSnap = dark.elements.get(el)
+    if (!darkSnap) continue
+    // INT-1: artwork/screenshot swaps intentionally hide one element per mode.
+    if (!lightSnap.visible || !darkSnap.visible) continue
+    const restoreSnap = lightAfterRestore?.elements.get(el)
+
+    if (lightSnap.isSvgGroup) {
+      if (
+        !lightSnap.hasRunningAnimation &&
+        !darkSnap.hasRunningAnimation &&
+        Math.abs(lightSnap.opacity - darkSnap.opacity) > OPACITY_TOLERANCE &&
+        isReversibleMetric(lightSnap.opacity, darkSnap.opacity, restoreSnap?.opacity, OPACITY_TOLERANCE)
+      ) {
+        violations.push({
+          kind: "opacity",
+          property: "opacity",
+          selector: lightSnap.selector,
+          lightValue: String(lightSnap.opacity),
+          darkValue: String(darkSnap.opacity),
+          detail: `SVG group opacity changed from ${lightSnap.opacity} to ${darkSnap.opacity} in dark mode`,
+        })
+      }
+      continue
+    }
+
+    for (let side = 0; side < 4; side += 1) {
+      const lw = lightSnap.borderWidths[side]!
+      const dw = darkSnap.borderWidths[side]!
+      if (Math.abs(lw - dw) > BORDER_WIDTH_TOLERANCE_PX) {
+        violations.push({
+          kind: "border-width",
+          property: `border-${SIDE_NAMES[side]}-width`,
+          selector: lightSnap.selector,
+          lightValue: `${lw}px`,
+          darkValue: `${dw}px`,
+          detail: `border-${SIDE_NAMES[side]}-width changed from ${lw}px to ${dw}px in dark mode`,
+        })
+      }
+    }
+
+    for (let corner = 0; corner < 4; corner += 1) {
+      const lr = lightSnap.borderRadii[corner]!
+      const dr = darkSnap.borderRadii[corner]!
+      if (Math.abs(lr - dr) > BORDER_RADIUS_TOLERANCE_PX) {
+        violations.push({
+          kind: "border-radius",
+          property: `border-${CORNER_NAMES[corner]}-radius`,
+          selector: lightSnap.selector,
+          lightValue: `${lr}px`,
+          darkValue: `${dr}px`,
+          detail: `border-${CORNER_NAMES[corner]}-radius changed from ${lr}px to ${dr}px in dark mode`,
+        })
+      }
+    }
+
+    for (let side = 0; side < 4; side += 1) {
+      const lp = lightSnap.paddings[side]!
+      const dp = darkSnap.paddings[side]!
+      if (Math.abs(lp - dp) > PADDING_TOLERANCE_PX) {
+        violations.push({
+          kind: "padding",
+          property: `padding-${SIDE_NAMES[side]}`,
+          selector: lightSnap.selector,
+          lightValue: `${lp}px`,
+          darkValue: `${dp}px`,
+          detail: `padding-${SIDE_NAMES[side]} changed from ${lp}px to ${dp}px in dark mode`,
+        })
+      }
+    }
+
+    if (Math.abs(lightSnap.fontSize - darkSnap.fontSize) > FONT_METRIC_TOLERANCE_PX) {
+      violations.push({
+        kind: "typography",
+        property: "font-size",
+        selector: lightSnap.selector,
+        lightValue: `${lightSnap.fontSize}px`,
+        darkValue: `${darkSnap.fontSize}px`,
+        detail: `font-size changed from ${lightSnap.fontSize}px to ${darkSnap.fontSize}px in dark mode`,
+      })
+    }
+
+    if (lightSnap.fontWeight !== darkSnap.fontWeight) {
+      violations.push({
+        kind: "typography",
+        property: "font-weight",
+        selector: lightSnap.selector,
+        lightValue: lightSnap.fontWeight,
+        darkValue: darkSnap.fontWeight,
+        detail: `font-weight changed from ${lightSnap.fontWeight} to ${darkSnap.fontWeight} in dark mode`,
+      })
+    }
+
+    const lightLh = Number.parseFloat(lightSnap.lineHeight)
+    const darkLh = Number.parseFloat(darkSnap.lineHeight)
+    if (Number.isFinite(lightLh) && Number.isFinite(darkLh)) {
+      if (Math.abs(lightLh - darkLh) > FONT_METRIC_TOLERANCE_PX) {
+        violations.push({
+          kind: "typography",
+          property: "line-height",
+          selector: lightSnap.selector,
+          lightValue: `${lightLh}px`,
+          darkValue: `${darkLh}px`,
+          detail: `line-height changed from ${lightLh}px to ${darkLh}px in dark mode`,
+        })
+      }
+    } else if (lightSnap.lineHeight !== darkSnap.lineHeight) {
+      violations.push({
+        kind: "typography",
+        property: "line-height",
+        selector: lightSnap.selector,
+        lightValue: lightSnap.lineHeight,
+        darkValue: darkSnap.lineHeight,
+        detail: `line-height changed from ${lightSnap.lineHeight} to ${darkSnap.lineHeight} in dark mode`,
+      })
+    }
+
+    if (lightSnap.hasBoxShadow !== darkSnap.hasBoxShadow) {
+      const allowedGlow = !lightSnap.hasBoxShadow && darkSnap.hasBoxShadow && lightSnap.allowDarkNeonGlow
+      if (!allowedGlow) {
+        violations.push({
+          kind: "box-shadow-presence",
+          property: "box-shadow",
+          selector: lightSnap.selector,
+          lightValue: lightSnap.hasBoxShadow ? lightSnap.boxShadow : "none",
+          darkValue: darkSnap.hasBoxShadow ? darkSnap.boxShadow : "none",
+          detail: `box-shadow presence flipped (${lightSnap.hasBoxShadow ? "present" : "none"} -> ${darkSnap.hasBoxShadow ? "present" : "none"}) in dark mode`,
+        })
+      }
+    }
+
+    if (
+      !lightSnap.hasRunningAnimation &&
+      !darkSnap.hasRunningAnimation &&
+      !lightSnap.isScrollbarPart &&
+      Math.abs(lightSnap.opacity - darkSnap.opacity) > OPACITY_TOLERANCE &&
+      isReversibleMetric(lightSnap.opacity, darkSnap.opacity, restoreSnap?.opacity, OPACITY_TOLERANCE)
+    ) {
+      violations.push({
+        kind: "opacity",
+        property: "opacity",
+        selector: lightSnap.selector,
+        lightValue: String(lightSnap.opacity),
+        darkValue: String(darkSnap.opacity),
+        detail: `opacity changed from ${lightSnap.opacity} to ${darkSnap.opacity} in dark mode`,
+      })
+    }
+
+    if (!lightSnap.hasRunningAnimation && !darkSnap.hasRunningAnimation && !lightSnap.isScrollbarPart) {
+      if (
+        Math.abs(lightSnap.width - darkSnap.width) > LAYOUT_SIZE_TOLERANCE_PX &&
+        isReversibleMetric(lightSnap.width, darkSnap.width, restoreSnap?.width, LAYOUT_SIZE_TOLERANCE_PX)
+      ) {
+        violations.push({
+          kind: "layout-size",
+          property: "width",
+          selector: lightSnap.selector,
+          lightValue: `${Math.round(lightSnap.width * 100) / 100}px`,
+          darkValue: `${Math.round(darkSnap.width * 100) / 100}px`,
+          detail: `width shifted from ${Math.round(lightSnap.width * 100) / 100}px to ${Math.round(darkSnap.width * 100) / 100}px in dark mode`,
+        })
+      }
+      if (
+        Math.abs(lightSnap.height - darkSnap.height) > LAYOUT_SIZE_TOLERANCE_PX &&
+        isReversibleMetric(lightSnap.height, darkSnap.height, restoreSnap?.height, LAYOUT_SIZE_TOLERANCE_PX)
+      ) {
+        violations.push({
+          kind: "layout-size",
+          property: "height",
+          selector: lightSnap.selector,
+          lightValue: `${Math.round(lightSnap.height * 100) / 100}px`,
+          darkValue: `${Math.round(darkSnap.height * 100) / 100}px`,
+          detail: `height shifted from ${Math.round(lightSnap.height * 100) / 100}px to ${Math.round(darkSnap.height * 100) / 100}px in dark mode`,
+        })
+      }
+    }
+
+    for (let side = 0; side < 4; side += 1) {
+      if (lightSnap.borderWidths[side]! <= BORDER_WIDTH_TOLERANCE_PX) continue
+      if (darkSnap.borderWidths[side]! <= BORDER_WIDTH_TOLERANCE_PX) continue
+      const lightColor = parseCssColorToOklch(lightSnap.borderColors[side]!)
+      const darkColor = parseCssColorToOklch(darkSnap.borderColors[side]!)
+      if (isChromaticOklch(lightColor) && isNeutralOklch(darkColor, dark.neutralBorderTokens)) {
+        violations.push({
+          kind: "semantic-border-collapse",
+          property: `border-${SIDE_NAMES[side]}-color`,
+          selector: lightSnap.selector,
+          lightValue: lightSnap.borderColors[side]!,
+          darkValue: darkSnap.borderColors[side]!,
+          detail: `chromatic light border-${SIDE_NAMES[side]}-color collapsed to neutral in dark mode`,
+        })
+        break
+      }
+    }
+
+    const lightBg = parseCssColorToOklch(lightSnap.backgroundColor)
+    const darkBg = parseCssColorToOklch(darkSnap.backgroundColor)
+    if (isChromaticOklch(lightBg) && isNeutralOklch(darkBg, dark.neutralBgTokens)) {
+      violations.push({
+        kind: "semantic-bg-collapse",
+        property: "background-color",
+        selector: lightSnap.selector,
+        lightValue: lightSnap.backgroundColor,
+        darkValue: darkSnap.backgroundColor,
+        detail: "chromatic light background-color collapsed to neutral in dark mode",
+      })
+    }
+  }
+
+  return violations
+}

@@ -368,7 +368,7 @@ function PlanCapacityComparisonPanel({
                   </defs>
                 )}
 
-                <g className="opacity-65 dark:opacity-55">
+                <g className="opacity-65">
                   {GRID_Y_TICKS.map((y) => (
                     <line key={y} x1={0} x2={SVG_WIDTH} y1={y} y2={y} stroke="var(--border)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
                   ))}
