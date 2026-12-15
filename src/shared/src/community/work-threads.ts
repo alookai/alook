@@ -752,12 +752,20 @@ export function applyWorkStreamPatch(blocks: WorkTurnBlock[], patch: WorkStreamP
   return next;
 }
 
-export function buildWorkThreadSystemPromptAppend(): string {
+function buildInlineHtmlPreviewBullet(inlineHtmlGuidePath?: string | null): string {
+  const guidePath = inlineHtmlGuidePath?.replace(/[\r\n]+/g, " ").trim();
+  if (guidePath) {
+    return `- Render interactive inline HTML previews: before authoring, read \`${guidePath}\` for required Alook theme CSS variables, transparent/no-outer-chrome layout, and sizing rules (viewport height units \`vh\`/\`dvh\`/\`svh\`/\`lvh\` are rejected with 422); upload a self-contained UTF-8 .html file (<= 2 MiB) via \`$ALOOK_CLI message attachment upload --file <path>\` and place \`[alook-html-preview](attachment-id)\` in its own paragraph.`;
+  }
+  return "- Render interactive inline HTML previews: upload a self-contained UTF-8 .html file (<= 2 MiB) via `$ALOOK_CLI message attachment upload --file <path>` and place `[alook-html-preview](attachment-id)` in its own paragraph (use Alook `:root` theme CSS variables, transparent `html`/`body` with no outer card/border, and never use `vh`/`dvh`/`svh`/`lvh` which are rejected with 422).";
+}
+
+export function buildWorkThreadSystemPromptAppend(options?: { inlineHtmlGuidePath?: string | null }): string {
   return [
     "You are running inside an Alook Work Thread on the user's machine. Respond directly — your output streams natively to the user.",
     "Available `$ALOOK_CLI` utilities (owner-scoped to this thread):",
     "- Share local files/screenshots with the user: `$ALOOK_CLI message attachment upload --file <path>` (attaches automatically to your reply).",
-    "- Render interactive inline HTML previews: upload a self-contained UTF-8 .html file via `$ALOOK_CLI message attachment upload --file <path>` and include `[alook-html-preview](<attachmentId>)` in your reply.",
+    buildInlineHtmlPreviewBullet(options?.inlineHtmlGuidePath),
     "- Download files the user attached: `$ALOOK_CLI message attachment download --id <attachmentId> --out <path>`.",
     "- Inspect or request owner-approved platform actions: `$ALOOK_CLI platform machine|bot|server|feedback`.",
   ].join("\n");

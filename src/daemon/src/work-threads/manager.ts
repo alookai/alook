@@ -1,3 +1,5 @@
+import * as os from "node:os";
+import * as path from "node:path";
 import {
   type AgentEvent,
   type BuiltinBackendId, type BuiltinBackendSpecs, type OpenSessionInput, type OpenSessionResult,
@@ -9,6 +11,7 @@ import {
   type WorkHostCommand, type WorkReconcileActiveTurn,
   type WorkTurnTerminalStatus, type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
+import { syncWorkThreadInlineHtmlGuide } from "../drivers/workspace-guides.js";
 import type { Logger } from "../logger.js";
 import { checkWorkCwd, listWorkDirs, resolveScratchDir, type WorkCwdCheckResult, type WorkListDirsResult } from "./cwd-check.js";
 import { LocalWinCoordinator } from "./local-win-coordinator.js";
@@ -52,7 +55,7 @@ export type { WorkThreadCliCredential } from "./session-helpers.js";
 
 export interface WorkThreadManagerOpts {
   sendFrame: (frame: WorkUplinkFrame) => void;
-  scratchRootDir?: string; cliCredential?: WorkThreadCliCredential;
+  scratchRootDir?: string; guidesDir?: string; cliCredential?: WorkThreadCliCredential;
   isRuntimeHealthy?: (backend: BuiltinBackendId) => boolean; openSession?: OpenWorkSessionFn;
   onActivityChange?: (channelId: string, active: boolean, attribution?: WorkThreadRuntimeAttribution) => void;
   onTokenUsage?: (info: WorkThreadTokenUsageEvent) => void;
@@ -63,6 +66,7 @@ export interface WorkThreadManagerOpts {
 
 export class WorkThreadManager {
   private readonly isRuntimeHealthy: (backend: BuiltinBackendId) => boolean;
+  private readonly guidesDir: string;
   private readonly maxSessions: number;
   private readonly idleTimeoutMs: number;
   private readonly stopGraceMs: number;
@@ -82,6 +86,7 @@ export class WorkThreadManager {
 
   constructor(private readonly opts: WorkThreadManagerOpts) {
     this.isRuntimeHealthy = opts.isRuntimeHealthy ?? (() => true);
+    this.guidesDir = opts.guidesDir ?? path.join(os.homedir(), ".alook", "guides");
     this.maxSessions = opts.maxSessions ?? 32;
     this.idleTimeoutMs = opts.idleTimeoutMs ?? 30 * 60_000;
     this.stopGraceMs = opts.stopGraceMs ?? 5_000;
@@ -354,6 +359,18 @@ export class WorkThreadManager {
     this.emitWorkFrame(buildEmptyWorkDoneFrame(channelId, turnId, status, extra));
   }
 
+  private resolveInlineHtmlGuidePath(): string | null {
+    try {
+      return syncWorkThreadInlineHtmlGuide(this.guidesDir);
+    } catch (err) {
+      this.opts.logger?.warn("failed to sync work thread inline HTML guide", {
+        guidesDir: this.guidesDir,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return null;
+    }
+  }
+
   private async handleSend(cmd: Extract<WorkHostCommand, { type: "work:send" }>, startMeta: PendingWorkStartMeta): Promise<void> {
     if (this.closing) return;
     const fail = (error: string) => this.sendEmptyDone(cmd.channelId, cmd.turnId, "failed", { error });
@@ -367,9 +384,12 @@ export class WorkThreadManager {
       try { resolvedCwd = resolveScratchDir(cmd.channelId, this.opts.scratchRootDir); }
       catch (err) { return fail(err instanceof Error ? err.message : "Failed to prepare scratch directory"); }
     }
+    const inlineHtmlGuidePath = this.resolveInlineHtmlGuidePath();
     const spec: WorkSessionSpec = {
       runtime: cmd.runtime, cwd: resolvedCwd, model: clampModelId(cmd.model),
-      effort: normalizeEffort(cmd.runtime, cmd.effort), systemPromptAppend: cmd.systemPromptAppend?.trim() || buildWorkThreadSystemPromptAppend(),
+      effort: normalizeEffort(cmd.runtime, cmd.effort),
+      systemPromptAppend: cmd.systemPromptAppend?.trim()
+        || buildWorkThreadSystemPromptAppend(inlineHtmlGuidePath ? { inlineHtmlGuidePath } : undefined),
     };
     await this.stoppingSessions.get(cmd.channelId)?.catch(() => {});
     if (this.closing) return;

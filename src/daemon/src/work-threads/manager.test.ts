@@ -14,8 +14,14 @@ import type {
   InterruptResult,
   OpenSessionInput,
 } from "@alook/agent-driver";
-import { WORK_THREAD_MAX_SUBAGENTS, WorkUplinkFrameSchema, type WorkUplinkFrame } from "@alook/shared/community-cli-contract";
+import {
+  buildWorkThreadSystemPromptAppend,
+  WORK_THREAD_MAX_SUBAGENTS,
+  WorkUplinkFrameSchema,
+  type WorkUplinkFrame,
+} from "@alook/shared/community-cli-contract";
 import { createDaemon } from "../daemon/create-daemon.js";
+import { ALOOK_INLINE_HTML_GUIDE_CONTENT, ALOOK_INLINE_HTML_GUIDE_FILENAME } from "../drivers/workspace-guides.js";
 import { checkWorkCwd } from "./cwd-check.js";
 import { WorkThreadManager, type WorkSession } from "./manager.js";
 
@@ -1333,6 +1339,134 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
       expect(done2?.type === "work:turn_done" ? done2.attachmentIds : undefined).toBeUndefined();
     } finally {
       await mgr.closeAll();
+    }
+  });
+
+  it("materializes alook-inline-html.md outside project cwd, injects its absolute path identically across local-win & cloud turns, preserves warm session reuse, honors explicit overrides, and fails open when guidesDir is unwritable", async () => {
+    const repo = makeTempDir("alook-wt-guide-repo-");
+    const guidesDir = path.join(makeTempDir("alook-wt-guides-"), "guides");
+    const frames: WorkUplinkFrame[] = [];
+    const localFrames: WorkUplinkFrame[] = [];
+    const openedInputs: Array<OpenSessionInput<BuiltinBackendSpecs, BuiltinBackendId>> = [];
+    const fakes: FakeSession[] = [];
+
+    const mgr = new WorkThreadManager({
+      guidesDir,
+      scratchRootDir: makeTempDir("alook-wt-guide-scratch-"),
+      streamFlushMs: 0,
+      sendFrame: (f) => frames.push(f),
+      openSession: async (input) => {
+        openedInputs.push(input);
+        const f = new FakeSession();
+        fakes.push(f);
+        return { ok: true, session: f.asWorkSession(input.backend), capabilities: {} as never };
+      },
+    });
+    const unsubscribeLocal = mgr.subscribeLocalEvents((f) => localFrames.push(f));
+
+    try {
+      // Turn 1: Local-Win dispatch (omits systemPromptAppend; daemon owns prompt assembly)
+      const localRes = mgr.handleLocalSend({
+        machineId: "m_guide",
+        channelId: "ch_guide",
+        turnId: "t_guide_1",
+        cwd: repo,
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "Build a chart",
+      });
+      expect(localRes).toEqual({ ok: true, turnId: "t_guide_1" });
+      await vi.waitFor(() => expect(fakes[0]?.startedMessages).toHaveLength(1));
+
+      const expectedGuidePath = path.resolve(guidesDir, ALOOK_INLINE_HTML_GUIDE_FILENAME);
+      expect(fs.readFileSync(expectedGuidePath, "utf8")).toBe(ALOOK_INLINE_HTML_GUIDE_CONTENT);
+      expect(fs.readdirSync(repo)).toEqual([]);
+
+      const prompt1 = openedInputs[0]?.launch.instructions.content ?? "";
+      expect(prompt1).toBe(buildWorkThreadSystemPromptAppend({ inlineHtmlGuidePath: expectedGuidePath }));
+      expect(prompt1).toContain(`read \`${expectedGuidePath}\``);
+      expect(prompt1).toContain("[alook-html-preview](attachment-id)");
+      expect(prompt1).not.toContain("[alook-html-preview](<attachmentId>)");
+
+      fakes[0]!.emit({ type: "assistant_message_completed", text: "Done 1" });
+      fakes[0]!.emit({ type: "turn_completed", turnId: "d1", commandIds: ["t_guide_1"], result: { outcome: "success", backendSessionId: "sess_guide" } });
+      await vi.waitFor(() => expect(localFrames.some((f) => f.type === "work:turn_done" && f.turnId === "t_guide_1")).toBe(true));
+      mgr.ackLocalTurnSync("ch_guide", "t_guide_1");
+
+      // Turn 2: Cloud dispatch (omits systemPromptAppend) resolves identically and reuses the warm session
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "ch_guide",
+        turnId: "t_guide_2",
+        cwd: repo,
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: "sess_guide",
+        prompt: "Refine colors",
+      });
+
+      expect(openedInputs).toHaveLength(1);
+      expect(fakes[0]!.sentMessages).toHaveLength(1);
+
+      fakes[0]!.emit({ type: "assistant_message_completed", text: "Done 2" });
+      fakes[0]!.emit({ type: "turn_completed", turnId: "d2", commandIds: ["t_guide_2"], result: { outcome: "success", backendSessionId: "sess_guide" } });
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "t_guide_2")).toBe(true));
+
+      // Explicit custom systemPromptAppend override is still honored
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "ch_guide_custom",
+        turnId: "t_guide_custom_1",
+        cwd: repo,
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "Custom prompt turn",
+        systemPromptAppend: "Custom system instructions",
+      });
+      expect(openedInputs[1]?.launch.instructions.content).toBe("Custom system instructions");
+    } finally {
+      unsubscribeLocal();
+      await mgr.closeAll();
+    }
+
+    // Fail-open when guidesDir cannot be created (path occupied by a regular file)
+    const blockingFile = path.join(makeTempDir("alook-wt-guides-file-"), "not-a-dir");
+    fs.writeFileSync(blockingFile, "occupied", "utf8");
+    const fallbackInputs: Array<OpenSessionInput<BuiltinBackendSpecs, BuiltinBackendId>> = [];
+    const fallbackFakes: FakeSession[] = [];
+    const fallbackMgr = new WorkThreadManager({
+      guidesDir: blockingFile,
+      scratchRootDir: makeTempDir("alook-wt-guide-fallback-scratch-"),
+      streamFlushMs: 0,
+      sendFrame: () => {},
+      openSession: async (input) => {
+        fallbackInputs.push(input);
+        const f = new FakeSession();
+        fallbackFakes.push(f);
+        return { ok: true, session: f.asWorkSession(input.backend), capabilities: {} as never };
+      },
+    });
+    try {
+      await fallbackMgr.handleCommand({
+        type: "work:send",
+        channelId: "ch_guide_failopen",
+        turnId: "t_guide_failopen_1",
+        cwd: repo,
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "Still works",
+      });
+      expect(fallbackInputs).toHaveLength(1);
+      expect(fallbackInputs[0]?.launch.instructions.content).toBe(buildWorkThreadSystemPromptAppend());
+    } finally {
+      await fallbackMgr.closeAll();
     }
   });
 });

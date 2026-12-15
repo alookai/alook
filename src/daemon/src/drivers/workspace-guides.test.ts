@@ -1,10 +1,13 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
 import {
   ALOOK_DOC_GUIDE_CONTENT,
   ALOOK_DOC_GUIDE_FILENAME,
+  ALOOK_INLINE_HTML_GUIDE_CONTENT,
+  ALOOK_INLINE_HTML_GUIDE_FILENAME,
   ALOOK_LOCAL_CLONES_GUIDE_CONTENT,
   ALOOK_LOCAL_CLONES_GUIDE_FILENAME,
   ALOOK_MEMORY_GUIDE_CONTENT,
@@ -13,6 +16,7 @@ import {
   ALOOK_RICH_FORMAT_GUIDE_FILENAME,
   LEGACY_ALOOK_PAGE_GUIDE_CONTENT,
   LEGACY_ALOOK_PAGE_GUIDE_FILENAME,
+  syncWorkThreadInlineHtmlGuide,
   syncWorkspaceGuides,
 } from "./workspace-guides.js";
 
@@ -93,6 +97,30 @@ describe("syncWorkspaceGuides", () => {
       symlinkSync(otherPath, legacyPath);
       expect(syncWorkspaceGuides(dir)).toBe(false);
       expect(existsSync(legacyPath)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("shares canonical INLINE_HTML_PREVIEW_RULES across rich-format and work-thread guides and syncs alook-inline-html.md", () => {
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(INLINE_HTML_PREVIEW_RULES);
+    expect(ALOOK_INLINE_HTML_GUIDE_CONTENT).toContain(INLINE_HTML_PREVIEW_RULES);
+    expect(ALOOK_INLINE_HTML_GUIDE_CONTENT).not.toContain("--ask");
+    expect(ALOOK_INLINE_HTML_GUIDE_CONTENT).not.toContain("Alook Page");
+    expect(ALOOK_INLINE_HTML_GUIDE_CONTENT).not.toContain("Alook Doc");
+    expect(ALOOK_INLINE_HTML_GUIDE_CONTENT).not.toContain("--attachment");
+
+    const dir = mkdtempSync(join(tmpdir(), "alook-inline-html-guide-"));
+    try {
+      const guidesDir = join(dir, "nested", "guides");
+      const target = syncWorkThreadInlineHtmlGuide(guidesDir);
+      expect(isAbsolute(target)).toBe(true);
+      expect(target).toBe(resolve(guidesDir, ALOOK_INLINE_HTML_GUIDE_FILENAME));
+      expect(readFileSync(target, "utf8")).toBe(ALOOK_INLINE_HTML_GUIDE_CONTENT);
+
+      writeFileSync(target, "stale inline html guide", "utf8");
+      expect(syncWorkThreadInlineHtmlGuide(guidesDir)).toBe(target);
+      expect(readFileSync(target, "utf8")).toBe(ALOOK_INLINE_HTML_GUIDE_CONTENT);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

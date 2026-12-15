@@ -1,5 +1,4 @@
 import {
-  buildWorkThreadSystemPromptAppend,
   createLogger,
   hasWorkTurnEmbed,
   SendWorkTurnSchema,
@@ -697,7 +696,6 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         externalSessionId: updated.externalSessionId,
         prompt: msgResult.row.content,
         ...(attachments.length > 0 ? { attachments } : {}),
-        systemPromptAppend: buildWorkThreadSystemPromptAppend(),
       }),
     ])
 

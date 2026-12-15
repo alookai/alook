@@ -4,7 +4,6 @@ import {
   WS_EVENTS,
   WorkHostCommandSchema,
   WorkUplinkFrameSchema,
-  buildWorkThreadSystemPromptAppend,
   stripWorkStreamPatchDetails,
   stripWorkTurnBlocksDetails,
   utf8ByteLength,
@@ -933,7 +932,6 @@ export async function handleWorkUplinkFrame(
             externalSessionId: popped.thread.externalSessionId,
             prompt: popped.prompt.content,
             ...(popped.prompt.attachments?.length ? { attachments: popped.prompt.attachments } : {}),
-            systemPromptAppend: buildWorkThreadSystemPromptAppend(),
           }))
         } catch (err) {
           if (state) {
