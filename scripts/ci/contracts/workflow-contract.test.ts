@@ -475,7 +475,8 @@ describe("E2E UI workflow", () => {
     expect(producer).toContain("ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}")
     expect(producer).toContain('node scripts/ci/runners/run-turbo.mjs run "@alook/web#build" --no-cache &')
     expect(producer).toContain('node scripts/ci/runners/run-turbo.mjs run "@alook/web#build:blog" --no-cache &')
-    expect(producer).toContain("pnpm run db:reset > /dev/null &")
+    expect(producer).toContain("pnpm run db:reset > /dev/null")
+    expect(producer).toContain("db_reset_pid=$!")
     expect(producer).toContain('"@alook/web#build:blog"')
     expect(producer).toContain("pnpm --filter @alook/web exec tsx scripts/preseed-e2e-auth.ts")
     expect(producer.indexOf("preseed-e2e-auth.ts")).toBeLessThan(producer.indexOf("ui-e2e-d1-state.tar.zst"))
@@ -1181,9 +1182,9 @@ describe("Turbo CI execution", () => {
   ]
 
   it("isolates Turbo cache writes per job, splits zone Next caches, and caches Chromium, tsc, web-nm, and merge CLIs", () => {
-    // 8 turbo + 4 chromium + 6 web-nm + 1 vitest-fs + 2 next-e2e (web/blog) + 1 ui-perf-seed + 1 tsc-buildinfo + 1 ci-ts + 1 pw-merge-cli = 25
+    // 8 turbo + 4 chromium + 6 web-nm + 1 vitest-fs + 2 next-e2e (web/blog) + 1 d1-migrated + 1 ui-perf-seed + 1 tsc-buildinfo + 1 ci-ts + 1 pw-merge-cli = 26
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length + playwrightCachedJobs.length + webNmCachedJobs.length + 7)
+      .toHaveLength(cachedJobs.length + playwrightCachedJobs.length + webNmCachedJobs.length + 8)
     for (const job of cachedJobs) {
       const definition = ciJob(job)
       expect(definition).toContain("path: .turbo/cache")
@@ -1226,6 +1227,9 @@ describe("Turbo CI execution", () => {
     expect(buildJob).toContain("path: src/web/.next/cache")
     expect(buildJob).toContain("src/web/blog/.next/cache")
     expect(buildJob).toContain("src/web/blog/public/blog/_generated")
+    expect(buildJob).toContain("path: .ci/d1-migrated-state")
+    expect(buildJob).toContain("key: d1-migrated-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/web/migrations/**', 'src/web/wrangler.toml') }}")
+    expect(buildJob).not.toContain("path: src/web/.wrangler/state")
     expect(buildJob).toContain(
       "key: next-e2e-web-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}",
     )
