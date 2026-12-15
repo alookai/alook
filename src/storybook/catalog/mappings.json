@@ -4214,6 +4214,26 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/app/tools/agents-md-generator/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--agents-md-generator",
+        "region": "Original AGENTS.md and CLAUDE.md generator page with SSR guide and FAQ"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/tools/agents-md-generator-tool.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--agents-md-generator",
+        "region": "Interactive AGENTS.md and CLAUDE.md generator workbench inside the public tool page"
+      }
+    ],
+    "reason": "The authored story mounts AgentsMdGeneratorPage directly, which renders the interactive workbench in standard mode; ?embed=1 mode and clipboard/download interactions are verified in DOM tests."
+  },
   "src/web/src/app/demo/demo-page-client.tsx": {
     "kind": "composition",
     "examples": [

@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 422,
+    "composition": 424,
     "environment": 20,
-    "direct": 195,
+    "direct": 196,
     "nonvisual": 31
   },
   "entries": [
@@ -1544,6 +1544,22 @@
         {
           "story": "web-pages-public-pages--terms",
           "region": "Actual terms page with visible title"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/app/tools/agents-md-generator/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "AgentsMdGeneratorPage",
+        "AgentsMdPracticalGuide"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--agents-md-generator",
+          "region": "Original AGENTS.md and CLAUDE.md generator page with SSR guide and FAQ"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -10178,6 +10194,23 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/tools/agents-md-generator-tool.tsx",
+      "application": "Web",
+      "candidates": [
+        "AgentsMdGeneratorPageShell",
+        "AgentsMdGeneratorWorkbench",
+        "MarkdownPreview"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--agents-md-generator",
+          "region": "Interactive AGENTS.md and CLAUDE.md generator workbench inside the public tool page"
+        }
+      ],
+      "reason": "The authored story mounts AgentsMdGeneratorPage directly, which renders the interactive workbench in standard mode; ?embed=1 mode and clipboard/download interactions are verified in DOM tests."
+    },
+    {
       "source": "src/web/src/components/ui/alert-dialog.tsx",
       "application": "Web",
       "candidates": [
@@ -13337,6 +13370,12 @@
       "id": "web-pages-public-pages--changelog",
       "title": "Web/Pages/Public pages",
       "name": "Changelog",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
+      "id": "web-pages-public-pages--agents-md-generator",
+      "title": "Web/Pages/Public pages",
+      "name": "Agents Md Generator",
       "source": "src/storybook/stories/pages/public.stories.tsx"
     },
     {

@@ -73,7 +73,7 @@ window.sendProductEvent = function ({ event, params }) {
     if (!names.includes(params?.cta_name)) return;
     safe.cta_name = params.cta_name;
     const path = params.source_path;
-    if (typeof path === 'string' && /^\/(?:download|pricing|security|changelog|contact|privacy|terms|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|(?:tutorials|usecases|templates)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/.test(path)) {
+    if (typeof path === 'string' && /^\/(?:download|pricing|security|changelog|contact|privacy|terms|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|(?:tools|tutorials|usecases|templates)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/.test(path)) {
       pageLocation = location.origin + path;
     }
   }
@@ -81,7 +81,7 @@ window.sendProductEvent = function ({ event, params }) {
     if (!['end'].includes(params?.placement)) return;
     safe.placement = params.placement;
     const path = params.source_path;
-    if (typeof path === 'string' && /^\/(?:download|pricing|security|changelog|contact|privacy|terms|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|(?:tutorials|usecases|templates)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/.test(path)) {
+    if (typeof path === 'string' && /^\/(?:download|pricing|security|changelog|contact|privacy|terms|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|(?:tools|tutorials|usecases|templates)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/.test(path)) {
       pageLocation = location.origin + path;
     }
   }

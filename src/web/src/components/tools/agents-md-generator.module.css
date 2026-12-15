@@ -1,0 +1,214 @@
+.page.page,
+.embedPage.embedPage {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  background: var(--landing-section-bg);
+  color: var(--foreground);
+}
+
+.hero h1 {
+  font-family: var(--font-heading);
+  font-size: clamp(2rem, 3.8vw, 3.1rem);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
+  text-wrap: balance;
+}
+
+.panelCard {
+  border: 1px solid var(--tn-line, var(--border));
+  border-radius: 18px;
+  background: var(--tn-paper-raised, var(--card));
+  box-shadow: var(--e1);
+}
+
+:global(.dark) .panelCard,
+[data-tn-mode="dark"] .panelCard {
+  background: #141416;
+  border-color: rgb(255 255 255 / 12%);
+}
+
+.chipButton {
+  height: auto;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.chipButton[data-selected="true"],
+.radioCard[data-selected="true"] {
+  border-color: color-mix(in oklab, var(--tn-blue, var(--primary)) 55%, var(--border));
+  background: color-mix(in oklab, var(--tn-blue-tint, var(--secondary)) 45%, var(--card));
+}
+
+:global(.dark) .chipButton[data-selected="true"],
+[data-tn-mode="dark"] .chipButton[data-selected="true"],
+:global(.dark) .radioCard[data-selected="true"],
+[data-tn-mode="dark"] .radioCard[data-selected="true"] {
+  border-color: rgb(110 135 255 / 55%);
+  background: rgb(91 124 255 / 16%);
+}
+
+.radioCard {
+  border: 1px solid var(--tn-line, var(--border));
+  background: var(--tn-paper, var(--background));
+}
+
+:global(.dark) .radioCard,
+[data-tn-mode="dark"] .radioCard,
+:global(.dark) .previewSurface,
+[data-tn-mode="dark"] .previewSurface {
+  background: #0c0c0f;
+  border-color: rgb(255 255 255 / 12%);
+}
+
+.previewSurface {
+  border: 1px solid var(--tn-line, var(--border));
+  background: var(--tn-paper, var(--background));
+}
+
+.previewCode {
+  margin: 0;
+  padding: 16px;
+  font-family: var(--font-dm-mono), var(--font-mono), monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mdHeading {
+  color: var(--tn-blue-side, var(--primary));
+  font-weight: 600;
+}
+
+:global(.dark) .mdHeading,
+[data-tn-mode="dark"] .mdHeading {
+  color: var(--tn-blue-top, #8aa4ff);
+}
+
+.mdComment {
+  color: var(--muted-foreground);
+}
+
+.mdFence {
+  color: var(--muted-foreground);
+  opacity: 0.78;
+}
+
+.ctaStrip {
+  border: 1px solid color-mix(in oklab, var(--tn-blue, var(--border)) 30%, var(--border));
+  background: color-mix(in oklab, var(--tn-blue-tint, var(--secondary)) 30%, var(--card));
+}
+
+:global(.dark) .ctaStrip,
+[data-tn-mode="dark"] .ctaStrip {
+  background: rgb(91 124 255 / 10%);
+  border-color: rgb(110 135 255 / 26%);
+}
+
+.embedSummary::-webkit-details-marker {
+  display: none;
+}
+
+.comparisonTable {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.comparisonTable th,
+.comparisonTable td {
+  padding: 16px 20px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--tn-line, var(--border));
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+
+.comparisonTable tr:last-child td {
+  border-bottom: 0;
+}
+
+.comparisonTable thead th {
+  font-family: var(--font-dm-mono), var(--font-mono), monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  background: color-mix(in oklab, var(--tn-paper, var(--muted)) 80%, transparent);
+}
+
+:global(.dark) .comparisonTable thead th,
+[data-tn-mode="dark"] .comparisonTable thead th {
+  background: #101013;
+}
+
+.dimensionCell {
+  width: 22%;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+@media (max-width: 639px) {
+  .chipButton {
+    min-height: 44px;
+  }
+
+  .comparisonTable thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .comparisonTable tbody,
+  .comparisonTable tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .comparisonTable tbody tr {
+    border-bottom: 1px solid var(--tn-line, var(--border));
+  }
+
+  .comparisonTable tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .comparisonTable td {
+    display: grid;
+    gap: 4px;
+    padding: 10px 16px;
+    border-bottom: 0;
+    font-size: 14px;
+  }
+
+  .comparisonTable td.dimensionCell {
+    width: auto;
+    padding: 14px 16px 6px;
+    font-family: var(--font-heading);
+    font-size: 15px;
+    background: color-mix(in oklab, var(--tn-paper, var(--muted)) 80%, transparent);
+  }
+
+  :global(.dark) .comparisonTable td.dimensionCell,
+  [data-tn-mode="dark"] .comparisonTable td.dimensionCell {
+    background: #101013;
+  }
+
+  .comparisonTable td[data-label]::before {
+    content: attr(data-label);
+    font-family: var(--font-dm-mono), var(--font-mono), monospace;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted-foreground);
+  }
+
+  .comparisonTable td:last-child {
+    padding-bottom: 14px;
+  }
+}

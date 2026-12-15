@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import ChangelogPage from "@/app/changelog/page"
+import AgentsMdGeneratorPage from "@/app/tools/agents-md-generator/page"
 import ContactPage from "@/app/contact/page"
 import SecurityPage from "@/app/security/page"
 import HomePage from "@/app/(home)/page"
@@ -21,6 +22,7 @@ export const CommunityDemo: Story = { render: () => <DemoPage /> }
 export const Contact: Story = { render: () => <ContactPage /> }
 export const Security: Story = { render: () => <SecurityPage /> }
 export const Changelog: Story = { render: () => <ChangelogPage /> }
+export const AgentsMdGenerator: Story = { render: () => <AgentsMdGeneratorPage /> }
 export const Privacy: Story = { render: () => <PrivacyLayout><PrivacyPage /></PrivacyLayout> }
 export const Terms: Story = { render: () => <TermsLayout><TermsPage /></TermsLayout> }
 export const DownloadsUnavailable: Story = { render: () => <DownloadPageView catalog={{ installers: [], unavailable: true }} /> }

@@ -85,6 +85,7 @@ describe("landing identity profile preview", () => {
           { name: "Tutorials", href: "/tutorials" },
           { name: "Blog", href: "/blog" },
           { name: "Compare", href: "/compare" },
+          { name: "AGENTS.md Generator", href: "/tools/agents-md-generator" },
           { name: "Contact", href: "/contact" },
           { name: "Privacy Policy", href: "/privacy" },
           { name: "Terms of Service", href: "/terms" },

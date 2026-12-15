@@ -51,6 +51,7 @@ describe("buildRootLlmsTxt", () => {
     expect(text).toContain("https://alook.ai/pricing");
     expect(text).toContain("https://alook.ai/security");
     expect(text).toContain("https://alook.ai/changelog");
+    expect(text).toContain("https://alook.ai/tools/agents-md-generator");
     expect(text).toContain("https://alook.ai/compare/alook-vs-slack");
     expect(text).toContain("https://alook.ai/agents/grok");
     expect(text).toContain("https://alook.ai/sitemap.xml");

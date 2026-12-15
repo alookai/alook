@@ -48,6 +48,7 @@ describe("sitemap", () => {
     expect(urls).toContain("https://alook.ai/pricing");
     expect(urls).toContain("https://alook.ai/security");
     expect(urls).toContain("https://alook.ai/changelog");
+    expect(urls).toContain("https://alook.ai/tools/agents-md-generator");
     expect(urls).toContain("https://alook.ai/download");
     expect(urls).toContain("https://alook.ai/compare");
     expect(urls.filter(url => url.startsWith("https://alook.ai/compare/"))).toEqual(COMPARE_PAGES.map(page => `https://alook.ai/compare/${page.slug}`));
