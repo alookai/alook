@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { useCallback, useContext, useEffect, type ComponentProps, type ReactNode } from "react"
+import { useCallback, useContext, useEffect, useMemo, type ComponentProps, type ReactNode } from "react"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useQueryClient } from "@tanstack/react-query"
 import { formatHandle, type NotifLevel } from "@alook/shared"
@@ -10,6 +10,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCommunityRouter } from "@/contexts/community/module-route"
 import { toastApiError } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
+import { orderMembersByRecentSpeakers } from "@/lib/community/messages/mention-extension"
 import { isAbortError } from "@/lib/errors"
 import { useRenameChannel } from "@/hooks/community/mutations"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -184,6 +185,10 @@ export function ThreadChannelSurface({
   const canWrite = canPost
   const inputActive = routeActive && feed.navigationBlocked === false && canWrite
   const compactActions = !!splitActions && !layoutPending
+  const orderedComposerMembers = useMemo(
+    () => orderMembersByRecentSpeakers(composerMembers, feed.messages),
+    [composerMembers, feed.messages],
+  )
   const followingBots = useConversationFollowingBots(channelId, {
     enabled: feed.navigationBlocked === false,
   })
@@ -374,7 +379,7 @@ export function ThreadChannelSurface({
                 ref={mentionInsertion.composerRef}
                 channel={displayName}
                 context="thread"
-                members={composerMembers}
+                members={orderedComposerMembers}
                 mentionCandidates={composerMentionCandidates}
                 channelRefCandidates={channelRefCandidates}
                 onJumpToQuote={controller.jumpToQuote}

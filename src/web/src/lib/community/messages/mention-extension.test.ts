@@ -2,6 +2,7 @@ import { beforeEach, describe, it, expect, vi } from "vitest"
 import type { Member } from "@/lib/community/models/people"
 import {
   buildCommunityMentionExtension as buildMention,
+  orderMembersByRecentSpeakers,
   rankMentionItems,
   detectMentionType,
   EMPTY_MENTION_STATE,
@@ -29,6 +30,63 @@ const member = (id: string, name: string, discriminator = "0000"): Member => ({
   status: "online",
   sub: name,
   role: "member",
+})
+
+describe("orderMembersByRecentSpeakers", () => {
+  const roster = [
+    member("u1", "Alice"),
+    member("u2", "Bob"),
+    member("u3", "Carol"),
+    member("u4", "Dave"),
+  ]
+
+  it("orders recent channel speakers newest-first while preserving original order for non-speakers", () => {
+    const ordered = orderMembersByRecentSpeakers(roster, [
+      { authorId: "u2", type: "chat" },
+      { authorId: "u4", type: "chat" },
+      { authorId: "u2", type: "question" },
+      { authorId: "u3", type: "system" },
+      { authorId: "unknown-user", type: "chat" },
+    ])
+    expect(ordered.map((m) => m.userId)).toEqual(["u2", "u4", "u1", "u3"])
+  })
+
+  it("keeps referential stability when messages are empty, have no matching speakers, or already match order", () => {
+    expect(orderMembersByRecentSpeakers(roster, [])).toBe(roster)
+    expect(orderMembersByRecentSpeakers(roster, [{ authorId: "u3", type: "system" }])).toBe(roster)
+    expect(
+      orderMembersByRecentSpeakers(roster, [
+        { authorId: "u2", type: "chat" },
+        { authorId: "u1", type: "chat" },
+      ]),
+    ).toBe(roster)
+  })
+
+  it("preserves recent-speaker priority inside rankMentionItems for both empty and filtered queries", () => {
+    const filteredRoster = [
+      member("u1", "Alice"),
+      member("u2", "Albert"),
+      member("u3", "Mal"),
+      member("u4", "Alba"),
+    ]
+    const ordered = orderMembersByRecentSpeakers(filteredRoster, [
+      { authorId: "u3", type: "chat" },
+      { authorId: "u4", type: "chat" },
+    ])
+    expect(rankMentionItems(ordered, "channel", "").map((i) => i.id)).toEqual([
+      "everyone",
+      "u4",
+      "u3",
+      "u1",
+      "u2",
+    ])
+    expect(rankMentionItems(ordered, "channel", "al").map((i) => i.id)).toEqual([
+      "u4",
+      "u1",
+      "u2",
+      "u3",
+    ])
+  })
 })
 
 describe("rankMentionItems", () => {

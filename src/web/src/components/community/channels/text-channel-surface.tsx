@@ -1,7 +1,7 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useCallback, useContext, useEffect, type ComponentProps, type ReactNode } from "react"
+import { useCallback, useContext, useEffect, useMemo, type ComponentProps, type ReactNode } from "react"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
@@ -22,6 +22,7 @@ import type { FileAttachment, ImagePreview } from "@/lib/community/models/messag
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import { tid } from "@/lib/community/testids"
+import { orderMembersByRecentSpeakers } from "@/lib/community/messages/mention-extension"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { ConversationSurface } from "./conversation-surface"
 import { useConversationFollowingBots } from "./channel-following-bots"
@@ -130,6 +131,10 @@ export function TextChannelSurface({
   const insertQuote = useCallback((quote: ComposerQuoteInput) => {
     mentionInsertion.composerRef.current?.insertQuote(quote)
   }, [mentionInsertion.composerRef])
+  const orderedComposerMembers = useMemo(
+    () => orderMembersByRecentSpeakers(composerMembers, feed.messages),
+    [composerMembers, feed.messages],
+  )
   const followingBots = useConversationFollowingBots(channelId, {
     enabled: feed.navigationBlocked === false,
   })
@@ -225,7 +230,7 @@ export function TextChannelSurface({
                 ref={mentionInsertion.composerRef}
                 channel={channelName}
                 context="channel"
-                members={composerMembers}
+                members={orderedComposerMembers}
                 mentionCandidates={composerMentionCandidates}
                 channelRefCandidates={channelRefCandidates}
                 onJumpToQuote={controller.jumpToQuote}
