@@ -14,10 +14,10 @@ export type PlanTokenCapacityEstimate = {
   label: string; planName: string | null; windowLabel: string; status: "ready" | "collecting"
   estimatedTokensPerFullPlan: number | null; uncachedTokensPerFullPlan: number | null; cachedTokensPerFullPlan: number | null
   cacheSharePct: number | null; estimatedUsdPerFullPlan: number | null; costCoverage: PlanCapacityCostCoverage
-  hasApproximateCache: boolean; totalQuotaDeltaPct: number; totalMatchedTokens: number; matchedDays: number
+  totalQuotaDeltaPct: number; totalMatchedTokens: number; matchedDays: number
 }
 
-type DayTotals = { total: number; uncached: number; cache: number; usd: number; priced: number; unpriced: number; approxCache: boolean }
+type DayTotals = { total: number; uncached: number; cache: number; usd: number; priced: number; unpriced: number }
 type QuotaObs = { day: string; planName: string | null; usedPercent: number; resetMs: number | null; limit: QuotaLimit }
 
 const HOUR_MS = 3_600_000
@@ -38,11 +38,19 @@ function quotaEntryRank(entry: MachineBackendQuota): number {
 
 function windowDurationSec(limit: QuotaLimit): number {
   const w = limit.bucket.window
-  if (w.kind === "rolling") return w.durationSeconds
+  if (w.kind === "rolling") return Number.isFinite(w.durationSeconds) && w.durationSeconds > 0 ? w.durationSeconds : 0
   if (w.kind === "calendar") return w.period === "month" ? 30 * 86_400 : w.period === "week" ? 7 * 86_400 : 86_400
-  if (w.durationSeconds !== undefined) return w.durationSeconds
-  const label = `${w.id} ${w.displayName}`
-  return /month|30d/i.test(label) ? 30 * 86_400 : /week|7d/i.test(label) ? 7 * 86_400 : /daily|day|24h/i.test(label) ? 86_400 : 0
+  if (w.durationSeconds !== undefined && Number.isFinite(w.durationSeconds) && w.durationSeconds > 0) return w.durationSeconds
+  const label = `${w.id} ${w.displayName}`.replace(/[_-]+/g, " ")
+  if (/\bmonth(?:ly)?\b/i.test(label)) return 30 * 86_400
+  if (/\bweek(?:ly)?\b/i.test(label)) return 7 * 86_400
+  const daysMatch = /(\d+)\s*(?:d\b|days?\b)/i.exec(label)
+  if (daysMatch) return Math.max(1, Number(daysMatch[1])) * 86_400
+  if (/\bdaily\b|\bday\b/i.test(label)) return 86_400
+  const hoursMatch = /(\d+)\s*(?:h\b|hrs?\b|hours?\b)/i.exec(label)
+  if (hoursMatch) return Math.max(1, Number(hoursMatch[1])) * 3_600
+  if (/\bhour(?:ly)?\b/i.test(label)) return 3_600
+  return 0
 }
 
 function daysBetween(a: string, b: string): number {
@@ -57,7 +65,7 @@ function collectMachineTokenIndex(group: BotMachineGroup) {
     let map = byFamilyDay.get(family)
     if (!map) byFamilyDay.set(family, (map = new Map()))
     let row = map.get(day)
-    if (!row) map.set(day, (row = { total: 0, uncached: 0, cache: 0, usd: 0, priced: 0, unpriced: 0, approxCache: false }))
+    if (!row) map.set(day, (row = { total: 0, uncached: 0, cache: 0, usd: 0, priced: 0, unpriced: 0 }))
     return row
   }
 
@@ -74,7 +82,7 @@ function collectMachineTokenIndex(group: BotMachineGroup) {
           const target = getDay(canonicalPlanFamily(entry.backendId), day.day)
           target.total += total; target.uncached += uncached; target.cache += cache
           const est = total > 0 ? estimateBreakdownCostUsd(entry) : null
-          if (est) { target.usd += est.usd; target.priced += total; if (!est.cacheSplitKnown) target.approxCache = true }
+          if (est) { target.usd += est.usd; target.priced += total }
           else target.unpriced += total
         }
       } else {
@@ -93,29 +101,36 @@ function collectMachineTokenIndex(group: BotMachineGroup) {
 function selectPrimaryObservations(entry: MachineBackendQuota, inProgressDay: string | null) {
   const byDay = new Map<string, DailyQuotaHistoryEntry>()
   let latestPlanName: string | null = null
+  let latestHistoryObservedMs = Number.NEGATIVE_INFINITY
   for (const item of entry.dailyHistory ?? []) {
     byDay.set(item.day, item)
     if (item.planName) latestPlanName = item.planName
+    const observedMs = Date.parse(item.observedAt)
+    if (!Number.isNaN(observedMs) && observedMs > latestHistoryObservedMs) latestHistoryObservedMs = observedMs
   }
   if ((entry.snapshot.status === "available" || entry.snapshot.status === "stale") && entry.snapshot.limits.length > 0) {
-    if (entry.snapshot.planName) latestPlanName = entry.snapshot.planName
-    const utcDay = entry.snapshot.observedAt.slice(0, 10)
-    const liveDay = inProgressDay && Math.abs(daysBetween(inProgressDay, utcDay)) <= 1 ? inProgressDay : utcDay
-    const existing = byDay.get(liveDay)
     const liveMs = Date.parse(entry.snapshot.observedAt)
-    if (!existing || (!Number.isNaN(liveMs) && liveMs > Date.parse(existing.observedAt))) {
-      byDay.set(liveDay, {
-        day: liveDay,
-        ...(entry.snapshot.planName ? { planName: entry.snapshot.planName } : {}),
-        limits: entry.snapshot.limits,
-        observedAt: entry.snapshot.observedAt,
-      })
+    if (!Number.isNaN(liveMs) && liveMs > latestHistoryObservedMs) {
+      if (entry.snapshot.planName) latestPlanName = entry.snapshot.planName
+      const utcDay = entry.snapshot.observedAt.slice(0, 10)
+      const liveDay = inProgressDay && Math.abs(daysBetween(inProgressDay, utcDay)) <= 1 ? inProgressDay : utcDay
+      const existing = byDay.get(liveDay)
+      const existingMs = existing ? Date.parse(existing.observedAt) : Number.NEGATIVE_INFINITY
+      if (!existing || Number.isNaN(existingMs) || liveMs > existingMs) {
+        byDay.set(liveDay, {
+          day: liveDay,
+          ...(entry.snapshot.planName ? { planName: entry.snapshot.planName } : {}),
+          limits: entry.snapshot.limits,
+          observedAt: entry.snapshot.observedAt,
+        })
+      }
     }
   }
 
   const byBucket = new Map<string, { durationSec: number; obs: QuotaObs[] }>()
   for (const item of [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day))) {
     for (const limit of selectPrimaryPoolLimits(item.limits)) {
+      if (!Number.isFinite(limit.usedPercent)) continue
       const id = quotaBucketIdentity(limit)
       const parsedReset = limit.resetsAt ? Date.parse(limit.resetsAt) : Number.NaN
       const rec: QuotaObs = {
@@ -131,10 +146,12 @@ function selectPrimaryObservations(entry: MachineBackendQuota, inProgressDay: st
     }
   }
 
-  const obs = [...byBucket.entries()].sort(([idA, a], [idB, b]) =>
-    (Number(b.durationSec >= 86_400) - Number(a.durationSec >= 86_400))
-    || (b.durationSec - a.durationSec) || (b.obs.length - a.obs.length) || idA.localeCompare(idB),
-  )[0]?.[1].obs ?? []
+  const obs = [...byBucket.entries()]
+    .filter(([, b]) => b.durationSec === 0 || b.durationSec > 86_400)
+    .sort(([idA, a], [idB, b]) =>
+      (Number(b.durationSec > 86_400) - Number(a.durationSec > 86_400))
+      || (b.durationSec - a.durationSec) || (b.obs.length - a.obs.length) || idA.localeCompare(idB),
+    )[0]?.[1].obs ?? []
   return { obs, planName: obs.at(-1)?.planName ?? latestPlanName }
 }
 
@@ -173,7 +190,7 @@ export function estimatePlanTokenCapacities(
     if (!latest) continue
 
     const familyDays = idx.byFamilyDay.get(family)
-    let deltaPct = 0, total = 0, uncached = 0, cache = 0, usd = 0, priced = 0, unpriced = 0, matchedDays = 0, approxCache = false
+    let deltaPct = 0, total = 0, uncached = 0, cache = 0, usd = 0, priced = 0, unpriced = 0, matchedDays = 0
 
     for (let i = 1; i < obs.length; i += 1) {
       const prev = obs[i - 1]!
@@ -182,7 +199,7 @@ export function estimatePlanTokenCapacities(
       if (prev.planName && curr.planName && prev.planName !== curr.planName) continue
       if (prev.resetMs !== null && curr.resetMs !== null && Math.abs(curr.resetMs - prev.resetMs) > HOUR_MS) continue
       const dayDelta = curr.usedPercent - prev.usedPercent
-      if (dayDelta < MIN_DAILY_DELTA_PCT) continue
+      if (!Number.isFinite(dayDelta) || dayDelta < MIN_DAILY_DELTA_PCT) continue
       const dayTokens = familyDays?.get(curr.day)
       if (!dayTokens || dayTokens.total <= 0) continue
 
@@ -194,12 +211,14 @@ export function estimatePlanTokenCapacities(
       usd += dayTokens.usd
       priced += dayTokens.priced
       unpriced += dayTokens.unpriced
-      if (dayTokens.approxCache) approxCache = true
     }
 
     const ready = deltaPct >= MIN_QUOTA_DELTA_PCT && matchedDays >= 1 && total > 0
     const scale = ready ? 100 / deltaPct : 0
     const costCoverage: PlanCapacityCostCoverage = !ready || priced <= 0 ? "none" : unpriced > 0 ? "partial" : "full"
+    const totalQuotaDeltaPct = ready
+      ? Math.round(deltaPct * 10) / 10
+      : Math.min(MIN_QUOTA_DELTA_PCT - 0.1, Math.floor((Math.max(0, deltaPct) + 1e-9) * 10) / 10)
 
     results.push({
       key: `${group.machineId}:${family}`,
@@ -217,8 +236,7 @@ export function estimatePlanTokenCapacities(
       cacheSharePct: ready ? computeCacheSharePct(total, cache) : null,
       estimatedUsdPerFullPlan: costCoverage === "none" ? null : usd * scale,
       costCoverage,
-      hasApproximateCache: ready && approxCache,
-      totalQuotaDeltaPct: Math.round(deltaPct * 10) / 10,
+      totalQuotaDeltaPct,
       totalMatchedTokens: total,
       matchedDays,
     })

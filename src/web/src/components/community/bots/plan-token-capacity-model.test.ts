@@ -380,4 +380,131 @@ describe("plan-token-capacity-model", () => {
     expect(results[0]!.costCoverage).toBe("partial")
     expect(results[0]!.estimatedUsdPerFullPlan).toBeGreaterThan(0)
   })
+
+  it("excludes <= 24h limits (5h/daily rolling, calendar day, provider_defined 5-hour/Daily) with or without resetsAt", () => {
+    const days: BotUsageDay[] = [
+      usageDay("2026-08-01", 1_000_000, 200_000, 3_800_000),
+      usageDay("2026-08-02", 2_000_000, 400_000, 7_600_000, undefined, "in_progress"),
+    ]
+    const makePair = (
+      backendId: string,
+      limitDay1: QuotaLimit,
+      limitDay2: QuotaLimit,
+    ): MachineBackendQuota => ({
+      scope: { kind: "machine_backend", machineId: "m1", agentBackendId: backendId },
+      capability: "supported",
+      runtimeState: "healthy",
+      snapshot: { status: "available", observedAt: "2026-08-02T20:00:00.000Z", limits: [limitDay2] },
+      dailyHistory: [
+        { day: "2026-08-01", observedAt: "2026-08-01T20:00:00.000Z", limits: [limitDay1] },
+        { day: "2026-08-02", observedAt: "2026-08-02T20:00:00.000Z", limits: [limitDay2] },
+      ],
+    })
+    const providerLimit = (id: string, displayName: string, usedPercent: number): QuotaLimit => ({
+      bucket: {
+        limitId: id,
+        product: { kind: "reported", id: "custom", displayName: "Custom" },
+        model: { kind: "not_applicable" },
+        window: { kind: "provider_defined", id, displayName },
+      },
+      usedPercent,
+    })
+    const calendarDaily = (usedPercent: number): QuotaLimit => ({
+      bucket: {
+        limitId: "cal-daily",
+        product: { kind: "reported", id: "cursor", displayName: "Cursor" },
+        model: { kind: "not_applicable" },
+        window: { kind: "calendar", period: "day", displayName: "Daily limit" },
+      },
+      usedPercent,
+    })
+
+    const quotas: MachineBackendQuota[] = [
+      // Rolling 5h with resetsAt
+      makePair(
+        "claude",
+        rollingLimit("5h", "5-hour", 18_000, 10, "2026-08-02T01:00:00.000Z", "claude"),
+        rollingLimit("5h", "5-hour", 18_000, 40, "2026-08-03T01:00:00.000Z", "claude"),
+      ),
+      // Rolling 5h without resetsAt (would otherwise fabricate 30% delta across cycles)
+      makePair(
+        "codex-cli",
+        rollingLimit("5h", "5-hour", 18_000, 10, undefined, "codex"),
+        rollingLimit("5h", "5-hour", 18_000, 40, undefined, "codex"),
+      ),
+      // Calendar daily limit
+      makePair("cursor", calendarDaily(10), calendarDaily(35)),
+      // Provider-defined 5-hour & Daily limits without resetsAt
+      makePair("agy", providerLimit("5h_burst", "5-hour burst", 10), providerLimit("5h_burst", "5-hour burst", 50)),
+      makePair("copilot", providerLimit("daily", "Daily", 15), providerLimit("daily", "Daily", 45)),
+    ]
+
+    expect(
+      estimatePlanTokenCapacities([makeGroup("m1", quotas, [makeBot("b1", "m1", "claude", days)])], () => "MacBook"),
+    ).toEqual([])
+  })
+
+  it("ignores non-finite usedPercent values and floors collecting delta below 5% (4.95% -> 4.9%)", () => {
+    const resetsAt = "2026-08-08T10:00:00.000Z"
+    const days: BotUsageDay[] = [
+      usageDay("2026-08-01", 1_000_000, 200_000, 3_800_000),
+      usageDay("2026-08-02", 1_000_000, 200_000, 3_800_000),
+      usageDay("2026-08-03", 1_000_000, 200_000, 3_800_000, undefined, "in_progress"),
+    ]
+    const quota: MachineBackendQuota = {
+      scope: { kind: "machine_backend", machineId: "m1", agentBackendId: "claude" },
+      capability: "supported",
+      runtimeState: "healthy",
+      snapshot: {
+        status: "available",
+        observedAt: "2026-08-03T18:00:00.000Z",
+        planName: "Pro",
+        limits: [rollingLimit("weekly", "Weekly limit", 604_800, 14.95, resetsAt)],
+      },
+      dailyHistory: [
+        { day: "2026-08-01", planName: "Pro", observedAt: "2026-08-01T18:00:00.000Z", limits: [rollingLimit("weekly", "Weekly limit", 604_800, Number.NaN, resetsAt)] },
+        { day: "2026-08-02", planName: "Pro", observedAt: "2026-08-02T18:00:00.000Z", limits: [rollingLimit("weekly", "Weekly limit", 604_800, 10, resetsAt)] },
+        { day: "2026-08-03", planName: "Pro", observedAt: "2026-08-03T18:00:00.000Z", limits: [rollingLimit("weekly", "Weekly limit", 604_800, 14.95, resetsAt)] },
+      ],
+    }
+
+    const [est] = estimatePlanTokenCapacities([makeGroup("m1", [quota], [makeBot("b1", "m1", "claude", days)])], () => "MacBook")
+    expect(est!.status).toBe("collecting")
+    expect(est!.matchedDays).toBe(1)
+    expect(est!.totalQuotaDeltaPct).toBe(4.9)
+    expect(est!.totalQuotaDeltaPct).toBeLessThan(MIN_QUOTA_DELTA_PCT)
+    expect(est!.estimatedTokensPerFullPlan).toBeNull()
+  })
+
+  it("ignores stale live snapshots older than or equal to the latest dailyHistory observation", () => {
+    const resetsAt = "2026-08-08T10:00:00.000Z"
+    const days: BotUsageDay[] = [
+      usageDay("2026-08-01", 1_000_000, 200_000, 3_800_000),
+      usageDay("2026-08-02", 2_000_000, 400_000, 7_600_000),
+      usageDay("2026-08-03", 2_000_000, 400_000, 7_600_000, undefined, "in_progress"),
+    ]
+    const quota: MachineBackendQuota = {
+      scope: { kind: "machine_backend", machineId: "m1", agentBackendId: "claude" },
+      capability: "supported",
+      runtimeState: "healthy",
+      // Stale snapshot observed before latest dailyHistory entry (2026-08-02T22:00Z): must NOT overwrite or synthesize 08-03
+      snapshot: {
+        status: "stale",
+        observedAt: "2026-08-02T12:00:00.000Z",
+        planName: "Pro",
+        limits: [rollingLimit("weekly", "Weekly limit", 604_800, 90, resetsAt)],
+      },
+      dailyHistory: [
+        { day: "2026-08-01", planName: "Max", observedAt: "2026-08-01T22:00:00.000Z", limits: [rollingLimit("weekly", "Weekly limit", 604_800, 10, resetsAt)] },
+        { day: "2026-08-02", planName: "Max", observedAt: "2026-08-02T22:00:00.000Z", limits: [rollingLimit("weekly", "Weekly limit", 604_800, 20, resetsAt)] },
+      ],
+    }
+
+    const [est] = estimatePlanTokenCapacities([makeGroup("m1", [quota], [makeBot("b1", "m1", "claude", days)])], () => "MacBook")
+    expect(est!.status).toBe("ready")
+    expect(est!.planName).toBe("Max")
+    expect(est!.matchedDays).toBe(1)
+    expect(est!.totalQuotaDeltaPct).toBe(10)
+    expect(est!.estimatedTokensPerFullPlan).toBe(100_000_000)
+  })
 })

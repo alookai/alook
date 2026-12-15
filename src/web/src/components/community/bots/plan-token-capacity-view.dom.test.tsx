@@ -224,4 +224,36 @@ describe("PlanTokenCapacityCard", () => {
     expect(withoutQuota.container.querySelectorAll('[data-shell="cassette"]')).toHaveLength(2)
     expect(withoutQuota.queryByTestId(tid.botPlanCapacity)).toBeNull()
   })
+
+  it("floors collecting progress below the 5% threshold so 4.95% renders as 4.9% / 5%", () => {
+    const { getByTestId } = render(
+      <PlanTokenCapacityCard
+        estimates={[
+          {
+            key: "m1:claude",
+            machineId: "m1",
+            machineLabel: null,
+            planFamily: "claude",
+            backendId: "claude",
+            label: "Claude",
+            planName: "Pro",
+            windowLabel: "Weekly limit",
+            status: "collecting",
+            estimatedTokensPerFullPlan: null,
+            uncachedTokensPerFullPlan: null,
+            cachedTokensPerFullPlan: null,
+            cacheSharePct: null,
+            estimatedUsdPerFullPlan: null,
+            costCoverage: "none",
+            totalQuotaDeltaPct: 4.95,
+            totalMatchedTokens: 5_000_000,
+            matchedDays: 1,
+          },
+        ]}
+      />,
+    )
+    const row = within(getByTestId(tid.botPlanCapacityRow("m1:claude")))
+    expect(row.getByText("Collecting")).toBeTruthy()
+    expect(row.getByText("Collecting data · 4.9% / 5% min quota delta")).toBeTruthy()
+  })
 })

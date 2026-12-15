@@ -16,9 +16,9 @@ import {
   type PlanTokenCapacityEstimate,
 } from "./plan-token-capacity-model"
 
-function formatQuotaPct(value: number): string {
-  const rounded = Math.round(value * 10) / 10
-  return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)}%`
+function formatCollectingQuotaPct(value: number): string {
+  const floored = Math.min(MIN_QUOTA_DELTA_PCT - 0.1, Math.floor((Math.max(0, value) + 1e-9) * 10) / 10)
+  return `${Number.isInteger(floored) ? floored.toFixed(0) : floored.toFixed(1)}%`
 }
 
 function formatProvenance(estimate: PlanTokenCapacityEstimate): string {
@@ -31,7 +31,7 @@ function PlanCapacityRow({ estimate }: { estimate: PlanTokenCapacityEstimate }) 
     : estimate.windowLabel
   const uncached = estimate.uncachedTokensPerFullPlan ?? 0
   const cached = estimate.cachedTokensPerFullPlan ?? 0
-  const progressPct = Math.min(100, Math.round((estimate.totalQuotaDeltaPct / MIN_QUOTA_DELTA_PCT) * 100))
+  const progressPct = Math.min(99, Math.floor((Math.max(0, estimate.totalQuotaDeltaPct) / MIN_QUOTA_DELTA_PCT) * 100))
 
   return (
     <div
@@ -141,7 +141,7 @@ function PlanCapacityRow({ estimate }: { estimate: PlanTokenCapacityEstimate }) 
             )}
           </div>
           <span className="text-xs text-muted-foreground">
-            Collecting data · {formatQuotaPct(estimate.totalQuotaDeltaPct)} / {MIN_QUOTA_DELTA_PCT}% min quota delta
+            Collecting data · {formatCollectingQuotaPct(estimate.totalQuotaDeltaPct)} / {MIN_QUOTA_DELTA_PCT}% min quota delta
           </span>
         </div>
       )}
