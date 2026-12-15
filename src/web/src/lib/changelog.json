@@ -1,5 +1,18 @@
 [
   {
+    "version": "v0.1.97",
+    "date": "2026-12-16",
+    "summary": "Meme stickers, dot-matrix activity counter, and free browser-local developer tools",
+    "highlights": [
+      "Added Meme stickers across chat and the composer popover with 6 built-in animated Alook GIFs, one-click Save to Memes, frameless GIF playback, and mobile in-place removal.",
+      "Upgraded the ServerRail active sessions dot-matrix counter with cosmic ascent tiers, hover preview, persistent desktop pinning, and one-click jumps to Bot DMs and Work Threads.",
+      "Added per-channel default notification levels (All, Mentions, Nothing) and recent-speaker sorting in @-mention suggestions.",
+      "Launched /tools with four 100% browser-local utilities: AGENTS.md & CLAUDE.md Generator, Claude Code & Codex Session Viewer & Redactor, MCP Config Converter, and SKILL.md Generator & Linter.",
+      "Moved alook-web onto static export with Cloudflare Static Assets, hardened schema hot-update recovery with a >30s reload escape hatch, and added /changelog and per-page Markdown mirrors."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.97"
+  },
+  {
     "version": "v0.1.96",
     "date": "2026-12-15",
     "summary": "One-click local CLI updates, Plan capacity trends, and unified Inbox dock",
