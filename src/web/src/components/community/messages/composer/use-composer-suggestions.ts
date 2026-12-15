@@ -164,15 +164,15 @@ export function useComposerSuggestions({
 
   const channelRefPresentation: ChannelRefCandidatePresentation | undefined =
     channelRefCandidateSource
-      ? {
-          status: channelRefCandidateSource.failed
-            ? "error"
-            : channelRefCandidateSource.loading
-              ? "loading"
-              : channelRefPopup.items.length > 0
-                ? "ready"
-                : "empty",
-        }
+      ? channelRefCandidateSource.failed
+        ? { status: "error" }
+        : channelRefCandidateSource.loading
+          ? { status: "loading" }
+          : channelRefPopup.items.length > 0
+            ? { status: "ready" }
+            : channelRefCandidates.length === 0
+              ? { status: "empty" }
+              : undefined
       : undefined
   useEffect(() => {
     onChannelRefIntentRef.current = onChannelRefIntent

@@ -76,6 +76,10 @@ vi.mock("@alook/shared/db", async () => {
         ...actual.queries.communityBot,
         getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
       },
+      communityWorkThread: {
+        ...actual.queries.communityWorkThread,
+        isActiveOwnerBot: vi.fn().mockResolvedValue(false),
+      },
       communityServer: {
         ...actual.queries.communityServer,
         getServer: (...args: unknown[]) => mockGetServer(...args),

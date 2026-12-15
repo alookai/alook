@@ -408,7 +408,7 @@ describe("Hono community auth middleware", () => {
     })
   })
 
-  it("fails closed on Bearer cmk_ for writes and human-only routes even with a valid session cookie, while admitting GET on requireCommunityActor", async () => {
+  it("fails closed on Bearer cmk_ for default GET/POST routes and human-only routes even with a valid session cookie", async () => {
     const app = buildApp()
 
     const invalidWriteProbeWithCookie = await app.request(
@@ -464,12 +464,8 @@ describe("Hono community auth middleware", () => {
       },
       testEnv,
     )
-    expect(validCmkOnDefaultGet.status).toBe(200)
-    expect(await validCmkOnDefaultGet.json()).toMatchObject({
-      kind: "work_thread_machine",
-      userId: "owner_1",
-      workThreadId: "wt_1",
-    })
+    expect(validCmkOnDefaultGet.status).toBe(403)
+    expect(mockFindActiveCredentialByBearer).not.toHaveBeenCalled()
   })
 
   it("admits valid Bearer cmk_ on allowWorkThreadMachine routes and enforces scope, headers, contract, and D1 503", async () => {

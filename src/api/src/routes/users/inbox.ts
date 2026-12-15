@@ -116,7 +116,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     if (stale) return c.json({ ...value, stale: true }, 200)
     return c.json(value, 200)
   })
-  .get("/me/marks", requireCommunityActor(), async (c) => {
+  .get("/me/marks", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const db = getDb(c.env.DB)
     const actor = c.get("actor")!
     const userId = actor.userId

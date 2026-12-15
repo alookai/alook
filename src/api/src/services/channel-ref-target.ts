@@ -1,4 +1,4 @@
-import { canSeePrivateChannel, communityChannelResourceFromStorage, CommunityMessageRefsSchema, CommunityServerResourceSchema, DM_SERVER, extractChannelRefsFromText, formatRef, GROUP_DM_ID_RE, GROUP_SERVER, isServerOwner, parseNameAndTag, parseRef, type CommunityChannelResource, type CommunityMessageRefs, type CommunityResolvedChannelRef, type CommunityServerResource } from "@alook/shared"
+import { canSeePrivateChannel, communityChannelResourceFromStorage, CommunityMessageRefsSchema, CommunityServerResourceSchema, DM_SERVER, extractChannelRefsFromText, formatRef, GROUP_DM_ID_RE, GROUP_SERVER, isServerOwner, parseNameAndTag, parseRef, WORK_SERVER, type CommunityChannelResource, type CommunityMessageRefs, type CommunityResolvedChannelRef, type CommunityServerResource } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { serverIconUrl } from "./list-channels"
 import { requireChannelAccess } from "./permissions"
@@ -47,7 +47,7 @@ async function mapBounded<T, R>(
 export function parseChannelRefDestination(ref: string) {
   try {
     const parsed = parseRef(ref)
-    if (parsed.server === DM_SERVER) return null
+    if (parsed.server === DM_SERVER || parsed.server === WORK_SERVER) return null
     if (parsed.server === GROUP_SERVER) {
       if (!GROUP_DM_ID_RE.test(parsed.channel)) return null
       return {

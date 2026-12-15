@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useContext, useEffect, useMemo, useState, type ReactNode, type RefObject } from "react"
+import { memo, useContext, useMemo, useState, type ReactNode, type RefObject } from "react"
 import { toast } from "sonner"
 import { useSelector } from "@tanstack/react-store"
 import type {
@@ -30,6 +30,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
+import { useSilentWorkTurnExit } from "@/hooks/community/use-silent-work-turn-exit"
 import { useWorkElapsedNow, useWorkLiveSnapshot } from "@/hooks/community/use-work-threads"
 import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
 import { formatMessageTime } from "@/lib/community/format-time"
@@ -573,8 +574,6 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
   )
 })
 
-const SILENT_EXIT_MOTION_MS = 230
-
 export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   channelId,
   thread,
@@ -603,70 +602,20 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
   const livePersisted = Boolean(liveTurn?.turnId && persistedTurnIds?.has(liveTurn.turnId))
   const matching = liveTurn && !livePersisted && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId || liveTurn.optimisticPending) ? liveTurn : null
   const showActive = Boolean((isActive && !activePersisted) || matching)
-  const activeTurnKey = matching?.turnId ?? thread.activeTurnId ?? "turn"
-
-  // Preserve the last visible live snapshot for 230ms when a turn finishes
-  // silently (disappears without a persisted message) so the avatar & thinking
-  // row collapses and fades smoothly instead of popping out abruptly.
-  type ExitingSnapshot = {
-    channelId: string
-    turnId: string
-    blocks: readonly WorkTurnBlock[]
-    startedAtMs: number | null
-  }
-  type ExitTrackState = {
-    channelId: string
-    lastShown: ExitingSnapshot | null
-    exiting: ExitingSnapshot | null
-  }
-  const [exitTrack, setExitTrack] = useState<ExitTrackState>({
-    channelId,
-    lastShown: null,
-    exiting: null,
-  })
+  const realTurnId = matching?.turnId ?? thread.activeTurnId ?? null
+  const activeTurnKey = realTurnId ?? "turn"
 
   const fallbackStartedMs = Date.parse(thread.updatedAt)
   const liveStartedAtMs = matching?.startedAtMs ?? (Number.isFinite(fallbackStartedMs) ? fallbackStartedMs : null)
-  const currentShown: ExitingSnapshot | null =
-    showActive && !matching?.optimisticPending && matching?.terminal?.status !== "failed"
-      ? {
-          channelId,
-          turnId: activeTurnKey,
-          blocks: matching?.blocks ?? EMPTY_BLOCKS,
-          startedAtMs: liveStartedAtMs,
-        }
-      : null
-
-  if (exitTrack.channelId !== channelId) {
-    setExitTrack({ channelId, lastShown: currentShown, exiting: null })
-  } else if (showActive) {
-    const prev = exitTrack.lastShown
-    if (
-      exitTrack.exiting !== null
-      || prev?.turnId !== currentShown?.turnId
-      || prev?.blocks !== currentShown?.blocks
-      || prev?.startedAtMs !== currentShown?.startedAtMs
-    ) {
-      setExitTrack({ channelId, lastShown: currentShown, exiting: null })
-    }
-  } else if (exitTrack.lastShown) {
-    const shouldExit =
-      exitTrack.lastShown.channelId === channelId
-      && !persistedTurnIds?.has(exitTrack.lastShown.turnId)
-    setExitTrack({ channelId, lastShown: null, exiting: shouldExit ? exitTrack.lastShown : null })
-  }
-
-  const activeExiting = !showActive && exitTrack.exiting && exitTrack.exiting.channelId === channelId
-    ? exitTrack.exiting
-    : null
-
-  useEffect(() => {
-    if (!activeExiting) return
-    const timer = setTimeout(() => {
-      setExitTrack((curr) => (curr.exiting === activeExiting ? { ...curr, exiting: null } : curr))
-    }, SILENT_EXIT_MOTION_MS)
-    return () => clearTimeout(timer)
-  }, [activeExiting])
+  const activeExiting = useSilentWorkTurnExit({
+    channelId,
+    showActive,
+    turnId: realTurnId,
+    blocks: matching?.blocks ?? EMPTY_BLOCKS,
+    startedAtMs: liveStartedAtMs,
+    skipSnapshot: Boolean(matching?.optimisticPending || matching?.terminal?.status === "failed"),
+    persistedTurnIds,
+  })
   const isExiting = Boolean(activeExiting)
   const terminal = showActive ? (matching?.terminal ?? null) : null
   const isLiveRunning = Boolean(showActive && !terminal)
@@ -696,7 +645,7 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
       data-exiting={isExiting ? "true" : undefined}
       className={cn("alook-work-turn-shell", !isExiting && "alook-work-turn-enter")}
     >
-      <div className="min-h-0 overflow-hidden">
+      <div className={cn("min-h-0", isExiting && "overflow-hidden")}>
         <div className="flow-root pt-4 pb-0">
           <WorkTurnRow
             rowClassName={cn("group/work-turn transition-colors", terminal && "hover:bg-accent/40")}

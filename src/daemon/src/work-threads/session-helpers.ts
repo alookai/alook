@@ -35,6 +35,7 @@ export interface WorkSessionSpec {
   cwd: string;
   model: string | null;
   effort: string | null;
+  customSystemPrompt: string | null;
   systemPromptAppend: string;
 }
 

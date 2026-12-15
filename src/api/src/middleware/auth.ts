@@ -165,7 +165,7 @@ export function requireCommunityActor(
     const authHeader = request.headers.get("Authorization")
 
     if (isMachineKeyBearer(authHeader)) {
-      if (!options.allowWorkThreadMachine && c.req.method !== "GET") {
+      if (!options.allowWorkThreadMachine) {
         return Response.json(
           { error: "forbidden: not available to work threads" },
           { status: 403 },

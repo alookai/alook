@@ -65,10 +65,11 @@ const CHANNEL_REF_LIMIT = 8
  *   2 = ordered fuzzy subsequence match
  *  -1 = no match
  */
-function matchScore(haystack: string, needle: string): number {
+function matchScore(haystack: string, needle: string, allowSubsequence = true): number {
   if (!needle) return 0
   if (haystack.startsWith(needle)) return 0
   if (haystack.includes(needle)) return 1
+  if (!allowSubsequence) return -1
   let qi = 0
   for (let i = 0; i < haystack.length && qi < needle.length; i++) {
     if (haystack.charCodeAt(i) === needle.charCodeAt(qi)) qi++
@@ -90,6 +91,7 @@ export function rankChannelRefItems(
   if (!q) return candidates.slice(0, CHANNEL_REF_LIMIT)
 
   const slashIdx = q.indexOf("/")
+  if (slashIdx >= 0 && q.indexOf("/", slashIdx + 1) >= 0) return []
   const scored: Array<{ candidate: ChannelRefCandidate; rank: number; index: number }> = []
 
   for (let index = 0; index < candidates.length; index++) {
@@ -104,10 +106,10 @@ export function rankChannelRefItems(
       const serverQuery = q.slice(0, slashIdx)
       const channelQuery = q.slice(slashIdx + 1)
       const serverRank = serverQuery
-        ? bestScore(matchScore(serverName, serverQuery), matchScore(serverHandle, serverQuery))
+        ? bestScore(matchScore(serverName, serverQuery, false), matchScore(serverHandle, serverQuery, false))
         : 0
       if (serverRank < 0) continue
-      const channelRank = channelQuery ? matchScore(name, channelQuery) : 0
+      const channelRank = channelQuery ? matchScore(name, channelQuery, false) : 0
       if (channelRank < 0) continue
       scored.push({ candidate: c, rank: serverRank * 4 + channelRank, index })
       continue
@@ -201,7 +203,13 @@ export function buildCommunityChannelRefExtension(opts: {
       char: "/",
       allowToIncludeChar: true,
       pluginKey: new PluginKey("channelRefSuggestion"),
-      allow: ({ editor }) => canSuggest(editor),
+      allow: ({ editor, state, range }) => {
+        if (!canSuggest(editor)) return false
+        const text = state.doc.textBetween(range.from, range.to, "\0", "\0")
+        const query = text.startsWith("/") ? text.slice(1) : text
+        const firstSlash = query.indexOf("/")
+        return firstSlash < 0 || query.indexOf("/", firstSlash + 1) < 0
+      },
       shouldShow: ({ transaction }) => Boolean(popupRef.current.command) || transaction.docChanged || transaction.selectionSet,
       items: ({ query, editor }: { query: string; editor: Editor }) => {
         if (!canSuggest(editor)) return []

@@ -6,7 +6,6 @@ import type { ApiEnv } from "../types"
 const mockR2Get = vi.fn()
 const mockR2Head = vi.fn()
 const mockGetReadableAttachmentById = vi.fn()
-const mockGetWorkThreadAttachmentById = vi.fn()
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
 const mockFindActiveCredentialByBearer = vi.fn()
@@ -44,8 +43,6 @@ vi.mock("@alook/shared/db", async () => {
       communityWorkThread: {
         ...actual.queries.communityWorkThread,
         getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
-        getWorkThreadAttachmentById: (...args: unknown[]) =>
-          mockGetWorkThreadAttachmentById(...args),
       },
       user: {
         ...actual.queries.user,
@@ -497,7 +494,7 @@ describe("GET attachment download and thumbnail routes", () => {
     )
     expect(unreadable.status).toBe(404)
 
-    const thumbAllowed = await app.request(
+    const thumbBlocked = await app.request(
       "https://alook.ai/api/community/channels/wt_dl_1/attachments/att_wt_1/thumbnail",
       {
         headers: {
@@ -507,7 +504,7 @@ describe("GET attachment download and thumbnail routes", () => {
       },
       makeEnv(),
     )
-    expect(thumbAllowed.status).toBe(200)
+    expect(thumbBlocked.status).toBe(403)
   })
 
   it("returns private immutable cache + ETag + 304 and stored thumbnail Content-Type for displayMode=sticker", async () => {

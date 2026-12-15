@@ -41,6 +41,7 @@ import { user } from "../../schema";
 import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { dmPeerReadableSql } from "./dm";
+import { isActiveOwnerBot } from "./work-thread-channel";
 import type { ChannelCategoryMove } from "../../../community/channel-order";
 
 // Column selection shared by every read query.
@@ -66,11 +67,7 @@ export const CHANNEL_COLUMNS = {
 
 /**
  * SQL form of the canonical channel visibility rule used by
- * `getChannelForMember`/`resolveChannelAccessContext`: DMs require an access
- * row; server channels require current server membership; private children
- * inherit the anchor's creator/access roster. Admins receive no private-content
- * bypass. Keep this expression beside those authoritative read gates so query
- * projections can filter before aggregation without re-deriving visibility.
+ * `getChannelForMember`/`resolveChannelAccessContext`.
  */
 export function channelReadableSql(
   userId: string | SQLWrapper,
@@ -86,9 +83,10 @@ export function channelReadableSql(
     case
       when ${channel.type} in ('dm', 'group_dm', 'work_thread') then exists(
         select 1 from ${communityChannelMember}
-        where ${communityChannelMember.channelId} = ${channel.id}
-          and ${communityChannelMember.userId} = ${userId}
-          and ${communityChannelMember.relation} = 'access'
+        inner join "user" as wt_u on wt_u.id = ${communityChannelMember.userId}
+        left join community_bot_binding as wt_b on wt_b.user_id = wt_u.id
+        where ${communityChannelMember.channelId} = +${channel.id} and ${communityChannelMember.userId} = ${userId} and ${communityChannelMember.relation} = 'access'
+          and (${channel.type} <> 'work_thread' or ${channel.creatorId} = ${communityChannelMember.userId} or (+wt_u."isBot" = 1 and wt_u."ownerUserId" = ${channel.creatorId} and wt_u."deletedAt" is null and wt_b.is_active = 1))
       )
       else (
         ${channel.serverId} is null or exists(
@@ -2226,8 +2224,10 @@ export async function resolveChannelAccessContext(
   }
 
   if (visibilityIsGroupMember(channel.type)) {
-    if (channel.type === "work_thread" && channel.creatorId === userId) {
-      return directAccess(channel, "owner", true);
+    if (channel.type === "work_thread") {
+      if (channel.creatorId === userId) return directAccess(channel, "owner", true);
+      if (!ctx.hasAnchorAccess || !channel.creatorId || !(await isActiveOwnerBot(db, userId, channel.creatorId))) return null;
+      return directAccess(channel, "member", false);
     }
     return ctx.hasAnchorAccess ? directAccess(channel, "member", channel.creatorId === userId) : null;
   }

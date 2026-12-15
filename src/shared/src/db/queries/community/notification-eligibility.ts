@@ -27,6 +27,7 @@ export type NotificationChannelSql = {
   serverId: SQLWrapper;
   parentChannelId: SQLWrapper;
   defaultNotificationLevel?: SQLWrapper;
+  type?: SQLWrapper;
 };
 
 export type NotificationMessageSql = {
@@ -195,11 +196,13 @@ export function resolveEffectiveNotificationLevel(
     serverId: string | null;
     parentChannelId: string | null;
     defaultNotificationLevel?: string | null;
+    type?: string | null;
   },
 ): NotificationLevelValue {
   const directChannelDefault = isChannelDefaultNotificationLevel(channel.defaultNotificationLevel)
     ? channel.defaultNotificationLevel
-    : lookup.channelDefaultByChannelId?.get(channel.id);
+    : (lookup.channelDefaultByChannelId?.get(channel.id)
+      ?? (channel.type === "work_thread" ? "mentions" : undefined));
   const parentChannelDefault = channel.parentChannelId
     ? lookup.channelDefaultByChannelId?.get(channel.parentChannelId)
     : undefined;
@@ -248,10 +251,22 @@ export function mentionNotificationEligibleSql(
   return sql<boolean>`${level} in ('all', 'mentions')`;
 }
 
+export function effectiveChannelDefaultSql(
+  defaultNotificationLevel: SQLWrapper,
+  channelType?: SQLWrapper,
+) {
+  return channelType
+    ? sql<NotificationLevelValue>`coalesce(${defaultNotificationLevel}, case when ${channelType} = 'work_thread' then 'mentions' end)`
+    : defaultNotificationLevel;
+}
+
 export function channelDefaultLevelSql(channelId: SQLWrapper) {
   return sql<NotificationLevelValue>`case
     when ${channelId} is not null then (
-      select notif_ch.default_notification_level
+      select coalesce(
+        notif_ch.default_notification_level,
+        case when notif_ch.type = 'work_thread' then 'mentions' end
+      )
       from ${communityChannel} as notif_ch
       where notif_ch.id = ${channelId}
       limit 1
@@ -274,7 +289,9 @@ export function currentEffectiveLevelSql(
   userId: SqlValue,
   channel: NotificationChannelSql,
 ) {
-  const channelDefaultSql = channel.defaultNotificationLevel ?? channelDefaultLevelSql(channel.id);
+  const channelDefaultSql = channel.defaultNotificationLevel
+    ? effectiveChannelDefaultSql(channel.defaultNotificationLevel, channel.type)
+    : channelDefaultLevelSql(channel.id);
   return sql<NotificationLevelValue>`coalesce(
     (select ${communityNotificationSetting.level}
       from ${communityNotificationSetting}
@@ -368,6 +385,7 @@ export async function resolveNotificationEligibilityForUsers(
     serverId: communityChannel.serverId,
     parentChannelId: communityChannel.parentChannelId,
     defaultNotificationLevel: communityChannel.defaultNotificationLevel,
+    type: communityChannel.type,
   };
   const attention = hasAttentionSql(user.id, communityMessage.id);
   const rows = await db

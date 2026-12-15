@@ -36,7 +36,7 @@ function parseStrictIntParam(
 }
 
 export const channelMessagesRoutes = new Hono<AppEnv>()
-  .get("/:id/messages", requireCommunityActor(), async (c) => {
+  .get("/:id/messages", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const isCliActor = isAgentActor(actor)
     const db = getDb(c.env.DB)
@@ -194,7 +194,7 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
       localMachineId ? { localMachineId } : undefined,
     )
   })
-  .get("/:id/messages/seq/:seq", requireCommunityActor(), async (c) => {
+  .get("/:id/messages/seq/:seq", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const seqStr = c.req.param("seq")
     if (typeof seqStr !== "string") return c.json({ error: "invalid_params" }, 400)

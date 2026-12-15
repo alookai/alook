@@ -826,8 +826,7 @@ export function isSilentCompletedWorkTurn(input: {
   if (input.error?.trim()) return false;
   if ((input.attachmentCount ?? 0) > 0) return false;
   const trimmed = input.finalText.trim();
-  if (trimmed === SILENT_WORK_REPLY_SENTINEL) return true;
-  if (trimmed.length > 0) return false;
+  if (trimmed.length > 0 && trimmed !== SILENT_WORK_REPLY_SENTINEL) return false;
   return !input.blocks.some(
     (block) =>
       (block.kind === "text" && block.text.trim().length > 0 && block.text.trim() !== SILENT_WORK_REPLY_SENTINEL)

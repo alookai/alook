@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
   enrollAndExtractOwnerBotMentions: vi.fn(),
   listWorkThreadAllNotifyBotIds: vi.fn(),
   listExistingWorkThreadChannelIds: vi.fn(),
-  resolveChannelContentRecipientUserIds: vi.fn(),
+  loadNotificationSettingLookupsForUsers: vi.fn(),
   findWakeCandidates: vi.fn(),
   listMessageAttachments: vi.fn(),
   notify: vi.fn(),
@@ -52,9 +52,9 @@ vi.mock("@alook/shared/db", async (original) => {
         listWorkThreadAllNotifyBotIds: mocks.listWorkThreadAllNotifyBotIds,
         listExistingWorkThreadChannelIds: mocks.listExistingWorkThreadChannelIds,
       },
-      communityMembersResolver: {
-        ...mod.queries.communityMembersResolver,
-        resolveChannelContentRecipientUserIds: mocks.resolveChannelContentRecipientUserIds,
+      communityNotificationEligibility: {
+        ...mod.queries.communityNotificationEligibility,
+        loadNotificationSettingLookupsForUsers: mocks.loadNotificationSettingLookupsForUsers,
       },
       communityBot: {
         ...mod.queries.communityBot,
@@ -88,6 +88,7 @@ describe("machine-work DO streaming and lifecycle", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.listWorkThreadAllNotifyBotIds.mockResolvedValue([])
+    mocks.loadNotificationSettingLookupsForUsers.mockResolvedValue(new Map())
   })
 
   it("streams patches in DO memory with zero D1 calls, dedupes seqs, and serves /work/live", async () => {
@@ -2437,7 +2438,6 @@ describe("machine-work DO streaming and lifecycle", () => {
       ownerBots: [{ id: "bot-claudette", userId: "bot-claudette", name: "Claudette", discriminator: "4567" }],
       ownerBotHandles: ["Claudette#4567"],
     })
-    mocks.resolveChannelContentRecipientUserIds.mockResolvedValueOnce(["owner-1", "bot-claudette"])
     mocks.findWakeCandidates.mockResolvedValueOnce([
       {
         botUserId: "bot-claudette",
@@ -2711,5 +2711,173 @@ describe("machine-work DO streaming and lifecycle", () => {
     expect(sentFrames.map((s) => JSON.parse(s))).toEqual([
       { type: "work:session_close", channelId: "wt-deleted-offline", cleanupScratch: true },
     ])
+  })
+
+  it("P1-8 & P2: wakes @mentions on reconciledLocal user messages & queued follow-ups (with ownerHandle/sender), skips level='nothing' bots, and skips typing when no socket is open", async () => {
+    const sentFrames: string[] = []
+    const ws = {
+      readyState: WebSocket.OPEN,
+      send: (frame: string) => { sentFrames.push(frame) },
+      deserializeAttachment: () => ({ type: "community-machine", authenticated: true }),
+    } as unknown as WebSocket
+    const ctx = makeContext()
+    ;(ctx as unknown as { ctx?: { getWebSockets: () => WebSocket[] } }).ctx = { getWebSockets: () => [ws] }
+
+    // 1. Reconciled local userMessage with @Claudette#4567 + queued follow-up with @Helper#8674
+    const baseThread = {
+      channelId: "wt-q-1",
+      ownerUserId: "owner-1",
+      machineId: "mach-1",
+      title: "Queue test",
+      cwd: "/repo",
+      gitBranch: "main",
+      runtime: "claude" as const,
+      model: null,
+      effort: null,
+      externalSessionId: "sess-q1",
+      status: "idle" as const,
+      activeTurnId: null,
+      lastError: null,
+      archivedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:02.000Z",
+      queuedPrompts: [{ id: "qp-1", content: "@Helper#8674 check queued", createdAt: "2026-01-01T00:00:01.000Z" }],
+    }
+    const ownerProfile = {
+      resourceProfile: { id: "owner-1", name: "Gus", discriminator: "1813", avatar: null, avatarVersion: 0 },
+    }
+    mocks.completeWorkTurn.mockResolvedValueOnce(null)
+    mocks.reconcileUnsyncedLocalWorkTurn.mockResolvedValueOnce({
+      alreadyPersisted: false,
+      wasWaitingInput: false,
+      thread: baseThread,
+      userAttachments: [],
+      userMessage: {
+        id: "msg-local-u1",
+        seq: 1,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        content: "@Claudette#4567 local prompt",
+        clientNonce: "nonce-u1",
+        authorProfile: ownerProfile,
+      },
+      assistantMessage: {
+        id: "msg-local-a1",
+        seq: 2,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:01.000Z",
+        content: "Done without mentions",
+        authorProfile: ownerProfile,
+      },
+    })
+    mocks.popAndStartQueuedWorkTurn.mockResolvedValueOnce({
+      thread: { ...baseThread, status: "running", activeTurnId: "turn-next", queuedPrompts: [] },
+      prompt: { id: "qp-1", content: "@Helper#8674 check queued", createdAt: "2026-01-01T00:00:01.000Z" },
+      message: {
+        id: "msg-queued-u2",
+        seq: 3,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:02.000Z",
+        content: "@Helper#8674 check queued",
+        authorProfile: ownerProfile,
+      },
+    })
+    // Local userMessage mentions bot-claudette (muted: level='nothing' -> must be skipped!)
+    // Queued prompt mentions bot-helper (active -> must be woken!)
+    mocks.enrollAndExtractOwnerBotMentions
+      .mockResolvedValueOnce({
+        mentionedBotUserIds: ["bot-claudette"],
+        ownerBots: [],
+        ownerBotHandles: ["Claudette#4567"],
+      })
+      .mockResolvedValueOnce({
+        mentionedBotUserIds: ["bot-helper"],
+        ownerBots: [],
+        ownerBotHandles: ["Helper#8674"],
+      })
+    mocks.listWorkThreadAllNotifyBotIds.mockResolvedValue([])
+    mocks.findWakeCandidates
+      .mockResolvedValueOnce([{
+        botUserId: "bot-claudette", name: "Claudette", discriminator: "4567", ownerUserId: "owner-1",
+        machineId: "mach-1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 1,
+      }])
+      .mockResolvedValueOnce([{
+        botUserId: "bot-helper", name: "Helper", discriminator: "8674", ownerUserId: "owner-1",
+        machineId: "mach-1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 1,
+      }])
+    mocks.loadNotificationSettingLookupsForUsers
+      .mockResolvedValueOnce(new Map([["bot-claudette", { byChannelId: new Map([["wt-q-1", "nothing"]]), byServerId: new Map() }]]))
+      .mockResolvedValueOnce(new Map([["bot-helper", { byChannelId: new Map([["wt-q-1", "mentions"]]), byServerId: new Map() }]]))
+
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-q-1",
+      turnId: "turn-local-1",
+      status: "completed",
+      finalText: "Done without mentions",
+      blocks: [{ kind: "text", text: "Done without mentions" }],
+      localOrigin: { prompt: "@Claudette#4567 local prompt", clientNonce: "nonce-u1" },
+    }, identity, ws)
+
+    const parsed = sentFrames.map((s) => JSON.parse(s) as Record<string, unknown>)
+    // Muted bot-claudette was NOT woken; queued bot-helper WAS woken; queued work:send carries ownerHandle + sender!
+    const wakes = parsed.filter((f) => f.type === "agent:wake")
+    expect(wakes).toHaveLength(1)
+    expect(wakes[0]?.agentId).toBe("bot-helper")
+    const queuedSend = parsed.find((f) => f.type === "work:send")
+    expect(queuedSend).toMatchObject({
+      channelId: "wt-q-1",
+      prompt: "@Helper#8674 check queued",
+      ownerHandle: "Gus#1813",
+      sender: { role: "owner", handle: "Gus#1813" },
+    })
+
+    // 2. Closed socket: broadcastWakeTyping must NOT emit typing when attempted === 0
+    mocks.notify.mockClear()
+    const closedWs = {
+      readyState: WebSocket.CLOSED,
+      send: vi.fn(),
+      deserializeAttachment: () => ({ type: "community-machine", authenticated: true }),
+    } as unknown as WebSocket
+    const closedCtx = makeContext()
+    ;(closedCtx as unknown as { ctx?: { getWebSockets: () => WebSocket[] } }).ctx = { getWebSockets: () => [closedWs] }
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      wasWaitingInput: false,
+      thread: { ...baseThread, queuedPrompts: [] },
+      message: {
+        id: "msg-closed-a1",
+        seq: 4,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:03.000Z",
+        content: "@Helper#8674 ping",
+        authorProfile: ownerProfile,
+      },
+    })
+    mocks.enrollAndExtractOwnerBotMentions.mockResolvedValueOnce({
+      mentionedBotUserIds: ["bot-helper"],
+      ownerBots: [],
+      ownerBotHandles: ["Helper#8674"],
+    })
+    mocks.findWakeCandidates.mockResolvedValueOnce([{
+      botUserId: "bot-helper", name: "Helper", discriminator: "8674", ownerUserId: "owner-1",
+      machineId: "mach-1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 1,
+    }])
+    mocks.loadNotificationSettingLookupsForUsers.mockResolvedValueOnce(
+      new Map([["bot-helper", { byChannelId: new Map(), byServerId: new Map() }]]),
+    )
+    await handleWorkUplinkFrame(closedCtx, {
+      type: "work:turn_done",
+      channelId: "wt-q-1",
+      turnId: "turn-closed-1",
+      status: "completed",
+      finalText: "@Helper#8674 ping",
+      blocks: [{ kind: "text", text: "@Helper#8674 ping" }],
+    }, identity, closedWs)
+    const typingCalls = mocks.notify.mock.calls.filter((call) => {
+      const payload = call[2] as { type?: string } | undefined
+      return payload?.type === "community:typing.start"
+    })
+    expect(typingCalls).toHaveLength(0)
   })
 })

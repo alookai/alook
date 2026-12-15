@@ -453,15 +453,6 @@ export async function listAccessVisibleAnchorScopeForUser(
   return { topLevelServerChannels, dmAndGroupChannels, anchorChannelIds };
 }
 
-function resolveAgentChannelNotificationLevel(
-  settings: NotificationSettingLookup,
-  ch: Parameters<typeof resolveEffectiveNotificationLevel>[1] & { type?: string | null },
-) {
-  return ch.type === "work_thread"
-    ? (settings.byChannelId.get(ch.id) ?? "mentions")
-    : resolveEffectiveNotificationLevel(settings, ch);
-}
-
 type AgentChannelsByPolicy = {
   allIds: string[];
   mentionsIds: string[];
@@ -488,6 +479,7 @@ async function resolveAgentDeliverableChannelsByPolicy(
           type: communityChannel.type,
           serverId: communityChannel.serverId,
           parentChannelId: communityChannel.parentChannelId,
+          defaultNotificationLevel: communityChannel.defaultNotificationLevel,
         })
         .from(communityChannel)
         .where(inArray(communityChannel.id, jsonTextSet(db, uniqueVisibleIds))),
@@ -508,7 +500,7 @@ async function resolveAgentDeliverableChannelsByPolicy(
     const mentionsIds: string[] = [];
     for (const ch of typeRows) {
       if (narrowSet.has(ch.id) && !notifiedChannelIds.has(ch.id)) continue;
-      const level = resolveAgentChannelNotificationLevel(settings, ch);
+      const level = resolveEffectiveNotificationLevel(settings, ch);
       if (level === "all") allIds.push(ch.id);
       else if (level === "mentions") mentionsIds.push(ch.id);
     }
@@ -540,7 +532,7 @@ async function resolveAgentDeliverableChannelsByPolicy(
       });
     }
     if (reachIsParticipantSet(ch.type)) continue;
-    const rawLevel = resolveAgentChannelNotificationLevel(settings, ch);
+    const rawLevel = resolveEffectiveNotificationLevel(settings, ch);
     const level = readOnlyAnchorIds.has(ch.id) && rawLevel === "all" ? "mentions" : rawLevel;
     if (level === "all" || level === "mentions") {
       nonThreadLevelById.set(ch.id, level);
@@ -710,6 +702,7 @@ export async function hasDeliverableUnreadForAgentScope(
         type: communityChannel.type,
         serverId: communityChannel.serverId,
         parentChannelId: communityChannel.parentChannelId,
+        defaultNotificationLevel: communityChannel.defaultNotificationLevel,
       })
       .from(communityChannel)
       .where(eq(communityChannel.id, channelId))

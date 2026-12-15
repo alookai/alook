@@ -52,7 +52,7 @@ export function extractLeafFolder(cwd: string | null | undefined): string | null
   return parts.at(-1) ?? trimmed
 }
 
-export const WorkThreadHeader = memo(function WorkThreadHeader({
+export function WorkThreadHeader({
   channelId,
   thread,
   compactRuntime,
@@ -262,7 +262,7 @@ export const WorkThreadHeader = memo(function WorkThreadHeader({
       }
     />
   )
-})
+}
 
 export const WorkThreadMembersPanel = memo(function WorkThreadMembersPanel({
   channelId,

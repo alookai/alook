@@ -73,12 +73,38 @@ describe("rankChannelRefItems", () => {
     expect(rankChannelRefItems(crossServer, "alook").map((i) => i.id)).toEqual(["c4", "c1", "c2"])
     // Typing server/ lists all channels in matching server
     expect(rankChannelRefItems(crossServer, "alook/").map((i) => i.id)).toEqual(["c1", "c2"])
-    // Typing server/channel narrows within that server (including server#disc/channel and fuzzy)
+    // Typing server/channel narrows within that server by prefix/substring (including server#disc/channel)
     expect(rankChannelRefItems(crossServer, "alook/iss").map((i) => i.id)).toEqual(["c2"])
-    expect(rankChannelRefItems(crossServer, "alook#5620/gb").map((i) => i.id)).toEqual(["c1"])
+    expect(rankChannelRefItems(crossServer, "alook#5620/board").map((i) => i.id)).toEqual(["c1"])
+    // Multi-segment Unix/API paths (2nd slash or sparse subsequence) never match or hijack Enter
+    const pathTraps = [
+      ...crossServer,
+      candidate("c5", "annual-plan", "s3", "DevOps", "1111"),
+    ]
+    expect(rankChannelRefItems(pathTraps, "dev/null")).toEqual([])
+    expect(rankChannelRefItems(pathTraps, "Users/gustavoye/src/web/app.tsx")).toEqual([])
     // Fuzzy subsequence across server/channel without slash
     expect(rankChannelRefItems(crossServer, "agb").map((i) => i.id)).toEqual(["c1"])
     expect(rankChannelRefItems(crossServer, "mgen").map((i) => i.id)).toEqual(["c3"])
+  })
+
+  it("exits suggestion via allow() once a query contains a second slash (Unix/API paths)", () => {
+    const ext = buildCommunityChannelRefExtension({
+      editorRef: { current: editor as never },
+      canSuggest: () => true,
+      candidatesRef: { current: [] },
+      popupRef: { current: EMPTY_CHANNEL_REF_STATE },
+      setPopup: vi.fn(),
+    })
+    const opts =
+      (ext as unknown as { config: { addOptions?: () => { suggestion?: { allow?: (p: unknown) => boolean } } } }).config.addOptions?.()
+      ?? (ext as unknown as { options?: { suggestion?: { allow?: (p: unknown) => boolean } } }).options
+    const allow = opts?.suggestion?.allow
+    expect(allow).toBeTypeOf("function")
+    const fakeState = (text: string) => ({ doc: { textBetween: () => text } })
+    expect(allow!({ editor, state: fakeState("/alook"), range: { from: 0, to: 6 } })).toBe(true)
+    expect(allow!({ editor, state: fakeState("/alook/gus"), range: { from: 0, to: 10 } })).toBe(true)
+    expect(allow!({ editor, state: fakeState("/Users/gustavoye/src"), range: { from: 0, to: 20 } })).toBe(false)
   })
 })
 

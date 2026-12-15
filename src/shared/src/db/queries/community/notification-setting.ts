@@ -21,6 +21,7 @@ import type { NotificationLevelValue } from "../../../constants/community";
 import {
   channelDefaultLevelSql,
   currentEffectiveLevelSql,
+  effectiveChannelDefaultSql,
   serverDefaultLevelSql,
 } from "./notification-eligibility";
 
@@ -170,7 +171,7 @@ function nextEffectiveLevelSql(userId: string, change: SettingChange) {
       sql`${communityChannel.parentChannelId} <> ${change.id}`,
     )},
     ${serverLevelSql(userId)},
-    ${communityChannel.defaultNotificationLevel},
+    ${effectiveChannelDefaultSql(communityChannel.defaultNotificationLevel, communityChannel.type)},
     ${channelDefaultLevelSql(communityChannel.parentChannelId)},
     ${serverDefaultLevelSql(communityChannel.serverId)},
     'all'
@@ -190,6 +191,7 @@ function effectivePolicyChangesCondition(
     serverId: communityChannel.serverId,
     parentChannelId: communityChannel.parentChannelId,
     defaultNotificationLevel: communityChannel.defaultNotificationLevel,
+    type: communityChannel.type,
   };
   return exists(db
     .select({ one: sql<number>`1` })

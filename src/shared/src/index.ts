@@ -523,7 +523,6 @@ export {
   channelVisibility,
   visibilityIsDmParticipant,
   visibilityIsGroupMember,
-  visibilityIsOwnerOnly,
   channelCreation,
   messagePropertyCapabilities,
   supportsMessageProperty,

@@ -1,6 +1,6 @@
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
-import { requireCommunityActor } from "../../middleware/auth"
+import { isAgentActor, requireCommunityActor } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   buildChannelNotificationSettingResult,
@@ -30,7 +30,7 @@ export const usersNotificationsRoutes = new Hono<AppEnv>()
       return c.json(resolved.result, 200)
     }
 
-    if (actor.kind === "bot") {
+    if (isAgentActor(actor)) {
       return c.json({ error: "forbidden: bots must specify a ref query param" }, 403)
     }
 

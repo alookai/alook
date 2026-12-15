@@ -302,17 +302,19 @@ export async function createCommunityMessage(
         (uid) => uid !== authorId,
       )
       const visibleIds =
-        candidatesToCheck.length > 0
-          ? await withD1Retry(
-              () =>
-                queries.communityChannel.filterChannelVisibleUserIds(
-                  db,
-                  target.channelId,
-                  candidatesToCheck,
-                ),
-              { route: "message-handler:filter-visible" },
-            )
-          : new Set<string>()
+        target.kind === "work_thread"
+          ? new Set(explicitMentionedUserIds.filter((uid) => uid !== authorId))
+          : candidatesToCheck.length > 0
+            ? await withD1Retry(
+                () =>
+                  queries.communityChannel.filterChannelVisibleUserIds(
+                    db,
+                    target.channelId,
+                    candidatesToCheck,
+                  ),
+                { route: "message-handler:filter-visible" },
+              )
+            : new Set<string>()
       for (const uid of explicitMentionedUserIds) {
         if (uid === authorId || !visibleIds.has(uid)) continue
         mentionTargets.add(uid)

@@ -504,17 +504,12 @@ export async function handleBotSend(
     resolvedReplyMessage = replyTarget
   }
 
-  const extraStatementsForMessage = pagePublication
-    ? (messageId: string) => pagePublication!.statements(messageId)
-    : undefined
-
   const workMentionedBotUserIds =
     targetWorkThread && effectiveContent.includes("@")
       ? (
           await withD1Retry(
             () =>
-              queries.communityWorkThread.enrollAndExtractOwnerBotMentions(db, {
-                channelId,
+              queries.communityWorkThread.resolveActiveOwnerBotMentionsForWorkThread(db, {
                 ownerUserId: targetWorkThread!.ownerUserId,
                 content: effectiveContent,
                 authorId: botUserId,
@@ -522,6 +517,20 @@ export async function handleBotSend(
             { route: "community/messages:work-thread-bot-mentions" },
           )
         ).mentionedBotUserIds
+      : undefined
+
+  const extraStatementsForMessage =
+    pagePublication || (targetWorkThread && workMentionedBotUserIds && workMentionedBotUserIds.length > 0)
+      ? (messageId: string) => [
+          ...(pagePublication ? pagePublication.statements(messageId) : []),
+          ...(targetWorkThread && workMentionedBotUserIds && workMentionedBotUserIds.length > 0
+            ? queries.communityWorkThread.buildEnrollOwnerBotStatements(db, {
+                channelId,
+                ownerUserId: targetWorkThread.ownerUserId,
+                botUserIds: workMentionedBotUserIds,
+              })
+            : []),
+        ]
       : undefined
 
   const result = await createCommunityMessage(deps, {
@@ -575,8 +584,8 @@ export async function handleBotSend(
 
   if (targetWorkThread && !result.deduped && (workMentionedBotUserIds?.length ?? 0) === 0) {
     await autoWakeWorkThreadForBotMessage(deps, {
-      workThread: targetWorkThread,
       channelId,
+      messageId: result.row.id,
       botUserId,
       authorResourceProfile: result.authorResourceProfile,
       content: effectiveContent,

@@ -667,4 +667,154 @@ describe("Phase 2 Work Thread channel-ization & owner-proxy flows (real SQLite)"
       expect.objectContaining({ type: WS_EVENTS.CHANNEL_DELETE, channelId: thread.channelId }),
     )
   })
+
+  it("enforces R1 security/reliability regressions (P1-1 sensitive GET 403, P1-2 clear alignment, P1-4 race steer, P1-5 atomic enroll, P1-6 direct-ID revocation)", async () => {
+    const { db } = database
+    const env = makeEnv()
+    const thread = await queries.communityWorkThread.createWorkThread(db, "owner_1", {
+      machineId: "mach_1",
+      runtime: "claude",
+      title: "R1 Regression Thread",
+    })
+    await db.insert(user).values([
+      { id: "bot_second", name: "Maia", discriminator: "6751", email: "maia@example.test", isBot: true, ownerUserId: "owner_1" },
+    ]).run()
+    await db.insert(communityBotBinding).values([
+      { userId: "bot_second", machineId: "mach_1", runtime: "claude", isActive: true },
+    ]).run()
+
+    // P1-1: work_thread_machine gets 403 on sensitive owner-only GET endpoints
+    const wtHeaders = { Authorization: "Bearer cmk_valid_machine", "X-Work-Thread-Id": thread.channelId }
+    const wtWebhooks = await app.request(
+      "https://alook.ai/api/community/bots/bot_own/webhooks",
+      { method: "GET", headers: wtHeaders },
+      env,
+    )
+    expect(wtWebhooks.status).toBe(403)
+    const wtImQr = await app.request(
+      "https://alook.ai/api/community/bots/bot_own/webhooks/wh_1/im-qr",
+      { method: "GET", headers: wtHeaders },
+      env,
+    )
+    expect(wtImQr.status).toBe(403)
+    const wtNotifs = await app.request(
+      "https://alook.ai/api/community/users/me/notifications",
+      { method: "GET", headers: wtHeaders },
+      env,
+    )
+    expect(wtNotifs.status).toBe(403)
+
+    // Enroll bot_own via owner mention
+    const msg1 = await queries.communityMessage.createMessage(db, {
+      channelId: thread.channelId,
+      authorId: "owner_1",
+      authorKind: "human",
+      content: "@Claudette#4567 join",
+    })
+    await queries.communityWorkThread.enrollAndExtractOwnerBotMentions(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner_1",
+      content: msg1!.content,
+      messageId: msg1!.id,
+      messageCreatedAt: msg1!.createdAt,
+      authorId: "owner_1",
+    })
+
+    // P1-5: Failed message send (invalid attachment 400) does NOT enroll mentioned bot_second
+    const deps = { db, env, executionCtx: { waitUntil: (p: Promise<unknown>) => { void p } } }
+    const failedBotSend = await handleBotSend(
+      deps,
+      "bot_own",
+      {
+        channel: `/.work/${thread.channelId}`,
+        content: { text: "Looping in @Maia#6751 with bad file" },
+        attachments: ["nonexistent_att_id"],
+      },
+      { requireAlignment: false },
+    )
+    expect(failedBotSend.status).toBe(400)
+    expect(await queries.communityChannel.isChannelMember(db, thread.channelId, "bot_second", "access")).toBe(false)
+
+    // P1-2: Clearing notification override on /.work/<id> keeps default = "mentions" so non-mention owner msg does NOT cause 409 deadlock
+    mocks.resolveBotAuth.mockResolvedValue({
+      kind: "bot",
+      actor: { botUserId: "bot_own", ownerUserId: "owner_1", machineId: "mach_1", isActive: true },
+    })
+    const botHeaders = { Authorization: "Bearer crk_valid_bot", "Content-Type": "application/json" }
+    const workRefEncoded = encodeURIComponent(`/.work/${thread.channelId}`)
+    const clearNotif = await app.request(
+      `https://alook.ai/api/community/users/me/notifications/channel/resolve?ref=${workRefEncoded}`,
+      { method: "DELETE", headers: botHeaders },
+      env,
+    )
+    expect(clearNotif.status).toBe(200)
+    await expect(clearNotif.json()).resolves.toMatchObject({ override: null, effective: "mentions" })
+
+    // Advance bot_own read state past msg1, then owner sends a non-mention message
+    await queries.communityReadState.bumpReadCursor(db, "bot_own", { channelId: thread.channelId }, msg1!.seq)
+    await queries.communityMessage.createMessage(db, {
+      channelId: thread.channelId,
+      authorId: "owner_1",
+      authorKind: "human",
+      content: "Owner side note without mention",
+    })
+    const alignedSend = await handleBotSend(
+      deps,
+      "bot_own",
+      { channel: `/.work/${thread.channelId}`, content: { text: "Reply stays aligned after clear" } },
+      { requireAlignment: true },
+    )
+    expect(alignedSend.status).toBe(200)
+    const alignedBody = (await alignedSend.json()) as { state?: string; seq?: number }
+    expect(alignedBody.state).not.toBe("blocked")
+
+    // P1-4: Concurrent startWorkTurn returning null while thread is running falls back to work:steer on fresh activeTurnId
+    const runningTurnId = (mocks.dispatchWorkCommand.mock.calls.at(-1)?.[2] as { turnId: string } | undefined)?.turnId
+    expect(runningTurnId).toBeTruthy()
+    mocks.dispatchWorkCommand.mockClear()
+    const origGet = queries.communityWorkThread.getWorkThreadByChannelId
+    const origStart = queries.communityWorkThread.startWorkTurn
+    let getCalls = 0
+    const getSpy = vi.spyOn(queries.communityWorkThread, "getWorkThreadByChannelId").mockImplementation(async (...args) => {
+      const actual = await origGet(...args)
+      getCalls += 1
+      if (getCalls === 1 && actual) {
+        return { ...actual, status: "idle", activeTurnId: null }
+      }
+      return actual
+    })
+    const startSpy = vi.spyOn(queries.communityWorkThread, "startWorkTurn").mockResolvedValueOnce(null)
+    try {
+      const raceReply = await handleBotSend(
+        deps,
+        "bot_own",
+        { channel: `/.work/${thread.channelId}`, content: { text: "Concurrent bot fallback steer" } },
+        { requireAlignment: false },
+      )
+      expect(raceReply.status).toBe(200)
+      expect(mocks.dispatchWorkCommand).toHaveBeenCalledWith(
+        env,
+        "mach_1",
+        expect.objectContaining({
+          type: "work:steer",
+          channelId: thread.channelId,
+          turnId: runningTurnId,
+          prompt: "[Bot @Claudette#4567 — NOT the owner]\nConcurrent bot fallback steer",
+        }),
+      )
+    } finally {
+      getSpy.mockRestore()
+      startSpy.mockRestore()
+      void origStart
+    }
+
+    // P1-6: Revoked/inactive owner bot gets 404 on direct-ID GET /channels/:id/messages/seq/:seq (without ?ref=)
+    database.sqlite.prepare("UPDATE community_bot_binding SET is_active = 0 WHERE user_id = ?").run("bot_own")
+    const directSeqRes = await app.request(
+      `https://alook.ai/api/community/channels/${thread.channelId}/messages/seq/${msg1!.seq}`,
+      { method: "GET", headers: { Authorization: "Bearer crk_valid_bot" } },
+      env,
+    )
+    expect(directSeqRes.status).toBe(404)
+  })
 })

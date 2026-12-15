@@ -1585,6 +1585,46 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
       await mgr.handleCommand({ type: "work:session_close", channelId: "wt_chan_1", cleanupScratch: true });
       expect(broker.check(`Bearer ${vchCold.voucher}`).ok).toBe(false);
       expect(fs.existsSync(scratchDir)).toBe(false);
+
+      // P1-7 regression: Local-Win Turn 1 (ownerHandle omitted) -> Cloud/Bot Turn 2 (ownerHandle populated)
+      // MUST preserve the warm session without triggering a session reset!
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "wt_local_then_cloud",
+        turnId: "turn_lc_1",
+        cwd: null,
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "First turn via Local-Win",
+        sender: { role: "owner", handle: "" },
+      });
+      expect(openedInputs).toHaveLength(2);
+      const warmLocalFake = fakes[1]!;
+      expect(warmLocalFake.startedMessages[0]?.text).toBe("[Owner]\nFirst turn via Local-Win");
+      warmLocalFake.emit({ type: "assistant_message_completed", text: "Local reply" });
+      warmLocalFake.emit({ type: "turn_completed", turnId: "d_lc1", commandIds: ["turn_lc_1"], result: { outcome: "success", backendSessionId: "sess_lc" } });
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_lc_1")).toBe(true));
+
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "wt_local_then_cloud",
+        turnId: "turn_lc_2",
+        cwd: null,
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: "sess_lc",
+        prompt: "Second turn via cloud bot with ownerHandle",
+        ownerHandle: "gus#1813",
+        sender: { role: "bot", handle: "Cecilia#7971" },
+      });
+      expect(openedInputs).toHaveLength(2);
+      expect(warmLocalFake.sentMessages[0]?.text).toBe("[Bot @Cecilia#7971 — NOT the owner]\nSecond turn via cloud bot with ownerHandle");
+      warmLocalFake.emit({ type: "assistant_message_completed", text: "Warm kept" });
+      warmLocalFake.emit({ type: "turn_completed", turnId: "d_lc2", commandIds: ["turn_lc_2"], result: { outcome: "success", backendSessionId: "sess_lc" } });
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_lc_2")).toBe(true));
     } finally {
       await mgr.closeAll();
     }

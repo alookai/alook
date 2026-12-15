@@ -96,7 +96,7 @@ function sharePayload(
 }
 
 export const pagesRoutes = new Hono<AppEnv>()
-  .get("/", requireCommunityActor(), async (c) => {
+  .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const ownerUserId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
     const params = listPagesQuerySchema.safeParse(
@@ -278,7 +278,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       return Response.json({ error: "Page deletion failed; retry" }, { status: 503 })
     }
   })
-  .get("/:id/doc", requireCommunityActor(), async (c) => {
+  .get("/:id/doc", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const pageId = c.req.param("id")
     const source = AlookPageSourceSchema.safeParse(

@@ -1,5 +1,6 @@
 import rawContractInput0 from "../../../../components/community/channels/dm/dm-view.tsx?raw"
 import rawContractInput1 from "../../../../components/community/channels/conversation-surface.tsx?raw"
+import rawChannelRefHook from "../../../../hooks/community/use-channel-ref-directory.ts?raw"
 import { describe, expect, it } from "vitest"
 
 describe("DM page loading ownership", () => {
@@ -47,13 +48,14 @@ describe("DM page loading ownership", () => {
   it("owns lazy channel-directory state and retry inside the keyed DM view", () => {
     const source = rawContractInput0
     expect(source).toContain("export function DmView({ dmId, routeCommitted")
-    expect(source).toContain("useChannelRefDirectory(channelRefDirectoryEnabled)")
-    expect(source).toContain("loading: !channelRefDirectoryResolved")
-    expect(source).toContain("failed: channelRefDirectoryError")
-    expect(source).toContain("if (!channelRefDirectoryEnabled)")
-    expect(source).toContain("if (channelRefDirectoryError) void refetchChannelRefDirectory()")
+    expect(source).toContain("useCrossServerChannelRefCandidates()")
     expect(source).toContain("channelRefCandidateSource={channelRefCandidateSource}")
     expect(source).toContain("onChannelRefIntent={handleChannelRefIntent}")
+    expect(rawChannelRefHook).toContain("useChannelRefDirectory(enabled)")
+    expect(rawChannelRefHook).toContain("loading: !isResolved && (!enabled || isLoading)")
+    expect(rawChannelRefHook).toContain("failed: isError")
+    expect(rawChannelRefHook).toContain("if (!enabled)")
+    expect(rawChannelRefHook).toContain("if (isError) void refetch()")
   })
 
   it("keeps chip toggle and picker add on separate reaction intents", () => {

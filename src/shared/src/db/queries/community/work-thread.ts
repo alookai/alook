@@ -39,7 +39,7 @@ import {
   type WorkThreadRecord,
 } from "./work-thread-local-sync";
 import { planWorkTurnMetaRetention } from "./work-thread-meta-retention";
-import { buildAccumulateTotalUsageSql } from "./work-thread-usage";
+import { buildAccumulateTotalUsageSql, buildRecordSettledTurnSql } from "./work-thread-usage";
 
 const MAX_QUEUE_CAS_ATTEMPTS = 3;
 
@@ -58,7 +58,7 @@ export type CompleteWorkTurnResult =
     };
 
 export function toWorkThreadSummary(record: WorkThreadRecord): WorkThreadSummary {
-  const { ownerUserId: _owner, ...summary } = record;
+  const { ownerUserId: _owner, lastSettledTurnId: _settled, ...summary } = record;
   return {
     ...summary,
     externalSessionId: record.externalSessionId ?? null,
@@ -186,6 +186,7 @@ export async function createWorkThread(
           messageCount: 0,
           archived: 0,
           parentMessageId: null,
+          defaultNotificationLevel: "mentions",
           lastMessageAt: null,
           createdAt: now,
         }),
@@ -462,6 +463,9 @@ export async function completeWorkTurn(
   if (prior) {
     return { isDuplicate: true, messageId: prior.id, seq: prior.seq, thread: existing };
   }
+  if (existing.lastSettledTurnId === input.turnId) {
+    return { isDuplicate: true, messageId: "", seq: 0, thread: existing };
+  }
   if (input.requireActiveTurn && existing.activeTurnId !== input.turnId) {
     return null;
   }
@@ -523,7 +527,9 @@ export async function completeWorkTurn(
             lastUsageJson: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${JSON.stringify(input.usage)} ELSE ${workThreadMeta.lastUsageJson} END`,
             totalUsageJson: buildAccumulateTotalUsageSql(workThreadMeta.totalUsageJson, input.turnId, input.usage),
           }
-        : {}),
+        : isSilentCompletedTurn
+          ? { totalUsageJson: buildRecordSettledTurnSql(workThreadMeta.totalUsageJson, input.turnId) }
+          : {}),
       ...(retention?.metaMessageIdsJsonSql ? { metaMessageIdsJson: retention.metaMessageIdsJsonSql } : {}),
       // Only transition active state when this turn is still the active turn.
       status: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.status === "failed" ? "failed" : "idle"} ELSE ${workThreadMeta.status} END`,
@@ -945,14 +951,16 @@ export async function reconcileMachineWorkThreads(
 
 export {
   MAX_CONSECUTIVE_BOT_WORK_TURNS,
+  buildEnrollOwnerBotStatements,
   countConsecutiveBotWorkTurnsSinceLastHuman,
   enrollAndExtractOwnerBotMentions,
-  getWorkThreadAttachmentById,
   isActiveOwnerBot,
   listAccessibleWorkThreadsForUser,
   listActiveOwnerBotsForWorkThread,
   listExistingWorkThreadChannelIds,
   listWorkThreadAllNotifyBotIds,
+  resolveActiveOwnerBotMentionsForWorkThread,
+  resolveWorkThreadAllowedCreatorId,
   type ActiveOwnerBotIdentity,
 } from "./work-thread-channel";
 export {

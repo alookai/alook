@@ -3,6 +3,7 @@
 import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { QueryClientContext, type QueryClient } from "@tanstack/react-query"
 import {
+  formatHandle,
   WORK_LOCAL_MACHINE_HEADER,
   WORK_TURN_ID_REGEX,
   type WorkAttachmentRef,
@@ -74,6 +75,7 @@ export type SendWorkTurnInput = {
   model?: string | null
   effort?: string | null
   mode?: "send" | "steer" | "queue"
+  ownerHandle?: string
 }
 
 export type SendWorkTurnResult = {
@@ -489,6 +491,7 @@ export async function sendWorkTurnLocalFirst(
     retryClientNonce,
     priorTurnIds: extraPriorTurnIds,
     onLocalHardReject,
+    ownerHandle: explicitOwnerHandle,
     ...cloudBase
   } = input
   const mode = input.mode ?? "send"
@@ -545,6 +548,12 @@ export async function sendWorkTurnLocalFirst(
     }
     const priorTurnIdSet = collectUnpersistedPriorTerminals()
 
+    const viewerProfile = userId ? getCommunityDbRegistry(queryClient)?.collections.profiles.get(userId) : undefined
+    const ownerHandle = explicitOwnerHandle
+      ?? (viewerProfile?.name && viewerProfile?.discriminator
+        ? formatHandle(viewerProfile.name, viewerProfile.discriminator)
+        : undefined)
+
     const localRes = await localWorkSend({
       machineId,
       channelId,
@@ -557,6 +566,16 @@ export async function sendWorkTurnLocalFirst(
       model,
       effort,
       externalSessionId,
+      ...(ownerHandle
+        ? {
+            ownerHandle,
+            sender: {
+              role: "owner" as const,
+              handle: ownerHandle,
+              ...(viewerProfile?.name ? { displayName: viewerProfile.name } : {}),
+            },
+          }
+        : {}),
     })
 
     if (!localRes.ok) {

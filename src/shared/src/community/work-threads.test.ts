@@ -171,4 +171,34 @@ describe("work-threads inline HTML prompt & rules", () => {
     });
     expect(close.cleanupScratch).toBe(true);
   });
+
+  it("isSilentCompletedWorkTurn inspects blocks even when finalText is NO_REPLY", () => {
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: "NO_REPLY",
+      blocks: [
+        { kind: "reasoning", text: "Owner is speaking directly to the bot." },
+        { kind: "tool_call", callId: "c1", name: "read_file", category: "read", status: "completed" },
+        { kind: "text", text: "NO_REPLY" },
+      ],
+    })).toBe(true);
+
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: "NO_REPLY",
+      blocks: [
+        { kind: "tool_call", callId: "c2", name: "edit_file", category: "edit", status: "completed" },
+        { kind: "text", text: "NO_REPLY" },
+      ],
+    })).toBe(false);
+
+    expect(isSilentCompletedWorkTurn({
+      status: "completed",
+      finalText: "NO_REPLY",
+      blocks: [
+        { kind: "text", text: "Investigating the failure now." },
+        { kind: "text", text: "NO_REPLY" },
+      ],
+    })).toBe(false);
+  });
 });

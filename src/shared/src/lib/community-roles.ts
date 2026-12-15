@@ -112,9 +112,9 @@ export function isMessageBearingSurface(t: string | null | undefined): boolean {
 // get-or-create returns one existing winner; reject-on-collision creates no row and returns 409.
 export type AddressingTrait = "by-server-name" | "by-root-seq" | "by-peer-identity" | "by-group-id" | "by-work-id"
 
-export type VisibilityTrait = "own-roster" | "inherit-parent" | "dm-participant" | "group-member" | "owner-only"
+export type VisibilityTrait = "own-roster" | "inherit-parent" | "dm-participant" | "group-member"
 
-export type ReachTrait = "server-or-roster" | "participant-set" | "dm-pair" | "group-roster" | "owner-only"
+export type ReachTrait = "server-or-roster" | "participant-set" | "dm-pair" | "group-roster"
 
 export type CreationTrait = "get-or-create" | "reject-on-collision"
 export type MessagePropertyType = "tag" | "emoji" | "mark"
@@ -169,10 +169,6 @@ export function visibilityIsDmParticipant(t: string | null | undefined): boolean
 
 export function visibilityIsGroupMember(t: string | null | undefined): boolean {
   return isStoredChannelType(t) && channelVisibility(t) === "group-member"
-}
-
-export function visibilityIsOwnerOnly(t: string | null | undefined): boolean {
-  return isStoredChannelType(t) && channelVisibility(t) === "owner-only"
 }
 
 export function channelCreation(t: StoredChannelType): CreationTrait {

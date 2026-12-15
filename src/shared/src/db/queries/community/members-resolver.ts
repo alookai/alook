@@ -86,8 +86,6 @@ export async function resolveChannelNotificationRecipientUserIds(
     case "dm-pair":
     case "group-roster":
       return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
-    case "owner-only":
-      return [];
     case "server-or-roster":
       return runQuery(
         "scope-members",

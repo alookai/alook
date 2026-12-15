@@ -117,7 +117,16 @@ describe("cwd-check: expandHomePath, listWorkDirs, and resolveScratchDir", () =>
     expect(fs.existsSync(siblingDir)).toBe(true);
     expect(removeScratchDir("wt_does_not_exist")).toBe(false);
     expect(removeScratchDir("..")).toBe(false);
+    expect(removeScratchDir(".")).toBe(false);
+    expect(removeScratchDir("../escape")).toBe(false);
+    expect(removeScratchDir("a/b")).toBe(false);
     expect(removeScratchDir("")).toBe(false);
+    expect(() => resolveScratchDir("..")).toThrow(/Invalid work thread channelId/);
+    expect(() => resolveScratchDir(".")).toThrow(/Invalid work thread channelId/);
+    expect(() => resolveScratchDir("../escape")).toThrow(/Invalid work thread channelId/);
+    expect(() => resolveScratchDir("a/b")).toThrow(/Invalid work thread channelId/);
+    expect(() => resolveScratchDir("")).toThrow(/Invalid work thread channelId/);
+    expect(fs.existsSync(siblingDir)).toBe(true);
 
     const customRoot = makeTempDir("alook-custom-scratch-");
     const customDir = resolveScratchDir("wt_custom_1", customRoot);

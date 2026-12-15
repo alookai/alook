@@ -28,7 +28,7 @@ import {
 import { listByMessageIds, listOwnedAttachmentsByIds } from "./attachment";
 import { createMessage, getMessageByAuthorAndNonce, isMessageAttachmentConflict } from "./message";
 import { planWorkTurnMetaRetention } from "./work-thread-meta-retention";
-import { buildAccumulateTotalUsageSql, parseTotalUsage } from "./work-thread-usage";
+import { buildAccumulateTotalUsageSql, buildRecordSettledTurnSql, parseLastSettledTurnId, parseTotalUsage } from "./work-thread-usage";
 
 export async function resolveOwnedWorkAttachmentIds(
   db: Database,
@@ -59,6 +59,7 @@ export async function createAssistantWorkMessageWithAttachmentFallback(
 export interface WorkThreadRecord extends WorkThreadSummary {
   ownerUserId: string;
   externalSessionId: string | null;
+  lastSettledTurnId?: string | null;
 }
 
 export interface ReconcileUnsyncedLocalWorkTurnInput {
@@ -181,6 +182,7 @@ export async function startWorkTurn(
         ),
       ),
   );
+  const turnNotSettled = sql`(${workThreadMeta.totalUsageJson} IS NULL OR json_valid(${workThreadMeta.totalUsageJson}) != 1 OR json_type(${workThreadMeta.totalUsageJson}) != 'object' OR COALESCE(json_extract(${workThreadMeta.totalUsageJson}, '$.lastSettledTurnId'), '') != ${input.turnId})`;
   const runtimeAllowed = input.runtime !== undefined
     ? or(
         eq(workThreadMeta.runtime, input.runtime),
@@ -235,6 +237,7 @@ export async function startWorkTurn(
             ? eq(workThreadMeta.status, "failed")
             : sql`${workThreadMeta.status} NOT IN ('running', 'waiting_input')`,
           turnNotCompleted,
+          turnNotSettled,
           ...(runtimeAllowed ? [runtimeAllowed] : []),
         ),
       )
@@ -293,6 +296,7 @@ export function toWorkThreadRecord(
     queuedPrompts: parseQueuedPrompts(meta.queuedJson),
     lastUsage: parseSessionUsage(meta.lastUsageJson),
     totalUsage: parseTotalUsage(meta.totalUsageJson),
+    lastSettledTurnId: parseLastSettledTurnId(meta.totalUsageJson),
     lastMessageAt: channel.lastMessageAt,
     createdAt: meta.createdAt,
     updatedAt: meta.updatedAt,
@@ -346,6 +350,14 @@ export async function reconcileUnsyncedLocalWorkTurn(
       alreadyPersisted: true,
       assistantMessageId: priorAssistant.id,
       assistantSeq: priorAssistant.seq,
+      thread: existing,
+    };
+  }
+  if (existing.lastSettledTurnId === input.turnId) {
+    return {
+      alreadyPersisted: true,
+      assistantMessageId: null,
+      assistantSeq: null,
       thread: existing,
     };
   }
@@ -424,7 +436,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
   const clampedError = input.error ? truncateUtf8(input.error, WORK_ERROR_MAX_LENGTH) : null;
   const canUpdateActive = sql`(${workThreadMeta.activeTurnId} IS NULL OR ${workThreadMeta.activeTurnId} = ${input.turnId})`;
 
-  const buildMetaUpdate = (metaMessageIdsJsonSql?: SQL<string>) =>
+  const buildMetaUpdate = (metaMessageIdsJsonSql?: SQL<string>, recordSilentSettled = false) =>
     db
       .update(workThreadMeta)
       .set({
@@ -445,7 +457,9 @@ export async function reconcileUnsyncedLocalWorkTurn(
               lastUsageJson: sql`CASE WHEN ${canUpdateActive} THEN ${JSON.stringify(input.usage)} ELSE ${workThreadMeta.lastUsageJson} END`,
               totalUsageJson: buildAccumulateTotalUsageSql(workThreadMeta.totalUsageJson, input.turnId, input.usage),
             }
-          : {}),
+          : recordSilentSettled
+            ? { totalUsageJson: buildRecordSettledTurnSql(workThreadMeta.totalUsageJson, input.turnId) }
+            : {}),
         ...(metaMessageIdsJsonSql ? { metaMessageIdsJson: metaMessageIdsJsonSql } : {}),
         status: sql`CASE WHEN ${canUpdateActive} THEN ${input.status === "failed" ? "failed" : "idle"} ELSE ${workThreadMeta.status} END`,
         activeTurnId: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN NULL ELSE ${workThreadMeta.activeTurnId} END`,
@@ -534,7 +548,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
         thread: existing,
       };
     }
-    const metaUpdate = buildMetaUpdate();
+    const metaUpdate = buildMetaUpdate(undefined, true);
     await db.batch([metaUpdate, ...projectUpdate] as never);
     if (!userMessage && priorUser) {
       const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId))?.thread ?? existing;

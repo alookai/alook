@@ -257,8 +257,8 @@ export function broadcastWorkThreadUpdated(
 export async function autoWakeWorkThreadForBotMessage(
   deps: ApiMessageSendDeps,
   input: {
-    workThread: NonNullable<Awaited<ReturnType<typeof queries.communityWorkThread.getWorkThreadByChannelId>>>
     channelId: string
+    messageId?: string
     botUserId: string
     authorResourceProfile?: { name: string; discriminator: string }
     content: string
@@ -266,13 +266,18 @@ export async function autoWakeWorkThreadForBotMessage(
   },
 ): Promise<void> {
   const { db, env } = deps
-  const { workThread, channelId, botUserId, content } = input
-  if (!workThread.machineId || (workThread.status === "waiting_input" && workThread.activeTurnId)) {
-    return
-  }
+  const { channelId, botUserId, content } = input
   const maxBotHops = queries.communityWorkThread.MAX_CONSECUTIVE_BOT_WORK_TURNS ?? 3
   try {
-    const consecutiveBotTurns = await queries.communityWorkThread.countConsecutiveBotWorkTurnsSinceLastHuman(db, channelId)
+    const workThread = await queries.communityWorkThread.getWorkThreadByChannelId(db, channelId)
+    if (!workThread || !workThread.machineId || (workThread.status === "waiting_input" && workThread.activeTurnId)) {
+      return
+    }
+    const consecutiveBotTurns = await queries.communityWorkThread.countConsecutiveBotWorkTurnsSinceLastHuman(
+      db,
+      channelId,
+      input.messageId ? { excludeMessageId: input.messageId } : undefined,
+    )
     if (consecutiveBotTurns >= maxBotHops) return
 
     const ownerUserId = workThread.ownerUserId
@@ -285,24 +290,35 @@ export async function autoWakeWorkThreadForBotMessage(
     ])
     if (!machine || machine.status !== "online") return
 
-    const botHandle = formatWorkActorHandle(botUser) ?? botUserId
+    const rawBotHandle = formatWorkActorHandle(botUser) ?? botUserId
+    const botHandle = rawBotHandle.replace(/[\r\n]+/g, " ").trim() || botUserId
     const botAttachments = toWorkAttachmentRefs(input.attachments)
-    if (workThread.status === "running" && workThread.activeTurnId) {
+    const sendBotSteer = async (activeTurnId: string) => {
       const mentionHandle = botHandle.startsWith("@") ? botHandle : `@${botHandle}`
       await dispatchWorkCommand(env, machine.id, {
         type: "work:steer",
         channelId,
-        turnId: workThread.activeTurnId,
+        turnId: activeTurnId,
         steerId: generateApiId(),
         prompt: `[Bot ${mentionHandle} — NOT the owner]\n${content}`,
         ...(botAttachments.length > 0 ? { attachments: botAttachments } : {}),
       })
+    }
+
+    if (workThread.status === "running" && workThread.activeTurnId) {
+      await sendBotSteer(workThread.activeTurnId)
       return
     }
 
     const turnId = generateApiId()
     const claimed = await queries.communityWorkThread.startWorkTurn(db, { channelId, ownerUserId, turnId })
-    if (!claimed || !("thread" in claimed)) return
+    if (!claimed || !("thread" in claimed)) {
+      const latest = await queries.communityWorkThread.getWorkThreadByChannelId(db, channelId)
+      if (latest?.status === "running" && latest.activeTurnId) {
+        await sendBotSteer(latest.activeTurnId)
+      }
+      return
+    }
 
     const updated = claimed.thread
     const ownerHandle = formatWorkActorHandle(ownerUser)

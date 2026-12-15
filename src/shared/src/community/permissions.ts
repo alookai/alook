@@ -483,6 +483,20 @@ async function requireMessageSurfaceAccessWithDmGate(
   return ok({ surface: "channel", channel: member.value })
 }
 
+async function verifyWorkThreadNonOwnerAccess(
+  db: Database,
+  result: PermissionResult<MessageSurfaceAccess>,
+  userId: string,
+): Promise<PermissionResult<MessageSurfaceAccess>> {
+  if (!result.ok || result.value.surface !== "work_thread") return result
+  const creatorId = result.value.channel.creatorId
+  if (creatorId === userId) return result
+  if (!creatorId || !(await queries.communityWorkThread.isActiveOwnerBot(db, userId, creatorId))) {
+    return err(404, "not found")
+  }
+  return result
+}
+
 export async function requireMessageSurfaceAccess(
   db: Database,
   channelId: string,
@@ -496,12 +510,20 @@ export async function requireMessageSurfaceAccess(
         }),
       { route: "community/permissions:message-surface" },
     )
-    return evaluateMessageSurfaceAccessContext(ctx, userId, {
-      checkCommunication: false,
-      enforcePostingPolicy: false,
-    })
+    return verifyWorkThreadNonOwnerAccess(
+      db,
+      evaluateMessageSurfaceAccessContext(ctx, userId, {
+        checkCommunication: false,
+        enforcePostingPolicy: false,
+      }),
+      userId,
+    )
   }
-  return requireMessageSurfaceAccessWithDmGate(db, channelId, userId, requireDMAccess)
+  return verifyWorkThreadNonOwnerAccess(
+    db,
+    await requireMessageSurfaceAccessWithDmGate(db, channelId, userId, requireDMAccess),
+    userId,
+  )
 }
 
 export async function canCommunicateInServerChannel(
@@ -568,16 +590,24 @@ export async function requireMessageSurfaceCommunicationAccess(
         }),
       { route: "community/permissions:message-surface-communication" },
     )
-    return evaluateMessageSurfaceAccessContext(ctx, userId, {
-      checkCommunication: true,
-      enforcePostingPolicy: opts?.enforcePostingPolicy !== false,
-    })
+    return verifyWorkThreadNonOwnerAccess(
+      db,
+      evaluateMessageSurfaceAccessContext(ctx, userId, {
+        checkCommunication: true,
+        enforcePostingPolicy: opts?.enforcePostingPolicy !== false,
+      }),
+      userId,
+    )
   }
-  const access = await requireMessageSurfaceAccessWithDmGate(
+  const access = await verifyWorkThreadNonOwnerAccess(
     db,
-    channelId,
+    await requireMessageSurfaceAccessWithDmGate(
+      db,
+      channelId,
+      userId,
+      requireDMCommunicationAccess,
+    ),
     userId,
-    requireDMCommunicationAccess,
   )
   if (!access.ok) return access
   if (

@@ -125,6 +125,26 @@ export function parseTotalUsage(raw: string | null | undefined): WorkSessionUsag
   return validated.success ? validated.data : null;
 }
 
+export function parseLastSettledTurnId(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const id = (parsed as Record<string, unknown>).lastSettledTurnId;
+    return typeof id === "string" && id.length > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildRecordSettledTurnSql(
+  column: typeof workThreadMeta.totalUsageJson,
+  turnId: string,
+) {
+  const validJson = sql`json_valid(${column}) AND json_type(${column}) = 'object'`;
+  return sql<string>`CASE WHEN ${validJson} THEN json_set(${column}, '$.lastSettledTurnId', ${turnId}) ELSE json_object('lastSettledTurnId', ${turnId}) END`;
+}
+
 export function buildAccumulateTotalUsageSql(
   column: typeof workThreadMeta.totalUsageJson,
   turnId: string,

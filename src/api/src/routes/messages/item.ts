@@ -1,4 +1,4 @@
-import { ATTACHMENT_DISPLAY_MODE_STICKER, canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageReadSchema, createLogger, WS_EVENTS, type CommunityContract } from "@alook/shared"
+import { ATTACHMENT_DISPLAY_MODE_STICKER, canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageReadSchema, WS_EVENTS, type CommunityContract } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -9,7 +9,7 @@ import {
   fanOutToServerMembers,
   fanOutToUsers,
 } from "../../services/fanout"
-import { scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
+import { cleanupOrEnqueueCommunityMedia } from "../../services/media-cleanup"
 import {
   readCommunityMessageProfiles,
   readCommunityMessageResource,
@@ -32,7 +32,6 @@ import {
 } from "../route-helpers"
 
 const REF_PLACEHOLDER_ID = "resolve"
-const log = createLogger({ service: "api-community-message-route" })
 
 async function handleHumanGet(
   db: Database,
@@ -198,7 +197,7 @@ async function handleBotResolve(db: Database, botUserId: string, url: URL): Prom
 }
 
 export const messageItemRoutes = new Hono<AppEnv>()
-  .get("/:id", requireCommunityActor(), async (c) => {
+  .get("/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const db = getDb(c.env.DB)
 
@@ -328,34 +327,17 @@ export const messageItemRoutes = new Hono<AppEnv>()
     })
 
     if (result.deleted) {
-      if (result.orphanedR2Keys.length > 0 && c.env.COMMUNITY_MEDIA) {
-        const executionContext = tryGetExecutionCtx(c)
-        if (executionContext) {
-          scheduleCommunityMediaCleanup(c.env.COMMUNITY_MEDIA, executionContext, {
-            db,
-            keys: result.orphanedR2Keys,
-            warning: {
-              event: "community_message_media_cleanup_failed",
-              fields: {
-                messageId: message.id,
-                channelId: message.channelId,
-                ...(result.deletedThreadId ? { deletedThreadId: result.deletedThreadId } : {}),
-              },
-            },
-          })
-        } else {
-          log.warn("community_message_media_cleanup_context_unavailable", {
+      await cleanupOrEnqueueCommunityMedia(db, c.env.COMMUNITY_MEDIA, tryGetExecutionCtx(c), {
+        keys: result.orphanedR2Keys,
+        warning: {
+          event: "community_message_media_cleanup_failed",
+          fields: {
             messageId: message.id,
             channelId: message.channelId,
-            keyCount: result.orphanedR2Keys.length,
-          })
-          await queries.reliability
-            .enqueuePendingMediaCleanupKeys(db, result.orphanedR2Keys, {
-              lastError: "context_unavailable",
-            })
-            .catch(() => undefined)
-        }
-      }
+            ...(result.deletedThreadId ? { deletedThreadId: result.deletedThreadId } : {}),
+          },
+        },
+      })
       if (result.readStateRevisions.length > 0) {
         void broadcastDeliveriesSafe(
           fanoutDeps,

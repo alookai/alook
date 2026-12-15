@@ -342,6 +342,7 @@ export class WorkThreadManager {
     this.pendingStartTurns.clear();
     this.pendingStartMeta.clear();
     this.pendingSteers.clear();
+    this.ownerHandles.clear();
     this.localWin.clearOnShutdown();
   }
 
@@ -363,6 +364,16 @@ export class WorkThreadManager {
 
   private sendEmptyDone(channelId: string, turnId: string, status: WorkTurnTerminalStatus, extra?: { error?: string; entry?: ManagedThread; durationMs?: number }): void {
     this.emitWorkFrame(buildEmptyWorkDoneFrame(channelId, turnId, status, extra));
+  }
+
+  private rememberOwnerHandle(channelId: string, handle: string): void {
+    this.ownerHandles.delete(channelId);
+    while (this.ownerHandles.size >= 64) {
+      const oldest = this.ownerHandles.keys().next().value;
+      if (oldest === undefined) break;
+      this.ownerHandles.delete(oldest);
+    }
+    this.ownerHandles.set(channelId, handle);
   }
 
   private resolveGuidePath(sync: (guidesDir: string) => string, label: string): string | null {
@@ -393,13 +404,15 @@ export class WorkThreadManager {
     const inlineHtmlGuidePath = this.resolveGuidePath(syncWorkThreadInlineHtmlGuide, "inline HTML");
     const workThreadGuidePath = this.resolveGuidePath(syncWorkThreadGuide, "CLI");
     const ownerHandle = cmd.ownerHandle?.trim();
-    if (ownerHandle) this.ownerHandles.set(cmd.channelId, ownerHandle);
+    if (ownerHandle) this.rememberOwnerHandle(cmd.channelId, ownerHandle);
     const effectiveOwnerHandle = ownerHandle || this.ownerHandles.get(cmd.channelId) || null;
     const workThreadRef = formatCanonicalRef({ type: "work_thread", workThreadId: cmd.channelId }) ?? undefined;
+    const customSystemPrompt = cmd.systemPromptAppend?.trim() || null;
     const spec: WorkSessionSpec = {
       runtime: cmd.runtime, cwd: resolvedCwd, model: clampModelId(cmd.model),
       effort: normalizeEffort(cmd.runtime, cmd.effort),
-      systemPromptAppend: cmd.systemPromptAppend?.trim()
+      customSystemPrompt,
+      systemPromptAppend: customSystemPrompt
         || buildWorkThreadSystemPromptAppend({
           ...(inlineHtmlGuidePath ? { inlineHtmlGuidePath } : {}),
           ...(workThreadGuidePath ? { workThreadGuidePath } : {}),
@@ -419,7 +432,8 @@ export class WorkThreadManager {
     }
     if (entry) {
       const sameModel = entry.spec.model === spec.model || (spec.model !== null && entry.resolvedModel === spec.model);
-      const sameBase = entry.spec.runtime === spec.runtime && entry.spec.cwd === spec.cwd && sameModel && entry.spec.systemPromptAppend === spec.systemPromptAppend;
+      const samePromptBase = entry.spec.customSystemPrompt === spec.customSystemPrompt;
+      const sameBase = entry.spec.runtime === spec.runtime && entry.spec.cwd === spec.cwd && sameModel && samePromptBase;
       if (sameBase && entry.spec.effort !== spec.effort) {
         const res = await entry.session.updateSettings?.({ reasoningEffort: spec.effort }).catch(() => null);
         if (this.closing) return;
@@ -434,7 +448,7 @@ export class WorkThreadManager {
           entry = undefined;
         }
       } else if (!sameBase) {
-        const canResume = entry.spec.runtime === spec.runtime && entry.spec.cwd === spec.cwd && entry.spec.systemPromptAppend === spec.systemPromptAppend;
+        const canResume = entry.spec.runtime === spec.runtime && entry.spec.cwd === spec.cwd && samePromptBase;
         resumeSessionId = canResume ? (entry.externalSessionId ?? resumeSessionId) : undefined;
         await this.closeSession(cmd.channelId, "reset"); entry = undefined;
       }
@@ -595,6 +609,7 @@ export class WorkThreadManager {
           if (entry.activeTurn && !entry.activeTurn.settled) this.settleOrDefer(entry, entry.activeTurn, entry.activeTurn.stopRequested ? "interrupted" : "failed", "Runtime closed before turn completed");
           this.clearIdleTimer(entry);
           this.sessions.delete(entry.channelId);
+          this.ownerHandles.delete(entry.channelId);
         }
       }
     })();
@@ -691,8 +706,10 @@ export class WorkThreadManager {
       this.localWin.rememberExternalSession(channelId, entry.spec.runtime, entry.spec.cwd, entry.externalSessionId);
     }
     this.sessions.delete(channelId); this.clearIdleTimer(entry); entry.closing = true;
-    if (reason === "owner_request") {
+    if (reason === "owner_request" || reason === "idle_timeout") {
       this.ownerHandles.delete(channelId);
+    }
+    if (reason === "owner_request") {
       this.opts.cliCredential?.broker.revokeWorkThread(channelId);
     }
     if (entry.activeTurn && !entry.activeTurn.settled && !entry.activeTurn.admitting) this.settleTurn(entry, entry.activeTurn, "interrupted");

@@ -7,7 +7,7 @@ const REF_SEG = `[^\\s/#${REF_TERM}]+`
 const HANDLE_SEG = `${REF_SEG}#\\d{4,}`
 const GROUP_SEG = "[0-9a-z]{8}"
 
-export const CHANNEL_REF_RE = new RegExp(`(?<!/(?:[^\\s${REF_TERM}]|\\.)*)(?:/${HANDLE_SEG}/${REF_SEG}|/\\.dm/${HANDLE_SEG}|/\\.group/${GROUP_SEG})(?:#\\d+|/#\\d+(?:#\\d+)?)?(?=\\s|$|${REF_TRAIL_TERM})`, "gu")
+export const CHANNEL_REF_RE = new RegExp(`(?<!/(?:[^\\s${REF_TERM}]|\\.)*)(?:(?:/${HANDLE_SEG}/${REF_SEG}|/\\.dm/${HANDLE_SEG}|/\\.group/${GROUP_SEG})(?:#\\d+|/#\\d+(?:#\\d+)?)?|/\\.work/${GROUP_SEG}(?:#\\d+)?)(?=\\s|$|${REF_TRAIL_TERM})`, "gu")
 
 export const SERVER_REF_RE = new RegExp(`${SERVER_REF_LEAD}/${HANDLE_SEG}(?=\\s|$|${REF_TRAIL_TERM})`, "gu")
 

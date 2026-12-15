@@ -248,8 +248,18 @@ export async function notifyWorkMentions(
       channelId: params.channelId,
       newSeq: params.seq,
     })
-    const eligible = candidates.filter((c) => targetBotIds.has(c.botUserId))
+    let eligible = candidates.filter((c) => targetBotIds.has(c.botUserId))
     if (eligible.length === 0) return
+    if (typeof queries.communityNotificationEligibility?.loadNotificationSettingLookupsForUsers === "function") {
+      const lookups = await queries.communityNotificationEligibility.loadNotificationSettingLookupsForUsers(
+        db,
+        eligible.map((c) => c.botUserId),
+      )
+      if (lookups instanceof Map) {
+        eligible = eligible.filter((c) => lookups.get(c.botUserId)?.byChannelId.get(params.channelId) !== "nothing")
+        if (eligible.length === 0) return
+      }
+    }
 
     const channelRef = formatRef({ server: WORK_SERVER, channel: params.channelId })
     const byMachine = new Map<string, HostCommand[]>()
@@ -279,13 +289,17 @@ export async function notifyWorkMentions(
     for (const [targetMachineId, commands] of byMachine) {
       if (targetMachineId === identity.machineId) {
         if (!localSockets) continue
+        let attempted = 0
         for (const socket of localSockets) {
           if (socket.readyState !== WebSocket.OPEN) continue
           for (const command of commands) {
-            try { socket.send(JSON.stringify(command)) } catch {}
+            try {
+              socket.send(JSON.stringify(command))
+              attempted += 1
+            } catch {}
           }
         }
-        await broadcastWakeTyping(context, commands)
+        if (attempted > 0) await broadcastWakeTyping(context, commands)
         continue
       }
       if (typeof queries.communityMachine?.getActiveDoNamesForMachine !== "function") continue

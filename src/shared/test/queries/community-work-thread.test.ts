@@ -38,6 +38,8 @@ import * as botCreation from "../../src/db/queries/community/bot-creation";
 import * as serverSetup from "../../src/db/queries/community/server-setup";
 import * as accountDeletion from "../../src/db/queries/account-deletion";
 import * as attachmentQueries from "../../src/db/queries/community/attachment";
+import * as groupDmQueries from "../../src/db/queries/community/group-dm";
+import * as notificationSettingQueries from "../../src/db/queries/community/notification-setting";
 import * as agentInbox from "../../src/db/queries/community/agent-inbox";
 import * as notificationEligibility from "../../src/db/queries/community/notification-eligibility";
 import { requireMessageSurfaceAccess } from "../../src/community/permissions";
@@ -332,26 +334,6 @@ describe("work threads on migrated SQLite", () => {
       title: "Initial",
     });
     expect(await workThread.listWorkThreadsForOwner(db, "owner")).toHaveLength(1);
-    await db.insert(communityAttachment).values({
-      id: "att-wt-1",
-      uploaderId: "owner",
-      r2Key: "community/att-wt-1.png",
-      filename: "shot.png",
-      contentType: "image/png",
-      size: 128,
-    }).run();
-    const otherThread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
-    await db.insert(communityMessage).values({
-      id: "msg-att-1",
-      authorId: "owner",
-      channelId: thread.channelId,
-      content: "",
-      seq: 99,
-    }).run();
-    await db.insert(communityMessageAttachment).values({ messageId: "msg-att-1", attachmentId: "att-wt-1", position: 0 }).run();
-    expect((await workThread.getWorkThreadAttachmentById(db, thread.channelId, "att-wt-1"))?.id).toBe("att-wt-1");
-    expect(await workThread.getWorkThreadAttachmentById(db, otherThread.channelId, "att-wt-1")).toBeNull();
-
     const renamed = await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, {
       title: "Updated title",
       runtime: "codex-app",
@@ -2516,6 +2498,21 @@ describe("work threads on migrated SQLite", () => {
     expect(silentDone?.thread.status).toBe("idle");
     expect(silentDone?.thread.activeTurnId).toBeNull();
 
+    // P1-3 replay guard: late duplicate startWorkTurn or completeWorkTurn for settled silent turnId cannot re-open a ghost running turn
+    expect(await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_silent_1",
+    })).toBeNull();
+    expect(await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_silent_1",
+      status: "completed",
+      blocks: [],
+      finalText: "NO_REPLY",
+    })).toMatchObject({ isDuplicate: true });
+
     // Widened resolveGroupRefTargetForMember resolves work_thread for access members
     expect(await refResolve.resolveGroupRefTargetForMember(db, "owner", { groupId: thread.channelId, channelType: "work_thread" }))
       .toEqual({ kind: "channel", channelId: thread.channelId, creatorId: "owner", canonicalRef: `/.work/${thread.channelId}` });
@@ -2524,24 +2521,129 @@ describe("work threads on migrated SQLite", () => {
     expect(await refResolve.resolveGroupRefTargetForMember(db, "stranger_owner", { groupId: thread.channelId, channelType: "work_thread" }))
       .toEqual({ kind: "group_not_found" });
 
-    // 3-hop consecutive bot work-turn counting
+    // P1-4: 3-hop consecutive bot work-turn counting excludes owner's initial work_turn, allows 3 full bot hops, and does not reset past 20 bot msgs
     const workEmbed = JSON.stringify([{ kind: "work_turn", turnId: "t1", runtime: "claude", status: "completed", blocks: [] }]);
-    await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner", authorKind: "human", content: "Turn 1", embeds: workEmbed });
-    await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner_bot_active", authorKind: "bot", content: "Bot note A" });
-    await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner", authorKind: "human", content: "Turn 2", embeds: workEmbed });
-    await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner_bot_active", authorKind: "bot", content: "Bot note B" });
-    await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner", authorKind: "human", content: "Turn 3", embeds: workEmbed });
-    await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner_bot_active", authorKind: "bot", content: "Bot note C" });
+    await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner", authorKind: "human", content: "Owner initial turn", embeds: workEmbed });
+    expect(await workThread.countConsecutiveBotWorkTurnsSinceLastHuman(db, thread.channelId)).toBe(0);
 
-    expect(await workThread.countConsecutiveBotWorkTurnsSinceLastHuman(db, thread.channelId)).toBe(3);
+    const botMsg1 = await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner_bot_active", authorKind: "bot", content: "Bot note A" });
+    expect(await workThread.countConsecutiveBotWorkTurnsSinceLastHuman(db, thread.channelId, { excludeMessageId: botMsg1!.id })).toBe(0);
+    await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner", authorKind: "human", content: "Bot-triggered turn 1", embeds: workEmbed });
+    const botMsg2 = await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner_bot_active", authorKind: "bot", content: "Bot note B" });
+    expect(await workThread.countConsecutiveBotWorkTurnsSinceLastHuman(db, thread.channelId, { excludeMessageId: botMsg2!.id })).toBe(1);
+    await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner", authorKind: "human", content: "Bot-triggered turn 2", embeds: workEmbed });
+    const botMsg3 = await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner_bot_active", authorKind: "bot", content: "Bot note C" });
+    expect(await workThread.countConsecutiveBotWorkTurnsSinceLastHuman(db, thread.channelId, { excludeMessageId: botMsg3!.id })).toBe(2);
+    await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner", authorKind: "human", content: "Bot-triggered turn 3", embeds: workEmbed });
+    const botMsg4 = await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner_bot_active", authorKind: "bot", content: "Bot note D" });
+    expect(await workThread.countConsecutiveBotWorkTurnsSinceLastHuman(db, thread.channelId, { excludeMessageId: botMsg4!.id })).toBe(3);
 
-    // New human message resets consecutive bot work-turn count to 0
+    // Unbounded steer / silent turns (>20 bot messages with zero work_turn rows) still stay capped
     await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner", authorKind: "human", content: "Human resets loop" });
     expect(await workThread.countConsecutiveBotWorkTurnsSinceLastHuman(db, thread.channelId)).toBe(0);
+    let lastSpamId = "";
+    for (let i = 0; i < 22; i += 1) {
+      const m = await messageQueries.createMessage(db, { channelId: thread.channelId, authorId: "owner_bot_active", authorKind: "bot", content: `Bot steer ${i}` });
+      lastSpamId = m!.id;
+    }
+    expect(await workThread.countConsecutiveBotWorkTurnsSinceLastHuman(db, thread.channelId, { excludeMessageId: lastSpamId })).toBeGreaterThanOrEqual(3);
 
     // Existing thread ID check for offline work:reconcile cleanup
     const existingIds = await workThread.listExistingWorkThreadChannelIds(db, "mach-1", [thread.channelId, "wt_deleted_offline"]);
     expect(existingIds.has(thread.channelId)).toBe(true);
     expect(existingIds.has("wt_deleted_offline")).toBe(false);
+  });
+
+  it("enforces P1-2 default mentions after notification clear, P1-6 real addedAt baseline & active owner-bot SQL read gates", async () => {
+    const { db } = database;
+    await db.insert(user).values([
+      { id: "bot_p16", name: "GuardBot", discriminator: "5555", email: "guard@example.test", isBot: true, ownerUserId: "owner" },
+    ]).run();
+    await db.insert(communityBotBinding).values([
+      { userId: "bot_p16", machineId: "mach-1", runtime: "claude", isActive: true },
+    ]).run();
+
+    const thread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
+    // Pre-enrollment owner history with an earlier timestamp
+    const preEnrollIso = new Date(Date.now() - 60_000).toISOString();
+    database.sqlite.prepare("UPDATE community_channel_member SET added_at = ? WHERE channel_id = ? AND user_id = ?")
+      .run(new Date(Date.now() - 120_000).toISOString(), thread.channelId, "owner");
+    const preMsg = await messageQueries.createMessage(db, {
+      channelId: thread.channelId,
+      authorId: "owner",
+      authorKind: "human",
+      content: "Private pre-enrollment note",
+    });
+    database.sqlite.prepare("UPDATE community_message SET created_at = ? WHERE id = ?").run(preEnrollIso, preMsg!.id);
+
+    // Enroll bot_p16 on a later @mention message
+    const mentionMsg = await messageQueries.createMessage(db, {
+      channelId: thread.channelId,
+      authorId: "owner",
+      authorKind: "human",
+      content: "@GuardBot#5555 please take a look",
+    });
+    await workThread.enrollAndExtractOwnerBotMentions(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      content: mentionMsg!.content,
+      messageId: mentionMsg!.id,
+      messageCreatedAt: mentionMsg!.createdAt,
+      authorId: "owner",
+    });
+
+    // P1-6a: Real ISO addedAt (not "") sorts owner before bot in member list
+    const members = await groupDmQueries.listGroupDmMembersWithMeta(db, thread.channelId);
+    expect(members.map((m) => m.userId)).toEqual(["owner", "bot_p16"]);
+    expect(members[1]!.addedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    // P1-6b: Switching newly enrolled bot to "all" before advancing read cursor does NOT leak pre-enrollment message
+    await notificationSettingQueries.setChannelLevel(db, {
+      userId: "bot_p16",
+      channelId: thread.channelId,
+      level: "all",
+      actorKind: "bot",
+    });
+    const unreadAfterAll = await agentInbox.listUnreadMessagesForAgent(db, "bot_p16", { max: 20 });
+    expect(unreadAfterAll.map((m) => m.id)).toEqual([mentionMsg!.id]);
+
+    // P1-2: Clearing notification override (even on legacy row with default_notification_level = NULL) keeps default = "mentions"
+    await notificationSettingQueries.removeChannelOverride(db, {
+      userId: "bot_p16",
+      channelId: thread.channelId,
+      actorKind: "bot",
+    });
+    database.sqlite.prepare("UPDATE community_channel SET default_notification_level = NULL WHERE id = ?").run(thread.channelId);
+
+    const plainFollowUp = await messageQueries.createMessage(db, {
+      channelId: thread.channelId,
+      authorId: "owner",
+      authorKind: "human",
+      content: "Non-mention follow-up after clear",
+    });
+    expect(await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_p16", thread.channelId, mentionMsg!.seq)).toBe(false);
+    const eligibilityPlain = await notificationEligibility.resolveNotificationEligibilityForUsers(db, ["bot_p16"], plainFollowUp!.id);
+    expect(eligibilityPlain.get("bot_p16")?.currentLevel).toBe("mentions");
+
+    const mentionFollowUp = await messageQueries.createMessage(db, {
+      channelId: thread.channelId,
+      authorId: "owner",
+      authorKind: "human",
+      content: "Hey @GuardBot#5555 check again",
+    });
+    await db.insert(communityMention).values({
+      messageId: mentionFollowUp!.id,
+      userId: "bot_p16",
+      kind: "mention",
+    }).run();
+    expect(await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_p16", thread.channelId, plainFollowUp!.seq)).toBe(true);
+    expect(mentionFollowUp!.seq).toBeGreaterThan(plainFollowUp!.seq);
+
+    // P1-6c: Revoking/deactivating bot immediately blocks SQL/direct-ID read paths
+    database.sqlite.prepare("UPDATE community_bot_binding SET is_active = 0 WHERE user_id = ?").run("bot_p16");
+    expect(await workThread.listAccessibleWorkThreadsForUser(db, "bot_p16")).toEqual([]);
+    expect(await channelQueries.getChannelForMember(db, thread.channelId, "bot_p16")).toBeNull();
+    expect(await dmQueries.listReadableDmAndGroupAnchorChannelsForUser(db, "bot_p16")).toEqual([]);
+    expect((await requireMessageSurfaceAccess(db, thread.channelId, "bot_p16")).ok).toBe(false);
   });
 });

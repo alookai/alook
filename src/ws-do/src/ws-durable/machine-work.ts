@@ -343,11 +343,7 @@ export async function handleMachineWorkFetch(
       state.lifecycleEpoch += 1
       bumpChannelLifecycleEpoch(state, cmd.channelId)
       const nextCloseEpoch = (state.channelCloseEpoch.get(cmd.channelId) ?? 0) + 1
-      if (!state.channelCloseEpoch.has(cmd.channelId) && state.channelCloseEpoch.size >= MAX_LIVE_TURNS_PER_MACHINE * 2) {
-        const oldestKey = state.channelCloseEpoch.keys().next().value
-        if (oldestKey !== undefined) state.channelCloseEpoch.delete(oldestKey)
-      }
-      state.channelCloseEpoch.set(cmd.channelId, nextCloseEpoch)
+      setBoundedMapEntry(state.channelCloseEpoch, cmd.channelId, nextCloseEpoch, MAX_LIVE_TURNS_PER_MACHINE * 2)
       state.liveTurns.delete(cmd.channelId)
       state.dispatchedTurns.delete(cmd.channelId)
     }
@@ -809,6 +805,7 @@ export async function handleWorkUplinkFrame(
     const isDuplicate = committed ? committed.isDuplicate : false
     const thread = committed ? committed.thread : reconciledLocal!.thread
 
+    const localSockets = getLiveMachineSockets(context) ?? (ws ? new Set([ws]) : null)
     if (reconciledLocal && !reconciledLocal.alreadyPersisted && reconciledLocal.userMessage) {
       await broadcastUserWorkMessage(
         context,
@@ -828,6 +825,14 @@ export async function handleWorkUplinkFrame(
           inboxChanged: true,
         })
       }
+      await notifyWorkMentions(context, db, identity, localSockets, {
+        channelId: thread.channelId,
+        ownerUserId: thread.ownerUserId,
+        messageId: reconciledLocal.userMessage.id,
+        seq: reconciledLocal.userMessage.seq,
+        authorId: reconciledLocal.userMessage.authorId,
+        scanText: reconciledLocal.userMessage.content,
+      })
     }
 
     const persistedAssistantMsg =
@@ -847,20 +852,14 @@ export async function handleWorkUplinkFrame(
     }
 
     if (persistedAssistantMsg && frame.status === "completed") {
-      await notifyWorkMentions(
-        context,
-        db,
-        identity,
-        getLiveMachineSockets(context) ?? (ws ? new Set([ws]) : null),
-        {
-          channelId: thread.channelId,
-          ownerUserId: thread.ownerUserId,
-          messageId: persistedAssistantMsg.id,
-          seq: persistedAssistantMsg.seq,
-          authorId: persistedAssistantMsg.authorId,
-          scanText: extractTrailingWorkTextForMentions(sanitizedBlocks, persistedAssistantMsg.content),
-        },
-      )
+      await notifyWorkMentions(context, db, identity, localSockets, {
+        channelId: thread.channelId,
+        ownerUserId: thread.ownerUserId,
+        messageId: persistedAssistantMsg.id,
+        seq: persistedAssistantMsg.seq,
+        authorId: persistedAssistantMsg.authorId,
+        scanText: extractTrailingWorkTextForMentions(sanitizedBlocks, persistedAssistantMsg.content),
+      })
     }
 
     await broadcastWorkThreadUpdated(context, identity.userId, thread, {
@@ -923,7 +922,19 @@ export async function handleWorkUplinkFrame(
           popped.message,
           popped.prompt.attachments,
         )
+        await notifyWorkMentions(context, db, identity, localSockets, {
+          channelId: popped.thread.channelId,
+          ownerUserId: popped.thread.ownerUserId,
+          messageId: popped.message.id,
+          seq: popped.message.seq,
+          authorId: popped.message.authorId,
+          scanText: popped.prompt.content,
+        })
         await broadcastWorkThreadUpdated(context, identity.userId, popped.thread, { sessionPhase: "running" })
+        const ownerProfile = popped.message.authorProfile?.resourceProfile
+        const queuedOwnerHandle = ownerProfile?.name && ownerProfile?.discriminator
+          ? `${ownerProfile.name}#${ownerProfile.discriminator}`
+          : undefined
         try {
           if (ws.readyState !== WebSocket.OPEN) {
             throw new Error("WebSocket is not open")
@@ -939,6 +950,8 @@ export async function handleWorkUplinkFrame(
             externalSessionId: popped.thread.externalSessionId,
             prompt: popped.prompt.content,
             ...(popped.prompt.attachments?.length ? { attachments: popped.prompt.attachments } : {}),
+            ...(queuedOwnerHandle ? { ownerHandle: queuedOwnerHandle } : {}),
+            sender: { role: "owner", handle: queuedOwnerHandle ?? "" },
           }))
         } catch (err) {
           if (state) rollbackTrackedWorkTurn(state, popped.thread.channelId, nextTurnId)
