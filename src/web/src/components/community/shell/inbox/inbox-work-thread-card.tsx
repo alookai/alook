@@ -425,6 +425,7 @@ export function InboxWorkThreadCard({
                     onPreviewImage,
                     onPreviewAttachment,
                     onOpenPage,
+                    onOpenChannel: openHandler,
                   })}
                 </section>
               )

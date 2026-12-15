@@ -476,7 +476,21 @@ export function absorbPassiveUnreadBumpInMemory(
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry) return false
   const scope = collectionRows(registry, "attentionScopes").find((row) => row.channelId === channelId)
-  if (!scope || scope.kind === "work_thread" || scope.needsInput || (!scope.ordinaryUnread && !scope.passiveUnread)) return false
+  // Only purely passive scopes (sidebar dot only, no active Inbox card) can be
+  // absorbed in-memory without reconciling. Active cards (ordinaryUnread or
+  // attentionCount > 0, e.g. a mentions-only channel with an unread @mention)
+  // must reconcile so follow-up non-mention messages advance lastUnreadSeq and
+  // unreadCount accurately even when paired message evidence is absent.
+  if (
+    !scope
+    || scope.kind === "work_thread"
+    || scope.needsInput
+    || scope.ordinaryUnread
+    || scope.attentionCount > 0
+    || !scope.passiveUnread
+  ) {
+    return false
+  }
   const readFloor = readCommunityCollectionRow(registry, "readStates", channelId)?.lastReadSeq ?? -1
   let optimisticFloor = -1
   for (const intent of attentionTransactionStores.get(registry)?.get().intents.values() ?? []) {

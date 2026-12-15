@@ -27,6 +27,7 @@ import {
   listUnreadForumOpeners,
   type PendingQuestionRow,
 } from "./inbox"
+import { listUnreadChannelTailsByIds } from "./inbox-unread-helpers"
 import { loadUserNotificationSettingLookup } from "./notification-eligibility"
 import {
   buildUnreadMentionScopesAnchorScopedQuery,
@@ -217,8 +218,8 @@ export async function getAccountAttentionProjectionWithChannels(
       attentionCount: attention?.attentionCount ?? 0,
     })
   }
-  for (const row of mentionScopeRows) {
-    if (scopesById.has(row.channelId)) continue
+  const mentionOnlyRows = mentionScopeRows.filter((row) => !scopesById.has(row.channelId))
+  for (const row of mentionOnlyRows) {
     scopesById.set(row.channelId, {
       scopeId: row.channelId,
       channelId: row.channelId,
@@ -340,6 +341,7 @@ export async function getAccountAttentionProjectionWithChannels(
     extraQuestionDmRows,
     groupDmSummaries,
     preliminaryOwners,
+    mentionOnlyTails,
   ] = await Promise.all([
     listUnreadForumOpeners(db, userId, forumParentIds, {
       limit: limit + 1,
@@ -362,7 +364,16 @@ export async function getAccountAttentionProjectionWithChannels(
       ? listGroupDmSummariesByChannelIds(db, referencedGroupDmIds)
       : Promise.resolve([]),
     batchPreliminaryOwners(),
+    mentionOnlyRows.length > 0
+      ? listUnreadChannelTailsByIds(db, userId, mentionOnlyRows.map((row) => row.channelId))
+      : Promise.resolve([]),
   ])
+  for (const tail of mentionOnlyTails) {
+    const scope = scopesById.get(tail.channelId)
+    if (!scope) continue
+    scope.lastUnreadSeq = Math.max(scope.lastUnreadSeq, tail.lastUnreadSeq)
+    if (tail.unreadCount > 0) scope.unreadCount = tail.unreadCount
+  }
   const { prefetchedChannelOwners, prefetchedServerOwners } = preliminaryOwners
   const forumOpenersTruncated = allForumOpeners.length > limit
   const displayedForumOpeners = allForumOpeners.slice(0, limit)

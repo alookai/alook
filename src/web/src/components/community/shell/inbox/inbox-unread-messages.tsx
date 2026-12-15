@@ -1,7 +1,8 @@
 "use client"
 
-import { useCallback, useMemo, useRef } from "react"
+import { Fragment, useCallback, useMemo, useRef, type ReactNode } from "react"
 import { FORUM_ARCHIVE_TAG, messagePreviewText } from "@alook/shared"
+import { LoaderCircle } from "@/components/icons/lucide"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
@@ -21,6 +22,37 @@ import styles from "./community-inbox-popover.module.css"
 
 const noopOpenForumPost = () => {}
 
+function InboxJumpBanner({
+  slot,
+  label,
+  onOpenChannel,
+  className,
+}: {
+  slot: string
+  label: string
+  onOpenChannel?: () => void
+  className?: string
+}) {
+  const baseClass = cn(
+    "rounded-lg bg-muted/60 px-2.5 text-center text-xs font-medium text-muted-foreground",
+    className,
+  )
+  return onOpenChannel ? (
+    <button
+      type="button"
+      data-slot={slot}
+      onClick={onOpenChannel}
+      className={cn(baseClass, "w-full cursor-pointer transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none")}
+    >
+      {label}
+    </button>
+  ) : (
+    <div data-slot={slot} className={baseClass}>
+      {label}
+    </div>
+  )
+}
+
 export function InboxUnreadMessages({
   channelId,
   channelType,
@@ -39,6 +71,7 @@ export function InboxUnreadMessages({
   onPreviewImage,
   onPreviewAttachment,
   onOpenPage,
+  onOpenChannel,
   activeTodosByMessageId,
   onSelectTodo,
 }: InboxUnreadMessagesInput) {
@@ -46,6 +79,7 @@ export function InboxUnreadMessages({
   const mentionById = useMemo(() => new Map(mentions.map(mention => [mention.m.id, mention])), [mentions])
   const messages = useMemo(() => [...new Map([...query.messages, ...mentions.map(mention => mention.m)].map(message => [message.id, message])).values()]
     .sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0)), [mentions, query.messages])
+  const firstWindowSeq = query.messages[0]?.seq
   const channelIds = useMemo(() => {
     const ids = new Set<string>([channelId])
     for (const message of messages) {
@@ -152,19 +186,46 @@ export function InboxUnreadMessages({
               </div>
             </SkeletonGroup>
     )}
-    {query.hasEarlierUnread && (
+    {query.loading && messages.length > 0 && !isForumSkeleton && (
       <div
-        data-slot="inbox-earlier-unread-banner"
-        className="cursor-pointer rounded-lg bg-muted/60 px-2.5 py-1.5 text-center text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
+        role="status"
+        data-slot="inbox-context-loading"
+        className="flex items-center justify-center gap-1.5 rounded-lg bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground"
       >
-        Jump to channel for earlier unread messages
+        <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        <span>Loading unread messages…</span>
       </div>
+    )}
+    {query.hasEarlierUnread && (
+      <InboxJumpBanner
+        slot="inbox-earlier-unread-banner"
+        label="Jump to channel for earlier unread messages"
+        onOpenChannel={onOpenChannel}
+        className="py-1.5"
+      />
     )}
     {flattened.length > 0 && (
         <MessageOverlayHostProvider>
           <div ref={messagesContainerRef} data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col gap-1", styles.messagesReveal)}>
             {flattened.map((item, index) => {
               const mention = mentionById.get(item.m.id)
+              const nextItem = flattened[index + 1]
+              const hasGapAfter = Boolean(
+                query.hasEarlierUnread
+                && firstWindowSeq !== undefined
+                && item.m.seq !== undefined
+                && item.m.seq < firstWindowSeq
+                && nextItem?.m.seq !== undefined
+                && nextItem.m.seq > item.m.seq + 1,
+              )
+              const gapBanner = hasGapAfter ? (
+                <InboxJumpBanner
+                  slot="inbox-mention-gap-banner"
+                  label="Earlier messages omitted — Jump to channel"
+                  onOpenChannel={onOpenChannel}
+                  className="my-1 py-1"
+                />
+              ) : null
               const openForumPost = openForumPosts?.get(item.m.id)
               const rawThread = item.m.thread
               const postChannel = rawThread ? channels.get(rawThread.id) : undefined
@@ -179,6 +240,11 @@ export function InboxUnreadMessages({
                   })
                 : undefined
               const activateForumPost = openForumPost ?? fallbackOpenForumPost
+              const activeTodo = item.m.decisionCard ? activeTodosByMessageId?.get(item.m.id) : undefined
+              const resolvedAuthorName = (item.m.authorId ? profiles.get(item.m.authorId)?.name : undefined)
+                ?? item.m.authorName
+                ?? "Unknown user"
+              let row: ReactNode
               if ((openForumPost && hasCanonicalPostChannel) || isForumChannel) {
                 const effectiveChannel = hasCanonicalPostChannel
                   ? postChannel
@@ -210,61 +276,58 @@ export function InboxUnreadMessages({
                   const firstMessageId = effectiveChannel.firstMessageId ?? rawThread?.firstMessageId
                   const first = firstMessageId ? previewMessages?.get(firstMessageId) : undefined
                   const post = projectForumThread(effectiveChannel, item.m, first, rawThread?.participants)
-                  return <div key={item.key} data-inbox-message-key={item.key} className={cn("-mx-1", item.m.id === lastMessageId && "pb-1")}
+                  row = <div data-inbox-message-key={item.key} className={cn("-mx-1", item.m.id === lastMessageId && "pb-1")}
                     data-testid={mention ? tid.inboxMention(mention.id) : undefined}
                     onClick={activateForumPost ? event => event.stopPropagation() : undefined}>
                     <ForumPostListItem first={index === 0} onActivate={activateForumPost}>
                       <ForumPostItem post={post} profilesByUserId={profiles} onOpen={activateForumPost ?? noopOpenForumPost} showArchivedBadge />
                     </ForumPostListItem>
                   </div>
+                } else {
+                  row = <div data-inbox-message-key={item.key} className={cn("-mx-1", item.m.id === lastMessageId && "pb-1")}
+                    data-testid={mention ? tid.inboxMention(mention.id) : undefined}>
+                    <ForumPostListItem first={index === 0}>
+                      <ForumPostSkeleton postId={item.m.id} />
+                    </ForumPostListItem>
+                  </div>
                 }
-                return <div key={item.key} data-inbox-message-key={item.key} className={cn("-mx-1", item.m.id === lastMessageId && "pb-1")}
-                  data-testid={mention ? tid.inboxMention(mention.id) : undefined}>
-                  <ForumPostListItem first={index === 0}>
-                    <ForumPostSkeleton postId={item.m.id} />
-                  </ForumPostListItem>
-                </div>
-              }
-              const activeTodo = item.m.decisionCard ? activeTodosByMessageId?.get(item.m.id) : undefined
-              if (activeTodo) {
-                return (
+              } else if (activeTodo) {
+                row = (
                   <InboxTodoReferenceRow
-                    key={item.key}
                     todo={activeTodo}
                     onSelect={onSelectTodo}
                     first={index === 0}
                   />
                 )
+              } else {
+                row = <InboxMessagePreview rowKey={item.key} message={item.m} continuation={continuation}
+                  first={index === 0}
+                  testId={mention ? tid.inboxMention(mention.id) : undefined}
+                  onOpenThread={openForumPost}
+                  onJumpReply={onOpenReplyTarget && item.m.replyTo && !item.m.replyTo.deleted
+                    ? () => onOpenReplyTarget(item.m.replyTo!.id)
+                    : undefined}
+                  viewerUserId={viewerUserId}
+                  onSubmitDecisionCard={onSubmitDecisionCard
+                    ? (messageId, content, nonce) => onSubmitDecisionCard(channelId, messageId, content, nonce)
+                    : undefined}
+                  onToggleReaction={onToggleReaction ? (emoji) => onToggleReaction(item.m.id, emoji) : undefined}
+                  onReact={onReact ? (emoji) => onReact(item.m.id, emoji) : undefined}
+                  onCopy={onCopyMessage ? (selectedText) => onCopyMessage(item.m, selectedText) : undefined}
+                  onReply={onReplyMessage ? () => onReplyMessage({
+                    id: item.m.id,
+                    ...(item.m.authorId ? { authorId: item.m.authorId } : {}),
+                    authorName: resolvedAuthorName,
+                    text: messagePreviewText(item.m),
+                  }) : undefined}
+                  onPreviewImage={onPreviewImage}
+                  onPreviewAttachment={onPreviewAttachment}
+                  onOpenPage={onOpenPage}
+                  resolveUserName={resolveUserName}
+                  paddingTop={item.paddingTop}
+                  paddingBottom={item.paddingBottom} />
               }
-              const resolvedAuthorName = (item.m.authorId ? profiles.get(item.m.authorId)?.name : undefined)
-                ?? item.m.authorName
-                ?? "Unknown user"
-              return <InboxMessagePreview key={item.key} rowKey={item.key} message={item.m} continuation={continuation}
-                first={index === 0}
-                testId={mention ? tid.inboxMention(mention.id) : undefined}
-                onOpenThread={openForumPost}
-                onJumpReply={onOpenReplyTarget && item.m.replyTo && !item.m.replyTo.deleted
-                  ? () => onOpenReplyTarget(item.m.replyTo!.id)
-                  : undefined}
-                viewerUserId={viewerUserId}
-                onSubmitDecisionCard={onSubmitDecisionCard
-                  ? (messageId, content, nonce) => onSubmitDecisionCard(channelId, messageId, content, nonce)
-                  : undefined}
-                onToggleReaction={onToggleReaction ? (emoji) => onToggleReaction(item.m.id, emoji) : undefined}
-                onReact={onReact ? (emoji) => onReact(item.m.id, emoji) : undefined}
-                onCopy={onCopyMessage ? (selectedText) => onCopyMessage(item.m, selectedText) : undefined}
-                onReply={onReplyMessage ? () => onReplyMessage({
-                  id: item.m.id,
-                  ...(item.m.authorId ? { authorId: item.m.authorId } : {}),
-                  authorName: resolvedAuthorName,
-                  text: messagePreviewText(item.m),
-                }) : undefined}
-                onPreviewImage={onPreviewImage}
-                onPreviewAttachment={onPreviewAttachment}
-                onOpenPage={onOpenPage}
-                resolveUserName={resolveUserName}
-                paddingTop={item.paddingTop}
-                paddingBottom={item.paddingBottom} />
+              return <Fragment key={item.key}>{row}{gapBanner}</Fragment>
             })}
           </div>
         </MessageOverlayHostProvider>
