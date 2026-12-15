@@ -74,8 +74,8 @@ export function MachineCard({
   const updateClisLabel = updatingClis
     ? "Updating…"
     : upgradableRuntimeIds.length === 1
-      ? "Update CLI"
-      : `Update ${upgradableRuntimeIds.length} CLIs`
+      ? "Update agent"
+      : `Update ${upgradableRuntimeIds.length} agents`
   const handleUpdateClis = async () => {
     if (!onTriggerMachineRuntimeUpdates || upgradableRuntimeIds.length === 0 || updatingClis) return
     setUpdatingClis(true)

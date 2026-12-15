@@ -131,7 +131,7 @@ vi.mock("./machine-card", async () => {
           ? React.createElement(
               "button",
               { onClick: () => void onTriggerMachineRuntimeUpdates(machine.id, upgradableIds) },
-              upgradableIds.length === 1 ? "Update CLI" : `Update ${upgradableIds.length} CLIs`,
+              upgradableIds.length === 1 ? "Update agent" : `Update ${upgradableIds.length} agents`,
             )
           : null,
       )
@@ -644,7 +644,7 @@ describe("machine daemon update UI", () => {
     )
   })
 
-  it("dispatches one-click batch CLI updates from the machine card and omits the button for manual-only machines", async () => {
+  it("dispatches one-click batch agent updates from the machine card and omits the button for manual-only machines", async () => {
     mocks.apiFetch.mockReset()
     mocks.toastSuccess.mockReset()
     mocks.toastError.mockReset()
@@ -691,9 +691,9 @@ describe("machine daemon update UI", () => {
       ),
     )
 
-    const updateBtn = await view.findByRole("button", { name: "Update 2 CLIs" })
+    const updateBtn = await view.findByRole("button", { name: "Update 2 agents" })
     const manualRow = view.getByTestId("machine-row-m-manual")
-    expect(manualRow.textContent).not.toMatch(/Update .*CLI/)
+    expect(manualRow.textContent).not.toMatch(/Update .*agent/)
 
     fireEvent.click(updateBtn)
 
@@ -707,7 +707,7 @@ describe("machine daemon update UI", () => {
       expect.objectContaining({ method: "POST" }),
     )
     expect(mocks.toastSuccess).toHaveBeenCalledWith(
-      "Update requested for 2 CLIs — versions refresh once installed.",
+      "Update requested for 2 agents — versions refresh once installed.",
     )
     expect(mocks.toastError).not.toHaveBeenCalled()
   })

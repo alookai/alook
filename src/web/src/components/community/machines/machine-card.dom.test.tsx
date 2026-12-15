@@ -132,7 +132,7 @@ describe("restored machine observations", () => {
     expect(copied).not.toContain("--backend")
   })
 
-  it("shows a prominent card-level Update CLIs button for outdated supported runtimes and hides it for manual-only machines", async () => {
+  it("shows a prominent card-level Update agents button for outdated supported runtimes and hides it for manual-only machines", async () => {
     let finish!: () => void
     const onTriggerMachineRuntimeUpdates = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))
     const latest = { claude: "1.0.5", "codex-cli": "0.130.0", opencode: "1.3.1", pi: "2.5.0" }
@@ -155,7 +155,7 @@ describe("restored machine observations", () => {
       />,
     )
 
-    const btn = view.getByRole("button", { name: "Update 2 CLIs" })
+    const btn = view.getByRole("button", { name: "Update 2 agents" })
     fireEvent.click(btn)
     expect(onTriggerMachineRuntimeUpdates).toHaveBeenCalledExactlyOnceWith("machine", ["claude", "codex-cli"])
     expect(view.getByRole("button", { name: "Updating…" })).toBeDisabled()
@@ -163,7 +163,7 @@ describe("restored machine observations", () => {
       finish()
       await Promise.resolve()
     })
-    expect(view.getByRole("button", { name: "Update 2 CLIs" })).not.toBeDisabled()
+    expect(view.getByRole("button", { name: "Update 2 agents" })).not.toBeDisabled()
 
     view.rerender(
       <MachineCard
@@ -180,7 +180,7 @@ describe("restored machine observations", () => {
         onTriggerMachineRuntimeUpdates={onTriggerMachineRuntimeUpdates}
       />,
     )
-    expect(view.getByRole("button", { name: "Update CLI" })).toBeInTheDocument()
+    expect(view.getByRole("button", { name: "Update agent" })).toBeInTheDocument()
 
     view.rerender(
       <MachineCard
@@ -198,6 +198,6 @@ describe("restored machine observations", () => {
         onTriggerMachineRuntimeUpdates={onTriggerMachineRuntimeUpdates}
       />,
     )
-    expect(view.queryByRole("button", { name: /Update .*CLI/ })).toBeNull()
+    expect(view.queryByRole("button", { name: /Update .*agent/ })).toBeNull()
   })
 })

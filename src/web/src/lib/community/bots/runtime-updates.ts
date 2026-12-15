@@ -178,14 +178,14 @@ export function useTriggerRuntimeUpdate() {
     const firstFailure = results.find((result): result is PromiseRejectedResult => result.status === "rejected")
     if (succeeded > 0) void client.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
     if (!firstFailure) {
-      toast.success(`Update requested for ${succeeded} CLIs — versions refresh once installed.`)
+      toast.success(`Update requested for ${succeeded} agents — versions refresh once installed.`)
       return true
     }
     if (succeeded > 0) {
-      toast.error(`Started ${succeeded} of ${runtimeIds.length} CLI updates — ${runtimeIds.length - succeeded} couldn’t start.`)
+      toast.error(`Started ${succeeded} of ${runtimeIds.length} agent updates — ${runtimeIds.length - succeeded} couldn’t start.`)
       return false
     }
-    toast.error(getErrorMessage(firstFailure.reason, "Couldn’t start CLI updates — check this machine is online and try again."))
+    toast.error(getErrorMessage(firstFailure.reason, "Couldn’t start agent updates — check this machine is online and try again."))
     return false
   }, [client, postRuntimeUpdate, triggerUpdate])
 
