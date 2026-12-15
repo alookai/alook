@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { buildExecutionPlan, loadScopeManifest, queryNativeTasks } from "./changed-scopes.mjs"
-import { colocatedTestCommands, collectLocalChanges, localCheckCommands, localCheckWaves, runLocalChecks } from "./check-local.mjs"
+import { collectLocalChanges, localCheckCommands, localCheckWaves, runCli, runLocalChecks } from "./check-local.mjs"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 
 function repository(files: Record<string, string> = { "base.ts": "export const base = 1\n" }) {
@@ -158,25 +158,26 @@ describe("local canonical checks", () => {
     }
   })
 
-  it("uses the real CLI in plan-only mode without starting package checks", () => {
+  it("uses the real CLI in plan-only and fast modes without starting package checks", () => {
     const output = execFileSync(process.execPath, ["scripts/ci/runners/check-local.mjs", "--base", "HEAD", "--full", "--plan"], { encoding: "utf8" })
     const result = JSON.parse(output)
     expect(result.plan.base_sha).toMatch(/^[0-9a-f]{40}$/)
     expect(result.plan.head_sha).toBe(result.plan.base_sha)
     expect(result.plan.full).toBe(true)
     expect(result.commands).toEqual(localCheckCommands(result.plan))
+
+    const fastPlan = JSON.parse(execFileSync(process.execPath, ["scripts/ci/runners/check-local.mjs", "--fast", "--plan"], { encoding: "utf8" }))
+    expect(fastPlan.commands.every((cmd: string[]) => cmd.includes("oxlint") || cmd.includes("eslint"))).toBe(true)
   })
 
-  it("runs only scoped static checks and colocated/changed test files in --fast mode", () => {
+  it("runs only changed-file linters in --fast mode without typecheck, builds, or tests", async () => {
     const source = "src/daemon/src/drivers/system-prompt.ts"
     const siblingTest = "src/daemon/src/drivers/system-prompt.test.ts"
-    const noTestSource = "src/daemon/src/drivers/no-sibling.ts"
     const ciScriptTest = "scripts/ci/runners/check-local.test.ts"
     const eslintCfg = "src/daemon/eslint.config.ts"
     const fixture = repository({
       [source]: "export const p = 1\n",
       [siblingTest]: "export const t = 1\n",
-      [noTestSource]: "export const n = 1\n",
       [ciScriptTest]: "export const c = 1\n",
       [eslintCfg]: "export default []\n",
     })
@@ -186,43 +187,14 @@ describe("local canonical checks", () => {
       const plan = buildExecutionPlan(input.changes, { nativeTasks: queryNativeTasks({ root: fixture.root, ...input }) })
       const fastCmds = localCheckCommands(plan, { fast: true, changes: input.changes, root: fixture.root })
       expect(fastCmds).toEqual([
-        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
-        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
         ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
-        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", siblingTest],
       ])
       expect(localCheckWaves(plan, { fast: true, changes: input.changes, root: fixture.root })).toEqual([
-        [["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"]],
         [
-          ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
           ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
-          ["pnpm", "exec", "vitest", "run", "--passWithNoTests", siblingTest],
         ],
       ])
-      expect(fastCmds.some((cmd) => cmd.includes("run-unit-tests.mjs") || cmd.includes("knip") || cmd.includes("typegrep:agent-driver"))).toBe(false)
-
-      const noTestCmds = localCheckCommands(plan, { fast: true, changes: [{ status: "M", path: noTestSource }], root: fixture.root })
-      expect(noTestCmds).toEqual([
-        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
-        ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/no-sibling.ts"],
-      ])
-
-      expect(colocatedTestCommands([{ status: "M", path: ciScriptTest }], { root: fixture.root })).toEqual([
-        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", ciScriptTest],
-      ])
-
-      const e2eSpec = "src/web/src/test/e2e-ui/53-mobile-inbox-deck-and-navigation.spec.ts"
-      const domTest = "src/web/src/components/community/work/work-thread-view.dom.test.tsx"
-      mkdirSync(dirname(join(fixture.root, e2eSpec)), { recursive: true })
-      mkdirSync(dirname(join(fixture.root, domTest)), { recursive: true })
-      writeFileSync(join(fixture.root, e2eSpec), "export {}\n")
-      writeFileSync(join(fixture.root, domTest), "export {}\n")
-      expect(colocatedTestCommands([{ status: "M", path: e2eSpec }], { root: fixture.root })).toEqual([])
-      expect(colocatedTestCommands([{ status: "M", path: domTest }], { root: fixture.root })).toEqual([
-        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", domTest],
-      ])
-      rmSync(join(fixture.root, e2eSpec), { force: true })
-      rmSync(join(fixture.root, domTest), { force: true })
+      expect(fastCmds.some((cmd) => cmd.some((arg) => arg.includes("typecheck") || arg.includes("vitest") || arg.includes("#build") || arg.includes("run-unit-tests.mjs") || arg.includes("knip")))).toBe(false)
 
       const webFile = "src/web/src/components/sample.tsx"
       writeFileSync(join(fixture.root, "src/web/.oxlintrc.json"), "{}\n")
@@ -235,8 +207,7 @@ describe("local canonical checks", () => {
         root: fixture.root,
       })
       expect(webLintCmds).toEqual([
-        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/web#typecheck"],
-        ["pnpm", "--dir", "src/web", "exec", "oxlint", "--type-aware", "--deny-warnings", "--no-error-on-unmatched-pattern", "-c", ".oxlintrc.json", "src/components/sample.tsx"],
+        ["pnpm", "--dir", "src/web", "exec", "oxlint", "--type-aware", "--threads=2", "--deny-warnings", "--no-error-on-unmatched-pattern", "-c", ".oxlintrc.json", "src/components/sample.tsx"],
         ["pnpm", "--dir", "src/web", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/components/sample.tsx"],
       ])
       rmSync(join(fixture.root, webFile), { force: true })
@@ -247,32 +218,29 @@ describe("local canonical checks", () => {
       writeFileSync(join(fixture.root, "src/api/.oxlintrc.json"), "{}\n")
       mkdirSync(dirname(join(fixture.root, apiFile)), { recursive: true })
       writeFileSync(join(fixture.root, apiFile), "export const api = 1\n")
-      const oxlintOnlyCmds = localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
+      const oxlintOnlyCmds = localCheckCommands(null, {
         fast: true,
         changes: [{ status: "M", path: apiFile }],
         root: fixture.root,
       })
       expect(oxlintOnlyCmds).toEqual([
-        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/api#typecheck"],
-        ["pnpm", "--dir", "src/api", "exec", "oxlint", "--type-aware", "--deny-warnings", "--no-error-on-unmatched-pattern", "-c", ".oxlintrc.json", "src/routes/sample.ts"],
+        ["pnpm", "--dir", "src/api", "exec", "oxlint", "--type-aware", "--threads=2", "--deny-warnings", "--no-error-on-unmatched-pattern", "-c", ".oxlintrc.json", "src/routes/sample.ts"],
       ])
       rmSync(join(fixture.root, apiFile), { force: true })
       rmSync(join(fixture.root, "src/api/.oxlintrc.json"), { force: true })
-      const fullFastCmds = localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
-        fast: true,
-        changes: [{ status: "M", path: ciScriptTest }],
-        root: fixture.root,
-      })
-      expect(fullFastCmds).toEqual([
-        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", ciScriptTest],
-      ])
 
-      const tsconfigFastCmds = localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
+      // Root scripts / config changes without package linters produce no fast commands
+      expect(localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
         fast: true,
-        changes: [{ status: "M", path: "tsconfig.base.json" }],
+        changes: [{ status: "M", path: ciScriptTest }, { status: "M", path: "tsconfig.base.json" }],
         root: fixture.root,
-      })
-      expect(tsconfigFastCmds).toEqual([["pnpm", "typecheck"]])
+      })).toEqual([])
+
+      // stagedOnly returns empty when nothing is staged (does not fall back to unstaged/committed edits)
+      const emptyStaged = collectLocalChanges({ root: fixture.root, stagedOnly: true })
+      expect(emptyStaged.stagedOnly).toBe(true)
+      expect(emptyStaged.changes).toEqual([])
+      expect(await runCli(["--fast"], { root: fixture.root })).toBeNull()
 
       // stagedOnly ignores prior branch commits touching root files (e.g. package.json)
       writeFileSync(join(fixture.root, "package.json"), readFileSync(join(fixture.root, "package.json"), "utf8") + "\n")
@@ -283,16 +251,8 @@ describe("local canonical checks", () => {
       const stagedInput = collectLocalChanges({ root: fixture.root, stagedOnly: true })
       expect(stagedInput.stagedOnly).toBe(true)
       expect(stagedInput.changes).toEqual([{ status: "M", path: source }])
-      const stagedPlan = buildExecutionPlan(stagedInput.changes, {
-        ...stagedInput,
-        nativeTasks: queryNativeTasks({ root: fixture.root, ...stagedInput }),
-      })
-      expect(stagedPlan.full).toBe(false)
-      expect(localCheckCommands(stagedPlan, { fast: true, changes: stagedInput.changes, root: fixture.root })).toEqual([
-        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
-        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
+      expect(localCheckCommands(null, { fast: true, changes: stagedInput.changes, root: fixture.root })).toEqual([
         ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
-        ["pnpm", "exec", "vitest", "run", "--passWithNoTests", siblingTest],
       ])
     } finally {
       rmSync(fixture.root, { recursive: true, force: true })
