@@ -160,9 +160,12 @@ describe("community/memes routes", () => {
       deletedAt: null,
     })
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
-    mockR2Put.mockImplementation(async (_key: string, value: Uint8Array) => ({
-      size: value.byteLength,
-    }))
+    mockR2Put.mockImplementation(
+      async (_key: string, value: Uint8Array, opts?: { sha256?: string }) => ({
+        size: value.byteLength,
+        checksums: opts?.sha256 ? { sha256: Buffer.from(opts.sha256, "hex") } : {},
+      }),
+    )
     mockR2Delete.mockResolvedValue(undefined)
     mockFindReferencedAttachmentMediaKeys.mockResolvedValue(new Set())
     mockEnqueuePendingMediaCleanupKeys.mockResolvedValue(1)
@@ -291,8 +294,8 @@ describe("community/memes routes", () => {
       thumbnailUrl: "/api/community/channels/memes/attachments/att_copy_1/thumbnail",
     })
     expect(mockR2Put).toHaveBeenCalledTimes(2)
-    expect(mockR2Put.mock.calls[0]![0]).toMatch(/^memes\/u1\//)
-    expect(mockR2Put.mock.calls[1]![0]).toMatch(/^meme-thumbnails\/u1\//)
+    expect(mockR2Put.mock.calls[0]![0]).toMatch(/^attachments\/sha256\/[0-9a-f]{64}$/)
+    expect(mockR2Put.mock.calls[1]![0]).toMatch(/^attachment-thumbnails\/sha256\/[0-9a-f]{64}$/)
   })
 
   it("uploads a meme via multipart/form-data and rejects spoofed SVG or >2MiB payloads", async () => {
@@ -416,15 +419,14 @@ describe("community/memes routes", () => {
     expect(mockR2Delete).toHaveBeenCalledWith(["memes/u1/k1", "meme-thumbnails/u1/k1"])
   })
 
-  it("never blindly deletes R2 objects on ambiguous post-commit D1 throws, enqueues when ref-check fails, and cleans up pre-write R2 failures", async () => {
+  it("reuses content-addressed R2 keys via onlyIf+head and never deletes shared R2 objects on D1 or partial upload errors", async () => {
     const webp = makeAnimatedWebp(128, 128)
     const png = makePng(64, 64)
 
-    // Case 1: D1 throws ambiguously AFTER commit (written key IS referenced in D1) -> must NOT call bucket.delete
+    // Case 1: D1 throws ambiguously AFTER commit -> content-addressed key is NEVER deleted out from under a committed or concurrent write
     mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
     mockCountUserMemes.mockResolvedValueOnce(0)
     mockCreateUserMemeWithAttachment.mockRejectedValueOnce(new Error("D1_TRANSPORT_TIMEOUT"))
-    mockFindReferencedAttachmentMediaKeys.mockImplementationOnce(async (_db, keys: string[]) => new Set(keys))
 
     const form1 = new FormData()
     form1.append("file", new File([new Uint8Array(webp)], "ok.webp", { type: "image/webp" }))
@@ -440,18 +442,26 @@ describe("community/memes routes", () => {
     )
     expect(res1.status).toBe(500)
     await ctx1.flush()
-    expect(mockFindReferencedAttachmentMediaKeys).toHaveBeenCalledTimes(1)
     expect(mockR2Delete).not.toHaveBeenCalled()
-    expect(mockEnqueuePendingMediaCleanupKeys).not.toHaveBeenCalled()
+    expect(mockR2Put).toHaveBeenCalledWith(
+      expect.stringMatching(/^attachments\/sha256\/[0-9a-f]{64}$/),
+      expect.any(Uint8Array),
+      expect.objectContaining({ onlyIf: { etagDoesNotMatch: "*" } }),
+    )
 
-    // Case 2: D1 throws ambiguously AND ref-check D1 call also throws -> must NOT call bucket.delete, must enqueue pending cleanup
+    // Case 2: Pre-write partial R2 failure (main put succeeds, thumb put fails) -> returns 500 without deleting shared content-addressed main key
     mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
     mockCountUserMemes.mockResolvedValueOnce(0)
-    mockCreateUserMemeWithAttachment.mockRejectedValueOnce(new Error("D1_TRANSPORT_TIMEOUT"))
-    mockFindReferencedAttachmentMediaKeys.mockRejectedValueOnce(new Error("D1_STILL_DOWN"))
+    mockR2Put
+      .mockImplementationOnce(async (_k: string, value: Uint8Array, opts?: { sha256?: string }) => ({
+        size: value.byteLength,
+        checksums: opts?.sha256 ? { sha256: Buffer.from(opts.sha256, "hex") } : {},
+      }))
+      .mockRejectedValueOnce(new Error("R2_THUMB_PUT_FAILED"))
 
     const form2 = new FormData()
     form2.append("file", new File([new Uint8Array(webp)], "ok2.webp", { type: "image/webp" }))
+    form2.append("thumbnail", new File([new Uint8Array(png)], "thumb.png", { type: "image/png" }))
     const ctx2 = makeCtx()
     const res2 = await app.fetch(
       new Request("https://alook.ai/api/community/memes", {
@@ -465,35 +475,6 @@ describe("community/memes routes", () => {
     expect(res2.status).toBe(500)
     await ctx2.flush()
     expect(mockR2Delete).not.toHaveBeenCalled()
-    expect(mockEnqueuePendingMediaCleanupKeys).toHaveBeenCalledWith(
-      expect.anything(),
-      [expect.stringMatching(/^memes\/u1\//)],
-      expect.objectContaining({ lastError: "Error" }),
-    )
-
-    // Case 3: Pre-write partial R2 failure (main put succeeds, thumb put fails before D1 write) -> cleans up written main key directly
-    mockGetUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
-    mockCountUserMemes.mockResolvedValueOnce(0)
-    mockR2Put
-      .mockResolvedValueOnce({ size: webp.byteLength })
-      .mockRejectedValueOnce(new Error("R2_THUMB_PUT_FAILED"))
-
-    const form3 = new FormData()
-    form3.append("file", new File([new Uint8Array(webp)], "ok3.webp", { type: "image/webp" }))
-    form3.append("thumbnail", new File([new Uint8Array(png)], "thumb.png", { type: "image/png" }))
-    const ctx3 = makeCtx()
-    const res3 = await app.fetch(
-      new Request("https://alook.ai/api/community/memes", {
-        method: "POST",
-        headers: baseHeaders(),
-        body: form3,
-      }),
-      makeEnv(),
-      ctx3.ctx,
-    )
-    expect(res3.status).toBe(500)
-    await ctx3.flush()
-    expect(mockR2Delete).toHaveBeenCalledWith([expect.stringMatching(/^memes\/u1\//)])
   })
 
   it("rejects oversized meme multipart requests before buffering 25MiB and works via app.request without ExecutionContext", async () => {

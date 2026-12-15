@@ -17,13 +17,13 @@ import {
   communityReadState,
   communityServer,
   communityServerMember,
+  communityUserMeme,
 } from "../community-schema"
 import {
   communityBotBinding,
   communityDiagnosticReport,
   communityMachineCredential,
 } from "../community-machine-schema"
-import { communityUserMeme } from "../meme-schema"
 import { communityPage } from "../page-schema"
 import type { Database } from ".."
 

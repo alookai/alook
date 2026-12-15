@@ -235,7 +235,7 @@ describe("alook-api memes & stickers workerd runtime", () => {
       `/api/community/channels/memes/attachments/${collected.meme.attachmentId}/thumbnail`,
     )
 
-    // Verify copied R2 keys are owned by collector (zero coupling to sender's keys)
+    // Verify collector owns an independent community_attachment row pointing at content-addressed R2 keys
     const copiedAttRow = await runtimeEnv.DB.prepare(
       "SELECT uploader_id, r2_key, thumbnail_r2_key, display_mode FROM community_attachment WHERE id = ?",
     )
@@ -248,10 +248,8 @@ describe("alook-api memes & stickers workerd runtime", () => {
       }>()
     expect(copiedAttRow?.uploader_id).toBe(collector.user.id)
     expect(copiedAttRow?.display_mode).toBe("sticker")
-    expect(copiedAttRow?.r2_key).toMatch(new RegExp(`^memes/${collector.user.id}/`))
-    expect(copiedAttRow?.thumbnail_r2_key).toMatch(
-      new RegExp(`^meme-thumbnails/${collector.user.id}/`),
-    )
+    expect(copiedAttRow?.r2_key).toMatch(/^attachments\/sha256\/[0-9a-f]{64}$/)
+    expect(copiedAttRow?.thumbnail_r2_key).toMatch(/^attachment-thumbnails\/sha256\/[0-9a-f]{64}$/)
     if (copiedAttRow?.r2_key) r2KeysToClean.push(copiedAttRow.r2_key)
     if (copiedAttRow?.thumbnail_r2_key) r2KeysToClean.push(copiedAttRow.thumbnail_r2_key)
 
@@ -423,11 +421,12 @@ describe("alook-api memes & stickers workerd runtime", () => {
     expect(delMemeWhileSent.status).toBe(200)
     expect(await runtimeEnv.COMMUNITY_MEDIA.head(copiedAttRow!.r2_key)).not.toBeNull()
 
-    // 9. Direct multipart upload of GIF89a + unreferenced DELETE cleans up DB + R2 main & thumbnail
+    // 9. Direct multipart upload of GIF89a + unreferenced DELETE cleans up DB + R2 main & distinct thumbnail
     const gifBytes = makeGif89a(128, 128, 9)
+    const distinctThumbPng = makePng(48, 48)
     const gifForm = new FormData()
     gifForm.append("file", new File([new Uint8Array(gifBytes)], "loop.gif", { type: "image/gif" }))
-    gifForm.append("thumbnail", new File([new Uint8Array(staticPng)], "frame0.png", { type: "image/png" }))
+    gifForm.append("thumbnail", new File([new Uint8Array(distinctThumbPng)], "frame0.png", { type: "image/png" }))
     gifForm.append("tag", "gif-loop")
     const uploadMemeRes = await worker.fetch(
       new Request("https://alook.ai/api/community/memes", {
@@ -499,7 +498,7 @@ describe("alook-api memes & stickers workerd runtime", () => {
     const doomedUser = await createAuthedHuman("DoomedMemeOwner")
     const doomedForm = new FormData()
     doomedForm.append("file", new File([new Uint8Array(makeAnimatedWebp(100, 100, 42))], "doomed.webp", { type: "image/webp" }))
-    doomedForm.append("thumbnail", new File([new Uint8Array(staticPng)], "doomed.png", { type: "image/png" }))
+    doomedForm.append("thumbnail", new File([new Uint8Array(makePng(40, 40))], "doomed.png", { type: "image/png" }))
     const doomedUpload = await worker.fetch(
       new Request("https://alook.ai/api/community/memes", {
         method: "POST",
