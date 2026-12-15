@@ -10,6 +10,13 @@ import { generateAdapter } from './adapter.mjs'
 import { seedLoadtest } from './loadtest/seed.mjs'
 import { runLoadtest } from './loadtest/runner.mjs'
 import { parseLoadtestFlags, SEED_FLAG_SPEC, LOAD_FLAG_SPEC } from './loadtest/cli-args.mjs'
+import { seedRouteBench, teardownRouteBench } from './route-bench/seeder.mjs'
+import { runRouteBench } from './route-bench/runner.mjs'
+import {
+  parseRouteBenchRunArgs,
+  parseRouteBenchSeedArgs,
+  parseRouteBenchTeardownArgs,
+} from './route-bench/cli-args.mjs'
 
 async function main(args) {
   const [command, path, third] = args
@@ -100,8 +107,34 @@ async function main(args) {
       browserConnected: report.browser.connectedProbes,
       browserVisibleP95Ms: report.browser.visibleMs.p95,
     }))
+  } else if (command === 'seed-route-bench') {
+    const options = parseRouteBenchSeedArgs(args.slice(1))
+    const summary = await seedRouteBench(options)
+    console.log(JSON.stringify(summary))
+  } else if (command === 'teardown-route-bench') {
+    const options = parseRouteBenchTeardownArgs(args.slice(1))
+    const summary = await teardownRouteBench(options)
+    console.log(JSON.stringify(summary))
+  } else if (command === 'route-bench') {
+    const options = parseRouteBenchRunArgs(args.slice(1))
+    const { report, outDir } = await runRouteBench(options)
+    console.log(JSON.stringify({
+      runId: report.runId,
+      scale: report.config.scale,
+      baseUrl: report.config.baseUrl,
+      outDir,
+      attempted: report.totals.attempted,
+      succeeded: report.totals.succeeded,
+      failed: report.totals.failed,
+      pageErrors: report.totals.pageErrors,
+      peakJsHeapUsedMb: report.resources.peakJsHeapUsedMb,
+      peakDomNodes: report.resources.peakDomNodes,
+    }))
+    if (report.totals.failed > 0 || report.totals.pageErrors > 0) {
+      process.exitCode = 1
+    }
   } else {
-    console.log('Usage: node src/cli.mjs run CONFIG | calibrate CONFIG | compare BASE_ARTIFACT_DIR HEAD_ARTIFACT_DIR | setup CONFIG | accounts LOCAL_URL FIXTURE_FILE [COUNT] | adapter TARGET_ENTRY OUTPUT | report ARTIFACT_DIR [WORKER_LOG_JSONL] | seed-loadtest [OPTIONS] | load [OPTIONS]')
+    console.log('Usage: node src/cli.mjs run CONFIG | calibrate CONFIG | compare BASE_ARTIFACT_DIR HEAD_ARTIFACT_DIR | setup CONFIG | accounts LOCAL_URL FIXTURE_FILE [COUNT] | adapter TARGET_ENTRY OUTPUT | report ARTIFACT_DIR [WORKER_LOG_JSONL] | seed-loadtest [OPTIONS] | load [OPTIONS] | seed-route-bench [OPTIONS] | teardown-route-bench [OPTIONS] | route-bench [OPTIONS]')
     if (command && command !== 'help' && command !== '--help') process.exitCode = 1
   }
 }
