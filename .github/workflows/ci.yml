@@ -1402,12 +1402,11 @@ jobs:
           key: next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'src/web/blog/scripts/prepare-images.mjs') }}-${{ github.sha }}
           restore-keys: |
             next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'src/web/blog/scripts/prepare-images.mjs') }}-
-            next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-
       - name: Restore pristine migrated D1 state cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ci/d1-migrated-state
-          key: d1-migrated-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/web/migrations/**', 'src/web/wrangler.toml') }}
+          key: d1-migrated-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/web/migrations/**', 'src/web/wrangler.toml', 'package.json', 'pnpm-lock.yaml') }}
       - name: Build selected OpenNext workers and pre-seed E2E auth
         env:
           ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}

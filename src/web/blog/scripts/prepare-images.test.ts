@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -72,6 +72,43 @@ describe("Blog image preparation", () => {
       const updatedSource = await prepareBlogImages(root);
       expect(updatedSource["/blog/example/hero.png"].srcSet).not.toBe(first["/blog/example/hero.png"].srcSet);
       expect(toFileSpy).toHaveBeenCalledTimes(2);
+    } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
+  });
+
+  it("writes webp variants atomically, regenerates deleted files, and prunes orphaned generated artifacts", async () => {
+    const root = await mkdtemp(join(tmpdir(), "blog-images-prune-"));
+    try {
+      await mkdir(join(root, "src/content"), { recursive: true });
+      await mkdir(join(root, "public/blog/example"), { recursive: true });
+      const heroPath = join(root, "public/blog/example/hero.png");
+      await sharp({ create: { width: 1200, height: 800, channels: 3, background: "white" } }).png().toFile(heroPath);
+      await writeFile(join(root, "src/content/example.mdx"), '![Example](/blog/example/hero.png)');
+
+      const generatedDir = join(root, "public/blog/_generated");
+      const first = await prepareBlogImages(root);
+      const variantRelPaths = first["/blog/example/hero.png"].srcSet!
+        .split(", ")
+        .map((entry) => entry.split(" ")[0])
+        .filter((url) => url.startsWith("/blog/_generated/"));
+      expect(variantRelPaths).toHaveLength(2);
+      for (const rel of variantRelPaths) {
+        const meta = await sharp(await readFile(join(root, "public", rel))).metadata();
+        expect(meta.format).toBe("webp");
+      }
+
+      // Deleting one generated file forces regenerating only that file via atomic .tmp -> rename
+      await rm(join(root, "public", variantRelPaths[0]!));
+      const toFileSpy = vi.spyOn(sharp.prototype, "toFile");
+      await prepareBlogImages(root);
+      expect(toFileSpy).toHaveBeenCalledTimes(1);
+      expect(String(toFileSpy.mock.calls[0]?.[0])).toMatch(/\.tmp$/);
+
+      // Orphan .webp and leftover .tmp files are pruned cleanly
+      await writeFile(join(generatedDir, "stale-orphan-480.webp"), "stale");
+      await writeFile(join(generatedDir, "aborted-write.webp.99999.tmp"), "partial");
+      await prepareBlogImages(root);
+      const remaining = (await readdir(generatedDir)).sort();
+      expect(remaining).toEqual(variantRelPaths.map((url) => url.split("/").pop()!).sort());
     } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
   });
 

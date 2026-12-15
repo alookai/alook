@@ -31,6 +31,8 @@ export function checkWebNmCache(root = process.cwd()) {
   const webReq = createRequire(resolve(root, "src/web/package.json"))
   const esbuild = webReq("esbuild")
   if (!esbuild?.version) throw new Error("esbuild module is incomplete")
+  const sharp = webReq("sharp")
+  if (typeof sharp !== "function") throw new Error("sharp module is incomplete")
   const queueWorkerReq = createRequire(resolve(root, "src/queue-worker/package.json"))
   queueWorkerReq.resolve("@alook/shared")
   const uiPerfReq = createRequire(resolve(root, "src/ui-perf-check/package.json"))

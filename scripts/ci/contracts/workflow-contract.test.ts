@@ -1228,7 +1228,7 @@ describe("Turbo CI execution", () => {
     expect(buildJob).toContain("src/web/blog/.next/cache")
     expect(buildJob).toContain("src/web/blog/public/blog/_generated")
     expect(buildJob).toContain("path: .ci/d1-migrated-state")
-    expect(buildJob).toContain("key: d1-migrated-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/web/migrations/**', 'src/web/wrangler.toml') }}")
+    expect(buildJob).toContain("key: d1-migrated-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/web/migrations/**', 'src/web/wrangler.toml', 'package.json', 'pnpm-lock.yaml') }}")
     expect(buildJob).not.toContain("path: src/web/.wrangler/state")
     expect(buildJob).toContain(
       "key: next-e2e-web-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}",
@@ -1236,6 +1236,7 @@ describe("Turbo CI execution", () => {
     expect(buildJob).toContain(
       "key: next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'src/web/blog/scripts/prepare-images.mjs') }}-${{ github.sha }}",
     )
+    expect(buildJob).not.toContain("next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-\n")
     expect(ciWorkflow).not.toContain('node-version: "22.23.4"')
     expect(ciJob("desktop-apple")).toContain("pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts")
     expect(ciJob("desktop-apple")).not.toContain("cache: pnpm")
