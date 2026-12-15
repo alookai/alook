@@ -260,4 +260,69 @@ describe("per-channel default_notification_level (SQL + JS parity on migrated SQ
       sqlite.close();
     }
   });
+
+  it("scopes private channel default_notification_level revision advance strictly to accessible human members and creator", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator, isBot, deletedAt) VALUES
+          ('u_creator', 'Creator', 'creator@priv.test', '0001', 0, NULL),
+          ('u_priv_member', 'PrivMember', 'pm@priv.test', '0002', 0, NULL),
+          ('u_priv_override', 'PrivOverride', 'po@priv.test', '0003', 0, NULL),
+          ('u_non_member', 'NonMember', 'nm@priv.test', '0004', 0, NULL),
+          ('u_notify_only', 'NotifyOnly', 'no@priv.test', '0005', 0, NULL),
+          ('bot_priv', 'PrivBot', 'bot@priv.test', '0006', 1, NULL);
+
+        INSERT INTO community_server (id, name, discriminator, owner_id, default_notification_level, created_at) VALUES
+          ('srv_priv', 'PrivateStudio', '0001', 'u_creator', 'all', '2026-09-01T00:00:00Z');
+
+        INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
+          ('smp_1', 'srv_priv', 'u_creator', 'owner', '2026-09-01T00:00:00Z'),
+          ('smp_2', 'srv_priv', 'u_priv_member', 'member', '2026-09-01T00:00:00Z'),
+          ('smp_3', 'srv_priv', 'u_priv_override', 'member', '2026-09-01T00:00:00Z'),
+          ('smp_4', 'srv_priv', 'u_non_member', 'member', '2026-09-01T00:00:00Z'),
+          ('smp_5', 'srv_priv', 'u_notify_only', 'member', '2026-09-01T00:00:00Z'),
+          ('smp_6', 'srv_priv', 'bot_priv', 'member', '2026-09-01T00:00:00Z');
+
+        INSERT INTO community_category (id, server_id, name, position, private) VALUES
+          ('cat_priv', 'srv_priv', 'Secret', 0, 1);
+
+        INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, default_notification_level, created_at) VALUES
+          ('ch_priv', 'srv_priv', 'cat_priv', 'ops', 'text', 'u_creator', 'mentions', '2026-09-01T00:00:00Z');
+
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES
+          ('cmp_1', 'ch_priv', 'u_priv_member', 'access', 'added', '2026-09-01T00:00:00Z'),
+          ('cmp_2', 'ch_priv', 'u_priv_override', 'access', 'added', '2026-09-01T00:00:00Z'),
+          ('cmp_3', 'ch_priv', 'u_notify_only', 'notify', 'added', '2026-09-01T00:00:00Z'),
+          ('cmp_4', 'ch_priv', 'bot_priv', 'access', 'added', '2026-09-01T00:00:00Z');
+
+        INSERT INTO community_notification_setting (id, user_id, server_id, channel_id, level) VALUES
+          ('nsp_1', 'u_priv_override', NULL, 'ch_priv', 'all');
+      `);
+
+      // 1. Auto-detected privacy (no opts) advances ONLY u_priv_member and u_creator (creator-only access)
+      const autoRevs = await advanceReadStateRevisionsForChannelDefaultNotificationChange(
+        db,
+        "srv_priv",
+        "ch_priv",
+      );
+      expect(autoRevs.map((r) => r.userId).sort()).toEqual(["u_creator", "u_priv_member"]);
+
+      // 2. When creator ALSO has an access row, explicit opts advance creator exactly once (no double bump)
+      sqlite.exec(`
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES
+          ('cmp_creator', 'ch_priv', 'u_creator', 'access', 'added', '2026-09-01T00:00:00Z');
+      `);
+      const explicitRevs = await advanceReadStateRevisionsForChannelDefaultNotificationChange(
+        db,
+        "srv_priv",
+        "ch_priv",
+        { isPrivate: true, creatorId: "u_creator" },
+      );
+      expect(explicitRevs.map((r) => r.userId).sort()).toEqual(["u_creator", "u_priv_member"]);
+      expect(explicitRevs).toHaveLength(2);
+    } finally {
+      sqlite.close();
+    }
+  });
 });

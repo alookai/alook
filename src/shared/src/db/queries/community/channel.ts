@@ -5,7 +5,7 @@ import {
   buildDeleteChannelPinsForChannelStatement,
   buildDeleteChannelPinsForUsersInChannelsStatement,
 } from "./thread-pin";
-import { sortServerRailRows } from "../../../community/server-rail"; import { isChannelDefaultNotificationLevel } from "../../../community/notification-level";
+import { sortServerRailRows } from "../../../community/server-rail";
 import { aliasedTable, eq, and, asc, desc, exists, isNotNull, isNull, inArray, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
@@ -37,7 +37,6 @@ import {
   type ChannelPermission,
   type ChannelPermissionOverrideRelation,
 } from "../../../lib/community-capabilities"
-import { formatHandle } from "../../../lib/discriminator";
 import { user } from "../../schema";
 import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
@@ -763,39 +762,7 @@ export async function listServerChannels(db: Database, serverId: string) {
   return rows;
 }
 
-export async function listServerChannelDirectoryForAdmin(db: Database, serverId: string, userId: string) {
-  const rows = await db
-    .select({
-      id: communityChannel.id,
-      name: communityChannel.name,
-      type: communityChannel.type,
-      category: { id: communityCategory.id, name: communityCategory.name, private: communityCategory.private },
-      creator: { name: user.name, discriminator: user.discriminator },
-      createdAt: communityChannel.createdAt, defaultNotificationLevel: communityChannel.defaultNotificationLevel,
-    })
-    .from(communityChannel)
-    .innerJoin(communityServerMember, and(
-      eq(communityServerMember.serverId, communityChannel.serverId),
-      eq(communityServerMember.userId, userId),
-      inArray(communityServerMember.role, [ROLES.OWNER, ROLES.ADMIN]),
-    ))
-    .leftJoin(communityCategory, and(
-      eq(communityCategory.id, communityChannel.categoryId),
-      eq(communityCategory.serverId, serverId),
-    ))
-    .leftJoin(user, and(eq(user.id, communityChannel.creatorId), isNull(user.deletedAt)))
-    .where(and(
-      eq(communityChannel.serverId, serverId),
-      isNull(communityChannel.parentChannelId),
-      inArray(communityChannel.type, ["text", "forum"]),
-    ))
-    .orderBy(asc(communityCategory.position), asc(communityCategory.id), asc(communityChannel.position), asc(communityChannel.id));
-  return rows.map(({ creator, category, ...row }) => ({
-    ...row, defaultNotificationLevel: isChannelDefaultNotificationLevel(row.defaultNotificationLevel) ? row.defaultNotificationLevel : null,
-    category: category ? { ...category, private: !!category.private } : null,
-    creator: creator ? { name: creator.name, handle: formatHandle(creator.name, creator.discriminator) } : null,
-  }));
-}
+export { listServerChannelDirectoryForAdmin } from "./channel-admin-directory";
 
 /**
  * `resolveTargetForMember`'s channel-name resolver: matches by NAME only,

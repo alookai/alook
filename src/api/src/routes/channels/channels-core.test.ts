@@ -918,7 +918,11 @@ describe("community/channels core & presence routes", () => {
 
   it("PATCH /api/community/channels/:id validates, persists, advances read-state revisions, and broadcasts defaultNotificationLevel", async () => {
     const wsFetch = vi.fn(async () => Response.json({ ok: true, sent: 1 }))
-    const topLevelCtx = (role: "admin" | "member" = "admin", defaultNotificationLevel: string | null = null) => ({
+    const topLevelCtx = (
+      role: "admin" | "member" = "admin",
+      defaultNotificationLevel: string | null = null,
+      opts?: { isPrivate?: boolean; creatorId?: string | null; isCreator?: boolean; isChannelMember?: boolean },
+    ) => ({
       channel: {
         id: "ch_text",
         serverId: "srv_1",
@@ -929,12 +933,13 @@ describe("community/channels core & presence routes", () => {
         postingPolicy: "everyone",
         botDefaultPermission: "write",
         defaultNotificationLevel,
+        creatorId: opts?.creatorId ?? null,
       },
       anchor: { id: "ch_text", serverId: "srv_1", name: "general", type: "text", parentChannelId: null, archived: 0 },
       role,
-      isCreator: false,
-      isPrivate: false,
-      isChannelMember: false,
+      isCreator: opts?.isCreator ?? false,
+      isPrivate: opts?.isPrivate ?? false,
+      isChannelMember: opts?.isChannelMember ?? false,
       permission: "write",
     })
 
@@ -963,8 +968,39 @@ describe("community/channels core & presence routes", () => {
     expect(mockUpdateChannel).toHaveBeenCalledWith(expect.anything(), "ch_text", {
       defaultNotificationLevel: "mentions",
     })
-    expect(mockAdvanceChannelDefaultNotif).toHaveBeenCalledWith(expect.anything(), "srv_1", "ch_text")
+    expect(mockAdvanceChannelDefaultNotif).toHaveBeenCalledWith(expect.anything(), "srv_1", "ch_text", {
+      isPrivate: false,
+      creatorId: null,
+    })
     expect(wsFetch).toHaveBeenCalled()
+
+    // 1b. Private channel passes isPrivate + creatorId so read-state advance stays scoped to private audience
+    mockAdvanceChannelDefaultNotif.mockClear()
+    mockResolveChannelAccessContext.mockResolvedValueOnce(
+      topLevelCtx("admin", null, { isPrivate: true, creatorId: "creator_1", isChannelMember: true }),
+    )
+    mockUpdateChannel.mockResolvedValueOnce({
+      id: "ch_text",
+      serverId: "srv_1",
+      name: "general",
+      type: "text",
+      defaultNotificationLevel: "nothing",
+    })
+    mockAdvanceChannelDefaultNotif.mockResolvedValueOnce([{ userId: "creator_1", revision: 10 }])
+    const privRes = await app.request(
+      "https://alook.ai/api/community/channels/ch_text",
+      {
+        method: "PATCH",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ defaultNotificationLevel: "nothing" }),
+      },
+      makeEnv(wsFetch),
+    )
+    expect(privRes.status).toBe(200)
+    expect(mockAdvanceChannelDefaultNotif).toHaveBeenCalledWith(expect.anything(), "srv_1", "ch_text", {
+      isPrivate: true,
+      creatorId: "creator_1",
+    })
 
     // 2. Admin clears back to null (inherit server default) -> 200
     mockResolveChannelAccessContext.mockResolvedValueOnce(topLevelCtx("admin", "mentions"))

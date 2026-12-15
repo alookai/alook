@@ -18,6 +18,7 @@ export type AdminChannel = {
   creator: { name: string; handle: string } | null
   createdAt: string
   defaultNotificationLevel?: ChannelDefaultNotificationLevel | null
+  hasChannelAccess?: boolean
 }
 
 export function patchCachedAdminChannel(

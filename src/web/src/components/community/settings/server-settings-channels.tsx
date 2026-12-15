@@ -5,6 +5,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { Bell, Hash, Lock } from "@/components/icons/lucide"
 import type { ChannelDefaultNotificationLevel, ServerDefaultNotificationLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -134,14 +135,17 @@ export function ServerSettingsChannelsView({
                   const stateClass = level === "nothing"
                     ? "bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive"
                     : level ? "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary" : "text-muted-foreground/55 hover:text-foreground"
-                  const tooltip = level === null
-                    ? `Default: Server default (${serverDefaultDisplay})`
-                    : `Channel default: ${notifOptions.find((o) => o.value === level)?.label ?? level}`
+                  const noAccess = channel.hasChannelAccess === false
+                  const tooltip = noAccess
+                    ? "Join this private channel to change its default notifications"
+                    : level === null
+                      ? `Default: Server default (${serverDefaultDisplay})`
+                      : `Channel default: ${notifOptions.find((o) => o.value === level)?.label ?? level}`
                   const trigger = (
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      disabled={isPending || !onSetChannelDefaultNotificationLevel}
+                      disabled={isPending || !onSetChannelDefaultNotificationLevel || noAccess}
                       data-testid={tid.settingsChannelNotifSelect(channel.id)}
                       data-notif-level={level ?? "inherit"}
                       aria-label={`Default notifications for ${channel.name}`}
@@ -168,35 +172,51 @@ export function ServerSettingsChannelsView({
                             </div>
                           </div>
                         </div>
-                        <DropdownMenu>
-                          {hoverCapable ? (
-                            <Tooltip>
-                              <DropdownMenuTrigger render={<TooltipTrigger render={trigger} />}><NotifBellGlyph state={bellState} /></DropdownMenuTrigger>
-                              <TooltipContent>{tooltip}</TooltipContent>
-                            </Tooltip>
-                          ) : (
-                            <DropdownMenuTrigger render={trigger}><NotifBellGlyph state={bellState} /></DropdownMenuTrigger>
-                          )}
-                          <DropdownMenuContent align="end" className="w-64">
-                            <DropdownMenuRadioGroup
-                              value={level ?? CHANNEL_DEFAULT_NOTIFICATION_INHERIT}
-                              onValueChange={(v) => {
-                                if (!v || !onSetChannelDefaultNotificationLevel) return
-                                const next = fromChannelDefaultNotificationSelectValue(v)
-                                if (next !== level) onSetChannelDefaultNotificationLevel(channel.id, next)
-                              }}
-                            >
-                              {notifOptions.map((o) => (
-                                <DropdownMenuRadioItem key={o.value} value={o.value} closeOnClick data-testid={tid.settingsChannelNotifOption(channel.id, o.value)}>
-                                  <span className="flex min-w-0 flex-1 flex-col">
-                                    <span className="text-sm">{o.value === CHANNEL_DEFAULT_NOTIFICATION_INHERIT ? "Server default" : o.label}</span>
-                                    <span className="text-xs text-muted-foreground">{o.desc}</span>
-                                  </span>
-                                </DropdownMenuRadioItem>
-                              ))}
-                            </DropdownMenuRadioGroup>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                        {noAccess ? (
+                          <IconButton
+                            variant="ghost"
+                            size="icon-sm"
+                            disabled
+                            tooltipWhenDisabled
+                            tooltip={tooltip}
+                            data-testid={tid.settingsChannelNotifSelect(channel.id)}
+                            data-notif-level={level ?? "inherit"}
+                            aria-label={`Default notifications for ${channel.name}`}
+                            className={cn("size-10 shrink-0 sm:size-7", stateClass)}
+                          >
+                            <NotifBellGlyph state={bellState} />
+                          </IconButton>
+                        ) : (
+                          <DropdownMenu>
+                            {hoverCapable ? (
+                              <Tooltip>
+                                <DropdownMenuTrigger render={<TooltipTrigger render={trigger} />}><NotifBellGlyph state={bellState} /></DropdownMenuTrigger>
+                                <TooltipContent>{tooltip}</TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              <DropdownMenuTrigger render={trigger}><NotifBellGlyph state={bellState} /></DropdownMenuTrigger>
+                            )}
+                            <DropdownMenuContent align="end" className="w-64">
+                              <DropdownMenuRadioGroup
+                                value={level ?? CHANNEL_DEFAULT_NOTIFICATION_INHERIT}
+                                onValueChange={(v) => {
+                                  if (!v || !onSetChannelDefaultNotificationLevel) return
+                                  const next = fromChannelDefaultNotificationSelectValue(v)
+                                  if (next !== level) onSetChannelDefaultNotificationLevel(channel.id, next)
+                                }}
+                              >
+                                {notifOptions.map((o) => (
+                                  <DropdownMenuRadioItem key={o.value} value={o.value} closeOnClick data-testid={tid.settingsChannelNotifOption(channel.id, o.value)}>
+                                    <span className="flex min-w-0 flex-1 flex-col">
+                                      <span className="text-sm">{o.value === CHANNEL_DEFAULT_NOTIFICATION_INHERIT ? "Server default" : o.label}</span>
+                                      <span className="text-xs text-muted-foreground">{o.desc}</span>
+                                    </span>
+                                  </DropdownMenuRadioItem>
+                                ))}
+                              </DropdownMenuRadioGroup>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
                       </div>
                     </li>
                   )

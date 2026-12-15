@@ -179,18 +179,28 @@ describe("read-only channel metadata", () => {
     })
   })
 
-  it("renders AdminChannel defaultNotificationLevel directly for both public and unjoined private channels", () => {
+  it("renders AdminChannel defaultNotificationLevel and disables the bell for unjoined private channels without invoking onSetChannelDefaultNotificationLevel", async () => {
+    const onSet = vi.fn()
+    const user = setupUser()
     render(
       createElement(ServerSettingsChannelsView, {
         channels: [
-          { id: "ch-public", name: "announcements", type: "text", category: { id: "cat-public", name: "Workspace", private: false }, creator: null, createdAt: "2026-10-01T00:00:00.000Z", defaultNotificationLevel: "all" },
-          { id: "ch-unjoined-private", name: "secret-ops", type: "text", category: { id: "cat-private", name: "Private Core", private: true }, creator: null, createdAt: "2026-10-01T00:00:00.000Z", defaultNotificationLevel: "nothing" },
+          { id: "ch-public", name: "announcements", type: "text", category: { id: "cat-public", name: "Workspace", private: false }, creator: null, createdAt: "2026-10-01T00:00:00.000Z", defaultNotificationLevel: "all", hasChannelAccess: true },
+          { id: "ch-unjoined-private", name: "secret-ops", type: "text", category: { id: "cat-private", name: "Private Core", private: true }, creator: null, createdAt: "2026-10-01T00:00:00.000Z", defaultNotificationLevel: "nothing", hasChannelAccess: false },
         ],
         serverDefaultNotificationLevel: "mentions",
-        onSetChannelDefaultNotificationLevel: vi.fn(),
+        onSetChannelDefaultNotificationLevel: onSet,
       }),
     )
-    expect(screen.getByTestId(tid.settingsChannelNotifSelect("ch-public"))).toHaveAttribute("data-notif-level", "all")
-    expect(screen.getByTestId(tid.settingsChannelNotifSelect("ch-unjoined-private"))).toHaveAttribute("data-notif-level", "nothing")
+    const publicBell = screen.getByTestId(tid.settingsChannelNotifSelect("ch-public"))
+    expect(publicBell).toHaveAttribute("data-notif-level", "all")
+    expect(publicBell).not.toBeDisabled()
+
+    const unjoinedBell = screen.getByTestId(tid.settingsChannelNotifSelect("ch-unjoined-private"))
+    expect(unjoinedBell).toHaveAttribute("data-notif-level", "nothing")
+    expect(unjoinedBell).toBeDisabled()
+    await user.click(unjoinedBell)
+    expect(screen.queryByTestId(tid.settingsChannelNotifOption("ch-unjoined-private", "all"))).not.toBeInTheDocument()
+    expect(onSet).not.toHaveBeenCalled()
   })
 })

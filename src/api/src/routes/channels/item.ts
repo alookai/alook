@@ -332,6 +332,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
           db,
           channel.serverId,
           channelId,
+          { isPrivate: access.value.isPrivate, creatorId: channel.creatorId ?? null },
         )
       if (revisions.length > 0) {
         await broadcastDeliveriesSafe(
