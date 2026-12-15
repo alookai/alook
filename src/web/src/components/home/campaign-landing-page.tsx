@@ -23,11 +23,11 @@ export function CampaignLandingPage({ variant }: { variant: CampaignLandingVaria
               <HandAccent className={styles.landingHeroAccent}>
                 {content.hero.headlineAccent}
               </HandAccent>
-            </span>
+            </span>{" "}
             <br />
             <span className={styles.landingHeroLead}>
               {content.hero.headlineMiddle}
-            </span>
+            </span>{" "}
             <br />
             <span className={styles.landingHeroTail}>
               {content.hero.headlineTail}

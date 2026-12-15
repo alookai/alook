@@ -95,14 +95,14 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
           </TabsList>
           <div id="use-case-panel" role="tabpanel" aria-labelledby={`use-case-tab-${story.slug}`} className={styles.panel}>
             <div className={styles.art} aria-hidden="true">
-              {STORIES.map(({ slug, image }) => {
+              {STORIES.map(({ slug, image, title }) => {
                 const isSelected = slug === story.slug
                 const shouldRenderImage = isNearViewport && (isSelected || visited.includes(slug))
                 return (
                   <div key={slug} hidden={!isSelected} className={styles.artScene}>
                     {shouldRenderImage && (
                       <CollagePiece className={styles.sticker}>
-                        <img src={image} alt="" width={1200} height={675} loading="lazy" decoding="async" draggable={false} className={cn(landing.collageItem, styles.image)} />
+                        <img src={image} alt={title} width={1200} height={675} loading="lazy" decoding="async" draggable={false} className={cn(landing.collageItem, styles.image)} />
                       </CollagePiece>
                     )}
                   </div>

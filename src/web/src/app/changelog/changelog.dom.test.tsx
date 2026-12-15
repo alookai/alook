@@ -1,0 +1,48 @@
+import { describe, expect, it, vi } from "vitest";
+import { render, screen } from "@/test/react-dom-harness";
+import { CHANGELOG_ENTRIES } from "@/lib/changelog";
+import ChangelogPage, { metadata } from "./page";
+
+vi.mock("./changelog.module.css", () => ({
+  default: new Proxy({}, { get: (_target, key) => String(key) }),
+}));
+
+describe("ChangelogPage", () => {
+  it("exports canonical metadata with Alook siteName", () => {
+    expect(metadata.title).toEqual({ absolute: "Changelog — Alook" });
+    expect(metadata.alternates?.canonical).toBe("https://alook.ai/changelog");
+    expect(metadata.openGraph).toMatchObject({
+      siteName: "Alook",
+      url: "https://alook.ai/changelog",
+      type: "website",
+    });
+  });
+
+  it("renders real release entries with concise hero copy and GitHub release links", () => {
+    const { container } = render(<ChangelogPage />);
+    const heading = screen.getByRole("heading", { level: 1 });
+    expect(heading).toHaveTextContent("Product changelog");
+    expect(heading.textContent?.trim()).not.toMatch(/\.$/);
+    expect(heading.querySelector('[data-slot="hand-accent"]')?.textContent).toBe("changelog");
+
+    const sublineWords = (container.querySelector("header p:nth-of-type(2)")?.textContent ?? "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    expect(sublineWords.length).toBeLessThanOrEqual(20);
+    expect(container.querySelector(".uppercase")).toBeNull();
+
+    for (const entry of CHANGELOG_ENTRIES) {
+      expect(screen.getByText(entry.version)).toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 2, name: entry.summary })).toBeInTheDocument();
+      const link = container.querySelector(`a[href="${entry.releaseUrl}"]`);
+      expect(link).not.toBeNull();
+    }
+
+    expect(screen.getByRole("link", { name: /All releases on GitHub/i })).toHaveAttribute(
+      "href",
+      "https://github.com/alookai/alook/releases",
+    );
+    expect(screen.getByRole("link", { name: /Download latest/i })).toHaveAttribute("href", "/download");
+  });
+});

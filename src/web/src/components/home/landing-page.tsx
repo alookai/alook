@@ -97,7 +97,7 @@ export function LandingPageShell({
       <span className={styles.landingHeroLead}>
         <HandAccent className={styles.landingHeroAccent}>{LANDING_HERO.headlineAccent}</HandAccent>{" "}
         <span className={styles.landingHeroHumans}>{LANDING_HERO.headlineLead}</span>
-      </span>
+      </span>{" "}
       <br />
       <span className={styles.landingHeroTail}>
         {LANDING_HERO.headlineConnector}{" "}

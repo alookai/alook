@@ -3,6 +3,8 @@ import {
   LANDING_META_TITLE,
 } from "@/components/home/landing-content";
 import { SessionLandingPage } from "@/components/home/session-landing-page";
+import { ALOOK_WEBSITE } from "@/lib/seo/entities";
+import { serializeJsonLd } from "@/lib/seo/json-ld";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
 
 export const metadata = buildPublicPageMetadata({
@@ -11,6 +13,16 @@ export const metadata = buildPublicPageMetadata({
   path: "/",
 });
 
+const WEBSITE_SCHEMA_JSON = serializeJsonLd(ALOOK_WEBSITE);
+
 export default function Page() {
-  return <SessionLandingPage />;
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: WEBSITE_SCHEMA_JSON }}
+      />
+      <SessionLandingPage />
+    </>
+  );
 }

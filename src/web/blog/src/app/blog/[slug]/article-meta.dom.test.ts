@@ -24,6 +24,7 @@ describe("article metadata", () => {
 
     expect(metadata.title).toBe("Search article title");
     expect(metadata.openGraph).toMatchObject({
+      siteName: "Alook",
       type: "article",
       publishedTime: "2026-08-20",
       modifiedTime: "2026-09-01",
