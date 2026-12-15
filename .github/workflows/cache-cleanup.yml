@@ -1,0 +1,75 @@
+name: Cache Cleanup
+
+on:
+  pull_request:
+    types: [closed]
+  push:
+    branches: [main]
+
+permissions:
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Clean stale Actions caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete closed PR caches
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          target_ref="refs/pull/${PR_NUMBER}/merge"
+          rows="$(gh api --paginate "repos/${REPO}/actions/caches?ref=${target_ref}&per_page=100" --jq '.actions_caches[] | "\(.id)\t\(.size_in_bytes)"' 2>/dev/null || true)"
+          deleted=0
+          bytes=0
+          while IFS=$'\t' read -r cache_id cache_bytes; do
+            [[ -z "$cache_id" ]] && continue
+            if gh api -X DELETE "repos/${REPO}/actions/caches/${cache_id}" >/dev/null 2>&1; then
+              deleted=$((deleted + 1))
+              bytes=$((bytes + ${cache_bytes:-0}))
+            fi
+          done <<< "$rows"
+          mib="$(awk -v b="$bytes" 'BEGIN { printf "%.1f", b / 1048576 }')"
+          echo "Deleted ${deleted} cache(s) for ${target_ref} (${mib} MiB reclaimed)"
+
+      - name: Prune superseded per-SHA caches on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          KEEP_PER_PREFIX: "2"
+        run: |
+          set -euo pipefail
+          rows="$(gh api --paginate "repos/${REPO}/actions/caches?ref=refs/heads/main&per_page=100" 2>/dev/null | jq -r -s --argjson keep "$KEEP_PER_PREFIX" '
+            [.[].actions_caches[]
+              | select(.key | test("^(next-e2e-web-|next-e2e-blog-|vitest-fs-)"))
+              | . + {
+                  group: (.key | sub("-[0-9a-f]{64}-[0-9a-f]{40}$"; "") | sub("-[0-9a-f]{40}$"; ""))
+                }
+            ]
+            | group_by(.group)
+            | map(sort_by(.created_at) | reverse | .[$keep:][])
+            | .[]
+            | "\(.id)\t\(.size_in_bytes)\t\(.key)"
+          ' || true)"
+          deleted=0
+          bytes=0
+          while IFS=$'\t' read -r cache_id cache_bytes cache_key; do
+            [[ -z "$cache_id" ]] && continue
+            if gh api -X DELETE "repos/${REPO}/actions/caches/${cache_id}" >/dev/null 2>&1; then
+              deleted=$((deleted + 1))
+              bytes=$((bytes + ${cache_bytes:-0}))
+              echo "Pruned ${cache_key}"
+            fi
+          done <<< "$rows"
+          mib="$(awk -v b="$bytes" 'BEGIN { printf "%.1f", b / 1048576 }')"
+          echo "Pruned ${deleted} superseded main cache(s) (${mib} MiB reclaimed)"

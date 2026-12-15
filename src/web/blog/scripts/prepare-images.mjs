@@ -11,7 +11,8 @@ const ENCODE_PROFILE_VERSION = "v1";
 
 function hasNonEmptyFile(filePath) {
     try {
-        return statSync(filePath).size > 0;
+        const stat = statSync(filePath);
+        return stat.isFile() && stat.size > 0;
     } catch {
         return false;
     }

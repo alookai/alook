@@ -274,7 +274,6 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
-            turbo-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @alook/web build:auth
 
@@ -337,7 +336,6 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
-            turbo-${{ runner.os }}-${{ runner.arch }}-
       - name: Install Web workspace dependencies
         if: steps.web-nm-check.outputs.ready != 'true'
         run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
@@ -578,7 +576,6 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
-            turbo-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile
       - name: Download execution plan
         if: needs.scope.result == 'success'
@@ -648,7 +645,6 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
-            turbo-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile
       - name: Download execution plan
         if: needs.scope.result == 'success'
@@ -921,7 +917,6 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
-            turbo-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --filter . --filter @alook/app... --frozen-lockfile
       - name: Download execution plan
         if: needs.scope.result == 'success'
@@ -986,7 +981,6 @@ jobs:
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
-            turbo-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile
       - name: Write UI fixture env for build artifact verification
         if: needs.scope.outputs.run_worker_build == 'true' && contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'web')
@@ -1153,6 +1147,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src/desktop/src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: runner.os == 'Linux'
         uses: taiki-e/install-action@d9585d8b553a3309cc2e7a695952297e311e4c10 # cargo-machete
       - if: runner.os == 'Linux'
@@ -1206,6 +1201,7 @@ jobs:
         with:
           workspaces: src/desktop/src-tauri
           key: macos-ios-pr
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install desktop dependencies
         working-directory: src/desktop
         run: pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts
@@ -1296,6 +1292,7 @@ jobs:
         with:
           workspaces: src/desktop/src-tauri
           key: android-pr-aarch64
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install desktop dependencies
         working-directory: src/desktop
         run: pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts
@@ -1384,8 +1381,9 @@ jobs:
           printf 'artifact_attempt=%s\n' "${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - run: node scripts/ci/runners/write-ui-fixture-env.mjs
       - name: Restore Web Next.js build cache
+        id: next-e2e-web-cache
         if: contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'web')
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: src/web/.next/cache
           key: next-e2e-web-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
@@ -1393,8 +1391,9 @@ jobs:
             next-e2e-web-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
             next-e2e-web-${{ runner.os }}-${{ runner.arch }}-
       - name: Restore Blog Next.js build cache
+        id: next-e2e-blog-cache
         if: contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'blog')
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             src/web/blog/.next/cache
@@ -1484,6 +1483,20 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
+      - name: Save Web Next.js build cache
+        if: github.ref == 'refs/heads/main' && contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'web') && steps.next-e2e-web-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src/web/.next/cache
+          key: next-e2e-web-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+      - name: Save Blog Next.js build cache
+        if: github.ref == 'refs/heads/main' && contains(fromJSON(needs.scope.outputs.worker_zones || '[]'), 'blog') && steps.next-e2e-blog-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            src/web/blog/.next/cache
+            src/web/blog/public/blog/_generated
+          key: next-e2e-blog-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'src/web/blog/scripts/prepare-images.mjs') }}-${{ github.sha }}
 
   e2e-ui:
     name: UI Playwright E2E (${{ matrix.shard }}/${{ matrix.total }})
