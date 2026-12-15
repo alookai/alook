@@ -145,7 +145,8 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     staleTime: 300_000, queryFn: ({ signal }) => origin.run((options) => fetchLatestDaemonVersion({ ...options, signal })),
   })
   const latestVersion = versionQuery.data?.version ?? null
-  const latestRuntimeVersionsEnabled = !isPreview && hydratedClient && hasOnlineMachineWithRuntimes(machines)
+  const latestRuntimeVersionsEnabled =
+    !isPreview && hydratedClient && hasOnlineMachineWithRuntimes(machines, { includeManual: true })
   const latestRuntimeVersionsQuery = useQuery({
     ...latestRuntimeVersionsOptions(),
     enabled: latestRuntimeVersionsEnabled,

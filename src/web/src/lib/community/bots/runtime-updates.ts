@@ -323,12 +323,29 @@ export function canTriggerOneClickRuntimeUpdate(
   )
 }
 
-export function hasOnlineMachineWithRuntimes(machines: readonly MachineWithOptionalCapabilities[]): boolean {
+export function canShowManualRuntimeUpdate(
+  runtime: CommunityMachineRuntime,
+  opts: { readonly machineOnline: boolean },
+): boolean {
+  return (
+    opts.machineOnline
+    && runtime.status !== "unhealthy"
+    && runtime.updateCapability === "manual"
+    && getManualRuntimeUpdateCommand(runtime.id, runtime.installMethod) !== null
+  )
+}
+
+export function hasOnlineMachineWithRuntimes(
+  machines: readonly MachineWithOptionalCapabilities[],
+  options?: { readonly includeManual?: boolean },
+): boolean {
   return machines.some(
     (machine) =>
       isPresenceOnline(machine.status)
-      && (machine.availableRuntimes?.some((runtime) =>
-        canTriggerOneClickRuntimeUpdate(runtime, { machineOnline: true, capabilities: machine.capabilities }),
+      && (machine.availableRuntimes?.some(
+        (runtime) =>
+          canTriggerOneClickRuntimeUpdate(runtime, { machineOnline: true, capabilities: machine.capabilities })
+          || (Boolean(options?.includeManual) && canShowManualRuntimeUpdate(runtime, { machineOnline: true })),
       ) ?? false),
   )
 }

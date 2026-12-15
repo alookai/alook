@@ -215,6 +215,47 @@ describe("runtime-updates selectors & formatters", () => {
     expect(hasOnlineMachineWithRuntimes([offline, oldDaemon])).toBe(false)
     expect(hasOnlineMachineWithRuntimes([offline, online])).toBe(true)
 
+    const manualBrewOnly = makeMachine({
+      id: "m-brew",
+      capabilities: [],
+      availableRuntimes: [
+        { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
+      ],
+    })
+    const manualPiOnly = makeMachine({
+      id: "m-pi",
+      availableRuntimes: [
+        { id: "pi", version: "2.4.0", status: "healthy", installMethod: "npm", updateCapability: "manual" },
+      ],
+    })
+    const appManagedOnly = makeMachine({
+      id: "m-app",
+      availableRuntimes: [
+        { id: "cursor", version: "0.49.0", status: "healthy", installMethod: "app_managed", updateCapability: "app_managed" },
+      ],
+    })
+    const unknownManualNoCmd = makeMachine({
+      id: "m-grok",
+      availableRuntimes: [
+        { id: "grok", version: "1.0.0", status: "healthy", installMethod: "unknown", updateCapability: "manual" },
+      ],
+    })
+    const offlineManual = makeMachine({
+      id: "m-off-manual",
+      status: "offline",
+      availableRuntimes: [
+        { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
+      ],
+    })
+    expect(hasOnlineMachineWithRuntimes([manualBrewOnly])).toBe(false)
+    expect(hasOnlineMachineWithRuntimes([manualPiOnly])).toBe(false)
+    expect(hasOnlineMachineWithRuntimes([manualBrewOnly], { includeManual: true })).toBe(true)
+    expect(hasOnlineMachineWithRuntimes([manualPiOnly], { includeManual: true })).toBe(true)
+    expect(hasOnlineMachineWithRuntimes([appManagedOnly], { includeManual: true })).toBe(false)
+    expect(hasOnlineMachineWithRuntimes([unknownManualNoCmd], { includeManual: true })).toBe(false)
+    expect(hasOnlineMachineWithRuntimes([offlineManual], { includeManual: true })).toBe(false)
+    expect(hasOnlineMachineWithRuntimes([oldDaemon], { includeManual: true })).toBe(false)
+
     const upgradable = selectUpgradableMachineRuntimes([online, offline, oldDaemon], {
       claude: "1.0.5",
       "codex-cli": "0.15.2",

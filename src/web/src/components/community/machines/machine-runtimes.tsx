@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils"
 import { runtimeLabel, visibleRuntimes } from "@/lib/community/bots/runtime-label"
 import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
 import {
+  canShowManualRuntimeUpdate,
   canTriggerOneClickRuntimeUpdate,
   formatInstallMethodLabel,
   formatRuntimeVersion,
@@ -63,7 +64,7 @@ export function HealthyRuntimePopoverChip({
     ? undefined
     : updateState
   const hasUpdate = supportsAuto && hasNewerSemver(runtime.version, latestVersion)
-  const manualCommand = runtime.updateCapability === "manual"
+  const manualCommand = canShowManualRuntimeUpdate(runtime, { machineOnline })
     ? getManualRuntimeUpdateCommand(runtime.id, runtime.installMethod)
     : null
   const hasManualUpdate = Boolean(manualCommand) && hasNewerSemver(runtime.version, latestVersion)

@@ -663,4 +663,44 @@ describe("machine daemon update UI", () => {
     expect(finalStates.get("m-work:opencode")).toBeUndefined()
     expect(finalStates.get("m-work:cursor")).toBeUndefined()
   })
+
+  it("fetches runtime latest-versions for manual-only online machines on /c/me/machines without showing Update all", async () => {
+    mocks.apiFetch.mockReset()
+    mocks.machinesLoading.current = false
+    mocks.machinesError.current = false
+    mocks.capacityPending.current = false
+    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.95", package: "@alook/daemon" })
+    mocks.machines.current = [
+      machine({
+        id: "m-brew-only",
+        displayName: "Homebrew Mac",
+        status: "online",
+        availableRuntimes: [
+          { id: "opencode", version: "1.2.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
+          { id: "pi", version: "2.3.0", status: "healthy", installMethod: "npm", updateCapability: "manual" },
+        ],
+      }),
+    ]
+    const owner = await createCommunityQueryOwner()
+    mocks.apiFetch.mockResolvedValue({
+      versions: { opencode: "1.3.1", pi: "2.4.0" },
+      fetchedAt: "2026-12-14T10:00:00.000Z",
+    })
+
+    const view = renderNative(
+      React.createElement(
+        CommunityTestProvider,
+        { client: owner.client, registry: owner.registry, retainOwner: true },
+        React.createElement(MachineList),
+      ),
+    )
+
+    await waitFor(() =>
+      expect(mocks.apiFetch).toHaveBeenCalledWith(
+        "/api/community/runtimes/latest-versions",
+        expect.any(Object),
+      ),
+    )
+    expect(view.queryByTestId(tid.machinesUpdateAllRuntimes)).toBeNull()
+  })
 })
