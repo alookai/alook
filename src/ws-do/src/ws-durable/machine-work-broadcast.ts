@@ -1,15 +1,21 @@
 import {
+  WORK_SERVER,
   WS_EVENTS,
   clampWorkTurnEmbed,
   encodeCommunityBrowserEvent,
+  formatRef,
   truncateUtf8,
   type CommunityMessageCreate,
+  type HostCommand,
   type WorkAttachmentRef,
   type WorkThreadSummary,
+  type WorkTurnBlock,
   type WorkTurnEmbed,
 } from "@alook/shared"
-import { queries } from "@alook/shared/db"
-import type { WsDurableContext } from "./internal"
+import { queries, type Database } from "@alook/shared/db"
+import { buildUnreadWakeCommandFromResolved } from "@alook/shared/wake-dispatch"
+import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
+import { broadcastWakeTyping } from "./machine-control"
 import { notifyUserDO } from "./presence-typing"
 
 export type BroadcastableWorkMessage = {
@@ -163,4 +169,145 @@ export async function broadcastUserWorkMessage(
     attachments: formattedAttachments,
     clientNonce: clientNonce ?? null,
   })
+}
+
+export async function loadAssistantWorkAttachments(
+  db: Database,
+  channelId: string,
+  messageId: string,
+  attachmentIds: readonly string[] | undefined,
+): Promise<CommunityMessageCreate["message"]["attachments"] | undefined> {
+  if (!attachmentIds || attachmentIds.length === 0) return undefined
+  const rows = await queries.communityAttachment.listMessageAttachments(db, messageId)
+  if (rows.length === 0) return undefined
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.filename,
+    url: `/api/community/channels/${channelId}/attachments/${row.id}`,
+    thumbnailUrl: row.thumbnailR2Key
+      ? `/api/community/channels/${channelId}/attachments/${row.id}/thumbnail`
+      : null,
+    contentType: row.contentType ?? "application/octet-stream",
+    sizeBytes: row.size ?? 0,
+    width: row.width ?? null,
+    height: row.height ?? null,
+  }))
+}
+
+export function extractTrailingWorkTextForMentions(
+  blocks: readonly WorkTurnBlock[] | undefined,
+  fallbackText: string,
+): string {
+  if (!blocks || blocks.length === 0) return fallbackText
+  const trailing: string[] = []
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    const block = blocks[i]!
+    if (block.kind !== "text") break
+    trailing.push(block.text)
+  }
+  return trailing.reverse().join("\n")
+}
+
+export async function notifyWorkMentions(
+  context: WsDurableContext,
+  db: Database,
+  identity: CommunityMachineIdentity,
+  localSockets: ReadonlySet<WebSocket> | null,
+  params: {
+    channelId: string
+    ownerUserId: string
+    messageId: string
+    seq: number
+    authorId: string
+    scanText: string
+  },
+): Promise<void> {
+  try {
+    const mentionedSet = new Set<string>()
+    if (
+      params.scanText.includes("@")
+      && typeof queries.communityWorkThread?.enrollAndExtractOwnerBotMentions === "function"
+    ) {
+      const enrolled = await queries.communityWorkThread.enrollAndExtractOwnerBotMentions(db, {
+        channelId: params.channelId,
+        ownerUserId: params.ownerUserId,
+        messageId: params.messageId,
+        content: params.scanText,
+      })
+      for (const id of enrolled.mentionedBotUserIds) mentionedSet.add(id)
+    }
+    const allNotifyIds =
+      typeof queries.communityWorkThread?.listWorkThreadAllNotifyBotIds === "function"
+        ? await queries.communityWorkThread.listWorkThreadAllNotifyBotIds(db, params.channelId, params.ownerUserId)
+        : []
+    const targetBotIds = new Set<string>([...mentionedSet, ...allNotifyIds])
+    if (targetBotIds.size === 0) return
+    if (typeof queries.communityBot?.findWakeCandidates !== "function") return
+    const candidates = await queries.communityBot.findWakeCandidates(db, {
+      recipients: [...targetBotIds],
+      channelId: params.channelId,
+      newSeq: params.seq,
+    })
+    const eligible = candidates.filter((c) => targetBotIds.has(c.botUserId))
+    if (eligible.length === 0) return
+
+    const channelRef = formatRef({ server: WORK_SERVER, channel: params.channelId })
+    const byMachine = new Map<string, HostCommand[]>()
+    for (const candidate of eligible) {
+      const built = await buildUnreadWakeCommandFromResolved({
+        botUserId: candidate.botUserId,
+        name: candidate.name,
+        discriminator: candidate.discriminator,
+        ownerUserId: candidate.ownerUserId ?? null,
+        machineId: candidate.machineId,
+        runtime: candidate.runtime,
+        modelName: candidate.modelName ?? null,
+        reasoningEffort: candidate.reasoningEffort ?? null,
+        runtimeConfigRevision: candidate.runtimeConfigRevision ?? 0,
+        messageId: params.messageId,
+        channelId: params.channelId,
+        channel: channelRef,
+        seq: params.seq,
+        authorId: params.authorId,
+        isMention: mentionedSet.has(candidate.botUserId),
+      })
+      const list = byMachine.get(built.machineId) ?? []
+      list.push(built.command)
+      byMachine.set(built.machineId, list)
+    }
+
+    for (const [targetMachineId, commands] of byMachine) {
+      if (targetMachineId === identity.machineId) {
+        if (!localSockets) continue
+        for (const socket of localSockets) {
+          if (socket.readyState !== WebSocket.OPEN) continue
+          for (const command of commands) {
+            try { socket.send(JSON.stringify(command)) } catch {}
+          }
+        }
+        await broadcastWakeTyping(context, commands)
+        continue
+      }
+      if (typeof queries.communityMachine?.getActiveDoNamesForMachine !== "function") continue
+      const doNames = await queries.communityMachine.getActiveDoNamesForMachine(db, targetMachineId)
+      const bodyText = JSON.stringify({ commands })
+      await Promise.allSettled(
+        doNames.map((doName) =>
+          context.env.WS_DO.get(context.env.WS_DO.idFromName("community-machine:" + doName)).fetch(
+            new Request("http://internal/forward-agent-wake-batch", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: bodyText,
+            }),
+          ),
+        ),
+      )
+    }
+  } catch (err) {
+    context.log.warn("work_thread_bot_wake_failed", {
+      channelId: params.channelId,
+      messageId: params.messageId,
+      err: String(err),
+    })
+  }
 }

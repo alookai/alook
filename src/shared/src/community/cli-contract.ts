@@ -1636,6 +1636,20 @@ export function formatSeq(seq: Seq): string {
 // not a blob's interior. `resolveLaunchFieldsOrDefault` re-parses `config`
 // downstream with its own defaulting, so deep-validating it here would only turn
 // a forward-compatible server field into a hard drop on an older daemon.
+const agentLaunchFields = {
+  agentId: z.string().min(1),
+  config: z.unknown(),
+  launchId: z.string().min(1),
+};
+const botProfileFields = {
+  botId: z.string().min(1),
+  name: z.string().optional(),
+  discriminator: z.string().optional(),
+  description: z.string().optional(),
+  ownerName: z.string().optional(),
+  ownerDiscriminator: z.string().optional(),
+};
+
 export const HostCommandSchema = z.discriminatedUnion("type", [
   RuntimeModelDiscoveryCommandSchema,
   PiiCommandSchema,
@@ -1647,44 +1661,25 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("agent:wake"),
-    agentId: z.string().min(1),
-    config: z.unknown(),
+    ...agentLaunchFields,
     sessionId: z.string().optional(),
-    launchId: z.string().min(1),
     unreadNotice: z.unknown(),
   }),
   z.object({
     type: z.literal("agent:event"),
-    agentId: z.string().min(1),
-    config: z.unknown(),
-    launchId: z.string().min(1),
+    ...agentLaunchFields,
     prompt: z.string().min(1).max(AGENT_EVENT_PROMPT_MAX_LENGTH),
     includeRecentContext: z.boolean().optional(),
   }),
-  z.object({
-    type: z.literal("agent:stop"),
-    agentId: z.string().min(1),
-  }),
+  z.object({ type: z.literal("agent:stop"), agentId: z.string().min(1) }),
   AgentInterruptRequestSchema,
-  z.object({
-    type: z.literal("agent:reset"),
-    agentId: z.string().min(1),
-    config: z.unknown(),
-    launchId: z.string().min(1),
-  }),
+  z.object({ type: z.literal("agent:reset"), ...agentLaunchFields }),
   z.object({
     type: z.literal("agent:nap"),
-    agentId: z.string().min(1),
-    config: z.unknown(),
-    launchId: z.string().min(1),
+    ...agentLaunchFields,
     handoff: z.string().refine((value) => value.trim().length > 0).optional(),
   }),
-  z.object({
-    type: z.literal("agent:model_switch"),
-    agentId: z.string().min(1),
-    config: z.unknown(),
-    launchId: z.string().min(1),
-  }),
+  z.object({ type: z.literal("agent:model_switch"), ...agentLaunchFields }),
   z.object({
     type: z.literal("agent:runtime_config_update"),
     agentId: z.string().min(1),
@@ -1692,45 +1687,16 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("machine:reset_all"),
-    resets: z.array(
-      z.object({
-        agentId: z.string().min(1),
-        config: z.unknown(),
-        launchId: z.string().min(1),
-      }),
-    ),
+    resets: z.array(z.object(agentLaunchFields)),
   }),
   MachineRefreshCommandSchema,
   MachineUpdateRuntimeCommandSchema,
-  z.strictObject({
-    type: z.literal("machine:update"),
-  }),
-  z.strictObject({
-    type: z.literal("machine:stop"),
-  }),
+  z.strictObject({ type: z.literal("machine:update") }),
+  z.strictObject({ type: z.literal("machine:stop") }),
   // `bot:*` frames mutate/evict the daemon's `botsById` cache; keep descriptive fields optional.
-  z.object({
-    type: z.literal("bot:added"),
-    botId: z.string().min(1),
-    name: z.string().optional(),
-    discriminator: z.string().optional(),
-    description: z.string().optional(),
-    ownerName: z.string().optional(),
-    ownerDiscriminator: z.string().optional(),
-  }),
-  z.object({
-    type: z.literal("bot:updated"),
-    botId: z.string().min(1),
-    name: z.string().optional(),
-    discriminator: z.string().optional(),
-    description: z.string().optional(),
-    ownerName: z.string().optional(),
-    ownerDiscriminator: z.string().optional(),
-  }),
-  z.object({
-    type: z.literal("bot:removed"),
-    botId: z.string().min(1),
-  }),
+  z.object({ type: z.literal("bot:added"), ...botProfileFields }),
+  z.object({ type: z.literal("bot:updated"), ...botProfileFields }),
+  z.object({ type: z.literal("bot:removed"), botId: z.string().min(1) }),
   DiagnosticCollectCommandSchema,
   ...WorkHostCommandSchema.options,
 ]);

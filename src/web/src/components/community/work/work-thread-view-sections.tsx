@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
+import { memo, useContext, useEffect, useMemo, useState, type ReactNode, type RefObject } from "react"
 import { toast } from "sonner"
 import { useSelector } from "@tanstack/react-store"
 import type {
@@ -23,26 +23,21 @@ import {
   type MessageBlockActionsContextValue,
 } from "@/components/community/messages/markdown/message-block-action-bar"
 import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
-import { TypingIndicator } from "@/components/community/messages/typing-indicator"
-import { CommunityPanel } from "@/components/community/shell/community-panel"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
-import { useFollowedWorkingBotsInChannel } from "@/hooks/community/use-channel-following-bots"
-import { useChannelMembers } from "@/hooks/community/use-channel-members"
 import { useCrossServerChannelRefCandidates } from "@/hooks/community/use-channel-ref-directory"
 import { useWorkElapsedNow, useWorkLiveSnapshot } from "@/hooks/community/use-work-threads"
 import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
 import { formatMessageTime } from "@/lib/community/format-time"
-import type { Msg, ReplyTarget, Thread } from "@/lib/community/models/message"
+import type { ReplyTarget } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import { formatWorkTurnCopyText } from "@/lib/community/work/work-turn-presentation"
 import { hasPendingWorkUndoAction } from "@/lib/community/work/work-undo"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
-import { useTypingNamesForScope, useTypingUsersForScope } from "@/stores/community"
 import {
   useWorkLiveTurn,
   useWorkLiveTurnId,
@@ -66,106 +61,6 @@ const EMPTY_BLOCKS: readonly WorkTurnBlock[] = []
 const EMPTY_SUBAGENTS: readonly WorkSubagentProgress[] = []
 const EMPTY_CELL_SLOTS = { actions: null, reply: null, selection: null, footer: null, header: null, content: null } as const
 const EMPTY_COMPOSER_MEMBERS: never[] = []
-const EMPTY_TYPING_NAMES: string[] = []
-const EMPTY_PANEL_PINNED: Msg[] = []
-const EMPTY_PANEL_THREADS: Thread[] = []
-const ignorePanelOpenThread = () => {}
-
-export const WorkThreadMembersPanel = memo(function WorkThreadMembersPanel({
-  channelId,
-  open,
-  currentUserId,
-  onOpenChange,
-  onOpenProfile,
-}: {
-  channelId: string
-  open: boolean
-  currentUserId: string
-  onOpenChange: (open: boolean) => void
-  onOpenProfile?: OpenProfile
-}) {
-  const [searchQuery, setSearchQuery] = useState("")
-  const membersQuery = useChannelMembers(channelId, open, null)
-  const refetchMembers = membersQuery.refetch
-  const handleRetryMembers = useCallback(() => {
-    void refetchMembers({ cancelRefetch: false })
-  }, [refetchMembers])
-  const panelMembers = useMemo<Member[]>(() => {
-    const q = searchQuery.trim().toLowerCase()
-    const mapped: Member[] = membersQuery.members.map((member) => ({
-      id: member.id,
-      userId: member.userId,
-      name: member.name,
-      discriminator: member.discriminator,
-      avatar: member.avatar,
-      avatarVersion: member.avatarVersion,
-      status: member.status,
-      statusEmoji: member.statusEmoji ?? null,
-      statusText: member.statusText ?? "",
-      sub: member.sub,
-      role: member.role ?? "member",
-      source: member.source,
-      isCreator: member.isCreator,
-      ...(member.kind ? { kind: member.kind } : {}),
-    }))
-    if (!q) return mapped
-    return mapped.filter(
-      (member) =>
-        member.name.toLowerCase().includes(q)
-        || (member.discriminator ?? "").toLowerCase().includes(q),
-    )
-  }, [membersQuery.members, searchQuery])
-
-  return (
-    <CommunityPanel
-      open={open}
-      onOpenChange={onOpenChange}
-      kind={open ? "members" : null}
-      members={panelMembers}
-      memberScopeId={`work-thread:${channelId}`}
-      membersLoading={membersQuery.loading}
-      membersKnown={membersQuery.members.length > 0}
-      membersFailed={membersQuery.failed}
-      onRetryMembers={handleRetryMembers}
-      onSearchMembers={setSearchQuery}
-      pinned={EMPTY_PANEL_PINNED}
-      threads={EMPTY_PANEL_THREADS}
-      onOpenThread={ignorePanelOpenThread}
-      onOpenProfile={onOpenProfile}
-      currentUserId={currentUserId}
-    />
-  )
-})
-
-export const WorkThreadTypingIndicator = memo(function WorkThreadTypingIndicator({
-  channelId,
-  resolveUserName,
-}: {
-  channelId: string
-  resolveUserName?: (userId: string) => string
-}) {
-  const typingScope = `dm:${channelId}`
-  const subscribedIds = useTypingUsersForScope(typingScope)
-  const subscribedNames = useTypingNamesForScope(typingScope)
-  const followedWorkingBots = useFollowedWorkingBotsInChannel(channelId)
-  const names = useMemo(() => {
-    if (subscribedIds.length === 0 && followedWorkingBots.length === 0) return EMPTY_TYPING_NAMES
-    const seen = new Set(subscribedIds)
-    const resolved = subscribedIds.map((id) => subscribedNames[id] ?? resolveUserName?.(id) ?? id)
-    for (const bot of followedWorkingBots) {
-      if (!seen.has(bot.id)) resolved.push(bot.name || resolveUserName?.(bot.id) || bot.id)
-    }
-    return resolved.length > 0 ? resolved : EMPTY_TYPING_NAMES
-  }, [followedWorkingBots, resolveUserName, subscribedIds, subscribedNames])
-
-  if (names.length === 0) return null
-  return (
-    <TypingIndicator
-      names={names}
-      className="alook-fade-in h-8 w-fit max-w-full sm:h-7"
-    />
-  )
-})
 
 export function resolvePendingInputAllowsFreeText(pendingInput: WorkPendingInput | null | undefined): boolean {
   if (!pendingInput) return false
@@ -719,41 +614,59 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
     blocks: readonly WorkTurnBlock[]
     startedAtMs: number | null
   }
-  const [exiting, setExiting] = useState<ExitingSnapshot | null>(null)
-  const lastShownRef = useRef<ExitingSnapshot | null>(null)
+  type ExitTrackState = {
+    channelId: string
+    lastShown: ExitingSnapshot | null
+    exiting: ExitingSnapshot | null
+  }
+  const [exitTrack, setExitTrack] = useState<ExitTrackState>({
+    channelId,
+    lastShown: null,
+    exiting: null,
+  })
 
   const fallbackStartedMs = Date.parse(thread.updatedAt)
   const liveStartedAtMs = matching?.startedAtMs ?? (Number.isFinite(fallbackStartedMs) ? fallbackStartedMs : null)
-
-  useEffect(() => {
-    if (showActive) {
-      if (matching?.optimisticPending || matching?.terminal?.status === "failed") {
-        lastShownRef.current = null
-      } else {
-        lastShownRef.current = {
+  const currentShown: ExitingSnapshot | null =
+    showActive && !matching?.optimisticPending && matching?.terminal?.status !== "failed"
+      ? {
           channelId,
           turnId: activeTurnKey,
           blocks: matching?.blocks ?? EMPTY_BLOCKS,
           startedAtMs: liveStartedAtMs,
         }
-      }
-      setExiting((prev) => (prev ? null : prev))
-      return
+      : null
+
+  if (exitTrack.channelId !== channelId) {
+    setExitTrack({ channelId, lastShown: currentShown, exiting: null })
+  } else if (showActive) {
+    const prev = exitTrack.lastShown
+    if (
+      exitTrack.exiting !== null
+      || prev?.turnId !== currentShown?.turnId
+      || prev?.blocks !== currentShown?.blocks
+      || prev?.startedAtMs !== currentShown?.startedAtMs
+    ) {
+      setExitTrack({ channelId, lastShown: currentShown, exiting: null })
     }
-    const prev = lastShownRef.current
-    lastShownRef.current = null
-    if (!prev || prev.channelId !== channelId || persistedTurnIds?.has(prev.turnId)) {
-      setExiting((curr) => (curr ? null : curr))
-      return
-    }
-    setExiting(prev)
+  } else if (exitTrack.lastShown) {
+    const shouldExit =
+      exitTrack.lastShown.channelId === channelId
+      && !persistedTurnIds?.has(exitTrack.lastShown.turnId)
+    setExitTrack({ channelId, lastShown: null, exiting: shouldExit ? exitTrack.lastShown : null })
+  }
+
+  const activeExiting = !showActive && exitTrack.exiting && exitTrack.exiting.channelId === channelId
+    ? exitTrack.exiting
+    : null
+
+  useEffect(() => {
+    if (!activeExiting) return
     const timer = setTimeout(() => {
-      setExiting((curr) => (curr === prev ? null : curr))
+      setExitTrack((curr) => (curr.exiting === activeExiting ? { ...curr, exiting: null } : curr))
     }, SILENT_EXIT_MOTION_MS)
     return () => clearTimeout(timer)
-  }, [activeTurnKey, channelId, liveStartedAtMs, matching?.blocks, matching?.optimisticPending, matching?.terminal?.status, persistedTurnIds, showActive])
-
-  const activeExiting = !showActive && exiting && exiting.channelId === channelId ? exiting : null
+  }, [activeExiting])
   const isExiting = Boolean(activeExiting)
   const terminal = showActive ? (matching?.terminal ?? null) : null
   const isLiveRunning = Boolean(showActive && !terminal)

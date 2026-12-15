@@ -174,19 +174,6 @@ export const WorkLiveTurnSnapshotSchema = z.object({
 });
 export type WorkLiveTurnSnapshot = z.infer<typeof WorkLiveTurnSnapshotSchema>;
 
-export type WorkThreadSendResponse = {
-  message: {
-    id: string;
-    seq: number;
-    channelId: string;
-    createdAt: string;
-  };
-  thread: WorkThreadSummary;
-  turnId: string | null;
-  deduped?: boolean;
-  localDispatched?: boolean;
-};
-
 // Cloud -> Daemon commands (carried on existing Machine WS)
 export const WorkSendCommandSchema = z.object({
   type: z.literal("work:send"),
@@ -778,8 +765,12 @@ export function applyWorkStreamPatch(blocks: WorkTurnBlock[], patch: WorkStreamP
   return next;
 }
 
+function trimSingleLine(value?: string | null): string {
+  return value?.replace(/[\r\n]+/g, " ").trim() ?? "";
+}
+
 function buildInlineHtmlPreviewBullet(inlineHtmlGuidePath?: string | null): string {
-  const guidePath = inlineHtmlGuidePath?.replace(/[\r\n]+/g, " ").trim();
+  const guidePath = trimSingleLine(inlineHtmlGuidePath);
   if (guidePath) {
     return `Inline HTML previews: before authoring, read \`${guidePath}\` (theme CSS vars, transparent/no-outer-chrome layout; \`vh\`/\`dvh\`/\`svh\`/\`lvh\` rejected with 422), upload UTF-8 .html (<= 2 MiB), and place \`[alook-html-preview](attachment-id)\` in its own paragraph.`;
   }
@@ -845,7 +836,7 @@ export function isSilentCompletedWorkTurn(input: {
 }
 
 export function formatWorkAgentIdentity(runtime?: string | null): string {
-  const trimmed = runtime?.replace(/[\r\n]+/g, " ").trim();
+  const trimmed = trimSingleLine(runtime);
   return trimmed ? `Work Agent (${trimmed})` : "Work Agent";
 }
 
@@ -857,10 +848,10 @@ export function buildWorkThreadSystemPromptAppend(options?: {
   runtime?: string | null;
 }): string {
   const identity = formatWorkAgentIdentity(options?.runtime);
-  const threadRef = options?.workThreadRef?.replace(/[\r\n]+/g, " ").trim();
-  const rawOwner = options?.ownerHandle?.replace(/[\r\n]+/g, " ").trim();
+  const threadRef = trimSingleLine(options?.workThreadRef);
+  const rawOwner = trimSingleLine(options?.ownerHandle);
   const ownerHandle = rawOwner ? (rawOwner.startsWith("@") ? rawOwner : `@${rawOwner}`) : "";
-  const wtGuidePath = options?.workThreadGuidePath?.replace(/[\r\n]+/g, " ").trim();
+  const wtGuidePath = trimSingleLine(options?.workThreadGuidePath);
 
   const identityLine = `You are ${identity}, running inside Alook Work Thread${threadRef ? ` \`${threadRef}\`` : ""}${ownerHandle ? ` (owner: ${ownerHandle})` : ""} on the owner's machine. Respond directly — your output streams natively to the owner and any participating bots.`;
   const cliGuideLine = wtGuidePath

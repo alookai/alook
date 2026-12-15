@@ -120,6 +120,11 @@ vi.mock("@/hooks/community/use-channel-ref-directory", () => ({
     isError: false,
     refetch: vi.fn(),
   }),
+  useCrossServerChannelRefCandidates: () => ({
+    channelRefCandidates: [],
+    channelRefCandidateSource: { loading: false, failed: false },
+    onChannelRefIntent: vi.fn(),
+  }),
 }))
 vi.mock("@/hooks/community/use-dm-message-sender", () => ({
   useDmMessageSender: () => ({ accept: vi.fn(), retry: vi.fn() }),

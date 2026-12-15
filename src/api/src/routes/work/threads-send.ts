@@ -1,6 +1,5 @@
 import {
   createLogger,
-  formatHandle,
   hasWorkTurnEmbed,
   SendWorkTurnSchema,
   WORK_LOCAL_MACHINE_HEADER,
@@ -18,6 +17,11 @@ import { broadcastToUserSafe } from "../../services/fanout"
 import { scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
 import { generateApiId } from "../../services/member-dto"
 import { createCommunityMessage, getCommunityMessageReplay } from "../../services/message-create"
+import {
+  broadcastWorkThreadUpdated,
+  formatWorkActorHandle,
+  toWorkAttachmentRefs,
+} from "../../services/message-send-bot-helpers"
 import { dispatchWorkCommand } from "../../services/work-thread"
 import type { AppEnv } from "../../types"
 import { makeDispatchDeps, makeFanoutDeps, parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
@@ -154,20 +158,15 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
 
     const mode = parsed.data.mode ?? "send"
     const resolveOwnerBotMentions = async (): Promise<string[]> => {
-      if (
-        retryMessageId
-        || !parsed.data.content.includes("@")
-        || typeof queries.communityWorkThread?.enrollAndExtractOwnerBotMentions !== "function"
-      ) {
+      if (retryMessageId || !parsed.data.content.includes("@") || !queries.communityWorkThread?.enrollAndExtractOwnerBotMentions) {
         return []
       }
-      const enrolled = await queries.communityWorkThread.enrollAndExtractOwnerBotMentions(db, {
+      return (await queries.communityWorkThread.enrollAndExtractOwnerBotMentions(db, {
         channelId,
         ownerUserId: userId,
         content: parsed.data.content,
         authorId: userId,
-      })
-      return enrolled.mentionedBotUserIds
+      })).mentionedBotUserIds
     }
 
     if (!thread.machineId) return c.json({ error: "Work thread has no bound machine" }, 409)
@@ -286,12 +285,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
         explicitMentionedUserIds: mentionedBotUserIds,
       })
       if (!created.ok) return c.json({ error: created.error }, created.status)
-      const steerAttachments: WorkAttachmentRef[] = (created.attachments ?? []).map((att) => ({
-        id: att.id,
-        filename: att.filename,
-        contentType: att.contentType ?? "application/octet-stream",
-        size: att.size ?? 0,
-      }))
+      const steerAttachments = toWorkAttachmentRefs(created.attachments)
       if (!created.deduped && !isVerifiedLocalDispatch && thread.activeTurnId) {
         const dispatched = await dispatchWorkCommand(c.env, machine.id, {
           type: "work:steer",
@@ -698,35 +692,15 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
       }
     }
 
-    const attachments: WorkAttachmentRef[] = (msgResult.attachments ?? []).map((att) => ({
-      id: att.id,
-      filename: att.filename,
-      contentType: att.contentType ?? "application/octet-stream",
-      size: att.size ?? 0,
-    }))
-
-    const ownerSelf =
-      typeof queries.user?.getUserSelf === "function"
-        ? await queries.user.getUserSelf(db, userId).catch(() => null)
-        : null
-    const ownerHandle =
-      ownerSelf?.name
-        ? formatHandle(ownerSelf.name, ownerSelf.discriminator ?? "0000")
-        : undefined
+    const attachments = toWorkAttachmentRefs(msgResult.attachments)
+    const ownerSelf = queries.user?.getUserSelf ? await queries.user.getUserSelf(db, userId).catch(() => null) : null
+    const ownerHandle = formatWorkActorHandle(ownerSelf)
     const ownerSender: WorkTurnSender | undefined = ownerHandle
-      ? {
-          role: "owner",
-          handle: ownerHandle,
-          ...(ownerSelf?.name ? { displayName: ownerSelf.name } : {}),
-        }
+      ? { role: "owner", handle: ownerHandle, ...(ownerSelf?.name ? { displayName: ownerSelf.name } : {}) }
       : undefined
 
     const [, dispatched] = await Promise.all([
-      broadcastToUserSafe(fanoutDeps, userId, {
-        type: WS_EVENTS.WORK_THREAD_UPDATED,
-        channelId,
-        thread: queries.communityWorkThread.toWorkThreadSummary(updated),
-      }),
+      broadcastWorkThreadUpdated(fanoutDeps, userId, channelId, updated),
       dispatchWorkCommand(c.env, machine.id, {
         type: "work:send",
         channelId,
@@ -763,13 +737,7 @@ export const workThreadsSendRoutes = new Hono<AppEnv>().post(
               error: dispatched.ok ? "Target machine is offline" : dispatched.error,
             }),
       })
-      if (failed) {
-        await broadcastToUserSafe(fanoutDeps, userId, {
-          type: WS_EVENTS.WORK_THREAD_UPDATED,
-          channelId,
-          thread: queries.communityWorkThread.toWorkThreadSummary(failed),
-        })
-      }
+      if (failed) await broadcastWorkThreadUpdated(fanoutDeps, userId, channelId, failed)
       return Response.json(
         { error: dispatched.ok ? "Target machine is offline" : dispatched.error },
         { status: dispatched.ok ? 409 : dispatched.status },

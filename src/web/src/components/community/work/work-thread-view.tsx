@@ -5,33 +5,16 @@ import { toast } from "sonner"
 import {
   isPresenceOnline,
   isSilentCompletedWorkTurn,
-  WORK_THREAD_TITLE_MAX_LENGTH,
   type WorkAttachmentRef,
   type WorkQueuedPrompt,
 } from "@alook/shared"
-import { GitBranch, PinOff } from "lucide-react"
-import {
-  Archive,
-  ArchiveRestore,
-  MoreHorizontal,
-  Pencil,
-  Pin,
-  Pointer,
-  Square,
-  Trash2,
-  Users,
-} from "@/components/icons/lucide"
+import { Pointer } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { ConversationSurface } from "@/components/community/channels/conversation-surface"
 import { buildMessageListProps } from "@/components/community/channels/build-message-list-props"
 import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/channels/message-header"
 import type { ComposerHandle } from "@/components/community/messages/composer/composer"
 import { Button } from "@/components/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { IconButton } from "@/components/ui/icon-button"
-import { Input } from "@/components/ui/input"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { cn } from "@/lib/utils"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useBreakpoint } from "@/hooks/use-mobile"
@@ -69,7 +52,7 @@ import { materializeMessageStream, type CanonicalMessage } from "@/lib/community
 import type { Msg, ReplyTarget } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import { useMessageOverlayIds } from "@/stores/community/message-stream"
-import { isImeComposingKeyEvent, useWorkEscapeStop } from "@/hooks/community/use-work-escape-stop"
+import { useWorkEscapeStop } from "@/hooks/community/use-work-escape-stop"
 import { useWorkFooterTrayInset } from "@/hooks/community/use-work-footer-tray-inset"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import { toastApiError } from "@/lib/api/client"
@@ -89,18 +72,20 @@ import {
 } from "./use-work-thread-send"
 import { rememberWorkRuntimeDefaults } from "./work-draft-store"
 import type { WorkPendingInputResponse } from "./work-pending-input-card"
-import { WorkMachineLabel } from "./work-running-bars"
+import {
+  extractLeafFolder,
+  WorkThreadHeader,
+  WorkThreadMembersPanel,
+  WorkThreadTypingIndicator,
+} from "./work-thread-chrome"
 import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
 import {
   WorkFooterTrays,
-  WorkHeaderWaitingBadge,
   WorkLiveSnapshotSync,
   WorkLiveTurnRow,
   WorkPendingTerminalTurnRow,
   WorkThreadComposer,
   WorkThreadFooterBanners,
-  WorkThreadMembersPanel,
-  WorkThreadTypingIndicator,
 } from "./work-thread-view-sections"
 import { WorkTurnRetryContext, type WorkTurnRetryContextValue } from "./work-turn-retry-context"
 
@@ -122,14 +107,6 @@ function toWorkAttachmentRefs(attachments: Msg["attachments"]): WorkAttachmentRe
     })
   }
   return refs.length > 0 ? refs : undefined
-}
-
-function extractLeafFolder(cwd: string | null | undefined): string | null {
-  if (!cwd) return null
-  const trimmed = cwd.replace(/\/+$/, "")
-  if (!trimmed) return cwd
-  const parts = trimmed.split("/").filter(Boolean)
-  return parts.at(-1) ?? trimmed
 }
 
 const EMPTY_CANONICAL_MESSAGES: CanonicalMessage[] = []
@@ -716,157 +693,32 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
         subtype="dm"
         inputActive={conversationActive && routeCommitted}
         header={
-          <MessageHeader
-            leading={<MessageHeaderMobileBack onNavigate={onMobileBack} label="Back to threads" />}
-            identityClassName="min-w-0 flex-1 gap-2.5"
-            identity={
-              <>
-                <button
-                  type="button"
-                  data-channel-header-icon
-                  disabled={isActive}
-                  aria-label={`Agent settings (${compactRuntime})`}
-                  title={isActive ? compactRuntime : "Change model or effort"}
-                  onClick={() => setRuntimePickerOpen(true)}
-                  className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md bg-muted text-foreground transition-transform active:translate-y-0.5 disabled:cursor-default disabled:active:translate-y-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                >
-                  <ProviderLogo provider={thread.runtime} className="size-4" />
-                </button>
-                <div className="min-w-0 flex-1">
-                  {renaming ? (
-                    <Input
-                      value={renameDraft}
-                      onChange={(e) => setRenameState({ channelId, active: true, draft: e.target.value })}
-                      onBlur={commitRename}
-                      onKeyDown={(e) => {
-                        if (isImeComposingKeyEvent(e)) return
-                        if (e.key === "Enter") commitRename()
-                        if (e.key === "Escape") setRenameState({ channelId, active: false, draft: "" })
-                      }}
-                      maxLength={WORK_THREAD_TITLE_MAX_LENGTH}
-                      autoFocus
-                      className="h-7 border-0 bg-transparent px-0 text-sm font-semibold"
-                    />
-                  ) : (
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span
-                        data-testid="work-thread-header-title"
-                        title="Double-click to rename"
-                        onDoubleClick={() => { setRenameState({ channelId, active: true, draft: thread.title }) }}
-                        className="min-w-0 cursor-text truncate text-sm font-semibold leading-tight tracking-tight text-foreground"
-                      >
-                        {thread.title || "New thread"}
-                      </span>
-                      <WorkHeaderWaitingBadge
-                        channelId={channelId}
-                        isWaitingInput={isWaitingInput}
-                        activeTurnId={thread.activeTurnId}
-                      />
-                      {thread.archivedAt && (
-                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">Archived</span>
-                      )}
-                    </div>
-                  )}
-                  <div
-                    data-testid="work-header-subtitle-mobile"
-                    className="mt-0.5 flex min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs leading-snug text-muted-foreground sm:hidden"
-                  >
-                    {activeMachine && (
-                      <WorkMachineLabel online={machineOnline} label={activeMachine.displayName} dotOnly className="shrink-0" />
-                    )}
-                    {mobileLocationLabel && <span className="min-w-0 truncate">{mobileLocationLabel}</span>}
-                  </div>
-                  <div
-                    data-testid="work-header-subtitle-desktop"
-                    className="mt-0.5 hidden min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs leading-snug text-muted-foreground sm:flex"
-                  >
-                    {activeMachine && (
-                      <>
-                        <WorkMachineLabel online={machineOnline} label={activeMachine.displayName} className="max-w-44 shrink" />
-                        {(thread.cwd || thread.gitBranch) && <span aria-hidden="true" className="opacity-40">·</span>}
-                      </>
-                    )}
-                    {thread.cwd && <span className="min-w-0 truncate">{thread.cwd}</span>}
-                    {thread.gitBranch && (
-                      <>
-                        <span aria-hidden="true" className="opacity-40">·</span>
-                        <span className="inline-flex shrink-0 items-center gap-1 text-foreground/80"><GitBranch className="size-3 text-primary" /><span>{thread.gitBranch}</span></span>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </>
-            }
-            actions={
-              <div className="flex items-center gap-0.5 sm:gap-1">
-                {isActive && (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={stopThread.isPending}
-                          title="Stop (Esc)"
-                          data-testid="work-thread-stop-button"
-                          className="h-8 min-h-8 shrink-0 gap-1.5 border border-destructive/25 px-2.5 text-xs font-medium text-destructive hover:bg-destructive/10 hover:text-destructive sm:h-7 sm:min-h-0"
-                          onClick={handleStopThread}
-                        />
-                      }
-                    >
-                      <Square className="size-2.5 fill-current" />
-                      <span>{stopThread.isPending ? "Stopping…" : "Stop"}</span>
-                    </TooltipTrigger>
-                    <TooltipContent>Stop (Esc)</TooltipContent>
-                  </Tooltip>
-                )}
-                <IconButton
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Members"
-                  aria-pressed={membersOpen}
-                  data-testid="work-thread-members-button"
-                  onClick={() => setMembersOpen(!membersOpen)}
-                  tooltip="Members"
-                  className={cn(
-                    "text-muted-foreground hover:text-foreground",
-                    membersOpen && "bg-accent text-foreground",
-                  )}
-                >
-                  <Users className="size-4" />
-                </IconButton>
-                <DropdownMenu open={headerMenuOpen} onOpenChange={setHeaderMenuOpen}>
-                  <Tooltip>
-                    <DropdownMenuTrigger
-                      render={
-                        <TooltipTrigger
-                          render={
-                            <Button variant="ghost" size="icon-sm" aria-label="Thread actions" className="-mr-3 size-11 sm:mr-0 sm:size-7" />
-                          }
-                        />
-                      }
-                    >
-                      <MoreHorizontal className="size-4 text-muted-foreground" />
-                    </DropdownMenuTrigger>
-                    <TooltipContent>Thread actions</TooltipContent>
-                  </Tooltip>
-                  <DropdownMenuContent align="end" className="w-44">
-                    <DropdownMenuItem onClick={() => { setRenameState({ channelId, active: true, draft: thread.title }) }}><Pencil className="size-4" /><span>Rename</span></DropdownMenuItem>
-                    <DropdownMenuItem onClick={handleTogglePin}>
-                      {thread.pinnedAt ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-                      <span>{thread.pinnedAt ? "Unpin thread" : "Pin thread"}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={handleToggleArchive}>
-                      {thread.archivedAt ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
-                      <span>{thread.archivedAt ? "Unarchive thread" : "Archive thread"}</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="destructive" onClick={() => deleteThread.mutate(channelId, { onSuccess: onDeleted, onError: (e) => toastApiError(e, "Failed to delete thread") })}><Trash2 className="size-4" /><span>Delete thread</span></DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            }
+          <WorkThreadHeader
+            channelId={channelId}
+            thread={thread}
+            compactRuntime={compactRuntime}
+            mobileLocationLabel={mobileLocationLabel}
+            machineDisplayName={activeMachine?.displayName ?? null}
+            machineOnline={machineOnline}
+            isActive={isActive}
+            isWaitingInput={isWaitingInput}
+            stopping={stopThread.isPending}
+            renaming={renaming}
+            renameDraft={renameDraft}
+            membersOpen={membersOpen}
+            headerMenuOpen={headerMenuOpen}
+            onMobileBack={onMobileBack}
+            onOpenRuntimePicker={() => setRuntimePickerOpen(true)}
+            onStartRename={() => setRenameState({ channelId, active: true, draft: thread.title })}
+            onRenameDraftChange={(draft) => setRenameState({ channelId, active: true, draft })}
+            onCommitRename={commitRename}
+            onCancelRename={() => setRenameState({ channelId, active: false, draft: "" })}
+            onStopThread={handleStopThread}
+            onToggleMembers={() => setMembersOpen(!membersOpen)}
+            onHeaderMenuOpenChange={setHeaderMenuOpen}
+            onTogglePin={handleTogglePin}
+            onToggleArchive={handleToggleArchive}
+            onDeleteThread={() => deleteThread.mutate(channelId, { onSuccess: onDeleted, onError: (e) => toastApiError(e, "Failed to delete thread") })}
           />
         }
         messageListProps={{

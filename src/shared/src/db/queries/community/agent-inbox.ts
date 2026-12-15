@@ -32,7 +32,6 @@ import {
   extractForwardedMessageFromEmbeds,
   formatForwardedMessageAgentText,
 } from "../../../community/forward";
-import { formatWorkAgentIdentity } from "../../../community/work-threads";
 import { formatHandle } from "../../../lib/discriminator";
 import {
   listVisibleTopLevelChannelsForUser,
@@ -46,7 +45,6 @@ import {
   batchUnreadCandidatesAndThreads,
 } from "./inbox";
 import { listParticipatingThreadIds } from "./thread";
-import { getMessagesByIdsInChannels } from "./message";
 import { reachIsParticipantSet, type StoredChannelType } from "../../../lib/community-roles";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 import { jsonTextSet } from "../json-set";
@@ -60,6 +58,8 @@ import {
 } from "./notification-eligibility";
 
 import {
+  formatAgentSender,
+  resolveAgentReplyRefs,
   resolveUnreadNoticeChannel,
   type PrefetchedAgentUser,
   type PrefetchedScopeChannel,
@@ -299,26 +299,6 @@ function scopeRefKey(scope: { channelId: string }): string {
  * is unambiguous). No `id` field is ever included on the wire — messages
  * are addressed by channel + seq only (contract doc, `community-cli-contract.ts`).
  */
-function formatWorkTurnSender(embeds: readonly unknown[]): string | null {
-  for (const entry of embeds) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const record = entry as Record<string, unknown>;
-    if (record.kind !== "work_turn") continue;
-    const runtime = typeof record.runtime === "string" ? record.runtime : null;
-    return formatWorkAgentIdentity(runtime);
-  }
-  return null;
-}
-
-function formatAgentSender(
-  author: { name: string; discriminator: string } | undefined,
-  embeds?: readonly unknown[],
-): string {
-  const workAgent = embeds ? formatWorkTurnSender(embeds) : null;
-  if (workAgent) return workAgent;
-  return author ? `@${formatHandle(author.name, author.discriminator)}` : "Deleted user";
-}
-
 export async function toAgentMessages(
   db: Database,
   rows: RawAgentMessage[],
@@ -355,7 +335,7 @@ export async function toAgentMessages(
         ).then((r) => r.flat())
       : Promise.resolve([]),
     missingReplyRows.some((r) => r.replyToId)
-      ? resolveReplyRefs(db, missingReplyRows)
+      ? resolveAgentReplyRefs(db, missingReplyRows)
       : Promise.resolve(new Map<string, ReplyRef>()),
     attachmentsByMessageId ? Promise.resolve(attachmentsByMessageId) : Promise.resolve(undefined),
   ]);
@@ -411,43 +391,6 @@ export async function toAgentMessages(
       time: r.createdAt,
     };
   });
-}
-
-/**
- * Resolve each row's `replyToId` into a `ReplyRef` ({ seq, sender }) — the
- * cited-message preview surfaced inside `content.replyTo`. Scope-first: a
- * `replyToId` is only ever resolved WITHIN its own row's channel/DM (via
- * `getMessagesByIdsInScope`), so a cite can never leak a message from another
- * scope. Rows are grouped by scope and one batch query runs per distinct
- * scope. Targets with `seq <= 0` (legacy sentinel rows) are dropped — they'd
- * otherwise emit a bogus `"#0"`. Returns a map keyed by `replyToId`; a
- * `replyToId` absent from the map (deleted / out-of-scope / seq 0) means the
- * caller omits `replyTo` entirely.
- */
-async function resolveReplyRefs(
-  db: Database,
-  rows: RawAgentMessage[]
-): Promise<Map<string, ReplyRef>> {
-  const replyIds = new Set<string>();
-  const channelIds = new Set<string>();
-  for (const r of rows) {
-    if (!r.replyToId) continue;
-    replyIds.add(r.replyToId);
-    channelIds.add(r.channelId);
-  }
-  if (replyIds.size === 0) return new Map();
-
-  const targets = await getMessagesByIdsInChannels(db, [...replyIds], [...channelIds]);
-
-  const out = new Map<string, ReplyRef>();
-  for (const t of targets) {
-    if (t.seq <= 0 || Boolean(t.deletedAt)) continue;
-    out.set(`${t.channelId}\u0000${t.id}`, {
-      seq: formatSeq(t.seq),
-      sender: `@${formatHandle(t.authorName, t.discriminator)}`,
-    });
-  }
-  return out;
 }
 
 export async function toAgentMessage(
@@ -510,6 +453,15 @@ export async function listAccessVisibleAnchorScopeForUser(
   return { topLevelServerChannels, dmAndGroupChannels, anchorChannelIds };
 }
 
+function resolveAgentChannelNotificationLevel(
+  settings: NotificationSettingLookup,
+  ch: Parameters<typeof resolveEffectiveNotificationLevel>[1] & { type?: string | null },
+) {
+  return ch.type === "work_thread"
+    ? (settings.byChannelId.get(ch.id) ?? "mentions")
+    : resolveEffectiveNotificationLevel(settings, ch);
+}
+
 type AgentChannelsByPolicy = {
   allIds: string[];
   mentionsIds: string[];
@@ -556,9 +508,7 @@ async function resolveAgentDeliverableChannelsByPolicy(
     const mentionsIds: string[] = [];
     for (const ch of typeRows) {
       if (narrowSet.has(ch.id) && !notifiedChannelIds.has(ch.id)) continue;
-      const level = ch.type === "work_thread"
-        ? (settings.byChannelId.get(ch.id) ?? "mentions")
-        : resolveEffectiveNotificationLevel(settings, ch);
+      const level = resolveAgentChannelNotificationLevel(settings, ch);
       if (level === "all") allIds.push(ch.id);
       else if (level === "mentions") mentionsIds.push(ch.id);
     }
@@ -590,9 +540,7 @@ async function resolveAgentDeliverableChannelsByPolicy(
       });
     }
     if (reachIsParticipantSet(ch.type)) continue;
-    const rawLevel = ch.type === "work_thread"
-      ? (settings.byChannelId.get(ch.id) ?? "mentions")
-      : resolveEffectiveNotificationLevel(settings, ch);
+    const rawLevel = resolveAgentChannelNotificationLevel(settings, ch);
     const level = readOnlyAnchorIds.has(ch.id) && rawLevel === "all" ? "mentions" : rawLevel;
     if (level === "all" || level === "mentions") {
       nonThreadLevelById.set(ch.id, level);

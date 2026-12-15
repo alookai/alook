@@ -4,7 +4,7 @@ import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getPrimaryDb } from "../../services/db"
 import { broadcastDeliveriesSafe, broadcastToUserSafe, fanOutToUsers } from "../../services/fanout"
-import { scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
+import { cleanupOrEnqueueCommunityMedia } from "../../services/media-cleanup"
 import {
   dispatchWorkCommand,
   fetchLiveWorkTurn,
@@ -158,29 +158,19 @@ export const workThreadsRoutes = new Hono<AppEnv>()
     })
     if (!result.deleted) return c.json({ error: "work thread not found" }, 404)
     const execCtx = tryGetExecutionCtx(c)
-    if (result.cleanupKeys?.length && c.env.COMMUNITY_MEDIA) {
-      if (execCtx) {
-        scheduleCommunityMediaCleanup(c.env.COMMUNITY_MEDIA, execCtx, {
-          db,
-          keys: result.cleanupKeys,
-          warning: {
-            event: "work_thread_delete_media_cleanup_failed",
-            fields: { channelId },
-          },
-        })
-      } else {
-        await queries.reliability
-          .enqueuePendingMediaCleanupKeys(db, result.cleanupKeys, {
-            lastError: "context_unavailable",
-          })
-          .catch(() => undefined)
-      }
-    }
-    scheduleWorkSessionClose(c.env, execCtx, existing.machineId, channelId, {
-      cleanupScratch: true,
+    await cleanupOrEnqueueCommunityMedia(db, c.env.COMMUNITY_MEDIA, execCtx, {
+      keys: result.cleanupKeys,
+      warning: { event: "work_thread_delete_media_cleanup_failed", fields: { channelId } },
     })
+    scheduleWorkSessionClose(c.env, execCtx, existing.machineId, channelId, { cleanupScratch: true })
     const fanoutDeps = makeFanoutDeps(c, db)
     const deleteRecipients = [...new Set([userId, ...participatingUserIds])]
+    const deleteEvent = {
+      type: WS_EVENTS.CHANNEL_DELETE,
+      serverId: null,
+      channelId,
+      parentChannelId: null,
+    } as const
     await Promise.allSettled([
       ...(result.readStateRevisions?.length
         ? [
@@ -198,18 +188,8 @@ export const workThreadsRoutes = new Hono<AppEnv>()
           ]
         : []),
       deleteRecipients.length === 1
-        ? broadcastToUserSafe(fanoutDeps, deleteRecipients[0]!, {
-            type: WS_EVENTS.CHANNEL_DELETE,
-            serverId: null,
-            channelId,
-            parentChannelId: null,
-          })
-        : fanOutToUsers(fanoutDeps, deleteRecipients, {
-            type: WS_EVENTS.CHANNEL_DELETE,
-            serverId: null,
-            channelId,
-            parentChannelId: null,
-          }),
+        ? broadcastToUserSafe(fanoutDeps, deleteRecipients[0]!, deleteEvent)
+        : fanOutToUsers(fanoutDeps, deleteRecipients, deleteEvent),
       broadcastToUserSafe(fanoutDeps, userId, {
         type: WS_EVENTS.WORK_THREAD_UPDATED,
         channelId,

@@ -1,31 +1,27 @@
 import {
   WORK_COMMAND_MAX_BYTES,
-  WORK_SERVER,
   WORK_STREAM_PATCH_MAX_BYTES,
   WS_EVENTS,
   WorkHostCommandSchema,
   WorkUplinkFrameSchema,
-  formatRef,
   stripWorkStreamPatchDetails,
   stripWorkTurnBlocksDetails,
   utf8ByteLength,
-  type CommunityMessageCreate,
-  type HostCommand,
   type WorkDirEntry,
   type WorkLiveTurnSnapshot,
   type WorkStreamPatch,
-  type WorkTurnBlock,
 } from "@alook/shared"
-import { createDb, queries, type Database } from "@alook/shared/db"
-import { buildUnreadWakeCommandFromResolved } from "@alook/shared/wake-dispatch"
+import { createDb, queries } from "@alook/shared/db"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
-import { broadcastWakeTyping } from "./machine-control"
 import {
   broadcastAssistantWorkMessage,
   broadcastUserWorkMessage,
   broadcastWorkThreadUpdated,
   emitWorkUnreadBump,
+  extractTrailingWorkTextForMentions,
+  loadAssistantWorkAttachments,
+  notifyWorkMentions,
 } from "./machine-work-broadcast"
 import { notifyUserDO } from "./presence-typing"
 import { applyWorkStreamBlocksWithinCap } from "./work-stream-cap"
@@ -44,6 +40,11 @@ interface PendingStreamRecovery {
   done: Promise<void>
 }
 
+type PendingWorkRequest<T> = {
+  resolve: (res: T) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
 type CheckCwdResult = {
   ok: boolean
   exists: boolean
@@ -52,21 +53,11 @@ type CheckCwdResult = {
   error?: string
 }
 
-type PendingCwdCheck = {
-  resolve: (res: CheckCwdResult) => void
-  timer: ReturnType<typeof setTimeout>
-}
-
 type ListDirsResult = {
   ok: boolean
   baseDir: string
   entries: WorkDirEntry[]
   error?: string
-}
-
-type PendingDirList = {
-  resolve: (res: ListDirsResult) => void
-  timer: ReturnType<typeof setTimeout>
 }
 
 interface WorkDispatchedTurn {
@@ -78,8 +69,8 @@ interface WorkDispatchedTurn {
 export interface WorkMachineState {
   liveTurns: Map<string, WorkLiveTurnSnapshot>
   dispatchedTurns: Map<string, WorkDispatchedTurn>
-  pendingCwdChecks: Map<string, PendingCwdCheck>
-  pendingDirLists: Map<string, PendingDirList>
+  pendingCwdChecks: Map<string, PendingWorkRequest<CheckCwdResult>>
+  pendingDirLists: Map<string, PendingWorkRequest<ListDirsResult>>
   pendingStreamRecoveries: Map<string, PendingStreamRecovery>
   channelCloseEpoch: Map<string, number>
   /** Per-channel monotonic counter bumped on channel-scoped live-turn lifecycle transitions. */
@@ -113,14 +104,18 @@ export function createWorkMachineState(): WorkMachineState {
 const RECENTLY_FINISHED_TURN_TTL_MS = 60_000
 const MAX_RECENTLY_FINISHED_TURNS = 64
 
-function recordRecentlyFinishedTurn(state: WorkMachineState, turnId: string, now = Date.now()): void {
-  state.recentlyFinishedTurns.delete(turnId)
-  state.recentlyFinishedTurns.set(turnId, now)
-  while (state.recentlyFinishedTurns.size > MAX_RECENTLY_FINISHED_TURNS) {
-    const oldestKey = state.recentlyFinishedTurns.keys().next().value
+function setBoundedMapEntry<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number, refreshOrder = false): void {
+  if (refreshOrder) map.delete(key)
+  while (!map.has(key) && map.size >= maxSize) {
+    const oldestKey = map.keys().next().value
     if (oldestKey === undefined) break
-    state.recentlyFinishedTurns.delete(oldestKey)
+    map.delete(oldestKey)
   }
+  map.set(key, value)
+}
+
+function recordRecentlyFinishedTurn(state: WorkMachineState, turnId: string, now = Date.now()): void {
+  setBoundedMapEntry(state.recentlyFinishedTurns, turnId, now, MAX_RECENTLY_FINISHED_TURNS, true)
 }
 
 function isRecentlyFinishedTurn(state: WorkMachineState, turnId: string, now = Date.now()): boolean {
@@ -139,11 +134,7 @@ function getChannelLifecycleEpoch(state: WorkMachineState, channelId: string): n
 
 function bumpChannelLifecycleEpoch(state: WorkMachineState, channelId: string): number {
   const next = (state.channelLifecycleEpoch.get(channelId) ?? 0) + 1
-  if (!state.channelLifecycleEpoch.has(channelId) && state.channelLifecycleEpoch.size >= MAX_LIVE_TURNS_PER_MACHINE * 2) {
-    const oldestKey = state.channelLifecycleEpoch.keys().next().value
-    if (oldestKey !== undefined) state.channelLifecycleEpoch.delete(oldestKey)
-  }
-  state.channelLifecycleEpoch.set(channelId, next)
+  setBoundedMapEntry(state.channelLifecycleEpoch, channelId, next, MAX_LIVE_TURNS_PER_MACHINE * 2)
   return next
 }
 
@@ -152,19 +143,34 @@ function getWorkState(context: WsDurableContext): WorkMachineState | null {
 }
 
 function setLiveTurn(state: WorkMachineState, snapshot: WorkLiveTurnSnapshot): void {
-  if (!state.liveTurns.has(snapshot.channelId) && state.liveTurns.size >= MAX_LIVE_TURNS_PER_MACHINE) {
-    const oldestKey = state.liveTurns.keys().next().value
-    if (oldestKey !== undefined) state.liveTurns.delete(oldestKey)
+  setBoundedMapEntry(state.liveTurns, snapshot.channelId, snapshot, MAX_LIVE_TURNS_PER_MACHINE)
+}
+
+function ensureLiveTurnFromThread(
+  state: WorkMachineState,
+  thread: { channelId: string; runtime: WorkLiveTurnSnapshot["runtime"]; model: string | null; effort: string | null; updatedAt: string },
+  turnId: string,
+  extra?: Partial<WorkLiveTurnSnapshot>,
+): WorkLiveTurnSnapshot {
+  const existing = state.liveTurns.get(thread.channelId)
+  if (existing && existing.turnId === turnId) return existing
+  const snapshot: WorkLiveTurnSnapshot = {
+    channelId: thread.channelId,
+    turnId,
+    runtime: thread.runtime,
+    model: thread.model,
+    effort: thread.effort,
+    streamSeq: -1,
+    blocks: [],
+    startedAt: thread.updatedAt,
+    ...extra,
   }
-  state.liveTurns.set(snapshot.channelId, snapshot)
+  setLiveTurn(state, snapshot)
+  return snapshot
 }
 
 function setDispatchedTurn(state: WorkMachineState, channelId: string, entry: WorkDispatchedTurn): void {
-  if (!state.dispatchedTurns.has(channelId) && state.dispatchedTurns.size >= MAX_LIVE_TURNS_PER_MACHINE) {
-    const oldestKey = state.dispatchedTurns.keys().next().value
-    if (oldestKey !== undefined) state.dispatchedTurns.delete(oldestKey)
-  }
-  state.dispatchedTurns.set(channelId, entry)
+  setBoundedMapEntry(state.dispatchedTurns, channelId, entry, MAX_LIVE_TURNS_PER_MACHINE)
 }
 
 function getLiveMachineSockets(context: WsDurableContext): ReadonlySet<WebSocket> | null {
@@ -189,123 +195,49 @@ function enqueueWorkLifecycle<T>(state: WorkMachineState | null, task: () => Pro
   return next
 }
 
-function extractTrailingWorkTextForMentions(
-  blocks: readonly WorkTurnBlock[] | undefined,
-  fallbackText: string,
-): string {
-  if (!blocks || blocks.length === 0) return fallbackText
-  const trailing: string[] = []
-  for (let i = blocks.length - 1; i >= 0; i -= 1) {
-    const block = blocks[i]!
-    if (block.kind !== "text") break
-    trailing.push(block.text)
+async function dispatchPendingWorkRequest<T>(
+  pendingMap: Map<string, PendingWorkRequest<T>> | null,
+  requestId: string,
+  payload: string,
+  forward: (frame: string) => { sent: number; unsupported: number },
+  makeError: (error: string) => T,
+): Promise<Response> {
+  if (!pendingMap) return Response.json(makeError("Machine unavailable"))
+  const waitPromise = new Promise<T>((resolve) => {
+    const timer = setTimeout(() => {
+      pendingMap.delete(requestId)
+      resolve(makeError("Timed out waiting for machine"))
+    }, CHECK_CWD_TIMEOUT_MS)
+    pendingMap.set(requestId, { resolve, timer })
+  })
+  const receipt = forward(payload)
+  if (receipt.sent === 0) {
+    const pending = pendingMap.get(requestId)
+    if (pending) {
+      clearTimeout(pending.timer)
+      pendingMap.delete(requestId)
+    }
+    return Response.json(makeError("Machine is offline"))
   }
-  return trailing.reverse().join("\n")
+  return Response.json(await waitPromise)
 }
 
-async function notifyWorkMentions(
-  context: WsDurableContext,
-  db: Database,
-  identity: CommunityMachineIdentity,
-  ws: WebSocket | undefined,
-  params: {
-    channelId: string
-    ownerUserId: string
-    messageId: string
-    seq: number
-    authorId: string
-    scanText: string
-  },
-): Promise<void> {
-  try {
-    const mentionedSet = new Set<string>()
-    if (
-      params.scanText.includes("@")
-      && typeof queries.communityWorkThread?.enrollAndExtractOwnerBotMentions === "function"
-    ) {
-      const enrolled = await queries.communityWorkThread.enrollAndExtractOwnerBotMentions(db, {
-        channelId: params.channelId,
-        ownerUserId: params.ownerUserId,
-        messageId: params.messageId,
-        content: params.scanText,
-      })
-      for (const id of enrolled.mentionedBotUserIds) mentionedSet.add(id)
-    }
-    const allNotifyIds =
-      typeof queries.communityWorkThread?.listWorkThreadAllNotifyBotIds === "function"
-        ? await queries.communityWorkThread.listWorkThreadAllNotifyBotIds(db, params.channelId, params.ownerUserId)
-        : []
-    const targetBotIds = new Set<string>([...mentionedSet, ...allNotifyIds])
-    if (targetBotIds.size === 0) return
-    if (typeof queries.communityBot?.findWakeCandidates !== "function") return
-    const candidates = await queries.communityBot.findWakeCandidates(db, {
-      recipients: [...targetBotIds],
-      channelId: params.channelId,
-      newSeq: params.seq,
-    })
-    const eligible = candidates.filter((c) => targetBotIds.has(c.botUserId))
-    if (eligible.length === 0) return
-
-    const channelRef = formatRef({ server: WORK_SERVER, channel: params.channelId })
-    const byMachine = new Map<string, HostCommand[]>()
-    for (const candidate of eligible) {
-      const built = await buildUnreadWakeCommandFromResolved({
-        botUserId: candidate.botUserId,
-        name: candidate.name,
-        discriminator: candidate.discriminator,
-        ownerUserId: candidate.ownerUserId ?? null,
-        machineId: candidate.machineId,
-        runtime: candidate.runtime,
-        modelName: candidate.modelName ?? null,
-        reasoningEffort: candidate.reasoningEffort ?? null,
-        runtimeConfigRevision: candidate.runtimeConfigRevision ?? 0,
-        messageId: params.messageId,
-        channelId: params.channelId,
-        channel: channelRef,
-        seq: params.seq,
-        authorId: params.authorId,
-        isMention: mentionedSet.has(candidate.botUserId),
-      })
-      const list = byMachine.get(built.machineId) ?? []
-      list.push(built.command)
-      byMachine.set(built.machineId, list)
-    }
-
-    for (const [targetMachineId, commands] of byMachine) {
-      if (targetMachineId === identity.machineId) {
-        const sockets = getLiveMachineSockets(context) ?? (ws ? new Set([ws]) : null)
-        if (!sockets) continue
-        for (const socket of sockets) {
-          if (socket.readyState !== WebSocket.OPEN) continue
-          for (const command of commands) {
-            try { socket.send(JSON.stringify(command)) } catch {}
-          }
-        }
-        await broadcastWakeTyping(context, commands)
-        continue
-      }
-      if (typeof queries.communityMachine?.getActiveDoNamesForMachine !== "function") continue
-      const doNames = await queries.communityMachine.getActiveDoNamesForMachine(db, targetMachineId)
-      const bodyText = JSON.stringify({ commands })
-      await Promise.allSettled(
-        doNames.map((doName) =>
-          context.env.WS_DO.get(context.env.WS_DO.idFromName("community-machine:" + doName)).fetch(
-            new Request("http://internal/forward-agent-wake-batch", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: bodyText,
-            }),
-          ),
-        ),
-      )
-    }
-  } catch (err) {
-    context.log.warn("work_thread_bot_wake_failed", {
-      channelId: params.channelId,
-      messageId: params.messageId,
-      err: String(err),
-    })
+function rejectAllPendingRequests<T>(
+  pendingMap: Map<string, PendingWorkRequest<T>>,
+  result: T,
+): void {
+  for (const [reqId, pending] of pendingMap) {
+    clearTimeout(pending.timer)
+    pending.resolve(result)
+    pendingMap.delete(reqId)
   }
+}
+
+function rollbackTrackedWorkTurn(state: WorkMachineState, channelId: string, turnId: string): void {
+  state.lifecycleEpoch += 1
+  bumpChannelLifecycleEpoch(state, channelId)
+  if (state.liveTurns.get(channelId)?.turnId === turnId) state.liveTurns.delete(channelId)
+  if (state.dispatchedTurns.get(channelId)?.turnId === turnId) state.dispatchedTurns.delete(channelId)
 }
 
 export async function handleMachineWorkFetch(
@@ -329,45 +261,23 @@ export async function handleMachineWorkFetch(
     const state = getWorkState(context)
 
     if (cmd.type === "work:check_cwd") {
-      if (!state) return Response.json({ ok: false, exists: false, isGitRepo: false, error: "Machine unavailable" })
-      const waitPromise = new Promise<CheckCwdResult>((resolve) => {
-        const timer = setTimeout(() => {
-          state.pendingCwdChecks.delete(cmd.requestId)
-          resolve({ ok: false, exists: false, isGitRepo: false, error: "Timed out waiting for machine" })
-        }, CHECK_CWD_TIMEOUT_MS)
-        state.pendingCwdChecks.set(cmd.requestId, { resolve, timer })
-      })
-      const receipt = forward(JSON.stringify(cmd))
-      if (receipt.sent === 0) {
-        const pending = state.pendingCwdChecks.get(cmd.requestId)
-        if (pending) {
-          clearTimeout(pending.timer)
-          state.pendingCwdChecks.delete(cmd.requestId)
-        }
-        return Response.json({ ok: false, exists: false, isGitRepo: false, error: "Machine is offline" })
-      }
-      return Response.json(await waitPromise)
+      return dispatchPendingWorkRequest(
+        state?.pendingCwdChecks ?? null,
+        cmd.requestId,
+        JSON.stringify(cmd),
+        forward,
+        (error) => ({ ok: false, exists: false, isGitRepo: false, error }),
+      )
     }
 
     if (cmd.type === "work:list_dirs") {
-      if (!state) return Response.json({ ok: false, baseDir: "", entries: [], error: "Machine unavailable" })
-      const waitPromise = new Promise<ListDirsResult>((resolve) => {
-        const timer = setTimeout(() => {
-          state.pendingDirLists.delete(cmd.requestId)
-          resolve({ ok: false, baseDir: "", entries: [], error: "Timed out waiting for machine" })
-        }, CHECK_CWD_TIMEOUT_MS)
-        state.pendingDirLists.set(cmd.requestId, { resolve, timer })
-      })
-      const receipt = forward(JSON.stringify(cmd))
-      if (receipt.sent === 0) {
-        const pending = state.pendingDirLists.get(cmd.requestId)
-        if (pending) {
-          clearTimeout(pending.timer)
-          state.pendingDirLists.delete(cmd.requestId)
-        }
-        return Response.json({ ok: false, baseDir: "", entries: [], error: "Machine is offline" })
-      }
-      return Response.json(await waitPromise)
+      return dispatchPendingWorkRequest(
+        state?.pendingDirLists ?? null,
+        cmd.requestId,
+        JSON.stringify(cmd),
+        forward,
+        (error) => ({ ok: false, baseDir: "", entries: [], error }),
+      )
     }
 
     if (cmd.type === "work:respond") {
@@ -390,20 +300,20 @@ export async function handleMachineWorkFetch(
     }
 
     if (cmd.type === "work:send") {
+      const seedSnapshot = (): WorkLiveTurnSnapshot => ({
+        channelId: cmd.channelId,
+        turnId: cmd.turnId,
+        runtime: cmd.runtime,
+        model: cmd.model,
+        effort: cmd.effort,
+        streamSeq: -1,
+        blocks: [],
+        startedAt: new Date().toISOString(),
+      })
       if (cmd.skipDaemonForward) {
         if (state && !isRecentlyFinishedTurn(state, cmd.turnId)) {
-          const existing = state.liveTurns.get(cmd.channelId)
-          if (!existing || existing.turnId !== cmd.turnId) {
-            setLiveTurn(state, {
-              channelId: cmd.channelId,
-              turnId: cmd.turnId,
-              runtime: cmd.runtime,
-              model: cmd.model,
-              effort: cmd.effort,
-              streamSeq: -1,
-              blocks: [],
-              startedAt: new Date().toISOString(),
-            })
+          if (state.liveTurns.get(cmd.channelId)?.turnId !== cmd.turnId) {
+            setLiveTurn(state, seedSnapshot())
           }
           setDispatchedTurn(state, cmd.channelId, {
             turnId: cmd.turnId,
@@ -416,16 +326,7 @@ export async function handleMachineWorkFetch(
       if (state) {
         state.lifecycleEpoch += 1
         bumpChannelLifecycleEpoch(state, cmd.channelId)
-        setLiveTurn(state, {
-          channelId: cmd.channelId,
-          turnId: cmd.turnId,
-          runtime: cmd.runtime,
-          model: cmd.model,
-          effort: cmd.effort,
-          streamSeq: -1,
-          blocks: [],
-          startedAt: new Date().toISOString(),
-        })
+        setLiveTurn(state, seedSnapshot())
         setDispatchedTurn(state, cmd.channelId, {
           turnId: cmd.turnId,
           status: "running",
@@ -435,12 +336,7 @@ export async function handleMachineWorkFetch(
       const { skipDaemonForward: _skip, ...wireCmd } = cmd
       const receipt = forward(JSON.stringify(wireCmd))
       if (receipt.sent === 0 && state) {
-        state.lifecycleEpoch += 1
-        bumpChannelLifecycleEpoch(state, cmd.channelId)
-        const live = state.liveTurns.get(cmd.channelId)
-        if (live && live.turnId === cmd.turnId) state.liveTurns.delete(cmd.channelId)
-        const dispatched = state.dispatchedTurns.get(cmd.channelId)
-        if (dispatched && dispatched.turnId === cmd.turnId) state.dispatchedTurns.delete(cmd.channelId)
+        rollbackTrackedWorkTurn(state, cmd.channelId, cmd.turnId)
       }
       return Response.json(receipt)
     } else if (cmd.type === "work:session_close" && state) {
@@ -558,20 +454,7 @@ export async function handleWorkUplinkFrame(
             && state.offlineEpoch === startOfflineEpoch
             && getChannelLifecycleEpoch(state, frame.channelId) === startChannelEpoch
           ) {
-            let recovered = state.liveTurns.get(frame.channelId)
-            if (!recovered || recovered.turnId !== frame.turnId) {
-              recovered = {
-                channelId: frame.channelId,
-                turnId: frame.turnId,
-                runtime: row.runtime,
-                model: row.model,
-                effort: row.effort,
-                streamSeq: -1,
-                blocks: [],
-                startedAt: row.updatedAt,
-              }
-              setLiveTurn(state, recovered)
-            }
+            const recovered = ensureLiveTurnFromThread(state, row, frame.turnId)
             buffered.sort((a, b) => a.streamSeq - b.streamSeq)
             for (const item of buffered) {
               if (item.streamSeq <= recovered.streamSeq) continue
@@ -645,22 +528,13 @@ export async function handleWorkUplinkFrame(
       })
       if (updated && updated.activeTurnId === frame.turnId) {
         if (state && updated.ownerUserId === identity.userId) {
-          const live = state.liveTurns.get(frame.channelId)
-          if (!live || live.turnId !== frame.turnId) {
-            setLiveTurn(state, {
-              channelId: updated.channelId,
-              turnId: frame.turnId,
-              runtime: updated.runtime,
-              model: frame.resolvedModel ?? updated.model,
-              effort: frame.resolvedEffort ?? updated.effort,
-              streamSeq: -1,
-              blocks: [],
-              startedAt: updated.updatedAt,
-              ...(frame.sessionPhase !== undefined ? { sessionPhase: frame.sessionPhase } : {}),
-              ...(frame.usage !== undefined ? { usage: frame.usage } : {}),
-              ...(frame.subagents !== undefined ? { subagents: frame.subagents } : {}),
-            })
-          }
+          ensureLiveTurnFromThread(state, updated, frame.turnId, {
+            model: frame.resolvedModel ?? updated.model,
+            effort: frame.resolvedEffort ?? updated.effort,
+            ...(frame.sessionPhase !== undefined ? { sessionPhase: frame.sessionPhase } : {}),
+            ...(frame.usage !== undefined ? { usage: frame.usage } : {}),
+            ...(frame.subagents !== undefined ? { subagents: frame.subagents } : {}),
+          })
         }
         await broadcastWorkThreadUpdated(context, identity.userId, updated, {
           ...(frame.sessionPhase !== undefined ? { sessionPhase: frame.sessionPhase } : {}),
@@ -692,21 +566,10 @@ export async function handleWorkUplinkFrame(
       })
       if (updated) {
         if (state && updated.ownerUserId === identity.userId && updated.activeTurnId === frame.turnId) {
-          const live = state.liveTurns.get(frame.channelId)
-          if (!live || live.turnId !== frame.turnId) {
-            setLiveTurn(state, {
-              channelId: updated.channelId,
-              turnId: frame.turnId,
-              runtime: updated.runtime,
-              model: updated.model,
-              effort: updated.effort,
-              streamSeq: -1,
-              blocks: [],
-              startedAt: updated.updatedAt,
-              pendingInput: frame.pendingInput,
-              sessionPhase: frame.pendingInput ? "waiting_input" : "running",
-            })
-          }
+          ensureLiveTurnFromThread(state, updated, frame.turnId, {
+            pendingInput: frame.pendingInput,
+            sessionPhase: frame.pendingInput ? "waiting_input" : "running",
+          })
         }
         await broadcastWorkThreadUpdated(context, identity.userId, updated, {
           pendingInput: frame.pendingInput,
@@ -837,27 +700,15 @@ export async function handleWorkUplinkFrame(
         }
       }
 
-      // Offline delete convergence: for any daemon-reported warmChannelIds or activeTurns
-      // whose work_thread_meta row no longer exists in D1, tell the daemon to close and
-      // purge its local scratch directory.
-      const reportedChannelIds = [
-        ...new Set([
-          ...(frame.warmChannelIds ?? []),
-          ...frame.activeTurns.map((t) => t.channelId),
-        ]),
-      ]
+      // Offline delete convergence: close and purge local scratch for threads deleted from D1.
+      const reportedChannelIds = [...new Set([...(frame.warmChannelIds ?? []), ...frame.activeTurns.map((t) => t.channelId)])]
       if (
         reportedChannelIds.length > 0
-        && ws
-        && ws.readyState === WebSocket.OPEN
+        && ws?.readyState === WebSocket.OPEN
         && typeof queries.communityWorkThread?.listExistingWorkThreadChannelIds === "function"
       ) {
         try {
-          const existingIds = await queries.communityWorkThread.listExistingWorkThreadChannelIds(
-            db,
-            identity.machineId,
-            reportedChannelIds,
-          )
+          const existingIds = await queries.communityWorkThread.listExistingWorkThreadChannelIds(db, identity.machineId, reportedChannelIds)
           for (const channelId of reportedChannelIds) {
             if (existingIds.has(channelId)) continue
             if (state) {
@@ -866,20 +717,11 @@ export async function handleWorkUplinkFrame(
               state.dispatchedTurns.delete(channelId)
             }
             if (ws.readyState === WebSocket.OPEN) {
-              ws.send(
-                JSON.stringify({
-                  type: "work:session_close",
-                  channelId,
-                  cleanupScratch: true,
-                }),
-              )
+              ws.send(JSON.stringify({ type: "work:session_close", channelId, cleanupScratch: true }))
             }
           }
         } catch (err) {
-          context.log.warn("work_reconcile_orphan_cleanup_failed", {
-            machineId: identity.machineId,
-            err: String(err),
-          })
+          context.log.warn("work_reconcile_orphan_cleanup_failed", { machineId: identity.machineId, err: String(err) })
         }
       }
       return true
@@ -967,78 +809,58 @@ export async function handleWorkUplinkFrame(
     const isDuplicate = committed ? committed.isDuplicate : false
     const thread = committed ? committed.thread : reconciledLocal!.thread
 
-    const loadAssistantAttachments = async (
-      messageId: string,
-    ): Promise<CommunityMessageCreate["message"]["attachments"] | undefined> => {
-      if (!frame.attachmentIds || frame.attachmentIds.length === 0) return undefined
-      const rows = await queries.communityAttachment.listMessageAttachments(db, messageId)
-      if (rows.length === 0) return undefined
-      return rows.map((row) => ({
-        id: row.id,
-        name: row.filename,
-        url: `/api/community/channels/${thread.channelId}/attachments/${row.id}`,
-        thumbnailUrl: row.thumbnailR2Key
-          ? `/api/community/channels/${thread.channelId}/attachments/${row.id}/thumbnail`
-          : null,
-        contentType: row.contentType ?? "application/octet-stream",
-        sizeBytes: row.size ?? 0,
-        width: row.width ?? null,
-        height: row.height ?? null,
-      }))
+    if (reconciledLocal && !reconciledLocal.alreadyPersisted && reconciledLocal.userMessage) {
+      await broadcastUserWorkMessage(
+        context,
+        identity.userId,
+        thread.channelId,
+        reconciledLocal.userMessage,
+        reconciledLocal.userAttachments,
+        reconciledLocal.userMessage.clientNonce ?? null,
+      )
+      if (
+        "readStateRevision" in reconciledLocal.userMessage
+        && reconciledLocal.userMessage.readStateRevision !== undefined
+      ) {
+        await notifyUserDO(context, identity.userId, {
+          type: WS_EVENTS.READ_STATE_ADVANCED,
+          revision: reconciledLocal.userMessage.readStateRevision,
+          inboxChanged: true,
+        })
+      }
     }
 
-    let persistedAssistantMsg: { id: string; seq: number; authorId: string; content: string } | null = null
-    if (reconciledLocal && !reconciledLocal.alreadyPersisted) {
-      if (reconciledLocal.userMessage) {
-        await broadcastUserWorkMessage(
-          context,
-          identity.userId,
-          thread.channelId,
-          reconciledLocal.userMessage,
-          reconciledLocal.userAttachments,
-          reconciledLocal.userMessage.clientNonce ?? null,
-        )
-        if (
-          "readStateRevision" in reconciledLocal.userMessage
-          && reconciledLocal.userMessage.readStateRevision !== undefined
-        ) {
-          await notifyUserDO(context, identity.userId, {
-            type: WS_EVENTS.READ_STATE_ADVANCED,
-            revision: reconciledLocal.userMessage.readStateRevision,
-            inboxChanged: true,
-          })
-        }
-      }
-      if (reconciledLocal.assistantMessage) {
-        persistedAssistantMsg = reconciledLocal.assistantMessage
-        await broadcastAssistantWorkMessage(
-          context,
-          identity.userId,
-          thread.channelId,
-          reconciledLocal.assistantMessage,
-          await loadAssistantAttachments(reconciledLocal.assistantMessage.id),
-        )
-      }
-    } else if (committed && !committed.isDuplicate && committed.message) {
-      persistedAssistantMsg = committed.message
+    const persistedAssistantMsg =
+      reconciledLocal && !reconciledLocal.alreadyPersisted
+        ? reconciledLocal.assistantMessage
+        : committed && !committed.isDuplicate
+          ? committed.message
+          : null
+    if (persistedAssistantMsg) {
       await broadcastAssistantWorkMessage(
         context,
         identity.userId,
         thread.channelId,
-        committed.message,
-        await loadAssistantAttachments(committed.message.id),
+        persistedAssistantMsg,
+        await loadAssistantWorkAttachments(db, thread.channelId, persistedAssistantMsg.id, frame.attachmentIds),
       )
     }
 
     if (persistedAssistantMsg && frame.status === "completed") {
-      await notifyWorkMentions(context, db, identity, ws, {
-        channelId: thread.channelId,
-        ownerUserId: thread.ownerUserId,
-        messageId: persistedAssistantMsg.id,
-        seq: persistedAssistantMsg.seq,
-        authorId: persistedAssistantMsg.authorId,
-        scanText: extractTrailingWorkTextForMentions(sanitizedBlocks, persistedAssistantMsg.content),
-      })
+      await notifyWorkMentions(
+        context,
+        db,
+        identity,
+        getLiveMachineSockets(context) ?? (ws ? new Set([ws]) : null),
+        {
+          channelId: thread.channelId,
+          ownerUserId: thread.ownerUserId,
+          messageId: persistedAssistantMsg.id,
+          seq: persistedAssistantMsg.seq,
+          authorId: persistedAssistantMsg.authorId,
+          scanText: extractTrailingWorkTextForMentions(sanitizedBlocks, persistedAssistantMsg.content),
+        },
+      )
     }
 
     await broadcastWorkThreadUpdated(context, identity.userId, thread, {
@@ -1119,14 +941,7 @@ export async function handleWorkUplinkFrame(
             ...(popped.prompt.attachments?.length ? { attachments: popped.prompt.attachments } : {}),
           }))
         } catch (err) {
-          if (state) {
-            state.lifecycleEpoch += 1
-            bumpChannelLifecycleEpoch(state, popped.thread.channelId)
-            const live = state.liveTurns.get(popped.thread.channelId)
-            if (live && live.turnId === nextTurnId) state.liveTurns.delete(popped.thread.channelId)
-            const dispatched = state.dispatchedTurns.get(popped.thread.channelId)
-            if (dispatched && dispatched.turnId === nextTurnId) state.dispatchedTurns.delete(popped.thread.channelId)
-          }
+          if (state) rollbackTrackedWorkTurn(state, popped.thread.channelId, nextTurnId)
           const failed = await queries.communityWorkThread.failWorkTurn(db, {
             channelId: popped.thread.channelId,
             ownerUserId: popped.thread.ownerUserId,
@@ -1157,15 +972,7 @@ export async function clearWorkStateOnMachineOffline(
     state.liveTurns.clear()
     state.dispatchedTurns.clear()
     state.pendingStreamRecoveries.clear()
-    for (const [reqId, pending] of state.pendingCwdChecks) {
-      clearTimeout(pending.timer)
-      pending.resolve({ ok: false, exists: false, isGitRepo: false, error: "Machine disconnected" })
-      state.pendingCwdChecks.delete(reqId)
-    }
-    for (const [reqId, pending] of state.pendingDirLists) {
-      clearTimeout(pending.timer)
-      pending.resolve({ ok: false, baseDir: "", entries: [], error: "Machine disconnected" })
-      state.pendingDirLists.delete(reqId)
-    }
+    rejectAllPendingRequests(state.pendingCwdChecks, { ok: false, exists: false, isGitRepo: false, error: "Machine disconnected" })
+    rejectAllPendingRequests(state.pendingDirLists, { ok: false, baseDir: "", entries: [], error: "Machine disconnected" })
   }
 }

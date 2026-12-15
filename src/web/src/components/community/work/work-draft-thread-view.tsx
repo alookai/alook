@@ -55,6 +55,7 @@ import {
   workDraftComposerKey,
 } from "./work-draft-store"
 import { WorkMachineLabel } from "./work-running-bars"
+import { extractLeafFolder } from "./work-thread-chrome"
 import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
 import { WorkDraftOptimisticStream } from "./work-thread-view-sections"
 
@@ -69,14 +70,6 @@ type PendingDraftSend = {
   runtime: string
   model: string | null
   effort: string | null
-}
-
-function extractLeafFolder(cwd: string | null | undefined): string | null {
-  if (!cwd) return null
-  const trimmed = cwd.replace(/\/+$/, "")
-  if (!trimmed) return cwd
-  const parts = trimmed.split("/").filter(Boolean)
-  return parts.at(-1) ?? trimmed
 }
 
 export function WorkDraftThreadView({

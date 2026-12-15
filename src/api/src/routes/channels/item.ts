@@ -15,7 +15,7 @@ import {
   fanOutToUsers,
 } from "../../services/fanout"
 import { parseGroupDmName, postGroupDmSystemMessage } from "../../services/group-dm"
-import { scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
+import { cleanupOrEnqueueCommunityMedia } from "../../services/media-cleanup"
 import { parseBoundedInt } from "../../services/member-dto"
 import { parseForumCreatedAtCursor } from "../../services/message-window"
 import {
@@ -25,7 +25,7 @@ import {
 } from "../../services/permissions"
 import { fetchUserPresence } from "../../services/presence"
 import { readArchivedForumPost } from "../../services/resolve-ref"
-import { wsDoFetch } from "../../services/ws-do-client"
+import { scheduleWorkSessionClose } from "../../services/work-thread"
 import type { AppEnv } from "../../types"
 import {
   makeDispatchDeps,
@@ -465,39 +465,13 @@ export const channelItemRoutes = new Hono<AppEnv>()
     if (!result.deleted) return c.json({ error: "channel not found" }, 404)
 
     const execCtx = tryGetExecutionCtx(c)
-    if (result.cleanupKeys?.length && c.env.COMMUNITY_MEDIA) {
-      if (execCtx) {
-        scheduleCommunityMediaCleanup(c.env.COMMUNITY_MEDIA, execCtx, {
-          db,
-          keys: result.cleanupKeys,
-          warning: {
-            event: "channel_delete_media_cleanup_failed",
-            fields: { channelId },
-          },
-        })
-      } else {
-        await queries.reliability
-          .enqueuePendingMediaCleanupKeys(db, result.cleanupKeys, {
-            lastError: "context_unavailable",
-          })
-          .catch(() => undefined)
-      }
-    }
-
-    if (workThreadRow?.machineId) {
-      const closeTask = wsDoFetch(
-        c.env,
-        `/community-machine/by-id/${encodeURIComponent(workThreadRow.machineId)}/work/command`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: "work:session_close", channelId, cleanupScratch: true }),
-        },
-        { label: "work-session-close", type: "work:session_close" },
-      ).catch(() => undefined)
-      if (execCtx) execCtx.waitUntil(closeTask)
-      else void closeTask
-    }
+    await cleanupOrEnqueueCommunityMedia(db, c.env.COMMUNITY_MEDIA, execCtx, {
+      keys: result.cleanupKeys,
+      warning: { event: "channel_delete_media_cleanup_failed", fields: { channelId } },
+    })
+    scheduleWorkSessionClose(c.env, execCtx, workThreadRow?.machineId, channelId, {
+      cleanupScratch: true,
+    })
 
     await broadcastDeliveriesSafe(
       fanoutDeps,

@@ -17,6 +17,7 @@ import { jsonTextSet } from "../json-set"
 import {
   type AccountReadStateRevisionByUser,
 } from "./read-state"
+import { findReferencedAttachmentMediaKeys } from "./reliability"
 import { buildPruneServerRailStatement } from "./server-rail"
 
 export type DeleteCommunityMediaResult = {
@@ -183,29 +184,13 @@ async function deleteChannelWithMediaAttempt(
     }
   }
 
-  const candidateR2Keys = [...new Set(candidateAttachments.map((a) => a.r2Key).filter((k): k is string => Boolean(k)))]
-  const candidateThumbKeys = [...new Set(candidateAttachments.map((a) => a.thumbnailR2Key).filter((k): k is string => Boolean(k)))]
-  const [survivingR2Rows, survivingThumbRows] = await Promise.all([
-    candidateR2Keys.length > 0
-      ? db
-          .selectDistinct({ key: communityAttachment.r2Key })
-          .from(communityAttachment)
-          .where(inArray(communityAttachment.r2Key, jsonTextSet(db, candidateR2Keys)))
-      : Promise.resolve([]),
-    candidateThumbKeys.length > 0
-      ? db
-          .selectDistinct({ key: communityAttachment.thumbnailR2Key })
-          .from(communityAttachment)
-          .where(inArray(communityAttachment.thumbnailR2Key, jsonTextSet(db, candidateThumbKeys)))
-      : Promise.resolve([]),
-  ])
-  const survivingKeys = new Set<string>([
-    ...survivingR2Rows.map((r) => r.key),
-    ...survivingThumbRows.map((r) => r.key).filter((k): k is string => Boolean(k)),
-  ])
-  const cleanupKeys = [...new Set([...candidateR2Keys, ...candidateThumbKeys])].filter(
-    (key) => !survivingKeys.has(key),
-  )
+  const candidateKeys = [
+    ...new Set(candidateAttachments.flatMap((a) => [a.r2Key, a.thumbnailR2Key]).filter((k): k is string => Boolean(k))),
+  ]
+  const survivingKeys = candidateKeys.length > 0
+    ? await findReferencedAttachmentMediaKeys(db, candidateKeys)
+    : new Set<string>()
+  const cleanupKeys = candidateKeys.filter((key) => !survivingKeys.has(key))
 
   return {
     deleted: true,

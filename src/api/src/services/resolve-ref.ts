@@ -23,6 +23,19 @@ export interface ApiResolveTargetOpts {
   fanoutDeps?: ApiFanoutDeps
 }
 
+async function hasWorkThreadActorAccess(
+  db: Database,
+  userId: string,
+  ownerUserId: string | null,
+  route: string,
+): Promise<boolean> {
+  if (!ownerUserId || userId === ownerUserId) return true
+  return withD1Retry(
+    () => queries.communityWorkThread.isActiveOwnerBot(db, userId, ownerUserId),
+    { route },
+  )
+}
+
 export function resolveTargetErrorResponse(
   resolved: Extract<ApiTargetResolution, { error: 400 | 403 | 404 }>,
 ): Response {
@@ -177,42 +190,26 @@ export async function resolveTargetForMember(
     const canSingleSql =
       typeof (db as unknown as { select?: unknown })?.select === "function"
       && typeof queries.communityRefResolve?.resolveGroupRefTargetForMember === "function"
-    let channelId: string | null = null
-    let ownerUserId: string | null = null
+    let channelId: string
+    let ownerUserId: string | null
     if (canSingleSql) {
       const resolved = await withD1Retry(
-        () =>
-          queries.communityRefResolve.resolveGroupRefTargetForMember(db, userId, {
-            groupId: parsed.channel,
-            channelType: "work_thread",
-          }),
+        () => queries.communityRefResolve.resolveGroupRefTargetForMember(db, userId, { groupId: parsed.channel, channelType: "work_thread" }),
         { route: "community/resolve-ref:work-single" },
       )
-      if (resolved.kind !== "channel") {
-        return { error: 404, message: "work thread not found" }
-      }
+      if (resolved.kind !== "channel") return { error: 404, message: "work thread not found" }
       channelId = resolved.channelId
       ownerUserId = resolved.creatorId ?? null
     } else {
-      const workThread = await withD1Retry(
-        () => queries.communityWorkThread.getWorkThreadByChannelId(db, parsed.channel),
-        { route: "community/resolve-ref:work-thread" },
-      )
-      if (!workThread) return { error: 404, message: "work thread not found" }
-      const isMember = await withD1Retry(
-        () => queries.communityChannel.isChannelMember(db, workThread.channelId, userId, "access"),
-        { route: "community/resolve-ref:work-member" },
-      )
-      if (!isMember) return { error: 404, message: "work thread not found" }
+      const workThread = await withD1Retry(() => queries.communityWorkThread.getWorkThreadByChannelId(db, parsed.channel), { route: "community/resolve-ref:work-thread" })
+      if (!workThread || !(await withD1Retry(() => queries.communityChannel.isChannelMember(db, workThread.channelId, userId, "access"), { route: "community/resolve-ref:work-member" }))) {
+        return { error: 404, message: "work thread not found" }
+      }
       channelId = workThread.channelId
       ownerUserId = workThread.ownerUserId
     }
-    if (ownerUserId && userId !== ownerUserId) {
-      const isOwnedBot = await withD1Retry(
-        () => queries.communityWorkThread.isActiveOwnerBot(db, userId, ownerUserId!),
-        { route: "community/resolve-ref:work-bot-owner" },
-      )
-      if (!isOwnedBot) return { error: 404, message: "work thread not found" }
+    if (!(await hasWorkThreadActorAccess(db, userId, ownerUserId, "community/resolve-ref:work-bot-owner"))) {
+      return { error: 404, message: "work thread not found" }
     }
     const canonicalRef = formatCanonicalRef({ type: "work_thread", workThreadId: channelId }) ?? undefined
     return { kind: "channel", channelId, ...(canonicalRef ? { canonicalRef } : {}) }
@@ -528,13 +525,11 @@ export async function resolveMessageTarget(
         () => queries.communityWorkThread.getWorkThreadByChannelId(db, channelId),
         { route: "community/resolve-ref:work-target-meta" },
       )
-      if (!workThread) return { ok: false, status: 404, error: "work thread not found" }
-      if (userId !== workThread.ownerUserId) {
-        const isOwnedBot = await withD1Retry(
-          () => queries.communityWorkThread.isActiveOwnerBot(db, userId, workThread.ownerUserId),
-          { route: "community/resolve-ref:work-target-bot-owner" },
-        )
-        if (!isOwnedBot) return { ok: false, status: 404, error: "work thread not found" }
+      if (
+        !workThread
+        || !(await hasWorkThreadActorAccess(db, userId, workThread.ownerUserId, "community/resolve-ref:work-target-bot-owner"))
+      ) {
+        return { ok: false, status: 404, error: "work thread not found" }
       }
     }
     return {
