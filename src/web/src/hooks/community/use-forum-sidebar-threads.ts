@@ -20,6 +20,7 @@ import {
 useServerSidebarProjection,
 } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import { channelMembershipKey } from "@/lib/community-db/schema"
 import {
 captureCommunityLiveSnapshotToken,
 assertCommunityLiveSnapshotTokenCurrent,
@@ -497,6 +498,38 @@ export async function reconcileForumSidebarArchiveTag(
   return invalidateForumSidebarBaseExact(queryClient, serverId)
 }
 
+function isVerifiedSidebarRetainCandidate(
+  queryClient: QueryClient,
+  serverId: string,
+  retainId: string | null,
+  window: ForumSidebarWindow | undefined,
+): boolean {
+  if (!window || window.serverId !== serverId) return false
+  if (!retainId) return true
+  const inBase = window.base.some((row) => row.id === retainId)
+  const matchesRetained = window.retained?.id === retainId
+  if (!inBase && !matchesRetained) return false
+  if (matchesRetained && window.retained?.disposition !== "eligible") return true
+  const registry = getCommunityDbRegistry(queryClient)
+  if (!registry?.accountId) return false
+  const channel = registry.collections.channels.get(retainId)
+  if (
+    !channel
+    || channel.serverId !== serverId
+    || channel.type !== "thread"
+    || channel.archived
+    || channel.tags?.includes(FORUM_ARCHIVE_TAG)
+    || !channel.parentChannelId
+    || !channel.parentMessageId
+  ) {
+    return false
+  }
+  const opener = registry.collections.messages.get(channel.parentMessageId)
+  if (!opener || opener.channelId !== channel.parentChannelId) return false
+  if (channel.pinnedAt) return true
+  return Boolean(registry.collections.channelMemberships.get(channelMembershipKey(retainId, registry.accountId, "notify")))
+}
+
 export function useForumSidebarThreads(
   serverId: string,
   retainId: string | null,
@@ -517,19 +550,20 @@ export function useForumSidebarThreads(
       return result.data
     },
   })
+  const result = useMemo(() => readForumSidebarWindowResult(query.data), [query.data])
   const previousRetainId = useRef(retainId)
   useEffect(() => {
     if (previousRetainId.current === retainId) return
     previousRetainId.current = retainId
+    if (isVerifiedSidebarRetainCandidate(queryClient, serverId, retainId, result?.window)) return
     void invalidateForumSidebarBaseExact(queryClient, serverId)
-  }, [queryClient, retainId, serverId])
+  }, [queryClient, result, retainId, serverId])
 
   const hydratedClient = useHydratedClient()
   const [clockNowMs, setClockNowMs] = useMountedClock()
   const serverNowMs = hydratedClient
     ? clockNowMs + (query.data?.serverClockOffsetMs ?? 0)
     : null
-  const result = useMemo(() => readForumSidebarWindowResult(query.data), [query.data])
   const sidebar = useServerSidebarProjection(serverId, retainId, serverNowMs, result?.window, query.isError)
   const canonical = sidebar.projection
   useEffect(() => {

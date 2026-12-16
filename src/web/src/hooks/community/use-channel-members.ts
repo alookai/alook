@@ -377,7 +377,12 @@ export function useChannelMembers(channelId: string, enabled = true, serverId?: 
   }, [active, intent, searchIntent.debounced, searchIntent.query, source, source.signal])
 
   const baseOptions = channelMembersOptions(client, channelId, serverId, dimension)
-  const query = useQuery({ ...baseOptions, enabled: active, subscribed: active })
+  const query = useQuery({
+    ...baseOptions,
+    enabled: active,
+    subscribed: active,
+    staleTime: (cached) => (cached.state.data?.observed !== true ? 0 : Infinity),
+  })
   const searching = active && searchIntent.query.length > 0
   const searchReady = searching && searchIntent.query === searchIntent.debounced
   const searchOptions = channelMembersOptions(client, channelId, serverId, dimension, searchIntent.debounced || "__none__")

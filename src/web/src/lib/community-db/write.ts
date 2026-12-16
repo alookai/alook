@@ -1,10 +1,11 @@
-import { replaceEqualDeep } from "@tanstack/react-query"
+import { hashKey, replaceEqualDeep } from "@tanstack/react-query"
 import { hasVirtualProps } from "@tanstack/react-db"
 import { communityKeys } from "@/lib/query-keys"
 import type { CommunityDbRegistry } from "./collections"
 import { communityCollectionSchemas, type CommunityCollectionName, type CommunityCollectionRows } from "@alook/shared/community-cache"
 
 const acceptedViews = new WeakMap<CommunityDbRegistry, {
+  collectionQueryHashes: Map<CommunityCollectionName, string>
   liveIndexes: Map<CommunityCollectionName, { rows: readonly unknown[]; map: Map<string, unknown> }>
   rows: WeakMap<object, Map<CommunityCollectionName, object | null>>
   snapshots: WeakMap<readonly unknown[], Map<CommunityCollectionName, readonly object[]>>
@@ -14,6 +15,7 @@ function getAcceptedView(registry: CommunityDbRegistry) {
   let view = acceptedViews.get(registry)
   if (!view) {
     view = {
+      collectionQueryHashes: new Map(),
       liveIndexes: new Map(),
       rows: new WeakMap(),
       snapshots: new WeakMap(),
@@ -21,6 +23,20 @@ function getAcceptedView(registry: CommunityDbRegistry) {
     acceptedViews.set(registry, view)
   }
   return view
+}
+
+function getCollectionQueryData<T>(
+  registry: CommunityDbRegistry,
+  name: CommunityCollectionName,
+): T | undefined {
+  const view = getAcceptedView(registry)
+  let queryHash = view.collectionQueryHashes.get(name)
+  if (queryHash === undefined) {
+    const queryKey = communityKeys.communityDbCollection(registry.scopeId, name)
+    queryHash = registry.queryClient.defaultQueryOptions({ queryKey }).queryHash ?? hashKey(queryKey)
+    view.collectionQueryHashes.set(name, queryHash)
+  }
+  return registry.queryClient.getQueryCache().get(queryHash)?.state.data as T | undefined
 }
 
 function patchLiveIndex<N extends CommunityCollectionName>(
@@ -31,9 +47,7 @@ function patchLiveIndex<N extends CommunityCollectionName>(
   changed: readonly CommunityCollectionRows[N][],
   getKey: (row: CommunityCollectionRows[N]) => string,
 ) {
-  const afterRows = registry.queryClient.getQueryData<readonly unknown[]>(
-    communityKeys.communityDbCollection(registry.scopeId, name),
-  )
+  const afterRows = getCollectionQueryData<readonly unknown[]>(registry, name)
   if (!afterRows || afterRows === prevRows) return
   const view = getAcceptedView(registry)
   const live = view.liveIndexes.get(name)
@@ -51,9 +65,7 @@ function invalidateStaleLiveIndex(registry: CommunityDbRegistry, name: Community
   const view = acceptedViews.get(registry)
   const live = view?.liveIndexes.get(name)
   if (!live) return
-  const afterRows = registry.queryClient.getQueryData<readonly unknown[]>(
-    communityKeys.communityDbCollection(registry.scopeId, name),
-  )
+  const afterRows = getCollectionQueryData<readonly unknown[]>(registry, name)
   if (afterRows !== live.rows) view!.liveIndexes.delete(name)
 }
 
@@ -162,7 +174,7 @@ export function parseCommunityCollectionRows<N extends CommunityCollectionName>(
 
 export function readCommunityCollectionRows<N extends CommunityCollectionName>(registry: CommunityDbRegistry, name: N): CommunityCollectionRows[N][] {
   const view = getAcceptedView(registry)
-  const values = registry.queryClient.getQueryData<readonly unknown[]>(communityKeys.communityDbCollection(registry.scopeId, name))
+  const values = getCollectionQueryData<readonly unknown[]>(registry, name)
   if (values) {
     let byName = view.snapshots.get(values)
     const cached = byName?.get(name)
@@ -187,7 +199,7 @@ export function readCommunityCollectionRows<N extends CommunityCollectionName>(r
 export function readCommunityCollectionRow<N extends CommunityCollectionName>(registry: CommunityDbRegistry, name: N, key: string): CommunityCollectionRows[N] | undefined {
   if (!registry.runtime.lifecycle.get().active) return
   const view = getAcceptedView(registry)
-  const rows = registry.queryClient.getQueryData<readonly unknown[]>(communityKeys.communityDbCollection(registry.scopeId, name))
+  const rows = getCollectionQueryData<readonly unknown[]>(registry, name)
   const collection = registry.collections[name]
   let row: unknown
   if (rows) {
@@ -239,7 +251,7 @@ export function writeCommunityCollectionChanges<N extends CommunityCollectionNam
   if (!changed.length && !deletes.length) return verified.length ? recoverCommunityCollection(registry, name) : undefined
   if (collection.status !== "ready") {
     const queryKey = communityKeys.communityDbCollection(registry.scopeId, name)
-    const previous = registry.queryClient.getQueryData<Row[]>(queryKey) ?? []
+    const previous = getCollectionQueryData<Row[]>(registry, name) ?? []
     const replacements = new Map(changed.map(row => [getKey(row), row]))
     const deleted = new Set(deletes)
     const next = previous.flatMap(row => {
@@ -251,8 +263,7 @@ export function writeCommunityCollectionChanges<N extends CommunityCollectionNam
     registry.queryClient.setQueryData(queryKey, [...next, ...replacements.values()])
     return recoverCommunityCollection(registry, name)
   }
-  const queryKey = communityKeys.communityDbCollection(registry.scopeId, name)
-  const prevRows = registry.queryClient.getQueryData<readonly unknown[]>(queryKey)
+  const prevRows = getCollectionQueryData<readonly unknown[]>(registry, name)
   const completion = collection.utils.writeBatch(() => {
     if (deletes.length) collection.utils.writeDelete(deletes)
     if (changed.length) collection.utils.writeUpsert(changed)
@@ -292,7 +303,7 @@ export function writeCommunityCollectionRows<N extends CommunityCollectionName>(
       writeUpsert: (rows: Row[]) => void
     }
   }
-  const committed = registry.queryClient.getQueryData<Row[]>(communityKeys.communityDbCollection(registry.scopeId, name))
+  const committed = getCollectionQueryData<Row[]>(registry, name)
   if (collection.status !== "ready") {
     const next = verified
     registry.queryClient.setQueryData(

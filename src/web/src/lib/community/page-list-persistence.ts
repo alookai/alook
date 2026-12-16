@@ -34,7 +34,7 @@ export type PageListWindow =
   | { kind: "forum"; channelId: string; tag: string | null; data: { pages: [z.infer<typeof forumPageSchema>]; pageParams: [null] } }
   | { kind: "marked"; data: z.infer<typeof markedSchema> }
   | { kind: "forum-tags"; channelId: string; data: ForumTagsSnapshot }
-  | { kind: "pins"; channelId: string; data: z.infer<typeof pinsSchema> }
+  | { kind: "pins"; channelId: string; data: z.infer<typeof pinsSchema> & { observed?: boolean } }
   | { kind: "threads"; channelId: string; data: z.infer<typeof threadsSchema> }
   | { kind: "forum-counts"; serverId: string; data: z.infer<typeof forumPostCountsReadSchema>["counts"] }
 
@@ -68,7 +68,7 @@ export function readPageListWindow(key: readonly unknown[], value: unknown): Pag
       if (parsed.success) return { kind: "forum-tags", channelId, data: { ...parsed.data, observed: false } }
     } else if (key[3] === "pins") {
       const parsed = pinsSchema.safeParse(value)
-      if (parsed.success) return { kind: "pins", channelId, data: parsed.data }
+      if (parsed.success) return { kind: "pins", channelId, data: { ...parsed.data, observed: false } }
     } else {
       const parsed = threadsSchema.safeParse(value)
       if (parsed.success && parsed.data.parentChannelId === channelId) return { kind: "threads", channelId, data: parsed.data }

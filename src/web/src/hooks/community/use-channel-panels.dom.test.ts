@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
-import { usePins, useThreads } from "./use-channel-panels"
+import { useForumTags, usePins, useThreads } from "./use-channel-panels"
 import { usePinMessage } from "./mutations/message-memberships"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
@@ -75,5 +75,44 @@ describe("usePins", () => {
     await expect(disabledPins!({} as never)).rejects.toThrow("disabled")
     await expect(disabledThreads!({} as never)).rejects.toThrow("disabled")
     rendered.unmount()
+  })
+
+  it("reuses live observed pins and forum tags across warm remounts past 5s while refetching observed=false cold restores and invalidated caches", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    const oldUpdatedAt = Date.now() - 60_000
+    owner.client.setQueryData(communityKeys.pins("c1"), { pins: [], observed: true }, { updatedAt: oldUpdatedAt })
+    owner.client.setQueryData(communityKeys.pins("c_restored"), { pins: [], observed: false }, { updatedAt: oldUpdatedAt })
+    owner.client.setQueryData(communityKeys.forumTags("f1"), { tags: ["bug"], observed: true }, { updatedAt: oldUpdatedAt })
+    owner.client.setQueryData(communityKeys.forumTags("f_restored"), { tags: ["stale"], observed: false }, { updatedAt: oldUpdatedAt })
+    api.mockReset().mockImplementation((path: string) => {
+      if (path.endsWith("/messages/tags")) return Promise.resolve({ tags: ["fresh"] })
+      if (path.endsWith("/pins")) return Promise.resolve({ pins: [], resources: resourceBundleFixture() })
+      throw new Error(`Unexpected fetch: ${path}`)
+    })
+    const wrapper = ({ children }: PropsWithChildren) => createElement(CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true }, children)
+
+    const warm = renderHook(() => ({
+      pins: usePins("c1"),
+      tags: useForumTags("f1", true),
+    }), { wrapper })
+    await act(async () => { await Promise.resolve() })
+    expect(api).not.toHaveBeenCalled()
+    warm.unmount()
+
+    const restoredTags = renderHook(() => useForumTags("f_restored", true), { wrapper })
+    await waitFor(() => expect(restoredTags.result.current.data).toEqual({ tags: ["fresh"], observed: true }))
+    expect(api).toHaveBeenCalledWith("/api/community/channels/f_restored/messages/tags", expect.anything())
+    restoredTags.unmount()
+
+    const restoredPins = renderHook(() => usePins("c_restored"), { wrapper })
+    await waitFor(() => expect(restoredPins.result.current.data).toEqual({ pins: [], observed: true }))
+    expect(api).toHaveBeenCalledWith("/api/community/channels/c_restored/pins", expect.anything())
+    restoredPins.unmount()
+
+    await owner.client.invalidateQueries({ queryKey: communityKeys.pins("c1"), exact: true, refetchType: "none" })
+    const invalidatedPins = renderHook(() => usePins("c1"), { wrapper })
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/community/channels/c1/pins", expect.anything()))
+    invalidatedPins.unmount()
   })
 })

@@ -581,9 +581,7 @@ describe("forum sidebar canonical projection", () => {
     let retainId: string | null = null
     const sidebar = renderHook(() => useForumSidebarThreads("server-1", retainId), { wrapper })
     await waitFor(() => expect(sidebar.result.current.threads[0]?.title).toBe("Canonical title"))
-    let releaseRetained!: (value: SidebarThreadEnvelope) => void
-    const retained = new Promise<SidebarThreadEnvelope>((resolve) => { releaseRetained = resolve })
-    apiFetchMock.mockImplementation((url) => url === "/api/community/channels/post-1/messages?entry=1&window=tail&includeRefs=1" ? Promise.resolve(conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0, parentChannelId: "forum-1", parentMessageId: "opener-1", creatorId: null, lastMessageAt: null, id: "post-1", serverId: "server-1", type: "thread", name: "Canonical title", archived: false, createdAt: new Date().toISOString() })) : retained)
+    apiFetchMock.mockImplementation((url) => url === "/api/community/channels/post-1/messages?entry=1&window=tail&includeRefs=1" ? Promise.resolve(conversationEntryFromChannel({ categoryId: null, topic: "", position: 0, messageCount: 0, parentChannelId: "forum-1", parentMessageId: "opener-1", creatorId: null, lastMessageAt: null, id: "post-1", serverId: "server-1", type: "thread", name: "Canonical title", archived: false, createdAt: new Date().toISOString() })) : Promise.resolve(envelope()))
     retainId = "post-1"
     sidebar.rerender()
     const route = renderHook(() => {
@@ -596,14 +594,13 @@ describe("forum sidebar canonical projection", () => {
       expect(route.result.current.metadata.canRead).toBe(true)
       await waitFor(() => expect(route.result.current.metadata.canRead).toBe(true))
       expect(route.result.current.opener.data?.content).toBe("Canonical title")
-      await waitFor(() => expect(apiFetchMock.mock.calls.some(([url]) => new URL(url, "http://localhost").searchParams.get("retainId") === "post-1")).toBe(true))
+      expect(apiFetchMock.mock.calls.some(([url]) => new URL(url, "http://localhost").searchParams.get("retainId") === "post-1")).toBe(false)
       expect(apiFetchMock.mock.calls.filter(([url]) => url === "/api/community/channels/post-1/messages?entry=1&window=tail&includeRefs=1")).toHaveLength(1)
       await waitFor(() => expect(queryClient.getQueryData(conversationEntryOptions(queryClient, { serverId: "server-1", channelId: "post-1" }).queryKey)).toBeDefined())
       expect(isChannelMetadataTokenCurrent(queryClient.getQueryData(conversationEntryOptions(queryClient, { serverId: "server-1", channelId: "post-1" }).queryKey)!.proof)).toBe(true)
     } finally {
       route.unmount()
       sidebar.unmount()
-      await act(async () => releaseRetained(envelope()))
       await invalidateForumSidebarBaseExact(queryClient, "server-1")
     }
   })
@@ -1973,6 +1970,53 @@ describe("forum sidebar canonical projection", () => {
     await waitFor(() => expect(reloadedView.getByTestId("thread-header-title")).toHaveTextContent("saved-thread-name"))
     expect(reloadedView.getByTestId(tid.forumSidebarThread("post-1"))).toHaveTextContent("Edited forum opener title")
     reloadedView.unmount()
+  })
+
+  it("skips redundant sidebar invalidation when switching retainId across already-verified in-window threads or null, while still verifying unknown or archived retainIds fail-closed", async () => {
+    const { queryClient, registry, wrapper } = await setup()
+    apiFetchMock.mockResolvedValueOnce(envelopeFor(["post-1", "post-2"]))
+    let retainId: string | null = null
+    const rendered = renderHook(() => useForumSidebarThreads("server-1", retainId), { wrapper })
+    await waitFor(() => expect(rendered.result.current.threads.map(({ id }) => id).sort()).toEqual(["post-1", "post-2"]))
+    expect(apiFetchMock).toHaveBeenCalledTimes(1)
+
+    // Switching retainId to verified in-window threads and back to null must not trigger refetch.
+    for (const next of ["post-1", "post-2", null] as const) {
+      retainId = next
+      rendered.rerender()
+      await act(async () => { await Promise.resolve() })
+    }
+    expect(apiFetchMock).toHaveBeenCalledTimes(1)
+
+    // Switching to an unknown / >72h thread must still verify with server and preserve negative-retain fail-closed semantics.
+    apiFetchMock.mockResolvedValueOnce({
+      ...envelopeFor(["post-1", "post-2"]),
+      retainedChannel: null,
+      retainedDisposition: "opener-archived",
+    })
+    retainId = "post-archived-unknown"
+    rendered.rerender()
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(2))
+    expect(new URL(apiFetchMock.mock.calls[1]![0] as string, "http://localhost").searchParams.get("retainId")).toBe("post-archived-unknown")
+    await waitFor(() => expect(rendered.result.current.isFetching).toBe(false))
+    expect(rendered.result.current.threads.some(({ id }) => id === "post-archived-unknown")).toBe(false)
+
+    // If a previously verified in-window thread becomes archived in canonical DB, selecting it must still verify fail-closed.
+    await act(async () => {
+      patchCanonicalCommunityChannel(queryClient, "post-1", (row) => ({ ...row, archived: true }), ["archived"])
+    })
+    apiFetchMock.mockResolvedValueOnce({
+      ...envelopeFor(["post-2"]),
+      retainedChannel: null,
+      retainedDisposition: "genuine-negative",
+    })
+    retainId = "post-1"
+    rendered.rerender()
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(3))
+    expect(new URL(apiFetchMock.mock.calls[2]![0] as string, "http://localhost").searchParams.get("retainId")).toBe("post-1")
+    await waitFor(() => expect(rendered.result.current.threads.map(({ id }) => id)).toEqual(["post-2"]))
+    expect(registry.collections.channelMemberships.get("post-1:viewer:notify")).toBeUndefined()
+    rendered.unmount()
   })
 
 })

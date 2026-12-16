@@ -107,7 +107,7 @@ describe("auxiliary reads through actual IDB and new canonical owners", () => {
     const next = await saveAndRestore(source)
     expect(next.registry).not.toBe(source.registry)
     expect(next.client.getQueryData(keys[0])).toEqual({ tags: empty ? [] : ["catalog-only", "work"], observed: false })
-    expect(next.client.getQueryData(keys[1])).toEqual({ pins: empty ? [] : [{ id: "pin" }] })
+    expect(next.client.getQueryData(keys[1])).toEqual({ pins: empty ? [] : [{ id: "pin" }], observed: false })
     expect(next.client.getQueryData(keys[2])).toEqual({ serverId: "server", parentType: "text", parentChannelId: "text", threads: empty ? [] : [{ id: "thread", openerMessageId: "opener" }] })
     expect(next.client.getQueryData(keys[3])).toEqual({ forum: empty ? 0 : 12 })
     expect(next.registry.collections.messages.get("pin")?.content).toBe(empty ? undefined : "Saved pinned body")
@@ -157,7 +157,7 @@ describe("auxiliary reads through actual IDB and new canonical owners", () => {
     await writeCommunityCollectionRows(source.registry, "messages", [...source.registry.collections.messages.values(),
       ...Array.from({ length: 80 }, (_, index) => messageResourceFixture({ id: `recent-${index}`, channelId: "text", authorId: "peer", seq: index + 4 }))], row => row.id)
     const next = await saveAndRestore(source)
-    expect(next.client.getQueryData(keys[1])).toEqual({ pins: [{ id: "pin" }] })
+    expect(next.client.getQueryData(keys[1])).toEqual({ pins: [{ id: "pin" }], observed: false })
     for (const id of ["pin", "reply", "opener"]) expect(next.registry.collections.messages.has(id)).toBe(true)
   })
 
@@ -181,7 +181,7 @@ describe("auxiliary reads through actual IDB and new canonical owners", () => {
     const key = communityKeys.pins("thread")
     await source.client.query({ queryKey: key, queryFn: pinsQueryFn("thread", source.client) })
     const next = await saveAndRestore(source)
-    expect(next.client.getQueryData(key)).toEqual({ pins: empty ? [] : [{ id: "first" }] })
+    expect(next.client.getQueryData(key)).toEqual({ pins: empty ? [] : [{ id: "first" }], observed: false })
   })
 
   it.each(["tags", "counts"])("rejects a late %s completion after access changes without replacing the successful read", async kind => {
