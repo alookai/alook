@@ -19,11 +19,13 @@ import { PRICING_FAQS } from "@/app/pricing/pricing-faqs";
 import SecurityPage from "@/app/security/page";
 import ToolsHubPage from "@/app/tools/page";
 import AgentsMdGeneratorPage from "@/app/tools/agents-md-generator/page";
+import AiAgentCostCalculatorPage from "@/app/tools/ai-agent-cost-calculator/page";
 import ClaudeCodeSessionViewerPage from "@/app/tools/claude-code-session-viewer/page";
 import McpConfigConverterPage from "@/app/tools/mcp-config-converter/page";
 import SkillMdGeneratorPage from "@/app/tools/skill-md-generator/page";
 import { AGENTS_MD_GENERATOR_FAQS } from "@/lib/tools/agents-md-guide";
 import { MCP_CONVERTER_FAQS } from "@/lib/tools/mcp-config-guide";
+import { COST_CALCULATOR_FAQS } from "@/lib/tools/ai-agent-cost-guide";
 import { SESSION_VIEWER_FAQS } from "@/lib/tools/session-viewer-guide";
 import { SKILL_MD_FAQS } from "@/lib/tools/skill-md-guide";
 
@@ -205,5 +207,11 @@ describe("json-ld helpers and public page schemas", () => {
     expect(skillGraph[0]).toMatchObject({ "@type": "WebApplication", url: "https://alook.ai/tools/skill-md-generator" });
     expect((skillGraph[1] as { itemListElement: unknown[] }).itemListElement).toHaveLength(3);
     expect((skillGraph[2] as { mainEntity: unknown[] }).mainEntity).toHaveLength(SKILL_MD_FAQS.length);
+
+    const costGraph = (extractJsonLdBlocks(renderToStaticMarkup(AiAgentCostCalculatorPage()))[0] as { "@graph": Array<Record<string, unknown>> })["@graph"];
+    expect(costGraph.map((n) => n["@type"])).toEqual(["WebApplication", "BreadcrumbList", "FAQPage"]);
+    expect(costGraph[0]).toMatchObject({ "@type": "WebApplication", url: "https://alook.ai/tools/ai-agent-cost-calculator" });
+    expect((costGraph[1] as { itemListElement: unknown[] }).itemListElement).toHaveLength(3);
+    expect((costGraph[2] as { mainEntity: unknown[] }).mainEntity).toHaveLength(COST_CALCULATOR_FAQS.length);
   });
 });

@@ -1,0 +1,150 @@
+import { execFile } from "node:child_process";
+import { isIPv6 } from "node:net";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+const WINDOWS_INET_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+const ALLOWED_PROXY_KEYS = new Set(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"]);
+const SOCKS_SCHEMES = ["socks", "socks5", "socks5h", "socks4"] as const;
+const CTRL_OR_WS_RE = /[\s\x00-\x1f\x7f]/;
+
+type ExecCommandFn = (file: string, args: readonly string[], options: {
+  encoding: "utf8"; timeout: number; maxBuffer: number; windowsHide?: boolean; signal?: AbortSignal;
+}) => Promise<{ stdout: string }>;
+
+function formatHostPort(hostRaw: string | undefined, portRaw: string | undefined): string | null {
+  const host = hostRaw?.trim() ?? "";
+  const port = /^\d+$/.test(portRaw?.trim() ?? "") ? Number(portRaw!.trim()) : 0;
+  if (!host || port < 1 || port > 65_535 || CTRL_OR_WS_RE.test(host)) return null;
+  if (host.startsWith("[") && host.endsWith("]")) return isIPv6(host.slice(1, -1)) ? `${host}:${port}` : null;
+  if (host.includes(":")) return isIPv6(host) ? `[${host}]:${port}` : null;
+  return /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(host) && !host.includes("..") ? `${host}:${port}` : null;
+}
+
+function parseEndpoint(raw: string, allowed: readonly string[]): { scheme: string | null; hostPort: string } | null {
+  const value = raw.trim().replace(/\/$/, "");
+  if (!value || CTRL_OR_WS_RE.test(value)) return null;
+  const m = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/(.+)$/.exec(value);
+  const scheme = m ? m[1]!.toLowerCase() : null;
+  if (scheme && !allowed.includes(scheme)) return null;
+  const addr = m ? m[2]! : value;
+  const split = addr.startsWith("[") ? /^(\[[^\]]+\]):(\d+)$/.exec(addr) : /^([^:]+):(\d+)$/.exec(addr);
+  const hostPort = split ? formatHostPort(split[1], split[2]) : null;
+  return hostPort ? { scheme, hostPort } : null;
+}
+
+function buildNoProxy(rawEntries: readonly string[]): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of [...rawEntries, "127.0.0.1", "localhost", "::1"]) {
+    const entry = raw.trim();
+    const key = entry.toLowerCase();
+    if (!entry || key === "<local>" || entry.includes(",") || CTRL_OR_WS_RE.test(entry) || seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+  }
+  return out.join(",");
+}
+
+export function parseMacScutilProxy(output: string): Record<string, string> {
+  const fields = new Map<string, string>();
+  const exceptions: string[] = [];
+  let inExceptions = false;
+  let skipDepth = 0;
+  let sawRoot = false;
+  for (const line of output.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t) continue;
+    if (skipDepth > 0) { skipDepth += t.endsWith("{") ? 1 : t === "}" ? -1 : 0; continue; }
+    if (inExceptions) {
+      if (t === "}") inExceptions = false;
+      else { const item = /^\d+\s*:\s*(.+)$/.exec(t); if (item) exceptions.push(item[1]!); }
+      continue;
+    }
+    if (!sawRoot && /^<dictionary>\s*\{$/.test(t)) sawRoot = true;
+    else if (/^ExceptionsList\s*:\s*<array>\s*\{$/.test(t)) inExceptions = true;
+    else if (t.endsWith("{")) skipDepth += 1;
+    else if (t !== "}") { const kv = /^([A-Za-z][A-Za-z0-9_]*)\s*:\s*(.*)$/.exec(t); if (kv) fields.set(kv[1]!, kv[2]!.trim()); }
+  }
+  const pick = (en: string, h: string, p: string) => (fields.get(en) === "1" ? formatHostPort(fields.get(h), fields.get(p)) : null);
+  const http = pick("HTTPEnable", "HTTPProxy", "HTTPPort");
+  const https = pick("HTTPSEnable", "HTTPSProxy", "HTTPSPort");
+  const socks = !http && !https ? pick("SOCKSEnable", "SOCKSProxy", "SOCKSPort") : null;
+  const out: Record<string, string> = {};
+  if (http) out.HTTP_PROXY = `http://${http}`;
+  if (https) out.HTTPS_PROXY = `http://${https}`;
+  if (socks) out.ALL_PROXY = `socks5h://${socks}`;
+  return Object.keys(out).length ? { ...out, NO_PROXY: buildNoProxy(exceptions) } : {};
+}
+
+const socksUrl = (ep: { scheme: string | null; hostPort: string }) =>
+  `${ep.scheme === "socks4" ? "socks4" : "socks5h"}://${ep.hostPort}`;
+
+export function parseWindowsRegProxy(output: string): Record<string, string> {
+  const fields = new Map<string, string>();
+  for (const line of output.split(/\r?\n/)) {
+    const m = /^\s*([A-Za-z0-9_.-]+)\s+REG_[A-Z0-9_]+\s*(.*?)\s*$/.exec(line);
+    if (m) fields.set(m[1]!.toLowerCase(), m[2]!);
+  }
+  const en = fields.get("proxyenable")?.trim() ?? "";
+  const srv = fields.get("proxyserver")?.trim() ?? "";
+  if (!(en === "1" || (/^0x[0-9a-f]+$/i.test(en) && Number.parseInt(en, 16) === 1)) || !srv) return {};
+
+  const out: Record<string, string> = {};
+  if (srv.includes("=")) {
+    let socks: string | null = null;
+    for (const seg of srv.split(";")) {
+      const eq = seg.indexOf("=");
+      if (eq <= 0) continue;
+      const proto = seg.slice(0, eq).trim().toLowerCase();
+      const allowed = proto === "http" ? ["http"] : proto === "https" ? ["http", "https"] : proto === "socks" ? SOCKS_SCHEMES : null;
+      const ep = allowed ? parseEndpoint(seg.slice(eq + 1), allowed) : null;
+      if (!ep) continue;
+      if (proto === "http") out.HTTP_PROXY = `http://${ep.hostPort}`;
+      else if (proto === "https") out.HTTPS_PROXY = `${ep.scheme === "https" ? "https" : "http"}://${ep.hostPort}`;
+      else socks = socksUrl(ep);
+    }
+    if (!out.HTTP_PROXY && !out.HTTPS_PROXY && socks) out.ALL_PROXY = socks;
+  } else {
+    const ep = parseEndpoint(srv, ["http", "https", ...SOCKS_SCHEMES]);
+    if (ep?.scheme?.startsWith("socks")) out.ALL_PROXY = socksUrl(ep);
+    else if (ep) out.HTTP_PROXY = out.HTTPS_PROXY = `${ep.scheme ?? "http"}://${ep.hostPort}`;
+  }
+  return Object.keys(out).length ? { ...out, NO_PROXY: buildNoProxy((fields.get("proxyoverride") ?? "").split(/[;,]/)) } : {};
+}
+
+export async function detectSystemProxy(
+  platform: NodeJS.Platform = process.platform,
+  options: { signal?: AbortSignal; execCommand?: ExecCommandFn } = {},
+): Promise<Record<string, string>> {
+  if (options.signal?.aborted || (platform !== "darwin" && platform !== "win32")) return {};
+  const [file, args, parse] = platform === "darwin"
+    ? (["/usr/sbin/scutil", ["--proxy"], parseMacScutilProxy] as const)
+    : (["reg", ["query", WINDOWS_INET_KEY], parseWindowsRegProxy] as const);
+  const opts = {
+    encoding: "utf8" as const, timeout: 2_000, maxBuffer: 64 * 1024,
+    windowsHide: platform === "win32",
+    ...(options.signal ? { signal: options.signal } : {}),
+  };
+  try {
+    const { stdout } = await (options.execCommand ? options.execCommand(file, args, opts) : execFileAsync(file, args, opts));
+    return parse(stdout);
+  } catch { return {}; }
+}
+
+const hasEnv = (env: NodeJS.ProcessEnv, upper: string) =>
+  Object.entries(env).some(([k, v]) => k.toUpperCase() === upper && Boolean(v?.trim()));
+
+export const hasExplicitProxyEnv = (env: NodeJS.ProcessEnv): boolean =>
+  ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].some((k) => hasEnv(env, k));
+
+export function applySystemProxyEnv(env: NodeJS.ProcessEnv, proxyEnv: Record<string, string>, platform: NodeJS.Platform = process.platform): void {
+  for (const [key, raw] of Object.entries(proxyEnv)) {
+    const upper = key.toUpperCase();
+    const value = raw.trim();
+    if (!ALLOWED_PROXY_KEYS.has(upper) || !value || hasEnv(env, upper)) continue;
+    for (const k of Object.keys(env)) if (k.toUpperCase() === upper) delete env[k];
+    env[upper] = value;
+    if (platform !== "win32") env[upper.toLowerCase()] = value;
+  }
+}

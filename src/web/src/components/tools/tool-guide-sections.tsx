@@ -70,6 +70,7 @@ export type ToolRoutePageProps = {
   twoColumn: { headingId: string; eyebrow: string; heading: string; intro?: string; leftTitle: string; leftItems: ReadonlyArray<{ title: string; body: string }>; rightTitle: string; rightItems: ReadonlyArray<{ title: string; body: string }> }
   editorial: { headingId: string; eyebrow: string; heading: string; paragraphs: ReadonlyArray<ReactNode>; extraLinks: ReadonlyArray<{ href: string; label: string; isBlog?: boolean }> }
   faqHeadingId: string; faqHeading: ReactNode; faqs: ReadonlyArray<{ question: string; answer: string }>
+  closingCta?: ReactNode
 }
 
 export function ToolRoutePage(props: ToolRoutePageProps) {
@@ -163,6 +164,7 @@ export function ToolRoutePage(props: ToolRoutePageProps) {
             </GuideBand>
 
             <DirectoryFaqSection headingId={props.faqHeadingId} heading={props.faqHeading} faqs={props.faqs} muted />
+            {props.closingCta}
           </>
         }
         footer={<LandingFooter />}
