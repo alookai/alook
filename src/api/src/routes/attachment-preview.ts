@@ -4,7 +4,11 @@ import { requireCommunityActor } from "../middleware/auth"
 import { privateMediaResponseCacheMiddleware } from "../middleware/private-media-cache"
 import { authorizeAttachment } from "../services/attachment-media"
 import { getPrimaryDb } from "../services/db"
-import { serveSandboxedHtmlPreview } from "../services/html-attachment-preview"
+import {
+  htmlPreviewIframeRequiredResponse,
+  isBlockedHtmlPreviewFetchMetadata,
+  serveSandboxedHtmlPreview,
+} from "../services/html-attachment-preview"
 import type { AppEnv } from "../types"
 
 const log = createLogger({ service: "community-html-preview" })
@@ -25,6 +29,9 @@ function decodeRawAttachmentId(requestUrl: string): { ok: true; value: string } 
 export const attachmentPreviewRoutes = new Hono<AppEnv>()
   .use("/channels/:id/attachments/:attachmentId", privateMediaResponseCacheMiddleware)
   .get("/channels/:id/attachments/:attachmentId", requireCommunityActor(), async (c) => {
+    if (isBlockedHtmlPreviewFetchMetadata(c.req.raw.headers)) {
+      return htmlPreviewIframeRequiredResponse()
+    }
     const actor = c.get("actor")!
     const decoded = decodeRawAttachmentId(c.req.url)
     if (

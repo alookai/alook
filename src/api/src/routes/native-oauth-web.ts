@@ -2,6 +2,7 @@ import { createLogger } from "@alook/shared/logger"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { getAuth, runWithAuthExecutionContext } from "../services/better-auth"
+import { bytesToHex, constantTimeStringEqual } from "../services/bot-webhook-crypto"
 import { getPrimaryDb } from "../services/db"
 import {
   expireBrowserAnalyticsCookies,
@@ -20,10 +21,74 @@ import { tryGetExecutionCtx } from "./route-helpers"
 const startLog = createLogger({ service: "native-oauth/start" })
 const callbackLog = createLogger({ service: "native-oauth/callback" })
 
+const NATIVE_OAUTH_BIND_COOKIE = "alook_native_oauth_bind"
+const NATIVE_OAUTH_BIND_PATH = "/auth/native/callback"
+const NATIVE_OAUTH_BIND_MAX_AGE = 600
+
 type CallbackKind = "signin" | "signup" | "error"
 
 function isCallbackKind(value: string | null): value is CallbackKind {
   return value === "signin" || value === "signup" || value === "error"
+}
+
+async function signNativeOauthBind(secret: string, attemptId: string, nonce: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  )
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${attemptId}:${nonce}`))
+  return bytesToHex(new Uint8Array(mac))
+}
+
+function readCookieValue(cookieHeader: string | null, name: string): string | null {
+  if (!cookieHeader) return null
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=")
+    if (idx > 0 && part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim()
+  }
+  return null
+}
+
+function formatBindCookie(value: string, secure: boolean, maxAge: number): string {
+  return `${NATIVE_OAUTH_BIND_COOKIE}=${value}; Max-Age=${maxAge}; Path=${NATIVE_OAUTH_BIND_PATH}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`
+}
+
+async function createBindCookieHeader(secret: string, attemptId: string, secure: boolean): Promise<string> {
+  const nonce = bytesToHex(crypto.getRandomValues(new Uint8Array(16)))
+  const mac = await signNativeOauthBind(secret, attemptId, nonce)
+  return formatBindCookie(`${nonce}.${mac}`, secure, NATIVE_OAUTH_BIND_MAX_AGE)
+}
+
+async function verifyBindCookie(
+  cookieHeader: string | null,
+  secret: string,
+  attemptId: string,
+): Promise<boolean> {
+  const raw = readCookieValue(cookieHeader, NATIVE_OAUTH_BIND_COOKIE)
+  if (!raw) return false
+  const dot = raw.indexOf(".")
+  if (dot <= 0 || dot !== raw.lastIndexOf(".")) return false
+  const nonce = raw.slice(0, dot)
+  const mac = raw.slice(dot + 1)
+  if (!/^[0-9a-f]{32}$/.test(nonce) || !/^[0-9a-f]{64}$/.test(mac)) return false
+  return constantTimeStringEqual(mac, await signNativeOauthBind(secret, attemptId, nonce))
+}
+
+function redirectClearingBindCookie(
+  location: string,
+  clearBindCookie: string,
+  baseHeaders?: Headers,
+  expireAnalyticsSecure?: boolean,
+): Response {
+  const headers = new Headers(baseHeaders)
+  headers.append("Set-Cookie", clearBindCookie)
+  if (expireAnalyticsSecure !== undefined) {
+    expireBrowserAnalyticsCookies(headers, expireAnalyticsSecure)
+  }
+  return nativeOauthRedirect(location, headers)
 }
 
 export const nativeOauthWebRoutes = new Hono<AppEnv>()
@@ -37,6 +102,9 @@ export const nativeOauthWebRoutes = new Hono<AppEnv>()
     ) {
       return nativeOauthErrorPage(400)
     }
+    const secret = c.env.BETTER_AUTH_SECRET
+    if (!secret) return nativeOauthErrorPage(503)
+    const secure = new URL(baseUrl).protocol === "https:"
 
     try {
       const db = getPrimaryDb(c.env.DB)
@@ -56,7 +124,9 @@ export const nativeOauthWebRoutes = new Hono<AppEnv>()
           }),
         )
         if (!result.response.url) throw new Error("missing provider URL")
-        return nativeOauthRedirect(result.response.url, result.headers)
+        const responseHeaders = new Headers(result.headers)
+        responseHeaders.append("Set-Cookie", await createBindCookieHeader(secret, attempt.id, secure))
+        return nativeOauthRedirect(result.response.url, responseHeaders)
       } catch {
         await queries.nativeOauth.failOpenedAttempt(db, attempt.id, "start_failed")
         startLog.warn("native OAuth provider start failed")
@@ -79,18 +149,27 @@ export const nativeOauthWebRoutes = new Hono<AppEnv>()
     ) {
       return nativeOauthErrorPage(400)
     }
+    const secret = c.env.BETTER_AUTH_SECRET
+    if (!secret) return nativeOauthErrorPage(503)
     const baseUrl = new URL(baseUrlRaw)
+    const secure = baseUrl.protocol === "https:"
+    const clearBindCookie = formatBindCookie("", secure, 0)
 
     try {
       const db = getPrimaryDb(c.env.DB)
       const attempt = await queries.nativeOauth.getOpenedAttempt(db, attemptId)
       if (!attempt) return nativeOauthErrorPage(410)
 
+      if (!(await verifyBindCookie(c.req.header("Cookie") ?? null, secret, attempt.id))) {
+        return nativeOauthErrorPage(403)
+      }
+
       if (kind === "error") {
         const failureCode = sanitizeOauthFailure(requestUrl.searchParams.get("error"))
         await queries.nativeOauth.failOpenedAttempt(db, attempt.id, failureCode)
-        return nativeOauthRedirect(
+        return redirectClearingBindCookie(
           nativeOauthReturnUrl(attempt.platform, attempt.id, { status: failureCode }),
+          clearBindCookie,
         )
       }
 
@@ -109,14 +188,11 @@ export const nativeOauthWebRoutes = new Hono<AppEnv>()
         })
         if (!attached) return nativeOauthErrorPage(410)
 
-        const responseHeaders = new Headers(generated.headers)
-        expireBrowserAnalyticsCookies(
-          responseHeaders,
-          baseUrl.protocol === "https:",
-        )
-        return nativeOauthRedirect(
+        return redirectClearingBindCookie(
           nativeOauthReturnUrl(attempt.platform, attempt.id, { code: handoffCode }),
-          responseHeaders,
+          clearBindCookie,
+          generated.headers,
+          secure,
         )
       } catch {
         await queries.nativeOauth.failOpenedAttempt(
@@ -125,10 +201,11 @@ export const nativeOauthWebRoutes = new Hono<AppEnv>()
           "oauth_callback_failed",
         )
         callbackLog.warn("native OAuth handoff generation failed")
-        return nativeOauthRedirect(
+        return redirectClearingBindCookie(
           nativeOauthReturnUrl(attempt.platform, attempt.id, {
             status: "oauth_callback_failed",
           }),
+          clearBindCookie,
         )
       }
     } catch {

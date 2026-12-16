@@ -6,6 +6,7 @@ import { CONTROL_HEARTBEAT_CAPABILITY, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DI
 import { getDriver, type AgentBackend } from "../drivers/index.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
 import type { AgentProcessManager } from "./manager-runtime.js";
+import { sanitizeRemoteRuntimeConfig } from "../runtime-config.js";
 import { createLogger, type Logger } from "../logger.js";
 
 const DEFINITIVE_EXECUTABLE_FAILURES = new Set(["ENOENT", "EACCES", "ENOEXEC", "EPERM"]);
@@ -322,13 +323,14 @@ export class AgentRouter {
   ): Promise<void> {
     try {
       await this.opts.onBeforeAgent?.(cmd.agentId);
+      const sanitizedConfig = sanitizeRemoteRuntimeConfig(cmd.config);
       this.opts.manager.register(cmd.agentId, {
-        runtimeConfig: cmd.config,
+        runtimeConfig: sanitizedConfig,
         launchId: cmd.launchId,
       });
       this.running.add(cmd.agentId);
       const prompt = cmd.includeRecentContext && this.opts.appendRecentContext
-        ? await this.opts.appendRecentContext(cmd.prompt, cmd.config)
+        ? await this.opts.appendRecentContext(cmd.prompt, sanitizedConfig)
         : cmd.prompt;
       this.opts.manager.deliver(cmd.agentId, {
         id: `${cmd.agentId}:event:${cmd.launchId}`,
@@ -405,7 +407,7 @@ export class AgentRouter {
           this.opts.manager.register(cmd.agentId, {
             ...(isDoorbellReplay && agentSnapshot !== undefined
               ? {}
-              : { runtimeConfig: cmd.config, sessionId: cmd.sessionId }),
+              : { runtimeConfig: sanitizeRemoteRuntimeConfig(cmd.config), sessionId: cmd.sessionId }),
             launchId: cmd.launchId,
           });
           this.running.add(cmd.agentId);
@@ -503,7 +505,7 @@ export class AgentRouter {
       case "agent:reset":
         await this.runRestartCommand(cmd.agentId, cmd.launchId, "agent:reset", () =>
           this.opts.manager.resetSession(cmd.agentId, {
-            runtimeConfig: cmd.config,
+            runtimeConfig: sanitizeRemoteRuntimeConfig(cmd.config),
             launchId: cmd.launchId,
             rewakePrompt: REWAKE_PROMPT,
           }),
@@ -524,7 +526,7 @@ export class AgentRouter {
         for (const r of cmd.resets) {
           await this.runRestartCommand(r.agentId, r.launchId, "agent:reset", () =>
             this.opts.manager.resetSession(r.agentId, {
-              runtimeConfig: r.config,
+              runtimeConfig: sanitizeRemoteRuntimeConfig(r.config),
               launchId: r.launchId,
               rewakePrompt: REWAKE_PROMPT,
             }),
@@ -543,28 +545,29 @@ export class AgentRouter {
         // `enrolledKeys`, without which the respawn's `baseContextFor` would throw.
         await this.runRestartCommand(cmd.agentId, cmd.launchId, "agent:model_switch", () =>
           this.opts.manager.switchModel(cmd.agentId, {
-            runtimeConfig: cmd.config,
+            runtimeConfig: sanitizeRemoteRuntimeConfig(cmd.config),
             launchId: cmd.launchId,
             rewakePrompt: MODEL_SWITCH_REWAKE_PROMPT,
           }),
         );
         break;
       case "agent:runtime_config_update": {
+        const sanitizedConfig = sanitizeRemoteRuntimeConfig(cmd.config);
         this.log.info("agent:runtime_config_update received", {
           agentId: cmd.agentId,
-          revision: cmd.config.runtimeConfigRevision ?? 0,
+          revision: sanitizedConfig.runtimeConfigRevision ?? 0,
         });
         try {
-          const result = await this.opts.manager.updateRuntimeConfig(cmd.agentId, cmd.config);
+          const result = await this.opts.manager.updateRuntimeConfig(cmd.agentId, sanitizedConfig);
           this.log.info("agent:runtime_config_update accepted", {
             agentId: cmd.agentId,
-            revision: cmd.config.runtimeConfigRevision ?? 0,
+            revision: sanitizedConfig.runtimeConfigRevision ?? 0,
             result,
           });
         } catch (err) {
           this.log.warn("agent:runtime_config_update rejected", {
             agentId: cmd.agentId,
-            revision: cmd.config.runtimeConfigRevision ?? 0,
+            revision: sanitizedConfig.runtimeConfigRevision ?? 0,
             error: err instanceof Error ? err.message : String(err),
           });
         }

@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { resolveCommandOnPath } from "./probe.js";
 
 function installationLocations(): readonly string[] {
-  const bases = [import.meta.url, join(process.cwd(), "__alook_sdk_loader__.cjs")];
+  const bases = [import.meta.url];
   for (const binary of [process.execPath, resolveCommandOnPath("npm")]) {
     if (!binary) continue;
     bases.push(binary);

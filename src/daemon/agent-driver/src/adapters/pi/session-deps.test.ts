@@ -346,7 +346,11 @@ describe("loadPiSdkModule — global-install fallback", () => {
     fs.writeFileSync(path.join(pkgDir, "dist", "index.js"), "export const MARKER = 'loaded-from-global-install';\n");
 
     vi.resetModules();
-    vi.doMock("./paths.js", () => ({ resolvePiSdkPackageDir: () => pkgDir }));
+    const actualPaths = await vi.importActual<typeof import("./paths.js")>("./paths.js");
+    vi.doMock("./paths.js", () => ({
+      resolvePiSdkPackageDir: () => pkgDir,
+      resolvePiSdkEntryPath: () => actualPaths.resolvePiSdkEntryPathFromDir(pkgDir),
+    }));
     const fresh = await import("./session-deps.js");
 
     const sdk = (await fresh.loadPiSdkModule()) as unknown as { MARKER: string };
@@ -358,7 +362,10 @@ describe("loadPiSdkModule — global-install fallback", () => {
 
   it("throws a clear error when pi isn't found on PATH either", async () => {
     vi.resetModules();
-    vi.doMock("./paths.js", () => ({ resolvePiSdkPackageDir: () => undefined }));
+    vi.doMock("./paths.js", () => ({
+      resolvePiSdkPackageDir: () => undefined,
+      resolvePiSdkEntryPath: () => undefined,
+    }));
     const fresh = await import("./session-deps.js");
 
     await expect(fresh.loadPiSdkModule()).rejects.toThrow(/pi-coding-agent/);
@@ -378,8 +385,12 @@ describe("loadPiSdkModule — global-install fallback", () => {
     fs.writeFileSync(path.join(pkgDir, "dist", "index.js"), "export const MARKER = 'loaded-from-global-install-retry';\n");
 
     vi.resetModules();
+    const actualPaths = await vi.importActual<typeof import("./paths.js")>("./paths.js");
     let resolvable = false;
-    vi.doMock("./paths.js", () => ({ resolvePiSdkPackageDir: () => (resolvable ? pkgDir : undefined) }));
+    vi.doMock("./paths.js", () => ({
+      resolvePiSdkPackageDir: () => (resolvable ? pkgDir : undefined),
+      resolvePiSdkEntryPath: () => (resolvable ? actualPaths.resolvePiSdkEntryPathFromDir(pkgDir) : undefined),
+    }));
     const fresh = await import("./session-deps.js");
 
     await expect(fresh.loadPiSdkModule()).rejects.toThrow(/pi-coding-agent/);
@@ -426,7 +437,11 @@ describe("loadPiSdkModule — grafting the vendor's getDefaultSessionDir", () =>
 
   async function loadFrom(pkgDir: string) {
     vi.resetModules();
-    vi.doMock("./paths.js", () => ({ resolvePiSdkPackageDir: () => pkgDir }));
+    const actualPaths = await vi.importActual<typeof import("./paths.js")>("./paths.js");
+    vi.doMock("./paths.js", () => ({
+      resolvePiSdkPackageDir: () => pkgDir,
+      resolvePiSdkEntryPath: () => actualPaths.resolvePiSdkEntryPathFromDir(pkgDir),
+    }));
     const fresh = await import("./session-deps.js");
     const sdk = await fresh.loadPiSdkModule();
     vi.doUnmock("./paths.js");

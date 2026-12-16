@@ -33,7 +33,7 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   if (!parsed.success) return renderPublicPageUnavailableResponse(404)
 
   const rateKey = `public:${await queries.communityPage.publicShareTokenHash(parsed.data)}:${resolveClientIp(c.req.raw)}`
-  const rate = await checkRateLimit(c.env, "community:pageOpen", rateKey)
+  const rate = await checkRateLimit(c.env, "community:publicPageOpen", rateKey)
   if (!rate.allowed) {
     return renderPublicPageRateLimitedResponse(rate.retryAfterSec)
   }
@@ -117,7 +117,7 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   const notFound = () => new Response("Not found", { status: 404, headers: { "Cache-Control": "private, no-store" } })
   if (!parsed.success || !isSafeSlideAssetName(name)) return notFound()
   const rateKey = `public:${await queries.communityPage.publicShareTokenHash(parsed.data)}:${resolveClientIp(c.req.raw)}`
-  const rate = await checkRateLimit(c.env, "community:pageOpen", rateKey)
+  const rate = await checkRateLimit(c.env, "community:publicPageOpen", rateKey)
   if (!rate.allowed) {
     return new Response("Too many requests", {
       status: 429,

@@ -519,11 +519,39 @@ class CdpSession {
   }
 }
 
+const PREVIEW_STATIC_CSP = "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; frame-src 'self'";
+
+export function isAllowedPreviewRequestUrl(rawUrl: string, allowedOrigin: string): boolean {
+  if (rawUrl === "about:blank") return true;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "data:" || parsed.protocol === "blob:") return true;
+    return parsed.origin === allowedOrigin;
+  } catch {
+    return false;
+  }
+}
+
 export async function startStaticPageServer(absDir: string): Promise<{ server: ReturnType<typeof createServer>; port: number }> {
   const realRoot = realpathSync(resolve(absDir));
+  let boundPort = 0;
   const server = createServer((req, res) => {
     void (async () => {
       try {
+        const method = (req.method ?? "GET").toUpperCase();
+        if (method !== "GET" && method !== "HEAD") {
+          res.statusCode = 405;
+          res.setHeader("Allow", "GET, HEAD");
+          res.end("Method Not Allowed");
+          return;
+        }
+        if (boundPort > 0 && req.headers.host !== `127.0.0.1:${boundPort}`) {
+          res.statusCode = 403;
+          res.end("Forbidden");
+          return;
+        }
+        res.setHeader("Content-Security-Policy", PREVIEW_STATIC_CSP);
+        res.setHeader("X-Content-Type-Options", "nosniff");
         const urlPath = decodeURIComponent(new URL(req.url ?? "/", "http://127.0.0.1").pathname);
         const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
         // Enforce the exact same allowed-file boundary as upload packaging:
@@ -563,6 +591,10 @@ export async function startStaticPageServer(absDir: string): Promise<{ server: R
           return;
         }
         res.setHeader("content-type", STATIC_MIME[extname(realFile).toLowerCase()] ?? "application/octet-stream");
+        if (method === "HEAD") {
+          res.end();
+          return;
+        }
         res.end(await readFile(realFile));
       } catch {
         res.statusCode = 500;
@@ -571,8 +603,8 @@ export async function startStaticPageServer(absDir: string): Promise<{ server: R
     })();
   });
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
-  const port = (server.address() as { port: number }).port;
-  return { server, port };
+  boundPort = (server.address() as { port: number }).port;
+  return { server, port: boundPort };
 }
 
 async function captureUrlWithCdp(
@@ -605,9 +637,22 @@ async function captureUrlWithCdp(
     const wsUrl = await resolvePageTargetWsUrl(cdpPort, deadline, { child });
     cdp = await CdpSession.connect(wsUrl, Math.max(2_000, deadline - Date.now()));
 
+    const allowedOrigin = new URL(targetUrl).origin;
     let mainStatus = 0;
     let fatalError: string | null = null;
     cdp.onEvent((method, params) => {
+      if (method === "Fetch.requestPaused") {
+        const requestId = typeof params.requestId === "string" ? params.requestId : "";
+        const reqInfo = params.request as { url?: string } | undefined;
+        const reqUrl = typeof reqInfo?.url === "string" ? reqInfo.url : "";
+        if (!requestId) return;
+        if (isAllowedPreviewRequestUrl(reqUrl, allowedOrigin)) {
+          void cdp?.send("Fetch.continueRequest", { requestId }).catch(() => {});
+        } else {
+          void cdp?.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => {});
+        }
+        return;
+      }
       if (method === "Network.responseReceived" && params.type === "Document") {
         const response = params.response as { status?: number; url?: string } | undefined;
         const status = typeof response?.status === "number" ? response.status : 0;
@@ -620,6 +665,7 @@ async function captureUrlWithCdp(
 
     await cdp.send("Page.enable");
     await cdp.send("Network.enable");
+    await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await cdp.send("Page.navigate", { url: targetUrl });
 

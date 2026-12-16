@@ -333,4 +333,52 @@ describe("slide-theme-css", () => {
     parseSlideInline(`${"[".repeat(100_000)}] `);
     expect(performance.now() - start).toBeLessThan(1000);
   });
+
+  it("blocks brace scope-escape in custom property values and nested non-at-rule blocks (RedTeam #4)", () => {
+    const escapeCss = [
+      `:root { --a: "} .evil { position: fixed; z-index: 2147483647; color: red }"; color: #111; }`,
+      `.alook-slide-canvas { --b: { } .evil2 { position: fixed; z-index: 999999; }; color: #222; }`,
+      `.alook-slide-title { color: #333; }`,
+    ].join("\n");
+    const scoped = scopeSlideThemeCss(escapeCss, scope, base);
+    expect(scoped).not.toContain(".evil");
+    expect(scoped).not.toContain(".evil2");
+    expect(scoped).not.toContain("2147483647");
+    expect(scoped).not.toContain("position:fixed");
+    expect(scoped).toContain(`${scope}{color:#111}`);
+    expect(scoped).toContain(`${scope} .alook-slide-title{color:#333}`);
+  });
+
+  it("blocks sibling combinators (+ / ~) on root, qualified root, .alook-slide-stage, and leading combinators (RedTeam P2-B / P1-3)", () => {
+    const siblingEscapeCss = [
+      `+ div { display: none; }`,
+      `~ .outside { color: red; }`,
+      `:root + .host-chrome { display: none; }`,
+      `:root ~ .host-sidebar { color: red; }`,
+      `html + div { opacity: 0; }`,
+      `body ~ * { visibility: hidden; }`,
+      `body:not(.x) + .host-ui { display: none; }`,
+      `:host + .sibling { background: black; }`,
+      `.alook-slide-stage + .app-bar { display: none; }`,
+      `.alook-slide-stage ~ .modal { display: none; }`,
+      `.alook-slide-stage[data-theme] ~ .host-ui2 { display: none; }`,
+      `:root .safe-child { color: #123456; }`,
+      `:root .inner-a + .inner-b { color: #abcdef; }`,
+      `.alook-slide-stage .safe-descendant { color: #654321; }`,
+    ].join("\n");
+    const scoped = scopeSlideThemeCss(siblingEscapeCss, scope, base);
+    expect(scoped).not.toContain(".outside");
+    expect(scoped).not.toContain(".host-chrome");
+    expect(scoped).not.toContain(".host-sidebar");
+    expect(scoped).not.toContain(".host-ui");
+    expect(scoped).not.toContain(".host-ui2");
+    expect(scoped).not.toContain(".sibling");
+    expect(scoped).not.toContain(".app-bar");
+    expect(scoped).not.toContain(".modal");
+    expect(scoped).not.toContain("opacity:0");
+    expect(scoped).not.toContain("visibility:hidden");
+    expect(scoped).toContain(`${scope} .safe-child{color:#123456}`);
+    expect(scoped).toContain(`${scope} .inner-a + .inner-b{color:#abcdef}`);
+    expect(scoped).toContain(`${scope}.alook-slide-stage .safe-descendant,${scope} .alook-slide-stage .safe-descendant{color:#654321}`);
+  });
 });

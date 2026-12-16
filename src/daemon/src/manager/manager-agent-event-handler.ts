@@ -7,7 +7,7 @@ import {
   type ActiveSpawnState,
   type ManagedEvent,
 } from "./manager-trace-types.js";
-import { extractToolAudit, truncateAuditText } from "./tool-audit-extractor.js";
+import { extractToolAudit, scrubAuditSecrets, truncateAuditText } from "./tool-audit-extractor.js";
 import type { TimelineTurnOwner } from "../timeline/recorder.js";
 
 export function handleAgentEvent(
@@ -69,7 +69,7 @@ export function handleAgentEvent(
   }
   if (host.opts.onBotAuditEvent) {
     if ((event.type === "assistant_message_completed" || event.type === "activity" && event.kind === "assistant_message_completed") && event.text && event.text.length > 0) {
-      const { text, truncated, chars } = truncateAuditText(event.text);
+      const { text, truncated, chars } = truncateAuditText(scrubAuditSecrets(event.text));
       try {
         host.opts.onBotAuditEvent(agentId, {
           kind: "text",

@@ -236,6 +236,7 @@ export async function downloadInboundMediaItems(
     try {
       const res = await ctx.fetchImpl(downloadUrl, {
         method: "GET",
+        redirect: "manual",
         ...(ctx.signal ? { signal: ctx.signal } : {}),
       });
       if (ctx.signal?.aborted) break;
@@ -319,6 +320,7 @@ export async function uploadOutboundMediaToCdn(
       method: "POST",
       headers: ilinkPostHeaders(ctx.state.token, upBody),
       body: upBody,
+      redirect: "manual",
     });
     const upUrlData = (await upUrlRes.json().catch(() => null)) as {
       ret?: number;
@@ -359,6 +361,7 @@ export async function uploadOutboundMediaToCdn(
       method: "POST",
       headers: { "content-type": "application/octet-stream" },
       body: new Uint8Array(ciphertext),
+      redirect: "manual",
     });
     if (!cdnRes.ok) {
       return { ok: false, status: 502, error: `WeChat CDN upload failed (${cdnRes.status})` };

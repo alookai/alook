@@ -4,21 +4,33 @@ import { getAuth, runWithAuthExecutionContext } from "../services/better-auth"
 import type { AppEnv } from "../types"
 import { tryGetExecutionCtx } from "./route-helpers"
 
+const PRIVATE_NO_STORE_HEADERS = {
+  "Cache-Control": "private, no-store, max-age=0",
+  Vary: "Cookie",
+} as const
+
 export const wsTokenRoutes = new Hono<AppEnv>().get("/token", async (c) => {
   const auth = getAuth(c.env)
-  const refresh = new URL(c.req.url).searchParams.get("refresh") === "1"
   const authResponse = await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
     auth.api.getSession({
       headers: c.req.raw.headers,
       asResponse: true,
-      ...(refresh ? { query: { disableCookieCache: true } } : {}),
+      query: { disableCookieCache: true },
     }),
   )
-  if (!authResponse.ok) return authResponse
+  if (!authResponse.ok) {
+    const failed = new Response(authResponse.body, authResponse)
+    failed.headers.set("Cache-Control", PRIVATE_NO_STORE_HEADERS["Cache-Control"])
+    failed.headers.set("Vary", PRIVATE_NO_STORE_HEADERS.Vary)
+    return failed
+  }
 
   const session = (await authResponse.json()) as typeof auth.$Infer.Session | null
   if (!session) {
-    const response = new Response("Unauthorized", { status: 401 })
+    const response = new Response("Unauthorized", {
+      status: 401,
+      headers: PRIVATE_NO_STORE_HEADERS,
+    })
     for (const cookie of authResponse.headers.getSetCookie()) {
       response.headers.append("Set-Cookie", cookie)
     }
@@ -34,11 +46,14 @@ export const wsTokenRoutes = new Hono<AppEnv>().get("/token", async (c) => {
     // Ignore malformed DEV_WS_DO_URL
   }
 
-  const response = Response.json({
-    userId: session.user.id,
-    token: session.session.token,
-    ...(wsPort ? { wsPort } : {}),
-  })
+  const response = Response.json(
+    {
+      userId: session.user.id,
+      token: session.session.token,
+      ...(wsPort ? { wsPort } : {}),
+    },
+    { headers: PRIVATE_NO_STORE_HEADERS },
+  )
   for (const cookie of authResponse.headers.getSetCookie()) {
     response.headers.append("Set-Cookie", cookie)
   }

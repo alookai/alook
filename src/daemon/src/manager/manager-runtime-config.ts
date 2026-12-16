@@ -8,7 +8,7 @@ import {
   type ManagedSessionLifecycle,
   type RuntimeConfigUpdateResult,
 } from "./manager-trace-types.js";
-import type { RuntimeConfig } from "../runtime-config.js";
+import { sanitizeRemoteRuntimeConfig, type RuntimeConfig } from "../runtime-config.js";
 
 export function canConvergeRuntimeConfigNow(agent: AgentState | undefined): boolean {
   if (!agent || agent.status !== "running" || agent.resetting) return false;
@@ -22,9 +22,10 @@ export function canConvergeRuntimeConfigNow(agent: AgentState | undefined): bool
 export async function updateRuntimeConfig(
   host: ManagerRuntimeHost,
   agentId: string,
-  config: RuntimeConfig,
+  rawConfig: RuntimeConfig,
 ): Promise<RuntimeConfigUpdateResult> {
   if (host.shuttingDown) throw new Error("Agent manager is shutting down");
+  const config = sanitizeRemoteRuntimeConfig(rawConfig);
   const accepted = acceptRuntimeConfig(host, agentId, config);
   if (accepted === "stale" || accepted === "idempotent") return accepted;
   const session = host.sessions.get(agentId);

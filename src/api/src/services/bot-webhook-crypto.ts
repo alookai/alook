@@ -88,7 +88,7 @@ async function verifyHmacHex(
   return constantTimeEqual(received, expected)
 }
 
-function isTimestampWithinTolerance(tsSec: number, nowMs: number): boolean {
+export function isTimestampWithinTolerance(tsSec: number, nowMs: number): boolean {
   if (!Number.isFinite(tsSec) || tsSec <= 0) return false
   const nowSec = Math.floor(nowMs / 1000)
   return Math.abs(nowSec - tsSec) <= REPLAY_TOLERANCE_SEC
@@ -203,6 +203,7 @@ export function toBotWebhookSummary(
   row: StoredBotWebhook,
   lastDelivery?: StoredBotPrivateInboxSummary | StoredBotPrivateInboxEvent | null,
   machineContext?: ApiBotTriggerMachineContext,
+  options?: { includePairingCode?: boolean },
 ): BotWebhookSummary {
   const hasSigningSecret = row.signingSecretEnc !== null
   const hasOutboundCredentials = row.outboundCredsEnc !== null
@@ -218,8 +219,10 @@ export function toBotWebhookSummary(
     config: row.config,
     machineOnline,
   })
+  const includePairingCode = options?.includePairingCode !== false
   const canShowPairing =
-    row.category === "im"
+    includePairingCode
+    && row.category === "im"
     && row.transport === "cloud_webhook"
     && row.config.accessPolicy === "allowlist"
     && row.config.allowedSenders.length === 0

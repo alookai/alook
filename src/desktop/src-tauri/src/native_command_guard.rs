@@ -1,5 +1,66 @@
 use tauri::WebviewWindow;
 
+fn matches_path_segment(path: &str, prefix: &str) -> bool {
+    path == prefix
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_strict(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = hex_nibble(bytes[i + 1])?;
+            let lo = hex_nibble(bytes[i + 2])?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn normalized_untrusted_path_denied(raw_path: &str) -> bool {
+    let lower = raw_path.to_ascii_lowercase();
+    if lower.contains("%2f") || lower.contains("%5c") || lower.contains("%2e") || lower.contains('\\') {
+        return true;
+    }
+    let mut current = raw_path.to_owned();
+    for _ in 0..4 {
+        if matches_path_segment(&current, "/c/preview") || matches_path_segment(&current, "/p") {
+            return true;
+        }
+        let Some(decoded) = percent_decode_strict(&current) else {
+            return true;
+        };
+        if decoded == current {
+            break;
+        }
+        if decoded.contains('\\') || decoded.contains("/..") || decoded.ends_with("/..") {
+            return true;
+        }
+        current = decoded;
+    }
+    matches_path_segment(&current, "/c/preview") || matches_path_segment(&current, "/p")
+}
+
 pub fn caller_allowed(label: &str, url: &url::Url, development: bool) -> bool {
     let expected = if development {
         "http://localhost:3000"
@@ -10,6 +71,7 @@ pub fn caller_allowed(label: &str, url: &url::Url, development: bool) -> bool {
         && url.origin().ascii_serialization() == expected
         && url.username().is_empty()
         && url.password().is_none()
+        && !normalized_untrusted_path_denied(url.path())
 }
 
 pub fn guard(window: &WebviewWindow) -> Result<(), &'static str> {
@@ -78,6 +140,46 @@ mod tests {
         assert!(!caller_allowed(
             "main",
             &url::Url::parse("https://user@alook.ai/c").unwrap(),
+            false,
+        ));
+    }
+
+    #[test]
+    fn rejects_preview_and_public_share_paths_on_main_origin() {
+        for (development, target) in [
+            (false, "https://alook.ai/c/preview"),
+            (
+                false,
+                "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html",
+            ),
+            (
+                false,
+                "https://alook.ai/c/%70review/channels/c1/attachments/att_1?preview=html",
+            ),
+            (
+                false,
+                "https://alook.ai/c/%2570review/channels/c1/attachments/att_1?preview=html",
+            ),
+            (false, "https://alook.ai/c/me/..%2fpreview/channels/c1"),
+            (false, "https://alook.ai/c/%2e%2e/c/preview"),
+            (false, "https://alook.ai/p"),
+            (false, "https://alook.ai/p/share-token"),
+            (false, "https://alook.ai/%70/share-token"),
+            (
+                true,
+                "http://localhost:3000/c/preview/channels/c1/attachments/att_1?preview=html",
+            ),
+            (true, "http://localhost:3000/p/share-token"),
+        ] {
+            let url = url::Url::parse(target).unwrap();
+            assert!(
+                !caller_allowed("main", &url, development),
+                "accepted untrusted content path {target}"
+            );
+        }
+        assert!(caller_allowed(
+            "main",
+            &url::Url::parse("https://alook.ai/c/preview-not-segment").unwrap(),
             false,
         ));
     }

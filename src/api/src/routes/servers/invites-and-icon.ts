@@ -1,11 +1,11 @@
-import { BUSINESS_SCHEMA_VERSION, CommunityInvitesReadSchema, createLogger, MAX_ACTIVE_INVITES_PER_SERVER, MAX_INVITE_EXPIRY_DAYS, MAX_INVITE_MAX_USES, MIN_INVITE_MAX_USES, WS_EVENTS, type CommunityInviteCreate } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, canManageServer, CommunityInvitesReadSchema, createLogger, MAX_ACTIVE_INVITES_PER_SERVER, MAX_INVITE_EXPIRY_DAYS, MAX_INVITE_MAX_USES, MIN_INVITE_MAX_USES, WS_EVENTS, type CommunityInviteCreate } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "../../services/attachment-media"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { fanOutToServerMembers } from "../../services/fanout"
+import { fanOutToServerAdminsAndCreator, fanOutToServerMembers } from "../../services/fanout"
 import { withIdempotency } from "../../services/idempotency"
 import { serverIconUrl } from "../../services/list-channels"
 import {
@@ -48,10 +48,15 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
     const serverId = c.req.param("id")
     if (!serverId) return c.json({ error: "missing server id" }, 400)
 
+    const authUser = c.get("humanAuth")!
     const db = getDb(c.env.DB)
-    const server = await withD1Retry(() => queries.communityServer.getServer(db, serverId), {
-      route: "community/servers/icon:get",
-    })
+    const [auth, server] = await Promise.all([
+      requireServerMember(db, serverId, authUser.userId),
+      withD1Retry(() => queries.communityServer.getServer(db, serverId), {
+        route: "community/servers/icon:get",
+      }),
+    ])
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
     if (!server?.icon) return c.json({ error: "no icon" }, 404)
 
     if (c.req.query("v") !== server.icon) {
@@ -165,13 +170,15 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
     const authUser = c.get("humanAuth")!
     const db = getDb(c.env.DB)
 
-    const auth = await requireServerMember(db, serverId, authUser.userId)
+    const auth = await requireServerCapability(db, serverId, authUser.userId, "server.create_invite")
     if (!auth.ok) return c.json({ error: auth.error }, auth.status)
 
     const rows = await withD1Retry(() => queries.communityInvite.listServerInvites(db, serverId), {
       route: "community/servers/invites:list",
     })
-    const invites = rows.map((row) => ({
+    const isAdmin = canManageServer(auth.value.member.role)
+    const visibleRows = isAdmin ? rows : rows.filter((row) => row.creatorId === authUser.userId)
+    const invites = visibleRows.map((row) => ({
       id: row.id,
       token: row.token,
       maxUses: row.maxUses,
@@ -285,7 +292,7 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
             createdAt: invite.createdAt,
           },
         }
-        void fanOutToServerMembers(makeFanoutDeps(c, db), serverId, event)
+        void fanOutToServerAdminsAndCreator(makeFanoutDeps(c, db), serverId, authUser.userId, event)
 
         return Response.json({ invite }, { status: 201 })
       },

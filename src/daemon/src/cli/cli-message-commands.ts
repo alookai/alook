@@ -157,6 +157,29 @@ async function cmdAttachmentUpload(opts: Record<string, unknown>): Promise<unkno
   return result;
 }
 
+function assertSafeDownloadSegment(value: string, label: string): string {
+  if (!value || value === "." || value === ".." || /[/\\\0]/.test(value) || value.includes("..")) {
+    throw new CliError(`message attachment download: invalid ${label} path segment`);
+  }
+  return value;
+}
+
+export async function resolveDefaultAttachmentDownloadPath(
+  baseDir: string,
+  agent: string,
+  id: string,
+): Promise<string> {
+  const pathMod = await import("path");
+  const safeAgent = assertSafeDownloadSegment(agent, "agent");
+  const safeId = assertSafeDownloadSegment(id, "id");
+  const root = pathMod.resolve(baseDir, "alook-attachments");
+  const resolved = pathMod.resolve(root, safeAgent, safeId, "file");
+  if (!resolved.startsWith(`${root}${pathMod.sep}`)) {
+    throw new CliError("message attachment download: invalid destination path");
+  }
+  return resolved;
+}
+
 async function cmdAttachmentDownload(opts: Record<string, unknown>): Promise<unknown> {
   const api = getApi();
   const agent = agentId(opts);
@@ -166,7 +189,7 @@ async function cmdAttachmentDownload(opts: Record<string, unknown>): Promise<unk
   const outFlag = opts.out as string | undefined;
   const os = await import("os");
   const pathMod = await import("path");
-  const destPath = outFlag ?? pathMod.join(os.tmpdir(), "alook-attachments", agent, id, "file");
+  const destPath = outFlag ?? await resolveDefaultAttachmentDownloadPath(os.tmpdir(), agent, id);
 
   const result = await api.attachmentDownload({ agentId: agent, id, destPath });
   if (!outFlag) {

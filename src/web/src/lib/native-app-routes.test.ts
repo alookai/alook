@@ -114,6 +114,10 @@ describe("native app route allowlist", () => {
       "/c/../pricing",
       "/c/%2e%2e/pricing",
       "/c/%252e%252e/pricing",
+      "/c/preview",
+      "/c/preview/channels/c1/attachments/a1?preview=html",
+      "/c/%70review/channels/c1/attachments/a1",
+      "/c/%2570review%25ZZ/channels/c1/attachments/a1",
       "//evil.test/c/me",
       "https://evil.test/c/me",
     ]) {

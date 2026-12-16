@@ -7,8 +7,10 @@ const log = createLogger({ service: "api-account-deletion-challenge" })
 
 const ACCOUNT_DELETION_OTP_EXPIRES_IN_SECONDS = 300
 const ACCOUNT_DELETION_OTP_MAX_ATTEMPTS = 3
-const DEFAULT_OTP_RATE_LIMIT_MAX = RATE_LIMITS["auth:otpSend"].max
-const DEFAULT_OTP_RATE_LIMIT_WINDOW_SEC = Math.round(RATE_LIMITS["auth:otpSend"].windowMs / 1000)
+const DEFAULT_OTP_RATE_LIMIT_MAX = RATE_LIMITS["auth:accountDeletionOtp"].max
+const DEFAULT_OTP_RATE_LIMIT_WINDOW_SEC = Math.round(
+  RATE_LIMITS["auth:accountDeletionOtp"].windowMs / 1000,
+)
 
 type RandomValues = (array: Uint32Array) => Uint32Array
 
@@ -174,7 +176,7 @@ export async function sendDeletionCode(
 ): Promise<ApiSendDeletionCodeResult> {
   const email = normalizeEmail(input.email)
   const policy = getAuthOtpRateLimitPolicy(env)
-  const rate = await checkRateLimit(env, "auth:otpSend", email, policy)
+  const rate = await checkRateLimit(env, "auth:accountDeletionOtp", email, policy)
   if (!rate.allowed) return { kind: "rate_limited", retryAfter: rate.retryAfterSec }
 
   const otp = generateDeletionOtp()

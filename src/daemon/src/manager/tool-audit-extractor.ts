@@ -1,5 +1,32 @@
 import { BOT_AUDIT_TEXT_MAX_BYTES } from "@alook/shared";
 
+const AUDIT_CREDENTIAL_NAME = String.raw`(?:[A-Za-z0-9]{1,32}[_-]){0,4}(?:api[_-]?key|access[_-]?key|secret(?:[_-]?access[_-]?key)?|client[_-]?secret|access[_-]?token|auth(?:orization)?|password|passwd|token|voucher)(?:[_-][A-Za-z0-9]{1,32}){0,4}`;
+const AUDIT_QUOTED_CRED_RE = new RegExp(
+  String.raw`(["'])(${AUDIT_CREDENTIAL_NAME})\1\s*[:=]\s*(["'])[^"'\r\n]*\3`,
+  "gi",
+);
+const AUDIT_CRED_ASSIGN_RE = new RegExp(
+  String.raw`(?<![A-Za-z0-9_-])((?:${AUDIT_CREDENTIAL_NAME})\s*[:=]\s*)(?!\[redacted\])[^\s,;}\]"']+`,
+  "gi",
+);
+
+/**
+ * Secret-only scrubber for `bot:audit_event` payloads. Redacts bearer/basic/provider/alook
+ * tokens, PEM private keys, URL userinfo credentials, and credential assignments while
+ * preserving file paths, shell commands, and Alook channel refs intact.
+ */
+export function scrubAuditSecrets(text: string): string {
+  return text
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[redacted-private-key]")
+    .replace(/\b(?:cmk|cmt|crk)_[A-Za-z0-9_-]+\b/g, "[redacted-token]")
+    .replace(/(Authorization\s*:\s*)(?:Bearer|Basic)\s+[^\s,;'"]+/gi, "$1[redacted]")
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [redacted]")
+    .replace(/\b(?:sk-ant-|sk-proj-|sk-|xox[abprs]-|gh[pousr]_|github_pat_|AIza)[A-Za-z0-9._-]{8,}\b/g, "[redacted-token]")
+    .replace(/(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/gi, "$1$2:[redacted]@")
+    .replace(AUDIT_QUOTED_CRED_RE, '$1$2$1:$3[redacted]$3')
+    .replace(AUDIT_CRED_ASSIGN_RE, "$1[redacted]");
+}
+
 export const AUDIT_ERROR_MESSAGE_MAX_LEN = 2000;
 const MAX_TARGET_CODE_UNITS = 200;
 
@@ -148,7 +175,7 @@ export function extractToolAudit(
       ? raw.split("\n").map((s) => s.trim()).find((s) => s.length > 0)
       : undefined;
     if (!firstLine) return { name, suppressed: false };
-    return { name, target: truncateTargetToCodeUnits(firstLine), suppressed: false };
+    return { name, target: truncateTargetToCodeUnits(scrubAuditSecrets(firstLine)), suppressed: false };
   }
   let target: string | undefined;
   if (cls === "file_target") target = pickFileTarget(rawInput);
@@ -157,7 +184,7 @@ export function extractToolAudit(
   if (typeof target !== "string" || target.length === 0) {
     return { name, suppressed: false };
   }
-  return { name, target: truncateTargetToCodeUnits(target), suppressed: false };
+  return { name, target: truncateTargetToCodeUnits(scrubAuditSecrets(target)), suppressed: false };
 }
 
 export function truncateAuditText(

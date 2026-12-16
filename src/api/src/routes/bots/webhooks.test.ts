@@ -318,16 +318,42 @@ describe("community bots webhook and IM trigger routes", () => {
       50,
     )
 
+    const botTestRes = await app.request(
+      "https://alook.ai/api/community/bots/me/webhooks/wh-1/test",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer crk_runner" },
+      },
+      makeEnv(),
+    )
+    expect(botTestRes.status).toBe(400)
+
+    const botWithContractTestRes = await app.request(
+      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1/test",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer crk_runner",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      },
+      makeEnv(),
+    )
+    expect(botWithContractTestRes.status).toBe(401)
+
     mockCreateBotWebhookDelivery.mockResolvedValueOnce({ delivery: deliveryRow })
     mockDispatchBotPrivateInboxEvent.mockResolvedValueOnce({
       outcome: "dispatched",
       event: deliveryRow,
     })
     const testRes = await app.request(
-      "https://alook.ai/api/community/bots/me/webhooks/wh-1/test",
+      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-1/test",
       {
         method: "POST",
-        headers: { Authorization: "Bearer crk_runner" },
+        headers: {
+          Cookie: makeCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
       },
       makeEnv(),
     )
@@ -410,6 +436,66 @@ describe("community bots webhook and IM trigger routes", () => {
     await expect(pollRes.json()).resolves.toMatchObject({
       triggerId: "wh-wx",
       qrStatus: "pending",
+      sessionId: null,
+      qrUrl: null,
+      expiresAt: null,
+    })
+
+    const ownerPollRes = await app.request(
+      "https://alook.ai/api/community/bots/bot-1/webhooks/wh-wx/im-qr",
+      {
+        headers: {
+          Cookie: makeCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      },
+      makeEnv(wsFetch),
+    )
+    expect(ownerPollRes.status).toBe(200)
+    await expect(ownerPollRes.json()).resolves.toMatchObject({
+      triggerId: "wh-wx",
+      qrStatus: "pending",
+      sessionId: "qr-sess-1",
+      qrUrl: "https://wx.example/qr/1",
+    })
+
+    // RedTeam #7: bot runner listing webhooks receives redacted pairingCode / pairingExpiresAt
+    const tgRow = makeWebhookRow({
+      id: "wh-tg",
+      provider: "telegram",
+      category: "im",
+      transport: "cloud_webhook",
+      config: {
+        ...DEFAULT_BOT_IM_CONFIG,
+        accessPolicy: "allowlist",
+        allowedSenders: [],
+        pairingCode: "654321",
+        pairingExpiresAtMs: Date.now() + 60_000,
+      },
+    })
+    mockListBotWebhooks.mockResolvedValue({ webhooks: [tgRow], lastDeliveryByWebhookId: {} })
+    const botListRes = await app.request(
+      "https://alook.ai/api/community/bots/me/webhooks",
+      { headers: { Authorization: "Bearer crk_runner" } },
+      makeEnv(wsFetch),
+    )
+    expect(botListRes.status).toBe(200)
+    await expect(botListRes.json()).resolves.toMatchObject({
+      webhooks: [{ id: "wh-tg", pairingCode: null, pairingExpiresAt: null }],
+    })
+    const ownerListRes = await app.request(
+      "https://alook.ai/api/community/bots/bot-1/webhooks",
+      {
+        headers: {
+          Cookie: makeCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      },
+      makeEnv(wsFetch),
+    )
+    expect(ownerListRes.status).toBe(200)
+    await expect(ownerListRes.json()).resolves.toMatchObject({
+      webhooks: [{ id: "wh-tg", pairingCode: "654321" }],
     })
   })
 })

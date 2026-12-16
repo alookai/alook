@@ -1,3 +1,5 @@
+import { isPreviewRoutePath, normalizeRedirectPathname } from "../lib/safe-redirect"
+
 export type DocCalloutVariant = "note" | "tip" | "warning"
 
 export interface DocMark {
@@ -21,15 +23,46 @@ export interface DocHeading {
 
 const DOC_HEADING_ID_PREFIX = "alook-doc-h-"
 
-export function isSafeDocUrl(raw: string | undefined | null, allowMailto = true): boolean {
+function isBlockedPreviewDocTarget(rawUrl: string, pathname: string): boolean {
+  if (isPreviewRoutePath(pathname)) return true
+  if (pathname.startsWith("/api/community/")) {
+    try {
+      const parsed = new URL(rawUrl, "https://alook.invalid")
+      if (parsed.searchParams.get("preview") === "html") return true
+    } catch {
+      return true
+    }
+  }
+  return false
+}
+
+export function isSafeDocUrl(
+  raw: string | undefined | null,
+  allowMailto = true,
+  isImage = !allowMailto,
+): boolean {
   if (!raw) return false
   const trimmed = raw.trim()
   if (!trimmed) return false
-  if (trimmed.startsWith("#") || (trimmed.startsWith("/") && !trimmed.startsWith("//"))) return true
+  if (trimmed.startsWith("#")) return !isImage
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.includes("\\")) return false
+    const pathname = normalizeRedirectPathname(trimmed)
+    if (!pathname || isBlockedPreviewDocTarget(trimmed, pathname)) return false
+    if (isImage) return pathname.startsWith("/api/community/")
+    return true
+  }
   try {
     const parsed = new URL(trimmed)
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") return true
-    if (allowMailto && parsed.protocol === "mailto:") return true
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      const host = parsed.hostname.toLowerCase()
+      if (host === "alook.ai" || host.endsWith(".alook.ai") || host === "localhost") {
+        const pathname = normalizeRedirectPathname(parsed.pathname)
+        if (!pathname || isBlockedPreviewDocTarget(trimmed, pathname)) return false
+      }
+      return true
+    }
+    if (allowMailto && !isImage && parsed.protocol === "mailto:") return true
     return false
   } catch {
     return false

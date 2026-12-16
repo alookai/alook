@@ -142,3 +142,36 @@ export function readPiSdkVersion(
   return resolvePiSdkVersionFromPath();
 }
 
+export function resolvePiSdkEntryPathFromDir(pkgDir: string): string | undefined {
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf-8")) as {
+      main?: string;
+      exports?: string | { "."?: string | { import?: string | { default?: string }; default?: string } };
+    };
+    const dotExport = typeof pkg.exports === "string" ? pkg.exports : pkg.exports?.["."];
+    const resolvedImport = typeof dotExport === "string"
+      ? dotExport
+      : typeof dotExport?.import === "string"
+        ? dotExport.import
+        : dotExport?.import?.default ?? dotExport?.default;
+    const entry = resolvedImport ?? pkg.main ?? "./dist/index.js";
+    return path.join(pkgDir, entry);
+  } catch {
+    return undefined;
+  }
+}
+
+export function resolvePiSdkEntryPath(
+  resolveFrom: string | URL = import.meta.url,
+  deps: ProbeDeps = {},
+): string | undefined {
+  let pkgDir: string | undefined;
+  try {
+    const req = createRequire(resolveFrom);
+    pkgDir = path.dirname(req.resolve(`${PI_SDK_PACKAGE_NAME}/package.json`));
+  } catch {
+    pkgDir = resolvePiSdkPackageDir(deps);
+  }
+  return pkgDir ? resolvePiSdkEntryPathFromDir(pkgDir) : undefined;
+}
+

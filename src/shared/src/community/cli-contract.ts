@@ -12,7 +12,7 @@ import {
 } from "../contracts/runtime-update-contract";
 export * from "../contracts/runtime-update-contract";
 import { PiiCommandSchema, type PiiCommand, type PiiResultFrame } from "../contracts/pii-contract";
-import { WorkHostCommandSchema, type WorkHostCommand } from "./work-threads";
+import { UntrustedRuntimeConfigSchema, WorkHostCommandSchema, type WorkHostCommand } from "./work-threads";
 export * from "./work-threads";
 import {
   ImConfigSyncCommandSchema,
@@ -885,7 +885,7 @@ export const UnreadNoticeSchema = z.object({
 export const AgentWakeCommandSchema = z.object({
   type: z.literal("agent:wake"),
   agentId: z.string().min(1),
-  config: z.unknown(),
+  config: UntrustedRuntimeConfigSchema,
   sessionId: z.string().optional(),
   launchId: z.string().min(1),
   unreadNotice: UnreadNoticeSchema,
@@ -1638,7 +1638,7 @@ export function formatSeq(seq: Seq): string {
 // a forward-compatible server field into a hard drop on an older daemon.
 const agentLaunchFields = {
   agentId: z.string().min(1),
-  config: z.unknown(),
+  config: UntrustedRuntimeConfigSchema,
   launchId: z.string().min(1),
 };
 const botProfileFields = {
@@ -1683,7 +1683,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("agent:runtime_config_update"),
     agentId: z.string().min(1),
-    config: z.unknown(),
+    config: UntrustedRuntimeConfigSchema,
   }),
   z.object({
     type: z.literal("machine:reset_all"),

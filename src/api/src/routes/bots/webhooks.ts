@@ -33,7 +33,8 @@ function formatZodIssues(
 export const botsWebhookRoutes = new Hono<AppEnv>()
   .get("/:id/webhooks", requireCommunityActor(), async (c) => {
     const db = getDb(c.env.DB)
-    const target = await resolveBotTriggerTarget(db, c.get("actor")!, c.req.param("id"))
+    const actor = c.get("actor")!
+    const target = await resolveBotTriggerTarget(db, actor, c.req.param("id"))
     if (!target.ok) return c.json({ error: target.error }, target.status)
 
     const [{ webhooks, lastDeliveryByWebhookId }, machineContext] = await Promise.all([
@@ -45,6 +46,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       getBotMachineContext(db, target.ownerUserId, target.bot.machineId),
     ])
 
+    const includePairingCode = actor.kind === "human"
     return c.json(
       {
         webhooks: webhooks.map((webhook) =>
@@ -52,6 +54,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
             webhook,
             lastDeliveryByWebhookId[webhook.id] ?? null,
             machineContext,
+            { includePairingCode },
           ),
         ),
       },
@@ -312,7 +315,8 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     const webhookId = c.req.param("webhookId")
     const db = getDb(c.env.DB)
 
-    const target = await resolveBotTriggerTarget(db, c.get("actor")!, c.req.param("id"))
+    const actor = c.get("actor")!
+    const target = await resolveBotTriggerTarget(db, actor, c.req.param("id"))
     if (!target.ok) return c.json({ error: target.error }, target.status)
 
     const trigger = await withD1Retry(
@@ -365,31 +369,34 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
           ? "error"
           : "idle")
 
+    const isHuman = actor.kind === "human"
     return Response.json(
       {
         triggerId: trigger.id,
         connectionStatus,
         qrStatus,
-        sessionId: cached?.sessionId ?? null,
-        qrUrl: cached?.qrUrl ?? null,
-        expiresAt: cached?.expiresAt ?? null,
+        sessionId: isHuman ? (cached?.sessionId ?? null) : null,
+        qrUrl: isHuman ? (cached?.qrUrl ?? null) : null,
+        expiresAt: isHuman ? (cached?.expiresAt ?? null) : null,
         botAccountLabel: cached?.botAccountLabel ?? trigger.config.botAccountLabel ?? null,
         error: cached?.error ?? trigger.config.daemonLastError ?? null,
       },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     )
   })
-  .post("/:id/webhooks/:webhookId/test", requireCommunityActor(), async (c) => {
+  .post("/:id/webhooks/:webhookId/test", requireHumanAuth(), async (c) => {
+    const authUser = c.get("humanAuth")!
+    const botId = c.req.param("id")
     const webhookId = c.req.param("webhookId")
     const db = getPrimaryDb(c.env.DB)
 
-    const target = await resolveBotTriggerTarget(db, c.get("actor")!, c.req.param("id"))
-    if (!target.ok) return c.json({ error: target.error }, target.status)
+    const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
+    if (!bot) return c.json({ error: "bot not found" }, 404)
 
     const webhook = await queries.communityBotWebhook.getBotWebhookById(
       db,
-      target.ownerUserId,
-      target.botId,
+      authUser.userId,
+      bot.id,
       webhookId,
     )
     if (!webhook) return c.json({ error: "webhook not found" }, 404)

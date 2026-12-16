@@ -2900,6 +2900,7 @@ describe("createDaemon — logging", () => {
     const workingDirectoryBase = mkdtempSync(join(tmpdir(), "agy-working-coverage-"));
     startupSweepDirs.push(workingDirectoryBase);
     vi.stubEnv("GEMINI_HOME", join(workingDirectoryBase, "gemini"));
+    vi.stubEnv("PATH", `${workingDirectoryBase}:${process.env.PATH ?? ""}`);
     const command = join(workingDirectoryBase, "agy");
     const requestsFile = join(workingDirectoryBase, "requests.jsonl");
     const finishFile = join(workingDirectoryBase, "finish");
@@ -2955,7 +2956,7 @@ setInterval(()=>{
     });
     const wake = (seq: number) => sockets[0]!.emit("message", JSON.stringify({
       type: "agent:wake", agentId: "bot_agy", launchId: `agy_${seq}`,
-      config: { version: 1, runtime: "agy", command, model: { kind: "default" }, mode: { kind: "default" } },
+      config: { version: 1, runtime: "agy", model: { kind: "default" }, mode: { kind: "default" } },
       unreadNotice: { kind: "unread_notice", channel, latestSeq: seq },
     }));
     const acked = (seq: number) => sockets[0]!.sent.map((frame) => JSON.parse(frame)).some((frame) =>

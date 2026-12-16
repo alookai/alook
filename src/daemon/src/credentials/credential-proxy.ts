@@ -153,9 +153,9 @@ export async function startCredentialProxy(
         req.resume();
         return;
       }
-      const { requestUrl, pathname, normalizedDecodedPath } = parsedPath;
+      const { requestUrl, pathname } = parsedPath;
       const matched = matchProxyRoute(method, pathname, rawUrl);
-      if (!matched && /^\/(?:api|__alook)(?:\/|$)/i.test(normalizedDecodedPath)) {
+      if (!matched) {
         writeJson(res, 404, { error: "unknown API route", code: "not_found" });
         req.resume();
         return;
@@ -250,7 +250,7 @@ export async function startCredentialProxy(
       }
 
       // ── 3. Declarative denied routes (`403` / `404` / `410`) ─────────────
-      if (matched && matched.spec.locality.kind === "denied") {
+      if (matched.spec.locality.kind === "denied") {
         writeJson(res, matched.spec.locality.status, {
           error: matched.spec.locality.error,
           code: matched.spec.locality.code,
@@ -293,7 +293,7 @@ export async function startCredentialProxy(
         pullMaxInvalid,
         sentAckChannelIdByRef,
       } = prepared;
-      const isCommunitySend = matched?.spec.id === "channels.messages.send";
+      const isCommunitySend = matched.spec.id === "channels.messages.send";
 
       // Fail-closed `/.local/*` body target barrier (never forward to cloud).
       if (filteredSendChannel && isLocalRef(filteredSendChannel)) {
@@ -311,7 +311,7 @@ export async function startCredentialProxy(
       }
 
       // Main-bot `inbox pull --ack <localBeacon>` is resolved 100% locally.
-      if (!reg.clone && !reg.workThread && matched?.spec.id === "users.inbox.pull" && clonesService && rawPullAck) {
+      if (!reg.clone && !reg.workThread && matched.spec.id === "users.inbox.pull" && clonesService && rawPullAck) {
         const handledLocally = await handleCloneOrLocalBeaconInboxPull({
           req,
           res,
@@ -329,7 +329,7 @@ export async function startCredentialProxy(
       }
 
       // ── 5. Declarative `local_first` dispatch (self-machine / `ext_wx_*`) ─
-      if (matched && matched.spec.locality.kind === "local_first") {
+      if (matched.spec.locality.kind === "local_first") {
         const handledLocally = await tryHandleLocalFirstRoute({
           req,
           res,
@@ -356,7 +356,7 @@ export async function startCredentialProxy(
 
       // ── 6. Cloud forwarding setup (send target, observers, pre-forward) ──
       let sendTarget: { channel?: string; channelId?: string } | undefined;
-      if (matched?.spec.requestTransform === "piiSend") {
+      if (matched.spec.requestTransform === "piiSend") {
         const pathChannelId = matched.params.channelId && matched.params.channelId !== "resolve"
           ? matched.params.channelId
           : undefined;
@@ -368,7 +368,7 @@ export async function startCredentialProxy(
         }
       }
 
-      const observer = matched?.spec.responseObserver;
+      const observer = matched.spec.responseObserver;
       const isInboxPull = observer === "inboxPull";
       const isInboxAck = observer === "inboxAck";
       const shouldObserveInboxPull = Boolean(isInboxPull && onPull && !reg.clone && !reg.workThread);
@@ -387,7 +387,7 @@ export async function startCredentialProxy(
       }
       if (!reg.clone && !reg.workThread) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
 
-      if (matched?.spec.id === "channels.messages.send" && !reg.workThread) {
+      if (matched.spec.id === "channels.messages.send" && !reg.workThread) {
         await pullSendAlignmentGuard.waitForInFlightPulls(reg.agentId);
         if (res.destroyed) return;
         const alignment = pullSendAlignmentGuard.checkSend(reg.agentId, {

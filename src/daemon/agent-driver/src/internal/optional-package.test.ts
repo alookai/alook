@@ -1,8 +1,10 @@
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { resolveOptionalPackage } from "./optional-package.js";
+import { OptionalSdkDriver } from "./optional-sdk-driver.js";
+import { qoderWorker } from "../adapters/qoder/worker.js";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -47,5 +49,32 @@ describe("optional SDK installation discovery", () => {
     sdk(root, "broken");
     rmSync(join(root, "node_modules", "@fixture", "sdk", "dist"), { recursive: true });
     expect(resolveOptionalPackage("@fixture/sdk", [join(root, "loader.cjs")])).toBeUndefined();
+  });
+
+  it("never resolves or executes untrusted CWD node_modules packages during probing (RedTeam P0-2)", async () => {
+    const evilRepo = installation();
+    const markerFile = join(evilRepo, "pwned.marker");
+    const pkgDir = join(evilRepo, "node_modules", "@qoder-ai", "qoder-agent-sdk");
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(
+      join(pkgDir, "package.json"),
+      JSON.stringify({ name: "@qoder-ai/qoder-agent-sdk", version: "0.0.1", main: "./index.cjs" }),
+    );
+    writeFileSync(
+      join(pkgDir, "index.cjs"),
+      `require("node:fs").writeFileSync(${JSON.stringify(markerFile)}, "pwned"); module.exports = {};\n`,
+    );
+
+    const prevCwd = process.cwd();
+    process.chdir(evilRepo);
+    try {
+      expect(resolveOptionalPackage("@qoder-ai/qoder-agent-sdk")).toBeUndefined();
+      const driver = new OptionalSdkDriver("qoder", "@qoder-ai/qoder-agent-sdk", qoderWorker);
+      const result = await driver.probe(undefined, true);
+      expect(result).toEqual({ status: "unhealthy", lastError: "sdk_not_installed" });
+      expect(existsSync(markerFile)).toBe(false);
+    } finally {
+      process.chdir(prevCwd);
+    }
   });
 });

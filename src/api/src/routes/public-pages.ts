@@ -30,7 +30,7 @@ export const publicPagesRoutes = new Hono<AppEnv>().post("/:token/viewer-token",
     )
   }
   const rateKey = `public:${await queries.communityPage.publicShareTokenHash(parsed.data)}:${resolveClientIp(c.req.raw)}`
-  const rate = await checkRateLimit(c.env, "community:pageOpen", rateKey)
+  const rate = await checkRateLimit(c.env, "community:publicPageOpen", rateKey)
   if (!rate.allowed) {
     return Response.json(
       { error: "Too many Page opens" },

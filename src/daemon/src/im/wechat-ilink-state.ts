@@ -7,7 +7,7 @@ import {
   MESSAGE_DEDUP_TTL_MS,
   type WeChatStoredState,
 } from "./wechat-ilink-types.js";
-import { sanitizeSegment } from "./wechat-ilink-protocol.js";
+import { sanitizeSegment, sanitizeWeChatBaseUrl } from "./wechat-ilink-protocol.js";
 
 export function wechatStateDirPath(stateRootDir: string, botId: string): string {
   return join(stateRootDir, sanitizeSegment(botId), "im");
@@ -50,8 +50,8 @@ export function loadWeChatState(stateFile: string): WeChatStoredState {
       accountId: typeof parsed.accountId === "string" ? parsed.accountId : null,
       ownerUserId: typeof parsed.ownerUserId === "string" ? parsed.ownerUserId : null,
       token: typeof parsed.token === "string" ? parsed.token : null,
-      baseUrl: typeof parsed.baseUrl === "string" && parsed.baseUrl.startsWith("http")
-        ? parsed.baseUrl.replace(/\/+$/, "")
+      baseUrl: typeof parsed.baseUrl === "string"
+        ? (sanitizeWeChatBaseUrl(parsed.baseUrl) ?? DEFAULT_ILINK_BASE_URL)
         : DEFAULT_ILINK_BASE_URL,
       cursor: typeof parsed.cursor === "string" ? parsed.cursor : "",
       replyRefs: parsed.replyRefs && typeof parsed.replyRefs === "object" ? parsed.replyRefs : {},

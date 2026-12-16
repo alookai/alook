@@ -82,15 +82,63 @@ describe("rate-limit sharding", () => {
     expect(store.check("auth:otpSend", "u2", 10_000, 2, 11_000)).toEqual({ allowed: true })
   })
 
-  it("evaluates existing keys in place at cap and fast-rejects unseen keys in O(1) while unexpired", () => {
+  it("evicts oldest 1-hit keys in O(1) without evicting count >= 2 victims or active rate-limited keys (RedTeam #8 / P1-5)", () => {
+    const store = new ShardedFixedWindowStore({ maxKeysPerScope: 4 })
+    // Victim at count = max - 1 (2 of 3) and active abuser at max (3 of 3)
+    expect(store.check("community:publicPageOpen", "near_limit_victim", 60_000, 3, 10_000)).toEqual({ allowed: true })
+    expect(store.check("community:publicPageOpen", "near_limit_victim", 60_000, 3, 10_001)).toEqual({ allowed: true })
+    expect(store.check("community:publicPageOpen", "abuser", 60_000, 3, 10_002)).toEqual({ allowed: true })
+    expect(store.check("community:publicPageOpen", "abuser", 60_000, 3, 10_003)).toEqual({ allowed: true })
+    expect(store.check("community:publicPageOpen", "abuser", 60_000, 3, 10_004)).toEqual({ allowed: true })
+    expect(store.check("community:publicPageOpen", "abuser", 60_000, 3, 10_005)).toEqual({
+      allowed: false,
+      retryAfterSec: 60,
+    })
+
+    // Attacker floods remaining slots with 1-hit synthetic keys
+    const mapIterSpy = vi.spyOn(Map.prototype, Symbol.iterator)
+    try {
+      for (let i = 0; i < 20; i += 1) {
+        expect(store.check("community:publicPageOpen", `flood_${i}`, 60_000, 3, 10_010 + i)).toEqual({
+          allowed: true,
+        })
+      }
+      // Strict O(1) eviction — never scans the Map!
+      expect(mapIterSpy).not.toHaveBeenCalled()
+    } finally {
+      mapIterSpy.mockRestore()
+    }
+
+    // Legitimate unseen user evicts oldest 1-hit key and is allowed
+    expect(store.check("community:publicPageOpen", "legit_user", 60_000, 3, 10_040)).toEqual({
+      allowed: true,
+    })
+    // Victim at count = max - 1 was NEVER evicted/reset: 3rd hit succeeds, 4th hit is rate-limited!
+    expect(store.check("community:publicPageOpen", "near_limit_victim", 60_000, 3, 10_041)).toEqual({
+      allowed: true,
+    })
+    expect(store.check("community:publicPageOpen", "near_limit_victim", 60_000, 3, 10_042)).toEqual({
+      allowed: false,
+      retryAfterSec: 60,
+    })
+    // Active abuser remains blocked
+    expect(store.check("community:publicPageOpen", "abuser", 60_000, 3, 10_043)).toEqual({
+      allowed: false,
+      retryAfterSec: 60,
+    })
+  })
+
+  it("evaluates existing keys in place at cap and fast-rejects unseen keys in O(1) when all slots have count >= 2", () => {
     const store = new ShardedFixedWindowStore()
     for (let i = 0; i < MAX_KEYS_PER_SCOPE_PER_SHARD; i += 1) {
       expect(store.check("community:pageOpen", `ip_${i}`, 60_000, 2, 10_000)).toEqual({
         allowed: true,
       })
+      expect(store.check("community:pageOpen", `ip_${i}`, 60_000, 2, 10_001)).toEqual({
+        allowed: true,
+      })
     }
 
-    expect(store.check("community:pageOpen", "ip_0", 60_000, 2, 15_000)).toEqual({ allowed: true })
     expect(store.check("community:pageOpen", "ip_0", 60_000, 2, 15_001)).toEqual({
       allowed: false,
       retryAfterSec: 55,
@@ -98,6 +146,10 @@ describe("rate-limit sharding", () => {
 
     const mapIterSpy = vi.spyOn(Map.prototype, Symbol.iterator)
     try {
+      expect(store.check("community:pageOpen", "unseen_0", 60_000, 2, 19_000)).toEqual({
+        allowed: false,
+        retryAfterSec: 51,
+      })
       expect(store.check("community:pageOpen", "unseen_1", 60_000, 2, 20_000)).toEqual({
         allowed: false,
         retryAfterSec: 50,

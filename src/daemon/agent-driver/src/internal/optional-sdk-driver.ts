@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import * as path from "node:path";
 import type { BuiltinBackendId, BuiltinBackendSpecs } from "../contract.js";
 import type { AdapterLaunchContext, BackendAdapter, ProbeResult } from "./adapter.js";
@@ -7,6 +7,7 @@ import type { SdkWorkerFactory } from "./sdk-worker-api.js";
 import { prepareCliTransport } from "./cli-transport.js";
 import { resolveLaunchFieldsOrDefault } from "./config.js";
 import { resolveOptionalPackage } from "./optional-package.js";
+import { scrubbedProbeEnv } from "./probe.js";
 import { SdkWorkerLane } from "./sdk-worker-lane.js";
 
 export class OptionalSdkDriver<Id extends BuiltinBackendId> implements BackendAdapter<Id, BuiltinBackendSpecs[Id]["config"]> {
@@ -32,8 +33,8 @@ export class OptionalSdkDriver<Id extends BuiltinBackendId> implements BackendAd
     const installed = this.resolvePackage(this.packageName);
     if (!installed) return { status: "unhealthy", lastError: "sdk_not_installed" };
     const lane = new SdkWorkerLane(this.factory, {
-      modulePath: installed.entry, cwd: process.cwd(), config: { command }, probe: { includeModels },
-    }, { ...process.env, CI: "1" });
+      modulePath: installed.entry, cwd: tmpdir(), config: { command }, probe: { includeModels },
+    }, scrubbedProbeEnv());
     try {
       const result = await lane.probe() as ProbeResult;
       if (result?.status !== "healthy" && result?.status !== "unhealthy") return { status: "unhealthy", lastError: "sdk_probe_invalid" };

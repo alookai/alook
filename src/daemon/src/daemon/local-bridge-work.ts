@@ -117,8 +117,12 @@ function handleWorkEvents(
   req.resume();
 
   const url = new URL(req.url ?? "/v1/work/events", "http://localhost");
-  const queryMachineId = url.searchParams.get("machineId");
-  if (queryMachineId !== null && !validateMachineId(ctx.localServices.machineId, queryMachineId)) {
+  const queryMachineId = url.searchParams.get("machineId")?.trim() ?? "";
+  if (!queryMachineId || queryMachineId.length > 128) {
+    ctx.writeJson(res, 400, { error: "machineId query parameter is required" });
+    return;
+  }
+  if (!validateMachineId(ctx.localServices.machineId, queryMachineId)) {
     ctx.writeJson(res, 409, { error: "machineId mismatch" });
     return;
   }

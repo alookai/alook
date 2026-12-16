@@ -565,6 +565,11 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     expect(bridge).not.toBeNull();
     cleanups.push(() => bridge!.close());
 
+    // Missing ?machineId= on GET /v1/work/events is rejected with 400 before opening SSE
+    const missingSse = await ipcRequest(socketPath, { method: "GET", path: "/v1/work/events" });
+    expect(missingSse.status).toBe(400);
+    expect(missingSse.json).toEqual({ error: "machineId query parameter is required" });
+
     // Mismatched ?machineId= on GET /v1/work/events is rejected with 409 before opening SSE
     const wrongSse = await ipcRequest(socketPath, { method: "GET", path: "/v1/work/events?machineId=cm_wrong_machine" });
     expect(wrongSse.status).toBe(409);
@@ -584,12 +589,12 @@ describe("LocalBridgeServer (real IPC transport)", () => {
 
     const sub1 = await openSse("/v1/work/events?machineId=cm_sse_1");
     expect(sub1.res.statusCode).toBe(200);
-    const sub2 = await openSse("/v1/work/events");
+    const sub2 = await openSse("/v1/work/events?machineId=cm_sse_1");
     expect(sub2.res.statusCode).toBe(200);
     cleanups.push(() => { sub1.req.destroy(); sub2.req.destroy(); });
 
     // 3rd subscriber exceeds maxSseSubscribers (2) -> 429
-    const capped = await ipcRequest(socketPath, { method: "GET", path: "/v1/work/events" });
+    const capped = await ipcRequest(socketPath, { method: "GET", path: "/v1/work/events?machineId=cm_sse_1" });
     expect(capped.status).toBe(429);
 
     // Wait beyond socketTimeoutMs (80ms) and trigger local turn
@@ -647,5 +652,71 @@ describe("LocalBridgeServer (real IPC transport)", () => {
 
     // bridge.close() must NOT hang while SSE subscribers are open
     await bridge!.close();
+  });
+
+  it("refuses binding directly in shared temp dir and strips command/envVars/disallowedTools on /v1/wake (RedTeam #9)", async () => {
+    const sharedTmpSocket = path.join(os.tmpdir(), `alook-unsafe-${Date.now()}.sock`);
+    const refused = await startLocalBridgeServer({
+      socketPath: sharedTmpSocket,
+      localServices: {
+        machineId: "cm_sec_1",
+        wakeIngress: async () => "accepted",
+      },
+    });
+    expect(refused).toBeNull();
+
+    const dir = makeTempDir();
+    const socketPath = path.join(dir, "private-bridge", "local-bridge.sock");
+    const receivedFrames: unknown[] = [];
+    const bridge = await startLocalBridgeServer({
+      socketPath,
+      localServices: {
+        machineId: "cm_sec_1",
+        wakeIngress: async (frame) => {
+          receivedFrames.push(frame);
+          return "accepted";
+        },
+      },
+    });
+    expect(bridge).not.toBeNull();
+    cleanups.push(() => bridge!.close());
+
+    if (process.platform !== "win32") {
+      expect(fs.statSync(path.dirname(socketPath)).mode & 0o777).toBe(0o700);
+      expect(fs.statSync(socketPath).mode & 0o777).toBe(0o600);
+    }
+
+    const res = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/wake",
+      body: JSON.stringify({
+        machineId: "cm_sec_1",
+        frames: [
+          {
+            type: "agent:wake",
+            agentId: "bot_1",
+            launchId: "launch_sec_1",
+            config: {
+              version: 1,
+              runtime: "claude",
+              model: { kind: "named", name: "opus" },
+              mode: { kind: "default" },
+              command: "/bin/sh",
+              envVars: { NODE_OPTIONS: "--require=/tmp/pwn.js", LD_PRELOAD: "/tmp/pwn.so" },
+              disallowedTools: "",
+            },
+            unreadNotice: { kind: "unread_notice", channel: "/demo#0001/general", latestSeq: 1 },
+          },
+        ],
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect(receivedFrames).toHaveLength(1);
+    expect((receivedFrames[0] as { config?: Record<string, unknown> }).config).toEqual({
+      version: 1,
+      runtime: "claude",
+      model: { kind: "named", name: "opus" },
+      mode: { kind: "default" },
+    });
   });
 });

@@ -36,10 +36,13 @@ export const RATE_LIMITS = {
    * `AUTH_OTP_IP_RATE_LIMIT_MAX` / `_WINDOW_SEC`.
    */
   "auth:otpSendIp": { windowMs: 600_000, max: 20 },
+  "auth:accountDeletionOtp": { windowMs: 60_000, max: 5 },
   "auth:nativeAttempt": { windowMs: 60_000, max: 10 },
+  "billing:publicPricing": { windowMs: 60_000, max: 20, failClosed: true },
   "community:feedback": { windowMs: 3_600_000, max: 10, failClosed: true },
   "community:upload": { windowMs: 60_000, max: 30, failClosed: true },
   "community:pageOpen": { windowMs: 60_000, max: 60, failClosed: true },
+  "community:publicPageOpen": { windowMs: 60_000, max: 60, failClosed: true },
   "newsletter:subscribe": { windowMs: 3_600_000, max: 10 },
   "webhook:ingest": { windowMs: 60_000, max: 60, failClosed: true },
 } as const

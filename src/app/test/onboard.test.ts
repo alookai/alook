@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   waitForServer: vi.fn(),
 }));
 
-vi.mock("child_process", () => ({ execSync: vi.fn(), spawn: mocks.spawn }));
+vi.mock("child_process", () => ({ execFileSync: vi.fn(), execSync: vi.fn(), spawn: mocks.spawn }));
 vi.mock("readline", () => ({ createInterface: mocks.createInterface }));
 vi.mock("../src/lib/checks.js", () => ({
   checkNodeVersion: mocks.checkNodeVersion,
@@ -39,7 +39,7 @@ vi.mock("../src/lib/register.js", () => ({ waitForServer: mocks.waitForServer })
 vi.mock("../src/lib/wrangler-config.js", () => ({ patchWranglerConfigs: mocks.patchWranglerConfigs }));
 vi.mock("../src/lib/daemon.js", () => ({ pairAndStartDaemon: vi.fn() }));
 
-import { onboardCommand } from "../src/commands/onboard.js";
+import { copyToClipboard, onboardCommand } from "../src/commands/onboard.js";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -81,5 +81,29 @@ describe("onboard command installation repair", () => {
     expect(mocks.installBundled).not.toHaveBeenCalled();
     expect(mocks.assertInstallationComplete).toHaveBeenCalledOnce();
     expect(mocks.patchWranglerConfigs).toHaveBeenCalledOnce();
+  });
+
+  it("copies email to clipboard via shell-free execFileSync stdin even with $(...) metacharacters (RedTeam P2-A)", () => {
+    const email = "a$(touch /tmp/pwned)`id`;echo@example.com";
+    const macRunner = vi.fn();
+    expect(copyToClipboard(email, "darwin", macRunner as never)).toBe(true);
+    expect(macRunner).toHaveBeenCalledWith("pbcopy", [], {
+      input: email,
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+
+    const linuxRunner = vi.fn();
+    expect(copyToClipboard(email, "linux", linuxRunner as never)).toBe(true);
+    expect(linuxRunner).toHaveBeenCalledWith("xclip", ["-selection", "clipboard"], {
+      input: email,
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+
+    const winRunner = vi.fn();
+    expect(copyToClipboard(email, "win32", winRunner as never)).toBe(true);
+    expect(winRunner).toHaveBeenCalledWith("clip", [], {
+      input: email,
+      stdio: ["pipe", "ignore", "ignore"],
+    });
   });
 });

@@ -252,6 +252,23 @@ describe("auth, native OAuth, and ws/token routes", () => {
         query: { disableCookieCache: true },
       }),
     )
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
+    expect(res.headers.get("Vary")).toBe("Cookie")
+
+    // RedTeam #1: even without ?refresh=1, disableCookieCache is enforced and 401 carries private no-store + Vary: Cookie
+    getSession.mockResolvedValueOnce(
+      new Response("null", { status: 200, headers: { "Content-Type": "application/json" } }),
+    )
+    const unauthRes = await app.request("https://alook.ai/api/ws/token", undefined, testEnv)
+    expect(unauthRes.status).toBe(401)
+    expect(unauthRes.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
+    expect(unauthRes.headers.get("Vary")).toBe("Cookie")
+    expect(getSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        asResponse: true,
+        query: { disableCookieCache: true },
+      }),
+    )
   })
 
   it("serves public GET /api/auth/config for prod, dev OTP, Apple flags, and fails closed on partial Apple config", async () => {

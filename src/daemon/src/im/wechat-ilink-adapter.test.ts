@@ -1,12 +1,19 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DaemonImTriggerConfig, ImStatusFrame } from "../server/contract.js";
 import { WeChatIlinkAdapter } from "./wechat-ilink-adapter.js";
 import { runWeChatQrLogin } from "./wechat-ilink-auth.js";
-import { uploadOutboundMediaToCdn } from "./wechat-ilink-media.js";
-import { wechatMediaDirPath, wechatStateFilePath } from "./wechat-ilink-state.js";
+import { downloadInboundMediaItems, uploadOutboundMediaToCdn } from "./wechat-ilink-media.js";
+import {
+  isAllowedInboundMediaUrl,
+  isAllowedUploadUrl,
+  sanitizeRedirectBaseUrl,
+  sanitizeWeChatBaseUrl,
+} from "./wechat-ilink-protocol.js";
+import { loadWeChatState, wechatMediaDirPath, wechatStateFilePath } from "./wechat-ilink-state.js";
+import { DEFAULT_ILINK_BASE_URL, DEFAULT_ILINK_CDN_BASE_URL } from "./wechat-ilink-types.js";
 
 function makeTrigger(overrides: Partial<DaemonImTriggerConfig> = {}): DaemonImTriggerConfig {
   return {
@@ -391,5 +398,101 @@ describe("WeChatIlinkAdapter abort & expiration guards", () => {
         expect.objectContaining({ err: "config getter boom" }),
       ),
     );
+  });
+
+  it("enforces https-only WeChat host allowlists and redirect:manual across auth, state, and media (RedTeam #13)", async () => {
+    expect(sanitizeRedirectBaseUrl("ilinkai.weixin.qq.com")).toBe("https://ilinkai.weixin.qq.com");
+    expect(sanitizeRedirectBaseUrl("https://sh.ilinkai.weixin.qq.com/")).toBe("https://sh.ilinkai.weixin.qq.com");
+    expect(sanitizeRedirectBaseUrl("http://ilinkai.weixin.qq.com")).toBeNull();
+    expect(sanitizeRedirectBaseUrl("evil.example")).toBeNull();
+    expect(sanitizeRedirectBaseUrl("weixin.qq.com.evil.example")).toBeNull();
+    expect(sanitizeRedirectBaseUrl("169.254.169.254")).toBeNull();
+
+    expect(sanitizeWeChatBaseUrl("https://ilinkai.weixin.qq.com")).toBe("https://ilinkai.weixin.qq.com");
+    expect(sanitizeWeChatBaseUrl("http://ilinkai.weixin.qq.com")).toBeNull();
+    expect(sanitizeWeChatBaseUrl("https://user:pass@ilinkai.weixin.qq.com")).toBeNull();
+    expect(sanitizeWeChatBaseUrl("https://ilinkai.weixin.qq.com:8443")).toBeNull();
+    expect(sanitizeWeChatBaseUrl("https://evil.example")).toBeNull();
+
+    expect(isAllowedUploadUrl("https://novac2c.cdn.weixin.qq.com/upload?x=1", DEFAULT_ILINK_CDN_BASE_URL)).toBe(true);
+    expect(isAllowedUploadUrl("https://evil.example/upload", DEFAULT_ILINK_CDN_BASE_URL)).toBe(false);
+    expect(isAllowedUploadUrl("http://novac2c.cdn.weixin.qq.com/upload", DEFAULT_ILINK_CDN_BASE_URL)).toBe(false);
+
+    expect(isAllowedInboundMediaUrl("https://mmbiz.qpic.cn/img.jpg", DEFAULT_ILINK_CDN_BASE_URL)).toBe(true);
+    expect(isAllowedInboundMediaUrl("http://mmbiz.qpic.cn/img.jpg", DEFAULT_ILINK_CDN_BASE_URL)).toBe(false);
+    expect(isAllowedInboundMediaUrl("https://169.254.169.254/latest", DEFAULT_ILINK_CDN_BASE_URL)).toBe(false);
+
+    const dir = makeTempDir();
+    const stateFile = join(dir, "wechat.json");
+    writeFileSync(stateFile, JSON.stringify({ version: 1, baseUrl: "http://169.254.169.254" }));
+    expect(loadWeChatState(stateFile).baseUrl).toBe(DEFAULT_ILINK_BASE_URL);
+
+    const observedInits: Array<RequestInit | undefined> = [];
+    let callIdx = 0;
+    const authFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      observedInits.push(init);
+      callIdx += 1;
+      if (callIdx === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ qrcode: "qr_sec", qrcode_img_content: "https://ilinkai.weixin.qq.com/qr" }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ status: "confirmed", bot_token: "tok_sec", baseurl: "http://evil.example" }),
+      };
+    }) as unknown as typeof fetch;
+
+    const state = {
+      version: 1 as const,
+      baseUrl: DEFAULT_ILINK_BASE_URL,
+      token: null as string | null,
+      accountId: null as string | null,
+      ownerUserId: null as string | null,
+      cursor: "",
+      replyRefs: {},
+    };
+    const confirmed = deferred<void>();
+    await runWeChatQrLogin(
+      {
+        getConfig: () => makeTrigger(),
+        state,
+        isStopped: () => false,
+        fetchImpl: authFetch,
+        qrPollIntervalMs: 5,
+        logger: null,
+        onStatus: vi.fn(),
+        saveState: vi.fn(),
+        onConfirmed: () => confirmed.resolve(),
+      },
+      "req_sec",
+      new AbortController().signal,
+    );
+    await confirmed.promise;
+    expect(state.baseUrl).toBe(DEFAULT_ILINK_BASE_URL);
+    expect(observedInits.length).toBeGreaterThanOrEqual(2);
+    for (const init of observedInits) {
+      expect(init?.redirect).toBe("manual");
+    }
+
+    const mediaInits: Array<RequestInit | undefined> = [];
+    const mediaFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      mediaInits.push(init);
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+    }) as unknown as typeof fetch;
+    await downloadInboundMediaItems(
+      {
+        triggerId: "trig_1",
+        cdnBaseUrl: DEFAULT_ILINK_CDN_BASE_URL,
+        mediaDir: join(dir, "media"),
+        fetchImpl: mediaFetch,
+        logger: null,
+      },
+      [{ type: 2, image_item: { media: { full_url: "https://mmbiz.qpic.cn/a.jpg" } } }],
+    );
+    expect(mediaInits[0]?.redirect).toBe("manual");
   });
 });

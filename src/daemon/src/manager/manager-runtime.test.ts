@@ -2831,6 +2831,35 @@ describe("AgentProcessManager — bot audit event emission", () => {
     );
   });
 
+  it("scrubs secrets and tokens from bot:audit_event text and tool_call.target while preserving file paths and Alook refs (RedTeam #14 / P1-4)", async () => {
+    const onBotAuditEvent = vi.fn();
+    const { mgr, session } = makeManager({ onBotAuditEvent });
+    mgr.deliver("a1", { seq: 1, text: "hello" });
+
+    await session.fire("runtime_event", {
+      kind: "text",
+      text: "Posted in /Alook#5620/general after reading /src/app.ts with Authorization: Bearer super_secret_tok and OPENAI_API_KEY=sk-proj-abc123456 and https://alice:hunter2@api.example.test/v1",
+    });
+    await session.fire("runtime_event", {
+      kind: "tool_call",
+      name: "Bash",
+      input: { command: "curl -H 'Authorization: Bearer topsecret99' https://api.example.test/v1?token=leaked123" },
+    });
+
+    const events = onBotAuditEvent.mock.calls.map(([, ev]) => ev as { kind: string; payload: { text?: string; target?: string } });
+    const textEvent = events.find((e) => e.kind === "text");
+    const toolEvent = events.find((e) => e.kind === "tool_call");
+    expect(textEvent?.payload.text).not.toContain("super_secret_tok");
+    expect(textEvent?.payload.text).not.toContain("sk-proj-abc123456");
+    expect(textEvent?.payload.text).not.toContain("hunter2");
+    expect(textEvent?.payload.text).toContain("/Alook#5620/general");
+    expect(textEvent?.payload.text).toContain("/src/app.ts");
+    expect(textEvent?.payload.text).toContain("[redacted");
+    expect(toolEvent?.payload.target).not.toContain("topsecret99");
+    expect(toolEvent?.payload.target).not.toContain("leaked123");
+    expect(toolEvent?.payload.target).toContain("[redacted");
+  });
+
   it("carries sessionId (populated after session_init) into the context arg", async () => {
     const onBotAuditEvent = vi.fn();
     const { mgr, session } = makeManager({ onBotAuditEvent });

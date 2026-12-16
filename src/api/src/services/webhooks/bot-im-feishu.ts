@@ -1,7 +1,12 @@
 import type { BotImFeishuRegion } from "@alook/shared"
 import type { ApiEnv } from "../../types"
 import { feishuApiBase, getFeishuTenantAccessToken } from "../bot-external-send"
-import { base64ToBytes, bytesToHex, constantTimeStringEqual } from "../bot-webhook-crypto"
+import {
+  base64ToBytes,
+  bytesToHex,
+  constantTimeStringEqual,
+  isTimestampWithinTolerance,
+} from "../bot-webhook-crypto"
 import {
   asString,
   isRecord,
@@ -16,8 +21,11 @@ export async function verifyFeishuSignature(
   encryptKey: string,
   rawBody: string,
   signature: string | null,
+  nowMs = Date.now(),
 ): Promise<boolean> {
-  if (!timestamp || !nonce || !signature) return false
+  if (!timestamp || !nonce || !signature || !/^\d+$/.test(timestamp)) return false
+  const tsSec = Number.parseInt(timestamp, 10)
+  if (!isTimestampWithinTolerance(tsSec, nowMs)) return false
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(`${timestamp}${nonce}${encryptKey}${rawBody}`),
