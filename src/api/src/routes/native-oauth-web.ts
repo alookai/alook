@@ -1,6 +1,7 @@
 import { createLogger } from "@alook/shared/logger"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
+import { getCookie } from "hono/cookie"
 import { getAuth, runWithAuthExecutionContext } from "../services/better-auth"
 import { bytesToHex, constantTimeStringEqual } from "../services/bot-webhook-crypto"
 import { getPrimaryDb } from "../services/db"
@@ -43,15 +44,6 @@ async function signNativeOauthBind(secret: string, attemptId: string, nonce: str
   return bytesToHex(new Uint8Array(mac))
 }
 
-function readCookieValue(cookieHeader: string | null, name: string): string | null {
-  if (!cookieHeader) return null
-  for (const part of cookieHeader.split(";")) {
-    const idx = part.indexOf("=")
-    if (idx > 0 && part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim()
-  }
-  return null
-}
-
 function formatBindCookie(value: string, secure: boolean, maxAge: number): string {
   return `${NATIVE_OAUTH_BIND_COOKIE}=${value}; Max-Age=${maxAge}; Path=${NATIVE_OAUTH_BIND_PATH}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`
 }
@@ -63,11 +55,10 @@ async function createBindCookieHeader(secret: string, attemptId: string, secure:
 }
 
 async function verifyBindCookie(
-  cookieHeader: string | null,
+  raw: string | undefined,
   secret: string,
   attemptId: string,
 ): Promise<boolean> {
-  const raw = readCookieValue(cookieHeader, NATIVE_OAUTH_BIND_COOKIE)
   if (!raw) return false
   const dot = raw.indexOf(".")
   if (dot <= 0 || dot !== raw.lastIndexOf(".")) return false
@@ -160,7 +151,7 @@ export const nativeOauthWebRoutes = new Hono<AppEnv>()
       const attempt = await queries.nativeOauth.getOpenedAttempt(db, attemptId)
       if (!attempt) return nativeOauthErrorPage(410)
 
-      if (!(await verifyBindCookie(c.req.header("Cookie") ?? null, secret, attempt.id))) {
+      if (!(await verifyBindCookie(getCookie(c, NATIVE_OAUTH_BIND_COOKIE), secret, attempt.id))) {
         return nativeOauthErrorPage(403)
       }
 

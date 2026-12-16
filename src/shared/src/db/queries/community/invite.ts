@@ -1,4 +1,4 @@
-import { and, eq, exists, gt, inArray, isNull, lt, notExists, or, sql } from "drizzle-orm";
+import { and, eq, exists, gt, isNull, lt, notExists, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { CommunityResourceProfileSchema } from "../../../community/profile-resource";
 import {
@@ -278,7 +278,10 @@ export async function listServerManagerUserIds(db: Database, serverId: string): 
     .where(
       and(
         eq(communityServerMember.serverId, serverId),
-        inArray(communityServerMember.role, ["owner", "admin"]),
+        or(
+          eq(communityServerMember.role, "owner"),
+          eq(communityServerMember.role, "admin"),
+        )!,
       ),
     );
   return rows.map((row) => row.userId);

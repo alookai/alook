@@ -541,7 +541,7 @@ export function isBlockedHtmlPreviewFetchMetadata(
 ): boolean {
   if (!headers) return false
   const dest = headers.get("sec-fetch-dest")?.trim().toLowerCase()
-  if (dest && dest !== "iframe") return true
+  if (dest) return dest !== "iframe"
   if (headers.get("sec-fetch-user")?.trim() === "?1") return true
   const mode = headers.get("sec-fetch-mode")?.trim().toLowerCase()
   if (mode && mode !== "navigate") return true
@@ -555,7 +555,7 @@ export function htmlPreviewIframeRequiredResponse(): Response {
       status: 403,
       headers: {
         "Cache-Control": "private, no-store",
-        Vary: "Sec-Fetch-Dest",
+        Vary: "Sec-Fetch-Dest, Sec-Fetch-Mode",
       },
     },
   )
@@ -594,7 +594,7 @@ export async function serveSandboxedHtmlPreview(
         "Content-Disposition": contentDisposition("inline", row.filename),
         "Content-Security-Policy": HTML_PREVIEW_CSP,
         "Cache-Control": ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
-        "Vary": "Sec-Fetch-Dest",
+        "Vary": "Sec-Fetch-Dest, Sec-Fetch-Mode",
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer",
       },

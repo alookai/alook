@@ -15,6 +15,7 @@ import { issuePublicPageViewer, pageHostOrigin } from "@alook/shared/page-viewer
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown"
 import { Hono } from "hono"
 import { getDb } from "../services/db"
+import { sha256Hex } from "../services/native-oauth"
 import { renderPublicDocResponse } from "../services/public-doc-html"
 import { renderPublicSlidesResponse } from "../services/public-slides-html"
 import {
@@ -27,12 +28,16 @@ import { resolveClientIp } from "../services/request-security"
 import type { AppEnv } from "../types"
 import { servePageAssetResponse } from "./pages"
 
+async function publicPageOpenRateKey(request: Request): Promise<string> {
+  return `public-ip:${await sha256Hex(resolveClientIp(request))}`
+}
+
 export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => {
   const token = c.req.param("token")
   const parsed = AlookPagePublicTokenSchema.safeParse(token)
   if (!parsed.success) return renderPublicPageUnavailableResponse(404)
 
-  const rateKey = `public:${await queries.communityPage.publicShareTokenHash(parsed.data)}:${resolveClientIp(c.req.raw)}`
+  const rateKey = await publicPageOpenRateKey(c.req.raw)
   const rate = await checkRateLimit(c.env, "community:publicPageOpen", rateKey)
   if (!rate.allowed) {
     return renderPublicPageRateLimitedResponse(rate.retryAfterSec)
@@ -116,7 +121,7 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   const parsed = AlookPagePublicTokenSchema.safeParse(token)
   const notFound = () => new Response("Not found", { status: 404, headers: { "Cache-Control": "private, no-store" } })
   if (!parsed.success || !isSafeSlideAssetName(name)) return notFound()
-  const rateKey = `public:${await queries.communityPage.publicShareTokenHash(parsed.data)}:${resolveClientIp(c.req.raw)}`
+  const rateKey = await publicPageOpenRateKey(c.req.raw)
   const rate = await checkRateLimit(c.env, "community:publicPageOpen", rateKey)
   if (!rate.allowed) {
     return new Response("Too many requests", {

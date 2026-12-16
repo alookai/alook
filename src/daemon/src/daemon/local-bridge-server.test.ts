@@ -655,18 +655,23 @@ describe("LocalBridgeServer (real IPC transport)", () => {
   });
 
   it("refuses binding directly in shared temp dir and strips command/envVars/disallowedTools on /v1/wake (RedTeam #9)", async () => {
-    const sharedTmpSocket = path.join(os.tmpdir(), `alook-unsafe-${Date.now()}.sock`);
-    const refused = await startLocalBridgeServer({
-      socketPath: sharedTmpSocket,
-      localServices: {
-        machineId: "cm_sec_1",
-        wakeIngress: async () => "accepted",
-      },
-    });
-    expect(refused).toBeNull();
+    if (process.platform !== "win32") {
+      const sharedTmpSocket = path.join(os.tmpdir(), `alook-unsafe-${Date.now()}.sock`);
+      const refused = await startLocalBridgeServer({
+        socketPath: sharedTmpSocket,
+        localServices: {
+          machineId: "cm_sec_1",
+          wakeIngress: async () => "accepted",
+        },
+      });
+      expect(refused).toBeNull();
+    }
 
     const dir = makeTempDir();
-    const socketPath = path.join(dir, "private-bridge", "local-bridge.sock");
+    const socketPath = resolveLocalBridgePath({
+      daemonDataDir: path.join(dir, "private-bridge"),
+      env: {},
+    })!;
     const receivedFrames: unknown[] = [];
     const bridge = await startLocalBridgeServer({
       socketPath,

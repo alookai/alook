@@ -10,6 +10,7 @@ import {
 } from "../services/analytics-consent"
 import { getPublicPricing } from "../services/billing/catalog"
 import { billingClient, billingFailure } from "../services/billing/client"
+import { bytesToHex } from "../services/bot-webhook-crypto"
 import { getDb, getPrimaryDb } from "../services/db"
 import type { ApiAnalyticsConsentDecision } from "../services/misc-domain"
 import { checkRateLimit } from "../services/rate-limit"
@@ -103,7 +104,7 @@ class PublicPricingRateLimitError extends Error {
 
 async function hashClientIpForRateLimit(ip: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ip))
-  return Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("")
+  return bytesToHex(new Uint8Array(digest).slice(0, 16))
 }
 
 export const pricingRoutes = new Hono<AppEnv>()

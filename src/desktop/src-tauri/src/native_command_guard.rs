@@ -37,28 +37,56 @@ fn percent_decode_strict(input: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn normalized_untrusted_path_denied(raw_path: &str) -> bool {
-    let lower = raw_path.to_ascii_lowercase();
-    if lower.contains("%2f") || lower.contains("%5c") || lower.contains("%2e") || lower.contains('\\') {
-        return true;
+fn collapse_slashes_and_lower(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut prev_slash = false;
+    for ch in path.chars() {
+        let c = ch.to_ascii_lowercase();
+        if c == '/' {
+            if !prev_slash {
+                out.push('/');
+                prev_slash = true;
+            }
+        } else {
+            out.push(c);
+            prev_slash = false;
+        }
     }
+    out
+}
+
+fn has_encoded_separator_or_dot(lower: &str) -> bool {
+    lower.contains("%2f")
+        || lower.contains("%5c")
+        || lower.contains("%2e")
+        || lower.contains('\\')
+}
+
+fn is_denied_normalized_path(path: &str) -> bool {
+    matches_path_segment(path, "/c/preview")
+        || matches_path_segment(path, "/p")
+        || matches_path_segment(path, "/api")
+}
+
+fn normalized_untrusted_path_denied(raw_path: &str) -> bool {
     let mut current = raw_path.to_owned();
     for _ in 0..4 {
-        if matches_path_segment(&current, "/c/preview") || matches_path_segment(&current, "/p") {
+        let normalized = collapse_slashes_and_lower(&current);
+        if has_encoded_separator_or_dot(&normalized)
+            || normalized.contains("/..")
+            || is_denied_normalized_path(&normalized)
+        {
             return true;
         }
         let Some(decoded) = percent_decode_strict(&current) else {
             return true;
         };
         if decoded == current {
-            break;
-        }
-        if decoded.contains('\\') || decoded.contains("/..") || decoded.ends_with("/..") {
-            return true;
+            return false;
         }
         current = decoded;
     }
-    matches_path_segment(&current, "/c/preview") || matches_path_segment(&current, "/p")
+    true
 }
 
 pub fn caller_allowed(label: &str, url: &url::Url, development: bool) -> bool {
@@ -162,6 +190,26 @@ mod tests {
             ),
             (false, "https://alook.ai/c/me/..%2fpreview/channels/c1"),
             (false, "https://alook.ai/c/%2e%2e/c/preview"),
+            (
+                false,
+                "https://alook.ai/c//preview/channels/c1/attachments/att_1?preview=html",
+            ),
+            (
+                false,
+                "https://alook.ai/c/%252fpreview/channels/c1/attachments/att_1?preview=html",
+            ),
+            (
+                false,
+                "https://alook.ai/c/Preview/channels/c1/attachments/att_1?preview=html",
+            ),
+            (
+                false,
+                "https://alook.ai/api/community/channels/c1/attachments/a1?preview=html",
+            ),
+            (
+                false,
+                "https://alook.ai/c/%252525252570review/channels/c1/attachments/att_1?preview=html",
+            ),
             (false, "https://alook.ai/p"),
             (false, "https://alook.ai/p/share-token"),
             (false, "https://alook.ai/%70/share-token"),

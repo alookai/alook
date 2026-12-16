@@ -346,10 +346,9 @@ describe("loadPiSdkModule — global-install fallback", () => {
     fs.writeFileSync(path.join(pkgDir, "dist", "index.js"), "export const MARKER = 'loaded-from-global-install';\n");
 
     vi.resetModules();
-    const actualPaths = await vi.importActual<typeof import("./paths.js")>("./paths.js");
     vi.doMock("./paths.js", () => ({
       resolvePiSdkPackageDir: () => pkgDir,
-      resolvePiSdkEntryPath: () => actualPaths.resolvePiSdkEntryPathFromDir(pkgDir),
+      resolvePiSdkEntryPath: () => path.join(pkgDir, "dist", "index.js"),
     }));
     const fresh = await import("./session-deps.js");
 
@@ -385,11 +384,10 @@ describe("loadPiSdkModule — global-install fallback", () => {
     fs.writeFileSync(path.join(pkgDir, "dist", "index.js"), "export const MARKER = 'loaded-from-global-install-retry';\n");
 
     vi.resetModules();
-    const actualPaths = await vi.importActual<typeof import("./paths.js")>("./paths.js");
     let resolvable = false;
     vi.doMock("./paths.js", () => ({
       resolvePiSdkPackageDir: () => (resolvable ? pkgDir : undefined),
-      resolvePiSdkEntryPath: () => (resolvable ? actualPaths.resolvePiSdkEntryPathFromDir(pkgDir) : undefined),
+      resolvePiSdkEntryPath: () => (resolvable ? path.join(pkgDir, "dist", "index.js") : undefined),
     }));
     const fresh = await import("./session-deps.js");
 
@@ -437,10 +435,9 @@ describe("loadPiSdkModule — grafting the vendor's getDefaultSessionDir", () =>
 
   async function loadFrom(pkgDir: string) {
     vi.resetModules();
-    const actualPaths = await vi.importActual<typeof import("./paths.js")>("./paths.js");
     vi.doMock("./paths.js", () => ({
       resolvePiSdkPackageDir: () => pkgDir,
-      resolvePiSdkEntryPath: () => actualPaths.resolvePiSdkEntryPathFromDir(pkgDir),
+      resolvePiSdkEntryPath: () => path.join(pkgDir, "dist", "index.js"),
     }));
     const fresh = await import("./session-deps.js");
     const sdk = await fresh.loadPiSdkModule();

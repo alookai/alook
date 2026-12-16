@@ -600,7 +600,7 @@ export function spawnAgentProcess(command: string, args: string[], opts: AgentSp
     // to pipe for persistent transports. See AgentSpawnOptions.stdin.
     stdio: [opts.stdin ?? "pipe", "pipe", "pipe"],
     env: opts.env,
-    shell: opts.shell ?? false,
+    shell: false,
     detached: isPosix,
   });
 }

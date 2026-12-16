@@ -443,35 +443,38 @@ describe("RedTeam R1 API security regressions", () => {
 
   it("#8 routes public-share, public-pages, and account-deletion OTP to isolated rate-limit scopes", async () => {
     const env = makeEnv()
-    const validToken = "P".repeat(43)
+    const tokenA = "A".repeat(43)
+    const tokenB = "B".repeat(43)
+    const tokenC = "C".repeat(43)
     mockGetPageByPublicShareToken.mockResolvedValue(null)
 
-    await app.request(`https://alook.page/p/${validToken}`, undefined, env)
+    const ipA = { "cf-connecting-ip": "198.51.100.10" }
+    const ipB = { "cf-connecting-ip": "198.51.100.20" }
+
+    await app.request(`https://alook.page/p/${tokenA}`, { headers: ipA }, env)
     expect(mockCheckRateLimit).toHaveBeenCalledWith(
       env,
       "community:publicPageOpen",
-      expect.stringContaining("public:"),
+      expect.stringMatching(/^public-ip:[0-9a-f]{64}$/),
     )
+    const ipAKeyFromShareA = mockCheckRateLimit.mock.calls[0]?.[2]
 
     mockCheckRateLimit.mockClear()
-    await app.request(`https://alook.page/p/${validToken}/assets/img.png`, undefined, env)
-    expect(mockCheckRateLimit).toHaveBeenCalledWith(
-      env,
-      "community:publicPageOpen",
-      expect.stringContaining("public:"),
-    )
-
-    mockCheckRateLimit.mockClear()
+    await app.request(`https://alook.page/p/${tokenB}`, { headers: ipA }, env)
+    await app.request(`https://alook.page/p/${tokenC}/assets/img.png`, { headers: ipA }, env)
     await app.request(
-      `https://alook.ai/api/public/pages/${validToken}/viewer-token`,
-      { method: "POST" },
+      `https://alook.ai/api/public/pages/${tokenB}/viewer-token`,
+      { method: "POST", headers: ipA },
       env,
     )
-    expect(mockCheckRateLimit).toHaveBeenCalledWith(
-      env,
-      "community:publicPageOpen",
-      expect.stringContaining("public:"),
-    )
+    const ipAKeys = mockCheckRateLimit.mock.calls.map((call) => call[2])
+    expect(ipAKeys).toEqual([ipAKeyFromShareA, ipAKeyFromShareA, ipAKeyFromShareA])
+
+    mockCheckRateLimit.mockClear()
+    await app.request(`https://alook.page/p/${tokenA}`, { headers: ipB }, env)
+    const ipBKey = mockCheckRateLimit.mock.calls[0]?.[2]
+    expect(ipBKey).toMatch(/^public-ip:[0-9a-f]{64}$/)
+    expect(ipBKey).not.toBe(ipAKeyFromShareA)
 
     mockCheckRateLimit.mockClear()
     mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 30 })

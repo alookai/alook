@@ -142,7 +142,7 @@ export function readPiSdkVersion(
   return resolvePiSdkVersionFromPath();
 }
 
-export function resolvePiSdkEntryPathFromDir(pkgDir: string): string | undefined {
+function resolvePiSdkEntryPathFromDir(pkgDir: string): string | undefined {
   try {
     const pkg = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf-8")) as {
       main?: string;

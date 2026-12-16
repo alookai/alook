@@ -546,16 +546,31 @@ describe("alook-api Phase 3 workerd runtime", () => {
     )
     expect(topLevelBlocked.status).toBe(403)
     expect(topLevelBlocked.headers.get("cache-control")).toBe("private, no-store")
+    expect(topLevelBlocked.headers.get("vary")).toContain("Sec-Fetch-Dest")
+    expect(topLevelBlocked.headers.get("vary")).toContain("Sec-Fetch-Mode")
+
+    const userWithoutDestBlocked = await worker.fetch(
+      new Request(`https://alook.ai/c/preview/channels/ch-any/attachments/${previewAttachment.id}?preview=html&v=1`, {
+        headers: { Cookie: cookie, "Sec-Fetch-User": "?1" },
+      }),
+    )
+    expect(userWithoutDestBlocked.status).toBe(403)
+    expect(userWithoutDestBlocked.headers.get("cache-control")).toBe("private, no-store")
 
     const previewRes = await worker.fetch(
       new Request(`https://alook.ai/c/preview/channels/ch-any/attachments/${previewAttachment.id}?preview=html&v=1`, {
-        headers: { Cookie: cookie, "Sec-Fetch-Dest": "iframe" },
+        headers: {
+          Cookie: cookie,
+          "Sec-Fetch-Dest": "iframe",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-User": "?1",
+        },
       }),
     )
     expect(previewRes.status).toBe(200)
     expect(previewRes.headers.get("content-security-policy")).toContain("sandbox allow-scripts")
     expect(previewRes.headers.get("content-security-policy")).toContain("frame-ancestors 'self'")
-    expect(previewRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Authorization, X-Alook-Bot-Id")
+    expect(previewRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Authorization, X-Alook-Bot-Id")
     expect(previewRes.headers.get("set-cookie")).toBeNull()
     expect(previewRes.headers.get("x-alook-community-contract")).toBeNull()
     expect(await previewRes.text()).toContain("Preview OK")

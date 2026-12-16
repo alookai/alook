@@ -57,7 +57,9 @@ export function isSafeRedirectPath(value: string): boolean {
 export function normalizeRedirectPathname(pathWithQuery: string): string | null {
   try {
     const base = new URL("https://alook.invalid");
-    let current = new URL(pathWithQuery, base).pathname;
+    const initial = new URL(pathWithQuery, base);
+    if (initial.origin !== base.origin) return null;
+    let current = initial.pathname.replace(/\/{2,}/g, "/");
     for (let depth = 0; depth < 8; depth += 1) {
       let decoded: string;
       try {
@@ -66,19 +68,21 @@ export function normalizeRedirectPathname(pathWithQuery: string): string | null 
         return null;
       }
       if (decoded.includes("\\")) return null;
-      const next = new URL(decoded, base).pathname;
-      if (next === current) break;
+      const resolved = new URL(decoded, base);
+      if (resolved.origin !== base.origin) return null;
+      const next = resolved.pathname.replace(/\/{2,}/g, "/");
+      if (next === current) return current.toLowerCase();
       current = next;
-      if (depth === 7) return null;
     }
-    return current;
+    return null;
   } catch {
     return null;
   }
 }
 
 export function isPreviewRoutePath(pathname: string): boolean {
-  return pathname === "/c/preview" || pathname.startsWith("/c/preview/");
+  const normalized = pathname.replace(/\/{2,}/g, "/").toLowerCase();
+  return normalized === "/c/preview" || normalized.startsWith("/c/preview/");
 }
 
 export function safeRedirectPath(

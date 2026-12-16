@@ -10,14 +10,61 @@ const AUDIT_CRED_ASSIGN_RE = new RegExp(
   "gi",
 );
 
+const PEM_BEGIN_PREFIX = "-----BEGIN ";
+const PEM_END_PREFIX = "-----END ";
+const PEM_KEY_SUFFIX = "PRIVATE KEY-----";
+const MAX_PEM_LABEL_LEN = 64;
+
+function isPemLabelChars(slice: string): boolean {
+  for (let i = 0; i < slice.length; i += 1) {
+    const code = slice.charCodeAt(i);
+    const isUpper = code >= 65 && code <= 90;
+    const isDigit = code >= 48 && code <= 57;
+    if (!isUpper && !isDigit && code !== 32) return false;
+  }
+  return true;
+}
+
+function findPemMarker(text: string, prefix: string, from: number): { start: number; end: number } | null {
+  let cursor = from;
+  while (cursor < text.length) {
+    const start = text.indexOf(prefix, cursor);
+    if (start < 0) return null;
+    const labelStart = start + prefix.length;
+    const windowEnd = Math.min(text.length, labelStart + MAX_PEM_LABEL_LEN + PEM_KEY_SUFFIX.length);
+    const relSuffix = text.slice(labelStart, windowEnd).indexOf(PEM_KEY_SUFFIX);
+    if (relSuffix >= 0 && isPemLabelChars(text.slice(labelStart, labelStart + relSuffix))) {
+      return { start, end: labelStart + relSuffix + PEM_KEY_SUFFIX.length };
+    }
+    cursor = labelStart;
+  }
+  return null;
+}
+
+function redactPemPrivateKeys(text: string): string {
+  if (!text.includes(PEM_BEGIN_PREFIX) || !text.includes(PEM_END_PREFIX)) return text;
+  let out = "";
+  let copied = 0;
+  let cursor = 0;
+  while (cursor < text.length) {
+    const begin = findPemMarker(text, PEM_BEGIN_PREFIX, cursor);
+    if (!begin) break;
+    const end = findPemMarker(text, PEM_END_PREFIX, begin.end);
+    if (!end) break;
+    out += text.slice(copied, begin.start) + "[redacted-private-key]";
+    copied = end.end;
+    cursor = end.end;
+  }
+  return copied === 0 ? text : out + text.slice(copied);
+}
+
 /**
  * Secret-only scrubber for `bot:audit_event` payloads. Redacts bearer/basic/provider/alook
  * tokens, PEM private keys, URL userinfo credentials, and credential assignments while
  * preserving file paths, shell commands, and Alook channel refs intact.
  */
 export function scrubAuditSecrets(text: string): string {
-  return text
-    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[redacted-private-key]")
+  return redactPemPrivateKeys(text)
     .replace(/\b(?:cmk|cmt|crk)_[A-Za-z0-9_-]+\b/g, "[redacted-token]")
     .replace(/(Authorization\s*:\s*)(?:Bearer|Basic)\s+[^\s,;'"]+/gi, "$1[redacted]")
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [redacted]")

@@ -10,7 +10,7 @@ import { renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), users: vi.fn(), profiles: vi.fn(), servers: vi.fn(), api: vi.fn(), member: vi.fn(), db: {} }))
+const mocks = vi.hoisted(() => ({ list: vi.fn(), users: vi.fn(), profiles: vi.fn(), server: vi.fn(), servers: vi.fn(), api: vi.fn(), member: vi.fn(), db: {} }))
 vi.mock("../../../../api/src/services/db", () => ({ getDb: () => mocks.db, getPrimaryDb: () => mocks.db }))
 vi.mock("../../../../api/src/middleware/auth", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../../api/src/middleware/auth")>()
@@ -33,6 +33,7 @@ vi.mock("@alook/shared/db", async original => {
     communityChannel: { ...actual.queries.communityChannel, listChannelMembershipsForUserInChannels: vi.fn(async () => []) },
     communityServer: {
       ...actual.queries.communityServer,
+      getServer: (...args: unknown[]) => mocks.server(...args),
       listUserServers: (...args: unknown[]) => mocks.servers(...args),
       listUserServerSummariesByIds: (...args: unknown[]) => mocks.servers(...args),
     },
@@ -53,11 +54,12 @@ const request = () => new Request("https://alook.test/api/community/servers/s1/i
 })
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.member.mockResolvedValue({ id: "member-viewer", role: "member" })
+  mocks.member.mockResolvedValue({ id: "member-viewer", role: "admin" })
+  mocks.server.mockResolvedValue({ id: "s1", name: "Server", discriminator: "0042", description: "", ownerId: "owner", icon: null, official: false, invitePolicy: "everyone" })
   mocks.list.mockResolvedValue([{ id: "invite", serverId: "s1", token: "token", uses: 0, maxUses: null, expiresAt: null, createdAt: "2026-10-01T00:00:00Z", creatorId: "creator", creatorName: "Alice", creatorEmail: "private@example.test", creatorImage: null, creatorAvatarVersion: 2 }])
   mocks.users.mockImplementation(async (_db, ids: string[]) => ids.map(id => ({ id, name: id === "creator" ? "Alice" : "Viewer", discriminator: "0042", image: null, avatarVersion: 2 })))
   mocks.profiles.mockImplementation(async (_db, ids: string[]) => ids.map(userId => ({ userId, aboutMe: "About", bannerColor: null, statusEmoji: null, statusText: null })))
-  mocks.servers.mockResolvedValue([{ id: "s1", name: "Server", discriminator: "0042", description: "", ownerId: "owner", icon: null, official: false, role: "member", memberId: "member-viewer" }])
+  mocks.servers.mockResolvedValue([{ id: "s1", name: "Server", discriminator: "0042", description: "", ownerId: "owner", icon: null, official: false, role: "admin", memberId: "member-viewer" }])
   mocks.api.mockImplementation(async (path: string, options: { authenticationAccount?: string }) => {
     expect(path).toBe("/api/community/servers/s1/invites")
     expect(options.authenticationAccount).toBe("viewer")

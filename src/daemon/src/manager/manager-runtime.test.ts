@@ -17,6 +17,7 @@ import {
   truncateTargetToCodeUnits,
   type SessionFactory,
 } from "./manager-runtime.js";
+import { scrubAuditSecrets } from "./tool-audit-extractor.js";
 import type {
   AgentMessage,
   AgentEvent,
@@ -2858,6 +2859,22 @@ describe("AgentProcessManager — bot audit event emission", () => {
     expect(toolEvent?.payload.target).not.toContain("topsecret99");
     expect(toolEvent?.payload.target).not.toContain("leaked123");
     expect(toolEvent?.payload.target).toContain("[redacted");
+
+    // Multiple PEM private key blocks and pathological repeated unmatched headers stay O(n)
+    const multiPem = [
+      "first -----BEGIN PRIVATE KEY-----\nkey-body-1\n-----END PRIVATE KEY-----",
+      "second -----BEGIN RSA PRIVATE KEY-----\nkey-body-2\n-----END RSA PRIVATE KEY-----",
+      "keep -----BEGIN PUBLIC KEY-----\npub-body\n-----END PUBLIC KEY-----",
+    ].join("\n");
+    const scrubbedMulti = scrubAuditSecrets(multiPem);
+    expect(scrubbedMulti).toBe(
+      "first [redacted-private-key]\nsecond [redacted-private-key]\nkeep -----BEGIN PUBLIC KEY-----\npub-body\n-----END PUBLIC KEY-----",
+    );
+
+    const repeatedUnmatched = `${"-----BEGIN PRIVATE KEY-----".repeat(4000)}-----END X-----`;
+    const started = performance.now();
+    expect(scrubAuditSecrets(repeatedUnmatched)).toBe(repeatedUnmatched);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 
   it("carries sessionId (populated after session_init) into the context arg", async () => {

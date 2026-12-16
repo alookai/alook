@@ -97,7 +97,14 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
 
     const res = await app.request(
       "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html&v=1",
-      { headers: { Cookie: "__Secure-better-auth.session_token=live", "Sec-Fetch-Dest": "iframe" } },
+      {
+        headers: {
+          Cookie: "__Secure-better-auth.session_token=live",
+          "Sec-Fetch-Dest": "iframe",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-User": "?1",
+        },
+      },
       makeEnv(),
     )
 
@@ -109,7 +116,7 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'self'")
     expect(res.headers.get("content-security-policy")).not.toContain("allow-same-origin")
     expect(res.headers.get("cache-control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
-    expect(res.headers.get("vary")).toBe("Sec-Fetch-Dest, Authorization, X-Alook-Bot-Id")
+    expect(res.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Authorization, X-Alook-Bot-Id")
     expect(res.headers.get("set-cookie")).toBeNull()
     expect(res.headers.get("referrer-policy")).toBe("no-referrer")
     expect(res.headers.get("x-content-type-options")).toBe("nosniff")
@@ -137,7 +144,7 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
       { "Sec-Fetch-Dest": "document" },
       { "Sec-Fetch-Dest": "empty" },
       { "Sec-Fetch-Dest": "navigate" },
-      { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-User": "?1" },
+      { "Sec-Fetch-User": "?1" },
       { "Sec-Fetch-Mode": "cors" },
     ] as Record<string, string>[]) {
       const previewRes = await app.request(
@@ -148,6 +155,7 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
       expect(previewRes.status).toBe(403)
       expect(previewRes.headers.get("cache-control")).toBe("private, no-store")
       expect(previewRes.headers.get("vary")).toContain("Sec-Fetch-Dest")
+      expect(previewRes.headers.get("vary")).toContain("Sec-Fetch-Mode")
     }
     expect(mocks.getReadableAttachmentById).not.toHaveBeenCalled()
     expect(mocks.r2Get).not.toHaveBeenCalled()
@@ -162,7 +170,32 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(apiBlocked.status).toBe(403)
     expect(apiBlocked.headers.get("cache-control")).toBe("private, no-store")
     expect(apiBlocked.headers.get("vary")).toContain("Sec-Fetch-Dest")
+    expect(apiBlocked.headers.get("vary")).toContain("Sec-Fetch-Mode")
     expect(mocks.r2Get).not.toHaveBeenCalled()
+
+    // Chromium iframe navigations carrying Sec-Fetch-Dest: iframe + Sec-Fetch-User: ?1 succeed on both doors
+    for (const url of [
+      "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html&v=1",
+      "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html",
+    ]) {
+      mocks.getReadableAttachmentById.mockResolvedValueOnce(htmlRow())
+      mocks.r2Get.mockResolvedValueOnce(r2Body("<!doctype html><html><body>Iframe User OK</body></html>"))
+      const iframeUserRes = await app.request(
+        url,
+        {
+          headers: {
+            Cookie: "__Secure-better-auth.session_token=live",
+            "Sec-Fetch-Dest": "iframe",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-User": "?1",
+          },
+        },
+        makeEnv(),
+      )
+      expect(iframeUserRes.status).toBe(200)
+      expect(iframeUserRes.headers.get("vary")).toContain("Sec-Fetch-Dest")
+      expect(iframeUserRes.headers.get("vary")).toContain("Sec-Fetch-Mode")
+    }
 
     // Legacy pre-16.4 WebKit omitting all Sec-Fetch-* headers stays compatible on both doors
     for (const url of [
@@ -178,6 +211,7 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
       )
       expect(legacyRes.status).toBe(200)
       expect(legacyRes.headers.get("vary")).toContain("Sec-Fetch-Dest")
+      expect(legacyRes.headers.get("vary")).toContain("Sec-Fetch-Mode")
     }
   })
 

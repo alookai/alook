@@ -1,5 +1,3 @@
-import { isPreviewRoutePath, normalizeRedirectPathname } from "../lib/safe-redirect"
-
 export type DocCalloutVariant = "note" | "tip" | "warning"
 
 export interface DocMark {
@@ -23,15 +21,50 @@ export interface DocHeading {
 
 const DOC_HEADING_ID_PREFIX = "alook-doc-h-"
 
+function normalizeDocPathname(pathWithQuery: string): string | null {
+  try {
+    const base = new URL("https://alook.invalid")
+    const initial = new URL(pathWithQuery, base)
+    if (initial.origin !== base.origin) return null
+    let current = initial.pathname.replace(/\/{2,}/g, "/")
+    for (let depth = 0; depth < 8; depth += 1) {
+      let decoded: string
+      try {
+        decoded = decodeURIComponent(current)
+      } catch {
+        return null
+      }
+      if (decoded.includes("\\")) return null
+      const resolved = new URL(decoded, base)
+      if (resolved.origin !== base.origin) return null
+      const next = resolved.pathname.replace(/\/{2,}/g, "/")
+      if (next === current) return current.toLowerCase()
+      current = next
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 function isBlockedPreviewDocTarget(rawUrl: string, pathname: string): boolean {
-  if (isPreviewRoutePath(pathname)) return true
+  if (pathname === "/c/preview" || pathname.startsWith("/c/preview/")) return true
   if (pathname.startsWith("/api/community/")) {
     try {
       const parsed = new URL(rawUrl, "https://alook.invalid")
-      if (parsed.searchParams.get("preview") === "html") return true
+      if (parsed.searchParams.get("preview")?.toLowerCase() === "html") return true
     } catch {
       return true
     }
+  }
+  return false
+}
+
+function isBlockedAlookImagePath(pathname: string): boolean {
+  if (pathname === "/auth" || pathname.startsWith("/auth/")) return true
+  if (pathname === "/c" || pathname.startsWith("/c/")) return true
+  if (pathname === "/api" || (pathname.startsWith("/api/") && !pathname.startsWith("/api/community/"))) {
+    return true
   }
   return false
 }
@@ -47,7 +80,7 @@ export function isSafeDocUrl(
   if (trimmed.startsWith("#")) return !isImage
   if (trimmed.startsWith("/")) {
     if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.includes("\\")) return false
-    const pathname = normalizeRedirectPathname(trimmed)
+    const pathname = normalizeDocPathname(trimmed)
     if (!pathname || isBlockedPreviewDocTarget(trimmed, pathname)) return false
     if (isImage) return pathname.startsWith("/api/community/")
     return true
@@ -57,8 +90,9 @@ export function isSafeDocUrl(
     if (parsed.protocol === "https:" || parsed.protocol === "http:") {
       const host = parsed.hostname.toLowerCase()
       if (host === "alook.ai" || host.endsWith(".alook.ai") || host === "localhost") {
-        const pathname = normalizeRedirectPathname(parsed.pathname)
+        const pathname = normalizeDocPathname(parsed.pathname)
         if (!pathname || isBlockedPreviewDocTarget(trimmed, pathname)) return false
+        if (isImage && isBlockedAlookImagePath(pathname)) return false
       }
       return true
     }
