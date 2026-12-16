@@ -18,17 +18,31 @@ import {
   batchReadArchivedForumPostOpenerAndTags,
   batchReadEntryCore,
 } from "../../src/db/queries/community/batch-entry-reads";
+import {
+  batchReadForumEntryCore,
+  batchReadForumThreadIncludes,
+} from "../../src/db/queries/community/batch-forum-reads";
 import { batchReadResourceBundle } from "../../src/db/queries/community/batch-reads";
+import {
+  batchResolveRefContainersAndTopLevelChannels,
+  batchResolveThreadChannelsByRootSeqs,
+} from "../../src/db/queries/community/batch-ref-reads";
 import {
   batchListSidebarThreadsForParents,
   batchReadSidebarHydration,
   listServerChannelsForServerMember,
 } from "../../src/db/queries/community/batch-sidebar-reads";
-import { listServerChannelsForViewer } from "../../src/db/queries/community/channel";
+import {
+  listServerChannelsForViewer,
+  resolveTopLevelChannelsForRefBatch,
+} from "../../src/db/queries/community/channel";
 import { listEligibleUnreadChannels } from "../../src/db/queries/community/inbox";
 import { listMessagesAround } from "../../src/db/queries/community/message";
 import { setChannelLevel } from "../../src/db/queries/community/notification-setting";
-import { listPinnedSidebarThreadsInServer } from "../../src/db/queries/community/thread-pin";
+import {
+  listPinnedSidebarThreadsInServer,
+  listPinnedThreadsInParent,
+} from "../../src/db/queries/community/thread-pin";
 import {
   seedCategories,
   seedChannelMembers,
@@ -40,7 +54,7 @@ import {
 } from "../helpers/community-fixtures";
 import { createMigratedDb } from "../helpers/migrated-db";
 
-describe("Slice 3A D1 batching queries (real migrated SQLite)", () => {
+describe("Community D1 batching queries (real migrated SQLite)", () => {
   let sqlite: Sqlite.Database;
   let db: Database;
 
@@ -204,7 +218,7 @@ describe("Slice 3A D1 batching queries (real migrated SQLite)", () => {
       retainedDisposition: "genuine-negative",
     });
 
-    // Eligible retainId + Trap 1 full CHANNEL_COLUMNS on BOTH pinned & canonical threads
+    // Eligible retainId + full CHANNEL_COLUMNS on both pinned and canonical threads
     const res = await batchListSidebarThreadsForParents(db, {
       userId: "alice",
       serverId: "srv-1",
@@ -519,5 +533,317 @@ describe("Slice 3A D1 batching queries (real migrated SQLite)", () => {
         (row) => !/\bSCAN\b/.test(row.detail) || row.detail.includes("json_each"),
       ),
     ).toBe(true);
+  });
+
+  it("batchReadForumEntryCore and batchReadForumThreadIncludes batch pinned/tag/archive forum reads and thread includes with zero correlated EXISTS on pins", async () => {
+    const t1 = "2026-01-01T00:00:01.000Z";
+    const t2 = "2026-01-01T00:00:02.000Z";
+    const t3 = "2026-01-01T00:00:03.000Z";
+    await seedUsers(db, [
+      { id: "alice", name: "Alice" },
+      { id: "bob", name: "Bob" },
+      { id: "carol", name: "Carol" },
+      { id: "dave", name: "Dave" },
+      { id: "erin", name: "Erin" },
+      { id: "frank", name: "Frank" },
+      { id: "grace", name: "Grace" },
+    ]);
+    await seedServers(db, [{ id: "srv-1", ownerId: "alice" }]);
+    await seedServerMembers(db, [
+      { id: "sm-a", serverId: "srv-1", userId: "alice", role: "owner" },
+      { id: "sm-b", serverId: "srv-1", userId: "bob", role: "member" },
+    ]);
+    await seedChannels(db, [
+      { id: "ch-forum", serverId: "srv-1", name: "ideas", type: "forum", createdAt: t1 },
+      { id: "th-pinned", serverId: "srv-1", name: "Pinned Bug", type: "thread", parentChannelId: "ch-forum", parentMessageId: "fm-1", createdAt: t1, lastMessageAt: t2 },
+      { id: "th-ordinary", serverId: "srv-1", name: "Ordinary Post", type: "thread", parentChannelId: "ch-forum", parentMessageId: "fm-2", createdAt: t2, lastMessageAt: t3 },
+      { id: "th-archived", serverId: "srv-1", name: "Archived Post", type: "thread", parentChannelId: "ch-forum", parentMessageId: "fm-3", archived: 0, createdAt: t3, lastMessageAt: t3 },
+    ]);
+    await seedMessages(db, [
+      { id: "fm-1", channelId: "ch-forum", authorId: "bob", content: "Bug opener", seq: 1, createdAt: t1 },
+      { id: "fm-2", channelId: "ch-forum", authorId: "carol", content: "Feature opener", seq: 2, createdAt: t2 },
+      { id: "fm-3", channelId: "ch-forum", authorId: "dave", content: "Archived opener", seq: 3, createdAt: t3 },
+      { id: "tm-1-del", channelId: "th-pinned", authorId: "bob", content: "Deleted first", seq: 1, deletedAt: t1, createdAt: t1 },
+      { id: "tm-1-live", channelId: "th-pinned", authorId: "carol", content: "First live reply", seq: 2, createdAt: t2 },
+      { id: "tm-2-live", channelId: "th-ordinary", authorId: "dave", content: "Second thread reply", seq: 1, createdAt: t3 },
+    ]);
+    await db.insert(communityMessageTag).values([
+      { id: "tg-1", messageId: "fm-1", channelId: "ch-forum", tag: "bug" },
+      { id: "tg-2", messageId: "fm-2", channelId: "ch-forum", tag: "feature" },
+      { id: "tg-3", messageId: "fm-3", channelId: "ch-forum", tag: FORUM_ARCHIVE_TAG },
+    ]);
+    await db.insert(communityChannelPin).values([
+      { userId: "alice", channelId: "th-pinned", pinnedAt: t2 },
+      { userId: "alice", channelId: "th-archived", pinnedAt: t3 },
+    ]);
+    await db.insert(communityReadState).values([
+      { id: "rs-forum", userId: "alice", channelId: "ch-forum", lastReadMessageId: "fm-1", lastReadAt: t1, lastReadSeq: 1 },
+    ]);
+    await db.insert(communityReadStateRevision).values([
+      { userId: "alice", revision: 11 },
+    ]);
+    await seedChannelMembers(db, [
+      { id: "p-1", channelId: "th-pinned", userId: "alice", relation: "notify", addedAt: "2026-01-01T00:00:01.000Z" },
+      { id: "p-2", channelId: "th-pinned", userId: "bob", relation: "notify", addedAt: "2026-01-01T00:00:02.000Z" },
+      { id: "p-3", channelId: "th-pinned", userId: "carol", relation: "notify", addedAt: "2026-01-01T00:00:03.000Z" },
+      { id: "p-4", channelId: "th-pinned", userId: "dave", relation: "notify", addedAt: "2026-01-01T00:00:04.000Z" },
+      { id: "p-5", channelId: "th-pinned", userId: "erin", relation: "notify", addedAt: "2026-01-01T00:00:05.000Z" },
+      { id: "p-6", channelId: "th-pinned", userId: "frank", relation: "notify", addedAt: "2026-01-01T00:00:06.000Z" },
+    ]);
+
+    // Entry mode (with readState): excludes archived-opener pinned thread, returns active threads.
+    const entryCore = await batchReadForumEntryCore(db, {
+      viewerId: "alice",
+      parentChannelId: "ch-forum",
+      limit: 10,
+      includeReadState: true,
+    });
+    expect(entryCore.revision).toBe(11);
+    expect(entryCore.readState?.lastReadSeq).toBe(1);
+    expect(entryCore.pinnedRows.map((r) => r.id)).toEqual(["th-pinned"]);
+    expect(entryCore.initialRows.map((r) => r.id)).toEqual(["th-ordinary", "th-pinned"]);
+
+    // Tag filter mode (via INNER JOIN on pinned threads + canonical forum query)
+    const tagCore = await batchReadForumEntryCore(db, {
+      viewerId: "alice",
+      parentChannelId: "ch-forum",
+      tag: "bug",
+      limit: 10,
+      includeReadState: false,
+    });
+    expect(tagCore.pinnedRows.map((r) => r.id)).toEqual(["th-pinned"]);
+    expect(tagCore.initialRows.map((r) => r.id)).toEqual(["th-pinned"]);
+
+    const featurePinned = await listPinnedThreadsInParent(db, "alice", "ch-forum", { tag: "feature" });
+    expect(featurePinned).toEqual([]);
+
+    // Archive tag mode skips pins and returns archived thread
+    const archivedCore = await batchReadForumEntryCore(db, {
+      viewerId: "alice",
+      parentChannelId: "ch-forum",
+      tag: FORUM_ARCHIVE_TAG,
+      limit: 10,
+      includeReadState: true,
+    });
+    expect(archivedCore.pinnedRows).toEqual([]);
+    expect(archivedCore.initialRows.map((r) => r.id)).toEqual(["th-archived"]);
+
+    // Cursor pagination mode
+    const cursorCore = await batchReadForumEntryCore(db, {
+      viewerId: "alice",
+      parentChannelId: "ch-forum",
+      cursor: { createdAt: t2, id: "th-ordinary" },
+      limit: 10,
+      includeReadState: false,
+    });
+    expect(cursorCore.initialRows.map((r) => r.id)).toEqual(["th-pinned"]);
+
+    // Empty includes short-circuit
+    const emptyIncludes = await batchReadForumThreadIncludes(db, {
+      parentChannelId: "ch-forum",
+      parentMessageIds: [],
+      threadIds: [],
+      includeParentMessages: true,
+      includeFirstMessages: true,
+      includeTags: true,
+      includeParticipants: true,
+    });
+    expect(emptyIncludes).toEqual({
+      parentMessages: [],
+      firstMessages: [],
+      tags: [],
+      participants: [],
+    });
+
+    // Full Wave 4 includes: parentMessages + firstMessages (skips soft-deleted seq=1) + tags + top-5 participants
+    const includes = await batchReadForumThreadIncludes(db, {
+      parentChannelId: "ch-forum",
+      parentMessageIds: ["fm-1", "fm-2"],
+      threadIds: ["th-pinned", "th-ordinary"],
+      includeParentMessages: true,
+      includeFirstMessages: true,
+      includeTags: true,
+      includeParticipants: true,
+      participantsLimitPerChannel: 5,
+    });
+    expect(includes.parentMessages.map((m) => m.id).sort()).toEqual(["fm-1", "fm-2"]);
+    expect(includes.firstMessages.map((m) => m.id).sort()).toEqual(["tm-1-live", "tm-2-live"]);
+    expect(includes.tags.map((t) => `${t.messageId}:${t.tag}`).sort()).toEqual([
+      "fm-1:bug",
+      "fm-2:feature",
+    ]);
+    expect(includes.participants).toHaveLength(5);
+    expect(includes.participants[0]?.participantCount).toBe(6);
+    expect(includes.participants.map((p) => p.userId)).toEqual(["alice", "bob", "carol", "dave", "erin"]);
+  });
+
+  it("batchResolveRefContainersAndTopLevelChannels and batchResolveThreadChannelsByRootSeqs enforce ACL, soft-deleted roots, group DMs, and >90 bind chunking", async () => {
+    const t1 = "2026-01-01T00:00:01.000Z";
+    const t2 = "2026-01-01T00:00:02.000Z";
+    await seedUsers(db, [
+      { id: "owner", name: "Owner" },
+      { id: "member", name: "Member" },
+      { id: "carol", name: "Carol" },
+      { id: "outsider", name: "Outsider" },
+      { id: "bot-u", name: "Bot", isBot: true, ownerUserId: "owner" },
+    ]);
+    await seedServers(db, [
+      { id: "srv-1", name: "AlphaHub", discriminator: "1234", ownerId: "owner" },
+      { id: "srv-2", name: "BetaHub", discriminator: "5678", ownerId: "owner" },
+    ]);
+    await seedServerMembers(db, [
+      { id: "sm-1", serverId: "srv-1", userId: "owner", role: "owner", joinedAt: t1 },
+      { id: "sm-2", serverId: "srv-1", userId: "member", role: "member", joinedAt: t1 },
+      { id: "sm-3", serverId: "srv-1", userId: "bot-u", role: "member", joinedAt: t1 },
+      { id: "sm-4", serverId: "srv-2", userId: "member", role: "member", joinedAt: t2 },
+    ]);
+    await seedCategories(db, [
+      { id: "cat-priv", serverId: "srv-1", name: "Private", private: 1, creatorId: "owner" },
+    ]);
+    await seedChannels(db, [
+      { id: "ch-pub", serverId: "srv-1", name: "general", type: "text", position: 0 },
+      { id: "ch-priv-denied", serverId: "srv-1", categoryId: "cat-priv", name: "secret", type: "text", position: 1, creatorId: "owner" },
+      { id: "ch-priv-ok", serverId: "srv-1", categoryId: "cat-priv", name: "vip", type: "text", position: 2, creatorId: "owner" },
+      { id: "ch-perm-none", serverId: "srv-1", name: "muted", type: "text", position: 3 },
+      { id: "ch-bot-none", serverId: "srv-1", name: "humans", type: "text", position: 4, botDefaultPermission: "none" },
+      { id: "gdm-named", serverId: null, name: "Launch", type: "group_dm", creatorId: "owner" },
+      { id: "gdm-unnamed", serverId: null, name: null, type: "group_dm", creatorId: "owner" },
+      { id: "gdm-foreign", serverId: null, name: "PrivateGroup", type: "group_dm", creatorId: "outsider" },
+    ]);
+    await seedChannelMembers(db, [
+      { id: "cm-vip", channelId: "ch-priv-ok", userId: "member", relation: "access" },
+      // Deliberately insert both `poster` and `perm_none` to verify strict `perm_none` precedence.
+      { id: "cm-pn-1", channelId: "ch-perm-none", userId: "member", relation: "poster" },
+      { id: "cm-pn-2", channelId: "ch-perm-none", userId: "member", relation: "perm_none" },
+      { id: "cm-g1", channelId: "gdm-named", userId: "member", relation: "access", addedAt: t1 },
+      { id: "cm-g2", channelId: "gdm-unnamed", userId: "member", relation: "access", addedAt: t1 },
+      { id: "cm-g3", channelId: "gdm-unnamed", userId: "carol", relation: "access", addedAt: t2 },
+      { id: "cm-gf", channelId: "gdm-foreign", userId: "outsider", relation: "access", addedAt: t1 },
+    ]);
+
+    // Empty short-circuits
+    expect(
+      await batchResolveRefContainersAndTopLevelChannels(db, {
+        viewerId: "member",
+        serverLookups: [],
+        groupIds: [],
+      }),
+    ).toEqual({ servers: [], topLevelChannels: [], groups: [] });
+    expect(await batchResolveThreadChannelsByRootSeqs(db, [{ parentChannelId: "ch-pub", seqs: [0, -1] }])).toEqual([]);
+
+    // Case-insensitive server handle lookup + private category + perm_none exclusion + group DM previews + isolation
+    const memberWave1 = await batchResolveRefContainersAndTopLevelChannels(db, {
+      viewerId: "member",
+      serverLookups: [
+        {
+          serverName: "alphahub",
+          discriminator: "1234",
+          channelNames: ["general", "secret", "vip", "muted", "humans"],
+        },
+      ],
+      groupIds: ["gdm-named", "gdm-unnamed", "gdm-foreign"],
+    });
+    expect(memberWave1.servers.map((s) => s.id)).toEqual(["srv-1", "srv-2"]);
+    expect(memberWave1.topLevelChannels.map((c) => c.channel.id).sort()).toEqual([
+      "ch-bot-none",
+      "ch-priv-denied",
+      "ch-priv-ok",
+      "ch-pub",
+    ]);
+    const secretEntry = memberWave1.topLevelChannels.find((c) => c.channel.id === "ch-priv-denied");
+    expect(secretEntry).toMatchObject({ isPrivate: true, isCreator: false, isChannelMember: false });
+    const vipEntry = memberWave1.topLevelChannels.find((c) => c.channel.id === "ch-priv-ok");
+    expect(vipEntry).toMatchObject({ isPrivate: true, isCreator: false, isChannelMember: true });
+    expect(memberWave1.groups.map((g) => g.id).sort()).toEqual(["gdm-named", "gdm-unnamed"]);
+    const unnamedGroup = memberWave1.groups.find((g) => g.id === "gdm-unnamed");
+    expect(unnamedGroup?.memberPreviews.map((p) => p.name)).toEqual(["Member", "Carol"]);
+
+    // Exact parity with legacy resolveTopLevelChannelsForRefBatch for both member and bot viewers
+    const legacyMemberRefs = await resolveTopLevelChannelsForRefBatch(db, "srv-1", "member", [
+      "general",
+      "secret",
+      "vip",
+      "muted",
+      "humans",
+    ]);
+    expect(memberWave1.topLevelChannels.map((c) => c.channel.id).sort()).toEqual(
+      legacyMemberRefs.map((c) => c.channel.id).sort(),
+    );
+
+    // Bot viewer excludes `botDefaultPermission = "none"` channel
+    const botWave1 = await batchResolveRefContainersAndTopLevelChannels(db, {
+      viewerId: "bot-u",
+      serverLookups: [
+        { serverName: "AlphaHub", discriminator: "1234", channelNames: ["general", "humans"] },
+      ],
+      groupIds: [],
+    });
+    const legacyBotRefs = await resolveTopLevelChannelsForRefBatch(db, "srv-1", "bot-u", [
+      "general",
+      "humans",
+    ]);
+    expect(botWave1.topLevelChannels.map((c) => c.channel.id)).toEqual(["ch-pub"]);
+    expect(botWave1.topLevelChannels.map((c) => c.channel.id)).toEqual(
+      legacyBotRefs.map((c) => c.channel.id),
+    );
+
+    // Seed 100 root messages (including soft-deleted seq=1) + child threads to prove >90 D1 bind chunking + soft-deleted root parity
+    const rootMessages = Array.from({ length: 100 }, (_, i) => ({
+      id: `rm-${i + 1}`,
+      channelId: "ch-pub",
+      authorId: "owner",
+      content: `Root ${i + 1}`,
+      seq: i + 1,
+      deletedAt: i === 0 ? t2 : null,
+      createdAt: t1,
+    }));
+    const childThreads = Array.from({ length: 100 }, (_, i) => ({
+      id: `rt-${i + 1}`,
+      serverId: "srv-1",
+      name: `Thread ${i + 1}`,
+      type: "thread" as const,
+      parentChannelId: "ch-pub",
+      parentMessageId: `rm-${i + 1}`,
+    }));
+    await seedMessages(db, [
+      ...rootMessages,
+      { id: "gm-1", channelId: "gdm-named", authorId: "member", content: "Group root", seq: 1, createdAt: t1 },
+    ]);
+    await seedChannels(db, [
+      ...childThreads,
+      {
+        id: "gt-1",
+        serverId: null,
+        name: "Group Thread",
+        type: "thread",
+        parentChannelId: "gdm-named",
+        parentMessageId: "gm-1",
+      },
+    ]);
+
+    const resolvedThreads = await batchResolveThreadChannelsByRootSeqs(db, [
+      { parentChannelId: "ch-pub", seqs: Array.from({ length: 100 }, (_, i) => i + 1) },
+      { parentChannelId: "gdm-named", seqs: [1] },
+    ]);
+    expect(resolvedThreads).toHaveLength(101);
+    // Soft-deleted root message at seq=1 still resolves its child thread
+    expect(resolvedThreads.find((r) => r.parentChannelId === "ch-pub" && r.rootSeq === 1)?.id).toBe("rt-1");
+    expect(resolvedThreads.find((r) => r.parentChannelId === "ch-pub" && r.rootSeq === 100)?.id).toBe("rt-100");
+    expect(resolvedThreads.find((r) => r.parentChannelId === "gdm-named" && r.rootSeq === 1)?.id).toBe("gt-1");
+
+    // Verify EXPLAIN QUERY PLAN uses index seeks (zero full table SCANs) on Ref Wave 3+4 JOIN
+    const refThreadJoinPlan = sqlite
+      .prepare(
+        `EXPLAIN QUERY PLAN
+         SELECT community_channel.id, community_message.seq AS root_seq
+         FROM community_message
+         INNER JOIN community_channel
+           ON community_channel.parent_channel_id = community_message.channel_id
+          AND community_channel.parent_message_id = community_message.id
+         WHERE community_message.channel_id = ?
+           AND community_message.seq IN (?, ?)`,
+      )
+      .all("ch-pub", 1, 2) as Array<{ detail: string }>;
+    expect(refThreadJoinPlan.every((row) => !/\bSCAN\b/.test(row.detail))).toBe(true);
   });
 });

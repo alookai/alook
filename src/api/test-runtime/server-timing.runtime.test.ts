@@ -450,7 +450,7 @@ describe("alook-api Server-Timing workerd runtime", () => {
     }
   })
 
-  it("executes Slice 3A D1 batches cleanly in workerd on channels?type=thread and messages?entry=1 with n<=4", async () => {
+  it("executes batched community D1 reads cleanly in workerd on sidebar threads, conversation entry (thread and forum), and includeRefs=1", async () => {
     const { user, cookie } = await seedAuthenticatedHuman()
     const stagingEnv = buildRuntimeEnv({ ENABLE_SERVER_TIMING: "1" })
     const { ctx, flush } = createRuntimeCtx()
@@ -463,14 +463,16 @@ describe("alook-api Server-Timing workerd runtime", () => {
       new Request("https://staging.alook.ai/api/community/servers", {
         method: "POST",
         headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "Slice3AWorkerdSrv" }),
+        body: JSON.stringify({ name: "BatchedReadsWorkerdSrv" }),
       }) as WorkerRequest,
       stagingEnv,
       ctx,
     )
     await flush()
     expect(createServerRes.status).toBe(201)
-    const { server } = (await createServerRes.json()) as { server: { id: string } }
+    const { server } = (await createServerRes.json()) as {
+      server: { id: string; name: string; discriminator: string }
+    }
 
     const treeRes = await workerEntry.fetch!(
       new Request(`https://staging.alook.ai/api/community/servers/${server.id}/channels`, {
@@ -484,21 +486,22 @@ describe("alook-api Server-Timing workerd runtime", () => {
     const treeTiming = treeRes.headers.get("Server-Timing") ?? ""
     const treeD1Count = Number(/d1;dur=\d+\.\d{2};desc="n=(\d+)"/.exec(treeTiming)?.[1] ?? 99)
     expect(treeD1Count).toBeLessThanOrEqual(2)
-    const { channels } = (await treeRes.json()) as { channels: Array<{ id: string }> }
+    const { channels } = (await treeRes.json()) as { channels: Array<{ id: string; name: string }> }
     const channelId = channels[0]!.id
+    const channelName = channels[0]!.name
 
     const postMsgRes = await workerEntry.fetch!(
       new Request(`https://staging.alook.ai/api/community/channels/${channelId}/messages`, {
         method: "POST",
         headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "Slice 3A workerd opener" }),
+        body: JSON.stringify({ content: "Workerd batched opener" }),
       }) as WorkerRequest,
       stagingEnv,
       ctx,
     )
     await flush()
     expect(postMsgRes.status).toBe(201)
-    const { message: openerMsg } = (await postMsgRes.json()) as { message: { id: string } }
+    const { message: openerMsg } = (await postMsgRes.json()) as { message: { id: string; seq: number } }
 
     const primaryDb = getPrimaryDb(runtimeEnv.DB)
     const thread = await queries.communityChannel.createChannel(primaryDb, {
@@ -518,7 +521,7 @@ describe("alook-api Server-Timing workerd runtime", () => {
       new Request(`https://staging.alook.ai/api/community/channels/${thread.id}/messages`, {
         method: "POST",
         headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ content: "Slice 3A workerd thread reply" }),
+        body: JSON.stringify({ content: "Workerd batched thread reply" }),
       }) as WorkerRequest,
       stagingEnv,
       ctx,
@@ -569,5 +572,97 @@ describe("alook-api Server-Timing workerd runtime", () => {
     expect(entryBody.parent?.id).toBe(channelId)
     expect(entryBody.opener?.id).toBe(openerMsg.id)
     expect(entryBody.access.canSend).toBe(true)
+
+    // Forum Entry batched read in workerd (<=5 D1 RPCs)
+    const forumChannel = await queries.communityChannel.createChannel(primaryDb, {
+      serverId: server.id,
+      name: "forum-ideas",
+      type: "forum",
+      creatorId: user.id,
+    })
+    const forumOpenerRes = await workerEntry.fetch!(
+      new Request(`https://staging.alook.ai/api/community/channels/${forumChannel.id}/messages`, {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ content: "Workerd forum opener" }),
+      }) as WorkerRequest,
+      stagingEnv,
+      ctx,
+    )
+    await flush()
+    expect(forumOpenerRes.status).toBe(201)
+    const { message: forumOpener } = (await forumOpenerRes.json()) as {
+      message: { id: string }
+    }
+    const forumPost = await queries.communityChannel.getThreadChannelByParentMessage(
+      primaryDb,
+      forumChannel.id,
+      forumOpener.id,
+    )
+    const forumPostId = forumPost?.id
+    expect(forumPostId).toBeTruthy()
+    const forumEntryRes = await workerEntry.fetch!(
+      new Request(
+        `https://staging.alook.ai/api/community/channels/${forumChannel.id}/messages?entry=1&window=tail&includeRefs=1`,
+        { headers: authHeaders },
+      ) as WorkerRequest,
+      stagingEnv,
+      ctx,
+    )
+    await flush()
+    expect(forumEntryRes.status).toBe(200)
+    const forumTiming = forumEntryRes.headers.get("Server-Timing") ?? ""
+    const forumD1Count = Number(/d1;dur=\d+\.\d{2};desc="n=(\d+)"/.exec(forumTiming)?.[1] ?? 99)
+    expect(forumD1Count).toBeLessThanOrEqual(5)
+    const forumBody = (await forumEntryRes.json()) as {
+      forumFeed?: {
+        threads: Array<{ id: string }>
+        included: { messages: Array<{ id: string }>; profiles: Array<{ id: string }> }
+      }
+    }
+    expect(forumBody.forumFeed?.threads.some((t) => t.id === forumPostId)).toBe(true)
+    expect(forumBody.forumFeed?.included.messages.some((m) => m.id === forumOpener.id)).toBe(true)
+    expect(forumBody.forumFeed?.included.profiles.some((p) => p.id === user.id)).toBe(true)
+
+    // includeRefs=1 batched resolution for channel + thread refs in workerd (<=6 D1 RPCs)
+    const serverHandle = `${server.name}#${server.discriminator}`
+    const refMsgRes = await workerEntry.fetch!(
+      new Request(`https://staging.alook.ai/api/community/channels/${channelId}/messages`, {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content: `Refs /${serverHandle}/${channelName} and /${serverHandle}/${channelName}/#${openerMsg.seq}`,
+        }),
+      }) as WorkerRequest,
+      stagingEnv,
+      ctx,
+    )
+    await flush()
+    expect(refMsgRes.status).toBe(201)
+
+    const refsEntryRes = await workerEntry.fetch!(
+      new Request(
+        `https://staging.alook.ai/api/community/channels/${channelId}/messages?entry=1&window=tail&includeRefs=1`,
+        { headers: authHeaders },
+      ) as WorkerRequest,
+      stagingEnv,
+      ctx,
+    )
+    await flush()
+    expect(refsEntryRes.status).toBe(200)
+    const refsTiming = refsEntryRes.headers.get("Server-Timing") ?? ""
+    const refsD1Count = Number(/d1;dur=\d+\.\d{2};desc="n=(\d+)"/.exec(refsTiming)?.[1] ?? 99)
+    expect(refsD1Count).toBeLessThanOrEqual(6)
+    const refsBody = (await refsEntryRes.json()) as {
+      refs?: {
+        resolvedRefs: Array<{ ref: string; status: string; channelId?: string }>
+      }
+    }
+    expect(
+      refsBody.refs?.resolvedRefs.some((r) => r.status === "ready" && r.channelId === channelId),
+    ).toBe(true)
+    expect(
+      refsBody.refs?.resolvedRefs.some((r) => r.status === "ready" && r.channelId === thread.id),
+    ).toBe(true)
   })
 })

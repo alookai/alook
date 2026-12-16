@@ -688,7 +688,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
   })
 
-  it("3A-entry: GET /channels/:id/messages?entry=1 collapses text/post/dm/group_dm/work_thread to <=4 waves & <=4 RPCs with full parity", async () => {
+  it("conversation-entry: GET /channels/:id/messages?entry=1 collapses text/post/dm/group_dm/work_thread to <=4 waves & <=4 RPCs with full parity", async () => {
     // 1. Server text channel (window=tail, unread newBoundary.target)
     const textRes = await callApi(
       "/api/community/channels/ch-text/messages?entry=1&window=tail&includeRefs=1",
@@ -836,17 +836,17 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     const wt = await queries.communityWorkThread.createWorkThread(db, "alice", {
       machineId: "m-1",
       runtime: "claude",
-      title: "Slice 3A entry work thread",
+      title: "Entry work thread",
     })
     await queries.communityWorkThread.startWorkTurn(db, {
       channelId: wt.channelId,
       ownerUserId: "alice",
-      turnId: "t-3a-1",
+      turnId: "turn-entry-1",
     })
     await queries.communityWorkThread.completeWorkTurn(db, {
       channelId: wt.channelId,
       machineId: "m-1",
-      turnId: "t-3a-1",
+      turnId: "turn-entry-1",
       status: "completed",
       finalText: "All checks green",
       blocks: [{ kind: "text", text: "All checks green" }],
@@ -877,5 +877,245 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     )
     expect(wtForeignRes.status).toBe(404)
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(2)
+  })
+
+  it("forum-entry: GET /channels/:id/messages?entry=1 on forum collapses to <=5 waves & <=5 RPCs across pinned, tag, archive, and off-page reply author delta", async () => {
+    // 1. Standard forum entry (pinned th-1 + ordinary th-2 + parentMessage/firstMessage/tags/participants/profiles)
+    const forumRes = await callApi(
+      "/api/community/channels/ch-forum/messages?entry=1&window=tail&includeRefs=1",
+      { headers: humanHeaders() },
+    )
+    expect(forumRes.status).toBe(200)
+    const forumBody = (await forumRes.json()) as {
+      access: { canSend: boolean }
+      forumFeed?: {
+        threads: Array<{ id: string; pinnedAt?: string | null }>
+        included: {
+          messages: Array<{ id: string }>
+          tags: Array<{ messageId: string; tag: string }>
+          profiles: Array<{ id: string }>
+        }
+      }
+    }
+    expect(forumBody.access.canSend).toBe(true)
+    expect(forumBody.forumFeed?.threads.map((t) => t.id)).toEqual(["th-1", "th-2"])
+    expect(forumBody.forumFeed?.threads[0]?.pinnedAt).toBeTruthy()
+    expect(forumBody.forumFeed?.included.messages.map((m) => m.id).sort()).toEqual([
+      "fmsg-1",
+      "fmsg-2",
+      "tmsg-1",
+    ])
+    expect(forumBody.forumFeed?.included.tags.map((t) => t.tag).sort()).toEqual(["bug", "feature"])
+    expect(forumBody.forumFeed?.included.profiles.some((p) => p.id === "bob")).toBe(true)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
+    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(5)
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+
+    // 2. Tag-filtered forum entry
+    budgeted.reset()
+    const tagRes = await callApi(
+      "/api/community/channels/ch-forum/messages?entry=1&window=tail&tag=bug",
+      { headers: humanHeaders() },
+    )
+    expect(tagRes.status).toBe(200)
+    const tagBody = (await tagRes.json()) as { forumFeed?: { threads: Array<{ id: string }> } }
+    expect(tagBody.forumFeed?.threads.map((t) => t.id)).toEqual(["th-1"])
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
+    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(5)
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+
+    // 3. Archived tag + off-page replyTo author delta (carol is NOT in th-1 participants or root authors)
+    const earlierIso = new Date(nowMs - 30_000).toISOString()
+    sqlite.prepare(
+      `INSERT INTO community_message (id, author_id, content, channel_id, type, mention_type, reply_to_id, embeds, seq, created_at)
+       VALUES ('fmsg-arch', 'bob', 'Archived post', 'ch-forum', 'default', NULL, NULL, NULL, 3, ?),
+              ('tmsg-offpage', 'carol', 'Off-page replied message', 'th-2', 'default', NULL, NULL, NULL, 1, ?),
+              ('tmsg-reply-offpage', 'bob', 'Replying to off-page carol', 'th-2', 'default', NULL, 'tmsg-offpage', NULL, 2, ?)`,
+    ).run(earlierIso, earlierIso, nowIso)
+    sqlite.prepare(
+      `UPDATE community_message SET deleted_at = ? WHERE id = 'tmsg-offpage'`,
+    ).run(null)
+    // Make tmsg-reply-offpage the first non-deleted message in th-2 while tmsg-offpage is soft-deleted? Wait:
+    // keep tmsg-offpage live with seq=2 and tmsg-reply-offpage seq=1 so firstMessage (MIN seq=1) replies to seq=2 (off-page carol!).
+    sqlite.prepare(`UPDATE community_message SET seq = 99 WHERE id = 'tmsg-offpage'`).run()
+    sqlite.prepare(`UPDATE community_message SET seq = 1 WHERE id = 'tmsg-reply-offpage'`).run()
+    sqlite.prepare(
+      `INSERT INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at)
+       VALUES ('th-arch', 'srv-1', NULL, 'Archived Post', 'thread', '', 0, 'ch-forum', 'bob', 0, 0, 'fmsg-arch', ?, ?)`,
+    ).run(earlierIso, earlierIso)
+    sqlite.prepare(
+      `INSERT INTO community_message_tag (id, message_id, channel_id, tag)
+       VALUES ('tag-arch-forum', 'fmsg-arch', 'ch-forum', '__archived__')`,
+    ).run()
+
+    try {
+      budgeted.reset()
+      const archivedRes = await callApi(
+        "/api/community/channels/ch-forum/messages?entry=1&window=tail&tag=__archived__",
+        { headers: humanHeaders() },
+      )
+      expect(archivedRes.status).toBe(200)
+      const archivedBody = (await archivedRes.json()) as { forumFeed?: { threads: Array<{ id: string }> } }
+      expect(archivedBody.forumFeed?.threads.map((t) => t.id)).toEqual(["th-arch"])
+      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
+      expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(5)
+
+      budgeted.reset()
+      const offPageRes = await callApi(
+        "/api/community/channels/ch-forum/messages?entry=1&window=tail",
+        { headers: humanHeaders() },
+      )
+      expect(offPageRes.status).toBe(200)
+      const offPageBody = (await offPageRes.json()) as {
+        forumFeed?: {
+          included: {
+            messages: Array<{ id: string }>
+            profiles: Array<{ id: string }>
+          }
+        }
+      }
+      expect(offPageBody.forumFeed?.included.messages.some((m) => m.id === "tmsg-offpage")).toBe(true)
+      expect(offPageBody.forumFeed?.included.profiles.some((p) => p.id === "carol")).toBe(true)
+    } finally {
+      sqlite.prepare(`DELETE FROM community_message_tag WHERE id = 'tag-arch-forum'`).run()
+      sqlite.prepare(`DELETE FROM community_channel WHERE id = 'th-arch'`).run()
+      sqlite.prepare(`DELETE FROM community_message WHERE id IN ('fmsg-arch', 'tmsg-offpage', 'tmsg-reply-offpage')`).run()
+    }
+  })
+
+  it("include-refs: GET /channels/:id/messages?entry=1&includeRefs=1 adds 0 RPCs without refs, +1 RPC for channel/group refs, +2 RPCs for thread refs with full ACL parity", async () => {
+    // Seed an isolated server + channels + group DM + soft-deleted root thread for ref resolution.
+    sqlite.prepare(
+      `INSERT INTO community_server (id, name, discriminator, description, owner_id, created_at)
+       VALUES ('srv-ref', 'RefHub', '4242', '', 'bob', ?)`,
+    ).run(oldIso)
+    sqlite.prepare(
+      `INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
+       VALUES ('sm-ref-b', 'srv-ref', 'bob', 'owner', ?),
+              ('sm-ref-a', 'srv-ref', 'alice', 'member', ?)`,
+    ).run(oldIso, oldIso)
+    sqlite.prepare(
+      `INSERT INTO community_category (id, server_id, name, position, private, creator_id)
+       VALUES ('cat-ref-priv', 'srv-ref', 'Secret', 0, 1, 'bob')`,
+    ).run()
+    sqlite.prepare(
+      `INSERT INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at)
+       VALUES ('ch-ref-host', 'srv-ref', NULL, 'host', 'text', '', 0, NULL, 'bob', 1, 0, NULL, ?, ?),
+              ('ch-ref-pub', 'srv-ref', NULL, 'lobby', 'text', '', 1, NULL, 'bob', 1, 0, NULL, ?, ?),
+              ('ch-ref-priv', 'srv-ref', 'cat-ref-priv', 'vault', 'text', '', 2, NULL, 'bob', 0, 0, NULL, ?, ?),
+              ('ch-ref-none', 'srv-ref', NULL, 'blocked', 'text', '', 3, NULL, 'bob', 0, 0, NULL, ?, ?),
+              ('grp12345', NULL, NULL, NULL, 'group_dm', '', 0, NULL, 'alice', 1, 0, NULL, ?, ?)`,
+    ).run(nowIso, oldIso, nowIso, oldIso, nowIso, oldIso, nowIso, oldIso, nowIso, oldIso)
+    sqlite.prepare(
+      `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+       VALUES ('cm-ref-pn1', 'ch-ref-none', 'alice', 'poster', 'added', ?, 0),
+              ('cm-ref-pn2', 'ch-ref-none', 'alice', 'perm_none', 'added', ?, 0),
+              ('cm-ref-g1', 'grp12345', 'alice', 'access', 'added', ?, 0),
+              ('cm-ref-g2', 'grp12345', 'bob', 'access', 'added', ?, 0)`,
+    ).run(oldIso, oldIso, oldIso, nowIso)
+    // Soft-deleted root message in ch-ref-pub with an existing child thread (must still resolve!)
+    sqlite.prepare(
+      `INSERT INTO community_message (id, author_id, content, channel_id, type, mention_type, reply_to_id, embeds, seq, created_at, deleted_at)
+       VALUES ('ref-root-del', 'bob', 'Soft deleted root', 'ch-ref-pub', 'default', NULL, NULL, NULL, 1, ?, ?),
+              ('ref-grp-root', 'bob', 'Group root', 'grp12345', 'default', NULL, NULL, NULL, 1, ?, NULL)`,
+    ).run(oldIso, nowIso, oldIso)
+    sqlite.prepare(
+      `INSERT INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at)
+       VALUES ('th-ref-del', 'srv-ref', NULL, 'Thread On Deleted Root', 'thread', '', 0, 'ch-ref-pub', 'bob', 0, 0, 'ref-root-del', ?, ?),
+              ('th-gdm-1', NULL, NULL, 'Group Side Thread', 'thread', '', 0, 'grp12345', 'bob', 0, 0, 'ref-grp-root', ?, ?)`,
+    ).run(nowIso, oldIso, nowIso, oldIso)
+    // Message containing only DM/work refs (rejected synchronously -> 0 extra queries!)
+    sqlite.prepare(
+      `INSERT INTO community_message (id, author_id, content, channel_id, type, mention_type, reply_to_id, embeds, seq, created_at)
+       VALUES ('ref-host-m1', 'bob', 'Check /.dm/bob#0002 and /.work/wt-1', 'ch-ref-host', 'default', NULL, NULL, NULL, 1, ?)`,
+    ).run(nowIso)
+
+    try {
+      // 1. DM/work-only refs -> 0 extra queries (<=4 waves, <=4 RPCs)
+      budgeted.reset()
+      const ignoredRefsRes = await callApi(
+        "/api/community/channels/ch-ref-host/messages?entry=1&window=tail&includeRefs=1",
+        { headers: humanHeaders() },
+      )
+      expect(ignoredRefsRes.status).toBe(200)
+      const ignoredBody = (await ignoredRefsRes.json()) as { refs?: { resolvedRefs: unknown[] } }
+      expect(ignoredBody.refs?.resolvedRefs).toEqual([])
+      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+      expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
+      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+
+      // 2. Top-level channel + unnamed group refs (public ready, private forbidden, perm_none missing, unknown server missing, group ready) -> +1 wave / +1 RPC (<=5)
+      sqlite.prepare(
+        `UPDATE community_message
+         SET content = 'See /refhub#4242/lobby /RefHub#4242/vault /RefHub#4242/blocked /NoSuch#9999/ch /.group/grp12345'
+         WHERE id = 'ref-host-m1'`,
+      ).run()
+      budgeted.reset()
+      const chanRefsRes = await callApi(
+        "/api/community/channels/ch-ref-host/messages?entry=1&window=tail&includeRefs=1",
+        { headers: humanHeaders() },
+      )
+      expect(chanRefsRes.status).toBe(200)
+      const chanRefsBody = (await chanRefsRes.json()) as {
+        refs?: {
+          resolvedRefs: Array<{ ref: string; status: string; serverId?: string | null; channelId?: string }>
+          servers: Array<{ id: string }>
+          channels: Array<{ id: string; name?: string | null }>
+        }
+      }
+      const byRef = new Map(chanRefsBody.refs?.resolvedRefs.map((r) => [r.ref, r]))
+      expect(byRef.get("/refhub#4242/lobby")).toMatchObject({ status: "ready", serverId: "srv-ref", channelId: "ch-ref-pub" })
+      expect(byRef.get("/refhub#4242/vault")).toMatchObject({ status: "forbidden" })
+      expect(byRef.get("/refhub#4242/blocked")).toMatchObject({ status: "missing" })
+      expect(byRef.get("/nosuch#9999/ch")).toMatchObject({ status: "missing" })
+      expect(byRef.get("/.group/grp12345")).toMatchObject({ status: "ready", serverId: null, channelId: "grp12345" })
+      expect(chanRefsBody.refs?.channels.find((c) => c.id === "grp12345")?.name).toBe("Alice, Bob")
+      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
+      expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(5)
+      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+
+      // 3. Thread refs (soft-deleted root thread + group DM thread) -> +2 waves / +2 RPCs (<=6)
+      sqlite.prepare(
+        `UPDATE community_message
+         SET content = 'Threads /RefHub#4242/lobby/#1 and /.group/grp12345/#1'
+         WHERE id = 'ref-host-m1'`,
+      ).run()
+      budgeted.reset()
+      const threadRefsRes = await callApi(
+        "/api/community/channels/ch-ref-host/messages?entry=1&window=tail&includeRefs=1",
+        { headers: humanHeaders() },
+      )
+      expect(threadRefsRes.status).toBe(200)
+      const threadRefsBody = (await threadRefsRes.json()) as {
+        refs?: {
+          resolvedRefs: Array<{ ref: string; status: string; serverId?: string | null; channelId?: string }>
+          channels: Array<{ id: string }>
+        }
+      }
+      const threadByRef = new Map(threadRefsBody.refs?.resolvedRefs.map((r) => [r.ref, r]))
+      expect(threadByRef.get("/refhub#4242/lobby/#1")).toMatchObject({
+        status: "ready",
+        serverId: "srv-ref",
+        channelId: "th-ref-del",
+      })
+      expect(threadByRef.get("/.group/grp12345/#1")).toMatchObject({
+        status: "ready",
+        serverId: null,
+        channelId: "th-gdm-1",
+      })
+      expect(threadRefsBody.refs?.channels.some((c) => c.id === "th-ref-del")).toBe(true)
+      expect(threadRefsBody.refs?.channels.some((c) => c.id === "th-gdm-1")).toBe(true)
+      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
+      expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(6)
+      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+    } finally {
+      sqlite.prepare(`DELETE FROM community_channel WHERE id IN ('th-ref-del', 'th-gdm-1')`).run()
+      sqlite.prepare(`DELETE FROM community_message WHERE id IN ('ref-host-m1', 'ref-root-del', 'ref-grp-root')`).run()
+      sqlite.prepare(`DELETE FROM community_channel_member WHERE id IN ('cm-ref-pn1', 'cm-ref-pn2', 'cm-ref-g1', 'cm-ref-g2')`).run()
+      sqlite.prepare(`DELETE FROM community_channel WHERE id IN ('ch-ref-host', 'ch-ref-pub', 'ch-ref-priv', 'ch-ref-none', 'grp12345')`).run()
+      sqlite.prepare(`DELETE FROM community_category WHERE id = 'cat-ref-priv'`).run()
+      sqlite.prepare(`DELETE FROM community_server_member WHERE id IN ('sm-ref-b', 'sm-ref-a')`).run()
+      sqlite.prepare(`DELETE FROM community_server WHERE id = 'srv-ref'`).run()
+    }
   })
 })

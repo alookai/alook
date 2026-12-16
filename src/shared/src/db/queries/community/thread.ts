@@ -247,7 +247,7 @@ export type ForumSidebarRetainedDisposition =
   | "opener-archived"
   | "genuine-negative";
 
-export async function listForumThreadsByCreatedAt(
+export function listForumThreadsByCreatedAt(
   db: Database,
   params: {
     parentChannelId: string;
