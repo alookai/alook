@@ -27,8 +27,6 @@ import { cn } from "@/lib/utils"
 import {
   COMMUNITY_USER_BAR_HEIGHT_CSS,
   COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS,
-  COMMUNITY_USER_BAR_NATIVE_MOBILE_WITH_INBOX_HEIGHT_CSS,
-  COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT_CSS,
 } from "../shell-frame-geometry"
 import { UserBarExtensionDrawer } from "./user-bar-extension-drawer"
 import { UserBarExtensionSlot } from "./user-bar-extension-slot"
@@ -72,28 +70,21 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
   extension?: UserBarExtension
 }) {
   const nativeMobile = useHydratedClient() && isMobile()
-  const hasInboxBar = Boolean(inboxBar)
   const mobile = breakpoint === "mobile"
   const joinedMobileExtension = mobile && Boolean(
     extension
     && extension.active !== "none"
     && extension.active !== "inbox",
   )
-  const baseUserBarHeightCss = nativeMobile
+  const userBarHeightCss = nativeMobile
     ? COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS
     : COMMUNITY_USER_BAR_HEIGHT_CSS
-  const userBarHeightCss = hasInboxBar && !joinedMobileExtension
-    ? nativeMobile
-      ? COMMUNITY_USER_BAR_NATIVE_MOBILE_WITH_INBOX_HEIGHT_CSS
-      : COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT_CSS
-    : baseUserBarHeightCss
   const extensionId = useId()
   const profileTriggerRef = useRef<HTMLButtonElement>(null)
   const profileNameTriggerRef = useRef<HTMLButtonElement>(null)
   const lastProfileTriggerRef = useRef<HTMLButtonElement | null>(null)
   const inboxTriggerRef = useRef<HTMLButtonElement>(null)
   const updateBadgeRef = useRef<HTMLButtonElement>(null)
-  const stackRef = useRef<HTMLDivElement>(null)
   const baseRef = useRef<HTMLDivElement>(null)
   const [pendingExtensionFocus, setPendingExtensionFocus] = useAtom(useCreateAtom<UserBarExtensionKind>("none"))
   const [popoverDismissNonce, setPopoverDismissNonce] = useState(0)
@@ -118,11 +109,9 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
     globalThis.requestAnimationFrame(() => {
       if (active === "inbox") {
         const trigger = inboxTriggerRef.current
-          ?? stackRef.current?.querySelector<HTMLButtonElement>(`[data-testid='${tid.inboxTrigger}']`)
-          ?? null
+          ?? baseRef.current?.querySelector<HTMLButtonElement>(`[data-testid='${tid.inboxTrigger}']`)
         trigger?.focus()
-      }
-      else if (active === "profile") {
+      } else if (active === "profile") {
         const trigger = lastProfileTriggerRef.current
         const style = trigger ? getComputedStyle(trigger) : null
         const visible = trigger?.isConnected && style?.display !== "none" && style?.visibility !== "hidden"
@@ -188,7 +177,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
         : extension && (
           <UserBarPopover
             open={Boolean(extensionContent)}
-            anchor={hasInboxBar ? stackRef : baseRef}
+            anchor={baseRef}
             inbox={extension.active === "inbox"}
             modeKey={extension.active}
             dismissNonce={popoverDismissNonce}
@@ -199,29 +188,15 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
             {extensionContent}
           </UserBarPopover>
         )}
-      <div ref={stackRef} className="relative flex w-full flex-col">
-        {hasInboxBar && (mobile ? (
-          <div
-            data-slot="community-inbox-bar-collapse"
-            data-collapsed={joinedMobileExtension ? "true" : undefined}
-            aria-hidden={joinedMobileExtension || undefined}
-            inert={joinedMobileExtension}
-            className={styles.inboxCollapse}
-          >
-            <div className={styles.inboxCollapseInner}>
-              {renderedInboxBar}
-            </div>
-          </div>
-        ) : renderedInboxBar)}
+      <div className="relative w-full">
         <div
           ref={baseRef}
           data-slot="community-user-bar-base"
-          data-inbox-dock-joined={hasInboxBar ? "true" : undefined}
           data-extension-joined={joinedMobileExtension ? "true" : undefined}
           className={cn(
             styles.base,
             "flex items-center gap-3 border border-border/40 bg-muted px-2",
-            hasInboxBar || joinedMobileExtension
+            joinedMobileExtension
               ? "rounded-b-xl"
               : "rounded-xl",
           )}
@@ -233,6 +208,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
             onOpenProfile={onOpenProfile}
             onEditProfile={onEditProfile}
             inbox={inbox}
+            inboxBar={renderedInboxBar}
             hasUnread={hasUnread}
             unreadCount={unreadCount}
             unreadCountPartial={unreadCountPartial}
@@ -259,7 +235,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
   )
 })
 
-export function UserBarSkeleton({ showInboxBar = false }: { showInboxBar?: boolean } = {}) {
+export function UserBarSkeleton() {
   const nativeMobile = useHydratedClient() && isMobile()
   return (
     <div
@@ -268,25 +244,7 @@ export function UserBarSkeleton({ showInboxBar = false }: { showInboxBar?: boole
       aria-hidden
       className="@container/user-bar flex w-full min-w-0 max-w-full shrink-0 flex-col overflow-x-clip px-3 pb-3 pt-0 sm:px-2 sm:pb-3"
     >
-      {showInboxBar && (
-        <SkeletonGroup className="flex h-9 w-full items-center justify-between rounded-t-xl border border-b-0 border-border/40 bg-muted px-2">
-          <div className="flex items-center gap-2">
-            <div className="grid w-7 shrink-0 place-items-center">
-              <Skeleton className="size-4 rounded" />
-            </div>
-            <Skeleton className="h-3.5 w-11 rounded" />
-          </div>
-          <div className="grid w-11 shrink-0 place-items-center sm:w-7">
-            <Skeleton className="h-3.5 w-4 rounded" />
-          </div>
-        </SkeletonGroup>
-      )}
-      <SkeletonGroup className={cn(
-        styles.base,
-        showInboxBar
-          ? "flex items-center gap-3 rounded-b-xl border border-border/40 bg-muted px-2"
-          : "flex items-center gap-3 rounded-xl border border-border/40 bg-muted px-2",
-      )}>
+      <SkeletonGroup className={cn(styles.base, "flex items-center gap-3 rounded-xl border border-border/40 bg-muted px-2")}>
         <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
           <div className={styles.target}><Skeleton className={cn(styles.visual, "rounded-full")} /></div>
           <div className={cn(styles.name, "flex min-w-0 flex-1 items-center sm:@max-[156px]/user-bar:hidden")}>
@@ -294,9 +252,7 @@ export function UserBarSkeleton({ showInboxBar = false }: { showInboxBar?: boole
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <div className={cn(styles.target, styles.actionTarget)}><Skeleton className={cn(styles.visual, "rounded-lg")} /></div>
-            {!showInboxBar && (
-              <div className={cn(styles.target, styles.actionTarget)}><Skeleton className={cn(styles.visual, "rounded-lg")} /></div>
-            )}
+            <div className={cn(styles.target, styles.actionTarget)}><Skeleton className={cn(styles.visual, "rounded-lg")} /></div>
           </div>
         </div>
       </SkeletonGroup>
@@ -304,13 +260,14 @@ export function UserBarSkeleton({ showInboxBar = false }: { showInboxBar?: boole
   )
 }
 
-function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, inbox, hasUnread, unreadCount, unreadCountPartial, inboxOpen, inboxOpening, onInboxOpenChange, onInboxPrefetch, hasOpenExtension, dismissOpenSlot, profileTriggerRef, profileNameTriggerRef, lastProfileTriggerRef, inboxTriggerRef, updateBadgeRef, onRequestExtensionFocus, extension }: {
+function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, inbox, inboxBar, hasUnread, unreadCount, unreadCountPartial, inboxOpen, inboxOpening, onInboxOpenChange, onInboxPrefetch, hasOpenExtension, dismissOpenSlot, profileTriggerRef, profileNameTriggerRef, lastProfileTriggerRef, inboxTriggerRef, updateBadgeRef, onRequestExtensionFocus, extension }: {
   extensionId: string
   breakpoint: Breakpoint
   user: { id: string; name: string; avatar: string; presence?: Presence; runningBotCount?: number }
   onOpenProfile?: OpenProfile
   onEditProfile?: () => void
   inbox?: ReactNode
+  inboxBar?: ReactNode
   hasUnread: boolean
   unreadCount?: number
   unreadCountPartial?: boolean
@@ -390,7 +347,11 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
       }} className={cn(styles.name, "min-w-0 flex-1 text-left rounded sm:@max-[156px]/user-bar:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none")} aria-expanded={extension ? extension.active === "profile" : undefined} aria-controls={extension?.active === "profile" ? extensionId : undefined}>
         <div data-testid={tid.userBarName} className="truncate text-sm font-medium leading-tight">{user.name}</div>
       </button>
-      <div className="flex shrink-0 items-center gap-1">
+      <div
+        data-slot="community-user-bar-actions"
+        data-has-update={extension?.updateBadgePhase ? "true" : undefined}
+        className="flex shrink-0 items-center gap-1"
+      >
         {extension?.updateBadgePhase && (
           <IconButton variant="ghost" size="icon-sm"
             ref={updateBadgeRef}
@@ -416,7 +377,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
             )} />
           </IconButton>
         )}
-        {inbox ? (() => {
+        {inboxBar ?? (inbox ? (() => {
           const effectiveUnreadCount = unreadCount ?? (hasUnread ? 1 : 0)
           const effectivePartial = unreadCountPartial ?? (unreadCount === undefined && hasUnread)
           const showUnreadButton = effectiveUnreadCount > 0 && !inboxOpen
@@ -466,7 +427,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
             />
           </IconButton>
           )
-        })() : null}
+        })() : null)}
         <IconButton variant="ghost" size="icon-sm"
           onClick={() => {
             dismissOpenSlot()

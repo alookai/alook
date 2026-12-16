@@ -617,7 +617,7 @@ describe("UserBar Inbox switching", () => {
     }
   })
 
-  it("syncs desktop popup user-bar clearance to the unified 96px dock height when inboxBar is mounted", () => {
+  it("syncs desktop popup user-bar clearance to the single 60px bar height when inboxBar is mounted", () => {
     const InboxBarStub = ({ ariaControls }: { ariaControls?: string; onRequestFocus?: () => void }) => createElement(
       "button",
       { type: "button", "data-testid": tid.inboxTrigger, "aria-controls": ariaControls },
@@ -645,7 +645,7 @@ describe("UserBar Inbox switching", () => {
     const slot = screen.getByTestId(tid.userBarExtension)
     expect(slot).toHaveAttribute("data-presentation", "popup")
     expect(slot.style.getPropertyValue("--app-popup-user-bar-clearance")).toBe(
-      "max(0px, calc(96px - var(--app-popup-user-bar-covered, 0px)))",
+      "max(0px, calc(60px - var(--app-popup-user-bar-covered, 0px)))",
     )
     expect(slot.style.maxHeight).toContain("--app-popup-user-bar-clearance")
     view.unmount()
@@ -672,7 +672,7 @@ describe("UserBar Inbox switching", () => {
   })
 
   it.each(["profile", "update"] as const)(
-    "collapses the mobile Inbox dock strip while %s extension is open and keeps UserBar base intact",
+    "keeps a single inline Inbox action mounted when switching from mobile %s to Inbox",
     (activeExtension) => {
       const makeExtension = (active: "none" | "inbox" | "profile" | "update") => ({
         active,
@@ -694,7 +694,7 @@ describe("UserBar Inbox switching", () => {
         onDismiss: vi.fn(),
       })
 
-      const InboxBarStub = () => createElement("div", null, "Inbox bar")
+      const InboxBarStub = () => createElement("button", { "data-testid": tid.inboxTrigger }, "Inbox")
       const view = render(createElement(UserBar, {
         breakpoint: "mobile",
         user: { id: "u1", name: "User", avatar: "U" },
@@ -707,11 +707,10 @@ describe("UserBar Inbox switching", () => {
 
       const dock = view.getByTestId(tid.userBar)
       const base = dock.querySelector<HTMLElement>('[data-slot="community-user-bar-base"]')!
-      const inboxCollapse = dock.querySelector<HTMLElement>('[data-slot="community-inbox-bar-collapse"]')!
+      const trigger = view.getByTestId(tid.inboxTrigger)
       expect(base).toHaveAttribute("data-extension-joined", "true")
-      expect(inboxCollapse).toHaveAttribute("data-collapsed", "true")
-      expect(inboxCollapse).toHaveAttribute("aria-hidden", "true")
-      expect(inboxCollapse.hasAttribute("inert")).toBe(true)
+      expect(base).toContainElement(trigger)
+      expect(trigger.closest("[inert]")).toBeNull()
 
       view.rerender(createElement(UserBar, {
         breakpoint: "mobile",
@@ -723,9 +722,8 @@ describe("UserBar Inbox switching", () => {
         extension: makeExtension("inbox"),
       }))
       expect(base).not.toHaveAttribute("data-extension-joined")
-      expect(inboxCollapse).not.toHaveAttribute("data-collapsed")
-      expect(inboxCollapse).not.toHaveAttribute("aria-hidden")
-      expect(inboxCollapse.hasAttribute("inert")).toBe(false)
+      expect(view.getByTestId(tid.inboxTrigger)).toBe(trigger)
+      expect(trigger.closest("[inert]")).toBeNull()
 
       view.rerender(createElement(UserBar, {
         breakpoint: "desktop",
@@ -736,7 +734,7 @@ describe("UserBar Inbox switching", () => {
         inboxOpen: false,
         extension: makeExtension(activeExtension),
       }))
-      expect(dock.querySelector('[data-slot="community-inbox-bar-collapse"]')).toBeNull()
+      expect(view.getByTestId(tid.inboxTrigger)).toBe(trigger)
     },
   )
 })

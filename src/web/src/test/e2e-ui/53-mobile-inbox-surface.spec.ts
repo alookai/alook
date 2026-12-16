@@ -269,11 +269,13 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await expect(inboxIcon).toHaveAttribute("fill", "none")
     await expect(inboxIcon).not.toHaveClass(/fill-current/)
     const readTriggerSurfaceStyle = () => inboxTrigger.evaluate((element) => {
-      const style = getComputedStyle(element)
+      if (!(element instanceof HTMLElement)) throw new Error("Expected HTMLElement inbox trigger")
+      const face = element.querySelector<HTMLElement>('[data-slot="inbox-action-face"]')!
+      const style = getComputedStyle(face)
       return {
-        backgroundColor: style.backgroundColor,
-        color: style.color,
-        borderTopWidth: style.borderTopWidth,
+        background: style.background,
+        target: [element.offsetWidth, element.offsetHeight],
+        face: [face.offsetWidth, face.offsetHeight],
       }
     })
     const readTriggerFocusRing = () => inboxTrigger.evaluate((element) => (
@@ -283,7 +285,8 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await waitForElementMotion(inboxTrigger)
     const closedTriggerSurfaceStyle = await readTriggerSurfaceStyle()
     const closedTriggerFocusRing = await readTriggerFocusRing()
-    expect(closedTriggerSurfaceStyle.borderTopWidth).toBe("1px")
+    expect(closedTriggerSurfaceStyle.target).toEqual([44, 44])
+    expect(closedTriggerSurfaceStyle.face).toEqual([28, 28])
     await inboxTrigger.click()
     await bob.page.mouse.move(0, 0)
     const mobileSurface = bob.page.getByTestId(tid.userBarExtension)
@@ -301,13 +304,15 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await expect.poll(async () => {
       const openStyle = await readTriggerSurfaceStyle()
       return {
-        backgroundChanged: openStyle.backgroundColor !== closedTriggerSurfaceStyle.backgroundColor,
-        borderTopWidth: openStyle.borderTopWidth,
+        backgroundChanged: openStyle.background !== closedTriggerSurfaceStyle.background,
+        target: openStyle.target,
+        face: openStyle.face,
         boxShadow: await readTriggerFocusRing(),
       }
     }).toEqual({
       backgroundChanged: true,
-      borderTopWidth: "1px",
+      target: [44, 44],
+      face: [28, 28],
       boxShadow: "none",
     })
     await expect(bob.page.getByRole("button", { name: "Close Inbox" })).toHaveCount(1)
@@ -976,8 +981,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     })
     const readRestoredGeometry = () => card.evaluate((el, userBarId) => {
       const bounds = document.querySelector<HTMLElement>('[data-slot="app-safe-bounds"]')!.getBoundingClientRect()
-      const dockTopEl = document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-inbox-bar"]`)
-        ?? document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-user-bar-base"]`)!
+      const dockTopEl = document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-user-bar-base"]`)!
       const userBar = dockTopEl.getBoundingClientRect()
       const c = el.getBoundingClientRect()
       const isRunningFinite = (animation: Animation) => (

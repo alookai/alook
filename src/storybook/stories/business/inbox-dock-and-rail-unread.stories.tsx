@@ -13,7 +13,7 @@ import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-
 import { InboxPopover, type InboxTab } from "@/components/community/shell/inbox/community-inbox-popover"
 import { ForumPostItem } from "@/components/community/channels/forum/forum-post-item"
 import { ForumPostListItem } from "@/components/community/channels/forum/forum-post-list"
-import { COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT } from "@/components/community/shell/shell-frame-geometry"
+import { COMMUNITY_USER_BAR_BASE_HEIGHT } from "@/components/community/shell/shell-frame-geometry"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
 import type { UserBarExtensionKind } from "@/components/community/shell/user-bar/user-bar-extension-state"
 import { ProfileCard } from "@/components/community/social/profile-card"
@@ -109,7 +109,7 @@ function ShellPreview({
     { id: "dm-extra-3", userId: "demo-sam", name: "Sam", discriminator: "3103", avatar: "avatar:beam:Sam", avatarVersion: 0, status: "offline" as const, preview: "", unread: false },
     { id: "dm-extra-4", userId: "demo-kai", name: "Kai", discriminator: "3104", avatar: "avatar:beam:Kai", avatarVersion: 0, status: "offline" as const, preview: "", unread: false },
   ]
-  const clearancePx = COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT
+  const clearancePx = COMMUNITY_USER_BAR_BASE_HEIGHT
 
   const friendRequests = friendRequestCount > 0 ? SAMPLE_FRIEND_REQUESTS.slice(0, friendRequestCount) : []
   const scenarioUnreadDms = inboxScenario === "friend-requests"
@@ -398,7 +398,7 @@ const WORK_THREADS: WorkThreadSummary[] = [
   },
   {
     channelId: "wt-2",
-    title: "Audit top-of-sidebar Inbox dock contrast",
+    title: "Audit inline Inbox contrast",
     projectId: null,
     machineId: "mach-1",
     cwd: "/workspace/alook",
@@ -549,20 +549,30 @@ export const MobileDarkUnread: Story = {
     showUpdateBadge: true,
   },
   play: async ({ canvasElement }) => {
-    const icon = canvasElement.querySelector<HTMLElement>('[data-slot="inbox-dock-icon"] svg')
-    const avatar = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-base"] [data-slot="avatar"]')
-    const chevron = canvasElement.querySelector<HTMLElement>('[data-slot="inbox-dock-chevron"] svg')
-    const settings = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.userSettingsOpen}"] svg`)
-    await expect(icon).not.toBeNull()
-    await expect(avatar).not.toBeNull()
-    await expect(chevron).not.toBeNull()
-    await expect(settings).not.toBeNull()
-    const iconBox = icon!.getBoundingClientRect()
-    const avatarBox = avatar!.getBoundingClientRect()
-    const chevronBox = chevron!.getBoundingClientRect()
-    const settingsBox = settings!.getBoundingClientRect()
-    await expect(Math.abs((iconBox.left + iconBox.width / 2) - (avatarBox.left + avatarBox.width / 2))).toBeLessThanOrEqual(0.5)
-    await expect(Math.abs((chevronBox.left + chevronBox.width / 2) - (settingsBox.left + settingsBox.width / 2))).toBeLessThanOrEqual(0.5)
+    const trigger = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.inboxTrigger}"]`)!
+    const face = trigger.querySelector<HTMLElement>('[data-slot="inbox-action-face"]')!
+    const settings = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.userSettingsOpen}"]`)!
+    const buttonBox = trigger.getBoundingClientRect()
+    const faceBox = face.getBoundingClientRect()
+    const hintBox = trigger.querySelector("kbd")!.getBoundingClientRect()
+    await expect(faceBox.width).toBe(28)
+    await expect(faceBox.height).toBe(28)
+    if (window.matchMedia("(min-width: 640px)").matches) {
+      await expect(buttonBox.height).toBe(28)
+      await expect(hintBox.width).toBeGreaterThan(0)
+      await expect(buttonBox.width).toBeCloseTo(28 + hintBox.width)
+      await expect(faceBox.left).toBeCloseTo(buttonBox.left)
+      await expect(faceBox.top).toBeCloseTo(buttonBox.top)
+      await expect(hintBox.left).toBeCloseTo(faceBox.right)
+      await expect(hintBox.right).toBeCloseTo(buttonBox.right)
+    } else {
+      await expect(buttonBox.width).toBe(44)
+      await expect(buttonBox.height).toBe(44)
+      await expect(hintBox.width).toBe(0)
+      await expect(faceBox.left - buttonBox.left).toBeCloseTo(8)
+      await expect(faceBox.top - buttonBox.top).toBeCloseTo(8)
+    }
+    await expect(settings.getBoundingClientRect().top).toBeCloseTo(buttonBox.top)
   },
 }
 
@@ -570,15 +580,11 @@ async function assertJoinedMobileExtensionGeometry(canvasElement: HTMLElement) {
   await waitFor(async () => {
     const ext = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.userBarExtension}"]`)
     const base = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-base"]')
-    const collapse = canvasElement.querySelector<HTMLElement>('[data-slot="community-inbox-bar-collapse"]')
     await expect(ext).not.toBeNull()
-    await expect(base).not.toBeNull()
-    await expect(collapse).not.toBeNull()
-    await expect(collapse).toHaveAttribute("data-collapsed", "true")
+    await expect(base).toHaveAttribute("data-extension-joined", "true")
+    await expect(base!.querySelectorAll(`[data-testid="${tid.inboxTrigger}"]`)).toHaveLength(1)
     const extRect = ext!.getBoundingClientRect()
     const baseRect = base!.getBoundingClientRect()
-    const collapseRect = collapse!.getBoundingClientRect()
-    await expect(collapseRect.height).toBeLessThanOrEqual(0.5)
     await expect(Math.abs(extRect.left - baseRect.left)).toBeLessThanOrEqual(0.5)
     await expect(Math.abs(extRect.right - baseRect.right)).toBeLessThanOrEqual(0.5)
     await expect(Math.abs(baseRect.top - extRect.bottom)).toBeLessThanOrEqual(0.5)

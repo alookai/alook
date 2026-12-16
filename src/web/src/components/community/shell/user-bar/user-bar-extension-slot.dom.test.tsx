@@ -2,7 +2,7 @@ import { createElement } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { act, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
-import { COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT_CSS } from "../shell-frame-geometry"
+import { COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS } from "../shell-frame-geometry"
 import { UserBarExtensionSlot } from "./user-bar-extension-slot"
 import type { UserBarUpdateState } from "./user-bar-extension-state"
 
@@ -149,10 +149,10 @@ describe("UserBarExtensionSlot", () => {
       onDismiss: vi.fn(),
       onRequestUpdate: vi.fn(),
       presentation: "popup",
-      userBarHeightCss: COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT_CSS,
+      userBarHeightCss: COMMUNITY_USER_BAR_NATIVE_MOBILE_HEIGHT_CSS,
     }))
     expect(slot.style.getPropertyValue("--app-popup-user-bar-clearance")).toBe(
-      "max(0px, calc(96px - var(--app-popup-user-bar-covered, 0px)))",
+      "max(0px, calc(52px - var(--app-popup-user-bar-covered, 0px)))",
     )
     expect(slot.style.getPropertyValue("--app-popup-user-bar-clearance")).not.toContain("3.75rem")
     expect(slot.style.getPropertyValue("--app-popup-user-bar-clearance")).not.toContain("60px")

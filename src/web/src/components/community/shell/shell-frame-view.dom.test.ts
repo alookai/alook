@@ -453,7 +453,7 @@ describe("ShellFrameView", () => {
     expect(hostTypes.indexOf("app-surface")).toBeLessThan(hostTypes.indexOf("user-bar"))
     expect(hostTypes.indexOf("user-bar")).toBeLessThan(hostTypes.indexOf("shell-overlays"))
     expect(renderer.container.querySelectorAll("[data-shell-overlays]")).toHaveLength(1)
-    expect(latestProps(mocks.railProps).bottomInset).toBe(96)
+    expect(latestProps(mocks.railProps).bottomInset).toBe(60)
     expect(renderer.container.querySelectorAll("[data-community-rail].flex.min-h-0")).toHaveLength(1)
     const group = latestProps(mocks.groupProps)
     expect(group.id).toBe("community-shell")
@@ -496,7 +496,7 @@ describe("ShellFrameView", () => {
       '[data-slot="community-user-bar-underlay"]',
     )!
     expect(userBarUnderlay).toHaveAttribute("aria-hidden", "true")
-    expect(userBarUnderlay.style.height).toBe("96px")
+    expect(userBarUnderlay.style.height).toBe("60px")
     expect(userBarOverlay.style.getPropertyValue("--community-desktop-user-bar-width")).toBe(
       "375px",
     )
