@@ -37,6 +37,32 @@ test('Alook CSS rules catch community shell :has() and hot virtualized message-r
   assert.match(res.hazards[2].reason, /hot virtualized message rows/)
 })
 
+test('Alook CSS rules reject non-composited @keyframes on landing and public stylesheets', () => {
+  const badLandingCss = `
+@keyframes tw-press {
+  0% { transform: translateY(0); box-shadow: 0 2px 0 black; }
+  50% { transform: translateY(2px); box-shadow: 0 0 0 black; }
+}
+@keyframes sheetRise {
+  0% { offset-distance: 0%; opacity: 0; }
+  100% { offset-distance: 100%; opacity: 1; }
+}
+@keyframes hero-backend-in {
+  from { opacity: 0; filter: blur(3px); width: 120px; }
+  to { opacity: 1; filter: blur(0); width: 180px; }
+}
+`
+  const res = analyzeCssContent('src/web/src/components/home/landing-sky.module.css', badLandingCss, alookConfig.css)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.selector, h.offendingProperties]),
+    [
+      ['css-non-composited-keyframe-property', '@keyframes tw-press', ['box-shadow']],
+      ['css-non-composited-keyframe-property', '@keyframes sheetRise', ['offset-distance']],
+      ['css-non-composited-keyframe-property', '@keyframes hero-backend-in', ['filter', 'width']],
+    ],
+  )
+})
+
 test('Alook source rules catch shellBodyRef.current CSS var writes in onResize callbacks', () => {
   const tsx = `
 import { useCallback, useRef } from "react"

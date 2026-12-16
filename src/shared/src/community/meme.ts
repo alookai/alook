@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   ATTACHMENT_DISPLAY_MODE_STICKER,
+  COMMUNITY_MEME_ATTACHMENT_TARGET_ID,
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
 } from "../constants/community";
 
@@ -37,21 +38,72 @@ export interface CommunityMemeResource {
 }
 
 export type CommunityMemesListResponse = { memes: CommunityMemeResource[] };
-export type CommunityMemeCreateResponse = { meme: CommunityMemeResource; deduped: boolean };
+export type CommunityMemeCreateResponse =
+  | { meme: CommunityMemeResource; deduped: boolean; builtin?: false }
+  | { meme: null; deduped: true; builtin: true; builtinSlug: BuiltinMemeSlug };
 export type CommunityMemeDeleteResponse = { deleted: true; id: string };
 
 export const BUILTIN_MEMES = [
-  { slug: "alook-cooking", label: "Cooking", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-cooking" },
-  { slug: "alook-lgtm", label: "LGTM", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-lgtm" },
-  { slug: "alook-sip-tea", label: "Sip Tea", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-sip-tea" },
-  { slug: "alook-thinking", label: "Thinking", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-thinking" },
-  { slug: "alook-ship-it", label: "Ship It", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-ship-it" },
-  { slug: "alook-party", label: "Party", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-party" },
+  { slug: "alook-cooking", label: "Cooking", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-cooking", sourceHash: "029828496789eac0822b158df351a12dfcc9c45126a71c3f8df6ef884c8029b8" },
+  { slug: "alook-lgtm", label: "LGTM", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-lgtm", sourceHash: "6d37532ff72d8408a84034f65d6bfae4ce7df8ebdb21b259b5d6149806f9fbb2" },
+  { slug: "alook-sip-tea", label: "Sip Tea", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-sip-tea", sourceHash: "cb058e8fcf509ee26924ed0ce2ceeea9770e2c253bba59b8a74daaa00dc9b15a" },
+  { slug: "alook-thinking", label: "Thinking", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-thinking", sourceHash: "c5259baa42ff38bd65628370b46e1486512683a3df62c31a1cef0915ab7bcf8e" },
+  { slug: "alook-ship-it", label: "Ship It", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-ship-it", sourceHash: "04ebb66122ada0c9b79b327ce9644abfcad861e50e99ff995c29dae3f559567d" },
+  { slug: "alook-party", label: "Party", width: 320, height: 320, contentType: "image/gif", url: "/api/community/memes/builtin/alook-party", sourceHash: "81f8e53de701e7d5c125c9f5b76f643df7b994b98af8e10672be4d07548465d2" },
 ] as const;
 
 export type BuiltinMemeResource = (typeof BUILTIN_MEMES)[number];
 export type BuiltinMemeSlug = BuiltinMemeResource["slug"];
 export const BUILTIN_MEME_SLUGS: ReadonlySet<string> = new Set(BUILTIN_MEMES.map((m) => m.slug));
+
+const BUILTIN_MEME_BY_HASH: ReadonlyMap<string, BuiltinMemeResource> = new Map(
+  BUILTIN_MEMES.map((m) => [m.sourceHash, m]),
+);
+const BUILTIN_MEME_URLS: ReadonlySet<string> = new Set(BUILTIN_MEMES.map((m) => m.url));
+const CONTENT_ADDRESSED_ATTACHMENT_SHA256_RE = /^attachments\/sha256\/([a-f0-9]{64})$/;
+
+export function findBuiltinMemeByHash(sourceHash: string | null | undefined): BuiltinMemeResource | null {
+  if (!sourceHash) return null;
+  return BUILTIN_MEME_BY_HASH.get(sourceHash.toLowerCase()) ?? null;
+}
+
+export function findBuiltinMemeByR2Key(r2Key: string | null | undefined): BuiltinMemeResource | null {
+  if (!r2Key) return null;
+  const match = CONTENT_ADDRESSED_ATTACHMENT_SHA256_RE.exec(r2Key);
+  return match ? (BUILTIN_MEME_BY_HASH.get(match[1]!) ?? null) : null;
+}
+
+export function isBuiltinMemeUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  if (BUILTIN_MEME_URLS.has(url)) return true;
+  try {
+    return BUILTIN_MEME_URLS.has(new URL(url, "https://alook.local").pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function resolveAttachmentMediaUrls(
+  attachment: {
+    id: string;
+    targetId: string;
+    r2Key?: string | null;
+    thumbnailR2Key?: string | null;
+    displayMode?: string | null;
+  },
+  buildUrl: (targetId: string, attachmentId: string) => string,
+  buildThumbnailUrl: (targetId: string, attachmentId: string) => string,
+): { url: string; thumbnailUrl: string | null; isSticker: boolean } {
+  const isSticker = attachment.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER;
+  const builtin = isSticker ? findBuiltinMemeByR2Key(attachment.r2Key) : null;
+  if (builtin) return { url: builtin.url, thumbnailUrl: null, isSticker };
+  const urlTarget = isSticker ? COMMUNITY_MEME_ATTACHMENT_TARGET_ID : attachment.targetId;
+  return {
+    url: buildUrl(urlTarget, attachment.id),
+    thumbnailUrl: attachment.thumbnailR2Key ? buildThumbnailUrl(urlTarget, attachment.id) : null,
+    isSticker,
+  };
+}
 
 export const CollectMemeBodySchema = z.strictObject({
   sourceAttachmentId: z.string().trim().min(1).max(128),

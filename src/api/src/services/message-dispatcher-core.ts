@@ -241,12 +241,17 @@ export async function loadCommittedMessageCore(
     throw new Error("committed participant outcome is outside message scope")
   }
 
+  const isWorkThreadApprovalCard =
+    channel.type === "work_thread"
+    && (message.type === "bot_creation_request"
+      || message.type === "server_setup_request"
+      || message.type === "bot_trigger_request")
   const notificationCandidates = participantCandidates ?? contentCandidates
   const candidateNotificationUserIds = uniqueIds(notificationCandidates).filter(
-    (id) => id !== message.authorId,
+    (id) => isWorkThreadApprovalCard || id !== message.authorId,
   )
   const attentionIds = uniqueIds(attentionTargets.map((target) => target.userId)).filter(
-    (id) => id !== message.authorId,
+    (id) => isWorkThreadApprovalCard || id !== message.authorId,
   )
   const eligibilityUserIds = uniqueIds([...candidateNotificationUserIds, ...attentionIds])
   const notificationUserIds = candidateNotificationUserIds.filter((id) => contentSet.has(id))

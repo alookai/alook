@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 441,
+    "composition": 442,
     "environment": 24,
     "direct": 198,
     "nonvisual": 31
@@ -506,9 +506,7 @@
         "BotListContent",
         "BotsDemo",
         "ConnectDemo",
-        "ConnectSheet",
         "HomeScreen",
-        "MachineList",
         "Pointer"
       ],
       "kind": "composition",
@@ -7886,6 +7884,24 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/home/faq-connect-machine-replay.tsx",
+      "application": "Web",
+      "candidates": [
+        "ConnectMachineFrames",
+        "FaqConnectMachineReplay",
+        "MachineListHeader",
+        "MachinesShell"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Original current homepage; scroll to the FAQ section and expand \"How do I get started with Alook?\" to mount the lazy Connect a machine replay"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/home/hero-scroll-cue.tsx",
       "application": "Web",
       "candidates": [
@@ -7920,6 +7936,7 @@
       "application": "Web",
       "candidates": [
         "FaqAnswerParagraphs",
+        "FaqConnectMachineReplay",
         "FaqSectionFrame",
         "HomepageFaq",
         "HomepageFaqList",
@@ -8215,6 +8232,7 @@
       "source": "src/web/src/components/home/landing-value-sections.tsx",
       "application": "Web",
       "candidates": [
+        "BulletText",
         "LandingValueSections",
         "Title"
       ],

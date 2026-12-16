@@ -15,7 +15,7 @@ const FOOTER_ACCENT = "Team and Friends"
 function Brand({ zone }: { zone: PublicZone }) {
   return (
     <ZoneLink href="/" zone={zone} prefetch={false} className={styles.brand} aria-label="Alook home">
-      <Image src="/alook.svg" alt="Alook" width={28} height={28} />
+      <Image src="/alook.svg" alt="" width={28} height={28} />
       <span>Alook</span>
     </ZoneLink>
   )

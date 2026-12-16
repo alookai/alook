@@ -51,6 +51,15 @@ describe("ServerIcon seeded fallback", () => {
     expect(html).toContain('data-remote-image-kind="identity"')
     expect(html).toContain('src="/icon.png" alt=""')
     expect(html).not.toContain("<svg")
+
+    const cjkUploadedHtml = renderToStaticMarkup(createElement(ServerIcon, {
+      id: "server-id",
+      name: "\u798f Alook",
+      initial: "",
+      icon: "/icon.png",
+    }))
+    expect(cjkUploadedHtml).toContain('role="img" aria-label="\u798f Alook"')
+    expect(cjkUploadedHtml).toContain('src="/icon.png" alt=""')
   })
 
   it("omits Caveat stroke and horizontal shift and adds leading-none for CJK initials while keeping Latin identical", () => {

@@ -576,11 +576,20 @@ test("homepage initial scrollY=0 load stays within deterministic network and tra
       const totalTransferBytes = sameOrigin.reduce((sum, entry) => sum + entry.bytes, 0)
 
       const demoRequests = all.filter((entry) => /\/demo(?:[/?#]|$)/.test(entry.url))
-      const twitterAvatarRequests = all.filter((entry) => entry.url.includes("pbs.twimg.com"))
+      const twitterAvatarRequests = all.filter((entry) => {
+        try {
+          const host = new URL(entry.url).hostname
+          return host === "pbs.twimg.com" || host.endsWith(".pbs.twimg.com")
+        } catch {
+          return false
+        }
+      })
       const belowFoldAssetRequests = all.filter((entry) =>
         entry.url.includes("/landing/values/") || entry.url.includes("/landing/posters/"),
       )
       const useCaseImageRequests = all.filter((entry) => entry.url.includes("/usecases/"))
+      const maShanZhengRequests = all.filter((entry) => entry.url.includes("/fonts/ma-shan-zheng/"))
+      const googleAdsRequests = all.filter((entry) => entry.url.includes("AW-"))
       const selfRscPrefetchRequests = sameOrigin.filter((entry) => {
         const parsed = new URL(entry.url)
         return parsed.pathname === "/" && parsed.searchParams.has("_rsc")
@@ -588,7 +597,15 @@ test("homepage initial scrollY=0 load stays within deterministic network and tra
       const forbiddenHeadPreloads = await page.evaluate(() =>
         Array.from(document.head.querySelectorAll('link[rel="preload"]'))
           .map((link) => link.getAttribute("href") ?? "")
-          .filter((href) => href.includes("/alook.svg") || href.includes("googletagmanager.com")),
+          .filter((href) => {
+            if (href.includes("/alook.svg") || href.includes("/typewriter-workspace.webp")) return true
+            try {
+              const host = new URL(href, window.location.origin).hostname
+              return host === "googletagmanager.com" || host.endsWith(".googletagmanager.com")
+            } catch {
+              return false
+            }
+          }),
       )
 
       expect(demoRequests, `Unexpected eager /demo request at scrollY=0 (${viewport.width}px)`).toEqual([])
@@ -599,12 +616,20 @@ test("homepage initial scrollY=0 load stays within deterministic network and tra
         `Unexpected eager /usecases/ image fetched at scrollY=0 (${viewport.width}px)`,
       ).toEqual([])
       expect(
+        maShanZhengRequests,
+        `Unexpected eager ma-shan-zheng font fetched at scrollY=0 (${viewport.width}px)`,
+      ).toEqual([])
+      expect(
+        googleAdsRequests,
+        `Unexpected Google Ads request fired at scrollY=0 (${viewport.width}px)`,
+      ).toEqual([])
+      expect(
         selfRscPrefetchRequests,
         `Unexpected /?_rsc self-prefetch at scrollY=0 (${viewport.width}px)`,
       ).toEqual([])
       expect(
         forbiddenHeadPreloads,
-        `Unexpected footer/analytics <link rel="preload"> in <head> (${viewport.width}px)`,
+        `Unexpected footer/analytics/unconditional-LCP <link rel="preload"> in <head> (${viewport.width}px)`,
       ).toEqual([])
       expect(sameOrigin.length, `Same-origin request count at scrollY=0 (${viewport.width}px)`).toBeLessThanOrEqual(MAX_SAME_ORIGIN_REQUESTS)
       expect(
@@ -661,4 +686,116 @@ test("homepage hero trust strip and interactive demo typing indicator keep clean
     expect(overlap!.slotPosition).toBe("static")
     expect(overlap!.viewportBottom).toBeLessThanOrEqual(overlap!.slotTop + 1)
   }
+})
+
+test("homepage enforces composited animations, offscreen pause, single-theme LCP image, and zoomable viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.emulateMedia({ reducedMotion: "no-preference", colorScheme: "light" })
+
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send("Network.enable")
+
+  const collectImageRequests = async (
+    colorScheme: "light" | "dark",
+    runAfterLoad?: () => Promise<void>,
+  ) => {
+    await page.emulateMedia({ reducedMotion: "no-preference", colorScheme })
+    await cdp.send("Network.clearBrowserCache")
+    const urls: string[] = []
+    const onRequest = (event: { request: { url: string } }) => {
+      urls.push(event.request.url)
+    }
+    cdp.on("Network.requestWillBeSent", onRequest)
+    try {
+      await page.goto("/", { waitUntil: "load" })
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
+      if (runAfterLoad) await runAfterLoad()
+      const currentSrc = await page.locator(".tw-workspace-art img").first().evaluate((el) => {
+        const img = el as HTMLImageElement
+        return img.currentSrc || img.getAttribute("src") || ""
+      })
+      return { urls, currentSrc }
+    } finally {
+      cdp.off("Network.requestWillBeSent", onRequest)
+    }
+  }
+
+  const lightRun = await collectImageRequests("light", async () => {
+    const viewportMeta = await page.locator('meta[name="viewport"]').getAttribute("content") ?? ""
+    expect(viewportMeta).not.toMatch(/user-scalable\s*=\s*no/i)
+    expect(viewportMeta).not.toMatch(/maximum-scale\s*=\s*1(?:[^\d.]|$)/i)
+
+    const gesturePrevented = await page.evaluate(() => {
+      const event = new Event("gesturestart", { cancelable: true })
+      document.dispatchEvent(event)
+      return event.defaultPrevented
+    })
+    expect(gesturePrevented).toBe(false)
+
+    await expect.poll(() => page.evaluate(() =>
+      document.getAnimations().filter((anim) => anim instanceof CSSAnimation && anim.playState === "running").length,
+    )).toBeGreaterThan(0)
+
+    const nonComposited = await page.evaluate(() => {
+      const allowed = new Set(["transform", "opacity", "translate", "scale", "rotate", "clipPath"])
+      const ignored = new Set(["offset", "easing", "composite", "computedOffset"])
+      const issues: Array<{ name: string; properties: string[] }> = []
+      for (const anim of document.getAnimations()) {
+        if (anim.playState !== "running") continue
+        if (!(anim instanceof CSSAnimation)) continue
+        if (!(anim.effect instanceof KeyframeEffect)) continue
+        const props = new Set<string>()
+        for (const frame of anim.effect.getKeyframes()) {
+          for (const key of Object.keys(frame)) {
+            if (!ignored.has(key) && !allowed.has(key)) props.add(key)
+          }
+        }
+        if (props.size > 0) {
+          issues.push({
+            name: anim.animationName || "unknown",
+            properties: [...props],
+          })
+        }
+      }
+      return issues
+    })
+    expect(nonComposited).toEqual([])
+
+    await page.locator("#testimonials").scrollIntoViewIfNeeded()
+    await expect.poll(() => page.evaluate(() => {
+      const hero = document.querySelector(".hero-section")
+      if (!hero) return { hasHero: false, pausedAttr: null, runningInHero: -1 }
+      const runningInHero = document.getAnimations().filter((anim) => {
+        if (anim.playState !== "running") return false
+        if (!(anim instanceof CSSAnimation)) return false
+        if (!(anim.effect instanceof KeyframeEffect)) return false
+        const target = anim.effect.target
+        return target instanceof Element && hero.contains(target)
+      }).length
+      return {
+        hasHero: true,
+        pausedAttr: hero.getAttribute("data-hero-motion-paused"),
+        runningInHero,
+      }
+    })).toEqual({ hasHero: true, pausedAttr: "true", runningInHero: 0 })
+  })
+
+  expect(lightRun.currentSrc).toContain("/typewriter-workspace.webp")
+  expect(lightRun.urls.filter((url) => url.includes("typewriter-workspace-dark.webp"))).toEqual([])
+
+  await page.evaluate(() => localStorage.removeItem("theme"))
+  const darkRun = await collectImageRequests("dark")
+  expect(darkRun.currentSrc).toContain("/typewriter-workspace-dark.webp")
+  expect(
+    darkRun.urls.filter((url) => url.includes("/typewriter-workspace.webp")),
+  ).toEqual([])
+
+  const toggle = page.locator("main").getByRole("button", { name: "Switch to light theme" })
+  await toggle.click()
+  await expect.poll(() => page.locator(".tw-workspace-art img").first().evaluate((el) => {
+    const img = el as HTMLImageElement
+    return img.currentSrc || img.getAttribute("src") || ""
+  })).toContain("/typewriter-workspace.webp")
 })

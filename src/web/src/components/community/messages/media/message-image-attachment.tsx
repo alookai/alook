@@ -30,7 +30,7 @@ export function MessageImageAttachment({
 }) {
   const download = useFileDownload(attachment)
   const hoverCapable = useHoverCapable()
-  const saveMeme = useSaveAttachmentToMemes(attachment.id)
+  const saveMeme = useSaveAttachmentToMemes(attachment.id, attachment.url)
 
   const isSticker = attachment.displayMode === "sticker"
   const src = (isSticker || attachment.contentType?.toLowerCase() === "image/gif")

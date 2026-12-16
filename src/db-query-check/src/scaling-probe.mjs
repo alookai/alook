@@ -157,7 +157,10 @@ function measureVmStepsViaSqliteCli(sqliteBuffer, queries, timeoutMs = DEFAULT_S
         lines.push(`INSERT INTO temp.sqlite_parameters(key, value) VALUES (':p${i}', ${sqliteParamExpr(query.params[i])});`)
       }
       lines.push('.stats on')
-      lines.push(`${rewritten.sql.trim().replace(/;+\s*$/, '')}\n;`)
+      const trimmedSql = rewritten.sql.trim()
+      let sqlEnd = trimmedSql.length
+      while (sqlEnd > 0 && trimmedSql[sqlEnd - 1] === ';') sqlEnd -= 1
+      lines.push(`${trimmedSql.slice(0, sqlEnd)}\n;`)
     }
     let stdout
     try {

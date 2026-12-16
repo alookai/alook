@@ -297,6 +297,15 @@ export const previewNetworkHandlers = [
       expiresAt: "2026-11-27T14:00:00Z",
     })
   }),
+  http.get("*/api/community/memes", () => communityJson({ memes: [] })),
+  http.get("*/api/community/memes/builtin/:slug", () =>
+    new HttpResponse('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"/>', {
+      headers: {
+        "content-type": "image/svg+xml",
+        "cache-control": "public, max-age=31536000, immutable",
+      },
+    }),
+  ),
   ...readHandlers,
   http.all("*", ({ request }) => {
     const path = new URL(request.url).pathname

@@ -55,7 +55,7 @@ describe("landing identity profile preview", () => {
       const social = footer!.querySelector('[aria-label="Alook social links"]')
       const navigation = footer!.querySelector('nav[aria-label="Footer navigation"]')
       expect(brand?.textContent).toBe("Alook")
-      expect(brand?.querySelector('img[src="/alook.svg"]')?.getAttribute("alt")).toBe("Alook")
+      expect(brand?.querySelector('img[src="/alook.svg"]')?.getAttribute("alt")).toBe("")
       expect(brand?.getAttribute("href")).toBe("/")
       expect(slogan).toBeDefined()
       expect(social).not.toBeNull()

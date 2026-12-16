@@ -15,11 +15,19 @@
   left: 0;
   top: 0;
   width: var(--sheet-size);
-  margin-left: calc(var(--sheet-size) / -2);
-  offset-path: var(--sheet-path);
-  offset-rotate: 0deg;
-  offset-anchor: 50% 50%;
   opacity: 0;
+  --sx1: var(--s-x1);
+  --sy1: var(--s-y1);
+  --sx2: var(--s-x2);
+  --sy2: var(--s-y2);
+  --sx3: var(--s-x3);
+  --sy3: var(--s-y3);
+  --sx4: var(--s-x4);
+  --sy4: var(--s-y4);
+  --sx5: var(--s-x5);
+  --sy5: var(--s-y5);
+  --srx: var(--s-rx);
+  --sry: var(--s-ry);
   animation: sheetRise var(--sheet-duration) cubic-bezier(0.35, 0.1, 0.4, 1) var(--sheet-delay) infinite;
   transform-style: preserve-3d;
 }
@@ -28,13 +36,18 @@
   position: relative;
   transform-style: preserve-3d;
   animation: sheetFlutter calc(var(--sheet-duration) / 4) ease-in-out var(--sheet-delay) infinite alternate;
-  filter: drop-shadow(0 10px 10px rgb(20 40 80 / 28%));
+}
+
+:global(.hero-section[data-hero-motion-paused="true"]) .sheet,
+:global(.hero-section[data-hero-motion-paused="true"]) .flutter {
+  animation-play-state: paused;
 }
 
 .paper {
   display: block;
   width: 100%;
   height: auto;
+  overflow: visible;
 }
 
 .line {
@@ -70,10 +83,30 @@
 }
 
 @keyframes sheetRise {
-  0% { offset-distance: 0%; opacity: 0; scale: 0.45; }
-  8% { opacity: 1; }
-  78% { opacity: 1; }
-  100% { offset-distance: 100%; opacity: 0; scale: 1; }
+  0% {
+    transform: translate3d(-50%, -50%, 0) scale(0.45);
+    opacity: 0;
+  }
+  8% {
+    transform: translate3d(calc(var(--sx1) - 50%), calc(var(--sy1) - 50%), 0) scale(0.5);
+    opacity: 1;
+  }
+  28% {
+    transform: translate3d(calc(var(--sx2) - 50%), calc(var(--sy2) - 50%), 0) scale(0.6);
+    opacity: 1;
+  }
+  52% {
+    transform: translate3d(calc(var(--sx3) - 50%), calc(var(--sy3) - 50%), 0) scale(0.74);
+    opacity: 1;
+  }
+  78% {
+    transform: translate3d(calc(var(--sx4) - 50%), calc(var(--sy4) - 50%), 0) scale(0.88);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(calc(var(--sx5) - 50%), calc(var(--sy5) - 50%), 0) scale(1);
+    opacity: 0;
+  }
 }
 
 @keyframes sheetFlutter {
@@ -84,11 +117,29 @@
 
 @media (max-width: 1023px) {
   .flurry { top: 32%; }
-  .sheet { offset-path: var(--sheet-mobile-path); width: calc(var(--sheet-size) * 0.7); margin-left: calc(var(--sheet-size) * -0.35); }
+  .sheet {
+    width: calc(var(--sheet-size) * 0.7);
+    --sx1: var(--sm-x1);
+    --sy1: var(--sm-y1);
+    --sx2: var(--sm-x2);
+    --sy2: var(--sm-y2);
+    --sx3: var(--sm-x3);
+    --sy3: var(--sm-y3);
+    --sx4: var(--sm-x4);
+    --sy4: var(--sm-y4);
+    --sx5: var(--sm-x5);
+    --sy5: var(--sm-y5);
+    --srx: var(--sm-rx);
+    --sry: var(--sm-ry);
+  }
   .sheet[data-mobile-hidden] { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sheet { animation: none; opacity: 1; offset-distance: var(--sheet-rest); }
+  .sheet {
+    animation: none;
+    opacity: 1;
+    transform: translate3d(calc(var(--srx) - 50%), calc(var(--sry) - 50%), 0) scale(0.75);
+  }
   .flutter { animation: none; transform: rotateX(14deg) rotateY(calc(var(--sheet-spin) * 20deg)) rotateZ(calc(var(--sheet-spin) * 8deg)); }
 }

@@ -97,6 +97,7 @@ export type MessageListProps = {
   hoverCapable?: boolean
   embedded?: boolean
   secondary?: boolean
+  workAgentRuntime?: string | null
 }
 
 export type ResolvedMessageListProps = MessageListProps & {

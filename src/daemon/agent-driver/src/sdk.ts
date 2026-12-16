@@ -66,7 +66,7 @@ const SELF_UPDATABLE = new Set<BuiltinBackendId>([
 const CODEX_MIN_SELF_UPDATE_VERSION = [0, 126, 0] as const;
 
 function meetsMinVersion(version: string | undefined, min: readonly [number, number, number]): boolean {
-  const m = version?.match(/(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?/);
+  const m = version?.match(/(?:^|\D)(\d{1,15})\.(\d{1,15})\.(\d{1,15})(-[0-9A-Za-z.-]+)?/);
   if (!m) return false;
   const parts = [Number(m[1]), Number(m[2]), Number(m[3])];
   for (let i = 0; i < 3; i++) {

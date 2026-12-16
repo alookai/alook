@@ -150,6 +150,7 @@
   to { transform: translateX(calc(-50% - var(--lane-gap) / 2)); }
 }
 
+.wall[data-motion-paused="true"] .messages,
 .wall:hover .messages,
 .wall:active .messages {
   animation-play-state: paused;

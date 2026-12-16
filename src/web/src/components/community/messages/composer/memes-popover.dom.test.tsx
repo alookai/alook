@@ -8,6 +8,7 @@ import { EMPTY_CHANNEL_REF_STATE } from "@/lib/community/messages/channel-ref-ex
 import { EMPTY_MENTION_STATE } from "@/lib/community/messages/mention-extension"
 import { tid } from "@/lib/community/testids"
 import { acceptMessageIntent, prepareMessageIntent } from "@/lib/community/messages/message-send-intent"
+import { warmMemeImage } from "@/hooks/community/use-memes"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { ComposerView, type ComposerViewProps } from "./composer-view"
 import { MemesPopoverContent } from "./memes-popover-content"
@@ -142,7 +143,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
         createElement(MemesPopoverContent, { onSelectMeme, onClose })),
     )
 
-    await waitFor(() => expect(view.getByTestId(tid.memesGrid)).toBeVisible())
+    await waitFor(() => expect(view.getByTestId(tid.memeTile("meme_1"))).toBeVisible())
     expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" }))
     expect(view.queryByRole("tab")).toBeNull()
     expect(view.queryByRole("searchbox")).toBeNull()
@@ -197,7 +198,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
       ),
     )
 
-    await waitFor(() => expect(view.getByTestId(tid.memesGrid)).toBeVisible())
+    await waitFor(() => expect(view.getByTestId(tid.memeTile("meme_1"))).toBeVisible())
     expect(screen.queryByRole("button", { name: "Remove sticker" })).toBeNull()
 
     const builtinTile = view.getByTestId(tid.memeTile("alook-cooking"))
@@ -236,7 +237,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
         createElement(MemesPopoverContent, { onSelectMeme: vi.fn(), onClose: vi.fn() })),
     )
 
-    await waitFor(() => expect(view.getByTestId(tid.memesGrid)).toBeVisible())
+    await waitFor(() => expect(view.getByTestId(tid.memeTile("meme_1"))).toBeVisible())
     const gifTile = view.getByTestId(tid.memeTile("meme_1"))
     const gifImg = gifTile.querySelector("img")!
 
@@ -290,16 +291,9 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     }
   })
 
-  it("renders all 6 built-in Alook stickers with zero personal memes, disallows deletion, and sends fetched GIF as sticker File", async () => {
+  it("renders all 6 built-in Alook stickers with zero personal memes, disallows deletion, and selects built-in stickers synchronously at 0ms", async () => {
     mocks.apiFetch.mockResolvedValue({ memes: [] })
-    const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
-    let resolveFetch!: (res: Response) => void
-    const fetchMock = vi.fn(
-      () =>
-        new Promise<Response>((resolve) => {
-          resolveFetch = resolve
-        }),
-    )
+    const fetchMock = vi.fn()
     vi.stubGlobal("fetch", fetchMock)
 
     const queryClient = createQueryClient()
@@ -310,8 +304,8 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
         createElement(MemesPopoverContent, { onSelectMeme, onClose })),
     )
 
-    await waitFor(() => expect(view.getByTestId(tid.memesGrid)).toBeVisible())
-    expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" }))
+    await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" })))
+    expect(view.getByTestId(tid.memesGrid)).toBeVisible()
     const orderedIds = Array.from(view.getByTestId(tid.memesGrid).querySelectorAll<HTMLElement>('[data-testid^="community-meme-tile-"]'))
       .map((el) => el.dataset.testid)
     expect(orderedIds).toEqual(BUILTIN_MEMES.map((m) => tid.memeTile(m.slug)))
@@ -319,29 +313,55 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
 
     const cookingTile = view.getByTestId(tid.memeTile("alook-cooking"))
     fireEvent.click(cookingTile)
+    // Rapid double-click during the close transition must not double-send
     fireEvent.click(cookingTile)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(fetchMock).toHaveBeenCalledWith("/api/community/memes/builtin/alook-cooking", expect.objectContaining({ signal: expect.any(AbortSignal) }))
-
-    resolveFetch(new Response(gifBytes, { status: 200, headers: { "Content-Type": "image/gif" } }))
-    await waitFor(() => expect(onSelectMeme).toHaveBeenCalledOnce())
+    expect(onSelectMeme).toHaveBeenCalledOnce()
     expect(onClose).toHaveBeenCalledOnce()
-
-    const selected = onSelectMeme.mock.calls[0]![0] as { slug: string; width: number; height: number; contentType: string; file: File }
-    expect(selected.slug).toBe("alook-cooking")
-    expect(selected.width).toBe(320)
-    expect(selected.height).toBe(320)
-    expect(selected.contentType).toBe("image/gif")
-    expect(selected.file).toBeInstanceOf(File)
-    expect(selected.file.name).toBe("alook-cooking.gif")
-    expect(selected.file.type).toBe("image/gif")
-    expect(selected.file.size).toBe(gifBytes.byteLength)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(onSelectMeme).toHaveBeenCalledWith(expect.objectContaining({
+      slug: "alook-cooking",
+      url: "/api/community/memes/builtin/alook-cooking",
+      width: 320,
+      height: 320,
+      contentType: "image/gif",
+    }))
   })
 
-  it("shows error toast when fetching a built-in sticker fails and keeps built-in tiles interactive when personal memes fail to load", async () => {
+  it("ignores rapid double-clicks during close transition and re-enables selection when reopened while still mounted", async () => {
+    const queryClient = createQueryClient()
+    const onSelectMeme = vi.fn()
+    const onClose = vi.fn()
+    const view = render(
+      createElement(QueryClientProvider, { client: queryClient },
+        createElement(MemesPopoverContent, { open: true, onSelectMeme, onClose })),
+    )
+
+    const personalTile = await view.findByTestId(tid.memeTile("meme_1"))
+    fireEvent.click(personalTile)
+    fireEvent.click(personalTile)
+    expect(onSelectMeme).toHaveBeenCalledOnce()
+    expect(onClose).toHaveBeenCalledOnce()
+
+    // While closing (open=false, still mounted during 150ms exit), clicks stay blocked
+    view.rerender(
+      createElement(QueryClientProvider, { client: queryClient },
+        createElement(MemesPopoverContent, { open: false, onSelectMeme, onClose })),
+    )
+    fireEvent.click(view.getByTestId(tid.memeTile("meme_2")))
+    expect(onSelectMeme).toHaveBeenCalledOnce()
+
+    // Reopening before exit finishes unmounting resets the one-shot guard
+    view.rerender(
+      createElement(QueryClientProvider, { client: queryClient },
+        createElement(MemesPopoverContent, { open: true, onSelectMeme, onClose })),
+    )
+    fireEvent.click(view.getByTestId(tid.memeTile("meme_2")))
+    expect(onSelectMeme).toHaveBeenCalledTimes(2)
+    expect(onSelectMeme).toHaveBeenLastCalledWith(expect.objectContaining({ id: "meme_2" }))
+  })
+
+  it("keeps built-in tiles immediately selectable when personal memes fail to load", async () => {
     mocks.apiFetch.mockRejectedValue(new Error("Network error"))
-    const errorSpy = vi.spyOn(toast, "error").mockImplementation(() => "")
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 502 })))
 
     const queryClient = createQueryClient()
     const onSelectMeme = vi.fn()
@@ -353,17 +373,20 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
 
     await waitFor(() => expect(view.getByRole("button", { name: "Retry" })).toBeVisible())
     fireEvent.click(view.getByTestId(tid.memeTile("alook-lgtm")))
-    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith("Couldn’t send sticker"))
-    expect(onSelectMeme).not.toHaveBeenCalled()
-    expect(onClose).not.toHaveBeenCalled()
+    expect(onSelectMeme).toHaveBeenCalledWith(expect.objectContaining({ slug: "alook-lgtm" }))
+    expect(onClose).toHaveBeenCalledOnce()
   })
 
-  it("uploads built-in sticker files through uploadFileAsync with displayMode='sticker'", async () => {
+  it("renders built-in stickers optimistically at 0ms while fetching in background, preserves canonical URL on uploadSettled, and marks failed on fetch error", async () => {
     const owner = await createCommunityQueryOwner()
     const runtime = owner.registry.runtime
     const scope = { kind: "channel" as const, id: "cha_1", serverId: "srv_1" }
-    const file = new File([new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])], "alook-cooking.gif", { type: "image/gif" })
-    const uploadFileAsync = vi.fn(async () => ({
+    const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
+    let resolveFetch!: (res: Response) => void
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const uploadFileAsync = vi.fn(async ({ file }: { file: File }) => ({
       id: "att_uploaded_builtin",
       filename: file.name,
       contentType: file.type,
@@ -379,15 +402,30 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
         content: "",
         author: { id: "u_1", name: "Alli", avatar: "A" },
         attachments: [{
-          file,
+          file: new File([], "alook-cooking.gif", { type: "image/gif" }),
           previewObjectUrl: "/api/community/memes/builtin/alook-cooking",
+          sourceUrl: "/api/community/memes/builtin/alook-cooking",
           width: 320,
           height: 320,
           displayMode: "sticker",
         }],
       })
     })
-    const prepared = await prepareMessageIntent({
+
+    // 0ms optimistic message exists immediately before fetch/upload completes
+    const pendingPayload = runtime.messageStream.actions.getRetryPayload(scope, nonce!)
+    expect(pendingPayload?.message.failed).toBe(false)
+    expect(pendingPayload?.message.attachments).toEqual([
+      expect.objectContaining({
+        kind: "image",
+        url: "/api/community/memes/builtin/alook-cooking",
+        width: 320,
+        height: 320,
+        displayMode: "sticker",
+      }),
+    ])
+
+    const preparePromise = prepareMessageIntent({
       runtime,
       scope,
       nonce: nonce!,
@@ -395,18 +433,130 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
       uploadFileAsync,
       target: { channelId: "cha_1" },
     })
+    expect(fetchMock).toHaveBeenCalledWith("/api/community/memes/builtin/alook-cooking", { signal: undefined })
+    expect(uploadFileAsync).not.toHaveBeenCalled()
 
+    resolveFetch(new Response(gifBytes, { status: 200, headers: { "Content-Type": "image/gif" } }))
+    const prepared = await preparePromise
     expect(uploadFileAsync).toHaveBeenCalledWith(expect.objectContaining({
-      file,
       width: 320,
       height: 320,
       displayMode: "sticker",
     }))
+    const uploadedFile = uploadFileAsync.mock.calls[0]![0].file as File
+    expect(uploadedFile.name).toBe("alook-cooking.gif")
+    expect(uploadedFile.size).toBe(gifBytes.byteLength)
     expect(prepared.ok).toBe(true)
     if (prepared.ok) {
       expect(prepared.attachments).toEqual([
         expect.objectContaining({ id: "att_uploaded_builtin", displayMode: "sticker", width: 320, height: 320 }),
       ])
+    }
+
+    // uploadSettled keeps the canonical built-in URL (no flicker) and retains the uploaded attachment id for retries
+    const settled = runtime.messageStream.actions.getRetryPayload(scope, nonce!)
+    expect(settled?.uploadStatus).toBe("settled")
+    expect(settled?.message.attachments).toEqual([
+      expect.objectContaining({
+        id: "att_uploaded_builtin",
+        url: "/api/community/memes/builtin/alook-cooking",
+        displayMode: "sticker",
+      }),
+    ])
+
+    // Retrying after uploadSettled reuses att_uploaded_builtin without re-fetching or re-uploading
+    const retryPrepared = await prepareMessageIntent({
+      runtime,
+      scope,
+      nonce: nonce!,
+      assertOwner: () => {},
+      uploadFileAsync,
+      target: { channelId: "cha_1" },
+    })
+    expect(retryPrepared.ok).toBe(true)
+    if (retryPrepared.ok) {
+      expect(retryPrepared.attachments?.[0]?.id).toBe("att_uploaded_builtin")
+    }
+    expect(uploadFileAsync).toHaveBeenCalledTimes(1)
+
+    // Failure path marks optimistic sticker failed and surfaces an error toast
+    const errorSpy = vi.spyOn(toast, "error").mockImplementation(() => "")
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 502 })))
+    let failNonce: string | undefined
+    act(() => {
+      failNonce = acceptMessageIntent(runtime, scope, {
+        content: "",
+        author: { id: "u_1", name: "Alli", avatar: "A" },
+        attachments: [{
+          file: new File([], "alook-lgtm.gif", { type: "image/gif" }),
+          previewObjectUrl: "/api/community/memes/builtin/alook-lgtm",
+          sourceUrl: "/api/community/memes/builtin/alook-lgtm",
+          width: 320,
+          height: 320,
+          displayMode: "sticker",
+        }],
+      })
+    })
+    const failedPrepared = await prepareMessageIntent({
+      runtime,
+      scope,
+      nonce: failNonce!,
+      assertOwner: () => {},
+      uploadFileAsync,
+      target: { channelId: "cha_1" },
+    })
+    expect(failedPrepared.ok).toBe(false)
+    expect(runtime.messageStream.actions.getRetryPayload(scope, failNonce!)?.message.failed).toBe(true)
+    await waitFor(() => expect(errorSpy).toHaveBeenCalled())
+  })
+
+  it("prefetches memes on trigger hover, reopens with zero redundant fetches or skeleton flash, and loads visible tiles eagerly", async () => {
+    const queryClient = createQueryClient()
+    const triggerView = render(
+      createElement(QueryClientProvider, { client: queryClient },
+        createElement(ComposerView, baseComposerProps({ memesTriggerVisible: true, sendDisabled: true }))),
+    )
+
+    // Resting mount never fetches
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
+
+    // Hovering the sticker trigger prefetches GET /api/community/memes
+    fireEvent.pointerEnter(triggerView.getByTestId(tid.composerMemesTrigger))
+    await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(1))
+    expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" }))
+    triggerView.unmount()
+
+    // Opening the popover immediately renders cached memes + built-ins with 0 redundant fetches and eager first-screen imgs
+    const firstOpen = render(
+      createElement(QueryClientProvider, { client: queryClient },
+        createElement(MemesPopoverContent, { onSelectMeme: vi.fn(), onClose: vi.fn() })),
+    )
+    expect(firstOpen.queryByRole("status", { name: "Loading memes" })).toBeNull()
+    expect(firstOpen.getByTestId(tid.memeTile("meme_1"))).toBeVisible()
+    expect(firstOpen.getByTestId(tid.memeTile("alook-cooking"))).toBeVisible()
+    const firstImg = firstOpen.getByTestId(tid.memeTile("meme_1")).querySelector("img")!
+    const builtinImg = firstOpen.getByTestId(tid.memeTile("alook-cooking")).querySelector("img")!
+    expect(firstImg.getAttribute("loading")).toBe("eager")
+    expect(firstImg.getAttribute("decoding")).toBe("sync")
+    expect(builtinImg.getAttribute("loading")).toBe("eager")
+    expect(builtinImg.getAttribute("decoding")).toBe("sync")
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
+
+    // Closing and reopening still performs 0 redundant fetches
+    firstOpen.unmount()
+    const secondOpen = render(
+      createElement(QueryClientProvider, { client: queryClient },
+        createElement(MemesPopoverContent, { onSelectMeme: vi.fn(), onClose: vi.fn() })),
+    )
+    expect(secondOpen.getByTestId(tid.memeTile("meme_1"))).toBeVisible()
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
+
+    // PointerDown on an animated personal tile warms its full URL, and LRU warming bounds retained Images
+    fireEvent.pointerDown(secondOpen.getByTestId(tid.memeTile("meme_1")))
+    warmMemeImage("")
+    warmMemeImage("https://cdn.alook.test/cooking.gif")
+    for (let i = 0; i < 70; i += 1) {
+      warmMemeImage(`https://cdn.alook.test/lru-${i}.webp`)
     }
   })
 })

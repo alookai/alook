@@ -2,7 +2,7 @@
 
 import { messagePreviewText } from "@alook/shared"
 import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
-import type { ImagePreview } from "@/lib/community/models/message"
+import { isWorkAgentApprovalCardMessage, type ImagePreview } from "@/lib/community/models/message"
 import { withImageGallery } from "../media/image-preview-gallery"
 import { isConversationAccessError } from "@/lib/community/navigation/conversation-read"
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -274,19 +274,23 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     const message = visibleMessages.find((item) => item.id === messageId)
     if (!message) return resolveExtraQuotableMessage?.(messageId) ?? null
     if (message.failed) return null
-    const authorName = message.workTurn
-      ? compactRuntimeLabel(message.workTurn.runtime)
-      : message.authorName
-        || (message.authorId ? resolveUserName?.(message.authorId) : undefined)
-        || "Deleted user"
+    const isWorkAgentCard = isWorkAgentApprovalCardMessage(message)
+    const runtime = message.workTurn?.runtime ?? (isWorkAgentCard ? (props.workAgentRuntime ?? null) : null)
+    const authorName = runtime
+      ? compactRuntimeLabel(runtime)
+      : isWorkAgentCard
+        ? "Work Agent"
+        : message.authorName
+          || (message.authorId ? resolveUserName?.(message.authorId) : undefined)
+          || "Deleted user"
     return {
       id: message.id,
-      ...(!message.workTurn && message.authorId ? { authorId: message.authorId } : {}),
+      ...(!message.workTurn && !isWorkAgentCard && message.authorId ? { authorId: message.authorId } : {}),
       authorName,
       text: messagePreviewText(message),
       failed: message.failed,
     }
-  }, [resolveExtraQuotableMessage, resolveUserName, visibleMessages])
+  }, [props.workAgentRuntime, resolveExtraQuotableMessage, resolveUserName, visibleMessages])
   const selectionQuoteState = useMessageSelectionQuote({
     containerRef: controller.scrollRef,
     enabled: resolvedProps.active === true && !controller.selectMode && Boolean(props.onQuote),

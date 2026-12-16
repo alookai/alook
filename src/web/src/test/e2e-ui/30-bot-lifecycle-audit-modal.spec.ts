@@ -1,6 +1,6 @@
 import { communityFixtureFetch } from "./_fixtures/business-contract"
 import { expect, test } from "./_fixtures/case-fixture"
-import { gotoAfterUserWsAuth } from "./_fixtures/actions"
+import { gotoAfterUserWsAuth, waitForElementMotion } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
 import { WEB_URL } from "./_setup/paths"
 import { connectMachine } from "./_fixtures/community-machine"
@@ -146,6 +146,21 @@ let caseJourneyFailure2Present = false
     await expect(sticker).toHaveAttribute("aria-label", "Bot log")
     await expect(sticker.getByRole("tab")).toHaveCount(2)
     await expect(sticker.getByTestId(tid.botMarkStickerTabTasks)).toHaveAttribute("aria-selected", "true")
+    const expectEmptyTasksToFit = async (description: string) => {
+      await expect(alice.page.getByTestId(tid.botAuditPreviewDock)).toHaveAttribute("data-measurement-ready", "true")
+      const viewport = sticker.locator('[data-slot="scroll-area-viewport"][aria-label="Parallel tasks"]:visible')
+      await expect(viewport.getByText("No parallel tasks", { exact: true })).toBeVisible()
+      await expect(viewport.getByText(description, { exact: true })).toBeVisible()
+      await viewport.evaluate(async () => { await document.fonts.ready })
+      await waitForElementMotion(viewport)
+      const { clientHeight, scrollHeight } = await viewport.evaluate((el) => ({
+        clientHeight: el.clientHeight,
+        scrollHeight: el.scrollHeight,
+      }))
+      expect(clientHeight).toBeGreaterThan(0)
+      expect(scrollHeight).toBeLessThanOrEqual(clientHeight + 1)
+    }
+    await expectEmptyTasksToFit("Ready when you are.")
     await sticker.getByTestId(tid.botMarkStickerTabMarks).click()
     await expect(alice.page.locator(`[data-testid^="${tid.botMarkStickerRow("")}"]`))
       .toHaveCount(4)
@@ -201,6 +216,10 @@ let caseJourneyFailure2Present = false
     await expect(stop).toBeVisible()
     await expect(sticker.getByTestId(tid.botAuditPreviewActive)).toBeVisible()
     await attachPageScreenshot(testInfo, "bot-work-sticker-marked-running-desktop", alice.page)
+    await sticker.getByTestId(tid.botMarkStickerTabTasks).click()
+    await expectEmptyTasksToFit("Working in the main session.")
+    await sticker.getByTestId(tid.botMarkStickerTabMarks).click()
+    await expect(markedBody).toBeVisible()
     const interruptFrame = new Promise<unknown>((resolveFrame) => {
       const onMessage = (data: unknown) => {
         const frame = JSON.parse(String(data)) as { type: string }

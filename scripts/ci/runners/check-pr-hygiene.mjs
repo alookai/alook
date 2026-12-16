@@ -139,7 +139,12 @@ function extractSections(body) {
 }
 
 function hasSubstantiveContent(lines) {
-  const withoutComments = lines.join("\n").replace(/<!--[\s\S]*?-->/g, "")
+  let withoutComments = lines.join("\n")
+  let previous
+  do {
+    previous = withoutComments
+    withoutComments = withoutComments.replace(/<!--[\s\S]*?-->/g, "")
+  } while (withoutComments !== previous)
   const meaningfulLines = withoutComments
     .split("\n")
     .map((line) => line.trim().replace(/^[-*+>]\s*/, "").trim())

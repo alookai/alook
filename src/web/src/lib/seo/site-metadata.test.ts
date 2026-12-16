@@ -5,6 +5,7 @@ import { BRAND_DESCRIPTION, BRAND_TITLE } from "../brand-copy"
 import {
   SITE_OG_IMAGE_URL,
   SITE_URL,
+  communityViewport,
   siteMetadata,
   siteStructuredData,
   siteViewport,
@@ -39,6 +40,12 @@ describe("canonical site metadata", () => {
     expect(siteViewport).toMatchObject({
       width: "device-width",
       initialScale: 1,
+    })
+    expect(siteViewport.maximumScale).toBeUndefined()
+    expect(siteViewport.userScalable).toBeUndefined()
+    expect(communityViewport).toMatchObject({
+      width: "device-width",
+      initialScale: 1,
       maximumScale: 1,
       userScalable: false,
     })
@@ -48,9 +55,13 @@ describe("canonical site metadata", () => {
     ])
   })
 
-  it("locks iOS WKWebView gesturestart zoom prevention in root layout", () => {
+  it("scopes iOS WKWebView gesturestart zoom lock to /c and exports communityViewport from /c layout", () => {
     const layoutSource = readFileSync(resolve(__dirname, "../../app/layout.tsx"), "utf8")
     expect(layoutSource).toContain("addEventListener('gesturestart'")
+    expect(layoutSource).toContain("location.pathname === '/c' || location.pathname.startsWith('/c/')")
     expect(layoutSource).toContain("e.preventDefault()")
+
+    const communityLayoutSource = readFileSync(resolve(__dirname, "../../app/c/layout.tsx"), "utf8")
+    expect(communityLayoutSource).toContain("export const viewport: Viewport = communityViewport")
   })
 })

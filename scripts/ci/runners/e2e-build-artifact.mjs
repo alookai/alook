@@ -271,7 +271,7 @@ function assertEqual(actual, expected, label) {
 }
 
 function compatibleToolchain(toolchain) {
-  if (typeof toolchain?.node !== "string" || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)*$/.test(toolchain.node)) {
+  if (typeof toolchain?.node !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(toolchain.node)) {
     throw new Error("build Node version is invalid")
   }
   return { ...toolchain, node: toolchain.node.split(".")[0] }

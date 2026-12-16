@@ -247,7 +247,7 @@ export async function inventoryQueriesAsync(config, override, { includeFixtures 
   if (entries.length <= 1) return inventoryQueries(config, undefined, { includeFixtures })
   const workerUrl = new URL('./inventory-worker.mjs', import.meta.url)
   const maxConcurrency = Math.max(1, Math.min(entries.length, concurrency ?? availableParallelism()))
-  const results = new Array(entries.length)
+  const results = Array.from({ length: entries.length })
   // Run larger TS projects first so tail latency is bounded by the single largest project.
   const order = entries.map(([, projectFiles], index) => ({ index, size: projectFiles.length }))
     .sort((left, right) => right.size - left.size)
@@ -275,13 +275,30 @@ export async function inventoryQueriesAsync(config, override, { includeFixtures 
 export function sourceFrames(root, stack, backendRoots = []) {
   const frames = []
   const windows = /^[A-Za-z]:[\\/]/.test(root) || root.startsWith('\\\\')
-  for (const match of stack.matchAll(/\(?((?:file:\/\/\/|[A-Za-z]:[\\/]|\/)[^()\n]+?):(\d+):(\d+)\)?/g)) {
-    let file = match[1]
+  for (const rawLine of stack.split('\n')) {
+    let end = rawLine.length
+    while (end > 0 && (rawLine[end - 1] === '\r' || rawLine[end - 1] === ' ' || rawLine[end - 1] === '\t')) end -= 1
+    if (end > 0 && rawLine[end - 1] === ')') end -= 1
+    const colSep = rawLine.lastIndexOf(':', end - 1)
+    if (colSep <= 0) continue
+    const lineSep = rawLine.lastIndexOf(':', colSep - 1)
+    if (lineSep <= 0) continue
+    const lineText = rawLine.slice(lineSep + 1, colSep)
+    const colText = rawLine.slice(colSep + 1, end)
+    if (!/^\d+$/.test(lineText) || !/^\d+$/.test(colText)) continue
+    const prefix = rawLine.slice(0, lineSep)
+    const boundary = Math.max(prefix.lastIndexOf('('), prefix.lastIndexOf(')'))
+    const candidate = boundary !== -1 ? prefix.slice(boundary + 1) : prefix
+    const start = candidate.search(/(?:file:\/\/\/|[A-Za-z]:[\\/]|\/)/)
+    if (start === -1) continue
+    let file = candidate.slice(start)
     if (file.startsWith('file:')) {
       try { file = fileURLToPath(file, { windows }) } catch { continue }
     }
     file = (windows ? win32.relative(root, file) : relative(root, file)).replaceAll('\\', '/')
-    if (backendRoots.some(directory => file.startsWith(`${directory}/`)) && productionFile(file)) frames.push({ file, line: Number(match[2]), column: Number(match[3]) })
+    if (backendRoots.some(directory => file.startsWith(`${directory}/`)) && productionFile(file)) {
+      frames.push({ file, line: Number(lineText), column: Number(colText) })
+    }
   }
   return frames
 }

@@ -1,3 +1,4 @@
+import { isBuiltinMemeUrl } from "@alook/shared"
 import { sendNonce, tempMessageId, toAttachmentVm, type SendMessageArgs } from "@/lib/community/messages/message-send-input"
 import { zipUploadResultsWithDimensions, type UploadFileArgs, type UploadFileResult } from "@/lib/community/media/attachment-upload"
 import { toastApiError } from "@/lib/api/client"
@@ -39,6 +40,7 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
         width: attachment.width,
         height: attachment.height,
         ...(attachment.existingAttachmentId ? { existingAttachmentId: attachment.existingAttachmentId } : {}),
+        ...(attachment.sourceUrl ? { sourceUrl: attachment.sourceUrl } : {}),
         ...(attachment.displayMode != null ? { displayMode: attachment.displayMode } : {}),
       }
     }) ?? [],
@@ -76,7 +78,7 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
       uploadedAttachments = projected.map((attachment, index) => {
         const local = payload.localUploads[index]
         return {
-          id: attachment.url.slice(attachment.url.lastIndexOf("/") + 1),
+          id: attachment.id ?? attachment.url.slice(attachment.url.lastIndexOf("/") + 1),
           filename: local.file.name,
           contentType: local.file.type,
           size: local.file.size,
@@ -104,16 +106,26 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
             ...(upload.displayMode != null ? { displayMode: upload.displayMode } : {}),
           })
         }
-        return uploadFileAsync({
-          assertActive,
-          assertCommand,
-          target,
-          file: upload.file,
-          thumbnailBlob: upload.thumbnailBlob,
-          width: upload.width,
-          height: upload.height,
-          ...(upload.displayMode != null ? { displayMode: upload.displayMode } : {}),
-        }).catch((error) => {
+        return (async () => {
+          let file = upload.file
+          if (upload.sourceUrl && file.size === 0) {
+            const res = await fetch(upload.sourceUrl, { signal: assertActive?.signal })
+            if (!res.ok) throw new Error(`HTTP ${res.status}`)
+            const bytes = await res.arrayBuffer()
+            if (bytes.byteLength === 0) throw new Error("Empty attachment")
+            file = new File([bytes], file.name, { type: file.type || res.headers.get("content-type") || "application/octet-stream" })
+          }
+          return await uploadFileAsync({
+            assertActive,
+            assertCommand,
+            target,
+            file,
+            thumbnailBlob: upload.thumbnailBlob,
+            width: upload.width,
+            height: upload.height,
+            ...(upload.displayMode != null ? { displayMode: upload.displayMode } : {}),
+          })
+        })().catch((error) => {
           toastApiError(error, "Failed to attach file", assertUi)
           return null
         })
@@ -135,7 +147,10 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
     streamStore.dispatch(scope, {
       type: "uploadSettled",
       nonce,
-      attachments: uploadedAttachments.map((attachment) => toAttachmentVm(scope.id, attachment)),
+      attachments: uploadedAttachments.map((attachment, index) => {
+        const previewUrl = payload.localUploads[index]?.previewObjectUrl
+        return toAttachmentVm(scope.id, attachment, isBuiltinMemeUrl(previewUrl) ? previewUrl : undefined)
+      }),
     })
   }
   return { ok: true as const, payload, attachments: uploadedAttachments }

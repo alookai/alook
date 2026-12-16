@@ -1,0 +1,983 @@
+@import "./community-preview.css";
+
+@media (min-width: 640px) {
+  html[data-community-shell-layout] [data-slot="community-shell-root"] [data-slot="resizable-panel-group"][data-testid="community-shell"] > [data-slot="resizable-panel"][data-testid="sidebar"] {
+    flex-basis: var(--community-shell-prepaint-sidebar-width) !important;
+    flex-grow: 0 !important;
+    flex-shrink: 0 !important;
+  }
+
+  html[data-community-shell-layout] [data-slot="community-shell-root"] [data-slot="resizable-panel-group"][data-testid="community-shell"] > [data-slot="resizable-panel"][data-testid="main"] {
+    flex-basis: 0 !important;
+    flex-grow: 1 !important;
+  }
+
+  html[data-community-shell-layout] [data-slot="community-shell-root"] [data-slot="community-user-bar-overlay"] {
+    --community-desktop-user-bar-width: var(--community-shell-prepaint-user-bar-width) !important;
+  }
+}
+
+.community-ws-connecting-loader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--foreground);
+  user-select: none;
+}
+
+.forum-tag-color {
+  color: oklch(var(--forum-tag-text-l) var(--forum-tag-text-c) var(--forum-tag-hue));
+  background-color: oklch(var(--forum-tag-bg-l) var(--forum-tag-bg-c) var(--forum-tag-hue));
+}
+
+.automation-write-color {
+  color: oklch(var(--forum-tag-bg-l) var(--forum-tag-bg-c) var(--forum-tag-hue));
+  background-color: oklch(var(--forum-tag-text-l) var(--forum-tag-text-c) var(--forum-tag-hue));
+}
+
+/* Non-scrolling bottom alpha mask for MessageList driven by ScrollAreaRoot's
+   overflow-y-end state; keeps ConversationBackdrop transparent and avoids
+   WKWebView/Chromium composited scroll-mask clipping on ScrollAreaViewport. */
+[data-slot="scroll-area"][data-overflow-y-end] > [data-slot="message-list-fade-layer"] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - min(12%, calc(var(--spacing) * 10))),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - min(12%, calc(var(--spacing) * 10))),
+    transparent 100%
+  );
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+/* Mention highlight — underline */
+.mention-highlight {
+  text-decoration: underline;
+  text-decoration-color: var(--foreground);
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.5px;
+}
+
+/* Channel-ref chip (composer `/`-autocomplete) — same underline treatment
+   as `.mention-highlight` so the two in-editor pills read consistently. */
+.channel-ref-highlight {
+  text-decoration: underline;
+  text-decoration-color: var(--foreground);
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.5px;
+}
+
+/* Inline quote chip in community composer (at caret or mid-sentence). */
+.composer-quote-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 144px;
+  vertical-align: middle;
+  margin-inline: 0.125rem;
+  padding: 0.125rem 0.25rem 0.125rem 0.4375rem;
+  border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--background) 88%, transparent);
+  color: var(--foreground);
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  user-select: none;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .composer-quote-chip:has(.composer-quote-chip-body[data-jumpable="true"]):hover {
+    border-color: color-mix(in oklab, var(--ring) 70%, transparent);
+    background: color-mix(in oklab, var(--accent) 60%, var(--background));
+  }
+}
+
+@media (min-width: 640px) {
+  .composer-quote-chip {
+    max-width: 240px;
+  }
+}
+
+.composer-quote-chip.ProseMirror-selectednode {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ring) 45%, transparent);
+}
+
+.composer-quote-chip-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.composer-quote-chip-body[data-jumpable="true"] {
+  cursor: pointer;
+}
+
+.composer-quote-chip-body[data-jumpable="false"] {
+  cursor: default;
+}
+
+.composer-quote-chip-body:focus-visible {
+  border-radius: var(--radius-xs);
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.composer-quote-chip-icon {
+  width: 0.75rem;
+  height: 0.75rem;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+
+.composer-quote-chip-preview {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-quote-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .composer-quote-chip-remove:hover {
+    background: color-mix(in oklab, var(--foreground) 10%, transparent);
+    color: var(--foreground);
+  }
+}
+
+.composer-quote-chip-remove:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.composer-quote-chip-remove svg {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+/* ── TipTap editor styles ── */
+.tiptap {
+  line-height: 1.6;
+}
+
+.tiptap p {
+  margin: 0.25em 0;
+}
+
+.tiptap>p:first-child {
+  margin-top: 0;
+}
+
+.tiptap>p:last-child {
+  margin-bottom: 0;
+}
+
+.tiptap p.is-editor-empty:first-child::before {
+  color: var(--muted-foreground);
+  opacity: 0.5;
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+
+.tiptap h1 {
+  font-size: 1.5em;
+  font-weight: 700;
+  margin: 0.5em 0 0.25em;
+  line-height: 1.3;
+}
+
+.tiptap h2 {
+  font-size: 1.25em;
+  font-weight: 600;
+  margin: 0.5em 0 0.25em;
+  line-height: 1.35;
+}
+
+.tiptap h3 {
+  font-size: 1.1em;
+  font-weight: 600;
+  margin: 0.4em 0 0.2em;
+  line-height: 1.4;
+}
+
+.tiptap ul {
+  list-style-type: disc;
+  padding-left: 1.5em;
+  margin: 0.4em 0;
+}
+
+.tiptap ol {
+  list-style-type: decimal;
+  padding-left: 1.5em;
+  margin: 0.4em 0;
+}
+
+.tiptap li {
+  margin: 0.15em 0;
+}
+
+.tiptap li p {
+  margin: 0;
+}
+
+.tiptap blockquote {
+  border-left: 2px solid var(--border);
+  padding-left: 0.75em;
+  margin: 0.5em 0;
+  color: var(--muted-foreground);
+}
+
+.tiptap a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.tiptap hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 0.75em 0;
+}
+
+.tiptap img {
+  max-width: 100%;
+  border-radius: 0.375rem;
+}
+
+.tiptap u {
+  text-decoration: underline;
+}
+
+.tiptap s {
+  text-decoration: line-through;
+}
+
+.community-composer-memes {
+  transform: translateX(0);
+  transition:
+    transform 240ms cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.community-composer-memes[data-send-active="true"] {
+  transform: translateX(-12px);
+  transition:
+    transform 260ms cubic-bezier(0.22, 1.12, 0.36, 1),
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .community-composer-memes,
+  .community-composer-memes[data-send-active="true"] {
+    transition: none;
+  }
+}
+
+.chat-composer .tiptap {
+  line-height: 1.5;
+  outline: none;
+}
+
+.chat-composer .tiptap p {
+  font-size: 1rem;
+  font-weight: 400;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.chat-composer .tiptap>p:first-child {
+  margin-top: 0;
+}
+
+.chat-composer .tiptap>p:last-child {
+  margin-bottom: 0;
+}
+
+.chat-placeholder-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+  opacity: 0.5;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-placeholder-overlay[data-placeholder]::before {
+  content: attr(data-placeholder);
+}
+
+.chat-placeholder-overlay[data-visible="false"] {
+  opacity: 0;
+  visibility: hidden;
+}
+
+[data-share-card] [data-slot="message-block-action-bar-overlay"],
+[data-share-card-source] [data-slot="message-block-action-bar-overlay"],
+[data-share-detached-tree] [data-slot="message-block-action-bar-overlay"],
+[data-share-card] [data-slot="message-block-action-bar-sticky"],
+[data-share-card-source] [data-slot="message-block-action-bar-sticky"],
+[data-share-detached-tree] [data-slot="message-block-action-bar-sticky"],
+[data-share-card] [data-slot="scroll-area-scrollbar"],
+[data-share-card-source] [data-slot="scroll-area-scrollbar"],
+[data-share-detached-tree] [data-slot="scroll-area-scrollbar"] {
+  display: none !important;
+}
+
+[data-share-card] [data-streamdown="code-block-body"],
+[data-share-card-source] [data-streamdown="code-block-body"],
+[data-share-detached-tree] [data-streamdown="code-block-body"] {
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+[data-share-card] [data-streamdown="code-block-body"] pre,
+[data-share-card-source] [data-streamdown="code-block-body"] pre,
+[data-share-detached-tree] [data-streamdown="code-block-body"] pre {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
+[data-message-rows][data-scrolling="true"] [data-page-swipe-reply-row] {
+  transition-property: none !important;
+}
+
+[data-message-rows][data-scrolling="true"] [data-page-swipe-reply-row]:not([data-msg-active-bg="true"]):hover {
+  background-color: transparent;
+}
+
+@layer components {
+  .message-image-stack-card-transition {
+    transition-property: transform, opacity;
+  }
+
+  .message-virtual-row {
+    contain: layout style;
+  }
+}
+
+@media (max-width: 639px) {
+  [data-slot="memes-popover-panel"] input {
+    font-size: 16px;
+  }
+
+  [data-slot="community-shell-root"] [data-mobile-layer="true"] {
+    top: var(--app-shell-top) !important;
+    right: var(--app-safe-area-right) !important;
+    bottom: var(--app-safe-area-bottom) !important;
+    left: var(--app-safe-area-left) !important;
+    width: auto !important;
+    transform: translateZ(0);
+  }
+}
+
+@media (min-width: 640px) {
+  html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] {
+    --community-native-full-safe-height: calc(var(--app-native-window-height) - var(--app-shell-top) - var(--app-native-window-safe-bottom));
+  }
+
+  html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] > [data-community-rail] {
+    height: var(--community-native-full-safe-height);
+  }
+
+  html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] [data-slot="resizable-panel"][data-testid="sidebar"] > div {
+    height: calc(100% + var(--community-native-full-safe-height) - var(--app-safe-height));
+    max-height: none !important;
+  }
+
+  html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] [data-slot="community-user-bar-overlay"] {
+    bottom: calc(var(--app-safe-height) - var(--community-native-full-safe-height));
+  }
+}
+
+html[data-community-shell-active] body {
+  background-color: var(--app-edge-fade-color, var(--app-frame));
+}
+
+html[data-community-startup-active] body {
+  background-color: var(--app-edge-fade-color, var(--app-startup-background));
+}
+
+.community-shell-extended {
+  overflow: visible;
+  z-index: 1;
+}
+
+.community-shell-extended > [data-slot="community-frame-paint"] {
+  inset: 0;
+}
+
+.community-app-surface-extended {
+  margin-right: calc(0px - var(--app-safe-area-right));
+  margin-bottom: calc(0px - var(--app-safe-area-bottom));
+  padding-right: var(--app-safe-area-right);
+  padding-bottom: var(--app-safe-area-bottom);
+}
+
+.community-pane-background {
+  position: absolute;
+  inset: 0;
+  bottom: calc(0px - var(--app-safe-area-bottom));
+  z-index: -1;
+  background: inherit;
+  pointer-events: none;
+}
+
+.community-main-background {
+  right: calc(0px - var(--app-safe-area-right));
+}
+
+@media (max-width: 639px) {
+  .community-sidebar-background {
+    right: calc(0px - var(--app-safe-area-right));
+  }
+
+  .community-main-background {
+    display: none;
+  }
+
+  .community-mobile-page-viewport {
+    top: calc(0px - var(--app-safe-area-top));
+    right: calc(0px - var(--app-safe-area-right));
+    bottom: calc(0px - var(--app-safe-area-bottom));
+    left: calc(0px - var(--app-safe-area-left));
+  }
+
+  .community-mobile-page-content {
+    transform: translateZ(0);
+  }
+}
+
+/* Unified /c shell & split-panel contract. */
+:where([data-alook="app-shell"]) {
+  background-color: var(--app-frame);
+}
+
+:where([data-alook="app-surface"]) {
+  border-top-left-radius: var(--shell-radius, 0.75rem);
+  transition: border-top-left-radius 200ms ease-out;
+  border-width: 0;
+  border-color: transparent;
+  box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
+}
+
+:where([data-alook="app-surface"]) :where([data-slot="resizable-handle"][aria-orientation="vertical"])::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: var(--shell-edge-width, 1px);
+  translate: -50% 0;
+  background: var(--shell-edge-color, var(--border));
+  pointer-events: none;
+}
+
+:where([data-slot="dialog-content"][data-alook="settings-dialog"]),
+:where([data-slot="dialog-content"][data-alook="stage-dialog"]) {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+:where([data-slot="dialog-content"][data-alook="settings-dialog"]),
+:where([data-alook="settings-shell"]) {
+  background-color: var(--settings-frame, var(--sidebar));
+}
+
+:where([data-alook="settings-content"]) {
+  background-color: var(--background);
+  border-top-left-radius: 0;
+  box-shadow: 0 calc(var(--shell-edge-width, 1px) * -1) 0 var(--shell-edge-color, var(--border));
+}
+
+@media (min-width: 40rem) {
+  :where([data-alook="settings-content"]) {
+    border-top-left-radius: var(--shell-radius, 0.75rem);
+    box-shadow: none;
+  }
+}
+
+:where([data-alook="settings-shell"][data-orientation="vertical"]) :where([data-alook="settings-nav"]) :where([data-slot="tabs-list"]) {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+:where([data-alook="settings-shell"][data-orientation="horizontal"]) :where([data-alook="settings-nav"]) :where([data-slot="tabs-list"]) {
+  width: 100%;
+}
+
+:where([data-alook="settings-shell"][data-orientation="horizontal"]) :where([data-alook="settings-nav"]) :where([data-slot="tabs-trigger"]) {
+  flex: 1 1 0%;
+  width: auto;
+  min-width: 0;
+}
+
+@layer base {
+  :where([data-alook="app-shell"]),
+  :where([data-community-shell]),
+  :where(html[data-community-shell-active]) :where(
+    [data-slot="dialog-content"],
+    [data-slot="alert-dialog-content"],
+    [data-slot="sheet-content"],
+    [data-slot="popover-content"],
+    [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"],
+    [data-slot="context-menu-sub-content"],
+    [data-slot="select-content"],
+    [data-slot="tooltip-content"],
+    [data-slot="message-notification-content"],
+    [data-alook="onboarding-surface"]
+  ) {
+    user-select: none;
+  }
+
+  :where([data-alook="app-shell"], [data-community-shell]) :where(input, textarea, [contenteditable]:not([contenteditable="false"])),
+  :where(html[data-community-shell-active]) :where(
+    [data-slot="dialog-content"],
+    [data-slot="alert-dialog-content"],
+    [data-slot="sheet-content"],
+    [data-slot="popover-content"],
+    [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"],
+    [data-slot="context-menu-sub-content"],
+    [data-slot="select-content"],
+    [data-slot="tooltip-content"],
+    [data-slot="message-notification-content"],
+    [data-alook="onboarding-surface"]
+  ) :where(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+}
+
+/* ── Community Workbench & UserBar Motion ── */
+@keyframes alook-work-tray-unfold {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scaleY(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+}
+
+@keyframes alook-work-card-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes alook-work-row-reveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes alook-work-turn-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes alook-work-block-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes alook-work-avatar-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes alook-work-avatar-halo-breathe {
+  0%, 100% {
+    opacity: 0.28;
+    transform: scale(0.99);
+  }
+  50% {
+    opacity: 0.82;
+    transform: scale(1.02);
+  }
+}
+
+@keyframes alook-work-avatar-icon-breathe {
+  0%, 100% {
+    opacity: 0.78;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes alook-work-thinking-breathe {
+  0%, 100% {
+    opacity: 0.96;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+@keyframes alook-work-shimmer-sweep {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+@keyframes alook-userbar-morph-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.8, 0.68);
+  }
+}
+
+@keyframes alook-inbox-dock-out {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(0, 12px, 0) scale(0.92);
+  }
+}
+
+.alook-work-tray-unfold {
+  transform-origin: bottom center;
+  animation: alook-work-tray-unfold var(--motion-regular, 180ms) var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
+}
+
+.alook-work-card-enter {
+  animation: alook-work-card-enter 200ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
+}
+
+.alook-work-row-reveal {
+  animation: alook-work-row-reveal 160ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
+}
+
+.alook-work-turn-enter {
+  animation: alook-work-turn-enter 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)) 70ms backwards;
+}
+
+.alook-work-turn-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    grid-template-rows 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)),
+    opacity 180ms ease-out,
+    transform 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1));
+}
+
+.alook-work-turn-shell[data-exiting="true"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+  pointer-events: none;
+}
+
+.alook-work-block-enter {
+  animation: alook-work-block-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.alook-work-expand-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.alook-work-expand-grid[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.alook-work-expand-grid > .alook-work-expand-inner {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.alook-work-avatar-loading {
+  --work-avatar-ring-head: var(--status-online);
+  --work-avatar-ring-tail: color-mix(in oklab, var(--status-online) 28%, transparent);
+  --work-avatar-halo-shadow:
+    0 0 0 1px color-mix(in oklab, var(--status-online) 34%, transparent),
+    0 0 10px color-mix(in oklab, var(--status-online) 22%, transparent);
+}
+
+.alook-work-avatar-ring {
+  overflow: hidden;
+  border-radius: inherit;
+  padding: 1.75px;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.alook-work-avatar-ring::before {
+  content: "";
+  position: absolute;
+  inset: -50%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 205deg,
+    var(--work-avatar-ring-tail) 270deg,
+    var(--work-avatar-ring-head) 344deg,
+    transparent 360deg
+  );
+  animation: alook-work-avatar-orbit 1.4s linear infinite;
+  will-change: transform;
+}
+
+.alook-work-avatar-halo {
+  border-radius: 13px;
+  box-shadow: var(--work-avatar-halo-shadow);
+  animation: alook-work-avatar-halo-breathe 1.8s var(--ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)) infinite;
+  will-change: transform, opacity;
+}
+
+.alook-work-avatar-icon {
+  animation: alook-work-avatar-icon-breathe 1.8s var(--ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)) infinite;
+  will-change: transform, opacity;
+}
+
+.alook-work-thinking-text {
+  animation: alook-work-thinking-breathe 1.8s var(--ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)) infinite;
+}
+
+.alook-work-shimmer {
+  color: var(--muted-foreground);
+  background-image: linear-gradient(
+    100deg,
+    var(--work-shimmer-base, color-mix(in oklab, var(--muted-foreground) 72%, transparent)) 0%,
+    var(--work-shimmer-base, color-mix(in oklab, var(--muted-foreground) 72%, transparent)) 38%,
+    var(--work-shimmer-peak, var(--foreground)) 50%,
+    var(--work-shimmer-base, color-mix(in oklab, var(--muted-foreground) 72%, transparent)) 62%,
+    var(--work-shimmer-base, color-mix(in oklab, var(--muted-foreground) 72%, transparent)) 100%
+  );
+  background-size: 240% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: alook-work-shimmer-sweep 1.8s linear infinite;
+}
+
+[data-slot="work-reasoning"] [data-community-message-body],
+[data-slot="work-intermediate-note"] [data-community-message-body] {
+  font-size: 0.75rem;
+  line-height: 1.6;
+  color: var(--muted-foreground);
+}
+
+[data-slot="work-reasoning"] .message-markdown-blocks,
+[data-slot="work-intermediate-note"] .message-markdown-blocks {
+  gap: 0.375rem;
+}
+
+[data-slot="work-reasoning"] [data-community-message-body] strong {
+  color: color-mix(in oklab, var(--foreground) 84%, transparent);
+  font-weight: 600;
+}
+
+[data-work-prose] [data-community-message-body] .message-markdown-blocks :is(p, blockquote, h1, h2, h3, h4, h5, h6):not([data-streamdown="mermaid-block"] *) {
+  max-width: 72ch;
+}
+
+[data-alook-userbar-popover][data-open] {
+  animation: none;
+}
+
+[data-alook-userbar-popover][data-closed]:not([data-inbox="true"]) {
+  animation: alook-userbar-morph-out 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+[data-alook-userbar-popover][data-inbox="true"][data-closed] {
+  animation: alook-reduced-fade-out 180ms ease-out both;
+}
+
+[data-alook-userbar-popover][data-inbox="true"][data-closed] > [data-alook-userbar-card] {
+  animation: alook-inbox-dock-out 180ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+[data-alook-popup-motion][data-alook-memes-popover] {
+  transform-origin: var(--transform-origin, bottom right);
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-alook-popup-motion][data-slot="popover-content"][data-alook-memes-popover]:is([data-open], [data-closed]) {
+  animation: none;
+}
+[data-alook-popup-motion][data-alook-memes-popover][data-starting-style] {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0) scale(0.92);
+}
+[data-alook-popup-motion][data-alook-memes-popover][data-ending-style] {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0) scale(0.94);
+  pointer-events: none;
+  transition: opacity 140ms cubic-bezier(0.4, 0, 1, 1), transform 150ms cubic-bezier(0.4, 0, 1, 1);
+}
+@media (max-width: 639px) {
+  [data-alook-popup-motion][data-alook-memes-popover] { transform-origin: var(--transform-origin, bottom center); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-alook-popup-motion][data-alook-memes-popover],
+  [data-alook-popup-motion][data-alook-memes-popover][data-ending-style] { transition: opacity 150ms ease-out; }
+  [data-alook-popup-motion][data-slot="popover-content"][data-alook-memes-popover]:is([data-open], [data-closed]) { animation: none; }
+  [data-alook-popup-motion][data-alook-memes-popover]:is([data-starting-style], [data-ending-style]) { transform: none; }
+
+  [data-alook-userbar-popover][data-closed]:not([data-inbox="true"]),
+  [data-alook-userbar-popover][data-inbox="true"][data-closed] {
+    animation: alook-reduced-fade-out 150ms ease-out both;
+  }
+
+  [data-alook-userbar-popover][data-inbox="true"][data-closed] > [data-alook-userbar-card] {
+    animation: none;
+  }
+
+  .alook-work-tray-unfold,
+  .alook-work-card-enter,
+  .alook-work-turn-enter,
+  .alook-work-block-enter {
+    animation: alook-reduced-fade-in 150ms ease-out backwards;
+  }
+
+  .alook-work-expand-grid,
+  .alook-work-turn-shell {
+    transition: opacity 120ms ease-out;
+  }
+
+  .alook-work-turn-shell[data-exiting="true"] {
+    transform: none;
+  }
+
+  .alook-work-row-reveal {
+    animation: alook-reduced-fade-in 150ms ease-out backwards;
+    animation-delay: 0ms !important;
+  }
+
+  .alook-work-avatar-ring::before,
+  .alook-work-avatar-halo,
+  .alook-work-avatar-icon,
+  .alook-work-thinking-text,
+  .alook-work-shimmer {
+    animation: none;
+  }
+
+  .alook-work-shimmer {
+    background-image: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    -webkit-text-fill-color: currentColor;
+  }
+
+  .alook-work-avatar-ring::before {
+    background: var(--work-avatar-ring-tail);
+  }
+
+  .alook-work-avatar-halo {
+    opacity: 0.55;
+    transform: none;
+  }
+
+  [data-alook="app-surface"] {
+    transition: none !important;
+  }
+}
+
+html[data-preview-root] .chat-composer .tiptap,
+html[data-preview-root] .chat-composer .tiptap p,
+html[data-preview-root] .chat-composer .tiptap li,
+html[data-preview-root] .chat-placeholder-overlay {
+  line-height: 1.5rem;
+}

@@ -48,8 +48,9 @@ import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-sele
 import { buildTextSelectionQuote, type BlockQuotePayload, type QuotableMessageSnapshot } from "@/lib/community/messages/message-selection-quote"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { formatWorkTurnCopyText } from "@/lib/community/work/work-turn-presentation"
+import { orderMembersByRecentSpeakers } from "@/lib/community/messages/mention-extension"
 import { materializeMessageStream, type CanonicalMessage } from "@/lib/community/messages/message-stream"
-import type { Msg, ReplyTarget } from "@/lib/community/models/message"
+import { isApprovalCardMessage, isWorkAgentApprovalCardMessage, type Msg, type ReplyTarget } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import { useMessageOverlayIds } from "@/stores/community/message-stream"
 import { useWorkEscapeStop } from "@/hooks/community/use-work-escape-stop"
@@ -295,6 +296,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
       const msg = dmFeed.messages[i]!
       if (
         msg.workTurn
+        || isApprovalCardMessage(msg)
         || msg.deletedAt
         || msg.type === "system"
         || (msg.authorId !== undefined && msg.authorId !== currentUser.id)
@@ -383,8 +385,9 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const handleReply = useCallback((messageId: string) => {
     const msg = dmFeed.messages.find((m) => m.id === messageId)
     if (!msg) return
+    const isWorkAgentCard = isWorkAgentApprovalCardMessage(msg)
     const text = (msg.content ?? "").trim() || (msg.workTurn ? formatWorkTurnFallbackText(msg.workTurn) : "")
-    const authorId = msg.workTurn ? undefined : (msg.authorId ?? currentUser.id)
+    const authorId = msg.workTurn || isWorkAgentCard ? undefined : (msg.authorId ?? currentUser.id)
     setReplyState({
       channelId,
       target: {
@@ -392,12 +395,14 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
         ...(authorId ? { authorId } : {}),
         authorName: msg.workTurn
           ? compactRuntimeLabel(msg.workTurn.runtime)
-          : (msg.authorName || resolveUserName(authorId ?? currentUser.id)),
+          : isWorkAgentCard
+            ? (thread ? compactRuntimeLabel(thread.runtime) : "Work Agent")
+            : (msg.authorName || resolveUserName(authorId ?? currentUser.id)),
         text,
       },
     })
     composerRef.current?.focusEditor()
-  }, [channelId, currentUser.id, dmFeed.messages, resolveUserName])
+  }, [channelId, currentUser.id, dmFeed.messages, resolveUserName, thread])
   const handleCopy = useCallback((messageId: string, selectedText?: string) => {
     const msg = dmFeed.messages.find((m) => m.id === messageId)
     const content = msg
@@ -602,6 +607,11 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     return base.filter((msg) => !isHidden(msg))
   }, [dmFeed.messages, optimisticPreEntryMessages, optimisticallyClearedMessageIds])
 
+  const orderedComposerBotMembers = useMemo(
+    () => orderMembersByRecentSpeakers(ownerBotMembers, visibleMessages),
+    [ownerBotMembers, visibleMessages],
+  )
+
   const activeTurnPersisted = Boolean(thread?.activeTurnId && persistedTurnIds.has(thread.activeTurnId))
   const liveTurnPersisted = Boolean(liveTurnId && persistedTurnIds.has(liveTurnId))
   const showLiveTurn = Boolean(thread && ((isActiveThread && !activeTurnPersisted) || (liveTurnId && !liveTurnPersisted)))
@@ -747,6 +757,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
           onOpenProfile: uiHandlers.openProfile,
           resolveUserName,
           viewerUserId: currentUser.id,
+          workAgentRuntime: thread.runtime,
           active: routeCommitted,
           positioningActive: true,
           alignTop: visibleMessages.length > 0 || showLiveTurn || visiblePendingTerminals.length > 0,
@@ -871,7 +882,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
             <WorkThreadComposer
               composerRef={composerRef}
               channelId={channelId}
-              members={ownerBotMembers}
+              members={orderedComposerBotMembers}
               isWaitingInput={isWaitingInput}
               activeTurnId={thread.activeTurnId}
               threadPendingInput={visibleThreadPendingInput}

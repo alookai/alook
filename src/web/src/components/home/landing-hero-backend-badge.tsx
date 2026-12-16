@@ -1,9 +1,8 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Badge } from "@/components/ui/badge"
-import { useLandingBackendTrackWidth } from "@/hooks/home/use-landing-backend-track-width"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { cn } from "@/lib/utils"
 import { LANDING_PROVIDERS } from "./landing-content"
@@ -16,8 +15,6 @@ export function LandingHeroBackendBadge() {
   const reducedMotion = useReducedMotion()
   const { targetRef, isPlaying } = useLandingMotionPlayback<HTMLSpanElement>()
   const [step, setStep] = useState(0)
-  const trackRef = useRef<HTMLSpanElement | null>(null)
-  const currentRef = useRef<HTMLSpanElement | null>(null)
   const provider = LANDING_PROVIDERS[reducedMotion ? 0 : step % LANDING_PROVIDERS.length]
   const previous = !reducedMotion && step > 0 ? LANDING_PROVIDERS[(step - 1) % LANDING_PROVIDERS.length] : null
 
@@ -40,8 +37,6 @@ export function LandingHeroBackendBadge() {
     }
   }, [isPlaying, reducedMotion])
 
-  useLandingBackendTrackWidth(trackRef, currentRef, provider.id, reducedMotion)
-
   return (
     <span className={styles.heroBackendSlot} ref={targetRef}>
       <Badge
@@ -51,7 +46,6 @@ export function LandingHeroBackendBadge() {
         data-provider={provider.id}
       >
         <span
-          ref={trackRef}
           className={styles.heroBackendTrack}
           data-testid="landing-hero-backend-track"
         >
@@ -60,7 +54,6 @@ export function LandingHeroBackendBadge() {
             return (
               <span
                 key={item.id}
-                ref={leaving ? undefined : currentRef}
                 data-backend-current={!leaving || undefined}
                 aria-hidden={leaving || undefined}
                 className={cn(styles.heroBackendName, previous && (leaving ? styles.heroBackendOutgoing : styles.heroBackendIncoming))}

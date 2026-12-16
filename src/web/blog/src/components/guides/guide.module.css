@@ -38,10 +38,6 @@
 .mockInput { border: 1px solid var(--input); padding: 8px; border-radius: var(--radius-md); color: var(--muted-foreground); }
 .mockFooter { display: flex; justify-content: flex-end; align-items: center; gap: 16px; margin-top: 16px; }
 .mockFooter .mockButton { margin: 0; }
-.terminal { max-width: 560px; width: 100%; margin: auto; font-family: var(--font-mono); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--background); }
-.terminalHeader { padding: 12px 16px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 12px; display: flex; align-items: center; gap: 8px; }
-.command { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 14px; line-height: 1.8; padding: 24px; }
-.prompt { color: var(--muted-foreground); user-select: none; }
 .online { display: inline-flex; align-items: center; gap: 6px; color: var(--foreground); font-size: 12px; }
 .online svg { color: var(--status-online); }
 .botRow { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
@@ -81,7 +77,6 @@
   .field { gap: 8px; font-size: 13px; }
   .fieldValue { min-width: 0; max-width: 65%; font-size: 12px; }
   .staticDemo { padding: 24px 16px; }
-  .command { padding: 16px; font-size: 14px; }
   .controls { gap: 0; }
   .controls button span { display: none; }
   .actions { gap: 16px; }
@@ -90,8 +85,6 @@
 .mockOutline { border: 1px solid var(--border); border-radius: var(--radius-md); text-align: center; padding: 8px 16px; margin-top: 16px; }
 
 .pointer { position: absolute; top: 0; left: 0; z-index: 2; pointer-events: none; filter: drop-shadow(0 2px 2px #0003); transform-origin: 0 0; }
-.keycapSlot { margin-left: auto; display: grid; }
-.keycap { grid-area: 1 / 1; justify-self: end; border: 1px solid var(--border); padding: 2px 6px; border-radius: 4px; opacity: 0; visibility: hidden; }
 .textCaret { display: inline-block; height: 1em; border-left: 2px solid var(--foreground); vertical-align: -0.15em; }
 @media (prefers-reduced-motion: reduce) {
   .demo .stage { height: auto !important; }

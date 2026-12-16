@@ -14,6 +14,8 @@ const GUARDED_UI_PRIMITIVES = [
 
 const GUARDED_THEME_STYLESHEETS = [
   "src/app/globals.css",
+  "src/app/community-globals.css",
+  "src/app/community-preview.css",
   "src/components/brand/technostalgia.css",
   "src/components/brand/technostalgia-community.css",
 ] as const

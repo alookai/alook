@@ -1,7 +1,7 @@
 "use client"
 
 import { memo, useRef, useState } from "react"
-import { SmilePlus, MessagesSquare, Pin, Reply, MoreHorizontal, X, Share, ChevronRight, Copy } from "@/components/icons/lucide"
+import { Bot, SmilePlus, MessagesSquare, Pin, Reply, MoreHorizontal, X, Share, ChevronRight, Copy } from "@/components/icons/lucide"
 import { MutedSystemEventRow } from "./muted-system-event"
 import { mutedSystemEventFromMessage } from "@/lib/community/private-events"
 import { Button } from "@/components/ui/button"
@@ -64,7 +64,7 @@ import { selectHtmlPreviews } from "@/lib/community/media/html-preview-markdown"
 import { formatMessageTime } from "@/lib/community/format-time"
 import { tid } from "@/lib/community/testids"
 import { avatarInitial } from "@/lib/community/media/avatar"
-import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
+import { isWorkAgentApprovalCardMessage, type FileAttachment, type ImagePreview, type RenderMsg } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { useCanonicalCommunityIdentity } from "@/lib/community-db/projections"
@@ -296,6 +296,7 @@ type MessageProps = {
   insetToolbar?: boolean
   showQuickCopy?: boolean
   workspaceCwd?: string | null
+  workAgentRuntime?: string | null
 }
 
 function useMessageRowView({
@@ -313,8 +314,15 @@ function useMessageRowView({
     onPreviewImage, onPreviewAttachment, onOpenPage, highlighted, resolveUserName, onImageLoad,
     selectMode, selected, onToggleSelect, onEnterSelect, onShareSingle,
     viewerUserId, onSubmitDecisionCard, allowDecisionCardSubmit, liveRespondedUserIds, hoverCapable = true,
-    disableSwipeReply = false, insetToolbar = false, showQuickCopy = false, workspaceCwd,
+    disableSwipeReply = false, insetToolbar = false, showQuickCopy = false, workspaceCwd, workAgentRuntime,
   } = props
+
+  const isWorkAgentApprovalCard = isWorkAgentApprovalCardMessage(m)
+  const isWorkAgentRow = Boolean(m.workTurn || isWorkAgentApprovalCard)
+  const resolvedWorkAgentRuntime = m.workTurn?.runtime ?? (isWorkAgentApprovalCard ? (workAgentRuntime ?? null) : null)
+  const workAgentDisplayName = resolvedWorkAgentRuntime
+    ? compactRuntimeLabel(resolvedWorkAgentRuntime)
+    : "Work Agent"
 
   const authorProfile = useCanonicalCommunityIdentity(m.authorId)
   const replyAuthorProfile = useCanonicalCommunityIdentity(m.replyTo?.authorId)
@@ -513,12 +521,16 @@ function useMessageRowView({
           avatar: <>
             {hideAvatar ? null : m.grouped ? (
               <div className={avatarSize === 32 ? "w-8 shrink-0" : "w-10 shrink-0"} style={avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined} />
-            ) : m.workTurn ? (
+            ) : isWorkAgentRow ? (
               <div
                 data-slot="work-turn-avatar"
                 className={`grid shrink-0 place-items-center self-start bg-secondary text-foreground transition-transform active:translate-y-0.5 ${avatarSize <= 32 ? "size-8 rounded-lg" : "size-10 rounded-xl"}`}
               >
-                <ProviderLogo provider={m.workTurn.runtime} className={avatarSize <= 32 ? "size-4" : "size-5"} />
+                {resolvedWorkAgentRuntime ? (
+                  <ProviderLogo provider={resolvedWorkAgentRuntime} className={avatarSize <= 32 ? "size-4" : "size-5"} />
+                ) : (
+                  <Bot className={avatarSize <= 32 ? "size-4" : "size-5"} />
+                )}
               </div>
             ) : readOnly ? (
               <div className="shrink-0 self-start"><Avatar label={authorAvatar} seed={m.authorId ?? m.avatarSeed} size={avatarSize} /></div>
@@ -552,13 +564,13 @@ function useMessageRowView({
               const workTurnMeta = m.workTurn ? formatWorkTurnMetadata(m.workTurn.model, m.workTurn.effort) : null
               return (
                 <div
-                  data-slot={m.workTurn ? "work-turn-header" : undefined}
-                  className={`relative flex min-w-0 ${m.workTurn ? "h-6 items-center" : "items-baseline"} gap-2${selectable ? " pr-6" : ""}`}
+                  data-slot={isWorkAgentRow ? "work-turn-header" : undefined}
+                  className={`relative flex min-w-0 ${isWorkAgentRow ? "h-6 items-center" : "items-baseline"} gap-2${selectable ? " pr-6" : ""}`}
                 >
                   <MessageAuthorLine
-                    authorName={m.workTurn ? compactRuntimeLabel(m.workTurn.runtime) : authorName}
+                    authorName={isWorkAgentRow ? workAgentDisplayName : authorName}
                     hideAuthor={hideAuthorName}
-                    onAuthorClick={readOnly || m.workTurn ? undefined : (e) => onOpenProfile?.(authorName, e, undefined, m.authorId)}
+                    onAuthorClick={readOnly || isWorkAgentRow ? undefined : (e) => onOpenProfile?.(authorName, e, undefined, m.authorId)}
                     color={m.color ?? "var(--foreground)"}
                     variant={avatarSize < 40 ? "compact" : "message"}
                     metadata={workTurnMeta?.label}

@@ -141,4 +141,63 @@ describe("Alook Docs Markdown engine", () => {
       ],
     })
   })
+
+  it("escapes backslashes before pipes in serialized markdown table cells", () => {
+    const doc = {
+      type: "doc",
+      content: [
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Pattern" }] }] },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text: "a\\|b" }] }] },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+    expect(docJsonToMarkdown(doc)).toContain("| a\\\\\\|b |")
+  })
+
+  it("round-trips inline code backslashes and pipes in markdown table cells without doubling", () => {
+    const doc = {
+      type: "doc",
+      content: [
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Path" }] }] },
+                { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Expr" }] }] },
+                { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Plain" }] }] },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text: "C:\\foo\\bar", marks: [{ type: "code" }] }] }] },
+                { type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text: "a|b", marks: [{ type: "code" }] }] }] },
+                { type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text: "C:\\plain|x" }] }] },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+    const md1 = docJsonToMarkdown(doc)
+    expect(md1).toContain("| `C:\\foo\\bar` | `a\\|b` | C:\\\\plain\\|x |")
+    const reparsed = markdownToDocJson(md1)
+    expect(docJsonToMarkdown(reparsed)).toBe(md1)
+  })
 })

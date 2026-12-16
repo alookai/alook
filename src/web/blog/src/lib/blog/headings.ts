@@ -8,15 +8,25 @@ export type BlogHeading = {
 
 const NON_SLUG_CHARS = /[^\p{L}\p{N}\p{M} _-]/gu;
 
+export function stripHtmlTags(text: string): string {
+  let out = text;
+  let prev: string;
+  do {
+    prev = out;
+    out = out.replace(/<[^<>]+>/g, "");
+  } while (out !== prev);
+  return out;
+}
+
 function stripInlineMarkdown(raw: string): string {
-  return raw
+  const withoutMarkdown = raw
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/(\*\*|__)(.*?)\1/g, "$2")
     .replace(/(\*|_)(.*?)\1/g, "$2")
-    .replace(/~~(.*?)~~/g, "$1")
-    .replace(/<[^>]+>/g, "")
+    .replace(/~~(.*?)~~/g, "$1");
+  return stripHtmlTags(withoutMarkdown)
     .replace(/\\([\\`*_{}[\]()#+\-.!])/g, "$1")
     .trim();
 }

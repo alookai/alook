@@ -15,6 +15,7 @@ export function isCommunityMediaReadRequest(request: Request): boolean {
   if (!path.startsWith("/api/community/")) return false
   return (
     /\/(?:users|servers|bots)\/[^/]+\/(?:avatar|icon)$/.test(path)
+    || /^\/api\/community\/invites\/[^/]+\/(?:icon|avatars\/[^/]+)$/.test(path)
     || /^\/api\/community\/share-image\/avatar\//.test(path)
     || /^\/api\/community\/pages\/[^/]+\/cover$/.test(path)
     || /^\/api\/community\/memes\/builtin\/[^/]+$/.test(path)

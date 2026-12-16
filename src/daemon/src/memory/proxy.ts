@@ -7,6 +7,12 @@ export interface LocalCommitResult {
   resetSession?: () => Promise<void>;
 }
 
+function sanitizeCommitError(error: unknown): string {
+  if (error instanceof SyntaxError) return "commit: invalid JSON";
+  if (error instanceof Error && error.message.startsWith("commit: ")) return error.message;
+  return "commit: failed";
+}
+
 export async function handleLocalMemoryCommit(
   req: IncomingMessage,
   res: ServerResponse,
@@ -41,6 +47,6 @@ export async function handleLocalMemoryCommit(
     }
     json(200, { committed: true, no: result.no, reset: result.reset });
   } catch (error) {
-    if (!res.destroyed) json(400, { error: error instanceof Error ? error.message : String(error) });
+    if (!res.destroyed) json(400, { error: sanitizeCommitError(error) });
   }
 }

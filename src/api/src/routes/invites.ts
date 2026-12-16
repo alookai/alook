@@ -1,20 +1,118 @@
-import { canonicalCommunityUserImage, isUniqueConstraintError, ROLES, WS_EVENTS, type CommunityMemberJoin } from "@alook/shared"
-import { queries } from "@alook/shared/db"
-import { Hono } from "hono"
+import {
+  ALLOWED_ICON_MIME_TYPES,
+  canonicalCommunityUserImage,
+  communityBotAvatarUrl,
+  communityUserAvatarUrl,
+  isUniqueConstraintError,
+  ROLES,
+  WS_EVENTS,
+  type CommunityMemberJoin,
+} from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
+import { Hono, type Context } from "hono"
 import {
   optionalHumanAuth,
   requireCommunityActor,
   requireHumanAuth,
 } from "../middleware/auth"
+import { resolveAvatarMediaKey } from "../services/avatar-media"
 import { getDb, getPrimaryDb } from "../services/db"
 import { broadcastToUserSafe, fanOutToServerMembers } from "../services/fanout"
-import { serverIconUrl } from "../services/list-channels"
+import { isOwnedServerIconKey } from "../services/media-cleanup"
 import { avatarInitial } from "../services/misc-domain"
 import { requireServerCapability } from "../services/permissions"
+import { getConditionalMediaResponse } from "../services/r2-conditional-media"
+import { checkRateLimit } from "../services/rate-limit"
+import { resolveClientIp } from "../services/request-security"
 import type { AppEnv } from "../types"
 import { makeFanoutDeps } from "./route-helpers"
 
 const MEMBER_PREVIEW_LIMIT = 5
+const INVITE_MEDIA_CACHE_CONTROL = "private, no-cache"
+const INVITE_MEDIA_CSP = "sandbox; default-src 'none'"
+const ALLOWED_INVITE_MEDIA_MIME_TYPES = new Set<string>(ALLOWED_ICON_MIME_TYPES)
+
+type ActiveInvite = NonNullable<Awaited<ReturnType<typeof queries.communityInvite.getInviteByToken>>>
+
+async function loadActiveInvite(
+  db: ReturnType<typeof getDb>,
+  token: string,
+): Promise<{ ok: true; invite: ActiveInvite } | { ok: false; status: 404 | 410; error: string }> {
+  const invite = await withD1Retry(
+    () => queries.communityInvite.getInviteByToken(db, token),
+    { route: "community/invites:get" },
+  )
+  if (!invite) return { ok: false, status: 404, error: "invite not found or expired" }
+  const now = new Date().toISOString()
+  if (invite.expiresAt && invite.expiresAt <= now) {
+    return { ok: false, status: 410, error: "invite expired" }
+  }
+  if (invite.maxUses !== null && (invite.uses ?? 0) >= invite.maxUses) {
+    return { ok: false, status: 410, error: "invite has reached max uses" }
+  }
+  return { ok: true, invite }
+}
+
+async function serveInviteMedia(
+  c: Context<AppEnv>,
+  token: string,
+  resolveKey: (db: ReturnType<typeof getDb>, invite: ActiveInvite) => Promise<string | null>,
+): Promise<Response> {
+  const rate = await checkRateLimit(
+    c.env,
+    "community:pageOpen",
+    `invite:${resolveClientIp(c.req.raw)}`,
+  )
+  if (!rate.allowed) {
+    return c.json({ error: "Too many requests" }, 429, { "Retry-After": String(rate.retryAfterSec) })
+  }
+
+  const db = getDb(c.env.DB)
+  const loaded = await loadActiveInvite(db, token)
+  if (!loaded.ok) return c.json({ error: loaded.error }, loaded.status)
+
+  const key = await resolveKey(db, loaded.invite)
+  if (!key) return c.json({ error: "not found" }, 404)
+
+  const response = await getConditionalMediaResponse(c.env.COMMUNITY_MEDIA, key, c.req.raw, {
+    cacheControl: INVITE_MEDIA_CACHE_CONTROL,
+    defaultContentType: "",
+    includeContentTypeOn304: true,
+  })
+  if (!response) return c.json({ error: "not found" }, 404)
+
+  const contentType =
+    response.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+  if (!ALLOWED_INVITE_MEDIA_MIME_TYPES.has(contentType)) {
+    await response.body?.cancel().catch(() => undefined)
+    return c.json({ error: "not found" }, 404)
+  }
+
+  response.headers.set("Content-Type", contentType)
+  response.headers.set("X-Content-Type-Options", "nosniff")
+  response.headers.set("Content-Security-Policy", INVITE_MEDIA_CSP)
+  return response
+}
+
+function inviteServerIconUrl(token: string, icon: string | null): string | null {
+  if (!icon) return null
+  return `/api/community/invites/${encodeURIComponent(token)}/icon?v=${encodeURIComponent(icon)}`
+}
+
+function inviteAvatarUrl(
+  token: string,
+  userId: string,
+  image: string | null,
+  avatarVersion: number,
+  fallbackName: string,
+): string {
+  if (!image) return avatarInitial(fallbackName)
+  if (image === communityUserAvatarUrl(userId) || image === communityBotAvatarUrl(userId)) {
+    const base = `/api/community/invites/${encodeURIComponent(token)}/avatars/${encodeURIComponent(userId)}`
+    return avatarVersion > 0 ? `${base}?v=${avatarVersion}` : base
+  }
+  return image
+}
 
 export const invitesRoutes = new Hono<AppEnv>()
   .get("/:token/info", optionalHumanAuth(), async (c) => {
@@ -22,16 +120,9 @@ export const invitesRoutes = new Hono<AppEnv>()
     if (!token) return c.json({ error: "missing token" }, 400)
 
     const db = getDb(c.env.DB)
-    const invite = await queries.communityInvite.getInviteByToken(db, token)
-    if (!invite) return c.json({ error: "invite not found or expired" }, 404)
-
-    const now = new Date().toISOString()
-    if (invite.expiresAt && invite.expiresAt <= now) {
-      return c.json({ error: "invite expired" }, 410)
-    }
-    if (invite.maxUses !== null && (invite.uses ?? 0) >= invite.maxUses) {
-      return c.json({ error: "invite has reached max uses" }, 410)
-    }
+    const loaded = await loadActiveInvite(db, token)
+    if (!loaded.ok) return c.json({ error: loaded.error }, loaded.status)
+    const { invite } = loaded
 
     const [server, memberCount, inviterRows, members] = await Promise.all([
       queries.communityServer.getServer(db, invite.serverId),
@@ -46,9 +137,7 @@ export const invitesRoutes = new Hono<AppEnv>()
     const inviter = inviterRows[0] ?? null
     const memberPreview = members.slice(0, MEMBER_PREVIEW_LIMIT).map((m) => ({
       id: m.userId,
-      avatar:
-        canonicalCommunityUserImage(m.userId, m.userImage, m.userAvatarVersion)
-        ?? avatarInitial(m.userName),
+      avatar: inviteAvatarUrl(token, m.userId, m.userImage, m.userAvatarVersion, m.userName),
       avatarVersion: m.userAvatarVersion,
     }))
 
@@ -56,7 +145,7 @@ export const invitesRoutes = new Hono<AppEnv>()
       {
         serverId: invite.serverId,
         serverName: server.name,
-        serverIcon: serverIconUrl(server),
+        serverIcon: inviteServerIconUrl(token, server.icon),
         serverDescription: server.description ?? "",
         serverTheme: server.theme ?? null,
         memberCount,
@@ -65,15 +154,56 @@ export const invitesRoutes = new Hono<AppEnv>()
           ? {
               id: inviter.id,
               name: inviter.name,
-              avatar:
-                canonicalCommunityUserImage(inviter.id, inviter.image, inviter.avatarVersion)
-                ?? avatarInitial(inviter.name),
+              avatar: inviteAvatarUrl(
+                token,
+                inviter.id,
+                inviter.image,
+                inviter.avatarVersion,
+                inviter.name,
+              ),
               avatarVersion: inviter.avatarVersion,
             }
           : null,
       },
       200,
     )
+  })
+  .get("/:token/icon", (c) =>
+    serveInviteMedia(c, c.req.param("token"), async (db, invite) => {
+      const server = await withD1Retry(
+        () => queries.communityServer.getServer(db, invite.serverId),
+        { route: "community/invites/icon:get" },
+      )
+      return server?.icon && isOwnedServerIconKey(server.icon, server.id) ? server.icon : null
+    }),
+  )
+  .get("/:token/avatars/:userId", (c) => {
+    const userId = c.req.param("userId")
+    return serveInviteMedia(c, c.req.param("token"), async (db, invite) => {
+      let isBot = false
+      if (invite.createdBy !== userId) {
+        const members = await withD1Retry(
+          () => queries.communityMember.listMembers(db, invite.serverId, { limit: MEMBER_PREVIEW_LIMIT }),
+          { route: "community/invites/avatar:members" },
+        )
+        const member = members.slice(0, MEMBER_PREVIEW_LIMIT).find((m) => m.userId === userId)
+        if (!member) return null
+        isBot = Boolean(member.userIsBot) || member.userImage === communityBotAvatarUrl(userId)
+      }
+
+      const state = isBot
+        ? await withD1Retry(() => queries.communityBot.getLiveBotAvatar(db, userId), {
+            route: "community/invites/avatar:bot",
+          })
+        : await withD1Retry(() => queries.user.getLiveHumanAvatarState(db, userId), {
+            route: "community/invites/avatar:human",
+          })
+      const expectedImage = isBot ? communityBotAvatarUrl(userId) : communityUserAvatarUrl(userId)
+      if (!state || state.image !== expectedImage) return null
+
+      const resolved = resolveAvatarMediaKey({ kind: isBot ? "bot" : "human", id: userId }, state)
+      return resolved.kind === "invalid" ? null : resolved.key
+    })
   })
   .post("/:token/join", requireCommunityActor(), async (c) => {
     const token = c.req.param("token")

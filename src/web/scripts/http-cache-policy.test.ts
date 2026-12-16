@@ -10,14 +10,22 @@ const root = path.resolve(import.meta.dirname, "..")
 
 function matchingHeaders(filename: string, pathname: string, headerName: string): string[] {
   let matches = false
-  const values: string[] = []
-  const prefix = `${headerName.toLowerCase()}:`
+  let values: string[] = []
+  const lowerHeader = headerName.toLowerCase()
+  const prefix = `${lowerHeader}:`
+  const detachPrefix = `! ${lowerHeader}`
   for (const line of readFileSync(path.join(root, filename), "utf8").split("\n")) {
     if (line.startsWith("/")) {
-      const pattern = line.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace("*", ".*")
+      const pattern = line.trim().replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/:[a-zA-Z0-9_]+/g, "[^/]+")
       matches = new RegExp(`^${pattern}$`).test(pathname)
-    } else if (matches && line.trim().toLowerCase().startsWith(prefix)) {
-      values.push(line.trim().slice(prefix.length).trim())
+    } else if (matches) {
+      const trimmed = line.trim()
+      const lowerTrimmed = trimmed.toLowerCase()
+      if (lowerTrimmed === detachPrefix) {
+        values = []
+      } else if (lowerTrimmed.startsWith(prefix)) {
+        values.push(trimmed.slice(prefix.length).trim())
+      }
     }
   }
   return values
@@ -79,6 +87,60 @@ describe("HTTP cache configuration", () => {
     expect(rules).not.toBeNull()
     expect(matchesWorkerFirst(rules!, pathname)).toBe(false)
     expect(matchingPolicies("blog/public/_headers", pathname)).toHaveLength(1)
+  })
+
+  it.each([
+    "/",
+    "/pricing",
+    "/download",
+    "/security",
+    "/changelog",
+    "/contact",
+    "/privacy",
+    "/terms",
+    "/multiplayer-ai",
+    "/chatgpt-group-chat",
+    "/claude-group-chat",
+    "/discord-alternative",
+    "/agents",
+    "/agents/claude-code",
+    "/compare",
+    "/compare/alook-vs-slack",
+    "/tools",
+    "/tools/agents-md-generator",
+  ])("declares public SWR document cache policy for %s", (pathname) => {
+    expect(matchingPolicies("public/_headers", pathname)).toEqual([
+      "public, max-age=60, s-maxage=3600, stale-while-revalidate=86400",
+    ])
+  })
+
+  it.each(["/index.md", "/pricing.md", "/agents/claude-code.md", "/compare/alook-vs-slack.md"])("keeps markdown alternates on a single 3600s cache policy for %s", (pathname) => {
+    expect(matchingPolicies("public/_headers", pathname)).toEqual(["public, max-age=3600"])
+    expect(matchingHeaders("public/_headers", pathname, "X-Content-Type-Options")).toEqual(["nosniff"])
+  })
+
+  it("applies baseline security headers on /* while keeping /tools/* embeddable and /c/invite-shell no-referrer without duplicates", () => {
+    for (const pathname of ["/", "/pricing", "/demo", "/analytics-events", "/analytics-events.html", "/c", "/c/me"]) {
+      expect(matchingHeaders("public/_headers", pathname, "Strict-Transport-Security")).toEqual(["max-age=31536000"])
+      expect(matchingHeaders("public/_headers", pathname, "X-Content-Type-Options")).toEqual(["nosniff"])
+      expect(matchingHeaders("public/_headers", pathname, "X-Frame-Options")).toEqual(["SAMEORIGIN"])
+      expect(matchingHeaders("public/_headers", pathname, "Content-Security-Policy")).toEqual(["frame-ancestors 'self'"])
+      expect(matchingHeaders("public/_headers", pathname, "Referrer-Policy")).toEqual(["strict-origin-when-cross-origin"])
+      expect(matchingHeaders("public/_headers", pathname, "Cross-Origin-Opener-Policy")).toEqual(["same-origin-allow-popups"])
+      expect(matchingHeaders("public/_headers", pathname, "Permissions-Policy")).toEqual(["camera=(), geolocation=(), payment=(), usb=()"])
+    }
+
+    for (const toolPath of ["/tools/agents-md-generator", "/tools/mcp-config-converter", "/tools/skill-md-generator"]) {
+      expect(matchingHeaders("public/_headers", toolPath, "X-Frame-Options")).toEqual([])
+      expect(matchingHeaders("public/_headers", toolPath, "Content-Security-Policy")).toEqual(["frame-ancestors *"])
+      expect(matchingHeaders("public/_headers", toolPath, "Strict-Transport-Security")).toEqual(["max-age=31536000"])
+      expect(matchingHeaders("public/_headers", toolPath, "X-Content-Type-Options")).toEqual(["nosniff"])
+    }
+
+    expect(matchingHeaders("public/_headers", "/c/invite-shell", "Referrer-Policy")).toEqual(["no-referrer"])
+    expect(matchingHeaders("public/_headers", "/c/invite-shell", "X-Frame-Options")).toEqual(["SAMEORIGIN"])
+    expect(matchingHeaders("public/_headers", "/sw.js", "X-Content-Type-Options")).toEqual(["nosniff"])
+    expect(matchingHeaders("public/_headers", "/community-shell/v1.html", "X-Content-Type-Options")).toEqual(["nosniff"])
   })
 
   it.each(["/c", "/c/me", "/c/me/bots", "/c/me/machines", "/c/invite-shell"])("declares a single private no-store document policy and noindex robots tag for %s", (pathname) => {

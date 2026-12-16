@@ -1,0 +1,11 @@
+.replay { container-type: inline-size; }
+.stage [data-demo-frame] { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; visibility: hidden; opacity: 0; }
+.stage [data-demo-frame]:first-child { visibility: visible; opacity: 1; }
+.pointer { filter: drop-shadow(0 2px 2px rgb(0 0 0 / 20%)); }
+.caret { display: inline-block; height: 1em; border-left: 2px solid var(--foreground); vertical-align: -0.15em; }
+[data-demo-status="static"] .pointer { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .stage { aspect-ratio: auto; height: auto; }
+  .stage [data-demo-frame] { position: relative; inset: auto; visibility: visible; opacity: 1; }
+  .controls { display: none; }
+}

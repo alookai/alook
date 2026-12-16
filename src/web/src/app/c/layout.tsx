@@ -1,9 +1,12 @@
+import "@/app/community-utilities.css"
 import "@/components/brand/technostalgia-community.css"
 import { Suspense } from "react"
-import type { Metadata } from "next"
+import type { Metadata, Viewport } from "next"
 import { CommunityLayoutClient } from "./community-layout-client"
 import { CommunityAccountPendingFrame } from "@/components/community/shell/community-account-pending-frame"
+import { communityViewport } from "@/lib/seo/site-metadata"
 
+export const viewport: Viewport = communityViewport
 export const metadata: Metadata = { robots: { index: false, follow: false } }
 
 export default function CommunityLayout() {

@@ -55,14 +55,24 @@ export const FORBIDDEN_PUBLIC_CSS_SUBSTRINGS: readonly string[] = [
   "data-tn-page-mode",
   "--shipmas-",
   "consent-avatar-peek",
+  ".tiptap",
+  ".ProseMirror",
+  "user-bar-running-bots-breathe",
+  "alook-work-",
+  "community-shell-prepaint",
+  "streamdown",
 ]
 
-// Calibrated to the optimized baseline with ~15–20% headroom so routine copy edits
+export const FORBIDDEN_PUBLIC_HTML_SUBSTRINGS: readonly string[] = [
+  "/fonts/ma-shan-zheng/",
+]
+
+// Calibrated to the optimized baseline with ~10–15% headroom so routine copy edits
 // never flake while any real JS/CSS/preload leak immediately breaks the production build:
-//   HTML: 223.5 KiB raw / 34.3 KiB gz
-//   JS  : 24 chunks, 1,190.5 KiB raw / 386.6 KiB gz (pre-fix: 2,693 KiB raw / 817 KiB gz)
-//   CSS : 5 files, 554.1 KiB raw / 88.2 KiB gz (pre-split: 658.1 KiB raw / 102.6 KiB gz)
-//   Image preloads: 4 (Hero typewriter-workspace.webp + 3 tiny hero avatars; pre-fix: 10)
+//   HTML: 225.3 KiB raw / 35.4 KiB gz
+//   JS  : 15 chunks, 1,221.6 KiB raw / 394.1 KiB gz (pre-fix: 2,693 KiB raw / 817 KiB gz)
+//   CSS : 5 files, 411.8 KiB raw / 70.8 KiB gz (pre-split: 589.6 KiB raw / 91.6 KiB gz)
+//   Image preloads: 3 tiny hero avatars (Hero LCP uses <picture> + fetchPriority="high" for single-image theme download)
 export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
   maxHtmlRawBytes: 270 * 1024,
   maxHtmlGzipBytes: 45 * 1024,
@@ -70,11 +80,12 @@ export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
   maxJsRawBytes: 1350 * 1024,
   maxJsGzipBytes: 440 * 1024,
   maxCssFileCount: 7,
-  maxCssRawBytes: 635 * 1024,
-  maxCssGzipBytes: 102 * 1024,
-  maxImagePreloadCount: 5,
-  requiredPreloadHrefs: ["/landing/typewriter-workspace.webp"],
+  maxCssRawBytes: 455 * 1024,
+  maxCssGzipBytes: 78 * 1024,
+  maxImagePreloadCount: 4,
+  requiredPreloadHrefs: [],
   forbiddenPreloadSubstrings: [
+    "/landing/typewriter-workspace.webp",
     "/usecases/",
     "/landing/values/",
     "/landing/posters/",
@@ -88,9 +99,9 @@ export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
 
 // Budgets for other critical public routes that must stay decoupled from the `/c`
 // community runtime, sync `zod`, community theme CSS, showcase CSS, and lazy-only vendors:
-//   /pricing (prerendered HTML): JS 25ch 1,134.9 KiB raw / 365.2 KiB gz | CSS 553.6 KiB raw / 87.7 KiB gz
-//   /sign-in (dynamic client-reference manifest): JS 17ch 541.6 KiB raw / 182.1 KiB gz | CSS 411.7 KiB raw / 60.5 KiB gz
-//   /security (prerendered HTML when present): JS ~996 KiB raw / ~319 KiB gz | CSS 541.6 KiB raw / 85.1 KiB gz
+//   /pricing (prerendered HTML): CSS 407.0 KiB raw / 69.1 KiB gz (pre-split: 585.4 KiB raw / 90.6 KiB gz)
+//   /sign-in (dynamic client-reference manifest): CSS 274.8 KiB raw / 44.2 KiB gz (pre-split: 453.1 KiB raw / 65.7 KiB gz)
+//   /security (prerendered HTML when present): CSS 394.8 KiB raw / 66.5 KiB gz (pre-split: 573.2 KiB raw / 88.0 KiB gz)
 export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
   kind: "html" | "client-manifest"
   relPaths: readonly string[]
@@ -104,8 +115,8 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     maxJsRawBytes: 1305 * 1024,
     maxJsGzipBytes: 420 * 1024,
     maxCssFileCount: 7,
-    maxCssRawBytes: 635 * 1024,
-    maxCssGzipBytes: 102 * 1024,
+    maxCssRawBytes: 450 * 1024,
+    maxCssGzipBytes: 77 * 1024,
     forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
     forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
   },
@@ -117,8 +128,8 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     maxJsRawBytes: 625 * 1024,
     maxJsGzipBytes: 210 * 1024,
     maxCssFileCount: 5,
-    maxCssRawBytes: 475 * 1024,
-    maxCssGzipBytes: 70 * 1024,
+    maxCssRawBytes: 310 * 1024,
+    maxCssGzipBytes: 50 * 1024,
     forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
     forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
   },
@@ -131,8 +142,8 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     maxJsRawBytes: 1350 * 1024,
     maxJsGzipBytes: 440 * 1024,
     maxCssFileCount: 7,
-    maxCssRawBytes: 625 * 1024,
-    maxCssGzipBytes: 98 * 1024,
+    maxCssRawBytes: 440 * 1024,
+    maxCssGzipBytes: 74 * 1024,
     forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
     forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
   },
@@ -162,6 +173,7 @@ export type PublicRouteBuildMetrics = {
   cssGzipBytes: number
   forbiddenJsHits: ForbiddenJsHit[]
   forbiddenCssHits: ForbiddenCssHit[]
+  forbiddenHtmlHits: string[]
 }
 
 export type LandingBuildMetrics = {
@@ -176,6 +188,8 @@ export type LandingBuildMetrics = {
   cssGzipBytes: number
   preloads: LandingPreloadTag[]
   hasSsrDemoIframe: boolean
+  hasSsrLcpPicture: boolean
+  forbiddenHtmlHits: string[]
   forbiddenJsHits: ForbiddenJsHit[]
   forbiddenCssHits: ForbiddenCssHit[]
   publicRoutes: PublicRouteBuildMetrics[]
@@ -302,6 +316,9 @@ export function measurePublicRouteOutput(
 
   const js = measureStaticAssets(nextDir, scriptUrls, entry.forbiddenInitialJsSubstrings)
   const css = measureStaticAssets(nextDir, styleUrls, entry.forbiddenInitialCssSubstrings ?? FORBIDDEN_PUBLIC_CSS_SUBSTRINGS)
+  const forbiddenHtmlHits = entry.kind === "html"
+    ? FORBIDDEN_PUBLIC_HTML_SUBSTRINGS.filter((marker) => text.includes(marker))
+    : []
 
   return {
     route: entry.route,
@@ -314,6 +331,7 @@ export function measurePublicRouteOutput(
     cssGzipBytes: css.gzipBytes,
     forbiddenJsHits: js.forbiddenHits,
     forbiddenCssHits: css.forbiddenHits,
+    forbiddenHtmlHits,
   }
 }
 
@@ -344,6 +362,8 @@ export function measureLandingBuildOutput(
   const js = measureStaticAssets(nextDir, scriptUrls, FORBIDDEN_PUBLIC_JS_SUBSTRINGS)
   const css = measureStaticAssets(nextDir, styleUrls, FORBIDDEN_PUBLIC_CSS_SUBSTRINGS)
   const hasSsrDemoIframe = /<iframe\b[^>]*\bsrc="\/demo(?:[?"#]|$)/i.test(html)
+  const hasSsrLcpPicture = /<picture\b[^>]*>[\s\S]*?<source\b[^>]*media="\(prefers-color-scheme:\s*dark\)"[^>]*srcSet="\/landing\/typewriter-workspace-dark\.webp"[\s\S]*?<img\b[^>]*src="\/landing\/typewriter-workspace\.webp"[^>]*fetchPriority="high"[\s\S]*?<\/picture>/i.test(html)
+  const forbiddenHtmlHits = FORBIDDEN_PUBLIC_HTML_SUBSTRINGS.filter((marker) => html.includes(marker))
 
   const includePublicRoutes = options?.includePublicRoutes ?? false
   const publicRoutes: PublicRouteBuildMetrics[] = []
@@ -366,6 +386,8 @@ export function measureLandingBuildOutput(
     cssGzipBytes: css.gzipBytes,
     preloads,
     hasSsrDemoIframe,
+    hasSsrLcpPicture,
+    forbiddenHtmlHits,
     forbiddenJsHits: js.forbiddenHits,
     forbiddenCssHits: css.forbiddenHits,
     publicRoutes,
@@ -400,6 +422,9 @@ export function assertPublicRouteBudget(
   }
   for (const hit of metrics.forbiddenCssHits) {
     violations.push(`[${metrics.route}] Forbidden CSS marker "${hit.marker}" leaked into initial CSS chunk ${hit.chunk}`)
+  }
+  for (const marker of metrics.forbiddenHtmlHits) {
+    violations.push(`[${metrics.route}] Forbidden SSR HTML marker "${marker}" leaked into public document`)
   }
   return violations
 }
@@ -457,6 +482,14 @@ export function assertLandingBuildBudget(
 
   if (metrics.hasSsrDemoIframe) {
     violations.push("SSR HTML eagerly mounts <iframe src=\"/demo\">; keep it viewport-gated.")
+  }
+
+  if (!metrics.hasSsrLcpPicture) {
+    violations.push("SSR HTML is missing the single-image Hero LCP <picture> with prefers-color-scheme dark source and fetchPriority=\"high\".")
+  }
+
+  for (const marker of metrics.forbiddenHtmlHits) {
+    violations.push(`[/] Forbidden SSR HTML marker "${marker}" leaked into public document`)
   }
 
   for (const hit of metrics.forbiddenJsHits) {

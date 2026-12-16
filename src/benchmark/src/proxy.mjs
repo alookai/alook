@@ -16,9 +16,27 @@ export async function startProxy({ upstream, delayMs = 0, port = 0, emit = () =>
     }
     if (selected) await inject()
     if (response.destroyed) return
+    let resolved
+    try {
+      resolved = new URL(request.url ?? '/', target)
+    } catch {
+      response.writeHead(400)
+      response.end()
+      return
+    }
+    if (resolved.origin !== target.origin) {
+      response.writeHead(400)
+      response.end()
+      return
+    }
     const transport = target.protocol === 'https:' ? https : http
-    const forwarded = transport.request(new URL(request.url, target), {
-      method: request.method, headers: { ...request.headers, host: target.host, origin: target.origin },
+    const forwarded = transport.request({
+      protocol: target.protocol,
+      hostname: target.hostname,
+      port: target.port || undefined,
+      path: `${resolved.pathname}${resolved.search}`,
+      method: request.method,
+      headers: { ...request.headers, host: target.host, origin: target.origin },
     }, incoming => {
       if (response.destroyed) { incoming.destroy(); return }
       response.writeHead(incoming.statusCode, incoming.headers)

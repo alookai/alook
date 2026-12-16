@@ -13,6 +13,15 @@ export interface WebWorkerEnv {
 
 const PRIVATE_DOCUMENT_CACHE_CONTROL = "private, no-cache, no-store, max-age=0, must-revalidate"
 const PUBLIC_DISCOVERY_CACHE_CONTROL = "public, max-age=3600"
+const BASE_SECURITY_HEADERS: Record<string, string> = {
+  "Strict-Transport-Security": "max-age=31536000",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "SAMEORIGIN",
+  "Content-Security-Policy": "frame-ancestors 'self'",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+  "Permissions-Policy": "camera=(), geolocation=(), payment=(), usb=()",
+}
 const INVITE_TOKEN_PATH_PATTERN = /^\/c\/invite\/[^/]+\/?$/
 const BLOG_WORKER_PREFIXES = ["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"] as const
 const DEV_API_SUBPATH_PREFIXES = ["/p/", "/auth/native/", "/c/preview/"] as const
@@ -68,8 +77,8 @@ async function fetchHtmlAsset(
     return null
   }
   const headers = new Headers({
+    ...BASE_SECURITY_HEADERS,
     "Content-Type": "text/html; charset=utf-8",
-    "X-Content-Type-Options": "nosniff",
     ...extraHeaders,
   })
   const body = request.method === "HEAD" ? null : response.body
@@ -91,8 +100,8 @@ async function serveNotFound(request: Request, assets: Fetcher | undefined): Pro
   return new Response(request.method === "HEAD" ? null : "Not Found\n", {
     status: 404,
     headers: {
+      ...BASE_SECURITY_HEADERS,
       "Content-Type": "text/plain; charset=utf-8",
-      "X-Content-Type-Options": "nosniff",
       ...notFoundHeaders,
     },
   })
@@ -114,6 +123,7 @@ async function serveDiscoverySurface(
     return new Response(request.method === "HEAD" ? null : body, {
       status: 200,
       headers: {
+        ...BASE_SECURITY_HEADERS,
         "Content-Type": surface === "sitemap.xml"
           ? "application/xml; charset=utf-8"
           : "text/markdown; charset=utf-8",
@@ -131,6 +141,7 @@ async function serveDiscoverySurface(
       {
         status: 503,
         headers: {
+          ...BASE_SECURITY_HEADERS,
           "Content-Type": "text/plain; charset=utf-8",
           "Cache-Control": "no-store",
         },
@@ -176,6 +187,7 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
         return new Response(null, {
           status: 405,
           headers: {
+            ...BASE_SECURITY_HEADERS,
             Allow: "GET, HEAD",
             "Cache-Control": "no-store",
           },

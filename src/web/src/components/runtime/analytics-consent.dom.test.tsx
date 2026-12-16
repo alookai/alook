@@ -25,9 +25,9 @@ vi.mock("@next/third-parties/google", () => ({
 }))
 
 import { AnalyticsConsent, AnalyticsPreferenceControl } from "./analytics-consent"
-import { bootstrapGoogleAnalytics } from "@/lib/analytics-consent"
+import { bootstrapGoogleAnalytics, startGoogleAds } from "@/lib/analytics-consent"
 import { tid } from "@/lib/community/testids"
-import { GOOGLE_ADS_TAG_ID } from "@/lib/product-analytics-contract"
+import { GOOGLE_ADS_TAG_ID, GOOGLE_ADS_TRACKING_ENABLED } from "@/lib/product-analytics-contract"
 
 function clearCookies() {
   for (const cookie of document.cookie.split(";")) {
@@ -103,17 +103,33 @@ describe("AnalyticsConsent", () => {
     expect(consentCommands().at(-1)?.[2]).toEqual({
       analytics_storage: "granted", ad_storage: "granted", ad_user_data: "granted", ad_personalization: "denied",
     })
-    expect(document.getElementById("alook-google-ads")).toBeInTheDocument()
-    expect(window.dataLayer!.map(command => Array.from(command as IArguments))).toContainEqual([
-      "config", GOOGLE_ADS_TAG_ID, {
-        groups: "alookAds", allow_google_signals: false, allow_ad_personalization_signals: false,
-      },
+    expect(GOOGLE_ADS_TRACKING_ENABLED).toBe(false)
+    expect(document.getElementById("alook-google-ads")).toBeNull()
+    expect(window.dataLayer!.map(command => Array.from(command as IArguments))).not.toContainEqual([
+      "config", GOOGLE_ADS_TAG_ID, expect.anything(),
     ])
     await act(async () => {
       document.cookie = "alook_analytics_consent=v1.granted; Path=/"
       finish(new Response(JSON.stringify({ decision: "granted" })))
     })
     expect(screen.getByTestId("google-tag-manager")).toBeInTheDocument()
+  })
+
+  it("keeps Google Ads paused by default and allows one-switch re-enable via startGoogleAds(true)", () => {
+    startGoogleAds()
+    expect(document.getElementById("alook-google-ads")).toBeNull()
+    expect(window.dataLayer!.map(command => Array.from(command as IArguments))).not.toContainEqual([
+      "config", GOOGLE_ADS_TAG_ID, expect.anything(),
+    ])
+
+    startGoogleAds(true)
+    startGoogleAds(true)
+    expect(document.querySelectorAll("#alook-google-ads")).toHaveLength(1)
+    expect(window.dataLayer!.map(command => Array.from(command as IArguments))).toContainEqual([
+      "config", GOOGLE_ADS_TAG_ID, {
+        groups: "alookAds", allow_google_signals: false, allow_ad_personalization_signals: false,
+      },
+    ])
   })
 
   it("honors a previous Privacy denial without resaving it", async () => {
@@ -296,7 +312,7 @@ describe("AnalyticsConsent", () => {
       await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
       expect(await screen.findByTestId("google-tag-manager")).toBeInTheDocument()
       expect(screen.getByTestId(tid.ahrefsAnalyticsFrame)).toBeInTheDocument()
-      expect(document.getElementById("alook-google-ads")).not.toBeNull()
+      expect(document.getElementById("alook-google-ads")).toBeNull()
     } finally {
       readyStateSpy.mockRestore()
     }

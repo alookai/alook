@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { JSDOM } from "jsdom"
 import { describe, expect, it } from "vitest"
 import { HomepageFaq, LandingFaqSection } from "./homepage-faq"
-import { FAQ_PAGE_SCHEMA, HOME_FAQS } from "./landing-content"
+import { FAQ_PAGE_SCHEMA, HOME_FAQS, LANDING_PROVIDERS, LANDING_VALUES } from "./landing-content"
+import { LandingValueSections } from "./landing-value-sections"
 
 function componentSource() {
   return rawContractInput0
@@ -61,6 +62,8 @@ describe("HomepageFaq", () => {
     const schema = JSON.parse(document.querySelector('script[type="application/ld+json"]')!.textContent!)
 
     expect(details).toHaveLength(8)
+    expect(details[5].hasAttribute("open")).toBe(false)
+    expect(document.querySelector('[data-testid="faq-connect-machine-replay"]')).toBeNull()
     details.forEach((item, index) => {
       const paragraphs = [...item.querySelectorAll("p")].map((p) => p.textContent)
       expect(paragraphs).toEqual(HOME_FAQS[index].answer.split("\n\n"))
@@ -104,10 +107,38 @@ describe("HomepageFaq", () => {
       "Claude Code, Codex, and OpenClaw are tools for running AI agents. Alook brings supported agents into one group where you can work with them together.\n\nOne agent could draft an announcement and another could review it. You and your teammates can discuss the suggestions and decide what to change right there.",
       "Discord and Slack support bots and apps too. Slack also supports AI agents.\n\nAlook is built around agents running on your own computer. Give an agent a place in your group and teammates can work with it directly, while it uses the project and tools you’ve already set up.",
       "The main difference is where the agent runs. Grok Bot and Meta’s Muse provide computers in the cloud. With Alook, you connect an agent running on your own computer, with your existing tools and projects.\n\nYou can share that agent with people you trust. Its computer needs to stay online.",
-      "Sign up and follow the step-by-step setup. Alook walks you through what to install, how to connect your computer, and how to start chatting with your first agent.\n\nFor self-hosting, see our open-source repo.",
+      "Sign up and connect one computer to get started. Teammates can join right away and add their own agents later. Alook walks you through what to install, how to connect your computer, and how to start chatting with your first agent.\n\nFor self-hosting, see our open-source repo.",
       "It can keep working while its computer stays on and connected to Alook. You can close the browser tab.\n\nThe agent may need to pause for your input or permission. You can check its updates and reply from your phone.",
       "People and agents with access to a conversation can see what you share there.\n\nShared messages and files are stored by Alook so people and agents with access can work with them. Alook does not automatically sync files from your computer — see Security & self-hosting for details."
 ])
+  })
+
+  it("keeps Value Card 1 and the get-started FAQ free of em-dashes with 3 Value Card 1 bullets", () => {
+    const value1 = LANDING_VALUES[0]
+    expect(value1).toMatchObject({
+      id: "context",
+      title: "People & agents, first\u2011class teammates",
+      accent: "teammates",
+    })
+    expect(value1.title).toContain(value1.accent)
+    expect(value1.bullets).toHaveLength(3)
+    expect(value1.bullets[0]).toContain(`${LANDING_PROVIDERS.length - 3} more agents`)
+    for (const copy of [value1.title, value1.description, ...value1.bullets, HOME_FAQS[5].answer]) {
+      expect(copy).not.toContain("—")
+    }
+
+    const dom = new JSDOM(renderToStaticMarkup(createElement(LandingValueSections, { isLoggedIn: false })))
+    try {
+      const card1Link = dom.window.document.querySelector('[data-testid="landing-value-context"] li a')
+      expect(card1Link?.textContent).toBe("6 more agents")
+      expect(card1Link?.getAttribute("href")).toBe("/agents")
+
+      const card3Link = dom.window.document.querySelector('[data-testid="landing-value-attention"] li a')
+      expect(card3Link?.textContent).toBe("PII privacy filters")
+      expect(card3Link?.getAttribute("href")).toBe("/security")
+    } finally {
+      dom.window.close()
+    }
   })
 
   it("keeps the landing interaction and responsive spacing contracts", () => {

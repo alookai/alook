@@ -3,12 +3,10 @@
 import { tutorialModel } from "./example-data";
 
 import { MousePointer2 } from "lucide-react";
-import { Terminal } from "@/components/icons/lucide";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LandingShellMotion, PrototypeSheet } from "@/components/home/landing-shell-motion";
+import { CONNECT_SAMPLE_MACHINE, ConnectMachineFrames } from "@/components/home/faq-connect-machine-replay";
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation";
-import { PairMachineSteps } from "@/components/community/machines/pair-machine-sheet";
-import { MachineCard } from "@/components/community/machines/machine-card";
 import { BotFormFields } from "@/components/community/bots/bot-form-fields";
 import { BotRuntimeFields } from "@/components/community/bots/bot-runtime-fields";
 import { BotMachineField } from "@/components/community/bots/bot-machine-field";
@@ -16,18 +14,12 @@ import { BotCardView } from "@/components/community/bots/bot-card-view";
 import { Button } from "@/components/ui/button";
 import { SheetHeader, SheetBody, SheetFooter } from "@/components/ui/sheet";
 import { requiresExplicitModel } from "@alook/shared";
-import type { CommunityMachineSummary } from "@alook/shared";
 import { defaultTutorialPair, tutorialAgents, type TutorialPair, type TutorialRuntime } from "@/lib/step-guides";
 import { DeferredDemo } from "./deferred-demo";
 import styles from "./guide.module.css";
 
-const pairingCommand = "npx --yes @alook/daemon@latest daemon start --machine-key <YOUR_MACHINE_KEY>";
 const ignore = () => {};
-const machine: CommunityMachineSummary = {
-  id: "tutorial-machine", hostname: "studio-mac", displayName: "Studio Mac", platform: "darwin", arch: "arm64", osRelease: "15.6", daemonVersion: "0.1.60",
-  status: "online", lastSeenAt: "2026-10-27T12:00:00Z", createdAt: "2026-10-27T12:00:00Z", updatedAt: "2026-10-27T12:00:00Z",
-  availableRuntimes: [{ id: "codex", status: "healthy" }, { id: "claude", status: "healthy" }],
-};
+const machine = CONNECT_SAMPLE_MACHINE;
 
 function Pointer() {
   return <MousePointer2 className={styles.pointer} data-demo-pointer size={30} fill="var(--background)" />;
@@ -37,31 +29,8 @@ function HomeScreen({ page, children }: { page: "Machines" | "My Bots"; children
   return <CommunityPreviewNavigation value={true}><LandingShellMotion userAvatar="avatar:beam:tutorial-gus" scene={page === "Machines" ? "machine" : "provider"} beat={0}>{children}</LandingShellMotion></CommunityPreviewNavigation>;
 }
 
-function MachineList() {
-  return <div className="flex flex-1 flex-col gap-6 p-6"><header className="flex items-center justify-between"><div className="text-xl font-medium">Machines</div><Button data-connect-entry>Connect a machine</Button></header></div>;
-}
-
-function ConnectSheet() {
-  const root = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { root.current?.querySelector('[aria-label="Copy command"]')?.setAttribute("data-copy", ""); }, []);
-  return <HomeScreen page="Machines"><MachineList /><PrototypeSheet label="Connect a machine">
-    <SheetHeader><div className="text-lg font-semibold">Connect a machine</div></SheetHeader>
-    <SheetBody><div ref={root}><PairMachineSteps command={pairingCommand} generating={false} onCopy={ignore} connectedHostname={null} headingAs="div" /></div></SheetBody>
-    <SheetFooter><Button variant="secondary">Done</Button></SheetFooter>
-  </PrototypeSheet></HomeScreen>;
-}
-
 export function ConnectDemo({ agents = defaultTutorialPair }: { agents?: TutorialPair }) {
-  return <DeferredDemo scene="connect" label="Connect your computer">
-    <div data-demo-frame><HomeScreen page="Machines"><MachineList /></HomeScreen></div>
-    <div data-demo-frame><ConnectSheet /></div>
-    <div data-demo-frame><div className={styles.terminal}>
-      <div className={styles.terminalHeader} data-terminal-header><Terminal size={14} />Terminal · your computer<span className={styles.keycapSlot}><span className={styles.keycap} data-paste-key>⌘ V</span><span className={styles.keycap} data-enter-key>Enter ↵</span></span></div>
-      <pre className={styles.command} data-command><span className={styles.prompt}>$ </span><span data-command-text>{pairingCommand}</span><span data-terminal-newline>{"\n"}</span><span className={styles.textCaret} data-terminal-caret /></pre>
-    </div></div>
-    <div data-demo-frame><HomeScreen page="Machines"><div className="flex flex-1 flex-col gap-6 p-6"><div className="text-xl font-medium">Machines</div><MachineCard machine={{ ...machine, availableRuntimes: agents.map(id => ({ id, status: "healthy" })) }} onDelete={ignore} onReconnect={ignore} /></div></HomeScreen></div>
-    <Pointer />
-  </DeferredDemo>;
+  return <DeferredDemo scene="connect" label="Connect your computer"><ConnectMachineFrames agents={agents} /></DeferredDemo>;
 }
 
 function BotForm({ runtime, count, agents }: { runtime: TutorialRuntime; count: number; agents: TutorialPair }) {
