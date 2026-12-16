@@ -634,3 +634,102 @@ it("passes composer members ordered by recent channel speakers descending while 
   expect(passedMembers.map((m) => m.userId)).toEqual(["u_carol", "u_bob", "u_alice", "u_dave"])
   view.unmount()
 })
+
+it("renders solo private-channel welcome hero with role-gated Add members CTA and hides once resolved roster changes", () => {
+  mockedMessageList.mockClear()
+  mockedUseChannelMessageFeed.mockReturnValue(feed({ messages: [] }))
+  const onAddMember = vi.fn()
+  const member = (id: string, name: string) => ({
+    id, userId: id, name, discriminator: "0001", avatar: name[0]!, status: "online" as const, sub: "", role: "member" as const,
+  })
+  const baseProps = {
+    channelId: "channel_private",
+    serverId: "server_1",
+    serverParam: "server_1",
+    channelName: "launch-notes",
+    viewer: { id: "viewer_1", name: "Viewer", avatar: "V" },
+    isPrivate: true,
+    canManagePins: false,
+    anchorMessageId: null,
+    notificationLevel: "default" as const,
+    onSetNotificationLevel: vi.fn(),
+    composerMembers: [],
+    composerMentionCandidates: { loading: false, failed: false },
+    channelRefCandidates: [],
+    manageMembersDialog: null,
+    uiHandlers: {},
+    onOpenThread: vi.fn(),
+    onOpenProfile: vi.fn(),
+    resolveUserName: (id: string) => id,
+  }
+
+  // Solo viewer in resolved private channel with memberActionsEnabled=true shows hero + Add members CTA.
+  const view = render(React.createElement(TextChannelSurface, {
+    ...baseProps,
+    memberPanelProps: {
+      members: [member("viewer_1", "Viewer")],
+      membersKnown: true,
+      membersLoading: false,
+      membersFailed: false,
+      membersHasMore: false,
+      memberActionsEnabled: true,
+      onAddMember,
+    },
+  }))
+  const soloHero = mockedMessageList.mock.calls.at(-1)?.[0]?.hero
+  expect(soloHero).toBeDefined()
+  const heroView = render(React.createElement("div", null, soloHero))
+  expect(heroView.getByRole("heading", { name: "launch-notes", level: 2 })).toBeVisible()
+  expect(heroView.getByText("Only you are in this private channel — add members or bots to start chatting.")).toBeVisible()
+  fireEvent.click(heroView.getByRole("button", { name: "Add members" }))
+  expect(onAddMember).toHaveBeenCalledOnce()
+  heroView.unmount()
+
+  // Role-gated: memberActionsEnabled=false omits the Add members CTA while keeping the solo copy.
+  view.rerender(React.createElement(TextChannelSurface, {
+    ...baseProps,
+    memberPanelProps: {
+      members: [member("viewer_1", "Viewer")],
+      membersKnown: true,
+      membersLoading: false,
+      membersFailed: false,
+      membersHasMore: false,
+      memberActionsEnabled: false,
+      onAddMember,
+    },
+  }))
+  const readOnlyHero = mockedMessageList.mock.calls.at(-1)?.[0]?.hero
+  expect(readOnlyHero).toBeDefined()
+  const readOnlyHeroView = render(React.createElement("div", null, readOnlyHero))
+  expect(readOnlyHeroView.getByText("Only you are in this private channel — add members or bots to start chatting.")).toBeVisible()
+  expect(readOnlyHeroView.queryByRole("button", { name: "Add members" })).toBeNull()
+  readOnlyHeroView.unmount()
+
+  // Auto-hides once a 2nd member joins or on non-private / unresolved channels.
+  view.rerender(React.createElement(TextChannelSurface, {
+    ...baseProps,
+    memberPanelProps: {
+      members: [member("viewer_1", "Viewer"), member("u_bob", "Bob")],
+      membersKnown: true,
+      membersLoading: false,
+      membersFailed: false,
+      membersHasMore: false,
+      memberActionsEnabled: true,
+      onAddMember,
+    },
+  }))
+  expect(mockedMessageList.mock.calls.at(-1)?.[0]?.hero).toBeUndefined()
+
+  view.rerender(React.createElement(TextChannelSurface, {
+    ...baseProps,
+    isPrivate: false,
+    memberPanelProps: {
+      members: [member("viewer_1", "Viewer")],
+      membersKnown: true,
+      memberActionsEnabled: true,
+      onAddMember,
+    },
+  }))
+  expect(mockedMessageList.mock.calls.at(-1)?.[0]?.hero).toBeUndefined()
+  view.unmount()
+})

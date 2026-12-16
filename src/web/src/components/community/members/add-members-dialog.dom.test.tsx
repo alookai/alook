@@ -223,4 +223,49 @@ describe("AddMembersDialog native membership lifecycle", () => {
     expect(renderedRows.length).toBeLessThan(40)
     view.unmount()
   })
+
+  it("renders emptyDescription and emptyAction only on empty state and never on search-empty", async () => {
+    const { AddMembersDialog } = await import("./add-members-dialog")
+    const owner = await createCommunityQueryOwner()
+    const onInvite = vi.fn()
+    const emptyView = render(
+      <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>
+        <AddMembersDialog
+          title="Add members to /secret"
+          subtitle="Added members can see and post here."
+          candidates={[]}
+          emptyDescription="Invite teammates or add a bot to this server first."
+          emptyAction={<button type="button" onClick={onInvite}>Invite to server</button>}
+          queryState={{ loading: false, resolved: true, error: false, retrying: false, retry: vi.fn() }}
+          onAdd={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </CommunityTestProvider>,
+    )
+    expect(screen.getByText("Everyone is already here.")).toBeVisible()
+    expect(screen.getByText("Invite teammates or add a bot to this server first.")).toBeVisible()
+    fireEvent.click(screen.getByRole("button", { name: "Invite to server" }))
+    expect(onInvite).toHaveBeenCalledOnce()
+    emptyView.unmount()
+
+    const searchView = render(
+      <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>
+        <AddMembersDialog
+          title="Add members to /secret"
+          subtitle="Added members can see and post here."
+          candidates={[{ userId: "u-alice", name: "Alice", avatar: "A" }]}
+          emptyDescription="Invite teammates or add a bot to this server first."
+          emptyAction={<button type="button" onClick={onInvite}>Invite to server</button>}
+          queryState={{ loading: false, resolved: true, error: false, retrying: false, retry: vi.fn() }}
+          onAdd={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </CommunityTestProvider>,
+    )
+    fireEvent.change(screen.getByPlaceholderText("Search members"), { target: { value: "zzzz-no-match" } })
+    expect(screen.getByText("No matches.")).toBeVisible()
+    expect(screen.queryByText("Invite teammates or add a bot to this server first.")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Invite to server" })).toBeNull()
+    searchView.unmount()
+  })
 })

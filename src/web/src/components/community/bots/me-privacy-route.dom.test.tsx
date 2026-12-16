@@ -62,7 +62,10 @@ vi.mock("@/hooks/community/use-bot-pii", () => ({
   },
 }))
 
-vi.mock("./bot-pii-chat-action", () => ({ BotPiiChatAction: () => <button type="button">Add filter with bot</button> }))
+vi.mock("./bot-pii-chat-action", () => ({
+  BotPiiChatAction: () => <button type="button">Add filter with bot</button>,
+  useBotPiiChatStarter: () => ({ startPrompt: vi.fn(), pending: false }),
+}))
 vi.mock("@/components/avatar", () => ({ AgentAvatar: () => <span /> }))
 
 function renderAt(href: string) {

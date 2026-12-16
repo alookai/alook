@@ -510,5 +510,6 @@ describe("EditBotSheet — current unhealthy runtime stays selectable (Alli #128
     })
     const offlineView = renderSheet(BOT)
     expect(offlineView.getByRole("status")).toHaveTextContent("Machine offline — reconnect it to switch AI agent or model.")
+    expect(offlineView.getByRole("button", { name: "Reconnect machine" })).toBeVisible()
   })
 })

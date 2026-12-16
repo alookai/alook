@@ -708,4 +708,66 @@ describe("ScheduleWorkspace", () => {
     expect(weekMobileCards.length).toBeGreaterThanOrEqual(1)
     assertCardHierarchy(weekMobileCards[0]!.parentElement!)
   })
+
+  it("renders starter schedule catalog on empty desktop week view with inline multi-bot picker and fixes 0-bot agenda copy", async () => {
+    const user = setupUser()
+    const onAskBot = vi.fn()
+    const catalogView = render(
+      <ScheduleWorkspace
+        view="week"
+        onViewChange={vi.fn()}
+        anchorDate={ANCHOR}
+        onAnchorDateChange={vi.fn()}
+        selectedBotId={null}
+        onSelectedBotIdChange={vi.fn()}
+        bots={[ALLI, ELWIRA]}
+        occurrences={[]}
+        onAskBot={onAskBot}
+      />,
+    )
+    expect(catalogView.container.querySelector('[data-slot="schedule-empty-catalog"]')).not.toBeNull()
+    await user.click(catalogView.getByRole("button", { name: /Daily standup digest/i }))
+    expect(onAskBot).not.toHaveBeenCalled()
+    await user.click(catalogView.getByRole("button", { name: "Elwira" }))
+    expect(onAskBot).toHaveBeenCalledWith("bot_elwira", expect.stringContaining("standup digest"))
+    catalogView.unmount()
+
+    const onOpenBots = vi.fn()
+    const zeroBotAgenda = render(
+      <ScheduleWorkspace
+        view="agenda"
+        onViewChange={vi.fn()}
+        anchorDate={ANCHOR}
+        onAnchorDateChange={vi.fn()}
+        selectedBotId={null}
+        onSelectedBotIdChange={vi.fn()}
+        bots={[]}
+        botsLoading={false}
+        occurrences={[]}
+        onOpenBots={onOpenBots}
+      />,
+    )
+    expect(zeroBotAgenda.queryByText(/Ask a bot to set up a schedule/i)).toBeNull()
+    expect(zeroBotAgenda.getByTestId(tid.scheduleAskBot)).toHaveTextContent("Create a bot")
+    await user.click(zeroBotAgenda.getByTestId(tid.scheduleAskBot))
+    expect(onOpenBots).toHaveBeenCalledOnce()
+    zeroBotAgenda.unmount()
+
+    const loadingBotsAgenda = render(
+      <ScheduleWorkspace
+        view="agenda"
+        onViewChange={vi.fn()}
+        anchorDate={ANCHOR}
+        onAnchorDateChange={vi.fn()}
+        selectedBotId={null}
+        onSelectedBotIdChange={vi.fn()}
+        bots={[]}
+        botsLoading
+        occurrences={[]}
+        onOpenBots={onOpenBots}
+      />,
+    )
+    expect(loadingBotsAgenda.queryByRole("button", { name: "Create a bot" })).toBeNull()
+    loadingBotsAgenda.unmount()
+  })
 })

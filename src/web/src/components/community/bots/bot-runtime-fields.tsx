@@ -4,6 +4,7 @@ import type { BotRuntimeOption } from "@/lib/community/bots/machines"
 import type { ComponentProps } from "react"
 import { useRuntimeModels } from "@/hooks/community/use-runtime-models"
 import { ProviderLogo } from "@/components/brand/provider-logo"
+import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { FieldLabel } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -37,6 +38,7 @@ export function BotRuntimeFields({
   modelError,
   modelMenu,
   disableUnhealthyOptions = false,
+  onOpenMachines,
 }: {
   options: BotRuntimeOption[]
   runtime: string
@@ -56,6 +58,7 @@ export function BotRuntimeFields({
   modelError?: string
   modelMenu?: ComponentProps<typeof ModelField>["menu"]
   disableUnhealthyOptions?: boolean
+  onOpenMachines?: () => void
 }) {
   const selectedRuntime = options.find((option) => option.id === runtime) ?? null
 
@@ -71,9 +74,25 @@ export function BotRuntimeFields({
       <div className="flex flex-col gap-2">
         <Label className="text-xs text-muted-foreground">AI agent</Label>
         {options.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            No AI agents found on this machine yet.
-          </p>
+          <div
+            data-slot="bot-runtime-empty"
+            className="flex flex-col items-start gap-2.5 rounded-lg border border-border/50 bg-muted/30 p-3"
+          >
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              No AI agents found on this machine yet. Install Claude Code, Codex, or Gemini CLI, then restart the connector.
+            </p>
+            {onOpenMachines ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="min-h-11 sm:min-h-8"
+                onClick={onOpenMachines}
+              >
+                Open Machines
+              </Button>
+            ) : null}
+          </div>
         ) : (
           <RadioGroup
             value={runtime}

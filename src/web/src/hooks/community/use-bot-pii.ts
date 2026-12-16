@@ -13,6 +13,7 @@ export type BotPiiState = {
   status: "pending" | "complete" | "error"
   snapshot?: PiiSnapshot
   error?: string
+  errorCode?: string
   uncertain?: boolean
   operation?: PiiOperation["action"]
   output?: string
@@ -37,11 +38,11 @@ export function useBotPii(botId: string, machineId: string, online: boolean) {
     client.setQueryData<BotPiiState>(key, { requestId, status: "pending", operation: operation.action, snapshot: previous?.snapshot })
     return new Promise<boolean>(resolve => {
       const complete = (success: boolean) => { clearTimeout(timer); unsubscribe(); assert.signal.removeEventListener("abort", cancel); resolve(success) }
-      const fail = (error: string) => {
+      const fail = (error: string, errorCode?: string) => {
         try { assert() } catch { complete(false); return }
         const current = client.getQueryData<BotPiiState>(key)
         if (current?.requestId === requestId && current.status === "pending") {
-          client.setQueryData<BotPiiState>(key, { ...current, status: "error", error, uncertain: operation.action === "setEnabled" || operation.action === "remove" })
+          client.setQueryData<BotPiiState>(key, { ...current, status: "error", error, errorCode, uncertain: operation.action === "setEnabled" || operation.action === "remove" })
         }
         complete(false)
       }
@@ -68,7 +69,7 @@ export function useBotPii(botId: string, machineId: string, online: boolean) {
           : code === "MACHINE_OFFLINE" ? "This machine is offline. Reconnect and reload filters."
           : operation.action === "preview" ? "Could not run the test. Try again."
           : operation.action === "list" ? "Could not load filters. Reload to try again."
-          : "Could not confirm the change. Reload filters before making another change.")
+          : "Could not confirm the change. Reload filters before making another change.", code || undefined)
       })
     })
   }, [botId, client, connected, key, online, origin, source])
@@ -96,6 +97,7 @@ export function useBotPii(botId: string, machineId: string, online: boolean) {
     unavailable: !online ? "This machine is offline. Reconnect to manage filters."
       : !connected ? "Connection lost. Reconnect to manage filters."
       : data?.uncertain ? "Reload filters to check the current state." : undefined,
+    machineOffline: !online || data?.errorCode === "MACHINE_OFFLINE",
     reload: () => run({ action: "list" }),
     setEnabled: (pluginId: string, enabled: boolean) => data?.snapshot && !data.uncertain
       ? run({ action: "setEnabled", pluginId, enabled, expectedRevision: data.snapshot.revision }) : Promise.resolve(false),

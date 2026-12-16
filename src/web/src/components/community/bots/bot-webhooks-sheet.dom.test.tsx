@@ -244,13 +244,12 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByText("Triggers")).toBeInTheDocument()
     expect(view.getByTestId(tid.botTriggersTab("im"))).toHaveAttribute("aria-selected", "true")
     expect(view.getByTestId(tid.botTriggersTab("im"))).toHaveTextContent("Messaging")
-    expect(view.getByText("No messaging channels yet")).toBeInTheDocument()
+    expect(view.getByText("Connect a messaging platform")).toBeInTheDocument()
+    expect(view.getByTestId(tid.botWebhookProviderSelect("telegram"))).toBeInTheDocument()
 
     fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    expect(view.getByText("No app triggers yet")).toBeInTheDocument()
-    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
-
     expect(view.getByText("Choose a source")).toBeInTheDocument()
+    expect(view.queryByTestId(tid.botWebhooksCreateOpen)).not.toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhookProviderSelect("slack"))).not.toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhookProviderSelect("telegram"))).not.toBeInTheDocument()
     const githubBtn = view.getByTestId(tid.botWebhookProviderSelect("github"))
@@ -319,7 +318,6 @@ describe("BotWebhooksSheet", () => {
     )
 
     fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("stripe")))
     expect(view.getByText("New Stripe trigger")).toBeInTheDocument()
 
@@ -364,7 +362,6 @@ describe("BotWebhooksSheet", () => {
       <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
     )
 
-    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
     expect(view.getByText("Connect a messaging platform")).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("telegram"))).toHaveClass("stagger-fade")
     expect(view.getByTestId(tid.botWebhookProviderSelect("feishu"))).toBeInTheDocument()
@@ -439,7 +436,6 @@ describe("BotWebhooksSheet", () => {
       <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
     )
 
-    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("lark")))
     fireEvent.change(view.getByTestId(tid.botImFeishuAppIdInput), { target: { value: "cli_12345" } })
     fireEvent.change(view.getByTestId(tid.botImFeishuAppSecretInput), { target: { value: "fs_secret_1234" } })
@@ -477,7 +473,6 @@ describe("BotWebhooksSheet", () => {
       <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
     )
 
-    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("slack")))
     fireEvent.change(view.getByTestId(tid.botWebhookExternalSecretInput), {
       target: { value: "slack_signing_secret_123" },
@@ -662,7 +657,6 @@ describe("BotWebhooksSheet", () => {
       <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
     )
 
-    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("wechat")))
     expect(
       view.getByText("Messages from the WeChat account that scans this QR code are accepted automatically."),
@@ -775,7 +769,6 @@ describe("BotWebhooksSheet", () => {
       <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
     )
 
-    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("feishu")))
 
     const feishuSteps = view.getByRole("button", { name: "How to get a Feishu App ID & Secret" })
@@ -829,14 +822,12 @@ describe("BotWebhooksSheet", () => {
     )
 
     // IM forms must not expose webhook eventFilter controls
-    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("telegram")))
     expect(view.queryByTestId(tid.botWebhookEventFilterToggle)).not.toBeInTheDocument()
     fireEvent.click(view.getByRole("button", { name: "Cancel" }))
 
     // Switch to Apps -> New GitHub trigger: event filter starts folded on create
     fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("github")))
 
     const filterToggle = view.getByTestId(tid.botWebhookEventFilterToggle)
@@ -909,5 +900,20 @@ describe("BotWebhooksSheet", () => {
         eventFilter: null,
       }),
     )
+  })
+
+  it("disables inline provider buttons when the bot has reached the trigger limit on the other tab", () => {
+    mocks.webhooks = Array.from({ length: 20 }, (_, i) =>
+      imItem({ id: `im_lim_${i}`, name: `Telegram ${i}` }),
+    )
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
+    expect(view.getByText("Choose a source")).toBeInTheDocument()
+    expect(view.getByText(/Maximum of .* triggers per bot reached\./)).toBeInTheDocument()
+    expect(view.getByTestId(tid.botWebhookProviderSelect("github"))).toBeDisabled()
+    expect(view.getByTestId(tid.botWebhookProviderSelect("generic"))).toBeDisabled()
   })
 })

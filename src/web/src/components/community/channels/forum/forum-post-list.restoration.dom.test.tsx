@@ -127,9 +127,24 @@ it("keeps subpixel row measurement precision and bounded overscan pagination wit
   expect(onLoadMore).toHaveBeenCalledTimes(1)
 })
 
-it("distinguishes an empty forum from an empty tag filter", () => {
-  const view = render(<ForumPostList posts={[]} renderPost={renderPost} loadingContent={<span>Loading</span>} />)
-  expect(view.getByText("No posts yet. Start one with New Post.")).toBeInTheDocument()
-  view.rerender(<ForumPostList posts={[]} tag="bug" renderPost={renderPost} loadingContent={<span>Loading</span>} />)
-  expect(view.getByText("No posts with this tag yet. Start one with New Post.")).toBeInTheDocument()
+it("distinguishes an empty forum, All tag, read-only mode, and active tag/search filters", () => {
+  const onResetFilter = vi.fn()
+  const view = render(<ForumPostList posts={[]} tag="All" renderPost={renderPost} loadingContent={<span>Loading</span>} />)
+  expect(view.getByText("No posts yet")).toBeInTheDocument()
+  expect(view.getByText("Start a topic to kick off the conversation.")).toBeInTheDocument()
+  expect(view.queryByText(/No posts with this tag/)).toBeNull()
+  expect(view.queryByRole("button", { name: "New Post" })).toBeNull()
+
+  view.rerender(<ForumPostList posts={[]} tag="All" readOnly renderPost={renderPost} loadingContent={<span>Loading</span>} />)
+  expect(view.getByText("No posts yet")).toBeInTheDocument()
+  expect(view.getByText("Posts shared here will appear in this list.")).toBeInTheDocument()
+  expect(view.queryByRole("button", { name: "New Post" })).toBeNull()
+
+  view.rerender(<ForumPostList posts={[]} tag="bug" onResetFilter={onResetFilter} renderPost={renderPost} loadingContent={<span>Loading</span>} />)
+  expect(view.getByText("No posts with this tag")).toBeInTheDocument()
+  act(() => { view.getByRole("button", { name: "Reset filter" }).click() })
+  expect(onResetFilter).toHaveBeenCalledOnce()
+
+  view.rerender(<ForumPostList posts={[]} tag="All" hasSearchQuery onResetFilter={onResetFilter} renderPost={renderPost} loadingContent={<span>Loading</span>} />)
+  expect(view.getByText("No matching posts")).toBeInTheDocument()
 })

@@ -61,6 +61,7 @@ export function CreateBotSheet({
   avatarSeed,
   onAskBotToCreate,
   askingBotToCreate = false,
+  onOpenMachines,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -68,6 +69,7 @@ export function CreateBotSheet({
   avatarSeed?: string
   onAskBotToCreate?: () => void | Promise<void>
   askingBotToCreate?: boolean
+  onOpenMachines?: () => void
 }) {
   const source = useCommunityViewSource("create-bot", open)
   const client = useQueryClient()
@@ -253,6 +255,22 @@ export function CreateBotSheet({
     }
   }
 
+  const handleOpenMachines = () => {
+    if (onOpenMachines) {
+      onOpenMachines()
+      return
+    }
+    const singleOfflineMachine = machines.length === 1 && !isPresenceOnline(machines[0]!.status)
+      ? machines[0]!
+      : null
+    const href = singleOfflineMachine
+      ? `/c/me/machines?reconnect=${encodeURIComponent(singleOfflineMachine.id)}`
+      : "/c/me/machines"
+    handleOpenChange(false)
+    uiHandlers.cancelPendingNavigation?.()
+    uiHandlers.navigatePath?.(href)
+  }
+
   return (
     <CommunitySheet
       open={open}
@@ -301,7 +319,7 @@ export function CreateBotSheet({
             nameError={fieldErrors.name}
           />
 
-          <BotMachineField machines={machines} machineId={machineId} onChange={selectMachine} error={fieldErrors.machineId} />
+          <BotMachineField machines={machines} machineId={machineId} onChange={selectMachine} onOpenMachines={handleOpenMachines} error={fieldErrors.machineId} />
 
           {selectedMachine && (
             <div className="flex flex-col gap-2">
@@ -319,6 +337,7 @@ export function CreateBotSheet({
                 runtimeError={fieldErrors.runtime}
                 modelError={fieldErrors.model}
                 disableUnhealthyOptions
+                onOpenMachines={handleOpenMachines}
               />
             </div>
           )}

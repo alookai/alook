@@ -13,8 +13,10 @@ const mocks = vi.hoisted(() => ({
   lastChannel: { current: null as string | null },
   replace: vi.fn(),
   search: { current: "" },
+  role: { current: undefined as "owner" | "admin" | "member" | undefined },
+  createChannelMutateAsync: vi.fn(),
   server: { current: null as null | {
-    categories: Array<{ channels: Array<{ id: string }> }>
+    categories: Array<{ id?: string; name?: string; channels: Array<{ id: string }> }>
   } },
 }))
 
@@ -27,8 +29,15 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mocks.replace }),
   useSearchParams: () => new URLSearchParams(mocks.search.current),
 }))
+vi.mock("@/contexts/community/current-user", () => ({
+  useCurrentUser: () => ({ id: "user_1", name: "Viewer", avatar: "V" }),
+}))
 vi.mock("@/hooks/community/use-servers", () => ({
   useServer: () => ({ server: mocks.server.current }),
+  useViewerServerRole: () => mocks.role.current,
+}))
+vi.mock("@/hooks/community/mutations", () => ({
+  useCreateChannel: () => ({ mutateAsync: mocks.createChannelMutateAsync }),
 }))
 vi.mock("@/hooks/use-mobile", () => ({
   useBreakpoint: () => mocks.breakpoint.current,
@@ -48,6 +57,8 @@ beforeEach(() => {
   mocks.lastChannel.current = null
   mocks.replace.mockClear()
   mocks.search.current = ""
+  mocks.role.current = undefined
+  mocks.createChannelMutateAsync.mockReset()
   mocks.server.current = {
     categories: [{ channels: [{ id: "channel_1" }, { id: "channel_2" }] }],
   }
@@ -124,15 +135,22 @@ describe("ServerDefaultPage checkpoint route contract", () => {
     )
   })
 
-  it("keeps an empty desktop server on its root with an empty state", async () => {
+  it("keeps an empty desktop server on its root with role-gated empty state", async () => {
     mocks.breakpoint.current = "desktop"
-    mocks.server.current = { categories: [{ channels: [] }] }
+    mocks.server.current = { categories: [{ id: "cat_none", name: "", channels: [] }] }
+    mocks.role.current = "member"
     const rendered = render(createElement(CommunityServerRouteContext, { value: { serverId: "server_1", serverParam: "server_1" } }, createElement(ServerDefaultPage)))
 
     expect(mocks.replace).not.toHaveBeenCalled()
     expect(rendered.container.querySelector("[aria-label='Loading server']")).not.toBeInTheDocument()
     expect(screen.getByText("No channels yet")).toBeInTheDocument()
-    expect(screen.getByText("Create a channel from the sidebar to get started.")).toBeInTheDocument()
+    expect(screen.getByText("Channels will appear here once an admin adds them.")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Create channel" })).toBeNull()
+
+    mocks.role.current = "admin"
+    rendered.rerender(createElement(CommunityServerRouteContext, { value: { serverId: "server_1", serverParam: "server_1" } }, createElement(ServerDefaultPage)))
+    expect(screen.getByText("Create your first channel to start organizing conversations.")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Create channel" })).toBeInTheDocument()
   })
 })
 

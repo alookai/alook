@@ -1,10 +1,9 @@
 "use client"
 
-import { useRef } from "react"
-import { EmptyState } from "../empty-state"
+import { useRef, type ReactNode } from "react"
 import type { PiiPlugin } from "@alook/shared"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { MoreHorizontal, Trash2, Shield } from "@/components/icons/lucide";
+import { MoreHorizontal, Trash2 } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -13,6 +12,7 @@ import { useScrollHighlightedRowIntoView } from "@/hooks/community/use-scroll-hi
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { cn } from "@/lib/utils"
+import { BotPiiStarterPresets } from "./bot-pii-starter-presets"
 
 
 export function BotPiiList({
@@ -20,6 +20,10 @@ export function BotPiiList({
   plugins,
   pending,
   unavailable,
+  machineOffline = false,
+  reconnectAction,
+  onStartPreset,
+  startingPreset = false,
   error,
   highlightedFilterId,
   onDismissHighlight,
@@ -30,6 +34,10 @@ export function BotPiiList({
   plugins: readonly PiiPlugin[]
   pending: boolean
   unavailable?: string
+  machineOffline?: boolean
+  reconnectAction?: ReactNode
+  onStartPreset?: (prompt: string) => void
+  startingPreset?: boolean
   error?: string
   highlightedFilterId?: string
   onDismissHighlight?: () => void
@@ -49,10 +57,21 @@ export function BotPiiList({
 
   return (
     <div className="flex flex-col gap-4" data-testid="pii-pipeline" aria-busy={pending}>
-      {unavailable ? <p role="status" className="text-sm text-muted-foreground">{unavailable}</p> : null}
+      {unavailable ? (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+          <span>{unavailable}</span>
+          {reconnectAction}
+        </div>
+      ) : null}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {plugins.length === 0 ? (
-        <EmptyState icon={Shield} label="No filters yet" description={`Ask ${botName} to automatically hide sensitive info (like phone numbers, emails, or passwords) before sending messages.`} />
+        machineOffline ? null : (
+          <BotPiiStarterPresets
+            botName={botName}
+            disabled={disabled || startingPreset}
+            onSelectPreset={onStartPreset}
+          />
+        )
       ) : (
         <>
           <ol className="divide-y divide-border rounded-xl border border-border" aria-label="Filter execution order">

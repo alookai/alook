@@ -239,4 +239,32 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     expect(cursorPopover).toHaveTextContent("Managed by its desktop app")
     expect(cursorPopover).not.toHaveTextContent("v0.50.0")
   })
+
+  it("shows a calm warning strip with Refresh strictly when machine is online with explicit empty runtimes array", () => {
+    const onRefresh = vi.fn()
+    const onlineEmpty = render(
+      <MachineRuntimes
+        machineId="m1"
+        machineOnline
+        runtimes={[]}
+        onRefresh={onRefresh}
+      />,
+    )
+    const strip = onlineEmpty.container.querySelector('[data-slot="machine-runtimes-empty"]')
+    expect(strip).not.toBeNull()
+    expect(strip).not.toHaveAttribute("role", "status")
+    expect(strip).toHaveTextContent("No AI agents detected")
+    fireEvent.click(onlineEmpty.getByRole("button", { name: "Refresh" }))
+    expect(onRefresh).toHaveBeenCalledOnce()
+
+    // Undefined runtimes, offline machine, or suppressEmptyNotice all stay silent.
+    onlineEmpty.rerender(<MachineRuntimes machineId="m1" machineOnline runtimes={undefined} onRefresh={onRefresh} />)
+    expect(onlineEmpty.container.querySelector('[data-slot="machine-runtimes-empty"]')).toBeNull()
+
+    onlineEmpty.rerender(<MachineRuntimes machineId="m1" machineOnline={false} runtimes={[]} onRefresh={onRefresh} />)
+    expect(onlineEmpty.container.querySelector('[data-slot="machine-runtimes-empty"]')).toBeNull()
+
+    onlineEmpty.rerender(<MachineRuntimes machineId="m1" machineOnline runtimes={[]} suppressEmptyNotice onRefresh={onRefresh} />)
+    expect(onlineEmpty.container.querySelector('[data-slot="machine-runtimes-empty"]')).toBeNull()
+  })
 })

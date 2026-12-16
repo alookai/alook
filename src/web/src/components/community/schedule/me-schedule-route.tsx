@@ -166,6 +166,7 @@ export default function MeSchedulePage() {
       selectedBotId={selectedBotId}
       onSelectedBotIdChange={setSelectedBotId}
       bots={scheduleBots}
+      botsLoading={bots.isPending && !bots.data}
       occurrences={mapped?.occurrences ?? []}
       loading={scheduleQuery.isPending && !scheduleQuery.data}
       refreshing={scheduleQuery.isFetching && scheduleQuery.isPlaceholderData}

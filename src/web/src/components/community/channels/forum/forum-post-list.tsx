@@ -2,7 +2,8 @@
 
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual"
-import { ListChevronsUpDown } from "@/components/icons/lucide";
+import { ListChevronsUpDown } from "@/components/icons/lucide"
+import { Button } from "@/components/ui/button"
 import { COMMUNITY_VIRTUALIZER_REACT_OPTIONS } from "@/hooks/community/virtualizer-react-options"
 import { useVirtualCursorPagination } from "@/hooks/community/use-virtual-cursor-pagination"
 import { MESSAGE_ROWS_ATTR } from "@/lib/community/navigation/conversation-dom-contract"
@@ -23,6 +24,9 @@ const FORUM_LIST_SPACING_CLASS = "p-0"
 type Props = {
   forumChannelId?: string
   tag?: string
+  hasSearchQuery?: boolean
+  readOnly?: boolean
+  onResetFilter?: () => void
   posts: ForumThread[]
   loading?: boolean
   positionScope?: ConversationListScope
@@ -84,7 +88,7 @@ export function ForumPostList(props: Props) {
   return <ForumPostListOwner key={nextMountSlot.generation} {...props} />
 }
 
-function ForumPostListOwner({ posts, loading, tag, positionScope, hasMore, loadingMore, isFetching, isError, onLoadMore, onScrollRoot, onOpenPost, renderPost, loadingContent }: Props) {
+function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readOnly = false, onResetFilter, positionScope, hasMore, loadingMore, isFetching, isError, onLoadMore, onScrollRoot, onOpenPost, renderPost, loadingContent }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const initialized = useRef(false)
   const activeTag = tag ?? positionScope?.tag ?? null
@@ -182,6 +186,23 @@ function ForumPostListOwner({ posts, loading, tag, positionScope, hasMore, loadi
   const active = useConversationActivity()
   const suppressSkeleton = useSuppressHydratedSkeleton()
   const readPositionReady = active && (!posts.length ? !loading : positionReady)
+  const hasActiveTag = Boolean(tag && tag !== "All")
+  const hasActiveFilter = hasActiveTag || hasSearchQuery
+  const emptyLabel = hasSearchQuery
+    ? "No matching posts"
+    : hasActiveTag
+      ? "No posts with this tag"
+      : "No posts yet"
+  const emptyDescription = hasActiveFilter
+    ? "Try a different filter or reset to see all posts."
+    : readOnly
+      ? "Posts shared here will appear in this list."
+      : "Start a topic to kick off the conversation."
+  const emptyAction = hasActiveFilter && onResetFilter ? (
+    <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-9" onClick={onResetFilter}>
+      Reset filter
+    </Button>
+  ) : undefined
   return <ScrollAreaRoot className="relative flex min-h-0 flex-1 flex-col">
     <ScrollAreaViewport ref={bindScrollRoot} role="main" data-testid={suppressSkeleton ? undefined : tid.forumPostList} data-community-conversation-subtype="forum"
       aria-busy={presentation.showSkeleton && !suppressSkeleton || undefined} aria-label={presentation.showSkeleton && !suppressSkeleton ? "Loading forum" : undefined}
@@ -194,7 +215,7 @@ function ForumPostListOwner({ posts, loading, tag, positionScope, hasMore, loadi
         className="flex min-h-full flex-col"
       >
         {!posts.length && loading ? (suppressSkeleton ? null : <div>{loadingContent}</div>)
-          : !posts.length ? <div className="flex min-h-full flex-1 flex-col"><EmptyState icon={ListChevronsUpDown} label={tag ? "No posts with this tag yet. Start one with New Post." : "No posts yet. Start one with New Post."} /></div>
+          : !posts.length ? <div className="flex min-h-full flex-1 flex-col"><EmptyState icon={ListChevronsUpDown} label={emptyLabel} description={emptyDescription} action={emptyAction} /></div>
           : <VirtualRows directDomUpdatesMode="position" items={posts} virtualizer={virtualizer}
             renderItem={(post, index) => <ForumPostListItem first={index === 0} onActivate={onOpenPost ? () => onOpenPost(post.id) : undefined}>{renderPost(post, index)}</ForumPostListItem>}
             containerAttributes={{ [MESSAGE_ROWS_ATTR]: "" }} />}

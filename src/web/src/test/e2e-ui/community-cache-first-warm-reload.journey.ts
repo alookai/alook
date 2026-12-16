@@ -520,7 +520,7 @@ for (const surface of ["forum", "friends", "marked"] as const) for (const empty 
     const assertCached = async () => {
       if (surface === "forum") {
         const list = page.getByTestId(tid.forumPostList)
-        if (empty) await expect(list.getByText("No posts with this tag yet. Start one with New Post.")).toBeVisible()
+        if (empty) await expect(list.getByText("No posts yet")).toBeVisible()
         else { await expect(page.getByTestId(tid.forumThreadCard(targetId))).toBeVisible(); await expect(list.getByText(body, { exact: true })).toBeVisible() }
       } else if (surface === "friends") {
         if (empty) await expect(page.getByText("No friends yet. Add someone from the New tab.")).toBeVisible()
@@ -573,7 +573,7 @@ for (const surface of ["forum", "friends", "marked"] as const) for (const empty 
       const region = page.getByTestId(surface === "marked" ? tid.inboxTabScroll("marked") : tid.conversationLoadError)
       await expect(region.getByRole("alert")).toBeVisible()
       await expect(region.getByRole("button", { name: "Retry", exact: true })).toBeVisible()
-      await expect(region.getByText(surface === "forum" ? "No posts with this tag yet. Start one with New Post."
+      await expect(region.getByText(surface === "forum" ? "No posts yet"
         : surface === "friends" ? "No friends yet. Add someone from the New tab." : "No marked messages")).toHaveCount(0)
       await failure.close()
       const retry = page.waitForResponse(response => {

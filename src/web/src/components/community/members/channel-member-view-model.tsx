@@ -2,10 +2,18 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { useCallback, useContext, useEffect, useMemo, type ComponentProps, type ReactNode } from "react"
+import { createElement, useCallback, useContext, useEffect, useMemo, type ComponentProps, type ReactNode } from "react"
 import { toast } from "sonner"
+import { UserPlus } from "@/components/icons/lucide"
+import { Button } from "@/components/ui/button"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
-import { type CommunityRole as Role, type CommunityChannelIdentity } from "@alook/shared"
+import {
+  evaluateServerCapability,
+  type CommunityRole as Role,
+  type CommunityChannelIdentity,
+  type ServerPolicyScope,
+} from "@alook/shared"
 import type { Category, NavigationChannel } from "@/lib/community/models/navigation"
 import { AddMembersDialog } from "@/components/community/members/add-members-dialog"
 import type { CommunityPanel } from "@/components/community/shell/community-panel"
@@ -59,7 +67,14 @@ export type ChannelMemberPanelProps = Pick<
   | "currentUserId"
 >
 
+const inviteDialogLazy = createPreloadableLazy(
+  () => import("@/components/community/shell/shell-overlays-bundle").then((module) => module.InviteDialog),
+)
+
 type ServerModel = {
+  name?: string
+  invitePolicy?: ServerPolicyScope
+  privateChannelCreatePolicy?: ServerPolicyScope
   categories?: Array<Pick<Category, "private"> & { channels: Array<Pick<NavigationChannel, "id"> & { type?: string }> }>
 } | null | undefined
 
@@ -132,8 +147,25 @@ export function useChannelMemberViewModel({
   const panelServerMembers = panelMembersHook.members
   const composerServerMembers = composerMembersHook.members
   const [memberUi, setMemberUi] = useAtom(useCreateAtom({ channelId, query: "", dialogOpen: false }))
+  const [inviteDialogChannelId, setInviteDialogChannelId] = useAtom(useCreateAtom<string | null>(null))
   const memberQuery = memberUi.channelId === channelId ? memberUi.query : ""
   const manageMembersOpen = memberUi.channelId === channelId && memberUi.dialogOpen
+  const inviteDialogOpen = inviteDialogChannelId === channelId && Boolean(serverId)
+  const closeInviteDialog = useCallback(() => setInviteDialogChannelId(null), [setInviteDialogChannelId])
+  const LoadedInviteDialog = inviteDialogLazy.useLoad(inviteDialogOpen, closeInviteDialog)
+  const canInviteToServer = useMemo(() => {
+    if (!serverId || !currentServer || myRole === undefined) return false
+    return evaluateServerCapability(
+      { userId: currentUser.id, role: myRole },
+      "server.create_invite",
+      {
+        policy: {
+          invitePolicy: currentServer.invitePolicy ?? "everyone",
+          privateChannelCreatePolicy: currentServer.privateChannelCreatePolicy ?? "everyone",
+        },
+      },
+    )
+  }, [currentServer, currentUser.id, myRole, serverId])
 
   useEffect(() => {
     setMemberUi((current) =>
@@ -520,7 +552,15 @@ export function useChannelMemberViewModel({
   ])
 
   const manageMembersDialog = useMemo(() => {
-    if (!manageMembersOpen) return null
+    const inviteDialogNode = inviteDialogOpen && serverId && LoadedInviteDialog
+      ? createElement(LoadedInviteDialog, {
+          open: true,
+          onOpenChange: (open: boolean) => { if (!open) closeInviteDialog() },
+          serverId,
+          serverName: currentServer?.name ?? "",
+        })
+      : null
+    if (!manageMembersOpen) return inviteDialogNode
     if (isNotifyUnit) {
       const participantIds = new Set(
         participantMembersData?.members.map((member) => member.userId) ?? [],
@@ -561,31 +601,56 @@ export function useChannelMemberViewModel({
       disabledReason: member.addRestrictedReason === "owner_not_in_channel" ? "Owner not in channel" : undefined,
     }))
     return (
-      <AddMembersDialog
-        scopeId={`${serverId}:${channelId}:access`}
-        title={`Add members to /${channelName}`}
-        subtitle="Added members can see and post here."
-        candidates={candidates}
-        hasMore={Boolean(addableChannelMembers.hasMore)}
-        loadingMore={Boolean(addableChannelMembers.loadingMore)}
-        onLoadMore={addableChannelMembers.loadMore}
-        onSearch={addableChannelMembers.hasMore || addableChannelMembers.isSearching ? addableChannelMembers.searchMembers : undefined}
-        queryState={{
-          resolved: addableMembersData !== undefined,
-          actionable: addableChannelMembers.observed,
-          loading: addableMembersLoading,
-          error: addableMembersError || Boolean(addableChannelMembers.failed),
-          retrying: addableMembersFetching,
-          retry: () => { void refetchAddableMembers() },
-        }}
-        onAdd={(userId, caller) => {
-          if (!addableChannelMembers.isCurrentRead()) throw new DOMException("Member candidates changed", "AbortError")
-          return addChannelMemberMut.mutateAsync({ userId, assertActive: originalView(caller) })
-        }}
-        onClose={() => setMemberUi({ channelId, query: memberQuery, dialogOpen: false })}
-      />
+      <>
+        <AddMembersDialog
+          scopeId={`${serverId}:${channelId}:access`}
+          title={`Add members to /${channelName}`}
+          subtitle="Added members can see and post here."
+          candidates={candidates}
+          emptyDescription={
+            canInviteToServer
+              ? "Invite teammates or add a bot to this server first, then bring them into this channel."
+              : "All members of this server are already in this channel."
+          }
+          emptyAction={
+            canInviteToServer ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="min-h-11 gap-1.5 sm:min-h-9"
+                onClick={() => {
+                  setMemberUi({ channelId, query: memberQuery, dialogOpen: false })
+                  setInviteDialogChannelId(channelId)
+                }}
+              >
+                <UserPlus aria-hidden="true" className="size-4" />
+                Invite to server
+              </Button>
+            ) : undefined
+          }
+          hasMore={Boolean(addableChannelMembers.hasMore)}
+          loadingMore={Boolean(addableChannelMembers.loadingMore)}
+          onLoadMore={addableChannelMembers.loadMore}
+          onSearch={addableChannelMembers.hasMore || addableChannelMembers.isSearching ? addableChannelMembers.searchMembers : undefined}
+          queryState={{
+            resolved: addableMembersData !== undefined,
+            actionable: addableChannelMembers.observed,
+            loading: addableMembersLoading,
+            error: addableMembersError || Boolean(addableChannelMembers.failed),
+            retrying: addableMembersFetching,
+            retry: () => { void refetchAddableMembers() },
+          }}
+          onAdd={(userId, caller) => {
+            if (!addableChannelMembers.isCurrentRead()) throw new DOMException("Member candidates changed", "AbortError")
+            return addChannelMemberMut.mutateAsync({ userId, assertActive: originalView(caller) })
+          }}
+          onClose={() => setMemberUi({ channelId, query: memberQuery, dialogOpen: false })}
+        />
+        {inviteDialogNode}
+      </>
     )
-  }, [manageMembersOpen, isNotifyUnit, addableMembers, serverId, channelId, channelName, addableMembersData, addableMembersLoading, addableMembersError, addableMembersFetching, participantMembersData, parentMembersData, currentChannelMeta?.name, participantCandidatesResolved, participantCandidatesLoading, participantCandidatesError, participantCandidatesRetrying, retryParticipantCandidates, currentUser.id, addThreadParticipantMut, originalView, setMemberUi, memberQuery, refetchAddableMembers, addChannelMemberMut, channelMembersHook, parentChannelMembersHook, addableChannelMembers])
+  }, [manageMembersOpen, inviteDialogOpen, LoadedInviteDialog, closeInviteDialog, currentServer?.name, canInviteToServer, setInviteDialogChannelId, isNotifyUnit, addableMembers, serverId, channelId, channelName, addableMembersData, addableMembersLoading, addableMembersError, addableMembersFetching, participantMembersData, parentMembersData, currentChannelMeta?.name, participantCandidatesResolved, participantCandidatesLoading, participantCandidatesError, participantCandidatesRetrying, retryParticipantCandidates, currentUser.id, addThreadParticipantMut, originalView, setMemberUi, memberQuery, refetchAddableMembers, addChannelMemberMut, channelMembersHook, parentChannelMembersHook, addableChannelMembers])
 
   const localResolveUserName = useMemoizedMemberNameResolver(
     useSharedMembers

@@ -1,22 +1,39 @@
 "use client"
 
-import { Hash } from "@/components/icons/lucide";
+import { createElement, useCallback, useEffect, useRef, useState } from "react"
+import { canManageServer } from "@alook/shared"
+import { Hash, Plus } from "@/components/icons/lucide"
+import { Button } from "@/components/ui/button"
 import { EmptyState } from "../empty-state"
 import { useCommunityServerRoute } from "@/components/community/shell/community-route-context"
-import { useEffect, useRef } from "react"
+import { useCurrentUser } from "@/contexts/community/current-user"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { CommunityPendingFrame } from "./community-pending-frame"
-import { serverRootHref } from "@/lib/community/navigation/community-route"
-import { useServer } from "@/hooks/community/use-servers"
+import { channelHref, serverRootHref } from "@/lib/community/navigation/community-route"
+import { useCreateChannel } from "@/hooks/community/mutations"
+import { useServer, useViewerServerRole } from "@/hooks/community/use-servers"
 import { useBreakpoint } from "@/hooks/use-mobile"
+import { toastApiError } from "@/lib/api/client"
 import { getLastChannel, resolveCommunityLandingHref } from "@/lib/community/navigation/last-channel"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+
+const createChannelDialogLazy = createPreloadableLazy(
+  () => import("./shell-overlays-bundle").then((module) => module.CreateChannelDialog),
+)
 
 export default function ServerDefaultPage() {
   const { serverId } = useCommunityServerRoute()
   const { router, searchParams } = useCommunityModuleLocation()
+  const currentUser = useCurrentUser()
   const { server: currentServer } = useServer(serverId)
+  const role = useViewerServerRole(serverId, currentUser.id)
+  const isAdmin = canManageServer(role)
+  const createChannelMut = useCreateChannel()
   const breakpoint = useBreakpoint()
   const replacingHrefRef = useRef<string | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
+  const closeCreate = useCallback(() => setCreateOpen(false), [])
+  const LoadedCreateChannelDialog = createChannelDialogLazy.useLoad(createOpen, closeCreate)
 
   useEffect(() => {
     if (breakpoint !== "desktop" || !currentServer) return
@@ -42,8 +59,56 @@ export default function ServerDefaultPage() {
 
   const allChannels = currentServer?.categories.flatMap((cat) => cat.channels) ?? []
   if (currentServer && allChannels.length === 0) {
+    const defaultCategoryId = currentServer.categories.find((cat) => cat.name === "")?.id ?? ""
     return (
-      <EmptyState icon={Hash} label="No channels yet" description="Create a channel from the sidebar to get started." />
+      <>
+        <EmptyState
+          icon={Hash}
+          label="No channels yet"
+          description={
+            isAdmin
+              ? "Create your first channel to start organizing conversations."
+              : "Channels will appear here once an admin adds them."
+          }
+          action={
+            isAdmin ? (
+              <Button
+                type="button"
+                size="sm"
+                className="min-h-11 gap-1.5 sm:min-h-9"
+                onClick={() => setCreateOpen(true)}
+              >
+                <Plus aria-hidden="true" className="size-4" />
+                Create channel
+              </Button>
+            ) : undefined
+          }
+        />
+        {createOpen && isAdmin && LoadedCreateChannelDialog && createElement(LoadedCreateChannelDialog, {
+          category: "",
+          serverDefaultNotificationLevel: currentServer.defaultNotificationLevel,
+          canEditPostingPolicy: true,
+          onClose: closeCreate,
+          onCreate: (ch) => {
+            void createChannelMut
+              .mutateAsync({
+                serverId,
+                categoryId: defaultCategoryId,
+                name: ch.name,
+                type: ch.type,
+                postingPolicy: ch.postingPolicy,
+                botDefaultPermission: ch.botDefaultPermission,
+                defaultNotificationLevel: ch.defaultNotificationLevel,
+              })
+              .then((res) => {
+                router.replace(channelHref(serverId, res.channel.id))
+              })
+              .catch((error) => {
+                toastApiError(error, "Failed to create channel")
+              })
+          },
+        })}
+      </>
     )
   }
 

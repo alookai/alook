@@ -6946,5 +6946,39 @@
       }
     ],
     "reason": "DesktopWindowCaptionFallbackBar is loaded exclusively on Tauri Windows non-/c routes when DesktopTabBar is not active."
+  },
+  "src/web/src/components/community/bots/bot-trigger-provider-chooser.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-empty-states--bot-triggers-catalog",
+        "region": "Inline provider catalogs for Apps and Messaging empty trigger states"
+      }
+    ],
+    "reason": "The authored story mounts BotTriggerProviderChooser directly for both webhook apps and messaging platforms."
+  },
+  "src/web/src/components/community/schedule/schedule-empty-catalog.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-empty-states--schedule-week-catalog",
+        "region": "Desktop week view starter schedule template catalog at zero schedules"
+      },
+      {
+        "story": "web-business-empty-states--schedule-agenda-zero-bots",
+        "region": "Zero-bot schedule empty state with Create a bot CTA"
+      }
+    ],
+    "reason": "Mounted through ScheduleWorkspace, ScheduleWeekView, and ScheduleAgendaView for zero-task and zero-bot schedule states."
+  },
+  "src/web/src/components/community/bots/bot-pii-starter-presets.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-empty-states--privacy-zero-rules",
+        "region": "Four starter privacy redaction preset cards inside BotPiiList when no filters exist"
+      }
+    ],
+    "reason": "Mounted through BotPiiList inside BotPiiWorkspace when a bot has zero privacy filters."
   }
 }
