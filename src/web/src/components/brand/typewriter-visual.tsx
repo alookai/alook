@@ -177,7 +177,7 @@ export function TypewriterVisual({
 
   useTypewriterPaperEntrance(containerRef, animateEntrance, entranceDelay);
 
-  const workspaceArt = <TypewriterWorkspaceArt onSettled={onPaperSettled} />;
+  const workspaceArt = <TypewriterWorkspaceArt onSettled={onPaperSettled} alt={paperHref ? "" : undefined} />;
   const paperTrack = (
     <div className="tw-paper-track">
       <div className={`tw-paper${paper == null ? " tw-paper-workspace" : ""}`} style={animateEntrance ? undefined : { opacity: 1 }}>

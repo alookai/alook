@@ -126,3 +126,36 @@ test('analyzeCssTree scans override maps with options and filters non-production
   assert.equal(tree.hazards.length, 1)
   assert.equal(tree.hazards[0].ruleId, 'css-root-has-selector')
 })
+
+test('catches non-composited properties in @keyframes while allowing transform/opacity and configured legacy allowlist', () => {
+  const css = `
+@keyframes good-fade {
+  from { opacity: 0; transform: translate3d(0, 8px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes bad-shadow {
+  0% { transform: translateY(0); box-shadow: 0 2px 4px black; }
+  50% { transform: translateY(2px); box-shadow: 0 0 0 black; }
+}
+@keyframes bad-motion {
+  0% { offset-distance: 0%; filter: blur(3px); width: 100px; background-position: 0 0; }
+  100% { offset-distance: 100%; filter: blur(0); width: 200px; background-position: 100% 0; }
+}
+`
+  const res = analyzeCssContent('ui/components/hero.module.css', css)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.selector, h.offendingProperties]),
+    [
+      ['css-non-composited-keyframe-property', '@keyframes bad-shadow', ['box-shadow']],
+      ['css-non-composited-keyframe-property', '@keyframes bad-motion', ['background-position', 'filter', 'offset-distance', 'width']],
+    ],
+  )
+
+  const allowlisted = analyzeCssContent('ui/components/hero.module.css', css, {
+    legacyNonCompositedKeyframes: ['ui/components/hero.module.css::bad-shadow'],
+  })
+  assert.deepEqual(
+    allowlisted.hazards.map(h => h.selector),
+    ['@keyframes bad-motion'],
+  )
+})

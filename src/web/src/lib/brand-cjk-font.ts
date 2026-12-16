@@ -9,15 +9,24 @@ export function isCjkBrandInitial(text: string): boolean {
   return CJK_BRAND_INITIAL_PATTERN.test(text)
 }
 
-export const brandCjkFontBootstrapScript =
-  `(()=>{if(document.getElementById(${JSON.stringify(BRAND_CJK_FONT_LINK_ID)}))return;`
-  + `var l=document.createElement("link");`
-  + `l.id=${JSON.stringify(BRAND_CJK_FONT_LINK_ID)};`
-  + `l.rel="stylesheet";`
-  + `l.href=${JSON.stringify(BRAND_CJK_FONT_STYLESHEET_HREF)};`
-  + `l.media="print";`
-  + `l.onload=function(){l.media="all"};`
-  + `document.head.appendChild(l);})()`
+export function ensureBrandCjkFontLoaded(
+  text?: string,
+  doc: Pick<Document, "getElementById" | "createElement" | "head"> | undefined = typeof document === "undefined" ? undefined : document,
+): boolean {
+  if (text !== undefined && !isCjkBrandInitial(text)) return false
+  if (!doc?.head) return false
+  if (doc.getElementById(BRAND_CJK_FONT_LINK_ID)) return true
+  const link = doc.createElement("link")
+  link.id = BRAND_CJK_FONT_LINK_ID
+  link.rel = "stylesheet"
+  link.href = BRAND_CJK_FONT_STYLESHEET_HREF
+  link.media = "print"
+  link.onload = () => {
+    link.media = "all"
+  }
+  doc.head.appendChild(link)
+  return true
+}
 
 function parseUnicodeRangeSegment(segment: string): [number, number] | null {
   const trimmed = segment.trim()

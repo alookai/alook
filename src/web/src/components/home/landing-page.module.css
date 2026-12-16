@@ -103,7 +103,6 @@
   padding-block: 0.08em;
   margin-block: -0.08em;
   overflow: hidden;
-  transition: width 480ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .heroBackendName {
@@ -134,21 +133,24 @@
 }
 
 .heroBackendOutgoing {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  pointer-events: none;
   animation: hero-backend-out 160ms ease-out both;
 }
 
 @keyframes hero-backend-in {
-  from { opacity: 0; filter: blur(3px); transform: translateY(0.22em); }
-  to { opacity: 1; filter: blur(0); transform: translateY(0); }
+  from { opacity: 0; transform: translateY(0.22em); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes hero-backend-out {
-  from { opacity: 1; filter: blur(0); transform: translateY(0); }
-  to { opacity: 0; filter: blur(3px); transform: translateY(-0.22em); }
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-0.22em); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .heroBackendTrack { transition: none; }
   .heroBackendIncoming { animation: none; }
   .heroBackendOutgoing { display: none; }
 }

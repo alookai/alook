@@ -2,7 +2,7 @@
 
 import { isTauri } from "@alook/shared/mode"
 import { GOOGLE_ADS_SIGNUP_FRAME_ID, clearLandingAttribution, googleCommand, isPublicAnalyticsPath, readAnalyticsConsent } from "@/lib/analytics-consent"
-import { LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ONBOARDING_ANALYTICS_STAGES, ONBOARDING_SETUP_MODES, ONBOARDING_HARNESS_IDS, PRODUCT_ANALYTICS_EVENTS, ANALYTICS_ORIGIN, GOOGLE_ADS_SIGNUP_DESTINATION, pricingCtaParams, checkoutParams, type BlogNewsletterPlacement, type OnboardingAnalyticsContext, type OnboardingSetupMode, type PricingCtaFields, type CheckoutFields } from "@/lib/product-analytics-contract"
+import { LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ONBOARDING_ANALYTICS_STAGES, ONBOARDING_SETUP_MODES, ONBOARDING_HARNESS_IDS, PRODUCT_ANALYTICS_EVENTS, ANALYTICS_ORIGIN, GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TRACKING_ENABLED, pricingCtaParams, checkoutParams, type BlogNewsletterPlacement, type OnboardingAnalyticsContext, type OnboardingSetupMode, type PricingCtaFields, type CheckoutFields } from "@/lib/product-analytics-contract"
 import { authFailureParams } from "@/lib/auth-failure"
 
 export type ProductAnalyticsInput =
@@ -77,7 +77,11 @@ function sendFromAnalyticsFrame(
   else frame.addEventListener("load", send, { once: true })
 }
 
-export async function captureProductAnalytics(input: ProductAnalyticsInput, assertCurrent?: () => void): Promise<void> {
+export async function captureProductAnalytics(
+  input: ProductAnalyticsInput,
+  assertCurrent?: () => void,
+  options?: { googleAdsEnabled?: boolean },
+): Promise<void> {
   try {
     if (typeof window === "undefined" || window.location.origin !== ANALYTICS_ORIGIN || isTauri() || readAnalyticsConsent() === "denied") return
     assertCurrent?.()
@@ -120,7 +124,7 @@ export async function captureProductAnalytics(input: ProductAnalyticsInput, asse
     if ((input.event === "sign_up" || input.event === "sign_in_success" || input.event === "sign_in_failed") && ["email", "email_otp", "github", "google", "apple", "development_password"].includes(input.method)) params.method = input.method
     if (input.event === "sign_in_failed" && ["send_code", "verify_code", "social_start", "provider_callback"].includes(input.failureStage)) params.failure_stage = input.failureStage
     if (input.event === "sign_in_failed") Object.assign(params, authFailureParams(input.error))
-    if (input.event === "sign_up") {
+    if (input.event === "sign_up" && (options?.googleAdsEnabled ?? GOOGLE_ADS_TRACKING_ENABLED)) {
       sendFromAnalyticsFrame(true, frame => frame?.sendSignupConversion?.(GOOGLE_ADS_SIGNUP_DESTINATION), assertCurrent)
     }
     if (isPublicAnalyticsPath(window.location.pathname)) {

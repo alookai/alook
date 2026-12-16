@@ -1,5 +1,5 @@
 import { createElement } from "react"
-import { render, screen } from "@/test/react-dom-harness"
+import { act, render, screen } from "@/test/react-dom-harness"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { LandingTestimonials } from "./landing-testimonials"
 import { rankTestimonials, type LandingTestimonial } from "./landing-testimonials-data"
@@ -18,7 +18,10 @@ function post(id: string, followers: number | null): LandingTestimonial {
   }
 }
 
-afterEach(() => { posts.length = 0 })
+afterEach(() => {
+  posts.length = 0
+  vi.unstubAllGlobals()
+})
 
 describe("landing testimonials", () => {
   it("ranks known follower counts ahead of unknown counts without changing the source", () => {
@@ -33,6 +36,12 @@ describe("landing testimonials", () => {
   })
 
   it("exposes all20 original sources once in follower order without extra controls", () => {
+    const callbacks: IntersectionObserverCallback[] = []
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: IntersectionObserverCallback) { callbacks.push(callback) }
+      observe() {}
+      disconnect() {}
+    })
     posts.push(...Array.from({ length: 20 }, (_, i) => post(String(i + 1), i * 100)))
     const { container } = render(createElement(LandingTestimonials))
     const links = screen.getAllByRole("link")
@@ -42,8 +51,16 @@ describe("landing testimonials", () => {
       expect(link.getAttribute("target")).toBe("_blank")
       expect(link.getAttribute("rel")).toBe("noopener noreferrer")
       expect(link.getAttribute("tabindex")).toBeNull()
-      expect(link.getAttribute("aria-label")).toMatch(/^Author \d+ \(@author\d+\) on X \(new tab\)$/)
+      expect(link.getAttribute("aria-label")).toBeNull()
+      expect(link.querySelector(".sr-only")?.textContent).toBe(" (on X, new tab)")
     }
+    expect(container.querySelector('[data-motion-paused="true"]')).toBeInTheDocument()
+    act(() => {
+      for (const cb of callbacks) {
+        cb([{ isIntersecting: true, intersectionRatio: 0.5 } as IntersectionObserverEntry], {} as IntersectionObserver)
+      }
+    })
+    expect(container.querySelector('[data-motion-paused="true"]')).toBeNull()
     expect(container.textContent).not.toMatch(/open original post|opens in a new tab/i)
     expect(screen.getAllByRole("listitem")).toHaveLength(20)
     expect(container.querySelector("button, details, iframe, script")).toBeNull()

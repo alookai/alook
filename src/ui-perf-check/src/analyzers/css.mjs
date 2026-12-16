@@ -102,8 +102,58 @@ function splitTopLevel(str, delimiter) {
 export function parseCss(source) {
   const clean = stripCommentsPreservingLines(source)
   const rules = []
+  const keyframes = []
   const containerQueries = []
   const containerDeclarations = []
+
+  function parseKeyframeFrames(startIdx, endIdx) {
+    const frames = []
+    let i = startIdx
+    let quote = null
+    let stmtStart = startIdx
+    while (i < endIdx) {
+      const ch = clean[i]
+      if (quote) {
+        if (ch === '\\') { i += 2; continue }
+        if (ch === quote) quote = null
+        i += 1
+        continue
+      }
+      if (ch === '"' || ch === "'") { quote = ch; i += 1; continue }
+      if (ch === '{') {
+        const selector = clean.slice(stmtStart, i).trim().replace(/\s+/g, ' ')
+        let braceDepth = 1
+        let j = i + 1
+        let q2 = null
+        while (j < endIdx && braceDepth > 0) {
+          const c2 = clean[j]
+          if (q2) {
+            if (c2 === '\\') { j += 2; continue }
+            if (c2 === q2) q2 = null
+            j += 1
+            continue
+          }
+          if (c2 === '"' || c2 === "'") { q2 = c2; j += 1; continue }
+          if (c2 === '{') braceDepth += 1
+          else if (c2 === '}') braceDepth -= 1
+          j += 1
+        }
+        const frameBodyStart = i + 1
+        const frameBodyEnd = j - 1
+        if (selector) {
+          frames.push({
+            selector,
+            declarations: parseDeclarations(clean.slice(frameBodyStart, frameBodyEnd), frameBodyStart, clean),
+          })
+        }
+        i = j
+        stmtStart = j
+        continue
+      }
+      i += 1
+    }
+    return frames
+  }
 
   function parseBlock(startIdx, endIdx, atContext) {
     let i = startIdx
@@ -172,7 +222,15 @@ export function parseCss(source) {
               atContext: [...atContext],
             })
           }
-          if (!['keyframes', '-webkit-keyframes', 'font-face', 'property', 'page'].includes(atName)) {
+          if (atName === 'keyframes' || atName === '-webkit-keyframes') {
+            const name = preludeTrim.slice(atName.length + 1).trim()
+            keyframes.push({
+              name,
+              line,
+              atContext: [...atContext],
+              frames: parseKeyframeFrames(bodyStart, bodyEnd),
+            })
+          } else if (!['font-face', 'property', 'page'].includes(atName)) {
             parseBlock(bodyStart, bodyEnd, [...atContext, preludeTrim])
           }
         } else if (preludeTrim) {
@@ -226,7 +284,7 @@ export function parseCss(source) {
   }
 
   parseBlock(0, clean.length, [])
-  return { rules, containerQueries, containerDeclarations }
+  return { rules, keyframes, containerQueries, containerDeclarations }
 }
 
 function hasTopLevelBrace(text) {
@@ -300,6 +358,38 @@ function parseDeclarations(bodyText, bodyStartOffset, fullClean) {
 }
 
 const BROAD_TRANSITION_ALL_PROPS = new Set(['all'])
+const NON_COMPOSITED_KEYFRAME_PROPS = new Set([
+  'box-shadow',
+  'offset-distance',
+  'width',
+  'height',
+  'min-width',
+  'max-width',
+  'min-height',
+  'max-height',
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'margin',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'padding',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'border-width',
+  'font-size',
+  'line-height',
+  'letter-spacing',
+  'background-position',
+  'background-size',
+  'filter',
+  'backdrop-filter',
+])
 const BASE_ROOT_HAS_TARGETS = ':global\\(\\s*(?:html|body|:root|\\*)\\s*\\)|html|body|:root|\\*'
 const BROAD_GROUP_HAS_RE = /(?:^|[\s>+~,(])\.group(?::[a-zA-Z-]+(?:\([^)]*\))?)*:has\(/i
 
@@ -401,8 +491,34 @@ export function analyzeCssContent(filePath, content, options = {}) {
   const rootHasRe = buildRootHasRegex(options.extraRootHasSelectors ?? [])
   const hotListPatterns = options.hotListSelectorPatterns ?? []
   const hotListLabel = options.hotListLabel ?? 'hot virtualized list rows'
+  const legacyKeyframes = new Set(options.legacyNonCompositedKeyframes ?? [])
   const hazards = []
   const hasSelectors = []
+
+  for (const kf of parsed.keyframes) {
+    if (legacyKeyframes.has(`${filePath}::${kf.name}`)) continue
+    const offending = []
+    for (const frame of kf.frames) {
+      for (const decl of frame.declarations) {
+        if (NON_COMPOSITED_KEYFRAME_PROPS.has(decl.property)) {
+          offending.push(decl)
+        }
+      }
+    }
+    if (offending.length > 0) {
+      const offendingProperties = [...new Set(offending.map(d => d.property))].sort()
+      hazards.push({
+        ruleId: 'css-non-composited-keyframe-property',
+        category: 'compositor-pipeline',
+        severity: 'error',
+        file: filePath,
+        line: offending[0].line,
+        selector: `@keyframes ${kf.name}`,
+        offendingProperties,
+        reason: `@keyframes ${kf.name} animates non-composited CSS property (${offendingProperties.join(', ')}), forcing main-thread paint/layout every frame; animate transform/opacity instead.`,
+      })
+    }
+  }
 
   for (const rule of parsed.rules) {
     const inReducedMotion = rule.atContext.some(ctx => /prefers-reduced-motion\s*:\s*reduce/i.test(ctx))

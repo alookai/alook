@@ -1,5 +1,5 @@
 import { isTauri } from "@alook/shared/mode"
-import { ANALYTICS_ORIGIN, GOOGLE_ADS_TAG_ID } from "./product-analytics-contract"
+import { ANALYTICS_ORIGIN, GOOGLE_ADS_TAG_ID, GOOGLE_ADS_TRACKING_ENABLED } from "./product-analytics-contract"
 
 export const ANALYTICS_CONSENT_COOKIE = "alook_analytics_consent"
 const ANALYTICS_CONSENT_VERSION = "v1"
@@ -104,8 +104,8 @@ export function updateGooglePageFields(href: string): void {
   } catch {}
 }
 
-export function startGoogleAds(): void {
-  if (window.location.origin !== ANALYTICS_ORIGIN || !isPublicAnalyticsPath(window.location.pathname)
+export function startGoogleAds(enabled: boolean = GOOGLE_ADS_TRACKING_ENABLED): void {
+  if (!enabled || window.location.origin !== ANALYTICS_ORIGIN || !isPublicAnalyticsPath(window.location.pathname)
     || readAnalyticsConsent() === "denied" || document.getElementById(adsScriptId)) return
   googleCommand("set", "ads_data_redaction", true)
   googleCommand("js", new Date())

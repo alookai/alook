@@ -1,59 +1,114 @@
-import { useEffect, useId } from "react";
-import { preload } from "react-dom";
+"use client";
+
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useTheme } from "next-themes";
 
 const workspaceImages = {
   light: "/landing/typewriter-workspace.webp",
   dark: "/landing/typewriter-workspace-dark.webp",
 };
-const frame = { x: 10, y: 12, width: 380, height: 201 };
 
-export function TypewriterWorkspaceArt({ onSettled }: { onSettled?: () => void }) {
-  const clipId = useId();
-  preload(workspaceImages.light, { as: "image", fetchPriority: "high" });
+const DEFAULT_ALT =
+  "Alook workspace with two people and two bots chatting in the same channel";
 
-  useEffect(() => {
-    if (!onSettled) return;
-    let active = true;
-    const image = new Image();
-    image.src = document.documentElement.classList.contains("dark")
-      ? workspaceImages.dark
-      : workspaceImages.light;
-    const finish = () => { if (active) onSettled(); };
-    void image.decode().then(finish, finish);
-    return () => { active = false; };
+const emptySubscribe = () => () => {};
+
+function useHydrated(): boolean {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
+}
+
+export function TypewriterWorkspaceArt({
+  onSettled,
+  alt = DEFAULT_ALT,
+}: {
+  onSettled?: () => void;
+  alt?: string;
+}) {
+  const { theme } = useTheme();
+  const hydrated = useHydrated();
+  const imgRef = useRef<HTMLImageElement>(null);
+  const settledRef = useRef(false);
+
+  const settle = useCallback(() => {
+    if (settledRef.current) return;
+    settledRef.current = true;
+    onSettled?.();
   }, [onSettled]);
 
+  useEffect(() => {
+    if (!onSettled || settledRef.current) return;
+    const img = imgRef.current;
+    if (!img) return;
+    let active = true;
+    const finish = () => {
+      if (active) settle();
+    };
+    if (img.complete) {
+      if (typeof img.decode === "function") {
+        void img.decode().then(finish, finish);
+      } else {
+        finish();
+      }
+    }
+    return () => {
+      active = false;
+    };
+  }, [onSettled, settle]);
+
+  const explicitTheme = hydrated && (theme === "light" || theme === "dark") ? theme : null;
+  const imgElement = (
+    <img
+      ref={imgRef}
+      src={explicitTheme === "dark" ? workspaceImages.dark : workspaceImages.light}
+      alt={alt}
+      width={760}
+      height={402}
+      fetchPriority="high"
+      decoding="async"
+      draggable={false}
+      onLoad={() => {
+        const img = imgRef.current;
+        if (img && typeof img.decode === "function") {
+          void img.decode().then(settle, settle);
+        } else {
+          settle();
+        }
+      }}
+      onError={settle}
+      className="block size-full object-cover"
+    />
+  );
+
   return (
-    <svg
-      className="block h-auto w-full select-none"
-      viewBox="7 9.2 386 213"
-      role="img"
-      aria-label="Alook workspace with two people and two bots chatting in the same channel"
-      focusable="false"
-    >
-      <defs>
-        <clipPath id={clipId}>
-          <rect {...frame} rx="9" />
-        </clipPath>
-      </defs>
-      <rect {...frame} rx="9" fill="var(--tw-paper)" />
-      <g clipPath={`url(#${clipId})`}>
-        <image {...frame} href={workspaceImages.light} className="dark:hidden" />
-        <image {...frame} href={workspaceImages.dark} className="hidden dark:block" />
-        <g aria-hidden="true" className="dark:hidden">
-          <rect x="188.5" y="46.7" width="18" height="10.5" rx="5.25" fill="#e6efd4" stroke="#b7cc9c" strokeWidth="0.6" />
-          <text x="197.5" y="54.1" textAnchor="middle" fontSize="6.4" fontWeight="600" fontFamily="system-ui, sans-serif" fill="#2e4a2b">AI</text>
-          <rect x="197.5" y="149.2" width="18" height="10.5" rx="5.25" fill="#e6efd4" stroke="#b7cc9c" strokeWidth="0.6" />
-          <text x="206.5" y="156.6" textAnchor="middle" fontSize="6.4" fontWeight="600" fontFamily="system-ui, sans-serif" fill="#2e4a2b">AI</text>
-        </g>
-        <g aria-hidden="true" className="hidden dark:block">
-          <rect x="188.5" y="46.7" width="18" height="10.5" rx="5.25" fill="#25362c" stroke="#3c5646" strokeWidth="0.6" />
-          <text x="197.5" y="54.1" textAnchor="middle" fontSize="6.4" fontWeight="600" fontFamily="system-ui, sans-serif" fill="#c9f06b">AI</text>
-          <rect x="197.5" y="149.2" width="18" height="10.5" rx="5.25" fill="#25362c" stroke="#3c5646" strokeWidth="0.6" />
-          <text x="206.5" y="156.6" textAnchor="middle" fontSize="6.4" fontWeight="600" fontFamily="system-ui, sans-serif" fill="#c9f06b">AI</text>
-        </g>
-      </g>
-      <rect {...frame} rx="9" fill="none" stroke="var(--tw-body-lo)" strokeWidth="0.7" />
-    </svg>
+    <div className="tw-workspace-art relative block w-full select-none">
+      <div className="tw-workspace-frame">
+        {explicitTheme ? (
+          imgElement
+        ) : (
+          <picture className="block size-full">
+            <source media="(prefers-color-scheme: dark)" srcSet={workspaceImages.dark} />
+            {imgElement}
+          </picture>
+        )}
+        <span
+          aria-hidden="true"
+          className="tw-workspace-ai-badge"
+          style={{ left: "46.97%", top: "17.26%" }}
+        >
+          AI
+        </span>
+        <span
+          aria-hidden="true"
+          className="tw-workspace-ai-badge"
+          style={{ left: "49.34%", top: "68.26%" }}
+        >
+          AI
+        </span>
+      </div>
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 import rawContractInput0 from "./server-rail.tsx?raw"
-import globalsCss from "../../../../app/globals.css?raw"
+import globalsCss from "../../../../app/community-globals.css?raw"
 import { describe, expect, it } from "vitest"
 
 describe("ServerRail Home brand mark", () => {

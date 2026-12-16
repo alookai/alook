@@ -32,8 +32,10 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     await preloadMarkdownBlockSheets()
     const here = dirname(fileURLToPath(import.meta.url))
     const globalsPath = resolve(here, "../../../../app/globals.css")
+    const communityGlobalsPath = resolve(here, "../../../../app/community-globals.css")
     const streamdownCssPath = resolve(here, "./streamdown-message.css")
-    const source = `${readFileSync(globalsPath, "utf8")}\n${readFileSync(streamdownCssPath, "utf8")}`
+    const communityCss = readFileSync(communityGlobalsPath, "utf8").replace(/^@(?:reference|import|source)\b[^;]*;\s*/gm, "")
+    const source = `${readFileSync(globalsPath, "utf8")}\n${communityCss}\n${readFileSync(streamdownCssPath, "utf8")}`
     const compiler = await compile(source, {
       base: dirname(globalsPath),
       onDependency() {},

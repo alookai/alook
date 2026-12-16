@@ -1,4 +1,4 @@
-import resolvedRawInput0 from "../../../../app/globals.css?raw"
+import resolvedRawInput0 from "../../../../app/community-globals.css?raw"
 import { createElement, type ReactNode } from "react"
 import type { Editor } from "@tiptap/react"
 import { readFileSync } from "node:fs"

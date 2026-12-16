@@ -1,102 +1,20 @@
-@import "tailwindcss";
-@import "tw-animate-css";
-@import "shadcn/tailwind.css";
+@layer theme, base, components, utilities;
+@import "./tailwind-theme.css";
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
 @import "../components/brand/technostalgia.css";
-@source "../node_modules/streamdown/dist/*.js";
-@source "../node_modules/@streamdown/mermaid/dist/*.js";
-@source "../node_modules/@streamdown/cjk/dist/*.js";
-@source "../node_modules/@streamdown/math/dist/*.js";
-
-@custom-variant dark (
-  &:where(
-    [data-theme-mode="dark"],
-    [data-theme-mode="dark"] *,
-    :is(.dark, .dark *):not([data-theme-mode="light"], [data-theme-mode="light"] *)
-  )
-);
-
-@media (min-width: 640px) {
-  html[data-community-shell-layout] [data-slot="community-shell-root"] [data-slot="resizable-panel-group"][data-testid="community-shell"] > [data-slot="resizable-panel"][data-testid="sidebar"] {
-    flex-basis: var(--community-shell-prepaint-sidebar-width) !important;
-    flex-grow: 0 !important;
-    flex-shrink: 0 !important;
-  }
-
-  html[data-community-shell-layout] [data-slot="community-shell-root"] [data-slot="resizable-panel-group"][data-testid="community-shell"] > [data-slot="resizable-panel"][data-testid="main"] {
-    flex-basis: 0 !important;
-    flex-grow: 1 !important;
-  }
-
-  html[data-community-shell-layout] [data-slot="community-shell-root"] [data-slot="community-user-bar-overlay"] {
-    --community-desktop-user-bar-width: var(--community-shell-prepaint-user-bar-width) !important;
-  }
-}
-
-@theme inline {
-  --text-base: 0.9375rem;
-  --text-base--line-height: 1.6;
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-dm-sans);
-  --font-mono: var(--font-dm-mono);
-  --font-heading: var(--font-dm-sans);
-  --font-display: var(--font-instrument-serif);
-  --font-news: var(--font-literata);
-  --font-brand: var(--font-caveat), "Ma Shan Zheng", cursive;
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
-  --color-ring: var(--ring);
-  --color-input: var(--input);
-  --color-border: var(--border);
-  --color-control-outline: var(--control-outline-bg);
-  --color-control-outline-hover: var(--control-outline-hover);
-  --color-control-outline-border: var(--control-outline-border);
-  --color-control-ghost-hover: var(--control-ghost-hover);
-  --color-control-field: var(--control-field-bg);
-  --color-control-field-hover: var(--control-field-hover);
-  --color-control-field-disabled: var(--control-field-disabled-bg);
-  --color-control-destructive: var(--control-destructive-bg);
-  --color-control-destructive-hover: var(--control-destructive-hover);
-  --color-status-online: var(--status-online);
-  --color-status-offline: var(--status-offline);
-  --color-destructive: var(--destructive);
-  --color-warning: var(--warning);
-  --color-approval-pass: var(--approval-pass);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary: var(--primary);
-  --color-apple-signin: var(--apple-signin);
-  --color-apple-signin-foreground: var(--apple-signin-foreground);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
-  --color-card: var(--card);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
-  --ease-continuity: cubic-bezier(0.32, 0.72, 0, 1);
-  --ease-spring-snappy: cubic-bezier(0.22, 1.18, 0.36, 1);
-}
+@source not "../components/community";
+@source not "./c";
+@source not "./demo";
+@source not "./brand-visual";
+@source not "../test";
+@source not "../**/*.test.*";
+@source not "../../blog";
+@source not "../../app-store-capture";
+@source not "../../readme-capture";
+@source "../components/community/community-avatar.tsx";
+@source "../components/community/messages/message-author-line.tsx";
+@source "../components/community/machines/machine-runtimes.tsx";
 
 @supports (transition-timing-function: linear(0, 1)) {
   :root {
@@ -106,16 +24,6 @@
       1.066 30.3%, 1.022 41.3%, 1.002 51.3%, 0.996 62.6%, 1.001 84.4%, 1
     );
   }
-}
-
-.community-ws-connecting-loader {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  color: var(--foreground);
-  user-select: none;
 }
 
 :root {
@@ -341,16 +249,6 @@
   }
 }
 
-.forum-tag-color {
-  color: oklch(var(--forum-tag-text-l) var(--forum-tag-text-c) var(--forum-tag-hue));
-  background-color: oklch(var(--forum-tag-bg-l) var(--forum-tag-bg-c) var(--forum-tag-hue));
-}
-
-.automation-write-color {
-  color: oklch(var(--forum-tag-bg-l) var(--forum-tag-bg-c) var(--forum-tag-hue));
-  background-color: oklch(var(--forum-tag-text-l) var(--forum-tag-text-c) var(--forum-tag-hue));
-}
-
 /* ── Object-mimicry card grain texture (shared) ── */
 .card-grain {
   position: relative;
@@ -545,9 +443,6 @@
    ╰───────────────────────╯
 */
 
-/* Onboarding motion tiles (community/onboarding-tiles/*). Scoped .ot-* classes;
-   accent/green maps to the real --status-online token so it matches the app's
-   presence dot and themes light/dark automatically. */
 .ot-svg {
   display: block;
   color: var(--line, var(--muted-foreground));
@@ -637,6 +532,46 @@
 /* ── Paper — slides up inside the track ── */
 .tw-paper.tw-paper-workspace {
   padding: 4px 4px 40px;
+}
+
+.tw-workspace-art {
+  aspect-ratio: 386 / 213;
+}
+
+.tw-workspace-frame {
+  position: absolute;
+  left: 0.78%;
+  top: 1.31%;
+  width: 98.45%;
+  height: 94.37%;
+  overflow: hidden;
+  border-radius: 9px;
+  background-color: var(--tw-paper);
+  box-shadow: 0 0 0 0.7px var(--tw-body-lo);
+}
+
+.tw-workspace-ai-badge {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 4.74%;
+  height: 5.22%;
+  border-radius: 9999px;
+  border: 0.6px solid #b7cc9c;
+  background-color: #e6efd4;
+  color: #2e4a2b;
+  font-family: system-ui, sans-serif;
+  font-size: 6.4px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+}
+
+:is(.dark, [data-theme-mode="dark"]) .tw-workspace-ai-badge {
+  border-color: #3c5646;
+  background-color: #25362c;
+  color: #c9f06b;
 }
 
 .tw-paper {
@@ -994,17 +929,24 @@
 }
 
 @keyframes tw-press {
-
   0%,
   88%,
   100% {
     transform: translateY(0);
-    box-shadow: 0 2px 0 oklch(0.55 0.015 65), 0 3px 6px rgba(0, 0, 0, 0.2), inset 0 1px 2px rgba(255, 255, 255, 0.7);
   }
 
   5% {
     transform: translateY(2px);
-    box-shadow: 0 0 0 oklch(0.55 0.015 65), 0 1px 2px rgba(0, 0, 0, 0.1), inset 0 1px 2px rgba(255, 255, 255, 0.7);
+  }
+}
+
+.hero-section[data-hero-motion-paused="true"] .tw-key:not(.tw-return-key) {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tw-key:not(.tw-return-key) {
+    animation: none !important;
   }
 }
 
@@ -1305,82 +1247,6 @@
   }
 }
 
-@keyframes user-bar-running-bots-breathe {
-  0%,
-  100% {
-    opacity: 0.24;
-    transform: scale(0.96);
-  }
-
-  50% {
-    opacity: 0.52;
-    transform: scale(1.06);
-  }
-}
-
-.user-bar-running-bots-glow {
-  animation: user-bar-running-bots-breathe 2.8s cubic-bezier(0.65, 0, 0.35, 1) infinite;
-  will-change: opacity, transform;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .user-bar-running-bots-glow {
-    animation: none;
-    opacity: 0.32;
-    transform: none;
-  }
-}
-
-/* Compact 3-bar working indicator for active bots on sidebar channel rows. */
-@keyframes following-bots-working-bar {
-  0%,
-  100% {
-    transform: scaleY(0.45);
-    opacity: 0.55;
-  }
-
-  50% {
-    transform: scaleY(1);
-    opacity: 1;
-  }
-}
-
-.following-bots-working-bar {
-  transform-origin: center;
-  animation: following-bots-working-bar 1.1s ease-in-out infinite;
-  will-change: transform, opacity;
-}
-
-@supports (animation-delay: calc(sibling-index() * 1ms)) {
-  .following-bots-working-bar {
-    animation-delay: calc((sibling-index() - 1) * 180ms);
-  }
-}
-
-@supports not (animation-delay: calc(sibling-index() * 1ms)) {
-  .following-bots-working-bar:nth-child(2) {
-    animation-delay: 180ms;
-  }
-
-  .following-bots-working-bar:nth-child(3) {
-    animation-delay: 360ms;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .following-bots-working-bar {
-    animation: none;
-    transform: none;
-    opacity: 0.9;
-  }
-}
-
-@container sidebar-list (max-width: 210px) {
-  [data-slot="following-bots-avatars-group"] {
-    display: none;
-  }
-}
-
 /* ── Utility: hide scrollbar ── */
 .scrollbar-none,
 .base-ui-disable-scrollbar {
@@ -1397,26 +1263,6 @@
    opt into a zero-gutter hidden scrollbar. */
 .thin-scrollbar.scrollbar-none {
   scrollbar-width: none;
-}
-
-/* Non-scrolling bottom alpha mask for MessageList driven by ScrollAreaRoot's
-   overflow-y-end state; keeps ConversationBackdrop transparent and avoids
-   WKWebView/Chromium composited scroll-mask clipping on ScrollAreaViewport. */
-[data-slot="scroll-area"][data-overflow-y-end] > [data-slot="message-list-fade-layer"] {
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    #000 0,
-    #000 calc(100% - min(12%, calc(var(--spacing) * 10))),
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    #000 0,
-    #000 calc(100% - min(12%, calc(var(--spacing) * 10))),
-    transparent 100%
-  );
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
 }
 
 
@@ -1764,511 +1610,6 @@
   font-style: italic;
 }
 
-
-.chat-input-line-height {
-  line-height: 24px;
-}
-
-/* Mention highlight — underline */
-.mention-highlight {
-  text-decoration: underline;
-  text-decoration-color: var(--foreground);
-  text-underline-offset: 2px;
-  text-decoration-thickness: 1.5px;
-}
-
-/* Channel-ref chip (composer `/`-autocomplete) — same underline treatment
-   as `.mention-highlight` so the two in-editor pills read consistently. */
-.channel-ref-highlight {
-  text-decoration: underline;
-  text-decoration-color: var(--foreground);
-  text-underline-offset: 2px;
-  text-decoration-thickness: 1.5px;
-}
-
-/* Inline quote chip in community composer (at caret or mid-sentence). */
-.composer-quote-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  max-width: 144px;
-  vertical-align: middle;
-  margin-inline: 0.125rem;
-  padding: 0.125rem 0.25rem 0.125rem 0.4375rem;
-  border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in oklab, var(--background) 88%, transparent);
-  color: var(--foreground);
-  font-size: 0.75rem;
-  line-height: 1.25rem;
-  user-select: none;
-  transition: border-color 150ms ease, background-color 150ms ease;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .composer-quote-chip:has(.composer-quote-chip-body[data-jumpable="true"]):hover {
-    border-color: color-mix(in oklab, var(--ring) 70%, transparent);
-    background: color-mix(in oklab, var(--accent) 60%, var(--background));
-  }
-}
-
-@media (min-width: 640px) {
-  .composer-quote-chip {
-    max-width: 240px;
-  }
-}
-
-.composer-quote-chip.ProseMirror-selectednode {
-  border-color: var(--ring);
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ring) 45%, transparent);
-}
-
-.composer-quote-chip-body {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3125rem;
-  min-width: 0;
-  flex: 1 1 auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-}
-
-.composer-quote-chip-body[data-jumpable="true"] {
-  cursor: pointer;
-}
-
-.composer-quote-chip-body[data-jumpable="false"] {
-  cursor: default;
-}
-
-.composer-quote-chip-body:focus-visible {
-  border-radius: var(--radius-xs);
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
-}
-
-.composer-quote-chip-icon {
-  width: 0.75rem;
-  height: 0.75rem;
-  flex-shrink: 0;
-  color: var(--muted-foreground);
-}
-
-.composer-quote-chip-preview {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.composer-quote-chip-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1rem;
-  height: 1rem;
-  flex-shrink: 0;
-  border-radius: 9999px;
-  color: var(--muted-foreground);
-  cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .composer-quote-chip-remove:hover {
-    background: color-mix(in oklab, var(--foreground) 10%, transparent);
-    color: var(--foreground);
-  }
-}
-
-.composer-quote-chip-remove:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
-}
-
-.composer-quote-chip-remove svg {
-  width: 0.75rem;
-  height: 0.75rem;
-}
-
-/* Community chat markdown — messages span the full row width. The base
-   `.markdown p` caps paragraphs at 65ch (a reading measure for long-form
-   surfaces: blog, agent chat, calendar). Chat rows are already width-bounded
-   by the message column, so the extra cap only leaves dead space on wide
-   viewports; lift it here so a message line extends to the full row. */
-.markdown-chat p,
-.markdown-chat [data-md-p] {
-  max-width: none;
-}
-
-.markdown-chat blockquote {
-  margin: 0.25rem 0;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
-  border-radius: var(--radius-lg);
-  background: color-mix(in oklab, var(--muted) 55%, transparent);
-  font-style: normal;
-  font-size: 0.8125rem;
-  line-height: 1.45;
-  color: var(--muted-foreground);
-}
-
-.markdown-chat blockquote p,
-.markdown-chat blockquote [data-md-p] {
-  margin-top: 0.25em;
-  margin-bottom: 0.25em;
-  line-height: inherit;
-}
-
-.markdown-chat blockquote > :first-child,
-.markdown-chat blockquote [data-slot="message-blockquote-content"] > :first-child {
-  margin-top: 0;
-}
-
-.markdown-chat blockquote > :last-child,
-.markdown-chat blockquote [data-slot="message-blockquote-content"] > :last-child {
-  margin-bottom: 0;
-}
-
-/* ── TipTap editor styles ── */
-.tiptap {
-  line-height: 1.6;
-}
-
-.tiptap p {
-  margin: 0.25em 0;
-}
-
-.tiptap>p:first-child {
-  margin-top: 0;
-}
-
-.tiptap>p:last-child {
-  margin-bottom: 0;
-}
-
-.tiptap p.is-editor-empty:first-child::before {
-  color: var(--muted-foreground);
-  opacity: 0.5;
-  content: attr(data-placeholder);
-  float: left;
-  height: 0;
-  pointer-events: none;
-}
-
-.tiptap h1 {
-  font-size: 1.5em;
-  font-weight: 700;
-  margin: 0.5em 0 0.25em;
-  line-height: 1.3;
-}
-
-.tiptap h2 {
-  font-size: 1.25em;
-  font-weight: 600;
-  margin: 0.5em 0 0.25em;
-  line-height: 1.35;
-}
-
-.tiptap h3 {
-  font-size: 1.1em;
-  font-weight: 600;
-  margin: 0.4em 0 0.2em;
-  line-height: 1.4;
-}
-
-.tiptap ul {
-  list-style-type: disc;
-  padding-left: 1.5em;
-  margin: 0.4em 0;
-}
-
-.tiptap ol {
-  list-style-type: decimal;
-  padding-left: 1.5em;
-  margin: 0.4em 0;
-}
-
-.tiptap li {
-  margin: 0.15em 0;
-}
-
-.tiptap li p {
-  margin: 0;
-}
-
-.tiptap blockquote {
-  border-left: 2px solid var(--border);
-  padding-left: 0.75em;
-  margin: 0.5em 0;
-  color: var(--muted-foreground);
-}
-
-.tiptap a {
-  color: var(--primary);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.tiptap hr {
-  border: none;
-  border-top: 1px solid var(--border);
-  margin: 0.75em 0;
-}
-
-.tiptap img {
-  max-width: 100%;
-  border-radius: 0.375rem;
-}
-
-.tiptap u {
-  text-decoration: underline;
-}
-
-.tiptap s {
-  text-decoration: line-through;
-}
-
-/* ── Chat composer (TipTap input) — uniform font, scoped overrides ──
-   The shared .tiptap rules above (line-height 1.6, p margins) would bleed into
-   the chat input. Scope here to keep every line one size/weight and let the
-   px-13 py-3 wrapper own padding. Higher specificity (two classes) beats the
-   single-class base rules. Do NOT touch the shared .tiptap rules — the
-   comment/email editors depend on them. */
-/* Shared ComposerSendButton motion (Chat Composer + Inbox Inline Reply).
-   Keep the outer button transparent and animate the colored keycap face on
-   .community-composer-send-fill via GPU opacity + scale so gradients, bevels,
-   and gloss transition smoothly in both directions (ghost <-> active). */
-.community-composer-send {
-  border-width: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--muted-foreground);
-  opacity: 1;
-  transition:
-    color 200ms cubic-bezier(0.4, 0, 0.2, 1),
-    width 240ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.community-composer-send:enabled {
-  color: var(--composer-send-active-foreground);
-  transition:
-    color 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 260ms cubic-bezier(0.22, 1.12, 0.36, 1);
-}
-
-.community-composer-send:not([data-composer-send-size="sm"]):enabled {
-  width: 44px;
-}
-
-.community-composer-send-fill {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  overflow: hidden;
-  background-color: var(--composer-send-active);
-  opacity: 0;
-  transform: scale(0.68);
-  transform-origin: center;
-  will-change: transform, opacity;
-  transition:
-    transform 240ms cubic-bezier(0.4, 0, 0.2, 1),
-    opacity 190ms cubic-bezier(0.4, 0, 0.2, 1),
-    background-color 180ms cubic-bezier(0.4, 0, 0.2, 1),
-    box-shadow 200ms cubic-bezier(0.4, 0, 0.2, 1),
-    filter 140ms ease-out;
-}
-
-.community-composer-send:enabled .community-composer-send-fill {
-  opacity: 1;
-  transform: scale(1);
-  transition:
-    transform 300ms var(--ease-spring-snappy),
-    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    filter 140ms ease-out;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .community-composer-send:enabled:hover .community-composer-send-fill {
-    background-color: color-mix(in srgb, var(--composer-send-active) 92%, black);
-  }
-}
-
-.community-composer-send:enabled:active .community-composer-send-fill {
-  background-color: color-mix(in srgb, var(--composer-send-active) 84%, black);
-  transform: scale(0.95);
-  transition-duration: 90ms;
-}
-
-.community-composer-send-icon {
-  position: relative;
-  z-index: 1;
-  transition: transform 240ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.community-composer-send-glyph {
-  translate: -1px 1px;
-  transform: scale(0.85);
-}
-
-.community-composer-send:enabled .community-composer-send-icon {
-  transition: transform 300ms var(--ease-spring-snappy);
-}
-
-.community-composer-send:enabled .community-composer-send-glyph {
-  transform: scale(1);
-}
-
-.community-composer-send:enabled:active .community-composer-send-icon,
-.community-composer-send:enabled:active .community-composer-send-glyph {
-  transform: scale(0.94);
-  transition-duration: 90ms;
-}
-
-@media (width < 640px) {
-  .community-composer-send:not([data-composer-send-size="sm"]) {
-    right: 2px;
-    bottom: 2px;
-    width: 44px;
-    height: 44px;
-  }
-
-  .community-composer-send:not([data-composer-send-size="sm"]):enabled {
-    width: 56px;
-  }
-
-  .community-composer-send:not([data-composer-send-size="sm"]) .community-composer-send-glyph {
-    width: 24px;
-    height: 24px;
-    transform: scale(0.8333);
-  }
-
-  .community-composer-send:not([data-composer-send-size="sm"]):enabled .community-composer-send-glyph {
-    transform: scale(1);
-  }
-
-  .community-composer-send:not([data-composer-send-size="sm"]):enabled:active .community-composer-send-glyph {
-    transform: scale(0.94);
-  }
-}
-
-/* Preview hook for /brand-visual so the exact mobile 44px <-> 56px transition
-   can be inspected at any viewport width. */
-[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]) {
-  right: 2px;
-  bottom: 2px;
-  width: 44px;
-  height: 44px;
-}
-
-[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]):enabled {
-  width: 56px;
-}
-
-[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]) .community-composer-send-glyph {
-  width: 24px;
-  height: 24px;
-  transform: scale(0.8333);
-}
-
-[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]):enabled .community-composer-send-glyph {
-  transform: scale(1);
-}
-
-[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]):enabled:active .community-composer-send-glyph {
-  transform: scale(0.94);
-}
-
-.community-composer-memes {
-  transform: translateX(0);
-  transition:
-    transform 240ms cubic-bezier(0.4, 0, 0.2, 1),
-    background-color 150ms ease,
-    color 150ms ease;
-}
-
-.community-composer-memes[data-send-active="true"] {
-  transform: translateX(-12px);
-  transition:
-    transform 260ms cubic-bezier(0.22, 1.12, 0.36, 1),
-    background-color 150ms ease,
-    color 150ms ease;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .community-composer-send,
-  .community-composer-send:enabled,
-  .community-composer-send-fill,
-  .community-composer-send:enabled .community-composer-send-fill,
-  .community-composer-send-icon,
-  .community-composer-send:enabled .community-composer-send-icon,
-  .community-composer-memes,
-  .community-composer-memes[data-send-active="true"] {
-    transition: none;
-  }
-}
-
-.chat-composer .tiptap {
-  line-height: 1.5;
-  /* matches .chat-input-line-height */
-  outline: none;
-}
-
-.chat-composer .tiptap p {
-  font-size: 1rem;
-  font-weight: 400;
-  margin: 0;
-  line-height: 1.5;
-}
-
-.chat-composer .tiptap>p:first-child {
-  margin-top: 0;
-}
-
-.chat-composer .tiptap>p:last-child {
-  margin-bottom: 0;
-}
-
-/* Composer placeholder overlay. Sits over the empty editor's first-line text
-   origin as a sibling outside ProseMirror so first-character input / dictation
-   never mutates the composing <p> element. Absolutely positioned so it adds
-   zero layout height, and pointer-events:none so clicks fall through. */
-.chat-placeholder-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  font-size: 1rem;
-  line-height: 1.5;
-  /* matches .chat-input-line-height / .tiptap */
-  color: var(--muted-foreground);
-  opacity: 0.5;
-  pointer-events: none;
-  user-select: none;
-  /* Single line: never wrap (no height change); ellipsize on overflow. */
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.chat-placeholder-overlay[data-placeholder]::before {
-  content: attr(data-placeholder);
-}
-
-.chat-placeholder-overlay[data-visible="false"] {
-  opacity: 0;
-  visibility: hidden;
-}
-
 /* ── Avatar hover animations ── */
 @keyframes avatar-pulse {
   0%,
@@ -2324,14 +1665,6 @@ body {
   touch-action: manipulation;
 }
 
-/* Chat text is intentionally copyable on iOS. Keep this scoped exception
-   stronger than the shell-wide callout suppression above; message actions
-   and menu labels remain separate controls with their own select-none styles. */
-[data-community-message-body] {
-  -webkit-touch-callout: default;
-  user-select: text;
-}
-
 [data-keyboard-offset] {
   transition: transform 0.2s ease-out;
 }
@@ -2349,54 +1682,6 @@ html,
 body {
   background-color: var(--background);
   min-height: 100dvh;
-}
-
-.markdown-chat .message-markdown-blocks > * {
-  margin-block: 0 !important;
-}
-
-[data-share-card] [data-slot="message-block-action-bar-overlay"],
-[data-share-card-source] [data-slot="message-block-action-bar-overlay"],
-[data-share-detached-tree] [data-slot="message-block-action-bar-overlay"],
-[data-share-card] [data-slot="message-block-action-bar-sticky"],
-[data-share-card-source] [data-slot="message-block-action-bar-sticky"],
-[data-share-detached-tree] [data-slot="message-block-action-bar-sticky"],
-[data-share-card] [data-slot="scroll-area-scrollbar"],
-[data-share-card-source] [data-slot="scroll-area-scrollbar"],
-[data-share-detached-tree] [data-slot="scroll-area-scrollbar"] {
-  display: none !important;
-}
-
-[data-share-card] [data-streamdown="code-block-body"],
-[data-share-card-source] [data-streamdown="code-block-body"],
-[data-share-detached-tree] [data-streamdown="code-block-body"] {
-  max-height: none !important;
-  overflow: visible !important;
-}
-
-[data-share-card] [data-streamdown="code-block-body"] pre,
-[data-share-card-source] [data-streamdown="code-block-body"] pre,
-[data-share-detached-tree] [data-streamdown="code-block-body"] pre {
-  width: 100% !important;
-  max-width: 100% !important;
-}
-
-[data-message-rows][data-scrolling="true"] [data-page-swipe-reply-row] {
-  transition-property: none !important;
-}
-
-[data-message-rows][data-scrolling="true"] [data-page-swipe-reply-row]:not([data-msg-active-bg="true"]):hover {
-  background-color: transparent;
-}
-
-@layer components {
-  .message-image-stack-card-transition {
-    transition-property: transform, opacity;
-  }
-
-  .message-virtual-row {
-    contain: layout style;
-  }
 }
 
 .app-safe-viewport {
@@ -2434,92 +1719,12 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
     padding-bottom: max(var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px));
     padding-left: var(--app-safe-area-left);
   }
-
-  /* Keep Memes search/tag inputs >= 16px on mobile so iOS Safari never auto-zooms even though --text-base is 15px. */
-  [data-slot="memes-popover-panel"] input {
-    font-size: 16px;
-  }
 }
 
 @media (min-width: 640px) {
   html[data-alook-native-resize="true"] {
     --app-popup-user-bar-covered: max(0px, calc(var(--app-native-window-height) - var(--app-shell-top) - var(--app-native-window-safe-bottom) - var(--app-safe-height)), calc(var(--alook-keyboard-bottom, 0px) - var(--app-safe-area-bottom)));
     --app-popup-user-bar-clearance: max(0px, calc(6rem - var(--app-popup-user-bar-covered)));
-  }
-
-  html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] {
-    --community-native-full-safe-height: calc(var(--app-native-window-height) - var(--app-shell-top) - var(--app-native-window-safe-bottom));
-  }
-
-  html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] > [data-community-rail] {
-    height: var(--community-native-full-safe-height);
-  }
-
-  html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] [data-slot="resizable-panel"][data-testid="sidebar"] > div {
-    height: calc(100% + var(--community-native-full-safe-height) - var(--app-safe-height));
-    max-height: none !important;
-  }
-
-  html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] [data-slot="community-user-bar-overlay"] {
-    bottom: calc(var(--app-safe-height) - var(--community-native-full-safe-height));
-  }
-}
-
-html[data-community-shell-active] body {
-  background-color: var(--app-edge-fade-color, var(--app-frame));
-}
-
-html[data-community-startup-active] body {
-  background-color: var(--app-edge-fade-color, var(--app-startup-background));
-}
-
-.community-shell-extended {
-  overflow: visible;
-  z-index: 1;
-}
-
-.community-shell-extended > [data-slot="community-frame-paint"] {
-  inset: 0;
-}
-
-.community-app-surface-extended {
-  margin-right: calc(0px - var(--app-safe-area-right));
-  margin-bottom: calc(0px - var(--app-safe-area-bottom));
-  padding-right: var(--app-safe-area-right);
-  padding-bottom: var(--app-safe-area-bottom);
-}
-
-.community-pane-background {
-  position: absolute;
-  inset: 0;
-  bottom: calc(0px - var(--app-safe-area-bottom));
-  z-index: -1;
-  background: inherit;
-  pointer-events: none;
-}
-
-.community-main-background {
-  right: calc(0px - var(--app-safe-area-right));
-}
-
-@media (max-width: 639px) {
-  .community-sidebar-background {
-    right: calc(0px - var(--app-safe-area-right));
-  }
-
-  .community-main-background {
-    display: none;
-  }
-
-  .community-mobile-page-viewport {
-    top: calc(0px - var(--app-safe-area-top));
-    right: calc(0px - var(--app-safe-area-right));
-    bottom: calc(0px - var(--app-safe-area-bottom));
-    left: calc(0px - var(--app-safe-area-left));
-  }
-
-  .community-mobile-page-content {
-    transform: translateZ(0);
   }
 }
 
@@ -2541,17 +1746,6 @@ html[data-community-startup-active] body {
   .app-safe-auth-page {
     --app-auth-available-height: max(0px, calc(100dvh - max(2rem, var(--app-shell-top)) - max(2rem, var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px))));
     padding: max(2rem, var(--app-shell-top)) max(2rem, var(--app-safe-area-right)) max(2rem, var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px)) max(2rem, var(--app-safe-area-left));
-  }
-}
-
-@media (max-width: 639px) {
-  [data-slot="community-shell-root"] [data-mobile-layer="true"] {
-    top: var(--app-shell-top) !important;
-    right: var(--app-safe-area-right) !important;
-    bottom: var(--app-safe-area-bottom) !important;
-    left: var(--app-safe-area-left) !important;
-    width: auto !important;
-    transform: translateZ(0);
   }
 }
 
@@ -2580,122 +1774,7 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   overflow-y: auto;
 }
 
-/* Unified /c shell & split-panel contract: outer chassis (--app-frame /
- * --settings-frame) paired with a hairline-framed inset workspace panel.
- * Zero-specificity :where() defaults let any theme pack refine cleanly. */
-:where([data-alook="app-shell"]) {
-  background-color: var(--app-frame);
-}
-
-:where([data-alook="app-surface"]) {
-  border-top-left-radius: var(--shell-radius, 0.75rem);
-  transition: border-top-left-radius 200ms ease-out;
-  border-width: 0;
-  border-color: transparent;
-  box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
-}
-
-[data-community-rail]:has(.alook-rail-active-tab[data-flush-top="true"]) + * > [data-alook="app-surface"] {
-  border-top-left-radius: 0;
-}
-
-:where([data-alook="app-surface"]) :where([data-slot="resizable-handle"][aria-orientation="vertical"])::before {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  left: 50%;
-  width: var(--shell-edge-width, 1px);
-  translate: -50% 0;
-  background: var(--shell-edge-color, var(--border));
-  pointer-events: none;
-}
-
-:where([data-slot="dialog-content"][data-alook="settings-dialog"]),
-:where([data-slot="dialog-content"][data-alook="stage-dialog"]) {
-  padding: 0;
-  gap: 0;
-  overflow: hidden;
-}
-
-:where([data-slot="dialog-content"][data-alook="settings-dialog"]),
-:where([data-alook="settings-shell"]) {
-  background-color: var(--settings-frame, var(--sidebar));
-}
-
-:where([data-alook="settings-content"]) {
-  background-color: var(--background);
-  border-top-left-radius: 0;
-  box-shadow: 0 calc(var(--shell-edge-width, 1px) * -1) 0 var(--shell-edge-color, var(--border));
-}
-
-@media (min-width: 40rem) {
-  :where([data-alook="settings-content"]) {
-    border-top-left-radius: var(--shell-radius, 0.75rem);
-    box-shadow: none;
-  }
-}
-
-:where([data-alook="settings-shell"][data-orientation="vertical"]) :where([data-alook="settings-nav"]) :where([data-slot="tabs-list"]) {
-  width: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  overflow: visible;
-}
-
-:where([data-alook="settings-shell"][data-orientation="horizontal"]) :where([data-alook="settings-nav"]) :where([data-slot="tabs-list"]) {
-  width: 100%;
-}
-
-:where([data-alook="settings-shell"][data-orientation="horizontal"]) :where([data-alook="settings-nav"]) :where([data-slot="tabs-trigger"]) {
-  flex: 1 1 0%;
-  width: auto;
-  min-width: 0;
-}
-
-@layer base {
-  :where([data-alook="app-shell"]),
-  :where([data-community-shell]),
-  :where(html[data-community-shell-active]) :where(
-    [data-slot="dialog-content"],
-    [data-slot="alert-dialog-content"],
-    [data-slot="sheet-content"],
-    [data-slot="popover-content"],
-    [data-slot="dropdown-menu-content"],
-    [data-slot="dropdown-menu-sub-content"],
-    [data-slot="context-menu-content"],
-    [data-slot="context-menu-sub-content"],
-    [data-slot="select-content"],
-    [data-slot="tooltip-content"],
-    [data-slot="message-notification-content"],
-    [data-alook="onboarding-surface"]
-  ) {
-    user-select: none;
-  }
-
-  :where([data-alook="app-shell"], [data-community-shell]) :where(input, textarea, [contenteditable]:not([contenteditable="false"])),
-  :where(html[data-community-shell-active]) :where(
-    [data-slot="dialog-content"],
-    [data-slot="alert-dialog-content"],
-    [data-slot="sheet-content"],
-    [data-slot="popover-content"],
-    [data-slot="dropdown-menu-content"],
-    [data-slot="dropdown-menu-sub-content"],
-    [data-slot="context-menu-content"],
-    [data-slot="context-menu-sub-content"],
-    [data-slot="select-content"],
-    [data-slot="tooltip-content"],
-    [data-slot="message-notification-content"],
-    [data-alook="onboarding-surface"]
-  ) :where(input, textarea, [contenteditable]:not([contenteditable="false"])) {
-    user-select: text;
-    -webkit-touch-callout: default;
-  }
-}
-
-/* ── Focused continuity motion: Image Lightbox, Popup Menus, UserBar Morph ── */
+/* ── Focused continuity motion: Image Lightbox, Popup Menus ── */
 @keyframes alook-lightbox-backdrop-in {
   from {
     opacity: 0;
@@ -2779,110 +1858,6 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes alook-work-tray-unfold {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 6px, 0) scaleY(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scaleY(1);
-  }
-}
-
-@keyframes alook-work-card-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 10px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes alook-work-row-reveal {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -4px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes alook-work-turn-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 6px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes alook-work-block-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 4px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes alook-work-avatar-orbit {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes alook-work-avatar-halo-breathe {
-  0%, 100% {
-    opacity: 0.28;
-    transform: scale(0.99);
-  }
-  50% {
-    opacity: 0.82;
-    transform: scale(1.02);
-  }
-}
-
-@keyframes alook-work-avatar-icon-breathe {
-  0%, 100% {
-    opacity: 0.78;
-    transform: scale(0.94);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.03);
-  }
-}
-
-@keyframes alook-work-thinking-breathe {
-  0%, 100% {
-    opacity: 0.96;
-  }
-  50% {
-    opacity: 0.72;
-  }
-}
-
-@keyframes alook-work-shimmer-sweep {
-  0% {
-    background-position: 100% 0;
-  }
-  100% {
-    background-position: 0% 0;
   }
 }
 
@@ -2974,26 +1949,6 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   --stagger-delay: 0ms;
   @supports (animation-delay: calc(sibling-index() * 1ms)) {
     --stagger-delay: min(calc((sibling-index() - 1) * 4ms), 80ms);
-  }
-}
-
-@keyframes alook-userbar-morph-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1, 1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, 18px, 0) scale(0.8, 0.68);
-  }
-}
-
-@keyframes alook-inbox-dock-out {
-  from {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    transform: translate3d(0, 12px, 0) scale(0.92);
   }
 }
 
@@ -3136,153 +2091,6 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   animation: alook-float-up-in 160ms var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) backwards;
 }
 
-.alook-work-tray-unfold {
-  transform-origin: bottom center;
-  animation: alook-work-tray-unfold var(--motion-regular, 180ms) var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
-}
-
-.alook-work-card-enter {
-  animation: alook-work-card-enter 200ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
-}
-
-.alook-work-row-reveal {
-  animation: alook-work-row-reveal 160ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)) backwards;
-}
-
-.alook-work-turn-enter {
-  animation: alook-work-turn-enter 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)) 70ms backwards;
-}
-
-.alook-work-turn-shell {
-  display: grid;
-  grid-template-rows: 1fr;
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
-  transition:
-    grid-template-rows 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1)),
-    opacity 180ms ease-out,
-    transform 220ms var(--ease-continuity, cubic-bezier(0.32, 0.72, 0, 1));
-}
-
-.alook-work-turn-shell[data-exiting="true"] {
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transform: translate3d(0, -4px, 0);
-  pointer-events: none;
-}
-
-.alook-work-block-enter {
-  animation: alook-work-block-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-
-.alook-work-expand-grid {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition:
-    grid-template-rows 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.alook-work-expand-grid[data-open="true"] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-
-.alook-work-expand-grid > .alook-work-expand-inner {
-  min-height: 0;
-  overflow: hidden;
-}
-
-.alook-work-avatar-loading {
-  --work-avatar-ring-head: var(--status-online);
-  --work-avatar-ring-tail: color-mix(in oklab, var(--status-online) 28%, transparent);
-  --work-avatar-halo-shadow:
-    0 0 0 1px color-mix(in oklab, var(--status-online) 34%, transparent),
-    0 0 10px color-mix(in oklab, var(--status-online) 22%, transparent);
-}
-
-.alook-work-avatar-ring {
-  overflow: hidden;
-  border-radius: inherit;
-  padding: 1.75px;
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-}
-
-.alook-work-avatar-ring::before {
-  content: "";
-  position: absolute;
-  inset: -50%;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0deg,
-    transparent 205deg,
-    var(--work-avatar-ring-tail) 270deg,
-    var(--work-avatar-ring-head) 344deg,
-    transparent 360deg
-  );
-  animation: alook-work-avatar-orbit 1.4s linear infinite;
-  will-change: transform;
-}
-
-.alook-work-avatar-halo {
-  border-radius: 13px;
-  box-shadow: var(--work-avatar-halo-shadow);
-  animation: alook-work-avatar-halo-breathe 1.8s var(--ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)) infinite;
-  will-change: transform, opacity;
-}
-
-.alook-work-avatar-icon {
-  animation: alook-work-avatar-icon-breathe 1.8s var(--ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)) infinite;
-  will-change: transform, opacity;
-}
-
-.alook-work-thinking-text {
-  animation: alook-work-thinking-breathe 1.8s var(--ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)) infinite;
-}
-
-.alook-work-shimmer {
-  color: var(--muted-foreground);
-  background-image: linear-gradient(
-    100deg,
-    var(--work-shimmer-base, color-mix(in oklab, var(--muted-foreground) 72%, transparent)) 0%,
-    var(--work-shimmer-base, color-mix(in oklab, var(--muted-foreground) 72%, transparent)) 38%,
-    var(--work-shimmer-peak, var(--foreground)) 50%,
-    var(--work-shimmer-base, color-mix(in oklab, var(--muted-foreground) 72%, transparent)) 62%,
-    var(--work-shimmer-base, color-mix(in oklab, var(--muted-foreground) 72%, transparent)) 100%
-  );
-  background-size: 240% 100%;
-  background-position: 100% 0;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: alook-work-shimmer-sweep 1.8s linear infinite;
-}
-
-[data-slot="work-reasoning"] [data-community-message-body],
-[data-slot="work-intermediate-note"] [data-community-message-body] {
-  font-size: 0.75rem;
-  line-height: 1.6;
-  color: var(--muted-foreground);
-}
-
-[data-slot="work-reasoning"] .message-markdown-blocks,
-[data-slot="work-intermediate-note"] .message-markdown-blocks {
-  gap: 0.375rem;
-}
-
-[data-slot="work-reasoning"] [data-community-message-body] strong {
-  color: color-mix(in oklab, var(--foreground) 84%, transparent);
-  font-weight: 600;
-}
-
-[data-work-prose] [data-community-message-body] .message-markdown-blocks :is(p, blockquote, h1, h2, h3, h4, h5, h6):not([data-streamdown="mermaid-block"] *) {
-  max-width: 72ch;
-}
-
 .alook-check-pop {
   animation: alook-check-pop var(--motion-fast, 120ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) backwards;
 }
@@ -3341,22 +2149,6 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   }
 }
 
-[data-alook-userbar-popover][data-open] {
-  animation: none;
-}
-
-[data-alook-userbar-popover][data-closed]:not([data-inbox="true"]) {
-  animation: alook-userbar-morph-out 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
-}
-
-[data-alook-userbar-popover][data-inbox="true"][data-closed] {
-  animation: alook-reduced-fade-out 180ms ease-out both;
-}
-
-[data-alook-userbar-popover][data-inbox="true"][data-closed] > [data-alook-userbar-card] {
-  animation: alook-inbox-dock-out 180ms cubic-bezier(0.32, 0.72, 0, 1) both;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .alook-lightbox-overlay {
     animation: alook-reduced-fade-in 150ms ease-out both;
@@ -3382,14 +2174,8 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   }
 
   [data-alook-popup-motion]:not([data-alook-userbar-popover])[data-closed],
-  [data-alook-profile-card-popover][data-closed],
-  [data-alook-userbar-popover][data-closed]:not([data-inbox="true"]),
-  [data-alook-userbar-popover][data-inbox="true"][data-closed] {
+  [data-alook-profile-card-popover][data-closed] {
     animation: alook-reduced-fade-out 150ms ease-out both;
-  }
-
-  [data-alook-userbar-popover][data-inbox="true"][data-closed] > [data-alook-userbar-card] {
-    animation: none;
   }
 
   [data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"] {
@@ -3412,187 +2198,13 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   [data-alook-dialog-overlay][data-open],
   .alook-tray-enter,
   .alook-float-up-enter,
-  .alook-work-tray-unfold,
-  .alook-work-card-enter,
-  .alook-work-turn-enter,
-  .alook-work-block-enter,
   .alook-fade-in {
     animation: alook-reduced-fade-in 150ms ease-out backwards;
   }
 
-  .alook-work-expand-grid,
-  .alook-work-turn-shell {
-    transition: opacity 120ms ease-out;
-  }
-
-  .alook-work-turn-shell[data-exiting="true"] {
-    transform: none;
-  }
-
-  .alook-work-row-reveal {
-    animation: alook-reduced-fade-in 150ms ease-out backwards;
-    animation-delay: 0ms !important;
-  }
-
-  .alook-work-avatar-ring::before,
-  .alook-work-avatar-halo,
-  .alook-work-avatar-icon,
-  .alook-work-thinking-text,
-  .alook-work-shimmer,
   .alook-check-pop {
     animation: none;
   }
-
-  .alook-work-shimmer {
-    background-image: none;
-    -webkit-background-clip: border-box;
-    background-clip: border-box;
-    -webkit-text-fill-color: currentColor;
-  }
-
-  .alook-work-avatar-ring::before {
-    background: var(--work-avatar-ring-tail);
-  }
-
-  .alook-work-avatar-halo {
-    opacity: 0.55;
-    transform: none;
-  }
-
-  [data-alook="app-surface"],
-  .alook-rail-active-tab,
-  .alook-rail-active-tab-scoop {
-    transition: none !important;
-  }
-}
-
-/* ── Server Rail connected folder-tab indicator ──
- * Wraps the active Server/Home icon with the sidebar surface color and
- * continuous shell hairline, curving smoothly into [data-alook="app-surface"]
- * via concave fillets and gliding smoothly on server switches. */
-[data-community-rail] {
-  position: relative;
-  z-index: 2;
-}
-
-/* Keep active indicator's 32px geometry for layout/a11y contracts while the
- * connected folder-tab owns the active visual, and prevent old active pills
- * from flashing black while shrinking back to idle h-0. */
-[data-slot="community-server-rail-indicator"][data-active="true"],
-[data-slot="community-server-rail-indicator"][data-idle="true"] {
-  opacity: 0;
-}
-
-[data-community-rail] .group:focus-within [data-slot="community-server-rail-indicator"][data-idle="true"] {
-  opacity: 1;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  [data-community-rail] .group:hover [data-slot="community-server-rail-indicator"][data-idle="true"] {
-    opacity: 1;
-  }
-}
-
-.alook-rail-active-tab {
-  position: absolute;
-  top: 0;
-  left: 4px;
-  right: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-color: var(--shell-active-sidebar-bg, var(--sidebar));
-  border-top-left-radius: 16px;
-  border-bottom-left-radius: 16px;
-}
-
-.alook-rail-active-tab::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow:
-    0 0 0 var(--shell-edge-width, 1px) var(--shell-active-sidebar-edge, var(--shell-edge-color, var(--border))),
-    0 0 0 var(--shell-edge-width, 1px) var(--app-frame);
-  clip-path: inset(
-    calc(max(1px, var(--shell-edge-width, 1px)) * -2)
-    0
-    calc(max(1px, var(--shell-edge-width, 1px)) * -2)
-    calc(max(1px, var(--shell-edge-width, 1px)) * -2)
-  );
-  pointer-events: none;
-}
-
-.alook-rail-active-tab[data-animate="true"] {
-  will-change: transform;
-  transition:
-    transform 280ms cubic-bezier(0.32, 0.72, 0, 1),
-    height 280ms cubic-bezier(0.32, 0.72, 0, 1),
-    opacity 180ms ease-out;
-}
-
-.alook-rail-active-tab[data-animate="true"][data-folder-transition="true"] {
-  transition:
-    transform 150ms ease-out,
-    height 150ms ease-out,
-    opacity 150ms ease-out;
-}
-
-/* Seam seal covering [data-alook="app-surface"]'s outer left hairline (x in [-E, 0])
- * and sub-pixel scoop junctions strictly within x <= 0 so ChannelUnreadIndicator is never clipped. */
-.alook-rail-active-tab::after {
-  content: "";
-  position: absolute;
-  top: -1px;
-  bottom: -1px;
-  right: 0;
-  width: max(2px, calc(var(--shell-edge-width, 1px) + 1px));
-  background-color: var(--shell-active-sidebar-bg, var(--sidebar));
-}
-
-.alook-rail-active-tab[data-flush-top="true"]::after {
-  top: 0;
-}
-
-.alook-rail-active-tab-scoop {
-  position: absolute;
-  right: 0;
-  width: 10px;
-  height: 10px;
-  overflow: hidden;
-  transition: opacity 200ms ease-out;
-}
-
-.alook-rail-active-tab-scoop::before {
-  content: "";
-  position: absolute;
-  width: 20px;
-  height: 20px;
-  border-radius: 9999px;
-  box-shadow:
-    0 0 0 var(--shell-edge-width, 1px) var(--shell-active-sidebar-edge, var(--shell-edge-color, var(--border))),
-    0 0 0 14px var(--shell-active-sidebar-bg, var(--sidebar));
-}
-
-.alook-rail-active-tab-scoop[data-corner="top"] {
-  bottom: 100%;
-}
-
-.alook-rail-active-tab-scoop[data-corner="top"]::before {
-  left: -10px;
-  top: -10px;
-}
-
-.alook-rail-active-tab-scoop[data-corner="bottom"] {
-  top: 100%;
-}
-
-.alook-rail-active-tab-scoop[data-corner="bottom"]::before {
-  left: -10px;
-  bottom: -10px;
-}
-
-.alook-rail-active-tab[data-flush-top="true"] .alook-rail-active-tab-scoop[data-corner="top"] {
-  opacity: 0;
 }
 
 @media (prefers-contrast: more) {

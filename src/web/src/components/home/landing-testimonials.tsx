@@ -8,6 +8,7 @@ import { MessageAuthorLine } from "@/components/community/messages/message-autho
 import { useNearViewport } from "@/hooks/use-near-viewport"
 import { cn } from "@/lib/utils"
 import { LANDING_TESTIMONIALS, rankTestimonials, type LandingTestimonial } from "./landing-testimonials-data"
+import { useLandingMotionPlayback } from "./use-landing-motion-playback"
 import styles from "./landing-testimonials.module.css"
 
 // Sticker placement from the author's name (Gus #2743, #2760): a well-mixed 32-bit hash (FNV-1a plus a
@@ -52,7 +53,6 @@ export function TestimonialSticker({
       target="_blank"
       rel="noopener noreferrer"
       tabIndex={loopCopy ? -1 : undefined}
-      aria-label={loopCopy ? undefined : `${post.name} (@${post.handle}) on X (new tab)`}
       className={styles.message}
     >
       <PaperSticker tilt={sticker.tilt} tint={sticker.tint} className={styles.sticker}>
@@ -95,6 +95,7 @@ export function TestimonialSticker({
           </div>
           <span className={styles.handle}>@{post.handle}</span>
           <blockquote lang={post.lang ?? "en"}>{post.quote}</blockquote>
+          {!loopCopy && <span className="sr-only"> (on X, new tab)</span>}
         </div>
       </PaperSticker>
     </a>
@@ -107,6 +108,7 @@ export function LandingTestimonials({
   testimonials?: readonly LandingTestimonial[]
 } = {}) {
   const [sectionRef, avatarsReady] = useNearViewport<HTMLElement>("300px 0px")
+  const { targetRef: wallRef, isPlaying } = useLandingMotionPlayback<HTMLDivElement>("hidden")
   const posts = testimonials ?? rankTestimonials(LANDING_TESTIMONIALS)
   if (posts.length === 0) return null
   const midpoint = Math.ceil(posts.length / 2)
@@ -120,7 +122,7 @@ export function LandingTestimonials({
           <p>From the community, in their own words.</p>
         </div>
       </div>
-      <div className={`${styles.wall} scrollbar-none`}>
+      <div ref={wallRef} data-motion-paused={isPlaying ? undefined : "true"} className={`${styles.wall} scrollbar-none`}>
         <div className={styles.wallSurface}>
           {lanes.map((lane, index) => (
             // Each lane repeats once and pans by one copy, so the loop never reverses (Gus #3196).

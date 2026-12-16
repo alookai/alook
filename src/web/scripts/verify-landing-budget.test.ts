@@ -33,13 +33,14 @@ afterEach(() => {
   }
 })
 
+const CLEAN_LCP_PICTURE = `<picture><source media="(prefers-color-scheme: dark)" srcSet="/landing/typewriter-workspace-dark.webp"/><img src="/landing/typewriter-workspace.webp" fetchPriority="high" alt=""/></picture>`
+
 describe("verify-landing-budget", () => {
   it("passes for a clean prerendered landing page within budget", () => {
     const nextDir = createMockNextDir({
       html: `<!doctype html><html><head>
-        <link rel="preload" href="/landing/typewriter-workspace.webp" as="image" fetchPriority="high"/>
         <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
-      </head><body><main>Hero</main><script src="/_next/static/chunks/main.js"></script></body></html>`,
+      </head><body><main>${CLEAN_LCP_PICTURE}</main><script src="/_next/static/chunks/main.js"></script></body></html>`,
       chunks: {
         "app.css": "body{margin:0}",
         "main.js": "console.log('ok')",
@@ -50,42 +51,43 @@ describe("verify-landing-budget", () => {
     expect(metrics.jsChunkCount).toBe(1)
     expect(metrics.cssFileCount).toBe(1)
     expect(metrics.hasSsrDemoIframe).toBe(false)
+    expect(metrics.hasSsrLcpPicture).toBe(true)
+    expect(metrics.forbiddenHtmlHits).toEqual([])
     expect(() => assertLandingBuildBudget(metrics)).not.toThrow()
   })
 
-  it("rejects below-fold usecase comic, footer /alook.svg, and third-party GTM preloads hoisted into <head>", () => {
+  it("rejects below-fold usecase comic, unconditional light Hero preload, footer /alook.svg, and third-party GTM preloads hoisted into <head>", () => {
     const nextDir = createMockNextDir({
       html: `<!doctype html><html><head>
         <link rel="preload" href="/landing/typewriter-workspace.webp" as="image" fetchPriority="high"/>
         <link rel="preload" as="image" href="/usecases/team-bots-daily-updates/hero-20261117-comic.webp"/>
         <link rel="preload" as="image" href="/alook.svg"/>
         <link rel="preload" as="script" href="https://www.googletagmanager.com/gtm.js?id=GTM-56VHCCQZ"/>
-      </head><body></body></html>`,
+      </head><body>${CLEAN_LCP_PICTURE}</body></html>`,
     })
 
     const metrics = measureLandingBuildOutput(nextDir)
     expect(() => assertLandingBuildBudget(metrics)).toThrow(
-      /Forbidden below-fold <head> preload[\s\S]*\/alook\.svg[\s\S]*googletagmanager\.com/,
+      /Forbidden below-fold <head> preload[\s\S]*\/landing\/typewriter-workspace\.webp[\s\S]*\/alook\.svg[\s\S]*googletagmanager\.com/,
     )
   })
 
-  it("rejects missing Hero LCP preload and eager SSR /demo iframe", () => {
+  it("rejects missing Hero LCP <picture>, eager SSR /demo iframe, and public /fonts/ma-shan-zheng/ leak", () => {
     const nextDir = createMockNextDir({
-      html: `<!doctype html><html><head></head><body><iframe src="/demo"></iframe></body></html>`,
+      html: `<!doctype html><html><head><link rel="stylesheet" href="/fonts/ma-shan-zheng/5.3.2/400.css"/></head><body><iframe src="/demo"></iframe></body></html>`,
     })
 
     const metrics = measureLandingBuildOutput(nextDir)
     expect(() => assertLandingBuildBudget(metrics)).toThrow(
-      /Missing required <head> preload[\s\S]*SSR HTML eagerly mounts <iframe src="\/demo">/,
+      /SSR HTML eagerly mounts <iframe src="\/demo">[\s\S]*missing the single-image Hero LCP <picture>[\s\S]*\/fonts\/ma-shan-zheng\//,
     )
   })
 
   it("rejects oversized initial JS or CSS bundles", () => {
     const nextDir = createMockNextDir({
       html: `<!doctype html><html><head>
-        <link rel="preload" href="/landing/typewriter-workspace.webp" as="image" fetchPriority="high"/>
         <link rel="stylesheet" href="/_next/static/chunks/big.css"/>
-      </head><body><script src="/_next/static/chunks/big.js"></script></body></html>`,
+      </head><body>${CLEAN_LCP_PICTURE}<script src="/_next/static/chunks/big.js"></script></body></html>`,
       chunks: {
         "big.css": "a".repeat(200),
         "big.js": "b".repeat(400),
@@ -109,9 +111,8 @@ describe("verify-landing-budget", () => {
     mkdirSync(join(nextDir, "server/app/(auth)/sign-in"), { recursive: true })
     mkdirSync(join(nextDir, "static/chunks"), { recursive: true })
     const homeHtml = `<!doctype html><html><head>
-      <link rel="preload" href="/landing/typewriter-workspace.webp" as="image" fetchPriority="high"/>
       <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
-    </head><body><script src="/_next/static/chunks/main.js"></script></body></html>`
+    </head><body>${CLEAN_LCP_PICTURE}<script src="/_next/static/chunks/main.js"></script></body></html>`
     writeFileSync(join(nextDir, "server/app/index.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/pricing.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/security.html"), homeHtml, "utf8")
@@ -138,9 +139,9 @@ describe("verify-landing-budget", () => {
     expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/pricing\] Forbidden vendor marker "auxiliary-window"/)
 
     writeFileSync(join(nextDir, "static/chunks/main.js"), "console.log('ok')", "utf8")
-    writeFileSync(join(nextDir, "static/chunks/app.css"), ".alook-tn-grid{--tn-sticker-mask:none}html[data-tn-page-mode]{color:red}", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/app.css"), ".alook-tn-grid{--tn-sticker-mask:none}.tiptap{color:red}html[data-tn-page-mode]{color:red}", "utf8")
     expect(() => verifyLandingBudget(webRoot)).toThrow(
-      /\[\/\] Forbidden CSS marker "--tn-sticker-mask"[\s\S]*\[\/\] Forbidden CSS marker "alook-tn-grid"[\s\S]*\[\/pricing\] Forbidden CSS marker "data-tn-page-mode"[\s\S]*\[\/sign-in\] Forbidden CSS marker "--tn-sticker-mask"/,
+      /\[\/\] Forbidden CSS marker "--tn-sticker-mask"[\s\S]*\[\/\] Forbidden CSS marker "\.tiptap"[\s\S]*\[\/pricing\] Forbidden CSS marker "data-tn-page-mode"[\s\S]*\[\/sign-in\] Forbidden CSS marker "--tn-sticker-mask"/,
     )
   })
 
@@ -151,9 +152,8 @@ describe("verify-landing-budget", () => {
     mkdirSync(join(nextDir, "server/app/(auth)/sign-in"), { recursive: true })
     mkdirSync(join(nextDir, "static/chunks"), { recursive: true })
     const homeHtml = `<!doctype html><html><head>
-      <link rel="preload" href="/landing/typewriter-workspace.webp" as="image" fetchPriority="high"/>
       <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
-    </head><body><script src="/_next/static/chunks/main.js"></script></body></html>`
+    </head><body>${CLEAN_LCP_PICTURE}<script src="/_next/static/chunks/main.js"></script></body></html>`
     writeFileSync(join(nextDir, "server/app/index.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/pricing.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "static/chunks/app.css"), "body{margin:0}", "utf8")

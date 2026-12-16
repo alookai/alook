@@ -44,6 +44,10 @@ describe("LandingFooter", () => {
 
     expect(container.querySelectorAll('[aria-label="Alook social links"] a')).toHaveLength(3)
     expect(container.textContent).toContain("MEMODB PTE. LTD.")
+
+    const brandLink = screen.getByRole("link", { name: "Alook home" })
+    expect(brandLink).toHaveTextContent("Alook")
+    expect(brandLink.querySelector('img[src="/alook.svg"]')).toHaveAttribute("alt", "")
   })
 
   it("uses document links only for cross-zone routes in both main and blog zones", () => {

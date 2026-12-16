@@ -1,4 +1,5 @@
 @import "../../web/blog/src/app/globals.css";
+@import "../../web/src/app/community-globals.css";
 @source "../stories/**/*.{ts,tsx}";
 @source "../../web/src/**/*.{ts,tsx}";
 

@@ -1,4 +1,5 @@
 import rawContractInput0 from "../../../../app/globals.css?raw"
+import rawCommunityGlobalsCss from "../../../../app/community-globals.css?raw"
 import rawUserBarCss from "./user-bar.module.css?raw"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -38,7 +39,7 @@ describe("UserBar", () => {
   })
 
   it("keeps the gradient ring static while reduced motion disables only its glow", () => {
-    const css = rawContractInput0
+    const css = rawCommunityGlobalsCss
     const reducedMotion = css.slice(css.indexOf("@keyframes user-bar-running-bots-breathe"))
 
     expect(reducedMotion).toContain(".user-bar-running-bots-glow")

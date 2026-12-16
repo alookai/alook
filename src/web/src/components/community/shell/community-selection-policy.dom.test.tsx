@@ -299,7 +299,9 @@ function StandaloneShellProbe() {
 }
 
 beforeAll(async () => {
-  const source = readFileSync(globalsCssPath, "utf8")
+  const communityGlobalsPath = resolve(appDir, "community-globals.css")
+  const communityCss = readFileSync(communityGlobalsPath, "utf8").replace(/^@(?:reference|import|source)\b[^;]*;\s*/gm, "")
+  const source = `${readFileSync(globalsCssPath, "utf8")}\n${communityCss}`
   const compiled = await compile(source, {
     base: appDir,
     onDependency: () => {},

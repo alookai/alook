@@ -19,9 +19,11 @@ export function shouldPlayLandingMotion(entry: Pick<IntersectionObserverEntry, "
   return landingMotionVisibility(entry) === "playing"
 }
 
-export function useLandingMotionPlayback<T extends Element>() {
+export function useLandingMotionPlayback<T extends Element>(
+  initialVisibility: LandingMotionVisibility = "hidden",
+) {
   const targetRef = useRef<T>(null)
-  const [visibility, setVisibility] = useAtom(useCreateAtom<LandingMotionVisibility>("hidden"))
+  const [visibility, setVisibility] = useAtom(useCreateAtom<LandingMotionVisibility>(initialVisibility))
 
   useEffect(() => {
     const target = targetRef.current

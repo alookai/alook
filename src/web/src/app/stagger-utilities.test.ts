@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const webGlobalsPath = resolve(here, "globals.css")
+const communityGlobalsPath = resolve(here, "community-globals.css")
 const blogGlobalsPath = resolve(here, "../../blog/src/app/globals.css")
 const req = createRequire(import.meta.url)
 const lightningcss = req(
@@ -75,9 +76,10 @@ describe("Tailwind v4 sibling-index() stagger utilities", () => {
     expect(built).toContain('animation: alook-menu-item-fade 140ms ease-out backwards;')
     expect(built).toContain("animation-delay: min(calc((sibling-index() - 1) * 18ms), 90ms)")
 
-    const workingBarIdx = built.indexOf(".following-bots-working-bar {")
+    const communityBuilt = await compileCss(communityGlobalsPath, [])
+    const workingBarIdx = communityBuilt.built.indexOf(".following-bots-working-bar {")
     expect(workingBarIdx).toBeGreaterThan(-1)
-    const workingBarBlock = built.slice(workingBarIdx, workingBarIdx + 650)
+    const workingBarBlock = communityBuilt.built.slice(workingBarIdx, workingBarIdx + 650)
     expect(workingBarBlock).toContain("@supports (animation-delay: calc(sibling-index() * 1ms))")
     expect(workingBarBlock).toContain("animation-delay: calc((sibling-index() - 1) * 180ms)")
     expect(workingBarBlock).toContain("@supports not (animation-delay: calc(sibling-index() * 1ms))")

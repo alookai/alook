@@ -5,7 +5,7 @@ import {
   BRAND_CJK_FONT_FAMILY,
   BRAND_CJK_FONT_LINK_ID,
   BRAND_CJK_FONT_STYLESHEET_HREF,
-  brandCjkFontBootstrapScript,
+  ensureBrandCjkFontLoaded,
   isCjkBrandInitial,
   matchesUnicodeRange,
 } from "./brand-cjk-font"
@@ -69,7 +69,7 @@ describe("self-hosted Ma Shan Zheng brand CJK fallback", () => {
     }
   })
 
-  it("loads the stylesheet non-blockingly via media=print -> all and is idempotent", () => {
+  it("loads the stylesheet on demand only for CJK initials via media=print -> all and is idempotent", () => {
     const appended: Array<{
       id: string
       rel: string
@@ -91,12 +91,14 @@ describe("self-hosted Ma Shan Zheng brand CJK fallback", () => {
           return node
         },
       },
-    }
+    } as unknown as Pick<Document, "getElementById" | "createElement" | "head">
 
-    const run = new Function("document", brandCjkFontBootstrapScript)
-    run(fakeDocument)
-    run(fakeDocument)
+    expect(ensureBrandCjkFontLoaded("A", fakeDocument)).toBe(false)
+    expect(ensureBrandCjkFontLoaded("", fakeDocument)).toBe(false)
+    expect(appended).toHaveLength(0)
 
+    expect(ensureBrandCjkFontLoaded("\u798f", fakeDocument)).toBe(true)
+    expect(ensureBrandCjkFontLoaded("\u4e2d", fakeDocument)).toBe(true)
     expect(appended).toHaveLength(1)
     expect(appended[0]).toMatchObject({
       id: BRAND_CJK_FONT_LINK_ID,
