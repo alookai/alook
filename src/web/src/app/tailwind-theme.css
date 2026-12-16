@@ -75,3 +75,32 @@
   --ease-continuity: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-spring-snappy: cubic-bezier(0.22, 1.18, 0.36, 1);
 }
+
+@utility stagger-enter {
+  animation: alook-stagger-enter var(--motion-regular, 180ms) var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) backwards;
+  animation-delay: 0ms;
+  @supports (animation-delay: calc(sibling-index() * 1ms)) {
+    animation-delay: min(calc((sibling-index() - 1) * var(--stagger-step, 24ms)), var(--stagger-max, 120ms));
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@utility stagger-fade {
+  animation: alook-menu-item-fade 140ms ease-out backwards;
+  animation-delay: 0ms;
+  @supports (animation-delay: calc(sibling-index() * 1ms)) {
+    animation-delay: min(calc((sibling-index() - 1) * var(--stagger-step, 18ms)), var(--stagger-max, 90ms));
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@utility stagger-token-bar {
+  --stagger-delay: 0ms;
+  @supports (animation-delay: calc(sibling-index() * 1ms)) {
+    --stagger-delay: min(calc((sibling-index() - 1) * 4ms), 80ms);
+  }
+}

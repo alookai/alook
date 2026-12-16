@@ -299,14 +299,22 @@ function StandaloneShellProbe() {
 }
 
 beforeAll(async () => {
-  const communityGlobalsPath = resolve(appDir, "community-globals.css")
-  const communityCss = readFileSync(communityGlobalsPath, "utf8").replace(/^@(?:reference|import|source)\b[^;]*;\s*/gm, "")
-  const source = `${readFileSync(globalsCssPath, "utf8")}\n${communityCss}`
-  const compiled = await compile(source, {
-    base: appDir,
-    onDependency: () => {},
-  })
-  const cssText = optimize(compiled.build(["select-text", "select-none", "select-auto", "[-webkit-touch-callout:default]"]), { minify: false }).code
+  const communityUtilitiesPath = resolve(appDir, "community-utilities.css")
+  const [globalsCompiled, communityCompiled] = await Promise.all([
+    compile(readFileSync(globalsCssPath, "utf8"), {
+      base: appDir,
+      onDependency: () => {},
+    }),
+    compile(readFileSync(communityUtilitiesPath, "utf8"), {
+      base: appDir,
+      onDependency: () => {},
+    }),
+  ])
+  const candidates = ["select-text", "select-none", "select-auto", "[-webkit-touch-callout:default]"]
+  const cssText = [
+    optimize(globalsCompiled.build(candidates), { minify: false }).code,
+    optimize(communityCompiled.build(candidates), { minify: false }).code,
+  ].join("\n")
   const counter = { value: 0 }
   compiledRules = parseCssRules(cssText, null, counter)
   const stickerRules = scopeModuleRules(
