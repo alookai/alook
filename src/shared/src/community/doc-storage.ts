@@ -3,7 +3,9 @@ import {
   ALOOK_DOC_MAX_BYTES,
   deriveDocTitle,
   extractDocExcerpt,
+  extractForwardedMessageFromEmbeds,
 } from "../index"
+import { parseRawEmbedsArray } from "./decision-card"
 import { queries, type Database } from "../db/exports"
 import { requireMessageSurfaceCommunicationAccess } from "./permissions"
 
@@ -391,6 +393,21 @@ export async function purgePublicDocEdgeCache(token: string | null | undefined, 
   }
 }
 
+function isForwardedMessageEmbeds(raw: string | null | undefined): boolean {
+  if (!raw) return false
+  return Boolean(extractForwardedMessageFromEmbeds(parseRawEmbedsArray(raw)).card)
+}
+
+function isOwnerHouseholdAuthor(
+  pageOwnerUserId: string,
+  authorId: string | null | undefined,
+  authorIsBot: boolean | null | undefined,
+  authorOwnerUserId: string | null | undefined,
+): boolean {
+  return authorId === pageOwnerUserId
+    || (Boolean(authorIsBot) && authorOwnerUserId === pageOwnerUserId)
+}
+
 export async function resolveDocAccess(
   db: Database,
   pageId: string,
@@ -406,7 +423,18 @@ export async function resolveDocAccess(
       if (linked) {
         return {
           page: linked,
-          linkedChannel: { channelId: linked.channelId, channelType: linked.channelType },
+          linkedChannel: {
+            channelId: linked.channelId,
+            channelType: linked.channelType,
+            canDelegateEdit:
+              !isForwardedMessageEmbeds(linked.sourceMessageEmbeds)
+              && isOwnerHouseholdAuthor(
+                linked.ownerUserId,
+                linked.sourceAuthorId,
+                linked.sourceAuthorIsBot,
+                linked.sourceAuthorOwnerUserId,
+              ),
+          },
         }
       }
       return null
@@ -436,12 +464,30 @@ export async function resolveDocAccess(
   }
 
   if (linkedChannel) {
+    if (!linkedChannel.canDelegateEdit) {
+      return { page, canEdit: false, canManageShare: false }
+    }
     const commAccess = await requireMessageSurfaceCommunicationAccess(db, linkedChannel.channelId, viewerId)
     return { page, canEdit: commAccess.ok, canManageShare: false }
   }
 
   const channels = await queries.communityPage.listReadablePageChannels(db, page.id, viewerId)
-  const uniqueChannelIds = [...new Set(channels.map((entry) => entry.channelId))]
+  const uniqueChannelIds = [
+    ...new Set(
+      channels
+        .filter(
+          (entry) =>
+            !isForwardedMessageEmbeds(entry.messageEmbeds)
+            && isOwnerHouseholdAuthor(
+              page.ownerUserId,
+              entry.authorId,
+              entry.authorIsBot,
+              entry.authorOwnerUserId,
+            ),
+        )
+        .map((entry) => entry.channelId),
+    ),
+  ]
   if (uniqueChannelIds.length > 0) {
     const accessResults = await Promise.all(
       uniqueChannelIds.map((channelId) =>

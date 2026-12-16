@@ -34,6 +34,20 @@ describe("formatSelectedMessagesForCopy", () => {
         attachments: [{ kind: "file", name: "spec.md", url: "/spec.md", size: "4 KB" }],
       }),
     ])).toBe("Here is the screenshot\n[File: spec.md]")
+
+    expect(formatSelectedMessagesForCopy([
+      msg({
+        content: "",
+        pages: [{ kind: "alook_page", id: "pg_1", type: "docs", title: "Launch Spec" }],
+      }),
+    ])).toBe("[Doc: Launch Spec]")
+
+    expect(formatSelectedMessagesForCopy([
+      msg({
+        content: "Deck ready",
+        pages: [{ kind: "alook_page", id: "pg_2", type: "slides", title: "Q3 Slides" }],
+      }),
+    ])).toBe("Deck ready\n[Slides: Q3 Slides]")
   })
 
   it("formats multiple messages chronologically with resolved author names and timestamps", () => {

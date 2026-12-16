@@ -17,7 +17,14 @@ const mockGetMember = vi.fn()
 const mockResolveChannelAccessContext = vi.fn()
 const mockSoftDeleteMessageResult = vi.fn()
 const mockSoftDeleteMessage = vi.fn()
+const mockCreateMessage = vi.fn()
+const mockGetMessageByAuthorAndNonce = vi.fn()
+const mockListAttachmentsByMessageIds = vi.fn()
 const mockDeleteMessageAttachmentsAndReturnKeys = vi.fn()
+const mockListPagesByMessageIds = vi.fn()
+const mockPageBindingStatement = vi.fn()
+const mockIsChannelPrivate = vi.fn()
+const mockGetServer = vi.fn()
 const mockHandleHumanSend = vi.fn()
 const mockHandleBotSend = vi.fn()
 
@@ -79,8 +86,13 @@ vi.mock("@alook/shared/db", async () => {
         getMessageSurfaceAccessContext: (...args: unknown[]) =>
           mockGetMessageSurfaceAccessContext(...args),
         getDirectChildThreadsByIds: vi.fn(async () => []),
+        isChannelPrivate: (...args: unknown[]) => mockIsChannelPrivate(...args),
         listChannelMemberIds: vi.fn(async () => ["human_1"]),
         filterChannelVisibleUserIds: vi.fn(async (_db: unknown, _cid: unknown, ids: string[]) => new Set(ids)),
+      },
+      communityServer: {
+        ...actual.queries.communityServer,
+        getServer: (...args: unknown[]) => mockGetServer(...args),
       },
       communityMessageDelete: {
         ...actual.queries.communityMessageDelete,
@@ -88,7 +100,9 @@ vi.mock("@alook/shared/db", async () => {
       },
       communityMessage: {
         ...actual.queries.communityMessage,
+        createMessage: (...args: unknown[]) => mockCreateMessage(...args),
         getMessage: (...args: unknown[]) => mockGetMessage(...args),
+        getMessageByAuthorAndNonce: (...args: unknown[]) => mockGetMessageByAuthorAndNonce(...args),
         getMessagesByIdsInScope: (...args: unknown[]) => mockGetMessagesByIdsInScope(...args),
         getFirstMessageResourcesByChannelIds: vi.fn(async () => []),
         softDeleteMessage: (...args: unknown[]) => mockSoftDeleteMessage(...args),
@@ -100,8 +114,14 @@ vi.mock("@alook/shared/db", async () => {
       },
       communityAttachment: {
         ...actual.queries.communityAttachment,
+        listByMessageIds: (...args: unknown[]) => mockListAttachmentsByMessageIds(...args),
         deleteMessageAttachmentsAndReturnKeys: (...args: unknown[]) =>
           mockDeleteMessageAttachmentsAndReturnKeys(...args),
+      },
+      communityPage: {
+        ...actual.queries.communityPage,
+        listByMessageIds: (...args: unknown[]) => mockListPagesByMessageIds(...args),
+        pageBindingStatement: (...args: unknown[]) => mockPageBindingStatement(...args),
       },
       communityThread: {
         ...actual.queries.communityThread,
@@ -171,7 +191,7 @@ function makeEnv(r2Delete = vi.fn(async () => undefined)): ApiEnv {
   return {
     DB: {} as D1Database,
     COMMUNITY_MEDIA: { delete: r2Delete } as unknown as R2Bucket,
-    WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ ok: true, sent: 1 })) } as unknown as Fetcher,
+    WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ ok: true, sent: 1, allowed: true, retryAfterSec: 0 })) } as unknown as Fetcher,
     BETTER_AUTH_SECRET: SECRET,
   } as ApiEnv
 }
@@ -453,5 +473,184 @@ describe("community/messages core, channel messages, batch, and forward routes",
     )
     expect(okTags.status).toBe(200)
     await expect(okTags.json()).resolves.toEqual({ tags: { m1: ["bug"] } })
+  })
+
+  it("forwards attachments and live Alook Pages with excerpts, preserves nested excerpts on re-forward, caps bound pages, and maps page-binding conflicts to 400", async () => {
+    const targetSurface = makeSurfaceContext({
+      channel: { ...makeSurfaceContext().channel, id: "ch_2", name: "digest" },
+    })
+    mockGetMessageSurfaceAccessContext
+      .mockResolvedValueOnce(makeSurfaceContext())
+      .mockResolvedValueOnce(targetSurface)
+    mockIsChannelPrivate.mockResolvedValue(false)
+    mockGetServer.mockResolvedValue({ id: "srv_1", name: "studio", discriminator: "0042" })
+    mockGetMessageByAuthorAndNonce.mockResolvedValue(null)
+    mockGetMessagesByIdsInScope.mockResolvedValue([
+      {
+        id: "m_doc",
+        channelId: "ch_1",
+        authorId: "author_a",
+        authorName: "Alice",
+        authorImage: null,
+        authorAvatarVersion: 0,
+        content: "",
+        type: "default",
+        seq: 10,
+        createdAt: "2026-12-10T00:00:00.000Z",
+        embeds: [
+          { kind: "alook_page", id: "pg_doc", type: "docs", title: "Spec", excerpt: "Top-level excerpt" },
+          { kind: "alook_page", id: "pg_deleted", type: "page", title: "Deleted Page" },
+        ],
+      },
+      {
+        id: "m_refwd",
+        channelId: "ch_1",
+        authorId: "author_b",
+        authorName: "Bob",
+        authorImage: null,
+        authorAvatarVersion: 0,
+        content: "",
+        type: "default",
+        seq: 11,
+        createdAt: "2026-12-10T00:01:00.000Z",
+        embeds: [
+          {
+            kind: "forwarded_message",
+            sourceKind: "channel",
+            items: [
+              {
+                authorName: "Claire",
+                content: "Deck attached",
+                createdAt: "2026-12-09T10:00:00.000Z",
+                pages: [
+                  { kind: "alook_page", id: "pg_slides", type: "slides", title: "Q4 Deck", excerpt: "Nested excerpt" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ])
+    mockListAttachmentsByMessageIds.mockResolvedValue([
+      {
+        id: "att_1",
+        messageId: "m_doc",
+        filename: "report.pdf",
+        contentType: "application/pdf",
+        size: 2048,
+        piiFilters: null,
+      },
+    ])
+    mockListPagesByMessageIds.mockResolvedValue([
+      { id: "pg_doc", messageId: "m_doc", type: "docs", title: "Spec" },
+      { id: "pg_slides", messageId: "m_refwd", type: "slides", title: "Q4 Deck" },
+    ])
+    mockPageBindingStatement.mockImplementation((_db: unknown, data: { id: string; messageId: string; authorId: string }) => ({
+      bound: data,
+    }))
+    mockCreateMessage.mockImplementation(async (_db: unknown, data: Record<string, unknown>) => {
+      const extraFactory = data.extraStatementsForMessage as ((id: string) => unknown[]) | undefined
+      const statements = extraFactory ? extraFactory("msg_fwd_1") : []
+      return {
+        id: "msg_fwd_1",
+        channelId: data.channelId,
+        authorId: data.authorId,
+        content: data.content,
+        type: "default",
+        seq: 1,
+        replyToId: null,
+        embeds: data.embeds,
+        mentions: null,
+        createdAt: "2026-12-10T00:02:00.000Z",
+        editedAt: null,
+        deletedAt: null,
+        pinned: false,
+        attachments: [
+          {
+            id: "att_1",
+            messageId: "msg_fwd_1",
+            filename: "report.pdf",
+            contentType: "application/pdf",
+            size: 2048,
+            r2Key: "attachments/att_1",
+            piiFilters: null,
+          },
+        ],
+        authorProfile: {
+          name: "Human",
+          image: null,
+          avatarVersion: 0,
+          isBot: false,
+          resourceProfile: { id: "human_1", name: "Human", discriminator: "0001", avatar: "H", image: null, avatarVersion: 0, isBot: false, ownerUserId: null },
+        },
+        extraBoundStatements: statements,
+      }
+    })
+
+    const okRes = await app.request(
+      "https://alook.ai/api/community/messages/forward",
+      {
+        method: "POST",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          sourceChannelId: "ch_1",
+          targetChannelId: "ch_2",
+          messageIds: ["m_doc", "m_refwd"],
+          nonce: "nonce_fwd_1",
+        }),
+      },
+      makeEnv(),
+    )
+    expect(okRes.status).toBe(201)
+    expect(mockCreateMessage).toHaveBeenCalledTimes(1)
+    const createCall = mockCreateMessage.mock.calls[0]?.[1] as {
+      attachmentIds?: string[]
+      embeds?: string
+    }
+    expect(createCall.attachmentIds).toEqual(["att_1"])
+    const parsedEmbeds = JSON.parse(createCall.embeds ?? "[]") as Array<{
+      items: Array<{ pages?: Array<{ id: string; excerpt?: string }> }>
+    }>
+    expect(parsedEmbeds[0]?.items[0]?.pages).toEqual([
+      { kind: "alook_page", id: "pg_doc", type: "docs", title: "Spec", excerpt: "Top-level excerpt" },
+    ])
+    expect(parsedEmbeds[0]?.items[1]?.pages).toEqual([
+      { kind: "alook_page", id: "pg_slides", type: "slides", title: "Q4 Deck", excerpt: "Nested excerpt" },
+    ])
+    expect(mockPageBindingStatement).toHaveBeenCalledWith(expect.anything(), {
+      id: "pg_doc",
+      messageId: expect.any(String),
+      authorId: "human_1",
+    })
+    expect(mockPageBindingStatement).toHaveBeenCalledWith(expect.anything(), {
+      id: "pg_slides",
+      messageId: expect.any(String),
+      authorId: "human_1",
+    })
+
+    mockGetMessageSurfaceAccessContext
+      .mockResolvedValueOnce(makeSurfaceContext())
+      .mockResolvedValueOnce(targetSurface)
+    mockCreateMessage.mockRejectedValueOnce(
+      new Error("D1_ERROR: NOT NULL constraint failed: community_message_page.page_id"),
+    )
+    const conflictRes = await app.request(
+      "https://alook.ai/api/community/messages/forward",
+      {
+        method: "POST",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          sourceChannelId: "ch_1",
+          targetChannelId: "ch_2",
+          messageIds: ["m_doc", "m_refwd"],
+          nonce: "nonce_fwd_conflict",
+        }),
+      },
+      makeEnv(),
+    )
+    expect(conflictRes.status).toBe(400)
+    await expect(conflictRes.json()).resolves.toMatchObject({
+      error: { message: "page not found or not attachable to this target" },
+    })
   })
 })

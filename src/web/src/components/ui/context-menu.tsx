@@ -302,7 +302,7 @@ function ContextMenuContent({
         <ContextMenuPrimitive.Popup
           data-slot="context-menu-content"
           data-alook-popup-motion=""
-          className={cn("pointer-events-auto z-50 flex max-h-(--available-height) min-w-36 origin-(--transform-origin) flex-col overflow-hidden rounded-lg bg-popover p-2 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none data-closed:overflow-hidden", className )}
+          className={cn("pointer-events-auto z-50 flex max-h-(--available-height) min-w-36 origin-(--transform-origin) flex-col overflow-hidden rounded-lg bg-popover p-0 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none data-closed:overflow-hidden", className )}
           {...props}
           ref={mergedRef}
           finalFocus={resolvedFinalFocus}
@@ -310,7 +310,7 @@ function ContextMenuContent({
         >
           <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
             <ScrollAreaViewport className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-              <ScrollAreaContent data-alook-menu-items="">{children}</ScrollAreaContent>
+              <ScrollAreaContent data-alook-menu-items="" className="p-2">{children}</ScrollAreaContent>
             </ScrollAreaViewport>
             <ScrollBar />
           </ScrollAreaRoot>

@@ -326,6 +326,7 @@ export async function sendHumanForwardedMessage(
     content: string
     embeds: string
     attachmentIds?: string[]
+    extraStatementsForMessage?: (messageId: string) => unknown[]
     clientNonce?: string
     contract: CommunityContract
   },
@@ -341,6 +342,7 @@ export async function sendHumanForwardedMessage(
     source: "web",
     clientNonce: params.clientNonce,
     attachmentIds: params.attachmentIds,
+    extraStatementsForMessage: params.extraStatementsForMessage,
     embeds: params.embeds,
     allowEmbedOnly: true,
   })

@@ -15,6 +15,7 @@ import { useCanonicalProfileLookup } from "@/lib/community-db/projections"
 import { formatDateLabel } from "@/lib/community/format-time"
 import { formatAttachmentSize } from "@/lib/community/media/attachment-presentation"
 import { avatarInitial } from "@/lib/community/media/avatar"
+import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type {
   Attachment,
   FileAttachment,
@@ -71,6 +72,7 @@ export function ForwardedMessagesSheet({
   onOpenProfile,
   onPreviewImage,
   onPreviewAttachment,
+  onOpenPage,
 }: {
   target: ForwardedMessagesPreviewTarget | null
   open: boolean
@@ -78,6 +80,7 @@ export function ForwardedMessagesSheet({
   onOpenProfile?: OpenProfile
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
 }) {
   const [lastTarget, setLastTarget] = useState<ForwardedMessagesPreviewTarget | null>(target)
   if (target && target !== lastTarget) {
@@ -117,6 +120,7 @@ export function ForwardedMessagesSheet({
         createdAt: item.createdAt,
         grouped,
         ...(itemAttachments.length > 0 ? { attachments: itemAttachments } : {}),
+        ...(item.pages && item.pages.length > 0 ? { pages: item.pages } : {}),
       }
     })
   }, [activeTarget?.card.items, hasCanonicalProfile, parentAttachmentById])
@@ -185,6 +189,8 @@ export function ForwardedMessagesSheet({
                   onCopyId={onCopyId}
                   onPreviewImage={onPreviewImage ? handlePreviewImage : undefined}
                   onPreviewAttachment={onPreviewAttachment}
+                  onOpenPage={onOpenPage}
+                  pageSourceMessageId={activeTarget?.messageId}
                 />
               </div>
             </div>

@@ -115,7 +115,7 @@ function SelectContent({
               render={<SelectPrimitive.List />}
               className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
             >
-              <ScrollAreaContent data-alook-menu-items="">{children}</ScrollAreaContent>
+              <ScrollAreaContent data-alook-menu-items="" className="p-1">{children}</ScrollAreaContent>
             </ScrollAreaViewport>
             <ScrollBar />
           </ScrollAreaRoot>

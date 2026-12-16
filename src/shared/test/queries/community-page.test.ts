@@ -6,6 +6,9 @@ import {
   getPageCapacitySummary,
   isPageEntitlementLimitError,
 } from "../../src/db/queries/product-plan";
+import { isMessagePageConflict } from "../../src/db/queries/community/message";
+import { softDeleteMessage } from "../../src/db/queries/community/message-delete";
+import { resolveDocAccess } from "../../src/community/doc-storage";
 import {
   createPage,
   deleteOwnedPage,
@@ -13,6 +16,7 @@ import {
   getPageByPublicShareToken,
   getReadablePage,
   getReadableResource,
+  listByMessageIds,
   listOwnedPages,
   listReadablePageChannels,
   pageBindingStatement,
@@ -304,8 +308,8 @@ describe("Page ownership, bindings, and public share", () => {
     reads = [];
     const readerChannels = await listReadablePageChannels(store.db, "doc-1", "reader");
     expect(readerChannels).toEqual(expect.arrayContaining([
-      { channelId: "public", channelType: "text" },
-      { channelId: "dm", channelType: "dm" },
+      { channelId: "public", channelType: "text", messageEmbeds: null, authorId: "bot", authorIsBot: true, authorOwnerUserId: "owner" },
+      { channelId: "dm", channelType: "dm", messageEmbeds: null, authorId: "bot", authorIsBot: true, authorOwnerUserId: "owner" },
     ]));
     expect(await listReadablePageChannels(store.db, "doc-1", "outsider")).toEqual([]);
     expect(await updatePageTitle(store.db, "doc-1", "Renamed Spec")).toEqual({
@@ -414,6 +418,146 @@ describe("Page ownership, bindings, and public share", () => {
       type: "page",
       title: "Updated HTML Title",
     });
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
+  });
+
+  it("lists bound Pages across multiple messages with indexed plans and excludes deleted Pages", async () => {
+    await resource("page-1");
+    await resource("page-2");
+    await pageBindingStatement(store.db, binding("page-1", "public-message"));
+    await pageBindingStatement(store.db, binding("page-2", "dm-message"));
+
+    expect(await listByMessageIds(store.db, [])).toEqual([]);
+    expect(await listByMessageIds(store.db, [""])).toEqual([]);
+
+    reads = [];
+    const rows = await listByMessageIds(store.db, ["public-message", "dm-message", "public-message"]);
+    expect(rows.map((row) => [row.messageId, row.id])).toEqual([
+      ["public-message", "page-1"],
+      ["dm-message", "page-2"],
+    ]);
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
+
+    await deleteOwnedPage(store.db, "page-1", "owner");
+    const afterDelete = await listByMessageIds(store.db, ["public-message", "dm-message"]);
+    expect(afterDelete.map((row) => [row.messageId, row.id])).toEqual([
+      ["dm-message", "page-2"],
+    ]);
+
+    let conflictError: unknown;
+    try {
+      pageBindingStatement(store.db, binding("page-1", "public-message")).run();
+    } catch (error) {
+      conflictError = error;
+    }
+    expect(isMessagePageConflict(conflictError)).toBe(true);
+    expect(isMessagePageConflict(new Error("unrelated error"))).toBe(false);
+    expect(isMessagePageConflict(null)).toBe(false);
+  });
+
+  it("revokes Page access on softDeleteMessage and ignores pre-existing soft-deleted message links", async () => {
+    await resource("soft-del-page");
+    await pageBindingStatement(store.db, binding("soft-del-page", "public-message"));
+    await pageBindingStatement(store.db, binding("soft-del-page", "dm-message"));
+
+    const del = await softDeleteMessage(store.db, { messageId: "public-message", channelId: "public" });
+    expect(del.deleted).toBe(true);
+    expect(
+      store.sqlite.prepare("SELECT count(*) AS n FROM community_message_page WHERE message_id = ?").get("public-message"),
+    ).toEqual({ n: 0 });
+
+    reads = [];
+    await expect(getReadablePage(store.db, "soft-del-page", "reader", "public-message")).resolves.toBeNull();
+    await expect(getReadablePage(store.db, "soft-del-page", "reader", "dm-message")).resolves.not.toBeNull();
+    expect(await listReadablePageChannels(store.db, "soft-del-page", "reader")).toEqual([
+      { channelId: "dm", channelType: "dm", messageEmbeds: null, authorId: "bot", authorIsBot: true, authorOwnerUserId: "owner" },
+    ]);
+
+    store.sqlite.prepare("UPDATE community_message SET deleted_at = 'now' WHERE id = ?").run("dm-message");
+    await expect(getReadablePage(store.db, "soft-del-page", "reader", "dm-message")).resolves.toBeNull();
+    await expect(getReadableResource(store.db, "soft-del-page", "reader")).resolves.toBeNull();
+    expect(await listReadablePageChannels(store.db, "soft-del-page", "reader")).toEqual([]);
+    await expect(getReadableResource(store.db, "soft-del-page", "owner")).resolves.not.toBeNull();
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
+  });
+
+  it("blocks forwarded and external-bot re-published Doc links from delegating channel edit access while preserving owner-household direct delegation", async () => {
+    const docArchive = await createAttachment(store.db, {
+      uploaderId: "bot",
+      r2Key: "attachments/doc-authz.md",
+      filename: "doc-authz.md",
+      contentType: "text/markdown",
+      size: 64,
+    });
+    await createPage(store.db, {
+      id: "doc-authz",
+      artifactId: "doc_authz",
+      archiveAttachmentId: docArchive.id,
+      ownerUserId: "owner",
+      botId: "bot",
+      type: "docs",
+      title: "Protected Spec",
+      createdAt: "now",
+    });
+
+    store.sqlite.prepare('INSERT INTO user (id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES (?,?,?,?,?,?,?)')
+      .run("ext-bot", "ExtBot", "ext-bot@example.invalid", "now", "now", 1, "outsider");
+    store.sqlite.prepare('INSERT INTO user (id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES (?,?,?,?,?,?,?)')
+      .run("target-human", "TargetHuman", "target-human@example.invalid", "now", "now", 0, null);
+    store.sqlite.exec(`
+      INSERT INTO community_server (id,name,owner_id,created_at) VALUES ('srv-ext','srv-ext','outsider','now');
+      INSERT INTO community_server_member (id,server_id,user_id,role,joined_at) VALUES
+        ('ext-bot-srv1','server','ext-bot','member','now'),
+        ('ext-bot-srv2','srv-ext','ext-bot','member','now'),
+        ('target-human-srv2','srv-ext','target-human','member','now');
+      INSERT INTO community_channel (id,server_id,type,category_id,creator_id,created_at) VALUES
+        ('ext-chan','srv-ext','text',NULL,'outsider','now');
+    `);
+
+    await pageBindingStatement(store.db, binding("doc-authz", "public-message", "bot"));
+
+    const fwdEmbed = JSON.stringify([{
+      kind: "forwarded_message",
+      sourceKind: "channel",
+      items: [{ authorName: "Bot", content: "Spec", createdAt: "2026-12-16T00:00:00.000Z" }],
+    }]);
+    store.sqlite.prepare(
+      "INSERT INTO community_message (id,channel_id,author_id,content,type,seq,embeds,created_at) VALUES (?,?,?,?,?,?,?,?)",
+    ).run("ext-fwd-msg", "ext-chan", "ext-bot", "", "default", 1, fwdEmbed, "now");
+    await pageBindingStatement(store.db, binding("doc-authz", "ext-fwd-msg", "ext-bot"));
+
+    const repubEmbed = JSON.stringify([
+      { kind: "alook_page", id: "doc-authz", type: "docs", title: "Protected Spec" },
+    ]);
+    store.sqlite.prepare(
+      "INSERT INTO community_message (id,channel_id,author_id,content,type,seq,embeds,created_at) VALUES (?,?,?,?,?,?,?,?)",
+    ).run("ext-repub-msg", "ext-chan", "ext-bot", "Laundered", "default", 2, repubEmbed, "now");
+    await pageBindingStatement(store.db, binding("doc-authz", "ext-repub-msg", "ext-bot"));
+
+    reads = [];
+    const directMemberScoped = await resolveDocAccess(store.db, "doc-authz", { kind: "human", userId: "reader" }, "public-message");
+    expect(directMemberScoped).toMatchObject({ canEdit: true, canManageShare: false });
+
+    const directMemberUnscoped = await resolveDocAccess(store.db, "doc-authz", { kind: "human", userId: "reader" });
+    expect(directMemberUnscoped).toMatchObject({ canEdit: true, canManageShare: false });
+
+    const targetForwardedScoped = await resolveDocAccess(store.db, "doc-authz", { kind: "human", userId: "target-human" }, "ext-fwd-msg");
+    expect(targetForwardedScoped).toMatchObject({ canEdit: false, canManageShare: false });
+
+    const targetRepubScoped = await resolveDocAccess(store.db, "doc-authz", { kind: "human", userId: "target-human" }, "ext-repub-msg");
+    expect(targetRepubScoped).toMatchObject({ canEdit: false, canManageShare: false });
+
+    const targetUnscoped = await resolveDocAccess(store.db, "doc-authz", { kind: "human", userId: "target-human" });
+    expect(targetUnscoped).toMatchObject({ canEdit: false, canManageShare: false });
+
+    const extBotRepubScoped = await resolveDocAccess(
+      store.db,
+      "doc-authz",
+      { kind: "bot", userId: "ext-bot", ownerUserId: "outsider" },
+      "ext-repub-msg",
+    );
+    expect(extBotRepubScoped).toMatchObject({ canEdit: false, canManageShare: false });
+
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
 });

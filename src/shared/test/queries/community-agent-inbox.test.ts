@@ -132,6 +132,33 @@ describe("toAgentMessages", () => {
     expect(message.content.pages).toEqual([page]);
   });
 
+  it("surfaces deduplicated Alook Pages from forwarded card items in content.pages", async () => {
+    const db = createSequentialDb([
+      [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
+      [{ id: "u_1", name: "Alice", discriminator: "1234" }],
+      [{ id: "srv_1", name: "studio", discriminator: "0042" }],
+    ]);
+    const doc = { kind: "alook_page", id: "page_doc_1", type: "docs", title: "Spec", excerpt: "Key summary" };
+    const slides = { kind: "alook_page", id: "page_slides_1", type: "slides", title: "Deck" };
+    const forwardEmbed = {
+      kind: "forwarded_message",
+      sourceKind: "channel",
+      sourceLabel: "#general",
+      items: [
+        { authorName: "Alice", content: "See spec", createdAt: "2026-07-01T00:00:00.000Z", pages: [doc] },
+        { authorName: "Bob", content: "", createdAt: "2026-07-01T00:01:00.000Z", pages: [doc, slides] },
+      ],
+    };
+    const [message] = await agentInbox.toAgentMessages(
+      db,
+      [rawMsg({ content: "", embeds: JSON.stringify([forwardEmbed]) })],
+      "viewer_1",
+    );
+    expect(message.content.pages).toEqual([doc, slides]);
+    expect(message.content.text).toContain("Spec");
+    expect(message.content.text).toContain("Deck");
+  });
+
   it("hydrates a plain channel message: ref, sender, content, seq, time", async () => {
     // Call order (all non-empty-guarded selects, in construction order):
     //  1. resolveScopeRefs' `channels` query (channelIds=[ch_1])

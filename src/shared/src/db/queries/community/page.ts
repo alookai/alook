@@ -1,8 +1,9 @@
-import { and, count, desc, eq, exists, getTableColumns, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { aliasedTable, and, asc, count, desc, eq, exists, getTableColumns, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { Database } from "../..";
 import { communityMessagePage, communityPage } from "../../page-schema";
 import { communityChannel, communityMessage } from "../../community-schema";
 import { user } from "../../schema";
+import { jsonTextSet } from "../json-set";
 import { messageChannelReadableSql } from "./channel";
 
 const channelColumns = { id: communityChannel.id, type: communityChannel.type, serverId: communityChannel.serverId, parentChannelId: communityChannel.parentChannelId, creatorId: communityChannel.creatorId };
@@ -33,7 +34,11 @@ function readableLinks(db: Database, readerId: string) {
   return db.select({ id: communityMessagePage.pageId }).from(communityMessagePage)
     .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
-    .where(and(eq(communityMessagePage.pageId, communityPage.id), messageChannelReadableSql(db, readerId, channelColumns)));
+    .where(and(
+      eq(communityMessagePage.pageId, communityPage.id),
+      isNull(communityMessage.deletedAt),
+      messageChannelReadableSql(db, readerId, channelColumns),
+    ));
 }
 
 function getReadableResourceQuery(db: Database, id: string, readerId: string, key: "id" | "artifactId" = "id") {
@@ -87,17 +92,73 @@ export function pageBindingStatement(db: Database, data: { id: string; messageId
   return db.insert(communityMessagePage).values({ messageId: data.messageId, pageId: sql<string>`(${authorized})` });
 }
 
+const pageAuthor = aliasedTable(user, "page_author");
+
+type ReadablePageRow = typeof communityPage.$inferSelect & {
+  messageId: string;
+  sourceBotId: string;
+  sourceAuthorId: string;
+  sourceAuthorIsBot: boolean | null;
+  sourceAuthorOwnerUserId: string | null;
+  sourceMessageEmbeds: string | null;
+  channelId: string;
+  channelType: string;
+};
+
+type ReadablePageChannelRow = {
+  channelId: string;
+  channelType: string;
+  messageEmbeds: string | null;
+  authorId: string;
+  authorIsBot: boolean | null;
+  authorOwnerUserId: string | null;
+};
+
 function readablePageQuery(db: Database, key: "id" | "artifactId", value: string, readerId: string, sourceMessageId?: string) {
-  return db.select({ ...getTableColumns(communityPage), messageId: communityMessage.id, sourceBotId: communityMessage.authorId, channelId: communityMessage.channelId, channelType: communityChannel.type })
-    .from(communityPage).innerJoin(communityMessagePage, eq(communityMessagePage.pageId, communityPage.id))
+  return db.select({
+    ...getTableColumns(communityPage),
+    messageId: communityMessage.id,
+    sourceBotId: communityMessage.authorId,
+    sourceAuthorId: communityMessage.authorId,
+    sourceAuthorIsBot: pageAuthor.isBot,
+    sourceAuthorOwnerUserId: pageAuthor.ownerUserId,
+    sourceMessageEmbeds: communityMessage.embeds,
+    channelId: communityMessage.channelId,
+    channelType: communityChannel.type,
+  })
+    .from(user)
+    .innerJoin(communityPage, eq(communityPage[key], value))
+    .innerJoin(communityMessagePage, eq(communityMessagePage.pageId, communityPage.id))
     .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
-    .where(and(eq(communityPage[key], value), ...(sourceMessageId ? [eq(communityMessagePage.messageId, sourceMessageId)] : []), activeActor(db, readerId),
-      messageChannelReadableSql(db, readerId, channelColumns))).limit(sourceMessageId ? 1 : 2);
+    .leftJoin(pageAuthor, eq(pageAuthor.id, communityMessage.authorId))
+    .where(and(
+      eq(user.id, readerId),
+      isNull(user.deletedAt),
+      ...(sourceMessageId ? [eq(communityMessagePage.messageId, sourceMessageId)] : []),
+      isNull(communityMessage.deletedAt),
+      messageChannelReadableSql(db, readerId, channelColumns),
+    )).limit(sourceMessageId ? 1 : 2);
 }
 
-export async function getReadablePage(db: Database, id: string, readerId: string, sourceMessageId?: string) {
-  const rows = await readablePageQuery(db, "id", id, readerId, sourceMessageId);
+export async function listByMessageIds(db: Database, messageIds: readonly string[]) {
+  const uniqueIds = [...new Set(messageIds.filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) return [];
+  const msgIds = jsonTextSet(db, uniqueIds).as("page_msg_ids");
+  return db
+    .select({ ...getTableColumns(communityPage), messageId: communityMessagePage.messageId })
+    .from(msgIds)
+    .crossJoin(communityMessagePage)
+    .crossJoin(communityPage)
+    .where(and(
+      eq(communityMessagePage.messageId, msgIds.value),
+      eq(communityPage.id, communityMessagePage.pageId),
+    ))
+    .orderBy(asc(communityPage.createdAt), asc(communityPage.id));
+}
+
+export async function getReadablePage(db: Database, id: string, readerId: string, sourceMessageId?: string): Promise<ReadablePageRow | null> {
+  const rows = (await readablePageQuery(db, "id", id, readerId, sourceMessageId)) as ReadablePageRow[];
   return rows.length === 1 ? rows[0]! : null;
 }
 
@@ -190,20 +251,27 @@ export async function getPageByPublicShareToken(db: Database, token: string) {
   return row ?? null;
 }
 
-export async function listReadablePageChannels(db: Database, id: string, readerId: string) {
-  return db.select({
+export async function listReadablePageChannels(db: Database, id: string, readerId: string): Promise<ReadablePageChannelRow[]> {
+  return (await db.select({
     channelId: communityMessage.channelId,
     channelType: communityChannel.type,
+    messageEmbeds: communityMessage.embeds,
+    authorId: communityMessage.authorId,
+    authorIsBot: pageAuthor.isBot,
+    authorOwnerUserId: pageAuthor.ownerUserId,
   })
-    .from(communityMessagePage)
+    .from(user)
+    .innerJoin(communityMessagePage, eq(communityMessagePage.pageId, id))
     .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
+    .leftJoin(pageAuthor, eq(pageAuthor.id, communityMessage.authorId))
     .where(and(
-      eq(communityMessagePage.pageId, id),
-      activeActor(db, readerId),
+      eq(user.id, readerId),
+      isNull(user.deletedAt),
+      isNull(communityMessage.deletedAt),
       messageChannelReadableSql(db, readerId, channelColumns),
     ))
-    .limit(20);
+    .limit(20)) as ReadablePageChannelRow[];
 }
 
 export async function updatePageTitle(db: Database, id: string, title: string) {

@@ -32,13 +32,15 @@ export function messageCanShare(m: RenderMsg, compact?: boolean): boolean {
       (m.content ?? "").trim()
       || extractVisibleFinalText(m.workTurn.blocks)
       || m.workTurn.error?.trim()
-      || m.attachments?.some((a) => a.kind === "image"),
+      || m.attachments?.length
+      || m.pages?.length,
     )
   }
   return Boolean(
     (m.content ?? "").trim()
     || m.forwarded
-    || m.attachments?.some((a) => a.kind === "image"),
+    || m.attachments?.length
+    || m.pages?.length,
   )
 }
 

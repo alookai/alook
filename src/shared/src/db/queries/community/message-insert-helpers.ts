@@ -60,6 +60,12 @@ export function isMessageAttachmentConflict(error: unknown): boolean {
   );
 }
 
+export function isMessagePageConflict(error: unknown): boolean {
+  return errorChainMessages(error).some((message) =>
+    /not null constraint failed: community_message_page\.page_id/i.test(message)
+  );
+}
+
 export function parseInsertedAuthorProfile(
   rows: AuthorProfileQueryRow[] | undefined,
 ): InsertedMessageAuthorProfile | undefined {

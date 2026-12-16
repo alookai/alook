@@ -4104,8 +4104,8 @@
       "source": "src/web/src/components/community/messages/forwarded-message-card.tsx",
       "application": "Web",
       "candidates": [
-        "AttachmentIcon",
         "ConnectedForwardedCardTrigger",
+        "FallbackIcon",
         "ForwardedCardTriggerButton",
         "ForwardedCompactItemRow",
         "ForwardedMessageCard"

@@ -25,7 +25,8 @@ describe("ModelField with the real Select", () => {
       const view = render(<ModelField runtime={{ ...runtime, id: "opencode" }} value={null} onChange={onChange} menu={{ open: true, container: host }} />);
       await act(async () => {});
       expect(host.querySelectorAll('[role="option"]')).toHaveLength(3);
-      expect(host.querySelector('[data-slot="select-content"]')).toHaveClass("p-1.5");
+      expect(host.querySelector('[data-slot="select-content"]')).not.toHaveClass("p-1.5");
+      expect(host.querySelector("[data-alook-menu-items]")).toHaveClass("p-1");
       const fixedControls = host.querySelector('[data-testid="bot-model-fixed-controls"]');
       expect(fixedControls).toHaveClass("shrink-0");
       expect(fixedControls).not.toHaveClass("bg-popover");
