@@ -94,7 +94,7 @@ body[data-tn-page-mode="dark"] {
 }
 
 /* Unread button keycap (Inbox), Switch, Select trigger, Line/Single tabs, Machine runtime badges */
-.alook-tn :is(button, a)[data-variant][data-variant="unread"] {
+.alook-tn :is(button, a, [data-slot="inbox-action-face"])[data-variant][data-variant="unread"] {
   background: linear-gradient(rgb(255 255 255 / 24%), transparent 48%), linear-gradient(#ffb03a, #ff9915 55%, #e68200);
   color: var(--inbox-unread-foreground);
   box-shadow:
@@ -119,8 +119,8 @@ body[data-tn-page-mode="dark"] {
     0 0 0 #b56100;
 }
 
-.alook-tn[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="unread"],
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="unread"] {
+.alook-tn[data-tn-mode="dark"] :is(button, a, [data-slot="inbox-action-face"])[data-variant][data-variant="unread"],
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(button, a, [data-slot="inbox-action-face"])[data-variant][data-variant="unread"] {
   --neon: 255 153 21;
   --tn-neon-inner: 26%;
   --tn-neon-edge: 72%;

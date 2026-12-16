@@ -31,7 +31,7 @@ import type { useShellInboxController } from "./inbox/use-shell-inbox-controller
 import type { useShellDaemonUpdateController } from "./user-bar/use-shell-daemon-update-controller"
 import type { UserBarExtensionState } from "./user-bar/user-bar-extension-state"
 import { userBarUpdateBadgePhase } from "./user-bar/user-bar-extension-state"
-import { COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT } from "./shell-frame-geometry"
+import { COMMUNITY_USER_BAR_BASE_HEIGHT } from "./shell-frame-geometry"
 import type { OpenProfile } from "../social/profile-types"
 import { useRunningOwnedBots } from "@/hooks/community/use-running-owned-bots"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -356,7 +356,7 @@ export function ShellFrameView({
     profileElement,
     userBarExtension,
   ])
-  const userBarClearancePx = COMMUNITY_USER_BAR_WITH_INBOX_HEIGHT
+  const userBarClearancePx = COMMUNITY_USER_BAR_BASE_HEIGHT
   const [dmRetryNonce, setDmRetryNonce] = useState(0)
   const handleDmChunkRetry = useCallback(() => {
     resetDmRoute()
