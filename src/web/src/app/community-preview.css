@@ -1,0 +1,307 @@
+/* Shared non-utility community preview rules used by both `/c` and public community previews
+   (`/`, `/sign-in`, `/agents/*`). Intentionally contains ZERO `@layer utilities` rules so public
+   routes keep a single-pass Tailwind utilities sheet (`public-utilities.css`). */
+
+@keyframes user-bar-running-bots-breathe {
+  0%,
+  100% {
+    opacity: 0.24;
+    transform: scale(0.96);
+  }
+
+  50% {
+    opacity: 0.52;
+    transform: scale(1.06);
+  }
+}
+
+.user-bar-running-bots-glow {
+  animation: user-bar-running-bots-breathe 2.8s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  will-change: opacity, transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .user-bar-running-bots-glow {
+    animation: none;
+    opacity: 0.32;
+    transform: none;
+  }
+}
+
+/* Compact 3-bar working indicator for active bots on sidebar channel rows. */
+@keyframes following-bots-working-bar {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+    opacity: 0.55;
+  }
+
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.following-bots-working-bar {
+  transform-origin: center;
+  animation: following-bots-working-bar 1.1s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@supports (animation-delay: calc(sibling-index() * 1ms)) {
+  .following-bots-working-bar {
+    animation-delay: calc((sibling-index() - 1) * 180ms);
+  }
+}
+
+@supports not (animation-delay: calc(sibling-index() * 1ms)) {
+  .following-bots-working-bar:nth-child(2) {
+    animation-delay: 180ms;
+  }
+
+  .following-bots-working-bar:nth-child(3) {
+    animation-delay: 360ms;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .following-bots-working-bar {
+    animation: none;
+    transform: none;
+    opacity: 0.9;
+  }
+}
+
+@container sidebar-list (max-width: 210px) {
+  [data-slot="following-bots-avatars-group"] {
+    display: none;
+  }
+}
+
+.chat-input-line-height {
+  line-height: 24px;
+}
+
+/* Community chat markdown — messages span the full row width. */
+.markdown-chat p,
+.markdown-chat [data-md-p] {
+  max-width: none;
+}
+
+.markdown-chat blockquote {
+  margin: 0.25rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--muted) 55%, transparent);
+  font-style: normal;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+
+.markdown-chat blockquote p,
+.markdown-chat blockquote [data-md-p] {
+  margin-top: 0.25em;
+  margin-bottom: 0.25em;
+  line-height: inherit;
+}
+
+.markdown-chat blockquote > :first-child,
+.markdown-chat blockquote [data-slot="message-blockquote-content"] > :first-child {
+  margin-top: 0;
+}
+
+.markdown-chat blockquote > :last-child,
+.markdown-chat blockquote [data-slot="message-blockquote-content"] > :last-child {
+  margin-bottom: 0;
+}
+
+/* Chat text is intentionally copyable on iOS. */
+[data-community-message-body] {
+  -webkit-touch-callout: default;
+  user-select: text;
+}
+
+.markdown-chat .message-markdown-blocks > * {
+  margin-block: 0 !important;
+}
+
+/* Shared ComposerSendButton motion (Chat Composer + Inbox Inline Reply + Preview). */
+.community-composer-send {
+  border-width: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  opacity: 1;
+  transition:
+    color 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    width 240ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.community-composer-send:enabled {
+  color: var(--composer-send-active-foreground);
+  transition:
+    color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 260ms cubic-bezier(0.22, 1.12, 0.36, 1);
+}
+
+.community-composer-send:not([data-composer-send-size="sm"]):enabled {
+  width: 44px;
+}
+
+.community-composer-send-fill {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  overflow: hidden;
+  background-color: var(--composer-send-active);
+  opacity: 0;
+  transform: scale(0.68);
+  transform-origin: center;
+  will-change: transform, opacity;
+  transition:
+    transform 240ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 190ms cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 180ms cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    filter 140ms ease-out;
+}
+
+.community-composer-send:enabled .community-composer-send-fill {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    transform 300ms var(--ease-spring-snappy),
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 140ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .community-composer-send:enabled:hover .community-composer-send-fill {
+    background-color: color-mix(in srgb, var(--composer-send-active) 92%, black);
+  }
+}
+
+.community-composer-send:enabled:active .community-composer-send-fill {
+  background-color: color-mix(in srgb, var(--composer-send-active) 84%, black);
+  transform: scale(0.95);
+  transition-duration: 90ms;
+}
+
+.community-composer-send-icon {
+  position: relative;
+  z-index: 1;
+  transition: transform 240ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.community-composer-send-glyph {
+  translate: -1px 1px;
+  transform: scale(0.85);
+}
+
+.community-composer-send:enabled .community-composer-send-icon {
+  transition: transform 300ms var(--ease-spring-snappy);
+}
+
+.community-composer-send:enabled .community-composer-send-glyph {
+  transform: scale(1);
+}
+
+.community-composer-send:enabled:active .community-composer-send-icon,
+.community-composer-send:enabled:active .community-composer-send-glyph {
+  transform: scale(0.94);
+  transition-duration: 90ms;
+}
+
+@media (width < 640px) {
+  .community-composer-send:not([data-composer-send-size="sm"]) {
+    right: 2px;
+    bottom: 2px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .community-composer-send:not([data-composer-send-size="sm"]):enabled {
+    width: 56px;
+  }
+
+  .community-composer-send:not([data-composer-send-size="sm"]) .community-composer-send-glyph {
+    width: 24px;
+    height: 24px;
+    transform: scale(0.8333);
+  }
+
+  .community-composer-send:not([data-composer-send-size="sm"]):enabled .community-composer-send-glyph {
+    transform: scale(1);
+  }
+
+  .community-composer-send:not([data-composer-send-size="sm"]):enabled:active .community-composer-send-glyph {
+    transform: scale(0.94);
+  }
+}
+
+[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]) {
+  right: 2px;
+  bottom: 2px;
+  width: 44px;
+  height: 44px;
+}
+
+[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]):enabled {
+  width: 56px;
+}
+
+[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]) .community-composer-send-glyph {
+  width: 24px;
+  height: 24px;
+  transform: scale(0.8333);
+}
+
+[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]):enabled .community-composer-send-glyph {
+  transform: scale(1);
+}
+
+[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]):enabled:active .community-composer-send-glyph {
+  transform: scale(0.94);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .community-composer-send,
+  .community-composer-send:enabled,
+  .community-composer-send-fill,
+  .community-composer-send:enabled .community-composer-send-fill,
+  .community-composer-send-icon,
+  .community-composer-send:enabled .community-composer-send-icon {
+    transition: none;
+  }
+}
+
+/* ── Server Rail connected folder-tab indicator ── */
+[data-community-rail] {
+  position: relative;
+  z-index: 2;
+}
+
+[data-slot="community-server-rail-indicator"][data-active="true"],
+[data-slot="community-server-rail-indicator"][data-idle="true"] {
+  opacity: 0;
+}
+
+[data-community-rail] .group:focus-within [data-slot="community-server-rail-indicator"][data-idle="true"] {
+  opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-community-rail] .group:hover [data-slot="community-server-rail-indicator"][data-idle="true"] {
+    opacity: 1;
+  }
+}
+
+html[data-preview-root] .chat-input-line-height {
+  line-height: 1.5rem;
+}

@@ -535,6 +535,7 @@
   border-radius: 9px;
   background-color: var(--tw-paper);
   box-shadow: 0 0 0 0.7px var(--tw-body-lo);
+  container-type: inline-size;
 }
 
 .tw-workspace-ai-badge {
@@ -549,7 +550,7 @@
   background-color: #e6efd4;
   color: #2e4a2b;
   font-family: system-ui, sans-serif;
-  font-size: 6.4px;
+  font-size: 1.68cqi;
   font-weight: 600;
   line-height: 1;
   pointer-events: none;

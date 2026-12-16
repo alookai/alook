@@ -41,7 +41,7 @@ export function ServerIcon({
   "data-rail-drag-preview"?: boolean | ""
 }) {
   const cjkInitial = isCjkBrandInitial(initial)
-  useBrandCjkFont(icon ? "" : initial)
+  useBrandCjkFont(`${initial}${name}`)
   const initialClass = cjkInitial
     ? "leading-none"
     : cn("[-webkit-text-stroke:0.5px_currentColor]", size >= 16 && "-translate-x-0.5")

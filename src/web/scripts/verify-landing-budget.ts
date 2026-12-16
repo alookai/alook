@@ -71,7 +71,7 @@ export const FORBIDDEN_PUBLIC_HTML_SUBSTRINGS: readonly string[] = [
 // never flake while any real JS/CSS/preload leak immediately breaks the production build:
 //   HTML: 225.3 KiB raw / 35.4 KiB gz
 //   JS  : 15 chunks, 1,221.6 KiB raw / 394.1 KiB gz (pre-fix: 2,693 KiB raw / 817 KiB gz)
-//   CSS : 4 files, 357.1 KiB raw / 64.2 KiB gz (pre-split: 589.6 KiB raw / 91.6 KiB gz)
+//   CSS : 5 files, 411.8 KiB raw / 70.8 KiB gz (pre-split: 589.6 KiB raw / 91.6 KiB gz)
 //   Image preloads: 3 tiny hero avatars (Hero LCP uses <picture> + fetchPriority="high" for single-image theme download)
 export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
   maxHtmlRawBytes: 270 * 1024,
@@ -80,8 +80,8 @@ export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
   maxJsRawBytes: 1350 * 1024,
   maxJsGzipBytes: 440 * 1024,
   maxCssFileCount: 7,
-  maxCssRawBytes: 400 * 1024,
-  maxCssGzipBytes: 72 * 1024,
+  maxCssRawBytes: 455 * 1024,
+  maxCssGzipBytes: 78 * 1024,
   maxImagePreloadCount: 4,
   requiredPreloadHrefs: [],
   forbiddenPreloadSubstrings: [
@@ -99,9 +99,9 @@ export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
 
 // Budgets for other critical public routes that must stay decoupled from the `/c`
 // community runtime, sync `zod`, community theme CSS, showcase CSS, and lazy-only vendors:
-//   /pricing (prerendered HTML): CSS 352.1 KiB raw / 63.1 KiB gz (pre-split: 585.4 KiB raw / 90.6 KiB gz)
-//   /sign-in (dynamic client-reference manifest): CSS 219.9 KiB raw / 38.2 KiB gz (pre-split: 453.1 KiB raw / 65.7 KiB gz)
-//   /security (prerendered HTML when present): CSS 339.9 KiB raw / 60.4 KiB gz (pre-split: 573.2 KiB raw / 88.0 KiB gz)
+//   /pricing (prerendered HTML): CSS 407.0 KiB raw / 69.1 KiB gz (pre-split: 585.4 KiB raw / 90.6 KiB gz)
+//   /sign-in (dynamic client-reference manifest): CSS 274.8 KiB raw / 44.2 KiB gz (pre-split: 453.1 KiB raw / 65.7 KiB gz)
+//   /security (prerendered HTML when present): CSS 394.8 KiB raw / 66.5 KiB gz (pre-split: 573.2 KiB raw / 88.0 KiB gz)
 export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
   kind: "html" | "client-manifest"
   relPaths: readonly string[]
@@ -115,8 +115,8 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     maxJsRawBytes: 1305 * 1024,
     maxJsGzipBytes: 420 * 1024,
     maxCssFileCount: 7,
-    maxCssRawBytes: 395 * 1024,
-    maxCssGzipBytes: 71 * 1024,
+    maxCssRawBytes: 450 * 1024,
+    maxCssGzipBytes: 77 * 1024,
     forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
     forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
   },
@@ -128,8 +128,8 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     maxJsRawBytes: 625 * 1024,
     maxJsGzipBytes: 210 * 1024,
     maxCssFileCount: 5,
-    maxCssRawBytes: 255 * 1024,
-    maxCssGzipBytes: 44 * 1024,
+    maxCssRawBytes: 310 * 1024,
+    maxCssGzipBytes: 50 * 1024,
     forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
     forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
   },
@@ -142,8 +142,8 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     maxJsRawBytes: 1350 * 1024,
     maxJsGzipBytes: 440 * 1024,
     maxCssFileCount: 7,
-    maxCssRawBytes: 385 * 1024,
-    maxCssGzipBytes: 68 * 1024,
+    maxCssRawBytes: 440 * 1024,
+    maxCssGzipBytes: 74 * 1024,
     forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
     forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
   },
