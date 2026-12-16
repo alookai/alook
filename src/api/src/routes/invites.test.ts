@@ -64,20 +64,23 @@ function makeCookie(token = "tok_human"): string {
   return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
 }
 
-function makeBucket(entries: Record<string, { bytes: Uint8Array; contentType?: string; etag?: string }>) {
+function makeBucket(
+  entries: Record<string, { bytes: Uint8Array; contentType?: string | null; etag?: string }>,
+) {
   const map = new Map(Object.entries(entries))
   const cancel = vi.fn(async () => undefined)
   const get = vi.fn(async (key: string, opts?: { onlyIf?: Headers }) => {
     const found = map.get(key)
     if (!found) return null
     const etag = found.etag ?? `"etag-${key}"`
-    const contentType = found.contentType ?? "image/png"
+    const httpMetadata =
+      found.contentType === null ? {} : { contentType: found.contentType ?? "image/png" }
     if (opts?.onlyIf?.get("if-none-match") === etag) {
-      return { httpEtag: etag, httpMetadata: { contentType } }
+      return { httpEtag: etag, httpMetadata }
     }
     return {
       httpEtag: etag,
-      httpMetadata: { contentType },
+      httpMetadata,
       body: new ReadableStream({
         start(controller) {
           controller.enqueue(found.bytes)
@@ -95,7 +98,7 @@ function makeBucket(entries: Record<string, { bytes: Uint8Array; contentType?: s
 }
 
 function makeEnv(
-  bucketEntries: Record<string, { bytes: Uint8Array; contentType?: string; etag?: string }> = {},
+  bucketEntries: Record<string, { bytes: Uint8Array; contentType?: string | null; etag?: string }> = {},
   rateLimitResponse: { allowed: true } | { allowed: false; retryAfterSec: number } = { allowed: true },
 ) {
   const r2 = makeBucket(bucketEntries)
@@ -291,6 +294,8 @@ describe("community invite public media routes", () => {
     expect(res.status).toBe(200)
     expect(res.headers.get("Content-Type")).toBe("image/webp")
     expect(res.headers.get("Cache-Control")).toBe("private, no-cache")
+    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(res.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
     expect(res.headers.get("ETag")).toBe('"etag-icon"')
     expect(res.headers.get("Set-Cookie")).toBeNull()
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes)
@@ -303,6 +308,8 @@ describe("community invite public media routes", () => {
     expect(notModified.status).toBe(304)
     expect(notModified.headers.get("Cache-Control")).toBe("private, no-cache")
     expect(notModified.headers.get("Content-Type")).toBe("image/webp")
+    expect(notModified.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(notModified.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
     expect(notModified.headers.get("ETag")).toBe('"etag-icon"')
 
     const headRes = await app.request(
@@ -311,6 +318,8 @@ describe("community invite public media routes", () => {
       env,
     )
     expect(headRes.status).toBe(200)
+    expect(headRes.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(headRes.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
     expect(r2.cancel).toHaveBeenCalledOnce()
   })
 
@@ -366,6 +375,8 @@ describe("community invite public media routes", () => {
     )
     expect(inviterRes.status).toBe(200)
     expect(inviterRes.headers.get("Cache-Control")).toBe("private, no-cache")
+    expect(inviterRes.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(inviterRes.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
     expect(inviterRes.headers.get("ETag")).toBe('"e-inv"')
     expect(mockListMembers).not.toHaveBeenCalled()
 
@@ -383,6 +394,8 @@ describe("community invite public media routes", () => {
     expect(humanVersioned.status).toBe(304)
     expect(humanVersioned.headers.get("Cache-Control")).toBe("private, no-cache")
     expect(humanVersioned.headers.get("Content-Type")).toBe("image/jpeg")
+    expect(humanVersioned.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(humanVersioned.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
 
     mockGetLiveHumanAvatarState.mockResolvedValueOnce({
       id: "u_human_legacy",
@@ -509,6 +522,49 @@ describe("community invite public media routes", () => {
     )
     expect(rateLimited.status).toBe(429)
     expect(rateLimited.headers.get("Retry-After")).toBe("17")
+  })
+
+  it("rejects non-allowlisted or missing R2 content types and strips content-type parameters", async () => {
+    const payload = new Uint8Array([60, 115, 118, 103, 62])
+    const { env, r2 } = makeEnv({
+      "server-icon/s_1/svg-icon": { bytes: payload, contentType: "image/svg+xml", etag: '"e-svg"' },
+      "server-icon/s_1/html-icon": { bytes: payload, contentType: "text/html; charset=utf-8", etag: '"e-html"' },
+      "server-icon/s_1/missing-mime": { bytes: payload, contentType: null, etag: '"e-null"' },
+      "user-avatar/u_inviter/objects/param-png": {
+        bytes: payload,
+        contentType: "IMAGE/PNG; charset=binary",
+        etag: '"e-param"',
+      },
+    })
+
+    for (const [iconKey, headers] of [
+      ["server-icon/s_1/svg-icon", {}],
+      ["server-icon/s_1/svg-icon", { "If-None-Match": '"e-svg"' }],
+      ["server-icon/s_1/html-icon", {}],
+      ["server-icon/s_1/missing-mime", {}],
+    ] as const) {
+      mockGetServer.mockResolvedValueOnce({ id: "s_1", icon: iconKey })
+      const res = await app.request("https://alook.ai/api/community/invites/tok123/icon", { headers }, env)
+      expect(res.status, iconKey).toBe(404)
+      expect(res.headers.get("Cache-Control"), iconKey).toBe("private, no-store")
+    }
+    expect(r2.cancel).toHaveBeenCalledTimes(3)
+
+    mockGetLiveHumanAvatarState.mockResolvedValueOnce({
+      id: "u_inviter",
+      image: "/api/community/users/u_inviter/avatar",
+      avatarVersion: 5,
+      avatarObjectKey: "user-avatar/u_inviter/objects/param-png",
+    })
+    const normalizedRes = await app.request(
+      "https://alook.ai/api/community/invites/tok123/avatars/u_inviter?v=5",
+      {},
+      env,
+    )
+    expect(normalizedRes.status).toBe(200)
+    expect(normalizedRes.headers.get("Content-Type")).toBe("image/png")
+    expect(normalizedRes.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(normalizedRes.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
   })
 
   it("keeps global server icon and user/bot avatar routes strictly requiring human auth (401 without session)", async () => {

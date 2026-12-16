@@ -1,4 +1,5 @@
 import {
+  ALLOWED_ICON_MIME_TYPES,
   canonicalCommunityUserImage,
   communityBotAvatarUrl,
   communityUserAvatarUrl,
@@ -28,6 +29,8 @@ import { makeFanoutDeps } from "./route-helpers"
 
 const MEMBER_PREVIEW_LIMIT = 5
 const INVITE_MEDIA_CACHE_CONTROL = "private, no-cache"
+const INVITE_MEDIA_CSP = "sandbox; default-src 'none'"
+const ALLOWED_INVITE_MEDIA_MIME_TYPES = new Set<string>(ALLOWED_ICON_MIME_TYPES)
 
 type ActiveInvite = NonNullable<Awaited<ReturnType<typeof queries.communityInvite.getInviteByToken>>>
 
@@ -35,7 +38,10 @@ async function loadActiveInvite(
   db: ReturnType<typeof getDb>,
   token: string,
 ): Promise<{ ok: true; invite: ActiveInvite } | { ok: false; status: 404 | 410; error: string }> {
-  const invite = await queries.communityInvite.getInviteByToken(db, token)
+  const invite = await withD1Retry(
+    () => queries.communityInvite.getInviteByToken(db, token),
+    { route: "community/invites:get" },
+  )
   if (!invite) return { ok: false, status: 404, error: "invite not found or expired" }
   const now = new Date().toISOString()
   if (invite.expiresAt && invite.expiresAt <= now) {
@@ -70,9 +76,22 @@ async function serveInviteMedia(
 
   const response = await getConditionalMediaResponse(c.env.COMMUNITY_MEDIA, key, c.req.raw, {
     cacheControl: INVITE_MEDIA_CACHE_CONTROL,
+    defaultContentType: "",
     includeContentTypeOn304: true,
   })
-  return response ?? c.json({ error: "not found" }, 404)
+  if (!response) return c.json({ error: "not found" }, 404)
+
+  const contentType =
+    response.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+  if (!ALLOWED_INVITE_MEDIA_MIME_TYPES.has(contentType)) {
+    await response.body?.cancel().catch(() => undefined)
+    return c.json({ error: "not found" }, 404)
+  }
+
+  response.headers.set("Content-Type", contentType)
+  response.headers.set("X-Content-Type-Options", "nosniff")
+  response.headers.set("Content-Security-Policy", INVITE_MEDIA_CSP)
+  return response
 }
 
 function inviteServerIconUrl(token: string, icon: string | null): string | null {
@@ -87,15 +106,12 @@ function inviteAvatarUrl(
   avatarVersion: number,
   fallbackName: string,
 ): string {
-  const canonical = canonicalCommunityUserImage(userId, image, avatarVersion)
-  if (!canonical) return avatarInitial(fallbackName)
-  const queryIndex = canonical.indexOf("?")
-  const path = queryIndex === -1 ? canonical : canonical.slice(0, queryIndex)
-  if (path === communityUserAvatarUrl(userId) || path === communityBotAvatarUrl(userId)) {
-    const query = queryIndex === -1 ? "" : canonical.slice(queryIndex)
-    return `/api/community/invites/${encodeURIComponent(token)}/avatars/${encodeURIComponent(userId)}${query}`
+  if (!image) return avatarInitial(fallbackName)
+  if (image === communityUserAvatarUrl(userId) || image === communityBotAvatarUrl(userId)) {
+    const base = `/api/community/invites/${encodeURIComponent(token)}/avatars/${encodeURIComponent(userId)}`
+    return avatarVersion > 0 ? `${base}?v=${avatarVersion}` : base
   }
-  return canonical
+  return image
 }
 
 export const invitesRoutes = new Hono<AppEnv>()
@@ -166,9 +182,10 @@ export const invitesRoutes = new Hono<AppEnv>()
     return serveInviteMedia(c, c.req.param("token"), async (db, invite) => {
       let isBot = false
       if (invite.createdBy !== userId) {
-        const members = await queries.communityMember.listMembers(db, invite.serverId, {
-          limit: MEMBER_PREVIEW_LIMIT,
-        })
+        const members = await withD1Retry(
+          () => queries.communityMember.listMembers(db, invite.serverId, { limit: MEMBER_PREVIEW_LIMIT }),
+          { route: "community/invites/avatar:members" },
+        )
         const member = members.slice(0, MEMBER_PREVIEW_LIMIT).find((m) => m.userId === userId)
         if (!member) return null
         isBot = Boolean(member.userIsBot) || member.userImage === communityBotAvatarUrl(userId)
