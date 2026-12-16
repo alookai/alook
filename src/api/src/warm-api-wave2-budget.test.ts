@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
+  COMMUNITY_CONVERSATION_ANCHOR_MISSING,
   COMMUNITY_INBOX_CONTEXT_HEADER,
   FORUM_SIDEBAR_ACTIVE_WITHIN,
 } from "@alook/shared"
@@ -455,14 +456,23 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
   })
 
-  it("2B-4: GET /api/community/servers/:id/channels (tree + sidebar) keeps burst<=4 and batches bundle", async () => {
+  it("2B-4: GET /api/community/servers/:id/channels (tree + sidebar) collapses waves<=4, rpcs<=4, burst<=1", async () => {
     const treeRes = await callApi("/api/community/servers/srv-1/channels", {
       headers: humanHeaders(),
     })
     expect(treeRes.status).toBe(200)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(3)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(3)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(2)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(2)
+    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(2)
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+
+    // Non-member receives 403 before 400 invalid sidebar query params.
+    budgeted.reset()
+    const deniedRes = await callApi("/api/community/servers/srv-1/channels?type=thread&invalid=1", {
+      headers: humanHeaders("tok-outsider"),
+    })
+    expect(deniedRes.status).toBe(403)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(2)
+    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(2)
 
     budgeted.reset()
     const sidebarRes = await callApi(
@@ -470,10 +480,19 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       { headers: humanHeaders() },
     )
     expect(sidebarRes.status).toBe(200)
-    const sidebarBody = (await sidebarRes.json()) as { channels: Array<{ id: string }>; resources: { channels: unknown[] } }
-    expect(sidebarBody.channels.some((c) => c.id === "th-1")).toBe(true)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(9)
+    const sidebarBody = (await sidebarRes.json()) as {
+      channels: Array<{ id: string; unread: boolean; pinnedAt?: string | null }>
+      resources: { channels: Array<{ id: string; postingPolicy?: string; botDefaultPermission?: string; pinnedAt?: string | null }> }
+    }
+    const th1 = sidebarBody.channels.find((c) => c.id === "th-1")
+    expect(th1).toBeDefined()
+    expect(th1?.unread).toBe(true)
+    const th1Resource = sidebarBody.resources.channels.find((c) => c.id === "th-1")
+    expect(th1Resource?.postingPolicy).toBeDefined()
+    expect(th1Resource?.botDefaultPermission).toBeDefined()
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
   })
 
   it("2C-gate: GET /channels/:id/permissions & /messages/tags resolve access in 1 SQL query", async () => {
@@ -667,5 +686,196 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     expect(createdBody.threads.map((t) => t.id)).toEqual(["th-1", "th-2"])
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(3)
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
+  })
+
+  it("3A-entry: GET /channels/:id/messages?entry=1 collapses text/post/dm/group_dm/work_thread to <=4 waves & <=4 RPCs with full parity", async () => {
+    // 1. Server text channel (window=tail, unread newBoundary.target)
+    const textRes = await callApi(
+      "/api/community/channels/ch-text/messages?entry=1&window=tail&includeRefs=1",
+      { headers: humanHeaders() },
+    )
+    expect(textRes.status).toBe(200)
+    const textBody = (await textRes.json()) as {
+      messages: unknown[]
+      profiles: Array<{ id: string }>
+      access: { canRead: boolean; canSend: boolean }
+      newBoundary: { afterSeq: number; target: { id: string; seq: number } | null }
+      selection: { reason: string }
+    }
+    expect(textBody.messages.length).toBeGreaterThan(0)
+    expect(textBody.profiles.some((p) => p.id === "bob")).toBe(true)
+    expect(textBody.access.canRead).toBe(true)
+    expect(textBody.access.canSend).toBe(true)
+    expect(textBody.selection.reason).toBe("tail")
+    expect(textBody.newBoundary.target?.seq).toBeGreaterThan(0)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+
+    // 2. Forum post / thread (window=tail, opener + parent + threadPin + unread)
+    budgeted.reset()
+    const postRes = await callApi(
+      "/api/community/channels/th-1/messages?entry=1&window=tail&includeRefs=1",
+      { headers: humanHeaders() },
+    )
+    expect(postRes.status).toBe(200)
+    const postBody = (await postRes.json()) as {
+      channel: { id: string; pinnedAt?: string | null }
+      parent?: { id: string }
+      opener?: { id: string }
+      access: { canSend: boolean }
+      newBoundary: { target: { id: string } | null }
+    }
+    expect(postBody.channel.pinnedAt).toBeTruthy()
+    expect(postBody.parent?.id).toBe("ch-forum")
+    expect(postBody.opener?.id).toBe("fmsg-1")
+    expect(postBody.access.canSend).toBe(true)
+    expect(postBody.newBoundary.target?.id).toBe("tmsg-1")
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+
+    // 3. DM (non-friend read -> 200 OK with canSend:false; blocked DM -> 403)
+    budgeted.reset()
+    const dmRes = await callApi(
+      "/api/community/channels/dm-ab/messages?entry=1&window=tail&includeRefs=1",
+      { headers: humanHeaders() },
+    )
+    expect(dmRes.status).toBe(200)
+    const dmBody = (await dmRes.json()) as {
+      peer: { id: string; kind: string } | null
+      access: { canSend: boolean }
+      newBoundary: { target: { id: string } | null }
+    }
+    expect(dmBody.peer?.id).toBe("bob")
+    expect(dmBody.access.canSend).toBe(false)
+    expect(dmBody.newBoundary.target?.id).toBe("dm-msg-1")
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+
+    budgeted.reset()
+    const blockedDmRes = await callApi(
+      "/api/community/channels/dm-blocked/messages?entry=1&window=tail",
+      { headers: humanHeaders() },
+    )
+    expect(blockedDmRes.status).toBe(403)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(2)
+
+    // 4. Group DM (window=tail)
+    budgeted.reset()
+    const gdmRes = await callApi(
+      "/api/community/channels/gdm-1/messages?entry=1&window=tail&includeRefs=1",
+      { headers: humanHeaders() },
+    )
+    expect(gdmRes.status).toBe(200)
+    const gdmBody = (await gdmRes.json()) as { access: { canSend: boolean }; newBoundary: { target: { id: string } | null } }
+    expect(gdmBody.access.canSend).toBe(true)
+    expect(gdmBody.newBoundary.target?.id).toBe("gdm-msg-1")
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+
+    // 5. Explicit anchor / anchorSeq (hit & 404 CONVERSATION_ANCHOR_MISSING) & 400 newAfterSeq overflow
+    budgeted.reset()
+    const anchorRes = await callApi(
+      "/api/community/channels/ch-text/messages?entry=1&anchorSeq=10",
+      { headers: humanHeaders() },
+    )
+    expect(anchorRes.status).toBe(200)
+    const anchorBody = (await anchorRes.json()) as { selection: { reason: string; anchorMessageId: string | null } }
+    expect(anchorBody.selection.reason).toBe("explicit_anchor")
+    expect(anchorBody.selection.anchorMessageId).toBeTruthy()
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
+    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(5)
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+
+    budgeted.reset()
+    const missingAnchorRes = await callApi(
+      "/api/community/channels/ch-text/messages?entry=1&anchor=no-such-msg",
+      { headers: humanHeaders() },
+    )
+    expect(missingAnchorRes.status).toBe(404)
+    const missingAnchorBody = (await missingAnchorRes.json()) as {
+      error?: { details?: string[] }
+    }
+    expect(missingAnchorBody.error?.details).toContain(COMMUNITY_CONVERSATION_ANCHOR_MISSING)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(3)
+
+    // Default read_pointer mode (read_pointer_missing fallback -> tail)
+    sqlite.prepare(
+      `INSERT OR REPLACE INTO community_read_state (id, user_id, channel_id, last_read_message_id, last_read_at, last_read_seq)
+       VALUES ('rs-missing-anchor', 'alice', 'ch-text', 'deleted-anchor-id', ?, 1)`,
+    ).run(new Date().toISOString())
+    budgeted.reset()
+    const readPtrFallbackRes = await callApi(
+      "/api/community/channels/ch-text/messages?entry=1",
+      { headers: humanHeaders() },
+    )
+    expect(readPtrFallbackRes.status).toBe(200)
+    const readPtrFallbackBody = (await readPtrFallbackRes.json()) as {
+      selection: { reason: string; anchorMessageId: string | null }
+      newBoundary: { afterSeq: number; target: { seq: number } | null }
+    }
+    expect(readPtrFallbackBody.selection).toEqual({
+      reason: "read_pointer_missing",
+      anchorMessageId: null,
+    })
+    expect(readPtrFallbackBody.newBoundary.target?.seq).toBeGreaterThan(1)
+    sqlite.prepare(`DELETE FROM community_read_state WHERE id = 'rs-missing-anchor'`).run()
+
+    budgeted.reset()
+    const overflowNewRes = await callApi(
+      "/api/community/channels/ch-text/messages?entry=1&window=tail&newAfterSeq=999999",
+      { headers: humanHeaders() },
+    )
+    expect(overflowNewRes.status).toBe(400)
+
+    // 6. Work thread (owner 200 <=4 waves/RPCs; foreign user 404 <=2 waves)
+    const db = createDb(budgeted.d1)
+    const wt = await queries.communityWorkThread.createWorkThread(db, "alice", {
+      machineId: "m-1",
+      runtime: "claude",
+      title: "Slice 3A entry work thread",
+    })
+    await queries.communityWorkThread.startWorkTurn(db, {
+      channelId: wt.channelId,
+      ownerUserId: "alice",
+      turnId: "t-3a-1",
+    })
+    await queries.communityWorkThread.completeWorkTurn(db, {
+      channelId: wt.channelId,
+      machineId: "m-1",
+      turnId: "t-3a-1",
+      status: "completed",
+      finalText: "All checks green",
+      blocks: [{ kind: "text", text: "All checks green" }],
+    })
+
+    budgeted.reset()
+    const wtOwnerRes = await callApi(
+      `/api/community/channels/${wt.channelId}/messages?entry=1&window=tail`,
+      { headers: humanHeaders() },
+    )
+    expect(wtOwnerRes.status).toBe(200)
+    const wtOwnerBody = (await wtOwnerRes.json()) as {
+      channel: { type: string }
+      access: { canSend: boolean }
+      newBoundary: { target: { id: string } | null }
+    }
+    expect(wtOwnerBody.channel.type).toBe("work_thread")
+    expect(wtOwnerBody.access.canSend).toBe(true)
+    expect(wtOwnerBody.newBoundary.target).toBeTruthy()
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+
+    budgeted.reset()
+    const wtForeignRes = await callApi(
+      `/api/community/channels/${wt.channelId}/messages?entry=1&window=tail`,
+      { headers: humanHeaders("tok-outsider") },
+    )
+    expect(wtForeignRes.status).toBe(404)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(2)
   })
 })

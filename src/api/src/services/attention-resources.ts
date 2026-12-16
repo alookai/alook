@@ -56,6 +56,11 @@ export async function readCommunityResourceBundle(
     includeDmPeers?: boolean
     prefetchedChannels?: readonly ApiPrefetchedBundleChannel[]
     prefetchedMessages?: readonly ApiPrefetchedBundleMessage[]
+    sidebarHydration?: {
+      serverId: string
+      threadIds: readonly string[]
+      onUnreadThreadIds: (ids: Set<string>) => void
+    }
   },
 ): Promise<CommunityResourceBundle> {
   const channelIds = new Set(input.channelIds)
@@ -119,6 +124,10 @@ export async function readCommunityResourceBundle(
     ]),
   ]
 
+  const canSidebarBatch =
+    Boolean(input.sidebarHydration)
+    && typeof (db as unknown as { select?: unknown })?.select === "function"
+    && typeof queries.communityBatchSidebarReads?.batchReadSidebarHydration === "function"
   const canBatch =
     typeof db.batch === "function"
     && typeof queries.communityBatchReads?.batchReadResourceBundle === "function"
@@ -131,8 +140,43 @@ export async function readCommunityResourceBundle(
   let dmPeerRows: Awaited<ReturnType<typeof queries.communityDm.listOtherDmAccessMembers>>
   let initialProfiles: Awaited<ReturnType<typeof readCommunityResourceProfiles>>
   let prefetchedContext: ApiPrefetchedMessageContext | undefined
+  let prefetchedRootMedia:
+    | {
+        attachments: ApiPrefetchedMessageContext["attachments"]
+        reactionsByMessage: ApiPrefetchedMessageContext["reactionsByMessage"]
+      }
+    | undefined
 
-  if (canBatch) {
+  if (canSidebarBatch && input.sidebarHydration) {
+    const batched = await withD1Retry(
+      () =>
+        queries.communityBatchSidebarReads.batchReadSidebarHydration(db, {
+          viewerId,
+          serverId: input.sidebarHydration!.serverId,
+          allowedChannelIds: allowedIds,
+          parentMessageIds: missingMessageIds,
+          threadIds: input.sidebarHydration!.threadIds,
+        }),
+      { route: "community/servers/channels:sidebar-hydration" },
+    )
+    input.sidebarHydration.onUnreadThreadIds(batched.unreadThreadIds)
+    const fetchedMsgById = new Map(batched.messageRows.map((row) => [row.id, row] as const))
+    messageRows = allMessagesPrefetched
+      ? prefetchedRequestedMessages
+      : requestedMessageIds.flatMap((id) => {
+          const row = prefetchedMessageById.get(id) ?? fetchedMsgById.get(id)
+          return row ? [row] : []
+        })
+    serverRows = batched.serverRows
+    membershipRows = batched.membershipRows
+    categories = []
+    dmPeerRows = []
+    initialProfiles = batched.initialProfiles
+    prefetchedRootMedia = {
+      attachments: batched.contextAttachments,
+      reactionsByMessage: batched.contextReactionsByMessage,
+    }
+  } else if (canBatch) {
     const batched = await queries.communityBatchReads.batchReadResourceBundle(db, {
       viewerId,
       allowedChannelIds: allowedIds,
@@ -214,6 +258,20 @@ export async function readCommunityResourceBundle(
     throw new Error("Requested message resource missing from scope")
   }
   const messageReplyIds = messageRows.flatMap((row) => (row.replyToId ? [row.replyToId] : []))
+  if (!prefetchedContext && prefetchedRootMedia) {
+    const replyRows =
+      messageReplyIds.length > 0
+        ? await withD1Retry(
+            () => queries.communityMessage.getMessagesByIdsInChannels(db, messageReplyIds, allowedIds),
+            { route: "community/servers/channels:sidebar-opener-replies" },
+          )
+        : []
+    prefetchedContext = {
+      attachments: prefetchedRootMedia.attachments,
+      reactionsByMessage: prefetchedRootMedia.reactionsByMessage,
+      replyRows,
+    }
+  }
   const resolvedMessages =
     messageRows.length > 0
       ? await loadApiMessageContext(
@@ -253,7 +311,10 @@ export async function readCommunityResourceBundle(
           return mapped
         })
       : []
-  const requestedProfileSet = new Set(initialProfileIds)
+  const requestedProfileSet = new Set([
+    ...initialProfileIds,
+    ...initialProfiles.map((row) => row.id),
+  ])
   const extraProfileIds = [
     ...new Set([
       ...dmPeerRows.map((row) => row.userId),

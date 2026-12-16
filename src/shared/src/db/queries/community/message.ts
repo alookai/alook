@@ -17,6 +17,7 @@ import {
 import { user } from "../../schema";
 import { nanoid } from "nanoid";
 import type { Database } from "../..";
+import { runBatch } from "../../batch";
 import type { CommunityMessagePosition } from "../../../community/resources";
 import {
   isMessageAttachmentConflict, isMessagePageConflict,
@@ -526,7 +527,7 @@ const messageProjection = {
   authorOwnerUserId: user.ownerUserId,
 } as const;
 
-const listedMessageProjection = {
+export const listedMessageProjection = {
   ...messageProjection,
   seq: communityMessage.seq,
   friendshipId: communityMessage.friendshipId,
@@ -538,7 +539,7 @@ export type ListedMessageRow = Omit<{
   [K in keyof typeof listedMessageProjection]: GetColumnData<typeof listedMessageProjection[K]>
 }, "embeds"> & { embeds: unknown };
 
-function parseEmbeds<T extends { id: string; embeds: string | null }>(row: T) {
+export function parseEmbeds<T extends { id: string; embeds: string | null }>(row: T) {
   const { embeds, ...rest } = row;
   return { ...rest, embeds: safeParseEmbeds(embeds, row.id) };
 }
@@ -662,7 +663,7 @@ export async function listMessagesAround(
       .from(communityMessage)
       .innerJoin(user, eq(communityMessage.authorId, user.id))
 
-  const [olderRows, newerRows] = await Promise.all([
+  const [olderRows, newerRows] = await runBatch(db, [
     (opts.tag
       ? selectOlder().innerJoin(communityMessageTag, and(
         eq(communityMessageTag.messageId, communityMessage.id),
@@ -679,7 +680,6 @@ export async function listMessagesAround(
       ))
       : selectNewer())
       .where(and(...scopeConds, newerCond))
-
       .orderBy(asc(communityMessage.createdAt), asc(communityMessage.id))
       .limit(newerHalf + 1 + 1),
   ]);

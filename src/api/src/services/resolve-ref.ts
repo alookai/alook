@@ -411,14 +411,18 @@ export async function readArchivedForumPost(
   db: Database,
   viewerId: string,
   channel: Pick<CommunityChannelResource, "type" | "serverId" | "parentChannelId" | "parentMessageId">,
+  prefetchedParent?: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>> | null,
 ) {
   const { serverId, parentChannelId, parentMessageId } = channel
   if (channel.type !== "thread" || !serverId || !parentChannelId || !parentMessageId) {
     return undefined
   }
-  const access = await requireMessageSurfaceAccess(db, parentChannelId, viewerId)
-  if (!access.ok || access.value.surface !== "channel") return undefined
-  const parent = access.value.channel
+  let parent = prefetchedParent ?? undefined
+  if (!parent) {
+    const access = await requireMessageSurfaceAccess(db, parentChannelId, viewerId)
+    if (!access.ok || access.value.surface !== "channel") return undefined
+    parent = access.value.channel
+  }
   if (
     parent.type !== "forum"
     || parent.serverId !== serverId
@@ -427,17 +431,39 @@ export async function readArchivedForumPost(
   ) {
     return undefined
   }
-  const [opener] = await withD1Retry(
-    () =>
-      queries.communityMessage.getMessagesByIdsInScope(db, [parentMessageId], {
-        channelId: parentChannelId,
-      }),
-    { route: "community/archived-forum-opener" },
-  )
+  let opener: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInScope>>[number] | undefined
+  let tags: string[]
+  if (
+    typeof (db as unknown as { select?: unknown })?.select === "function"
+    && typeof queries.communityBatchEntryReads?.batchReadArchivedForumPostOpenerAndTags === "function"
+  ) {
+    const batched = await withD1Retry(
+      () =>
+        queries.communityBatchEntryReads.batchReadArchivedForumPostOpenerAndTags(
+          db,
+          parentChannelId,
+          parentMessageId,
+        ),
+      { route: "community/archived-forum-opener" },
+    )
+    opener = batched.opener ?? undefined
+    tags = batched.tags
+  } else {
+    const [fetchedOpener] = await withD1Retry(
+      () =>
+        queries.communityMessage.getMessagesByIdsInScope(db, [parentMessageId], {
+          channelId: parentChannelId,
+        }),
+      { route: "community/archived-forum-opener" },
+    )
+    opener = fetchedOpener
+    if (!opener || opener.deletedAt) return undefined
+    const openerId = opener.id
+    tags = await withD1Retry(() => queries.communityMessageTag.listTagsForMessage(db, openerId), {
+      route: "community/archived-forum-tags",
+    })
+  }
   if (!opener || opener.deletedAt) return undefined
-  const tags = await withD1Retry(() => queries.communityMessageTag.listTagsForMessage(db, opener.id), {
-    route: "community/archived-forum-tags",
-  })
   if (!tags.includes(FORUM_ARCHIVE_TAG)) return undefined
   return { parent: communityChannelResourceFromStorage(parent), opener, tags }
 }
@@ -470,6 +496,7 @@ export async function resolveMessageTarget(
   descriptor: ApiMessageTargetDescriptor,
   callerKind: "human" | "bot",
   intent: "read" | "communicate" = "read",
+  opts?: { computeCanSend?: boolean },
 ): Promise<ApiDoorResult<ApiDoorTarget>> {
   let channelId: string
   let canonicalRef: string | undefined
@@ -492,7 +519,7 @@ export async function resolveMessageTarget(
   const access =
     intent === "communicate"
       ? await requireMessageSurfaceCommunicationAccess(db, channelId, userId)
-      : await requireMessageSurfaceAccess(db, channelId, userId)
+      : await requireMessageSurfaceAccess(db, channelId, userId, opts)
   if (!access.ok) return access
 
   if (access.value.surface === "dm") {
@@ -549,7 +576,12 @@ export async function resolveMessageTarget(
 
   let archivedForumPost: Awaited<ReturnType<typeof readArchivedForumPost>>
   if (channel.archived) {
-    archivedForumPost = await readArchivedForumPost(db, userId, channel)
+    archivedForumPost = await readArchivedForumPost(
+      db,
+      userId,
+      channel,
+      access.value.parentChannel,
+    )
     if (!archivedForumPost) return { ok: false, status: 403, error: "channel is archived" }
   }
 

@@ -24,7 +24,7 @@ function isApprovalCardType() {
   );
 }
 
-function isOwnerUnreadCandidateMessage(ownerUserId: string) {
+export function isOwnerUnreadCandidateMessage(ownerUserId: string) {
   return and(
     isNull(communityMessage.deletedAt),
     sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
@@ -36,7 +36,7 @@ function isOwnerUnreadCandidateMessage(ownerUserId: string) {
   );
 }
 
-function isVisibleWorkThreadMessage() {
+export function isVisibleWorkThreadMessage() {
   return or(
     isApprovalCardType(),
     eq(communityMessage.type, "question"),
