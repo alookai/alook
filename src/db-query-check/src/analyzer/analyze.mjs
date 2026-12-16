@@ -9,6 +9,7 @@ import {
 import {
   inListNullPlannerTrapRisks,
   literalNullSeeks,
+  messageRangeMentionExistsRisks,
   offsetClauseRisks,
   partialIndexBindPeekRisks,
 } from './planner-traps.mjs'
@@ -278,6 +279,7 @@ function unscopedSearches(db, sql, plan, schema, bytecode, params, roots, option
   const offsetRisks = offsetClauseRisks(bytecode, risks.length > 0)
   const partialRisks = partialIndexBindPeekRisks(db, sql, params, plan, schema)
   const inNullRisks = inListNullPlannerTrapRisks(db, sql, params, schema, tenantOwned, lowCardinality, risks, boundedIndexWork)
+  const mentionRangeRisks = messageRangeMentionExistsRisks(plan, schema)
   const extendedRisks = extendedSeekRisks(
     db,
     bytecode,
@@ -290,7 +292,7 @@ function unscopedSearches(db, sql, plan, schema, bytecode, params, roots, option
     boundedIndexWork,
     orderedStreamColumn,
   )
-  return { risks: [...risks, ...rangeRisks, ...correlatedRisks, ...offsetRisks, ...partialRisks, ...inNullRisks, ...extendedRisks], bounded }
+  return { risks: [...risks, ...rangeRisks, ...correlatedRisks, ...offsetRisks, ...partialRisks, ...inNullRisks, ...mentionRangeRisks, ...extendedRisks], bounded }
 }
 
 export function analyzeQuery(

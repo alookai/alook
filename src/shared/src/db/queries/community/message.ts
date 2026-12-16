@@ -414,8 +414,8 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
       hasUnread: 0,
     }),
   ] : [];
-  const mentionStatements = chunk(data.mentions ?? [], maxRowsPerInsert(6)).map((mentions) =>
-    db.insert(communityMention).values(mentions.map((mention) => ({ messageId, createdAt: now, ...mention })))
+  const mentionStatements = chunk(data.mentions ?? [], maxRowsPerInsert(8)).map((mentions) =>
+    db.insert(communityMention).values(mentions.map((mention) => ({ messageId, channelId: data.channelId, messageSeq: seq, createdAt: now, ...mention })))
   );
   const questionAssigneeIds = data.type === DECISION_CARD_MESSAGE_TYPE
     ? [...new Set((data.questionAssigneeUserIds ?? []).filter((userId) => userId !== data.authorId))]

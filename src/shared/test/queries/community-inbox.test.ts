@@ -448,4 +448,117 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
       sqlite.close();
     }
   });
+
+  it("deduplicates dual mention+reply rows, triggers channel_id/message_seq backfill, and drives mentions-only queries via idx_mention_user_channel_seq", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator, isBot) VALUES
+          ('bot_m', 'BotM', 'botm@mentions-dedup.test', '0001', 1),
+          ('alice', 'Alice', 'alice@mentions-dedup.test', '0002', 0);
+        INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
+          ('srv_m', 'Mentions Server', '0001', 'alice', '2026-09-01T00:00:00Z');
+        INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
+          ('sm_m_bot', 'srv_m', 'bot_m', 'member', '2026-09-01T00:00:00Z'),
+          ('sm_m_alice', 'srv_m', 'alice', 'owner', '2026-09-01T00:00:00Z');
+        INSERT INTO community_channel (id, server_id, name, type, archived, default_notification_level, created_at) VALUES
+          ('ch_m', 'srv_m', 'mentions-only', 'text', 0, 'mentions', '2026-09-01T00:00:00Z'),
+          ('forum_m', 'srv_m', 'forum-m', 'forum', 0, 'mentions', '2026-09-01T00:00:00Z'),
+          ('dm_m', NULL, NULL, 'dm', 0, NULL, '2026-09-01T00:00:00Z'),
+          ('gdm_m', NULL, 'GroupM', 'group_dm', 0, NULL, '2026-09-01T00:00:00Z');
+        INSERT INTO community_notification_setting (id, user_id, channel_id, level) VALUES
+          ('ns_dm_m', 'bot_m', 'dm_m', 'mentions'),
+          ('ns_gdm_m', 'bot_m', 'gdm_m', 'mentions');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES
+          ('cm_dm_b', 'dm_m', 'bot_m', 'access', 'added', '2026-09-01T00:00:00Z'),
+          ('cm_dm_a', 'dm_m', 'alice', 'access', 'added', '2026-09-01T00:00:00Z'),
+          ('cm_gdm_b', 'gdm_m', 'bot_m', 'access', 'added', '2026-09-01T00:00:00Z'),
+          ('cm_gdm_a', 'gdm_m', 'alice', 'access', 'added', '2026-09-01T00:00:00Z');
+        INSERT INTO community_message (id, author_id, channel_id, seq, content, created_at) VALUES
+          ('ch_m_1', 'alice', 'ch_m', 1, 'unmentioned 1', '2026-09-02T00:01:00Z'),
+          ('ch_m_2', 'alice', 'ch_m', 2, 'dual mention + reply', '2026-09-02T00:02:00Z'),
+          ('ch_m_3', 'alice', 'ch_m', 3, 'reply only', '2026-09-02T00:03:00Z'),
+          ('ch_m_4', 'alice', 'ch_m', 4, 'deleted mention', '2026-09-02T00:04:00Z'),
+          ('forum_op_1', 'alice', 'forum_m', 1, 'forum dual mention', '2026-09-02T00:05:00Z'),
+          ('dm_msg_1', 'alice', 'dm_m', 1, 'dm dual mention', '2026-09-02T00:06:00Z'),
+          ('gdm_msg_1', 'alice', 'gdm_m', 1, 'gdm dual mention', '2026-09-02T00:07:00Z');
+        UPDATE community_message SET deleted_at = '2026-09-02T00:04:30Z' WHERE id = 'ch_m_4';
+        INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, parent_message_id, archived, created_at) VALUES
+          ('forum_child_1', 'srv_m', 'Forum Dual', 'thread', 'forum_m', 'forum_op_1', 0, '2026-09-02T00:05:00Z');
+        -- Raw inserts omit channel_id/message_seq to prove trigger trg_community_mention_fill_channel_seq populates them.
+        INSERT INTO community_mention (id, message_id, user_id, kind, read) VALUES
+          ('m_dual_1', 'ch_m_2', 'bot_m', 'mention', 0),
+          ('m_dual_2', 'ch_m_2', 'bot_m', 'reply', 1),
+          ('m_reply_only', 'ch_m_3', 'bot_m', 'reply', 0),
+          ('m_deleted', 'ch_m_4', 'bot_m', 'mention', 0),
+          ('m_forum_1', 'forum_op_1', 'bot_m', 'mention', 0),
+          ('m_forum_2', 'forum_op_1', 'bot_m', 'reply', 0),
+          ('m_dm_1', 'dm_msg_1', 'bot_m', 'mention', 0),
+          ('m_dm_2', 'dm_msg_1', 'bot_m', 'reply', 0),
+          ('m_gdm_1', 'gdm_msg_1', 'bot_m', 'mention', 0),
+          ('m_gdm_2', 'gdm_msg_1', 'bot_m', 'reply', 0);
+      `);
+
+      // Verify trigger populated denormalized (channel_id, message_seq)
+      const backfilled = sqlite.prepare("SELECT channel_id, message_seq FROM community_mention WHERE id = 'm_dual_1'").get() as { channel_id: string; message_seq: number };
+      expect(backfilled).toEqual({ channel_id: "ch_m", message_seq: 2 });
+
+      const settings = await loadUserNotificationSettingLookup(db, "bot_m", { includeServerDefaults: true });
+
+      // 1. listUnreadMessagesForAgent: ch_m_2 appears ONCE (not twice), ch_m_4 excluded
+      const agentMsgs = await agentInbox.listUnreadMessagesForAgent(db, "bot_m", {
+        max: 50,
+        visibleChannelIds: ["ch_m"],
+        settings,
+      });
+      expect(agentMsgs.map((m) => m.id)).toEqual(["ch_m_2", "ch_m_3"]);
+
+      // 2. getInboxSnapshotForAgent: pendingCount=2 (not 3), hasMention=true (from ch_m_2)
+      const snap = await agentInbox.getInboxSnapshotForAgent(db, "bot_m", {
+        accessVisibleChannelIds: ["ch_m"],
+      });
+      expect(snap).toHaveLength(1);
+      expect(snap[0]).toMatchObject({
+        channelId: "ch_m",
+        pendingCount: 2,
+        firstPendingSeq: 2,
+        latestSeq: 3,
+        hasMention: true,
+      });
+
+      // 3. getLatestUnreadMessageForAgent & hasDeliverableUnreadForAgentScope
+      const latest = await agentInbox.getLatestUnreadMessageForAgent(db, "bot_m", {
+        accessVisibleChannelIds: ["ch_m"],
+        settings,
+      });
+      expect(latest).toEqual({ messageId: "ch_m_3" });
+      expect(await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_m", "ch_m", 2)).toBe(true);
+      expect(await agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_m", "ch_m", 3)).toBe(false);
+
+      // 4. listEligibleUnreadChannels: ch_m surfaces with exact counts (3 surviving unread msgs via PR #2158 follow-up, 2 unread-mention msgs)
+      const chRows = await inboxQueries.listEligibleUnreadChannels(db, "bot_m", ["ch_m"], { settings });
+      expect(chRows).toHaveLength(1);
+      expect(chRows[0]).toMatchObject({
+        channelId: "ch_m",
+        unreadCount: 3,
+        lastUnreadSeq: 3,
+        mentionCount: 2,
+        lastAttentionSeq: 3,
+      });
+
+      // 5. listUnreadForumOpeners: deduplicated to 1 opener despite dual mention+reply
+      const forumRows = await inboxQueries.listUnreadForumOpeners(db, "bot_m", ["forum_m"], { settings });
+      expect(forumRows.map((r) => r.openerMessageId)).toEqual(["forum_op_1"]);
+
+      // 6. listEligibleUnreadDms & listEligibleUnreadGroupDms: unreadCount=1 (not 2)
+      const dmRows = await inboxQueries.listEligibleUnreadDms(db, "bot_m", { settings, dmChannelIds: ["dm_m"] });
+      expect(dmRows).toHaveLength(1);
+      expect(dmRows[0]).toMatchObject({ channelId: "dm_m", unreadCount: 1, lastUnreadSeq: 1 });
+      const gdmRows = await inboxQueries.listEligibleUnreadGroupDms(db, "bot_m", { settings, groupDmChannelIds: ["gdm_m"] });
+      expect(gdmRows).toHaveLength(1);
+      expect(gdmRows[0]).toMatchObject({ channelId: "gdm_m", unreadCount: 1, lastUnreadSeq: 1 });
+    } finally {
+      sqlite.close();
+    }
+  });
 });

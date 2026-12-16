@@ -532,6 +532,8 @@ export const communityMention = sqliteTable(
     kind: text("kind").notNull().default("mention"),
     read: integer("read").default(0),
     createdAt: text("created_at"),
+    channelId: text("channel_id"),
+    messageSeq: integer("message_seq"),
   },
   (t) => [
     index("idx_mention_user_read").on(t.userId, t.read),
@@ -539,6 +541,7 @@ export const communityMention = sqliteTable(
       .on(t.userId, desc(t.createdAt))
       .where(sql`${t.read} = 0`),
     index("idx_mention_message").on(t.messageId),
+    index("idx_mention_user_channel_seq").on(t.userId, t.channelId, t.messageSeq, t.messageId),
   ]
 );
 

@@ -3,6 +3,7 @@ import { getAlookPageEmbeds } from "../../../community/page";
 import { eq, and, or, inArray, isNotNull, isNull, gt, lt, ne, asc, desc, sql } from "drizzle-orm";
 import {
   communityMessage,
+  communityMention,
   communityChannel,
   communityChannelMember,
   communityServerMember,
@@ -44,13 +45,13 @@ import {
 import {
   batchUnreadCandidatesAndThreads,
 } from "./inbox";
+import { agentMentionUnreadConditions } from "./inbox-unread-helpers";
 import { listParticipatingThreadIds } from "./thread";
 import { reachIsParticipantSet, type StoredChannelType } from "../../../lib/community-roles";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { withD1Retry } from "../../resilience";
 import {
-  hasAttentionSql,
   hasDirectMentionSql,
   loadUserNotificationSettingLookup,
   resolveEffectiveNotificationLevel,
@@ -629,46 +630,31 @@ export async function listUnreadMessagesForAgent(
   );
   if (allIds.length === 0 && mentionsIds.length === 0) return [];
 
-  const runPolicyGroup = (ids: string[], mentionsOnly: boolean) =>
-    db
+  const runPolicyGroup = (ids: string[], mentionsOnly: boolean) => {
+    const base = db
       .select({
         ...AGENT_MESSAGE_COLUMNS,
         lastReadSeq: sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`.as("last_read_seq"),
       })
       .from(communityChannel)
-      .leftJoin(
-        communityReadState,
-        and(
-          eq(communityReadState.userId, botUserId),
-          eq(communityReadState.channelId, communityChannel.id)
-        )
-      )
-      .leftJoin(
-        communityChannelMember,
-        and(
-          eq(communityChannelMember.channelId, communityChannel.id),
-          eq(communityChannelMember.userId, botUserId),
-          eq(communityChannelMember.relation, "access")
-        )
-      )
-      .leftJoin(
-        communityServerMember,
-        and(
-          eq(communityServerMember.serverId, communityChannel.serverId),
-          eq(communityServerMember.userId, botUserId)
-        )
-      )
+      .leftJoin(communityReadState, and(eq(communityReadState.userId, botUserId), eq(communityReadState.channelId, communityChannel.id)))
+      .leftJoin(communityChannelMember, and(eq(communityChannelMember.channelId, communityChannel.id), eq(communityChannelMember.userId, botUserId), eq(communityChannelMember.relation, "access")))
+      .leftJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, botUserId)));
+    if (mentionsOnly) {
+      return base
+        .crossJoin(communityMention)
+        .crossJoin(communityMessage)
+        .where(and(...agentMentionUnreadConditions(db, botUserId, ids)))
+        .groupBy(communityMessage.id)
+        .orderBy(asc(communityMessage.channelId), asc(communityMessage.seq))
+        .limit(opts.max);
+    }
+    return base
       .crossJoin(communityMessage)
-      .where(
-        and(
-          inArray(communityChannel.id, jsonTextSet(db, ids)),
-          ne(communityMessage.authorId, botUserId),
-          agentUnreadMessageWindow,
-          ...(mentionsOnly ? [hasAttentionSql(botUserId, communityMessage.id)] : []),
-        )
-      )
+      .where(and(inArray(communityChannel.id, jsonTextSet(db, ids)), ne(communityMessage.authorId, botUserId), agentUnreadMessageWindow))
       .orderBy(asc(communityMessage.channelId), asc(communityMessage.seq))
       .limit(opts.max);
+  };
 
   const [allRows, mentionRows] = allIds.length > 0 && mentionsIds.length > 0
     ? await runBatch(db, [runPolicyGroup(allIds, false), runPolicyGroup(mentionsIds, true)])
@@ -724,36 +710,39 @@ export async function hasDeliverableUnreadForAgentScope(
   const participatingPromise = needsParticipation && typeof db.batch === "function"
     ? listParticipatingThreadIds(db, [channelId], botUserId)
     : null;
-  const unreadQuery = db
-    .select({ seq: communityMessage.seq })
-    .from(communityMessage)
-    .leftJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
-    .leftJoin(
-      communityChannelMember,
-      and(
-        eq(communityChannelMember.channelId, communityMessage.channelId),
-        eq(communityChannelMember.userId, botUserId),
-        eq(communityChannelMember.relation, "access")
-      )
-    )
-    .leftJoin(
-      communityServerMember,
-      and(
-        eq(communityServerMember.serverId, communityChannel.serverId),
-        eq(communityServerMember.userId, botUserId)
-      )
-    )
-    .where(
-      and(
-        eq(communityMessage.channelId, channelId),
-        isNull(communityMessage.deletedAt),
-        ne(communityMessage.authorId, botUserId),
-        gt(communityMessage.seq, seen),
-        channelJoinBaselineGuard,
-        ...(level === "mentions" ? [hasAttentionSql(botUserId, communityMessage.id)] : []),
-      )
-    )
-    .limit(1);
+  const unreadQuery = level === "mentions"
+    ? db
+        .select({ seq: communityMessage.seq })
+        .from(communityMention)
+        .crossJoin(communityMessage)
+        .leftJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
+        .leftJoin(communityChannelMember, and(eq(communityChannelMember.channelId, communityMessage.channelId), eq(communityChannelMember.userId, botUserId), eq(communityChannelMember.relation, "access")))
+        .leftJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, botUserId)))
+        .where(and(
+          eq(communityMention.userId, botUserId),
+          eq(communityMention.channelId, channelId),
+          gt(communityMention.messageSeq, seen),
+          eq(communityMessage.id, communityMention.messageId),
+          eq(communityMessage.channelId, channelId),
+          isNull(communityMessage.deletedAt),
+          ne(communityMessage.authorId, botUserId),
+          channelJoinBaselineGuard,
+        ))
+        .limit(1)
+    : db
+        .select({ seq: communityMessage.seq })
+        .from(communityMessage)
+        .leftJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
+        .leftJoin(communityChannelMember, and(eq(communityChannelMember.channelId, communityMessage.channelId), eq(communityChannelMember.userId, botUserId), eq(communityChannelMember.relation, "access")))
+        .leftJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, botUserId)))
+        .where(and(
+          eq(communityMessage.channelId, channelId),
+          isNull(communityMessage.deletedAt),
+          ne(communityMessage.authorId, botUserId),
+          gt(communityMessage.seq, seen),
+          channelJoinBaselineGuard,
+        ))
+        .limit(1);
 
   if (participatingPromise) {
     const [participating, rows] = await Promise.all([participatingPromise, unreadQuery]);
@@ -788,48 +777,30 @@ export async function getInboxSnapshotForAgent(
   if (allIds.length === 0 && mentionsIds.length === 0) return [];
 
   const runSnapshotGroup = (ids: string[], mentionsOnly: boolean) => {
-    const pending = db
-      .select({
-        channelId: communityMessage.channelId,
-        pendingCount: sql<number>`COUNT(*)`.as("pending_count"),
-        firstPendingSeq: sql<number>`MIN(${communityMessage.seq})`.as("first_pending_seq"),
-        latestSeq: sql<number>`MAX(${communityMessage.seq})`.as("latest_seq"),
-        mentionCount: sql<number>`SUM(CASE WHEN ${hasDirectMentionSql(botUserId, communityMessage.id)} THEN 1 ELSE 0 END)`.as("mention_count"),
-      })
+    const pendingSelect = {
+      channelId: communityMessage.channelId,
+      pendingCount: (mentionsOnly ? sql<number>`COUNT(DISTINCT ${communityMessage.id})` : sql<number>`COUNT(*)`).as("pending_count"),
+      firstPendingSeq: sql<number>`MIN(${communityMessage.seq})`.as("first_pending_seq"),
+      latestSeq: sql<number>`MAX(${communityMessage.seq})`.as("latest_seq"),
+      mentionCount: (mentionsOnly
+        ? sql<number>`COUNT(DISTINCT CASE WHEN ${communityMention.kind} = 'mention' THEN ${communityMessage.id} END)`
+        : sql<number>`SUM(CASE WHEN ${hasDirectMentionSql(botUserId, communityMessage.id)} THEN 1 ELSE 0 END)`).as("mention_count"),
+    };
+    const pendingBase = db
+      .select(pendingSelect)
       .from(communityChannel)
-      .leftJoin(
-        communityReadState,
-        and(
-          eq(communityReadState.userId, botUserId),
-          eq(communityReadState.channelId, communityChannel.id)
-        )
-      )
-      .leftJoin(
-        communityChannelMember,
-        and(
-          eq(communityChannelMember.channelId, communityChannel.id),
-          eq(communityChannelMember.userId, botUserId),
-          eq(communityChannelMember.relation, "access")
-        )
-      )
-      .leftJoin(
-        communityServerMember,
-        and(
-          eq(communityServerMember.serverId, communityChannel.serverId),
-          eq(communityServerMember.userId, botUserId)
-        )
-      )
-      .crossJoin(communityMessage)
-      .where(
-        and(
-          inArray(communityChannel.id, jsonTextSet(db, ids)),
-          ne(communityMessage.authorId, botUserId),
-          agentUnreadMessageWindow,
-          ...(mentionsOnly ? [hasAttentionSql(botUserId, communityMessage.id)] : []),
-        )
-      )
-      .groupBy(communityMessage.channelId)
-      .as("pending_inbox");
+      .leftJoin(communityReadState, and(eq(communityReadState.userId, botUserId), eq(communityReadState.channelId, communityChannel.id)))
+      .leftJoin(communityChannelMember, and(eq(communityChannelMember.channelId, communityChannel.id), eq(communityChannelMember.userId, botUserId), eq(communityChannelMember.relation, "access")))
+      .leftJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, botUserId)));
+    const pending = (mentionsOnly
+      ? pendingBase
+          .crossJoin(communityMention)
+          .crossJoin(communityMessage)
+          .where(and(...agentMentionUnreadConditions(db, botUserId, ids)))
+      : pendingBase
+          .crossJoin(communityMessage)
+          .where(and(inArray(communityChannel.id, jsonTextSet(db, ids)), ne(communityMessage.authorId, botUserId), agentUnreadMessageWindow))
+    ).groupBy(communityMessage.channelId).as("pending_inbox");
 
     return db
       .select({
@@ -839,17 +810,10 @@ export async function getInboxSnapshotForAgent(
         latestSeq: pending.latestSeq,
         mentionCount: pending.mentionCount,
         latestEmbeds: communityMessage.embeds,
-        sender: {
-          id: user.id,
-          name: user.name,
-          discriminator: user.discriminator,
-        },
+        sender: { id: user.id, name: user.name, discriminator: user.discriminator },
       })
       .from(pending)
-      .innerJoin(communityMessage, and(
-        eq(communityMessage.channelId, pending.channelId),
-        eq(communityMessage.seq, pending.latestSeq),
-      ))
+      .innerJoin(communityMessage, and(eq(communityMessage.channelId, pending.channelId), eq(communityMessage.seq, pending.latestSeq)))
       .leftJoin(user, eq(user.id, communityMessage.authorId));
   };
 
@@ -924,6 +888,33 @@ export async function toInboxRows(
  * eligibility is applied before `LIMIT 1` too, so a newer muted row cannot
  * obscure an older eligible unread during daemon reconnect resync.
  */
+export function buildAgentLatestUnreadPolicyQuery(
+  db: Database,
+  botUserId: string,
+  ids: readonly string[],
+  mentionsOnly: boolean,
+) {
+  const base = db
+    .select({ id: communityMessage.id, createdAt: communityMessage.createdAt })
+    .from(communityChannel)
+    .leftJoin(communityReadState, and(eq(communityReadState.userId, botUserId), eq(communityReadState.channelId, communityChannel.id)))
+    .leftJoin(communityChannelMember, and(eq(communityChannelMember.channelId, communityChannel.id), eq(communityChannelMember.userId, botUserId), eq(communityChannelMember.relation, "access")))
+    .leftJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, botUserId)));
+  if (mentionsOnly) {
+    return base
+      .crossJoin(communityMention)
+      .crossJoin(communityMessage)
+      .where(and(...agentMentionUnreadConditions(db, botUserId, ids)))
+      .orderBy(desc(communityMessage.createdAt))
+      .limit(1);
+  }
+  return base
+    .crossJoin(communityMessage)
+    .where(and(inArray(communityChannel.id, jsonTextSet(db, ids)), ne(communityMessage.authorId, botUserId), agentUnreadMessageWindow))
+    .orderBy(desc(communityMessage.createdAt))
+    .limit(1);
+}
+
 export async function getLatestUnreadMessageForAgent(
   db: Database,
   botUserId: string,
@@ -944,52 +935,14 @@ export async function getLatestUnreadMessageForAgent(
   );
   if (allIds.length === 0 && mentionsIds.length === 0) return null;
 
-  const runPolicyGroup = (ids: string[], mentionsOnly: boolean) =>
-    db
-      .select({
-        id: communityMessage.id,
-        createdAt: communityMessage.createdAt,
-      })
-      .from(communityChannel)
-      .leftJoin(
-        communityReadState,
-        and(
-          eq(communityReadState.userId, botUserId),
-          eq(communityReadState.channelId, communityChannel.id)
-        )
-      )
-      .leftJoin(
-        communityChannelMember,
-        and(
-          eq(communityChannelMember.channelId, communityChannel.id),
-          eq(communityChannelMember.userId, botUserId),
-          eq(communityChannelMember.relation, "access")
-        )
-      )
-      .leftJoin(
-        communityServerMember,
-        and(
-          eq(communityServerMember.serverId, communityChannel.serverId),
-          eq(communityServerMember.userId, botUserId)
-        )
-      )
-      .crossJoin(communityMessage)
-      .where(
-        and(
-          inArray(communityChannel.id, jsonTextSet(db, ids)),
-          ne(communityMessage.authorId, botUserId),
-          agentUnreadMessageWindow,
-          ...(mentionsOnly ? [hasAttentionSql(botUserId, communityMessage.id)] : []),
-        )
-      )
-      .orderBy(desc(communityMessage.createdAt))
-      .limit(1);
-
   const [allWinners, mentionWinners] = allIds.length > 0 && mentionsIds.length > 0
-    ? await runBatch(db, [runPolicyGroup(allIds, false), runPolicyGroup(mentionsIds, true)])
+    ? await runBatch(db, [
+        buildAgentLatestUnreadPolicyQuery(db, botUserId, allIds, false),
+        buildAgentLatestUnreadPolicyQuery(db, botUserId, mentionsIds, true),
+      ])
     : [
-        allIds.length > 0 ? await runPolicyGroup(allIds, false) : [],
-        mentionsIds.length > 0 ? await runPolicyGroup(mentionsIds, true) : [],
+        allIds.length > 0 ? await buildAgentLatestUnreadPolicyQuery(db, botUserId, allIds, false) : [],
+        mentionsIds.length > 0 ? await buildAgentLatestUnreadPolicyQuery(db, botUserId, mentionsIds, true) : [],
       ];
   const winners = [...allWinners, ...mentionWinners];
   if (winners.length === 0) return null;

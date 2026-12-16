@@ -1,12 +1,10 @@
-import { and, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
   communityCategory,
   communityChannel,
   communityChannelMember,
   communityFriendship,
-  communityMessage,
-  communityReadState,
   communityServerMember,
 } from "../../community-schema";
 import { user } from "../../schema";
@@ -23,7 +21,7 @@ import { reachIsParticipantSet } from "../../../lib/community-roles";
 import type { VisibleTopLevelChannel } from "./channel";
 import type { ReadableHomeAnchorChannel } from "./dm";
 import {
-  agentUnreadMessageWindow,
+  buildAgentLatestUnreadPolicyQuery,
   type AccessVisibleAnchorScope,
 } from "./agent-inbox";
 import {
@@ -33,7 +31,6 @@ import {
 } from "./inbox-unread-helpers";
 import { buildCountMarksForUserAnchorScopedQuery } from "./mark";
 import {
-  hasAttentionSql,
   resolveEffectiveNotificationLevel,
   type NotificationSettingLookup,
 } from "./notification-eligibility";
@@ -268,45 +265,7 @@ function buildLatestUnreadPolicyQuery(
   ids: readonly string[],
   mentionsOnly: boolean,
 ) {
-  return db
-    .select({
-      id: communityMessage.id,
-      createdAt: communityMessage.createdAt,
-    })
-    .from(communityChannel)
-    .leftJoin(
-      communityReadState,
-      and(
-        eq(communityReadState.userId, botUserId),
-        eq(communityReadState.channelId, communityChannel.id),
-      ),
-    )
-    .leftJoin(
-      communityChannelMember,
-      and(
-        eq(communityChannelMember.channelId, communityChannel.id),
-        eq(communityChannelMember.userId, botUserId),
-        eq(communityChannelMember.relation, "access"),
-      ),
-    )
-    .leftJoin(
-      communityServerMember,
-      and(
-        eq(communityServerMember.serverId, communityChannel.serverId),
-        eq(communityServerMember.userId, botUserId),
-      ),
-    )
-    .crossJoin(communityMessage)
-    .where(
-      and(
-        inArray(communityChannel.id, jsonTextSet(db, ids)),
-        ne(communityMessage.authorId, botUserId),
-        agentUnreadMessageWindow,
-        ...(mentionsOnly ? [hasAttentionSql(botUserId, communityMessage.id)] : []),
-      ),
-    )
-    .orderBy(desc(communityMessage.createdAt))
-    .limit(1);
+  return buildAgentLatestUnreadPolicyQuery(db, botUserId, ids, mentionsOnly);
 }
 
 /**

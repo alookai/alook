@@ -342,3 +342,75 @@ test('planner traps and seek risks detect OFFSET, partial-index STAT4 bind-peeki
   const badDescIdxDoubleGt = analyzeQuery(db, 'SELECT id FROM event INDEXED BY idx_event_owner_seq_desc WHERE owner_id = ? AND seq > ? AND seq > ? ORDER BY seq ASC LIMIT 50', ['u1', 0, 5000])
   assert.equal(badDescIdxDoubleGt.unscopedSearches.some(r => r.index === 'idx_event_owner_seq_desc' && r.unboundedColumn === 'seq' && /redundant post-seek range filter/.test(r.reason)), true)
 })
+
+test('messageRangeMentionExistsRisks rejects pre-fix community_message range + EXISTS(community_mention) and accepts mention-driven & all-level shapes', t => {
+  const db = fixture(t)
+  db.exec(`
+    CREATE TABLE user(id TEXT PRIMARY KEY);
+    CREATE TABLE community_channel(id TEXT PRIMARY KEY, server_id TEXT, archived INTEGER DEFAULT 0);
+    CREATE TABLE community_read_state(id TEXT PRIMARY KEY, user_id TEXT REFERENCES user(id), channel_id TEXT REFERENCES community_channel(id), last_read_seq INTEGER);
+    CREATE INDEX idx_read_state_user_channel ON community_read_state(user_id, channel_id);
+    CREATE TABLE community_message(id TEXT PRIMARY KEY, channel_id TEXT REFERENCES community_channel(id), author_id TEXT REFERENCES user(id), seq INTEGER NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT);
+    CREATE INDEX idx_message_channel_seq ON community_message(channel_id, seq);
+    CREATE INDEX idx_message_channel_created ON community_message(channel_id, created_at);
+    CREATE TABLE community_mention(id TEXT PRIMARY KEY, message_id TEXT REFERENCES community_message(id), user_id TEXT REFERENCES user(id), kind TEXT NOT NULL, read INTEGER DEFAULT 0, channel_id TEXT, message_seq INTEGER);
+    CREATE UNIQUE INDEX uq_mention_message_user_kind ON community_mention(message_id, user_id, kind);
+    CREATE INDEX idx_mention_user_channel_seq ON community_mention(user_id, channel_id, message_seq, message_id);
+  `)
+
+  const preFixSeqScan = analyzeQuery(
+    db,
+    `SELECT cm.id FROM community_channel ch
+     LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = ch.id
+     CROSS JOIN community_message cm
+     WHERE ch.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+       AND cm.channel_id = ch.id AND cm.deleted_at IS NULL AND cm.author_id <> ?
+       AND cm.seq > COALESCE(rs.last_read_seq, 0)
+       AND EXISTS (SELECT 1 FROM community_mention m WHERE m.user_id = ? AND m.message_id = cm.id)
+     ORDER BY cm.channel_id ASC, cm.seq ASC LIMIT ?`,
+    ['bot1', '["ch1"]', 'bot1', 'bot1', 50],
+  )
+  assert.equal(preFixSeqScan.unscopedSearches.some(r => /idx_mention_user_channel_seq/.test(r.reason)), true)
+
+  const preFixCreatedScan = analyzeQuery(
+    db,
+    `SELECT cm.id FROM community_channel ch
+     CROSS JOIN community_message cm
+     WHERE ch.id = ? AND cm.channel_id = ch.id AND cm.created_at > ?
+       AND EXISTS (SELECT 1 FROM community_mention m WHERE m.user_id = ? AND m.message_id = cm.id)
+     LIMIT 1`,
+    ['ch1', '2026-01-01T00:00:00Z', 'bot1'],
+  )
+  assert.equal(preFixCreatedScan.unscopedSearches.some(r => r.index === 'idx_message_channel_created' && /idx_mention_user_channel_seq/.test(r.reason)), true)
+
+  const fixedMentionDriven = analyzeQuery(
+    db,
+    `SELECT cm.id FROM community_channel ch
+     LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = ch.id
+     CROSS JOIN community_mention m
+     CROSS JOIN community_message cm
+     WHERE ch.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+       AND m.user_id = ? AND m.channel_id = ch.id AND m.message_seq > COALESCE(rs.last_read_seq, 0)
+       AND cm.id = m.message_id AND cm.channel_id = ch.id AND cm.deleted_at IS NULL AND cm.author_id <> ?
+     GROUP BY cm.id
+     ORDER BY cm.channel_id ASC, cm.seq ASC LIMIT ?`,
+    ['bot1', '["ch1"]', 'bot1', 'bot1', 50],
+  )
+  assert.deepEqual(fixedMentionDriven.unscopedSearches, [])
+
+  const allLevelScalarCount = analyzeQuery(
+    db,
+    `SELECT ch.id,
+            COUNT(*) AS unread_count,
+            SUM(CASE WHEN EXISTS (SELECT 1 FROM community_mention m WHERE m.user_id = ? AND m.message_id = cm.id AND +m.read = 0) THEN 1 ELSE 0 END) AS mention_count
+     FROM community_channel ch
+     LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = ch.id
+     CROSS JOIN community_message cm
+     WHERE ch.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+       AND cm.channel_id = ch.id AND cm.deleted_at IS NULL AND cm.author_id <> ?
+       AND cm.seq > COALESCE(rs.last_read_seq, 0)
+     GROUP BY ch.id`,
+    ['u1', 'u1', '["ch1"]', 'u1'],
+  )
+  assert.deepEqual(allLevelScalarCount.unscopedSearches, [])
+})

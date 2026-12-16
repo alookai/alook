@@ -254,3 +254,33 @@ export function partialIndexBindPeekRisks(db, sql, params, plan, schema) {
   }
   return risks
 }
+
+export function messageRangeMentionExistsRisks(plan, schema) {
+  let msgRange = null
+  let mentionExists = null
+  let drivenByMentionChannelSeq = false
+  for (const row of plan) {
+    const detail = row.detail ?? ''
+    if (/\bSEARCH\s+\S+\s+(?:AS\s+\S+\s+)?USING\s+(?:COVERING\s+)?INDEX\s+idx_mention_user_channel_seq\b/.test(detail)) {
+      drivenByMentionChannelSeq = true
+    }
+    const msgMatch = /\bSEARCH\s+\S+\s+(?:AS\s+\S+\s+)?USING\s+(?:COVERING\s+)?INDEX\s+(idx_message_channel_seq|idx_message_channel_created)\s+\(([^()]*)\)/.exec(detail)
+    if (msgMatch && /[<>]/.test(msgMatch[2])) {
+      msgRange = { index: msgMatch[1], detail }
+    }
+    const mentionMatch = /\bSEARCH\s+(\S+)\s+(?:AS\s+\S+\s+)?EXISTS\s+USING\s+(?:COVERING\s+)?INDEX\s+(\S+)\s+\(([^()]*)\)/.exec(detail)
+    if (mentionMatch) {
+      const source = schema.find(item => item.type === 'index' && item.name === mentionMatch[2])
+      if ((source?.tbl_name ?? mentionMatch[1]) === 'community_mention') {
+        mentionExists = { index: mentionMatch[2], detail }
+      }
+    }
+  }
+  if (!msgRange || !mentionExists || drivenByMentionChannelSeq) return []
+  return [{
+    table: 'community_message',
+    index: msgRange.index,
+    detail: `${msgRange.detail} + ${mentionExists.detail}`,
+    reason: 'unread community_message range scan filtered by correlated EXISTS on community_mention scans O(M_unmentioned); drive from community_mention via idx_mention_user_channel_seq instead',
+  }]
+}

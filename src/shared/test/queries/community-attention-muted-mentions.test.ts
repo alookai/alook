@@ -675,8 +675,9 @@ describe("HTTP account attention muted mention suppression", () => {
 
         // No GROUP BY / COUNT(*) aggregation ran for the muted-only channels when no `all`-level channels exist.
         const activeAggQueries = capturedSql.filter((entry) => /GROUP BY/i.test(entry.sql));
-        expect(activeAggQueries).toHaveLength(1); // Only the mentions-level query (with hasAttentionSql in WHERE)
-        expect(activeAggQueries[0]!.sql).toMatch(/EXISTS\s*\(/i);
+        expect(activeAggQueries).toHaveLength(1); // Only the mentions-level query driven via idx_mention_user_channel_seq
+        expect(activeAggQueries[0]!.sql).not.toMatch(/EXISTS\s*\(/i);
+        expect(activeAggQueries[0]!.plan.some((line) => line.includes("idx_mention_user_channel_seq"))).toBe(true);
       } finally {
         sqlite.prepare = origPrepare;
       }
