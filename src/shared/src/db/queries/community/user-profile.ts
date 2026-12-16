@@ -201,22 +201,24 @@ export type JoinedResourceProfileRow = {
   statusText: string | null;
 };
 
+export const RESOURCE_PROFILE_COLUMNS = {
+  id: user.id,
+  name: user.name,
+  discriminator: user.discriminator,
+  image: user.image,
+  avatarVersion: user.avatarVersion,
+  isBot: user.isBot,
+  ownerUserId: user.ownerUserId,
+  profileUserId: sql<string | null>`${communityUserProfile.userId}`.as("profile_user_id"),
+  aboutMe: communityUserProfile.aboutMe,
+  bannerColor: communityUserProfile.bannerColor,
+  statusEmoji: communityUserProfile.statusEmoji,
+  statusText: communityUserProfile.statusText,
+} as const;
+
 export function buildResourceProfilesQuery(db: Database, uniqueIds: readonly string[]) {
   return db
-    .select({
-      id: user.id,
-      name: user.name,
-      discriminator: user.discriminator,
-      image: user.image,
-      avatarVersion: user.avatarVersion,
-      isBot: user.isBot,
-      ownerUserId: user.ownerUserId,
-      profileUserId: sql<string | null>`${communityUserProfile.userId}`.as("profile_user_id"),
-      aboutMe: communityUserProfile.aboutMe,
-      bannerColor: communityUserProfile.bannerColor,
-      statusEmoji: communityUserProfile.statusEmoji,
-      statusText: communityUserProfile.statusText,
-    })
+    .select(RESOURCE_PROFILE_COLUMNS)
     .from(user)
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
     .where(inArray(user.id, jsonTextSet(db, uniqueIds)));

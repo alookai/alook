@@ -1,4 +1,4 @@
-import { aliasedTable, and, desc, eq, exists, inArray, isNotNull, notExists, or, sql, type SQL } from "drizzle-orm";
+import { aliasedTable, and, desc, eq, exists, inArray, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
 import type { Database } from "../../index";
 import {
   communityChannel,
@@ -117,6 +117,13 @@ export async function listPinnedSidebarThreadsInServer(
     .from(communityChannelPin)
     .innerJoin(communityChannel, eq(communityChannel.id, communityChannelPin.channelId))
     .innerJoin(parentChannel, eq(parentChannel.id, communityChannel.parentChannelId))
+    .leftJoin(
+      communityMessageTag,
+      and(
+        eq(communityMessageTag.messageId, communityChannel.parentMessageId),
+        eq(communityMessageTag.tag, FORUM_ARCHIVE_TAG),
+      ),
+    )
     .where(
       and(
         eq(communityChannelPin.userId, userId),
@@ -126,7 +133,7 @@ export async function listPinnedSidebarThreadsInServer(
         isNotNull(communityChannel.parentChannelId),
         isNotNull(communityChannel.parentMessageId),
         or(eq(parentChannel.type, "forum"), eq(parentChannel.type, "text")),
-        notForumArchivedSql(communityChannel.parentMessageId),
+        isNull(communityMessageTag.messageId),
       ),
     )
     .orderBy(desc(communityChannelPin.pinnedAt));

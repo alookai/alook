@@ -61,7 +61,7 @@ function safeParseEmbeds(raw: string | null, messageId: string): unknown | undef
   }
 }
 
-function buildMessageAttachmentsQuery(db: Database, uniqueMessageIds: readonly string[]) {
+export function buildMessageAttachmentsQuery(db: Database, uniqueMessageIds: readonly string[]) {
   return db
     .select({
       ...getTableColumns(communityAttachment),
@@ -84,7 +84,7 @@ function buildMessageAttachmentsQuery(db: Database, uniqueMessageIds: readonly s
     .orderBy(asc(communityMessageAttachment.position), asc(communityAttachment.createdAt));
 }
 
-function buildMessagesByIdsInChannelsQuery(
+export function buildMessagesByIdsInChannelsQuery(
   db: Database,
   uniqueIds: readonly string[],
   uniqueChannelIds: readonly string[],
@@ -121,10 +121,10 @@ function buildMessagesByIdsInChannelsQuery(
     );
 }
 
-type RawBatchedMessageRow = Awaited<ReturnType<typeof buildMessagesByIdsInChannelsQuery>>[number];
+export type RawBatchedMessageRow = Awaited<ReturnType<typeof buildMessagesByIdsInChannelsQuery>>[number];
 export type BatchedMessageRow = Omit<RawBatchedMessageRow, "embeds"> & { embeds: unknown };
 
-function mapParsedMessages(rows: readonly RawBatchedMessageRow[]): BatchedMessageRow[] {
+export function mapParsedMessages(rows: readonly RawBatchedMessageRow[]): BatchedMessageRow[] {
   return rows.map(({ embeds, ...rest }) => ({
     ...rest,
     embeds: safeParseEmbeds(embeds, rest.id),
@@ -369,9 +369,11 @@ export async function batchReadResourceBundle(
   if (uniqueServerIds.length > 0) {
     serverIdx = statements.length;
     statements.push(buildUserServerSummariesByIdsQuery(db, input.viewerId, uniqueServerIds));
-    const [memberships, folders, items, rail] = buildServerRailSnapshotStatements(db, input.viewerId);
-    railStartIdx = statements.length;
-    statements.push(memberships, folders, items, rail);
+    if (uniqueServerIds.length > 1) {
+      const [memberships, folders, items, rail] = buildServerRailSnapshotStatements(db, input.viewerId);
+      railStartIdx = statements.length;
+      statements.push(memberships, folders, items, rail);
+    }
   }
   if (uniqueAllowedIds.length > 0) {
     membershipIdx = statements.length;
@@ -445,16 +447,18 @@ export async function batchReadResourceBundle(
     ? mapParsedMessages(results[msgIdx] as RawBatchedMessageRow[])
     : [];
   type ServerSummaryRow = Awaited<ReturnType<typeof buildUserServerSummariesByIdsQuery>>[number];
-  const serverRows = serverIdx >= 0 && railStartIdx >= 0
-    ? sortServerRailRows(
-        projectServerRailSnapshot([
-          results[railStartIdx] as Array<{ serverId: string }>,
-          results[railStartIdx + 1] as Array<{ id: string; name: string }>,
-          results[railStartIdx + 2] as Array<{ folderId: string; serverId: string }>,
-          results[railStartIdx + 3] as Array<{ entries: NonNullable<import("../../../community/server-rail").ServerRailState["topOrder"]> }>,
-        ]),
-        results[serverIdx] as ServerSummaryRow[],
-      )
+  const serverRows = serverIdx >= 0
+    ? railStartIdx >= 0
+      ? sortServerRailRows(
+          projectServerRailSnapshot([
+            results[railStartIdx] as Array<{ serverId: string }>,
+            results[railStartIdx + 1] as Array<{ id: string; name: string }>,
+            results[railStartIdx + 2] as Array<{ folderId: string; serverId: string }>,
+            results[railStartIdx + 3] as Array<{ entries: NonNullable<import("../../../community/server-rail").ServerRailState["topOrder"]> }>,
+          ]),
+          results[serverIdx] as ServerSummaryRow[],
+        )
+      : (results[serverIdx] as ServerSummaryRow[])
     : [];
   const membershipRows = membershipIdx >= 0
     ? (results[membershipIdx] as Array<{ channelId: string; userId: string; relation: string; source: string }>)

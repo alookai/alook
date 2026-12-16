@@ -301,12 +301,32 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     if (actor.kind === "human") {
       const serverId = c.req.param("id")
       if (!serverId) return c.json({ error: "missing server id" }, 400)
-      const auth = await requireServerMember(db, serverId, actor.userId)
-      if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-      const visibleChannels = await withD1Retry(
-        () => queries.communityChannel.listServerChannelsForViewer(db, serverId, actor.userId),
-        { route: "community/servers/channels:list" },
-      )
+      const canSidebarBatch =
+        typeof (db as unknown as { select?: unknown })?.select === "function"
+        && typeof queries.communityBatchSidebarReads?.listServerChannelsForServerMember === "function"
+      let visibleChannels: Awaited<ReturnType<typeof queries.communityChannel.listServerChannelsForViewer>>
+      if (canSidebarBatch) {
+        const resolvedChannels = await withD1Retry(
+          () =>
+            queries.communityBatchSidebarReads.listServerChannelsForServerMember(
+              db,
+              serverId,
+              actor.userId,
+            ),
+          { route: "community/servers/channels:list" },
+        )
+        if (resolvedChannels === null) {
+          return c.json({ error: "not a member of this server" }, 403)
+        }
+        visibleChannels = resolvedChannels
+      } else {
+        const auth = await requireServerMember(db, serverId, actor.userId)
+        if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+        visibleChannels = await withD1Retry(
+          () => queries.communityChannel.listServerChannelsForViewer(db, serverId, actor.userId),
+          { route: "community/servers/channels:list" },
+        )
+      }
       const search = new URL(c.req.url).searchParams
       const wantsSidebarThreads = SIDEBAR_QUERY_KEYS.some((key) => search.has(key))
       if (!wantsSidebarThreads) {
@@ -350,29 +370,78 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       const windowMs = FORUM_SIDEBAR_ACTIVITY_WINDOW_MS
       const activeAfter = new Date(Date.parse(serverNow) - windowMs).toISOString()
       const maxDefaultPinned = queries.communityThreadPin.THREAD_PIN_MAX_PER_PARENT ?? 5
-      const [pinnedRows, initialProjection] = await Promise.all([
-        withD1Retry(
+      const canBatchWave3 =
+        canSidebarBatch
+        && typeof queries.communityBatchSidebarReads?.batchListSidebarThreadsForParents === "function"
+      let pinnedRows: Array<{
+        id: string
+        name: string | null
+        serverId: string | null
+        parentChannelId: string | null
+        parentMessageId: string | null
+        activityAt: string
+        pinnedAt: string
+      }>
+      let initialProjection: Awaited<
+        ReturnType<typeof queries.communityThread.listParticipatingForumThreads>
+      >
+      let rowsHaveFullChannelColumns = false
+
+      if (parentIds.length === 0) {
+        pinnedRows = []
+        initialProjection = {
+          canonical: [],
+          retained: null,
+          retainedDisposition: retainId ? "genuine-negative" : null,
+        }
+        rowsHaveFullChannelColumns = true
+      } else if (canBatchWave3) {
+        const batched = await withD1Retry(
           () =>
-            queries.communityThreadPin.listPinnedSidebarThreadsInServer(
-              db,
-              actor.userId,
-              serverId,
-              parentIds,
-            ),
-          { route: "community/servers/channels:pinned-sidebar" },
-        ),
-        withD1Retry(
-          () =>
-            queries.communityThread.listParticipatingForumThreads(db, {
-              parentChannelIds: parentIds,
+            queries.communityBatchSidebarReads.batchListSidebarThreadsForParents(db, {
               userId: actor.userId,
+              serverId,
+              parentChannelIds: parentIds,
               activeAfter,
               limitPerParent: limitPerParent + maxDefaultPinned,
               ...(retainId ? { retainId } : {}),
             }),
-          { route: "community/servers/channels:participating-threads" },
-        ),
-      ])
+          { route: "community/servers/channels:sidebar-threads" },
+        )
+        pinnedRows = batched.pinnedRows
+        initialProjection = {
+          canonical: batched.canonical,
+          retained: batched.retained,
+          retainedDisposition: batched.retainedDisposition,
+        }
+        rowsHaveFullChannelColumns = true
+      } else {
+        const [legacyPinned, legacyProjection] = await Promise.all([
+          withD1Retry(
+            () =>
+              queries.communityThreadPin.listPinnedSidebarThreadsInServer(
+                db,
+                actor.userId,
+                serverId,
+                parentIds,
+              ),
+            { route: "community/servers/channels:pinned-sidebar" },
+          ),
+          withD1Retry(
+            () =>
+              queries.communityThread.listParticipatingForumThreads(db, {
+                parentChannelIds: parentIds,
+                userId: actor.userId,
+                activeAfter,
+                limitPerParent: limitPerParent + maxDefaultPinned,
+                ...(retainId ? { retainId } : {}),
+              }),
+            { route: "community/servers/channels:participating-threads" },
+          ),
+        ])
+        pinnedRows = legacyPinned
+        initialProjection = legacyProjection
+      }
       const pinnedById = new Map(pinnedRows.map((row) => [row.id, row.pinnedAt] as const))
       const pinnedCountByParent = new Map<string | null, number>()
       let maxPinnedPerParent = 0
@@ -381,20 +450,41 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
         pinnedCountByParent.set(row.parentChannelId, nextCount)
         if (nextCount > maxPinnedPerParent) maxPinnedPerParent = nextCount
       }
-      const projection =
-        maxPinnedPerParent > maxDefaultPinned
-          ? await withD1Retry(
-              () =>
-                queries.communityThread.listParticipatingForumThreads(db, {
-                  parentChannelIds: parentIds,
-                  userId: actor.userId,
-                  activeAfter,
-                  limitPerParent: limitPerParent + maxPinnedPerParent,
-                  ...(retainId ? { retainId } : {}),
-                }),
-              { route: "community/servers/channels:participating-threads" },
-            )
-          : initialProjection
+      let projection = initialProjection
+      if (maxPinnedPerParent > maxDefaultPinned) {
+        if (canBatchWave3) {
+          const overflow = await withD1Retry(
+            () =>
+              queries.communityBatchSidebarReads.batchListSidebarThreadsForParents(db, {
+                userId: actor.userId,
+                serverId,
+                parentChannelIds: parentIds,
+                activeAfter,
+                limitPerParent: limitPerParent + maxPinnedPerParent,
+                ...(retainId ? { retainId } : {}),
+              }),
+            { route: "community/servers/channels:sidebar-threads" },
+          )
+          projection = {
+            canonical: overflow.canonical,
+            retained: overflow.retained,
+            retainedDisposition: overflow.retainedDisposition,
+          }
+        } else {
+          projection = await withD1Retry(
+            () =>
+              queries.communityThread.listParticipatingForumThreads(db, {
+                parentChannelIds: parentIds,
+                userId: actor.userId,
+                activeAfter,
+                limitPerParent: limitPerParent + maxPinnedPerParent,
+                ...(retainId ? { retainId } : {}),
+              }),
+            { route: "community/servers/channels:participating-threads" },
+          )
+          rowsHaveFullChannelColumns = false
+        }
+      }
       const activeByParent = new Map<string, typeof projection.canonical>()
       for (const row of projection.canonical) {
         if (pinnedById.has(row.id) || !row.parentChannelId) continue
@@ -422,24 +512,58 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       const parentMessageIds = rows
         .map((channel) => channel.parentMessageId)
         .filter((id): id is string => Boolean(id))
-      const [rawResources, unreadRows] = await Promise.all([
-        readCommunityResourceBundle(db, actor.userId, {
-          channelIds: [...parentIds, ...rows.map((row) => row.id)],
+      const threadIds = rows.map((row) => row.id)
+      const prefetchedChannels = rowsHaveFullChannelColumns
+        ? [
+            ...visibleChannels,
+            ...rows.map(({ pinnedAt: _pinnedAt, activityAt: _activityAt, ...channel }) =>
+              channel as unknown as (typeof visibleChannels)[number],
+            ),
+          ]
+        : visibleChannels
+      let unreadIds: Set<string>
+      let rawResources: Awaited<ReturnType<typeof readCommunityResourceBundle>>
+      if (
+        canSidebarBatch
+        && typeof queries.communityBatchSidebarReads?.batchReadSidebarHydration === "function"
+      ) {
+        let batchedUnreadIds = new Set<string>()
+        rawResources = await readCommunityResourceBundle(db, actor.userId, {
+          channelIds: [...parentIds, ...threadIds],
           messageIds: parentMessageIds,
           serverIds: [serverId],
-          prefetchedChannels: visibleChannels,
-        }),
-        withD1Retry(
-          () =>
-            queries.communityInbox.listEligibleUnreadChannels(
-              db,
-              actor.userId,
-              rows.map((channel) => channel.id),
-              { includePassive: true },
-            ),
-          { route: "community/servers/channels:sidebar-unread" },
-        ),
-      ])
+          prefetchedChannels,
+          sidebarHydration: {
+            serverId,
+            threadIds,
+            onUnreadThreadIds: (ids) => {
+              batchedUnreadIds = ids
+            },
+          },
+        })
+        unreadIds = batchedUnreadIds
+      } else {
+        const [legacyResources, unreadRows] = await Promise.all([
+          readCommunityResourceBundle(db, actor.userId, {
+            channelIds: [...parentIds, ...threadIds],
+            messageIds: parentMessageIds,
+            serverIds: [serverId],
+            prefetchedChannels,
+          }),
+          withD1Retry(
+            () =>
+              queries.communityInbox.listEligibleUnreadChannels(
+                db,
+                actor.userId,
+                threadIds,
+                { includePassive: true },
+              ),
+            { route: "community/servers/channels:sidebar-unread" },
+          ),
+        ])
+        rawResources = legacyResources
+        unreadIds = new Set(unreadRows.map((row) => row.channelId))
+      }
       const resources = {
         ...rawResources,
         channels: rawResources.channels.map((channel) => {
@@ -447,7 +571,6 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
           return channel.type === "thread" && pinnedAt ? { ...channel, pinnedAt } : channel
         }),
       }
-      const unreadIds = new Set(unreadRows.map((row) => row.channelId))
       const projectChannel = (channel: (typeof rows)[number]) =>
         StrippedForumSidebarChannelSummarySchema.parse({
           ...channel,

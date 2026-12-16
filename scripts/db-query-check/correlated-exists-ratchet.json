@@ -76,7 +76,6 @@
     "src/shared/src/db/queries/community/server-rail.ts:deleteEmptyFoldersStatement:delete:1": 1,
     "src/shared/src/db/queries/community/server.ts:listUnreadMentionSources:select:1": 4,
     "src/shared/src/db/queries/community/server.ts:listUserServers:select:2": 4,
-    "src/shared/src/db/queries/community/thread-pin.ts:listPinnedSidebarThreadsInServer:select:1": 1,
     "src/shared/src/db/queries/community/thread-pin.ts:listPinnedThreadsInParent:select:2": 2,
     "src/shared/src/db/queries/community/thread.ts:listForumThreadsByCreatedAt:select:3": 2
   }

@@ -48,20 +48,24 @@ export type MessageSurfaceAccess =
       surface: "dm"
       dm: DMAccess
       channel: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>>
+      canSend?: boolean
     }
   | {
       surface: "group_dm"
       channel: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>>
+      canSend?: boolean
     }
   | {
       surface: "work_thread"
       channel: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>>
+      canSend?: boolean
     }
   | {
       surface: "channel"
       channel: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannelForMember>>>
       isPrivate?: boolean
       parentChannel?: SurfaceAccessContext["parentChannel"]
+      canSend?: boolean
     }
 
 const ok = <T>(value: T): { ok: true; value: T } => ({ ok: true, value })
@@ -331,7 +335,7 @@ type SurfaceAccessContext = NonNullable<
 function evaluateMessageSurfaceAccessContext(
   ctx: SurfaceAccessContext | null,
   userId: string,
-  opts: { checkCommunication: boolean; enforcePostingPolicy: boolean },
+  opts: { checkCommunication: boolean; enforcePostingPolicy: boolean; computeCanSend?: boolean },
 ): PermissionResult<MessageSurfaceAccess> {
   if (!ctx) return err(404, "not found")
   const { channel } = ctx
@@ -355,6 +359,7 @@ function evaluateMessageSurfaceAccessContext(
         otherUserId: ctx.dmOtherUserId,
       },
       channel,
+      ...(opts.computeCanSend || opts.checkCommunication ? { canSend: ctx.dmAreFriends } : {}),
     })
   }
 
@@ -362,7 +367,11 @@ function evaluateMessageSurfaceAccessContext(
     if (!ctx.hasAnchorAccess && !(channel.type === "work_thread" && channel.creatorId === userId)) {
       return err(404, "not found")
     }
-    return ok({ surface: channel.type === "work_thread" ? "work_thread" : "group_dm", channel })
+    return ok({
+      surface: channel.type === "work_thread" ? "work_thread" : "group_dm",
+      channel,
+      canSend: true,
+    })
   }
 
   const isGroupDmSideThread =
@@ -386,12 +395,14 @@ function evaluateMessageSurfaceAccessContext(
       surface: "channel",
       channel,
       isPrivate: true,
+      canSend: true,
       ...(ctx.parentChannel ? { parentChannel: ctx.parentChannel } : {}),
     })
   }
 
   if (!canRead) return err(403, "forbidden")
 
+  let canSend = true
   if (channel.serverId && hasServerMembership) {
     const rawPolicy =
       channel.parentChannelId && ctx.parentExists ? ctx.parentPostingPolicy : channel.postingPolicy
@@ -410,20 +421,20 @@ function evaluateMessageSurfaceAccessContext(
     )
     if (resolvedPermission === "none") return err(404, "not found")
 
-    if (opts.checkCommunication && opts.enforcePostingPolicy) {
-      const allowed = evaluateChannelCapability(
-        { userId, role: normalizedRole, isBot: ctx.isBot },
-        channel.parentChannelId ? "channel.reply_thread" : "channel.post",
-        {
-          isPrivate: false,
-          isCreator: false,
-          isChannelMember: true,
-          postingPolicy: effectivePostingPolicy,
-          botDefaultPermission: effectiveBotDefault,
-          permissionOverride: effectiveOverride,
-        },
-      )
-      if (!allowed) return err(403, "This channel is read-only")
+    canSend = evaluateChannelCapability(
+      { userId, role: normalizedRole, isBot: ctx.isBot },
+      channel.parentChannelId ? "channel.reply_thread" : "channel.post",
+      {
+        isPrivate: false,
+        isCreator: false,
+        isChannelMember: true,
+        postingPolicy: effectivePostingPolicy,
+        botDefaultPermission: effectiveBotDefault,
+        permissionOverride: effectiveOverride,
+      },
+    )
+    if (opts.checkCommunication && opts.enforcePostingPolicy && !canSend) {
+      return err(403, "This channel is read-only")
     }
   }
 
@@ -431,6 +442,7 @@ function evaluateMessageSurfaceAccessContext(
     surface: "channel",
     channel,
     isPrivate: ctx.anchorCategoryPrivate,
+    canSend,
     ...(ctx.parentChannel ? { parentChannel: ctx.parentChannel } : {}),
   })
 }
@@ -501,12 +513,14 @@ export async function requireMessageSurfaceAccess(
   db: Database,
   channelId: string,
   userId: string,
+  opts?: { computeCanSend?: boolean },
 ): Promise<PermissionResult<MessageSurfaceAccess>> {
   if (canUseSurfaceAccessContext(db)) {
+    const computeCanSend = opts?.computeCanSend === true
     const ctx = await withD1Retry(
       () =>
         queries.communityChannel.getMessageSurfaceAccessContext(db, channelId, userId, {
-          includeCommunicationChecks: false,
+          includeCommunicationChecks: computeCanSend,
         }),
       { route: "community/permissions:message-surface" },
     )
@@ -515,6 +529,7 @@ export async function requireMessageSurfaceAccess(
       evaluateMessageSurfaceAccessContext(ctx, userId, {
         checkCommunication: false,
         enforcePostingPolicy: false,
+        computeCanSend,
       }),
       userId,
     )

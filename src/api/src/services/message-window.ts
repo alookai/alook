@@ -1,4 +1,4 @@
-import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_VERSION, COMMUNITY_CONVERSATION_ANCHOR_MISSING, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, communityReadSchemas, DECISION_CARD_MESSAGE_TYPE, DEFAULT_MESSAGE_PAGE_SIZE, FORUM_ARCHIVE_TAG, MAX_MESSAGE_PAGE_SIZE, type CommunityContract, type CommunityMessageRefs, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload } from "@alook/shared"
+import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_VERSION, COMMUNITY_CONVERSATION_ANCHOR_MISSING, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, communityReadSchemas, DECISION_CARD_MESSAGE_TYPE, DEFAULT_MESSAGE_PAGE_SIZE, FORUM_ARCHIVE_TAG, MAX_MESSAGE_PAGE_SIZE, type CommunityContract, type CommunityMessagePosition, type CommunityMessageRefs, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { resolveMessagePageRefs } from "./channel-ref-target"
 import {
@@ -230,22 +230,37 @@ interface ApiEnrichMessageScope {
   contract?: CommunityContract
 }
 
+interface ApiEnrichEntryOptions {
+  extraInitialProfileIds?: readonly string[]
+  cachedProfileIds?: ReadonlySet<string>
+  seedProfiles?: (profiles: readonly CommunityResourceProfile[]) => void
+  openerReplyTo?: { parentChannelId: string; replyToId: string }
+  newBoundary?: { afterSeq: number; isWorkThread: boolean }
+}
+
 async function enrichMessages(
   db: Database,
   userId: string,
   scope: ApiEnrichMessageScope,
   items: Array<Parameters<typeof mapMessageForApi>[0] & { channelId: string }>,
   readProfiles?: ApiResourceProfileReader,
+  entryOptions?: ApiEnrichEntryOptions,
 ): Promise<{
   messages: CommunityMessageResource[]
   profiles: CommunityResourceProfile[]
   relatedMessages: CommunityMessageResource[]
   latestSeq: number
+  openerReplyRows?: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
+  newBoundaryTarget?: CommunityMessagePosition | null
+  hasBatchedNewBoundaryTarget?: boolean
 }> {
   const isDm = scope.isDm === true
   const isWorkThread = scope.isWorkThread === true
   const hydrateApprovalCards = isDm || isWorkThread
   const messageIds = items.map((m) => m.id)
+  const approvalMessageIds = isDm
+    ? items.filter((message) => Boolean(message.friendshipId)).map((message) => message.id)
+    : []
   const creationMessageIds = items
     .filter((message) => message.type === "bot_creation_request")
     .map((message) => message.id)
@@ -260,10 +275,25 @@ async function enrichMessages(
     .map((message) => message.id)
   const replyToIds = items.flatMap((row) => (row.replyToId ? [row.replyToId] : []))
 
+  const canEntryBatch =
+    Boolean(entryOptions)
+    && typeof db.batch === "function"
+    && typeof queries.communityBatchEntryReads?.batchEnrichEntryMessages === "function"
   const canBatch =
     typeof db.batch === "function"
     && typeof queries.communityBatchReads?.batchEnrichChannelMessages === "function"
-  const initialProfileIds = !readProfiles ? [...new Set(items.map((m) => m.authorId))] : []
+  const cachedProfileIds = entryOptions?.cachedProfileIds
+  const rawInitialProfileIds = !readProfiles || entryOptions?.seedProfiles
+    ? [
+        ...new Set([
+          ...items.map((m) => m.authorId),
+          ...(entryOptions?.extraInitialProfileIds ?? []),
+        ]),
+      ]
+    : []
+  const initialProfileIds = cachedProfileIds
+    ? rawInitialProfileIds.filter((id) => !cachedProfileIds.has(id))
+    : rawInitialProfileIds
 
   let contextForChannel: Awaited<ReturnType<typeof loadApiMessageContext>>
   let childChannels: Awaited<
@@ -271,6 +301,11 @@ async function enrichMessages(
   >
   let latestSeq: number
   let initialProfiles: CommunityResourceProfile[] = []
+  let openerReplyRows:
+    | Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
+    | undefined
+  let newBoundaryTarget: CommunityMessagePosition | null | undefined
+  let hasBatchedNewBoundaryTarget = false
   let approvalByMessageId: Awaited<
     ReturnType<typeof queries.communityFriendship.hydrateApprovalsForDmMessages>
   >
@@ -293,7 +328,7 @@ async function enrichMessages(
       ? queries.communityMessageTag.listTagsForMessages(db, messageIds)
       : Promise.resolve([])
 
-  if (canBatch) {
+  if (canEntryBatch || canBatch) {
     const [
       batched,
       approvalMap,
@@ -303,21 +338,37 @@ async function enrichMessages(
       respondedMap,
       dismissedSet,
     ] = await Promise.all([
-      withD1Retry(
-        () =>
-          queries.communityBatchReads.batchEnrichChannelMessages(db, {
-            channelId: scope.channelId,
-            viewerId: userId,
-            messageIds,
-            replyToIds,
-            includeChildChannels: !isDm && !isWorkThread,
-            childChannelType: scope.isForum ? "thread" : null,
-            initialProfileIds,
-          }),
-        { route: "community/messages:batch-enrich" },
-      ),
-      isDm && messageIds.length > 0
-        ? queries.communityFriendship.hydrateApprovalsForDmMessages(db, messageIds, userId)
+      canEntryBatch
+        ? withD1Retry(
+            () =>
+              queries.communityBatchEntryReads.batchEnrichEntryMessages(db, {
+                channelId: scope.channelId,
+                viewerId: userId,
+                messageIds,
+                replyToIds,
+                includeChildChannels: !isDm && !isWorkThread,
+                childChannelType: scope.isForum ? "thread" : null,
+                initialProfileIds,
+                ...(entryOptions?.openerReplyTo ? { openerReplyTo: entryOptions.openerReplyTo } : {}),
+                ...(entryOptions?.newBoundary ? { newBoundary: entryOptions.newBoundary } : {}),
+              }),
+            { route: "community/messages:batch-enrich" },
+          )
+        : withD1Retry(
+            () =>
+              queries.communityBatchReads.batchEnrichChannelMessages(db, {
+                channelId: scope.channelId,
+                viewerId: userId,
+                messageIds,
+                replyToIds,
+                includeChildChannels: !isDm && !isWorkThread,
+                childChannelType: scope.isForum ? "thread" : null,
+                initialProfileIds,
+              }),
+            { route: "community/messages:batch-enrich" },
+          ),
+      approvalMessageIds.length > 0
+        ? queries.communityFriendship.hydrateApprovalsForDmMessages(db, approvalMessageIds, userId)
         : Promise.resolve(new Map()),
       hydrateApprovalCards && creationMessageIds.length > 0
         ? queries.communityBotCreation.hydrateCreationRequestsForDmMessages(
@@ -360,6 +411,19 @@ async function enrichMessages(
     childChannels = batched.childChannels
     latestSeq = batched.latestSeq
     initialProfiles = batched.initialProfiles
+    if (canEntryBatch) {
+      const entryBatched = batched as Awaited<
+        ReturnType<typeof queries.communityBatchEntryReads.batchEnrichEntryMessages>
+      >
+      openerReplyRows = entryBatched.openerReplyRows
+      if (entryOptions?.newBoundary) {
+        newBoundaryTarget = entryBatched.newBoundaryTarget
+        hasBatchedNewBoundaryTarget = true
+      }
+    }
+    if (entryOptions?.seedProfiles && initialProfiles.length > 0) {
+      entryOptions.seedProfiles(initialProfiles)
+    }
     approvalByMessageId = approvalMap
     botCreationByMessageId = botCreationMap
     serverSetupByMessageId = serverSetupMap
@@ -423,8 +487,8 @@ async function enrichMessages(
             )
         : Promise.resolve([]),
       queries.communityMessage.getLatestMessageSeq(db, { channelId: scope.channelId }),
-      isDm && messageIds.length > 0
-        ? queries.communityFriendship.hydrateApprovalsForDmMessages(db, messageIds, userId)
+      approvalMessageIds.length > 0
+        ? queries.communityFriendship.hydrateApprovalsForDmMessages(db, approvalMessageIds, userId)
         : Promise.resolve(new Map()),
       hydrateApprovalCards && creationMessageIds.length > 0
         ? queries.communityBotCreation.hydrateCreationRequestsForDmMessages(
@@ -555,7 +619,7 @@ async function enrichMessages(
   )
   const relatedMessages = context.relatedMessages ?? []
   let profiles: CommunityResourceProfile[]
-  if (canBatch && !readProfiles) {
+  if ((canEntryBatch || canBatch) && !readProfiles) {
     const initialById = new Map(initialProfiles.map((profile) => [profile.id, profile]))
     profiles = await readCommunityMessageProfiles(
       db,
@@ -578,7 +642,14 @@ async function enrichMessages(
       readProfiles,
     )
   }
-  return { messages, relatedMessages, profiles, latestSeq }
+  return {
+    messages,
+    relatedMessages,
+    profiles,
+    latestSeq,
+    ...(openerReplyRows !== undefined ? { openerReplyRows } : {}),
+    ...(hasBatchedNewBoundaryTarget ? { newBoundaryTarget, hasBatchedNewBoundaryTarget } : {}),
+  }
 }
 
 export async function readCommunityMessageWindow(
@@ -591,9 +662,20 @@ export async function readCommunityMessageWindow(
     tag?: string
     includeRefs?: boolean
     readProfiles?: ApiResourceProfileReader
+    prefetchedTailRows?: Awaited<ReturnType<typeof queries.communityMessage.listMessages>>
+    prefetchedAnchor?: { id: string; createdAt: string } | null
+    hasPrefetchedAnchor?: boolean
+    entryBatch?: ApiEnrichEntryOptions
   },
 ): Promise<
-  | { ok: true; page: ApiMessagePage; resolvedAnchorId?: string }
+  | {
+      ok: true
+      page: ApiMessagePage
+      resolvedAnchorId?: string
+      openerReplyRows?: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
+      newBoundaryTarget?: CommunityMessagePosition | null
+      hasBatchedNewBoundaryTarget?: boolean
+    }
   | { ok: false; status: 404; error: string; details: string[] }
 > {
   const {
@@ -615,9 +697,11 @@ export async function readCommunityMessageWindow(
   const surfaceReceipt = { channelId, surfaceKind: target.target.kind }
 
   if (anchorId || anchorSeq !== undefined) {
-    const anchor = anchorId
-      ? await queries.communityMessage.getMessageInScope(db, anchorId, { channelId })
-      : await queries.communityMessage.getMessageByChannelAndSeq(db, { channelId }, anchorSeq!)
+    const anchor = input.hasPrefetchedAnchor
+      ? input.prefetchedAnchor
+      : anchorId
+        ? await queries.communityMessage.getMessageInScope(db, anchorId, { channelId })
+        : await queries.communityMessage.getMessageByChannelAndSeq(db, { channelId }, anchorSeq!)
     if (!anchor) {
       return {
         ok: false,
@@ -636,7 +720,12 @@ export async function readCommunityMessageWindow(
       hasMoreOlder: around.hasMoreOlder,
       hasMoreNewer: around.hasMoreNewer,
     })
-    const enriched = await enrichMessages(db, viewerId, scope, items, input.readProfiles)
+    const {
+      openerReplyRows,
+      newBoundaryTarget,
+      hasBatchedNewBoundaryTarget,
+      ...enriched
+    } = await enrichMessages(db, viewerId, scope, items, input.readProfiles, input.entryBatch)
     const refs = includeRefs
       ? await resolveMessagePageRefs(db, viewerId, [
           ...enriched.messages,
@@ -647,6 +736,8 @@ export async function readCommunityMessageWindow(
       ok: true,
       page: { ...page, ...enriched, ...(refs ? { refs } : {}), surfaceReceipt },
       resolvedAnchorId: anchor.id,
+      ...(openerReplyRows !== undefined ? { openerReplyRows } : {}),
+      ...(hasBatchedNewBoundaryTarget ? { newBoundaryTarget, hasBatchedNewBoundaryTarget } : {}),
     }
   }
 
@@ -658,7 +749,12 @@ export async function readCommunityMessageWindow(
       tag,
     })
     const { items, ...page } = buildSinceResponse(rows, pageSize)
-    const enriched = await enrichMessages(db, viewerId, scope, items, input.readProfiles)
+    const {
+      openerReplyRows,
+      newBoundaryTarget,
+      hasBatchedNewBoundaryTarget,
+      ...enriched
+    } = await enrichMessages(db, viewerId, scope, items, input.readProfiles, input.entryBatch)
     const refs = includeRefs
       ? await resolveMessagePageRefs(db, viewerId, [
           ...enriched.messages,
@@ -668,22 +764,32 @@ export async function readCommunityMessageWindow(
     return {
       ok: true,
       page: { ...page, ...enriched, ...(refs ? { refs } : {}), surfaceReceipt },
+      ...(openerReplyRows !== undefined ? { openerReplyRows } : {}),
+      ...(hasBatchedNewBoundaryTarget ? { newBoundaryTarget, hasBatchedNewBoundaryTarget } : {}),
     }
   }
 
-  const rows = await queries.communityMessage.listMessages(db, {
-    channelId,
-    cursor,
-    limit: pageSize + 1,
-    tag,
-  })
+  const rows =
+    input.prefetchedTailRows
+    ?? (await queries.communityMessage.listMessages(db, {
+      channelId,
+      cursor,
+      limit: pageSize + 1,
+      tag,
+    }))
   const { items, hasMore, cursor: nextCursor } = buildPaginatedResponse(rows, pageSize)
-  const enriched = await enrichMessages(
+  const {
+    openerReplyRows,
+    newBoundaryTarget,
+    hasBatchedNewBoundaryTarget,
+    ...enriched
+  } = await enrichMessages(
     db,
     viewerId,
     scope,
     items.slice().reverse(),
     input.readProfiles,
+    input.entryBatch,
   )
   const refs = includeRefs
     ? await resolveMessagePageRefs(db, viewerId, [
@@ -694,5 +800,7 @@ export async function readCommunityMessageWindow(
   return {
     ok: true,
     page: { ...enriched, ...(refs ? { refs } : {}), hasMore, cursor: nextCursor, surfaceReceipt },
+    ...(openerReplyRows !== undefined ? { openerReplyRows } : {}),
+    ...(hasBatchedNewBoundaryTarget ? { newBoundaryTarget, hasBatchedNewBoundaryTarget } : {}),
   }
 }

@@ -53,7 +53,14 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     }
 
     const callerKind = actor.kind === "bot" ? "bot" : "human"
-    const resolved = await resolveMessageTarget(db, actor.userId, descriptor, callerKind)
+    const resolved = await resolveMessageTarget(
+      db,
+      actor.userId,
+      descriptor,
+      callerKind,
+      "read",
+      params.get("entry") === "1" ? { computeCanSend: true } : undefined,
+    )
     if (!resolved.ok) {
       return Response.json(
         { error: resolved.error, ...(resolved.hint ? { hint: resolved.hint } : {}) },

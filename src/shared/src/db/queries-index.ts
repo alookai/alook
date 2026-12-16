@@ -39,6 +39,8 @@ export * as communityServerRail from "./queries/community/server-rail";
 export * as communityInbox from "./queries/community/inbox";
 export * as communityAttention from "./queries/community/attention";
 export * as communityBatchReads from "./queries/community/batch-reads";
+export * as communityBatchEntryReads from "./queries/community/batch-entry-reads";
+export * as communityBatchSidebarReads from "./queries/community/batch-sidebar-reads";
 export * as communityBatchResync from "./queries/community/batch-resync";
 export * as communityRefResolve from "./queries/community/ref-resolve";
 export * as communityMachine from "./queries/community/machine";

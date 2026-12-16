@@ -195,6 +195,9 @@
     "key": "src/shared/src/db/queries/community/attention.ts:batchPreliminaryOwners:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/batch-entry-reads.ts:batchEnrichEntryMessages:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/batch-reads.ts:batchEnrichChannelMessages:inArray:1"
   },
   {
@@ -253,6 +256,24 @@
   },
   {
     "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:7"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-sidebar-reads.ts:batchListSidebarThreadsForParents:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-sidebar-reads.ts:batchListSidebarThreadsForParents:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-sidebar-reads.ts:batchReadSidebarHydration:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-sidebar-reads.ts:batchReadSidebarHydration:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-sidebar-reads.ts:batchReadSidebarHydration:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-sidebar-reads.ts:listServerChannelsForServerMember:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/bot-creation.ts:hydrateCreationRequestsForDmMessages:inArray:1"
