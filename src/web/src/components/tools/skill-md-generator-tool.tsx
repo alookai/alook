@@ -13,7 +13,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { DEFAULT_SKILL_CONFIG, KEBAB_NAME_RE, SKILL_DESC_MAX_CHARS, SKILL_LINT_EXAMPLES, SKILL_TEMPLATES, XML_TAG_RE, autoFixSkillMd, buildSkillGeneratorEmbedCode, generateSkillArtifacts, lintSkillMd, type SkillBuilderConfig, type SkillOutputTabId } from "@/lib/tools/skill-md-generator"
 import { pluralize } from "@/lib/tools/tool-shared"
-import { TOOL_CARD_CLASS, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolTextInputCard, ToolWorkbenchSection } from "./tool-page-shell"
+import { TOOL_BRIDGE_LINK_CLASS, TOOL_CARD_CLASS, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolTextInputCard, ToolWorkbenchSection } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildSkillGeneratorEmbedCode()
 const MODES = [{ id: "generate", label: "Generate Skill" }, { id: "lint", label: "Validate & Lint" }] as const
@@ -88,7 +88,7 @@ export function SkillMdWorkbench() {
               tabs={OUTPUT_TABS} activeTab={outputTab} onTabChange={(v) => setOutputTab(v as SkillOutputTabId)} tabsAriaLabel="Generated skill artifacts"
               pathLabel={activeArtifact.repoPath} pathTestId="skill-output-path" metaText={pluralize(activeArtifact.content.split("\n").length, "line")}
               previewTestId="skill-output-preview" content={activeArtifact.content} filename={activeArtifact.filename} mimeType={activeArtifact.mime}
-              bridge={<><span>Share skills across your teammates&apos; local agents in one workspace on Alook.</span><Link href="/download" className="inline-flex items-center gap-1.5 font-semibold whitespace-nowrap underline underline-offset-4 hover:opacity-75">Get started free<ArrowRight className="size-3.5" aria-hidden="true" /></Link></>}
+              bridge={<><span>Share skills across your teammates&apos; local agents in one workspace on Alook.</span><Link href="/download" className={TOOL_BRIDGE_LINK_CLASS}>Get started free<ArrowRight className="size-3.5 shrink-0" aria-hidden="true" /></Link></>}
               embed={{ label: "Embed this free SKILL.md builder (<iframe>)", snippet: EMBED_SNIPPET, testId: "skill-generator-embed-snippet" }}
             />
           </div>

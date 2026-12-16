@@ -184,12 +184,13 @@ describe("RecentPosts", () => {
 
     const scroller = screen.getByTestId("blog-topic-scroller");
     expect(scroller.parentElement).toHaveClass("relative", "mt-3", "sm:mt-6");
-    expect(scroller).toHaveClass("thin-scrollbar", "scrollbar-none", "overflow-x-auto");
+    expect(scroller).toHaveClass("thin-scrollbar", "scrollbar-none", "overflow-x-auto", "lg:overflow-visible", "lg:px-0", "lg:mask-none");
 
     const topicList = within(scroller).getByRole("tablist", {
       name: "Filter recent posts",
     });
-    expect(topicList.closest('[data-slot="tabs"]')).toHaveClass("w-max", "min-w-full");
+    expect(topicList).toHaveClass("lg:max-w-full", "lg:flex-wrap");
+    expect(topicList.closest('[data-slot="tabs"]')).toHaveClass("w-max", "min-w-full", "lg:w-full");
     for (const tab of within(topicList).getAllByRole("tab")) {
       expect(tab).toHaveClass("shrink-0");
     }

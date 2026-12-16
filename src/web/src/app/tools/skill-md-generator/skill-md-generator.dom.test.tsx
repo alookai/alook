@@ -42,6 +42,17 @@ describe("SkillMdGeneratorPage", () => {
     expect(screen.getByTestId("skill-output-path")).toHaveTextContent(".claude/skills/code-review-gate/SKILL.md")
     expect(screen.getByTestId("skill-output-preview").textContent).toContain("name: code-review-gate")
 
+    for (const tablist of screen.getAllByRole("tablist")) {
+      expect(tablist).toHaveClass("flex-wrap", "overflow-visible")
+      expect(tablist).not.toHaveClass("overflow-x-auto")
+    }
+    const comparisonRows = container.querySelectorAll("table tbody tr")
+    expect(comparisonRows.length).toBeGreaterThanOrEqual(4)
+    for (const row of comparisonRows) {
+      expect(row).toHaveClass("flex", "flex-col", "sm:table-row")
+      expect(row.querySelectorAll("td > span.sm\\:hidden")).toHaveLength(2)
+    }
+
     fireEvent.click(screen.getByTestId("skill-templates-trigger"))
     expect(await screen.findAllByRole("menuitem")).toHaveLength(6)
     fireEvent.click(screen.getByRole("menuitem", { name: /Release & Deploy Checklist/i }))

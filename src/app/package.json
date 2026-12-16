@@ -3,7 +3,7 @@
   "version": "0.1.97",
   "description": "Run Alook locally — one command, no clone needed",
   "license": "Apache-2.0",
-  "homepage": "https://github.com/alookai/alook#readme",
+  "homepage": "https://alook.ai",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/alookai/alook.git",
