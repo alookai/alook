@@ -1,6 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { parseBlogDiscoveryManifest, type BlogDiscoveryManifestV1 } from "@/lib/blog-discovery-manifest";
 
+import { getBlogBuildId } from "#blog-build-id";
 import openNextHandler from "#blog-open-next-worker";
 import gonePaths from "./src/lib/blog/gone.json";
 
@@ -33,6 +34,22 @@ const BYPASS_REQUEST_HEADERS = [
 ] as const;
 
 const BYPASS_QUERY_PARAMS = ["_rsc", "preview", "draft"] as const;
+
+const TRACKING_QUERY_PARAMS = new Set([
+	"gclid",
+	"gbraid",
+	"wbraid",
+	"fbclid",
+	"msclkid",
+	"ttclid",
+	"mc_cid",
+	"mc_eid",
+	"ref_src",
+	"_ga",
+	"_gl",
+]);
+
+const INTERNAL_BUILD_CACHE_PARAM = "__alook_blog_build";
 
 const SAFE_OR_BYPASSED_VARY_TOKENS = new Set([
 	"accept-encoding",
@@ -82,9 +99,36 @@ function isCacheableRequest(request: Request, url: URL): boolean {
 	return true;
 }
 
-function buildEdgeCacheKey(url: URL): Request {
+function resolveActiveBuildId(): string | null {
+	try {
+		const buildId = getBlogBuildId().trim();
+		return buildId.length > 0 ? buildId : null;
+	} catch {
+		return null;
+	}
+}
+
+function buildEdgeCacheKey(url: URL, buildId: string): Request {
 	const normalized = new URL(url.toString());
 	normalized.hash = "";
+	const keptParams: Array<[string, string]> = [];
+	for (const [key, value] of normalized.searchParams.entries()) {
+		const lower = key.toLowerCase();
+		if (
+			lower === INTERNAL_BUILD_CACHE_PARAM
+			|| lower.startsWith("utm_")
+			|| TRACKING_QUERY_PARAMS.has(lower)
+		) {
+			continue;
+		}
+		keptParams.push([key, value]);
+	}
+	keptParams.sort(([aKey, aVal], [bKey, bVal]) => aKey.localeCompare(bKey) || aVal.localeCompare(bVal));
+	normalized.search = "";
+	for (const [key, value] of keptParams) {
+		normalized.searchParams.append(key, value);
+	}
+	normalized.searchParams.set(INTERNAL_BUILD_CACHE_PARAM, buildId);
 	return new Request(normalized.toString(), { method: "GET" });
 }
 
@@ -148,13 +192,18 @@ function scheduleCachePut(
 	cacheKey: Request,
 	response: Response,
 ): void {
+	const cancelBody = () => {
+		void response.body?.cancel?.().catch(() => undefined);
+	};
 	try {
-		const write = Promise.resolve(cache.put(cacheKey, response)).catch(() => undefined);
+		const write = Promise.resolve(cache.put(cacheKey, response)).catch(() => {
+			cancelBody();
+		});
 		if (typeof ctx?.waitUntil === "function") {
 			ctx.waitUntil(write);
 		}
 	} catch {
-		void response.body?.cancel?.().catch(() => undefined);
+		cancelBody();
 	}
 }
 
@@ -205,8 +254,14 @@ export default class BlogWorker extends WorkerEntrypoint<BlogCloudflareEnv> {
 			return withSecurityHeaders(response, { [EDGE_CACHE_HEADER]: "BYPASS" });
 		}
 
+		const buildId = resolveActiveBuildId();
+		if (!buildId) {
+			const response = await fetchOpenNext(request, this.env, this.ctx);
+			return withSecurityHeaders(response, { [EDGE_CACHE_HEADER]: "BYPASS" });
+		}
+
 		const cache = getDefaultEdgeCache();
-		const cacheKey = buildEdgeCacheKey(url);
+		const cacheKey = buildEdgeCacheKey(url, buildId);
 		const cached = await tryMatchEdgeCache(cache, cacheKey);
 		if (cached) {
 			const headers = applySecurityHeaders(new Headers(cached.headers));

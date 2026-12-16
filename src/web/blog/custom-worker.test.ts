@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ openNextFetch: vi.fn() }));
+const mocks = vi.hoisted(() => ({ openNextFetch: vi.fn(), buildId: "build-v1" }));
 
 vi.mock("cloudflare:workers", () => ({
 	WorkerEntrypoint: class<Env> {
@@ -18,6 +18,10 @@ vi.mock("cloudflare:workers", () => ({
 
 vi.mock("#blog-open-next-worker", () => ({
 	default: { fetch: mocks.openNextFetch },
+}));
+
+vi.mock("#blog-build-id", () => ({
+	getBlogBuildId: () => mocks.buildId,
 }));
 
 import BlogWorker from "./custom-worker";
@@ -173,8 +177,9 @@ describe("Blog Worker entrypoint", () => {
 		expect(mocks.openNextFetch).toHaveBeenCalledTimes(1);
 		expect(waitUntil).toHaveBeenCalledTimes(1);
 		expect(fakeCache.put).toHaveBeenCalledTimes(1);
-		expect(fakeCache.store.has(url)).toBe(true);
-		const storedHeaders = new Headers(fakeCache.store.get(url)!.headers);
+		const expectedCacheKey = `${url}?__alook_blog_build=build-v1`;
+		expect(fakeCache.store.has(expectedCacheKey)).toBe(true);
+		const storedHeaders = new Headers(fakeCache.store.get(expectedCacheKey)!.headers);
 		expect(storedHeaders.get("X-Blog-Edge-Cache")).toBeNull();
 		expect(storedHeaders.get("Vary")).toBe("Accept-Encoding");
 		expect(storedHeaders.get("Cache-Control")).toBe(EXPECTED_PUBLIC_HTML_CACHE_CONTROL);
@@ -421,5 +426,91 @@ describe("Blog Worker entrypoint", () => {
 			}
 		}
 		expect(parseHeadersForPath(headersContent, "/unmatched-path", "Cache-Control")).toEqual([]);
+	});
+
+	it("versions caches.default keys by BUILD_ID so deploys immediately invalidate stale HTML without leaking internal key", async () => {
+		mocks.buildId = "build-v1";
+		mocks.openNextFetch.mockResolvedValueOnce(createOpenNextHtmlResponse("<html>v1-chunks</html>"));
+		const first = await worker.fetch(new Request("https://alook.ai/blog"));
+		await flushWaitUntil();
+		expect(first.headers.get("X-Blog-Edge-Cache")).toBe("MISS");
+		expect(await first.text()).toBe("<html>v1-chunks</html>");
+		expect(mocks.openNextFetch).toHaveBeenCalledTimes(1);
+		const passedReq = mocks.openNextFetch.mock.calls[0]?.[0] as Request;
+		expect(passedReq.url).toBe("https://alook.ai/blog");
+		expect(first.headers.get("Link")).toBeNull();
+
+		const warm = await worker.fetch(new Request("https://alook.ai/blog"));
+		expect(warm.headers.get("X-Blog-Edge-Cache")).toBe("HIT");
+		expect(await warm.text()).toBe("<html>v1-chunks</html>");
+		expect(mocks.openNextFetch).toHaveBeenCalledTimes(1);
+
+		// Simulate a new Blog deploy with a fresh Next BUILD_ID
+		mocks.buildId = "build-v2";
+		mocks.openNextFetch.mockResolvedValueOnce(createOpenNextHtmlResponse("<html>v2-chunks</html>"));
+		const afterDeploy = await worker.fetch(new Request("https://alook.ai/blog"));
+		await flushWaitUntil();
+		expect(afterDeploy.headers.get("X-Blog-Edge-Cache")).toBe("MISS");
+		expect(await afterDeploy.text()).toBe("<html>v2-chunks</html>");
+		expect(mocks.openNextFetch).toHaveBeenCalledTimes(2);
+
+		// Client spoofing ?__alook_blog_build=build-v1 cannot read stale v1 cache under build-v2
+		const spoofed = await worker.fetch(new Request("https://alook.ai/blog?__alook_blog_build=build-v1"));
+		expect(spoofed.headers.get("X-Blog-Edge-Cache")).toBe("HIT");
+		expect(await spoofed.text()).toBe("<html>v2-chunks</html>");
+		expect(mocks.openNextFetch).toHaveBeenCalledTimes(2);
+
+		// Fail-closed BYPASS if buildId is empty
+		mocks.buildId = "   ";
+		mocks.openNextFetch.mockResolvedValueOnce(createOpenNextHtmlResponse("<html>no-build-id</html>"));
+		const unversioned = await worker.fetch(new Request("https://alook.ai/blog"));
+		expect(unversioned.headers.get("X-Blog-Edge-Cache")).toBe("BYPASS");
+		expect(await unversioned.text()).toBe("<html>no-build-id</html>");
+		expect(mocks.openNextFetch).toHaveBeenCalledTimes(3);
+		mocks.buildId = "build-v1";
+	});
+
+	it("strips ad/attribution query params after bypass checks so campaign traffic hits warm edge cache", async () => {
+		mocks.buildId = "build-v1";
+		mocks.openNextFetch.mockResolvedValueOnce(createOpenNextHtmlResponse("<html>cached-article</html>"));
+		const miss = await worker.fetch(new Request("https://alook.ai/blog/introducing-alook"));
+		await flushWaitUntil();
+		expect(miss.headers.get("X-Blog-Edge-Cache")).toBe("MISS");
+		expect(mocks.openNextFetch).toHaveBeenCalledTimes(1);
+
+		const adClick = await worker.fetch(
+			new Request("https://alook.ai/blog/introducing-alook?utm_source=twitter&utm_campaign=launch&gclid=abc123&fbclid=def456"),
+		);
+		expect(adClick.headers.get("X-Blog-Edge-Cache")).toBe("HIT");
+		expect(await adClick.text()).toBe("<html>cached-article</html>");
+		expect(mocks.openNextFetch).toHaveBeenCalledTimes(1);
+
+		// Bypass params like preview/draft/_rsc must still bypass even when combined with utm_*
+		mocks.openNextFetch.mockResolvedValueOnce(createOpenNextHtmlResponse("<html>preview-html</html>"));
+		const preview = await worker.fetch(
+			new Request("https://alook.ai/blog/introducing-alook?preview=1&utm_source=twitter"),
+		);
+		expect(preview.headers.get("X-Blog-Edge-Cache")).toBe("BYPASS");
+		expect(mocks.openNextFetch).toHaveBeenCalledTimes(2);
+	});
+
+	it("cancels cloned response body when caches.default.put rejects asynchronously", async () => {
+		mocks.buildId = "build-v1";
+		let cancelSpy: ReturnType<typeof vi.spyOn> | null = null;
+		fakeCache.put.mockImplementationOnce((_key: Request, res: Response) => {
+			if (res.body) {
+				cancelSpy = vi.spyOn(res.body, "cancel");
+			}
+			return Promise.reject(new Error("async cache write failure"));
+		});
+		mocks.openNextFetch.mockResolvedValueOnce(createOpenNextHtmlResponse("<html>async-put-fail</html>"));
+
+		const response = await worker.fetch(new Request("https://alook.ai/blog"));
+		await flushWaitUntil();
+		expect(response.status).toBe(200);
+		expect(response.headers.get("X-Blog-Edge-Cache")).toBe("MISS");
+		expect(await response.text()).toBe("<html>async-put-fail</html>");
+		expect(cancelSpy).not.toBeNull();
+		expect(cancelSpy).toHaveBeenCalledTimes(1);
 	});
 });
