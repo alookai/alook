@@ -12,6 +12,7 @@ import {
   communityReaction,
   communityReadState,
 } from "../../community-schema";
+import { communityMessagePage } from "../../page-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { jsonTextSet } from "../json-set";
@@ -355,6 +356,10 @@ async function softDeleteMessageAttempt(
     .delete(communityMessageAttachment)
     .where(and(eq(communityMessageAttachment.messageId, input.messageId), guard));
 
+  const deletePages = db
+    .delete(communityMessagePage)
+    .where(and(eq(communityMessagePage.messageId, input.messageId), guard));
+
   const deletePins = db
     .delete(communityPin)
     .where(and(
@@ -435,7 +440,7 @@ async function softDeleteMessageAttempt(
 
   const hasImpacted = impactedUserIds.length > 0;
   const revisionIndex = 0;
-  const baseOffset = hasImpacted ? 7 : 6;
+  const baseOffset = hasImpacted ? 8 : 7;
   const deleteChildThreadIndex = deleteChildThread ? baseOffset : -1;
   const channelUpdateIndex = deleteChildThread ? baseOffset + 1 : baseOffset;
   const softDeleteIndex = channelUpdateIndex + 1;
@@ -449,6 +454,7 @@ async function softDeleteMessageAttempt(
         )]
       : []),
     deleteAttachments,
+    deletePages,
     deletePins,
     deleteReactions,
     deleteMentions,

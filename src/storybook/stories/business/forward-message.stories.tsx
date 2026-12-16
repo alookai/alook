@@ -635,7 +635,7 @@ function ForwardedCardsShowcase() {
         target={sheetTarget}
         open={Boolean(sheetTarget)}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen) setSheetTarget(null)
+          if (!nextOpen && !activePage) setSheetTarget(null)
         }}
         onOpenPage={setActivePage}
       />

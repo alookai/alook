@@ -7,6 +7,7 @@ import {
   isPageEntitlementLimitError,
 } from "../../src/db/queries/product-plan";
 import { isMessagePageConflict } from "../../src/db/queries/community/message";
+import { softDeleteMessage } from "../../src/db/queries/community/message-delete";
 import {
   createPage,
   deleteOwnedPage,
@@ -306,8 +307,8 @@ describe("Page ownership, bindings, and public share", () => {
     reads = [];
     const readerChannels = await listReadablePageChannels(store.db, "doc-1", "reader");
     expect(readerChannels).toEqual(expect.arrayContaining([
-      { channelId: "public", channelType: "text" },
-      { channelId: "dm", channelType: "dm" },
+      { channelId: "public", channelType: "text", messageEmbeds: null },
+      { channelId: "dm", channelType: "dm", messageEmbeds: null },
     ]));
     expect(await listReadablePageChannels(store.db, "doc-1", "outsider")).toEqual([]);
     expect(await updatePageTitle(store.db, "doc-1", "Renamed Spec")).toEqual({
@@ -451,5 +452,31 @@ describe("Page ownership, bindings, and public share", () => {
     expect(isMessagePageConflict(conflictError)).toBe(true);
     expect(isMessagePageConflict(new Error("unrelated error"))).toBe(false);
     expect(isMessagePageConflict(null)).toBe(false);
+  });
+
+  it("revokes Page access on softDeleteMessage and ignores pre-existing soft-deleted message links", async () => {
+    await resource("soft-del-page");
+    await pageBindingStatement(store.db, binding("soft-del-page", "public-message"));
+    await pageBindingStatement(store.db, binding("soft-del-page", "dm-message"));
+
+    const del = await softDeleteMessage(store.db, { messageId: "public-message", channelId: "public" });
+    expect(del.deleted).toBe(true);
+    expect(
+      store.sqlite.prepare("SELECT count(*) AS n FROM community_message_page WHERE message_id = ?").get("public-message"),
+    ).toEqual({ n: 0 });
+
+    reads = [];
+    await expect(getReadablePage(store.db, "soft-del-page", "reader", "public-message")).resolves.toBeNull();
+    await expect(getReadablePage(store.db, "soft-del-page", "reader", "dm-message")).resolves.not.toBeNull();
+    expect(await listReadablePageChannels(store.db, "soft-del-page", "reader")).toEqual([
+      { channelId: "dm", channelType: "dm", messageEmbeds: null },
+    ]);
+
+    store.sqlite.prepare("UPDATE community_message SET deleted_at = 'now' WHERE id = ?").run("dm-message");
+    await expect(getReadablePage(store.db, "soft-del-page", "reader", "dm-message")).resolves.toBeNull();
+    await expect(getReadableResource(store.db, "soft-del-page", "reader")).resolves.toBeNull();
+    expect(await listReadablePageChannels(store.db, "soft-del-page", "reader")).toEqual([]);
+    await expect(getReadableResource(store.db, "soft-del-page", "owner")).resolves.not.toBeNull();
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
 });

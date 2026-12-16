@@ -131,11 +131,24 @@ describe("ShellFrameOverlays", () => {
     ;(hostProps.get("attachment-sheet")?.onOpenChange as (open: boolean) => void)(false)
     expect(controller.onAttachmentPreviewOpenChange).toHaveBeenCalledWith(false)
     ;(hostProps.get("forwarded-messages-sheet")?.onOpenChange as (open: boolean) => void)(false)
-    expect(controller.onForwardedPreviewOpenChange).toHaveBeenCalledWith(false)
+    expect(controller.onForwardedPreviewOpenChange).not.toHaveBeenCalled()
     ;(hostProps.get("dialog-root")?.onOpenChange as (open: boolean) => void)(false)
     expect(controller.onUserSettingsOpenChange).toHaveBeenCalledWith(false)
     ;(hostProps.get("user-settings")?.onClose as () => void)()
     expect(controller.userSettingsProps.onClose).toHaveBeenCalledTimes(1)
+
+    renderer.rerender(createElement(ShellFrameOverlays, {
+      controller: {
+        ...controller,
+        activePage: null,
+        attachmentPreview: null,
+        preview: null,
+      } as never,
+      breakpoint: "desktop",
+      extraDialogs: createElement("extra-dialog"),
+    }))
+    ;(hostProps.get("forwarded-messages-sheet")?.onOpenChange as (open: boolean) => void)(false)
+    expect(controller.onForwardedPreviewOpenChange).toHaveBeenCalledWith(false)
   })
 
   it("omits status seed props when the mobile caller omits them", () => {

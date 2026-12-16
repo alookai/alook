@@ -34,7 +34,11 @@ function readableLinks(db: Database, readerId: string) {
   return db.select({ id: communityMessagePage.pageId }).from(communityMessagePage)
     .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
-    .where(and(eq(communityMessagePage.pageId, communityPage.id), messageChannelReadableSql(db, readerId, channelColumns)));
+    .where(and(
+      eq(communityMessagePage.pageId, communityPage.id),
+      isNull(communityMessage.deletedAt),
+      messageChannelReadableSql(db, readerId, channelColumns),
+    ));
 }
 
 function getReadableResourceQuery(db: Database, id: string, readerId: string, key: "id" | "artifactId" = "id") {
@@ -89,12 +93,24 @@ export function pageBindingStatement(db: Database, data: { id: string; messageId
 }
 
 function readablePageQuery(db: Database, key: "id" | "artifactId", value: string, readerId: string, sourceMessageId?: string) {
-  return db.select({ ...getTableColumns(communityPage), messageId: communityMessage.id, sourceBotId: communityMessage.authorId, channelId: communityMessage.channelId, channelType: communityChannel.type })
+  return db.select({
+    ...getTableColumns(communityPage),
+    messageId: communityMessage.id,
+    sourceBotId: communityMessage.authorId,
+    sourceMessageEmbeds: communityMessage.embeds,
+    channelId: communityMessage.channelId,
+    channelType: communityChannel.type,
+  })
     .from(communityPage).innerJoin(communityMessagePage, eq(communityMessagePage.pageId, communityPage.id))
     .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
-    .where(and(eq(communityPage[key], value), ...(sourceMessageId ? [eq(communityMessagePage.messageId, sourceMessageId)] : []), activeActor(db, readerId),
-      messageChannelReadableSql(db, readerId, channelColumns))).limit(sourceMessageId ? 1 : 2);
+    .where(and(
+      eq(communityPage[key], value),
+      ...(sourceMessageId ? [eq(communityMessagePage.messageId, sourceMessageId)] : []),
+      isNull(communityMessage.deletedAt),
+      activeActor(db, readerId),
+      messageChannelReadableSql(db, readerId, channelColumns),
+    )).limit(sourceMessageId ? 1 : 2);
 }
 
 export async function listByMessageIds(db: Database, messageIds: readonly string[]) {
@@ -211,12 +227,14 @@ export async function listReadablePageChannels(db: Database, id: string, readerI
   return db.select({
     channelId: communityMessage.channelId,
     channelType: communityChannel.type,
+    messageEmbeds: communityMessage.embeds,
   })
     .from(communityMessagePage)
     .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
     .where(and(
       eq(communityMessagePage.pageId, id),
+      isNull(communityMessage.deletedAt),
       activeActor(db, readerId),
       messageChannelReadableSql(db, readerId, channelColumns),
     ))

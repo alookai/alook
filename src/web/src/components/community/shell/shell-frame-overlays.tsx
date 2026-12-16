@@ -75,6 +75,13 @@ export function ShellFrameOverlays({
       settings: nextSettings,
     })
   }
+  const hasOverlayAboveForwarded = Boolean(
+    controller.activePage || controller.attachmentPreview || controller.preview,
+  )
+  const handleForwardedPreviewOpenChange = (open: boolean) => {
+    if (!open && hasOverlayAboveForwarded) return
+    controller.onForwardedPreviewOpenChange(open)
+  }
   return (
     <>
       <ThemeScopeProvider scope={serverThemeScope} mountPortalHost={Boolean(serverThemeScope)}>
@@ -108,7 +115,7 @@ export function ShellFrameOverlays({
           <ForwardedMessagesSheet
             target={controller.forwardedPreview}
             open={!!controller.forwardedPreview}
-            onOpenChange={controller.onForwardedPreviewOpenChange}
+            onOpenChange={handleForwardedPreviewOpenChange}
             onOpenProfile={controller.openProfile}
             onPreviewImage={controller.previewImage}
             onPreviewAttachment={controller.previewAttachment}

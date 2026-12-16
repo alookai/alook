@@ -136,6 +136,22 @@ describe("forwarded message embed contract", () => {
       ],
     })
     expect(formatForwardedMessagePreview(multiPageOnly)).toBe("Forwarded: 2 pages")
+    const attachmentOnly = ForwardedMessageEmbedSchema.parse({
+      kind: ALOOK_FORWARD_EMBED_KIND,
+      sourceKind: "dm",
+      items: [
+        {
+          authorName: "Claire",
+          content: "",
+          createdAt: "2026-12-09T12:00:00.000Z",
+          attachments: [
+            { id: "att_1", filename: "notes.pdf", contentType: "application/pdf", size: 1024 },
+            { id: "att_2", filename: "chart.png", contentType: "image/png", size: 2048 },
+          ],
+        },
+      ],
+    })
+    expect(formatForwardedMessagePreview(attachmentOnly)).toBe("Forwarded: 2 attachments")
     const agentText = formatForwardedMessageAgentText(multiPageWithAttachment, "")
     expect(agentText).toContain("[1 attachment(s)]")
     expect(agentText).toContain("[Doc: Architecture Spec]")

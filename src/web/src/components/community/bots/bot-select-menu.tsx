@@ -9,7 +9,7 @@ export function BotSelectMenuContent({
 }: ComponentProps<typeof SelectContent>) {
   return (
     <SelectContent
-      className={cn("p-1.5", className)}
+      className={className}
       {...props}
     />
   )

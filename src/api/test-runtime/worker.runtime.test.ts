@@ -1752,8 +1752,39 @@ describe("alook-api workerd runtime", () => {
     await expect(docRes.json()).resolves.toMatchObject({
       title: "Launch Spec",
       markdown: "# Launch Spec\n\nAll systems go.",
+      canEdit: false,
       canManageShare: false,
     })
+
+    const recipientPutScoped = await worker.fetch(
+      new Request(
+        `https://alook.ai/api/community/pages/${docPageId}/doc?sourceMessageId=${encodeURIComponent(fwdMsgId)}`,
+        {
+          method: "PUT",
+          headers: { ...recipient.headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ markdown: "# Hijacked", ifMatch: "any-etag" }),
+        },
+      ),
+    )
+    expect(recipientPutScoped.status).toBe(403)
+
+    const recipientPutUnscoped = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${docPageId}/doc`, {
+        method: "PUT",
+        headers: { ...recipient.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ markdown: "# Hijacked unscoped", ifMatch: "any-etag" }),
+      }),
+    )
+    expect(recipientPutUnscoped.status).toBe(403)
+
+    const directMemberDocRes = await worker.fetch(
+      new Request(
+        `https://alook.ai/api/community/pages/${docPageId}/doc?sourceMessageId=${encodeURIComponent(msgPageId)}`,
+        { headers: forwarder.headers },
+      ),
+    )
+    expect(directMemberDocRes.status).toBe(200)
+    await expect(directMemberDocRes.json()).resolves.toMatchObject({ canEdit: true, canManageShare: false })
 
     const coverRes = await worker.fetch(
       new Request(
@@ -1797,6 +1828,64 @@ describe("alook-api workerd runtime", () => {
       ),
     )
     expect(refwdDocRes.status).toBe(200)
+    await expect(refwdDocRes.json()).resolves.toMatchObject({ canEdit: false, canManageShare: false })
+
+    for (const delId of [fwdMsgId, refwdJson.message.id]) {
+      const delRes = await worker.fetch(
+        new Request(`https://alook.ai/api/community/messages/${delId}`, {
+          method: "DELETE",
+          headers: forwarder.headers,
+        }),
+      )
+      expect(delRes.status).toBe(204)
+    }
+
+    const revokedViewer = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${htmlPageId}/viewer-token`, {
+        method: "POST",
+        headers: { ...recipient.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ sourceMessageId: fwdMsgId }),
+      }),
+    )
+    expect(revokedViewer.status).toBe(404)
+
+    const revokedDocScoped = await worker.fetch(
+      new Request(
+        `https://alook.ai/api/community/pages/${docPageId}/doc?sourceMessageId=${encodeURIComponent(fwdMsgId)}`,
+        { headers: recipient.headers },
+      ),
+    )
+    expect(revokedDocScoped.status).toBe(404)
+
+    const revokedDocUnscoped = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${docPageId}/doc`, {
+        headers: recipient.headers,
+      }),
+    )
+    expect(revokedDocUnscoped.status).toBe(404)
+
+    const revokedCover = await worker.fetch(
+      new Request(
+        `https://alook.ai/api/community/pages/${htmlPageId}/cover?sourceMessageId=${encodeURIComponent(fwdMsgId)}`,
+        { headers: recipient.headers },
+      ),
+    )
+    expect(revokedCover.status).toBe(404)
+
+    const revokedAtt = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${targetB.id}/attachments/${fileAtt.id}`, {
+        headers: recipient.headers,
+      }),
+    )
+    expect(revokedAtt.status).toBe(404)
+
+    const origStillReadable = await worker.fetch(
+      new Request(
+        `https://alook.ai/api/community/pages/${docPageId}/doc?sourceMessageId=${encodeURIComponent(msgPageId)}`,
+        { headers: forwarder.headers },
+      ),
+    )
+    expect(origStillReadable.status).toBe(200)
 
     await queries.communityPage.deleteOwnedPage(primaryDb, htmlPageId, owner.user.id)
     const afterDeleteRes = await worker.fetch(

@@ -19,6 +19,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -197,5 +203,36 @@ describe("Popup top/bottom highlighted corner geometry (real Chromium)", () => {
     )
     const popup = await waitForSelector<HTMLElement>(document, '[data-slot="select-content"]')
     assertConcentricPopupGeometry(popup, '[data-slot="select-item"]', "Select(dark)")
+  })
+
+  it("applies concentric scroll-area radius inside padded PopoverContent", async () => {
+    mountPopupHarness(
+      <Popover open>
+        <PopoverTrigger>Details</PopoverTrigger>
+        <PopoverContent>
+          <ScrollArea className="max-h-32">
+            <div className="space-y-1">
+              <button type="button" className="block w-full rounded-[10px] px-2 py-1.5 text-left text-sm">
+                First option
+              </button>
+              <button type="button" className="block w-full rounded-[10px] px-2 py-1.5 text-left text-sm">
+                Last option
+              </button>
+            </div>
+          </ScrollArea>
+        </PopoverContent>
+      </Popover>,
+      true,
+    )
+    const popover = await waitForSelector<HTMLElement>(document, '[data-slot="popover-content"]')
+    const scrollArea = popover.querySelector<HTMLElement>('[data-slot="scroll-area"]')
+    expect(scrollArea).not.toBeNull()
+    const popoverStyle = getComputedStyle(popover)
+    const scrollStyle = getComputedStyle(scrollArea!)
+    const popoverRadius = px(popoverStyle.borderTopLeftRadius)
+    const scrollRadius = px(scrollStyle.borderTopLeftRadius)
+    const inset = Math.min(px(popoverStyle.paddingTop), px(popoverStyle.paddingLeft))
+    expect(scrollRadius).toBeGreaterThan(0)
+    expect(scrollRadius).toBeLessThanOrEqual(popoverRadius - inset + 4.5)
   })
 })
