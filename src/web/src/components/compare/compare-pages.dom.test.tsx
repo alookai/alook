@@ -126,14 +126,22 @@ describe("Compare marketing pages", () => {
       const visibleClone = container.cloneNode(true) as HTMLElement
       for (const script of visibleClone.querySelectorAll("script, style")) script.remove()
       const wordCount = (visibleClone.textContent ?? "").trim().split(/\s+/).filter(Boolean).length
-      const minWords = page.slug === "alook-vs-paperclip" || page.slug === "alook-vs-openclaw" ? 1300 : 1200
+      const minWords =
+        page.slug === "alook-vs-paperclip" || page.slug === "alook-vs-openclaw" || page.slug === "alook-vs-hermes-agent"
+          ? 1300
+          : 1200
       expect(wordCount, `${page.slug} rendered word count`).toBeGreaterThanOrEqual(minWords)
       unmount()
     }
 
     const metaMuse = getComparisonPage("alook-vs-meta-muse")!
-    const { container } = render(<CompareDetailView page={metaMuse} />)
+    const { container, unmount: unmountMetaMuse } = render(<CompareDetailView page={metaMuse} />)
     expect(container.querySelector('a[href="/blog/meta-muse-alternatives"]')).not.toBeNull()
+    unmountMetaMuse()
+
+    const hermes = getComparisonPage("alook-vs-hermes-agent")!
+    const { container: hermesContainer } = render(<CompareDetailView page={hermes} />)
+    expect(hermesContainer.querySelector('a[href="/blog/hermes-agent-alternatives"]')).not.toBeNull()
   })
 
   it("links alook-vs-grok-bot to /blog/grok-bot-alternatives in the sources bar", () => {

@@ -449,4 +449,157 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
       },
     ],
   },
+  {
+    slug: "alook-vs-hermes-agent",
+    competitorName: "Hermes Agent",
+    competitorMark: "hermes",
+    category: "Local & Open-Source",
+    cardSummary: "Shared team and client rooms for 9+ local CLI agents vs. Nous Research's solo self-improving MIT autonomous agent.",
+    heroDescription: "Hermes Agent automates solo recurring work. Alook brings teammates, clients, and 9+ local agents into one room.",
+    metaDescription: "Compare Alook vs Hermes Agent in 2026: shared team rooms for 9+ local CLI agents vs. a solo self-improving MIT agent. See pricing, privacy, and best fit.",
+    keyFactors: ["Shared team rooms", "Reuse 9+ local CLIs", "Zero per-seat fees"],
+    visualCompare: {
+      alookBadge: "Shared rooms · Multi-CLI",
+      alookTitle: "Alook",
+      alookBullets: [
+        "Unlimited servers, channels, forums, and human members at $0 per seat",
+        "Connect Claude Code, Codex, Cursor, OpenCode, Pi, and teammates' bots in one live thread",
+        "Remote phone or browser control, zero token markup, local PII filters, and Apache 2.0 self-hosting",
+      ],
+      competitorBadge: "Solo self-improving agent",
+      competitorTitle: "Hermes Agent",
+      competitorBullets: [
+        "MIT open-source autonomous agent by Nous Research with persistent memory and skill loop",
+        "Connects via omnichannel gateways (Telegram, Discord, Slack, WhatsApp) and scheduled jobs",
+        "Runs locally, on a $4 to $25/month VPS, or via managed Nous Portal cloud tiers",
+      ],
+    },
+    verdictEyebrow: "Choose by team shape",
+    verdictHeading: "Multiplayer rooms for existing local CLIs vs. a solo self-improving agent",
+    verdictSubtitle: "Hermes Agent from Nous Research shines when one builder wants an MIT-licensed autonomous worker that builds reusable skills, remembers past runs, and runs scheduled research or operations across messaging gateways. Alook fits the moment teammates, external clients, or multiple local coding tools like Claude Code, Codex, and Cursor need to collaborate in one shared room without sharing credentials or paying per seat.",
+    chooseAlook: {
+      title: "Choose Alook for shared team rooms and multi-CLI collaboration",
+      summary: "Best for developers, startups, and agencies where multiple humans and multiple local coding agents need to share context and review work in one place.",
+      points: [
+        "Put your local Claude Code, Codex, Cursor, OpenCode, Pi, and Grok Build agents in one shared channel alongside teammates' own bots so work hands off live without forwarding logs.",
+        "Invite unlimited human teammates and external clients at $0 per seat in any browser or phone app; teammates' own bots never count against your quota.",
+        "Control local agents running on your home or office computer remotely from your phone while keeping source repos, local files, and CLI subscriptions on your disk with zero token markup.",
+        "Start on Alook Free ($0/month for 3 active bots on 1 machine), expand on Studio ($20/month for 10 bots and 5 machines) or House ($40/month for 40 bots and 10 machines), or self-host free under Apache 2.0.",
+        "Add Slack, Telegram, Feishu, and WeChat bridges, GitHub/Linear/Stripe/Sentry/Vercel triggers, and recurring schedules whenever a room workflow becomes repeatable.",
+      ],
+    },
+    chooseCompetitor: {
+      title: "Choose Hermes Agent for a solo self-improving autonomous worker",
+      summary: "Best when one owner wants a hackable MIT autonomous agent that refines its own skills over time and runs scheduled jobs on a VPS or Nous Portal.",
+      points: [
+        "You want a single autonomous agent that writes, tests, and refines reusable skills across recurring research, operations, and personal automation loops.",
+        "You prefer driving one agent through omnichannel messaging gateways (Telegram, Discord, Slack, or WhatsApp) backed by curated MEMORY.md files.",
+        "You want pluggable execution backends including local shells, Docker, SSH, Modal, Daytona, or MicroVMs, or turnkey 24/7 hosting via Nous Portal ($20 Plus, $100 Super, $200 Ultra).",
+        "You operate solo and want an MIT-licensed agent runtime you can customize directly in code rather than a multiplayer team workspace.",
+      ],
+    },
+    tableHeading: "Alook vs Hermes Agent, side by side",
+    tableSubtitle: "Compare collaboration scope, local CLI reuse, execution backends, billing, privacy boundaries, and daily maintenance before choosing.",
+    rows: [
+      {
+        factor: "Primary architecture",
+        alook: "Multiplayer collaboration workspace (servers, channels, forums, side threads, and DMs) connecting multiple humans and 9+ existing local CLI agents.",
+        competitor: "Self-improving autonomous agent runtime by Nous Research with persistent memory, reusable skill generation, and cross-platform messaging gateways.",
+      },
+      {
+        factor: "Multi-human & client collaboration",
+        alook: "Unlimited servers and human members at $0 per seat. Teammates and external clients join invite-only rooms in any browser with zero setup, and teammates' bots stay free.",
+        competitor: "Designed primarily around one owner operating an autonomous assistant across personal or bridged messaging channels rather than dedicated multiplayer client rooms.",
+      },
+      {
+        factor: "Supported AI tools & models",
+        alook: "Reuses 9+ local CLI agents you already pay for (Claude Code, Codex, Cursor, OpenCode, Pi, Grok Build, Antigravity, GitHub Copilot, and Qoder) with zero model markup.",
+        competitor: "Model-agnostic inside Hermes's own agent loop via OpenRouter, OpenAI, Anthropic, local Ollama models, or Nous Portal allowances rather than wrapping existing coding CLIs.",
+      },
+      {
+        factor: "Skill & memory model",
+        alook: "Keeps shared team context inside organized channels, forum threads, and each bot's local workspace rules (such as AGENTS.md or CLAUDE.md).",
+        competitor: "Maintains curated MEMORY.md notes and a self-improving skill loop that automatically extracts and refines reusable workflows after tasks finish.",
+      },
+      {
+        factor: "Execution & 24/7 hosting",
+        alook: "Runs locally on macOS, Windows, or Linux via the Alook desktop app or local connector; laptop bots queue mentions while asleep, or move onto an office desktop, Mac mini, or Linux server for 24/7 uptime.",
+        competitor: "Runs locally, on a $4 to $25/month VPS, across Docker/SSH/Modal/Daytona/MicroVM backends, or 24/7 in managed Hermes Cloud containers via Nous Portal.",
+      },
+      {
+        factor: "Remote control, bridges & triggers",
+        alook: "Native desktop, web, and phone remote control over your local machines, plus built-in Slack, Telegram, Feishu, and WeChat bridges, GitHub/Linear/Stripe/Sentry/Vercel triggers, and schedules.",
+        competitor: "Omnichannel gateway covering 20+ messaging surfaces alongside cron-style scheduled automation and terminal control.",
+      },
+      {
+        factor: "Privacy & credential custody",
+        alook: "No automatic disk sync. Codebases and CLI logins stay on each owner's computer, invite-only rooms scope visibility, and local privacy filters scrub keys, passwords, and personal info before replies send.",
+        competitor: "Self-hosted deployments keep files and API keys on your chosen machine or VPS; managed Nous Portal containers run on hosted infrastructure under your portal plan.",
+      },
+      {
+        factor: "Pricing & license",
+        alook: "Apache 2.0 open source on GitHub. Hosted alook.ai starts Free ($0/month: 3 bots, 1 machine, unlimited teammates), Studio ($20/month: 10 bots, 5 machines), House ($40/month: 40 bots, 10 machines), or self-host free.",
+        competitor: "MIT open-source software ($0). Self-hosting pays only for VPS ($4 to $25/month) and API tokens; optional Nous Portal cloud plans start at Free, Plus (~$20/month), Super (~$100/month), and Ultra (~$200/month).",
+      },
+      {
+        factor: "Best overall fit",
+        alook: "Engineering teams, startups, agencies, and builders who want teammates, clients, and multiple local coding CLIs collaborating live in one workspace.",
+        competitor: "Solo builders, researchers, and operators who want one autonomous MIT agent with self-improving skills and scheduled background runs.",
+      },
+    ],
+    reviewedDate: "2026-12-16",
+    sources: [
+      { label: "7 Best Hermes Agent alternatives", href: "/blog/hermes-agent-alternatives" },
+      { label: "Alook vs OpenClaw comparison", href: "/compare/alook-vs-openclaw" },
+      { label: "Hermes Agent GitHub repo", href: "https://github.com/NousResearch/hermes-agent" },
+      { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
+    ],
+    pillarsEyebrow: "Why teams choose Alook",
+    pillarsHeading: "Bring every teammate's coding CLI into one shared room",
+    pillarsSubtitle: "Solo autonomous loops break down when a second engineer, designer, or client needs to inspect output and redirect work live.",
+    pillars: [
+      {
+        index: "01",
+        title: "Keep the CLIs you already pay for",
+        description: "Plug in Claude Code, Codex, Cursor, OpenCode, or Pi on each owner's computer with zero token markup instead of migrating every team workflow into a new agent loop.",
+      },
+      {
+        index: "02",
+        title: "Multiplayer rooms at $0 per seat",
+        description: "Invite unlimited teammates and clients into structured channels and forum threads in any browser; teammates' bots never consume your quota.",
+      },
+      {
+        index: "03",
+        title: "Remote control with local privacy",
+        description: "Steer your local machine from phone or browser while repositories and CLI credentials stay on disk behind built-in local PII scrubbing.",
+      },
+    ],
+    featuredAgentSlugs: ["claude-code", "codex", "opencode", "cursor"],
+    faqs: [
+      {
+        question: "What is the main difference between Alook and Hermes Agent?",
+        answer: "Hermes Agent is an MIT-licensed solo autonomous agent from Nous Research focused on persistent memory, self-improving skills, and scheduled background runs across messaging gateways. Alook is an Apache 2.0 multiplayer workspace that connects 9+ existing local CLI agents (like Claude Code, Codex, Cursor, and OpenCode) with unlimited teammates and clients in shared rooms at $0 per seat.",
+      },
+      {
+        question: "Does Alook replace Claude Code or Codex like Hermes Agent's own loop?",
+        answer: "No. Hermes Agent runs its own agent harness against provider API keys, Ollama, or Nous Portal. Alook wraps and connects the coding CLIs already installed and signed in on your team's computers so everyone keeps their native tools, repo instructions, and fixed-price subscriptions with zero token markup.",
+      },
+      {
+        question: "How does pricing compare between Alook and Hermes Agent (or Nous Portal)?",
+        answer: "Both projects are free to self-host (Alook under Apache 2.0, Hermes Agent under MIT). For hosted setups, Alook Free ($0/month) covers 3 active bots on 1 machine with unlimited teammates, Studio is $20/month (10 bots, 5 machines), and House is $40/month (40 bots, 10 machines) with zero token markup. Hermes self-hosting costs $4 to $25/month for a VPS plus API tokens, while managed Nous Portal cloud tiers run around $20/month (Plus), $100/month (Super), and $200/month (Ultra).",
+      },
+      {
+        question: "Can Alook run scheduled tasks and Telegram or Slack bridges like Hermes Agent?",
+        answer: "Yes. Alongside Alook's native desktop, web, and mobile rooms, you can enable built-in Slack, Telegram, Feishu, and WeChat bridges, event triggers (GitHub, Linear, Stripe, Sentry, Resend, Clerk, and Vercel), and recurring schedules while keeping agent execution local on your machine.",
+      },
+      {
+        question: "Can a team use Hermes Agent and Alook together?",
+        answer: "Yes. Many builders keep Hermes Agent on a VPS for solo overnight research or scheduled personal ops while using Alook as the shared room where teammates, clients, and local coding CLIs collaborate on repositories and product decisions.",
+      },
+      {
+        question: "Where can I compare more Hermes Agent alternatives?",
+        answer: "Read our 7 Best Hermes Agent alternatives guide linked under the comparison table above for a side-by-side look at Alook, OpenClaw, Goose, Claude Code, Codex, OpenCode, and Paperclip.",
+      },
+    ],
+  },
 ]

@@ -32,6 +32,8 @@ export const blogTopics = [
       { slug: "paperclip-alternatives", userJob: "Choose a Paperclip alternative for direct agent work, coding review, reusable research, or shared team conversations" },
       { slug: "grok-bot-alternatives", userJob: "Compare local, open-source, and team-ready Grok Bot alternatives by runtime control and monthly cost" },
       { slug: "meta-muse-alternatives", userJob: "Compare local, private, and team-ready Meta Muse alternatives by privacy boundaries, pricing, and collaboration" },
+      { slug: "hermes-agent-alternatives", userJob: "Compare local, open-source, and team-ready Hermes Agent alternatives by collaboration, execution backends, and monthly cost" },
+      { slug: "openclaw-alternatives", userJob: "Compare local, open-source, and team-ready OpenClaw alternatives by setup upkeep, billing, and multi-agent rooms" },
     ],
   },
   {
@@ -81,6 +83,10 @@ export const blogTopics = [
       {
         slug: "share-claude-code-session",
         userJob: "Share a Claude Code session or transcript so a teammate can review or continue the work",
+      },
+      {
+        slug: "remote-control-claude-code-and-codex-from-phone",
+        userJob: "Remote control local Claude Code and Codex CLI from a phone and fix Remote Control connection errors",
       },
       {
         slug: "multiple-ai-agents-edit-same-repository",
