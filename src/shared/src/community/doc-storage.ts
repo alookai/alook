@@ -398,6 +398,16 @@ function isForwardedMessageEmbeds(raw: string | null | undefined): boolean {
   return Boolean(extractForwardedMessageFromEmbeds(parseRawEmbedsArray(raw)).card)
 }
 
+function isOwnerHouseholdAuthor(
+  pageOwnerUserId: string,
+  authorId: string | null | undefined,
+  authorIsBot: boolean | null | undefined,
+  authorOwnerUserId: string | null | undefined,
+): boolean {
+  return authorId === pageOwnerUserId
+    || (Boolean(authorIsBot) && authorOwnerUserId === pageOwnerUserId)
+}
+
 export async function resolveDocAccess(
   db: Database,
   pageId: string,
@@ -416,7 +426,14 @@ export async function resolveDocAccess(
           linkedChannel: {
             channelId: linked.channelId,
             channelType: linked.channelType,
-            isForwarded: isForwardedMessageEmbeds(linked.sourceMessageEmbeds),
+            canDelegateEdit:
+              !isForwardedMessageEmbeds(linked.sourceMessageEmbeds)
+              && isOwnerHouseholdAuthor(
+                linked.ownerUserId,
+                linked.sourceAuthorId,
+                linked.sourceAuthorIsBot,
+                linked.sourceAuthorOwnerUserId,
+              ),
           },
         }
       }
@@ -447,7 +464,7 @@ export async function resolveDocAccess(
   }
 
   if (linkedChannel) {
-    if (linkedChannel.isForwarded) {
+    if (!linkedChannel.canDelegateEdit) {
       return { page, canEdit: false, canManageShare: false }
     }
     const commAccess = await requireMessageSurfaceCommunicationAccess(db, linkedChannel.channelId, viewerId)
@@ -458,7 +475,16 @@ export async function resolveDocAccess(
   const uniqueChannelIds = [
     ...new Set(
       channels
-        .filter((entry) => !isForwardedMessageEmbeds(entry.messageEmbeds))
+        .filter(
+          (entry) =>
+            !isForwardedMessageEmbeds(entry.messageEmbeds)
+            && isOwnerHouseholdAuthor(
+              page.ownerUserId,
+              entry.authorId,
+              entry.authorIsBot,
+              entry.authorOwnerUserId,
+            ),
+        )
         .map((entry) => entry.channelId),
     ),
   ]

@@ -1627,8 +1627,8 @@ describe("alook-api workerd runtime", () => {
       size: 128,
     })
 
-    const docPageId = `pg_doc_${crypto.randomUUID().slice(0, 8)}`
-    const htmlPageId = `pg_html_${crypto.randomUUID().slice(0, 8)}`
+    const docPageId = `page_doc_${crypto.randomUUID().slice(0, 8)}`
+    const htmlPageId = `page_html_${crypto.randomUUID().slice(0, 8)}`
     await queries.communityPage.createPage(primaryDb, {
       id: docPageId,
       artifactId: `art_${docPageId}`,
@@ -1785,6 +1785,95 @@ describe("alook-api workerd runtime", () => {
     )
     expect(directMemberDocRes.status).toBe(200)
     await expect(directMemberDocRes.json()).resolves.toMatchObject({ canEdit: true, canManageShare: false })
+
+    const extMachineId = `cm_ext_${crypto.randomUUID().slice(0, 10)}`
+    await runtimeEnv.DB.prepare(
+      "INSERT INTO community_machine (id, user_id, display_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+    ).bind(extMachineId, recipient.user.id, "ext-mac", nowIso, nowIso).run()
+    const extBot = await queries.communityBot.createBot(primaryDb, {
+      ownerId: recipient.user.id,
+      machineId: extMachineId,
+      name: "ExtLaunderBot",
+      runtime: "claude-code",
+    })
+    const { runnerKey: extBotKey } = await queries.communityMachine.mintAgentRunnerKey(primaryDb, {
+      userId: recipient.user.id,
+      machineId: extMachineId,
+      agentId: extBot.botId,
+    })
+    const extBotHeaders = { Authorization: `Bearer ${extBotKey}` }
+    await queries.communityMember.addMember(primaryDb, {
+      serverId: srv.id,
+      userId: extBot.botId,
+      role: "member",
+    })
+    const srvRow = await queries.communityServer.getServer(primaryDb, srv.id)
+    const targetBRef = `/${srvRow!.name}#${srvRow!.discriminator}/target-b`
+    const extBotInbox = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/resolve/messages?ref=${encodeURIComponent(targetBRef)}`, {
+        headers: extBotHeaders,
+      }),
+    )
+    expect(extBotInbox.status).toBe(200)
+    const extBotRepubRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/channels/resolve/messages", {
+        method: "POST",
+        headers: { ...extBotHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channel: targetBRef,
+          content: { text: "Republished as non-forwarded" },
+          page: { id: docPageId },
+          nonce: `repub-${crypto.randomUUID().slice(0, 8)}`,
+          seenUpToSeq: 1,
+        }),
+      }),
+    )
+    expect(extBotRepubRes.status).toBe(200)
+    const extRepubRow = await runtimeEnv.DB.prepare(
+      "SELECT id FROM community_message WHERE channel_id = ? AND author_id = ? AND deleted_at IS NULL ORDER BY seq DESC LIMIT 1",
+    ).bind(targetB.id, extBot.botId).first<{ id: string }>()
+    expect(extRepubRow?.id).toBeTruthy()
+    const extRepubMsgId = extRepubRow!.id
+
+    for (const actorHeaders of [recipient.headers, extBotHeaders]) {
+      const repubGet = await worker.fetch(
+        new Request(
+          `https://alook.ai/api/community/pages/${docPageId}/doc?sourceMessageId=${encodeURIComponent(extRepubMsgId)}`,
+          { headers: actorHeaders },
+        ),
+      )
+      expect(repubGet.status).toBe(200)
+      await expect(repubGet.json()).resolves.toMatchObject({ canEdit: false, canManageShare: false })
+
+      const repubPutScoped = await worker.fetch(
+        new Request(
+          `https://alook.ai/api/community/pages/${docPageId}/doc?sourceMessageId=${encodeURIComponent(extRepubMsgId)}`,
+          {
+            method: "PUT",
+            headers: { ...actorHeaders, "Content-Type": "application/json" },
+            body: JSON.stringify({ markdown: "# Laundered write", ifMatch: "any-etag" }),
+          },
+        ),
+      )
+      expect(repubPutScoped.status).toBe(403)
+
+      const repubPutUnscoped = await worker.fetch(
+        new Request(`https://alook.ai/api/community/pages/${docPageId}/doc`, {
+          method: "PUT",
+          headers: { ...actorHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({ markdown: "# Laundered unscoped", ifMatch: "any-etag" }),
+        }),
+      )
+      expect(repubPutUnscoped.status).toBe(403)
+    }
+
+    const delRepub = await worker.fetch(
+      new Request(`https://alook.ai/api/community/messages/${extRepubMsgId}`, {
+        method: "DELETE",
+        headers: owner.headers,
+      }),
+    )
+    expect(delRepub.status).toBe(204)
 
     const coverRes = await worker.fetch(
       new Request(
