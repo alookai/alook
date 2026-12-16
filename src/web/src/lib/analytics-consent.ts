@@ -1,9 +1,12 @@
+import { isTauri } from "@alook/shared/mode"
 import { ANALYTICS_ORIGIN, GOOGLE_ADS_TAG_ID } from "./product-analytics-contract"
 
 export const ANALYTICS_CONSENT_COOKIE = "alook_analytics_consent"
 const ANALYTICS_CONSENT_VERSION = "v1"
 export const ANALYTICS_CONSENT_CHANGE_EVENT = "alook:analytics-consent-change"
 export const GOOGLE_ADS_SIGNUP_FRAME_ID = "alook-ads-signup"
+const LANDING_ATTRIBUTION_KEY = "alook:landing-attribution"
+const LANDING_ATTRIBUTION_TTL_MS = 30 * 60 * 1000
 
 export type AnalyticsConsentDecision = "granted" | "denied"
 
@@ -27,8 +30,53 @@ export function publicAnalyticsReferrer(referrer: string, origin: string): strin
   } catch { return "" }
 }
 
+export function clearLandingAttribution(): void {
+  if (typeof window === "undefined") return
+  try {
+    window.sessionStorage?.removeItem(LANDING_ATTRIBUTION_KEY)
+  } catch {}
+}
+
+function hasValidLandingAttribution(storage: Storage): boolean {
+  const raw = storage.getItem(LANDING_ATTRIBUTION_KEY)
+  if (!raw) return false
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed === "object" && parsed !== null) {
+      const { pageLocation, pageReferrer, expiresAt } = parsed as {
+        pageLocation?: unknown
+        pageReferrer?: unknown
+        expiresAt?: unknown
+      }
+      if (typeof pageLocation === "string" && typeof pageReferrer === "string"
+        && typeof expiresAt === "number" && Number.isFinite(expiresAt) && expiresAt > Date.now()) {
+        return true
+      }
+    }
+  } catch {}
+  storage.removeItem(LANDING_ATTRIBUTION_KEY)
+  return false
+}
+
+function recordLandingAttribution(pageLocation: string, pageReferrer: string): void {
+  if (typeof window === "undefined" || isTauri() || readAnalyticsConsent() === "denied") {
+    clearLandingAttribution()
+    return
+  }
+  try {
+    const storage = window.sessionStorage
+    if (!storage || hasValidLandingAttribution(storage)) return
+    storage.setItem(LANDING_ATTRIBUTION_KEY, JSON.stringify({
+      pageLocation,
+      pageReferrer,
+      expiresAt: Date.now() + LANDING_ATTRIBUTION_TTL_MS,
+    }))
+  } catch {}
+}
+
 export function updateGooglePageFields(href: string): void {
   if (typeof window === "undefined" || typeof document === "undefined") return
+  if (isTauri() || readAnalyticsConsent() === "denied") clearLandingAttribution()
   try {
     const location = new URL(href, window.location.origin)
     if (location.origin !== window.location.origin) return
@@ -47,6 +95,7 @@ export function updateGooglePageFields(href: string): void {
         const value = location.searchParams.get(key)
         if (value && /^[\p{L}\p{N} _~.+-]{1,128}$/u.test(value)) pageLocation.searchParams.set(key, value)
       }
+      recordLandingAttribution(pageLocation.href, safeReferrer)
     }
     googleCommand("set", {
       page_location: pageLocation.href,
@@ -75,6 +124,7 @@ export function startGoogleAds(): void {
 
 export function bootstrapGoogleAnalytics(): void {
   if (typeof window === "undefined") return
+  if (isTauri() || readAnalyticsConsent() === "denied") clearLandingAttribution()
   Object.defineProperty(window, "ga-disable-G-STBCL8F4ZY", {
     configurable: true,
     get: () => window.location.origin !== ANALYTICS_ORIGIN || !isPublicAnalyticsPath(window.location.pathname),
@@ -97,7 +147,7 @@ export function parseAnalyticsConsentCookie(value: string | null | undefined): A
 }
 
 export function readAnalyticsConsent(cookieHeader?: string): AnalyticsConsentDecision | null {
-  const source = cookieHeader ?? (typeof document === "undefined" ? "" : document.cookie)
+  const source = cookieHeader ?? (typeof document === "undefined" ? "" : document.cookie ?? "")
   let value: string | null = null
   for (const part of source.split(";")) {
     const separator = part.indexOf("=")
