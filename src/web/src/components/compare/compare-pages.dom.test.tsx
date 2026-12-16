@@ -76,6 +76,7 @@ describe("Compare marketing pages", () => {
       const { container, unmount } = render(<CompareDetailView page={page} />)
       const text = container.textContent ?? ""
       expect(text).not.toContain("`")
+      expect(text).not.toMatch(/\bTier\s+[0-2]\b/i)
       expect(container.querySelector('h1 [data-slot="hand-accent"]')?.textContent).toBe("Alook")
       expect(page.heroDescription.trim().split(/\s+/).filter(Boolean).length).toBeLessThanOrEqual(20)
       if (plainEnglishSlugs.has(page.slug)) {

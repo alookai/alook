@@ -7,7 +7,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
     competitorMark: "buzz",
     category: "Local & Open-Source",
     cardSummary: "Open-source shared rooms for your local CLI agents vs. Buzz by Block's rooms with built-in Git and YAML workflows.",
-    heroDescription: "Buzz hosts vendor cloud bots. Alook is open source and runs your own local agents with teammates.",
+    heroDescription: "Buzz bundles Git and YAML workflows inside chat. Alook connects 9+ local CLI agents around your existing repos.",
     metaDescription: "Compare Alook vs Buzz by Block in 2026: open-source shared rooms for local CLI agents vs. built-in Git and YAML workflows. See setup, pricing, and fit.",
     keyFactors: ["Runs on your computer", "Works with 9+ AI tools", "Teammates join free"],
     visualCompare: {
@@ -175,7 +175,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
         "Invite unlimited teammates and external clients into invite-only servers, channels, and forum threads at $0 per seat — teammates' own bots never count against your quota.",
         "Mix Claude Code, Codex, Cursor, OpenCode, Pi, and Grok Build across teammates' computers in the same thread, steering any bot mid-task from desktop or phone.",
         "Reuse your existing local coding subscriptions with zero token markup (Free $0/month for 3 bots on 1 machine; Studio $20/month for 10 bots and 5 machines; House $40/month for 40 bots and 10 machines; Apache 2.0 self-hostable).",
-        "Add Tier 1 automation only when needed via built-in Slack, Telegram, Feishu, and WeChat bridges, GitHub/Linear/Stripe/Sentry/Vercel triggers, and recurring schedules.",
+        "Add lightweight automation only when needed via built-in Slack, Telegram, Feishu, and WeChat bridges, GitHub/Linear/Stripe/Sentry/Vercel triggers, and recurring schedules.",
       ],
     },
     chooseCompetitor: {
