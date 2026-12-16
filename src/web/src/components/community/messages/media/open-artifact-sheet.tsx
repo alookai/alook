@@ -81,11 +81,11 @@ function DocTocPopover({ headings }: { headings: DocHeading[] }) {
       >
         <ListFilter className="size-4" aria-hidden="true" />
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-60 p-2.5">
-        <p className="mb-2 px-1.5 font-brand text-lg font-bold leading-tight text-primary">
+      <PopoverContent align="end" className="w-60 p-0">
+        <p className="px-4 pt-2.5 pb-2 font-brand text-lg font-bold leading-tight text-primary">
           On this page
         </p>
-        <ScrollArea className="max-h-72">
+        <ScrollArea className="max-h-72 rounded-t-none" contentClassName="px-2.5 pb-2.5">
           <ul className="flex flex-col gap-0.5">
             {headings.map((heading) => (
               <li key={heading.id}>
@@ -96,7 +96,7 @@ function DocTocPopover({ headings }: { headings: DocHeading[] }) {
                     document.getElementById(heading.id)?.scrollIntoView({ behavior: "smooth", block: "start" })
                   }}
                   className={cn(
-                    "w-full truncate rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                    "w-full truncate rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     heading.level === 3 && "pl-4",
                   )}
                 >

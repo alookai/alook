@@ -962,7 +962,7 @@ function UsageDetailDialogShell({
         {beforeScroll}
 
         <ScrollArea
-          className="flex min-h-0 flex-1 flex-col"
+          className="flex min-h-0 flex-1 flex-col rounded-none"
           viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
           contentClassName="flex min-w-0 flex-col gap-4"
         >

@@ -3,6 +3,7 @@ import { resolve } from "node:path"
 import type { Reporter, TestCase } from "vitest/node"
 import type {
   KeyboardFocusGeometryViolation,
+  RoundedChildCornerClippingViolation,
   UniversalStoryAuditReport,
 } from "./universal-story-audit"
 
@@ -110,6 +111,7 @@ export class StorybookAuditReporter implements Reporter {
       horizontalOverflows: 0,
       brokenImages: 0,
       lucideIconBorderRadiusViolations: 0,
+      roundedChildCornerClipViolations: 0,
       keyboardFocusViolations: 0,
       keyboardFocusSquareInRounded: 0,
       keyboardFocusClippedByOverflow: 0,
@@ -144,6 +146,7 @@ export class StorybookAuditReporter implements Reporter {
     const overflowStories: Array<{ storyId: string; stage: string; overflowPx: number }> = []
     const occlusionStories: Array<{ storyId: string; count: number; sample: string }> = []
     const keyboardFocusFindings: Array<{ storyId: string; title: string; name: string; violation: KeyboardFocusGeometryViolation }> = []
+    const roundedCornerClipFindings: Array<{ storyId: string; title: string; name: string; violation: RoundedChildCornerClippingViolation }> = []
 
     for (const entry of this.entries) {
       if (entry.audit) {
@@ -153,6 +156,10 @@ export class StorybookAuditReporter implements Reporter {
         geometryCounts.horizontalOverflows += g.horizontalOverflows.length
         geometryCounts.brokenImages += g.brokenImages.length
         geometryCounts.lucideIconBorderRadiusViolations += g.lucideIconBorderRadiusViolations.length
+        geometryCounts.roundedChildCornerClipViolations += g.roundedChildCornerClipViolations.length
+        for (const v of g.roundedChildCornerClipViolations) {
+          roundedCornerClipFindings.push({ storyId: entry.storyId, title: entry.title, name: entry.name, violation: v })
+        }
         geometryCounts.keyboardFocusViolations += g.keyboardFocusViolations.length
         geometryCounts.keyboardFocusSampled += g.keyboardFocusSampled
         geometryCounts.keyboardFocusVisibleMatched += g.keyboardFocusVisibleMatched
@@ -191,12 +198,16 @@ export class StorybookAuditReporter implements Reporter {
             t.darkVirtualRowOverlaps.length > 0
             || t.darkActionBarViolations.length > 0
             || t.darkLucideIconBorderRadiusViolations.length > 0
+            || t.darkRoundedChildCornerClipViolations.length > 0
             || t.darkKeyboardFocusViolations.length > 0
           ) {
             themeParityCounts.darkLayoutFailures += 1
           }
           if ((t.parityViolations?.length ?? 0) > 0) {
             themeParityCounts.parityFailures += t.parityViolations.length
+          }
+          for (const v of t.darkRoundedChildCornerClipViolations) {
+            roundedCornerClipFindings.push({ storyId: entry.storyId, title: entry.title, name: entry.name, violation: v })
           }
           for (const v of t.darkKeyboardFocusViolations) {
             keyboardFocusFindings.push({ storyId: entry.storyId, title: entry.title, name: entry.name, violation: v })
@@ -291,6 +302,7 @@ export class StorybookAuditReporter implements Reporter {
       },
       overflowStories,
       occlusionStories: occlusionStories.slice(0, 25),
+      roundedCornerClipFindings,
       keyboardFocusFindings,
       stories: this.entries,
     }
@@ -302,7 +314,7 @@ export class StorybookAuditReporter implements Reporter {
       "# Storybook Chromium 5-Dimension Audit Baseline",
       "",
       `- **Stories**: ${passed}/${total} passed (${failed} failed, ${skipped} skipped)`,
-      `- **Geometry**: ${geometryCounts.virtualRowOverlaps} virtual row overlaps, ${geometryCounts.actionBarViolations} action-bar bounds violations, ${geometryCounts.brokenImages} broken images, ${geometryCounts.lucideIconBorderRadiusViolations} lucide icon border-radius violations, ${geometryCounts.keyboardFocusViolations} keyboard focus violations (square-in-rounded=${geometryCounts.keyboardFocusSquareInRounded}, clipped=${geometryCounts.keyboardFocusClippedByOverflow}, outline-auto=${geometryCounts.keyboardFocusRawOutlineAuto}; ${geometryCounts.keyboardFocusVisibleMatched}/${geometryCounts.keyboardFocusSampled} :focus-visible matched), ${geometryCounts.horizontalOverflows} root horizontal overflows, ${geometryCounts.hitTestOcclusions}/${geometryCounts.hitTestSampled} hit-test occlusions`,
+      `- **Geometry**: ${geometryCounts.virtualRowOverlaps} virtual row overlaps, ${geometryCounts.actionBarViolations} action-bar bounds violations, ${geometryCounts.brokenImages} broken images, ${geometryCounts.lucideIconBorderRadiusViolations} lucide icon border-radius violations, ${geometryCounts.roundedChildCornerClipViolations} rounded-child corner-clipping violations, ${geometryCounts.keyboardFocusViolations} keyboard focus violations (square-in-rounded=${geometryCounts.keyboardFocusSquareInRounded}, clipped=${geometryCounts.keyboardFocusClippedByOverflow}, outline-auto=${geometryCounts.keyboardFocusRawOutlineAuto}; ${geometryCounts.keyboardFocusVisibleMatched}/${geometryCounts.keyboardFocusSampled} :focus-visible matched), ${geometryCounts.horizontalOverflows} root horizontal overflows, ${geometryCounts.hitTestOcclusions}/${geometryCounts.hitTestSampled} hit-test occlusions`,
       `- **Runtime Hygiene**: ${runtimeCounts.pageErrors} pageerrors, ${runtimeCounts.unhandledRejections} unhandled rejections, ${runtimeCounts.consoleErrors} console.error, ${runtimeCounts.failedAssetResponses} failed static/asset responses`,
       `- **Theme Parity**: ${themeParityCounts.checked} stories checked (${themeParityCounts.tokenFailures} missing token failures, ${themeParityCounts.darkLayoutFailures} dark layout failures, ${themeParityCounts.parityFailures} Light-vs-Dark parity violations)`,
       `- **Accessibility (axe-core)**: ${a11yCounts.storiesAudited} stories audited, ${a11yCounts.storiesWithViolations} with violations (${a11yCounts.critical} critical, ${a11yCounts.serious} serious, ${a11yCounts.moderate} moderate, ${a11yCounts.minor} minor)`,
@@ -357,6 +369,21 @@ export class StorybookAuditReporter implements Reporter {
         "| Story | Count | Sample |",
         "|---|---:|---|",
         ...occlusionStories.slice(0, 25).map((o) => `| \`${o.storyId}\` | ${o.count} | ${o.sample} |`),
+        "",
+      )
+    }
+
+    if (roundedCornerClipFindings.length > 0) {
+      mdLines.push(
+        "## Rounded-Child Corner-Clipping Violations",
+        "| Story | Stage | Target | Max Clip (px) | Ancestor | Detail |",
+        "|---|---|---|---:|---|---|",
+        ...roundedCornerClipFindings.map(({ storyId, violation: v }) => {
+          const escapeCell = (value: string) => value.replace(/\\/g, "\\\\").replace(/\|/g, "\\|")
+          const target = `${v.targetTag}${v.targetTestId ? `[data-testid="${v.targetTestId}"]` : v.targetSlot ? `[data-slot="${v.targetSlot}"]` : v.targetRole ? `[role="${v.targetRole}"]` : ""}${v.targetLabel ? ` "${v.targetLabel}"` : ""}`
+          const anc = `${v.ancestorTag}${v.ancestorTestId ? `[data-testid="${v.ancestorTestId}"]` : v.ancestorSlot ? `[data-slot="${v.ancestorSlot}"]` : ""} (r=${v.ancestorBorderRadius}, ov=${v.ancestorOverflow})`
+          return `| \`${storyId}\` | \`${v.stage}\` | ${escapeCell(target)} | ${v.maxClipDepthPx} | ${escapeCell(anc)} | ${escapeCell(v.detail)} |`
+        }),
         "",
       )
     }

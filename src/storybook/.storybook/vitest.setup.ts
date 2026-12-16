@@ -8,6 +8,7 @@ import {
   runUniversalStoryAudit,
   type KeyboardFocusGeometryViolation,
   type PerformanceMetricsCollector,
+  type RoundedChildCornerClippingViolation,
   type RuntimeHygieneCollector,
   type UniversalStoryAuditReport,
 } from "../audit/universal-story-audit"
@@ -17,30 +18,66 @@ type StoryAuditParameters = {
   skipHorizontalOverflowCheck?: boolean
   skipBrokenImageCheck?: boolean
   skipLucideIconBorderRadiusCheck?: boolean
+  skipRoundedChildCornerClipCheck?: boolean
   skipKeyboardFocusGeometryCheck?: boolean
   skipThemeParity?: boolean
   allowConsoleErrorPatterns?: Array<string | RegExp>
   allowFailedAssetPatterns?: Array<string | RegExp>
 }
 
-async function primeChromiumKeyboardFocusVisible(): Promise<void> {
+async function primeChromiumKeyboardFocusVisible(container?: HTMLElement): Promise<void> {
+  const inPopup = Boolean(container && container.isConnected)
+  const host = inPopup ? container! : document.body
+  const beforePrime = document.activeElement instanceof HTMLElement ? document.activeElement : null
   const sentinelA = document.createElement("button")
   const sentinelB = document.createElement("button")
+  const stopTabCapture = (event: KeyboardEvent) => {
+    if (event.key === "Tab" && (event.target === sentinelA || event.target === sentinelB)) {
+      event.stopImmediatePropagation()
+    }
+  }
   for (const node of [sentinelA, sentinelB]) {
     node.type = "button"
     node.setAttribute("data-storybook-focus-primer", "true")
     node.setAttribute("aria-hidden", "true")
     node.style.cssText =
       "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;margin:0;padding:0;border:0;"
-    document.body.appendChild(node)
+    host.appendChild(node)
+  }
+  if (inPopup) {
+    window.addEventListener("keydown", stopTabCapture, true)
+    window.addEventListener("keyup", stopTabCapture, true)
   }
   try {
     sentinelA.focus({ preventScroll: true })
     await userEvent.tab()
   } finally {
+    if (inPopup) {
+      window.removeEventListener("keydown", stopTabCapture, true)
+      window.removeEventListener("keyup", stopTabCapture, true)
+      if (beforePrime && beforePrime.isConnected && host.contains(beforePrime)) {
+        beforePrime.focus({ preventScroll: true })
+      }
+      // Flush microtasks so Base UI FloatingFocusManager's focusout handler still sees
+      // sentinelA/sentinelB connected inside `host` before we detach them.
+      await Promise.resolve()
+      await Promise.resolve()
+    }
     sentinelA.remove()
     sentinelB.remove()
   }
+}
+
+function formatRoundedCornerClipSample(sample: RoundedChildCornerClippingViolation): string {
+  const targetId = sample.targetTestId
+    ? `[data-testid="${sample.targetTestId}"]`
+    : sample.targetSlot
+      ? `[data-slot="${sample.targetSlot}"]`
+      : sample.targetRole
+        ? `[role="${sample.targetRole}"]`
+        : ""
+  const label = sample.targetLabel ? `("${sample.targetLabel}")` : ""
+  return `[${sample.stage}] ${sample.targetTag}${targetId}${label} maxClip=${sample.maxClipDepthPx}px (${sample.detail})`
 }
 
 function formatKeyboardFocusViolationSample(sample: KeyboardFocusGeometryViolation): string {
@@ -146,6 +183,7 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
       skipHorizontalOverflowCheck: auditParams.skipHorizontalOverflowCheck ?? false,
       skipBrokenImageCheck: auditParams.skipBrokenImageCheck ?? false,
       skipLucideIconBorderRadiusCheck: auditParams.skipLucideIconBorderRadiusCheck ?? false,
+      skipRoundedChildCornerClipCheck: auditParams.skipRoundedChildCornerClipCheck ?? false,
       skipKeyboardFocusGeometryCheck: auditParams.skipKeyboardFocusGeometryCheck ?? false,
       skipThemeParity: auditParams.skipThemeParity ?? false,
       mountDurationMs,
@@ -209,6 +247,12 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
         `lucide icon border-radius (${report.geometry.lucideIconBorderRadiusViolations.length}): [${sample.stage}] svg.${sample.iconClass}${sample.testId ? `[data-testid="${sample.testId}"]` : ""} has border-radius=${sample.borderRadius}`,
       )
     }
+    if (report.geometry.roundedChildCornerClipViolations.length > 0) {
+      const sample = report.geometry.roundedChildCornerClipViolations[0]!
+      hardFailures.push(
+        `rounded child corner clipping (${report.geometry.roundedChildCornerClipViolations.length}): ${formatRoundedCornerClipSample(sample)}`,
+      )
+    }
     if (report.geometry.keyboardFocusViolations.length > 0) {
       const sample = report.geometry.keyboardFocusViolations[0]!
       hardFailures.push(
@@ -243,6 +287,12 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
         const sample = report.themeParity.darkLucideIconBorderRadiusViolations[0]!
         hardFailures.push(
           `dark theme lucide icon border-radius (${report.themeParity.darkLucideIconBorderRadiusViolations.length}): svg.${sample.iconClass}${sample.testId ? `[data-testid="${sample.testId}"]` : ""} has border-radius=${sample.borderRadius}`,
+        )
+      }
+      if (report.themeParity.darkRoundedChildCornerClipViolations.length > 0) {
+        const sample = report.themeParity.darkRoundedChildCornerClipViolations[0]!
+        hardFailures.push(
+          `dark theme rounded child corner clipping (${report.themeParity.darkRoundedChildCornerClipViolations.length}): ${formatRoundedCornerClipSample(sample)}`,
         )
       }
       if (report.themeParity.darkKeyboardFocusViolations.length > 0) {

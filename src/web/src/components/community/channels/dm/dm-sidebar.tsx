@@ -92,7 +92,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
         active={active}
         onActivate={handleActivate}
         className={cn(
-          "flex w-full items-center rounded-md px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          "flex w-full items-center rounded-md px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
           active
             ? "bg-sidebar-accent text-foreground"
             : "text-muted-foreground hover:bg-sidebar-accent/60 group-hover/dm-row:bg-sidebar-accent/60 hover:text-foreground group-hover/dm-row:text-foreground",
@@ -412,7 +412,7 @@ export const DmSidebar = memo(function DmSidebar({
           </div>
         )}
       </div>
-      <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
+      <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col rounded-t-none">
         <ScrollAreaViewport ref={viewportRef} data-slot="dm-sidebar-list" className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pb-4">
           <ScrollAreaContent ref={listContentRef} className="flex min-h-full flex-col">
             {loadError ? (

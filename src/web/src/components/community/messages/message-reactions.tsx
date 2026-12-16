@@ -437,7 +437,7 @@ export function ReactionDetailsDialog({
 
       <ScrollArea
         viewportRef={listViewportRef}
-        className="flex min-h-20 max-h-80 flex-auto flex-col"
+        className="flex min-h-20 max-h-80 flex-auto flex-col rounded-none"
         viewportClassName="min-h-0 flex-1"
         contentClassName="min-h-full"
         viewportProps={{

@@ -332,6 +332,7 @@ function TruncatedAuditLog({
       <DialogContent>
         <DialogTitle className="pr-11">Activity details</DialogTitle>
         <ScrollArea
+          className="rounded-none"
           viewportProps={{ "data-testid": tid.botActivityDetail }}
           viewportClassName="max-h-[calc(var(--app-overlay-safe-height)-8rem)] select-text whitespace-pre-wrap wrap-break-word font-mono text-xs leading-relaxed"
         >

@@ -1,3 +1,30 @@
+import {
+  checkRoundedChildCornerClipping,
+  describeElementLabel,
+  findRoundedCornerArcClipping,
+  formatCornerRadii,
+  getClippingChainAncestors,
+  hasVisibleOpenPopupOverlay,
+  isClosingOrHiddenOverlay,
+  isElementVisible,
+  MODAL_OVERLAY_SELECTORS,
+  NON_MODAL_POPUP_SELECTORS,
+  parseBoxShadowLayers,
+  parseCssColorAlpha,
+  readCornerRadii,
+  settleOpenPopupAnimations,
+  shouldIncludeDocumentPortals,
+  type FocusAuditQueryRoot,
+  type RoundedChildCornerClippingViolation,
+} from "./rounded-corner-clip-audit"
+
+export {
+  checkRoundedChildCornerClipping,
+  hasVisibleOpenPopupOverlay,
+  settleOpenPopupAnimations,
+  type RoundedChildCornerClippingViolation,
+}
+
 export type KeyboardFocusGeometryViolationKind =
   | "square-focus-ring-in-rounded-parent"
   | "focus-ring-clipped-by-overflow"
@@ -20,12 +47,7 @@ export type KeyboardFocusGeometryViolation = {
   detail: string
 }
 
-export type KeyboardFocusPrimer = () => Promise<void>
-
-type FocusAuditQueryRoot = {
-  querySelector<E extends Element = Element>(selectors: string): E | null
-  querySelectorAll<E extends Element = Element>(selectors: string): NodeListOf<E>
-}
+export type KeyboardFocusPrimer = (container?: HTMLElement) => Promise<void>
 
 const KEYBOARD_FOCUSABLE_SELECTOR = [
   "button:not(:disabled)",
@@ -46,211 +68,11 @@ const ROUNDED_CARD_SLOTS = new Set([
   "sheet-content",
   "drawer-content",
   "dropdown-menu-content",
+  "dropdown-menu-sub-content",
   "context-menu-content",
+  "context-menu-sub-content",
   "select-content",
 ])
-
-type ParsedBoxShadowLayer = {
-  inset: boolean
-  offsetX: number
-  offsetY: number
-  blur: number
-  spread: number
-  color: string
-  alpha: number
-  signature: string
-}
-
-type CornerRadii = {
-  tl: number
-  tr: number
-  br: number
-  bl: number
-}
-
-function isElementVisible(el: Element): boolean {
-  if (!el.isConnected) return false
-  const style = window.getComputedStyle(el)
-  if (style.display === "none" || style.visibility === "hidden" || Number.parseFloat(style.opacity) === 0) {
-    return false
-  }
-  const rect = el.getBoundingClientRect()
-  return rect.width > 0.5 && rect.height > 0.5
-}
-
-function splitTopLevelCssList(raw: string): string[] {
-  const parts: string[] = []
-  let depth = 0
-  let start = 0
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i]
-    if (ch === "(") depth += 1
-    else if (ch === ")") depth = Math.max(0, depth - 1)
-    else if (ch === "," && depth === 0) {
-      const segment = raw.slice(start, i).trim()
-      if (segment) parts.push(segment)
-      start = i + 1
-    }
-  }
-  const tail = raw.slice(start).trim()
-  if (tail) parts.push(tail)
-  return parts
-}
-
-function parseCssColorAlpha(color: string): number {
-  const trimmed = color.trim().toLowerCase()
-  if (!trimmed || trimmed === "transparent" || trimmed === "none") return 0
-  const rgbaMatch = trimmed.match(/^rgba\(\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*([0-9.]+%?)\s*\)$/)
-  if (rgbaMatch) {
-    const rawAlpha = rgbaMatch[1]!
-    const parsed = Number.parseFloat(rawAlpha)
-    if (!Number.isFinite(parsed)) return 1
-    return rawAlpha.endsWith("%") ? parsed / 100 : parsed
-  }
-  const slashAlphaMatch = trimmed.match(/\/\s*([0-9.]+%?)\s*\)$/)
-  if (slashAlphaMatch) {
-    const rawAlpha = slashAlphaMatch[1]!
-    const parsed = Number.parseFloat(rawAlpha)
-    if (!Number.isFinite(parsed)) return 1
-    return rawAlpha.endsWith("%") ? parsed / 100 : parsed
-  }
-  return 1
-}
-
-function parseBoxShadowLayers(raw: string): ParsedBoxShadowLayer[] {
-  const trimmed = raw.trim()
-  if (!trimmed || trimmed === "none") return []
-  const layers: ParsedBoxShadowLayer[] = []
-  for (const part of splitTopLevelCssList(trimmed)) {
-    const inset = /(?:^|\s)inset(?:\s|$)/i.test(part)
-    const withoutInset = part.replace(/(?:^|\s)inset(?:\s|$)/gi, " ").trim()
-    let color = ""
-    let rest = withoutInset
-    const fnColorMatch = withoutInset.match(/^(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([^)]*\)/i)
-    if (fnColorMatch) {
-      color = fnColorMatch[0]
-      rest = withoutInset.slice(color.length).trim()
-    } else {
-      const trailingFnColorMatch = withoutInset.match(/(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([^)]*\)$/i)
-      if (trailingFnColorMatch) {
-        color = trailingFnColorMatch[0]
-        rest = withoutInset.slice(0, withoutInset.length - color.length).trim()
-      } else {
-        const tokens = withoutInset.split(/\s+/)
-        const lengthTokens: string[] = []
-        const colorTokens: string[] = []
-        for (const token of tokens) {
-          if (/^-?(?:\d+\.?\d*|\.\d+)(?:px)?$/i.test(token)) lengthTokens.push(token)
-          else colorTokens.push(token)
-        }
-        color = colorTokens.join(" ")
-        rest = lengthTokens.join(" ")
-      }
-    }
-    const lengths = rest
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((token) => Number.parseFloat(token))
-      .filter((n) => Number.isFinite(n))
-    if (lengths.length < 2) continue
-    const offsetX = lengths[0] ?? 0
-    const offsetY = lengths[1] ?? 0
-    const blur = lengths[2] ?? 0
-    const spread = lengths[3] ?? 0
-    const alpha = color ? parseCssColorAlpha(color) : 1
-    layers.push({
-      inset,
-      offsetX,
-      offsetY,
-      blur,
-      spread,
-      color,
-      alpha,
-      signature: `${inset ? "in" : "out"}:${offsetX}:${offsetY}:${blur}:${spread}:${color}`,
-    })
-  }
-  return layers
-}
-
-function parseSingleCornerRadiusPx(raw: string, width: number, height: number): number {
-  if (!raw) return 0
-  const tokens = raw.trim().split(/\s+/)
-  const parseToken = (token: string, refDim: number): number => {
-    const val = Number.parseFloat(token)
-    if (!Number.isFinite(val) || val <= 0) return 0
-    return token.endsWith("%") ? (val / 100) * refDim : val
-  }
-  const rx = parseToken(tokens[0] ?? "0", width)
-  const ry = tokens.length > 1 ? parseToken(tokens[1] ?? "0", height) : rx
-  return Math.min(Math.max(rx, ry), width / 2, height / 2)
-}
-
-function readCornerRadii(style: CSSStyleDeclaration, rect: DOMRect): CornerRadii {
-  return {
-    tl: parseSingleCornerRadiusPx(style.borderTopLeftRadius, rect.width, rect.height),
-    tr: parseSingleCornerRadiusPx(style.borderTopRightRadius, rect.width, rect.height),
-    br: parseSingleCornerRadiusPx(style.borderBottomRightRadius, rect.width, rect.height),
-    bl: parseSingleCornerRadiusPx(style.borderBottomLeftRadius, rect.width, rect.height),
-  }
-}
-
-function formatCornerRadii(style: CSSStyleDeclaration): string {
-  return style.borderRadius || `${style.borderTopLeftRadius} ${style.borderTopRightRadius} ${style.borderBottomRightRadius} ${style.borderBottomLeftRadius}`
-}
-
-function createsContainingBlockForFixed(style: CSSStyleDeclaration): boolean {
-  const extended = style as CSSStyleDeclaration & {
-    backdropFilter?: string
-    translate?: string
-    scale?: string
-    rotate?: string
-  }
-  if (
-    style.transform !== "none"
-    || (extended.translate && extended.translate !== "none")
-    || (extended.scale && extended.scale !== "none")
-    || (extended.rotate && extended.rotate !== "none")
-    || style.filter !== "none"
-    || style.perspective !== "none"
-  ) {
-    return true
-  }
-  if (extended.backdropFilter && extended.backdropFilter !== "none") return true
-  const contain = style.contain || ""
-  if (/\b(?:paint|layout|strict|content)\b/.test(contain)) return true
-  const willChange = style.willChange || ""
-  if (/\b(?:transform|translate|scale|rotate|filter|perspective|backdrop-filter)\b/.test(willChange)) return true
-  return false
-}
-
-function getClippingChainAncestors(el: HTMLElement): HTMLElement[] {
-  const ancestors: HTMLElement[] = []
-  let needFixedContainingBlock = window.getComputedStyle(el).position === "fixed"
-  let needPositionedContainingBlock = window.getComputedStyle(el).position === "absolute"
-  let current = el.parentElement
-  while (current && current !== document.body && current !== document.documentElement) {
-    const style = window.getComputedStyle(current)
-    if (needFixedContainingBlock) {
-      if (createsContainingBlockForFixed(style)) {
-        needFixedContainingBlock = false
-        ancestors.push(current)
-      }
-    } else if (needPositionedContainingBlock) {
-      if (style.position !== "static" || createsContainingBlockForFixed(style)) {
-        needPositionedContainingBlock = false
-        ancestors.push(current)
-      }
-    } else {
-      ancestors.push(current)
-    }
-    if (!needFixedContainingBlock && !needPositionedContainingBlock) {
-      if (style.position === "fixed") needFixedContainingBlock = true
-      else if (style.position === "absolute") needPositionedContainingBlock = true
-    }
-    current = current.parentElement
-  }
-  return ancestors
-}
 
 function isCompletelyClippedByOverflowAncestor(el: HTMLElement, rect: DOMRect): boolean {
   let visibleLeft = rect.left
@@ -280,16 +102,6 @@ function isCompletelyClippedByOverflowAncestor(el: HTMLElement, rect: DOMRect): 
   return false
 }
 
-function describeElementLabel(el: HTMLElement): string {
-  const raw =
-    el.getAttribute("aria-label")
-    || el.getAttribute("title")
-    || el.getAttribute("placeholder")
-    || el.textContent
-    || ""
-  return raw.replace(/\s+/g, " ").trim().slice(0, 60)
-}
-
 export async function checkKeyboardFocusGeometry(
   root: FocusAuditQueryRoot,
   stage: string,
@@ -303,19 +115,37 @@ export async function checkKeyboardFocusGeometry(
   violations: KeyboardFocusGeometryViolation[]
 }> {
   const maxSamples = options.maxSamples ?? 200
+  const includePortals = shouldIncludeDocumentPortals(root)
   const activeModal = Array.from(
-    document.querySelectorAll<HTMLElement>(
-      '[role="dialog"][data-open], [role="alertdialog"][data-open], [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="drawer-content"]',
-    ),
-  ).find(isElementVisible)
-  const searchScope: FocusAuditQueryRoot = activeModal ?? root
+    document.querySelectorAll<HTMLElement>(MODAL_OVERLAY_SELECTORS),
+  ).find((el) => isElementVisible(el) && !isClosingOrHiddenOverlay(el))
+  const openNonModalPopups = includePortals
+    ? Array.from(document.querySelectorAll<HTMLElement>(NON_MODAL_POPUP_SELECTORS)).filter(
+        (el) => isElementVisible(el) && !isClosingOrHiddenOverlay(el),
+      )
+    : []
+  const activePopup = activeModal ? undefined : openNonModalPopups[openNonModalPopups.length - 1]
+  const isNonModalPopup = Boolean(activePopup)
+  const searchScope: FocusAuditQueryRoot = activeModal ?? activePopup ?? root
   const candidates = Array.from(searchScope.querySelectorAll<HTMLElement>(KEYBOARD_FOCUSABLE_SELECTOR))
   const violations: KeyboardFocusGeometryViolation[] = []
   let sampled = 0
   let focusVisibleMatched = 0
 
   const prevActive = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  if (prevActive && prevActive !== document.body && prevActive !== document.documentElement) {
+  // Keep focus inside an open non-modal popup (e.g. Base UI Menu/Select/Popover) so
+  // focusout -> document.body never dismisses the popup before theme:dark runs.
+  let popupRestingSentinel: HTMLButtonElement | null = null
+  if (isNonModalPopup && activePopup) {
+    popupRestingSentinel = document.createElement("button")
+    popupRestingSentinel.type = "button"
+    popupRestingSentinel.setAttribute("data-storybook-focus-resting-sentinel", "true")
+    popupRestingSentinel.setAttribute("aria-hidden", "true")
+    popupRestingSentinel.tabIndex = -1
+    popupRestingSentinel.style.cssText =
+      "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;margin:0;padding:0;border:0;"
+    activePopup.appendChild(popupRestingSentinel)
+  } else if (prevActive && prevActive !== document.body && prevActive !== document.documentElement) {
     prevActive.blur()
   }
 
@@ -328,13 +158,24 @@ export async function checkKeyboardFocusGeometry(
   let keyboardPrimed = false
   const ensureKeyboardPrimed = async () => {
     if (!options.primeKeyboardFocus) return
-    await options.primeKeyboardFocus()
+    await options.primeKeyboardFocus(activePopup)
     keyboardPrimed = true
+  }
+
+  const parkFocusAwayFrom = (el: HTMLElement) => {
+    if (document.activeElement !== el) return
+    if (popupRestingSentinel && popupRestingSentinel.isConnected) {
+      popupRestingSentinel.focus({ preventScroll: true })
+    } else {
+      el.blur()
+    }
   }
 
   try {
     for (const el of candidates) {
       if (sampled >= maxSamples) break
+      if (el === popupRestingSentinel) continue
+      if (activePopup && (!activePopup.isConnected || !isElementVisible(activePopup))) break
       if (!isElementVisible(el)) continue
       if (el.tabIndex < 0) continue
       if (el.getAttribute("aria-hidden") === "true") continue
@@ -348,9 +189,7 @@ export async function checkKeyboardFocusGeometry(
         await ensureKeyboardPrimed()
       }
 
-      if (document.activeElement === el) {
-        el.blur()
-      }
+      parkFocusAwayFrom(el)
 
       const restingStyle = window.getComputedStyle(el)
       const restingOutlineStyle = restingStyle.outlineStyle
@@ -361,7 +200,7 @@ export async function checkKeyboardFocusGeometry(
 
       el.focus({ preventScroll: true })
       if (document.activeElement !== el) {
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        if (!isNonModalPopup && document.activeElement instanceof HTMLElement) document.activeElement.blur()
         continue
       }
 
@@ -372,11 +211,11 @@ export async function checkKeyboardFocusGeometry(
         isFocusVisible = false
       }
       if (!isFocusVisible && options.primeKeyboardFocus) {
-        el.blur()
+        parkFocusAwayFrom(el)
         await ensureKeyboardPrimed()
         el.focus({ preventScroll: true })
         if (document.activeElement !== el) {
-          if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+          if (!isNonModalPopup && document.activeElement instanceof HTMLElement) document.activeElement.blur()
           continue
         }
         try {
@@ -388,7 +227,7 @@ export async function checkKeyboardFocusGeometry(
 
       sampled += 1
       if (!isFocusVisible) {
-        el.blur()
+        parkFocusAwayFrom(el)
         continue
       }
       focusVisibleMatched += 1
@@ -602,6 +441,7 @@ export async function checkKeyboardFocusGeometry(
       }
 
       // Rule (b): Focus rings (outline / outward box-shadow) clipped by overflow: hidden / clip ancestors
+      let clippedOutwardStraight = false
       if (Math.max(outTop, outRight, outBottom, outLeft) > 0.5) {
         for (const anc of ancestors) {
           const ancStyle = window.getComputedStyle(anc)
@@ -641,6 +481,7 @@ export async function checkKeyboardFocusGeometry(
           }
 
           if (clippedEdges.length > 0) {
+            clippedOutwardStraight = true
             violations.push({
               stage,
               kind: "focus-ring-clipped-by-overflow",
@@ -662,15 +503,65 @@ export async function checkKeyboardFocusGeometry(
         }
       }
 
-      el.blur()
+      // Rule (b2): Rounded focused element (with inset or outward focus ring) clipped by an
+      // overflow (hidden/clip/auto/scroll) ancestor's rounded corner arc.
+      if (hasAnyFocusRing && !clippedOutwardStraight) {
+        const cornerFinding = findRoundedCornerArcClipping(el, focusedRect, focusedStyle, {
+          top: outTop,
+          right: outRight,
+          bottom: outBottom,
+          left: outLeft,
+        })
+        if (cornerFinding) {
+          violations.push({
+            stage,
+            kind: "focus-ring-clipped-by-overflow",
+            targetTag,
+            targetTestId,
+            targetSlot,
+            targetLabel,
+            targetBorderRadius,
+            focusRingSummary,
+            ancestorTag: cornerFinding.ancestor.tagName.toLowerCase(),
+            ancestorTestId: cornerFinding.ancestor.getAttribute("data-testid"),
+            ancestorSlot: cornerFinding.ancestor.getAttribute("data-slot"),
+            ancestorBorderRadius: formatCornerRadii(cornerFinding.ancestorStyle),
+            ancestorOverflow: `${cornerFinding.ancestorStyle.overflowX}/${cornerFinding.ancestorStyle.overflowY}`,
+            detail: `rounded focus ring clipped on ${cornerFinding.clippedCorners.join(", ")} by overflow(${cornerFinding.ancestorStyle.overflowX}/${cornerFinding.ancestorStyle.overflowY})`,
+          })
+        }
+      }
+
+      parkFocusAwayFrom(el)
     }
   } finally {
     noTransitionStyle.remove()
-    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
-      document.activeElement.blur()
-    }
-    if (prevActive && prevActive.isConnected && prevActive !== document.body && prevActive !== document.documentElement) {
-      prevActive.focus({ preventScroll: true })
+    if (isNonModalPopup && activePopup) {
+      if (
+        prevActive
+        && prevActive.isConnected
+        && activePopup.contains(prevActive)
+        && prevActive !== popupRestingSentinel
+      ) {
+        prevActive.focus({ preventScroll: true })
+      } else if (activePopup.isConnected) {
+        const fallbackInside =
+          activePopup.querySelector<HTMLElement>('[tabindex="0"]:not([data-storybook-focus-resting-sentinel])')
+          ?? activePopup
+        fallbackInside.focus({ preventScroll: true })
+      }
+      // Flush microtasks so Base UI FloatingFocusManager's focusout handler sees
+      // popupRestingSentinel still connected inside activePopup before detaching it.
+      await Promise.resolve()
+      await Promise.resolve()
+      popupRestingSentinel?.remove()
+    } else {
+      if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+        document.activeElement.blur()
+      }
+      if (prevActive && prevActive.isConnected && prevActive !== document.body && prevActive !== document.documentElement) {
+        prevActive.focus({ preventScroll: true })
+      }
     }
   }
 
