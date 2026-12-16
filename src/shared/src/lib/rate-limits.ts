@@ -29,6 +29,13 @@ export const RATE_LIMITS = {
    * overridable via `AUTH_OTP_RATE_LIMIT_MAX` / `_WINDOW_SEC`.
    */
   "auth:otpSend": { windowMs: 60_000, max: 5 },
+  /**
+   * IP-scoped OTP send limit (`/email-otp/send-verification-otp` and
+   * password-reset OTP routes). Prevents rotated-email OTP flooding from one
+   * network while allowing shared NAT bursts. Window/max are overridable via
+   * `AUTH_OTP_IP_RATE_LIMIT_MAX` / `_WINDOW_SEC`.
+   */
+  "auth:otpSendIp": { windowMs: 600_000, max: 20 },
   "auth:nativeAttempt": { windowMs: 60_000, max: 10 },
   "community:feedback": { windowMs: 3_600_000, max: 10, failClosed: true },
   "community:upload": { windowMs: 60_000, max: 30, failClosed: true },

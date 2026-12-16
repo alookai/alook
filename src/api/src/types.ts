@@ -24,6 +24,8 @@ export interface ApiEnv {
   ENABLE_SERVER_TIMING?: string
   AUTH_OTP_RATE_LIMIT_MAX?: string
   AUTH_OTP_RATE_LIMIT_WINDOW_SEC?: string
+  AUTH_OTP_IP_RATE_LIMIT_MAX?: string
+  AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC?: string
   DEV_WS_DO_URL?: string
   DEV_QUEUE_WORKER_URL?: string
   DEV_EMAIL_WORKER_URL?: string

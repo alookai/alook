@@ -8,6 +8,9 @@ describe("authentication failure details", () => {
     ["INVALID_OTP", "Invalid OTP", 400],
     ["OTP_EXPIRED", "OTP expired", 400],
     ["TOO_MANY_ATTEMPTS", "Too many attempts", 403],
+    ["DISPOSABLE_EMAIL_NOT_ALLOWED", "Disposable email not allowed", 400],
+    ["INVALID_EMAIL_DOMAIN", "Invalid email domain", 400],
+    ["ACCOUNT_DELETED", "Account deleted", 403],
   ])("keeps the returned %s cause without forwarding arbitrary messages", (code, reason, status) => {
     expect(authFailureParams({ code, status, message: "private@example.test token=secret otp=123456" }))
       .toEqual({ error_code: code, error_reason: reason, http_status: String(status) })
@@ -24,6 +27,9 @@ describe("authentication failure details", () => {
     ["unable_to_get_user_info", "FAILED_TO_GET_USER_INFO", "Failed to get user info"],
     ["email_not_found", "USER_EMAIL_NOT_FOUND", "User email not found"],
     ["email_not_verified", "EMAIL_NOT_VERIFIED", "Email not verified"],
+    ["disposable_email_not_allowed", "DISPOSABLE_EMAIL_NOT_ALLOWED", "Disposable email not allowed"],
+    ["invalid_email_domain", "INVALID_EMAIL_DOMAIN", "Invalid email domain"],
+    ["account_deleted", "ACCOUNT_DELETED", "Account deleted"],
     ["account_not_linked", "ACCOUNT_NOT_LINKED", "Account not linked"],
     ["unable_to_link_account", "ACCOUNT_NOT_LINKED", "Account not linked"],
     ["signup_disabled", "SIGNUP_DISABLED", "Sign-up disabled"],
@@ -39,6 +45,15 @@ describe("authentication failure details", () => {
     expect(oauthCallbackErrorMessage("ACCESS_DENIED")).toBe("Sign-in was cancelled. You can try again.")
     expect(oauthCallbackErrorMessage("STATE_MISMATCH")).toBe("This sign-in attempt expired. Try again.")
     expect(oauthCallbackErrorMessage("USER_EMAIL_NOT_FOUND")).toContain("email address")
+    expect(oauthCallbackErrorMessage("DISPOSABLE_EMAIL_NOT_ALLOWED")).toBe(
+      "Disposable email addresses are not allowed. Use a permanent email address or another account.",
+    )
+    expect(oauthCallbackErrorMessage("INVALID_EMAIL_DOMAIN")).toBe(
+      "This email domain cannot receive emails. Try another sign-in method or use a different email.",
+    )
+    expect(oauthCallbackErrorMessage("ACCOUNT_DELETED")).toBe(
+      "This account has been deleted and cannot sign in.",
+    )
     expect(oauthCallbackErrorMessage("UNKNOWN_ERROR")).toBe("Couldn't complete sign-in. Try again or use email.")
     expect(oauthCallbackErrorMessage("private@example.test <script>")).toBe("Couldn't complete sign-in. Try again or use email.")
   })
