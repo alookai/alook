@@ -1,5 +1,18 @@
 [
   {
+    "version": "v0.1.99",
+    "date": "2026-12-17",
+    "summary": "Alook Slides, in-place static Page updates, attachment & Page forwarding, smoother chat & rail performance, and daemon upgrades",
+    "highlights": [
+      "Launched Alook Slides decks with unified public share badges, responsive mobile navigation, and clean Doc table scrolling, plus in-place versioned updates for static HTML Pages.",
+      "Added full attachment and Alook Page forwarding across channels (with streamlined forward cards, cross-channel read-only Doc/Slides protection, soft-delete revocation, and zero-clipping concentric Popup corners).",
+      "Refined the warm-orange inline Inbox pill with Ghost Idle transitions, moved the daemon update alert to the bottom-left server rail, synced the interactive landing mock with a lazy Connect a machine FAQ replay, and added the browser-local AI Agent Cost Calculator under /tools.",
+      "Hardened owner-identity Work Thread CLI management, daemon RuntimeUpdater timeouts and proxy fallback, and expanded agent memory.md capacity to 32 KiB with a top-level Red Lines section.",
+      "Improved web, mobile, and public homepage performance with virtualized server rails, zero-hitch bottom scroll, lower WebSocket invalidation churn, instant meme caching, public invite avatars, and security hardening across dependencies and CodeQL checks."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.99"
+  },
+  {
     "version": "v0.1.98",
     "date": "2026-12-16",
     "summary": "Channelized Work Threads, native desktop tabs & window chrome, stricter mentions-only Inbox, and runtime speedups",
