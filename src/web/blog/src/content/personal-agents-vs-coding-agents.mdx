@@ -1,133 +1,239 @@
 export const metadata = {
-  slug: "personal-agents-vs-coding-agents",
-  author: "Alook Team",
-  date: "2026-10-19",
-  excerpt: "See when Claude Code or Codex is enough, what Grok Bot or Meta Muse adds, and how to assess the setup for your work.",
-  draft: false,
-  title: "Personal agents vs coding agents: Do you need both?",
-  readingTime: "8 min read",
-  image: "/blog/personal-agents-vs-coding-agents/hero.webp",
+  "slug": "personal-agents-vs-coding-agents",
+  "title": "Personal agents vs coding agents: Do you need both?",
+  "seoTitle": "Personal Agents vs Coding Agents: Do You Need Both?",
+  "author": "Alook Team",
+  "date": "2026-10-19",
+  "dateModified": "2026-12-16",
+  "excerpt": "Compare personal agents like Grok Bot, Meta Muse, and OpenClaw with coding agents like Claude Code, Codex, and Grok Build before adding another tool.",
+  "draft": false,
+  "readingTime": "8 min read",
+  "image": "/blog/personal-agents-vs-coding-agents/hero.webp"
 };
 
-Your current setup might already do what you need. If Claude Code or Codex handles the work you want to hand off, look closely at what Grok Bot or Meta Muse would actually change before adding another subscription. Bring in a second product only when a specific feature solves a problem you keep running into, like tracking open requests or reviewing pending actions.
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Can I use Claude Code as a personal AI agent?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. You can point Claude Code at Markdown notes, an Obsidian vault, or CSV exports and connect Drive or Slack via MCP. It fits users comfortable inspecting local files. For non-technical email or browser tasks, Claude Cowork or a personal agent takes less upkeep."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Do I need separate subscriptions for a personal agent and a coding agent?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Not always. Claude Pro, Max, and Ultra include Claude Code and Claude Cowork under shared usage limits. The X Subscription Premium, Super, and Ultra tiers bundle Grok Build Cloud Agents and Grok Bot in a shared weekly pool. Add another vendor only for a specific gap."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How does OpenClaw compare with using Claude Code for personal tasks?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "OpenClaw stays online in WhatsApp, Telegram, or Discord for phone check-ins, while Claude Code starts in a local workspace with narrower interactive approvals. Since OpenClaw reads incoming messages, running it in a container with a strict tool allowlist helps limit prompt-injection risk."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What is the difference between Meta Muse and Meta Muse Code?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Meta Muse is Meta's consumer personal agent for errands, goals, web browsing, and ongoing tracking in a hosted Secure VM across Free, Power, and Maximum tiers. Meta Muse Code is a separate beta terminal coding agent built to inspect repositories, edit files, and run sub-agents."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Did Cursor become Grok Build, and how does it relate to Grok Bot?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Cursor rebranded to Grok Build under The X Subscription ecosystem. Grok Build handles code editing, terminal work, and Cloud Agents, while Grok Bot provides persistent named bots on a shared cloud computer. From Premium upward, both share a subscription and weekly pool."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "When should a team use a shared room like Alook instead of a personal agent?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Use a shared room when teammates need to inspect evidence, ask follow-up questions, and bring their own local coding agents into the same thread. Personal agents center on a single user's private memory or cloud box. Alook keeps files and permissions local during team collaboration."
+        }
+      }
+    ]
+  }
+];
 
-**Check what you'll actually gain before taking on another setup to maintain.**
+Usually, you don't need both at first. Claude Code, Codex, and Cursor (now Grok Build) read local files, reach apps like Drive or Slack, and run remote jobs while your laptop sleeps. Grok Bot, Meta Muse, Manus Cue, and OpenClaw are built to track ongoing errands and reach you on your phone.
 
-![Two pixel helpers and a person share a project book beneath the question personal agents or coding agents?](/blog/personal-agents-vs-coding-agents/hero.webp)
+The quickest way to find out is to run your workflow in the coding agent you already use. Only add a personal agent when work keeps stalling on a specific gap, like pending approvals with nowhere to track them or no way to check in from your phone. If your current setup finishes the job, you're done.
 
-## Personal agents vs coding agents: what do the names mean?
+![Editorial split illustration contrasting a personal agent workspace for goals, inbox, and approvals on the left with a local coding agent workspace for code diffs, terminal, and tests on the right.](/blog/personal-agents-vs-coding-agents/hero.webp)
 
-At heart, an agent uses tools and works through several steps to finish a job, such as reading messages you've granted access to and writing up a file for you to review.
+| Dimension | Personal agents | Coding agents |
+|---|---|---|
+| Home base | Inbox, calendar, chat apps, notes | Codebase, local files, terminal |
+| Execution | Hosted cloud VM or local gateway | Local CLI, IDE, remote sandbox |
+| Memory | Long-running habits and goals | Project rules, git history, sessions |
+| Triggers | Schedules, messages, proactive checks | Prompts, issues, pull requests |
+| Examples | Grok Bot, Meta Muse, Manus Cue, OpenClaw, Claude Cowork | Claude Code, Codex, Grok Build, OpenCode, Muse Code |
 
-A **personal agent** centers on your background, preferences, and ongoing responsibilities across work and everyday admin. For instance, you might ask Grok Bot or Meta Muse to pull together a recurring customer-feedback brief from approved sources and bring the findings back for review.
+<span id="personal-agents-vs-coding-agents-what-do-the-names-mean" />
 
-A **coding agent** starts from a software repository and its local environment. Claude Code, Codex, Cursor, and OpenCode read project files and run commands. You ask one to dig into a bug report, draft a patch, and return test output, then review its work inside that codebase.
+## Personal agents vs coding agents: what separates them?
 
-In practice, the two overlap plenty. Claude Code can put together that weekly feedback brief, and Muse can write code. The labels reflect what each product focuses on, while the job in front of you decides which setup fits best.
+Any agent runs a multi-step loop. Give it read access to customer messages, and it pulls threads, groups recurring issues, and drafts a brief.
 
-## Can Claude Code or Codex handle personal tasks?
+A **personal agent** tracks daily admin and ongoing follow-ups across apps. Grok Bot, Meta Muse, Manus Cue, OpenClaw, and Claude Cowork keep state across days and bring drafts back when you need to approve them.
 
-Yes, as long as they can reach the right data and tools. Claude Code and Codex can research topics, read customer messages, and draft a brief. Take a weekly feedback summary: start by checking whether your current tools can already reach those source messages.
+A **coding agent** starts in a software repository and a shell. Claude Code, Codex, Grok Build, and OpenCode inspect project files, edit code, and run tests.
 
-- Claude Code connects via MCP to external services like Google Drive, Jira, and Slack. [Claude Code documentation](https://code.claude.com/docs/en/overview)
-- Codex CLI supports plugins and MCP tools to extend what you run in the terminal. [Codex CLI documentation](https://learn.chatgpt.com/docs/codex/cli)
-- Cursor connects to MCP services like Linear and Notion. [Cursor MCP documentation](https://cursor.com/help/customization/mcp)
-- OpenCode includes file and command tools alongside custom tools and MCP servers. [OpenCode tools](https://opencode.ai/docs/tools/)
+Claude Code still writes a weekly customer brief from a local folder, and Meta Muse drafts a small script when asked. The difference shows up during review. Personal agents make it easy to drop in a loose request and scan what's open. Coding agents hand back file diffs, command logs, and tests you run again.
 
-Always test your real connection. MCP support on paper doesn't mean a tool can automatically reach every service or account you rely on.
+<span id="can-claude-code-or-codex-handle-personal-tasks" />
 
-Coding agents handle background jobs too. Codex Cloud runs tasks in configured remote repository environments, and Claude Code routines run scheduled or triggered jobs. Claude's routines remain a research preview with specific access and execution conditions. [Codex Cloud](https://learn.chatgpt.com/docs/cloud), [Claude Code routines](https://code.claude.com/docs/en/routines)
+## Can a coding agent handle personal work?
 
-**Compare the exact surface you plan to run.** Features differ across desktop apps, cloud environments, and CLIs, and each one has its own setup.
+Yes, when the files and accounts sit within reach. You can point Claude Code at an Obsidian vault, Markdown task folders, or CSV exports, and open every plain file it changes.
 
-## Why add Grok Bot or Meta Muse to Claude Code or Codex?
+Claude Code, Codex, Grok Build, and OpenCode all connect to outside apps through MCP, so Drive, Slack, Jira, or Notion are a setup step away. Listed MCP support doesn't guarantee working auth on your actual account, so verify that connector before building around it.
 
-Grok Bot or Muse earns its keep when its task-tracking UI or hosted computer solves a headache your coding agent leaves open. For a weekly brief, that might mean seeing at a glance which items remain open and where your approval is holding things up.
+Coding tools handle remote schedules as well. [Codex Cloud](https://learn.chatgpt.com/docs/cloud) runs tasks when your laptop's shut, with or without a repository, across web, desktop, and mobile. That covers overnight summaries without leaving your computer awake. Anthropic renamed Claude Code routines to [Claude Code scheduled tasks](https://code.claude.com/docs/en/routines), which remain a cloud research preview for schedules, webhooks, and GitHub events. Desktop scheduled tasks and `/loop` cover local runs. In xAI's editor, [Grok Build Cloud Agents](https://docs.grok.com/build/agents-window/cloud-agent/capabilities) run in remote workspaces with MCP tools. Setup differs across CLI, desktop, and cloud surfaces, so check the one you'll actually use.
 
-Muse groups ongoing responsibilities inside a Goals view. You can inspect activity and permission logs, step through structured approvals, and read or edit its memory files directly. If multiple requests keep slipping through the cracks, try running one job through Goals before moving more of your day into Muse. [Muse product design](https://introducing.muse.ai/)
+When a Python environment breaks or an OAuth token expires, you fix it yourself. Developers who spend their day in a terminal barely notice that upkeep, yet for calendar triage or document prep it gets old quickly. Anthropic subscribers who compare both surfaces can read our guide on [how Claude Cowork and Claude Code split knowledge work and maintained code](/blog/claude-cowork-vs-claude-code).
 
-<figure className="overflow-hidden rounded-lg border border-border" style={{ maxWidth: "392px", margin: "24px auto" }}>
-  <h3 style={{ margin: 0, padding: "12px 16px", fontSize: "18px" }}>Muse Goals: an official product example</h3>
-  <p style={{ margin: 0, padding: "0 16px 12px", fontSize: "14px" }}>Scroll sideways if needed, or open the full image.</p>
-  <div className="overflow-x-auto thin-scrollbar" tabIndex={0} role="region" aria-label="Muse Goals: an official product example; scroll horizontally to read" style={{ maxWidth: "100%", overflowX: "auto", overscrollBehaviorX: "contain" }}>
-    <picture><source srcSet="/blog/personal-agents-vs-coding-agents/muse-goals.png" /><img src="/blog/personal-agents-vs-coding-agents/muse-goals.png" alt="Official Muse Goals interface showing example family tasks and their tracking status." width={786} height={1130} style={{ display: "block", width: "390px", minWidth: "390px", maxWidth: "none", height: "auto", margin: 0, borderRadius: 0 }} /></picture>
-  </div>
-  <figcaption style={{ padding: "12px 16px", fontSize: "14px" }}>Official September 2026 demonstration. The family tasks are Meta's examples, not a workflow we ran. · <a href="https://introducing.muse.ai/">Official source</a> · <a href="/blog/personal-agents-vs-coding-agents/muse-goals.png">Open full image</a></figcaption>
+## Your plan may already include both
+
+Anthropic and xAI each build both kinds of agents and bundle them in the same paid plans. Meta keeps its two products separate.
+
+- **Anthropic:** Claude Pro starts at $20 a month, and Pro, Max, and Ultra include Claude Code and Claude Cowork under shared limits. Anthropic is also rolling out its [unified Claude Chat and Cowork experience](https://support.claude.com/en/articles/16761823-claude-cowork-and-chat-are-one-claude).
+- **xAI and SpaceXSI:** The X Subscription Premium tier starts at $30 a month, and Premium, Super, and Ultra bundle Grok Build Cloud Agents and Grok Bot from a shared weekly pool. Free and Plus include neither.
+- **Meta:** Meta Muse runs on Free, Power starting at $20 a month, and Maximum, and Meta Muse Code ships as a separate beta terminal agent.
+
+If you're picking a core coding plan first, our [Claude Code vs Codex](/blog/claude-code-vs-codex) breakdown covers limits and review flow.
+
+<span id="why-add-grok-bot-or-meta-muse-to-claude-code-or-codex" />
+
+## What a dedicated personal agent adds
+
+Dedicated personal agents make sense when approval queues, persistent browsers, or phone chat matter more than code diffs.
+
+### Hosted personal agents: Meta Muse, Grok Bot, and Manus Cue
+
+Meta Muse tracks ongoing chores in a Goals view with structured approval cards. You inspect activity logs, check permission history, and edit its memory files directly. Drop a recurring task into Goals, and you'll know within a couple of days whether that layout keeps items from slipping.
+
+<figure className="overflow-hidden rounded-lg border border-border" style={{ maxWidth: "390px", margin: "24px auto" }}>
+  <img src="/blog/personal-agents-vs-coding-agents/muse-goals.png" alt="Official Meta Muse Goals interface showing example tasks and tracking status." width={786} height={1130} style={{ display: "block", width: "100%", maxWidth: "390px", height: "auto", margin: 0, borderRadius: 0 }} />
+  <figcaption style={{ padding: "12px 16px", fontSize: "14px" }}>Official Meta Muse Goals demonstration showing Meta's example family tasks. <a href="https://muse.ai/blog/how-we-designed-muse">Official source</a></figcaption>
 </figure>
 
-To run a feedback brief in Muse, grant access to the source material and spell out what counts as a useful finding. Then check its citations and confirm the brief actually followed your rules. A clean interface makes tasks easier to inspect, though the UI alone doesn't guarantee faster or more accurate results.
+A tidy Goals view won't catch errors. You still verify citations and confirm the agent followed your rules.
 
-Grok Bot gives you a persistent cloud computer with a browser, files, and a terminal. Named bots can take on ongoing jobs and join group chats. Under your account, those bots share the cloud machine and its logged-in browser sessions while keeping their own chat history and memory. [Grok Bot overview](https://docs.x.ai/grok-bot/overview)
+[Grok Bot](https://docs.grok.com/grok-bot/overview) runs from an always-on cloud computer with a browser, filesystem, and terminal. You hand ongoing chores to named bots by voice note or in Slack. Every bot on your account shares that cloud machine, its files, and its signed-in browser sessions, and heavy bot runs draw from the same weekly pool as Grok Build.
 
-That model fits well if you like splitting ongoing jobs across dedicated named bots. You still grant access, define each role, and step in whenever a website asks for human verification. For recurring briefs, Grok Bot also documents skills and routines with schedules or event triggers. [Grok Bot routines](https://docs.x.ai/grok-bot/skills-routines-and-automations)
+Manus Cue is built for standalone errands. Each agent gets its own email address, phone number, virtual computer, and budget-capped wallet for bookings and purchases. Coding terminals weren't built for that.
 
-If all you need is a job running while your laptop lid is shut, check the remote options in Codex or Claude Code first. As of October 19, 2026, Cursor Cloud Agents also provide remote environments and can use configured MCP services. [Cursor Cloud capabilities](https://cursor.com/docs/cloud-agent/capabilities)
+For weekly limits, approvals, and team sharing, see our comparison of [Grok Bot, Meta Muse, and Manus Cue](/blog/grok-bot-vs-meta-muse-vs-manus-cue).
 
-**Name the exact upkeep you expect the new tool to eliminate.** Maybe Muse's Goals view makes pending approvals easier to spot, or Grok Bot's named chats match how you split up recurring chores. Test just that piece of your workflow first and see whether it actually helps.
+### A local open-source option: OpenClaw
 
-## How can I check whether my current setup is enough?
+OpenClaw is the main self-hosted option under the MIT license. It bridges your model keys or local models to WhatsApp, Telegram, and Discord, acting on files or scripts on your desktop or a small VPS.
 
-Run a small test version of the feedback brief inside whichever coding agent you already use (Claude Code, Codex, Cursor, or OpenCode). Feed it a small batch of messages you're allowed to share:
+It's a fit if you want mobile chat control and don't mind self-hosting. Once teammates join, our look at [multi agent collaboration in shared rooms](/compare/alook-vs-openclaw) compares a solo OpenClaw box with a team workspace.
+
+## Local vs cloud: what each setup can reach
+
+Where an agent runs decides what it touches.
+
+- **Local coding agent:** The workspace runs on your machine. A hosted model may receive selected file contents. File access and command prompts depend on your sandbox and approval settings. Work pauses when your laptop sleeps unless you use a remote runner.
+- **Local personal agent, such as OpenClaw:** You own the data and get phone chat access. Because an always-on assistant reads incoming messages, a hostile email or chat prompt can reach whatever folders the host exposes. Running it in Docker, Podman, or OpenShell with a short tool allowlist limits that reach.
+- **Cloud personal agent:** Untrusted browsing runs on the vendor's VM, such as Meta Muse's Secure VM with Sentinel checks, and tasks keep going with your laptop shut. In return, the vendor holds your logins, cookies, and history.
+
+Client files and work logins make those local boundaries worth checking closely. Our guide on [which parts of a local AI agent stay on your machine](/blog/local-ai-agents) breaks down each layer.
+
+<span id="how-can-i-check-whether-my-current-setup-is-enough" />
+
+## Try one job in the agent you already use
+
+Run one recurring job in Claude Code, Codex, Grok Build, or OpenCode before adding another product. Feed it a small batch of customer messages you're allowed to share.
 
 > Review this week's customer-feedback messages. Link each finding to its source. Separate bug reports from requests that need clarification. List any supplied reproduction steps and mark unverified reports as unverified. Prepare a brief for me to review. Do not send replies or change code.
 
-This is a suggested trial, not a comparison we have run. Read the resulting brief closely before automating anything. Running one small pass lets you test your current connections without paying for every product on the market.
+Read the draft before automating anything. You'll quickly tell whether it reached the right messages.
 
 | Check | Evidence to look for |
 |---|---|
-| It read the intended material | The brief links to accessible source messages and covers the requested period |
-| It understood your rules | Bug reports and unclear requests are separated; supplied reproduction steps and verification status are visible |
-| You can correct the result | You can inspect the brief, change the instructions and review another attempt |
-| The next run has a defined path | You know what starts it, where it executes and which settings apply |
-| Someone can recover a failed run | A named person can notice an expired login or missing output and restart the work |
+| Source coverage | Links to actual messages from the requested window |
+| Rule following | Bug reports and unclear requests stay separate |
+| Edit loop | Inspect the brief, adjust instructions, re-run |
+| Trigger path | Clear start trigger and output location |
+| Failure recovery | A named person can spot expired auth and restart |
 
-Getting one solid brief today still leaves next Friday's run open. Check what triggers the next run and where the output lands. And if the first brief fell flat because half your customer messages weren't reachable, switching agent products won't solve that access gap.
+Switching products won't fix missing API permissions. Write down the exact step that stalled, then see whether Meta Muse, Grok Bot, Claude Cowork, or OpenClaw handles that step better.
 
-Write down whatever step felt broken or clumsy. For example, see whether Muse, Grok Bot, or a small tweak to your existing setup gives you a clear view of requests still waiting on your sign-off.
+<span id="should-i-keep-claude-code-or-codex-switch-or-use-both" />
 
-## Should I keep Claude Code or Codex, switch, or use both?
+## Keep one tool, add one, or use both?
 
-Stick with Claude Code or Codex if the task already works and you're comfortable maintaining and reviewing it. When a specific feature in Grok Bot or Muse fixes a recurring pain point, test that feature on one job before migrating everything over. What you already have working matters far more than your job title.
+The table below maps your next step.
 
 | Your situation | What to try first |
 |---|---|
-| Claude Code or Codex already produces the brief through working connections | Keep that workflow and fix any remaining gap directly |
-| You want Muse's goal and approval interface, or Grok Bot's way of organizing named bots | Try one bounded responsibility there before moving more work |
-| Your Cursor project already contains the relevant tools and review process | Test the task in that project before rebuilding the setup elsewhere |
-| OpenCode already has the tools and permissions you need | Test that configuration and decide who will maintain it |
-| You only need occasional answers | Check whether your existing chat tool is sufficient |
+| Claude Code or Codex already builds the brief | Keep it and fix the remaining trigger or access gap |
+| You pay for Claude Pro or Max and dislike CLI upkeep | Try Claude Cowork on the same plan |
+| You pay for X Premium and want named cloud bots | Test Grok Bot in your existing weekly pool |
+| You want visual goals and approval cards | Run a recurring chore in Meta Muse Goals |
+| You want WhatsApp or Telegram control with self-hosting | Pilot OpenClaw in a sandboxed container |
+| Your Grok Build or OpenCode repo holds the tools | Test the brief in that project |
 
-If OpenCode is already in your setup, see how it handles model choice and project memory [compared with Claude Code](/blog/opencode-vs-claude-code). Looking specifically for local or team-ready options beyond hosted personal agents? Compare our [Grok Bot alternatives](/blog/grok-bot-alternatives) and [Meta Muse alternatives](/blog/meta-muse-alternatives).
+An engineer may want Meta Muse for family admin, and a solo founder may prefer Claude Code over Markdown notes. Pick by the job, not the title. When a solo operator splits research, ops, and building across roles, our guide on [how a one-person company divides work across an AI agent team](/blog/personal-ai-company) maps that setup.
 
-Non-developers sometimes prefer a gentler interface, yet the "personal" label doesn't make every action easy to supervise. If an agent touches code you can't evaluate yourself, bring in a technical reviewer. Plenty of developers go the other way too and use Muse to track personal responsibilities. There's no rule saying engineers must stick to coding agents and everyone else must use personal ones.
+When a brief turns up a software bug, hand it to your coding agent in three steps.
 
-When work spans more than a personal assistant's tasks, see how a [one-person company can divide work across an AI agent team](/blog/personal-ai-company).
+1. Read the source-linked brief and pick a bug to investigate.
+2. Give your coding agent the observed behavior, expected behavior, and reproduction steps, and ask it to confirm the bug before patching.
+3. Inspect the diff and test output yourself before merging.
 
-When a feedback brief uncovers software bugs, you can hand an approved item straight into the project where Claude Code, Codex, Cursor, or OpenCode is already set up:
+![Vertical four-step workflow: feedback brief, human scope check, local coding agent verification and patch in Claude Code, Codex, Grok Build, or OpenCode, and final human review.](/blog/personal-agents-vs-coding-agents/manual-handoff.png)
 
-1. Review the source-linked feedback and select a bug report to investigate.
-2. Give the project the observed behavior, expected behavior and any supplied reproduction steps. Ask it to verify the report before proposing a fix.
-3. Review the proposed patch and test evidence before deciding whether to merge or release it.
+*Suggested manual handoff between a personal agent brief and a local coding agent, not a native Grok Bot or Meta Muse integration.*
 
-<figure className="overflow-hidden rounded-lg border border-border" style={{ margin: "24px 0" }}>
-  <h3 style={{ margin: 0, padding: "12px 16px", fontSize: "18px" }}>A suggested manual handoff</h3>
-  <p style={{ margin: 0, padding: "0 16px 12px", fontSize: "14px" }}>Scroll sideways if needed, or open the full image.</p>
-  <div className="overflow-x-auto thin-scrollbar" tabIndex={0} role="region" aria-label="A suggested manual handoff; scroll horizontally to read" style={{ maxWidth: "100%", overflowX: "auto", overscrollBehaviorX: "contain" }}>
-    <picture><source srcSet="/blog/personal-agents-vs-coding-agents/manual-handoff.png" /><img src="/blog/personal-agents-vs-coding-agents/manual-handoff.png" alt="Feedback brief, human selection and scope, coding tool verification with patch and tests only if confirmed, then human review." width={1200} height={450} style={{ display: "block", width: "1200px", minWidth: "1200px", maxWidth: "none", height: "auto", margin: 0, borderRadius: 0 }} /></picture>
-  </div>
-  <figcaption style={{ padding: "12px 16px", fontSize: "14px" }}>Suggested workflow. A person transfers the brief and reviews the result; this is not a verified native integration. · <a href="/blog/personal-agents-vs-coding-agents/manual-handoff.png">Open full image</a></figcaption>
-</figure>
+<span id="what-if-coworkers-need-to-review-or-continue-the-work" />
 
-**This is a suggested manual handoff, not a verified native integration with Grok Bot or Muse.** If a single tool handles the whole job cleanly, don't split the work across two tools just to use both.
+## When teammates need their own agents in the same room
 
-If you do want to add a personal agent, [compare Grok Bot, Meta Muse and Manus Cue](/blog/grok-bot-vs-meta-muse-vs-manus-cue) to see how their tools, approval flows, and task views differ.
+Once work crosses people, single-user tools get in the way. A personal assistant keeps one account's private history, and a developer's CLI runs on one laptop, so pasting summaries into chat drops the evidence teammates need to challenge a decision.
 
-## What if coworkers need to review or continue the work?
+Alook, an open-source workspace for teams and local agents, handles that handoff differently. Teammates bring local agents from their own computers into a shared channel. A product manager reviews feedback in the thread as engineers bring Claude Code, Codex, or Grok Build to verify bugs and compare fixes beside their agents.
 
-Give your teammates access to the brief and one shared place to talk through the proposed fix. Whoever is prioritizing a bug report often needs context before anyone writes a patch.
+Each person's files stay local, and Alook runs PII filtering before bot replies leave that computer. Everyone controls their own agent's permissions. Local agents only reply when the computer they run on is online. Alook doesn't integrate natively with Grok Bot or Meta Muse, and teams running coding CLIs can check the [local runtimes Alook supports](/agents).
 
-Alook fits well when you want coworkers and their bots in the same room while keeping local runtimes like Claude Code or Codex. Everyone can look at the evidence together and ask follow-up questions in a shared channel. [Alook](https://alook.ai/)
+## Frequently asked questions
 
-Each person still controls their own agent's tool permissions. Alook does not create a native connection to Grok Bot or Muse, and any agent running on your computer still needs that machine online.
+### Can I use Claude Code as a personal AI agent?
 
-Before your next feedback review, pick out the one step that feels clumsy in your current setup. Test just that step in the tool you're considering, and decide upfront who will maintain access and review the output.
+Yes. You can point Claude Code at Markdown notes, an Obsidian vault, or CSV exports and connect Drive or Slack via MCP. It fits users comfortable inspecting local files. For non-technical email or browser tasks, Claude Cowork or a personal agent takes less upkeep.
+
+### Do I need separate subscriptions for a personal agent and a coding agent?
+
+Not always. Claude Pro, Max, and Ultra include Claude Code and Claude Cowork under shared usage limits. The X Subscription Premium, Super, and Ultra tiers bundle Grok Build Cloud Agents and Grok Bot in a shared weekly pool. Add another vendor only for a specific gap.
+
+### How does OpenClaw compare with using Claude Code for personal tasks?
+
+OpenClaw stays online in WhatsApp, Telegram, or Discord for phone check-ins, while Claude Code starts in a local workspace with narrower interactive approvals. Since OpenClaw reads incoming messages, running it in a container with a strict tool allowlist helps limit prompt-injection risk.
+
+### What is the difference between Meta Muse and Meta Muse Code?
+
+Meta Muse is Meta's consumer personal agent for errands, goals, web browsing, and ongoing tracking in a hosted Secure VM across Free, Power, and Maximum tiers. Meta Muse Code is a separate beta terminal coding agent built to inspect repositories, edit files, and run sub-agents.
+
+### Did Cursor become Grok Build, and how does it relate to Grok Bot?
+
+Yes. Cursor rebranded to Grok Build under The X Subscription ecosystem. Grok Build handles code editing, terminal work, and Cloud Agents, while Grok Bot provides persistent named bots on a shared cloud computer. From Premium upward, both share a subscription and weekly pool.
+
+### When should a team use a shared room like Alook instead of a personal agent?
+
+Use a shared room when teammates need to inspect evidence, ask follow-up questions, and bring their own local coding agents into the same thread. Personal agents center on a single user's private memory or cloud box. Alook keeps files and permissions local during team collaboration.
