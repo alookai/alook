@@ -344,4 +344,35 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     )
     expect(host?.contains(screen.getByText("Dialog Inside Page Swipe"))).toBe(true)
   })
+
+  it("reuses the parent portal host when nested ThemeScopeProviders share the same scopeId", () => {
+    const outerShell = createThemeScope({
+      scopeId: "shell",
+      packId: "technostalgia",
+      mode: "dark",
+    })
+    const innerShell = createThemeScope({
+      scopeId: "shell",
+      packId: "technostalgia",
+      mode: "dark",
+    })
+
+    const view = render(
+      <ThemeScopeProvider scope={outerShell} mountPortalHost>
+        <ThemeScopeProvider scope={innerShell} mountPortalHost>
+          <Dialog open>
+            <DialogContent>
+              <DialogTitle>Nested Shell Portal Dialog</DialogTitle>
+            </DialogContent>
+          </Dialog>
+        </ThemeScopeProvider>
+      </ThemeScopeProvider>,
+    )
+
+    const hosts = document.body.querySelectorAll(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)
+    expect(hosts).toHaveLength(1)
+    expect(hosts[0]?.contains(screen.getByText("Nested Shell Portal Dialog"))).toBe(true)
+    view.unmount()
+    expect(document.body.querySelectorAll(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toHaveLength(0)
+  })
 })

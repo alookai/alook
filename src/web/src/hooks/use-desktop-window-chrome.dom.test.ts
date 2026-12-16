@@ -1,11 +1,61 @@
 import { describe, expect, it, vi } from "vitest"
 import { act, renderHook } from "@/test/react-dom-harness"
-import { createStaticDesktopChromeAdapter } from "@/lib/desktop-chrome/tauri-chrome-adapter"
+import { createStaticDesktopChromeAdapter, createTauriDesktopChromeAdapter } from "@/lib/desktop-chrome/tauri-chrome-adapter"
 import { useDesktopWindowChrome } from "./use-desktop-window-chrome"
 import { useSafeAreaBoundary } from "./use-safe-area-boundary"
 
 describe("useDesktopWindowChrome + useSafeAreaBoundary integration", () => {
-  it("sets data-alook-desktop-tab-chrome, writes --app-desktop-chrome-top, and notifies useSafeAreaBoundary via alook:geometry-change", () => {
+  it("publishes macOS caption changes through zoom, fullscreen and restore", () => {
+    const events = new EventTarget()
+    const insets = {
+      top: 32,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      viewportWidth: 1200,
+      viewportHeight: 800,
+      caption: true,
+      zoom: 1,
+      isFullscreen: false,
+    }
+    vi.stubGlobal("__TAURI__", {})
+    vi.stubGlobal("__ALOOK_NATIVE_RUNTIME__", { platform: "macos", formFactor: "desktop" })
+    vi.stubGlobal("__alookNativeGeometry", {
+      getSnapshot: () => ({ status: "ready", insets: { ...insets } }),
+      subscribe: (cb: () => void) => {
+        events.addEventListener("change", cb)
+        return () => events.removeEventListener("change", cb)
+      },
+    })
+    const top = () => document.documentElement.style.getPropertyValue("--app-desktop-chrome-top")
+    const surface = () => document.documentElement.getAttribute("data-alook-desktop-chrome-surface")
+    const update = (patch: Partial<typeof insets>) => {
+      Object.assign(insets, patch)
+      act(() => { events.dispatchEvent(new Event("change")) })
+    }
+    const adapter = createTauriDesktopChromeAdapter()
+    const hook = renderHook(() => useDesktopWindowChrome(adapter, { ownTabChrome: true }))
+    try {
+      expect(top()).toBe("38px")
+      expect(surface()).toBe("frameless")
+      update({ zoom: 0.8 })
+      expect(top()).toBe("47.5px")
+      update({ zoom: 1.25 })
+      expect(top()).toBe("30.4px")
+      update({ isFullscreen: true, caption: false, top: 0 })
+      expect(top()).toBe("36px")
+      expect(surface()).toBe("frameless")
+      update({ isFullscreen: false, caption: true, top: 32 })
+      expect(top()).toBe("30.4px")
+    } finally {
+      hook.unmount()
+      vi.unstubAllGlobals()
+    }
+    expect(top()).toBe("")
+    expect(surface()).toBeNull()
+  })
+
+  it("sets data-alook-desktop-tab-chrome, data-alook-desktop-chrome-surface, writes --app-desktop-chrome-top, and notifies useSafeAreaBoundary via alook:geometry-change", () => {
     const safeBounds = document.createElement("div")
     safeBounds.setAttribute("data-slot", "app-safe-bounds")
     let topPx = 0
@@ -43,6 +93,7 @@ describe("useDesktopWindowChrome + useSafeAreaBoundary integration", () => {
 
     const chromeHook = renderHook(() => useDesktopWindowChrome(linuxAdapter, { ownTabChrome: true }))
     expect(document.documentElement.getAttribute("data-alook-desktop-tab-chrome")).toBe("active")
+    expect(document.documentElement.getAttribute("data-alook-desktop-chrome-surface")).toBe("native-strip")
     expect(document.documentElement.style.getPropertyValue("--app-desktop-chrome-top")).toBe("34px")
     expect(onGeometryChange).toHaveBeenCalled()
 
@@ -54,6 +105,7 @@ describe("useDesktopWindowChrome + useSafeAreaBoundary integration", () => {
 
     chromeHook.unmount()
     expect(document.documentElement.getAttribute("data-alook-desktop-tab-chrome")).toBeNull()
+    expect(document.documentElement.getAttribute("data-alook-desktop-chrome-surface")).toBeNull()
     expect(document.documentElement.style.getPropertyValue("--app-desktop-chrome-top")).toBe("")
 
     boundaryHook.unmount()
@@ -94,14 +146,20 @@ describe("useDesktopWindowChrome + useSafeAreaBoundary integration", () => {
 
     const chromeHook = renderHook(() => useDesktopWindowChrome(reactiveAdapter, { ownTabChrome: true }))
     expect(document.documentElement.getAttribute("data-alook-desktop-tab-chrome")).toBe("active")
+    expect(document.documentElement.getAttribute("data-alook-desktop-chrome-surface")).toBe("frameless")
     expect(document.documentElement.style.getPropertyValue("--app-desktop-chrome-top")).toBe("38px")
 
     const onGeometryChange = vi.fn()
     const attrMutations: string[] = []
     const observer = new MutationObserver((records) => {
       for (const record of records) {
-        if (record.attributeName === "data-alook-desktop-tab-chrome") {
-          attrMutations.push(document.documentElement.getAttribute("data-alook-desktop-tab-chrome") ?? "removed")
+        if (
+          record.attributeName === "data-alook-desktop-tab-chrome"
+          || record.attributeName === "data-alook-desktop-chrome-surface"
+        ) {
+          attrMutations.push(
+            `${record.attributeName}=${document.documentElement.getAttribute(record.attributeName) ?? "removed"}`,
+          )
         }
       }
     })
@@ -117,13 +175,20 @@ describe("useDesktopWindowChrome + useSafeAreaBoundary integration", () => {
     expect(onGeometryChange).not.toHaveBeenCalled()
     expect(attrMutations).toEqual([])
     expect(document.documentElement.getAttribute("data-alook-desktop-tab-chrome")).toBe("active")
+    expect(document.documentElement.getAttribute("data-alook-desktop-chrome-surface")).toBe("frameless")
     expect(document.documentElement.style.getPropertyValue("--app-desktop-chrome-top")).toBe("38px")
 
-    // Unmount still cleans up and fires alook:geometry-change once.
+    // Switching surface while height remains identical still dispatches alook:geometry-change.
+    act(() => emit({ chromeMode: "native-frame-strip", insets: { left: 0, right: 0, height: 38 } }))
+    expect(document.documentElement.getAttribute("data-alook-desktop-chrome-surface")).toBe("native-strip")
+    expect(onGeometryChange).toHaveBeenCalledTimes(1)
+
+    // Unmount still cleans up and fires alook:geometry-change once more.
     chromeHook.unmount()
     expect(document.documentElement.getAttribute("data-alook-desktop-tab-chrome")).toBeNull()
+    expect(document.documentElement.getAttribute("data-alook-desktop-chrome-surface")).toBeNull()
     expect(document.documentElement.style.getPropertyValue("--app-desktop-chrome-top")).toBe("")
-    expect(onGeometryChange).toHaveBeenCalledTimes(1)
+    expect(onGeometryChange).toHaveBeenCalledTimes(2)
 
     observer.disconnect()
     window.removeEventListener("alook:geometry-change", onGeometryChange)

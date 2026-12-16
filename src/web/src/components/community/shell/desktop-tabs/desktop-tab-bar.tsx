@@ -55,6 +55,7 @@ export function DesktopTabBar({
       data-slot="desktop-tab-bar"
       data-testid="desktop-tab-bar"
       data-chrome-mode={chrome.chromeMode}
+      data-has-left-inset={chrome.insets.left > 0 ? "true" : "false"}
       data-window-focused={chrome.isWindowFocused ? "true" : "false"}
       data-fullscreen={chrome.isFullscreen ? "true" : "false"}
       className={cn(

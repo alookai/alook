@@ -178,4 +178,56 @@ describe("ServerRail active tab seam ownership", () => {
     expect(onThreads).toHaveBeenCalledTimes(1)
     view.unmount()
   })
+
+  it("resyncs the flush-top Home active tab immediately on alook:geometry-change without ResizeObserver firing", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const servers = [
+      { id: "s1", name: "Alpha", initial: "A", icon: null, active: false, unread: false, mentions: 0 },
+    ]
+
+    const view = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <TooltipProvider>
+          <div data-community-rail="">
+            <ServerRail
+              servers={servers}
+              folders={[]}
+              view="dm"
+              activeServerId=""
+              bottomInset={0}
+              onHome={vi.fn()}
+              onThreads={vi.fn()}
+              onServer={vi.fn()}
+              onServerNavigate={vi.fn()}
+            />
+          </div>
+        </TooltipProvider>
+      </CommunityTestProvider>,
+    )
+
+    const nav = view.container.querySelector<HTMLElement>('[data-alook="server-rail"]')!
+    const homeBox = nav.querySelector<HTMLElement>('[data-rail-active-tab-target="home"] [data-rail-active-tab-box]')!
+    let homeTop = 12
+    vi.spyOn(nav, "getBoundingClientRect").mockReturnValue(rect(0, 0, 56, 600))
+    vi.spyOn(homeBox, "getBoundingClientRect").mockImplementation(() => rect(homeTop, 8, 40, 40))
+
+    act(() => {
+      window.dispatchEvent(new Event("alook:geometry-change"))
+    })
+
+    const homeTab = nav.querySelector<HTMLElement>('[data-slot="community-server-rail-active-tab"]')!
+    expect(homeTab).toHaveAttribute("data-flush-top", "true")
+    expect(homeTab.style.transform).toBe("translateY(8px)")
+
+    // Frameless desktop chrome lowers ServerRail padding-top from 12px to 8px without resizing nav.
+    homeTop = 8
+    act(() => {
+      window.dispatchEvent(new Event("alook:geometry-change"))
+    })
+    expect(homeTab.style.transform).toBe("translateY(4px)")
+
+    view.unmount()
+  })
 })

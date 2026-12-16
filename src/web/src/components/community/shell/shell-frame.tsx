@@ -9,6 +9,10 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import { DesktopTabsActionsContext, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { getThemeScopeDomProps } from "@/lib/theme/pack-contract"
+import { ThemeScopeProvider, useShellThemeScope } from "@/lib/theme/theme-scope"
+import { cn } from "@/lib/utils"
 import { useQueryClient } from "@tanstack/react-query"
 import { useBreakpoint } from "@/hooks/use-mobile"
 
@@ -455,22 +459,36 @@ export function ShellFrame(props: ShellFrameProps) {
 
   const [desktopTabBridge, setDesktopTabBridge] = useState<DesktopTabNavigationBridge | null>(null)
   const desktopNative = isTauri() && isDesktop()
+  const hydratedClient = useHydratedClient()
+  const shellScope = useShellThemeScope()
+  const scopedThemeActive = hydratedClient
+  const shellScopeDomProps = useMemo(
+    () => (scopedThemeActive ? getThemeScopeDomProps(shellScope) : undefined),
+    [scopedThemeActive, shellScope],
+  )
 
   return (
     <CommunityRouteContext value={routeContextValue}>
     <MobilePageBackContext value={pageBackRegistry}>
     <DesktopTabsActionsContext value={desktopTabBridge}>
+    <ThemeScopeProvider scope={scopedThemeActive ? shellScope : null} mountPortalHost={scopedThemeActive}>
     {desktopNative && (
-      <DesktopTabsErrorBoundary>
-        <Suspense fallback={null}>
-          <LazyDesktopTabsHost
-            accountId={currentUser.id}
-            frameHref={frameHref}
-            onNavigate={navigation.push}
-            onBridgeChange={setDesktopTabBridge}
-          />
-        </Suspense>
-      </DesktopTabsErrorBoundary>
+      <div
+        data-slot="community-desktop-tabs-scope"
+        {...shellScopeDomProps}
+        className={cn(shellScopeDomProps?.className, "contents")}
+      >
+        <DesktopTabsErrorBoundary>
+          <Suspense fallback={null}>
+            <LazyDesktopTabsHost
+              accountId={currentUser.id}
+              frameHref={frameHref}
+              onNavigate={navigation.push}
+              onBridgeChange={setDesktopTabBridge}
+            />
+          </Suspense>
+        </DesktopTabsErrorBoundary>
+      </div>
     )}
     <ShellFrameView
       mobileMotionRef={mobileMotionRef}
@@ -492,6 +510,7 @@ export function ShellFrame(props: ShellFrameProps) {
     >
       {children}
     </ShellFrameView>
+    </ThemeScopeProvider>
     </DesktopTabsActionsContext>
     </MobilePageBackContext>
     </CommunityRouteContext>

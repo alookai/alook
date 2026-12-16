@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
-import { fireEvent, render } from "@/test/react-dom-harness"
+import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { createStaticDesktopChromeAdapter } from "@/lib/desktop-chrome/tauri-chrome-adapter"
+import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/pack-contract"
+import { createThemeScope, ThemeScopeProvider } from "@/lib/theme/theme-scope"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { DesktopTabBar } from "./desktop-tab-bar"
 import type { DesktopTabViewItem } from "./desktop-tab-item"
 
@@ -89,6 +92,7 @@ describe("DesktopTabBar", () => {
 
     expect(view.queryByTestId("desktop-tab-close-t2")).toBeNull()
     expect(view.getByTestId("desktop-tab-bar")).toHaveAttribute("data-chrome-mode", "integrated-left-controls")
+    expect(view.getByTestId("desktop-tab-bar")).toHaveAttribute("data-has-left-inset", "true")
     expect(view.container.querySelector('[data-slot="desktop-tab-bar-drag-region"]')).toHaveAttribute("data-tauri-drag-region", "")
     expect(view.getByTestId("desktop-tab-new")).not.toHaveAttribute("data-tauri-drag-region")
     expect(view.container.querySelector('[data-slot="desktop-tab-trigger"]')).not.toHaveAttribute("data-tauri-drag-region")
@@ -190,6 +194,7 @@ describe("DesktopTabBar", () => {
     )
 
     expect(view.queryByTestId("desktop-window-close")).toBeNull()
+    expect(view.getByTestId("desktop-tab-bar")).toHaveAttribute("data-has-left-inset", "false")
     expect(view.container.querySelector("[data-tauri-drag-region]")).toBeNull()
   })
 
@@ -238,5 +243,76 @@ describe("DesktopTabBar", () => {
     expect(avatarSlot).not.toBeNull()
     expect(avatarSlot?.querySelector('[data-avatar-kind="fallback"]')).not.toBeNull()
     expect(avatarSlot?.textContent).toBe("J")
+  })
+
+  it("portals tab ContextMenu and IconButton Tooltip inside the active shell ThemeScopeProvider host", () => {
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: query.includes("hover: hover"),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }) as unknown as MediaQueryList)
+
+    const shellScope = createThemeScope({
+      scopeId: "shell",
+      packId: "technostalgia",
+      mode: "dark",
+    })
+    const adapter = createStaticDesktopChromeAdapter({
+      chromeMode: "integrated-left-controls",
+      insets: { left: 78, right: 0, height: 38 },
+      isFullscreen: false,
+      isMaximized: false,
+      isWindowFocused: true,
+      supportsSnapHover: false,
+      maximizeButtonState: "idle",
+    })
+
+    const view = render(
+      <TooltipProvider>
+        <ThemeScopeProvider scope={shellScope} mountPortalHost>
+          <DesktopTabBar
+            chrome={adapter.getSnapshot()}
+            tabs={SAMPLE_TABS}
+            canReopenClosed={true}
+            canOpenNewTab={true}
+            windowActions={adapter.windowActions}
+            onSelectTab={vi.fn()}
+            onCloseTab={vi.fn()}
+            onNewTab={vi.fn()}
+            onTogglePin={vi.fn()}
+            onCloseOtherTabs={vi.fn()}
+            onCloseTabsToRight={vi.fn()}
+            onReopenClosedTab={vi.fn()}
+            inlinePreview
+          />
+        </ThemeScopeProvider>
+      </TooltipProvider>,
+    )
+
+    try {
+      const shellPortalHost = document.body.querySelector<HTMLDivElement>(
+        `[${THEME_PORTAL_HOST_ATTR}="shell"]`,
+      )
+      expect(shellPortalHost).not.toBeNull()
+      expect(shellPortalHost).toHaveClass("alook-tn")
+      expect(shellPortalHost).toHaveAttribute("data-tn-mode", "dark")
+
+      fireEvent.contextMenu(view.getByTestId("desktop-tab-t2"))
+      const pinItem = screen.getByText("Pin tab")
+      expect(shellPortalHost?.contains(pinItem)).toBe(true)
+
+      fireEvent.keyDown(pinItem, { key: "Escape" })
+      fireEvent.focus(view.getByTestId("desktop-tab-new"))
+      const tooltip = screen.getByText("New tab")
+      expect(shellPortalHost?.contains(tooltip)).toBe(true)
+    } finally {
+      view.unmount()
+      matchMediaSpy.mockRestore()
+    }
   })
 })

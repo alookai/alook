@@ -375,10 +375,13 @@ export function ThemeScopeProvider({
   const parent = useContext(ThemeScopeContext)
   const hydratedScope = useHydratedThemeScope(scope)
   const scopeId = hydratedScope?.scopeId ?? null
+  const reuseParentPortalHost = Boolean(
+    scopeId && parent.scope?.scopeId === scopeId && parent.portalContainer,
+  )
   const portalHost = useMemo<HTMLDivElement | null>(() => {
-    if (!scopeId || !mountPortalHost || typeof document === "undefined") return null
+    if (!scopeId || !mountPortalHost || reuseParentPortalHost || typeof document === "undefined") return null
     return document.createElement("div")
-  }, [mountPortalHost, scopeId])
+  }, [mountPortalHost, reuseParentPortalHost, scopeId])
 
   useLayoutEffect(() => {
     if (!portalHost || typeof document === "undefined") return
@@ -404,7 +407,7 @@ export function ThemeScopeProvider({
     () => ({
       scope: hydratedScope ?? parent.scope,
       portalContainer: hydratedScope
-        ? (mountPortalHost ? portalHost : parent.portalContainer)
+        ? (mountPortalHost ? (portalHost ?? parent.portalContainer) : parent.portalContainer)
         : parent.portalContainer,
     }),
     [hydratedScope, mountPortalHost, parent.portalContainer, parent.scope, portalHost],

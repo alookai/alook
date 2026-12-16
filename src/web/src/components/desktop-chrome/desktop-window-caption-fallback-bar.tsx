@@ -1,6 +1,8 @@
 "use client"
 
+import technostalgia from "@/components/brand/technostalgia"
 import { useDesktopCaptionFallback } from "@/hooks/use-desktop-caption-fallback"
+import { cn } from "@/lib/utils"
 import { DesktopWindowControls } from "./desktop-window-controls"
 
 export function DesktopWindowCaptionFallbackBar() {
@@ -11,7 +13,10 @@ export function DesktopWindowCaptionFallbackBar() {
     <div
       data-slot="desktop-caption-fallback"
       data-testid="desktop-caption-fallback"
-      className="fixed inset-x-0 top-0 z-40 flex items-center select-none bg-(--app-frame)"
+      className={cn(
+        technostalgia.theme,
+        "fixed inset-x-0 top-0 z-40 flex items-center select-none bg-(--app-frame)",
+      )}
       style={{ height: `${chrome.insets.height}px` }}
     >
       <div
