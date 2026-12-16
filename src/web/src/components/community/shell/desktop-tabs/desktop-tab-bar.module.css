@@ -24,23 +24,22 @@
   gap: 3px;
   min-width: 0;
   height: 100%;
-  padding-block: 4px;
+  padding-block: 0;
   padding-inline: 6px 4px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
 }
 
-.bar[data-chrome-mode="native-frame-strip"] .tabList {
-  padding-block: 3px;
-  padding-inline: 8px 4px;
+.bar[data-has-left-inset="true"] .tabList {
+  padding-inline-start: 2px;
 }
 
 .tabSlot {
   position: relative;
   display: inline-flex;
   align-items: center;
-  height: 100%;
+  height: min(28px, calc(100% - 4px));
   min-width: 4.5rem;
   max-width: 12.5rem;
   flex: 0 1 auto;

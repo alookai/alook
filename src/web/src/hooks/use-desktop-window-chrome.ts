@@ -8,7 +8,10 @@ import {
 import type { DesktopChromeSnapshot, DesktopWindowChromeAdapter } from "@/lib/desktop-chrome/types"
 
 const DESKTOP_TAB_CHROME_ATTR = "data-alook-desktop-tab-chrome"
+const DESKTOP_CHROME_SURFACE_ATTR = "data-alook-desktop-chrome-surface"
 const DESKTOP_CHROME_TOP_VAR = "--app-desktop-chrome-top"
+
+type DesktopChromeSurface = "frameless" | "native-strip"
 
 const serverSnapshot = (): DesktopChromeSnapshot => NONE_DESKTOP_CHROME_SNAPSHOT
 
@@ -17,6 +20,11 @@ function computeDesktopChromeTopCss(snapshot: DesktopChromeSnapshot): string {
     return ""
   }
   return `${snapshot.insets.height}px`
+}
+
+function computeDesktopChromeSurface(snapshot: DesktopChromeSnapshot): DesktopChromeSurface | "" {
+  if (snapshot.chromeMode === "none") return ""
+  return snapshot.chromeMode === "native-frame-strip" ? "native-strip" : "frameless"
 }
 
 export function useDesktopWindowChrome(
@@ -34,6 +42,7 @@ export function useDesktopWindowChrome(
   )
   const ownTabChrome = options?.ownTabChrome === true
   const active = chrome.chromeMode !== "none"
+  const nextSurface = active ? computeDesktopChromeSurface(chrome) : ""
   const nextTop = active ? computeDesktopChromeTopCss(chrome) : ""
 
   useEffect(() => {
@@ -48,6 +57,15 @@ export function useDesktopWindowChrome(
       root.removeAttribute(DESKTOP_TAB_CHROME_ATTR)
     }
 
+    const previousSurface = root.getAttribute(DESKTOP_CHROME_SURFACE_ATTR) ?? ""
+    if (nextSurface) {
+      if (previousSurface !== nextSurface) {
+        root.setAttribute(DESKTOP_CHROME_SURFACE_ATTR, nextSurface)
+      }
+    } else if (previousSurface) {
+      root.removeAttribute(DESKTOP_CHROME_SURFACE_ATTR)
+    }
+
     const previousTop = root.style.getPropertyValue(DESKTOP_CHROME_TOP_VAR)
     if (nextTop) {
       if (previousTop !== nextTop) {
@@ -57,18 +75,25 @@ export function useDesktopWindowChrome(
       root.style.removeProperty(DESKTOP_CHROME_TOP_VAR)
     }
 
-    if (previousTop !== nextTop) {
+    if (previousTop !== nextTop || previousSurface !== nextSurface) {
       window.dispatchEvent(new Event("alook:geometry-change"))
     }
-  }, [active, nextTop, ownTabChrome])
+  }, [active, nextSurface, nextTop, ownTabChrome])
 
   useEffect(() => {
     if (!ownTabChrome || typeof document === "undefined") return
     const root = document.documentElement
     return () => {
+      const hadSurface = root.hasAttribute(DESKTOP_CHROME_SURFACE_ATTR)
+      const hadTop = Boolean(root.style.getPropertyValue(DESKTOP_CHROME_TOP_VAR))
       root.removeAttribute(DESKTOP_TAB_CHROME_ATTR)
-      if (root.style.getPropertyValue(DESKTOP_CHROME_TOP_VAR)) {
+      if (hadSurface) {
+        root.removeAttribute(DESKTOP_CHROME_SURFACE_ATTR)
+      }
+      if (hadTop) {
         root.style.removeProperty(DESKTOP_CHROME_TOP_VAR)
+      }
+      if (hadTop || hadSurface) {
         window.dispatchEvent(new Event("alook:geometry-change"))
       }
     }

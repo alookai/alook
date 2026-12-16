@@ -242,7 +242,7 @@ export const MacOsIntegratedChrome: Story = {
     <DesktopChromeSpecimen
       chrome={{
         chromeMode: "integrated-left-controls",
-        insets: { left: 80, right: 0, height: 38 },
+        insets: { left: 78, right: 0, height: 38 },
         isFullscreen: false,
         isMaximized: false,
         isWindowFocused: true,
@@ -295,7 +295,7 @@ export const SingleTabVisible: Story = {
     <DesktopChromeSpecimen
       chrome={{
         chromeMode: "integrated-left-controls",
-        insets: { left: 80, right: 0, height: 38 },
+        insets: { left: 78, right: 0, height: 38 },
         isFullscreen: false,
         isMaximized: false,
         isWindowFocused: true,

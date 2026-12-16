@@ -1,9 +1,11 @@
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import type { QueryClient } from "@tanstack/react-query"
-import { createElement, StrictMode, useCallback, useLayoutEffect, type ReactNode } from "react"
+import { createElement, StrictMode, useCallback, useEffect, useLayoutEffect, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render as renderDom, screen, waitFor } from "@/test/react-dom-harness"
+import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/pack-contract"
+import { useScopedPortalHost } from "@/lib/theme/portal-container"
 import { ShellFrame } from "./shell-frame"
 import { MobilePage } from "./mobile-page"
 import { CommunityServerModuleHost as ServerLayout } from "@/test/community-module-host"
@@ -31,6 +33,10 @@ const mocks = vi.hoisted(() => {
   }
   return {
     nativeNotifications: vi.fn(),
+    desktopNative: false,
+    desktopTabsMounts: 0,
+    desktopTabsUnmounts: 0,
+    desktopTabsPortalHost: { current: null as HTMLElement | null },
     lifecycle: false,
     viewerId: "viewer",
     openChanges: vi.fn(),
@@ -86,6 +92,27 @@ const mocks = vi.hoisted(() => {
   }
 })
 
+vi.mock("@alook/shared/mode", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@alook/shared/mode")>(),
+  isTauri: () => mocks.desktopNative,
+  isDesktop: () => mocks.desktopNative,
+}))
+vi.mock("./desktop-tabs/desktop-tabs-bundle", () => ({
+  DesktopTabsHost: ({ frameHref }: { frameHref: string }) => {
+    const portalHost = useScopedPortalHost()
+    mocks.desktopTabsPortalHost.current = portalHost
+    useEffect(() => {
+      mocks.desktopTabsMounts += 1
+      return () => {
+        mocks.desktopTabsUnmounts += 1
+      }
+    }, [])
+    return createElement("div", {
+      "data-testid": "mock-desktop-tabs-host",
+      "data-frame-href": frameHref,
+    })
+  },
+}))
 vi.mock("@/hooks/community/use-native-system-notifications", () => ({useNativeSystemNotifications: (...args: unknown[]) => mocks.nativeNotifications(...args)}))
 
 vi.mock("@/lib/community/ws/scope-eviction", () => ({
@@ -1106,6 +1133,44 @@ it("dismisses attachment preview, forwarded messages, image preview, page, and p
     "push:/c/me/privacy?bot=bot-moose&filter=builtin.emails",
   ])
   view.unmount()
+})
+
+it("keeps LazyDesktopTabsHost stably mounted across community-root-redirect inside shell theme scope with one portal host", async () => {
+  mocks.desktopNative = true
+  mocks.desktopTabsMounts = 0
+  mocks.desktopTabsUnmounts = 0
+  mocks.desktopTabsPortalHost.current = null
+  mocks.lifecycle = true
+  mocks.breakpoint.current = "desktop"
+  mocks.currentHref.current = "/c"
+
+  const view = render(createElement(ShellFrame, { ...baseProps, frameHref: "/c" }))
+  try {
+    const hostEl = await screen.findByTestId("mock-desktop-tabs-host")
+    const scopeEl = hostEl.closest<HTMLElement>('[data-slot="community-desktop-tabs-scope"]')
+    expect(scopeEl).not.toBeNull()
+    expect(scopeEl).toHaveClass("alook-tn", "contents")
+    expect(scopeEl).toHaveAttribute("data-tn-mode")
+
+    const shellPortalHosts = document.body.querySelectorAll(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)
+    expect(shellPortalHosts).toHaveLength(1)
+    expect(mocks.desktopTabsPortalHost.current).toBe(shellPortalHosts[0])
+    expect(mocks.desktopTabsMounts).toBe(1)
+    expect(mocks.desktopTabsUnmounts).toBe(0)
+
+    // Settling from community-root-redirect (/c) to a concrete channel must not remount DesktopTabsHost.
+    mocks.currentHref.current = "/c/channels/s1/c1"
+    view.rerender(createElement(ShellFrame, { ...baseProps, frameHref: "/c/channels/s1/c1" }))
+    expect(screen.getByTestId("mock-desktop-tabs-host")).toBe(hostEl)
+    expect(mocks.desktopTabsMounts).toBe(1)
+    expect(mocks.desktopTabsUnmounts).toBe(0)
+    expect(document.body.querySelectorAll(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toHaveLength(1)
+  } finally {
+    view.unmount()
+    mocks.desktopNative = false
+  }
+  expect(mocks.desktopTabsUnmounts).toBe(1)
+  expect(document.body.querySelectorAll(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toHaveLength(0)
 })
 
 

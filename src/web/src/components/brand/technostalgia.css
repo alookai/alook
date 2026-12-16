@@ -10,7 +10,8 @@
  * and /brand-visual.
  */
 
-.alook-tn {
+.alook-tn,
+.alook-tn[data-tn-mode="light"] {
   --tn-paper: #faf6ee;
   --tn-paper-raised: #fffdf8;
   --tn-plastic-top: #e3d8c4;

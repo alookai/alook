@@ -446,6 +446,14 @@ html[data-community-startup-active] body {
   inset: 0;
 }
 
+html[data-alook-desktop-tab-chrome="active"][data-alook-desktop-chrome-surface="frameless"] [data-slot="community-shell-body"] {
+  padding-top: 4px;
+}
+
+html[data-alook-desktop-tab-chrome="active"][data-alook-desktop-chrome-surface="frameless"] [data-alook="server-rail"] {
+  padding-top: 8px;
+}
+
 .community-app-surface-extended {
   margin-right: calc(0px - var(--app-safe-area-right));
   margin-bottom: calc(0px - var(--app-safe-area-bottom));

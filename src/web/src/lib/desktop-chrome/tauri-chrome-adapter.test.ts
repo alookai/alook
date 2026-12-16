@@ -36,18 +36,72 @@ describe("tauri-chrome-adapter", () => {
     ).toEqual(NONE_DESKTOP_CHROME_SNAPSHOT)
   })
 
+  const macGeometry = {
+    top: 32,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    viewportWidth: 1200,
+    viewportHeight: 800,
+    caption: true,
+  }
+
+  it.each([
+    [0.8, 47.5],
+    [1, 38],
+    [1.25, 30.4],
+    [1.5, 25.33],
+  ])("reserves the macOS traffic light height before applying zoom %s", (zoom, height) => {
+    for (const top of [31, 32]) {
+      const mac = deriveDesktopChromeSnapshot({
+        desktopTauri: true,
+        platform: "macos",
+        geometry: { ...macGeometry, top, zoom },
+        isWindowFocused: true,
+      })
+      expect(mac.insets.height).toBe(height)
+    }
+  })
+
+  it.each([
+    [42, 42],
+    [0, 38],
+    [Infinity, 38],
+    [NaN, 38],
+    [null, 38],
+  ])("respects taller macOS captions and handles unavailable measurements (%s)", (top, height) => {
+    const mac = deriveDesktopChromeSnapshot({
+      desktopTauri: true,
+      platform: "macos",
+      geometry: top === null ? null : { ...macGeometry, top, isFullscreen: false, caption: false },
+      isWindowFocused: true,
+    })
+    expect(mac.isFullscreen).toBe(false)
+    expect(mac.insets.height).toBe(height)
+  })
+
+  it.each([
+    { isFullscreen: true, top: 32, zoom: 1.25 },
+    { isFullscreen: undefined, top: 0, zoom: 1 },
+    { isFullscreen: undefined, top: 0, zoom: 1.5 },
+  ])("keeps macOS fullscreen at 36px (isFullscreen=$isFullscreen, zoom=$zoom)", ({ isFullscreen, top, zoom }) => {
+    const mac = deriveDesktopChromeSnapshot({
+      desktopTauri: true,
+      platform: "macos",
+      geometry: { ...macGeometry, isFullscreen, caption: false, top, zoom },
+      isWindowFocused: true,
+    })
+    expect(mac.isFullscreen).toBe(true)
+    expect(mac.insets).toEqual({ left: 0, right: 0, height: 36 })
+  })
+
   it("divides unzoomed OS logical points by zoom across macOS and integrated Windows chrome", () => {
     const mac = deriveDesktopChromeSnapshot({
       desktopTauri: true,
       platform: "macos",
       geometry: {
+        ...macGeometry,
         top: 38,
-        right: 0,
-        bottom: 0,
-        left: 0,
-        viewportWidth: 1200,
-        viewportHeight: 800,
-        caption: true,
         zoom: 1.25,
         leftInset: 80,
       },
@@ -56,24 +110,6 @@ describe("tauri-chrome-adapter", () => {
     expect(mac.chromeMode).toBe("integrated-left-controls")
     expect(mac.insets).toEqual({ left: 64, right: 0, height: 30.4 })
     expect(mac.isFullscreen).toBe(false)
-
-    const macFullscreen = deriveDesktopChromeSnapshot({
-      desktopTauri: true,
-      platform: "macos",
-      geometry: {
-        top: 0,
-        right: 0,
-        bottom: 0,
-        left: 0,
-        viewportWidth: 1440,
-        viewportHeight: 900,
-        caption: false,
-        zoom: 1,
-      },
-      isWindowFocused: true,
-    })
-    expect(macFullscreen.isFullscreen).toBe(true)
-    expect(macFullscreen.insets).toEqual({ left: 0, right: 0, height: 36 })
 
     const winIntegrated = deriveDesktopChromeSnapshot({
       desktopTauri: true,

@@ -149,8 +149,8 @@ export function deriveDesktopChromeSnapshot(input: {
       const osLeft = typeof geometry?.leftInset === "number" && Number.isFinite(geometry.leftInset)
         ? geometry.leftInset
         : MACOS_DEFAULT_LEFT_INSET_OS_PX
-      const osTop = typeof geometry?.top === "number" && geometry.top > 0
-        ? geometry.top
+      const osTop = typeof geometry?.top === "number" && Number.isFinite(geometry.top)
+        ? Math.max(geometry.top, MACOS_DEFAULT_CAPTION_HEIGHT_OS_PX)
         : MACOS_DEFAULT_CAPTION_HEIGHT_OS_PX
       left = divideInsetByZoom(osLeft, zoom)
       right = 0

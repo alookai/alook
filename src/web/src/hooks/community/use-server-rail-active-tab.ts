@@ -205,6 +205,7 @@ export function useServerRailActiveTab({
     nav.addEventListener("transitioncancel", endFolderTracking)
     scrollEl?.addEventListener("scroll", syncStatic, { passive: true })
     window.addEventListener("resize", syncStatic, { passive: true })
+    window.addEventListener("alook:geometry-change", syncStatic)
     window.visualViewport?.addEventListener("resize", syncStatic)
     const target = nav.querySelector<HTMLElement>("[data-rail-active-tab-target]")
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(syncStatic) : null
@@ -228,6 +229,7 @@ export function useServerRailActiveTab({
       nav.removeEventListener("transitioncancel", endFolderTracking)
       scrollEl?.removeEventListener("scroll", syncStatic)
       window.removeEventListener("resize", syncStatic)
+      window.removeEventListener("alook:geometry-change", syncStatic)
       window.visualViewport?.removeEventListener("resize", syncStatic)
       observer?.disconnect()
     }
