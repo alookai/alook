@@ -46,6 +46,35 @@ import {
   filterEntriesSince,
   planRouteBenchTargetSequence,
 } from '../src/route-bench/browser-probe.mjs'
+import { mergeApiRequests } from '../src/route-bench/browser-observer.mjs'
+import {
+  normalizeApiEndpoint,
+  sanitizeApiPath,
+  sanitizeAttributionText,
+  sanitizeUrl,
+} from '../src/route-bench/attribution-sanitize.mjs'
+import {
+  extractServerTimingFromHeaders,
+  normalizeResourceServerTiming,
+  parseServerTimingHeader,
+  summarizeApiAttribution,
+} from '../src/route-bench/server-timing.mjs'
+import {
+  aggregateLoafAttribution,
+  computeLoafPhases,
+  extractLoafAttribution,
+} from '../src/route-bench/loaf-attribution.mjs'
+import {
+  aggregateCpuProfile,
+  runDiagnosticCpuProfile,
+} from '../src/route-bench/cpu-profile.mjs'
+import {
+  DOM_REGION_NAMES,
+  DOM_REGION_SELECTORS,
+  collectDomBreakdownInPage,
+  sanitizeDomBreakdown,
+  summarizeMemoryAndDomRetention,
+} from '../src/route-bench/dom-memory.mjs'
 import {
   parseRouteBenchRunArgs,
   parseRouteList,
@@ -973,5 +1002,1135 @@ test('runRouteBench writes partial report.json and summary.md in try/finally on 
     assert.equal(writtenFiles.includes('summary.md'), false, 'Leaked summary.md must never be written to disk')
   } finally {
     await rm(leakDir, { recursive: true, force: true })
+  }
+})
+
+test('CLI flags default cpuProfile to true, support --no-cpu-profile opt-out, and reject contradictions', () => {
+  const defaultOpts = parseRouteBenchRunArgs(['--scale', 'small'])
+  assert.equal(defaultOpts.cpuProfile, true)
+
+  const optOut = parseRouteBenchRunArgs(['--scale', 'small', '--no-cpu-profile'])
+  assert.equal(optOut.cpuProfile, false)
+
+  const explicitFalse = parseRouteBenchRunArgs(['--scale', 'small', '--cpu-profile=false'])
+  assert.equal(explicitFalse.cpuProfile, false)
+
+  const explicitTrue = parseRouteBenchRunArgs(['--scale', 'small', '--cpu-profile=true'])
+  assert.equal(explicitTrue.cpuProfile, true)
+
+  assert.throws(
+    () => parseRouteBenchRunArgs(['--scale', 'small', '--cpu-profile=true', '--no-cpu-profile']),
+    /Cannot combine --cpu-profile=true with --no-cpu-profile/i,
+  )
+})
+
+test('W3C Server-Timing parser handles present, absent, malformed, quoted, and secret-bearing headers safely', () => {
+  assert.deepEqual(parseServerTimingHeader(null), [])
+  assert.deepEqual(parseServerTimingHeader(''), [])
+  assert.deepEqual(parseServerTimingHeader('   , ; '), [])
+
+  const longDesc = `queries=7; detail=${'x'.repeat(250)}`
+  const header = [
+    'total;dur=42.567;desc="edge total"',
+    'auth;dur=4.1;desc="session verified; token=super-secret-value-123"',
+    'd1;dur=28.4;desc="queries=6, \\"messages\\" read";unexpected=dropme',
+    'ws_do;dur=3.25;desc="2 queries"',
+    ';dur=99',
+    'bad name;dur=12',
+    'neg;dur=-5',
+    'nan;dur=not-a-number',
+    `long;dur=1.2;desc="${longDesc}"`,
+  ].join(', ')
+
+  const parsed = parseServerTimingHeader(header)
+  assert.equal(parsed.length, 7)
+
+  assert.deepEqual(parsed[0], { name: 'total', durMs: 42.57, desc: 'edge total' })
+  assert.equal(parsed[1].name, 'auth')
+  assert.equal(parsed[1].durMs, 4.1)
+  assert.equal(parsed[1].desc.includes('super-secret-value-123'), false)
+  assert.ok(parsed[1].desc.includes('[redacted]'))
+
+  assert.deepEqual(parsed[2], {
+    name: 'd1',
+    durMs: 28.4,
+    desc: 'queries=6, "messages" read',
+    queryCount: 6,
+  })
+  assert.deepEqual(parsed[3], {
+    name: 'ws_do',
+    durMs: 3.25,
+    desc: '2 queries',
+    queryCount: 2,
+  })
+  assert.deepEqual(parsed[4], { name: 'neg', durMs: null, desc: null })
+  assert.deepEqual(parsed[5], { name: 'nan', durMs: null, desc: null })
+  assert.equal(parsed[6].name, 'long')
+  assert.ok(parsed[6].desc.length <= 120)
+  assert.ok(parsed[6].desc.endsWith('...'))
+  assert.equal(parsed[6].queryCount, 7)
+
+  // Multi-line CDP header concatenation and case-insensitive header lookup
+  const fromHeaders = extractServerTimingFromHeaders({
+    'Server-Timing': 'total;dur=18.0\nd1;dur=9.5;desc="q=3"',
+  })
+  assert.equal(fromHeaders.length, 2)
+  assert.equal(fromHeaders[0].name, 'total')
+  assert.equal(fromHeaders[1].queryCount, 3)
+
+  // ResourceTiming.serverTiming normalization ignores unexpected fields and clamps/sanitizes
+  const rtNormalized = normalizeResourceServerTiming([
+    { name: 'Total', duration: 22.123, description: 'ok', extraSecretField: 'ignore-me' },
+    { name: 'bad name', duration: 5, description: 'dropped' },
+    { name: 'd1', duration: -1, description: 'count=2; bearer abcdefgh123456' },
+  ])
+  assert.equal(rtNormalized.length, 2)
+  assert.deepEqual(rtNormalized[0], { name: 'total', durMs: 22.12, desc: 'ok' })
+  assert.equal(rtNormalized[1].name, 'd1')
+  assert.equal(rtNormalized[1].durMs, null)
+  assert.equal(rtNormalized[1].queryCount, 2)
+  assert.equal(rtNormalized[1].desc.includes('abcdefgh123456'), false)
+
+  // Track 3 exact W3C Server-Timing token format + d1_max desc secret redaction
+  const track3Header = 'total;dur=48.5, auth;dur=3.2, d1;dur=31.4;desc="n=5", d1_max;dur=19.8;desc="SELECT community_message", ws_do;dur=4.1;desc="n=2"'
+  const track3Parsed = parseServerTimingHeader(track3Header)
+  assert.equal(track3Parsed.length, 5)
+  assert.deepEqual(track3Parsed[0], { name: 'total', durMs: 48.5, desc: null })
+  assert.deepEqual(track3Parsed[1], { name: 'auth', durMs: 3.2, desc: null })
+  assert.deepEqual(track3Parsed[2], { name: 'd1', durMs: 31.4, desc: 'n=5', queryCount: 5 })
+  assert.deepEqual(track3Parsed[3], { name: 'd1_max', durMs: 19.8, desc: 'SELECT community_message' })
+  assert.deepEqual(track3Parsed[4], { name: 'ws_do', durMs: 4.1, desc: 'n=2', queryCount: 2 })
+
+  const d1MaxWithSecret = parseServerTimingHeader(
+    'd1_max;dur=22.4;desc="SELECT messages; token=d1-secret-leak-999; __Secure-better-auth.session_token=abc.def"',
+  )
+  assert.equal(d1MaxWithSecret.length, 1)
+  assert.equal(d1MaxWithSecret[0].name, 'd1_max')
+  assert.equal(d1MaxWithSecret[0].durMs, 22.4)
+  assert.equal(d1MaxWithSecret[0].desc.includes('d1-secret-leak-999'), false)
+  assert.equal(d1MaxWithSecret[0].desc.includes('better-auth.session_token'), false)
+  assert.ok(d1MaxWithSecret[0].desc.includes('[redacted]'))
+
+  // Control characters stripped cleanly by non-literal CONTROL_CHARS_RE
+  assert.equal(
+    sanitizeAttributionText(`ok\u0000\u0007\u001f\u007f\t\r\nclean`),
+    'ok clean',
+  )
+})
+
+test('CDP network tracker, ResourceTiming merge, and API Server-Timing aggregation compute stage breakdown and graceful n/a fallback', () => {
+  const cdp = new EventEmitter()
+  const tracker = attachNetworkTracker(cdp)
+  tracker.reset(1000.0)
+
+  cdp.emit('Network.requestWillBeSent', {
+    requestId: 'r1',
+    request: {
+      url: 'https://staging.alook.ai/api/community/channels/lt_scale_ch_t_0001_0002/messages?entry=1&token=leak-me-12345',
+      method: 'GET',
+    },
+    timestamp: 1000.01,
+  })
+  cdp.emit('Network.responseReceived', {
+    requestId: 'r1',
+    response: {
+      status: 200,
+      timing: { sendEnd: 1.0, receiveHeadersStart: 61.0 },
+      headers: {
+        'server-timing': 'total;dur=40.0, auth;dur=5.0, d1;dur=30.0;desc="n=4", d1_max;dur=18.5;desc="SELECT community_message", ws_do;dur=2.5;desc="n=2"',
+      },
+      encodedDataLength: 1024,
+    },
+    timestamp: 1000.07,
+  })
+  cdp.emit('Network.loadingFinished', {
+    requestId: 'r1',
+    timestamp: 1000.085,
+    encodedDataLength: 16384,
+  })
+
+  // Second request with NO Server-Timing header (must degrade gracefully)
+  cdp.emit('Network.requestWillBeSent', {
+    requestId: 'r2',
+    request: {
+      url: 'https://staging.alook.ai/api/community/servers/lt_scale_srv_0001/channels',
+      method: 'GET',
+    },
+    timestamp: 1000.02,
+  })
+  cdp.emit('Network.responseReceived', {
+    requestId: 'r2',
+    response: {
+      status: 200,
+      timing: { sendEnd: 2.0, receiveHeadersStart: 22.0 },
+      headers: {},
+    },
+    timestamp: 1000.04,
+  })
+
+  const drained = tracker.drain()
+  tracker.detach()
+
+  assert.equal(drained.length, 2)
+  assert.equal(drained[0].path, '/api/community/channels/lt_scale_ch_t_0001_0002/messages?entry=1')
+  assert.equal(drained[0].path.includes('leak-me-12345'), false)
+  assert.equal(drained[0].ttfbMs, 60)
+  assert.equal(drained[0].downloadMs, 15)
+  assert.equal(drained[0].transferSize, 16384)
+  assert.equal(drained[0].serverTiming.length, 5)
+
+  // ResourceTiming supplement fills missing downloadMs/transferSize when loadingFinished did not fire yet
+  const merged = mergeApiRequests(
+    drained,
+    [
+      {
+        name: 'https://staging.alook.ai/api/community/servers/lt_scale_srv_0001/channels',
+        startTime: 505,
+        requestStart: 506,
+        responseStart: 526,
+        responseEnd: 534,
+        transferSize: 4096,
+        serverTiming: [],
+      },
+    ],
+    500,
+  )
+  assert.equal(merged[1].downloadMs, 8)
+  assert.equal(merged[1].transferSize, 4096)
+
+  assert.equal(
+    normalizeApiEndpoint('/api/community/channels/lt_scale_ch_t_0001_0002/messages?entry=1'),
+    '/api/community/channels/:channelId/messages',
+  )
+  assert.equal(
+    normalizeApiEndpoint('/api/community/servers/lt_scale_srv_0001/channels'),
+    '/api/community/servers/:serverId/channels',
+  )
+  assert.equal(
+    sanitizeApiPath('https://staging.alook.ai/api/community/dms/lt_scale_dm_0001?limit=20&session=secret999#frag'),
+    '/api/community/dms/lt_scale_dm_0001?limit=20',
+  )
+
+  const apiSummary = summarizeApiAttribution(
+    [
+      {
+        ok: true,
+        routeType: 'text',
+        mode: 'cold',
+        apiRequests: merged,
+      },
+    ],
+    { activeRouteTypes: ['text'] },
+  )
+
+  const msgEndpoint = apiSummary.byEndpoint['GET /api/community/channels/:channelId/messages']
+  assert.ok(msgEndpoint)
+  assert.equal(msgEndpoint.hasServerTiming, true)
+  assert.equal(msgEndpoint.ttfbMs.p50, 60)
+  assert.equal(msgEndpoint.downloadMs.p50, 15)
+  assert.equal(msgEndpoint.transferSize.p50, 16384)
+  assert.equal(msgEndpoint.serverTotalMs.p50, 40)
+  assert.equal(msgEndpoint.networkOverheadMs.p50, 20)
+  assert.equal(msgEndpoint.stages.d1.durMs.p50, 30)
+  assert.equal(msgEndpoint.stages.d1.queryCount.p50, 4)
+  assert.equal(msgEndpoint.stages.auth.durMs.p50, 5)
+  assert.equal(msgEndpoint.stages.ws_do.durMs.p50, 2.5)
+  assert.equal(msgEndpoint.stages.ws_do.queryCount.p50, 2)
+  assert.equal(msgEndpoint.stages.d1_max.durMs.p50, 18.5)
+  assert.equal(msgEndpoint.stages.d1_max.slowestDesc, 'SELECT community_message')
+  assert.equal(msgEndpoint.d1Max.count, 1)
+  assert.equal(msgEndpoint.d1Max.durMs.p50, 18.5)
+  assert.equal(msgEndpoint.d1Max.durMs.max, 18.5)
+  assert.equal(msgEndpoint.d1Max.slowestDesc, 'SELECT community_message')
+  assert.deepEqual(msgEndpoint.d1Max.topDescs, [
+    { desc: 'SELECT community_message', count: 1, maxDurMs: 18.5, p95DurMs: 18.5 },
+  ])
+
+  const chEndpoint = apiSummary.byEndpoint['GET /api/community/servers/:serverId/channels']
+  assert.ok(chEndpoint)
+  assert.equal(chEndpoint.hasServerTiming, false)
+  assert.equal(chEndpoint.serverTotalMs.n, 0)
+  assert.equal(chEndpoint.networkOverheadMs.n, 0)
+  assert.equal(chEndpoint.d1Max.count, 0)
+  assert.equal(chEndpoint.d1Max.slowestDesc, null)
+  assert.deepEqual(chEndpoint.d1Max.topDescs, [])
+  assert.deepEqual(chEndpoint.stages, {})
+})
+
+test('LoAF phase split guards non-rendering and inverted timestamps, sanitizes URLs, and aggregates top scripts', () => {
+  // 1. Standard rendering frame
+  const normal = computeLoafPhases({
+    startTime: 1000,
+    duration: 120,
+    blockingDuration: 70,
+    renderStart: 1070,
+    styleAndLayoutStart: 1090,
+    firstUIEventTimestamp: 998,
+    scripts: [{ forcedStyleAndLayoutDuration: 14.5 }, { forcedStyleAndLayoutDuration: 5.5 }],
+  })
+  assert.equal(normal.hasRender, true)
+  assert.equal(normal.scriptMs, 70)
+  assert.equal(normal.preLayoutRenderMs, 20)
+  assert.equal(normal.styleAndLayoutMs, 30)
+  assert.equal(normal.forcedStyleAndLayoutMs, 20)
+
+  // 2. Non-rendering entry (renderStart === 0, styleAndLayoutStart === 0)
+  const nonRender = computeLoafPhases({
+    startTime: 1200,
+    duration: 84,
+    blockingDuration: 34,
+    renderStart: 0,
+    styleAndLayoutStart: 0,
+  })
+  assert.equal(nonRender.hasRender, false)
+  assert.equal(nonRender.scriptMs, 84)
+  assert.equal(nonRender.preLayoutRenderMs, 0)
+  assert.equal(nonRender.styleAndLayoutMs, 0)
+
+  // 3. Rendering frame with styleAndLayoutStart === 0
+  const noStyleLayout = computeLoafPhases({
+    startTime: 1300,
+    duration: 90,
+    blockingDuration: 40,
+    renderStart: 1365,
+    styleAndLayoutStart: 0,
+  })
+  assert.equal(noStyleLayout.hasRender, true)
+  assert.equal(noStyleLayout.scriptMs, 65)
+  assert.equal(noStyleLayout.preLayoutRenderMs, 25)
+  assert.equal(noStyleLayout.styleAndLayoutMs, 0)
+
+  // 4. Inverted & out-of-range timestamps must NEVER emit negative phase durations
+  const edgeCases = [
+    { startTime: 1000, duration: 80, renderStart: 950, styleAndLayoutStart: 940 },
+    { startTime: 1000, duration: 80, renderStart: 1200, styleAndLayoutStart: 1250 },
+    { startTime: 1000, duration: 80, renderStart: 1050, styleAndLayoutStart: 1020 },
+    { startTime: 1000, duration: 80, renderStart: 1050, styleAndLayoutStart: 1150 },
+    { startTime: 1000, duration: -20, renderStart: -5, styleAndLayoutStart: -1, scripts: [{ forcedStyleAndLayoutDuration: -10 }] },
+  ]
+  for (const raw of edgeCases) {
+    const p = computeLoafPhases(raw)
+    assert.ok(p.scriptMs >= 0, `negative scriptMs: ${p.scriptMs}`)
+    assert.ok(p.preLayoutRenderMs >= 0, `negative preLayoutRenderMs: ${p.preLayoutRenderMs}`)
+    assert.ok(p.styleAndLayoutMs >= 0, `negative styleAndLayoutMs: ${p.styleAndLayoutMs}`)
+    assert.ok(p.forcedStyleAndLayoutMs >= 0, `negative forcedStyleAndLayoutMs: ${p.forcedStyleAndLayoutMs}`)
+  }
+
+  // 5. URL & text sanitization + clickTs filtering + aggregation
+  assert.equal(
+    sanitizeUrl('https://staging.alook.ai/_next/static/chunks/app-123.js?token=secret123#frag'),
+    '/_next/static/chunks/app-123.js',
+  )
+  assert.equal(sanitizeUrl('data:text/javascript;base64,YWJj'), '[data-url]')
+  assert.equal(
+    sanitizeUrl(`https://staging.alook.ai/${'a'.repeat(300)}.js`).length,
+    180,
+  )
+
+  const attr = extractLoafAttribution(
+    [
+      // Pre-click entry must be excluded
+      { startTime: 900, duration: 200, renderStart: 980, styleAndLayoutStart: 990, scripts: [{ invoker: 'PRE', duration: 90 }] },
+      {
+        startTime: 1010,
+        duration: 110,
+        blockingDuration: 60,
+        renderStart: 1080,
+        styleAndLayoutStart: 1095,
+        scripts: [
+          {
+            invoker: 'BUTTON.onclick',
+            invokerType: 'event-listener',
+            sourceURL: 'https://staging.alook.ai/_next/static/chunks/community.js?session=abc#line10',
+            sourceFunctionName: 'handleChannelSelect',
+            duration: 55,
+            forcedStyleAndLayoutDuration: 18,
+            executionStart: 1012,
+          },
+          {
+            invoker: 'ResizeObserver.callback',
+            invokerType: 'user-callback',
+            sourceURL: 'https://staging.alook.ai/_next/static/chunks/virtualizer.js?key=xyz',
+            sourceFunctionName: 'measureRow',
+            duration: 20,
+            forcedStyleAndLayoutDuration: 15,
+            executionStart: 1068,
+          },
+        ],
+      },
+      {
+        startTime: 1150,
+        duration: 60,
+        blockingDuration: 10,
+        renderStart: 0,
+        styleAndLayoutStart: 0,
+        scripts: [
+          {
+            invoker: 'BUTTON.onclick',
+            invokerType: 'event-listener',
+            sourceURL: 'https://staging.alook.ai/_next/static/chunks/community.js?session=def',
+            sourceFunctionName: 'handleChannelSelect',
+            duration: 45,
+            forcedStyleAndLayoutDuration: 4,
+            executionStart: 1151,
+          },
+        ],
+      },
+    ],
+    1000,
+  )
+
+  assert.equal(attr.count, 2)
+  assert.equal(attr.renderFrameCount, 1)
+  assert.equal(attr.nonRenderFrameCount, 1)
+  assert.equal(attr.entries[0].scripts[0].sourceURL, '/_next/static/chunks/community.js')
+  assert.equal(attr.entries[0].scripts[0].sourceURL.includes('session='), false)
+
+  const agg = aggregateLoafAttribution(
+    [{ ok: true, routeType: 'text', mode: 'warm', loafAttribution: attr }],
+    { activeRouteTypes: ['text'] },
+  )
+  const cell = agg.byRouteAndMode.text.warm
+  assert.equal(cell.entryCount, 2)
+  assert.equal(cell.renderEntryCount, 1)
+  assert.equal(cell.nonRenderEntryCount, 1)
+  assert.equal(cell.scriptMs.max, 70)
+  assert.equal(cell.preLayoutRenderMs.max, 15)
+  assert.equal(cell.styleAndLayoutMs.max, 25)
+  assert.equal(cell.topScripts[0].sourceFunctionName, 'handleChannelSelect')
+  assert.equal(cell.topScripts[0].totalDurationMs, 100)
+  assert.equal(cell.topScripts[0].totalForcedLayoutMs, 22)
+  assert.equal(cell.topForcedLayoutScripts[0].sourceFunctionName, 'handleChannelSelect')
+  assert.equal(cell.topForcedLayoutScripts[1].sourceFunctionName, 'measureRow')
+})
+
+test('V8 CDP CPU profile aggregation handles self/total time, recursion, idle filtering, and try/finally cleanup', async () => {
+  // Call tree: (root:1) -> renderChannel:2 -> renderChannel:3 (recursive) -> parseMarkdown:4; plus (idle:5)
+  const syntheticProfile = {
+    startTime: 0,
+    endTime: 50000,
+    nodes: [
+      { id: 1, callFrame: { functionName: '(root)', url: '', lineNumber: -1 }, children: [2, 5] },
+      {
+        id: 2,
+        callFrame: {
+          functionName: 'renderChannel',
+          url: 'https://staging.alook.ai/_next/static/chunks/channel.js?token=secret123#top',
+          lineNumber: 42,
+        },
+        children: [3],
+      },
+      {
+        id: 3,
+        callFrame: {
+          functionName: 'renderChannel',
+          url: 'https://staging.alook.ai/_next/static/chunks/channel.js?token=secret456',
+          lineNumber: 42,
+        },
+        children: [4],
+      },
+      {
+        id: 4,
+        callFrame: {
+          functionName: 'parseMarkdown',
+          url: 'https://staging.alook.ai/_next/static/chunks/markdown.js',
+          lineNumber: 120,
+        },
+        children: [],
+      },
+      { id: 5, callFrame: { functionName: '(idle)', url: '', lineNumber: -1 }, children: [] },
+    ],
+    // 10ms in renderChannel(2), 10ms in recursive renderChannel(3), 20ms in parseMarkdown(4), 10ms in (idle:5)
+    samples: [2, 3, 4, 4, 5],
+    timeDeltas: [10000, 10000, 10000, 10000, 10000],
+  }
+
+  const summary = aggregateCpuProfile(syntheticProfile, { topN: 10 })
+  assert.equal(summary.sampleCount, 5)
+  assert.equal(summary.totalProfileMs, 50)
+  assert.equal(summary.idleMs, 10)
+  assert.equal(summary.activeCpuMs, 40)
+  assert.equal(summary.hotFunctions.length, 2)
+  // Both have 20ms selfMs; renderChannel has higher totalMs (40ms vs 20ms) and does NOT double-count recursion!
+  assert.equal(summary.hotFunctions[0].functionName, 'renderChannel')
+  assert.equal(summary.hotFunctions[0].url, '/_next/static/chunks/channel.js')
+  assert.equal(summary.hotFunctions[0].lineNumber, 42)
+  assert.equal(summary.hotFunctions[0].selfMs, 20)
+  assert.equal(summary.hotFunctions[0].totalMs, 40)
+  assert.equal(summary.hotFunctions[0].selfPct, 50)
+  assert.equal(summary.hotFunctions[1].functionName, 'parseMarkdown')
+  assert.equal(summary.hotFunctions[1].selfMs, 20)
+  assert.equal(summary.hotFunctions[1].totalMs, 20)
+  assert.equal(summary.hotFunctions[1].selfPct, 50)
+
+  // Verify runDiagnosticCpuProfile happy path command sequence
+  const happyCalls = []
+  const happyCdp = {
+    async send(method) {
+      happyCalls.push(method)
+      if (method === 'Profiler.stop') return { profile: syntheticProfile }
+      return {}
+    },
+  }
+  const happyRes = await runDiagnosticCpuProfile({
+    cdp: happyCdp,
+    timeoutMs: 5000,
+    runSwitch: async () => ({ clickToInteractiveMs: 88.5 }),
+  })
+  assert.equal(happyRes.ok, true)
+  assert.equal(happyRes.switchMs, 88.5)
+  assert.equal(happyRes.hotFunctions[0].functionName, 'renderChannel')
+  assert.deepEqual(happyCalls, [
+    'Profiler.enable',
+    'Profiler.setSamplingInterval',
+    'Profiler.start',
+    'Profiler.stop',
+    'Profiler.disable',
+  ])
+
+  // Verify try/finally guarantees Profiler.stop + Profiler.disable when runSwitch throws
+  const failCalls = []
+  const failCdp = {
+    async send(method) {
+      failCalls.push(method)
+      return {}
+    },
+  }
+  const failRes = await runDiagnosticCpuProfile({
+    cdp: failCdp,
+    timeoutMs: 5000,
+    runSwitch: async () => {
+      throw new Error('switch failed with token=secret-value-xyz')
+    },
+  })
+  assert.equal(failRes.ok, false)
+  assert.equal(failRes.error.includes('secret-value-xyz'), false)
+  assert.deepEqual(failCalls, [
+    'Profiler.enable',
+    'Profiler.setSamplingInterval',
+    'Profiler.start',
+    'Profiler.stop',
+    'Profiler.disable',
+  ])
+
+  // Verify strict timeout triggers cleanup too
+  const timeoutCalls = []
+  const timeoutCdp = {
+    async send(method) {
+      timeoutCalls.push(method)
+      return {}
+    },
+  }
+  const timeoutRes = await runDiagnosticCpuProfile({
+    cdp: timeoutCdp,
+    timeoutMs: 120,
+    runSwitch: () => new Promise(resolve => setTimeout(resolve, 600)),
+  })
+  assert.equal(timeoutRes.ok, false)
+  assert.match(timeoutRes.error, /timed out/i)
+  assert.ok(timeoutCalls.includes('Profiler.stop'))
+  assert.ok(timeoutCalls.includes('Profiler.disable'))
+})
+
+test('per-region DOM breakdown counts verified src/web landmarks without double-counting nested overlays and tracks retention progression', () => {
+  class MiniElement {
+    constructor(tagName, attrs = {}) {
+      this.tagName = tagName.toUpperCase()
+      this.attrs = { ...attrs }
+      this.children = []
+      this.parent = null
+    }
+    appendChild(child) {
+      child.parent = this
+      this.children.push(child)
+      return child
+    }
+    getAttribute(name) {
+      return Object.hasOwn(this.attrs, name) ? this.attrs[name] : null
+    }
+    contains(other) {
+      let cur = other
+      while (cur) {
+        if (cur === this) return true
+        cur = cur.parent
+      }
+      return false
+    }
+    getElementsByTagName(tag) {
+      const target = tag.toUpperCase()
+      const out = []
+      const walk = (node) => {
+        for (const child of node.children) {
+          if (target === '*' || child.tagName === target) out.push(child)
+          walk(child)
+        }
+      }
+      walk(this)
+      return out
+    }
+    matches(selector) {
+      if (selector.includes(':has(')) throw new SyntaxError('Unsupported :has in mini DOM')
+      const suffixMatch = selector.match(/^\[([^=\]]+)\$="([^"]+)"\]$/)
+      if (suffixMatch) {
+        const [, attr, suffix] = suffixMatch
+        const val = this.getAttribute(attr)
+        return typeof val === 'string' && val.endsWith(suffix)
+      }
+      const exactMatch = selector.match(/^\[([^=\]]+)="([^"]*)"\]$/)
+      if (exactMatch) {
+        const [, attr, expected] = exactMatch
+        return this.getAttribute(attr) === expected
+      }
+      const presenceMatch = selector.match(/^\[([^=\]]+)\]$/)
+      if (presenceMatch) {
+        return this.getAttribute(presenceMatch[1]) !== null
+      }
+      return false
+    }
+    querySelectorAll(selector) {
+      const out = []
+      const walk = (node) => {
+        for (const child of node.children) {
+          if (child.matches(selector)) out.push(child)
+          walk(child)
+        }
+      }
+      walk(this)
+      return out
+    }
+  }
+
+  const doc = new MiniElement('html')
+  const body = doc.appendChild(new MiniElement('body'))
+
+  // ServerRail: nav + 3 buttons + 2 svgs = 6 nodes
+  const rail = body.appendChild(new MiniElement('nav', { 'data-alook': 'server-rail' }))
+  for (let i = 0; i < 3; i++) {
+    const btn = rail.appendChild(new MiniElement('button', { 'data-testid': `srv-${i}` }))
+    if (i < 2) btn.appendChild(new MiniElement('svg'))
+  }
+
+  // ChannelSidebar: aside + 4 rows = 5 nodes
+  const sidebar = body.appendChild(new MiniElement('aside', { 'data-alook': 'channel-sidebar' }))
+  for (let i = 0; i < 4; i++) sidebar.appendChild(new MiniElement('div'))
+
+  // MessageList: scroller + 6 message nodes + 1 svg = 8 nodes
+  const msgList = body.appendChild(new MiniElement('div', { 'data-testid': 'community-message-scroller' }))
+  for (let i = 0; i < 6; i++) msgList.appendChild(new MiniElement('article'))
+  msgList.appendChild(new MiniElement('svg'))
+
+  // Composer: base + 2 buttons = 3 nodes
+  const composer = body.appendChild(new MiniElement('div', { 'data-slot': 'community-composer-base' }))
+  composer.appendChild(new MiniElement('div'))
+  composer.appendChild(new MiniElement('button'))
+
+  // Persistent chrome slots with -overlay/-backdrop suffixes must NOT be misclassified as Overlays
+  const userBarOverlay = body.appendChild(new MiniElement('div', { 'data-slot': 'community-user-bar-overlay' }))
+  userBarOverlay.appendChild(new MiniElement('span'))
+  const mainBackdrop = body.appendChild(new MiniElement('div', { 'data-slot': 'community-main-backdrop' }))
+  mainBackdrop.appendChild(new MiniElement('div'))
+  const sidebarBackdrop = body.appendChild(new MiniElement('div', { 'data-slot': 'community-sidebar-backdrop' }))
+  sidebarBackdrop.appendChild(new MiniElement('div'))
+  const actionBarOverlay = body.appendChild(new MiniElement('div', { 'data-slot': 'message-block-action-bar-overlay' }))
+  actionBarOverlay.appendChild(new MiniElement('button'))
+
+  // Overlays: portal containing nested dialog-content + dialog-overlay + 2 children = 5 nodes total (must NOT double count!)
+  const portal = body.appendChild(new MiniElement('div', { 'data-slot': 'dialog-portal' }))
+  portal.appendChild(new MiniElement('div', { 'data-slot': 'dialog-overlay' }))
+  const dialog = portal.appendChild(new MiniElement('div', { 'data-slot': 'dialog-content', role: 'dialog' }))
+  dialog.appendChild(new MiniElement('h2'))
+  dialog.appendChild(new MiniElement('p'))
+  // Sibling explicit overlay backdrops (popover-backdrop + context-menu-backdrop = 2 nodes)
+  body.appendChild(new MiniElement('div', { 'data-slot': 'popover-backdrop' }))
+  body.appendChild(new MiniElement('div', { 'data-slot': 'context-menu-backdrop' }))
+
+  const fn = vm.runInNewContext(`(${collectDomBreakdownInPage.toString()})`, {
+    document: {
+      querySelectorAll: (s) => doc.querySelectorAll(s),
+      getElementsByTagName: (t) => doc.getElementsByTagName(t),
+    },
+  })
+  const rawBreakdown = fn({ regionSelectors: DOM_REGION_SELECTORS, topN: 5 })
+  const breakdown = sanitizeDomBreakdown(rawBreakdown, { topN: 5 })
+
+  assert.equal(breakdown.regions.ServerRail, 6)
+  assert.equal(breakdown.regions.ChannelSidebar, 5)
+  assert.equal(breakdown.regions.DmSidebar, 0)
+  assert.equal(breakdown.regions.ForumPostList, 0)
+  assert.equal(breakdown.regions.MessageList, 8)
+  assert.equal(breakdown.regions.Composer, 3)
+  // 5 (dialog-portal subtree) + 1 (popover-backdrop) + 1 (context-menu-backdrop) = 7; persistent chrome excluded!
+  assert.equal(breakdown.regions.Overlays, 7)
+  assert.equal(breakdown.svgNodes, 3)
+  assert.equal(breakdown.topContainers[0].descriptor, 'div[data-testid="community-message-scroller"]')
+  assert.equal(breakdown.topContainers[0].nodes, 8)
+
+  // Regression: ForumPostList containing [data-message-list-content] must NOT match MessageList,
+  // and [data-alook="message-stream"] matches MessageList even without community-message-scroller.
+  const forumDoc = new MiniElement('html')
+  const forumBody = forumDoc.appendChild(new MiniElement('body'))
+  const forumViewport = forumBody.appendChild(new MiniElement('div', { 'data-testid': 'community-forum-post-list', 'data-community-conversation-subtype': 'forum' }))
+  const forumContent = forumViewport.appendChild(new MiniElement('div', { 'data-message-list-content': '' }))
+  forumContent.appendChild(new MiniElement('article'))
+  forumContent.appendChild(new MiniElement('article'))
+  // Persistent chrome only (zero real overlays)
+  forumBody.appendChild(new MiniElement('div', { 'data-slot': 'community-user-bar-overlay' }))
+  forumBody.appendChild(new MiniElement('div', { 'data-slot': 'community-conversation-backdrop' }))
+  forumBody.appendChild(new MiniElement('div', { 'data-slot': 'community-rail-folder-backdrop' }))
+  forumBody.appendChild(new MiniElement('div', { 'data-slot': 'message-block-action-bar-overlay' }))
+
+  const forumFn = vm.runInNewContext(`(${collectDomBreakdownInPage.toString()})`, {
+    document: {
+      querySelectorAll: (s) => forumDoc.querySelectorAll(s),
+      getElementsByTagName: (t) => forumDoc.getElementsByTagName(t),
+    },
+  })
+  const forumBreakdown = sanitizeDomBreakdown(forumFn({ regionSelectors: DOM_REGION_SELECTORS, topN: 5 }), { topN: 5 })
+  assert.equal(forumBreakdown.regions.ForumPostList, 4)
+  assert.equal(forumBreakdown.regions.MessageList, 0, 'ForumPostList [data-message-list-content] must not match MessageList')
+  assert.equal(forumBreakdown.regions.Overlays, 0, 'Persistent community/message chrome must not match Overlays')
+
+  const streamDoc = new MiniElement('html')
+  const streamBody = streamDoc.appendChild(new MiniElement('body'))
+  const streamRoot = streamBody.appendChild(new MiniElement('div', { 'data-alook': 'message-stream' }))
+  streamRoot.appendChild(new MiniElement('div'))
+  streamRoot.appendChild(new MiniElement('div'))
+  const alertOverlay = streamBody.appendChild(new MiniElement('div', { 'data-slot': 'alert-dialog-overlay' }))
+  alertOverlay.appendChild(new MiniElement('span'))
+  const sheetOverlay = streamBody.appendChild(new MiniElement('div', { 'data-slot': 'sheet-overlay' }))
+  sheetOverlay.appendChild(new MiniElement('span'))
+  const streamFn = vm.runInNewContext(`(${collectDomBreakdownInPage.toString()})`, {
+    document: {
+      querySelectorAll: (s) => streamDoc.querySelectorAll(s),
+      getElementsByTagName: (t) => streamDoc.getElementsByTagName(t),
+    },
+  })
+  const streamBreakdown = sanitizeDomBreakdown(streamFn({ regionSelectors: DOM_REGION_SELECTORS, topN: 5 }), { topN: 5 })
+  assert.equal(streamBreakdown.regions.MessageList, 3)
+  assert.equal(streamBreakdown.regions.ForumPostList, 0)
+  assert.equal(streamBreakdown.regions.Overlays, 4)
+
+  const retention = summarizeMemoryAndDomRetention({
+    samples: [
+      {
+        ok: true,
+        routeType: 'text',
+        mode: 'warm',
+        heapDeltaMb: 1.5,
+        domNodesDelta: 20,
+        beforeMetrics: { jsHeapUsedMb: 40, domNodes: 1000, cdpNodes: 1500, jsEventListeners: 300 },
+        afterMetrics: { jsHeapUsedMb: 41.5, domNodes: 1020, cdpNodes: 1540, jsEventListeners: 312, domBreakdown: breakdown },
+      },
+    ],
+    peaks: {
+      initialJsHeapUsedMb: 38,
+      peakJsHeapUsedMb: 48,
+      finalJsHeapUsedMb: 41.5,
+      initialDomNodes: 950,
+      peakDomNodes: 1200,
+      finalDomNodes: 1020,
+      initialCdpNodes: 1400,
+      peakCdpNodes: 1800,
+      finalCdpNodes: 1540,
+      initialJsEventListeners: 280,
+      peakJsEventListeners: 350,
+      finalJsEventListeners: 312,
+      initialDomBreakdown: breakdown,
+      peakDomBreakdown: breakdown,
+      finalDomBreakdown: breakdown,
+    },
+    activeRouteTypes: ['text'],
+  })
+
+  assert.deepEqual(retention.progression.jsHeapUsedMb, { initial: 38, peak: 48, final: 41.5, netDelta: 3.5 })
+  assert.deepEqual(retention.progression.jsEventListeners, { initial: 280, peak: 350, final: 312, netDelta: 32 })
+  assert.equal(retention.domBreakdown.byRouteAndMode.text.warm.regions.MessageList.p50, 8)
+  assert.equal(retention.domBreakdown.byRouteAndMode.text.warm.jsEventListenersDelta.p50, 12)
+  assert.equal(DOM_REGION_NAMES.includes('Overlays'), true)
+})
+
+test('summary.md renders full attribution tables, preserves backward-compatible report keys, and blocks secret leaks in full and partial attribution payloads', async () => {
+  const seed = 'attr-seed-secret-never-leak-111'
+  const authSecret = 'attr-auth-secret-never-leak-222'
+  const accounts = buildRouteBenchAccounts({
+    baseUrl: 'https://staging.alook.ai',
+    count: 2,
+    sessionSeed: seed,
+    betterAuthSecret: authSecret,
+  })
+  const secretValues = collectSecretRedactionValues({ sessionSeed: seed, betterAuthSecret: authSecret, accounts })
+
+  const sampleBreakdown = sanitizeDomBreakdown({
+    totalNodes: 1420,
+    svgNodes: 44,
+    regions: {
+      ServerRail: 180,
+      ChannelSidebar: 240,
+      DmSidebar: 0,
+      ForumPostList: 0,
+      MessageList: 620,
+      Composer: 48,
+      Overlays: 12,
+    },
+    topContainers: [
+      { descriptor: 'div[data-testid="community-message-scroller"]', nodes: 620, svgs: 12 },
+    ],
+  })
+
+  const richSamples = [
+    {
+      ok: true,
+      routeType: 'text',
+      mode: 'warm',
+      sampleIndex: 0,
+      targetId: 'lt_scale_ch_t_0001_0002',
+      apiTtfbMaxMs: 55,
+      apiRequests: [
+        {
+          method: 'GET',
+          path: '/api/community/channels/lt_scale_ch_t_0001_0002/messages?entry=1',
+          status: 200,
+          ttfbMs: 55,
+          downloadMs: 6,
+          transferSize: 12400,
+          serverTiming: parseServerTimingHeader(
+            'total;dur=34.0, auth;dur=4.0, d1;dur=24.0;desc="n=3", d1_max;dur=16.2;desc="SELECT community_message", ws_do;dur=1.8;desc="n=1"',
+          ),
+        },
+        {
+          method: 'GET',
+          path: '/api/community/servers/lt_scale_srv_0001/channels',
+          status: 200,
+          ttfbMs: 22,
+          downloadMs: 3,
+          transferSize: 3200,
+          serverTiming: [],
+        },
+      ],
+      clickToPaintMs: 42,
+      inpMs: 96,
+      loafCount: 1,
+      loafMaxMs: 112,
+      loafBlockingMs: 62,
+      loafAttribution: extractLoafAttribution(
+        [
+          {
+            startTime: 1005,
+            duration: 112,
+            blockingDuration: 62,
+            renderStart: 1075,
+            styleAndLayoutStart: 1090,
+            scripts: [
+              {
+                invoker: 'BUTTON.onclick',
+                invokerType: 'event-listener',
+                sourceURL: 'https://staging.alook.ai/_next/static/chunks/main.js?foo=bar',
+                sourceFunctionName: 'switchChannel',
+                duration: 64,
+                forcedStyleAndLayoutDuration: 19,
+                executionStart: 1006,
+              },
+            ],
+          },
+        ],
+        1000,
+      ),
+      clickToInteractiveMs: 148,
+      beforeMetrics: { jsHeapUsedMb: 44, domNodes: 1380, cdpNodes: 2100, jsEventListeners: 410 },
+      afterMetrics: {
+        jsHeapUsedMb: 46.5,
+        domNodes: 1420,
+        cdpNodes: 2160,
+        jsEventListeners: 422,
+        domBreakdown: sampleBreakdown,
+      },
+      heapDeltaMb: 2.5,
+      domNodesDelta: 40,
+      cdpNodesDelta: 60,
+      jsEventListenersDelta: 12,
+    },
+  ]
+
+  const outDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-attr-'))
+  try {
+    const { report, summaryMd } = await runRouteBench(
+      {
+        baseUrl: 'https://staging.alook.ai',
+        scale: 'small',
+        routes: 'text',
+        coldSamples: 1,
+        warmSamples: 1,
+        sessionSeed: seed,
+        authSecret,
+        outDir,
+      },
+      {
+        verifySession: async () => {},
+        verifyFixture: async () => ({ serverCount: 15 }),
+        executeBrowserProbe: async () => ({
+          browserVersion: 'test-chromium',
+          pageErrors: 0,
+          samples: richSamples,
+          peaks: {
+            peakJsHeapUsedMb: 46.5,
+            peakDomNodes: 1420,
+            peakCdpNodes: 2160,
+            peakJsEventListeners: 422,
+            initialJsHeapUsedMb: 44,
+            finalJsHeapUsedMb: 46.5,
+            initialDomNodes: 1380,
+            finalDomNodes: 1420,
+            initialCdpNodes: 2100,
+            finalCdpNodes: 2160,
+            initialJsEventListeners: 410,
+            finalJsEventListeners: 422,
+            initialDomBreakdown: sampleBreakdown,
+            peakDomBreakdown: sampleBreakdown,
+            finalDomBreakdown: sampleBreakdown,
+          },
+          cpuProfiles: {
+            text: {
+              targetId: 'lt_scale_ch_t_0001_0002',
+              ok: true,
+              switchMs: 132,
+              sampleCount: 40,
+              totalProfileMs: 130,
+              activeCpuMs: 95,
+              idleMs: 35,
+              hotFunctions: [
+                {
+                  functionName: 'reconcileMessageList',
+                  url: '/_next/static/chunks/messages.js',
+                  lineNumber: 88,
+                  hitCount: 18,
+                  selfMs: 42.5,
+                  totalMs: 71.0,
+                  selfPct: 44.74,
+                },
+              ],
+            },
+          },
+        }),
+      },
+    )
+
+    // Backward-compatible top-level report.json keys
+    for (const legacyKey of [
+      'schemaVersion',
+      'kind',
+      'status',
+      'error',
+      'failedAt',
+      'completedSamples',
+      'expectedSamples',
+      'runId',
+      'startedAt',
+      'finishedAt',
+      'elapsedMs',
+      'config',
+      'dataset',
+      'runner',
+      'totals',
+      'resources',
+      'byRouteAndMode',
+      'attribution',
+    ]) {
+      assert.ok(Object.hasOwn(report, legacyKey), `Missing report.json top-level key: ${legacyKey}`)
+    }
+
+    assert.match(summaryMd, /## LoAF Phase Split & Top Offending Scripts/)
+    assert.match(summaryMd, /switchChannel/)
+    assert.match(summaryMd, /## Post-Measurement Diagnostic CPU Profiles/)
+    assert.match(summaryMd, /reconcileMessageList/)
+    assert.match(summaryMd, /## DOM Region Breakdown & Memory \/ Listener Retention/)
+    assert.match(summaryMd, /JS Event Listeners/)
+    assert.match(summaryMd, /## API Endpoint Latency & Server-Timing Breakdown/)
+    assert.match(summaryMd, /d1: 24\.0\/24\.0ms \(n=3\/3\)/)
+    assert.match(summaryMd, /ws_do: 1\.8\/1\.8ms \(n=1\/1\)/)
+    assert.match(summaryMd, /16\.2 \/ 16\.2 \(`SELECT community_message`\)/)
+    assert.match(summaryMd, /d1_max: 16\.2\/16\.2ms \(SELECT community_message\)/)
+    assert.match(summaryMd, /GET \/api\/community\/servers\/:serverId\/channels` \| 1 \| 22\.0 \/ 22\.0 \| 3\.0 \/ 3\.0 \| 3200 \| n\/a \| n\/a \| n\/a \| n\/a \|/)
+    assert.match(summaryMd, /## Slowest Samples \/ Outlier Drilldown/)
+
+    const reportDisk = await readFile(join(outDir, 'report.json'), 'utf8')
+    const summaryDisk = await readFile(join(outDir, 'summary.md'), 'utf8')
+    assertNoSecretLeak(reportDisk, secretValues, 'report.json')
+    assertNoSecretLeak(summaryDisk, secretValues, 'summary.md')
+
+    // Disabled --no-cpu-profile renders explicit opt-out note in summary.md
+    const noCpuReport = summarizeRouteBench({
+      metadata: { ...report, config: { ...report.config, cpuProfile: false } },
+      samples: richSamples,
+      cpuProfileEnabled: false,
+    })
+    assert.match(routeBenchMarkdown(noCpuReport), /disabled via `--no-cpu-profile`/)
+  } finally {
+    await rm(outDir, { recursive: true, force: true })
+  }
+
+  // Secret leak inside attribution payload on BOTH full and try/finally partial failure paths MUST abort before disk writes
+  const fullLeakDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-attr-leak-full-'))
+  try {
+    await assert.rejects(
+      () => runRouteBench(
+        {
+          baseUrl: 'https://staging.alook.ai',
+          scale: 'small',
+          routes: 'text',
+          coldSamples: 1,
+          warmSamples: 1,
+          sessionSeed: seed,
+          authSecret,
+          outDir: fullLeakDir,
+        },
+        {
+          verifySession: async () => {},
+          verifyFixture: async () => ({ serverCount: 15 }),
+          executeBrowserProbe: async () => ({
+            browserVersion: 'test-chromium',
+            pageErrors: 0,
+            samples: richSamples,
+            cpuProfiles: {
+              text: {
+                ok: true,
+                switchMs: 50,
+                sampleCount: 1,
+                totalProfileMs: 50,
+                activeCpuMs: 50,
+                idleMs: 0,
+                hotFunctions: [{ functionName: `fn_${accounts[0].token}`, url: '/a.js', lineNumber: 1, hitCount: 1, selfMs: 50, totalMs: 50, selfPct: 100 }],
+              },
+            },
+          }),
+        },
+      ),
+      /Secret leak detected/i,
+    )
+    assert.deepEqual(await readdir(fullLeakDir), [])
+  } finally {
+    await rm(fullLeakDir, { recursive: true, force: true })
+  }
+
+  const partialLeakDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-attr-leak-partial-'))
+  try {
+    await assert.rejects(
+      () => runRouteBench(
+        {
+          baseUrl: 'https://staging.alook.ai',
+          scale: 'small',
+          routes: 'text,forum',
+          coldSamples: 1,
+          warmSamples: 1,
+          sessionSeed: seed,
+          authSecret,
+          outDir: partialLeakDir,
+        },
+        {
+          verifySession: async () => {},
+          verifyFixture: async () => ({ serverCount: 15 }),
+          executeBrowserProbe: async ({ onSample, onState }) => {
+            onSample?.({
+              ...richSamples[0],
+              apiRequests: [
+                {
+                  method: 'GET',
+                  path: '/api/community/channels/x/messages',
+                  status: 200,
+                  ttfbMs: 20,
+                  serverTiming: [{ name: 'd1', durMs: 10, desc: `leaked ${seed}` }],
+                },
+              ],
+            })
+            onState?.({ phase: 'route-sample', routeType: 'forum', mode: 'cold', sampleIndex: 0 })
+            throw new Error('Mid-run timeout')
+          },
+        },
+      ),
+      /Secret leak detected/i,
+    )
+    assert.deepEqual(await readdir(partialLeakDir), [])
+  } finally {
+    await rm(partialLeakDir, { recursive: true, force: true })
+  }
+
+  // Confirm sanitizeAttributionText strips Better Auth cookie markers directly
+  assert.equal(
+    sanitizeAttributionText('header __Secure-better-auth.session_token=abc123.xyz ok'),
+    'header [redacted] ok',
+  )
+
+  // Mid-run failure after route 1 finishes timed samples + diagnostic CPU profile persists partial attribution safely
+  const partialAttrDir = await mkdtemp(join(os.tmpdir(), 'alook-route-bench-attr-partial-ok-'))
+  try {
+    await assert.rejects(
+      () => runRouteBench(
+        {
+          baseUrl: 'https://staging.alook.ai',
+          scale: 'small',
+          routes: 'text,forum',
+          coldSamples: 1,
+          warmSamples: 1,
+          sessionSeed: seed,
+          authSecret,
+          outDir: partialAttrDir,
+        },
+        {
+          verifySession: async () => {},
+          verifyFixture: async () => ({ serverCount: 15 }),
+          executeBrowserProbe: async ({ onSample, onState }) => {
+            onSample?.(richSamples[0])
+            onState?.({
+              browserVersion: 'test-chromium',
+              pageErrors: 0,
+              phase: 'cpu-profile',
+              routeType: 'text',
+              mode: 'diagnostic',
+              sampleIndex: 0,
+              targetId: 'lt_scale_ch_t_0001_0002',
+              cpuProfiles: {
+                text: {
+                  targetId: 'lt_scale_ch_t_0001_0002',
+                  ok: true,
+                  switchMs: 120,
+                  sampleCount: 20,
+                  totalProfileMs: 120,
+                  activeCpuMs: 90,
+                  idleMs: 30,
+                  hotFunctions: [
+                    {
+                      functionName: 'reconcileMessageList',
+                      url: '/_next/static/chunks/messages.js',
+                      lineNumber: 88,
+                      hitCount: 12,
+                      selfMs: 36,
+                      totalMs: 60,
+                      selfPct: 40,
+                    },
+                  ],
+                },
+              },
+            })
+            onState?.({ phase: 'route-sample', routeType: 'forum', mode: 'cold', sampleIndex: 0, targetId: 'lt_scale_ch_f_0001_0001' })
+            throw new Error('Forum route timed out during cold sample 0')
+          },
+        },
+      ),
+      /Forum route timed out/i,
+    )
+
+    const partialReportRaw = await readFile(join(partialAttrDir, 'report.json'), 'utf8')
+    const partialSummaryRaw = await readFile(join(partialAttrDir, 'summary.md'), 'utf8')
+    assertNoSecretLeak(partialReportRaw, secretValues, 'partial report.json')
+    assertNoSecretLeak(partialSummaryRaw, secretValues, 'partial summary.md')
+
+    const partialReport = JSON.parse(partialReportRaw)
+    assert.equal(partialReport.status, 'failed')
+    assert.equal(partialReport.attribution.cpuProfiles.byRoute.text.ok, true)
+    assert.equal(partialReport.attribution.cpuProfiles.byRoute.text.hotFunctions[0].functionName, 'reconcileMessageList')
+    assert.equal(partialReport.attribution.loaf.byRouteAndMode.text.warm.entryCount, 1)
+    assert.match(partialSummaryRaw, /Status: FAILED/)
+    assert.match(partialSummaryRaw, /reconcileMessageList/)
+  } finally {
+    await rm(partialAttrDir, { recursive: true, force: true })
   }
 })
