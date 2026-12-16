@@ -24,7 +24,11 @@ function documentSender(
   sessionStorage?: Storage,
 ) {
   const html = rawContractInput0
-  const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1]
+  const openTag = "<script>"
+  const closeTag = "</script>"
+  const scriptStart = html.indexOf(openTag)
+  const scriptEnd = scriptStart === -1 ? -1 : html.indexOf(closeTag, scriptStart + openTag.length)
+  const script = scriptStart === -1 || scriptEnd === -1 ? undefined : html.slice(scriptStart + openTag.length, scriptEnd)
   if (!script) throw new Error("missing event document script")
   const window = {
     gtag: undefined as ((...args: unknown[]) => void) | undefined,

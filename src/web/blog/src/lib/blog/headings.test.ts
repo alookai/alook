@@ -42,4 +42,11 @@ describe("blog headings extractor", () => {
     expect(headings.every((h) => h.id.length > 0 && h.text.length > 0)).toBe(true);
     expect(getBlogHeadingsBySlug("non-existent-post-slug")).toEqual([]);
   });
+
+  it("strips nested HTML tags in headings to a fixed point", () => {
+    const mdx = "## Safe <scr<script>ipt>Heading</script> Title";
+    expect(extractBlogHeadings(mdx)).toEqual([
+      { id: "safe-heading-title", text: "Safe Heading Title" },
+    ]);
+  });
 });

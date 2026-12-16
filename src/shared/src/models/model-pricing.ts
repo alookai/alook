@@ -165,7 +165,6 @@ const UNPRICEABLE_MODELS: ReadonlySet<string> = new Set([
   "unknown",
 ]);
 
-const CONTEXT_TAG_RE = /\[[^\]]+\]$/;
 const BEDROCK_ANTHROPIC_RE = /^(?:[a-z][a-z0-9_-]*[/:])*(?:(?:us|eu|apac|global)\.)?anthropic\.(claude-.+)$/;
 const BEDROCK_VERSION_RE = /-v\d+:\d+$/;
 const DATE_OR_LATEST_RE = /(?:-20\d{6}|-20\d{2}-\d{2}-\d{2}|-latest)$/;
@@ -183,11 +182,23 @@ function normalizeBackendNamespace(backendId: string | null | undefined): string
   return normalized || null;
 }
 
+function findTrailingContextTagStart(value: string): number {
+  if (!value.endsWith("]")) return -1;
+  let open = -1;
+  for (let i = value.length - 2; i >= 0; i -= 1) {
+    const ch = value[i];
+    if (ch === "]") break;
+    if (ch === "[") open = i;
+  }
+  return open !== -1 && open < value.length - 2 ? open : -1;
+}
+
 function stripSingleContextTag(value: string): string | null {
-  if (!CONTEXT_TAG_RE.test(value)) return value;
-  const stripped = value.replace(CONTEXT_TAG_RE, "");
+  const tagStart = findTrailingContextTagStart(value);
+  if (tagStart === -1) return value;
+  const stripped = value.slice(0, tagStart);
   // Reject double-tagged ids (e.g. `claude-sonnet-4-6[1m][2m]`) rather than guessing.
-  return CONTEXT_TAG_RE.test(stripped) ? null : stripped;
+  return findTrailingContextTagStart(stripped) !== -1 ? null : stripped;
 }
 
 function stripRoutingPrefix(value: string): string {

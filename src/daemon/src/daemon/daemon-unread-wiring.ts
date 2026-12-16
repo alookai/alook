@@ -206,9 +206,14 @@ export function createPrepareUnreadDelivery(
         body: JSON.stringify({ max: MAX_INLINE_UNREAD_MESSAGES + 1 }),
         signal: AbortSignal.any([deps.stopSignal, AbortSignal.timeout(JIT_INBOX_PULL_TIMEOUT_MS)]),
       };
+      const serverBase = (() => {
+        let end = deps.serverUrl.length;
+        while (end > 0 && deps.serverUrl[end - 1] === "/") end -= 1;
+        return end === deps.serverUrl.length ? deps.serverUrl : deps.serverUrl.slice(0, end);
+      })();
       const res = deps.useProxyUpstreamPool
         ? await deps.proxy.fetchUpstream("/api/community/users/me/inbox/pull", init)
-        : await fetch(`${deps.serverUrl.replace(/\/+$/, "")}/api/community/users/me/inbox/pull`, init);
+        : await fetch(`${serverBase}/api/community/users/me/inbox/pull`, init);
       if (!res.ok) return null;
       const parsed = (await res.json()) as unknown;
       if (

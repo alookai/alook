@@ -141,4 +141,30 @@ describe("Alook Docs Markdown engine", () => {
       ],
     })
   })
+
+  it("escapes backslashes before pipes in serialized markdown table cells", () => {
+    const doc = {
+      type: "doc",
+      content: [
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Pattern" }] }] },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text: "a\\|b" }] }] },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+    expect(docJsonToMarkdown(doc)).toContain("| a\\\\\\|b |")
+  })
 })

@@ -127,7 +127,7 @@ function serializeInline(nodes: readonly DocNode[] | undefined, inTableCell = fa
     let text = node.text ?? ""
     if (!text) continue
     if (inTableCell) {
-      text = text.replace(/\|/g, "\\|").replace(/\r?\n/g, " ")
+      text = text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ")
     }
     const marks = node.marks ?? []
     const hasCode = marks.some((m) => m.type === "code")

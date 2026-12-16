@@ -101,4 +101,28 @@ describe("authenticated local memory commit", () => {
     const replies = await Promise.all(Array.from({ length: 8 }, (_, n) => s.request({ log: `I checked source ${n}.`, reset: false })));
     expect(replies.map((r) => r.body.no).sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
   });
+  it("sanitizes unexpected commit errors without leaking internal details", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "commit-proxy-err-"));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: path.join(dir, "vouchers") });
+    const reg = broker.mint("bot", "launch", ["send"], "synthetic-runner");
+    const proxy = await startCredentialProxy(broker, {
+      onMemoryCommit: () => { throw new Error("EACCES: secret /Users/internal/path"); },
+    });
+    cleanups.push(() => proxy.close());
+    const badJson = await fetch(`${proxy.url}${LOCAL_MEMORY_COMMIT_PATH}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: "{not-json",
+    });
+    expect(badJson.status).toBe(400);
+    await expect(badJson.json()).resolves.toEqual({ error: "commit: invalid JSON" });
+    const internalErr = await fetch(`${proxy.url}${LOCAL_MEMORY_COMMIT_PATH}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ log: "ok", reset: false }),
+    });
+    expect(internalErr.status).toBe(400);
+    await expect(internalErr.json()).resolves.toEqual({ error: "commit: failed" });
+  });
 });

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import type { ProviderQuotaObservation, QuotaLimit } from "../contract.js";
 
 export type QuotaReadOptions = {
@@ -11,10 +11,11 @@ export type QuotaReadOptions = {
   command?: string;
 };
 
+const PROCESS_FINGERPRINT_KEY = randomBytes(32);
 const sources = new Map<string, { identity: string; epoch: string }>();
 
 export function quotaSource(provider: string, identity: string) {
-  const hash = createHash("sha256").update(identity).digest("hex");
+  const hash = createHmac("sha256", PROCESS_FINGERPRINT_KEY).update(identity).digest("hex");
   let source = sources.get(provider);
   if (source?.identity !== hash) {
     source = { identity: hash, epoch: randomBytes(16).toString("base64url") };

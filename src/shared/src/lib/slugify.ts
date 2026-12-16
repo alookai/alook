@@ -13,10 +13,14 @@
  * same way an empty name is rejected today.
  */
 export function slugify(name: string): string {
-  return name
+  const collapsed = name
     .replace(/[/#]/g, "")
     .trim()
     .replace(/\s+/g, "-")
     .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "")
+  let start = 0
+  let end = collapsed.length
+  while (start < end && collapsed[start] === "-") start += 1
+  while (end > start && collapsed[end - 1] === "-") end -= 1
+  return start === 0 && end === collapsed.length ? collapsed : collapsed.slice(start, end)
 }
