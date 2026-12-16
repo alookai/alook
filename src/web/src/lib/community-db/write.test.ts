@@ -355,4 +355,50 @@ describe("canonical collection publication", () => {
     expect(readCommunityCollectionRow(registry, "profiles", "u_1")?.name).toBe("One-Interleaved")
     expect(readCommunityCollectionRow(registry, "profiles", "u_2")?.name).toBe("Two-Interleaved")
   })
+
+  it("reads live QueryCache collection data via pre-hashed keys across empty, updated, removed, and multi-scope registries", async () => {
+    const clientA = new QueryClient()
+    const clientB = new QueryClient()
+    const registryA = createCommunityDbRegistry(clientA, "viewer-a")
+    const registryB = createCommunityDbRegistry(clientB, "viewer-b")
+    owners.push(registryA, registryB)
+    await Promise.all([registryA.preload(), registryB.preload()])
+
+    const getQueryDataSpyA = vi.spyOn(clientA, "getQueryData")
+    const getQueryDataSpyB = vi.spyOn(clientB, "getQueryData")
+    const defaultOptionsSpyB = vi.spyOn(clientB, "defaultQueryOptions")
+
+    // Empty/missing initially.
+    expect(readCommunityCollectionRows(registryA, "profiles")).toEqual([])
+    expect(readCommunityCollectionRow(registryA, "profiles", "u_1")).toBeUndefined()
+
+    const rowA = profileSchema.parse({ id: "u_1", name: "Alice A", discriminator: "0001", avatar: null, avatarVersion: 0 })
+    const rowB = profileSchema.parse({ id: "u_1", name: "Alice B", discriminator: "0002", avatar: null, avatarVersion: 0 })
+    await writeCommunityCollectionChanges(registryA, "profiles", [rowA])
+    await writeCommunityCollectionChanges(registryB, "profiles", [rowB])
+
+    expect(readCommunityCollectionRow(registryA, "profiles", "u_1")?.name).toBe("Alice A")
+    expect(readCommunityCollectionRow(registryB, "profiles", "u_1")?.name).toBe("Alice B")
+    expect(readCommunityCollectionRows(registryA, "profiles")).toEqual([rowA])
+    expect(readCommunityCollectionRows(registryB, "profiles")).toEqual([rowB])
+
+    // Updates and removals reflect live QueryCache state immediately.
+    await writeCommunityCollectionChanges(registryA, "profiles", [{ ...rowA, name: "Alice A2" }])
+    expect(readCommunityCollectionRow(registryA, "profiles", "u_1")?.name).toBe("Alice A2")
+    await writeCommunityCollectionChanges(registryA, "profiles", [], ["u_1"])
+    expect(readCommunityCollectionRow(registryA, "profiles", "u_1")).toBeUndefined()
+    expect(readCommunityCollectionRows(registryA, "profiles")).toEqual([])
+    expect(readCommunityCollectionRow(registryB, "profiles", "u_1")?.name).toBe("Alice B")
+
+    // Hot reads bypass QueryClient.getQueryData and reuse the cached hash (zero extra defaultQueryOptions calls).
+    expect(getQueryDataSpyA).not.toHaveBeenCalled()
+    expect(getQueryDataSpyB).not.toHaveBeenCalled()
+    defaultOptionsSpyB.mockClear()
+    for (let i = 0; i < 5; i += 1) {
+      expect(readCommunityCollectionRow(registryB, "profiles", "u_1")?.name).toBe("Alice B")
+      expect(readCommunityCollectionRows(registryB, "profiles")).toEqual([rowB])
+    }
+    expect(getQueryDataSpyB).not.toHaveBeenCalled()
+    expect(defaultOptionsSpyB).not.toHaveBeenCalled()
+  })
 })

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { PARTICIPANT_SOURCE } from "@alook/shared/constants/community"
 import { channelMembershipKey, profileSchema, serverMembershipKey } from "@/lib/community-db/schema"
+import { communityKeys } from "@/lib/query-keys"
 
 const profile = (id: string, name: string, discriminator = "0042", avatarVersion = 0): CommunityResourceProfile => ({ id, name, discriminator, avatar: name[0], avatarVersion })
 const relationRow = (channelId: string, userId: string, relation: CommunityMemberRelation["relation"] = "access", source: CommunityMemberRelation["source"] = "explicit", role: string | null = "member", memberId: string | null = `membership_${userId}`, isCreator = false): CommunityMemberRelation => ({ channelId, userId, relation, source, role, memberId, isCreator })
@@ -354,5 +355,39 @@ describe("useChannelMembers", () => {
     expect(rendered.result.current.notify.isError).toBe(false)
     expect(rendered.result.current.addable.isError).toBe(false)
     expect(rendered.result.current.addable.members).toEqual([])
+  })
+
+  it("reuses live observed notify rosters past 5s on warm remount while refetching disk-restored observed=false rosters", async () => {
+    const { useChannelMembers } = await import("./use-channel-members")
+    const owner = await createCommunityQueryOwner()
+    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client: owner.client, retainOwner: true }, children)
+    const viewerRow = relationRow("th_warm", "viewer", "notify", "spoke", "member", "m_viewer", true)
+    apiFetchMock.mockResolvedValue(roster("th_warm", "notify", [viewerRow], [profile("viewer", "Viewer")]))
+
+    const first = renderHook(() => useChannelMembers("th_warm", true, "server_1", "notify"), { wrapper })
+    await waitFor(() => expect(first.result.current.observed).toBe(true))
+    expect(apiFetchMock).toHaveBeenCalledTimes(1)
+    first.unmount()
+
+    // Age cached observed=true data past 5s and remount: must stay warm without refetching.
+    const warmKey = communityKeys.channelMembers("th_warm", "notify")
+    const warmData = owner.client.getQueryData(warmKey)
+    owner.client.setQueryData(warmKey, warmData, { updatedAt: Date.now() - 60_000 })
+    const second = renderHook(() => useChannelMembers("th_warm", true, "server_1", "notify"), { wrapper })
+    await waitFor(() => expect(second.result.current.observed).toBe(true))
+    expect(apiFetchMock).toHaveBeenCalledTimes(1)
+    second.unmount()
+
+    // Disk-restored observed=false roster must refetch online and restore observed=true.
+    owner.client.setQueryData(
+      communityKeys.channelMembers("th_restored", "notify"),
+      { serverId: "server_1", relation: "notify", creatorIds: ["viewer"], members: [{ id: "m_viewer", userId: "viewer" }], observed: false },
+      { updatedAt: Date.now() - 60_000 },
+    )
+    apiFetchMock.mockResolvedValueOnce(roster("th_restored", "notify", [relationRow("th_restored", "viewer", "notify", "spoke", "member", "m_viewer", true)], [profile("viewer", "Viewer")]))
+    const restored = renderHook(() => useChannelMembers("th_restored", true, "server_1", "notify"), { wrapper })
+    await waitFor(() => expect(restored.result.current.observed).toBe(true))
+    expect(apiFetchMock).toHaveBeenCalledTimes(2)
+    restored.unmount()
   })
 })

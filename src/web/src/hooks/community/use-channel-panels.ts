@@ -120,6 +120,7 @@ export function useForumTags(channelId: string | null, enabled: boolean): UseQue
     queryKey: communityKeys.forumTags(channelId ?? "__none__"),
     queryFn: channelId ? forumTagsQueryFn(channelId, queryClient) : () => Promise.reject(new Error("disabled")),
     enabled: !!channelId && enabled && presented && online,
+    staleTime: (cached) => (cached.state.data?.observed !== true ? 0 : Infinity),
   })
   const optimisticAddedTags = useOptimisticForumAddedTags(null, channelId)
   const data = useMemo<ForumTagsSnapshot | undefined>(() => {
@@ -131,17 +132,17 @@ export function useForumTags(channelId: string | null, enabled: boolean): UseQue
 }
 
 export type PinsResponse = { pins: Array<Pick<CommunityMessageResource, "id">>; resources: import("@alook/shared").CommunityResourceBundle }
-export type PinsWindowResponse = { pins: Array<Pick<CommunityMessageResource, "id">> }
+export type PinsWindowResponse = { pins: Array<Pick<CommunityMessageResource, "id">>; observed?: boolean }
 
 export const pinsQueryFn = (channelId: string, queryClient: QueryClient) =>
-  async ({ signal }: { signal?: AbortSignal } = {}) => {
+  async ({ signal }: { signal?: AbortSignal } = {}): Promise<PinsWindowResponse> => {
     const publicationToken = captureCommunityLiveSnapshotToken(queryClient, channelId)
     const data = await apiFetchCommunity<PinsResponse>(
       `/api/community/channels/${channelId}/pins`,
       signal ? { signal } : undefined, publicationToken,
     )
     await publishCommunityResourceBundle(queryClient, data.resources, { token: publicationToken, signal }, data.pins.map(row => ({ id: row.id, channelId })))
-    return { pins: data.pins.map((message) => ({ id: message.id })) }
+    return { pins: data.pins.map((message) => ({ id: message.id })), observed: true }
   }
 
 export function usePins(channelId: string | null): UseQueryResult<PinsWindowResponse> & {
@@ -157,6 +158,7 @@ export function usePins(channelId: string | null): UseQueryResult<PinsWindowResp
       ? pinsQueryFn(channelId!, queryClient)
       : (() => Promise.reject(new Error("disabled"))),
     enabled: enabled && presented,
+    staleTime: (cached) => (cached.state.data?.observed !== true ? 0 : Infinity),
   })
   const pending = useMutationState({ filters: { mutationKey: ["community", "pin-command"], status: "pending" }, select: (mutation) => ({ channelId: (mutation.state.variables as { channelId: string }).channelId, messageId: (mutation.state.variables as { messageId: string }).messageId, pinned: mutation.options.mutationKey?.[2] === "pin" }) })
   const ids = useMemo(() => {

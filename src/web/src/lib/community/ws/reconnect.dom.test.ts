@@ -1120,4 +1120,103 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       client.clear()
     }
   })
+
+  it("marks inactive cached pins and channelMembers stale with refetchType none on reconnect while focused ones refetch", async () => {
+    const { reconcileCommunityWsReconnect } = await import("./reconnect")
+    const { communityWsReconnectPolicies } = await import("./registry")
+    const { client, runtime } = await createCommunityQueryOwner("u_pin_roster")
+    runtime.ui.actions.setCurrentServerId("srv_1")
+    runtime.ui.actions.subscribe({ channelId: "ch_focus" })
+
+    const activePinsKey = communityKeys.pins("ch_focus")
+    const inactivePinsKey = communityKeys.pins("ch_inactive")
+    const activeMembersKey = communityKeys.channelMembers("ch_focus", "notify")
+    const inactiveAccessKey = communityKeys.channelMembers("ch_inactive", "access")
+    const inactiveNotifyKey = communityKeys.channelMembers("ch_inactive", "notify")
+    client.setQueryData(activePinsKey, { pins: [] })
+    client.setQueryData(inactivePinsKey, { pins: [{ id: "m_old" }] })
+    client.setQueryData(activeMembersKey, { serverId: "srv_1", relation: "notify", creatorIds: [], members: [], observed: true })
+    client.setQueryData(inactiveAccessKey, { serverId: "srv_1", relation: "access", creatorIds: [], members: [], observed: true })
+    client.setQueryData(inactiveNotifyKey, { serverId: "srv_1", relation: "notify", creatorIds: [], members: [], observed: true })
+
+    const activePinsFetch = vi.fn(async () => ({ pins: [] }))
+    const activeMembersFetch = vi.fn(async () => ({ serverId: "srv_1", relation: "notify", creatorIds: [], members: [], observed: true }))
+    const subs = [
+      new QueryObserver(client, { queryKey: activePinsKey, queryFn: activePinsFetch, staleTime: Infinity }).subscribe(() => {}),
+      new QueryObserver(client, { queryKey: activeMembersKey, queryFn: activeMembersFetch, staleTime: Infinity }).subscribe(() => {}),
+    ]
+    const spy = vi.spyOn(client, "invalidateQueries")
+
+    try {
+      await reconcileCommunityWsReconnect(client, 0, {
+        excludePolicies: communityWsReconnectPolicies.filter((policy) => policy !== "focused-pins" && policy !== "focused-channel-roster"),
+      })
+
+      expect(activePinsFetch).toHaveBeenCalledTimes(1)
+      expect(activeMembersFetch).toHaveBeenCalledTimes(1)
+      expect(spy).toHaveBeenCalledWith({ queryKey: inactivePinsKey, exact: true, refetchType: "none" })
+      expect(spy).toHaveBeenCalledWith({ queryKey: communityKeys.channelMembers("ch_inactive"), refetchType: "none" })
+      expect(client.getQueryState(inactivePinsKey)?.isInvalidated).toBe(true)
+      expect(client.getQueryState(inactiveAccessKey)?.isInvalidated).toBe(true)
+      expect(client.getQueryState(inactiveNotifyKey)?.isInvalidated).toBe(true)
+
+      // Also marks inactive pins stale when no channel is currently focused.
+      client.setQueryData(inactivePinsKey, { pins: [{ id: "m_fresh" }] })
+      expect(client.getQueryState(inactivePinsKey)?.isInvalidated).toBe(false)
+      runtime.ui.actions.subscribe({})
+      await reconcileCommunityWsReconnect(client, 0, {
+        excludePolicies: communityWsReconnectPolicies.filter((policy) => policy !== "focused-pins"),
+      })
+      expect(client.getQueryState(inactivePinsKey)?.isInvalidated).toBe(true)
+    } finally {
+      for (const unsub of subs) unsub()
+      client.clear()
+    }
+  })
+
+  it("marks inactive cached threads and forumFeed queries stale with refetchType none on reconnect while focused ones refetch", async () => {
+    const { reconcileCommunityWsReconnect } = await import("./reconnect")
+    const { communityWsReconnectPolicies } = await import("./registry")
+    const { client, runtime } = await createCommunityQueryOwner("u_threads_reconnect")
+    runtime.ui.actions.setCurrentServerId("srv_1")
+    runtime.ui.actions.subscribe({ channelId: "forum_focus" })
+
+    const activeFeedKey = communityKeys.forumFeed("forum_focus", null)
+    const inactiveThreadsKey = communityKeys.threads("forum_other")
+    const inactiveFeedKey = communityKeys.forumFeed("forum_other", null)
+    const inactiveTaggedFeedKey = communityKeys.forumFeed("forum_other", "bug")
+    client.setQueryData(activeFeedKey, { pages: [], pageParams: [null] })
+    client.setQueryData(inactiveThreadsKey, { threads: [], parentType: "forum", serverId: "srv_1", parentChannelId: "forum_other" })
+    client.setQueryData(inactiveFeedKey, { pages: [], pageParams: [null] })
+    client.setQueryData(inactiveTaggedFeedKey, { pages: [], pageParams: [null] })
+
+    const activeFeedFetch = vi.fn(async () => ({ pages: [], pageParams: [null] }))
+    const sub = new QueryObserver(client, { queryKey: activeFeedKey, queryFn: activeFeedFetch, staleTime: Infinity }).subscribe(() => {})
+    const spy = vi.spyOn(client, "invalidateQueries")
+
+    try {
+      await reconcileCommunityWsReconnect(client, 0, {
+        excludePolicies: communityWsReconnectPolicies.filter((policy) => policy !== "focused-threads"),
+      })
+
+      expect(activeFeedFetch).toHaveBeenCalledTimes(1)
+      expect(spy).toHaveBeenCalledWith({ queryKey: communityKeys.threads("forum_focus"), refetchType: "active" })
+      expect(spy).toHaveBeenCalledWith({ queryKey: communityKeys.threads("forum_other"), refetchType: "none" })
+      expect(client.getQueryState(inactiveThreadsKey)?.isInvalidated).toBe(true)
+      expect(client.getQueryState(inactiveFeedKey)?.isInvalidated).toBe(true)
+      expect(client.getQueryState(inactiveTaggedFeedKey)?.isInvalidated).toBe(true)
+
+      // Also marks inactive cached forum feeds stale when no forum/channel is focused.
+      client.setQueryData(inactiveFeedKey, { pages: [], pageParams: [null] })
+      expect(client.getQueryState(inactiveFeedKey)?.isInvalidated).toBe(false)
+      runtime.ui.actions.subscribe({})
+      await reconcileCommunityWsReconnect(client, 0, {
+        excludePolicies: communityWsReconnectPolicies.filter((policy) => policy !== "focused-threads"),
+      })
+      expect(client.getQueryState(inactiveFeedKey)?.isInvalidated).toBe(true)
+    } finally {
+      sub()
+      client.clear()
+    }
+  })
 })

@@ -227,28 +227,15 @@ function isSearchedServerMembersQueryKey(
     && key[5].length > 0
 }
 
-function isForumTagsQueryKey(
+function isChannelScopedQueryKey<S extends string>(
   key: QueryKey,
-): key is readonly ["community", "channel", string, "forum-tags"] {
-  return key.length === 4
-    && key[0] === "community"
-    && key[1] === "channel"
-    && typeof key[2] === "string"
-    && key[2].length > 0
-    && key[2] !== "__none__"
-    && key[3] === "forum-tags"
-}
-
-function isChannelPresenceQueryKey(
-  key: QueryKey,
-): key is readonly ["community", "channel", string, "presence"] {
-  return key.length === 4
-    && key[0] === "community"
-    && key[1] === "channel"
-    && typeof key[2] === "string"
-    && key[2].length > 0
-    && key[2] !== "__none__"
-    && key[3] === "presence"
+  segment: S,
+  allowExtra = false,
+): key is readonly ["community", "channel", string, S, ...unknown[]] {
+  return (allowExtra ? key.length >= 4 : key.length === 4)
+    && key[0] === "community" && key[1] === "channel"
+    && typeof key[2] === "string" && key[2].length > 0 && key[2] !== "__none__"
+    && key[3] === segment
 }
 
 function isRecognizedServerQueryKey(key: QueryKey): key is ServerQueryKey {
@@ -600,65 +587,55 @@ function policyExecutors(
       )]
       const focusedChannelIdSet = new Set(channelIds)
       const parentChannelIds = resolveFocusedParentChannelIds(queryClient, channelIds)
+      const parentChannelIdSet = new Set(parentChannelIds)
       const inactiveCachedPresenceChannelIds = new Set<string>()
+      const inactiveCachedMemberChannelIds = new Set<string>()
+      const inactiveParentNotifyMemberChannelIds = new Set<string>()
       for (const key of queryKeys) {
-        if (isChannelPresenceQueryKey(key) && !focusedChannelIdSet.has(key[2])) {
+        if (isChannelScopedQueryKey(key, "presence") && !focusedChannelIdSet.has(key[2])) {
           inactiveCachedPresenceChannelIds.add(key[2])
+        } else if (isChannelScopedQueryKey(key, "members", true) && !focusedChannelIdSet.has(key[2])) {
+          if (parentChannelIdSet.has(key[2])) {
+            if (key[4] !== "access") inactiveParentNotifyMemberChannelIds.add(key[2])
+          } else {
+            inactiveCachedMemberChannelIds.add(key[2])
+          }
         }
       }
       const settled = await Promise.allSettled([
-        ...channelIds.map((channelId) => queryClient.invalidateQueries({
-          queryKey: communityKeys.channelMembers(channelId),
-          refetchType: "active",
-        })),
-        ...channelIds.map((channelId) => queryClient.invalidateQueries({
-          queryKey: communityKeys.channelAddableMembers(channelId),
-          refetchType: "active",
-        })),
-        ...channelIds.map((channelId) => queryClient.invalidateQueries({
-          queryKey: communityKeys.channelPosters(channelId),
-          exact: true,
-          refetchType: "active",
-        })),
-        ...channelIds.map((channelId) => queryClient.invalidateQueries({
-          queryKey: communityKeys.channelPermissions(channelId),
-          exact: true,
-          refetchType: "active",
-        })),
-        ...channelIds.map((channelId) => queryClient.invalidateQueries({
-          queryKey: communityKeys.channelPresence(channelId),
-          exact: true,
-          refetchType: "active",
-        })),
-        ...[...inactiveCachedPresenceChannelIds].map((channelId) => queryClient.invalidateQueries({
-          queryKey: communityKeys.channelPresence(channelId),
-          exact: true,
-          refetchType: "none",
-        })),
-        ...parentChannelIds.map((parentChannelId) => queryClient.invalidateQueries({
-          queryKey: communityKeys.channelMembers(parentChannelId, "access"),
-          refetchType: "active",
-        })),
-        ...parentChannelIds.map((parentChannelId) => queryClient.invalidateQueries({
-          queryKey: communityKeys.channelPosters(parentChannelId),
-          exact: true,
-          refetchType: "active",
-        })),
-        ...parentChannelIds.map((parentChannelId) => queryClient.invalidateQueries({
-          queryKey: communityKeys.channelPermissions(parentChannelId),
-          exact: true,
-          refetchType: "active",
-        })),
+        ...channelIds.map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelMembers(channelId), refetchType: "active" })),
+        ...[...inactiveCachedMemberChannelIds].map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelMembers(channelId), refetchType: "none" })),
+        ...[...inactiveParentNotifyMemberChannelIds].map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelMembers(channelId, "notify"), refetchType: "none" })),
+        ...channelIds.map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelAddableMembers(channelId), refetchType: "active" })),
+        ...channelIds.map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelPosters(channelId), exact: true, refetchType: "active" })),
+        ...channelIds.map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelPermissions(channelId), exact: true, refetchType: "active" })),
+        ...channelIds.map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelPresence(channelId), exact: true, refetchType: "active" })),
+        ...[...inactiveCachedPresenceChannelIds].map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelPresence(channelId), exact: true, refetchType: "none" })),
+        ...parentChannelIds.map((parentChannelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelMembers(parentChannelId, "access"), refetchType: "active" })),
+        ...parentChannelIds.map((parentChannelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelPosters(parentChannelId), exact: true, refetchType: "active" })),
+        ...parentChannelIds.map((parentChannelId) => queryClient.invalidateQueries({ queryKey: communityKeys.channelPermissions(parentChannelId), exact: true, refetchType: "active" })),
       ])
       if (settled.some((result) => result.status === "rejected")) throw new Error("focused roster failed")
     },
     "focused-pins": async () => {
-      const channelIds = [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
-        .filter((channelId): channelId is string => !!channelId)
-      if (channelIds.length === 0) return
-      await Promise.all(channelIds.map((channelId) =>
-        queryClient.invalidateQueries({ queryKey: communityKeys.pins(channelId), refetchType: "active" }),
-      ))
+      const channelIds = [...new Set(
+        [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
+          .filter((channelId): channelId is string => !!channelId),
+      )]
+      const focusedChannelIdSet = new Set(channelIds)
+      const inactiveCachedPinChannelIds = new Set<string>()
+      for (const key of queryKeys) {
+        if (isChannelScopedQueryKey(key, "pins") && !focusedChannelIdSet.has(key[2])) {
+          inactiveCachedPinChannelIds.add(key[2])
+        }
+      }
+      const tasks = [
+        ...channelIds.map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.pins(channelId), refetchType: "active" })),
+        ...[...inactiveCachedPinChannelIds].map((channelId) => queryClient.invalidateQueries({ queryKey: communityKeys.pins(channelId), exact: true, refetchType: "none" })),
+      ]
+      if (tasks.length === 0) return
+      const settled = await Promise.allSettled(tasks)
+      if (settled.some((result) => result.status === "rejected")) throw new Error("focused pins failed")
     },
     "focused-following-bots": async () => {
       const scopeKey = focusedScopeKey(sub)
@@ -680,32 +657,30 @@ function policyExecutors(
         ...focusedChannelIds,
         ...resolveFocusedParentChannelIds(queryClient, focusedChannelIds),
       ])
+      const inactiveCachedThreadChannelIds = new Set<string>()
       const inactiveCachedForumTagIds = new Set<string>()
       for (const key of queryKeys) {
-        if (isForumTagsQueryKey(key) && !focusedParentIds.has(key[2])) {
+        if (isChannelScopedQueryKey(key, "forum-tags") && !focusedParentIds.has(key[2])) {
           inactiveCachedForumTagIds.add(key[2])
+        } else if (isChannelScopedQueryKey(key, "threads", true) && !focusedParentIds.has(key[2])) {
+          inactiveCachedThreadChannelIds.add(key[2])
         }
       }
       const tasks: Promise<unknown>[] = [
         ...[...focusedParentIds].map((channelId) => (
           queryClient.invalidateQueries({ queryKey: communityKeys.threads(channelId), refetchType: "active" })
         )),
+        ...[...inactiveCachedThreadChannelIds].map((channelId) => (
+          queryClient.invalidateQueries({ queryKey: communityKeys.threads(channelId), refetchType: "none" })
+        )),
         ...focusedChannelIds.map((channelId) => (
           queryClient.invalidateQueries({ queryKey: communityKeys.threadParticipants(channelId), refetchType: "active" })
         )),
         ...[...focusedParentIds].map((channelId) => (
-          queryClient.invalidateQueries({
-            queryKey: communityKeys.forumTags(channelId),
-            exact: true,
-            refetchType: "active",
-          })
+          queryClient.invalidateQueries({ queryKey: communityKeys.forumTags(channelId), exact: true, refetchType: "active" })
         )),
         ...[...inactiveCachedForumTagIds].map((channelId) => (
-          queryClient.invalidateQueries({
-            queryKey: communityKeys.forumTags(channelId),
-            exact: true,
-            refetchType: "none",
-          })
+          queryClient.invalidateQueries({ queryKey: communityKeys.forumTags(channelId), exact: true, refetchType: "none" })
         )),
       ]
       if (tasks.length === 0) return

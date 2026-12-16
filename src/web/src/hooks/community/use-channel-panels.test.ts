@@ -129,7 +129,7 @@ describe("usePins / pinsQueryFn", () => {
     apiFetchMock.mockResolvedValueOnce(response)
     const { pinsQueryFn } = await import("./use-channel-panels")
     const result = await pinsQueryFn("ch_1", qc)()
-    expect(result).toEqual({ pins: [{ id: reply.id }] })
+    expect(result).toEqual({ pins: [{ id: reply.id }], observed: true })
     expect(getCommunityDbRegistry(qc)!.collections.messages.get(original.id)?.content).toBe("Unpinned original")
     expect(getCommunityDbRegistry(qc)!.collections.messages.get(reply.id)?.replyTo?.authorId).toBe(original.authorId)
   })
