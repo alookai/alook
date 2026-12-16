@@ -1,0 +1,15 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/utilities.css" layer(utilities);
+@reference "./tailwind-theme.css";
+@source not "../components/community";
+@source not "./c";
+@source not "./demo";
+@source not "./brand-visual";
+@source not "../test";
+@source not "../**/*.test.*";
+@source not "../../blog";
+@source not "../../app-store-capture";
+@source not "../../readme-capture";
+@source "../components/community/community-avatar.tsx";
+@source "../components/community/messages/message-author-line.tsx";
+@source "../components/community/machines/machine-runtimes.tsx";

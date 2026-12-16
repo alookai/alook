@@ -1,4 +1,4 @@
-import "@/app/community-globals.css"
+import "@/app/community-utilities.css"
 import "@/components/brand/technostalgia-community.css"
 import { Suspense } from "react"
 import type { Metadata, Viewport } from "next"

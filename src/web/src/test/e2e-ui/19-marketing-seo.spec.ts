@@ -590,11 +590,15 @@ test("homepage initial scrollY=0 load stays within deterministic network and tra
       const forbiddenHeadPreloads = await page.evaluate(() =>
         Array.from(document.head.querySelectorAll('link[rel="preload"]'))
           .map((link) => link.getAttribute("href") ?? "")
-          .filter((href) =>
-            href.includes("/alook.svg")
-            || href.includes("googletagmanager.com")
-            || href.includes("/typewriter-workspace.webp"),
-          ),
+          .filter((href) => {
+            if (href.includes("/alook.svg") || href.includes("/typewriter-workspace.webp")) return true
+            try {
+              const host = new URL(href, window.location.origin).hostname
+              return host === "googletagmanager.com" || host.endsWith(".googletagmanager.com")
+            } catch {
+              return false
+            }
+          }),
       )
 
       expect(demoRequests, `Unexpected eager /demo request at scrollY=0 (${viewport.width}px)`).toEqual([])

@@ -1,3 +1,4 @@
+import "@/app/public-utilities.css";
 import type { Metadata } from "next";
 import { NotFoundContent } from "@/components/layout/not-found-content";
 

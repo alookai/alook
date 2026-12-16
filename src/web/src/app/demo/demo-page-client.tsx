@@ -1,6 +1,6 @@
 "use client"
 
-import "@/app/community-globals.css"
+import "@/app/community-utilities.css"
 import { useSearchParams } from "next/navigation"
 import styles from "@/components/home/landing-interactive-shell.module.css"
 import tn from "@/components/brand/technostalgia-community"

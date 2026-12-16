@@ -1,16 +1,3 @@
-@layer theme, base, components, utilities;
-@reference "./tailwind-theme.css";
-@import "tailwindcss/utilities.css" layer(utilities) source(none);
-@source "../components/community";
-@source "./c";
-@source "./demo";
-@source "./brand-visual";
-@source not "../**/*.test.*";
-@source "../../node_modules/streamdown/dist/*.js";
-@source "../../node_modules/@streamdown/mermaid/dist/*.js";
-@source "../../node_modules/@streamdown/cjk/dist/*.js";
-@source "../../node_modules/@streamdown/math/dist/*.js";
-
 @media (min-width: 640px) {
   html[data-community-shell-layout] [data-slot="community-shell-root"] [data-slot="resizable-panel-group"][data-testid="community-shell"] > [data-slot="resizable-panel"][data-testid="sidebar"] {
     flex-basis: var(--community-shell-prepaint-sidebar-width) !important;
@@ -785,10 +772,6 @@ html[data-community-startup-active] body {
   box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
 }
 
-[data-community-rail]:has(.alook-rail-active-tab[data-flush-top="true"]) + * > [data-alook="app-surface"] {
-  border-top-left-radius: 0;
-}
-
 :where([data-alook="app-surface"]) :where([data-slot="resizable-handle"][aria-orientation="vertical"])::before {
   content: "";
   position: absolute;
@@ -1194,106 +1177,6 @@ html[data-community-startup-active] body {
   }
 }
 
-.alook-rail-active-tab {
-  position: absolute;
-  top: 0;
-  left: 4px;
-  right: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-color: var(--shell-active-sidebar-bg, var(--sidebar));
-  border-top-left-radius: 16px;
-  border-bottom-left-radius: 16px;
-}
-
-.alook-rail-active-tab::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow:
-    0 0 0 var(--shell-edge-width, 1px) var(--shell-active-sidebar-edge, var(--shell-edge-color, var(--border))),
-    0 0 0 var(--shell-edge-width, 1px) var(--app-frame);
-  clip-path: inset(
-    calc(max(1px, var(--shell-edge-width, 1px)) * -2)
-    0
-    calc(max(1px, var(--shell-edge-width, 1px)) * -2)
-    calc(max(1px, var(--shell-edge-width, 1px)) * -2)
-  );
-  pointer-events: none;
-}
-
-.alook-rail-active-tab[data-animate="true"] {
-  will-change: transform;
-  transition:
-    transform 280ms cubic-bezier(0.32, 0.72, 0, 1),
-    height 280ms cubic-bezier(0.32, 0.72, 0, 1),
-    opacity 180ms ease-out;
-}
-
-.alook-rail-active-tab[data-animate="true"][data-folder-transition="true"] {
-  transition:
-    transform 150ms ease-out,
-    height 150ms ease-out,
-    opacity 150ms ease-out;
-}
-
-.alook-rail-active-tab::after {
-  content: "";
-  position: absolute;
-  top: -1px;
-  bottom: -1px;
-  right: 0;
-  width: max(2px, calc(var(--shell-edge-width, 1px) + 1px));
-  background-color: var(--shell-active-sidebar-bg, var(--sidebar));
-}
-
-.alook-rail-active-tab[data-flush-top="true"]::after {
-  top: 0;
-}
-
-.alook-rail-active-tab-scoop {
-  position: absolute;
-  right: 0;
-  width: 10px;
-  height: 10px;
-  overflow: hidden;
-  transition: opacity 200ms ease-out;
-}
-
-.alook-rail-active-tab-scoop::before {
-  content: "";
-  position: absolute;
-  width: 20px;
-  height: 20px;
-  border-radius: 9999px;
-  box-shadow:
-    0 0 0 var(--shell-edge-width, 1px) var(--shell-active-sidebar-edge, var(--shell-edge-color, var(--border))),
-    0 0 0 14px var(--shell-active-sidebar-bg, var(--sidebar));
-}
-
-.alook-rail-active-tab-scoop[data-corner="top"] {
-  bottom: 100%;
-}
-
-.alook-rail-active-tab-scoop[data-corner="top"]::before {
-  left: -10px;
-  top: -10px;
-}
-
-.alook-rail-active-tab-scoop[data-corner="bottom"] {
-  top: 100%;
-}
-
-.alook-rail-active-tab-scoop[data-corner="bottom"]::before {
-  left: -10px;
-  bottom: -10px;
-}
-
-.alook-rail-active-tab[data-flush-top="true"] .alook-rail-active-tab-scoop[data-corner="top"] {
-  opacity: 0;
-}
-
 @media (prefers-reduced-motion: reduce) {
   [data-alook-userbar-popover][data-closed]:not([data-inbox="true"]),
   [data-alook-userbar-popover][data-inbox="true"][data-closed] {
@@ -1349,9 +1232,7 @@ html[data-community-startup-active] body {
     transform: none;
   }
 
-  [data-alook="app-surface"],
-  .alook-rail-active-tab,
-  .alook-rail-active-tab-scoop {
+  [data-alook="app-surface"] {
     transition: none !important;
   }
 }

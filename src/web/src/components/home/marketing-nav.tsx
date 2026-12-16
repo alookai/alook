@@ -1,5 +1,6 @@
 "use client";
 
+import "@/app/public-utilities.css";
 import { DocumentNavigationLink } from "./document-navigation-link"
 import { ThemeToggle } from "@/components/theme/theme-toggle"
 

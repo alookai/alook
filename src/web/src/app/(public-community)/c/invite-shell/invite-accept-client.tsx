@@ -1,6 +1,6 @@
 "use client"
 
-import "@/app/community-globals.css"
+import "@/app/community-utilities.css"
 import { createStore } from "@tanstack/react-store";
 import { useCallback, useEffect, useState } from "react"
 import { useQuery, useMutation } from "@tanstack/react-query"

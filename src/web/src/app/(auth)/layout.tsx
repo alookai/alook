@@ -1,3 +1,4 @@
+import "@/app/public-utilities.css"
 import type { Metadata } from "next"
 import { BRAND_SLOGAN } from "@/lib/brand-copy"
 

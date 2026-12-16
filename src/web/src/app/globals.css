@@ -1,20 +1,7 @@
 @layer theme, base, components, utilities;
 @import "./tailwind-theme.css";
 @import "tailwindcss/preflight.css" layer(base);
-@import "tailwindcss/utilities.css" layer(utilities);
 @import "../components/brand/technostalgia.css";
-@source not "../components/community";
-@source not "./c";
-@source not "./demo";
-@source not "./brand-visual";
-@source not "../test";
-@source not "../**/*.test.*";
-@source not "../../blog";
-@source not "../../app-store-capture";
-@source not "../../readme-capture";
-@source "../components/community/community-avatar.tsx";
-@source "../components/community/messages/message-author-line.tsx";
-@source "../components/community/machines/machine-runtimes.tsx";
 
 @supports (transition-timing-function: linear(0, 1)) {
   :root {
@@ -2271,5 +2258,116 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
   .alook-rounded-b-inherit-last:last-child {
     border-bottom-left-radius: inherit;
     border-bottom-right-radius: inherit;
+  }
+}
+
+[data-community-rail]:has(.alook-rail-active-tab[data-flush-top="true"]) + * > [data-alook="app-surface"] {
+  border-top-left-radius: 0;
+}
+
+.alook-rail-active-tab {
+  position: absolute;
+  top: 0;
+  left: 4px;
+  right: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: var(--shell-active-sidebar-bg, var(--sidebar));
+  border-top-left-radius: 16px;
+  border-bottom-left-radius: 16px;
+}
+
+.alook-rail-active-tab::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow:
+    0 0 0 var(--shell-edge-width, 1px) var(--shell-active-sidebar-edge, var(--shell-edge-color, var(--border))),
+    0 0 0 var(--shell-edge-width, 1px) var(--app-frame);
+  clip-path: inset(
+    calc(max(1px, var(--shell-edge-width, 1px)) * -2)
+    0
+    calc(max(1px, var(--shell-edge-width, 1px)) * -2)
+    calc(max(1px, var(--shell-edge-width, 1px)) * -2)
+  );
+  pointer-events: none;
+}
+
+.alook-rail-active-tab[data-animate="true"] {
+  will-change: transform;
+  transition:
+    transform 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    height 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 180ms ease-out;
+}
+
+.alook-rail-active-tab[data-animate="true"][data-folder-transition="true"] {
+  transition:
+    transform 150ms ease-out,
+    height 150ms ease-out,
+    opacity 150ms ease-out;
+}
+
+.alook-rail-active-tab::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  right: 0;
+  width: max(2px, calc(var(--shell-edge-width, 1px) + 1px));
+  background-color: var(--shell-active-sidebar-bg, var(--sidebar));
+}
+
+.alook-rail-active-tab[data-flush-top="true"]::after {
+  top: 0;
+}
+
+.alook-rail-active-tab-scoop {
+  position: absolute;
+  right: 0;
+  width: 10px;
+  height: 10px;
+  overflow: hidden;
+  transition: opacity 200ms ease-out;
+}
+
+.alook-rail-active-tab-scoop::before {
+  content: "";
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  box-shadow:
+    0 0 0 var(--shell-edge-width, 1px) var(--shell-active-sidebar-edge, var(--shell-edge-color, var(--border))),
+    0 0 0 14px var(--shell-active-sidebar-bg, var(--sidebar));
+}
+
+.alook-rail-active-tab-scoop[data-corner="top"] {
+  bottom: 100%;
+}
+
+.alook-rail-active-tab-scoop[data-corner="top"]::before {
+  left: -10px;
+  top: -10px;
+}
+
+.alook-rail-active-tab-scoop[data-corner="bottom"] {
+  top: 100%;
+}
+
+.alook-rail-active-tab-scoop[data-corner="bottom"]::before {
+  left: -10px;
+  bottom: -10px;
+}
+
+.alook-rail-active-tab[data-flush-top="true"] .alook-rail-active-tab-scoop[data-corner="top"] {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alook-rail-active-tab,
+  .alook-rail-active-tab-scoop {
+    transition: none !important;
   }
 }
