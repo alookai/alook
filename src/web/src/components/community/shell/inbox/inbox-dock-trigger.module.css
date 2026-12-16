@@ -68,6 +68,8 @@
   }
 
   @container (width < calc(174px + 3.75rem)) {
-    :has(> :nth-child(3)) > .trigger .shortcutHint { display: none; }
+    :global([data-slot="community-user-bar-actions"][data-has-update="true"]) > .trigger .shortcutHint {
+      display: none;
+    }
   }
 }

@@ -347,7 +347,11 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
       }} className={cn(styles.name, "min-w-0 flex-1 text-left rounded sm:@max-[156px]/user-bar:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none")} aria-expanded={extension ? extension.active === "profile" : undefined} aria-controls={extension?.active === "profile" ? extensionId : undefined}>
         <div data-testid={tid.userBarName} className="truncate text-sm font-medium leading-tight">{user.name}</div>
       </button>
-      <div className="flex shrink-0 items-center gap-1">
+      <div
+        data-slot="community-user-bar-actions"
+        data-has-update={extension?.updateBadgePhase ? "true" : undefined}
+        className="flex shrink-0 items-center gap-1"
+      >
         {extension?.updateBadgePhase && (
           <IconButton variant="ghost" size="icon-sm"
             ref={updateBadgeRef}
