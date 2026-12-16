@@ -1,4 +1,4 @@
-import { estimateTokens } from "./tool-shared"
+import { decodeHashConfig, encodeHashConfig, estimateTokens } from "./tool-shared"
 import { buildToolEmbedCode, toolUrl } from "./tools-catalog"
 
 export type OutputFormat = "agents-md" | "claude-md" | "multi-tool"
@@ -160,32 +160,23 @@ export function generateAgentsMd(config: GeneratorConfig): GeneratedMarkdownResu
   return { filename: primary.filename, content: primary.content, files: [primary, claudeBridge, cursorMdc, copilotMd, setupCli], lineCount: primary.lineCount, estimatedTokens: primary.estimatedTokens }
 }
 
-export function encodeConfigToHash(config: GeneratorConfig): string {
-  let binary = ""
-  for (const b of new TextEncoder().encode(JSON.stringify(config))) binary += String.fromCharCode(b)
-  return `#cfg=${btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`
-}
+export const encodeConfigToHash = (config: GeneratorConfig): string => encodeHashConfig(config)
 
 const pickStr = (v: unknown, fb: string, max: number) => (typeof v === "string" ? v.slice(0, max) : fb)
 export function decodeConfigFromHash(hash: string): GeneratorConfig | null {
-  const match = hash.match(/cfg=([A-Za-z0-9_-]+)/)
-  if (!match) return null
-  try {
-    const padded = match[1].replace(/-/g, "+").replace(/_/g, "/") + "===".slice((match[1].length + 3) % 4)
-    const raw = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(padded), (c) => c.charCodeAt(0)))) as Partial<Record<keyof GeneratorConfig, unknown>>
-    if (!raw || typeof raw !== "object") return null
-    const stack = TECH_STACKS.some((s) => s.id === raw.stack) ? (raw.stack as TechStackId) : DEFAULT_GENERATOR_CONFIG.stack
-    const spec = getTechStackSpec(stack)
-    return {
-      format: OUTPUT_FORMATS.some((f) => f.id === raw.format) ? (raw.format as OutputFormat) : DEFAULT_GENERATOR_CONFIG.format,
-      projectName: pickStr(raw.projectName, spec.defaultProjectName, 80), buildCommand: pickStr(raw.buildCommand, spec.defaultBuildCommand, 140),
-      testCommand: pickStr(raw.testCommand, spec.defaultTestCommand, 140), lintCommand: pickStr(raw.lintCommand, spec.defaultLintCommand, 140),
-      doNotTouch: pickStr(raw.doNotTouch, spec.defaultDoNotTouch, 240), gotchas: pickStr(raw.gotchas, "", 800), stack,
-      agents: Array.isArray(raw.agents) ? raw.agents.filter((a): a is CodingAgentId => CODING_AGENTS.some((x) => x.id === a)) : DEFAULT_GENERATOR_CONFIG.agents,
-      collaboration: COLLABORATION_MODES.some((m) => m.id === raw.collaboration) ? (raw.collaboration as CollaborationMode) : DEFAULT_GENERATOR_CONFIG.collaboration,
-      guardrails: Array.isArray(raw.guardrails) ? raw.guardrails.filter((g): g is GuardrailId => ENGINEERING_GUARDRAILS.some((x) => x.id === g)) : DEFAULT_GENERATOR_CONFIG.guardrails,
-    }
-  } catch { return null }
+  const raw = decodeHashConfig(hash)
+  if (!raw) return null
+  const stack = TECH_STACKS.some((s) => s.id === raw.stack) ? (raw.stack as TechStackId) : DEFAULT_GENERATOR_CONFIG.stack
+  const spec = getTechStackSpec(stack)
+  return {
+    format: OUTPUT_FORMATS.some((f) => f.id === raw.format) ? (raw.format as OutputFormat) : DEFAULT_GENERATOR_CONFIG.format,
+    projectName: pickStr(raw.projectName, spec.defaultProjectName, 80), buildCommand: pickStr(raw.buildCommand, spec.defaultBuildCommand, 140),
+    testCommand: pickStr(raw.testCommand, spec.defaultTestCommand, 140), lintCommand: pickStr(raw.lintCommand, spec.defaultLintCommand, 140),
+    doNotTouch: pickStr(raw.doNotTouch, spec.defaultDoNotTouch, 240), gotchas: pickStr(raw.gotchas, "", 800), stack,
+    agents: Array.isArray(raw.agents) ? raw.agents.filter((a): a is CodingAgentId => CODING_AGENTS.some((x) => x.id === a)) : DEFAULT_GENERATOR_CONFIG.agents,
+    collaboration: COLLABORATION_MODES.some((m) => m.id === raw.collaboration) ? (raw.collaboration as CollaborationMode) : DEFAULT_GENERATOR_CONFIG.collaboration,
+    guardrails: Array.isArray(raw.guardrails) ? raw.guardrails.filter((g): g is GuardrailId => ENGINEERING_GUARDRAILS.some((x) => x.id === g)) : DEFAULT_GENERATOR_CONFIG.guardrails,
+  }
 }
 
 export const buildAgentsMdEmbedCode = () =>

@@ -85,6 +85,7 @@ export function buildRootLlmsTxt(
     `- [Changelog](${siteUrl}/changelog): Recent Alook releases across web, desktop, mobile, and the local agent connector`,
     `- [Free Developer Tools](${siteUrl}/tools): 100% browser-local developer utilities for Claude Code, Codex, Cursor, and multi-agent teams (zero uploads, zero login)`,
     `- [AGENTS.md & CLAUDE.md Generator](${siteUrl}/tools/agents-md-generator): Generate clean instruction files from 8 stack presets, export multi-tool bundles, or audit an existing file locally in seconds.`,
+    `- [AI Agent Cost Calculator](${siteUrl}/tools/ai-agent-cost-calculator): Estimate monthly and annual AI coding agent costs for Claude Code, Codex, Cursor, and direct API teams, and compare cloud seat markup vs zero-markup Alook plans.`,
     `- [Claude Code & Codex Session Viewer & Redactor](${siteUrl}/tools/claude-code-session-viewer): Inspect Claude Code and Codex JSONL session logs, auto-redact API keys, emails, and local paths, and export PR-ready Markdown or HTML.`,
     `- [MCP Config Converter & Validator](${siteUrl}/tools/mcp-config-converter): Convert MCP configs across Claude Code, Codex TOML, Cursor, OpenCode, and VS Code, add 12 presets, and sanitize hardcoded secrets locally.`,
     `- [SKILL.md Generator & Linter](${siteUrl}/tools/skill-md-generator): Build compliant SKILL.md files with YAML frontmatter, trigger boundaries, and directory scaffolding, or lint and auto-fix existing skills.`,

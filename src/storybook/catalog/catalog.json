@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 438,
+    "composition": 440,
     "environment": 24,
     "direct": 198,
     "nonvisual": 31
@@ -1562,6 +1562,22 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/app/tools/ai-agent-cost-calculator/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "AiAgentCostCalculatorPage",
+        "UsageTrackingClosingCta"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--ai-agent-cost-calculator",
+          "region": "AI agent cost calculator page with live breakdown, SSR comparison guide, and FAQ"
+        }
+      ],
+      "reason": "The authored story mounts AiAgentCostCalculatorPage directly with the 5-dev startup preset loaded; presets, billing toggles, Markdown export, URL hash sharing, and ?embed=1 mode are covered by DOM tests."
     },
     {
       "source": "src/web/src/app/tools/claude-code-session-viewer/page.tsx",
@@ -10491,6 +10507,21 @@
       "reason": "The authored story mounts AgentsMdGeneratorPage directly, which renders the interactive workbench in standard mode; Audit Existing tab, ?embed=1 mode, and clipboard/download interactions are verified in DOM tests."
     },
     {
+      "source": "src/web/src/components/tools/ai-agent-cost-calculator-tool.tsx",
+      "application": "Web",
+      "candidates": [
+        "AiAgentCostCalculatorWorkbench"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--ai-agent-cost-calculator",
+          "region": "Interactive Cost Breakdown and Markdown Budget workbench inside AiAgentCostCalculatorPage"
+        }
+      ],
+      "reason": "Mounted directly by AiAgentCostCalculatorPage; team presets, CLI mix toggles, sliders, auto-tier recommendation, Markdown export, and ?embed=1 mode are verified in DOM and unit tests."
+    },
+    {
       "source": "src/web/src/components/tools/mcp-config-converter-tool.tsx",
       "application": "Web",
       "candidates": [
@@ -10560,6 +10591,7 @@
       "application": "Web",
       "candidates": [
         "ToolAuditScoreCard",
+        "ToolEmbedDisclosure",
         "ToolOutputPanel",
         "ToolPageFrame",
         "ToolPresetMenu",
@@ -13927,6 +13959,12 @@
       "id": "web-pages-public-pages--agents-md-generator",
       "title": "Web/Pages/Public pages",
       "name": "Agents Md Generator",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
+      "id": "web-pages-public-pages--ai-agent-cost-calculator",
+      "title": "Web/Pages/Public pages",
+      "name": "Ai Agent Cost Calculator",
       "source": "src/storybook/stories/pages/public.stories.tsx"
     },
     {

@@ -3,6 +3,7 @@ import { fn } from "storybook/test"
 import ChangelogPage from "@/app/changelog/page"
 import ToolsHubPage from "@/app/tools/page"
 import AgentsMdGeneratorPage from "@/app/tools/agents-md-generator/page"
+import AiAgentCostCalculatorPage from "@/app/tools/ai-agent-cost-calculator/page"
 import ClaudeCodeSessionViewerPage from "@/app/tools/claude-code-session-viewer/page"
 import McpConfigConverterPage from "@/app/tools/mcp-config-converter/page"
 import SkillMdGeneratorPage from "@/app/tools/skill-md-generator/page"
@@ -28,6 +29,7 @@ export const Security: Story = { render: () => <SecurityPage /> }
 export const Changelog: Story = { render: () => <ChangelogPage /> }
 export const ToolsHub: Story = { render: () => <ToolsHubPage /> }
 export const AgentsMdGenerator: Story = { render: () => <AgentsMdGeneratorPage /> }
+export const AiAgentCostCalculator: Story = { render: () => <AiAgentCostCalculatorPage /> }
 export const ClaudeCodeSessionViewer: Story = { render: () => <ClaudeCodeSessionViewerPage /> }
 export const McpConfigConverter: Story = { render: () => <McpConfigConverterPage /> }
 export const SkillMdGenerator: Story = { render: () => <SkillMdGeneratorPage /> }
