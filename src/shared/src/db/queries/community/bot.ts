@@ -297,14 +297,12 @@ export async function getBotOwnedBy(
  * closed for missing, human, and tombstoned user rows, and the projection is
  * intentionally limited to the two fields the door needs.
  */
-export async function getLiveBotAvatar(
-  db: Database,
-  botId: string
-): Promise<{
+export async function getLiveBotAvatar(db: Database, botId: string): Promise<{
   id: string;
   image: string | null;
   avatarVersion: number;
   avatarObjectKey: string | null;
+  ownerUserId: string | null;
 } | null> {
   const rows = await db
     .select({
@@ -312,15 +310,10 @@ export async function getLiveBotAvatar(
       image: user.image,
       avatarVersion: user.avatarVersion,
       avatarObjectKey: user.avatarObjectKey,
+      ownerUserId: user.ownerUserId,
     })
     .from(user)
-    .where(
-      and(
-        eq(user.id, botId),
-        eq(user.isBot, true),
-        isNull(user.deletedAt)
-      )
-    )
+    .where(and(eq(user.id, botId), eq(user.isBot, true), isNull(user.deletedAt)))
     .limit(1);
   return rows[0] ?? null;
 }

@@ -1,4 +1,4 @@
-import { createLogger, WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
+import { createLogger, pickMaskedBotStatus, WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import {
   broadcastCommunityDeliveries,
@@ -314,6 +314,93 @@ export function fanOutIdentityUpdate(
   return work
 }
 
+export async function splitBotProfileAudience(
+  db: Database,
+  botId: string,
+  ownerUserId: string | null,
+): Promise<{ visible: string[]; hiddenOnly: string[] }> {
+  const [coMemberSplit, friends, groupDmPeers] = await Promise.all([
+    withD1Retry(() => queries.communityMember.getBotCoMemberAudienceSplit(db, botId), {
+      route: "fanout:bot-co-members-split",
+    }),
+    withD1Retry(() => queries.communityFriendship.getFriendUserIds(db, botId), {
+      route: "fanout:friends",
+    }),
+    withD1Retry(() => queries.communityDm.listGroupDmPeerUserIds(db, botId), {
+      route: "fanout:group-dm-peers",
+    }),
+  ])
+  const visibleSet = new Set<string>([
+    botId,
+    ...coMemberSplit.visibleCoMembers,
+    ...friends,
+    ...(ownerUserId ? [ownerUserId] : []),
+  ])
+  const hiddenOnly = [
+    ...new Set([...coMemberSplit.hiddenOnlyCoMembers, ...groupDmPeers]),
+  ].filter((id) => !visibleSet.has(id))
+  return { visible: [...visibleSet], hiddenOnly }
+}
+
+export async function broadcastSplitBotProfileUpdate(
+  deps: ApiFanoutDeps,
+  profile: {
+    id: string
+    name: string
+    discriminator: string
+    aboutMe: string
+    bannerColor: string | null
+    ownerUserId: string | null
+    status?: { statusEmoji: string | null; statusText: string | null }
+  },
+  audience?: { visible: string[]; hiddenOnly: string[] },
+): Promise<void> {
+  const { visible, hiddenOnly } = audience
+    ?? (await splitBotProfileAudience(deps.db, profile.id, profile.ownerUserId))
+  const base = {
+    type: WS_EVENTS.PROFILE_UPDATE,
+    userId: profile.id,
+    name: profile.name,
+    discriminator: profile.discriminator,
+    aboutMe: profile.aboutMe,
+    bannerColor: profile.bannerColor,
+  }
+  const maskedStatus = profile.status ? pickMaskedBotStatus(profile.id) : null
+  await Promise.all([
+    visible.length > 0
+      ? broadcastToRecipients(deps, visible, {
+          ...base,
+          kind: "bot",
+          ownerUserId: profile.ownerUserId,
+        })
+      : Promise.resolve(),
+    hiddenOnly.length > 0
+      ? broadcastToRecipients(deps, hiddenOnly, {
+          ...base,
+          aboutMe: "",
+          kind: "human",
+          ownerUserId: null,
+        })
+      : Promise.resolve(),
+    profile.status && visible.length > 0
+      ? broadcastToRecipients(deps, visible, {
+          type: WS_EVENTS.STATUS_UPDATE,
+          userId: profile.id,
+          statusEmoji: profile.status.statusEmoji,
+          statusText: profile.status.statusText,
+        })
+      : Promise.resolve(),
+    maskedStatus && hiddenOnly.length > 0
+      ? broadcastToRecipients(deps, hiddenOnly, {
+          type: WS_EVENTS.STATUS_UPDATE,
+          userId: profile.id,
+          statusEmoji: maskedStatus.statusEmoji,
+          statusText: maskedStatus.statusText,
+        })
+      : Promise.resolve(),
+  ])
+}
+
 export async function fanOutStatusUpdate(
   deps: ApiFanoutDeps,
   userId: string,
@@ -322,7 +409,20 @@ export async function fanOutStatusUpdate(
   ownerUserId?: string | null,
 ): Promise<void> {
   try {
-    const audience = await getProfileAudience(deps.db, userId, ownerUserId)
+    let audience: string[]
+    if (ownerUserId) {
+      const [visibleCoMembers, friends] = await Promise.all([
+        withD1Retry(() => queries.communityMember.getVisibleBotCoMemberUserIds(deps.db, userId), {
+          route: "fanout:visible-bot-co-members",
+        }),
+        withD1Retry(() => queries.communityFriendship.getFriendUserIds(deps.db, userId), {
+          route: "fanout:friends",
+        }),
+      ])
+      audience = [...new Set([userId, ownerUserId, ...visibleCoMembers, ...friends])]
+    } else {
+      audience = await getProfileAudience(deps.db, userId, ownerUserId)
+    }
     await broadcastToRecipients(deps, audience, {
       type: WS_EVENTS.STATUS_UPDATE,
       userId,
@@ -353,6 +453,17 @@ export async function fanOutProfileUpdate(
   try {
     const kind = profile.identity.kind
     const ownerUserId = kind === "bot" ? profile.identity.ownerProfile.id : null
+    if (kind === "bot") {
+      await broadcastSplitBotProfileUpdate(deps, {
+        id: profile.id,
+        name: profile.name,
+        discriminator: profile.discriminator,
+        aboutMe: profile.aboutMe,
+        bannerColor: profile.bannerColor,
+        ownerUserId,
+      })
+      return
+    }
     const audience = await getProfileAudience(deps.db, profile.id, ownerUserId)
     await broadcastToRecipients(deps, audience, {
       type: WS_EVENTS.PROFILE_UPDATE,
@@ -366,5 +477,57 @@ export async function fanOutProfileUpdate(
     })
   } catch (err) {
     log.warn("fanout_profile_update_failed", { userId: profile.id, err: String(err) })
+  }
+}
+
+export async function fanOutBotFollowUnfollowed(
+  deps: ApiFanoutDeps,
+  follows: readonly {
+    channelId: string
+    serverId: string | null
+    botId: string
+    ownerUserId?: string | null
+  }[],
+  updatedAt: string,
+): Promise<void> {
+  if (follows.length === 0) return
+  try {
+    const ownerByBotId = new Map<string, string>()
+    const missingBotIds: string[] = []
+    for (const follow of follows) {
+      if (follow.ownerUserId) {
+        ownerByBotId.set(follow.botId, follow.ownerUserId)
+      } else if (!ownerByBotId.has(follow.botId)) {
+        missingBotIds.push(follow.botId)
+      }
+    }
+    if (missingBotIds.length > 0) {
+      const uniqueMissing = [...new Set(missingBotIds)]
+      const users = await queries.user.getUsersByIdsInternal(deps.db, uniqueMissing)
+      for (const u of users) {
+        if (u.ownerUserId) ownerByBotId.set(u.id, u.ownerUserId)
+      }
+    }
+    const deliveries: ApiCommunityUserDelivery[] = []
+    for (const follow of follows) {
+      const ownerId = ownerByBotId.get(follow.botId)
+      if (!ownerId) continue
+      deliveries.push({
+        userId: ownerId,
+        event: {
+          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+          channelId: follow.channelId,
+          serverId: follow.serverId,
+          botId: follow.botId,
+          state: "unfollowed",
+          updatedAt,
+        },
+      })
+    }
+    if (deliveries.length > 0) {
+      await broadcastDeliveriesSafe(deps, deliveries)
+    }
+  } catch (err) {
+    log.warn("fanout_bot_follow_unfollowed_failed", { count: follows.length, err: String(err) })
   }
 }

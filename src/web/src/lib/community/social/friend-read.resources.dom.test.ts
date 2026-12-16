@@ -68,7 +68,7 @@ describe("real current human friend producers to the query owner", () => {
     await act(async () => { await owner.client.query({ queryKey: communityKeys.friends(), queryFn: friendsQueryFn }) })
     expect([...owner.registry.collections.friendships.values()]).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "accepted-row", userId: "accepted-peer", kind: "accepted", sub: "" }),
-      expect.objectContaining({ id: "pending-row", userId: "pending-peer", kind: "outgoing", needsOwnerApproval: "viewer" }),
+      expect.objectContaining({ id: "pending-row", userId: "pending-peer", kind: "outgoing", needsOwnerApproval: null }),
       expect.objectContaining({ id: "blocked:blocked-peer", userId: "blocked-peer", kind: "blocked" }),
     ]))
     expect(owner.registry.collections.profiles.get("accepted-peer")).toMatchObject({ name: "Full accepted-peer", avatarVersion: 4, statusEmoji: "🎧", statusText: "Listening" })

@@ -9,7 +9,7 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useMutationState, useQuery, useQueryClient, type Query, type QueryClient, type QueryFunctionContext, type QueryKey, type UseQueryResult } from "@tanstack/react-query"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
-import { MAX_MEMBERS_PAGE_SIZE, parseCommunityServerMembersRead, type CommunityMembersRead, type CommunityRole, type CommunityMemberRelation, type CommunityResourceProfile } from "@alook/shared"
+import { MAX_MEMBERS_PAGE_SIZE, parseCommunityServerMembersRead, pickMaskedBotStatus, type CommunityMembersRead, type CommunityRole, type CommunityMemberRelation, type CommunityResourceProfile } from "@alook/shared"
 import type { CommunityProfile, CommunityUserCore, Presence } from "@/lib/community/models/people"
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -17,7 +17,7 @@ import { getMemberReadState, useCanonicalProfilesProjection, useServerMemberProj
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, publishCommunityChannelMembersSnapshot, publishCommunityMembersSnapshot, retireCommunityChannelReading, setCanonicalCommunityChannelMember } from "@/lib/community-db/sync"
 import { channelMembershipKey, type ChannelMembershipRow } from "@/lib/community-db/schema"
 import { communityRequestOptions, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
-import { beginCommunityProfileSeed, communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
+import { beginCommunityProfileSeed, communityUserProfilePatch, patchProfilePreservingGlobalBot, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
@@ -218,19 +218,30 @@ async function fetchChannelMembersPage(
     opts?.append ? { append: true } : undefined,
   )
   assert()
+  const profileByUserId = new Map((resources.profiles ?? []).map((p) => [p.id, p]))
   if (resources.profiles?.length) {
-    seedBotActivityFromPatches(
-      registry,
-      overlaySnapshot,
-      resources.profiles.map((profile) => communityUserProfilePatch(profile.id, profile)),
-    )
+    const visibleBotPatches = resources.profiles
+      .filter((profile) => profile.kind === "bot")
+      .map((profile) => communityUserProfilePatch(profile.id, profile))
+    if (visibleBotPatches.length > 0) {
+      seedBotActivityFromPatches(registry, overlaySnapshot, visibleBotPatches)
+    }
   }
   const hasMore = Boolean(resources.page?.hasMore && resources.page.nextCursor)
   return {
     serverId: scopeId,
     relation,
     creatorIds: resources.members.filter(member => member.isCreator).map(member => member.userId),
-    members: resources.members.map(({ memberId, userId }) => ({ id: memberId ?? userId, userId })),
+    members: resources.members.map(({ memberId, userId }) => {
+      const p = profileByUserId.get(userId)
+      return {
+        id: memberId ?? userId,
+        userId,
+        ...(p?.kind === "bot" ? { isBot: true } : {}),
+        ...(p?.statusEmoji != null ? { statusEmoji: p.statusEmoji } : {}),
+        ...(p?.statusText ? { statusText: p.statusText } : {}),
+      }
+    }),
     ...(hasMore ? { hasMore: true, cursor: resources.page!.nextCursor! } : {}),
     observed: true,
     ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}),
@@ -281,18 +292,36 @@ async function fetchAddableMembersPage(
     Boolean(opts?.q),
   )
   assert()
-  const patches = data.members.map((member) => communityUserProfilePatch(member.userId, { ...member, ...(member.isBot ? { kind: "bot" as const } : {}) }))
+  const patches = data.members.map((member) =>
+    patchProfilePreservingGlobalBot(
+      registry,
+      member.userId,
+      {
+        ...member,
+        kind: member.isBot ? ("bot" as const) : ("human" as const),
+      },
+      () =>
+        communityUserProfilePatch(member.userId, {
+          ...member,
+          kind: member.isBot ? ("bot" as const) : ("human" as const),
+        }),
+    ),
+  )
   await writeCommunityProfilePatches(patches, registry, { snapshot: profileSnapshot })
-  seedBotActivityFromPatches(registry, overlaySnapshot, patches)
+  const visibleBotPatches = patches.filter((_, index) => Boolean(data.members[index]?.isBot))
+  if (visibleBotPatches.length > 0) seedBotActivityFromPatches(registry, overlaySnapshot, visibleBotPatches)
   await publishCommunityMembersSnapshot(client, serverId, data.members, { token: original, signal })
   assert()
   const hasMore = Boolean(data.hasMore && data.cursor)
   return {
     serverId,
     relation: "access",
-    members: data.members.map(({ id, userId, addRestrictedReason }) => ({
+    members: data.members.map(({ id, userId, isBot, statusEmoji, statusText, addRestrictedReason }) => ({
       id,
       userId,
+      ...(isBot ? { isBot: true } : {}),
+      ...(statusEmoji != null ? { statusEmoji } : {}),
+      ...(statusText ? { statusText } : {}),
       ...(addRestrictedReason ? { addRestrictedReason } : {}),
     })),
     ...(hasMore ? { hasMore: true, cursor: data.cursor! } : {}),
@@ -416,6 +445,10 @@ export function useChannelMembers(channelId: string, enabled = true, serverId?: 
     () => (activeWindow?.members ?? []).filter((identity) => !pendingKickSet.has(identity.id)),
     [activeWindow?.members, pendingKickSet],
   )
+  const windowEntryByUserId = useMemo(
+    () => new Map(effectiveWindowMembers.map((entry) => [entry.userId, entry])),
+    [effectiveWindowMembers],
+  )
   const rosterUserIds = useMemo(
     () => searching ? effectiveWindowMembers.map((member) => member.userId) : (roster?.map((member) => member.userId) ?? []),
     [effectiveWindowMembers, roster, searching],
@@ -441,7 +474,31 @@ export function useChannelMembers(channelId: string, enabled = true, serverId?: 
       if (resolvedServerId !== null && !member?.memberId) return []
       if (!profileProjection.resourceProfiles.has(participant.userId)) return []
       const rawProfile = profiles.get(participant.userId)
+      const resourceProfile = profileProjection.resourceProfiles.get(participant.userId)
       const profile = readCommunityProfile(rawProfile, participant.userId)
+      const windowEntry = windowEntryByUserId.get(participant.userId)
+      const isScopedBot = resolvedServerId !== null
+        ? windowEntry?.isBot === true
+        : (windowEntry?.isBot ?? rawProfile?.kind === "bot")
+      const isGloballyKnownHiddenBot = !isScopedBot && rawProfile?.kind === "bot"
+      const fallbackMasked =
+        isGloballyKnownHiddenBot && windowEntry?.statusEmoji === undefined && windowEntry?.statusText === undefined
+          ? pickMaskedBotStatus(participant.userId)
+          : null
+      const statusEmoji = isScopedBot
+        ? (profile.statusEmoji ?? null)
+        : isGloballyKnownHiddenBot
+          ? (windowEntry?.statusEmoji !== undefined ? windowEntry.statusEmoji : (fallbackMasked?.statusEmoji ?? null))
+          : resourceProfile !== undefined
+            ? (resourceProfile.statusEmoji ?? null)
+            : (windowEntry?.statusEmoji ?? null)
+      const statusText = isScopedBot
+        ? (profile.statusText ?? "")
+        : isGloballyKnownHiddenBot
+          ? (windowEntry?.statusText !== undefined ? (windowEntry.statusText ?? "") : (fallbackMasked?.statusText ?? ""))
+          : resourceProfile !== undefined
+            ? (resourceProfile.statusText ?? "")
+            : (windowEntry?.statusText ?? "")
       return [{
         id: member?.memberId ?? participant.userId,
         userId: participant.userId,
@@ -453,16 +510,16 @@ export function useChannelMembers(channelId: string, enabled = true, serverId?: 
         role: member ? member.role as CommunityRole : null,
         sub: "",
         status: profile.presence,
-        statusEmoji: profile.statusEmoji ?? null,
-        statusText: profile.statusText ?? "",
+        statusEmoji,
+        statusText,
         source: participant.source,
         isCreator: creatorSet.has(participant.userId),
-        ...(rawProfile?.kind ? { kind: rawProfile.kind } : {}),
+        kind: isScopedBot ? ("bot" as const) : ("human" as const),
         ...(participant.addedBy !== undefined ? { addedBy: participant.addedBy } : {}),
         ...(participant.addedAt !== undefined ? { addedAt: participant.addedAt } : {}),
       }]
     })
-  }, [activeWindow?.creatorIds, effectiveWindowMembers, membershipByUserId, profileProjection.resourceProfiles, profiles, resolvedServerId, roster, rosterByUserId, searching])
+  }, [activeWindow?.creatorIds, effectiveWindowMembers, membershipByUserId, profileProjection.resourceProfiles, profiles, resolvedServerId, roster, rosterByUserId, searching, windowEntryByUserId])
 
   const projections = useMemo(
     () => resolvedServerId === null ? [rosterProjection, profileProjection] : [rosterProjection, membershipProjection, profileProjection],

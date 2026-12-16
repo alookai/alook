@@ -241,7 +241,7 @@ describe("ConversationSurface", () => {
     }
   })
 
-  it("mounts theme conversationBackdrop inside an isolated stacking context behind headerTray", () => {
+  it("mounts theme conversationBackdrop inside an isolated stacking context behind bodyOverride", () => {
     registerLoadedThemePack("ai-builders", aiBuildersPack)
     const scope = createThemeScope({ scopeId: "server:ab", packId: "ai-builders", mode: "dark" })
 
@@ -251,7 +251,6 @@ describe("ConversationSurface", () => {
           channelId="ch_ab"
           subtype="text"
           header={<header data-testid="ab-header">Header</header>}
-          headerTray={<div data-testid="ab-header-tray">Pinned banner</div>}
           bodyOverride={<div data-testid="ab-body">Messages</div>}
           footer={<div data-testid="ab-footer">Composer</div>}
         />
@@ -263,7 +262,7 @@ describe("ConversationSurface", () => {
     const backdropSlot = view.container.querySelector('[data-slot="community-conversation-backdrop"]')!
     expect(backdropSlot).toHaveClass("-z-10")
     expect(backdropSlot.querySelector('[data-theme-decoration="ai-builders-conversation"]')).not.toBeNull()
-    expect(screen.getByTestId("ab-header-tray")).toBeInTheDocument()
+    expect(screen.getByTestId("ab-body")).toBeInTheDocument()
     view.unmount()
   })
 

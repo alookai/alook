@@ -580,7 +580,7 @@ it("forwards onLeaveChannel and canShowLeaveChannel in full thread view and omit
 it("keeps post and split thread headers free of personal pin buttons", () => {
   const view = render(renderSurface({ parentIsForum: true }))
   const fullHeaderProps = mockedChannelHeader.mock.calls.at(-1)![0]
-  const fullActions = render(React.createElement(React.Fragment, null, fullHeaderProps.extraActions))
+  const fullActions = render(React.createElement(React.Fragment, null, fullHeaderProps.endActions))
   expect(fullActions.queryByTestId("community-thread-header-pin-toggle")).toBeNull()
   expect(fullActions.queryByRole("button", { name: /pin/i })).toBeNull()
   fullActions.unmount()

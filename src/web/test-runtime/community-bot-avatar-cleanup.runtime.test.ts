@@ -155,6 +155,7 @@ describe("bot avatar query and winner semantics in real D1", () => {
       image: botAvatarUrl(canonicalBot),
       avatarVersion: 0,
       avatarObjectKey: null,
+      ownerUserId: owner,
     })
     await expect(queries.communityBot.getLiveBotAvatar(db, deletedBot)).resolves.toBeNull()
     await expect(queries.communityBot.getLiveBotAvatar(db, human)).resolves.toBeNull()

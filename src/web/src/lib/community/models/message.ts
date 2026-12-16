@@ -1,5 +1,5 @@
 import { z } from "zod"
-import type { BotErrorEmbed, CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed, ForwardedMessageEmbed, PiiRedactionSpan, WorkTurnEmbed } from "@alook/shared"
+import type { BotErrorEmbed, CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed, ForwardedMessageEmbed, WorkTurnEmbed } from "@alook/shared"
 import type { InfiniteData } from "@tanstack/react-query"
 import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 import type { FlightRect } from "@/lib/motion/lightbox-flight"
@@ -11,9 +11,6 @@ type AttachmentMetadata = Pick<CommunityMessageAttachment, "name" | "url"> & {
   id?: CommunityMessageAttachment["id"]
   contentType?: NonNullable<CommunityMessageAttachment["contentType"]>
   sizeBytes?: NonNullable<CommunityMessageAttachment["sizeBytes"]>
-  piiFiltered?: CommunityMessageAttachment["piiFiltered"]
-  piiFilters?: CommunityMessageAttachment["piiFilters"]
-  piiBotId?: CommunityMessageAttachment["piiBotId"]
 }
 
 export type FileAttachment = AttachmentMetadata & { kind: "file"; size: string }
@@ -82,7 +79,6 @@ export type Msg = Pick<CommunityMessageResource, "id" | "type"> & Partial<Omit<C
   botError?: BotErrorEmbed
   forwarded?: ForwardedMessageEmbed
   workTurn?: WorkTurnEmbed
-  piiSpans?: PiiRedactionSpan[]
   authorAvatar?: string
   thread?: CommunityMessageResource["thread"]
 }

@@ -1172,41 +1172,41 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
       // so new content-writing endpoints cannot silently bypass PII redaction.
       const expectedWritePiiPolicy: Record<
         string,
-        "piiSend" | "piiExternalSend" | "piiDocWrite" | "piiAttachmentUpload" | null
+        "piiSend" | "piiExternalSend" | "piiDocWrite" | "piiAttachmentUpload" | "piiJsonStrings" | "piiPageUpload" | null
       > = {
         "POST channels.messages.send": "piiSend",
         "POST messages.externalSend": "piiExternalSend",
         "PUT pages.doc.write": "piiDocWrite",
         "POST local.memoryCommit": null,
-        "POST platform.feedback": null,
+        "POST platform.feedback": "piiJsonStrings",
         "POST machines.discoverModels": null,
         "POST bots.creationRequests": null,
         "POST servers.setupRequests": null,
         "POST bots.me.webhooks.test": null,
         "POST bots.triggerRequests": null,
-        "POST schedule.events.collection": null,
-        "PATCH schedule.events.item": null,
+        "POST schedule.events.collection": "piiJsonStrings",
+        "PATCH schedule.events.item": "piiJsonStrings",
         "DELETE schedule.events.item": null,
         "POST invites.join": null,
         "POST servers.leave": null,
         "DELETE channels.members": null,
         "DELETE channels.participants.self": null,
-        "PATCH channels.rename": null,
+        "PATCH channels.rename": "piiJsonStrings",
         "POST users.inbox.pull": null,
         "POST users.inbox.ack": null,
         "DELETE pages.delete": null,
-        "PUT pages.update": null,
+        "PUT pages.update": "piiPageUpload",
         "PUT pages.cover": null,
         "POST pages.assets.upload": null,
-        "POST pages.collection": null,
+        "POST pages.collection": "piiPageUpload",
         "POST channels.attachments.upload": "piiAttachmentUpload",
         "POST users.avatar": null,
-        "PATCH users.profile": null,
+        "PATCH users.profile": "piiJsonStrings",
         "PUT users.notifications.server": null,
         "DELETE users.notifications.server": null,
         "PUT users.notifications.channel": null,
         "DELETE users.notifications.channel": null,
-        "PUT messages.properties": null,
+        "PUT messages.properties": "piiJsonStrings",
         "DELETE messages.properties": null,
         "POST friends.request": null,
         "DELETE friends.remove": null,
@@ -1229,7 +1229,7 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
             policyKey in expectedWritePiiPolicy,
             `Unclassified write route "${policyKey}" from ${call.label} — declare its PII requestTransform explicitly in expectedWritePiiPolicy`,
           ).toBe(true);
-          expect(matched!.spec.requestTransform ?? null, `PII policy mismatch for ${policyKey}`).toBe(
+          expect(matched!.requestTransform ?? null, `PII policy mismatch for ${policyKey}`).toBe(
             expectedWritePiiPolicy[policyKey],
           );
           seenWriteKeys.add(policyKey);

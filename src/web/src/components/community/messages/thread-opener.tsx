@@ -192,7 +192,6 @@ export function ThreadOpener({
                 messageId={msg.id}
                 authorId={msg.authorId}
                 text={visibleContent}
-                piiSpans={msg.piiSpans}
                 attachments={msg.attachments}
                 onOpenProfile={onOpenProfile}
                 perspective={msg.authorId === viewerUserId ? "sender" : "recipient"}
@@ -235,7 +234,6 @@ export function ThreadOpener({
                 authorAvatar={avatarLabel}
                 createdAt={msg.createdAt}
                 messagePreview={visibleContent}
-                piiSpans={msg.piiSpans}
                 attachments={msg.attachments}
                 onOpenProfile={onOpenProfile}
                 perspective={msg.authorId === viewerUserId ? "sender" : "recipient"}

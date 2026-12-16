@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState, type CSSProperties, type ReactNode } from "react"
+import { useRef, useState, type CSSProperties } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Check, Copy, WrapText, XIcon } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
@@ -65,9 +65,8 @@ function normalizeDisplayedCode(code: string): string {
   return code.endsWith("\n") ? code.slice(0, -1) : code
 }
 
-function formatCodeSheetDescription(lineCount: number, redacted: boolean): string {
-  const linesLabel = lineCount === 1 ? "1 line" : `${lineCount} lines`
-  return redacted ? `Redacted · ${linesLabel}` : linesLabel
+function formatCodeSheetDescription(lineCount: number): string {
+  return lineCount === 1 ? "1 line" : `${lineCount} lines`
 }
 
 export function CodeBlockSheetBody({
@@ -76,33 +75,28 @@ export function CodeBlockSheetBody({
   wrap,
   startLine = 1,
   showLineNumbers = true,
-  customLines,
 }: {
   content: string
   language: ShikiLanguage | null
   wrap: boolean
   startLine?: number
   showLineNumbers?: boolean
-  customLines?: ReactNode[]
 }) {
   const query = useQuery({
     queryKey: ["community", "code-highlight", language, content],
     gcTime: 0,
     staleTime: Infinity,
     retry: false,
-    enabled: customLines === undefined,
     queryFn: async ({ signal }) => {
       const result = await highlightCode(content, language)
       if (signal.aborted) throw new DOMException("Retired code preview", "AbortError")
       return result
     },
   })
-  const highlight: CodeHighlightResult = customLines !== undefined
-    ? { kind: "plain", lines: null, reason: null }
-    : (query.data ?? { kind: "plain", lines: null, reason: null })
+  const highlight: CodeHighlightResult = query.data ?? { kind: "plain", lines: null, reason: null }
   const fallbackLines = content.split("\n")
-  const lines = customLines ?? (highlight.kind === "highlighted" ? highlight.lines : fallbackLines)
-  const useCompactPlainText = customLines === undefined && highlight.kind === "plain" && fallbackLines.length > MAX_CODE_HIGHLIGHT_LINES
+  const lines = highlight.kind === "highlighted" ? highlight.lines : fallbackLines
+  const useCompactPlainText = highlight.kind === "plain" && fallbackLines.length > MAX_CODE_HIGHLIGHT_LINES
   const maxLineNumber = startLine + lines.length - 1
   const gridCols = showLineNumbers ? gutterWidthClass(maxLineNumber) : "grid-cols-[minmax(0,1fr)]"
 
@@ -164,19 +158,17 @@ export function CodeBlockSheetBody({
                     wrap ? "whitespace-pre-wrap wrap-anywhere" : "whitespace-pre",
                   )}
                 >
-                  {customLines !== undefined
-                    ? (line as ReactNode)
-                    : highlight.kind === "highlighted"
-                      ? (line as CodeToken[]).map((token, tokenIndex) => (
-                          <span
-                            key={tokenIndex}
-                            style={tokenStyle(token)}
-                            className="text-(--code-token-light) dark:text-(--code-token-dark)"
-                          >
-                            {token.content}
-                          </span>
-                        ))
-                      : (line as string) || "\u200b"}
+                  {highlight.kind === "highlighted"
+                    ? (line as CodeToken[]).map((token, tokenIndex) => (
+                        <span
+                          key={tokenIndex}
+                          style={tokenStyle(token)}
+                          className="text-(--code-token-light) dark:text-(--code-token-dark)"
+                        >
+                          {token.content}
+                        </span>
+                      ))
+                    : (line as string) || "\u200b"}
                 </code>
               </div>
             ))}
@@ -194,8 +186,6 @@ function CodeBlockSheetSurface({
   language,
   lineNumbers = true,
   startLine = 1,
-  customLines,
-  redacted = false,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -203,8 +193,6 @@ function CodeBlockSheetSurface({
   language?: string
   lineNumbers?: boolean
   startLine?: number
-  customLines?: ReactNode[]
-  redacted?: boolean
 }) {
   const resize = useSheetResize({
     defaultWidth: DEFAULT_CODE_SHEET_WIDTH,
@@ -218,8 +206,8 @@ function CodeBlockSheetSurface({
   const shikiLanguage = resolveCodeFenceLanguage(language)
   const title = formatCodeLanguageLabel(shikiLanguage, language, "Code")
   const displayCode = normalizeDisplayedCode(code)
-  const lineCount = customLines ? customLines.length : displayCode.split("\n").length
-  const description = formatCodeSheetDescription(lineCount, redacted)
+  const lineCount = displayCode.split("\n").length
+  const description = formatCodeSheetDescription(lineCount)
 
   async function copyContent(): Promise<void> {
     const original = source.capture()
@@ -331,7 +319,6 @@ function CodeBlockSheetSurface({
           wrap={wrap}
           startLine={startLine}
           showLineNumbers={lineNumbers}
-          customLines={customLines}
         />
       )}
     </SheetContent>
@@ -345,8 +332,6 @@ export function CodeBlockSheet(props: {
   language?: string
   lineNumbers?: boolean
   startLine?: number
-  customLines?: ReactNode[]
-  redacted?: boolean
 }) {
   return (
     <Sheet open={props.open} onOpenChange={props.onOpenChange} modal>

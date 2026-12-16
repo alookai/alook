@@ -13,7 +13,6 @@ vi.mock("@/components/community/messages/markdown/message-body", () => ({
     streaming,
     attachments,
     authorId,
-    piiSpans,
     onOpenProfile,
     perspective,
   }: {
@@ -21,7 +20,6 @@ vi.mock("@/components/community/messages/markdown/message-body", () => ({
     streaming?: boolean
     attachments?: Array<{ id?: string }>
     authorId?: string
-    piiSpans?: unknown[]
     onOpenProfile?: (userId: string) => void
     perspective?: string
   }) => (
@@ -30,7 +28,6 @@ vi.mock("@/components/community/messages/markdown/message-body", () => ({
       data-streaming={streaming ? "true" : "false"}
       data-attachment-ids={(attachments ?? []).map((a) => a.id ?? "").filter(Boolean).join(",")}
       data-author-id={authorId ?? ""}
-      data-pii-count={String(piiSpans?.length ?? 0)}
       data-has-open-profile={onOpenProfile ? "true" : "false"}
       data-perspective={perspective ?? ""}
       onClick={() => onOpenProfile?.("u_mentioned")}
@@ -580,7 +577,7 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     ).toBe("Searching")
   })
 
-  it("forwards canonical MessageBody authorId, piiSpans, onOpenProfile, and perspective props, and drops piiSpans when text is split or stripped", () => {
+  it("forwards canonical MessageBody authorId, onOpenProfile, and perspective props", () => {
     const onOpenProfile = vi.fn()
     const exactText = "Ping @alice#1001 in #general"
     const view = render(
@@ -589,7 +586,6 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
         status="completed"
         authorId="u_owner"
         fallbackText={exactText}
-        piiSpans={[{ start: 0, end: 4, filterName: "token" }]}
         onOpenProfile={onOpenProfile}
         perspective="recipient"
         blocks={[{ kind: "text", text: exactText }]}
@@ -597,26 +593,10 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     )
     const body = view.getByTestId("mock-message-body")
     expect(body).toHaveAttribute("data-author-id", "u_owner")
-    expect(body).toHaveAttribute("data-pii-count", "1")
     expect(body).toHaveAttribute("data-has-open-profile", "true")
     expect(body).toHaveAttribute("data-perspective", "recipient")
     fireEvent.click(body)
     expect(onOpenProfile).toHaveBeenCalledExactlyOnceWith("u_mentioned")
-
-    // When leading blank lines are stripped so rendered text !== fallbackText, piiSpans MUST NOT misalign
-    view.rerender(
-      <WorkTurnBlocks
-        messageId="m_stripped"
-        status="completed"
-        authorId="u_owner"
-        fallbackText={`\n\n${exactText}`}
-        piiSpans={[{ start: 0, end: 4, filterName: "token" }]}
-        onOpenProfile={onOpenProfile}
-        perspective="recipient"
-        blocks={[{ kind: "text", text: `\n\n${exactText}` }]}
-      />,
-    )
-    expect(view.getByTestId("mock-message-body")).toHaveAttribute("data-pii-count", "0")
   })
 
   it("constrains WorkLiveTurnRow and WorkTurnRow grid tracks with min-w-0 and minmax(0, 1fr) while streaming collapsed thoughts", () => {

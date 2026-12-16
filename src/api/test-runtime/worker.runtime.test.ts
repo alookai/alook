@@ -1500,7 +1500,7 @@ describe("alook-api workerd runtime", () => {
     expect(propDel.status).toBe(200)
 
     const followingRes = await worker.fetch(
-      new Request(`https://alook.ai/api/community/channels/${channel.id}/following-bots`, {
+      new Request(`https://alook.ai/api/community/servers/${srv.id}/following-bots`, {
         headers: ownerHeaders,
       }),
     )

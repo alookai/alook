@@ -1,4 +1,4 @@
-import { ALOOK_FORWARD_EMBED_KIND, ALOOK_PAGE_EMBED_KIND, canonicalCommunityUserImage, COMMUNITY_RESOURCE_CONTRACT_VERSION, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, formatHandle, formatRef, ForwardMessagesRequestSchema, getAlookPageEmbeds, MAX_ATTACHMENTS_PER_MESSAGE, MAX_FORWARDED_ITEM_CONTENT_LENGTH, parsePiiAttachmentFiltersJson, requestedCommunityContract, type AlookPageEmbed, type ForwardedMessageAttachmentSummary, type ForwardedMessageEmbed, type ForwardedMessageItem } from "@alook/shared"
+import { ALOOK_FORWARD_EMBED_KIND, ALOOK_PAGE_EMBED_KIND, canonicalCommunityUserImage, COMMUNITY_RESOURCE_CONTRACT_VERSION, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, formatHandle, formatRef, ForwardMessagesRequestSchema, getAlookPageEmbeds, MAX_ATTACHMENTS_PER_MESSAGE, MAX_FORWARDED_ITEM_CONTENT_LENGTH, requestedCommunityContract, type AlookPageEmbed, type ForwardedMessageAttachmentSummary, type ForwardedMessageEmbed, type ForwardedMessageItem } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
@@ -105,13 +105,11 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
     const seenAttachmentIds = new Set<string>()
     for (const att of attachments) {
       const list = attachmentsByMessageId.get(att.messageId) ?? []
-      const piiFiltered = Boolean(parsePiiAttachmentFiltersJson(att.piiFilters))
       list.push({
         id: att.id,
         filename: att.filename,
         contentType: att.contentType ?? "application/octet-stream",
         size: att.size ?? 0,
-        ...(piiFiltered ? { piiFiltered: true as const } : {}),
       })
       attachmentsByMessageId.set(att.messageId, list)
       if (!seenAttachmentIds.has(att.id) && reusedAttachmentIds.length < MAX_ATTACHMENTS_PER_MESSAGE) {

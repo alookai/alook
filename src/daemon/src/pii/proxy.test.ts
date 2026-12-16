@@ -32,7 +32,7 @@ async function fixture(withPii = true, reply?: { status?: number; body?: string;
   const store = new PiiStore(join(directory, "state"));
   cleanup.push(() => store.close());
   const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${address.port}`, voucherDir: join(directory, "vouchers") });
-  const a = broker.mint("a", "launch-a", ["send", "read"], "synthetic-a");
+  const a = broker.mint("a", "launch-a", ["send", "read", "attach", "profile"], "synthetic-a");
   const b = broker.mint("b", "launch-b", ["send", "read"], "synthetic-b");
   const proxy = await startCredentialProxy(broker, withPii ? { pii: store } : {});
   cleanup.push(() => proxy.close());
@@ -42,23 +42,35 @@ async function fixture(withPii = true, reply?: { status?: number; body?: string;
   return { store, proxy, a, b, seen, request };
 }
 
-it("filters the real CLI API transport and direct canonical POST, preserving the send envelope and UTF-8 length", async () => {
+it("blocks PII locally on CLI API transport and direct POST without forwarding upstream, while preserving clean sends", async () => {
   const { proxy, a, seen, request } = await fixture();
-  const body = { agentId: "a", channel: "/test#1234/general", content: { text: "Send € to person@company.cn", extra: "keep" }, nonce: "stable", replyToSeq: 4, attachments: ["existing-file"], force: true };
+  const blockedBody = { agentId: "a", channel: "/test#1234/general", content: { text: "Send € to person@company.cn", extra: "keep" }, nonce: "stable", replyToSeq: 4, attachments: ["existing-file"], force: true };
   const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: a.voucher });
-  const receipt = await api.send(body);
-  expect(receipt).toMatchObject({ state: "sent", pii: { triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }] } });
+  await expect(api.send(blockedBody)).rejects.toMatchObject({
+    status: 422,
+    code: "PII_BLOCKED",
+    hint: expect.stringContaining("owner's 1:1 DM"),
+  });
+  const directBlocked = await request("/api/community/channels/channel-id/messages", blockedBody);
+  expect(directBlocked.status).toBe(422);
+  const directJson = await directBlocked.json() as { code: string; hint: string; triggeredFilters: unknown[] };
+  expect(directJson.code).toBe("PII_BLOCKED");
+  expect(directJson.hint).toContain("suspicion");
+  expect(directJson.triggeredFilters).toEqual([{ id: "builtin.emails", name: "Email addresses" }]);
+  expect(JSON.stringify(directJson)).not.toContain("person@company.cn");
+  expect(seen).toHaveLength(0);
+
+  const cleanBody = { agentId: "a", channel: "/test#1234/general", content: { text: "Send € cleanly", extra: "keep" }, nonce: "stable-clean", replyToSeq: 4, attachments: ["existing-file"], force: true };
+  const receipt = await api.send(cleanBody);
+  expect(receipt).toMatchObject({ state: "sent" });
   expect(seen[0]!.body).toEqual({
-    ...body,
+    ...cleanBody,
     agentId: undefined,
-    content: { text: "Send € to [REDACTED_EMAIL]", extra: "keep" },
-    piiSpans: [{ start: 10, end: 26, filterId: "builtin.emails", filterName: "Email addresses" }],
+    content: { text: "Send € cleanly", extra: "keep" },
   });
   expect(Number(seen[0]!.headers["content-length"])).toBe(Buffer.byteLength(JSON.stringify(seen[0]!.body)));
   expect(seen[0]!.headers["transfer-encoding"]).toBeUndefined();
   expect(seen[0]!.headers["x-agent-id"]).toBe("a");
-  expect((await request("/api/community/channels/channel-id/messages", body)).status).toBe(200);
-  expect(JSON.stringify(seen)).not.toContain("person@company.cn");
 });
 
 it("binds local list/add to voucher identity and never exposes remove/disable/upsert or owner routes", async () => {
@@ -79,7 +91,7 @@ it("binds local list/add to voucher identity and never exposes remove/disable/up
 
 it("blocks failures, empty output, invalid/oversized input and oversized UTF-8 output before any upstream request", async () => {
   const { store, request, seen } = await fixture();
-  const source = 'export default (text: string) => { if(text === "throw-secret") throw new Error(text); if(text === "expand") return "€".repeat(400); if(text === "erase") return ""; return text; };';
+  const source = 'export default (text: string) => { if(text === "throw-secret") throw new Error(text); if(text === "expand") return { text: "€".repeat(400), triggered: false }; if(text === "erase") return { text: "", triggered: false }; return { text, triggered: false }; };';
   await store.local("a", { action: "add", name: "failure", description: "synthetic behavior", source });
   for (const text of ["throw-secret", "expand", "erase"]) {
     const response = await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text } });
@@ -91,7 +103,6 @@ it("blocks failures, empty output, invalid/oversized input and oversized UTF-8 o
   expect((await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "erase" }, attachments: ["file"] })).status).toBe(200);
   expect(seen[0]!.body.content).toEqual({ text: "" });
 });
-
 
 it("rejects unsupported encodings and malformed JSON before contacting upstream", async () => {
   const { proxy, a, seen } = await fixture();
@@ -134,76 +145,96 @@ it("returns a safe unavailable error when no local PII handler exists or the han
   expect(available.seen).toEqual([]);
 });
 
-
-it("filters multinational IDs over the actual send transport and preserves unlabeled ordinary references", async () => {
+it("blocks multinational IDs over the actual send transport while allowing unlabeled ordinary references", async () => {
   const { proxy, a, seen, request } = await fixture();
-  const text = 'SSN: 219099999; SIN: 123456782; 12345678Z; My Number: 621498320257; order: 219099999.';
-  const expected = 'SSN: [REDACTED_ID_CARD]; SIN: [REDACTED_ID_CARD]; [REDACTED_ID_CARD]; My Number: [REDACTED_ID_CARD]; order: 219099999.';
+  const text = "SSN: 219099999; SIN: 123456782; 12345678Z; My Number: 621498320257; order: 219099999.";
   const body = { channel: "/test#1234/general", nonce: "id-numbers", content: { text } };
-  await createProxyServerApi({ proxyUrl: proxy.url, voucher: a.voucher }).send(body);
-  expect(seen[0]!.body.content).toEqual({ text: expected });
-  expect((await request("/api/community/channels/channel-id/messages", { ...body, nonce: "id-numbers-direct" })).status).toBe(200);
-  expect(seen[1]!.body.content).toEqual({ text: expected });
+  await expect(createProxyServerApi({ proxyUrl: proxy.url, voucher: a.voucher }).send(body)).rejects.toMatchObject({
+    status: 422,
+    code: "PII_BLOCKED",
+  });
+  expect((await request("/api/community/channels/channel-id/messages", { ...body, nonce: "id-numbers-direct" })).status).toBe(422);
+  expect(seen).toHaveLength(0);
+
+  const safeRes = await request("/api/community/channels/channel-id/messages", {
+    channel: "/test#1234/general",
+    nonce: "ordinary-order",
+    content: { text: "order: 219099999." },
+  });
+  expect(safeRes.status).toBe(200);
+  expect(seen[0]!.body.content).toEqual({ text: "order: 219099999." });
 });
 
-
-it("filters all combined credential classes on the canonical send transport", async () => {
+it("blocks all combined credential classes on the canonical send transport without forwarding upstream", async () => {
   const { request, seen } = await fixture();
   const text = `-----BEGIN PRIVATE KEY-----\nprivate material\n-----END PRIVATE KEY-----; sk-${"a".repeat(24)}; Authorization: Bearer synthetic-token; DB_PASSWORD=aB12345678; postgres://u:pass1234@host/db; order=abc123456789.`;
-  const expected = "[REDACTED_PRIVATE_KEY]; [REDACTED_API_KEY]; Authorization: Bearer [REDACTED_TOKEN]; DB_PASSWORD=[REDACTED_SECRET]; postgres://u:[REDACTED_PASSWORD]@host/db; order=abc123456789.";
-  expect((await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text }, nonce: "combined-credentials" })).status).toBe(200);
-  expect(seen).toHaveLength(1);
-  expect(seen[0]!.body).toMatchObject({ content: { text: expected }, nonce: "combined-credentials" });
-  expect(JSON.stringify(seen)).not.toContain("private material");
-  expect(JSON.stringify(seen)).not.toContain("synthetic-token");
-  expect(JSON.stringify(seen)).not.toContain("aB12345678");
+  const res = await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text }, nonce: "combined-credentials" });
+  expect(res.status).toBe(422);
+  const body = await res.text();
+  expect(body).toContain("PII_BLOCKED");
+  expect(body).not.toContain("private material");
+  expect(body).not.toContain("synthetic-token");
+  expect(body).not.toContain("aB12345678");
+  expect(seen).toHaveLength(0);
 });
 
-
-it("omits PII metadata for no-hit sends and lists only enabled filters that trigger", async () => {
-  const { request, store } = await fixture();
+it("permits clean sends without PII metadata and blocks only when enabled filters trigger", async () => {
+  const { request, store, seen } = await fixture();
   const send = (text: string) => request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text } });
-  expect(await (await send("ordinary reference")).json()).not.toHaveProperty("pii");
-  const receipt = await (await send(`sk_test_${"a".repeat(32)} person@company.cn`)).json();
-  expect(receipt.pii).toEqual({ triggeredFilters: [{ id: "builtin.secrets", name: "Keys" }, { id: "builtin.emails", name: "Email addresses" }] });
+  const cleanRes = await send("ordinary reference");
+  expect(cleanRes.status).toBe(200);
+  expect(await cleanRes.json()).not.toHaveProperty("pii");
+  const blockedRes = await send(`sk_test_${"a".repeat(32)} person@company.cn`);
+  expect(blockedRes.status).toBe(422);
+  expect(await blockedRes.json()).toMatchObject({
+    code: "PII_BLOCKED",
+    triggeredFilters: [{ id: "builtin.secrets", name: "Keys" }, { id: "builtin.emails", name: "Email addresses" }],
+  });
   await store.manage("a", { action: "setEnabled", pluginId: "builtin.secrets", enabled: false, expectedRevision: 0 });
-  expect(await (await send(`sk_test_${"a".repeat(32)}`)).json()).not.toHaveProperty("pii");
+  const allowedAfterDisable = await send(`sk_test_${"a".repeat(32)}`);
+  expect(allowedAfterDisable.status).toBe(200);
+  expect(await allowedAfterDisable.json()).not.toHaveProperty("pii");
+  expect(seen).toHaveLength(2);
 });
 
-it("keeps explicit trigger notices after later restoration and supports existing custom string plugins", async () => {
-  const { request, store } = await fixture();
+it("keeps explicit trigger blocks after later restoration and supports existing custom string plugins", async () => {
+  const { request, store, seen } = await fixture();
   await store.local("a", { action: "add", name: "first", description: "explicit trigger", source: 'export default () => ({text:"changed",triggered:true});' });
   await store.local("a", { action: "add", name: "restore", description: "restore", source: 'export default () => ({text:"original",triggered:false});' });
   const send = () => request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "original" } });
-  const receipt = await (await send()).json();
-  expect(receipt.pii.triggeredFilters.map((filter: { name: string }) => filter.name)).toEqual(["first"]);
+  const firstRes = await send();
+  expect(firstRes.status).toBe(422);
+  expect((await firstRes.json()).triggeredFilters.map((filter: { name: string }) => filter.name)).toEqual(["first"]);
   await store.local("a", { action: "add", name: "legacy", description: "stored string plugin", source: 'export default (text: string) => text + " legacy";' });
-  expect((await (await send()).json()).pii.triggeredFilters.map((filter: { name: string }) => filter.name)).toEqual(["first", "legacy"]);
+  const secondRes = await send();
+  expect(secondRes.status).toBe(422);
+  expect((await secondRes.json()).triggeredFilters.map((filter: { name: string }) => filter.name)).toEqual(["first", "legacy"]);
+  expect(seen).toHaveLength(0);
 });
 
 it.each([
   [200, '{"state":"blocked","reason":"unaligned","unreadCount":1,"latestSeq":2}'],
   [422, '{"error":"denied"}'],
   [503, '{"error":"unavailable"}'],
-  [200, 'not JSON'],
+  [200, "not JSON"],
   [200, '{"state":"sent"}'],
   [200, JSON.stringify({ state: "sent", message: { channel: "/test#1234/general", seq: "#1" }, padding: "x".repeat(65537) })],
-])("preserves upstream status/body without a fabricated notice for status %s", async (status, body) => {
+])("preserves upstream status/body without a fabricated notice for clean sends with status %s", async (status, body) => {
   const { request } = await fixture(true, { status, body });
-  const response = await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "person@company.cn" } });
+  const response = await request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "clean message" } });
   expect(response.status).toBe(status);
   expect(await response.text()).toBe(body);
 });
 
-it("does not report a successful send when the annotated upstream response breaks mid-body", async () => {
+it("does not report a successful send when the upstream response breaks mid-body on clean sends", async () => {
   const { request } = await fixture(true, { abort: true });
-  await expect(request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "person@company.cn" } }).then(response => response.text())).rejects.toThrow();
+  await expect(request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "clean message" } }).then(response => response.text())).rejects.toThrow();
 });
 
-it("filters PII across all visible decision card fields and deduplicates triggered filters", async () => {
+it("blocks PII across all visible decision card fields and deduplicates triggered filters", async () => {
   const { proxy, a, seen, request } = await fixture();
   const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: a.voucher });
-  const receipt = await api.send({
+  await expect(api.send({
     agentId: "a",
     channel: "/test#1234/general",
     content: { text: "" },
@@ -222,35 +253,12 @@ it("filters PII across all visible decision card fields and deduplicates trigger
         },
       ],
     },
+  })).rejects.toMatchObject({
+    status: 422,
+    code: "PII_BLOCKED",
+    hint: expect.stringContaining("owner's 1:1 DM"),
   });
-  expect(receipt).toMatchObject({
-    state: "sent",
-    pii: {
-      triggeredFilters: [
-        { id: "builtin.emails", name: "Email addresses" },
-        { id: "builtin.secrets", name: "Keys" },
-      ],
-    },
-  });
-  expect(seen).toHaveLength(1);
-  expect(JSON.stringify(seen[0]!.body)).not.toContain("owner@company.cn");
-  expect(JSON.stringify(seen[0]!.body)).not.toContain("bob@company.cn");
-  expect(JSON.stringify(seen[0]!.body)).not.toContain("alice@company.cn");
-  expect(JSON.stringify(seen[0]!.body)).not.toContain("sk_test_");
-  expect(seen[0]!.body.question).toEqual({
-    mentions: ["@gus#1813"],
-    summary: "Contact [REDACTED_EMAIL] first",
-    questions: [
-      {
-        header: "[REDACTED_EMAIL]",
-        question: "Rotate [REDACTED_API_KEY] now?",
-        options: [
-          { label: "Email [REDACTED_EMAIL]", description: "Uses [REDACTED_EMAIL]" },
-          { label: "Wait", description: "Keep current" },
-        ],
-      },
-    ],
-  });
+  expect(seen).toHaveLength(0);
 
   // Rejects combining non-empty content.text with question payload before upstream.
   const bad = await request("/api/community/channels/resolve/messages", {
@@ -262,7 +270,7 @@ it("filters PII across all visible decision card fields and deduplicates trigger
     },
   });
   expect(bad.status).toBe(422);
-  expect(seen).toHaveLength(1);
+  expect(seen).toHaveLength(0);
 
   // Rejects question payloads missing required summary before upstream.
   const missingSummary = await request("/api/community/channels/resolve/messages", {
@@ -273,7 +281,7 @@ it("filters PII across all visible decision card fields and deduplicates trigger
     },
   });
   expect(missingSummary.status).toBe(422);
-  expect(seen).toHaveLength(1);
+  expect(seen).toHaveLength(0);
 });
 
 it("batches all decision card text fields into a single filterBatchWithResult evaluation", async () => {
@@ -282,7 +290,7 @@ it("batches all decision card text fields into a single filterBatchWithResult ev
   const singleSpy = vi.spyOn(store, "filterWithResult");
   const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: a.voucher });
 
-  const receipt = await api.send({
+  await expect(api.send({
     agentId: "a",
     channel: "/test#1234/general",
     content: { text: "" },
@@ -300,21 +308,15 @@ it("batches all decision card text fields into a single filterBatchWithResult ev
         },
       ],
     },
-  });
+  })).rejects.toMatchObject({ status: 422, code: "PII_BLOCKED" });
 
-  expect(receipt).toMatchObject({
-    state: "sent",
-    pii: { triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }] },
-  });
   expect(batchSpy).toHaveBeenCalledTimes(1);
   expect(batchSpy.mock.calls[0]?.[1]).toHaveLength(7);
   expect(singleSpy).not.toHaveBeenCalled();
-  expect(seen[0]?.body.question).toMatchObject({
-    summary: "Summary for [REDACTED_EMAIL]",
-  });
+  expect(seen).toHaveLength(0);
 });
 
-it("attaches proxy-computed piiSpans on text sends and strips caller-forged piiSpans", async () => {
+it("strips caller-forged piiSpans on clean sends and blocks PII hits locally", async () => {
   const { proxy, a, store, seen } = await fixture();
   await store.local("a", {
     action: "add",
@@ -336,7 +338,7 @@ it("attaches proxy-computed piiSpans on text sends and strips caller-forged piiS
       body: JSON.stringify(body),
     });
 
-  // Forged piiSpans on a clean message (including literal [REDACTED_EMAIL]) are stripped.
+  // Forged piiSpans on a clean message are stripped.
   const cleanRes = await request("/api/community/channels/resolve/messages", {
     channel: "/test#1234/general",
     content: { text: "Literal [REDACTED_EMAIL] only" },
@@ -345,21 +347,78 @@ it("attaches proxy-computed piiSpans on text sends and strips caller-forged piiS
   expect(cleanRes.status).toBe(200);
   expect(seen[0]?.body.piiSpans).toBeUndefined();
 
-  // Triggered filters produce exact spans matching the filtered text.
+  // Triggered filters are blocked locally with 422 PII_BLOCKED and never reach upstream.
   const hitRes = await request("/api/community/channels/resolve/messages", {
     channel: "/test#1234/general",
     content: { text: "Email alice@example.com and **TOPSECRET**" },
     piiSpans: [{ start: 0, end: 5, filterId: "forged", filterName: "Forged" }],
   });
-  expect(hitRes.status).toBe(200);
-  const sentBody = seen[1]?.body as { content: { text: string }; piiSpans?: Array<{ start: number; end: number; filterId: string; filterName: string }> };
-  expect(sentBody.content.text).toBe("Email [REDACTED_EMAIL] and *******");
-  expect(sentBody.piiSpans).toBeDefined();
-  expect(sentBody.piiSpans!.map((span) => ({
-    slice: sentBody.content.text.slice(span.start, span.end),
-    filterName: span.filterName,
-  }))).toEqual([
-    { slice: "[REDACTED_EMAIL]", filterName: "Email addresses" },
-    { slice: "***", filterName: "Secret Codename" },
-  ]);
+  expect(hitRes.status).toBe(422);
+  await expect(hitRes.json()).resolves.toMatchObject({
+    code: "PII_BLOCKED",
+    hint: expect.stringContaining("Do not repeat the sensitive value itself"),
+    triggeredFilters: [
+      { id: "builtin.emails", name: "Email addresses" },
+      { name: "Secret Codename" },
+    ],
+  });
+  expect(seen).toHaveLength(1);
+});
+
+it("P0-5 & P2-3: blocks PII across all outbound proxy routes and scans/preserves themeCss on doc updates", async () => {
+  const { proxy, a, seen } = await fixture();
+  const send = (method: string, path: string, body: Record<string, unknown>) =>
+    fetch(`${proxy.url}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${a.voucher}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+
+  const piiRoutes: Array<[string, string, Record<string, unknown>]> = [
+    ["POST", "/api/community/pages", { title: "Contact alice@example.com", markdown: "hello" }],
+    ["PUT", "/api/community/pages/page_1", { title: "Updated alice@example.com" }],
+    ["POST", "/api/community/pages/page_1/operations", { op: "replace", text: "alice@example.com" }],
+    ["PATCH", "/api/community/channels/resolve", { channel: "/test#1234/general", name: "alice@example.com" }],
+    ["PUT", "/api/community/messages/msg_1/properties", { type: "note", value: "reach alice@example.com" }],
+    ["PATCH", "/api/community/users/me/profile", { aboutMe: "Email me at alice@example.com" }],
+    ["POST", "/api/community/schedule/events", { title: "Call alice@example.com", startsAt: "2026-12-20T00:00:00Z" }],
+    ["PATCH", "/api/community/schedule/events/evt_1", { description: "Email alice@example.com" }],
+    ["POST", "/api/community/platform/feedback", { content: "My email is alice@example.com" }],
+    ["PUT", "/api/community/pages/page_1/doc", { markdown: "# Clean slide", themeCss: "/* alice@example.com */ body { color: red; }", ifMatch: '"v1"' }],
+  ];
+
+  for (const [method, path, payload] of piiRoutes) {
+    const res = await send(method, path, payload);
+    expect(res.status, `${method} ${path}`).toBe(422);
+    const body = (await res.json()) as { code?: string; hint?: string };
+    expect(body.code).toBe("PII_BLOCKED");
+    expect(body.hint).toContain("Do not repeat the sensitive value itself");
+  }
+  expect(seen).toHaveLength(0);
+
+  // Clean themeCss on PUT /pages/:id/doc passes through and is preserved verbatim!
+  const cleanCss = ":root { --accent: #ff5500; }";
+  const cleanDocRes = await send("PUT", "/api/community/pages/page_1/doc", {
+    markdown: "# Clean deck",
+    title: "Q4 Deck",
+    themeCss: cleanCss,
+    ifMatch: '"v2"',
+  });
+  expect(cleanDocRes.status).toBe(200);
+  expect(seen).toHaveLength(1);
+  expect(seen[0]?.body.themeCss).toBe(cleanCss);
+
+  // P2-2: Deeply nested JSON (depth > 32) fails closed with 422 PII_INVALID_REQUEST instead of silently skipping PII scan!
+  let deep: Record<string, unknown> = { secret: "alice@example.com" };
+  for (let i = 0; i < 36; i++) {
+    deep = { nested: deep };
+  }
+  const deepRes = await send("POST", "/api/community/pages/page_1/operations", deep);
+  expect(deepRes.status).toBe(422);
+  const deepBody = (await deepRes.json()) as { code?: string };
+  expect(deepBody.code).toBe("PII_INVALID_REQUEST");
+  expect(seen).toHaveLength(1);
 });

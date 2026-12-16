@@ -55,6 +55,8 @@ export const serverPresenceRoutes = new Hono<AppEnv>().get(
       if (roomOnlineIds.has(humanId)) online.push(humanId)
       else offline.push(humanId)
     }
+    online.sort()
+    offline.sort()
 
     return c.json({
       online,

@@ -267,7 +267,7 @@ describe("member roster cache integrity, search isolation, pagination, and ident
           { id: "mem_viewer", userId: "u_viewer" },
           { id: "mem_alice", userId: "u_alice" },
           { id: "mem_bob", userId: "u_bob" },
-          { id: "mem_bot", userId: "u_bot" },
+          { id: "mem_bot", userId: "u_bot", isBot: true },
         ],
         hasMore: false,
         limit: 50,
@@ -285,7 +285,7 @@ describe("member roster cache integrity, search isolation, pagination, and ident
         const all = [
           { id: "mem_alice", userId: "u_alice", role: "member", avatarVersion: 1, name: "Alice", discriminator: "0002", avatar: "A", status: "offline", sub: "" },
           { id: "mem_bob", userId: "u_bob", role: "member", avatarVersion: 1, name: "Robert", discriminator: "0003", avatar: "R", status: "offline", sub: "" },
-          { id: "mem_bot", userId: "u_bot", role: "member", avatarVersion: 1, name: "HelperBot", discriminator: "0004", avatar: "H", status: "offline", sub: "" },
+          { id: "mem_bot", userId: "u_bot", role: "member", avatarVersion: 1, name: "HelperBot", discriminator: "0004", avatar: "H", status: "offline", sub: "", isBot: true },
         ]
         return serverMembersReadFixture(
           serverId,
@@ -414,7 +414,7 @@ describe("member roster cache integrity, search isolation, pagination, and ident
       members: [
         { id: "mem_viewer", userId: "u_viewer" },
         { id: "mem_bob", userId: "u_bob" },
-        { id: "mem_bot", userId: "u_bot" },
+        { id: "mem_bot", userId: "u_bot", isBot: true },
       ],
       observed: true,
     })

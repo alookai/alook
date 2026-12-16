@@ -275,7 +275,7 @@ export async function handleReadyFrame(
           statusEmoji,
           statusText,
           isBot: true,
-        })
+        }, { ownerUserId: identity.userId })
       )
     )
 

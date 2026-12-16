@@ -444,16 +444,49 @@ export function projectCommunityWsEventToDb(
       })
       return
     case "community:profile.update": {
-      projectProfilePatch(registry, event.userId, {
-        identityAbout: {
-          name: event.name,
-          discriminator: event.discriminator,
-          aboutMe: event.aboutMe,
-          bannerColor: event.bannerColor,
-          kind: event.kind,
-          ownerUserId: event.ownerUserId,
-        },
-      })
+      const existingProfile = registry.collections.profiles.get(event.userId)
+      const prevKind = existingProfile?.kind
+      const isOwnedByViewer =
+        existingProfile?.ownedByViewer === true
+        || (existingProfile?.kind === "bot" && Boolean(existingProfile.ownerUserId) && existingProfile.ownerUserId === registry.accountId)
+      const preserveOwnGlobalBot = event.kind === "human" && isOwnedByViewer
+      if (!preserveOwnGlobalBot) {
+        if (event.kind === "human") {
+          registry.runtime.ws.actions.applyBotActivitySnapshot([event.userId], [])
+        }
+        projectProfilePatch(registry, event.userId, {
+          identityAbout: {
+            name: event.name,
+            discriminator: event.discriminator,
+            aboutMe: event.aboutMe,
+            bannerColor: event.bannerColor,
+            kind: event.kind,
+            ownerUserId: event.ownerUserId,
+          },
+        })
+      }
+      if (preserveOwnGlobalBot || (prevKind !== undefined && prevKind !== event.kind)) {
+        type MemberEntry = { userId: string; isBot?: boolean; statusEmoji?: string | null; statusText?: string | null }
+        const maskList = (list?: MemberEntry[]) =>
+          list?.map((m) => (m.userId === event.userId ? { ...m, isBot: false, statusEmoji: undefined, statusText: undefined } : m))
+        const maskToHuman = event.kind !== "bot"
+        for (const query of queryClient.getQueryCache().findAll({ queryKey: ["community"] })) {
+          const [, scope, , leaf] = query.queryKey
+          if (scope === "servers" && leaf === "members") {
+            const data = query.state.data as { pages?: Array<{ members?: MemberEntry[] }> } | undefined
+            if (!data?.pages?.some((p) => p.members?.some((m) => m.userId === event.userId))) continue
+            if (maskToHuman) queryClient.setQueryData(query.queryKey, { ...data, pages: data.pages.map((p) => ({ ...p, members: maskList(p.members) })) })
+          } else if (scope === "channel" && (leaf === "members" || leaf === "addable-members")) {
+            const data = query.state.data as { members?: MemberEntry[] } | undefined
+            if (!data?.members?.some((m) => m.userId === event.userId)) continue
+            if (maskToHuman) queryClient.setQueryData(query.queryKey, { ...data, members: maskList(data.members) })
+          } else {
+            continue
+          }
+          void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
+        }
+        void queryClient.invalidateQueries({ queryKey: ["community", "profile", event.userId] }, { cancelRefetch: false })
+      }
       return
     }
       default:

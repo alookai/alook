@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 442,
+    "composition": 441,
     "environment": 24,
-    "direct": 199,
+    "direct": 200,
     "nonvisual": 31
   },
   "entries": [
@@ -2646,9 +2646,6 @@
         "ChannelRowFollowingBots",
         "DmFollowingBotsProvider",
         "DmFollowingBotsQueryProvider",
-        "FollowingBotRow",
-        "FollowingBotsToggleButton",
-        "FollowingBotsTray",
         "FollowingBotsWorkingIndicator",
         "ServerFollowingBotsProvider",
         "SidebarFollowingBotsContext"
@@ -2656,19 +2653,11 @@
       "kind": "composition",
       "examples": [
         {
-          "story": "web-business-channel-following-bots--channel-three-bots",
-          "region": "ChannelHeader toggle button and hanging FollowingBotsTray with running and idle bots"
-        },
-        {
-          "story": "web-business-channel-following-bots--twenty-bots-scale",
-          "region": "20-bot dense responsive grid with All / Running filter and scrollable tray"
-        },
-        {
-          "story": "web-business-channel-following-bots--dm-header-shelf",
-          "region": "DmHeader toggle button and hanging FollowingBotsTray composition"
+          "story": "web-business-conversation-headers--desktop-default",
+          "region": "Sidebar ChannelRowFollowingBots indicator showing the viewer's own running bots"
         }
       ],
-      "reason": "The authored stories mount FollowingBotsToggleButton and FollowingBotsTray inside real ChannelHeader, DmHeader, and ConversationSurface compositions."
+      "reason": "The authored story mounts DmFollowingBotsProvider and ChannelRowFollowingBots inside the real sidebar composition."
     },
     {
       "source": "src/web/src/components/community/channels/channel-header.tsx",
@@ -4453,28 +4442,9 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/markdown/redacted-content.tsx",
-      "application": "Web",
-      "candidates": [
-        "RedactedCode",
-        "RedactedCodeBlock"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-full-message-markdown--rich",
-          "region": "Full markdown plugin/redacted code integration; no independent renderer outside message body"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/community/messages/markdown/redacted-text.tsx",
       "application": "Web",
       "candidates": [
-        "RedactedAuthorContext",
-        "RedactedAuthorProvider",
-        "RedactedBadge",
         "RedactedText"
       ],
       "kind": "composition",
@@ -4552,7 +4522,6 @@
       "candidates": [
         "ActionIcon",
         "AttachmentCard",
-        "AttachmentPiiBadge",
         "FileAttachmentCard",
         "Icon",
         "LazyVideoAttachmentBlock",
@@ -5983,6 +5952,22 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/settings/server-bot-privacy-panel.tsx",
+      "application": "Web",
+      "candidates": [
+        "ServerBotPrivacyPanel",
+        "ServerBotPrivacyView"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-server-bot-privacy--desktop-light",
+          "region": "Server Settings → Personal → Bot privacy panel with Hide my bots (default on) and private-channel opt-in switches."
+        }
+      ],
+      "reason": "The authored story mounts ServerBotPrivacyView directly in the Server Settings shell across desktop light, desktop dark, and 390px mobile viewports."
+    },
+    {
       "source": "src/web/src/components/community/settings/server-settings-channels.tsx",
       "application": "Web",
       "candidates": [
@@ -6039,7 +6024,6 @@
       "source": "src/web/src/components/community/settings/server-settings.tsx",
       "application": "Web",
       "candidates": [
-        "ServerBotPrivacyPanel",
         "ServerSettings",
         "SettingsInvites",
         "SettingsInvitesSkeleton",
@@ -11859,30 +11843,6 @@
       "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
     },
     {
-      "id": "web-business-channel-following-bots--channel-three-bots",
-      "title": "Web/Business/Channel following bots",
-      "name": "Channel Three Bots",
-      "source": "src/storybook/stories/business/channel-following-bots.stories.tsx"
-    },
-    {
-      "id": "web-business-channel-following-bots--twenty-bots-scale",
-      "title": "Web/Business/Channel following bots",
-      "name": "Twenty Bots Scale",
-      "source": "src/storybook/stories/business/channel-following-bots.stories.tsx"
-    },
-    {
-      "id": "web-business-channel-following-bots--dm-header-shelf",
-      "title": "Web/Business/Channel following bots",
-      "name": "Dm Header Shelf",
-      "source": "src/storybook/stories/business/channel-following-bots.stories.tsx"
-    },
-    {
-      "id": "web-business-channel-following-bots--empty-following-bots",
-      "title": "Web/Business/Channel following bots",
-      "name": "Empty Following Bots",
-      "source": "src/storybook/stories/business/channel-following-bots.stories.tsx"
-    },
-    {
       "id": "web-business-composer-accessory-rail--new-jump-and-scroll-controls",
       "title": "Web/Business/Composer accessory rail",
       "name": "New Jump And Scroll Controls",
@@ -13063,6 +13023,30 @@
       "title": "Web/Business/Schedule",
       "name": "Loading Skeleton",
       "source": "src/storybook/stories/business/schedule.stories.tsx"
+    },
+    {
+      "id": "web-business-server-bot-privacy--desktop-light",
+      "title": "Web/Business/Server Bot Privacy",
+      "name": "Desktop Light",
+      "source": "src/storybook/stories/business/server-bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-server-bot-privacy--desktop-dark",
+      "title": "Web/Business/Server Bot Privacy",
+      "name": "Desktop Dark",
+      "source": "src/storybook/stories/business/server-bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-server-bot-privacy--mobile-light-390",
+      "title": "Web/Business/Server Bot Privacy",
+      "name": "Mobile Light 390",
+      "source": "src/storybook/stories/business/server-bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-server-bot-privacy--hidden-vs-owner-preview",
+      "title": "Web/Business/Server Bot Privacy",
+      "name": "Hidden Vs Owner Preview",
+      "source": "src/storybook/stories/business/server-bot-privacy.stories.tsx"
     },
     {
       "id": "web-business-server-settings-channels--desktop-light",

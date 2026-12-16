@@ -1,4 +1,4 @@
-import { buildPiiRedactionsEmbed, CommunityAgentSendRequestSchema, createLogger, formatCanonicalMessageRef, formatHandle, formatSeq, PARTICIPANT_SOURCE, WS_EVENTS, type CommunityAgentCursor, type CommunityCliAckResponse } from "@alook/shared"
+import { CommunityAgentSendRequestSchema, createLogger, formatCanonicalMessageRef, formatHandle, formatSeq, PARTICIPANT_SOURCE, WS_EVENTS, type CommunityAgentCursor, type CommunityCliAckResponse } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { flattenError } from "zod"
 import type { ApiWorkThreadMachineActor } from "../types"
@@ -11,7 +11,6 @@ import {
 } from "./message-create"
 import {
   autoWakeWorkThreadForBotMessage,
-  mergeSerializedEmbeds,
   prepareBotDecisionCard,
   preparePagePublication,
   resolveBotLocalWakes,
@@ -184,7 +183,6 @@ export async function handleBotSend(
   let pagePublication:
     | Extract<Awaited<ReturnType<typeof preparePagePublication>>, { ok: true }>
     | undefined
-  let botEmbedsJson: string | undefined
   const createForumOpener = (serverId: string, expectedSeq?: number, skipNoncePrecheck = false) =>
     createMessageWithThread(deps, {
       authorId: botUserId,
@@ -197,7 +195,7 @@ export async function handleBotSend(
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
       source: "cli",
       ...(workThreadActor ? { skipAuthorWatermark: true } : {}),
-      ...(botEmbedsJson ? { embeds: botEmbedsJson } : {}),
+      ...(pagePublication?.embeds ? { embeds: pagePublication.embeds } : {}),
       ...(pagePublication ? { extraStatementsForMessage: pagePublication.statements } : {}),
     })
 
@@ -462,12 +460,6 @@ export async function handleBotSend(
     pagePublication = prepared
   }
 
-  botEmbedsJson = pagePublication?.embeds
-  if (!preparedQuestion && body.piiSpans && body.piiSpans.length > 0) {
-    const piiEmbed = buildPiiRedactionsEmbed(body.piiSpans, effectiveContent.length)
-    botEmbedsJson = mergeSerializedEmbeds(botEmbedsJson, piiEmbed)
-  }
-
   if (target.kind === "forum") {
     const created = await createForumOpener(target.serverId, latestSeq, true)
     if (!created.ok) {
@@ -602,7 +594,7 @@ export async function handleBotSend(
       : targetWorkThread
         ? { explicitMentionedUserIds: workMentionedBotUserIds ?? [] }
         : {}),
-    ...(!preparedQuestion && botEmbedsJson ? { embeds: botEmbedsJson } : {}),
+    ...(!preparedQuestion && pagePublication?.embeds ? { embeds: pagePublication.embeds } : {}),
     ...(extraStatementsForMessage ? { extraStatementsForMessage } : {}),
   })
   if (!result.ok) {

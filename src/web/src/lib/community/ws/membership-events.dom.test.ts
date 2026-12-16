@@ -1225,14 +1225,8 @@ describe("membership metadata and access lifetime", () => {
       running: true,
       lastActivityAt: "2026-12-07T10:01:00.000Z",
     }
-    const ch1Key = communityKeys.channelFollowingBots("ch_priv_1")
-    const ch2Key = communityKeys.channelFollowingBots("ch_priv_2")
-    const otherChKey = communityKeys.channelFollowingBots("ch_other_srv")
     const srv1Key = communityKeys.serverFollowingBots("srv_1")
     const srv2Key = communityKeys.serverFollowingBots("srv_2")
-    capturedQueryClient.setQueryData(ch1Key, { bots: [botLeaving, botStaying] })
-    capturedQueryClient.setQueryData(ch2Key, { bots: [botLeaving] })
-    capturedQueryClient.setQueryData(otherChKey, { bots: [botLeaving] })
     capturedQueryClient.setQueryData(srv1Key, {
       channels: { ch_priv_1: [botLeaving, botStaying], ch_priv_2: [botLeaving] },
     })
@@ -1249,20 +1243,17 @@ describe("membership metadata and access lifetime", () => {
       relation: "access",
       present: false,
     }))
-    expect(capturedQueryClient.getQueryData<{ bots: Array<{ id: string }> }>(ch1Key)?.bots.map((b) => b.id)).toEqual(["bot_stay"])
     expect(capturedQueryClient.getQueryData<{ channels: Record<string, Array<{ id: string }>> }>(srv1Key)?.channels).toEqual({
       ch_priv_1: [botStaying],
       ch_priv_2: [botLeaving],
     })
 
-    // Leaving srv_1 removes bot from srv_1 caches but leaves srv_2 channel & sidebar caches untouched.
+    // Leaving srv_1 removes bot from srv_1 caches but leaves srv_2 sidebar caches untouched.
     capturedOnMessage!(currentCommunityEventFixture({
       type: "community:member.leave",
       serverId: "srv_1",
       userId: "bot_depart",
     } satisfies CommunityMemberLeave))
-    expect(capturedQueryClient.getQueryData<{ bots: Array<{ id: string }> }>(ch2Key)?.bots).toEqual([])
-    expect(capturedQueryClient.getQueryData<{ bots: Array<{ id: string }> }>(otherChKey)?.bots.map((b) => b.id)).toEqual(["bot_depart"])
     expect(capturedQueryClient.getQueryData<{ channels: Record<string, Array<{ id: string }>> }>(srv1Key)?.channels).toEqual({
       ch_priv_1: [botStaying],
     })

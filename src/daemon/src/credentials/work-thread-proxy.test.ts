@@ -438,16 +438,26 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
       expect(ackedPull.ackApplied).toEqual([{ channel: "/Alook#5620/general", channelId: "ch_gen", seq: 7 }]);
       expect(seenBodies.at(-1)?.body.ackCursors).toEqual([{ channel: "/Alook#5620/general", channelId: "ch_gen", seq: 7 }]);
 
-      // 3. Outbound message send passes piiSend safely (no colon-in-agentId 422) AND consumes sent attachmentIds
+      // 3. Outbound message send with PII is blocked locally (422 PII_BLOCKED) without consuming attachments; clean send passes piiSend safely AND consumes sent attachmentIds
+      await expect(
+        api.send({
+          agentId: wtReg.agentId,
+          channel: "/Alook#5620/general",
+          content: { text: "Reach me at alice@example.com" },
+          attachments: ["att_sent_1"],
+        }),
+      ).rejects.toMatchObject({ status: 422, code: "PII_BLOCKED" });
+      expect(consumedCalls).toEqual([]);
+
       const sent = await api.send({
         agentId: wtReg.agentId,
         channel: "/Alook#5620/general",
-        content: { text: "Reach me at alice@example.com" },
+        content: { text: "Status update with no PII" },
         attachments: ["att_sent_1"],
       });
       expect(sent.state).toBe("sent");
       expect(consumedCalls).toEqual([{ channelId: "wt_owner_2", attachmentIds: ["att_sent_1"] }]);
-      expect((seenBodies.at(-1)?.body.content as { text: string }).text).not.toContain("alice@example.com");
+      expect((seenBodies.at(-1)?.body.content as { text: string }).text).toBe("Status update with no PII");
 
       // 4. Page creation and in-place update both consume archiveAttachmentId so page.zip never leaks onto the work thread reply
       const pageRes = await fetch(`${proxy.url}/api/community/pages`, {
@@ -468,7 +478,7 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
         { channelId: "wt_owner_2", attachmentIds: ["att_page_zip_2"] },
       ]);
 
-      // 5. P1-1: <= 64 KiB text/Markdown uploads from Work Threads run local PII redaction before leaving the machine
+      // 5. P1-1: <= 64 KiB text/Markdown uploads from Work Threads block PII locally before leaving the machine
       const boundary = "----AlookWtPiiBoundary";
       const multipart = [
         `--${boundary}`,
@@ -487,9 +497,32 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
         },
         body: multipart,
       });
-      expect(uploadRes.status).toBe(200);
+      expect(uploadRes.status).toBe(422);
+      await expect(uploadRes.json()).resolves.toMatchObject({
+        code: "PII_BLOCKED",
+        triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }],
+      });
+      expect(seenUploads).toHaveLength(0);
+
+      const cleanMultipart = [
+        `--${boundary}`,
+        'Content-Disposition: form-data; name="file"; filename="clean.md"',
+        "Content-Type: text/markdown",
+        "",
+        "# Notes\nAll clear.\n",
+        `--${boundary}--`,
+        "",
+      ].join("\r\n");
+      const cleanUploadRes = await fetch(`${proxy.url}/api/community/channels/wt_owner_2/attachments`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${wtReg.voucher}`,
+          "content-type": `multipart/form-data; boundary=${boundary}`,
+        },
+        body: cleanMultipart,
+      });
+      expect(cleanUploadRes.status).toBe(200);
       expect(seenUploads).toHaveLength(1);
-      expect(seenUploads[0]!.raw).not.toContain("secret-owner@example.com");
     } finally {
       await piiStore.close();
       await proxy.close();

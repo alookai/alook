@@ -60,7 +60,7 @@ describe("botAvatarUrl", () => {
 describe("canonicalUserImage", () => {
   it("versions owned avatar routes and leaves external images unchanged", () => {
     expect(canonicalUserImage("u1", userAvatarUrl("u1"), 4)).toBe(userAvatarUrl("u1", 4))
-    expect(canonicalUserImage("b1", botAvatarUrl("b1"), 5)).toBe(botAvatarUrl("b1", 5))
+    expect(canonicalUserImage("b1", botAvatarUrl("b1"), 5)).toBe(userAvatarUrl("b1", 5))
     expect(canonicalUserImage("u1", "https://cdn.example/avatar.png", 6)).toBe(
       "https://cdn.example/avatar.png",
     )

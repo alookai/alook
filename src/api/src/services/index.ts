@@ -214,7 +214,6 @@ export {
   attachmentThumbnailUrl,
   attachmentUrl,
   buildMemberPaginatedResponse,
-  collectAttachmentPiiOwners,
   encodeMemberSearchCursor,
   generateApiId,
   groupAttachments,

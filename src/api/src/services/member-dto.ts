@@ -1,8 +1,8 @@
 import {
   ATTACHMENT_DISPLAY_MODE_STICKER,
-  canonicalCommunityUserImage,
   CommunityResourceProfileSchema,
-  parsePiiAttachmentFiltersJson,
+  isHiddenServerBotRow,
+  projectCommunityUserFields,
   resolveAttachmentMediaUrls,
   type CommunityMessageAttachment,
   type CommunityMessageResource,
@@ -113,6 +113,7 @@ export interface ApiMemberRow {
   statusText: string | null
   userIsBot?: boolean
   userOwnerUserId?: string | null
+  ownerHideMyBots?: boolean | null
 }
 
 export type ApiMappedMember = Pick<
@@ -134,26 +135,40 @@ export type ApiMappedMember = Pick<
 export function mapMemberForApi(
   row: ApiMemberRow,
   viewerUserId: string,
-  opts?: { botGating?: boolean; isCreator?: boolean; source?: string },
+  opts?: {
+    botGating?: boolean
+    isCreator?: boolean
+    source?: string
+  },
 ): ApiMappedMember {
   const display = CommunityResourceProfileSchema.shape.name.parse(row.userName)
-  const isOwnBot =
-    Boolean(opts?.botGating) && row.userIsBot === true && row.userOwnerUserId === viewerUserId
+  const projected = projectCommunityUserFields({
+    id: row.userId,
+    isBot: row.userIsBot,
+    revealBot: row.userIsBot === true && !isHiddenServerBotRow(row),
+    image: row.userImage,
+    avatarVersion: row.userAvatarVersion,
+    statusEmoji: row.statusEmoji,
+    statusText: row.statusText,
+    ownerUserId: row.userOwnerUserId,
+    viewerId: viewerUserId,
+  })
+  const isOwnBot = Boolean(opts?.botGating) && projected.ownedByViewer === true
   return {
     id: row.id,
     userId: row.userId,
     name: display,
     discriminator: CommunityResourceProfileSchema.shape.discriminator.parse(row.discriminator),
-    avatar: canonicalCommunityUserImage(row.userId, row.userImage, row.userAvatarVersion),
+    avatar: projected.avatar,
     avatarVersion: row.userAvatarVersion,
     status: row.userId === viewerUserId ? "online" : "offline",
     sub: "",
     role: row.role ?? "member",
-    statusEmoji: row.statusEmoji ?? null,
-    statusText: row.statusText,
+    statusEmoji: projected.statusEmoji,
+    statusText: projected.statusText,
     ...(opts?.isCreator !== undefined ? { isCreator: opts.isCreator } : {}),
     ...(opts?.source !== undefined ? { source: opts.source } : {}),
-    ...(isOwnBot ? { isBot: true as const, ownerUserId: row.userOwnerUserId! } : {}),
+    ...(isOwnBot ? { isBot: true as const, ownerUserId: projected.ownerUserId! } : {}),
   }
 }
 
@@ -183,13 +198,11 @@ export function groupAttachments(
     height?: number | null
     displayMode?: string | null
     uploaderId?: string | null
-    piiFilters?: string | null
   }>,
 ): Record<string, CommunityMessageAttachment[]> {
   const map: Record<string, CommunityMessageAttachment[]> = {}
   for (const a of attachments) {
     if (!a.messageId) continue
-    const parsedPiiFilters = parsePiiAttachmentFiltersJson(a.piiFilters)
     const { url, thumbnailUrl, isSticker } = resolveAttachmentMediaUrls(a, attachmentUrl, attachmentThumbnailUrl)
     const entry: CommunityMessageAttachment = {
       id: a.id,
@@ -201,39 +214,10 @@ export function groupAttachments(
       width: a.width ?? null,
       height: a.height ?? null,
       ...(isSticker ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER } : {}),
-      ...(parsedPiiFilters
-        ? {
-            piiFiltered: true as const,
-            piiFilters: parsedPiiFilters,
-            ...(a.uploaderId ? { piiBotId: a.uploaderId } : {}),
-          }
-        : {}),
     }
     ;(map[a.messageId] ??= []).push(entry)
   }
   return map
-}
-
-export function collectAttachmentPiiOwners(
-  attachments: readonly {
-    id: string
-    piiFilters?: string | null
-    uploaderOwnerUserId?: string | null
-  }[],
-  extra?: ReadonlyMap<string, string | null>,
-): Record<string, string> | undefined {
-  const owners: Record<string, string> = {}
-  for (const a of attachments) {
-    if (a.uploaderOwnerUserId && parsePiiAttachmentFiltersJson(a.piiFilters)) {
-      owners[a.id] = a.uploaderOwnerUserId
-    }
-  }
-  if (extra) {
-    for (const [id, ownerUserId] of extra) {
-      if (ownerUserId) owners[id] = ownerUserId
-    }
-  }
-  return Object.keys(owners).length > 0 ? owners : undefined
 }
 
 export function groupReactions(

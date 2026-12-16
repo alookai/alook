@@ -63,7 +63,6 @@ function selectTargets(
     ...(batch.parentProjection && parentProjectionUserIds.length > 0
       ? { parentProjection: batch.parentProjection, parentProjectionUserIds }
       : {}),
-    ...(batch.attachmentPiiOwnerById ? { attachmentPiiOwnerById: batch.attachmentPiiOwnerById } : {}),
   }
 }
 

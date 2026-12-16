@@ -104,6 +104,10 @@ export const mockTimeoutPendingDiagnosticReportsForMachine = vi.fn().mockResolve
 export const mockGetNextPendingDiagnosticDeadlineForMachine = vi.fn().mockResolvedValue(null)
 export const mockGetCoMemberUserIds = vi.fn<(db: unknown, userId: string) => Promise<string[]>>().mockResolvedValue([])
 export const mockListServerIdsForUser = vi.fn<(db: unknown, userId: string) => Promise<string[]>>().mockResolvedValue([])
+export const mockListVisibleServerIdsForBot = vi.fn<(db: unknown, userId: string) => Promise<string[]>>()
+export const mockResolveHiddenBotChannelKeys = vi
+  .fn<(db: unknown, pairs: readonly { botId: string; channelId: string }[]) => Promise<Set<string>>>()
+  .mockResolvedValue(new Set())
 export const mockGetMember = vi.fn<(db: unknown, serverId: string, userId: string) => Promise<{ id: string } | null>>().mockResolvedValue({ id: "mem_1" })
 export const mockGetFriendUserIds = vi.fn<(db: unknown, userId: string) => Promise<string[]>>().mockResolvedValue([])
 export const mockListReadableChannelsForUser = vi.fn()
@@ -135,7 +139,7 @@ export const mockCreateMessage = vi.fn<(db: unknown, data: any) => Promise<{ id:
 export const mockGetResourceProfiles = vi.fn<(db: unknown, userIds: readonly string[]) => Promise<Array<{ id: string; name: string; discriminator: string; avatar: string | null; avatarVersion: number }>>>()
   .mockResolvedValue([])
 export const mockGetDMPeer = vi.fn()
-const mockListDmPeerUserIds = vi.fn<(db: unknown, userId: string) => Promise<string[]>>().mockResolvedValue([])
+export const mockListDmPeerUserIds = vi.fn<(db: unknown, userId: string) => Promise<string[]>>().mockResolvedValue([])
 export const mockListGroupDmPeerUserIds = vi.fn<(db: unknown, userId: string) => Promise<string[]>>().mockResolvedValue([])
 export const mockIsBlocked = vi.fn()
 export const mockAreFriends = vi.fn()
@@ -316,10 +320,13 @@ vi.mock("@alook/shared/db", async () => {
           mockUpdateProfile(...(a as [unknown, string, { statusEmoji?: string | null; statusText?: string | null }])),
         getProfile: (...a: any[]) => mockGetProfile(...(a as [unknown, string])),
         getResourceProfiles: (...a: [unknown, readonly string[]]) => mockGetResourceProfiles(...a),
+        resolveHiddenBotChannelKeys: (...a: [unknown, readonly { botId: string; channelId: string }[]]) =>
+          mockResolveHiddenBotChannelKeys(...a),
       },
       communityMember: {
         getCoMemberUserIds: (...a: [unknown, string]) => mockGetCoMemberUserIds(...a),
         listServerIdsForUser: (...a: [unknown, string]) => mockListServerIdsForUser(...a),
+        listVisibleServerIdsForBot: (...a: [unknown, string]) => mockListVisibleServerIdsForBot(...a),
         listServerIdsForUsers: async (db: unknown, userIds: readonly string[]) => {
           const out = new Map<string, string[]>()
           for (const uid of userIds) out.set(uid, await mockListServerIdsForUser(db, uid))
@@ -463,6 +470,8 @@ export function resetHarness() {
     // don't leak state into unrelated auth-flow tests.
     mockGetCoMemberUserIds.mockResolvedValue([])
     mockListServerIdsForUser.mockResolvedValue([])
+    mockListVisibleServerIdsForBot.mockImplementation((db, userId) => mockListServerIdsForUser(db, userId))
+    mockResolveHiddenBotChannelKeys.mockResolvedValue(new Set())
     mockGetMember.mockResolvedValue({ id: "mem_1" })
     mockGetFriendUserIds.mockResolvedValue([])
     mockListBotsForMachine.mockResolvedValue([])

@@ -1,4 +1,4 @@
-import { canonicalCommunityUserImage, communityChannelResourceFromStorage, CommunityMemberRelationSchema, CommunityResourceProfileSchema, MAX_GROUP_DM_MEMBERS, parseCommunityDmsRead, WS_EVENTS, type CommunityDmConversationItem } from "@alook/shared"
+import { communityChannelResourceFromStorage, CommunityMemberRelationSchema, MAX_GROUP_DM_MEMBERS, parseCommunityDmsRead, projectCommunityResourceProfile, WS_EVENTS, type CommunityDmConversationItem } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -97,58 +97,69 @@ export const usersDmsRoutes = new Hono<AppEnv>()
     )
     const pinnedAtByChannelId = new Map(pinnedRows.map((row) => [row.channelId, row.pinnedAt]))
 
+    const botCandidates = [
+      ...rows
+        .filter((r) => r.otherUserIsBot === true)
+        .map((r) => ({ id: r.otherUserId, isBot: true, ownerUserId: r.otherUserOwnerUserId ?? null })),
+      ...groupRows.flatMap((g) =>
+        g.memberPreviews
+          .filter((m) => m.isBot === true)
+          .map((m) => ({ id: m.userId, isBot: true, ownerUserId: m.ownerUserId ?? null })),
+      ),
+    ]
+    const hiddenBotIds =
+      botCandidates.length > 0
+        ? await queries.communityUserProfile.resolveHiddenBotIdsForViewer(
+            db,
+            auth.userId,
+            botCandidates,
+            { alwaysHideNonFriends: true },
+          )
+        : new Set<string>()
+
     const dmConversations: CommunityDmConversationItem[] = rows.map((r) => ({
       id: r.id,
       channel: communityChannelResourceFromStorage(r.channel),
-      profile: CommunityResourceProfileSchema.parse({
+      profile: projectCommunityResourceProfile({
         id: r.otherUserId,
         name: r.otherUserName,
         discriminator: r.otherUserDiscriminator,
-        avatar: canonicalCommunityUserImage(
-          r.otherUserId,
-          r.otherUserImage,
-          r.otherUserAvatarVersion,
-        ),
+        image: r.otherUserImage,
         avatarVersion: r.otherUserAvatarVersion,
-        statusEmoji: r.otherUserStatusEmoji ?? null,
-        statusText: r.otherUserStatusText ?? null,
-        ...(r.otherUserIsBot === true
-          ? {
-              kind: "bot" as const,
-              ...(r.otherUserOwnerUserId === auth.userId
-                ? { ownerUserId: auth.userId, ownedByViewer: true }
-                : {}),
-            }
-          : r.otherUserIsBot === false
-            ? { kind: "human" as const }
-            : {}),
+        isBot: r.otherUserIsBot,
+        revealBot: r.otherUserIsBot === true && !hiddenBotIds.has(r.otherUserId),
+        ownerUserId: r.otherUserOwnerUserId,
+        viewerId: auth.userId,
+        statusEmoji: r.otherUserStatusEmoji,
+        statusText: r.otherUserStatusText,
+        includeStatus: true,
       }),
       memberships: [
-        CommunityMemberRelationSchema.parse({
-          channelId: r.id,
-          userId: auth.userId,
-          relation: "access",
-          source: r.selfSource,
-          isCreator: r.channel?.creatorId === auth.userId,
-          role: null,
-          memberId: null,
-        }),
-        CommunityMemberRelationSchema.parse({
-          channelId: r.id,
-          userId: r.otherUserId,
-          relation: "access",
-          source: r.peerSource,
-          isCreator: r.channel?.creatorId === r.otherUserId,
-          role: null,
-          memberId: null,
-        }),
-      ],
-      userId: r.otherUserId,
-      preview: "",
-      activityAt: r.lastMessageAt ?? r.createdAt,
-      pinnedAt: pinnedAtByChannelId.get(r.id) ?? null,
-      unread: unreadByChannelId.has(r.id),
-      ...(unreadByChannelId.has(r.id) ? { lastUnreadSeq: unreadByChannelId.get(r.id) } : {}),
+          CommunityMemberRelationSchema.parse({
+            channelId: r.id,
+            userId: auth.userId,
+            relation: "access",
+            source: r.selfSource,
+            isCreator: r.channel?.creatorId === auth.userId,
+            role: null,
+            memberId: null,
+          }),
+          CommunityMemberRelationSchema.parse({
+            channelId: r.id,
+            userId: r.otherUserId,
+            relation: "access",
+            source: r.peerSource,
+            isCreator: r.channel?.creatorId === r.otherUserId,
+            role: null,
+            memberId: null,
+          }),
+        ],
+        userId: r.otherUserId,
+        preview: "",
+        activityAt: r.lastMessageAt ?? r.createdAt,
+        pinnedAt: pinnedAtByChannelId.get(r.id) ?? null,
+        unread: unreadByChannelId.has(r.id),
+        ...(unreadByChannelId.has(r.id) ? { lastUnreadSeq: unreadByChannelId.get(r.id) } : {}),
     }))
 
     const groupConversations: CommunityDmConversationItem[] = groupRows.map((g) =>
@@ -157,6 +168,7 @@ export const usersDmsRoutes = new Hono<AppEnv>()
         auth.userId,
         unreadGroupByChannelId.get(g.id),
         pinnedAtByChannelId.get(g.id) ?? null,
+        hiddenBotIds,
       ),
     )
 

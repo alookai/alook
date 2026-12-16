@@ -34,9 +34,9 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
 
       await db.insert(communityServer).values({ id: "srv", name: "HQ", ownerId: "u_owner" }).run();
       await db.insert(communityServerMember).values([
-        { id: "sm_owner", serverId: "srv", userId: "u_owner", role: "owner" },
-        { id: "sm_admin", serverId: "srv", userId: "u_admin", role: "admin" },
-        { id: "sm_member", serverId: "srv", userId: "u_member", role: "member" },
+        { id: "sm_owner", serverId: "srv", userId: "u_owner", role: "owner", hideMyBots: false },
+        { id: "sm_admin", serverId: "srv", userId: "u_admin", role: "admin", hideMyBots: false },
+        { id: "sm_member", serverId: "srv", userId: "u_member", role: "member", hideMyBots: false },
         { id: "sm_b_admin", serverId: "srv", userId: "b_admin", role: "member" },
         { id: "sm_b_member", serverId: "srv", userId: "b_member", role: "member" },
         { id: "sm_b_peer", serverId: "srv", userId: "b_peer", role: "member" },
@@ -198,7 +198,17 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
         { id: chPriv.id, permission: "read" },
       ]);
 
-      // listServerChannelPermissionStates returns overrides + computed readOnlyUserIds + noAccessUserIds.
+      // Hidden bots (hide_my_bots = 1) omit implicit bot_default_permission entries so MemberList cannot partition them.
+      sqlite.exec(`UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv';`);
+      const hiddenTextState = await channelQueries.listServerChannelPermissionStates(
+        db,
+        { id: chText.id, serverId: "srv", creatorId: "u_owner", postingPolicy: "everyone", botDefaultPermission: "none" },
+        false,
+      );
+      expect(hiddenTextState.noAccessUserIds).toEqual([]);
+
+      // Unhiding owners exposes implicit bot_default_permission entries as before.
+      sqlite.exec(`UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv';`);
       const textState = await channelQueries.listServerChannelPermissionStates(
         db,
         { id: chText.id, serverId: "srv", creatorId: "u_owner", postingPolicy: "everyone", botDefaultPermission: "none" },
@@ -335,8 +345,8 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
 
       await db.insert(communityServer).values({ id: "srv", name: "HQ", discriminator: "5620", ownerId: "u_owner" }).run();
       await db.insert(communityServerMember).values([
-        { id: "sm_owner", serverId: "srv", userId: "u_owner", role: "owner" },
-        { id: "sm_member", serverId: "srv", userId: "u_member", role: "member" },
+        { id: "sm_owner", serverId: "srv", userId: "u_owner", role: "owner", hideMyBots: false },
+        { id: "sm_member", serverId: "srv", userId: "u_member", role: "member", hideMyBots: false },
         { id: "sm_b_member", serverId: "srv", userId: "b_member", role: "member" },
         { id: "sm_b_override", serverId: "srv", userId: "b_override", role: "member" },
         { id: "sm_b_clear", serverId: "srv", userId: "b_clear", role: "member" },
@@ -453,7 +463,7 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       expect(readMarks.map((r) => r.message.id).sort()).toEqual(["m_1", "m_th_1"]);
       const machineFollows = await botFollowQueries.listBotChannelFollowsForMachine(db, "m_1", { botId: "b_member" });
       expect(machineFollows.b_member?.map((e) => e.channelId).sort()).toEqual([ch.id, thread.id].sort());
-      expect((await botFollowQueries.listFollowingBotsForChannel(db, ch.id)).map((b) => b.id).sort()).toEqual([
+      expect((await botFollowQueries.listFollowingBotsForServer(db, "srv", "u_member")).filter((b) => b.channelId === ch.id).map((b) => b.id).sort()).toEqual([
         "b_clear",
         "b_member",
         "b_override",
@@ -492,7 +502,7 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       const noneAnchorScope = await agentInboxQueries.listAccessVisibleAnchorScopeForUser(db, "b_member");
       expect(await markQueries.listMarksForUser(db, "b_member", { visibleAnchorChannelIds: noneAnchorScope.anchorChannelIds })).toEqual([]);
       expect(await botFollowQueries.listBotChannelFollowsForMachine(db, "m_1", { botId: "b_member" })).toEqual({ b_member: [] });
-      expect(await botFollowQueries.listFollowingBotsForChannel(db, ch.id)).toEqual([]);
+      expect((await botFollowQueries.listFollowingBotsForServer(db, "srv", "u_member")).filter((b) => b.channelId === ch.id)).toEqual([]);
 
       // 6. clearChannelPermissionOverride falling back to none clears marks & follows.
       await channelQueries.setChannelPermissionOverride(db, {

@@ -206,8 +206,8 @@ describe("group_dm side threads across attention, markAllDmsRead, and DM followi
     try {
       await db.insert(user).values([
         { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001", isBot: false },
-        { id: "bot_in", name: "BotIn", email: "botin@example.test", discriminator: "0010", isBot: true },
-        { id: "bot_out", name: "BotOut", email: "botout@example.test", discriminator: "0011", isBot: true },
+        { id: "bot_in", name: "BotIn", email: "botin@example.test", discriminator: "0010", isBot: true, ownerUserId: "viewer" },
+        { id: "bot_out", name: "BotOut", email: "botout@example.test", discriminator: "0011", isBot: true, ownerUserId: "viewer" },
       ]).run();
       await db.insert(communityMachine).values({
         id: "m1",

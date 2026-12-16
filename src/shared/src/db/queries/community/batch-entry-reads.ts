@@ -37,7 +37,9 @@ import {
 import { accountReadStateRevisionBuilder, type AccountReadState } from "./read-state";
 import {
   buildResourceProfilesQuery,
+  hiddenBotIdsFromServerProfileRows,
   parseResourceProfileRows,
+  resolveAndParseResourceProfiles,
   type JoinedResourceProfileRow,
 } from "./user-profile";
 import {
@@ -276,7 +278,10 @@ export async function batchReadEntryCore(
     ? ((results[pinIdx] as Array<{ pinnedAt: string }>)[0]?.pinnedAt ?? null)
     : undefined;
   const peerProfile = peerIdx >= 0
-    ? (parseResourceProfileRows(results[peerIdx] as JoinedResourceProfileRow[])[0] ?? null)
+    ? ((await resolveAndParseResourceProfiles(db, results[peerIdx] as JoinedResourceProfileRow[], {
+        viewerId: input.viewerId,
+        serverId: null,
+      }))[0] ?? null)
     : undefined;
 
   return {
@@ -308,6 +313,7 @@ export async function batchEnrichEntryMessages(
     includeChildChannels: boolean;
     childChannelType: string | null;
     initialProfileIds: readonly string[];
+    serverId?: string | null;
     openerReplyTo?: { parentChannelId: string; replyToId: string };
     newBoundary?: { afterSeq: number; isWorkThread: boolean };
   },
@@ -378,7 +384,7 @@ export async function batchEnrichEntryMessages(
 
   if (uniqueProfileIds.length > 0) {
     profileIdx = statements.length;
-    statements.push(buildResourceProfilesQuery(db, uniqueProfileIds));
+    statements.push(buildResourceProfilesQuery(db, uniqueProfileIds, input.serverId));
   }
 
   if (input.openerReplyTo) {
@@ -466,9 +472,17 @@ export async function batchEnrichEntryMessages(
     : [];
   const latestSeqRows = results[latestSeqIdx] as Array<{ maxSeq: number | null }>;
   const latestSeq = latestSeqRows[0]?.maxSeq ?? 0;
-  const initialProfiles = profileIdx >= 0
-    ? parseResourceProfileRows(results[profileIdx] as JoinedResourceProfileRow[])
+  const rawProfileRows = profileIdx >= 0
+    ? (results[profileIdx] as JoinedResourceProfileRow[])
     : [];
+  const initialProfiles = rawProfileRows.length === 0
+    ? []
+    : input.serverId
+      ? parseResourceProfileRows(rawProfileRows, hiddenBotIdsFromServerProfileRows(rawProfileRows))
+      : await resolveAndParseResourceProfiles(db, rawProfileRows, {
+          viewerId: input.viewerId,
+          serverId: null,
+        });
   const openerReplyRows = openerReplyIdx >= 0
     ? mapParsedMessages(results[openerReplyIdx] as RawBatchedMessageRow[])
     : [];

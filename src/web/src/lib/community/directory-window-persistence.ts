@@ -9,7 +9,13 @@ const MAX_PERSISTED_DIRECTORY_ROWS = MAX_PERSISTED_AUXILIARY_ROWS
 
 const id = z.string().min(1)
 const ids = z.array(id).refine(values => new Set(values).size === values.length)
-const identity = z.object({ id, userId: id })
+const identity = z.object({
+  id,
+  userId: id,
+  isBot: z.boolean().optional(),
+  statusEmoji: z.string().nullable().optional(),
+  statusText: z.string().nullable().optional(),
+})
 const addableIdentity = identity.extend({
   addRestrictedReason: z.literal("owner_not_in_channel").optional(),
 })

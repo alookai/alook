@@ -52,7 +52,25 @@ export async function broadcastWakeTyping(context: WsDurableContext, commands: r
     dedup.set(`${cmd.agentId}\u0000${notice.channelId}`, { agentId: cmd.agentId, channelId: notice.channelId, ...(name ? { name } : {}), ...(discriminator ? { discriminator } : {}) })
   }
   if (dedup.size === 0) return
-  await settleInBatches([...dedup.values()], (t) => (
+  const entries = [...dedup.values()]
+  let hiddenKeys = new Set<string>()
+  try {
+    const db = createDb(context.env.DB)
+    hiddenKeys = await queries.communityUserProfile.resolveHiddenBotChannelKeys(
+      db,
+      entries.map((entry) => ({ botId: entry.agentId, channelId: entry.channelId })),
+    )
+  } catch (err) {
+    context.log.warn("broadcastWakeTyping: hidden-bot check failed, suppressing typing", {
+      err: String(err),
+    })
+    return
+  }
+  const visibleEntries = entries.filter(
+    (entry) => !hiddenKeys.has(`${entry.agentId}\u0000${entry.channelId}`),
+  )
+  if (visibleEntries.length === 0) return
+  await settleInBatches(visibleEntries, (t) => (
     context.env.WS_DO.get(context.env.WS_DO.idFromName(channelRoomDoName(t.channelId))).fetch(new Request("http://internal/room/typing", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -64,7 +82,6 @@ export async function broadcastWakeTyping(context: WsDurableContext, commands: r
           userId: t.agentId,
           ...(t.name ? { name: t.name } : {}),
           ...(t.discriminator ? { discriminator: t.discriminator } : {}),
-          isBot: true,
           ttlMs: BOT_WAKE_TYPING_TTL_MS,
         },
       }),

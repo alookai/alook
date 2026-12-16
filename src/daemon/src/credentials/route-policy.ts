@@ -32,7 +32,13 @@ export type LocalHandlerId =
   | "machineModels"
   | "machineDiscoverModels";
 
-export type RequestTransform = "piiSend" | "piiExternalSend" | "piiDocWrite" | "piiAttachmentUpload";
+export type RequestTransform =
+  | "piiSend"
+  | "piiExternalSend"
+  | "piiDocWrite"
+  | "piiAttachmentUpload"
+  | "piiJsonStrings"
+  | "piiPageUpload";
 export type ResponseTransform = "syncChannelFollow" | "annotatePii" | "ingestLocalWakes";
 export type ResponseObserver = "inboxPull" | "inboxAck" | "selfUploadCache";
 
@@ -75,7 +81,7 @@ export interface ProxyRouteSpec {
   cloneReadAllowed?: true;
   /** When true (or matching HTTP method), scoped Work Thread vouchers may invoke this route. Default false (fail-closed). */
   workThreadAllowed?: true | readonly string[];
-  requestTransform?: RequestTransform;
+  requestTransform?: RequestTransform | ((method: string) => RequestTransform | undefined);
   responseTransform?: readonly ResponseTransform[];
   responseObserver?: ResponseObserver;
 }
@@ -85,6 +91,7 @@ export interface MatchedProxyRoute {
   params: Record<string, string>;
   capability: string | undefined;
   auditOperation: string | null;
+  requestTransform?: RequestTransform;
   propertyMetadata?: { propertyType: "emoji" | "tag" | "mark" };
   methodMismatchStatus?: 405;
   queryMismatchStatus?: 404 | 405;
@@ -354,6 +361,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     auditOperation: null,
     workThreadAllowed: true,
     locality: { kind: "cloud_only" },
+    requestTransform: "piiJsonStrings",
   },
 
   // ── Messages (properties, reactions, hydrate) ──────────────────────────
@@ -369,6 +377,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
         : null
     ),
     propertyAuditQuery: true,
+    requestTransform: (method) => (method === "PUT" ? "piiJsonStrings" : undefined),
     responseTransform: ["syncChannelFollow"],
     cloneReadAllowed: true,
     workThreadAllowed: true,
@@ -437,6 +446,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/users\/me\/profile$/,
     capability: "profile",
     auditOperation: (method) => (method === "PATCH" ? "profileBioUpdate" : null),
+    requestTransform: (method) => (method === "PATCH" ? "piiJsonStrings" : undefined),
     cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
@@ -638,6 +648,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "send",
     auditOperation: null,
     workThreadAllowed: true,
+    requestTransform: "piiJsonStrings",
     locality: { kind: "cloud_only" },
   },
   {
@@ -646,6 +657,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/schedule\/events$/,
     capability: (method) => (method === "GET" ? "read" : "send"),
     auditOperation: (method) => (method === "GET" ? "scheduleList" : method === "POST" ? "scheduleCreate" : null),
+    requestTransform: (method) => (method === "POST" ? "piiJsonStrings" : undefined),
     cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
@@ -660,6 +672,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
         : method === "DELETE" ? "scheduleDelete"
         : null
     ),
+    requestTransform: (method) => (method === "PATCH" ? "piiJsonStrings" : undefined),
     cloneReadAllowed: true,
     locality: { kind: "cloud_only" },
   },
@@ -714,6 +727,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/pages\/[^/]+\/operations$/,
     capability: "send",
     auditOperation: null,
+    requestTransform: "piiJsonStrings",
     locality: { kind: "cloud_only" },
   },
   {
@@ -723,6 +737,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "attach",
     auditOperation: null,
     workThreadAllowed: true,
+    requestTransform: "piiPageUpload",
     locality: { kind: "cloud_only" },
   },
   {
@@ -740,6 +755,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/pages$/,
     capability: (method) => (method === "GET" ? "read" : "attach"),
     auditOperation: null,
+    requestTransform: (method) => (method === "POST" ? "piiPageUpload" : undefined),
     cloneReadAllowed: true,
     workThreadAllowed: true,
     locality: { kind: "cloud_only" },
@@ -814,11 +830,16 @@ export function matchProxyRoute(
       continue;
     }
     const propertyMetadata = extractPropertyMetadata(spec, method, requestUrl);
+    const requestTransform =
+      typeof spec.requestTransform === "function"
+        ? spec.requestTransform(method)
+        : spec.requestTransform;
     return {
       spec,
       params: spec.params ? spec.params(match) : {},
       capability: resolveCapabilityField(spec, method),
       auditOperation: resolveAuditField(spec, method),
+      ...(requestTransform ? { requestTransform } : {}),
       ...(propertyMetadata ? { propertyMetadata } : {}),
     };
   }

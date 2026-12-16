@@ -1,4 +1,4 @@
-import { aliasedTable, and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { aliasedTable, and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import {
   communityChannel,
   communityServerMember,
@@ -103,7 +103,9 @@ export async function resolveChannelContentRecipientUserIds(
   channelId: string,
   runQuery: ChannelRecipientQueryRunner = runChannelRecipientQuery,
   preloadedChannel?: PreloadedChannelScope,
+  opts?: { forPresenceRoster?: boolean },
 ): Promise<string[]> {
+  const filterOpts = opts?.forPresenceRoster ? { includeUnattendedPrivateBots: true } : undefined;
   if (preloadedChannel && preloadedChannel.id === channelId) {
     if (!isStoredChannelType(preloadedChannel.type)) return [];
     if (preloadedChannel.type === "dm" || preloadedChannel.type === "group_dm" || preloadedChannel.type === "work_thread") {
@@ -159,7 +161,7 @@ export async function resolveChannelContentRecipientUserIds(
       () => listPrivateAnchorAudienceUserIds(db, anchorId, anchorCreatorId),
     );
     if (candidates.length === 0) return [];
-    return runQuery("readable-members", () => filterChannelReadableUserIds(db, channelId, candidates));
+    return runQuery("readable-members", () => filterChannelReadableUserIds(db, channelId, candidates, filterOpts));
   }
 
   const scope = await runQuery("channel-type", () => getChannelScopeDescriptor(db, channelId));
@@ -188,7 +190,7 @@ export async function resolveChannelContentRecipientUserIds(
     () => listPrivateAnchorAudienceUserIds(db, scope.anchorId, scope.anchorCreatorId),
   );
   if (candidates.length === 0) return [];
-  return runQuery("readable-members", () => filterChannelReadableUserIds(db, channelId, candidates));
+  return runQuery("readable-members", () => filterChannelReadableUserIds(db, channelId, candidates, filterOpts));
 }
 
 export async function resolveScopeMemberUserIds(
@@ -245,10 +247,7 @@ export async function resolveScopeMembers(
       const conditions = [
         eq(communityServerMember.serverId, serverId),
         isNull(user.deletedAt),
-        or(
-          sql`${user.name} LIKE ${pattern} ESCAPE '\\'`,
-          sql`${user.email} LIKE ${pattern} ESCAPE '\\'`,
-        )!,
+        sql`${user.name} LIKE ${pattern} ESCAPE '\\'`,
       ];
       if (opts?.cursor) {
         conditions.push(gt(communityServerMember.userId, opts.cursor));
@@ -309,10 +308,7 @@ export async function resolveScopeMembers(
       eq(communityServerMember.serverId, serverId),
       inArray(communityServerMember.userId, jsonTextSet(db, userIds)),
       isNull(user.deletedAt),
-      or(
-        sql`${user.name} LIKE ${pattern} ESCAPE '\\'`,
-        sql`${user.email} LIKE ${pattern} ESCAPE '\\'`,
-      )!,
+      sql`${user.name} LIKE ${pattern} ESCAPE '\\'`,
     ];
     if (opts?.cursor) {
       conditions.push(gt(communityServerMember.userId, opts.cursor));

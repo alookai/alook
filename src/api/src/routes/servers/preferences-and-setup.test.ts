@@ -19,7 +19,6 @@ const mockGetBotOwnedBy = vi.fn()
 const mockGetBotWakeContext = vi.fn()
 const mockGetBotPresenceStates = vi.fn()
 const mockGetMember = vi.fn()
-const mockListUnattendedPrivateChannels = vi.fn()
 const mockListOwnedBotIdsInServer = vi.fn()
 const mockSetAllowBotInPrivateWithoutOwner = vi.fn()
 const mockGetServer = vi.fn()
@@ -78,8 +77,6 @@ vi.mock("@alook/shared/db", async () => {
         ...actual.queries.communityMember,
         getMember: (...args: unknown[]) => mockGetMember(...args),
         listMemberUserIds: (...args: unknown[]) => mockListMemberUserIds(...args),
-        listUnattendedPrivateChannelsForOwnerBots: (...args: unknown[]) =>
-          mockListUnattendedPrivateChannels(...args),
         listOwnedBotIdsInServer: (...args: unknown[]) => mockListOwnedBotIdsInServer(...args),
         setAllowBotInPrivateWithoutOwner: (...args: unknown[]) =>
           mockSetAllowBotInPrivateWithoutOwner(...args),
@@ -153,7 +150,6 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
   })
 
   it("reads and updates server my-preferences", async () => {
-    mockListUnattendedPrivateChannels.mockResolvedValueOnce([])
     mockListOwnedBotIdsInServer.mockResolvedValueOnce(["bot_1"])
 
     const getRes = await app.request(
@@ -170,6 +166,7 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
     await expect(getRes.json()).resolves.toEqual({
       serverId: "srv_1",
       allowBotInPrivateWithoutOwner: false,
+      hideMyBots: false,
       unattendedPrivateChannels: [],
       memberOwnedBotIds: ["bot_1"],
     })
@@ -195,6 +192,7 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
     await expect(patchRes.json()).resolves.toEqual({
       serverId: "srv_1",
       allowBotInPrivateWithoutOwner: true,
+      hideMyBots: false,
       joinedChannels: [],
     })
   })

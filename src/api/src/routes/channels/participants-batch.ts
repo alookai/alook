@@ -1,3 +1,4 @@
+import { canonicalCommunityUserImage } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
@@ -42,10 +43,14 @@ export const channelParticipantsBatchRoutes = new Hono<AppEnv>().post(
     ) {
       return c.json({ error: "limitPerChannel must be an integer between 1 and 10" }, 400)
     }
-    const participants =
+    const rawParticipants =
       limitPerChannel === undefined
         ? await queries.communityThread.listParticipantsForChannels(db, ids)
         : await queries.communityThread.listParticipantsForChannels(db, ids, limitPerChannel)
+    const participants = rawParticipants.map((p) => ({
+      ...p,
+      userImage: canonicalCommunityUserImage(p.userId, p.userImage, p.userAvatarVersion),
+    }))
     return c.json({ participants })
   },
 )

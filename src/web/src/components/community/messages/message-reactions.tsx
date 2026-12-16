@@ -23,7 +23,6 @@ import { avatarInitial } from "@/lib/community/media/avatar"
 import { displayName } from "@/lib/community/social/display-name"
 import { formatMessageTime } from "@/lib/community/format-time"
 import { selectHtmlPreviews } from "@/lib/community/media/html-preview-markdown"
-import type { PiiRedactionSpan } from "@alook/shared"
 import type { Attachment, Reaction } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import {
@@ -257,7 +256,6 @@ export function ReactionDetailsDialog({
   authorAvatar,
   createdAt,
   messagePreview,
-  piiSpans,
   attachments,
   onOpenProfile,
   perspective = "neutral",
@@ -272,7 +270,6 @@ export function ReactionDetailsDialog({
   authorAvatar?: string
   createdAt?: string
   messagePreview: string
-  piiSpans?: readonly PiiRedactionSpan[]
   attachments?: readonly Attachment[]
   onOpenProfile?: OpenProfile
   perspective?: MessagePerspective
@@ -370,7 +367,6 @@ export function ReactionDetailsDialog({
                       messageId={messageId}
                       authorId={authorId}
                       text={visibleContent}
-                      piiSpans={piiSpans}
                       attachments={attachments}
                       onOpenProfile={onOpenProfile}
                       perspective={perspective}
@@ -506,7 +502,6 @@ export function MessageReactions({
   authorAvatar,
   createdAt,
   messagePreview,
-  piiSpans,
   attachments,
   onOpenProfile,
   perspective,
@@ -523,7 +518,6 @@ export function MessageReactions({
   authorAvatar?: string
   createdAt?: string
   messagePreview: string
-  piiSpans?: readonly PiiRedactionSpan[]
   attachments?: readonly Attachment[]
   onOpenProfile?: OpenProfile
   perspective?: MessagePerspective
@@ -602,7 +596,6 @@ export function MessageReactions({
             authorAvatar={authorAvatar}
             createdAt={createdAt}
             messagePreview={messagePreview}
-            piiSpans={piiSpans}
             attachments={attachments}
             onOpenProfile={onOpenProfile}
             perspective={perspective}

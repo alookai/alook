@@ -16,7 +16,7 @@ import { useCanonicalCommunityProfile, useCanonicalProfilesByUserId } from "@/li
 import { communityKeys } from "@/lib/query-keys"
 import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
 import { applyTypingIndicator } from "@/lib/community/messages/typing"
-import { applyBotFollowUpdateToCache, useChannelFollowingBots } from "@/hooks/community/use-channel-following-bots"
+import { applyBotFollowUpdateToCache, useDmFollowingBots, useServerFollowingBots } from "@/hooks/community/use-channel-following-bots"
 import { useRunningOwnedBots } from "@/hooks/community/use-running-owned-bots"
 import { ComposerAccessoryRail } from "@/components/community/messages/composer/composer-accessory-rail"
 
@@ -112,9 +112,6 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
     runtime.ws.actions.setPresence("bot_alli", "online")
 
     // Bot follows both ch_a and ch_b.
-    qc.setQueryData(communityKeys.channelFollowingBots("ch_a"), {
-      bots: [{ id: "bot_alli", name: "Alli", discriminator: "6011", avatar: null, lastActivityAt: "2026-12-11T10:00:00.000Z" }],
-    })
     qc.setQueryData(communityKeys.serverFollowingBots("srv_1"), {
       channels: {
         ch_a: [{ id: "bot_alli", name: "Alli", discriminator: "6011", avatar: null, lastActivityAt: "2026-12-11T10:00:00.000Z" }],
@@ -369,8 +366,7 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
     const { renderHook } = await import("@/test/react-dom-harness")
     const { dispatchCommunityWsEvent } = await import("@/lib/community/ws/registry")
     const {
-      useChannelFollowingBots,
-      useServerFollowingBots,
+      useServerFollowingBots: useServerFollowing,
     } = await import("@/hooks/community/use-channel-following-bots")
 
     const { client: qc, registry, runtime } = await createCommunityQueryOwner("u_me", {
@@ -380,9 +376,6 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
     // Cold entry: NO row for bot_cold in collections.profiles (neither MemberList nor ProfileCard was ever opened).
     expect(registry.collections.profiles.get("bot_cold")).toBeUndefined()
 
-    qc.setQueryData(communityKeys.channelFollowingBots("ch_cold"), {
-      bots: [{ id: "bot_cold", name: "Coder", discriminator: "3041", avatar: null, lastActivityAt: "2026-12-11T15:00:00.000Z" }],
-    })
     qc.setQueryData(communityKeys.serverFollowingBots("srv_cold"), {
       channels: {
         ch_cold: [{ id: "bot_cold", name: "Coder", discriminator: "3041", avatar: null, lastActivityAt: "2026-12-11T15:00:00.000Z" }],
@@ -393,8 +386,7 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       createElement(CommunityTestProvider, { client: qc, registry, userId: "u_me", retainOwner: true }, children)
 
     const hooks = renderHook(() => ({
-      channel: useChannelFollowingBots("ch_cold"),
-      server: useServerFollowingBots("srv_cold"),
+      server: useServerFollowing("srv_cold"),
     }), { wrapper })
 
     const railView = render(
@@ -421,7 +413,6 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
     }
 
     // Initially idle/absent.
-    expect(hooks.result.current.channel.bots[0]?.running).toBe(false)
     expect(hooks.result.current.server.ch_cold?.[0]?.running).toBe(false)
     expect(railView.getByTestId("cold-rail").textContent).toBe("")
 
@@ -440,8 +431,6 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
 
     await waitFor(() => {
       expect(registry.collections.profiles.get("bot_cold")).toBeUndefined()
-      expect(hooks.result.current.channel.bots[0]?.running).toBe(true)
-      expect(hooks.result.current.channel.runningCount).toBe(1)
       expect(hooks.result.current.server.ch_cold?.[0]?.running).toBe(true)
       expect(railView.getByTestId("cold-rail").textContent).toContain("Coder")
       expect(railView.getByTestId("cold-rail").textContent).toContain("is typing")
@@ -460,7 +449,6 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
     })
 
     await waitFor(() => {
-      expect(hooks.result.current.channel.bots[0]?.running).toBe(false)
       expect(hooks.result.current.server.ch_cold?.[0]?.running).toBe(false)
       expect(railView.getByTestId("cold-rail").textContent).toBe("")
     })
@@ -589,9 +577,6 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       })),
     ], registry)
     // Intentionally leave runtime.ws.presenceByUserId empty (presence === undefined).
-    qc.setQueryData(communityKeys.channelFollowingBots("ch_undef"), {
-      bots: [{ id: "bot_undef_pres", name: "ColdBot", discriminator: "3030", avatar: null, lastActivityAt: "2026-12-11T15:00:00.000Z" }],
-    })
     qc.setQueryData(communityKeys.serverFollowingBots("srv_undef"), {
       channels: {
         ch_undef: [{ id: "bot_undef_pres", name: "ColdBot", discriminator: "3030", avatar: null, lastActivityAt: "2026-12-11T15:00:00.000Z" }],
@@ -605,7 +590,6 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       createElement(CommunityTestProvider, { client: qc, registry, userId: "u_me", retainOwner: true }, children)
 
     const hooks = renderHook(() => ({
-      channel: useChannelFollowingBots("ch_undef"),
       server: useServerFollowingBots("srv_undef"),
       owned: useRunningOwnedBots(),
       profile: useCanonicalCommunityProfile("bot_undef_pres"),
@@ -637,8 +621,6 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       statusEmoji: null,
       statusText: null,
     })
-    expect(hooks.result.current.channel.bots[0]?.running).toBe(false)
-    expect(hooks.result.current.channel.runningCount).toBe(0)
     expect(hooks.result.current.server.ch_undef?.[0]?.running).toBe(false)
     expect(hooks.result.current.owned.runningBots).toEqual([])
     expect(rail.getByTestId("undef-rail").textContent).toBe("")
@@ -669,10 +651,12 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
     runtime.ws.actions.setPresence("bot_owned_a", "online")
 
     // Bot follows server channel ch_srv_a, NOT 1:1 DM dm_1.
-    qc.setQueryData(communityKeys.channelFollowingBots("ch_srv_a"), {
-      bots: [{ id: "bot_owned_a", name: "OwnedBotA", discriminator: "1001", avatar: null, lastActivityAt: "2026-12-11T15:00:00.000Z" }],
+    qc.setQueryData(communityKeys.serverFollowingBots("srv_a"), {
+      channels: {
+        ch_srv_a: [{ id: "bot_owned_a", name: "OwnedBotA", discriminator: "1001", avatar: null, lastActivityAt: "2026-12-11T15:00:00.000Z" }],
+      },
     })
-    qc.setQueryData(communityKeys.channelFollowingBots("dm_1"), { bots: [] })
+    qc.setQueryData(communityKeys.dmFollowingBots(), { channels: {} })
     qc.setQueryData(communityKeys.bots(), {
       bots: [{ id: "bot_owned_a", machineId: "m_1", runtime: "codex-cli", isActive: true }],
     })
@@ -681,7 +665,7 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       createElement(CommunityTestProvider, { client: qc, registry, userId: "u_me", retainOwner: true }, children)
 
     const hooks = renderHook(() => ({
-      dmFollowing: useChannelFollowingBots("dm_1"),
+      dmFollowing: useDmFollowingBots(),
       ownedRunning: useRunningOwnedBots(),
     }), { wrapper })
 
@@ -699,7 +683,7 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
     )
 
     // 1:1 DM must NOT light up when bot is only working in Server A (not following dm_1).
-    expect(hooks.result.current.dmFollowing.runningCount).toBe(0)
+    expect(hooks.result.current.dmFollowing.dm_1 ?? []).toEqual([])
     expect(dmRail.getByTestId("dm-isolated-rail").textContent).toBe("")
     expect(hooks.result.current.ownedRunning.runningBots.map((b) => b.id)).toEqual(["bot_owned_a"])
 
@@ -738,15 +722,12 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
     const { dispatchCommunityWsEvent } = await import("@/lib/community/ws/registry")
     const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
     const { CommunityTestProvider } = await import("@/test/community-owner-fixture")
-    const { useChannelFollowingBots, useServerFollowingBots } = await import("@/hooks/community/use-channel-following-bots")
+    const { useServerFollowingBots: useServerFollowingB } = await import("@/hooks/community/use-channel-following-bots")
     const { useCanonicalProfilesByUserId } = await import("@/lib/community-db/projections")
     const { readCommunityProfile } = await import("@/lib/community/social/profile-read")
 
     const { client: qc, registry, runtime } = await createCommunityQueryOwner("u_me", {
       defaultOptions: { queries: { retry: false } },
-    })
-    qc.setQueryData(communityKeys.channelFollowingBots("ch_a"), {
-      bots: [{ id: "bot_bob", name: "BobBot", discriminator: "0007", avatar: null, lastActivityAt: "2026-12-11T10:00:00.000Z" }],
     })
     qc.setQueryData(communityKeys.serverFollowingBots("srv_a"), {
       channels: {
@@ -779,8 +760,7 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       createElement(CommunityTestProvider, { client: qc, registry, userId: "u_me", retainOwner: true }, children)
 
     const hooks = renderHook(() => ({
-      channel: useChannelFollowingBots("ch_a"),
-      server: useServerFollowingBots("srv_a"),
+      server: useServerFollowingB("srv_a"),
       profiles: useCanonicalProfilesByUserId(["bot_bob", "human_peer"]),
     }), { wrapper })
 
@@ -797,7 +777,6 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       ),
     )
 
-    expect(hooks.result.current.channel.bots[0]?.running).toBe(true)
     expect(hooks.result.current.server.ch_a?.[0]?.running).toBe(true)
     expect(rail.getByTestId("teammate-rail").textContent).toContain("BobBot")
 
@@ -824,7 +803,6 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
     })
 
     await waitFor(() => {
-      expect(hooks.result.current.channel.bots[0]?.running).toBe(false)
       expect(hooks.result.current.server.ch_a?.[0]?.running).toBe(false)
       expect(rail.getByTestId("teammate-rail").textContent).toBe("")
       expect(readCommunityProfile(hooks.result.current.profiles.get("bot_bob"), "bot_bob")).toMatchObject({
@@ -884,7 +862,7 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       }, wsCtx)
     })
     await waitFor(() => {
-      expect(hooks.result.current.channel.bots[0]?.running).toBe(true)
+      expect(hooks.result.current.server.ch_a?.[0]?.running).toBe(true)
     })
 
     // Teammate bot goes offline via PRESENCE_SNAPSHOT -> readCommunityProfile hides active preset.
@@ -916,21 +894,23 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
     const { dispatchCommunityWsEvent } = await import("@/lib/community/ws/registry")
     const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
     const { CommunityTestProvider } = await import("@/test/community-owner-fixture")
-    const { useChannelFollowingBots } = await import("@/hooks/community/use-channel-following-bots")
+    const { useServerFollowingBots: useServerFollowingDrop } = await import("@/hooks/community/use-channel-following-bots")
 
     const { client: qc, registry, runtime } = await createCommunityQueryOwner("u_me", {
       defaultOptions: { queries: { retry: false } },
     })
-    qc.setQueryData(communityKeys.channelFollowingBots("ch_drop"), {
-      bots: [{ id: "bot_drop", name: "DropBot", discriminator: "0009", avatar: null, lastActivityAt: "2026-12-11T10:00:00.000Z" }],
+    qc.setQueryData(communityKeys.serverFollowingBots("srv_drop"), {
+      channels: {
+        ch_drop: [{ id: "bot_drop", name: "DropBot", discriminator: "0009", avatar: null, lastActivityAt: "2026-12-11T10:00:00.000Z" }],
+      },
     })
     runtime.ws.actions.setPresence("bot_drop", "online")
     runtime.ws.actions.setBotActivity("bot_drop", "⚡", "Working on it")
 
     const wrapper = ({ children }: { children?: React.ReactNode }) =>
       createElement(CommunityTestProvider, { client: qc, registry, userId: "u_me", retainOwner: true }, children)
-    const hook = renderHook(() => useChannelFollowingBots("ch_drop"), { wrapper })
-    expect(hook.result.current.bots[0]?.running).toBe(true)
+    const hook = renderHook(() => useServerFollowingDrop("srv_drop"), { wrapper })
+    expect(hook.result.current.ch_drop?.[0]?.running).toBe(true)
 
     const wsCtx = {
       deliveryMode: "single" as const,
@@ -951,7 +931,7 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       dispatchCommunityWsEvent({ type: "community:presence.update", userId: "bot_drop", online: true }, wsCtx)
     })
     await waitFor(() => {
-      expect(hook.result.current.bots[0]?.running).toBe(false)
+      expect(hook.result.current.ch_drop?.[0]?.running).toBe(false)
     })
 
     hook.unmount()

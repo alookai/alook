@@ -289,10 +289,13 @@ export function useChannelMemberViewModel({
       isCreator?: boolean
       source?: Member["source"]
       kind?: Member["kind"]
+      statusEmoji?: string | null
+      statusText?: string | null
     }): Member => {
       const rawProfile = profilesByUserId.get(member.userId)
       const profile = readCommunityProfile(rawProfile, member.userId)
-      const kind = rawProfile?.kind ?? member.kind
+      const kind = member.kind ?? (serverId === null ? rawProfile?.kind : "human")
+      const isBot = kind === "bot"
       return {
         id: member.userId,
         userId: member.userId,
@@ -303,8 +306,8 @@ export function useChannelMemberViewModel({
         sub: member.sub,
         role: member.role ?? "member",
         status: profile.presence,
-        statusEmoji: profile.statusEmoji,
-        statusText: profile.statusText,
+        statusEmoji: isBot ? profile.statusEmoji : (member.statusEmoji ?? null),
+        statusText: isBot ? profile.statusText : (member.statusText ?? ""),
         isCreator: member.isCreator,
         source: member.source,
         ...(kind ? { kind } : {}),
@@ -328,6 +331,7 @@ export function useChannelMemberViewModel({
     memberQuery,
     panelServerMembers,
     profilesByUserId,
+    serverId,
   ])
 
   const composerMemberSource = isNotifyUnit ? parentChannelMembersHook : privateComposerChannelMembersHook
@@ -341,7 +345,8 @@ export function useChannelMemberViewModel({
       .map((member) => {
         const rawProfile = composerMemberSource.profiles.get(member.userId)
         const profile = readCommunityProfile(rawProfile, member.userId)
-        const kind = rawProfile?.kind ?? member.kind
+        const kind = member.kind ?? (serverId === null ? rawProfile?.kind : "human")
+        const isBot = kind === "bot"
         return {
           ...member,
           role: (member.role ?? "member") as Role,
@@ -350,8 +355,8 @@ export function useChannelMemberViewModel({
           avatar: profile.avatar,
           avatarVersion: profile.avatarVersion,
           status: profile.presence,
-          statusEmoji: profile.statusEmoji,
-          statusText: profile.statusText,
+          statusEmoji: isBot ? profile.statusEmoji : (member.statusEmoji ?? null),
+          statusText: isBot ? profile.statusText : (member.statusText ?? ""),
           ...(kind ? { kind } : {}),
         }
       })
@@ -598,7 +603,10 @@ export function useChannelMemberViewModel({
       userId: member.userId,
       name: member.name ?? null,
       avatar: member.avatar,
-      disabledReason: member.addRestrictedReason === "owner_not_in_channel" ? "Owner not in channel" : undefined,
+      disabledReason:
+        member.addRestrictedReason === "owner_not_in_channel"
+          ? "Owner not in channel"
+          : undefined,
     }))
     return (
       <>

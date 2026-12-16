@@ -1298,11 +1298,25 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     });
     expect(denied.status).toBe(403);
 
-    // Local WeChat ref is PII-filtered and handled locally without touching upstream.
-    const wxRes = await fetch(`${proxy.url}/api/community/messages/external-send`, {
+    // Local WeChat ref triggering PII is blocked locally (422 PII_BLOCKED) without touching upstream or local sender.
+    const wxBlocked = await fetch(`${proxy.url}/api/community/messages/external-send`, {
       method: "POST",
       headers,
       body: JSON.stringify({ externalRef: "ext_wx_local1", text: "ping SECRET" }),
+    });
+    expect(wxBlocked.status).toBe(422);
+    const wxBlockedJson = (await wxBlocked.json()) as { code?: string; hint?: string; triggeredFilters?: unknown[] };
+    expect(wxBlockedJson.code).toBe("PII_BLOCKED");
+    expect(wxBlockedJson.hint).toContain("owner's 1:1 DM");
+    expect(wxBlockedJson.triggeredFilters).toEqual([{ id: "pii_1", name: "secret" }]);
+    expect(onLocalExternalSend).not.toHaveBeenCalled();
+    expect(upstream.seen).toHaveLength(0);
+
+    // Clean local WeChat ref is handled locally without touching upstream.
+    const wxRes = await fetch(`${proxy.url}/api/community/messages/external-send`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ externalRef: "ext_wx_local1", text: "ping clean" }),
     });
     expect(wxRes.status).toBe(200);
     expect(await wxRes.json()).toEqual({
@@ -1310,20 +1324,32 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       externalRef: "ext_wx_local1",
       platform: "wechat",
       messageId: "wx_msg_1",
-      pii: { triggeredFilters: [{ id: "pii_1", name: "secret" }] },
     });
     expect(onLocalExternalSend).toHaveBeenCalledWith({
       agentId: "agent-im",
       externalRef: "ext_wx_local1",
-      text: "ping [REDACTED]",
+      text: "ping clean",
     });
     expect(upstream.seen).toHaveLength(0);
 
-    // Cloud Telegram ref is PII-filtered and forwarded upstream with pii metadata attached to response.
-    const tgRes = await fetch(`${proxy.url}/api/community/messages/external-send`, {
+    // Cloud Telegram ref triggering PII is blocked locally (422 PII_BLOCKED) without touching upstream.
+    const tgBlocked = await fetch(`${proxy.url}/api/community/messages/external-send`, {
       method: "POST",
       headers,
       body: JSON.stringify({ externalRef: "ext_tg_123", text: "hello SECRET" }),
+    });
+    expect(tgBlocked.status).toBe(422);
+    await expect(tgBlocked.json()).resolves.toMatchObject({
+      code: "PII_BLOCKED",
+      triggeredFilters: [{ id: "pii_1", name: "secret" }],
+    });
+    expect(upstream.seen).toHaveLength(0);
+
+    // Clean cloud Telegram ref is forwarded upstream.
+    const tgRes = await fetch(`${proxy.url}/api/community/messages/external-send`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ externalRef: "ext_tg_123", text: "hello clean" }),
     });
     expect(tgRes.status).toBe(200);
     expect(await tgRes.json()).toEqual({
@@ -1331,13 +1357,12 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       externalRef: "ext_tg_123",
       platform: "telegram",
       messageId: "55",
-      pii: { triggeredFilters: [{ id: "pii_1", name: "secret" }] },
     });
     expect(upstream.seen).toHaveLength(1);
     expect(upstream.seen[0]?.path).toBe("/api/community/messages/external-send");
     expect(JSON.parse(upstream.seen[0]?.body ?? "{}")).toEqual({
       externalRef: "ext_tg_123",
-      text: "hello [REDACTED]",
+      text: "hello clean",
     });
 
     // Attachment-only cloud external-send passes attachments through without requiring non-empty text.
@@ -2995,7 +3020,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect(readRes.status).toBe(200);
     await expect(readRes.json()).resolves.toMatchObject({ id: "page_doc_1", etag: "etag_1" });
 
-    const writeRes = await fetch(`${proxy.url}/api/community/pages/page_doc_1/doc`, {
+    const blockedWrite = await fetch(`${proxy.url}/api/community/pages/page_doc_1/doc`, {
       method: "PUT",
       headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
       body: JSON.stringify({
@@ -3004,12 +3029,29 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
         ifMatch: "etag_1",
       }),
     });
+    expect(blockedWrite.status).toBe(422);
+    const blockedDocJson = (await blockedWrite.json()) as { code?: string; hint?: string; triggeredFilters?: unknown[] };
+    expect(blockedDocJson).toMatchObject({
+      code: "PII_BLOCKED",
+      triggeredFilters: [{ id: "pii_1", name: "secret" }],
+    });
+    expect(blockedDocJson.hint).toContain("owner's 1:1 DM");
+    expect(seen).toHaveLength(1);
+
+    const writeRes = await fetch(`${proxy.url}/api/community/pages/page_doc_1/doc`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        title: "Clean Plan",
+        markdown: "Clean body",
+        ifMatch: "etag_1",
+      }),
+    });
     expect(writeRes.status).toBe(200);
     await expect(writeRes.json()).resolves.toMatchObject({
-      title: "Plan [REDACTED]",
-      markdown: "Body with [REDACTED] inside",
+      title: "Clean Plan",
+      markdown: "Clean body",
       etag: "etag_2",
-      pii: { triggeredFilters: [{ id: "pii_1", name: "secret" }] },
     });
 
     const deniedPost = await fetch(`${proxy.url}/api/community/pages/page_doc_1/doc`, {

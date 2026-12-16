@@ -1044,7 +1044,7 @@ describe("useCommunityWs — message.updated", () => {
     expect(canonicalMessage("delayed-approval")?.approval).toMatchObject({ status: "denied", waitingOn: null })
     for (const [index, profile] of identities.entries()) expect(registry.collections.profiles.get(profile.id)).toMatchObject({
       name: `Renamed ${profile.id}`, discriminator: `009${index + 1}`, aboutMe: "Current bio",
-      avatar: currentVersion === 1 ? `${profile.image}?v=2` : `/known-${profile.id}.png`, avatarVersion: currentVersion === 1 ? 2 : 3,
+      avatar: currentVersion === 1 ? `/api/community/users/${profile.id}/avatar?v=2` : `/known-${profile.id}.png`, avatarVersion: currentVersion === 1 ? 2 : 3,
     })
     expect(beginCommunityProfileSeed(registry).revision).toBe(revision)
   })
@@ -1207,14 +1207,15 @@ describe("useCommunityWs — pin.add", () => {
 })
 
 describe("useCommunityWs — bot_follow.update", () => {
-  it("patches cached following-bots in place on follow/unfollow with zero refetch and falls back to invalidate only when bot snapshot is omitted", async () => {
+  it("patches cached sidebar following-bots in place on follow/unfollow with zero refetch and falls back to invalidate only when bot snapshot is omitted", async () => {
     await mountHook()
-    const key = communityKeys.channelFollowingBots("ch_1")
-    capturedQueryClient.setQueryData(key, { bots: [] })
+    const key = communityKeys.serverFollowingBots("s1")
+    capturedQueryClient.setQueryData(key, { channels: {} })
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
 
     capturedOnMessage!(currentCommunityEventFixture({
       type: "community:bot_follow.update",
+      serverId: "s1",
       channelId: "ch_1",
       botId: "bot_alli",
       state: "following",
@@ -1223,13 +1224,15 @@ describe("useCommunityWs — bot_follow.update", () => {
     }))
     expect(spy).not.toHaveBeenCalled()
     expect(capturedQueryClient.getQueryData(key)).toEqual({
-      bots: [{
-        id: "bot_alli",
-        name: "Alli",
-        discriminator: "6011",
-        avatar: null,
-        lastActivityAt: "2026-12-04T12:00:00.000Z",
-      }],
+      channels: {
+        ch_1: [{
+          id: "bot_alli",
+          name: "Alli",
+          discriminator: "6011",
+          avatar: null,
+          lastActivityAt: "2026-12-04T12:00:00.000Z",
+        }],
+      },
     })
 
     // Live message.create from following bot does not mutate relation caches.
@@ -1250,23 +1253,25 @@ describe("useCommunityWs — bot_follow.update", () => {
       profiles: messageProfilesFixture([msg]),
       message: msg,
     }))
-    expect(capturedQueryClient.getQueryData<{ bots: Array<{ lastActivityAt: string }> }>(key)?.bots[0]?.lastActivityAt)
+    expect(capturedQueryClient.getQueryData<{ channels: Record<string, Array<{ lastActivityAt: string }>> }>(key)?.channels.ch_1?.[0]?.lastActivityAt)
       .toBe("2026-12-04T12:00:00.000Z")
 
     // Unfollow removes the bot in place with zero HTTP refetch.
     capturedOnMessage!(currentCommunityEventFixture({
       type: "community:bot_follow.update",
+      serverId: "s1",
       channelId: "ch_1",
       botId: "bot_alli",
       state: "unfollowed",
       updatedAt: "2026-12-04T12:06:00.000Z",
     }))
     expect(spy).not.toHaveBeenCalled()
-    expect(capturedQueryClient.getQueryData(key)).toEqual({ bots: [] })
+    expect(capturedQueryClient.getQueryData(key)).toEqual({ channels: {} })
 
     // Missing bot payload for an uncached bot falls back to query invalidation.
     capturedOnMessage!(currentCommunityEventFixture({
       type: "community:bot_follow.update",
+      serverId: "s1",
       channelId: "ch_1",
       botId: "bot_unknown",
       state: "following",
@@ -1275,7 +1280,7 @@ describe("useCommunityWs — bot_follow.update", () => {
     expect(
       spy.mock.calls.some((c) => {
         const qk = c[0]?.queryKey as unknown[] | undefined
-        return Array.isArray(qk) && qk.includes("ch_1") && qk.includes("following-bots")
+        return Array.isArray(qk) && qk.includes("s1") && qk.includes("following-bots")
       }),
     ).toBe(true)
   })

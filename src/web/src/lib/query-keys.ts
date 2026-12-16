@@ -91,8 +91,6 @@ export const communityKeys = {
 
   pins: (channelId: string) =>
     [...communityKeys.all, "channel", channelId, "pins"] as const,
-  channelFollowingBots: (channelId: string) =>
-    [...communityKeys.all, "channel", channelId, "following-bots"] as const,
   serverFollowingBots: (serverId: string) =>
     [...communityKeys.all, "server", serverId, "following-bots"] as const,
   dmFollowingBots: () =>
@@ -182,8 +180,10 @@ export const communityKeys = {
     [...communityKeys.all, "bot", botId, "notification-settings", scope, scopeId] as const,
 
   // ── Profile / user cards ────────────────────────────────────────────────
-  profile: (userId: string) =>
-    [...communityKeys.all, "profile", userId] as const,
+  profile: (userId: string, serverId?: string | null) =>
+    serverId
+      ? [...communityKeys.all, "profile", userId, serverId] as const
+      : [...communityKeys.all, "profile", userId] as const,
 
   // ── Work Threads (Home DMs | Threads) ───────────────────────────────────
   workThreads: () =>

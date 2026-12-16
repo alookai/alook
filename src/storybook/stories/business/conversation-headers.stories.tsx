@@ -3,10 +3,7 @@ import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { expect, fn } from "storybook/test"
 import { Badge } from "@/components/ui/badge"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
-import {
-  DmFollowingBotsProvider,
-  FollowingBotsToggleButton,
-} from "@/components/community/channels/channel-following-bots"
+import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { DmHeader } from "@/components/community/channels/dm/dm-header"
 import { ThreadPanelActions } from "@/components/community/channels/thread-panel-actions"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
@@ -159,23 +156,6 @@ function ConversationHeadersMatrix({
 }) {
   const noop = fn()
   const mobileBackDisplay = mobile ? "always" : "viewport"
-  const followingToggle = (
-    <FollowingBotsToggleButton
-      open={false}
-      totalCount={3}
-      runningCount={2}
-      onToggle={noop}
-    />
-  )
-  const dmFollowingToggle = (
-    <FollowingBotsToggleButton
-      open={false}
-      totalCount={2}
-      runningCount={1}
-      showCount={false}
-      onToggle={noop}
-    />
-  )
 
   return (
     <div
@@ -194,7 +174,6 @@ function ConversationHeadersMatrix({
                 kind="text"
                 rightPanel={null}
                 onToggle={noop}
-                extraActions={followingToggle}
                 notifLevel="All Messages"
                 onSetNotifLevel={noop}
                 mobileBack={noop}
@@ -213,7 +192,6 @@ function ConversationHeadersMatrix({
                 isPrivate
                 rightPanel={null}
                 onToggle={noop}
-                extraActions={followingToggle}
                 notifLevel="Only @mentions"
                 onSetNotifLevel={noop}
                 mobileBack={noop}
@@ -290,7 +268,6 @@ function ConversationHeadersMatrix({
                 isReadOnly
                 rightPanel={null}
                 onToggle={noop}
-                extraActions={followingToggle}
                 tools={{ threads: false }}
                 notifLevel="All Messages"
                 onSetNotifLevel={noop}
@@ -314,7 +291,7 @@ function ConversationHeadersMatrix({
                 onToggle={noop}
                 endActions={(
                   <>
-                    {followingToggle}
+                    {null}
                     <ThreadPanelActions onFullscreen={noop} onClose={noop} />
                   </>
                 )}
@@ -342,7 +319,6 @@ function ConversationHeadersMatrix({
                 onBack={noop}
                 notifLevel="All Messages"
                 onSetNotifLevel={noop}
-                extraActions={dmFollowingToggle}
               />
             )}
           />
@@ -362,7 +338,6 @@ function ConversationHeadersMatrix({
                 )}
                 rightPanel={null}
                 onToggle={noop}
-                extraActions={followingToggle}
                 tools={{ threads: true, pinned: false, members: true }}
                 noServerDefaultNotif
                 notifLevel="All Messages"

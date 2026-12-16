@@ -1,5 +1,6 @@
-import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
+import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityCategory,
   communityChannel,
@@ -57,6 +58,8 @@ export async function listAccessVisibleAnchorScopesForUsers(
   const userIdSetForMembers = jsonTextSet(db, uniqueUserIds);
   const userIdSetForHomes = jsonTextSet(db, uniqueUserIds);
 
+  const resyncBotOwnerMember = alias(communityServerMember, "resync_bot_owner_member");
+  const resyncBotOwnerAccess = alias(communityChannelMember, "resync_bot_owner_access");
   const [serverChannelRows, memberRows, homeRows] = await runBatch(db, [
     db
       .select({
@@ -74,11 +77,30 @@ export async function listAccessVisibleAnchorScopesForUsers(
         botDefaultPermission: communityChannel.botDefaultPermission,
         memberRole: communityServerMember.role,
         viewerIsBot: user.isBot,
+        viewerOwnerUserId: user.ownerUserId,
+        botOwnerHideMyBots: resyncBotOwnerMember.hideMyBots,
+        botOwnerAllowInPrivate: resyncBotOwnerMember.allowBotInPrivateWithoutOwner,
+        botOwnerAccessId: sql<string | null>`${resyncBotOwnerAccess.id}`.as("resync_bot_owner_access_id"),
       })
       .from(communityServerMember)
       .crossJoin(communityChannel)
       .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
       .leftJoin(user, eq(user.id, communityServerMember.userId))
+      .leftJoin(
+        resyncBotOwnerMember,
+        and(
+          eq(resyncBotOwnerMember.serverId, communityChannel.serverId),
+          eq(resyncBotOwnerMember.userId, user.ownerUserId),
+        ),
+      )
+      .leftJoin(
+        resyncBotOwnerAccess,
+        and(
+          eq(resyncBotOwnerAccess.channelId, communityChannel.id),
+          eq(resyncBotOwnerAccess.userId, user.ownerUserId),
+          eq(resyncBotOwnerAccess.relation, "access"),
+        ),
+      )
       .where(
         and(
           inArray(communityServerMember.userId, userIdSetForServers),
@@ -201,9 +223,20 @@ export async function listAccessVisibleAnchorScopesForUsers(
     const isPrivate = r.categoryId != null && r.categoryPrivate === 1;
     const accessSet = accessByUser.get(r.viewerId);
     if (!isPrivate || r.creatorId === r.viewerId || accessSet?.has(r.id)) {
+      if (
+        isPrivate
+        && r.viewerIsBot
+        && r.viewerOwnerUserId
+        && r.botOwnerAllowInPrivate !== true
+        && r.creatorId !== r.viewerOwnerUserId
+        && r.botOwnerAccessId === null
+      ) {
+        continue;
+      }
+      const effectiveIsBot = Boolean(r.viewerIsBot) && r.botOwnerHideMyBots === false;
       const permission = resolveChannelPermission(
         { postingPolicy: r.postingPolicy, botDefaultPermission: r.botDefaultPermission },
-        { userId: r.viewerId, role: r.memberRole, isBot: Boolean(r.viewerIsBot) },
+        { userId: r.viewerId, role: r.memberRole, isBot: effectiveIsBot },
         overrideByUser.get(r.viewerId)?.get(r.id),
       );
       if (permission === "none") continue;

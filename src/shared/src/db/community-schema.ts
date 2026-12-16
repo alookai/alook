@@ -272,6 +272,7 @@ export const communityServerMember = sqliteTable(
     role: text("role").default("member"),
     joinedAt: text("joined_at").notNull().$defaultFn(() => new Date().toISOString()),
     allowBotInPrivateWithoutOwner: integer("allow_bot_in_private_without_owner", { mode: "boolean" }).notNull().default(false),
+    hideMyBots: integer("hide_my_bots", { mode: "boolean" }).notNull().default(true),
   },
   (t) => [
     unique("uq_server_member_server_user").on(t.serverId, t.userId),

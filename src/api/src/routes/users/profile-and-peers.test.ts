@@ -67,6 +67,7 @@ vi.mock("@alook/shared/db", async () => {
         updateUser: (...args: unknown[]) => mockUpdateUser(...args),
         searchUsersByName: (...args: unknown[]) => mockSearchUsersByName(...args),
         getLiveHumanAvatarState: (...args: unknown[]) => mockGetLiveHumanAvatarState(...args),
+        getLiveUserAvatarState: (...args: unknown[]) => mockGetLiveHumanAvatarState(...args),
         publishHumanAvatar: (...args: unknown[]) => mockPublishHumanAvatar(...args),
       },
       communityBot: {
@@ -422,7 +423,7 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     )
     expect(botUpload.status).toBe(200)
     await expect(botUpload.json()).resolves.toEqual({
-      url: "/api/community/bots/b_1/avatar?v=2",
+      url: "/api/community/users/b_1/avatar?v=2",
       avatarVersion: 2,
     })
   })

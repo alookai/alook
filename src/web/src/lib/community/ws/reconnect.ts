@@ -466,26 +466,15 @@ async function reconcileForegroundCoreLists(queryClient: QueryClient) {
 
 async function reconcileFocusedFollowingBots(
   queryClient: QueryClient,
-  sub = getCommunityRuntime(queryClient).ui.get().subscription,
 ) {
-  const channelIds = [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
-    .filter((channelId): channelId is string => !!channelId)
-  const tasks = channelIds.map((channelId) =>
-    queryClient.invalidateQueries({ queryKey: communityKeys.channelFollowingBots(channelId), refetchType: "active" }),
-  )
   const hasCachedSidebarFollowing = queryClient.getQueryCache().findAll({
     predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
   }).length > 0
-  if (hasCachedSidebarFollowing) {
-    tasks.push(
-      queryClient.invalidateQueries({
-        predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
-        refetchType: "active",
-      }),
-    )
-  }
-  if (tasks.length === 0) return
-  await Promise.all(tasks)
+  if (!hasCachedSidebarFollowing) return
+  await queryClient.invalidateQueries({
+    predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+    refetchType: "active",
+  })
 }
 
 export async function reconcileCommunityForeground(
@@ -507,7 +496,7 @@ export async function reconcileCommunityForeground(
     queryClient,
     "focused-following-bots",
     scopeKey,
-    () => reconcileFocusedFollowingBots(queryClient, sub),
+    () => reconcileFocusedFollowingBots(queryClient),
   )
   const coreListsPromise = reconcileForegroundCoreLists(queryClient)
   const [focusedResult] = await Promise.allSettled([focusedPromise, followingBotsPromise, coreListsPromise])
@@ -644,7 +633,7 @@ function policyExecutors(
         if (reusable.completedAt === null) await reusable.promise
         return
       }
-      await reconcileFocusedFollowingBots(queryClient, sub)
+      await reconcileFocusedFollowingBots(queryClient)
     },
     "focused-threads": async () => {
       const focusedChannelIds = [

@@ -24,7 +24,6 @@ import { tid } from "@/lib/community/testids"
 import { orderMembersByRecentSpeakers } from "@/lib/community/messages/mention-extension"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { ConversationSurface } from "./conversation-surface"
-import { useConversationFollowingBots } from "./channel-following-bots"
 import { buildMessageListProps } from "./build-message-list-props"
 import {
   ChannelReadOnlyBanner,
@@ -188,9 +187,6 @@ export function TextChannelSurface({
     () => orderMembersByRecentSpeakers(composerMembers, feed.messages),
     [composerMembers, feed.messages],
   )
-  const followingBots = useConversationFollowingBots(channelId, {
-    enabled: feed.navigationBlocked === false,
-  })
   const isSoloPrivateChannel = isSoloPrivateChannelViewer({
     isPrivateChannel: Boolean(isPrivate),
     known: Boolean(memberPanelProps.membersKnown),
@@ -235,7 +231,6 @@ export function TextChannelSurface({
       kind="text"
       rightPanel={rightPanel}
       onToggle={togglePanel}
-      extraActions={followingBots.toggle}
       notifLevel={notificationLevel}
       inheritedNotifLevel={inheritedNotificationLevel}
       defaultNotifHint={defaultNotificationHint}
@@ -252,7 +247,6 @@ export function TextChannelSurface({
     channelName,
     channelTitleState,
     defaultNotificationHint,
-    followingBots.toggle,
     handleLeaveChannel,
     inheritedNotificationLevel,
     isPrivate,
@@ -291,7 +285,6 @@ export function TextChannelSurface({
           loadingPending={feed.isLoading}
           loadingPendingLabel="Loading conversation"
           header={headerElement}
-          headerTray={followingBots.tray}
           messageListProps={{
             ...buildMessageListProps(feed),
             hero: soloPrivateHero,

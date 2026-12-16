@@ -145,11 +145,11 @@ export function seedFixture(sqlite: Sqlite.Database, preset: HotPathPreset): num
   const recentIso = new Date().toISOString()
   sqlite.transaction(() => {
     const insUser = sqlite.prepare(
-      "INSERT INTO user (id, email, name, discriminator, isBot, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    insUser.run("owner_1", "owner@bench.local", "Owner", "0001", 0, startIso, startIso)
-    insUser.run("bot_1", "bot1@bench.local", "BotOne", "1001", 1, startIso, startIso)
-    insUser.run("bot_2", "bot2@bench.local", "BotTwo", "1002", 1, startIso, startIso)
+    insUser.run("owner_1", "owner@bench.local", "Owner", "0001", 0, null, startIso, startIso)
+    insUser.run("bot_1", "bot1@bench.local", "BotOne", "1001", 1, "owner_1", startIso, startIso)
+    insUser.run("bot_2", "bot2@bench.local", "BotTwo", "1002", 1, "owner_1", startIso, startIso)
 
     sqlite.prepare(
       "INSERT INTO product_plan (id, display_name, is_default, is_active, created_at, updated_at) VALUES ('free_bench', 'Free Bench', 1, 1, ?, ?) ON CONFLICT DO NOTHING",

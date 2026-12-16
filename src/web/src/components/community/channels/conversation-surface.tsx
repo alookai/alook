@@ -27,7 +27,6 @@ export function ConversationSurface({
   loadingPending = false,
   loadingPendingLabel,
   header,
-  headerTray,
   bodyOverride,
   messageListProps,
   footer,
@@ -43,7 +42,6 @@ export function ConversationSurface({
   loadingPending?: boolean
   loadingPendingLabel?: string
   header: ReactNode
-  headerTray?: ReactNode
   bodyOverride?: ReactNode
   messageListProps?: Omit<ComponentProps<typeof MessageList>, "channelId">
   footer: ReactNode
@@ -82,7 +80,6 @@ export function ConversationSurface({
             <ConversationBackdrop mode={themeScope.mode} />
           </div>
         )}
-        {headerTray}
         <ConversationFooterSlotProvider reserveAccessorySlot>
           {(bodyOverride !== undefined || messageListProps) && (
             <div

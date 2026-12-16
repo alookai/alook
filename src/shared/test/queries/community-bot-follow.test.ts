@@ -71,6 +71,7 @@ function seedFixture(sqlite: Sqlite.Database) {
 
     INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
       ('cm_priv_1', 'ch_priv', 'bot_1', 'access', '${now}'),
+      ('cm_priv_owner', 'ch_priv', 'owner_1', 'access', '${now}'),
       ('cm_dm_1', 'ch_dm', 'bot_1', 'access', '${now}'),
       ('cm_dm_2', 'ch_dm', 'peer_1', 'access', '${now}'),
       ('cm_grp_1', 'ch_group', 'bot_1', 'access', '${now}'),
@@ -210,32 +211,9 @@ describe("communityBotFollow queries (real migrations)", () => {
           ('bae_2', 'bot_other_machine', 'cli_invocation', '{}', '2026-12-04T05:50:00.000Z');
       `)
 
-      const pubBots = await q.listFollowingBotsForChannel(db, "ch_pub")
-      expect(pubBots.map((b) => b.id).sort()).toEqual(["bot_1", "bot_other_machine"])
-
-      const elwira = pubBots.find((b) => b.id === "bot_1")!
-      expect(elwira).toMatchObject({
-        id: "bot_1",
-        name: "Elwira",
-        discriminator: "8700",
-        followUpdatedAt: "2026-12-04T06:01:00.000Z",
-        lastActivityAt: "2026-12-04T06:05:30.000Z",
-      })
-      expect(elwira).not.toHaveProperty("statusEmoji")
-      expect(elwira).not.toHaveProperty("statusText")
-
-      // Older audit event falls back to newer follow updatedAt.
-      const remote = pubBots.find((b) => b.id === "bot_other_machine")!
-      expect(remote.lastActivityAt).toBe("2026-12-04T06:02:00.000Z")
-
-      // Bot without private-channel access is excluded.
-      expect(await q.listFollowingBotsForChannel(db, "ch_priv")).toEqual([])
-
       // Works for DM and group DM channels too.
       await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_dm", now: "2026-12-04T06:06:00.000Z" })
       await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_group", now: "2026-12-04T06:07:00.000Z" })
-      expect((await q.listFollowingBotsForChannel(db, "ch_dm")).map((b) => b.id)).toEqual(["bot_1"])
-      expect((await q.listFollowingBotsForChannel(db, "ch_group")).map((b) => b.id)).toEqual(["bot_1"])
 
       // Server-scoped and DM-scoped batch sidebar queries (single D1 query each).
       const capturedSql: Array<{ query: string; params: unknown[] }> = []
@@ -249,7 +227,6 @@ describe("communityBotFollow queries (real migrations)", () => {
       const srvRows = await q.listFollowingBotsForServer(loggedDb, "srv_1", "owner_1")
       expect(srvRows.map((r) => `${r.channelId}:${r.id}`).sort()).toEqual([
         "ch_pub:bot_1",
-        "ch_pub:bot_other_machine",
       ])
       expect(capturedSql).toHaveLength(1)
       const plan = sqlite
@@ -265,7 +242,7 @@ describe("communityBotFollow queries (real migrations)", () => {
       const dmRowsOwner = await q.listFollowingBotsForUserDms(db, "owner_1")
       expect(dmRowsOwner.map((r) => `${r.channelId}:${r.id}`)).toEqual(["ch_group:bot_1"])
       const dmRowsPeer = await q.listFollowingBotsForUserDms(db, "peer_1")
-      expect(dmRowsPeer.map((r) => `${r.channelId}:${r.id}`)).toEqual(["ch_dm:bot_1"])
+      expect(dmRowsPeer).toEqual([])
 
       // Public bot summary lookup for zero-refetch WS fan-out.
       const publicProfile = await q.getFollowingBotPublicProfile(db, "bot_1")

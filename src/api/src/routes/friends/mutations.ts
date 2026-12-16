@@ -59,7 +59,11 @@ async function handleHumanFriendRequest(
     for (const b of result.broadcasts) {
       await broadcastToUserSafe(broadcastDeps, b.userId, b.event)
     }
-    return Response.json(result.friendship, {
+    const friendshipResponse =
+      result.friendship.status === "pending"
+        ? { ...result.friendship, needsOwnerApproval: null }
+        : result.friendship
+    return Response.json(friendshipResponse, {
       status: result.kind === "auto_accepted" ? 200 : 201,
     })
   } catch (err: unknown) {
@@ -410,11 +414,15 @@ export const friendsMutationRoutes = new Hono<AppEnv>()
     if (friendship.requesterId !== authUser.userId && friendship.addresseeId !== authUser.userId) {
       return c.json({ error: "not a participant in this friend request" }, 403)
     }
-    if (friendship.needsOwnerApproval !== null) {
+    const isRequester = friendship.requesterId === authUser.userId
+    if (!isRequester && friendship.needsOwnerApproval !== null) {
       return c.json({ error: "owner approval required" }, 403)
     }
 
-    const { row, broadcasts } = await queries.communityFriendship.rejectRequest(db, id)
+    const { row, broadcasts } =
+      isRequester && friendship.needsOwnerApproval !== null
+        ? await queries.communityFriendship.cancelPendingRequest(db, id)
+        : await queries.communityFriendship.rejectRequest(db, id)
     if (!row) return c.json({ error: "request is not pending" }, 400)
 
     const broadcastDeps: ApiBroadcastDeps = {

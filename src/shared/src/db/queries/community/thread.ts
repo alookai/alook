@@ -81,10 +81,7 @@ export async function listThreadParticipants(
     const pattern = `${escapeLikePattern(queryText)}%`;
     conditions.push(
       isNull(user.deletedAt),
-      or(
-        sql`${user.name} LIKE ${pattern} ESCAPE '\\'`,
-        sql`${user.email} LIKE ${pattern} ESCAPE '\\'`,
-      )!,
+      sql`${user.name} LIKE ${pattern} ESCAPE '\\'`,
     );
   }
   const baseQuery = db

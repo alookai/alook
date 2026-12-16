@@ -211,7 +211,7 @@ describe("community channel creator handoff", () => {
     `).all()).toEqual([
       { id: "dm", creatorId: "target" },
       { id: "keep-channel", creatorId: "target" },
-      { id: "private-fallback", creatorId: "manager" },
+      { id: "private-fallback", creatorId: null },
       { id: "private-primary", creatorId: "scope-private" },
       { id: "public-primary", creatorId: "public-first" },
       { id: "thread-fallback", creatorId: "manager" },
@@ -282,14 +282,14 @@ describe("community channel creator handoff", () => {
     const { sqlite, db } = createDatabase();
     try {
       sqlite.exec(`
-        INSERT INTO user (id, name, email, isBot, deletedAt) VALUES ('alice', 'alice', 'alice@test.local', 0, NULL), ('bob', 'bob', 'bob@test.local', 0, NULL), ('bot', 'bot', 'bot@test.local', 1, NULL), ('deleted-human', 'deleted-human', 'deleted-human@test.local', 0, '2026-01-01T00:00:00.000Z'), ('off-server-human', 'off-server-human', 'off-server-human@test.local', 0, NULL);
+        INSERT INTO user (id, name, email, isBot, ownerUserId, deletedAt) VALUES ('alice', 'alice', 'alice@test.local', 0, NULL, NULL), ('bob', 'bob', 'bob@test.local', 0, NULL, NULL), ('bot', 'bot', 'bot@test.local', 1, 'alice', NULL), ('deleted-human', 'deleted-human', 'deleted-human@test.local', 0, NULL, '2026-01-01T00:00:00.000Z'), ('off-server-human', 'off-server-human', 'off-server-human@test.local', 0, NULL, NULL);
         INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('s1', 's1', 'owner', '2026-01-01T00:00:00Z');
-        INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
+        INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at)
         VALUES
-          ('sm-alice', 's1', 'alice', 'owner', '2026-01-01T00:00:00.000Z'),
-          ('sm-bob', 's1', 'bob', 'member', '2026-01-01T00:00:01.000Z'),
-          ('sm-bot', 's1', 'bot', 'member', '2026-01-01T00:00:02.000Z'),
-          ('sm-deleted', 's1', 'deleted-human', 'member', '2026-01-01T00:00:03.000Z');
+          ('sm-alice', 's1', 'alice', 'owner', 0, '2026-01-01T00:00:00.000Z'),
+          ('sm-bob', 's1', 'bob', 'member', 1, '2026-01-01T00:00:01.000Z'),
+          ('sm-bot', 's1', 'bot', 'member', 1, '2026-01-01T00:00:02.000Z'),
+          ('sm-deleted', 's1', 'deleted-human', 'member', 1, '2026-01-01T00:00:03.000Z');
         INSERT INTO community_category (id, server_id, name, private) VALUES ('private', 's1', 'private', 1);
         INSERT INTO community_channel (id, server_id, category_id, type, parent_channel_id, creator_id, created_at) VALUES
           ('private-channel', 's1', 'private', 'text', NULL, 'alice', '2026-01-01T00:00:00Z'),

@@ -1,16 +1,14 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query"
+import { useCallback, useMemo, useRef, useSyncExternalStore } from "react"
+import { useQuery, type QueryClient } from "@tanstack/react-query"
 import type { CommunityBotFollowUpdate } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
-import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
 import type { ChannelFollowingBot } from "@/lib/community/bots/bots"
 import type { CommunityProfile } from "@/lib/community/models/people"
-import { useConversationPresentation } from "@/contexts/view-activity"
 import { useCommunityOnlineAccount } from "./community-origin"
 
 export type { ChannelFollowingBot } from "@/lib/community/bots/bots"
@@ -21,7 +19,7 @@ export type { ChannelFollowingBot } from "@/lib/community/bots/bots"
  * it is always derived from canonical `profiles` + `runtime.ws.presenceByUserId`
  * via `deriveBotRuntimeState`.
  */
-export type ChannelFollowingBotRelation = {
+type ChannelFollowingBotRelation = {
   id: string
   name: string
   discriminator: string
@@ -29,23 +27,15 @@ export type ChannelFollowingBotRelation = {
   lastActivityAt: string
 }
 
-export type ChannelFollowingBotsResponse = {
-  bots: ChannelFollowingBotRelation[]
-}
-
 type SidebarFollowingBotsResponse = {
   channels: Record<string, ChannelFollowingBotRelation[]>
 }
 
-export type FollowingBotsFilter = "running" | "idle"
-
-const EMPTY_BOTS: ChannelFollowingBot[] = []
 const EMPTY_RELATIONS: ChannelFollowingBotRelation[] = []
 const EMPTY_IDS: string[] = []
 const EMPTY_SIDEBAR_MAP: Record<string, ChannelFollowingBot[]> = {}
 const EMPTY_WORKING_BOTS: ReadonlyArray<{ id: string; name: string }> = []
 const FOLLOWING_BOTS_STALE_MS = 30_000
-const RELATIVE_TIME_TICK_MS = 30_000
 
 function parseIsoMs(iso: string): number {
   const parsed = Date.parse(iso)
@@ -74,10 +64,6 @@ export function isSidebarFollowingBotsKey(queryKey: readonly unknown[]): boolean
   if (queryKey[1] === "server" && queryKey[3] === "following-bots") return true
   if (queryKey[1] === "dms" && queryKey[2] === "following-bots") return true
   return false
-}
-
-function isChannelFollowingBotsKey(queryKey: readonly unknown[]): boolean {
-  return queryKey[0] === "community" && queryKey[1] === "channel" && queryKey[3] === "following-bots"
 }
 
 function relationListsEqual(
@@ -110,43 +96,6 @@ function sortFollowingBotRelations(
     if (timeDiff !== 0) return timeDiff
     return a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
   })
-}
-
-export function syncChannelFollowingBotsToSidebarCaches(
-  queryClient: QueryClient,
-  channelId: string,
-  bots: readonly ChannelFollowingBotRelation[],
-): void {
-  const sorted = sortFollowingBotRelations(bots)
-  const channel = getCommunityDbRegistry(queryClient)?.collections.channels.get(channelId)
-  const targetKeys: Array<readonly unknown[]> = []
-  if (channel) {
-    if (channel.type === "dm" || channel.type === "group_dm" || channel.serverId === null) {
-      targetKeys.push(communityKeys.dmFollowingBots())
-    } else if (channel.serverId) {
-      targetKeys.push(communityKeys.serverFollowingBots(channel.serverId))
-    }
-  }
-  if (targetKeys.length === 0) {
-    for (const [key, data] of queryClient.getQueriesData<SidebarFollowingBotsResponse>({
-      predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
-    })) {
-      if (data?.channels && channelId in data.channels) {
-        targetKeys.push(key)
-      }
-    }
-  }
-
-  for (const key of targetKeys) {
-    const map = queryClient.getQueryData<SidebarFollowingBotsResponse>(key)
-    if (!map) continue
-    const prevList = map.channels[channelId] ?? EMPTY_RELATIONS
-    if (relationListsEqual(prevList, sorted)) continue
-    const nextChannels = { ...map.channels }
-    if (sorted.length === 0) delete nextChannels[channelId]
-    else nextChannels[channelId] = sorted
-    queryClient.setQueryData<SidebarFollowingBotsResponse>(key, { channels: nextChannels })
-  }
 }
 
 function patchSidebarBotList(
@@ -229,54 +178,7 @@ export function applyBotFollowUpdateToCache(
   queryClient: QueryClient,
   event: CommunityBotFollowUpdate,
 ): boolean {
-  const sidebarOk = applyBotFollowUpdateToSidebarCaches(queryClient, event)
-
-  const key = communityKeys.channelFollowingBots(event.channelId)
-  const existing = queryClient.getQueryData<ChannelFollowingBotsResponse>(key)
-  if (!existing) return sidebarOk
-
-  if (event.state === "unfollowed") {
-    const nextBots = existing.bots.filter((bot) => bot.id !== event.botId)
-    if (nextBots.length !== existing.bots.length) {
-      queryClient.setQueryData<ChannelFollowingBotsResponse>(key, { bots: nextBots })
-    }
-    return sidebarOk
-  }
-
-  const idx = existing.bots.findIndex((bot) => bot.id === event.botId)
-  if (idx !== -1) {
-    const current = existing.bots[idx]!
-    const nextBot: ChannelFollowingBotRelation = {
-      ...current,
-      ...(event.bot ? {
-        name: event.bot.name,
-        discriminator: event.bot.discriminator,
-        avatar: event.bot.avatar,
-      } : {}),
-      lastActivityAt: newerIso(current.lastActivityAt, event.updatedAt),
-    }
-    const nextBots = existing.bots.slice()
-    nextBots[idx] = nextBot
-    queryClient.setQueryData<ChannelFollowingBotsResponse>(key, {
-      bots: sortFollowingBotRelations(nextBots),
-    })
-    return sidebarOk
-  }
-
-  if (!event.bot) return false
-
-  const nextBots = sortFollowingBotRelations([
-    ...existing.bots,
-    {
-      id: event.botId,
-      name: event.bot.name,
-      discriminator: event.bot.discriminator,
-      avatar: event.bot.avatar,
-      lastActivityAt: event.updatedAt,
-    },
-  ])
-  queryClient.setQueryData<ChannelFollowingBotsResponse>(key, { bots: nextBots })
-  return sidebarOk
+  return applyBotFollowUpdateToSidebarCaches(queryClient, event)
 }
 
 export function removeFollowingBotFromCache(
@@ -292,7 +194,6 @@ export function removeFollowingBotFromCache(
           predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
         }).map(([key]) => key)
 
-  const sidebarMatchedChannelIds = new Set<string>()
   for (const key of sidebarKeys) {
     const data = queryClient.getQueryData<SidebarFollowingBotsResponse>(key)
     if (!data?.channels) continue
@@ -306,7 +207,6 @@ export function removeFollowingBotFromCache(
       const nextList = list.filter((bot) => bot.id !== botId)
       if (nextList.length !== list.length) {
         changed = true
-        sidebarMatchedChannelIds.add(channelId)
         if (nextList.length > 0) nextChannels[channelId] = nextList
       } else {
         nextChannels[channelId] = list
@@ -314,32 +214,6 @@ export function removeFollowingBotFromCache(
     }
     if (changed) {
       queryClient.setQueryData<SidebarFollowingBotsResponse>(key, { channels: nextChannels })
-    }
-  }
-
-  const registry = getCommunityDbRegistry(queryClient)
-  const channelKeys: Array<readonly unknown[]> = scope?.channelId
-    ? [communityKeys.channelFollowingBots(scope.channelId)]
-    : queryClient.getQueriesData<ChannelFollowingBotsResponse>({
-        predicate: (query) => {
-          if (!Array.isArray(query.queryKey) || !isChannelFollowingBotsKey(query.queryKey)) return false
-          if (scope?.serverId === undefined) return true
-          const channelId = String(query.queryKey[2])
-          if (sidebarMatchedChannelIds.has(channelId)) return true
-          const channel = registry?.collections.channels.get(channelId)
-          if (!channel) return false
-          return scope.serverId === null
-            ? channel.serverId === null
-            : channel.serverId === scope.serverId
-        },
-      }).map(([key]) => key)
-
-  for (const key of channelKeys) {
-    const data = queryClient.getQueryData<ChannelFollowingBotsResponse>(key)
-    if (!data?.bots?.length) continue
-    const nextBots = data.bots.filter((bot) => bot.id !== botId)
-    if (nextBots.length !== data.bots.length) {
-      queryClient.setQueryData<ChannelFollowingBotsResponse>(key, { bots: nextBots })
     }
   }
 }
@@ -352,30 +226,6 @@ export function sortFollowingBots(bots: readonly ChannelFollowingBot[]): Channel
     if (timeDiff !== 0) return timeDiff
     return a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
   })
-}
-
-export function formatFollowingBotRelativeTime(iso: string, nowMs: number = Date.now()): string {
-  const targetMs = parseIsoMs(iso)
-  if (!targetMs) return "—"
-  const diffSec = Math.max(0, Math.floor((nowMs - targetMs) / 1000))
-  if (diffSec < 10) return "just now"
-  if (diffSec < 60) return `${diffSec}s ago`
-  const diffMin = Math.floor(diffSec / 60)
-  if (diffMin < 60) return `${diffMin}m ago`
-  const diffHr = Math.floor(diffMin / 60)
-  if (diffHr < 24) return `${diffHr}h ago`
-  const diffDay = Math.floor(diffHr / 24)
-  return `${diffDay}d ago`
-}
-
-export function formatFollowingBotAbsoluteTime(iso: string): string {
-  const targetMs = parseIsoMs(iso)
-  if (!targetMs) return iso
-  try {
-    return new Date(targetMs).toLocaleString()
-  } catch {
-    return iso
-  }
 }
 
 function projectFollowingBotWithCanonicalProfile(
@@ -417,64 +267,6 @@ function useCanonicalSidebarFollowingBots(
     }
     return next
   }, [liveProfiles, rawChannels])
-}
-
-export function useChannelFollowingBots(
-  channelId: string | null,
-  options?: { enabled?: boolean },
-): UseQueryResult<ChannelFollowingBotsResponse> & {
-  bots: ChannelFollowingBot[]
-  runningCount: number
-} {
-  const queryClient = useQueryClient()
-  const presented = useConversationPresentation()
-  const onlineAccount = useCommunityOnlineAccount()
-  const enabled = Boolean(channelId) && (options?.enabled ?? true) && presented && onlineAccount
-  const query = useQuery({
-    queryKey: channelId
-      ? communityKeys.channelFollowingBots(channelId)
-      : communityKeys.channelFollowingBots("__none__"),
-    queryFn: async ({ signal }) => {
-      const targetChannelId = channelId!
-      const data = await apiFetch<ChannelFollowingBotsResponse>(
-        `/api/community/channels/${encodeURIComponent(targetChannelId)}/following-bots`,
-        { signal },
-      )
-      if (Array.isArray(data?.bots)) {
-        const relations = sortFollowingBotRelations(data.bots)
-        syncChannelFollowingBotsToSidebarCaches(queryClient, targetChannelId, relations)
-        return { bots: relations }
-      }
-      return data
-    },
-    enabled,
-    staleTime: FOLLOWING_BOTS_STALE_MS,
-  })
-
-  const rawBots = Array.isArray(query.data?.bots) ? query.data.bots : EMPTY_RELATIONS
-  const botIds = useMemo(
-    () => (rawBots.length > 0 ? rawBots.map((bot) => bot.id) : EMPTY_IDS),
-    [rawBots],
-  )
-  const liveProfiles = useCanonicalProfilesByUserId(botIds, enabled && botIds.length > 0)
-
-  const bots = useMemo(() => {
-    if (rawBots.length === 0) return EMPTY_BOTS
-    return sortFollowingBots(
-      rawBots.map((bot) => projectFollowingBotWithCanonicalProfile(bot, liveProfiles)),
-    )
-  }, [liveProfiles, rawBots])
-
-  const runningCount = useMemo(
-    () => bots.reduce((count, bot) => count + (bot.running ? 1 : 0), 0),
-    [bots],
-  )
-
-  return {
-    ...query,
-    bots,
-    runningCount,
-  }
 }
 
 export function useServerFollowingBots(
@@ -538,8 +330,6 @@ function readCachedFollowingRelationsForChannel(
   queryClient: QueryClient,
   channelId: string,
 ): readonly ChannelFollowingBotRelation[] {
-  const direct = queryClient.getQueryData<ChannelFollowingBotsResponse>(communityKeys.channelFollowingBots(channelId))
-  if (direct?.bots) return direct.bots
   for (const [, data] of queryClient.getQueriesData<SidebarFollowingBotsResponse>({
     predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
   })) {
@@ -558,7 +348,7 @@ export function useFollowedWorkingBotsInChannel(channelId: string | null): Reado
     if (!queryClient || !channelId) return noopSubscribe()
     return queryClient.getQueryCache().subscribe((event) => {
       const key = event?.query?.queryKey
-      if (Array.isArray(key) && ((isChannelFollowingBotsKey(key) && key[2] === channelId) || isSidebarFollowingBotsKey(key))) {
+      if (Array.isArray(key) && isSidebarFollowingBotsKey(key)) {
         onStoreChange()
       }
     })
@@ -583,67 +373,4 @@ export function useFollowedWorkingBotsInChannel(channelId: string | null): Reado
       .map((bot) => ({ id: bot.id, name: liveProfiles.get(bot.id)?.name || bot.name }))
     return working.length > 0 ? working : EMPTY_WORKING_BOTS
   }, [liveProfiles, relations])
-}
-
-export function useChannelFollowingBotsDrawerState(channelId: string | null) {
-  const [drawer, setDrawer] = useState<{
-    channelId: string | null
-    open: boolean
-    filter: FollowingBotsFilter | null
-  }>({ channelId, open: false, filter: null })
-  const [nowMs, setNowMs] = useState<number>(() => Date.now())
-
-  const isCurrent = drawer.channelId === channelId
-  const open = isCurrent && drawer.open
-  const filter: FollowingBotsFilter | null = isCurrent ? drawer.filter : null
-
-  const toggle = useCallback(() => {
-    setNowMs(Date.now())
-    setDrawer((prev) => {
-      const prevOpen = prev.channelId === channelId && prev.open
-      return {
-        channelId,
-        open: !prevOpen,
-        filter: prev.channelId === channelId ? prev.filter : null,
-      }
-    })
-  }, [channelId])
-
-  const close = useCallback(() => {
-    setDrawer((prev) => ({
-      channelId,
-      open: false,
-      filter: prev.channelId === channelId ? prev.filter : null,
-    }))
-  }, [channelId])
-
-  const setFilter = useCallback((nextFilter: FollowingBotsFilter) => {
-    setDrawer((prev) => ({
-      channelId,
-      open: prev.channelId === channelId && prev.open,
-      filter: nextFilter,
-    }))
-  }, [channelId])
-
-  useEffect(() => {
-    if (!open) return
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now())
-    }, RELATIVE_TIME_TICK_MS)
-    return () => window.clearInterval(timer)
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation()
-        close()
-      }
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [close, open])
-
-  return { open, toggle, close, filter, setFilter, nowMs }
 }

@@ -1,4 +1,5 @@
 import { aliasedTable, and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
   communityCategory,
@@ -48,6 +49,7 @@ import type { ForumSidebarRetainedDisposition } from "./thread";
 import { THREAD_PIN_MAX_PER_PARENT } from "./thread-pin";
 import {
   buildResourceProfilesQuery,
+  hiddenBotIdsFromServerProfileRows,
   parseResourceProfileRows,
   RESOURCE_PROFILE_COLUMNS,
   type JoinedResourceProfileRow,
@@ -62,6 +64,8 @@ export type BatchedPinnedSidebarThreadRow = BatchedSidebarThreadRow & {
 };
 
 const sidebarParentChannel = aliasedTable(communityChannel, "sidebar_parent_channel");
+const sidebarBotOwnerMember = alias(communityServerMember, "sidebar_bot_owner_member");
+const sidebarBotOwnerAccess = alias(communityChannelMember, "sidebar_bot_owner_access");
 
 function foldServerChannelAccessAndOverrides(
   memberRows: ReadonlyArray<{ channelId: string; relation: string }>,
@@ -107,10 +111,21 @@ export async function listServerChannelsForServerMember(
         serverMemberId: sql<string>`${communityServerMember.id}`.as("server_member_id"),
         memberRole: communityServerMember.role,
         viewerIsBot: user.isBot,
+        viewerOwnerUserId: user.ownerUserId,
+        botOwnerHideMyBots: sidebarBotOwnerMember.hideMyBots,
+        botOwnerAllowInPrivate: sidebarBotOwnerMember.allowBotInPrivateWithoutOwner,
+        botOwnerAccessId: sql<string | null>`${sidebarBotOwnerAccess.id}`.as("sidebar_bot_owner_access_id"),
         categoryPrivate: communityCategory.private,
       })
       .from(communityServerMember)
       .leftJoin(user, eq(user.id, communityServerMember.userId))
+      .leftJoin(
+        sidebarBotOwnerMember,
+        and(
+          eq(sidebarBotOwnerMember.serverId, communityServerMember.serverId),
+          eq(sidebarBotOwnerMember.userId, user.ownerUserId),
+        ),
+      )
       .leftJoin(
         communityChannel,
         and(
@@ -119,6 +134,14 @@ export async function listServerChannelsForServerMember(
         ),
       )
       .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
+      .leftJoin(
+        sidebarBotOwnerAccess,
+        and(
+          eq(sidebarBotOwnerAccess.channelId, communityChannel.id),
+          eq(sidebarBotOwnerAccess.userId, user.ownerUserId),
+          eq(sidebarBotOwnerAccess.relation, "access"),
+        ),
+      )
       .where(
         and(
           eq(communityServerMember.serverId, serverId),
@@ -163,9 +186,14 @@ export async function listServerChannelsForServerMember(
     if (!row.id) continue;
     const isPrivate = row.categoryId != null && row.categoryPrivate === 1;
     if (isPrivate && row.creatorId !== userId && !accessChannelIds.has(row.id)) continue;
+    const isUnattendedPrivateBot = Boolean(row.viewerIsBot) && isPrivate
+      && Boolean(row.viewerOwnerUserId) && row.botOwnerAllowInPrivate !== true
+      && row.creatorId !== row.viewerOwnerUserId && row.botOwnerAccessId === null;
+    if (isUnattendedPrivateBot) continue;
+    const effectiveIsBot = Boolean(row.viewerIsBot) && row.botOwnerHideMyBots === false;
     const permission = resolveChannelPermission(
       { postingPolicy: row.postingPolicy, botDefaultPermission: row.botDefaultPermission },
-      { userId, role: row.memberRole, isBot: Boolean(row.viewerIsBot) },
+      { userId, role: row.memberRole, isBot: effectiveIsBot },
       overrideByChannelId.get(row.id),
     );
     if (permission === "none") continue;
@@ -173,6 +201,10 @@ export async function listServerChannelsForServerMember(
       serverMemberId: _serverMemberId,
       memberRole: _memberRole,
       viewerIsBot: _viewerIsBot,
+      viewerOwnerUserId: _viewerOwnerUserId,
+      botOwnerHideMyBots: _botOwnerHideMyBots,
+      botOwnerAllowInPrivate: _botOwnerAllowInPrivate,
+      botOwnerAccessId: _botOwnerAccessId,
       categoryPrivate: _categoryPrivate,
       ...channel
     } = row;
@@ -459,10 +491,20 @@ export async function batchReadSidebarHydration(
     authorProfileIdx = statements.length;
     statements.push(
       db
-        .selectDistinct(RESOURCE_PROFILE_COLUMNS)
+        .selectDistinct({
+          ...RESOURCE_PROFILE_COLUMNS,
+          ownerHideMyBots: sidebarBotOwnerMember.hideMyBots,
+        })
         .from(communityMessage)
         .innerJoin(user, eq(user.id, communityMessage.authorId))
         .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
+        .leftJoin(
+          sidebarBotOwnerMember,
+          and(
+            eq(sidebarBotOwnerMember.serverId, input.serverId),
+            eq(sidebarBotOwnerMember.userId, user.ownerUserId),
+          ),
+        )
         .where(
           and(
             inArray(communityMessage.id, jsonTextSet(db, uniqueMessageIds)),
@@ -497,7 +539,7 @@ export async function batchReadSidebarHydration(
   }
 
   const viewerProfileIdx = statements.length;
-  statements.push(buildResourceProfilesQuery(db, [input.viewerId]));
+  statements.push(buildResourceProfilesQuery(db, [input.viewerId], input.serverId));
 
   if (uniqueThreadIds.length > 0) {
     unreadIdx = statements.length;
@@ -532,7 +574,11 @@ export async function batchReadSidebarHydration(
       profileRowsById.set(row.id, row);
     }
   }
-  const initialProfiles = parseResourceProfileRows([...profileRowsById.values()]);
+  const rawProfileRows = [...profileRowsById.values()];
+  const initialProfiles = parseResourceProfileRows(
+    rawProfileRows,
+    hiddenBotIdsFromServerProfileRows(rawProfileRows),
+  );
 
   const notifyChannelIds = new Set(
     membershipRows.filter((row) => row.relation === "notify").map((row) => row.channelId),

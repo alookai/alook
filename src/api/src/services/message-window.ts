@@ -224,6 +224,7 @@ export function communityMessagesReadFromPage(
 
 interface ApiEnrichMessageScope {
   channelId: string
+  serverId?: string | null
   isDm?: boolean
   isWorkThread?: boolean
   isForum?: boolean
@@ -349,6 +350,7 @@ async function enrichMessages(
                 includeChildChannels: !isDm && !isWorkThread,
                 childChannelType: scope.isForum ? "thread" : null,
                 initialProfileIds,
+                serverId: scope.serverId ?? null,
                 ...(entryOptions?.openerReplyTo ? { openerReplyTo: entryOptions.openerReplyTo } : {}),
                 ...(entryOptions?.newBoundary ? { newBoundary: entryOptions.newBoundary } : {}),
               }),
@@ -364,6 +366,7 @@ async function enrichMessages(
                 includeChildChannels: !isDm && !isWorkThread,
                 childChannelType: scope.isForum ? "thread" : null,
                 initialProfileIds,
+                serverId: scope.serverId ?? null,
               }),
             { route: "community/messages:batch-enrich" },
           ),
@@ -619,6 +622,7 @@ async function enrichMessages(
   )
   const relatedMessages = context.relatedMessages ?? []
   let profiles: CommunityResourceProfile[]
+  const profileMask = { viewerId: userId, serverId: scope.serverId ?? null }
   if ((canEntryBatch || canBatch) && !readProfiles) {
     const initialById = new Map(initialProfiles.map((profile) => [profile.id, profile]))
     profiles = await readCommunityMessageProfiles(
@@ -627,7 +631,9 @@ async function enrichMessages(
       async (requiredIds) => {
         const missingIds = requiredIds.filter((id) => !initialById.has(id))
         const extraProfiles =
-          missingIds.length > 0 ? await readCommunityResourceProfiles(db, missingIds) : []
+          missingIds.length > 0
+            ? await readCommunityResourceProfiles(db, missingIds, profileMask)
+            : []
         const merged = new Map(initialById)
         for (const profile of extraProfiles) merged.set(profile.id, profile)
         return requiredIds
@@ -640,6 +646,7 @@ async function enrichMessages(
       db,
       [...messages, ...relatedMessages],
       readProfiles,
+      profileMask,
     )
   }
   return {
@@ -689,6 +696,7 @@ export async function readCommunityMessageWindow(
   const channelId = target.target.channelId
   const scope = {
     channelId,
+    serverId: target.access?.channel?.serverId ?? null,
     isDm: target.isDm,
     isWorkThread: target.target.kind === "work_thread",
     isForum: target.target.kind === "forum",

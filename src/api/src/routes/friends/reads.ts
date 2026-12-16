@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, CommunityAcceptedFriendsReadSchema, CommunityBlockedFriendsReadSchema, CommunityPendingFriendsReadSchema, PRESENCE_MEMBER_CAP, type CommunityAcceptedFriendsRead, type CommunityBlockedFriendsRead, type CommunityPendingFriendsRead } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityAcceptedFriendsReadSchema, CommunityBlockedFriendsReadSchema, CommunityPendingFriendsReadSchema, pickMaskedBotStatus, PRESENCE_MEMBER_CAP, type CommunityAcceptedFriendsRead, type CommunityBlockedFriendsRead, type CommunityPendingFriendsRead } from "@alook/shared"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -86,6 +86,7 @@ export const friendsReadRoutes = new Hono<AppEnv>()
         const resources = await readCommunityResourceBundle(db, actor.userId, {
           channelIds: [],
           profileIds: blocked.map((row) => row.userId),
+          alwaysHideNonFriendBots: true,
         })
         return CommunityBlockedFriendsReadSchema.parse({
           contractVersion: BUSINESS_SCHEMA_VERSION,
@@ -112,15 +113,27 @@ export const friendsReadRoutes = new Hono<AppEnv>()
         () => queries.communityFriendship.listAgentFriends(db, userId),
         { route: "community/friends/pending:bot" },
       )
-      const onlineSet = await resolveFriendPresence(
-        c.env,
-        [...buckets.pendingIncoming, ...buckets.pendingOutgoing].map((r) => r.peerUserId),
-        userId,
+      const pendingPeerIds = [...buckets.pendingIncoming, ...buckets.pendingOutgoing].map(
+        (r) => r.peerUserId,
       )
+      const [onlineSet, hiddenBotIds] = await Promise.all([
+        resolveFriendPresence(c.env, pendingPeerIds, userId),
+        queries.communityUserProfile.resolveHiddenBotIdsByUserIds(db, userId, pendingPeerIds, {
+          alwaysHideNonFriends: true,
+        }),
+      ])
+      const projectPendingCard = (row: (typeof buckets.pendingIncoming)[number]) => {
+        if (!hiddenBotIds.has(row.peerUserId)) return toFriendCard(row, onlineSet)
+        const masked = pickMaskedBotStatus(row.peerUserId)
+        return toFriendCard(
+          { ...row, aboutMe: null, statusEmoji: masked.statusEmoji, statusText: masked.statusText },
+          onlineSet,
+        )
+      }
       return c.json(
         {
-          pendingIncoming: buckets.pendingIncoming.map((r) => toFriendCard(r, onlineSet)),
-          pendingOutgoing: buckets.pendingOutgoing.map((r) => toFriendCard(r, onlineSet)),
+          pendingIncoming: buckets.pendingIncoming.map(projectPendingCard),
+          pendingOutgoing: buckets.pendingOutgoing.map(projectPendingCard),
         },
         200,
       )
@@ -133,11 +146,12 @@ export const friendsReadRoutes = new Hono<AppEnv>()
           id: row.id,
           userId: row.userId,
           kind: row.kind,
-          needsOwnerApproval: row.needsOwnerApproval,
+          needsOwnerApproval: row.kind === "outgoing" ? null : row.needsOwnerApproval,
         }))
         const resources = await readCommunityResourceBundle(db, userId, {
           channelIds: [],
           profileIds: pending.map((row) => row.userId),
+          alwaysHideNonFriendBots: true,
         })
         return CommunityPendingFriendsReadSchema.parse({
           contractVersion: BUSINESS_SCHEMA_VERSION,

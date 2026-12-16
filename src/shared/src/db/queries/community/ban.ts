@@ -43,6 +43,7 @@ export async function listServerBans(
 ) {
   const targetUser = alias(user, "banned_target_user");
   const bannerUser = alias(user, "banned_by_user");
+  const ownerMember = alias(communityServerMember, "banned_bot_owner_member");
   const capped = Math.max(1, Math.min(limit, MAX_SERVER_BANS_LIST_LIMIT));
 
   return db
@@ -57,12 +58,20 @@ export async function listServerBans(
       userImage: targetUser.image,
       userAvatarVersion: targetUser.avatarVersion,
       userIsBot: targetUser.isBot,
+      ownerHideMyBots: ownerMember.hideMyBots,
       bannedByName: bannerUser.name,
       bannedByDiscriminator: bannerUser.discriminator,
     })
     .from(communityServerBan)
     .innerJoin(targetUser, eq(targetUser.id, communityServerBan.userId))
     .leftJoin(bannerUser, eq(bannerUser.id, communityServerBan.bannedBy))
+    .leftJoin(
+      ownerMember,
+      and(
+        eq(ownerMember.serverId, communityServerBan.serverId),
+        eq(ownerMember.userId, targetUser.ownerUserId),
+      ),
+    )
     .where(eq(communityServerBan.serverId, serverId))
     .orderBy(desc(communityServerBan.createdAt), desc(communityServerBan.userId))
     .limit(capped);
@@ -129,7 +138,7 @@ export async function banUserFromServer(
     cleanup.cleanupChannelMemberships,
     cleanup.cleanupMessageMarks,
     removeTargetMember,
-    cleanup.removeBots,
+    ...(input.botUserIds.length > 0 ? [cleanup.removeBots] : []),
     cleanup.cleanupChannelPins,
   ] as any)) as any[];
 

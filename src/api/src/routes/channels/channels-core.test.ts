@@ -487,9 +487,17 @@ describe("community/channels core & presence routes", () => {
 
     mockGetMessageSurfaceAccessContext.mockResolvedValue(makeSurfaceContext())
     mockGetDirectChildThreadsByIds.mockResolvedValue([{ id: "thr_1", parentChannelId: "ch_1" }])
-    mockListParticipantsForChannels.mockResolvedValue({
-      thr_1: [{ userId: "human_1", name: "Alice" }],
-    })
+    mockListParticipantsForChannels.mockResolvedValue([
+      {
+        channelId: "thr_1",
+        userId: "human_1",
+        userName: "Alice",
+        userImage: null,
+        userAvatarVersion: 0,
+        discriminator: "0001",
+        addedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ])
 
     const okRes = await app.request(
       "https://alook.ai/api/community/channels/participants/batch",
@@ -502,7 +510,17 @@ describe("community/channels core & presence routes", () => {
     )
     expect(okRes.status).toBe(200)
     await expect(okRes.json()).resolves.toEqual({
-      participants: { thr_1: [{ userId: "human_1", name: "Alice" }] },
+      participants: [
+        {
+          channelId: "thr_1",
+          userId: "human_1",
+          userName: "Alice",
+          userImage: null,
+          userAvatarVersion: 0,
+          discriminator: "0001",
+          addedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
     })
   })
 

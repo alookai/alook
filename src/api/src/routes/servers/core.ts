@@ -6,7 +6,7 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastDeliveriesSafe,
   broadcastToUserSafe,
-  fanOutToChannel,
+  fanOutBotFollowUnfollowed,
   fanOutToServerMembers,
   fanOutToUsers,
   publishServerMemberLeaves,
@@ -405,17 +405,9 @@ export const serverCoreRoutes = new Hono<AppEnv>()
       ...(actor.kind === "human"
         ? [() => broadcastToUserSafe(fanoutDeps, userId, { type: WS_EVENTS.SERVER_RAIL_CHANGED })]
         : []),
-      ...removedFollows.map(
-        (follow) => () =>
-          fanOutToChannel(fanoutDeps, follow.channelId, {
-            type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-            channelId: follow.channelId,
-            serverId: follow.serverId,
-            botId: follow.botId,
-            state: "unfollowed",
-            updatedAt,
-          }),
-      ),
+      ...(removedFollows.length > 0
+        ? [() => fanOutBotFollowUnfollowed(fanoutDeps, removedFollows, updatedAt)]
+        : []),
     ])
 
     return c.body(null, 204)
@@ -454,8 +446,22 @@ export const serverCoreRoutes = new Hono<AppEnv>()
           return c.json({ error: "cannot transfer ownership to yourself" }, 400)
         case "target_not_member":
           return c.json({ error: "target user is not a member of this server" }, 400)
-        case "target_is_bot":
-          return c.json({ error: "cannot transfer ownership to a bot" }, 400)
+        case "target_is_bot": {
+          const isHidden = await queries.communityUserProfile.isBotHiddenForViewer(
+            db,
+            authUser.userId,
+            targetUserId,
+            { serverId },
+          )
+          return c.json(
+            {
+              error: isHidden
+                ? "cannot transfer ownership to this member"
+                : "cannot transfer ownership to a bot",
+            },
+            400,
+          )
+        }
       }
     }
 

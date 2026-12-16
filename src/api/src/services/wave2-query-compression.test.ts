@@ -252,7 +252,7 @@ describe("Wave 2 API query compression & existence-hiding parity", () => {
     })
 
     const humanRes = await guardDmOpen(fakeDb, "alice", "other-bot", { callerKind: "human" })
-    expect(humanRes).toEqual({ ok: false, status: 404, error: "user not found", code: "user_not_found" })
+    expect(humanRes).toEqual({ ok: false, status: 403, error: "not friends", code: "not_friends" })
 
     const botRes = await guardDmOpen(fakeDb, "alice-bot", "other-bot", { callerKind: "bot" })
     expect(botRes).toEqual({ ok: false, status: 403, error: "not friends", code: "not_friends" })

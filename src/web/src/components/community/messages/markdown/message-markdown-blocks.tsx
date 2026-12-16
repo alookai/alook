@@ -50,8 +50,6 @@ import { cn } from "@/lib/utils"
 import { useUiHandlers } from "@/stores/community"
 import { ChannelRefPill } from "./channel-ref-pill"
 import { LazyCodeBlockSheet as CodeBlockSheet, LazyTableBlockSheet as TableBlockSheet } from "../media/markdown-block-sheets-lazy"
-import { restorePiiSentinelsToOriginal } from "./pii-sentinel"
-import { useRedactedContext } from "./redacted-text"
 import { classifyInlineTableOneLineColumns } from "../media/table-block-layout"
 import {
   MessageBlockActionBar,
@@ -84,10 +82,6 @@ export function MessageMarkdownPluginsProvider({
       {children}
     </MessageMarkdownContext.Provider>
   )
-}
-
-export function useMessageMarkdownId(): string | undefined {
-  return useContext(MessageMarkdownContext).messageId
 }
 
 function resolveBlockStorageKey(
@@ -960,7 +954,6 @@ export function MarkdownCodeOrMermaidBlock({
   const { plugins, messageId } = useContext(MessageMarkdownContext)
   const { lineNumbers: defaultLineNumbers } = useContext(StreamdownContext)
   const isIncomplete = useIsCodeFenceIncomplete()
-  const { piiSpans, originalText } = useRedactedContext()
 
   if (!("data-block" in props)) {
     return (
@@ -977,11 +970,10 @@ export function MarkdownCodeOrMermaidBlock({
   const languageMatch = className?.match(LANGUAGE_RE)
   const language = languageMatch?.[1] ?? ""
   const code = extractCodeText(children)
-  const restoredCode = restorePiiSentinelsToOriginal(code, piiSpans, originalText)
 
   if (language === "mermaid" && plugins?.mermaid) {
-    const storageKey = resolveBlockStorageKey(messageId, "mermaid", node, restoredCode)
-    return <MarkdownMermaidBlock chart={code} restoredChart={restoredCode} plugin={plugins.mermaid} storageKey={storageKey} />
+    const storageKey = resolveBlockStorageKey(messageId, "mermaid", node, code)
+    return <MarkdownMermaidBlock chart={code} restoredChart={code} plugin={plugins.mermaid} storageKey={storageKey} />
   }
 
   const metastring = typeof node?.properties?.metastring === "string"
@@ -992,11 +984,11 @@ export function MarkdownCodeOrMermaidBlock({
   const startLine = parsedStartLine !== undefined && parsedStartLine >= 1 ? parsedStartLine : undefined
   const lineNumbers = !(metastring ? NO_LINE_NUMBERS_RE.test(metastring) : false) && defaultLineNumbers !== false
   const { "data-block": _dataBlock, ...rest } = props
-  const storageKey = resolveBlockStorageKey(messageId, "code", node, `${language}\0${restoredCode}`)
+  const storageKey = resolveBlockStorageKey(messageId, "code", node, `${language}\0${code}`)
 
   return (
     <MarkdownCodeBlock
-      code={restoredCode}
+      code={code}
       language={language}
       className={className}
       isIncomplete={isIncomplete}

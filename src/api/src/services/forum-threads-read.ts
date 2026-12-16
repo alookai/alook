@@ -18,7 +18,7 @@ import {
 } from "./message-payload"
 import { encodeForumCreatedAtCursor, type ApiForumFeedCursor } from "./message-window"
 
-export function resourceProfile(
+function resourceProfile(
   fields: Pick<
     CommunityResourceProfile,
     "id" | "name" | "discriminator" | "avatar" | "avatarVersion"
@@ -265,6 +265,7 @@ export async function readCommunityThreadsResource(
     {
       replyTarget: { replyIds, channelIds: scopeIds },
       ...(initialAuthorIds.length > 0 ? { authorProfileIds: initialAuthorIds } : {}),
+      serverId: parent.serverId ?? null,
     },
   )
   const messages = items.map((item) =>
@@ -304,7 +305,10 @@ export async function readCommunityThreadsResource(
   ]
   const deltaAuthorProfiles =
     missingAuthorIds.length > 0
-      ? await readCommunityResourceProfiles(db, missingAuthorIds)
+      ? await readCommunityResourceProfiles(db, missingAuthorIds, {
+          viewerId: userId,
+          serverId: parent.serverId ?? null,
+        })
       : []
   return communityReadSchemas(contract).threads.parse({
     contractVersion: contract,

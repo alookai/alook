@@ -202,7 +202,13 @@ describe("group_dm D1 queries & ref syntax", () => {
     });
     expect(carolLeave.status).toBe("removed");
 
-    // Bob is now the last active human (even though u_bot + u_deleted remain) -> blocked
+    // Bob is friends with u_bot, so u_bot is a visible bot and Bob is blocked as the last active human
+    sqlite
+      .prepare(
+        `INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at)
+         VALUES ('fr-bob-ubot', 'u_bob', 'u_bot', 'accepted', ?, ?)`,
+      )
+      .run(NOW, NOW);
     const bobBlocked = await deleteChannelMemberAndChildParticipants(db, group.id, "u_bob", {
       requireSurvivingHuman: true,
     });

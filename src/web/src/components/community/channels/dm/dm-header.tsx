@@ -1,4 +1,3 @@
-import type { ReactNode } from "react"
 import { AtSign, Bell, BellOff, RotateCcw } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
@@ -19,7 +18,7 @@ import type { DM } from "@/lib/community/models/people"
 import { tid } from "@/lib/community/testids"
 import { MessageHeader, MessageHeaderMobileBack, MessageHeaderTitlePlaceholder, type MessageHeaderTitleState } from "../message-header"
 
-export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "ready", notifLevel, onSetNotifLevel, onRetryIdentity, retryingIdentity, extraActions }: {
+export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "ready", notifLevel, onSetNotifLevel, onRetryIdentity, retryingIdentity }: {
   dm: DM
   onBack?: () => void
   titleAs?: "h1" | "div"
@@ -28,7 +27,6 @@ export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "read
   onSetNotifLevel?: (level: NotifLevel) => void
   onRetryIdentity?: () => void
   retryingIdentity?: boolean
-  extraActions?: ReactNode
 }) {
   return (
     <MessageHeader
@@ -55,7 +53,7 @@ export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "read
           ) : <MessageHeaderTitlePlaceholder state={titleState} />}
         </>
       )}
-      actions={extraActions || onRetryIdentity || notifLevel ? <>{extraActions}{onRetryIdentity && <RetryRecipient onRetry={onRetryIdentity} retrying={retryingIdentity} />}
+      actions={onRetryIdentity || notifLevel ? <>{onRetryIdentity && <RetryRecipient onRetry={onRetryIdentity} retrying={retryingIdentity} />}
         {notifLevel && <DmNotifDropdown level={notifLevel} onSetLevel={onSetNotifLevel} />}</> : undefined}
     />
   )

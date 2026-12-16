@@ -163,8 +163,8 @@ async function seedServerAndChannel(opts: {
   ).bind(opts.channelId, opts.serverId, now).run()
   for (const userId of opts.memberIds) {
     await runtimeEnv.DB.prepare(
-      `INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
-       VALUES (?, ?, ?, 'member', ?)`,
+      `INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at)
+       VALUES (?, ?, ?, 'member', 0, ?)`,
     ).bind(`mem_${opts.serverId}_${userId}`, opts.serverId, userId, now).run()
   }
 }
@@ -312,9 +312,9 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
           userId: botId,
           name: "HelperBot",
           discriminator: "3041",
-          isBot: true,
           ttlMs: 30_000,
         })
+        expect(startFrame.isBot).toBeUndefined()
       }
 
       // 3. agent_activity(idle) broadcasts STATUS_UPDATE with idle preset (frontend derives extinguishment from state).
@@ -329,7 +329,7 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
           && f.statusEmoji === BOT_ACTIVITY_PRESETS.idle.emoji
           && f.statusText === BOT_ACTIVITY_PRESETS.idle.text,
       )
-      expect(idleStatus.isBot).toBe(true)
+      expect(idleStatus.isBot).toBeUndefined()
     } finally {
       viewer.collector.close()
       machine.collector.close()
@@ -406,7 +406,7 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
       const runningStatus = await viewer.collector.waitFor(
         (f) => f.type === WS_EVENTS.STATUS_UPDATE && f.userId === botPreset && f.statusEmoji !== BOT_ACTIVITY_PRESETS.idle.emoji,
       )
-      expect(runningStatus.isBot).toBe(true)
+      expect(runningStatus.isBot).toBeUndefined()
 
       const onlineWake = await worker.fetch(new Request(`https://worker.test/community-machine/by-id/${machineId}/forward-agent-wake`, {
         method: "POST",
@@ -433,7 +433,7 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
       const disconnectCleared = await viewer.collector.waitFor(
         (f) => f.type === WS_EVENTS.STATUS_UPDATE && f.userId === botPreset && f.statusEmoji === null && f.statusText === null,
       )
-      expect(disconnectCleared.isBot).toBe(true)
+      expect(disconnectCleared.isBot).toBeUndefined()
       await viewer.collector.waitFor(
         (f) => f.type === WS_EVENTS.PRESENCE_UPDATE && f.userId === botPreset && f.online === false,
       )
@@ -502,7 +502,7 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
     await bindBotToMachine(botS1, machOnline)
     await bindBotToMachine(botS2, machOnline)
     await bindBotToMachine(botIdle, machOffline)
-    await seedServerAndChannel({ serverId: srv1, channelId: ch1, ownerId, memberIds: [ownerId, botS1, botIdle] })
+    await seedServerAndChannel({ serverId: srv1, channelId: ch1, ownerId, memberIds: [ownerId, owner2Id, botS1, botIdle] })
     await seedServerAndChannel({ serverId: srv2, channelId: ch2, ownerId, memberIds: [ownerId, botS2] })
     // Accepted human friendship between ownerId and owner2Id: must NEVER appear in direct scopeUserIds (bots only).
     await runtimeEnv.DB.prepare(
@@ -729,8 +729,10 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
         }),
       }))
       expect(wakeBatch.status).toBe(200)
-      await owner.collector.waitFor((f) => f.type === WS_EVENTS.TYPING_START && f.channelId === chThread && f.userId === botId && f.isBot === true)
-      await owner.collector.waitFor((f) => f.type === WS_EVENTS.TYPING_START && f.channelId === chGroupDm && f.userId === botId && f.isBot === true)
+      const thrTyping = await owner.collector.waitFor((f) => f.type === WS_EVENTS.TYPING_START && f.channelId === chThread && f.userId === botId)
+      const gdmTyping = await owner.collector.waitFor((f) => f.type === WS_EVENTS.TYPING_START && f.channelId === chGroupDm && f.userId === botId)
+      expect(thrTyping.isBot).toBeUndefined()
+      expect(gdmTyping.isBot).toBeUndefined()
       await new Promise((resolve) => setTimeout(resolve, 60))
       expect(intruder.collector.frames.filter((f) => f.type === WS_EVENTS.TYPING_START)).toEqual([])
 
@@ -762,7 +764,7 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
         (f) => f.type === WS_EVENTS.STATUS_UPDATE && f.userId === botId && f.statusEmoji === null && f.statusText === null,
       )
       expect(clearedStatus.statusEmoji).toBeNull()
-      expect(clearedStatus.isBot).toBe(true)
+      expect(clearedStatus.isBot).toBeUndefined()
       const profileRow = await runtimeEnv.DB.prepare(
         `SELECT status_emoji, status_text FROM community_user_profile WHERE user_id = ?`,
       ).bind(botId).first<{ status_emoji: string | null; status_text: string | null }>()

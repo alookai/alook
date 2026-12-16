@@ -3404,7 +3404,7 @@ it("drops unmaterialized profile fields across the actual profile account epoch"
 
 it.each([
   { image: "/api/community/users/other/avatar", currentVersion: 1, expected: "/api/community/users/other/avatar?v=2", expectedVersion: 2 },
-  { image: "/api/community/bots/other/avatar", currentVersion: 1, expected: "/api/community/bots/other/avatar?v=2", expectedVersion: 2 },
+  { image: "/api/community/bots/other/avatar", currentVersion: 1, expected: "/api/community/users/other/avatar?v=2", expectedVersion: 2 },
   { image: null, currentVersion: 1, expected: null, expectedVersion: 2 },
   { image: "https://images.example.test/other.png", currentVersion: 1, expected: "https://images.example.test/other.png", expectedVersion: 2 },
   { image: "/api/community/users/other/avatar", currentVersion: 3, expected: "/current.png", expectedVersion: 3 },

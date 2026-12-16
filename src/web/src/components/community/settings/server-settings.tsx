@@ -1,12 +1,11 @@
 "use client"
 import { observeVisibilitySentinel } from "@/lib/observe-visibility-sentinel"
-
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useEffect, useMemo, useRef } from "react"
 import { toast } from "sonner"
 import type { ServerSettingsEditor } from "./server-settings-editor"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { Ban, Link2, MoreHorizontal, Settings, Users, Trash2, UserMinus, X, Shield, Search, Camera, Hash, Bell, Bot, MessageSquareLock, Palette, Eye } from "@/components/icons/lucide";
+import { Ban, Link2, MoreHorizontal, Settings, Users, Trash2, UserMinus, X, Shield, Search, Camera, Hash, Bell, Bot, Palette, Eye } from "@/components/icons/lucide";
 import {
   canManageServer,
   canManageServerMember,
@@ -22,11 +21,9 @@ import {
 import { ConfirmDialog, UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import { IconButton } from "@/components/ui/icon-button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { FieldLabel } from "@/components/ui/field"
-import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { formatExpiryTime, formatRelativeTime } from "@/lib/community/format-time"
 import { Input } from "@/components/ui/input"
@@ -59,12 +56,14 @@ import {
   useBotNotificationSetting,
   useSetBotNotificationSetting,
 } from "@/hooks/community/use-notification-settings"
+import { useServerMyPreferences } from "@/hooks/community/use-server-preferences"
 import { toastApiError } from "@/lib/api/client"
 import { ServerSettingsChannels } from "./server-settings-channels"
 import { ServerSettingsAdminTheme, ServerSettingsPersonalAppearance } from "./server-settings-theme"
 import { ServerSettingsTrust } from "./server-settings-trust"
-import { useServerMyPreferences, useUpdateServerMyPreferences } from "@/hooks/community/use-server-preferences"
+import { ServerBotPrivacyPanel, ServerBotPrivacyView } from "./server-bot-privacy-panel"
 import { VirtualRows } from "../messages/list/virtual-cursor-list"
+export { ServerBotPrivacyView }
 
 const SETTABLE_ROLES: Role[] = ["admin", "member"]
 
@@ -965,111 +964,6 @@ export function SettingsNotifications({
         </FieldLabel>
       ))}
       </RadioGroup>
-    </div>
-  )
-}
-
-function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
-  const prefsQuery = useServerMyPreferences(serverId, true)
-  const updatePrefs = useUpdateServerMyPreferences()
-  const [confirmAutoJoinOpen, setConfirmAutoJoinOpen] = useAtom(useCreateAtom(false))
-
-  const allowWithoutOwner = prefsQuery.data?.allowBotInPrivateWithoutOwner ?? false
-  const unattendedChannels = prefsQuery.data?.unattendedPrivateChannels ?? []
-
-  const commitToggle = (nextValue: boolean) => {
-    updatePrefs.mutate(
-      { serverId, allowBotInPrivateWithoutOwner: nextValue },
-      {
-        onSuccess: (res) => {
-          if (!nextValue && res.joinedChannels.length > 0) {
-            toast(`Bot privacy updated — you joined ${res.joinedChannels.length} private ${res.joinedChannels.length === 1 ? "channel" : "channels"}.`)
-          } else {
-            toast("Bot privacy updated")
-          }
-        },
-        onError: (error) => toastApiError(error, "Failed to update bot privacy"),
-      },
-    )
-  }
-
-  const handleToggle = (checked: boolean) => {
-    if (!checked && unattendedChannels.length > 0) {
-      setConfirmAutoJoinOpen(true)
-      return
-    }
-    commitToggle(checked)
-  }
-
-  if (prefsQuery.isLoading && !prefsQuery.data) {
-    return (
-      <div className="space-y-3 py-1">
-        <Skeleton className="h-20 w-full rounded-xl" />
-        <Skeleton className="h-14 w-full rounded-xl" />
-      </div>
-    )
-  }
-
-  if (prefsQuery.isError && !prefsQuery.data) {
-    return (
-      <ConversationResolutionErrorFrame
-        as="div"
-        title="Could not load bot privacy settings."
-        retrying={prefsQuery.isFetching}
-        onRetry={() => { void prefsQuery.refetch() }}
-      />
-    )
-  }
-
-  return (
-    <div className="space-y-4">
-      <Card size="sm">
-        <CardContent className="flex items-start justify-between gap-4">
-          <div className="min-w-0 space-y-1">
-            <div className="text-sm font-medium text-foreground">
-              Let others add my bots to private channels I&apos;m not in
-            </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Off by default. When off, someone can only invite your bots into a private channel after you are already in it, and leaving removes your bots too.
-            </p>
-          </div>
-          <Switch
-            data-testid={tid.serverBotPrivacySwitch}
-            aria-label="Let others add my bots to private channels I'm not in"
-            checked={allowWithoutOwner}
-            disabled={updatePrefs.isPending}
-            onCheckedChange={handleToggle}
-            className="mt-0.5"
-          />
-        </CardContent>
-      </Card>
-
-      <Card size="sm" className="bg-muted/35">
-        <CardContent className="flex items-start gap-2.5 text-xs leading-relaxed text-muted-foreground">
-          <MessageSquareLock className="mt-0.5 size-3.5 shrink-0" />
-          <span>
-            {allowWithoutOwner
-              ? unattendedChannels.length > 0
-                ? `Your bots are currently in ${unattendedChannels.length} private ${unattendedChannels.length === 1 ? "channel" : "channels"} without you. Turning this off will add you to those channels.`
-                : "Others in this server can invite your bots into private channels even if you are not a member."
-              : "Your bots only join private channels you belong to in this server."}
-          </span>
-        </CardContent>
-      </Card>
-
-      <ConfirmDialog
-        open={confirmAutoJoinOpen}
-        onOpenChange={setConfirmAutoJoinOpen}
-        title="Join private channels with your bots?"
-        description={
-          `Turning this off will add you to ${unattendedChannels.length} private ${unattendedChannels.length === 1 ? "channel" : "channels"} where your bots are already present: ${unattendedChannels.map((c) => `#${c.channelName} (${c.bots.map((b) => b.name).join(", ")})`).join(", ")}.`
-        }
-        confirmLabel="Turn off & join channels"
-        onConfirm={() => {
-          setConfirmAutoJoinOpen(false)
-          commitToggle(false)
-        }}
-      />
     </div>
   )
 }

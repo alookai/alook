@@ -44,7 +44,6 @@ export const readHandlers = [
     const result = fixturePins(String(params.channelId))
     return result ? communityJson(result) : undefined
   }),
-  http.get("*/api/community/channels/:channelId/following-bots", () => communityJson({ bots: [] })),
   http.get("*/api/community/channels/:channelId/permissions", ({ params }) => {
     const channel = fixtureChannel(String(params.channelId))
     if (!channel) return

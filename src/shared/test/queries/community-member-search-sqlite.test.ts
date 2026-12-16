@@ -29,6 +29,7 @@ describe("searchMembers literal prefixes against real SQLite", () => {
         server_id TEXT NOT NULL,
         user_id TEXT NOT NULL,
         role TEXT DEFAULT 'member',
+        hide_my_bots INTEGER NOT NULL DEFAULT 1,
         joined_at TEXT NOT NULL
       );
       CREATE TABLE community_user_profile (

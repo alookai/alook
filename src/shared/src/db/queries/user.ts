@@ -83,6 +83,27 @@ const avatarPublishColumns = {
   avatarObjectKey: user.avatarObjectKey,
 } as const;
 
+export type LiveUserAvatarState = AvatarPublishState & {
+  isBot: boolean;
+  ownerUserId: string | null;
+};
+
+export async function getLiveUserAvatarState(
+  db: Database,
+  userId: string
+): Promise<LiveUserAvatarState | null> {
+  const rows = await db
+    .select({
+      ...avatarPublishColumns,
+      isBot: user.isBot,
+      ownerUserId: user.ownerUserId,
+    })
+    .from(user)
+    .where(and(eq(user.id, userId), isNull(user.deletedAt)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
 export async function getLiveHumanAvatarState(
   db: Database,
   userId: string

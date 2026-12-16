@@ -118,7 +118,7 @@ describe("handleClientFocusSet transient D1 / DO failure resilience", () => {
     const retryEvents = sentEvents(ws)
     const serverSnap = retryEvents.find((e) => e.type === WS_EVENTS.PRESENCE_SNAPSHOT && e.scope === "server")
     expect(serverSnap).toMatchObject({
-      onlineUserIds: ["human_peer", "bot_1"],
+      onlineUserIds: ["bot_1", "human_peer"],
       scope: "server",
       serverId: "srv_1",
       // Server scopeUserIds carries bot IDs only (not duplicating human onlineUserIds).

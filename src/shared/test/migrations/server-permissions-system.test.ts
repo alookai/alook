@@ -11,7 +11,6 @@ import {
   findRestrictedBotsForPrivateChannelAdd,
   listOwnedBotIdsInServer,
   listOwnerBotsInPrivateChannel,
-  listUnattendedPrivateChannelsForOwnerBots,
 } from "../../src/db/queries/community/member";
 import { transferServerOwnership } from "../../src/db/queries/community/server";
 import { deleteChannelMemberAndChildParticipants } from "../../src/db/queries/community/channel";
@@ -211,13 +210,13 @@ describe("migrated schema query plans for server permissions queries", () => {
         INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
           ('s1', 'Srv', '1000', 'u1', '2026-10-01T00:00:00Z'),
           ('s2', 'OtherSrv', '1001', 'u1', '2026-10-01T00:00:00Z');
-        INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
-          ('m1', 's1', 'u1', 'owner', '2026-10-01T00:00:00Z'),
-          ('m2', 's1', 'u2', 'member', '2026-10-01T00:00:00Z'),
-          ('m3', 's1', 'b1', 'member', '2026-10-01T00:00:00Z'),
-          ('m4', 's1', 'b_deleted', 'member', '2026-10-01T00:00:00Z'),
-          ('m5', 's1', 'b_other', 'member', '2026-10-01T00:00:00Z'),
-          ('m6', 's2', 'b_outside', 'member', '2026-10-01T00:00:00Z');
+        INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+          ('m1', 's1', 'u1', 'owner', 0, '2026-10-01T00:00:00Z'),
+          ('m2', 's1', 'u2', 'member', 1, '2026-10-01T00:00:00Z'),
+          ('m3', 's1', 'b1', 'member', 1, '2026-10-01T00:00:00Z'),
+          ('m4', 's1', 'b_deleted', 'member', 1, '2026-10-01T00:00:00Z'),
+          ('m5', 's1', 'b_other', 'member', 1, '2026-10-01T00:00:00Z'),
+          ('m6', 's2', 'b_outside', 'member', 1, '2026-10-01T00:00:00Z');
         INSERT INTO community_category (id, server_id, name, private) VALUES
           ('cat1', 's1', 'Private', 1);
         INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, created_at) VALUES
@@ -262,10 +261,6 @@ describe("migrated schema query plans for server permissions queries", () => {
       expect(memberBots).toEqual(["b1"]);
       expect(await listOwnedBotIdsInServer(db, "s2", "u1")).toEqual(["b_outside"]);
       expect(await listOwnedBotIdsInServer(db, "s1", "u2")).toEqual(["b_other"]);
-
-      currentLabel = "listUnattendedPrivateChannelsForOwnerBots";
-      const unattended = await listUnattendedPrivateChannelsForOwnerBots(db, "s1", "u1");
-      expect(unattended).toEqual([{ channelId: "c1", channelName: "room", bots: [{ id: "b1", name: "Bot1" }] }]);
 
       currentLabel = "findRestrictedBotsForPrivateChannelAdd";
       const restricted = await findRestrictedBotsForPrivateChannelAdd(db, {

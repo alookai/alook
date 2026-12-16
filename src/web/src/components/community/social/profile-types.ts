@@ -24,6 +24,11 @@ export type Profile = {
   // Hydrated API identity. Seeded cards intentionally omit this so the main
   // profile can paint before the public profile request resolves.
   identity?: ProfileIdentity
+  // Server-scoped profile read: never fall back to global bot identity,
+  // global aboutMe, or global live botActivityById while loading or hidden.
+  scoped?: boolean
+  statusEmoji?: string | null
+  statusText?: string | null
 }
 
 export type OwnerProfileRef = {

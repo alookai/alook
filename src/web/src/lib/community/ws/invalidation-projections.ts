@@ -112,12 +112,9 @@ export function invalidatePins(
 
 export function invalidateChannelFollowingBots(
   projection: CommunityWsProjectionTransaction,
-  channelId: string,
+  _channelId: string,
   serverId?: string | null,
 ) {
-  projection.invalidate("following-bots", {
-    queryKey: communityKeys.channelFollowingBots(channelId),
-  })
   if (serverId) {
     projection.invalidate(`following-bots:server:${serverId}`, {
       queryKey: communityKeys.serverFollowingBots(serverId),

@@ -766,8 +766,8 @@ describe("WebSocketDurableObject", () => {
         const parsed = bodies.map((b) => JSON.parse(b)).filter((b) => b.type === "community:status.update")
         expect(parsed).toEqual(
           expect.arrayContaining([
-            { schemaVersion: BUSINESS_SCHEMA_VERSION, type: "community:status.update", userId: "bot_1", statusEmoji: "💤", statusText: "Idle", isBot: true },
-            { schemaVersion: BUSINESS_SCHEMA_VERSION, type: "community:status.update", userId: "bot_2", statusEmoji: "💤", statusText: "Idle", isBot: true },
+            { schemaVersion: BUSINESS_SCHEMA_VERSION, type: "community:status.update", userId: "bot_1", statusEmoji: "💤", statusText: "Idle" },
+            { schemaVersion: BUSINESS_SCHEMA_VERSION, type: "community:status.update", userId: "bot_2", statusEmoji: "💤", statusText: "Idle" },
           ])
         )
       })
@@ -872,7 +872,6 @@ describe("WebSocketDurableObject", () => {
           userId: "bot_1",
           statusEmoji: "⚡",
           statusText: "Working on it",
-          isBot: true,
         })
       })
     })

@@ -1,0 +1,147 @@
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
+import {
+  communityChannelMember,
+  communityServerMember,
+} from "../../community-schema";
+import { user } from "../../schema";
+import type { Database } from "../..";
+import { ROLES } from "../../../lib/community-roles";
+import { normalizeChannelBotDefaultPermission } from "../../../lib/community-capabilities";
+
+export const MAX_CHANNEL_POSTERS_LIMIT = 200;
+
+export async function listChannelPosters(
+  db: Database,
+  channelId: string,
+  serverId: string,
+  limit = MAX_CHANNEL_POSTERS_LIMIT,
+) {
+  const safeLimit = Math.max(1, Math.min(limit, MAX_CHANNEL_POSTERS_LIMIT));
+  const ownerMember = alias(communityServerMember, "poster_bot_owner_member");
+  return db
+    .select({
+      userId: communityChannelMember.userId,
+      addedBy: communityChannelMember.addedBy,
+      addedAt: communityChannelMember.addedAt,
+      name: user.name,
+      discriminator: user.discriminator,
+      image: user.image,
+      avatarVersion: user.avatarVersion,
+      isBot: user.isBot,
+      ownerUserId: user.ownerUserId,
+      ownerHideMyBots: ownerMember.hideMyBots,
+      role: communityServerMember.role,
+    })
+    .from(communityChannelMember)
+    .crossJoin(communityServerMember)
+    .crossJoin(user)
+    .leftJoin(
+      ownerMember,
+      and(
+        eq(ownerMember.serverId, communityServerMember.serverId),
+        eq(ownerMember.userId, user.ownerUserId),
+      ),
+    )
+    .where(
+      and(
+        eq(communityChannelMember.channelId, channelId),
+        eq(communityChannelMember.relation, "poster"),
+        eq(communityServerMember.serverId, serverId),
+        eq(communityServerMember.userId, communityChannelMember.userId),
+        eq(user.id, communityChannelMember.userId),
+        isNull(user.deletedAt),
+      ),
+    )
+    .orderBy(asc(user.name), asc(communityChannelMember.userId))
+    .limit(safeLimit);
+}
+
+/**
+ * Lists server members who can read a public server channel anchor.
+ * Hidden bots (`owner_member.hide_my_bots !== 0`) are treated identically to human
+ * members for `bot_default_permission` so setting `botDefaultPermission: "none"`
+ * never unmasks hidden bots via presence/roster diffing.
+ */
+export async function listReadableServerChannelMemberUserIds(
+  db: Database,
+  serverId: string,
+  anchorId: string,
+  botDefaultPermission?: string | null,
+): Promise<string[]> {
+  const botDefault = normalizeChannelBotDefaultPermission(botDefaultPermission);
+  const ownerMember = alias(communityServerMember, "readable_bot_owner_member");
+  const permNoneRow = alias(communityChannelMember, "readable_perm_none");
+  const posterRow = alias(communityChannelMember, "readable_bot_poster");
+  const permReadRow = alias(communityChannelMember, "readable_bot_perm_read");
+  const isHumanAdmin = and(
+    inArray(communityServerMember.role, [ROLES.OWNER, ROLES.ADMIN]),
+    sql`COALESCE(${user.isBot}, 0) = 0`,
+  );
+
+  const baseQuery = db
+    .select({ userId: communityServerMember.userId })
+    .from(communityServerMember)
+    .leftJoin(user, eq(user.id, communityServerMember.userId))
+    .leftJoin(
+      ownerMember,
+      and(
+        eq(ownerMember.serverId, serverId),
+        eq(ownerMember.userId, user.ownerUserId),
+      ),
+    )
+    .leftJoin(
+      permNoneRow,
+      and(
+        eq(permNoneRow.channelId, anchorId),
+        eq(permNoneRow.userId, communityServerMember.userId),
+        eq(permNoneRow.relation, "perm_none"),
+      ),
+    );
+
+  if (botDefault === "none") {
+    const rows = await baseQuery
+      .leftJoin(
+        posterRow,
+        and(
+          eq(posterRow.channelId, anchorId),
+          eq(posterRow.userId, communityServerMember.userId),
+          eq(posterRow.relation, "poster"),
+        ),
+      )
+      .leftJoin(
+        permReadRow,
+        and(
+          eq(permReadRow.channelId, anchorId),
+          eq(permReadRow.userId, communityServerMember.userId),
+          eq(permReadRow.relation, "perm_read"),
+        ),
+      )
+      .where(
+        and(
+          eq(communityServerMember.serverId, serverId),
+          or(
+            isHumanAdmin,
+            and(
+              isNull(permNoneRow.id),
+              or(
+                sql`COALESCE(${user.isBot}, 0) = 0`,
+                sql`COALESCE(${ownerMember.hideMyBots}, 1) = 1`,
+                isNotNull(posterRow.id),
+                isNotNull(permReadRow.id),
+              ),
+            ),
+          ),
+        ),
+      );
+    return rows.map((row) => row.userId);
+  }
+
+  const rows = await baseQuery.where(
+    and(
+      eq(communityServerMember.serverId, serverId),
+      or(isHumanAdmin, isNull(permNoneRow.id)),
+    ),
+  );
+  return rows.map((row) => row.userId);
+}

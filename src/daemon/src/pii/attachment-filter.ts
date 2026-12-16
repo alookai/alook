@@ -6,11 +6,10 @@ import {
   PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES,
   PII_REDACTIONS_MAX_FILTER_ID_LENGTH,
   PII_REDACTIONS_MAX_FILTER_NAME_LENGTH,
-  encodePiiAttachmentFiltersHeader,
   type PiiAttachmentFilter,
 } from "@alook/shared";
 import { PiiError } from "./evaluator.js";
-import type { PiiProxy } from "./proxy.js";
+import { createPiiBlockedError, type PiiProxy } from "./proxy.js";
 
 export const PII_ATTACHMENT_MAX_OUTPUT_BYTES = PII_ATTACHMENT_MAX_BYTES * 2;
 export const PII_ATTACHMENT_MULTIPART_BUFFER_LIMIT =
@@ -64,7 +63,6 @@ const TEXT_BASENAMES = new Set([
   ".gitignore", ".gitattributes", ".dockerignore", ".editorconfig", ".npmrc", ".env",
 ]);
 
-const SPOOFED_UPLOAD_FIELDS = new Set(["piifilters", "piifiltered", "pii_filters", "pii_filtered"]);
 
 function isHighSurrogate(code: number): boolean {
   return code >= 0xd800 && code <= 0xdbff;
@@ -485,7 +483,6 @@ export type AttachmentPiiFilterResult =
     kind: "buffered";
     body: Buffer;
     contentType?: string;
-    piiFiltersHeader?: string;
     triggeredFilters: { id: string; name: string }[];
   };
 
@@ -557,45 +554,11 @@ export async function filterPiiAttachmentUploadRequest(
     detected.text,
   );
 
+  if (triggeredFilters.length > 0) {
+    throw createPiiBlockedError(triggeredFilters);
+  }
   if (Buffer.byteLength(filteredText, "utf8") > PII_ATTACHMENT_MAX_OUTPUT_BYTES) {
     throw new PiiError("PII_OUTPUT_TOO_LARGE");
   }
-  if (triggeredFilters.length === 0) {
-    return { kind: "buffered", body: rawBody, triggeredFilters: [] };
-  }
-
-  const normalizedFilters = normalizePiiAttachmentFilters(triggeredFilters);
-  if (normalizedFilters.length === 0) {
-    return { kind: "buffered", body: rawBody, triggeredFilters: [] };
-  }
-
-  const nextForm = new FormData();
-  for (const [key, value] of formData.entries()) {
-    if (SPOOFED_UPLOAD_FIELDS.has(key.toLowerCase())) continue;
-    if (key === "file") {
-      const redactedBytes = Buffer.from(filteredText, "utf8");
-      nextForm.append(
-        "file",
-        new File([redactedBytes], fileEntry.name, { type: fileEntry.type || "application/octet-stream" }),
-      );
-      continue;
-    }
-    if (isFormFile(value)) {
-      nextForm.append(key, value, value.name);
-    } else {
-      nextForm.append(key, value);
-    }
-  }
-
-  const rebuilt = new Response(nextForm);
-  const nextContentType = rebuilt.headers.get("content-type") ?? undefined;
-  const nextBody = Buffer.from(await rebuilt.arrayBuffer());
-
-  return {
-    kind: "buffered",
-    body: nextBody,
-    ...(nextContentType ? { contentType: nextContentType } : {}),
-    piiFiltersHeader: encodePiiAttachmentFiltersHeader(normalizedFilters),
-    triggeredFilters,
-  };
+  return { kind: "buffered", body: rawBody, triggeredFilters: [] };
 }

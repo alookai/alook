@@ -421,47 +421,4 @@ describe("AttachmentPreviewSheet", () => {
     await flush()
     await waitFor(() => expect(assign).toHaveBeenCalledWith(new URL("/sign-in", "https://alook.test")))
   })
-
-  it("navigates to privacy settings via navigatePath when clicking Turn it off inside AttachmentPreviewSheet", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("# Safe notes", { status: 200 })))
-    const { client, registry } = await createCommunityQueryOwner("owner-1")
-    await writeCommunityProfilePatches([
-      {
-        id: "bot-moose",
-        identityAbout: { name: "Moose", discriminator: "1234", kind: "bot", ownerUserId: "owner-1" },
-        avatar: { avatar: null, avatarVersion: 0 },
-      },
-    ], registry)
-    const onOpenChange = vi.fn()
-    const navigatePath = vi.fn(() => onOpenChange(false))
-    registry.runtime.ui.actions.registerUiHandlers({ navigatePath })
-
-    const wrapper = ({ children }: PropsWithChildren) =>
-      createElement(CommunityTestProvider, { client, registry, retainOwner: true }, children)
-
-    const view = rtlRawRender(
-      createElement(AttachmentPreviewSheet, {
-        attachment: file({
-          piiFiltered: true,
-          piiBotId: "bot-moose",
-          piiFilters: [{ filterId: "builtin.emails", filterName: "Email addresses" }],
-        }),
-        open: true,
-        onOpenChange,
-      }),
-      { wrapper },
-    )
-    try {
-      const badge = view.container.querySelector<HTMLElement>("[data-attachment-pii-filtered='true']")!
-      expect(badge).not.toBeNull()
-      fireEvent.click(badge)
-      const link = screen.getByRole("link", { name: "Turn it off" })
-      expect(link).toHaveAttribute("href", "/c/me/privacy?bot=bot-moose&filter=builtin.emails")
-      fireEvent.click(link)
-      expect(navigatePath).toHaveBeenCalledExactlyOnceWith("/c/me/privacy?bot=bot-moose&filter=builtin.emails")
-      expect(onOpenChange).toHaveBeenCalledWith(false)
-    } finally {
-      view.unmount()
-    }
-  })
 })

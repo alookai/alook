@@ -24,7 +24,6 @@ import { BULK_BROADCAST_MAX_ACTIVE } from "../../services/broadcast"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastToUserSafe,
-  fanOutToChannel,
   fanOutToServerMembers,
 } from "../../services/fanout"
 import { scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
@@ -472,7 +471,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       ),
       ...priorFollows.map(
         (follow) => () =>
-          fanOutToChannel(fanoutDeps, follow.channelId, {
+          broadcastToUserSafe(fanoutDeps, authUser.userId, {
             type: WS_EVENTS.BOT_FOLLOW_UPDATE,
             channelId: follow.channelId,
             serverId: follow.serverId,

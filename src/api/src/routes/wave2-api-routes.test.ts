@@ -971,8 +971,8 @@ describe("Wave 2 API route & service error/edge-case coverage", () => {
     })
     expect(await guardDmOpen(store.db, "alice", "strangerbot", { callerKind: "human" })).toMatchObject({
       ok: false,
-      status: 404,
-      code: "user_not_found",
+      status: 403,
+      code: "not_friends",
     })
     expect(await guardDmOpen(store.db, "alice", "bob", { callerKind: "human" })).toEqual({ ok: true })
   })

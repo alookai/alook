@@ -194,9 +194,6 @@ const OutgoingRequestRow = memo(function OutgoingRequestRow({
     <div className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-accent">
       <Avatar label={request.avatar} seed={request.userId} size={32} />
       <div className="min-w-0 flex-1 truncate text-sm font-medium">{request.name}</div>
-      {request.needsOwnerApproval ? (
-        <span className="shrink-0 text-xs text-muted-foreground">Waiting on owner approval</span>
-      ) : null}
       <IconButton variant="secondary" size="icon-sm" onClick={() => onCancelRequest?.({ id: request.id })} className="rounded-full" tooltip="Cancel request" aria-label="Cancel"><X className="size-4" /></IconButton>
     </div>
   )

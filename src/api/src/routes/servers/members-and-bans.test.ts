@@ -156,6 +156,7 @@ describe("community/servers members and bans routes", () => {
           statusText: null,
           userIsBot: true,
           userOwnerUserId: "human_1",
+          ownerHideMyBots: false,
           joinedAt: "2026-01-01T00:00:00.000Z",
         },
         {
@@ -170,6 +171,7 @@ describe("community/servers members and bans routes", () => {
           statusText: null,
           userIsBot: true,
           userOwnerUserId: "human_9",
+          ownerHideMyBots: false,
           joinedAt: "2026-01-01T00:00:01.000Z",
         },
       ],

@@ -24,7 +24,7 @@ import type { Database } from "../..";
 import { runBatch } from "../../batch";
 import { nanoid } from "nanoid";
 import { PARTICIPANT_SOURCE, type ParticipantSource } from "../../../constants/community";
-import { canManageServer, visibilityIsDmParticipant, visibilityIsGroupMember, ROLES } from "../../../lib/community-roles"
+import { canManageServer, visibilityIsDmParticipant, visibilityIsGroupMember } from "../../../lib/community-roles"
 import {
   CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
   isChannelPermissionOverrideRelation,
@@ -78,7 +78,22 @@ export function channelReadableSql(
     parentChannelId: SQLWrapper;
     creatorId: SQLWrapper;
   },
+  opts?: { includeUnattendedPrivateBots?: boolean },
 ) {
+  const unattendedBotJoin = opts?.includeUnattendedPrivateBots
+    ? sql``
+    : sql`left join ${communityChannelMember} as readable_bot_owner_access
+          on readable_bot_owner_access.channel_id = readable_anchor.id
+          and readable_bot_owner_access.user_id = readable_perm_user."ownerUserId"
+          and readable_bot_owner_access.relation = 'access'`;
+  const unattendedBotGuard = opts?.includeUnattendedPrivateBots
+    ? sql``
+    : sql`and (
+            (readable_anchor.server_id is null or +readable_perm_user."isBot" = 0)
+            or (coalesce(readable_category.private, 0) = 0 or readable_perm_user."ownerUserId" is null)
+            or (coalesce(readable_bot_owner.allow_bot_in_private_without_owner, 0) = 1 or readable_anchor.creator_id = readable_perm_user."ownerUserId")
+            or readable_bot_owner_access.id is not null
+          )`;
   return sql<boolean>`(
     case
       when ${channel.type} in ('dm', 'group_dm', 'work_thread') then exists(
@@ -88,63 +103,57 @@ export function channelReadableSql(
         where ${communityChannelMember.channelId} = +${channel.id} and ${communityChannelMember.userId} = ${userId} and ${communityChannelMember.relation} = 'access'
           and (${channel.type} <> 'work_thread' or ${channel.creatorId} = ${communityChannelMember.userId} or (+wt_u."isBot" = 1 and wt_u."ownerUserId" = ${channel.creatorId} and wt_u."deletedAt" is null and wt_b.is_active = 1))
       )
-      else (
-        ${channel.serverId} is null or exists(
-          select 1 from ${communityServerMember}
-          where ${communityServerMember.serverId} = ${channel.serverId}
-            and ${communityServerMember.userId} = ${userId}
-        )
-      ) and exists(
+      else exists(
         select 1
         from community_channel as readable_anchor
         left join community_category as readable_category
           on readable_category.id = readable_anchor.category_id
+        left join "user" as readable_perm_user
+          on readable_perm_user.id = ${userId}
+        left join ${communityServerMember} as readable_self_member
+          on readable_self_member.server_id = coalesce(${channel.serverId}, readable_anchor.server_id)
+          and readable_self_member.user_id = ${userId}
+        left join ${communityChannelMember} as readable_self_access
+          on readable_self_access.channel_id = readable_anchor.id
+          and readable_self_access.user_id = ${userId}
+          and readable_self_access.relation = 'access'
+        left join ${communityChannelMember} as readable_self_perm_none
+          on readable_self_perm_none.channel_id = readable_anchor.id
+          and readable_self_perm_none.user_id = readable_perm_user.id
+          and readable_self_perm_none.relation = 'perm_none'
+        left join ${communityChannelMember} as readable_self_poster
+          on readable_self_poster.channel_id = readable_anchor.id
+          and readable_self_poster.user_id = readable_perm_user.id
+          and readable_self_poster.relation = 'poster'
+        left join ${communityChannelMember} as readable_self_perm_read
+          on readable_self_perm_read.channel_id = readable_anchor.id
+          and readable_self_perm_read.user_id = readable_perm_user.id
+          and readable_self_perm_read.relation = 'perm_read'
+        left join ${communityServerMember} as readable_bot_owner
+          on readable_bot_owner.server_id = readable_anchor.server_id
+          and readable_bot_owner.user_id = readable_perm_user."ownerUserId"
+        ${unattendedBotJoin}
         where readable_anchor.id = coalesce(${channel.parentChannelId}, ${channel.id})
+          and (${channel.serverId} is null or readable_self_member.id is not null)
           and (
             (readable_anchor.server_id is not null and coalesce(readable_category.private, 0) = 0)
-            or readable_anchor.creator_id = ${userId}
-            or exists(
-              select 1 from ${communityChannelMember}
-              where ${communityChannelMember.channelId} = readable_anchor.id
-                and ${communityChannelMember.userId} = ${userId}
-                and ${communityChannelMember.relation} = 'access'
-            )
+            or (readable_anchor.creator_id = ${userId} or readable_self_access.id is not null)
           )
+          ${unattendedBotGuard}
           and (
             readable_anchor.server_id is null
-            or exists(
-              select 1
-              from "user" as readable_perm_user
-              where readable_perm_user.id = ${userId}
-                and (
-                  (
-                    +readable_perm_user."isBot" = 0
-                    and exists(
-                      select 1 from ${communityServerMember}
-                      where ${communityServerMember.serverId} = readable_anchor.server_id
-                        and ${communityServerMember.userId} = readable_perm_user.id
-                        and ${communityServerMember.role} in ('owner', 'admin')
-                    )
-                  )
-                  or (
-                    not exists(
-                      select 1 from ${communityChannelMember}
-                      where ${communityChannelMember.channelId} = readable_anchor.id
-                        and ${communityChannelMember.userId} = readable_perm_user.id
-                        and ${communityChannelMember.relation} = 'perm_none'
-                    )
-                    and (
-                      readable_anchor.bot_default_permission <> 'none'
-                      or +readable_perm_user."isBot" = 0
-                      or exists(
-                        select 1 from ${communityChannelMember}
-                        where ${communityChannelMember.channelId} = readable_anchor.id
-                          and ${communityChannelMember.userId} = readable_perm_user.id
-                          and ${communityChannelMember.relation} in ('poster', 'perm_read')
-                      )
-                    )
+            or (
+              readable_perm_user.id is not null
+              and (
+                (+readable_perm_user."isBot" = 0 and readable_self_member.role in ('owner', 'admin'))
+                or (
+                  readable_self_perm_none.id is null
+                  and (
+                    (readable_anchor.bot_default_permission <> 'none' or +readable_perm_user."isBot" = 0)
+                    or (coalesce(readable_bot_owner.hide_my_bots, 1) = 1 or readable_self_poster.id is not null or readable_self_perm_read.id is not null)
                   )
                 )
+              )
             )
           )
       )
@@ -170,6 +179,9 @@ function channelNotPermissionNoneSql(
     or exists(
       select 1
       from "user" as ref_perm_user
+      left join ${communityServerMember} as ref_bot_owner
+        on ref_bot_owner.server_id = ${channel.serverId}
+        and ref_bot_owner.user_id = ref_perm_user."ownerUserId"
       where ref_perm_user.id = ${userId}
         and (
           (
@@ -191,6 +203,7 @@ function channelNotPermissionNoneSql(
             and (
               ${channel.botDefaultPermission} <> 'none'
               or +ref_perm_user."isBot" = 0
+              or coalesce(ref_bot_owner.hide_my_bots, 1) = 1
               or exists(
                 select 1 from ${communityChannelMember}
                 where ${communityChannelMember.channelId} = ${channel.id}
@@ -229,6 +242,9 @@ export function channelCanWriteSql(
             or exists(
               select 1
               from "user" as writable_perm_user
+              left join ${communityServerMember} as writable_bot_owner
+                on writable_bot_owner.server_id = writable_anchor.server_id
+                and writable_bot_owner.user_id = writable_perm_user."ownerUserId"
               where writable_perm_user.id = ${userId}
                 and (
                   (
@@ -257,6 +273,7 @@ export function channelCanWriteSql(
                     and (
                       writable_anchor.bot_default_permission = 'write'
                       or +writable_perm_user."isBot" = 0
+                      or coalesce(writable_bot_owner.hide_my_bots, 1) = 1
                     )
                   )
                 )
@@ -323,6 +340,7 @@ export async function filterChannelReadableUserIds(
   db: Database,
   channelId: string,
   userIds: readonly string[],
+  opts?: { includeUnattendedPrivateBots?: boolean },
 ): Promise<string[]> {
   const ids = [...new Set(userIds)];
   if (ids.length === 0) return [];
@@ -332,7 +350,7 @@ export async function filterChannelReadableUserIds(
     .innerJoin(user, inArray(user.id, jsonTextSet(db, ids)))
     .where(and(
       eq(communityChannel.id, channelId),
-      channelReadableSql(user.id, CHANNEL_COLUMNS),
+      channelReadableSql(user.id, CHANNEL_COLUMNS, opts),
     ));
   const readable = new Set(rows.map((row) => row.userId));
   return ids.filter((id) => readable.has(id));
@@ -503,6 +521,8 @@ export async function getMessageSurfaceAccessContext(
   const serverMember = alias(communityServerMember, "surface_server_member");
   const selfAccess = alias(communityChannelMember, "surface_self_access");
   const selfUser = alias(user, "surface_self_user");
+  const botOwnerMember = alias(communityServerMember, "surface_bot_owner_member");
+  const botOwnerAccess = alias(communityChannelMember, "surface_bot_owner_access");
   const dmPeer = alias(communityChannelMember, "surface_dm_peer");
   const blockFwd = alias(communityFriendship, "surface_block_fwd");
   const blockRev = alias(communityFriendship, "surface_block_rev");
@@ -565,8 +585,42 @@ export async function getMessageSurfaceAccessContext(
       limit 1
     )`,
     selfIsBot: selfUser.isBot,
+    selfOwnerUserId: selfUser.ownerUserId,
+    botOwnerHideMyBots: botOwnerMember.hideMyBots,
+    botOwnerAllowInPrivate: botOwnerMember.allowBotInPrivateWithoutOwner,
+    botOwnerAccessId: sql<string | null>`${botOwnerAccess.id}`.as("surface_bot_owner_access_id"),
     dmOtherUserId: dmPeer.userId,
     dmBlocked: dmBlockedExpr,
+  };
+
+  type SurfaceRow = {
+    channel: MessageSurfaceAccessContext["channel"] | null;
+    parentChannel: MessageSurfaceAccessContext["channel"] | null;
+    serverMemberId: string | null; serverMemberRole: string | null;
+    parentId: string | null; parentServerId: string | null; parentCreatorId: string | null;
+    parentPostingPolicy: string | null; parentBotDefaultPermission: string | null;
+    anchorCategoryPrivate: number | null; selfAccessId: string | null; selfPermRelation: string | null;
+    selfIsBot: boolean | null; selfOwnerUserId: string | null;
+    botOwnerHideMyBots: boolean | null; botOwnerAllowInPrivate: boolean | null; botOwnerAccessId: string | null;
+    dmOtherUserId: string | null; dmBlocked: number;
+  };
+  const projectSurfaceRow = (row: SurfaceRow | undefined, dmAreFriends: boolean): MessageSurfaceAccessContext | null => {
+    if (!row || !row.channel) return null;
+    const permissionOverride = isChannelPermissionOverrideRelation(row.selfPermRelation) ? row.selfPermRelation : null;
+    const anchorCreatorId = row.parentId !== null ? row.parentCreatorId : row.channel.creatorId;
+    const isUnattendedPrivateBot = Boolean(row.selfIsBot) && Boolean(row.channel.serverId) && Boolean(row.anchorCategoryPrivate)
+      && Boolean(row.selfOwnerUserId) && row.botOwnerAllowInPrivate !== true && anchorCreatorId !== row.selfOwnerUserId && row.botOwnerAccessId === null;
+    const effectiveIsBot = Boolean(row.selfIsBot) && (!row.channel.serverId || row.botOwnerHideMyBots === false);
+    return {
+      channel: row.channel, parentChannel: row.parentId !== null ? row.parentChannel : null,
+      serverMemberId: row.serverMemberId, serverMemberRole: row.serverMemberRole,
+      parentExists: row.parentId !== null, parentServerId: row.parentServerId, parentCreatorId: row.parentCreatorId,
+      parentPostingPolicy: row.parentPostingPolicy, parentBotDefaultPermission: row.parentBotDefaultPermission,
+      anchorCategoryPrivate: Boolean(row.anchorCategoryPrivate),
+      hasAnchorAccess: row.selfAccessId !== null && !isUnattendedPrivateBot,
+      isAllowedPoster: permissionOverride === "poster", permissionOverride, isBot: effectiveIsBot,
+      dmOtherUserId: row.dmOtherUserId, dmBlocked: Boolean(row.dmBlocked), dmAreFriends,
+    };
   };
 
   if (!opts?.includeCommunicationChecks) {
@@ -575,150 +629,49 @@ export async function getMessageSurfaceAccessContext(
       .from(communityChannel)
       .leftJoin(parentChannel, eq(parentChannel.id, communityChannel.parentChannelId))
       .leftJoin(anchorCategory, eq(anchorCategory.id, anchorCategoryIdExpr))
-      .leftJoin(
-        serverMember,
-        and(eq(serverMember.serverId, communityChannel.serverId), eq(serverMember.userId, userId)),
-      )
-      .leftJoin(
-        selfAccess,
-        and(
-          eq(selfAccess.channelId, anchorChannelIdExpr),
-          eq(selfAccess.userId, userId),
-          eq(selfAccess.relation, "access"),
-        ),
-      )
+      .leftJoin(serverMember, and(eq(serverMember.serverId, communityChannel.serverId), eq(serverMember.userId, userId)))
+      .leftJoin(selfAccess, and(eq(selfAccess.channelId, anchorChannelIdExpr), eq(selfAccess.userId, userId), eq(selfAccess.relation, "access")))
       .leftJoin(selfUser, eq(selfUser.id, userId))
-      .leftJoin(
-        dmPeer,
-        and(
-          eq(communityChannel.type, "dm"),
-          eq(dmPeer.channelId, communityChannel.id),
-          eq(dmPeer.relation, "access"),
-          ne(dmPeer.userId, userId),
-        ),
-      )
+      .leftJoin(botOwnerMember, and(eq(botOwnerMember.serverId, communityChannel.serverId), eq(botOwnerMember.userId, selfUser.ownerUserId)))
+      .leftJoin(botOwnerAccess, and(eq(botOwnerAccess.channelId, anchorChannelIdExpr), eq(botOwnerAccess.userId, selfUser.ownerUserId), eq(botOwnerAccess.relation, "access")))
+      .leftJoin(dmPeer, and(eq(communityChannel.type, "dm"), eq(dmPeer.channelId, communityChannel.id), eq(dmPeer.relation, "access"), ne(dmPeer.userId, userId)))
       .where(eq(communityChannel.id, channelId))
       .limit(1);
-
-    if (!row || !row.channel) return null;
-    const permissionOverride = isChannelPermissionOverrideRelation(row.selfPermRelation)
-      ? row.selfPermRelation
-      : null;
-    return {
-      channel: row.channel,
-      parentChannel: row.parentId !== null ? row.parentChannel : null,
-      serverMemberId: row.serverMemberId,
-      serverMemberRole: row.serverMemberRole,
-      parentExists: row.parentId !== null,
-      parentServerId: row.parentServerId as string | null,
-      parentCreatorId: row.parentCreatorId as string | null,
-      parentPostingPolicy: row.parentPostingPolicy as string | null,
-      parentBotDefaultPermission: row.parentBotDefaultPermission as string | null,
-      anchorCategoryPrivate: Boolean(row.anchorCategoryPrivate),
-      hasAnchorAccess: row.selfAccessId !== null,
-      isAllowedPoster: permissionOverride === "poster",
-      permissionOverride,
-      isBot: Boolean(row.selfIsBot),
-      dmOtherUserId: row.dmOtherUserId,
-      dmBlocked: Boolean(row.dmBlocked),
-      dmAreFriends: false,
-    };
+    return projectSurfaceRow(row, false);
   }
 
   const peerUser = alias(user, "surface_peer_user");
   const friendFwd = alias(communityFriendship, "surface_friend_fwd");
   const friendRev = alias(communityFriendship, "surface_friend_rev");
-
   const hasAcceptedForward = exists(
-    db
-      .select({ one: sql<number>`1` })
-      .from(friendFwd)
-      .where(
-        and(
-          sql`+${friendFwd.requesterId} = ${userId}`,
-          eq(friendFwd.status, "accepted"),
-          eq(friendFwd.addresseeId, dmPeer.userId),
-        ),
-      ),
+    db.select({ one: sql<number>`1` }).from(friendFwd).where(and(sql`+${friendFwd.requesterId} = ${userId}`, eq(friendFwd.status, "accepted"), eq(friendFwd.addresseeId, dmPeer.userId))),
   );
   const hasAcceptedReverse = exists(
-    db
-      .select({ one: sql<number>`1` })
-      .from(friendRev)
-      .where(
-        and(
-          eq(friendRev.requesterId, dmPeer.userId),
-          eq(friendRev.status, "accepted"),
-          eq(friendRev.addresseeId, userId),
-        ),
-      ),
+    db.select({ one: sql<number>`1` }).from(friendRev).where(and(eq(friendRev.requesterId, dmPeer.userId), eq(friendRev.status, "accepted"), eq(friendRev.addresseeId, userId))),
   );
   const dmAcceptedFriendExpr = sql<number>`CASE WHEN ${communityChannel.type} = 'dm' AND ${dmPeer.userId} IS NOT NULL THEN (${hasAcceptedForward} OR ${hasAcceptedReverse}) ELSE 0 END`;
 
   const [row] = await db
-    .select({
-      ...baseSelection,
-      selfOwnerUserId: selfUser.ownerUserId,
-      peerIsBot: peerUser.isBot,
-      peerOwnerUserId: peerUser.ownerUserId,
-      dmAcceptedFriend: dmAcceptedFriendExpr,
-    })
+    .select({ ...baseSelection, peerIsBot: peerUser.isBot, peerOwnerUserId: peerUser.ownerUserId, dmAcceptedFriend: dmAcceptedFriendExpr })
     .from(communityChannel)
     .leftJoin(parentChannel, eq(parentChannel.id, communityChannel.parentChannelId))
     .leftJoin(anchorCategory, eq(anchorCategory.id, anchorCategoryIdExpr))
-    .leftJoin(
-      serverMember,
-      and(eq(serverMember.serverId, communityChannel.serverId), eq(serverMember.userId, userId)),
-    )
-    .leftJoin(
-      selfAccess,
-      and(
-        eq(selfAccess.channelId, anchorChannelIdExpr),
-        eq(selfAccess.userId, userId),
-        eq(selfAccess.relation, "access"),
-      ),
-    )
-    .leftJoin(
-      dmPeer,
-      and(
-        eq(communityChannel.type, "dm"),
-        eq(dmPeer.channelId, communityChannel.id),
-        eq(dmPeer.relation, "access"),
-        ne(dmPeer.userId, userId),
-      ),
-    )
+    .leftJoin(serverMember, and(eq(serverMember.serverId, communityChannel.serverId), eq(serverMember.userId, userId)))
+    .leftJoin(selfAccess, and(eq(selfAccess.channelId, anchorChannelIdExpr), eq(selfAccess.userId, userId), eq(selfAccess.relation, "access")))
+    .leftJoin(dmPeer, and(eq(communityChannel.type, "dm"), eq(dmPeer.channelId, communityChannel.id), eq(dmPeer.relation, "access"), ne(dmPeer.userId, userId)))
     .leftJoin(selfUser, eq(selfUser.id, userId))
+    .leftJoin(botOwnerMember, and(eq(botOwnerMember.serverId, communityChannel.serverId), eq(botOwnerMember.userId, selfUser.ownerUserId)))
+    .leftJoin(botOwnerAccess, and(eq(botOwnerAccess.channelId, anchorChannelIdExpr), eq(botOwnerAccess.userId, selfUser.ownerUserId), eq(botOwnerAccess.relation, "access")))
     .leftJoin(peerUser, and(eq(communityChannel.type, "dm"), eq(peerUser.id, dmPeer.userId)))
     .where(eq(communityChannel.id, channelId))
     .limit(1);
 
   if (!row || !row.channel) return null;
-  const permissionOverride = isChannelPermissionOverrideRelation(row.selfPermRelation)
-    ? row.selfPermRelation
-    : null;
   const isOwnBotPair = row.dmOtherUserId !== null && (
     (Boolean(row.selfIsBot) && row.selfOwnerUserId === row.dmOtherUserId)
     || (Boolean(row.peerIsBot) && row.peerOwnerUserId === userId)
   );
-  return {
-    channel: row.channel,
-    parentChannel: row.parentId !== null ? row.parentChannel : null,
-    serverMemberId: row.serverMemberId,
-    serverMemberRole: row.serverMemberRole,
-    parentExists: row.parentId !== null,
-    parentServerId: row.parentServerId as string | null,
-    parentCreatorId: row.parentCreatorId as string | null,
-    parentPostingPolicy: row.parentPostingPolicy as string | null,
-    parentBotDefaultPermission: row.parentBotDefaultPermission as string | null,
-    anchorCategoryPrivate: Boolean(row.anchorCategoryPrivate),
-    hasAnchorAccess: row.selfAccessId !== null,
-    isAllowedPoster: permissionOverride === "poster",
-    permissionOverride,
-    isBot: Boolean(row.selfIsBot),
-    dmOtherUserId: row.dmOtherUserId,
-    dmBlocked: Boolean(row.dmBlocked),
-    dmAreFriends: isOwnBotPair || Boolean(row.dmAcceptedFriend),
-  };
+  return projectSurfaceRow(row, isOwnBotPair || Boolean(row.dmAcceptedFriend));
 }
 
 export async function updateChannel(
@@ -1141,63 +1094,7 @@ export async function getChannelAnchorScope(
   };
 }
 
-export async function listReadableServerChannelMemberUserIds(
-  db: Database,
-  serverId: string,
-  anchorId: string,
-  botDefaultPermission?: string | null,
-): Promise<string[]> {
-  const botDefault = normalizeChannelBotDefaultPermission(botDefaultPermission);
-  const permNoneExists = exists(
-    db
-      .select({ one: sql<number>`1` })
-      .from(communityChannelMember)
-      .where(
-        and(
-          eq(communityChannelMember.channelId, anchorId),
-          eq(communityChannelMember.userId, communityServerMember.userId),
-          eq(communityChannelMember.relation, "perm_none"),
-        ),
-      ),
-  );
-  const botReadOrWriteOverrideExists = exists(
-    db
-      .select({ one: sql<number>`1` })
-      .from(communityChannelMember)
-      .where(
-        and(
-          eq(communityChannelMember.channelId, anchorId),
-          eq(communityChannelMember.userId, communityServerMember.userId),
-          inArray(communityChannelMember.relation, ["poster", "perm_read"]),
-        ),
-      ),
-  );
-  const isHumanAdmin = and(
-    inArray(communityServerMember.role, [ROLES.OWNER, ROLES.ADMIN]),
-    sql`COALESCE(${user.isBot}, 0) = 0`,
-  );
-  const notBlockedByPermission = botDefault === "none"
-    ? and(
-        sql`NOT ${permNoneExists}`,
-        or(
-          sql`COALESCE(${user.isBot}, 0) = 0`,
-          botReadOrWriteOverrideExists,
-        ),
-      )
-    : sql`NOT ${permNoneExists}`;
-
-  const rows = await db
-    .select({ userId: communityServerMember.userId })
-    .from(communityServerMember)
-    .leftJoin(user, eq(user.id, communityServerMember.userId))
-    .where(
-      and(
-        eq(communityServerMember.serverId, serverId),
-        or(isHumanAdmin, notBlockedByPermission),
-      ),
-    );
-  return rows.map((row) => row.userId);
-}
+export { listReadableServerChannelMemberUserIds } from "./channel-posters";
 
 /**
  * A channel is PRIVATE when its (anchor's) category has `private = 1`.
@@ -1333,26 +1230,16 @@ export function buildCreatorHandoffStatement(
   return db
     .update(communityChannel)
     .set({
-      creatorId: sql`COALESCE(
-        CASE
-          WHEN ${communityChannel.parentChannelId} IS NOT NULL
-            THEN CASE
-              WHEN ${communityChannel.serverId} IS NULL THEN ${scopeMemberSuccessor("notify", false)}
-              ELSE ${scopeMemberSuccessor("notify", true)}
-            END
-          WHEN ${communityChannel.type} = 'group_dm'
-            THEN ${scopeMemberSuccessor("access", false)}
-          WHEN EXISTS (
-            SELECT 1
-            FROM ${communityCategory} AS handoff_category
-            WHERE handoff_category.id = ${communityChannel.categoryId}
-              AND handoff_category.private = 1
-          )
-            THEN ${scopeMemberSuccessor("access", true)}
-          ELSE ${serverMemberSuccessor}
-        END,
-        ${managerFallback}
-      )`,
+      creatorId: sql`CASE
+        WHEN ${communityChannel.parentChannelId} IS NOT NULL THEN COALESCE(
+          CASE WHEN ${communityChannel.serverId} IS NULL THEN ${scopeMemberSuccessor("notify", false)} ELSE ${scopeMemberSuccessor("notify", true)} END,
+          CASE WHEN ${communityChannel.serverId} IS NOT NULL THEN ${managerFallback} ELSE NULL END
+        )
+        WHEN ${communityChannel.type} = 'group_dm' THEN ${scopeMemberSuccessor("access", false)}
+        WHEN EXISTS (SELECT 1 FROM ${communityCategory} AS handoff_category WHERE handoff_category.id = ${communityChannel.categoryId} AND handoff_category.private = 1)
+          THEN ${scopeMemberSuccessor("access", true)}
+        ELSE COALESCE(${serverMemberSuccessor}, ${managerFallback})
+      END`,
     })
     .where(and(
       scopePredicate,
@@ -1393,6 +1280,10 @@ export async function deleteChannelMemberAndChildParticipants(
 > {
   const extraBotUserIds = [...new Set((opts?.extraBotUserIds ?? []).filter((id) => id && id !== userId))];
   const removedUserIds = [userId, ...extraBotUserIds];
+  const removedUsersJson = JSON.stringify(removedUserIds);
+  const excludeRemovedMemberSql = extraBotUserIds.length > 0
+    ? sql`surviving_member.user_id NOT IN (SELECT CAST(value AS TEXT) FROM json_each(${removedUsersJson}))`
+    : sql`surviving_member.user_id != ${userId}`;
   const requireSurvivingHuman = opts?.requireSurvivingHuman === true;
   const survivingHumanGuard = requireSurvivingHuman
     ? sql<boolean>`(
@@ -1405,13 +1296,33 @@ export async function deleteChannelMemberAndChildParticipants(
           LEFT JOIN ${communityServerMember} AS surviving_server_member
             ON surviving_server_member.server_id = target_channel.server_id
             AND surviving_server_member.user_id = surviving_member.user_id
+          LEFT JOIN ${communityServerMember} AS surviving_bot_owner
+            ON surviving_bot_owner.server_id = target_channel.server_id
+            AND surviving_bot_owner.user_id = surviving_user."ownerUserId"
+          LEFT JOIN ${communityFriendship} AS sbf_fwd
+            ON sbf_fwd.addressee_id = surviving_user.id
+            AND sbf_fwd.status = 'accepted'
+            AND +sbf_fwd.requester_id = ${userId}
+          LEFT JOIN ${communityFriendship} AS sbf_rev
+            ON sbf_rev.requester_id = surviving_user.id
+            AND sbf_rev.status = 'accepted'
+            AND +sbf_rev.addressee_id = ${userId}
           WHERE surviving_member.channel_id = ${channelId}
             AND surviving_member.relation = 'access'
-            AND surviving_member.user_id != ${userId}
+            AND ${excludeRemovedMemberSql}
             AND surviving_user.id = surviving_member.user_id
-            AND surviving_user.isBot = 0
             AND surviving_user.deletedAt IS NULL
             AND (target_channel.server_id IS NULL OR surviving_server_member.user_id IS NOT NULL)
+            AND (
+              surviving_user.isBot = 0
+              OR (target_channel.server_id IS NOT NULL AND COALESCE(surviving_bot_owner.hide_my_bots, 1) = 1 AND COALESCE(surviving_user."ownerUserId", '') != ${userId})
+              OR (
+                target_channel.server_id IS NULL
+                AND COALESCE(surviving_user."ownerUserId", '') != ${userId}
+                AND sbf_fwd.id IS NULL
+                AND sbf_rev.id IS NULL
+              )
+            )
         )
         OR EXISTS (
           SELECT 1
@@ -1783,30 +1694,79 @@ export async function filterChannelVisibleUserIds(
  */
 export type CommunityChannelRow = NonNullable<Awaited<ReturnType<typeof getChannel>>>;
 
+const VIEWER_BOT_OWNER_MEMBER = alias(communityServerMember, "viewer_bot_owner_member");
+const VIEWER_BOT_OWNER_ACCESS = alias(communityChannelMember, "viewer_bot_owner_access");
+
+const VIEWER_BOT_VISIBILITY_COLUMNS = {
+  viewerIsBot: user.isBot,
+  viewerOwnerUserId: user.ownerUserId,
+  botOwnerHideMyBots: VIEWER_BOT_OWNER_MEMBER.hideMyBots,
+  botOwnerAllowInPrivate: VIEWER_BOT_OWNER_MEMBER.allowBotInPrivateWithoutOwner,
+  botOwnerAccessId: sql<string | null>`${VIEWER_BOT_OWNER_ACCESS.id}`.as("viewer_bot_owner_access_id"),
+} as const;
+
 const VIEWER_SERVER_CHANNEL_COLUMNS = {
   ...CHANNEL_COLUMNS,
   categoryPrivate: communityCategory.private,
   memberRole: communityServerMember.role,
-  viewerIsBot: user.isBot,
+  ...VIEWER_BOT_VISIBILITY_COLUMNS,
 } as const;
 
+type ViewerChannelGateRow = {
+  id: string;
+  categoryId: string | null;
+  categoryPrivate: number | null;
+  creatorId: string | null;
+  postingPolicy: string | null;
+  botDefaultPermission: string | null;
+  memberRole: string | null;
+  viewerIsBot: boolean | null;
+  viewerOwnerUserId: string | null;
+  botOwnerHideMyBots: boolean | null;
+  botOwnerAllowInPrivate: boolean | null;
+  botOwnerAccessId: string | null;
+};
+
+function resolveViewerServerChannelPermission(
+  row: ViewerChannelGateRow,
+  userId: string,
+  accessChannelIds: ReadonlySet<string>,
+  overrideByChannelId: ReadonlyMap<string, ChannelPermissionOverrideRelation>,
+) {
+  const isPrivate = row.categoryId != null && row.categoryPrivate === 1;
+  if (isPrivate && row.creatorId !== userId && !accessChannelIds.has(row.id)) return "none" as const;
+  if (
+    isPrivate
+    && row.viewerIsBot
+    && row.viewerOwnerUserId
+    && row.botOwnerAllowInPrivate !== true
+    && row.creatorId !== row.viewerOwnerUserId
+    && row.botOwnerAccessId === null
+  ) {
+    return "none" as const;
+  }
+  const effectiveIsBot = Boolean(row.viewerIsBot) && row.botOwnerHideMyBots === false;
+  return resolveChannelPermission(
+    { postingPolicy: row.postingPolicy, botDefaultPermission: row.botDefaultPermission },
+    { userId, role: row.memberRole, isBot: effectiveIsBot },
+    overrideByChannelId.get(row.id),
+  );
+}
+
 function filterViewerServerChannelRows(
-  rows: readonly (CommunityChannelRow & { categoryPrivate: number | null; memberRole: string | null; viewerIsBot: boolean | null })[],
+  rows: readonly (CommunityChannelRow & ViewerChannelGateRow)[],
   memberRows: readonly { channelId: string; relation: string }[],
   userId: string,
 ): CommunityChannelRow[] {
   const { accessChannelIds, overrideByChannelId } = foldUserChannelAccessAndOverrides(memberRows);
   const out: CommunityChannelRow[] = [];
-  for (const { categoryPrivate, memberRole, viewerIsBot, ...ch } of rows) {
-    const isPrivate = ch.categoryId != null && categoryPrivate === 1;
-    if (!isPrivate || ch.creatorId === userId || accessChannelIds.has(ch.id)) {
-      const permission = resolveChannelPermission(
-        { postingPolicy: ch.postingPolicy, botDefaultPermission: ch.botDefaultPermission },
-        { userId, role: memberRole, isBot: Boolean(viewerIsBot) },
-        overrideByChannelId.get(ch.id),
-      );
-      if (permission !== "none") out.push(ch);
-    }
+  for (const row of rows) {
+    if (resolveViewerServerChannelPermission(row, userId, accessChannelIds, overrideByChannelId) === "none") continue;
+    const {
+      categoryPrivate: _cp, memberRole: _mr, viewerIsBot: _vb, viewerOwnerUserId: _vo,
+      botOwnerHideMyBots: _bh, botOwnerAllowInPrivate: _ba, botOwnerAccessId: _bai, ...ch
+    } = row;
+    out.push(ch);
   }
   return out;
 }
@@ -1818,6 +1778,8 @@ export async function listServerChannelsForViewer(db: Database, serverId: string
       .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
       .leftJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, userId)))
       .leftJoin(user, eq(user.id, userId))
+      .leftJoin(VIEWER_BOT_OWNER_MEMBER, and(eq(VIEWER_BOT_OWNER_MEMBER.serverId, communityChannel.serverId), eq(VIEWER_BOT_OWNER_MEMBER.userId, user.ownerUserId)))
+      .leftJoin(VIEWER_BOT_OWNER_ACCESS, and(eq(VIEWER_BOT_OWNER_ACCESS.channelId, communityChannel.id), eq(VIEWER_BOT_OWNER_ACCESS.userId, user.ownerUserId), eq(VIEWER_BOT_OWNER_ACCESS.relation, "access")))
       .where(and(eq(communityChannel.serverId, serverId), isNull(communityChannel.parentChannelId)))
       .orderBy(asc(communityChannel.position)),
     buildUserChannelAccessAndOverridesQuery(db, userId),
@@ -1837,6 +1799,8 @@ export async function listServerChannelsForViewerBatch(db: Database, serverIds: 
       .crossJoin(communityChannel)
       .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
       .leftJoin(user, eq(user.id, userId))
+      .leftJoin(VIEWER_BOT_OWNER_MEMBER, and(eq(VIEWER_BOT_OWNER_MEMBER.serverId, communityChannel.serverId), eq(VIEWER_BOT_OWNER_MEMBER.userId, user.ownerUserId)))
+      .leftJoin(VIEWER_BOT_OWNER_ACCESS, and(eq(VIEWER_BOT_OWNER_ACCESS.channelId, communityChannel.id), eq(VIEWER_BOT_OWNER_ACCESS.userId, user.ownerUserId), eq(VIEWER_BOT_OWNER_ACCESS.relation, "access")))
       .where(and(eq(communityServerMember.serverId, srvIds.value), eq(communityServerMember.userId, userId), eq(communityChannel.serverId, communityServerMember.serverId), isNull(communityChannel.parentChannelId)))
       .orderBy(asc(communityChannel.position)),
     buildUserChannelAccessAndOverridesQuery(db, userId),
@@ -2009,59 +1973,32 @@ async function resolveVisibleChannelIdSet(
         postingPolicy: communityChannel.postingPolicy,
         botDefaultPermission: communityChannel.botDefaultPermission,
         memberRole: communityServerMember.role,
-        viewerIsBot: user.isBot,
+        ...VIEWER_BOT_VISIBILITY_COLUMNS,
       })
       .from(serverIdSet)
       .crossJoin(communityChannel)
       .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
-      .leftJoin(
-        communityServerMember,
-        and(
-          eq(communityServerMember.serverId, communityChannel.serverId),
-          eq(communityServerMember.userId, userId),
-        ),
-      )
+      .leftJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, userId)))
       .leftJoin(user, eq(user.id, userId))
-      .where(
-        and(
-          eq(communityChannel.serverId, serverIdSet.value),
-          ...(topLevelOnly ? [isNull(communityChannel.parentChannelId)] : [])
-        )
-      ),
+      .leftJoin(VIEWER_BOT_OWNER_MEMBER, and(eq(VIEWER_BOT_OWNER_MEMBER.serverId, communityChannel.serverId), eq(VIEWER_BOT_OWNER_MEMBER.userId, user.ownerUserId)))
+      .leftJoin(VIEWER_BOT_OWNER_ACCESS, and(eq(VIEWER_BOT_OWNER_ACCESS.channelId, communityChannel.id), eq(VIEWER_BOT_OWNER_ACCESS.userId, user.ownerUserId), eq(VIEWER_BOT_OWNER_ACCESS.relation, "access")))
+      .where(and(eq(communityChannel.serverId, serverIdSet.value), ...(topLevelOnly ? [isNull(communityChannel.parentChannelId)] : []))),
     buildUserChannelAccessAndOverridesQuery(db, userId),
   ]);
   const { accessChannelIds, overrideByChannelId } = foldUserChannelAccessAndOverrides(memberRows);
-
   const byId = new Map(rows.map((r) => [r.id, r]));
-
-  const isPrivate = (r: { categoryId: string | null; categoryPrivate: number | null }) =>
-    r.categoryId != null && r.categoryPrivate === 1;
-
   for (const r of rows) {
     if (r.parentChannelId != null) continue;
-    if (!isPrivate(r) || r.creatorId === userId || accessChannelIds.has(r.id)) {
-      const permission = resolveChannelPermission(
-        { postingPolicy: r.postingPolicy, botDefaultPermission: r.botDefaultPermission },
-        { userId, role: r.memberRole, isBot: Boolean(r.viewerIsBot) },
-        overrideByChannelId.get(r.id),
-      );
-      if (permission !== "none") {
-        visible.add(r.id);
-      }
-    }
-  }
-
-  if (topLevelOnly) return visible;
-
-  for (const r of rows) {
-    if (r.parentChannelId == null) continue;
-    const parent = byId.get(r.parentChannelId);
-    if (!parent) continue;
-    if (visible.has(parent.id)) {
+    if (resolveViewerServerChannelPermission(r, userId, accessChannelIds, overrideByChannelId) !== "none") {
       visible.add(r.id);
     }
   }
-
+  if (topLevelOnly) return visible;
+  for (const r of rows) {
+    if (r.parentChannelId == null) continue;
+    const parent = byId.get(r.parentChannelId);
+    if (parent && visible.has(parent.id)) visible.add(r.id);
+  }
   return visible;
 }
 
@@ -2083,7 +2020,7 @@ export async function listVisibleTopLevelChannelsForUser(
     postingPolicy: communityChannel.postingPolicy,
     botDefaultPermission: communityChannel.botDefaultPermission,
     memberRole: communityServerMember.role,
-    viewerIsBot: user.isBot,
+    ...VIEWER_BOT_VISIBILITY_COLUMNS,
   } as const;
 
   let channelsQuery;
@@ -2096,20 +2033,11 @@ export async function listVisibleTopLevelChannelsForUser(
       .from(serverIdSet)
       .crossJoin(communityChannel)
       .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
-      .leftJoin(
-        communityServerMember,
-        and(
-          eq(communityServerMember.serverId, communityChannel.serverId),
-          eq(communityServerMember.userId, userId),
-        ),
-      )
+      .leftJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, userId)))
       .leftJoin(user, eq(user.id, userId))
-      .where(
-        and(
-          eq(communityChannel.serverId, serverIdSet.value),
-          isNull(communityChannel.parentChannelId),
-        ),
-      );
+      .leftJoin(VIEWER_BOT_OWNER_MEMBER, and(eq(VIEWER_BOT_OWNER_MEMBER.serverId, communityChannel.serverId), eq(VIEWER_BOT_OWNER_MEMBER.userId, user.ownerUserId)))
+      .leftJoin(VIEWER_BOT_OWNER_ACCESS, and(eq(VIEWER_BOT_OWNER_ACCESS.channelId, communityChannel.id), eq(VIEWER_BOT_OWNER_ACCESS.userId, user.ownerUserId), eq(VIEWER_BOT_OWNER_ACCESS.relation, "access")))
+      .where(and(eq(communityChannel.serverId, serverIdSet.value), isNull(communityChannel.parentChannelId)));
   } else {
     channelsQuery = db
       .select(selection)
@@ -2117,13 +2045,9 @@ export async function listVisibleTopLevelChannelsForUser(
       .crossJoin(communityChannel)
       .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
       .leftJoin(user, eq(user.id, userId))
-      .where(
-        and(
-          eq(communityServerMember.userId, userId),
-          eq(communityChannel.serverId, communityServerMember.serverId),
-          isNull(communityChannel.parentChannelId),
-        ),
-      );
+      .leftJoin(VIEWER_BOT_OWNER_MEMBER, and(eq(VIEWER_BOT_OWNER_MEMBER.serverId, communityChannel.serverId), eq(VIEWER_BOT_OWNER_MEMBER.userId, user.ownerUserId)))
+      .leftJoin(VIEWER_BOT_OWNER_ACCESS, and(eq(VIEWER_BOT_OWNER_ACCESS.channelId, communityChannel.id), eq(VIEWER_BOT_OWNER_ACCESS.userId, user.ownerUserId), eq(VIEWER_BOT_OWNER_ACCESS.relation, "access")))
+      .where(and(eq(communityServerMember.userId, userId), eq(communityChannel.serverId, communityServerMember.serverId), isNull(communityChannel.parentChannelId)));
   }
 
   const [rows, memberRows] = await runBatch(db, [
@@ -2131,27 +2055,19 @@ export async function listVisibleTopLevelChannelsForUser(
     buildUserChannelAccessAndOverridesQuery(db, userId),
   ]);
   const { accessChannelIds, overrideByChannelId } = foldUserChannelAccessAndOverrides(memberRows);
-
   const out: VisibleTopLevelChannel[] = [];
   for (const r of rows) {
-    const isPrivate = r.categoryId != null && r.categoryPrivate === 1;
-    if (!isPrivate || r.creatorId === userId || accessChannelIds.has(r.id)) {
-      const permission = resolveChannelPermission(
-        { postingPolicy: r.postingPolicy, botDefaultPermission: r.botDefaultPermission },
-        { userId, role: r.memberRole, isBot: Boolean(r.viewerIsBot) },
-        overrideByChannelId.get(r.id),
-      );
-      if (permission === "none") continue;
-      out.push({
-        id: r.id,
-        ...(r.name !== undefined ? { name: r.name } : {}),
-        type: r.type,
-        serverId: r.serverId,
-        parentChannelId: r.parentChannelId,
-        archived: r.archived,
-        permission,
-      });
-    }
+    const permission = resolveViewerServerChannelPermission(r, userId, accessChannelIds, overrideByChannelId);
+    if (permission === "none") continue;
+    out.push({
+      id: r.id,
+      ...(r.name !== undefined ? { name: r.name } : {}),
+      type: r.type,
+      serverId: r.serverId,
+      parentChannelId: r.parentChannelId,
+      archived: r.archived,
+      permission,
+    });
   }
   return out;
 }
@@ -2267,44 +2183,11 @@ export async function resolveChannelAccessContext(
 // Unified channel permission overrides (`poster` | `perm_read` | `perm_none`).
 // ---------------------------------------------------------------------------
 
-export const MAX_CHANNEL_POSTERS_LIMIT = 200;
-
-export async function listChannelPosters(
-  db: Database,
-  channelId: string,
-  serverId: string,
-  limit = MAX_CHANNEL_POSTERS_LIMIT,
-) {
-  const safeLimit = Math.max(1, Math.min(limit, MAX_CHANNEL_POSTERS_LIMIT));
-  return db
-    .select({
-      userId: communityChannelMember.userId,
-      addedBy: communityChannelMember.addedBy,
-      addedAt: communityChannelMember.addedAt,
-      name: user.name,
-      discriminator: user.discriminator,
-      image: user.image,
-      avatarVersion: user.avatarVersion,
-      isBot: user.isBot,
-      ownerUserId: user.ownerUserId,
-      role: communityServerMember.role,
-    })
-    .from(communityChannelMember)
-    .crossJoin(communityServerMember)
-    .crossJoin(user)
-    .where(
-      and(
-        eq(communityChannelMember.channelId, channelId),
-        eq(communityChannelMember.relation, "poster"),
-        eq(communityServerMember.serverId, serverId),
-        eq(communityServerMember.userId, communityChannelMember.userId),
-        eq(user.id, communityChannelMember.userId),
-        isNull(user.deletedAt),
-      ),
-    )
-    .orderBy(asc(user.name), asc(communityChannelMember.userId))
-    .limit(safeLimit);
-}
+import {
+  listChannelPosters,
+  MAX_CHANNEL_POSTERS_LIMIT,
+} from "./channel-posters";
+export { listChannelPosters, MAX_CHANNEL_POSTERS_LIMIT };
 
 export async function listChannelPermissionOverrides(
   db: Database,
@@ -2313,6 +2196,7 @@ export async function listChannelPermissionOverrides(
   limit = MAX_CHANNEL_POSTERS_LIMIT,
 ) {
   const safeLimit = Math.max(1, Math.min(limit, MAX_CHANNEL_POSTERS_LIMIT));
+  const ownerMember = alias(communityServerMember, "override_bot_owner_member");
   const rows = await db
     .select({
       userId: communityChannelMember.userId,
@@ -2325,11 +2209,19 @@ export async function listChannelPermissionOverrides(
       avatarVersion: user.avatarVersion,
       isBot: user.isBot,
       ownerUserId: user.ownerUserId,
+      ownerHideMyBots: ownerMember.hideMyBots,
       role: communityServerMember.role,
     })
     .from(communityChannelMember)
     .crossJoin(communityServerMember)
     .crossJoin(user)
+    .leftJoin(
+      ownerMember,
+      and(
+        eq(ownerMember.serverId, communityServerMember.serverId),
+        eq(ownerMember.userId, user.ownerUserId),
+      ),
+    )
     .where(
       and(
         eq(communityChannelMember.channelId, channelId),
@@ -2381,15 +2273,24 @@ export async function listServerChannelPermissionStates(
     return { postingPolicy, botDefaultPermission, overrides, readOnlyUserIds, noAccessUserIds };
   }
 
+  const permOwnerMember = alias(communityServerMember, "perm_state_bot_owner");
   const [serverMembers, privateAudience] = await Promise.all([
     db
       .select({
         userId: communityServerMember.userId,
         role: communityServerMember.role,
         isBot: user.isBot,
+        ownerHideMyBots: permOwnerMember.hideMyBots,
       })
       .from(communityServerMember)
       .crossJoin(user)
+      .leftJoin(
+        permOwnerMember,
+        and(
+          eq(permOwnerMember.serverId, communityServerMember.serverId),
+          eq(permOwnerMember.userId, user.ownerUserId),
+        ),
+      )
       .where(
         and(
           eq(communityServerMember.serverId, anchor.serverId),
@@ -2404,9 +2305,10 @@ export async function listServerChannelPermissionStates(
 
   for (const member of serverMembers) {
     if (privateAudience && !privateAudience.has(member.userId)) continue;
+    const isHiddenBot = Boolean(member.isBot) && member.ownerHideMyBots !== false;
     const permission = resolveChannelPermission(
       { postingPolicy, botDefaultPermission },
-      { userId: member.userId, role: member.role, isBot: Boolean(member.isBot) },
+      { userId: member.userId, role: member.role, isBot: isHiddenBot ? false : Boolean(member.isBot) },
       overrideByUser.get(member.userId),
     );
     if (permission === "read") readOnlyUserIds.push(member.userId);
@@ -2612,6 +2514,7 @@ export async function transitionChannelBotDefaultPermission(
       .select({
         botUserId: communityServerMember.userId,
         ownerRole: ownerMember.role,
+        ownerHideMyBots: ownerMember.hideMyBots,
       })
       .from(communityServerMember)
       .crossJoin(user)
@@ -2653,6 +2556,7 @@ export async function transitionChannelBotDefaultPermission(
   const preservedAdminBotIds: string[] = [];
   const droppedBotIds: string[] = [];
   for (const bot of serverBots) {
+    if (bot.ownerHideMyBots !== false) continue;
     if (privateAudience && !privateAudience.has(bot.botUserId)) continue;
     const existing = overrideByUser.get(bot.botUserId);
     if (existing) continue;

@@ -208,6 +208,9 @@ export function writeCommunityProfilePatches(
     ) ? patch.avatar : undefined
     const fields = {
       ...known, id: patch.id,
+      ...(identityAbout?.kind === "human"
+        ? { ownerUserId: null, ownerHandle: null, ownedByViewer: false, botRuntime: null, aboutMe: "" }
+        : {}),
       ...Object.fromEntries(Object.entries({ ...identityAbout, ...incomingAvatar, ...status, ...card }).filter(([, value]) => value !== undefined)),
       ...(registry.runtime.ws.get().presenceByUserId.has(patch.id) ? { presence: registry.runtime.ws.get().presenceByUserId.get(patch.id) } : {}),
     }
@@ -241,6 +244,39 @@ export function writeCommunityProfilePatches(
   revisionStore.setState(() => revisions)
   const rows = [...profiles.values()]
   return writeCommunityCollectionChanges(registry, "profiles", rows)
+}
+
+export function patchProfilePreservingGlobalBot(
+  registry: CommunityDbRegistry | null | undefined,
+  id: string,
+  incoming: {
+    name?: string
+    discriminator?: string
+    avatar?: string | null
+    image?: string | null
+    avatarVersion?: number
+    bannerColor?: string | null
+    kind?: "human" | "bot"
+  },
+  buildFullPatch: () => CommunityProfilePatch,
+  preserve = true,
+): CommunityProfilePatch {
+  const existing = registry?.collections.profiles.get(id)
+  if (preserve && incoming.kind !== "bot" && existing?.kind === "bot") {
+    const avatar = incoming.avatar !== undefined ? incoming.avatar : incoming.image
+    return {
+      id,
+      identityAbout: {
+        ...(incoming.name !== undefined ? { name: incoming.name } : {}),
+        ...(incoming.discriminator !== undefined ? { discriminator: incoming.discriminator } : {}),
+        ...(incoming.bannerColor !== undefined ? { bannerColor: incoming.bannerColor } : {}),
+      },
+      ...(avatar !== undefined && incoming.avatarVersion !== undefined
+        ? { avatar: { avatar, avatarVersion: incoming.avatarVersion } }
+        : {}),
+    }
+  }
+  return buildFullPatch()
 }
 
 export function presenceReadPatches(

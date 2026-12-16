@@ -13,7 +13,6 @@ import { resolveMessagePageRefs } from "./channel-ref-target"
 import {
   readCommunityForumRows,
   readCommunityThreadsResource,
-  resourceProfile,
 } from "./forum-threads-read"
 import {
   readCommunityMessageProfiles,
@@ -32,8 +31,7 @@ import { readArchivedForumPost, type ApiDoorTarget } from "./resolve-ref"
 export {
   readCommunityForumRows,
   readCommunityThreadsResource,
-  resourceProfile,
-}
+} from "./forum-threads-read"
 
 interface SeedableProfileReader {
   read: ApiResourceProfileReader
@@ -41,13 +39,16 @@ interface SeedableProfileReader {
   knownIds: () => Set<string>
 }
 
-function createCommunityResourceProfileReader(db: Database): SeedableProfileReader {
+function createCommunityResourceProfileReader(
+  db: Database,
+  mask?: { viewerId: string; serverId?: string | null },
+): SeedableProfileReader {
   const pending = new Map<string, Promise<CommunityResourceProfile | undefined>>()
   const read: ApiResourceProfileReader = async (userIds) => {
     const ids = [...new Set(userIds)]
     const missing = ids.filter((id) => !pending.has(id))
     if (missing.length) {
-      const batch = readCommunityResourceProfiles(db, missing).then(
+      const batch = readCommunityResourceProfiles(db, missing, mask).then(
         (profiles) => new Map(profiles.map((profile) => [profile.id, profile])),
       )
       for (const id of missing) {
@@ -386,7 +387,10 @@ export async function readCommunityConversationEntry(
   if (channel.archived && !archivedPost) {
     return { ok: false, status: 403, error: "channel is archived" }
   }
-  const profileReader = createCommunityResourceProfileReader(db)
+  const profileReader = createCommunityResourceProfileReader(db, {
+    viewerId,
+    serverId: channel.serverId ?? null,
+  })
   const readProfiles = profileReader.read
   const hasExplicitAnchor = Boolean(window.anchorId || window.anchorSeq !== undefined)
   const isForumFeedEntry = target.access.channel.type === "forum" && !hasExplicitAnchor

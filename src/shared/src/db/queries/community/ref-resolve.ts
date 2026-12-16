@@ -49,6 +49,7 @@ export async function resolveServerRefTargetForMember(
   if (!handle) return { kind: "server_not_found" };
 
   const selfUser = alias(user, "ref_self_user");
+  const botOwnerMember = alias(communityServerMember, "ref_bot_owner");
   const permNone = alias(communityChannelMember, "ref_perm_none");
   const permPoster = alias(communityChannelMember, "ref_perm_poster");
   const permRead = alias(communityChannelMember, "ref_perm_read");
@@ -66,6 +67,7 @@ export async function resolveServerRefTargetForMember(
         memberRole: string | null;
         userFoundId: string | null;
         userIsBot: boolean | null;
+        ownerHideMyBots: boolean | null;
         channelId: string | null;
         channelName: string | null;
         channelParentId: string | null;
@@ -89,6 +91,7 @@ export async function resolveServerRefTargetForMember(
         memberRole: communityServerMember.role,
         userFoundId: selfUser.id,
         userIsBot: selfUser.isBot,
+        ownerHideMyBots: botOwnerMember.hideMyBots,
         channelId: communityChannel.id,
         channelName: communityChannel.name,
         channelParentId: communityChannel.parentChannelId,
@@ -108,6 +111,13 @@ export async function resolveServerRefTargetForMember(
         ),
       )
       .leftJoin(selfUser, eq(selfUser.id, userId))
+      .leftJoin(
+        botOwnerMember,
+        and(
+          eq(botOwnerMember.serverId, communityServer.id),
+          eq(botOwnerMember.userId, selfUser.ownerUserId),
+        ),
+      )
       .leftJoin(
         communityChannel,
         and(
@@ -170,6 +180,7 @@ export async function resolveServerRefTargetForMember(
         memberRole: communityServerMember.role,
         userFoundId: selfUser.id,
         userIsBot: selfUser.isBot,
+        ownerHideMyBots: botOwnerMember.hideMyBots,
         channelId: communityChannel.id,
         channelName: communityChannel.name,
         channelParentId: communityChannel.parentChannelId,
@@ -187,6 +198,13 @@ export async function resolveServerRefTargetForMember(
         ),
       )
       .leftJoin(selfUser, eq(selfUser.id, userId))
+      .leftJoin(
+        botOwnerMember,
+        and(
+          eq(botOwnerMember.serverId, communityServer.id),
+          eq(botOwnerMember.userId, selfUser.ownerUserId),
+        ),
+      )
       .leftJoin(
         communityChannel,
         and(
@@ -235,6 +253,7 @@ export async function resolveServerRefTargetForMember(
   if (!row.channelId || !row.userFoundId) return { kind: "channel_not_found" };
 
   const isBot = Boolean(row.userIsBot);
+  const isHiddenBot = isBot && row.ownerHideMyBots !== false;
   const isHumanServerAdmin =
     !isBot && (row.memberRole === "owner" || row.memberRole === "admin");
   const permissionAllowed =
@@ -242,6 +261,7 @@ export async function resolveServerRefTargetForMember(
     || (row.permNoneId === null
       && (row.botDefaultPermission !== "none"
         || !isBot
+        || isHiddenBot
         || row.permPosterId !== null
         || row.permReadId !== null));
   if (!permissionAllowed) return { kind: "channel_not_found" };

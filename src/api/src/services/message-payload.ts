@@ -1,4 +1,4 @@
-import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, canonicalCommunityUserImage, communityMessageProfileIds, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, DECISION_CARD_MESSAGE_TYPE, hasPiiAttachmentMetadata, parsePiiAttachmentFiltersJson, stripPiiFilterMetadataFromAttachment, stripPiiRedactionFilterMetadataFromEmbeds, type BotCreationPayload, type BotTriggerRequestPayload, type CommunityContract, type CommunityMessageAttachment, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload, type MentionType, type ServerSetupPayload } from "@alook/shared"
+import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, canonicalCommunityUserImage, communityMessageProfileIds, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, DECISION_CARD_MESSAGE_TYPE, stripAllPiiFlagsFromAttachment, stripPiiRedactionEmbeds, type BotCreationPayload, type BotTriggerRequestPayload, type CommunityContract, type CommunityMessageAttachment, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload, type MentionType, type ServerSetupPayload } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { groupAttachments, groupReactions, projectMessageWireType } from "./member-dto"
 
@@ -72,18 +72,22 @@ export interface ApiMessageContextOptions {
   rootMessages?: readonly (Pick<ApiMessagePayloadRow, "id" | "type" | "friendshipId"> & {
     channelId?: string
   })[]
-  preservePiiMetadataForWsDelivery?: boolean
   prefetchedContext?: ApiPrefetchedMessageContext
   replyTarget?: { replyIds: readonly string[]; channelIds: readonly string[] }
   authorProfileIds?: readonly string[]
+  serverId?: string | null
 }
 
 export type ApiResourceProfileReader = (
   userIds: readonly string[],
 ) => Promise<CommunityResourceProfile[]>
 
-export function readCommunityResourceProfiles(db: Database, userIds: readonly string[]) {
-  return queries.communityUserProfile.getResourceProfiles(db, userIds)
+export function readCommunityResourceProfiles(
+  db: Database,
+  userIds: readonly string[],
+  mask?: { viewerId: string; serverId?: string | null; alwaysHideNonFriends?: boolean },
+) {
+  return queries.communityUserProfile.getResourceProfiles(db, userIds, mask)
 }
 
 function resolveReply(
@@ -164,32 +168,11 @@ async function loadReactionsByMessage(
   return groupReactions(rows, userId)
 }
 
-function canViewerSeePiiFilterMetadata(
-  row: { authorOwnerUserId?: string | null },
-  viewerId: string | undefined,
-): boolean {
-  return Boolean(viewerId && row.authorOwnerUserId && row.authorOwnerUserId === viewerId)
-}
-
-function scopeAttachmentsPiiForViewer(
-  attachments: CommunityMessageAttachment[],
-  attachmentOwnerById: ReadonlyMap<string, string | null> | undefined,
-  viewerId: string | undefined,
-): CommunityMessageAttachment[] {
-  if (!hasPiiAttachmentMetadata(attachments)) return attachments
-  return attachments.map((attachment) => {
-    if (attachment.piiFilters === undefined && attachment.piiBotId === undefined) return attachment
-    const canView = Boolean(viewerId && attachmentOwnerById?.get(attachment.id) === viewerId)
-    return canView ? attachment : stripPiiFilterMetadataFromAttachment(attachment)
-  })
-}
-
 function mapMessageResource(
   row: ApiMessagePayloadRow,
   ctx: Omit<ApiHydratedMessageContext, "viewerId">,
   channelId: string | undefined,
   clientNonce: string | null,
-  options?: { stripPiiFilterMetadata?: boolean; viewerId?: string; scopeAttachmentPii?: boolean },
 ) {
   const checkedResponders =
     row.type === DECISION_CARD_MESSAGE_TYPE && ctx.respondedUserIdsByMessageId?.has(row.id)
@@ -199,20 +182,16 @@ function mapMessageResource(
     row.type === DECISION_CARD_MESSAGE_TYPE && ctx.dismissedQuestionMessageIds !== undefined
       ? ctx.dismissedQuestionMessageIds.has(row.id)
       : undefined
-  let embeds: unknown[] | undefined = Array.isArray(row.embeds) ? row.embeds : undefined
-  if (embeds !== undefined && options?.stripPiiFilterMetadata !== false) {
-    embeds = stripPiiRedactionFilterMetadataFromEmbeds(embeds)
-  }
+  let embeds: unknown[] | undefined = Array.isArray(row.embeds)
+    ? stripPiiRedactionEmbeds(row.embeds)
+    : undefined
   if (embeds !== undefined && checkedResponders !== undefined) {
     embeds = attachDecisionCardResponders(embeds, checkedResponders)
   }
   if (embeds !== undefined && checkedDismissed !== undefined) {
     embeds = attachDecisionCardViewerDismissed(embeds, checkedDismissed)
   }
-  const rawAttachments = ctx.attachmentsByMessage[row.id] ?? []
-  const attachments = options?.scopeAttachmentPii
-    ? scopeAttachmentsPiiForViewer(rawAttachments, ctx.attachmentOwnerById, options.viewerId)
-    : rawAttachments
+  const attachments = (ctx.attachmentsByMessage[row.id] ?? []).map(stripAllPiiFlagsFromAttachment)
   return CommunityMessageResourceSchema.parse({
     ...coreFields(row, ctx.replyMap),
     channelId,
@@ -236,17 +215,11 @@ export function mapMessageForApi(
   channelId?: string,
 ) {
   if (contract !== BUSINESS_SCHEMA_VERSION) throw new Error("Message resource protocol mismatch")
-  const canViewPiiFilterMetadata = canViewerSeePiiFilterMetadata(row, ctx.viewerId)
   return mapMessageResource(
     row,
     ctx,
     channelId,
     row.authorId === ctx.viewerId ? row.clientNonce ?? null : null,
-    {
-      stripPiiFilterMetadata: !canViewPiiFilterMetadata,
-      viewerId: ctx.viewerId,
-      scopeAttachmentPii: true,
-    },
   )
 }
 
@@ -269,21 +242,17 @@ export function mapMessageForWs(
     },
     channelId,
     ctx.clientNonce ?? row.clientNonce ?? null,
-    { stripPiiFilterMetadata: false },
   )
 }
 
 export function stripMessageRowPiiFilterMetadataForViewer<
   T extends { authorOwnerUserId?: string | null; embeds?: unknown },
->(row: T, viewerId: string | undefined): Omit<T, "authorOwnerUserId"> {
-  const { authorOwnerUserId, ...rest } = row
-  if (
-    !Array.isArray(rest.embeds)
-    || canViewerSeePiiFilterMetadata({ authorOwnerUserId }, viewerId)
-  ) {
+>(row: T, _viewerId?: string): Omit<T, "authorOwnerUserId"> {
+  const { authorOwnerUserId: _owner, ...rest } = row
+  if (!Array.isArray(rest.embeds)) {
     return rest
   }
-  const stripped = stripPiiRedactionFilterMetadataFromEmbeds(rest.embeds)
+  const stripped = stripPiiRedactionEmbeds(rest.embeds)
   return stripped === rest.embeds ? rest : { ...rest, embeds: stripped }
 }
 
@@ -394,6 +363,7 @@ export async function loadApiMessageContext(
       replyMessageIds: options.replyTarget.replyIds,
       replyChannelIds: options.replyTarget.channelIds,
       authorProfileIds: options.authorProfileIds,
+      serverId: options.serverId,
     })
     attachments = batched.attachments
     rootReactionsByMessage = batched.reactionsByMessage
@@ -408,6 +378,7 @@ export async function loadApiMessageContext(
             includeAttachments: includeRootAttachments,
             includeReactions: includeRootReactions,
             authorProfileIds: options.authorProfileIds,
+            serverId: options.serverId,
           })
         : Promise.resolve({
             attachments: [] as MessageAttachmentRow[],
@@ -513,12 +484,6 @@ export async function loadApiMessageContext(
   ])
   const allAttachmentRows = [...attachments, ...relatedMedia.attachments]
   const attachmentsByMessage = groupAttachments(allAttachmentRows)
-  const attachmentOwnerById = new Map<string, string | null>()
-  for (const att of allAttachmentRows) {
-    if (parsePiiAttachmentFiltersJson(att.piiFilters)) {
-      attachmentOwnerById.set(att.id, att.uploaderOwnerUserId ?? null)
-    }
-  }
   const reactionsByMessage: Record<string, ApiReactionSummary[] | undefined> = {
     ...rootReactionsByMessage,
     ...relatedMedia.reactionsByMessage,
@@ -541,7 +506,6 @@ export async function loadApiMessageContext(
     const context: ApiHydratedMessageContext = {
       viewerId: userId,
       attachmentsByMessage,
-      attachmentOwnerById,
       reactionsByMessage,
       replyMap,
       approvalByMessageId,
@@ -555,9 +519,7 @@ export async function loadApiMessageContext(
     context.relatedMessages = channelReplies
       .filter((reply) => !reply.deletedAt && !idSet.has(reply.id))
       .map((reply) => {
-        const resource = options.preservePiiMetadataForWsDelivery
-          ? mapMessageResource(reply, context, channelId, null, { stripPiiFilterMetadata: false })
-          : mapMessageForApi(reply, context, BUSINESS_SCHEMA_VERSION, channelId)
+        const resource = mapMessageForApi(reply, context, BUSINESS_SCHEMA_VERSION, channelId)
         delete resource.replyTo
         return resource
       })
@@ -569,11 +531,13 @@ export async function loadApiMessageContext(
 export async function readCommunityMessageProfiles(
   db: Database,
   messages: readonly CommunityMessageResource[],
-  readProfiles: ApiResourceProfileReader = (ids) => readCommunityResourceProfiles(db, ids),
+  readProfiles?: ApiResourceProfileReader,
+  mask?: { viewerId: string; serverId?: string | null; alwaysHideNonFriends?: boolean },
 ) {
+  const reader = readProfiles ?? ((ids: readonly string[]) => readCommunityResourceProfiles(db, ids, mask))
   const requiredIds = communityMessageProfileIds(messages)
   const profiles = CommunityMessageResourcesSchema.shape.profiles.parse(
-    await readProfiles(requiredIds),
+    await reader(requiredIds),
   )
   const seenIds = new Set(profiles.map((profile) => profile.id))
   if (seenIds.size !== profiles.length || requiredIds.some((id) => !seenIds.has(id))) {

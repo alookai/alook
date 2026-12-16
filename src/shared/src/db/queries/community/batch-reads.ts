@@ -32,7 +32,7 @@ import {
 } from "./reaction";
 import {
   buildResourceProfilesQuery,
-  parseResourceProfileRows,
+  resolveAndParseResourceProfiles,
   type JoinedResourceProfileRow,
 } from "./user-profile";
 import { buildUserServerSummariesByIdsQuery } from "./server";
@@ -149,12 +149,13 @@ export async function batchLoadMessageContext(
     replyMessageIds?: readonly string[];
     replyChannelIds?: readonly string[];
     authorProfileIds?: readonly string[];
+    serverId?: string | null;
   },
 ): Promise<{
   attachments: BatchedAttachmentRow[];
   reactionsByMessage: Record<string, SummarizedReaction[]>;
   replyRows: BatchedMessageRow[];
-  initialProfiles: ReturnType<typeof parseResourceProfileRows>;
+  initialProfiles: Awaited<ReturnType<typeof resolveAndParseResourceProfiles>>;
 }> {
   const uniqueMessageIds = [...new Set(input.messageIds.filter((id) => id.length > 0))];
   const uniqueReplyIds = [...new Set((input.replyMessageIds ?? []).filter((id) => id.length > 0))];
@@ -187,7 +188,7 @@ export async function batchLoadMessageContext(
   }
   if (uniqueProfileIds.length > 0) {
     profileIdx = statements.length;
-    statements.push(buildResourceProfilesQuery(db, uniqueProfileIds));
+    statements.push(buildResourceProfilesQuery(db, uniqueProfileIds, input.serverId));
   }
 
   const results = await runBatchDynamic(db, statements);
@@ -203,9 +204,11 @@ export async function batchLoadMessageContext(
   const replyRows = replyIdx >= 0
     ? mapParsedMessages(results[replyIdx] as RawBatchedMessageRow[])
     : [];
-  const initialProfiles = profileIdx >= 0
-    ? parseResourceProfileRows(results[profileIdx] as JoinedResourceProfileRow[])
-    : [];
+  const rawProfiles = profileIdx >= 0 ? (results[profileIdx] as JoinedResourceProfileRow[]) : [];
+  const initialProfiles = await resolveAndParseResourceProfiles(db, rawProfiles, {
+    viewerId: input.viewerId,
+    serverId: input.serverId,
+  });
 
   return { attachments, reactionsByMessage, replyRows, initialProfiles };
 }
@@ -226,6 +229,7 @@ export async function batchEnrichChannelMessages(
     includeChildChannels: boolean;
     childChannelType: string | null;
     initialProfileIds: readonly string[];
+    serverId?: string | null;
   },
 ) {
   const uniqueMessageIds = [...new Set(input.messageIds.filter((id) => id.length > 0))];
@@ -284,7 +288,7 @@ export async function batchEnrichChannelMessages(
 
   if (uniqueProfileIds.length > 0) {
     profileIdx = statements.length;
-    statements.push(buildResourceProfilesQuery(db, uniqueProfileIds));
+    statements.push(buildResourceProfilesQuery(db, uniqueProfileIds, input.serverId));
   }
 
   const results = await runBatchDynamic(db, statements);
@@ -305,9 +309,11 @@ export async function batchEnrichChannelMessages(
     : [];
   const latestSeqRows = results[latestSeqIdx] as Array<{ maxSeq: number | null }>;
   const latestSeq = latestSeqRows[0]?.maxSeq ?? 0;
-  const initialProfiles = profileIdx >= 0
-    ? parseResourceProfileRows(results[profileIdx] as JoinedResourceProfileRow[])
-    : [];
+  const rawProfiles = profileIdx >= 0 ? (results[profileIdx] as JoinedResourceProfileRow[]) : [];
+  const initialProfiles = await resolveAndParseResourceProfiles(db, rawProfiles, {
+    viewerId: input.viewerId,
+    serverId: input.serverId,
+  });
 
   return {
     attachments,
@@ -337,6 +343,8 @@ export async function batchReadResourceBundle(
     initialProfileIds: readonly string[];
     contextMessageIds?: readonly string[];
     contextReplyToIds?: readonly string[];
+    profileServerId?: string | null;
+    alwaysHideNonFriendBots?: boolean;
   },
 ) {
   const uniqueAllowedIds = [...new Set(input.allowedChannelIds.filter((id) => id.length > 0))];
@@ -424,7 +432,7 @@ export async function batchReadResourceBundle(
   }
   if (uniqueProfileIds.length > 0) {
     profileIdx = statements.length;
-    statements.push(buildResourceProfilesQuery(db, uniqueProfileIds));
+    statements.push(buildResourceProfilesQuery(db, uniqueProfileIds, input.profileServerId));
   }
   if (uniqueContextMessageIds.length > 0) {
     attIdx = statements.length;
@@ -469,9 +477,12 @@ export async function batchReadResourceBundle(
   const dmPeerRows = dmPeerIdx >= 0
     ? (results[dmPeerIdx] as Array<{ channelId: string; userId: string }>)
     : [];
-  const initialProfiles = profileIdx >= 0
-    ? parseResourceProfileRows(results[profileIdx] as JoinedResourceProfileRow[])
-    : [];
+  const rawProfiles = profileIdx >= 0 ? (results[profileIdx] as JoinedResourceProfileRow[]) : [];
+  const initialProfiles = await resolveAndParseResourceProfiles(db, rawProfiles, {
+    viewerId: input.viewerId,
+    serverId: input.profileServerId,
+    alwaysHideNonFriends: input.alwaysHideNonFriendBots,
+  });
   const contextAttachments = attIdx >= 0 ? (results[attIdx] as BatchedAttachmentRow[]) : [];
   const contextReactionsByMessage = aggIdx >= 0 && sampleIdx >= 0
     ? foldSummarizedReactions(
