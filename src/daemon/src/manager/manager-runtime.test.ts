@@ -7033,8 +7033,26 @@ describe("JIT pre-delivery unread preparation", () => {
     expect(sentTexts[1]).toContain("1. Consistency & Inventory: Read `@alook-memory.md` first");
     expect(sentTexts[1]).toContain("target <= 32 KiB");
     expect(sentTexts[1]).not.toContain("6 KiB");
+    expect(sentTexts[1]).toContain("four sections (in order)");
+    expect(sentTexts[1]).not.toContain("three sections");
+    const maintStep1RedLines = sentTexts[1].indexOf("`## Red Lines`");
+    const maintStep1Facts = sentTexts[1].indexOf("`## Facts`");
+    const maintStep1Rules = sentTexts[1].indexOf("`## Rules`");
+    const maintStep1Experiences = sentTexts[1].indexOf("`## Experiences`");
+    expect(maintStep1RedLines).toBeGreaterThan(-1);
+    expect(maintStep1Facts).toBeGreaterThan(maintStep1RedLines);
+    expect(maintStep1Rules).toBeGreaterThan(maintStep1Facts);
+    expect(maintStep1Experiences).toBeGreaterThan(maintStep1Rules);
+    const maintStep4RedLines = sentTexts[1].indexOf("- `## Red Lines`:");
+    const maintStep4Facts = sentTexts[1].indexOf("- `## Facts`:");
+    const maintStep4Rules = sentTexts[1].indexOf("- `## Rules`:");
+    const maintStep4Experiences = sentTexts[1].indexOf("- `## Experiences`:");
+    expect(maintStep4RedLines).toBeGreaterThan(-1);
+    expect(maintStep4Facts).toBeGreaterThan(maintStep4RedLines);
+    expect(maintStep4Rules).toBeGreaterThan(maintStep4Facts);
+    expect(maintStep4Experiences).toBeGreaterThan(maintStep4Rules);
     expect(sentTexts[1]).toContain(
-      "Preserve explicit owner rules and workflow boundaries clearly — never compress them into cryptic fragments or evict them into experiences/.",
+      "never compress them into cryptic fragments, never evict them into `experiences/`, and remove or alter them only when your owner explicitly lifts or replaces them",
     );
     expect(sentTexts[1]).toContain("5. Follow up & save in-flight state:");
     expect(sentTexts[1]).toContain("update its mark note with current progress, blockers, and the exact next step");

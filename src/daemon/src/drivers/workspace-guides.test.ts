@@ -80,6 +80,19 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("one-off task status");
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("exceeds ~32 KiB");
     expect(ALOOK_MEMORY_GUIDE_CONTENT).not.toContain("6 KiB");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("four sections (in order)");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).not.toContain("three sections");
+    const redLinesIdx = ALOOK_MEMORY_GUIDE_CONTENT.indexOf("- `## Red Lines`");
+    const factsIdx = ALOOK_MEMORY_GUIDE_CONTENT.indexOf("- `## Facts`");
+    const rulesIdx = ALOOK_MEMORY_GUIDE_CONTENT.indexOf("- `## Rules`");
+    const experiencesIdx = ALOOK_MEMORY_GUIDE_CONTENT.indexOf("- `## Experiences`");
+    expect(redLinesIdx).toBeGreaterThan(-1);
+    expect(factsIdx).toBeGreaterThan(redLinesIdx);
+    expect(rulesIdx).toBeGreaterThan(factsIdx);
+    expect(experiencesIdx).toBeGreaterThan(rulesIdx);
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain(
+      "never compress them into cryptic fragments, evict them into `experiences/`, or delete them unless your owner explicitly lifts or replaces them",
+    );
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("## Reset yourself (commit)");
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("$ALOOK_CLI commit");
   });

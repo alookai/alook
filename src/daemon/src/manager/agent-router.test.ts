@@ -442,8 +442,26 @@ describe("AgentRouter — agent:reset", () => {
     expect(resets[0].rewakePrompt).toContain("Update or remove superseded notes");
     expect(resets[0].rewakePrompt).toContain("target <= 32 KiB");
     expect(resets[0].rewakePrompt).not.toContain("6 KiB");
+    expect(resets[0].rewakePrompt).toContain("four sections (in order)");
+    expect(resets[0].rewakePrompt).not.toContain("three sections");
+    const rewakeStep1RedLines = resets[0].rewakePrompt.indexOf("`## Red Lines`");
+    const rewakeStep1Facts = resets[0].rewakePrompt.indexOf("`## Facts`");
+    const rewakeStep1Rules = resets[0].rewakePrompt.indexOf("`## Rules`");
+    const rewakeStep1Experiences = resets[0].rewakePrompt.indexOf("`## Experiences`");
+    expect(rewakeStep1RedLines).toBeGreaterThan(-1);
+    expect(rewakeStep1Facts).toBeGreaterThan(rewakeStep1RedLines);
+    expect(rewakeStep1Rules).toBeGreaterThan(rewakeStep1Facts);
+    expect(rewakeStep1Experiences).toBeGreaterThan(rewakeStep1Rules);
+    const rewakeStep4RedLines = resets[0].rewakePrompt.indexOf("- `## Red Lines`:");
+    const rewakeStep4Facts = resets[0].rewakePrompt.indexOf("- `## Facts`:");
+    const rewakeStep4Rules = resets[0].rewakePrompt.indexOf("- `## Rules`:");
+    const rewakeStep4Experiences = resets[0].rewakePrompt.indexOf("- `## Experiences`:");
+    expect(rewakeStep4RedLines).toBeGreaterThan(-1);
+    expect(rewakeStep4Facts).toBeGreaterThan(rewakeStep4RedLines);
+    expect(rewakeStep4Rules).toBeGreaterThan(rewakeStep4Facts);
+    expect(rewakeStep4Experiences).toBeGreaterThan(rewakeStep4Rules);
     expect(resets[0].rewakePrompt).toContain(
-      "Preserve explicit owner rules and workflow boundaries clearly — never compress them into cryptic fragments or evict them into experiences/.",
+      "never compress them into cryptic fragments, never evict them into `experiences/`, and remove or alter them only when your owner explicitly lifts or replaces them",
     );
     // Ordering: onBeforeAgent completes before resetSession fires.
     expect(order[0]).toBe("before:a1");

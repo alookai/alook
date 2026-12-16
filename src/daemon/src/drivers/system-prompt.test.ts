@@ -121,11 +121,21 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain("### Active maintenance");
     expect(mainRendered).toContain("in the same turn — never wait for a reset or reminder");
     expect(mainRendered).toContain("**Must update immediately**");
+    expect(mainRendered).toContain("`## Red Lines` at the top of `memory.md`");
     expect(mainRendered).toContain("**before** ending the turn or clearing the mark");
     expect(mainRendered).toContain("**Keep memory clean**");
     expect(mainRendered).toContain("target <= 32 KiB");
     expect(mainRendered).toContain("nears 32 KiB");
     expect(mainRendered).not.toContain("6 KiB");
+    expect(mainRendered).not.toContain("three sections");
+    const redLinesIdx = mainRendered.indexOf("`## Red Lines`");
+    const factsIdx = mainRendered.indexOf("`## Facts`");
+    const rulesIdx = mainRendered.indexOf("`## Rules`");
+    const experiencesIdx = mainRendered.indexOf("`## Experiences`");
+    expect(redLinesIdx).toBeGreaterThan(-1);
+    expect(factsIdx).toBeGreaterThan(redLinesIdx);
+    expect(rulesIdx).toBeGreaterThan(factsIdx);
+    expect(experiencesIdx).toBeGreaterThan(rulesIdx);
     expect(mainRendered).toContain("**Skip** one-off task status/progress");
     expect(mainRendered).toContain("@alook-memory.md");
     expect(mainRendered).not.toContain("`commit`");
@@ -145,6 +155,14 @@ describe("buildCliSystemPrompt", () => {
     expect(cloneRendered).toContain(".context_timeline/");
     expect(cloneRendered).toContain("clone list");
     expect(cloneRendered).toContain("/.work/<id>");
+    const cloneRedLinesIdx = cloneRendered.indexOf("`## Red Lines`");
+    const cloneFactsIdx = cloneRendered.indexOf("`## Facts`");
+    const cloneRulesIdx = cloneRendered.indexOf("`## Rules`");
+    const cloneExperiencesIdx = cloneRendered.indexOf("`## Experiences`");
+    expect(cloneRedLinesIdx).toBeGreaterThan(-1);
+    expect(cloneFactsIdx).toBeGreaterThan(cloneRedLinesIdx);
+    expect(cloneRulesIdx).toBeGreaterThan(cloneFactsIdx);
+    expect(cloneExperiencesIdx).toBeGreaterThan(cloneRulesIdx);
   });
 
   it("documents /.work/<id> Workbench threads, notification opt-in, and private-ref leak prevention in AGENTS.md", () => {
