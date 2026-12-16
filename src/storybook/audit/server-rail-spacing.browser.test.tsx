@@ -354,6 +354,124 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
     expect(Math.round(endRect.top - child1.bottom)).toBe(0)
   })
 
+  it("virtualizes a 250-server rail under 650 DOM nodes and 35 SVGs while preserving exact 8px spacing across scroll", async () => {
+    const servers250 = Array.from({ length: 250 }, (_, index) => ({
+      id: `srv-${index}`,
+      name: `Server ${index + 1}`,
+      initial: String.fromCharCode(65 + (index % 26)),
+      icon: null,
+      active: index === 0,
+      unread: index % 7 === 0,
+      mentions: index % 15 === 0 ? 3 : 0,
+    }))
+    const host = mountRailSurface({
+      shellClassName: technostalgia.theme,
+      dark: true,
+      height: 760,
+      children: (
+        <ServerRail
+          servers={servers250}
+          folders={[]}
+          activeServerId="srv-0"
+          view="server"
+          bottomInset={0}
+          onHome={vi.fn()}
+          onServer={vi.fn()}
+          onServerNavigate={vi.fn()}
+        />
+      ),
+    })
+
+    await settleFrames()
+    const nav = host.querySelector<HTMLElement>('[data-alook="server-rail"]')!
+    const viewport = nav.querySelector<HTMLElement>(`[data-testid="${tid.serverRailScroll}"]`)!
+    const totalDomNodes = nav.querySelectorAll("*").length
+    const totalSvgs = nav.querySelectorAll("svg").length
+
+    expect(totalDomNodes).toBeLessThan(650)
+    expect(totalSvgs).toBeLessThan(35)
+    expect(viewport.scrollHeight).toBeGreaterThanOrEqual(250 * 48 - 8)
+
+    const topBoxes = Array.from(
+      nav.querySelectorAll<HTMLElement>('[data-slot="community-server-rail-items"] [data-rail-active-tab-box]'),
+    )
+    expect(topBoxes.length).toBeGreaterThanOrEqual(10)
+    expect(topBoxes.length).toBeLessThanOrEqual(30)
+    expect(Math.round(topBoxes[1]!.getBoundingClientRect().top - topBoxes[0]!.getBoundingClientRect().bottom)).toBe(8)
+
+    // Scroll to mid-list (~server 120) and verify bounded DOM & exact 8px spacing
+    viewport.scrollTop = 120 * 48
+    viewport.dispatchEvent(new Event("scroll"))
+    await settleFrames()
+
+    expect(nav.querySelectorAll("*").length).toBeLessThan(700)
+    expect(nav.querySelectorAll("svg").length).toBeLessThan(35)
+    const midBoxes = Array.from(
+      nav.querySelectorAll<HTMLElement>('[data-slot="community-server-rail-items"] [data-rail-active-tab-box]'),
+    )
+      .map((el) => el.getBoundingClientRect())
+      .filter((rect) => rect.top >= viewport.getBoundingClientRect().top && rect.bottom <= viewport.getBoundingClientRect().bottom)
+      .sort((a, b) => a.top - b.top)
+    expect(midBoxes.length).toBeGreaterThanOrEqual(6)
+    expect(Math.round(midBoxes[1]!.top - midBoxes[0]!.bottom)).toBe(8)
+  })
+
+  it("virtualizes an expanded 60-server mega-folder with exact backdrop alignment and bounded DOM", async () => {
+    const megaServers = Array.from({ length: 65 }, (_, index) => ({
+      id: `mega-${index}`,
+      name: `Mega ${index + 1}`,
+      initial: String.fromCharCode(65 + (index % 26)),
+      icon: null,
+      active: index === 0,
+      unread: false,
+      mentions: 0,
+    }))
+    const folderId = "folder-mega"
+    const megaTopOrder = [
+      { kind: "server" as const, id: "mega-0" },
+      { kind: "folder" as const, id: folderId },
+      { kind: "server" as const, id: "mega-1" },
+      ...megaServers.slice(62).map((server) => ({ kind: "server" as const, id: server.id })),
+    ]
+    const host = mountRailSurface({
+      shellClassName: technostalgia.theme,
+      dark: false,
+      height: 600,
+      children: (
+        <ServerRail
+          servers={megaServers}
+          folders={[{ id: folderId, name: "Mega Projects", servers: megaServers.slice(2, 62) }]}
+          topOrder={megaTopOrder}
+          activeServerId="mega-0"
+          view="server"
+          bottomInset={0}
+          onHome={vi.fn()}
+          onServer={vi.fn()}
+          onServerNavigate={vi.fn()}
+        />
+      ),
+    })
+
+    await settleFrames()
+    const nav = host.querySelector<HTMLElement>('[data-alook="server-rail"]')!
+    // Collapsed mega-folder mounts 0 children
+    expect(nav.querySelectorAll('[data-rail-folder-drawer] [data-rail-active-tab-box]')).toHaveLength(0)
+
+    const folderToggle = nav.querySelector<HTMLButtonElement>(`[data-testid="${tid.serverRailFolder(folderId)}"]`)!
+    folderToggle.click()
+    await settleFrames()
+
+    const drawer = nav.querySelector<HTMLElement>("[data-rail-folder-drawer]")!
+    const childBoxes = Array.from(drawer.querySelectorAll<HTMLElement>("[data-rail-active-tab-box]"))
+      .map((el) => el.getBoundingClientRect())
+      .sort((a, b) => a.top - b.top)
+    expect(childBoxes.length).toBeGreaterThanOrEqual(8)
+    expect(childBoxes.length).toBeLessThanOrEqual(30)
+    expect(Math.round(childBoxes[0]!.top - drawer.getBoundingClientRect().top)).toBe(8)
+    expect(Math.round(childBoxes[1]!.top - childBoxes[0]!.bottom)).toBe(8)
+    expect(nav.querySelectorAll("*").length).toBeLessThan(700)
+  })
+
   for (const themeCase of [
     { label: "Default", bodyClassName: "" },
     { label: "Technostalgia", bodyClassName: technostalgia.theme },

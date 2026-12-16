@@ -241,7 +241,21 @@ export function RailDndBinding({ dnd, entity, element, handle }: {
   return null
 }
 
-export function RailEndDropTarget({ dnd, target, testId, active = false }: { dnd: RailDndController; target: RailContainer; testId: string; active?: boolean }) {
+export function RailEndDropTarget({
+  dnd,
+  target,
+  testId,
+  active = false,
+  positioned = false,
+  top,
+}: {
+  dnd: RailDndController
+  target: RailContainer
+  testId: string
+  active?: boolean
+  positioned?: boolean
+  top?: number
+}) {
   const item = useDragLayer((monitor) => monitor.isDragging() && monitor.getItemType() === RAIL_ITEM ? monitor.getItem<RailDrag>() : null)
   const { kind, id } = target
   const instruction = useCallback((drag: RailDrag): RailInstruction => ({ operation: "append", source: drag.entity, target: kind === "root" ? { kind, id: "root" } : { kind, id } }), [kind, id])
@@ -254,7 +268,8 @@ export function RailEndDropTarget({ dnd, target, testId, active = false }: { dnd
   }), [dnd, instruction])
   useLayoutEffect(() => { if (over && item) dnd.updatePreview(instruction(item)) }, [dnd, over, item, instruction])
   return <div ref={(node) => { drop(node) }} data-testid={testId} aria-hidden="true"
-    className={`relative z-20 -mt-2 w-full shrink-0 ${valid && (over || active) ? "h-10" : "h-0"}`}>
+    style={positioned && top !== undefined ? { top: `${top}px` } : undefined}
+    className={`${positioned ? "absolute left-0" : "relative -mt-2"} z-20 w-full shrink-0 ${valid && (over || active) ? "h-10" : "h-0"}`}>
     {valid && <span className={`absolute left-1/2 h-2 w-12 -translate-x-1/2 ${kind === "root" ? "-top-1" : "-top-2"}`} />}
     {valid && (over || active) && <span data-slot="community-server-rail-end-region" className="pointer-events-none absolute inset-x-1 inset-y-0 rounded-[12px] border-2 border-dashed border-primary bg-primary/5" />}
   </div>

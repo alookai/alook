@@ -14,6 +14,7 @@ import { ServerIcon } from "@/components/community/server-icon"
 import { AppSurface } from "@/components/ui/app-surface"
 import technostalgia from "@/components/brand/technostalgia-community"
 import shipmas from "@/components/brand/shipmas.module.css"
+import { tid } from "@/lib/community/testids"
 import { COMMUNITY_SIDEBAR_DEFAULT_WIDTH, COMMUNITY_SIDEBAR_MAX_WIDTH, COMMUNITY_SIDEBAR_MIN_WIDTH } from "@/components/community/shell/shell-frame-geometry"
 
 function NavigationExample({ admin = true, grouped = false }: { admin?: boolean; grouped?: boolean }) { const [server, setServer] = useState(DEMO_SERVERS[0]!.id); const [channel, setChannel] = useState("demo-general"); return <div className="flex h-160 overflow-hidden"><div className="w-14 shrink-0"><ServerRail servers={DEMO_SERVERS} folders={grouped ? [{ id: "storybook-folder", name: "Projects", servers: DEMO_SERVERS.slice(0, 2) }] : []} activeServerId={server} view="server" bottomInset={0} onHome={fn()} onServer={fn()} onServerNavigate={setServer} /></div><div className="w-72 max-w-full"><ChannelSidebarTreeOwner key={server} scopeKey={`storybook:${server}`} categories={DEMO_CHANNELS[server] ?? []} serverName={DEMO_SERVERS.find((item) => item.id === server)?.name ?? "Studio"} activeChannel={channel} setActiveChannel={setChannel} isAdmin={admin} currentUserId="demo-gus" serverId={server} onOpenSettings={fn()} onCreateChannel={fn()} onCreateCategory={fn()} onDeleteChannel={fn()} onDeleteCategory={fn()} onUpdateCategory={fn()} onRenameChannel={fn()} onReorderCategories={fn()} onReorderChannels={fn()} /></div></div> }
@@ -239,6 +240,89 @@ export const RailSeamShipmas: Story = {
   render: () => <RailSeamAndUnreadExample pack="shipmas" dark />,
   play: async ({ canvasElement }) => {
     await assertRailVerticalSymmetry(canvasElement)
+  },
+}
+
+const LARGE_RAIL_SERVERS = Array.from({ length: 250 }, (_, index) => ({
+  id: `virtual-srv-${index + 1}`,
+  name: `Community ${index + 1}`,
+  initial: String.fromCharCode(65 + (index % 26)),
+  icon: null,
+  active: index === 0,
+  unread: index % 5 === 1,
+  mentions: index % 11 === 0 && index > 0 ? (index % 9) + 1 : 0,
+}))
+
+const LARGE_RAIL_FOLDERS = [
+  {
+    id: "virtual-folder-collapsed",
+    name: "Core Teams",
+    servers: LARGE_RAIL_SERVERS.slice(2, 6),
+  },
+  {
+    id: "virtual-folder-mega",
+    name: "Large Archive",
+    servers: LARGE_RAIL_SERVERS.slice(8, 32),
+  },
+]
+
+const LARGE_RAIL_TOP_ORDER = [
+  { kind: "server" as const, id: LARGE_RAIL_SERVERS[0]!.id },
+  { kind: "server" as const, id: LARGE_RAIL_SERVERS[1]!.id },
+  { kind: "folder" as const, id: "virtual-folder-collapsed" },
+  { kind: "server" as const, id: LARGE_RAIL_SERVERS[6]!.id },
+  { kind: "folder" as const, id: "virtual-folder-mega" },
+  ...LARGE_RAIL_SERVERS.slice(32).map((server) => ({ kind: "server" as const, id: server.id })),
+]
+
+function VirtualizedLargeRailExample() {
+  const [activeServerId, setActiveServerId] = useState(LARGE_RAIL_SERVERS[0]!.id)
+  return (
+    <div
+      data-alook="app-shell"
+      data-slot="community-shell-root"
+      className={`${technostalgia.theme} flex h-140 w-80 overflow-hidden bg-(--app-frame)`}
+    >
+      <div data-community-rail="" className="flex min-h-0">
+        <ServerRail
+          servers={LARGE_RAIL_SERVERS.map((server) => ({
+            ...server,
+            active: server.id === activeServerId,
+          }))}
+          folders={LARGE_RAIL_FOLDERS}
+          topOrder={LARGE_RAIL_TOP_ORDER}
+          activeServerId={activeServerId}
+          view="server"
+          bottomInset={0}
+          onHome={fn()}
+          onServer={fn()}
+          onServerNavigate={setActiveServerId}
+        />
+      </div>
+      <AppSurface className="min-w-0 flex-1 bg-sidebar p-4">
+        <div className="text-xs text-muted-foreground">
+          250-server virtualized rail ({activeServerId})
+        </div>
+      </AppSurface>
+    </div>
+  )
+}
+
+export const VirtualizedLargeRail: Story = {
+  render: () => <VirtualizedLargeRailExample />,
+  play: async ({ canvasElement }) => {
+    const megaToggle = canvasElement.querySelector<HTMLButtonElement>(
+      `[data-testid="${tid.serverRailFolder("virtual-folder-mega")}"]`,
+    )
+    if (megaToggle && megaToggle.getAttribute("aria-expanded") === "false") {
+      megaToggle.click()
+    }
+    await waitFor(async () => {
+      const nav = canvasElement.querySelector<HTMLElement>('[data-alook="server-rail"]')
+      await expect(nav).not.toBeNull()
+      await expect(nav!.querySelector('[data-slot="community-rail-mega-folder-items"]')).not.toBeNull()
+      await expect(nav!.querySelectorAll("*").length).toBeLessThan(700)
+    })
   },
 }
 

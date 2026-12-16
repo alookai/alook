@@ -670,9 +670,11 @@ test("server rail keeps scroll separate from React DnD native and touch drag", a
     commands: [{ kind: "reorder-top-level" }],
   })
   await expect(page.getByTestId(tid.serverIcon(tail))).toBeVisible()
+  await rail.evaluate((element) => { element.scrollTop = 0 })
   await expect(page.getByTestId(tid.serverIcon(first))).toBeVisible()
   await expect(page.getByTestId(tid.serverIcon(second))).toBeVisible()
   const beforeLongPress = railRequests.length
+  await rail.evaluate((element) => { element.scrollTop = element.scrollHeight })
   await firstFolder.scrollIntoViewIfNeeded()
   await firstFolder.evaluate((element) => {
     Reflect.set(window, "__railStationaryClicks", 0)
