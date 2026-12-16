@@ -4,7 +4,25 @@ import { describe, expect, it } from "vitest"
 import { GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TAG_ID, LANDING_CTA_NAMES, ONBOARDING_ANALYTICS_STAGES, ONBOARDING_HARNESS_IDS, ONBOARDING_SETUP_MODES, PRODUCT_ANALYTICS_EVENTS } from "./product-analytics-contract"
 import { authFailureParams } from "./auth-failure"
 
-function documentSender(origin = "https://alook.ai", hash = "", cookie = "", embedded = true) {
+function createMemoryStorage(initial: Record<string, string> = {}): Storage {
+  const store = new Map(Object.entries(initial))
+  return {
+    get length() { return store.size },
+    clear: () => store.clear(),
+    getItem: key => store.get(key) ?? null,
+    key: index => Array.from(store.keys())[index] ?? null,
+    removeItem: key => { store.delete(key) },
+    setItem: (key, value) => { store.set(key, value) },
+  }
+}
+
+function documentSender(
+  origin = "https://alook.ai",
+  hash = "",
+  cookie = "",
+  embedded = true,
+  sessionStorage?: Storage,
+) {
   const html = rawContractInput0
   const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1]
   if (!script) throw new Error("missing event document script")
@@ -12,14 +30,16 @@ function documentSender(origin = "https://alook.ai", hash = "", cookie = "", emb
     gtag: undefined as ((...args: unknown[]) => void) | undefined,
     dataLayer: [] as ArrayLike<unknown>[],
     frameElement: embedded ? {} : null,
+    sessionStorage,
     sendProductEvent: (_input: { event: string; params: Record<string, unknown> }) => {},
     sendSignupConversion: undefined as ((destination: string) => void) | undefined,
   }
   const scripts: { src?: string; async?: boolean }[] = []
   const document = { cookie, createElement: () => ({}), head: { appendChild: (script: { src?: string; async?: boolean }) => scripts.push(script) } }
-  runInNewContext(script, { window, document, location: { origin, hash } })
+  runInNewContext(script, { window, document, location: { origin, hash }, URL })
+  const bootCommands = window.dataLayer.map(command => Array.from(command))
   window.dataLayer.length = 0
-  return { ...window, scripts }
+  return { ...window, scripts, bootCommands }
 }
 
 describe("actual isolated product-event document", () => {
@@ -250,4 +270,137 @@ it.each([
   const document = documentSender()
   document.sendProductEvent({ event: "pricing_cta_click", params: { plan_id: "studio", cta_id: "billing_studio", cta_action: "choose_plan", auth_state: "signed_in", current_plan: "free", entry_point: "billing_sheet", ...invalid } })
   expect(document.dataLayer).toEqual([])
+})
+
+describe("missed landing page_view attribution replay", () => {
+  it("replays a single sanitized landing page_view before product events when _ga_STBCL8F4ZY is absent and clears storage", () => {
+    const storage = createMemoryStorage({
+      "alook:landing-attribution": JSON.stringify({
+        pageLocation: "https://alook.ai/discord-alternative?gclid=Gcl_1&utm_source=google&utm_medium=cpc&token=secret#frag",
+        pageReferrer: "https://www.google.com/search?q=private",
+        expiresAt: Date.now() + 60_000,
+      }),
+    })
+    const receiver = documentSender("https://alook.ai", "", "", true, storage)
+    expect(storage.getItem("alook:landing-attribution")).toBeNull()
+    expect(receiver.bootCommands[2]).toEqual([
+      "config",
+      "G-STBCL8F4ZY",
+      {
+        send_page_view: false,
+        allow_google_signals: false,
+        allow_ad_personalization_signals: false,
+        page_location: "https://alook.ai/discord-alternative?gclid=Gcl_1&utm_source=google&utm_medium=cpc",
+        page_referrer: "https://www.google.com/search",
+        page_title: "Alook",
+      },
+    ])
+    expect(receiver.bootCommands[3]).toEqual([
+      "event",
+      "page_view",
+      {
+        page_location: "https://alook.ai/discord-alternative?gclid=Gcl_1&utm_source=google&utm_medium=cpc",
+        page_referrer: "https://www.google.com/search",
+        page_title: "Alook",
+        send_to: "G-STBCL8F4ZY",
+      },
+    ])
+    expect(JSON.stringify(receiver.bootCommands)).not.toMatch(/secret|frag|private/)
+
+    receiver.sendProductEvent({ event: "landing_cta_clicked", params: { cta_name: "get_started", source_path: "/discord-alternative" } })
+    receiver.sendProductEvent({ event: "login_page_view", params: {} })
+    receiver.sendProductEvent({ event: "sign_up", params: { method: "google" } })
+    expect(receiver.dataLayer.map(command => Array.from(command)[1])).toEqual(["landing_cta_clicked", "login_page_view", "sign_up"])
+
+    const second = documentSender("https://alook.ai", "", "", true, storage)
+    expect(second.bootCommands.filter(command => command[0] === "event")).toEqual([])
+  })
+
+  it("skips landing page_view replay and clears storage when _ga_STBCL8F4ZY session cookie is already present", () => {
+    const storage = createMemoryStorage({
+      "alook:landing-attribution": JSON.stringify({
+        pageLocation: "https://alook.ai/?utm_source=google",
+        pageReferrer: "https://www.google.com/",
+        expiresAt: Date.now() + 60_000,
+      }),
+    })
+    const receiver = documentSender("https://alook.ai", "", "_ga=GA1.1.1.2; _ga_STBCL8F4ZY=GS2.1.s1734000000$o1$g0", true, storage)
+    expect(storage.getItem("alook:landing-attribution")).toBeNull()
+    expect(receiver.bootCommands[2]).toEqual([
+      "config",
+      "G-STBCL8F4ZY",
+      {
+        send_page_view: false,
+        allow_google_signals: false,
+        allow_ad_personalization_signals: false,
+        page_location: "https://alook.ai/analytics/product",
+        page_referrer: "",
+        page_title: "Alook",
+      },
+    ])
+    expect(receiver.bootCommands.filter(command => command[0] === "event")).toEqual([])
+  })
+
+  it("does not initialize GA4 or replay when alook_analytics_consent=v1.denied is set", () => {
+    const storage = createMemoryStorage({
+      "alook:landing-attribution": JSON.stringify({
+        pageLocation: "https://alook.ai/?utm_source=google",
+        pageReferrer: "https://www.google.com/",
+        expiresAt: Date.now() + 60_000,
+      }),
+    })
+    const receiver = documentSender("https://alook.ai", "", "alook_analytics_consent=v1.denied", true, storage)
+    expect(storage.getItem("alook:landing-attribution")).toBeNull()
+    expect(receiver.bootCommands).toEqual([])
+    expect(receiver.scripts).toEqual([])
+  })
+
+  it.each([
+    ["expired", JSON.stringify({ pageLocation: "https://alook.ai/", pageReferrer: "", expiresAt: Date.now() - 1 })],
+    ["private path", JSON.stringify({ pageLocation: "https://alook.ai/c/private", pageReferrer: "", expiresAt: Date.now() + 60_000 })],
+    ["sign-in path", JSON.stringify({ pageLocation: "https://alook.ai/sign-in", pageReferrer: "", expiresAt: Date.now() + 60_000 })],
+    ["templates path", JSON.stringify({ pageLocation: "https://alook.ai/templates", pageReferrer: "", expiresAt: Date.now() + 60_000 })],
+    ["foreign origin", JSON.stringify({ pageLocation: "https://evil.example/?utm_source=google", pageReferrer: "", expiresAt: Date.now() + 60_000 })],
+    ["malformed JSON", "{not-json"],
+  ])("drops invalid %s landing attribution without replaying page_view", (_label, payload) => {
+    const storage = createMemoryStorage({ "alook:landing-attribution": payload })
+    const receiver = documentSender("https://alook.ai", "", "", true, storage)
+    expect(storage.getItem("alook:landing-attribution")).toBeNull()
+    expect(receiver.bootCommands.filter(command => command[0] === "event")).toEqual([])
+    expect(receiver.bootCommands[2]?.[2]).toMatchObject({
+      page_location: "https://alook.ai/analytics/product",
+      page_referrer: "",
+    })
+  })
+
+  it("strips private internal referrers during replay and never replays standalone", () => {
+    const storage = createMemoryStorage({
+      "alook:landing-attribution": JSON.stringify({
+        pageLocation: "https://alook.ai/compare/alook-vs-myclaw?utm_source=github",
+        pageReferrer: "https://alook.ai/c/private?token=secret",
+        expiresAt: Date.now() + 60_000,
+      }),
+    })
+    const receiver = documentSender("https://alook.ai", "", "", true, storage)
+    expect(receiver.bootCommands[3]).toEqual([
+      "event",
+      "page_view",
+      {
+        page_location: "https://alook.ai/compare/alook-vs-myclaw?utm_source=github",
+        page_referrer: "",
+        page_title: "Alook",
+        send_to: "G-STBCL8F4ZY",
+      },
+    ])
+
+    const standaloneStorage = createMemoryStorage({
+      "alook:landing-attribution": JSON.stringify({
+        pageLocation: "https://alook.ai/?utm_source=google",
+        pageReferrer: "https://www.google.com/",
+        expiresAt: Date.now() + 60_000,
+      }),
+    })
+    const standalone = documentSender("https://alook.ai", "", "", false, standaloneStorage)
+    expect(standalone.bootCommands.filter(command => command[0] === "event")).toEqual([])
+  })
 })

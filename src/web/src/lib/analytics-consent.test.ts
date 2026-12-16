@@ -261,3 +261,87 @@ it("covers every public route published by buildRootSitemap", () => {
     .filter((pathname) => !isPublicAnalyticsPath(pathname))
   expect(uncovered).toEqual([])
 })
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>()
+  return {
+    get length() { return store.size },
+    clear: () => store.clear(),
+    getItem: key => store.get(key) ?? null,
+    key: index => Array.from(store.keys())[index] ?? null,
+    removeItem: key => { store.delete(key) },
+    setItem: (key, value) => { store.set(key, value) },
+  }
+}
+
+describe("landing attribution sessionStorage handoff", () => {
+  it("records sanitized first-touch attribution, preserves it across navigations, and refreshes after 30m TTL", () => {
+    const storage = createMemoryStorage()
+    const now = 1_700_000_000_000
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now)
+    try {
+      const browser = {
+        location: new URL("https://alook.ai/discord-alternative?gclid=Gcl_1&utm_source=google&utm_medium=cpc&token=secret#frag"),
+        dataLayer: [] as unknown[],
+        sessionStorage: storage,
+      }
+      vi.stubGlobal("window", browser)
+      vi.stubGlobal("document", { cookie: "", referrer: "https://www.google.com/search?q=private" })
+
+      bootstrapGoogleAnalytics()
+
+      const saved = JSON.parse(storage.getItem("alook:landing-attribution") ?? "null")
+      expect(saved).toEqual({
+        pageLocation: "https://alook.ai/discord-alternative?gclid=Gcl_1&utm_source=google&utm_medium=cpc",
+        pageReferrer: "https://www.google.com/search",
+        expiresAt: now + 30 * 60 * 1000,
+      })
+      expect(JSON.stringify(saved)).not.toMatch(/secret|frag|private/)
+
+      updateGooglePageFields("/pricing?utm_source=other")
+      expect(JSON.parse(storage.getItem("alook:landing-attribution") ?? "null")).toEqual(saved)
+
+      updateGooglePageFields("/sign-in")
+      expect(JSON.parse(storage.getItem("alook:landing-attribution") ?? "null")).toEqual(saved)
+
+      clock.mockReturnValue(now + 30 * 60 * 1000 + 1)
+      updateGooglePageFields("/pricing?utm_source=newsletter")
+      expect(JSON.parse(storage.getItem("alook:landing-attribution") ?? "null")).toEqual({
+        pageLocation: "https://alook.ai/pricing?utm_source=newsletter",
+        pageReferrer: "https://www.google.com/search",
+        expiresAt: now + 60 * 60 * 1000 + 1,
+      })
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it("skips and clears landing attribution when consent is denied or inside Tauri", () => {
+    const storage = createMemoryStorage()
+    const seed = () => storage.setItem("alook:landing-attribution", JSON.stringify({
+      pageLocation: "https://alook.ai/?utm_source=google",
+      pageReferrer: "https://www.google.com/",
+      expiresAt: Date.now() + 60_000,
+    }))
+
+    seed()
+    vi.stubGlobal("window", { location: new URL("https://alook.ai/?utm_source=google"), dataLayer: [] as unknown[], sessionStorage: storage })
+    vi.stubGlobal("document", { cookie: "alook_analytics_consent=v1.denied", referrer: "https://www.google.com/" })
+    bootstrapGoogleAnalytics()
+    expect(storage.getItem("alook:landing-attribution")).toBeNull()
+
+    seed()
+    vi.stubGlobal("window", { __TAURI__: {}, location: new URL("https://alook.ai/?utm_source=google"), dataLayer: [] as unknown[], sessionStorage: storage })
+    vi.stubGlobal("document", { cookie: "", referrer: "https://www.google.com/" })
+    bootstrapGoogleAnalytics()
+    expect(storage.getItem("alook:landing-attribution")).toBeNull()
+  })
+
+  it.each(["http://localhost:3000", "https://preview.alook.ai"])("does not record landing attribution on non-production origin %s", origin => {
+    const storage = createMemoryStorage()
+    vi.stubGlobal("window", { location: new URL(`${origin}/?utm_source=google`), dataLayer: [] as unknown[], sessionStorage: storage })
+    vi.stubGlobal("document", { cookie: "", referrer: "https://www.google.com/" })
+    bootstrapGoogleAnalytics()
+    expect(storage.getItem("alook:landing-attribution")).toBeNull()
+  })
+})

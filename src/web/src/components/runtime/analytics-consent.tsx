@@ -11,6 +11,7 @@ import {
   GOOGLE_ADS_SIGNUP_FRAME_ID,
   announceAnalyticsConsent,
   applyGoogleConsent,
+  clearLandingAttribution,
   isPublicAnalyticsPath,
   persistAnalyticsConsent,
   publicAnalyticsReferrer,
@@ -55,6 +56,7 @@ function useStoredAnalyticsConsent(syncGoogleConsent = false, pathname?: string 
     const refresh = (announce = false, initial = false) => {
       const next = readAnalyticsConsent()
       if (syncGoogleConsent && next === "denied") {
+        clearLandingAttribution()
         document.getElementById("alook-product-events")?.remove()
         document.getElementById(GOOGLE_ADS_SIGNUP_FRAME_ID)?.remove()
       }
@@ -219,14 +221,13 @@ export function AnalyticsConsent() {
   const { ready, decision, nativeMobile } = useStoredAnalyticsConsent(true, pathname)
   const afterWindowLoad = useAfterWindowLoad()
   const defaultStarted = useRef(false)
-  const [defaultSettled, setDefaultSettled] = useAtom(useCreateAtom(false))
 
   useEffect(() => {
     if (!ready || !afterWindowLoad || nativeMobile || decision !== null || defaultStarted.current) return
     if (!pathname || !isPublicAnalyticsPath(pathname)) return
     defaultStarted.current = true
-    void persistAnalyticsConsent("granted").then(() => announceAnalyticsConsent("granted")).catch(() => {}).finally(() => setDefaultSettled(true))
-  }, [afterWindowLoad, ready, nativeMobile, decision, pathname, setDefaultSettled])
+    void persistAnalyticsConsent("granted").then(() => announceAnalyticsConsent("granted")).catch(() => {})
+  }, [afterWindowLoad, ready, nativeMobile, decision, pathname])
 
   const googleAllowed = ready && afterWindowLoad && !!pathname && isPublicAnalyticsPath(pathname) && (!isTauri() || decision === "granted")
   const allowed = googleAllowed && (isTauri() ? decision === "granted" : decision !== "denied")
@@ -240,7 +241,7 @@ export function AnalyticsConsent() {
 
   return (
     <>
-      {googleAllowed && (isTauri() || window.location.origin === ANALYTICS_ORIGIN) && (decision !== null || defaultSettled) ? <GoogleTagManager gtmId={GTM_ID} /> : null}
+      {googleAllowed && (isTauri() || window.location.origin === ANALYTICS_ORIGIN) ? <GoogleTagManager gtmId={GTM_ID} /> : null}
       {allowed ? (
         <iframe
           key={pathname}
