@@ -20,3 +20,19 @@ export function gradeFromScore(score: number, cutoffs: readonly [number, number,
   if (score >= cutoffs[3]) return "D"
   return "F"
 }
+
+export function encodeHashConfig(value: unknown): string {
+  let binary = ""
+  for (const b of new TextEncoder().encode(JSON.stringify(value))) binary += String.fromCharCode(b)
+  return `#cfg=${btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`
+}
+
+export function decodeHashConfig(hash: string): Record<string, unknown> | null {
+  const match = hash.match(/cfg=([A-Za-z0-9_-]+)/)
+  if (!match) return null
+  try {
+    const padded = match[1].replace(/-/g, "+").replace(/_/g, "/") + "===".slice((match[1].length + 3) % 4)
+    const raw: unknown = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(padded), (c) => c.charCodeAt(0))))
+    return isRecord(raw) ? raw : null
+  } catch { return null }
+}

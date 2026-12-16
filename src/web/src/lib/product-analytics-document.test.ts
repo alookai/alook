@@ -205,6 +205,7 @@ it.each([
   ["/changelog", "https://alook.ai/changelog"],
   ["/tools", "https://alook.ai/tools"],
   ["/tools/agents-md-generator", "https://alook.ai/tools/agents-md-generator"],
+  ["/tools/ai-agent-cost-calculator", "https://alook.ai/tools/ai-agent-cost-calculator"],
   ["/tools/claude-code-session-viewer", "https://alook.ai/tools/claude-code-session-viewer"],
   ["/tools/mcp-config-converter", "https://alook.ai/tools/mcp-config-converter"],
   ["/tools/skill-md-generator", "https://alook.ai/tools/skill-md-generator"],

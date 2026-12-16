@@ -158,6 +158,25 @@ export function ToolTextInputCard(p: TextInputCardProps) {
   )
 }
 
+export function ToolEmbedDisclosure({ label, snippet, testId, copied, onCopy }: { label: string; snippet: string; testId: string; copied: boolean; onCopy: () => void }) {
+  return (
+    <details className={`${TOOL_SURFACE_CLASS} overflow-hidden rounded-xl`}>
+      <summary className={`${TOOL_SUMMARY_CLASS} px-3.5 py-2.5 text-sm font-medium`}>
+        <span className="inline-flex items-center gap-2"><Code2Icon className="size-4" aria-hidden="true" /><span>{label}</span></span>
+        <ChevronDown className="size-4 text-muted-foreground" aria-hidden="true" />
+      </summary>
+      <div className="flex flex-col gap-2.5 border-t border-border px-3.5 py-3">
+        <pre className="m-0 rounded-lg bg-muted px-3 py-2.5 font-mono text-xs leading-normal wrap-break-word whitespace-pre-wrap" data-testid={testId}><code>{snippet}</code></pre>
+        <div>
+          <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} onClick={onCopy}>
+            {copied ? <><Check className="size-3.5" aria-hidden="true" />Embed code copied</> : <><Copy className="size-3.5" aria-hidden="true" />Copy embed code</>}
+          </Button>
+        </div>
+      </div>
+    </details>
+  )
+}
+
 type OutputPanelProps = {
   tabs: ReadonlyArray<{ id: string; label: string }>; activeTab: string; onTabChange: (id: string) => void; tabsAriaLabel: string
   pathLabel: string; pathTestId: string; metaText: string; extraBadge?: ReactNode; previewTestId: string; content: string; filename: string; mimeType?: string
@@ -200,22 +219,7 @@ export function ToolOutputPanel(p: OutputPanelProps) {
         </div>
       </CardContent>
       {!isEmbed && p.bridge ? <div className={TOOL_BRIDGE_CLASS}>{p.bridge}</div> : null}
-      {!isEmbed && p.embed ? (
-        <details className={`${TOOL_SURFACE_CLASS} overflow-hidden rounded-xl`}>
-          <summary className={`${TOOL_SUMMARY_CLASS} px-3.5 py-2.5 text-sm font-medium`}>
-            <span className="inline-flex items-center gap-2"><Code2Icon className="size-4" aria-hidden="true" /><span>{p.embed.label}</span></span>
-            <ChevronDown className="size-4 text-muted-foreground" aria-hidden="true" />
-          </summary>
-          <div className="flex flex-col gap-2.5 border-t border-border px-3.5 py-3">
-            <pre className="m-0 rounded-lg bg-muted px-3 py-2.5 font-mono text-xs leading-normal wrap-break-word whitespace-pre-wrap" data-testid={p.embed.testId}><code>{p.embed.snippet}</code></pre>
-            <div>
-              <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} onClick={() => copy("embed", p.embed!.snippet)}>
-                {copiedState === "embed" ? <><Check className="size-3.5" aria-hidden="true" />Embed code copied</> : <><Copy className="size-3.5" aria-hidden="true" />Copy embed code</>}
-              </Button>
-            </div>
-          </div>
-        </details>
-      ) : null}
+      {!isEmbed && p.embed ? <ToolEmbedDisclosure label={p.embed.label} snippet={p.embed.snippet} testId={p.embed.testId} copied={copiedState === "embed"} onCopy={() => copy("embed", p.embed!.snippet)} /> : null}
     </Card>
   )
 }

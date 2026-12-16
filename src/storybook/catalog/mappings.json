@@ -4222,6 +4222,26 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/app/tools/ai-agent-cost-calculator/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--ai-agent-cost-calculator",
+        "region": "AI agent cost calculator page with live breakdown, SSR comparison guide, and FAQ"
+      }
+    ],
+    "reason": "The authored story mounts AiAgentCostCalculatorPage directly with the 5-dev startup preset loaded; presets, billing toggles, Markdown export, URL hash sharing, and ?embed=1 mode are covered by DOM tests."
+  },
+  "src/web/src/components/tools/ai-agent-cost-calculator-tool.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--ai-agent-cost-calculator",
+        "region": "Interactive Cost Breakdown and Markdown Budget workbench inside AiAgentCostCalculatorPage"
+      }
+    ],
+    "reason": "Mounted directly by AiAgentCostCalculatorPage; team presets, CLI mix toggles, sliders, auto-tier recommendation, Markdown export, and ?embed=1 mode are verified in DOM and unit tests."
+  },
   "src/web/src/app/tools/claude-code-session-viewer/page.tsx": {
     "kind": "composition",
     "examples": [

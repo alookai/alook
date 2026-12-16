@@ -1,0 +1,152 @@
+import type { ComponentProps } from "react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { encodeCostConfigToHash } from "@/lib/tools/ai-agent-cost-calculator"
+import { COST_CALCULATOR_FAQS } from "@/lib/tools/ai-agent-cost-guide"
+import AiAgentCostCalculatorPage, { metadata } from "./page"
+
+vi.mock("@/components/home/public-site-header", () => ({
+  PublicSiteHeader: ({ currentPath }: { currentPath: string }) => (
+    <header data-testid="mock-public-header" data-path={currentPath} />
+  ),
+}))
+vi.mock("@/components/home/landing-footer", () => ({
+  LandingFooter: () => <footer data-testid="mock-landing-footer" />,
+}))
+vi.mock("next/link", () => ({
+  default: ({ href, children, prefetch: _prefetch, ...props }: ComponentProps<"a"> & { prefetch?: boolean }) => (
+    <a href={typeof href === "string" ? href : String(href)} {...props}>
+      {children}
+    </a>
+  ),
+}))
+
+afterEach(() => {
+  window.history.replaceState({}, "", "/")
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe("AiAgentCostCalculatorPage", () => {
+  it("exports canonical SEO metadata within strict Title (50-60c) and Meta Description (145-160c) bounds", () => {
+    const title = typeof metadata.title === "object" && metadata.title && "absolute" in metadata.title ? String(metadata.title.absolute) : String(metadata.title)
+    const description = String(metadata.description)
+    expect(metadata.alternates?.canonical).toBe("https://alook.ai/tools/ai-agent-cost-calculator")
+    expect(title.length).toBeGreaterThanOrEqual(50)
+    expect(title.length).toBeLessThanOrEqual(60)
+    expect(description.length).toBeGreaterThanOrEqual(145)
+    expect(description.length).toBeLessThanOrEqual(160)
+  })
+
+  it("renders >= 1,200 SSR words, zero forbidden jargon, responsive tables/tabs, presets, live math, and JSON-LD", async () => {
+    const { container } = render(<AiAgentCostCalculatorPage />)
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("AI agent cost calculator")
+    expect(container.querySelector('[data-slot="tool-local-free-stamp"]')).toHaveTextContent("100% LOCAL & FREE")
+    const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" })
+    expect(breadcrumb).toHaveTextContent("All tools/AI Agent Cost Calculator")
+    expect(screen.getByRole("link", { name: "All tools" })).toHaveAttribute("href", "/tools")
+    expect(container.querySelector(".uppercase")).toBeNull()
+
+    const visibleText = (container.querySelector("main")?.textContent ?? "").replace(/\s+/g, " ").trim()
+    const wordCount = visibleText.split(" ").filter(Boolean).length
+    expect(wordCount).toBeGreaterThanOrEqual(1200)
+    expect(visibleText).not.toMatch(/\bTier\s+[0-2]\b/i)
+    expect(visibleText).not.toMatch(/\bdecision cards?\b/i)
+    expect(visibleText).not.toMatch(/\bAlook Pages\b/i)
+    expect(visibleText).not.toMatch(/\bPaul Graham\b/i)
+
+    // 390px mobile zero-clipping contracts
+    for (const tablist of screen.getAllByRole("tablist")) {
+      expect(tablist).toHaveClass("flex-wrap", "overflow-visible")
+      expect(tablist).not.toHaveClass("overflow-x-auto")
+    }
+    const comparisonRows = container.querySelectorAll("table tbody tr")
+    expect(comparisonRows.length).toBeGreaterThanOrEqual(5)
+    for (const row of comparisonRows) {
+      expect(row).toHaveClass("flex", "flex-col", "sm:table-row")
+      expect(row.querySelectorAll("td > span.sm\\:hidden")).toHaveLength(2)
+    }
+
+    // Default 5-dev startup preset numbers
+    expect(screen.getByTestId("active-cost-preset")).toHaveTextContent("5-dev startup team")
+    expect(screen.getByTestId("cloud-total-value")).toHaveTextContent("$845/mo")
+    expect(screen.getByTestId("alook-total-value")).toHaveTextContent("$620/mo")
+    expect(screen.getByTestId("cost-annual-savings")).toHaveTextContent("$2,700/yr")
+    expect(screen.getByTestId("cost-recommended-badge")).toHaveTextContent("Alook Studio")
+
+    // Switch to Annual billing view
+    fireEvent.click(screen.getByRole("tab", { name: "Annual" }))
+    expect(screen.getByTestId("cloud-total-value")).toHaveTextContent("$10,140/yr")
+    expect(screen.getByTestId("alook-total-value")).toHaveTextContent("$7,440/yr")
+
+    // Switch preset to 12-dev engineering squad -> auto-recommends Alook House ($40/mo)
+    fireEvent.click(screen.getByTestId("cost-presets-trigger"))
+    const presetItems = await screen.findAllByRole("menuitem")
+    expect(presetItems).toHaveLength(4)
+    fireEvent.click(screen.getByRole("menuitem", { name: /12-dev engineering squad/i }))
+    expect(screen.getByTestId("cost-recommended-badge")).toHaveTextContent("Alook House")
+
+    // Switch to Markdown Budget view and verify live report
+    fireEvent.click(screen.getByRole("tab", { name: "Markdown Budget" }))
+    expect(screen.getByTestId("cost-markdown-path")).toHaveTextContent("ai-agent-budget.md")
+    expect(screen.getByTestId("cost-markdown-preview").textContent).toContain("Alook House")
+
+    // Links to /pricing and /blog/human-agent-collaboration + closing Usage tracking preview CTA
+    expect(container.querySelector('a[href="/pricing"]')).not.toBeNull()
+    expect(container.querySelector('a[href="/blog/human-agent-collaboration"]')).not.toBeNull()
+    const usageCta = screen.getByTestId("usage-tracking-cta")
+    expect(usageCta).toHaveTextContent("track real agent usage automatically")
+    expect(usageCta).toHaveTextContent("42.8M")
+    expect(usageCta.querySelector('a[href="/download"]')).not.toBeNull()
+    expect(usageCta.querySelector('a[href="/pricing"]')).not.toBeNull()
+
+    for (const faq of COST_CALCULATOR_FAQS) expect(screen.getByText(faq.question)).toBeInTheDocument()
+
+    const parsed = JSON.parse(container.querySelector('script[type="application/ld+json"]')!.textContent ?? "{}") as {
+      "@graph": Array<Record<string, unknown>>
+    }
+    expect(parsed["@graph"].map((n) => n["@type"])).toEqual(["WebApplication", "BreadcrumbList", "FAQPage"])
+    expect((parsed["@graph"][1] as { itemListElement: unknown[] }).itemListElement).toHaveLength(3)
+  })
+
+  it("hydrates shared config from URL hash and hides site chrome & bridge CTA in ?embed=1 mode", () => {
+    const hash = encodeCostConfigToHash({
+      teammates: 1,
+      activeBots: 2,
+      machines: 1,
+      cliPlans: ["claude-pro"],
+      directApiPerDev: 0,
+      cloudSeatPrice: 20,
+      cloudMarkupPct: 20,
+      preferSelfHosted: false,
+    })
+    window.history.replaceState({}, "", `/tools/ai-agent-cost-calculator?embed=1${hash}`)
+    const { container } = render(<AiAgentCostCalculatorPage />)
+    expect(container.querySelector('[data-embed-mode="true"]')).not.toBeNull()
+    expect(screen.queryByTestId("mock-public-header")).toBeNull()
+    expect(screen.queryByTestId("mock-landing-footer")).toBeNull()
+    expect(screen.queryByTestId("cost-share-btn")).toBeNull()
+    expect(screen.queryByTestId("usage-tracking-cta")).toBeNull()
+    expect(container.querySelector('a[href="/pricing"]')).toBeNull()
+    expect(screen.getByTestId("cost-recommended-badge")).toHaveTextContent("Alook Free")
+    expect(screen.getByTestId("active-cost-preset")).toHaveTextContent("Solo indie dev")
+  })
+
+  it("does not show a stale default preset badge when hydrated from a custom #cfg= URL hash", () => {
+    const customHash = encodeCostConfigToHash({
+      teammates: 7,
+      activeBots: 9,
+      machines: 4,
+      cliPlans: ["claude-max"],
+      directApiPerDev: 50,
+      cloudSeatPrice: 30,
+      cloudMarkupPct: 15,
+      preferSelfHosted: false,
+    })
+    window.history.replaceState({}, "", `/tools/ai-agent-cost-calculator${customHash}`)
+    render(<AiAgentCostCalculatorPage />)
+    expect(screen.queryByTestId("active-cost-preset")).toBeNull()
+    expect(screen.getByTestId("cost-recommended-badge")).toHaveTextContent("Alook Studio")
+  })
+})

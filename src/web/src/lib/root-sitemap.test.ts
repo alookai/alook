@@ -50,6 +50,7 @@ describe("sitemap", () => {
     expect(urls).toContain("https://alook.ai/changelog");
     expect(urls).toContain("https://alook.ai/tools");
     expect(urls).toContain("https://alook.ai/tools/agents-md-generator");
+    expect(urls).toContain("https://alook.ai/tools/ai-agent-cost-calculator");
     expect(urls).toContain("https://alook.ai/tools/claude-code-session-viewer");
     expect(urls).toContain("https://alook.ai/tools/mcp-config-converter");
     expect(urls).toContain("https://alook.ai/tools/skill-md-generator");
