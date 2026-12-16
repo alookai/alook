@@ -7,6 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
+import { ScheduleEmptyCatalog } from "./schedule-empty-catalog"
 import {
   formatAgendaDayLabel,
   formatOccurrenceTime,
@@ -21,7 +22,7 @@ import {
   ScheduleSourceRefPill,
   ScheduleSourceStatusBadge,
 } from "./schedule-status"
-import type { ScheduleOccurrenceItem } from "./schedule-types"
+import type { ScheduleActor, ScheduleOccurrenceItem } from "./schedule-types"
 import styles from "./schedule.module.css"
 
 export function ScheduleLedgerEventBody({
@@ -103,7 +104,14 @@ export function ScheduleAgendaView({
   occurrences,
   selectedOccurrenceKey,
   onSelectOccurrence,
-  emptyLabel = "No scheduled tasks in this range. Ask a bot to set up a schedule.",
+  bots,
+  botsLoading = false,
+  selectedBot = null,
+  onAskBot,
+  askingBot = false,
+  onOpenBots,
+  onClearBotFilter,
+  emptyLabel,
 }: {
   rangeKey?: string
   direction?: -1 | 0 | 1
@@ -111,6 +119,13 @@ export function ScheduleAgendaView({
   occurrences: readonly ScheduleOccurrenceItem[]
   selectedOccurrenceKey: string | null
   onSelectOccurrence: (occurrence: ScheduleOccurrenceItem) => void
+  bots?: readonly ScheduleActor[]
+  botsLoading?: boolean
+  selectedBot?: ScheduleActor | null
+  onAskBot?: (botId: string, prompt?: string) => void
+  askingBot?: boolean
+  onOpenBots?: () => void
+  onClearBotFilter?: () => void
   emptyLabel?: string
 }) {
   const now = useMemo(() => new Date(), [])
@@ -131,9 +146,24 @@ export function ScheduleAgendaView({
         <div
           key={`empty:${rangeKey ?? "default"}`}
           data-testid={tid.scheduleAgenda}
-          className={cn("flex flex-1 flex-col items-center justify-center px-6 py-16", rangeMotionClass)}
+          className={cn("flex flex-1 flex-col", rangeMotionClass)}
         >
-          <EmptyState icon={CalendarDays} label={emptyLabel} />
+          {emptyLabel ? (
+            <div className="flex flex-1 flex-col items-center justify-center px-6 py-16">
+              <EmptyState icon={CalendarDays} label={emptyLabel} />
+            </div>
+          ) : (
+            <ScheduleEmptyCatalog
+              bots={bots ?? []}
+              botsLoading={botsLoading}
+              selectedBot={selectedBot}
+              onAskBot={onAskBot}
+              askingBot={askingBot}
+              onOpenBots={onOpenBots}
+              onClearBotFilter={onClearBotFilter}
+              includeEmptyTestId
+            />
+          )}
         </div>
       ) : (
         <div

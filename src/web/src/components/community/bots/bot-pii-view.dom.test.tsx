@@ -6,14 +6,19 @@ import { BotPiiView } from "./bot-pii-view"
 const state = vi.hoisted(() => ({
   botId: "b1",
   bots: null as Array<{ id: string; name: string; machineId: string }> | null,
+  machineStatus: "online" as "online" | "offline",
   viewer: "owner",
   epoch: 0,
   clearPreview: vi.fn(),
   reload: vi.fn(),
   preview: vi.fn(),
+  startPrompt: vi.fn(),
   useBotPii: vi.fn(),
   pending: false,
   previewPending: false,
+  snapshot: { revision: 0, plugins: [] } as { revision: number; plugins: unknown[] } | undefined,
+  unavailable: undefined as string | undefined,
+  machineOffline: false,
 }))
 vi.mock("@/hooks/community/use-bots", () => ({
   useBots: () => ({
@@ -23,17 +28,22 @@ vi.mock("@/hooks/community/use-bots", () => ({
     isError: false,
   }),
 }))
-vi.mock("@/hooks/community/use-machines", () => ({ useMachines: () => ({ machines: [{ id: "m1", status: "online" }], isPending: false }) }))
+vi.mock("@/hooks/community/use-machines", () => ({ useMachines: () => ({ machines: [{ id: "m1", status: state.machineStatus }], isPending: false }) }))
 vi.mock("@/stores/community/ws", () => ({ useCommunityWsStore: (select: (value: unknown) => unknown) => select({ profileViewerId: state.viewer, profileAccountEpoch: state.epoch }) }))
-vi.mock("./bot-pii-chat-action", () => ({ BotPiiChatAction: () => <button>Ask your bot to add a PII filter.</button> }))
+vi.mock("./bot-pii-chat-action", () => ({
+  BotPiiChatAction: () => <button>Ask your bot to add a PII filter.</button>,
+  useBotPiiChatStarter: () => ({ startPrompt: state.startPrompt, pending: false }),
+}))
 vi.mock("@/components/avatar", () => ({ AgentAvatar: () => <span /> }))
 vi.mock("@/hooks/community/use-bot-pii", () => ({
   useBotPii: (botId: string, machineId: string, online: boolean) => {
     state.useBotPii(botId, machineId, online)
     return {
-      snapshot: { revision: 0, plugins: [] },
+      snapshot: state.snapshot,
       pending: state.pending,
       previewPending: state.previewPending,
+      unavailable: state.unavailable,
+      machineOffline: state.machineOffline,
       preview: state.preview,
       clearPreview: state.clearPreview,
       reload: state.reload,
@@ -43,6 +53,10 @@ vi.mock("@/hooks/community/use-bot-pii", () => ({
 beforeEach(() => {
   state.pending = false
   state.previewPending = false
+  state.machineStatus = "online"
+  state.snapshot = { revision: 0, plugins: [] }
+  state.unavailable = undefined
+  state.machineOffline = false
   state.botId = "b1"
   state.bots = null
   state.viewer = "owner"
@@ -50,6 +64,7 @@ beforeEach(() => {
   state.reload.mockReset()
   state.clearPreview.mockReset()
   state.preview.mockReset()
+  state.startPrompt.mockReset()
   state.useBotPii.mockReset()
 })
 
@@ -167,4 +182,28 @@ it("selects requestedBotId directly on mount, handles round-trip overrides witho
   // Unknown requestedBotId falls back to the first owned bot.
   view.rerender(<BotPiiView requestedBotId="missing-bot" onSelectBot={onSelectBot} />)
   expect(screen.getByTestId("pii-bot-select")).toHaveTextContent("Alli")
+})
+
+it("launches starter presets via bot chat and shows Reconnect machine only when machineOffline is true", () => {
+  const view = render(<BotPiiView />)
+  fireEvent.click(screen.getByTestId("pii-preset-phone-email"))
+  expect(state.startPrompt).toHaveBeenCalledWith(expect.stringContaining("phone numbers and email addresses"))
+
+  // Non-offline unavailable state (e.g. WS drop) must not render Reconnect machine.
+  state.snapshot = undefined
+  state.unavailable = "Connection lost. Reconnect to manage filters."
+  state.machineOffline = false
+  view.rerender(<BotPiiView />)
+  expect(screen.queryByRole("button", { name: "Reconnect machine" })).toBeNull()
+
+  // Offline machine state renders actionable Reconnect machine button and hides starter presets.
+  const onReconnectMachine = vi.fn()
+  state.machineStatus = "offline"
+  state.snapshot = { revision: 0, plugins: [] }
+  state.unavailable = "This machine is offline. Reconnect to manage filters."
+  state.machineOffline = true
+  view.rerender(<BotPiiView onReconnectMachine={onReconnectMachine} />)
+  expect(screen.queryByTestId("pii-preset-phone-email")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Reconnect machine" }))
+  expect(onReconnectMachine).toHaveBeenCalledWith("m1")
 })

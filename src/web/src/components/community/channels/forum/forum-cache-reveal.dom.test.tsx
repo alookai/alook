@@ -31,7 +31,7 @@ it.each([false, true].flatMap(empty => (["success", "offline", "timeout"] as con
     const root = view.getByTestId("community-forum-post-list")
     expect(root).not.toHaveAttribute("aria-busy")
     expect(view.queryByText("Loading actual cards")).toBeNull()
-    expect(root.textContent).toContain(empty ? "No posts with this tag" : "Body")
+    expect(root.textContent).toContain(empty ? "No posts yet" : "Body")
     await act(async () => {
       if (result === "success") resolve(packet)
       else if (result === "offline") reject(new Error("offline"))
@@ -61,13 +61,13 @@ it.each(["child", "opener", "author", "participant"] as const)("does not turn mi
   try {
     resize()
     expect(view.getByLabelText("Loading forum")).toHaveAttribute("aria-busy", "true")
-    expect(view.queryByText(/No posts with this tag/)).toBeNull()
+    expect(view.queryByText(/No posts yet/)).toBeNull()
     expect(view.queryByText("Body")).toBeNull()
     await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
     resize()
     expect(view.getByRole("alert")).toBeVisible()
     expect(view.getByRole("button", { name: "Retry" })).toBeEnabled()
-    expect(view.queryByText(/No posts with this tag/)).toBeNull()
+    expect(view.queryByText(/No posts yet/)).toBeNull()
   } finally { view.unmount(); owner.client.clear() }
 })
 
@@ -91,7 +91,7 @@ it.each(["child", "opener"] as const)("keeps the Forum root while complete data 
     expect(view.getByTestId("community-forum-post-list")).toBe(root)
     expect(root).toHaveAttribute("aria-busy", "true")
     expect(root.querySelector("[data-read-position-ready]")).toHaveAttribute("data-read-position-ready", "false")
-    expect(view.queryByText(/No posts with this tag/)).toBeNull()
+    expect(view.queryByText(/No posts yet/)).toBeNull()
     await act(async () => { await seedConversationEntry(owner.client, packet); await vi.advanceTimersByTimeAsync(0) })
     resize()
     expect(view.getByTestId("community-forum-post-list")).toBe(root)
@@ -156,6 +156,6 @@ it("recovers missing Forum dependencies through the visible Retry button", async
     expect(load.mock.calls.slice(requestsBefore).some(([url]) => String(url).includes("/threads?"))).toBe(true)
     expect(view.getByTestId("community-forum-post-list").textContent).toContain("Body")
     expect(view.queryByRole("alert")).toBeNull()
-    expect(view.queryByText(/No posts with this tag/)).toBeNull()
+    expect(view.queryByText(/No posts yet/)).toBeNull()
   } finally { view.unmount(); owner.client.clear() }
 })

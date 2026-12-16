@@ -162,6 +162,9 @@ export function MachineCard({
               machineCapabilities={machine.capabilities}
               latestVersions={latestRuntimeVersions}
               onTriggerRuntimeUpdate={onTriggerRuntimeUpdate}
+              onRefresh={onRefresh}
+              refreshing={refreshing}
+              suppressEmptyNotice={Boolean(machine.lastRuntimeError)}
             />
             {machine.lastRuntimeError && (
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/20 bg-destructive/5 p-2 text-xs text-destructive">

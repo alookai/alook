@@ -101,6 +101,8 @@ export function PeoplePickerBody({
   loading,
   errorMessage,
   emptyMessage,
+  emptyDescription,
+  emptyAction,
   retrying,
   refreshFailed = false,
   onRetry,
@@ -110,6 +112,8 @@ export function PeoplePickerBody({
   loading: ReactNode
   errorMessage: string
   emptyMessage: string
+  emptyDescription?: string
+  emptyAction?: ReactNode
   retrying: boolean
   refreshFailed?: boolean
   onRetry: () => void
@@ -141,6 +145,8 @@ export function PeoplePickerBody({
       {state === "ready" ? children : <EmptyState
       icon={state === "search-empty" ? Search : Users}
       label={state === "search-empty" ? "No matches." : emptyMessage}
+      description={state === "empty" ? emptyDescription : undefined}
+      action={state === "empty" ? emptyAction : undefined}
       />}
     </>
   )

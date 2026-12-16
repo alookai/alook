@@ -53,12 +53,9 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
 
   const sheet = alice.page.getByTestId(tid.botWebhooksSheet)
   await expect(sheet).toBeVisible()
-  await expect(sheet.getByText("No messaging channels yet")).toBeVisible()
+  await expect(sheet.getByText("Connect a messaging platform")).toBeVisible()
 
   await sheet.getByTestId(tid.botTriggersTab("webhook")).click()
-  await expect(sheet.getByText("No app triggers yet")).toBeVisible()
-
-  await sheet.getByTestId(tid.botWebhooksCreateOpen).click()
   await expect(sheet.getByText("Choose a source")).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("github"))).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("stripe"))).toBeVisible()
@@ -232,7 +229,7 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
 
   await sheet.getByTestId(tid.botWebhookDelete(webhookId)).click()
   await alice.page.getByRole("button", { name: "Delete trigger" }).click()
-  await expect(sheet.getByText("No app triggers yet")).toBeVisible()
+  await expect(sheet.getByText("Choose a source")).toBeVisible()
 
   await alice.page.setViewportSize({ width: 1280, height: 800 })
   await sheet.getByRole("button", { name: "Close" }).click()
@@ -319,11 +316,9 @@ test("IM Triggers support Slack allowlist -> one-click Allow -> NDJSON wake -> A
 
   const sheet = alice.page.getByTestId(tid.botWebhooksSheet)
   await expect(sheet).toBeVisible()
-  await expect(sheet.getByText("No messaging channels yet")).toBeVisible()
+  await expect(sheet.getByText("Connect a messaging platform")).toBeVisible()
 
   // 1) Connect bidirectional Slack IM trigger.
-  await sheet.getByTestId(tid.botWebhooksCreateOpen).click()
-  await expect(sheet.getByText("Connect a messaging platform")).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("telegram"))).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("feishu"))).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("lark"))).toBeVisible()

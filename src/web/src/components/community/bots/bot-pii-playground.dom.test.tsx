@@ -89,3 +89,14 @@ it("keeps the test in input, action, output reading order", () => {
   expect(input.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(run.compareDocumentPosition(output) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
+
+it("populates synthetic sample text via Try sample text", () => {
+  const onValueChange = vi.fn()
+  render(<BotPiiPlayground value="" onValueChange={onValueChange} onRun={vi.fn()} pending={false} />)
+  fireEvent.click(screen.getByTestId("pii-playground-sample"))
+  expect(onValueChange).toHaveBeenCalledOnce()
+  const filled = onValueChange.mock.calls[0]?.[0] as string
+  expect(filled).toContain(["alex", "example.com"].join("@"))
+  expect(filled).toContain("555-019-2834")
+  expect(filled).not.toContain("[REDACTED_")
+})

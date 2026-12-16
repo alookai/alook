@@ -31,7 +31,45 @@ import {
   ChannelReadOnlyWriterNotice,
   PRIVATE_CHANNEL_LEAVE_DESCRIPTION,
 } from "./channel-read-only"
+import { UserPlus } from "@/components/icons/lucide"
+import { Button } from "@/components/ui/button"
+import { EntityIcon } from "@/components/community/entity-icon"
 import type { MessageHeaderTitleState } from "./message-header"
+
+const PRIVATE_CHANNEL_SOLO_MESSAGE =
+  "Only you are in this private channel — add members or bots to start chatting."
+
+function isSoloPrivateChannelViewer({
+  isPrivateChannel,
+  known,
+  loading,
+  failed,
+  hasMore,
+  query,
+  members,
+  currentUserId,
+}: {
+  isPrivateChannel: boolean
+  known: boolean
+  loading: boolean
+  failed: boolean
+  hasMore: boolean
+  query: string
+  members: ReadonlyArray<{ userId: string }>
+  currentUserId?: string
+}): boolean {
+  return (
+    isPrivateChannel
+    && known
+    && !loading
+    && !failed
+    && !hasMore
+    && !query.trim()
+    && Boolean(currentUserId)
+    && members.length === 1
+    && members[0]?.userId === currentUserId
+  )
+}
 
 export function TextChannelSurface({
   channelId,
@@ -142,6 +180,42 @@ export function TextChannelSurface({
   const followingBots = useConversationFollowingBots(channelId, {
     enabled: feed.navigationBlocked === false,
   })
+  const isSoloPrivateChannel = isSoloPrivateChannelViewer({
+    isPrivateChannel: Boolean(isPrivate),
+    known: Boolean(memberPanelProps.membersKnown),
+    loading: Boolean(memberPanelProps.membersLoading),
+    failed: Boolean(memberPanelProps.membersFailed),
+    hasMore: Boolean(memberPanelProps.membersHasMore),
+    query: "",
+    members: memberPanelProps.members,
+    currentUserId: viewer.id,
+  })
+  const canAddSoloPrivateMembers = Boolean(memberPanelProps.onAddMember) && memberPanelProps.memberActionsEnabled !== false
+  const soloPrivateHero = isSoloPrivateChannel ? (
+    <>
+      <div data-slot="message-list-hero-icon" className="mt-4 mb-2 grid size-12 place-items-center rounded-full bg-muted/60">
+        <EntityIcon kind="text" className="text-xl text-muted-foreground" />
+      </div>
+      <h2 className="text-2xl font-semibold leading-tight">{channelName}</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {PRIVATE_CHANNEL_SOLO_MESSAGE}
+      </p>
+      {canAddSoloPrivateMembers && memberPanelProps.onAddMember ? (
+        <div className="mt-4">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-11 gap-1.5 sm:min-h-9"
+            onClick={memberPanelProps.onAddMember}
+          >
+            <UserPlus aria-hidden="true" className="size-4" />
+            Add members
+          </Button>
+        </div>
+      ) : null}
+    </>
+  ) : undefined
 
   return (
     <MessageChannelController
@@ -192,6 +266,7 @@ export function TextChannelSurface({
           headerTray={followingBots.tray}
           messageListProps={{
             ...buildMessageListProps(feed),
+            hero: soloPrivateHero,
             onOpenContextId: controller.openContextId,
             onOpenContextSeq: controller.openContextSeq,
             channel: channelName,

@@ -8,6 +8,10 @@ import { Textarea } from "@/components/ui/textarea"
 import { RedactedText } from "@/components/community/messages/markdown/redacted-text"
 import styles from "./bot-pii-playground.module.css"
 
+const SAMPLE_PII_EMAIL = ["alex", "example.com"].join("@")
+const SAMPLE_PII_MESSAGE =
+  `Contact Alex at ${SAMPLE_PII_EMAIL} or 555-019-2834. Demo token: DEMO_API_TOKEN_PLACEHOLDER_0000.`
+
 export function BotPiiPlayground({ value, onValueChange, result, triggeredFilters, pending, error, disabled, onRun }: {
   value: string
   onValueChange: (value: string) => void
@@ -24,7 +28,20 @@ export function BotPiiPlayground({ value, onValueChange, result, triggeredFilter
     <section className="flex min-w-0 flex-col gap-3" aria-label="Playground">
       <div className={`${styles.workspace} overflow-hidden rounded-xl border border-input`} data-phase={phase}>
         <form className="flex flex-col gap-4 p-4" onSubmit={event => { event.preventDefault(); if (!pending && !disabled && !tooLong && value.trim()) onRun() }}>
-          <label htmlFor="pii-playground-input" className="text-sm font-medium">Original message</label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="pii-playground-input" className="text-sm font-medium">Original message</label>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={pending}
+              data-testid="pii-playground-sample"
+              className="min-h-11 px-2 text-xs text-muted-foreground hover:text-foreground sm:min-h-7"
+              onClick={() => onValueChange(SAMPLE_PII_MESSAGE)}
+            >
+              Try sample text
+            </Button>
+          </div>
           <Textarea aria-describedby="pii-playground-notice" id="pii-playground-input" data-testid="pii-playground-input" value={value} onChange={event => onValueChange(event.target.value)} placeholder="Enter text to test your filters…" className="max-h-64 min-h-28 resize-y overflow-y-auto scrollbar-none rounded-sm border-0 bg-transparent p-0 text-base leading-relaxed shadow-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 dark:bg-transparent sm:text-base" disabled={pending} />
           <div className="flex justify-end">
             <Button type="submit" disabled={pending || disabled || tooLong || !value.trim()} variant="outline" className="gap-2 px-4" data-testid="pii-playground-run"><Play className="size-4" />{pending ? "Running…" : "Run test"}</Button>

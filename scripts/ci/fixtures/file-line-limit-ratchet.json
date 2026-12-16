@@ -13,7 +13,7 @@
     "src/web/eslint.config.mjs": 1489,
     "src/web/src/components/community/bots/bot-token-usage-chart.tsx": 1803,
     "src/web/src/components/community/bots/bot-token-usage-model.ts": 1117,
-    "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 2313,
+    "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 2203,
     "src/web/src/components/community/messages/markdown/message-markdown-blocks.tsx": 1009,
     "src/web/src/components/community/settings/server-settings.tsx": 1117,
     "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1836,

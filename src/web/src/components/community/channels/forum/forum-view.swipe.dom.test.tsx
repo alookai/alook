@@ -44,7 +44,7 @@ function fixture({ empty = false, kind = "page" as "page" | "overlay" } = {}) {
   </SwipeRoot>)
   const root = view.getByTestId("page-viewport"), popup = view.getByTestId("page-popup")
   const restore = mockElementGeometry(popup, { width: 390, height: 600, offsetWidth: 390, offsetHeight: 600, clientWidth: 390, clientHeight: 600 })
-  const target = view.getByText(empty ? "No posts with this tag yet. Start one with New Post." : "Card body")
+  const target = view.getByText(empty ? "No posts yet" : "Card body")
   Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => target })
   return { ...view, root, popup, target, opened, changed, archive, restore }
 }

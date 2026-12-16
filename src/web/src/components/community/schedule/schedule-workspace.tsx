@@ -106,6 +106,7 @@ export function ScheduleWorkspace({
   selectedBotId,
   onSelectedBotIdChange,
   bots,
+  botsLoading = false,
   occurrences,
   loading = false,
   refreshing = false,
@@ -128,6 +129,7 @@ export function ScheduleWorkspace({
   selectedBotId: string | null
   onSelectedBotIdChange: (botId: string | null) => void
   bots: readonly ScheduleActor[]
+  botsLoading?: boolean
   occurrences: readonly ScheduleOccurrenceItem[]
   loading?: boolean
   refreshing?: boolean
@@ -414,13 +416,16 @@ export function ScheduleWorkspace({
         ) : null}
       </header>
 
-      <ScheduleBotNotice
-        bots={bots}
-        selectedBot={selectedBot}
-        onAskBot={onAskBot}
-        askingBot={askingBot}
-        onOpenBots={onOpenBots}
-      />
+      {!(bots.length === 0 && !botsLoading && !refreshing && !error && filteredOccurrences.length === 0) ? (
+        <ScheduleBotNotice
+          bots={bots}
+          botsLoading={botsLoading}
+          selectedBot={selectedBot}
+          onAskBot={onAskBot}
+          askingBot={askingBot}
+          onOpenBots={onOpenBots}
+        />
+      ) : null}
 
       {error && occurrences.length === 0 ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
@@ -443,6 +448,13 @@ export function ScheduleWorkspace({
             occurrences={filteredOccurrences}
             selectedOccurrenceKey={selectedOccurrenceKey}
             onSelectOccurrence={(item) => setSelectedOccurrenceKey(item.occurrenceKey)}
+            bots={bots}
+            botsLoading={botsLoading}
+            selectedBot={selectedBot}
+            onAskBot={onAskBot}
+            askingBot={askingBot}
+            onOpenBots={onOpenBots}
+            onClearBotFilter={selectedBot ? () => onSelectedBotIdChange(null) : undefined}
           />
         </div>
       ) : (
@@ -454,6 +466,13 @@ export function ScheduleWorkspace({
             occurrences={filteredOccurrences}
             selectedOccurrenceKey={selectedOccurrenceKey}
             onSelectOccurrence={(item) => setSelectedOccurrenceKey(item.occurrenceKey)}
+            bots={bots}
+            botsLoading={botsLoading}
+            selectedBot={selectedBot}
+            onAskBot={onAskBot}
+            askingBot={askingBot}
+            onOpenBots={onOpenBots}
+            onClearBotFilter={selectedBot ? () => onSelectedBotIdChange(null) : undefined}
           />
         </div>
       )}

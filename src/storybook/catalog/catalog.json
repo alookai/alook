@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 433,
+    "composition": 435,
     "environment": 24,
-    "direct": 197,
+    "direct": 198,
     "nonvisual": 31
   },
   "entries": [
@@ -2286,12 +2286,30 @@
       "reason": "Extracted standalone loading skeleton for BotPiiPanel and CommunityPendingFrame with identical layout geometry."
     },
     {
+      "source": "src/web/src/components/community/bots/bot-pii-starter-presets.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotPiiStarterPresets",
+        "Icon"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-empty-states--privacy-zero-rules",
+          "region": "Four starter privacy redaction preset cards inside BotPiiList when no filters exist"
+        }
+      ],
+      "reason": "Mounted through BotPiiList inside BotPiiWorkspace when a bot has zero privacy filters."
+    },
+    {
       "source": "src/web/src/components/community/bots/bot-pii-view.tsx",
       "application": "Web",
       "candidates": [
         "BotPiiView",
         "BotPipeline",
-        "OpenBotsButton"
+        "DefaultReconnectMachineButton",
+        "OpenBotsButton",
+        "ReconnectMachineButton"
       ],
       "kind": "composition",
       "examples": [
@@ -2386,6 +2404,21 @@
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
     },
     {
+      "source": "src/web/src/components/community/bots/bot-trigger-provider-chooser.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotTriggerProviderChooser"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-empty-states--bot-triggers-catalog",
+          "region": "Inline provider catalogs for Apps and Messaging empty trigger states"
+        }
+      ],
+      "reason": "The authored story mounts BotTriggerProviderChooser directly for both webhook apps and messaging platforms."
+    },
+    {
       "source": "src/web/src/components/community/bots/bot-trigger-shared.tsx",
       "application": "Web",
       "candidates": [
@@ -2419,7 +2452,6 @@
         "CredentialsReveal",
         "ImPairingPanel",
         "ImPairingSection",
-        "ProviderChooser",
         "StatusDotLabel",
         "TriggerForm",
         "TriggerHistoryPanel",
@@ -3727,7 +3759,9 @@
     {
       "source": "src/web/src/components/community/members/channel-member-view-model.tsx",
       "application": "Web",
-      "candidates": [],
+      "candidates": [
+        "LoadedInviteDialog"
+      ],
       "kind": "composition",
       "examples": [
         {
@@ -5618,6 +5652,26 @@
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
     },
     {
+      "source": "src/web/src/components/community/schedule/schedule-empty-catalog.tsx",
+      "application": "Web",
+      "candidates": [
+        "Icon",
+        "ScheduleEmptyCatalog"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-empty-states--schedule-week-catalog",
+          "region": "Desktop week view starter schedule template catalog at zero schedules"
+        },
+        {
+          "story": "web-business-empty-states--schedule-agenda-zero-bots",
+          "region": "Zero-bot schedule empty state with Create a bot CTA"
+        }
+      ],
+      "reason": "Mounted through ScheduleWorkspace, ScheduleWeekView, and ScheduleAgendaView for zero-task and zero-bot schedule states."
+    },
+    {
       "source": "src/web/src/components/community/schedule/schedule-skeleton.tsx",
       "application": "Web",
       "candidates": [
@@ -6768,6 +6822,7 @@
       "source": "src/web/src/components/community/shell/server-landing-route.tsx",
       "application": "Web",
       "candidates": [
+        "LoadedCreateChannelDialog",
         "ServerDefaultPage"
       ],
       "kind": "nonvisual",
@@ -11847,6 +11902,108 @@
       "title": "Web/Business/Development diagnostic",
       "name": "Draggable",
       "source": "src/storybook/stories/business/diagnostic-pill.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--shared-primitive",
+      "title": "Web/Business/Empty states",
+      "name": "Shared Primitive",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--bot-triggers-catalog",
+      "title": "Web/Business/Empty states",
+      "name": "Bot Triggers Catalog",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--private-channel-solo-guidance",
+      "title": "Web/Business/Empty states",
+      "name": "Private Channel Solo Guidance",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--add-members-zero-eligible",
+      "title": "Web/Business/Empty states",
+      "name": "Add Members Zero Eligible",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--schedule-week-catalog",
+      "title": "Web/Business/Empty states",
+      "name": "Schedule Week Catalog",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--schedule-agenda-zero-bots",
+      "title": "Web/Business/Empty states",
+      "name": "Schedule Agenda Zero Bots",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--privacy-zero-rules",
+      "title": "Web/Business/Empty states",
+      "name": "Privacy Zero Rules",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--privacy-offline-banner",
+      "title": "Web/Business/Empty states",
+      "name": "Privacy Offline Banner",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--forum-empty-writer",
+      "title": "Web/Business/Empty states",
+      "name": "Forum Empty Writer",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--forum-empty-read-only",
+      "title": "Web/Business/Empty states",
+      "name": "Forum Empty Read Only",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--forum-filtered-empty",
+      "title": "Web/Business/Empty states",
+      "name": "Forum Filtered Empty",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--server-landing-empty",
+      "title": "Web/Business/Empty states",
+      "name": "Server Landing Empty",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--sidebar-empty-zero-channels",
+      "title": "Web/Business/Empty states",
+      "name": "Sidebar Empty Zero Channels",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--sidebar-empty-category-admin",
+      "title": "Web/Business/Empty states",
+      "name": "Sidebar Empty Category Admin",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--sidebar-empty-category-member",
+      "title": "Web/Business/Empty states",
+      "name": "Sidebar Empty Category Member",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--create-bot-dead-ends",
+      "title": "Web/Business/Empty states",
+      "name": "Create Bot Dead Ends",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
+    },
+    {
+      "id": "web-business-empty-states--machine-card-zero-runtimes",
+      "title": "Web/Business/Empty states",
+      "name": "Machine Card Zero Runtimes",
+      "source": "src/storybook/stories/business/empty-states.stories.tsx"
     },
     {
       "id": "web-business-forum-toolbar--responsive-panes",

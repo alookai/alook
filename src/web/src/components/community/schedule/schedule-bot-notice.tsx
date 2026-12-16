@@ -13,12 +13,14 @@ const NOTICE_ACTION_CLASS =
 
 export function ScheduleBotNotice({
   bots,
+  botsLoading = false,
   selectedBot,
   onAskBot,
   askingBot = false,
   onOpenBots,
 }: {
   bots: readonly ScheduleActor[]
+  botsLoading?: boolean
   selectedBot: ScheduleActor | null
   onAskBot?: (botId: string) => void
   askingBot?: boolean
@@ -26,6 +28,7 @@ export function ScheduleBotNotice({
 }) {
   const [pickerOpen, setPickerOpen] = useState(false)
   const directBot = selectedBot ?? (bots.length === 1 ? bots[0] ?? null : null)
+  const zeroBotsConfirmed = bots.length === 0 && !botsLoading
 
   return (
     <div
@@ -36,14 +39,14 @@ export function ScheduleBotNotice({
       <p className="flex min-w-0 items-start gap-2 text-xs leading-relaxed text-muted-foreground sm:items-center">
         <Bot className="mt-0.5 size-3.5 shrink-0 text-muted-foreground sm:mt-0" aria-hidden />
         <span>
-          {bots.length > 0
-            ? "Schedules are set by your bots — ask a bot to add or update its tasks."
-            : "Schedules are set by your bots. Create a bot first to schedule tasks."}
+          {zeroBotsConfirmed
+            ? "Schedules are set by your bots. Create a bot first to schedule tasks."
+            : "Schedules are set by your bots — ask a bot to add or update its tasks."}
         </span>
       </p>
 
       {bots.length === 0 ? (
-        onOpenBots ? (
+        zeroBotsConfirmed && onOpenBots ? (
           <Button
             type="button"
             variant="ghost"

@@ -11,7 +11,7 @@ import {
   observeCommunityVirtualizerRect,
 } from "@/hooks/community/virtualizer-react-options"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
-import { memo, useCallback, useMemo, useRef } from "react"
+import { memo, useCallback, useMemo, useRef, type ReactNode } from "react"
 import { Search, Loader2 } from "@/components/icons/lucide";
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -99,6 +99,9 @@ export function AddMembersDialog({
   subtitle,
   candidates,
   queryState,
+  emptyMessage = "Everyone is already here.",
+  emptyDescription,
+  emptyAction,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -111,6 +114,9 @@ export function AddMembersDialog({
   subtitle: string
   candidates: AddableCandidate[]
   queryState: PeoplePickerAsyncState
+  emptyMessage?: string
+  emptyDescription?: string
+  emptyAction?: ReactNode
   hasMore?: boolean
   loadingMore?: boolean
   onLoadMore?: () => void
@@ -222,7 +228,9 @@ export function AddMembersDialog({
             state={pickerState}
             loading={<PeoplePickerRowsSkeleton actionClassName="w-14" />}
             errorMessage="Couldn't load people."
-            emptyMessage="Everyone is already here."
+            emptyMessage={emptyMessage}
+            emptyDescription={emptyDescription}
+            emptyAction={emptyAction}
             retrying={queryState.retrying}
             refreshFailed={queryState.resolved && queryState.error}
             onRetry={() => { source.capture()(); queryState.retry?.() }}

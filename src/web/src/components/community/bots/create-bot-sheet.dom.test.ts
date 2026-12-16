@@ -672,4 +672,33 @@ describe("CreateBotSheet — success toast Open DM action", () => {
       view.unmount()
     }
   })
+
+  it("replaces legacy paired dead-ends with actionable Connect a machine and Open Machines controls", () => {
+    const onOpenMachines = vi.fn()
+    useMachinesMock.mockReturnValue({ machines: [] })
+    const emptyView = render({ onOpenMachines })
+    expect(emptyView.queryByText(/paired/i)).toBeNull()
+    expect(emptyView.getByText(/No connected machines yet/)).toBeVisible()
+    fireEvent.click(emptyView.getByRole("button", { name: "Connect a machine" }))
+    expect(onOpenMachines).toHaveBeenCalledTimes(1)
+    emptyView.unmount()
+
+    useMachinesMock.mockReturnValue({
+      machines: [machine({ id: "m_off", status: "offline", availableRuntimes: [] })],
+    })
+    const offlineView = render({ onOpenMachines })
+    expect(offlineView.getByText(/All machines are offline/)).toBeVisible()
+    fireEvent.click(offlineView.getByRole("button", { name: "Open Machines" }))
+    expect(onOpenMachines).toHaveBeenCalledTimes(2)
+    offlineView.unmount()
+
+    useMachinesMock.mockReturnValue({
+      machines: [machine({ id: "m_empty", status: "online", availableRuntimes: [] })],
+    })
+    const noRuntimeView = render({ onOpenMachines })
+    expect(noRuntimeView.getByText(/No AI agents found on this machine yet/)).toBeVisible()
+    fireEvent.click(noRuntimeView.getByRole("button", { name: "Open Machines" }))
+    expect(onOpenMachines).toHaveBeenCalledTimes(3)
+    noRuntimeView.unmount()
+  })
 })

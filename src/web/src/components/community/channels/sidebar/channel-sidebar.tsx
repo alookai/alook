@@ -7,7 +7,9 @@ import { useVirtualizer } from "@tanstack/react-virtual"
 import { OfficialServerBadge } from "../../official-server-badge"
 import { channelHref } from "@/lib/community/navigation/community-route"
 import { createElement, Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react"
-import { Link2, Settings, Users, Bell, Bot, ChevronDown, UserPlus, Plus, LogOut, Shield } from "@/components/icons/lucide";
+import { Hash, Link2, Settings, Users, Bell, Bot, ChevronDown, UserPlus, Plus, LogOut, Shield } from "@/components/icons/lucide"
+import { Button } from "@/components/ui/button"
+import { EmptyState } from "../../empty-state"
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
 import { ChannelDndScope, ChannelDropContainer } from "./channel-dnd"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from "@/components/ui/context-menu"
@@ -86,6 +88,7 @@ function resolveEffectiveMute(opts: {
 
 type SidebarVirtualEntry =
   | { kind: "category-header"; key: string; id: string; name: string; open: boolean; isPrivate: boolean; pending: boolean; hasChannels: boolean; canCreate: boolean }
+  | { kind: "empty-category"; key: string; categoryId: string; canCreate: boolean }
   | { kind: "channel"; key: string; channel: NavigationChannel; categoryId: string; isPrivate: boolean }
   | { kind: "pending-channel"; key: string; channel: NavigationChannel }
   | { kind: "forum-threads"; key: string; parentId: string; parentMuted?: boolean; parentDefaultLevel?: ChannelDefaultNotificationLevel | null; threads: ForumSidebarThread[] }
@@ -284,7 +287,8 @@ function ChannelSidebarContent({
     }
     for (const id of namedCategoryIds) {
       const channels = order[id] ?? []
-      const open = !collapsed.has(id)
+      const open = channels.length === 0 || !collapsed.has(id)
+      const canCreate = !catPending[id] && canCreateInCategory(id)
       entries.push({
         kind: "category-header",
         key: `cat:${id}`,
@@ -294,17 +298,26 @@ function ChannelSidebarContent({
         isPrivate: !!catPrivate[id],
         pending: !!catPending[id],
         hasChannels: channels.length > 0,
-        canCreate: !catPending[id] && canCreateInCategory(id),
+        canCreate,
       })
       if (open) {
-        for (const ch of channels) {
-          if (ch.pending) {
-            entries.push({ kind: "pending-channel", key: `pending:${ch.id}`, channel: ch })
-          } else {
-            entries.push({ kind: "channel", key: `ch:${ch.id}`, channel: ch, categoryId: id, isPrivate: !!catPrivate[id] })
-            const threads = forumThreadsByParent[ch.id]
-            if (threads && threads.length > 0) {
-              entries.push({ kind: "forum-threads", key: `threads:${ch.id}`, parentId: ch.id, parentMuted: ch.muted, parentDefaultLevel: ch.defaultNotificationLevel, threads })
+        if (channels.length === 0) {
+          entries.push({
+            kind: "empty-category",
+            key: `empty-cat:${id}`,
+            categoryId: id,
+            canCreate,
+          })
+        } else {
+          for (const ch of channels) {
+            if (ch.pending) {
+              entries.push({ kind: "pending-channel", key: `pending:${ch.id}`, channel: ch })
+            } else {
+              entries.push({ kind: "channel", key: `ch:${ch.id}`, channel: ch, categoryId: id, isPrivate: !!catPrivate[id] })
+              const threads = forumThreadsByParent[ch.id]
+              if (threads && threads.length > 0) {
+                entries.push({ kind: "forum-threads", key: `threads:${ch.id}`, parentId: ch.id, parentMuted: ch.muted, parentDefaultLevel: ch.defaultNotificationLevel, threads })
+              }
             }
           }
         }
@@ -331,6 +344,7 @@ function ChannelSidebarContent({
       const entry = flatEntries[index]
       if (!entry) return 36
       if (entry.kind === "category-header") return 32
+      if (entry.kind === "empty-category") return 44
       if (entry.kind === "forum-threads") return entry.threads.length * FORUM_SIDEBAR_ROW_HEIGHT
       if (entry.kind === "drop-end") return 16
       return 36
@@ -363,9 +377,63 @@ function ChannelSidebarContent({
     )
   }
 
+  const totalChannelCount = useMemo(
+    () => Object.values(order).reduce((sum, list) => sum + list.length, 0),
+    [order],
+  )
+  const isServerCompletelyEmpty = totalChannelCount === 0 && namedCategoryIds.length === 0
+  const renderEmptyCategoryInterior = (categoryId: string, canCreate: boolean) => (
+    canCreate ? (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        data-slot="empty-category-add-channel"
+        onClick={() => requestCreateChannel(categoryId)}
+        className="min-h-11 w-full justify-start gap-2 px-2 text-xs font-normal text-muted-foreground hover:bg-accent hover:text-foreground sm:min-h-8"
+      >
+        <Plus aria-hidden="true" className="size-3.5 shrink-0" />
+        Add channel
+      </Button>
+    ) : (
+      <p data-slot="empty-category-label" className="px-2 py-1.5 text-xs text-muted-foreground">
+        No channels
+      </p>
+    )
+  )
+
   const channelTree = (
     <ChannelDndScope tree={tree} onDrop={onDragEnd} enabled={canReorder}>
-      {shouldVirtualize ? (
+      {isServerCompletelyEmpty ? (
+        <div className="flex flex-1 flex-col">
+          <EmptyState
+            compact
+            icon={Hash}
+            label="No channels yet"
+            description={
+              isAdmin && onCreateChannel
+                ? "Create a channel to get started."
+                : "Channels will appear here once an admin adds them."
+            }
+            actionClassName="sm:hidden"
+            action={
+              isAdmin && onCreateChannel ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11 gap-1.5"
+                  onClick={() => requestCreateChannel(noneCatId)}
+                >
+                  <Plus aria-hidden="true" className="size-4" />
+                  Create channel
+                </Button>
+              ) : undefined
+            }
+          />
+          {noneCatId ? <ChannelDropContainer id={noneCatId} before lastRowId={undefined} /> : null}
+        </div>
+      ) : shouldVirtualize ? (
         <div ref={sidebarVirtualizer.containerRef} className="relative w-full shrink-0" style={{ height: sidebarVirtualizer.getTotalSize() }}>
           {virtualEntries.map((virtualItem) => {
             const entry = flatEntries[virtualItem.index]
@@ -393,6 +461,10 @@ function ChannelSidebarContent({
                     hasChannels={entry.hasChannels}
                     className="mb-1 pt-2"
                   />
+                ) : entry.kind === "empty-category" ? (
+                  <div className="pb-1">
+                    {renderEmptyCategoryInterior(entry.categoryId, entry.canCreate)}
+                  </div>
                 ) : entry.kind === "pending-channel" ? (
                   <div className="pb-1">
                     <PendingChannelRow ch={entry.channel} />
@@ -462,24 +534,30 @@ function ChannelSidebarContent({
             </div>
           )}
 
-          {namedCategoryIds.map((id) => (
+          {namedCategoryIds.map((id) => {
+            const channels = order[id] ?? []
+            const canCreate = !catPending[id] && canCreateInCategory(id)
+            return (
             <SortableCategory
               key={id}
               id={id}
               name={catNames[id] ?? id}
-              open={!collapsed.has(id)}
+              open={channels.length === 0 || !collapsed.has(id)}
               onToggle={toggleCat}
-              onAddChannel={!catPending[id] && canCreateInCategory(id) ? requestCreateChannel : undefined}
+              onAddChannel={canCreate ? requestCreateChannel : undefined}
               onSettings={!catPending[id] && isAdmin ? handleCategorySettings : undefined}
               onRequestDelete={!catPending[id] && isAdmin ? handleRequestDeleteCategory : undefined}
               isPrivate={catPrivate[id]}
               canReorder={canReorder && !catPending[id]}
               pending={catPending[id]}
-              hasChannels={(order[id]?.length ?? 0) > 0}
+              hasChannels={channels.length > 0}
             >
-              <div className={(order[id]?.length ?? 0) > 0 ? "mt-1" : ""}>
+              <div className="mt-1">
+                {channels.length === 0 ? (
+                  renderEmptyCategoryInterior(id, canCreate)
+                ) : (
                 <div className="space-y-1">
-                {(order[id] ?? []).map((ch) => {
+                {channels.map((ch) => {
                   if (ch.pending) return <PendingChannelRow key={ch.id} ch={ch} />
                   // Manage/edit rights:
                   //   - admins everywhere
@@ -507,10 +585,12 @@ function ChannelSidebarContent({
                   )
                 })}
                 </div>
-                <ChannelDropContainer id={id} lastRowId={order[id]?.filter((channel) => !channel.pending).at(-1)?.id} />
+                )}
+                <ChannelDropContainer id={id} lastRowId={channels.filter((channel) => !channel.pending).at(-1)?.id} />
               </div>
             </SortableCategory>
-          ))}
+            )
+          })}
         </>
       )}
     </ChannelDndScope>
@@ -612,7 +692,7 @@ function ChannelSidebarContent({
               />
             )}
           >
-            <ScrollAreaContent>{channelTree}</ScrollAreaContent>
+            <ScrollAreaContent className="flex min-h-full flex-col">{channelTree}</ScrollAreaContent>
           </ContextMenuTrigger>
           {isAdmin && (
             <ContextMenuContent className="w-48">
@@ -660,6 +740,12 @@ function ChannelSidebarContent({
         serverId,
         channelId: dialog.channelId,
         channelName: dialog.channelName,
+        onInviteToServer: canInvite && onInvitePopoverOpenChange
+          ? () => {
+              closeDialog()
+              onInvitePopoverOpenChange(true)
+            }
+          : undefined,
         onClose: closeDialog,
       })}
       {dialog?.kind === "delete-channel" && (

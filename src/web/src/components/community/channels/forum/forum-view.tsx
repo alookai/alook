@@ -397,6 +397,12 @@ export function ForumView({
         key={forumChannelId}
         forumChannelId={forumChannelId}
         tag={tag}
+        hasSearchQuery={hasSearchQuery}
+        readOnly={readOnly}
+        onResetFilter={(hasSearchQuery || (Boolean(tag) && tag !== "All")) ? () => {
+          if (hasSearchQuery) setSearchQuery("")
+          if (tag && tag !== "All") onTagChange("All")
+        } : undefined}
         posts={visiblePosts} loading={loading} positionScope={positionScope}
         hasMore={hasSearchQuery ? false : hasMore} loadingMore={loadingMore} isFetching={isFetching} isError={isError}
         onLoadMore={hasSearchQuery ? undefined : onLoadMore} onScrollRoot={onScrollRoot} onOpenPost={onOpenPost} loadingContent={<ForumListSkeleton />}

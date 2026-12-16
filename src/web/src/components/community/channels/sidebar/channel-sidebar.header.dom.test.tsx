@@ -118,3 +118,71 @@ it("lets ordinary members open Notification Settings, Bot privacy, and Leave ser
   await user.click(view.getByRole("button", { name: "Leave server" }))
   expect(leaveServer).toHaveBeenCalledTimes(1)
 })
+
+it("renders role-gated empty server state and empty category interior Add channel action", async () => {
+  const { client, registry } = await createCommunityQueryOwner()
+  const onCreateChannel = vi.fn().mockResolvedValue("ch_new")
+  function EmptySidebar({ isAdmin, withCategory }: { isAdmin: boolean; withCategory: boolean }) {
+    const tree = useChannelTree(
+      withCategory
+        ? [{ id: "cat_1", name: "Engineering", private: false, channels: [] }]
+        : [],
+    )
+    return (
+      <ChannelSidebar
+        tree={tree}
+        serverName="New server"
+        serverId="srv_empty"
+        activeChannel=""
+        setActiveChannel={vi.fn()}
+        isAdmin={isAdmin}
+        onCreateChannel={onCreateChannel}
+      />
+    )
+  }
+
+  const nonAdminEmpty = render(
+    <CommunityTestProvider client={client} registry={registry}>
+      <CurrentUserProvider initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer", avatar: "V" }}>
+        <EmptySidebar isAdmin={false} withCategory={false} />
+      </CurrentUserProvider>
+    </CommunityTestProvider>,
+  )
+  expect(nonAdminEmpty.getByText("No channels yet")).toBeVisible()
+  expect(nonAdminEmpty.queryByRole("button", { name: "Create channel" })).toBeNull()
+  nonAdminEmpty.unmount()
+
+  const adminEmpty = render(
+    <CommunityTestProvider client={client} registry={registry}>
+      <CurrentUserProvider initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer", avatar: "V" }}>
+        <EmptySidebar isAdmin withCategory={false} />
+      </CurrentUserProvider>
+    </CommunityTestProvider>,
+  )
+  const createBtn = adminEmpty.getByRole("button", { name: "Create channel" })
+  expect(createBtn).toBeVisible()
+  expect(createBtn).toHaveClass("min-h-11")
+  expect(createBtn.closest('[data-slot="empty-state-action"]')).toHaveClass("sm:hidden")
+  adminEmpty.unmount()
+
+  const adminEmptyCategory = render(
+    <CommunityTestProvider client={client} registry={registry}>
+      <CurrentUserProvider initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer", avatar: "V" }}>
+        <EmptySidebar isAdmin withCategory />
+      </CurrentUserProvider>
+    </CommunityTestProvider>,
+  )
+  expect(adminEmptyCategory.getByRole("button", { name: "Add channel" })).toBeVisible()
+  adminEmptyCategory.unmount()
+
+  const memberEmptyCategory = render(
+    <CommunityTestProvider client={client} registry={registry}>
+      <CurrentUserProvider initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer", avatar: "V" }}>
+        <EmptySidebar isAdmin={false} withCategory />
+      </CurrentUserProvider>
+    </CommunityTestProvider>,
+  )
+  expect(memberEmptyCategory.getByText("No channels")).toBeVisible()
+  expect(memberEmptyCategory.queryByRole("button", { name: "Add channel" })).toBeNull()
+  memberEmptyCategory.unmount()
+})

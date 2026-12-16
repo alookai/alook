@@ -5,7 +5,6 @@ import {
   BOT_WEBHOOK_MAX_PER_BOT,
   BOT_WEBHOOK_NAME_MAX_LENGTH,
   BOT_WEBHOOK_PROVIDER_META,
-  BOT_WEBHOOK_PROVIDERS,
   BOT_WEBHOOK_SECRET_MAX_LENGTH,
   BotWebhookCreateSchema,
   BotWebhookUpdateSchema,
@@ -22,11 +21,8 @@ import {
 import {
   ChevronDown,
   ChevronLeft,
-  ChevronRight,
   CircleCheck,
   KeyRound,
-  Link2,
-  MessageSquare,
   Pencil,
   Play,
   Plus,
@@ -62,7 +58,6 @@ import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
-import { EmptyState } from "../empty-state"
 import { CommunitySheet } from "../shell/community-sheet"
 import {
   CopyableWellField,
@@ -75,16 +70,10 @@ import {
   triggerUrlLabel,
   WeChatQrStage,
 } from "./bot-trigger-shared"
+import { BotTriggerProviderChooser } from "./bot-trigger-provider-chooser"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
 const control = TRIGGER_CONTROL_CLASS
-const IM_PROVIDERS = BOT_WEBHOOK_PROVIDERS.filter(
-  (provider) => BOT_WEBHOOK_PROVIDER_META[provider].category === "im",
-)
-const WEBHOOK_NAMED_PROVIDERS = BOT_WEBHOOK_PROVIDERS.filter(
-  (provider) =>
-    BOT_WEBHOOK_PROVIDER_META[provider].category === "webhook" && provider !== "generic",
-)
 
 type SheetView =
   | { kind: "list" }
@@ -564,110 +553,6 @@ function CredentialsReveal({
           Done
         </Button>
       </div>
-    </section>
-  )
-}
-
-function ProviderChooser({
-  category,
-  canGoBack,
-  onSelect,
-  onCancel,
-}: {
-  category: BotTriggerCategory
-  canGoBack: boolean
-  onSelect: (provider: BotWebhookProvider) => void
-  onCancel: () => void
-}) {
-  const header = (
-    <div className="space-y-2">
-      {canGoBack ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="-ml-2 h-9 gap-1 text-muted-foreground hover:text-foreground sm:h-7"
-          onClick={onCancel}
-        >
-          <ChevronLeft className="size-4" aria-hidden />
-          Triggers
-        </Button>
-      ) : null}
-      <h3 className="text-base font-medium">
-        {category === "im" ? "Connect a messaging platform" : "Choose a source"}
-      </h3>
-    </div>
-  )
-
-  if (category === "im") {
-    return (
-      <section className="space-y-4">
-        {header}
-        <div className="space-y-2">
-          {IM_PROVIDERS.map((provider) => {
-            const meta = BOT_WEBHOOK_PROVIDER_META[provider]
-            return (
-              <Button
-                key={provider}
-                type="button"
-                variant="ghost"
-                data-testid={tid.botWebhookProviderSelect(provider)}
-                onClick={() => onSelect(provider)}
-                className="stagger-fade h-auto min-h-11 w-full justify-start gap-3 rounded-lg border border-border/50 px-3 py-2.5 text-left font-normal hover:border-foreground/20"
-              >
-                <WebhookProviderIcon provider={provider} className="size-5 shrink-0" />
-                <span className="min-w-0 flex-1 whitespace-normal">
-                  <span className="block text-sm font-medium text-foreground">{meta.label}</span>
-                  <span className="block text-xs text-muted-foreground">{meta.shortDescription}</span>
-                </span>
-                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              </Button>
-            )
-          })}
-        </div>
-      </section>
-    )
-  }
-
-  const genericMeta = BOT_WEBHOOK_PROVIDER_META.generic
-  return (
-    <section className="space-y-4">
-      {header}
-      <div className="grid grid-cols-2 gap-2">
-        {WEBHOOK_NAMED_PROVIDERS.map((provider) => {
-          const meta = BOT_WEBHOOK_PROVIDER_META[provider]
-          return (
-            <Button
-              key={provider}
-              type="button"
-              variant="ghost"
-              data-testid={tid.botWebhookProviderSelect(provider)}
-              onClick={() => onSelect(provider)}
-              className="stagger-fade h-auto min-h-11 w-full justify-start gap-2 rounded-lg border border-border/50 px-3 py-2 text-left hover:border-foreground/20"
-            >
-              <WebhookProviderIcon provider={provider} className="size-4 shrink-0" />
-              <span className="min-w-0 truncate">{meta.label}</span>
-            </Button>
-          )
-        })}
-      </div>
-
-      <Separator />
-
-      <Button
-        type="button"
-        variant="ghost"
-        data-testid={tid.botWebhookProviderSelect("generic")}
-        onClick={() => onSelect("generic")}
-        className="h-auto min-h-11 w-full justify-start gap-3 rounded-lg border border-border/50 px-3 py-2 text-left font-normal hover:border-foreground/20"
-      >
-        <WebhookProviderIcon provider="generic" className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 whitespace-normal">
-          <span className="block text-sm font-medium text-foreground">{genericMeta.label}</span>
-          <span className="block text-xs text-muted-foreground">{genericMeta.shortDescription}</span>
-        </span>
-        <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-      </Button>
     </section>
   )
 }
@@ -1782,7 +1667,7 @@ function BotWebhooksSheetContent({
             onBack={() => setView({ kind: "list" })}
           />
         ) : view.kind === "choose" ? (
-          <ProviderChooser
+          <BotTriggerProviderChooser
             category={view.category}
             canGoBack
             onSelect={(provider) => setView({ kind: "create", provider })}
@@ -1795,12 +1680,16 @@ function BotWebhooksSheetContent({
             provider={view.provider}
             pending={webhooksApi.creating}
             onDirtyChange={setFormDirty}
-            onChangeProvider={() =>
-              setView({
-                kind: "choose",
-                category: BOT_WEBHOOK_PROVIDER_META[view.provider].category,
-              })
-            }
+            onChangeProvider={() => {
+              const category = BOT_WEBHOOK_PROVIDER_META[view.provider].category
+              const categoryTriggers = category === "im" ? imTriggers : webhookTriggers
+              if (categoryTriggers.length === 0) {
+                setSelectedTab(category)
+                setView({ kind: "list" })
+              } else {
+                setView({ kind: "choose", category })
+              }
+            }}
             onCancel={() => setView({ kind: "list" })}
             onSubmitCreate={async (input) => {
               const created = await webhooksApi.createWebhook(input)
@@ -1932,20 +1821,21 @@ function BotWebhooksSheetContent({
                 </Tabs>
 
                 {visibleTriggers.length === 0 ? (
-                  <div className="flex flex-1 flex-col items-center justify-center">
-                    <div className="flex flex-col items-center">
-                      <EmptyState
-                        icon={activeTab === "im" ? MessageSquare : Link2}
-                        label={activeTab === "im" ? "No messaging channels yet" : "No app triggers yet"}
-                        description={
-                          activeTab === "im"
-                            ? `Connect Telegram, Feishu, Slack, or WeChat to chat with ${bot.name}.`
-                            : `Connect GitHub, Linear, Sentry, or any other app to wake ${bot.name} automatically.`
-                        }
-                      />
-                      {createTriggerButton("-mt-6")}
-                    </div>
-                  </div>
+                  <BotTriggerProviderChooser
+                    category={activeTab}
+                    canGoBack={false}
+                    disabled={atLimit}
+                    disabledReason={
+                      atLimit
+                        ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.`
+                        : undefined
+                    }
+                    onSelect={(provider) => {
+                      setActionError(null)
+                      setView({ kind: "create", provider })
+                    }}
+                    onCancel={() => setView({ kind: "list" })}
+                  />
                 ) : (
                   <>
                     <div className="flex items-center justify-between gap-3">

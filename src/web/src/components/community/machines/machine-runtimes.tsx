@@ -2,7 +2,7 @@
 
 import { useState, type CSSProperties } from "react"
 import { hasNewerSemver, type CommunityMachineRuntime } from "@alook/shared"
-import { ArrowUp, Check, ChevronDown, CircleAlert, Copy, Loader2 } from "@/components/icons/lucide"
+import { ArrowUp, Check, ChevronDown, CircleAlert, Copy, Loader2, RefreshCw } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { Button } from "@/components/ui/button"
@@ -230,6 +230,9 @@ export function MachineRuntimes({
   machineCapabilities,
   latestVersions,
   onTriggerRuntimeUpdate,
+  onRefresh,
+  refreshing = false,
+  suppressEmptyNotice = false,
 }: {
   runtimes: CommunityMachineRuntime[] | undefined
   machineId?: string
@@ -238,9 +241,45 @@ export function MachineRuntimes({
   machineCapabilities?: readonly string[]
   latestVersions?: Readonly<Record<string, string | null>>
   onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
+  onRefresh?: () => void
+  refreshing?: boolean
+  suppressEmptyNotice?: boolean
 }) {
   const list = visibleRuntimes(runtimes ?? [])
-  if (list.length === 0) return null
+  if (list.length === 0) {
+    if (machineOnline === true && Array.isArray(runtimes) && !suppressEmptyNotice) {
+      return (
+        <div
+          data-slot="machine-runtimes-empty"
+          className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning/5 px-2.5 py-2 text-xs text-foreground"
+        >
+          <span className="flex min-w-0 flex-1 items-start gap-2">
+            <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-warning" />
+            <span className="leading-relaxed text-muted-foreground">
+              No AI agents detected — install Claude Code, Codex, or Gemini CLI, then refresh.
+            </span>
+          </span>
+          {onRefresh ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={refreshing}
+              className="min-h-11 shrink-0 gap-1.5 sm:min-h-7"
+              onClick={onRefresh}
+            >
+              <RefreshCw
+                aria-hidden="true"
+                className={cn("size-3", refreshing && "animate-spin motion-reduce:animate-none")}
+              />
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </Button>
+          ) : null}
+        </div>
+      )
+    }
+    return null
+  }
 
   const healthy = list.filter((r) => r.status !== "unhealthy")
   const unhealthy = list.filter((r) => r.status === "unhealthy")

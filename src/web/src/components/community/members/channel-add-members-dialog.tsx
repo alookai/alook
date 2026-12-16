@@ -1,5 +1,7 @@
 "use client"
 
+import { UserPlus } from "@/components/icons/lucide"
+import { Button } from "@/components/ui/button"
 import { AddMembersDialog } from "./add-members-dialog"
 import {
   useAddableMembers,
@@ -10,11 +12,13 @@ export function ChannelAddMembersDialog({
   serverId,
   channelId,
   channelName,
+  onInviteToServer,
   onClose,
 }: {
   serverId: string
   channelId: string
   channelName: string
+  onInviteToServer?: () => void
   onClose: () => void
 }) {
   const addableQuery = useAddableMembers(serverId, channelId)
@@ -33,6 +37,25 @@ export function ChannelAddMembersDialog({
       title={`Add members to /${channelName}`}
       subtitle="Added members can see and post in this channel."
       candidates={candidates}
+      emptyDescription={
+        onInviteToServer
+          ? "Invite teammates or add a bot to this server first, then bring them into this channel."
+          : "All members of this server are already in this channel."
+      }
+      emptyAction={
+        onInviteToServer ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-11 gap-1.5 sm:min-h-9"
+            onClick={onInviteToServer}
+          >
+            <UserPlus aria-hidden="true" className="size-4" />
+            Invite to server
+          </Button>
+        ) : undefined
+      }
       queryState={{
         resolved: addableQuery.data !== undefined,
         actionable: addableQuery.observed,

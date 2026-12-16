@@ -27,6 +27,10 @@ export default function MePrivacyPage() {
             router.replace(privacyHref(botId ?? requestedBotId))
           }
         }}
+        onReconnectMachine={(machineId) => {
+          handlers.cancelPendingNavigation?.()
+          router.push(`/c/me/machines?reconnect=${encodeURIComponent(machineId)}`)
+        }}
       />
     </div>
   )

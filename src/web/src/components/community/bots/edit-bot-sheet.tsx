@@ -31,6 +31,7 @@ import { serializeBeamSeed, parseBeamSeed } from "@/lib/avatar/seed-url"
 import { useAvatarDraftPreview } from "@/hooks/use-avatar-draft-preview"
 import { useUpdateBot, useUploadBotAvatar, type BotSummary } from "@/hooks/community/use-bots"
 import { useMachines } from "@/hooks/community/use-machines"
+import { useUiHandlers } from "@/stores/community"
 import { BotFormFields } from "./bot-form-fields"
 import { BotRuntimeFields } from "./bot-runtime-fields"
 import { validateBotModel } from "./bot-form-validation"
@@ -70,6 +71,7 @@ export function EditBotSheet({
   bot,
   open,
   onOpenChange,
+  onOpenMachines,
 }: {
   // Nullable — the caller (`bot-list.tsx`) keeps this sheet mounted at all
   // times so the open/close transition always has a "closed" state to
@@ -79,7 +81,9 @@ export function EditBotSheet({
   bot: BotSummary | null
   open: boolean
   onOpenChange: (open: boolean) => void
+  onOpenMachines?: (machineId?: string) => void
 }) {
+  const uiHandlers = useUiHandlers()
   const source = useCommunityViewSource("edit-bot:" + (bot?.id ?? "none"), open && !!bot)
   const client = useQueryClient()
   const handleOpenChange = (next: boolean) => { if (!next) source.retire(); onOpenChange(next) }
@@ -264,6 +268,19 @@ export function EditBotSheet({
     void performSubmit()
   }
 
+  const handleOpenMachines = (reconnectMachineId?: string) => {
+    if (onOpenMachines) {
+      onOpenMachines(reconnectMachineId)
+      return
+    }
+    const href = reconnectMachineId
+      ? `/c/me/machines?reconnect=${encodeURIComponent(reconnectMachineId)}`
+      : "/c/me/machines"
+    handleOpenChange(false)
+    uiHandlers.cancelPendingNavigation?.()
+    uiHandlers.navigatePath?.(href)
+  }
+
   return (
     <>
       <CommunitySheet
@@ -297,9 +314,18 @@ export function EditBotSheet({
           {bot && (
             <div className="flex flex-col gap-3">
               {machineOffline ? (
-                <div role="status" className="flex items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
                   <WifiOff aria-hidden="true" className="size-3.5 shrink-0" />
-                  <span>Machine offline — reconnect it to switch AI agent or model.</span>
+                  <span className="min-w-0 flex-1">Machine offline — reconnect it to switch AI agent or model.</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="min-h-11 shrink-0 sm:min-h-7"
+                    onClick={() => handleOpenMachines(selectedMachine?.id)}
+                  >
+                    Reconnect machine
+                  </Button>
                 </div>
               ) : null}
               <BotRuntimeFields
@@ -312,6 +338,7 @@ export function EditBotSheet({
                 onRuntimeChange={setRuntime}
                 onModelChange={setModel}
                 onReasoningEffortChange={setReasoningEffort}
+                onOpenMachines={() => handleOpenMachines()}
               />
             </div>
           )}
