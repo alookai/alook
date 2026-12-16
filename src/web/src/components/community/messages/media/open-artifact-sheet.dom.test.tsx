@@ -765,11 +765,12 @@ describe("OpenArtifactSheet", () => {
     }
 
     const roSlides = { kind: "alook_page" as const, id: "pg_slides_ro", type: "slides", title: "Readonly Deck" }
+    const fifteenSlidesMd = Array.from({ length: 15 }, (_, i) => (i === 0 ? "# Readonly Deck" : `## Slide ${i + 1}`)).join("\n\n---\n\n")
     vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
       id: roSlides.id,
       type: "slides",
       title: "Readonly Deck",
-      markdown: "# Readonly Deck\n\n---\n\n## Next",
+      markdown: fifteenSlidesMd,
       etag: "sld_ro",
       updatedAt: "2026-12-16T05:00:00.000Z",
       canEdit: false,
@@ -781,6 +782,12 @@ describe("OpenArtifactSheet", () => {
     expect(screen.queryByTestId(tid.slidesHeader)).toBeNull()
     expect(screen.getByTestId(tid.openArtifactSheet).querySelector("header")).toBeNull()
     expect(screen.getByTestId(tid.sheetCornerActions)).toBeTruthy()
+    const nav = screen.getByRole("navigation", { name: "Slide navigation" })
+    expect(nav.textContent).toContain("01 / 15")
+    expect(nav.querySelector("span.whitespace-nowrap.shrink-0")?.textContent).toBe("01 / 15")
+    expect(nav.querySelector("div.hidden.sm\\:flex")?.querySelectorAll("button")).toHaveLength(15)
+    fireEvent.click(screen.getByTestId(tid.slidesNext))
+    expect(nav.textContent).toContain("02 / 15")
   })
 
   it("uploads slide assets with sourceMessageId forwarding and throws ApiError on failure", async () => {

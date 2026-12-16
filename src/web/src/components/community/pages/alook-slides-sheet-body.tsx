@@ -336,11 +336,12 @@ export function AlookSlidesSheetSurface({
 
             {!showGrid && (
               <nav className={`${styles.navPill} text-foreground`} aria-label="Slide navigation">
-                <IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.slidesPrev} tooltip="Previous slide" disabled={safeIdx === 0 && clickStep === 0} onClick={goPrev} className="size-7 rounded-full"><ChevronLeft className="size-4" /></IconButton>
-                <div className="flex items-center gap-1.5 px-1">
+                <IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.slidesPrev} tooltip="Previous slide" disabled={safeIdx === 0 && clickStep === 0} onClick={goPrev} className="size-7 shrink-0 rounded-full"><ChevronLeft className="size-4" /></IconButton>
+                <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden px-1.5 py-1.5 sm:flex">
                   {deck.slides.map((_, idx) => <button key={idx} type="button" aria-label={`Slide ${idx + 1}`} data-active={idx === safeIdx ? "true" : "false"} onClick={() => { setSlideIdx(idx); setClickStep(0) }} className={styles.dotBtn} />)}
                 </div>
-                <IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.slidesNext} tooltip="Next slide" disabled={safeIdx === deck.slides.length - 1 && (editing || clickStep >= maxClicks)} onClick={goNext} className="size-7 rounded-full"><ChevronRight className="size-4" /></IconButton>
+                <span className={cn("shrink-0 whitespace-nowrap px-1 font-mono text-xs tabular-nums text-muted-foreground", showHeader && "sm:hidden")}>{counterLabel}</span>
+                <IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.slidesNext} tooltip="Next slide" disabled={safeIdx === deck.slides.length - 1 && (editing || clickStep >= maxClicks)} onClick={goNext} className="size-7 shrink-0 rounded-full"><ChevronRight className="size-4" /></IconButton>
               </nav>
             )}
           </div>
