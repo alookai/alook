@@ -391,6 +391,19 @@ export function markChannelMentionsReadBuilder(
     ));
 }
 
+export function markMessageMentionReadBuilder(db: Database, userId: string, messageId: string) {
+  return db
+    .update(communityMention)
+    .set({ read: 1 })
+    .where(
+      and(
+        eq(communityMention.userId, userId),
+        eq(communityMention.messageId, messageId),
+        eq(communityMention.read, 0),
+      ),
+    );
+}
+
 export function unreadChannelMentionThroughSeqCondition(
   db: Database,
   userId: string,
