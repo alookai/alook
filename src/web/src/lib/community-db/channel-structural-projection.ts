@@ -249,10 +249,20 @@ class ChannelStructuralHub {
       let touchAllServers = false
       let touchRefs = false
       for (const change of batch) {
-        const id = typeof change.key === "string" ? change.key : change.value?.id
-        if (id) touchedIds.add(id)
         const prev = change.previousValue
         const next = change.value
+        if (
+          change.type === "update"
+          && prev
+          && next
+          && shouldIgnoreLastMessageAtForRoute(prev)
+          && shouldIgnoreLastMessageAtForRoute(next)
+          && channelRowStructurallyEqual(prev, next, true)
+        ) {
+          continue
+        }
+        const id = typeof change.key === "string" ? change.key : next?.id
+        if (id) touchedIds.add(id)
         const prevServerId = prev?.serverId
         const nextServerId = next?.serverId
         if (prevServerId) touchedServers.add(prevServerId)

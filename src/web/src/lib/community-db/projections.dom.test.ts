@@ -5,7 +5,7 @@ import { serverDirectoryFixture } from "@/test/community-resource-fixtures"
 import { dehydrate, QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query"
 import React, { type ReactNode } from "react"
 import { describe, expect, it, vi } from "vitest"
-import { act, renderHook, waitFor } from "@/test/react-dom-harness"
+import { act, render, renderHook, waitFor } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
 
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
@@ -1718,6 +1718,304 @@ describe("community DB projections", () => {
       threadView.unmount()
       await registry.cleanup()
       queryClient.clear()
+    }
+  })
+
+  it("short-circuits text/forum lastMessageAt in ChannelStructuralHub without skipping same-batch structural updates or DM lastMessageAt", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(queryClient, "viewer")
+    await registry.preload()
+    ingestServerDetail(registry, serverDirectoryFixture({
+      id: "s1",
+      name: "Server",
+      categories: [{
+        id: "cat1",
+        name: "General",
+        channels: [
+          { id: "c-text", name: "general", lastMessageAt: "2026-12-16T00:00:00.000Z" },
+          { id: "c-other", name: "random", lastMessageAt: "2026-12-16T00:00:00.000Z" },
+        ],
+      }],
+    }))
+    await registry.collections.channels.utils.writeUpsert(canonicalChannelRow(channelResourceFixture({
+      id: "dm-1",
+      serverId: null,
+      categoryId: null,
+      type: "dm",
+      name: "Peer DM",
+      lastMessageAt: "2026-12-16T00:00:00.000Z",
+    })))
+
+    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      React.createElement(CommunityDbProvider, { registry }, children),
+    )
+    const view = renderHook(() => ({
+      tree: useServerTreeProjection("s1"),
+      text: useRouteChannelProjection("c-text"),
+      other: useRouteChannelProjection("c-other"),
+      dm: useRouteChannelProjection("dm-1"),
+    }), { wrapper })
+
+    try {
+      await waitFor(() => expect(view.result.current.tree?.id).toBe("s1"))
+      const valuesSpy = vi.spyOn(registry.collections.channels, "values")
+      valuesSpy.mockClear()
+
+      // Single text channel lastMessageAt update must skip readAllChannels completely.
+      await act(async () => {
+        await registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+          ...registry.collections.channels.get("c-text")!,
+          lastMessageAt: "2026-12-16T00:01:00.000Z",
+        }))
+      })
+      expect(valuesSpy).not.toHaveBeenCalled()
+
+      // Mixed batch: text lastMessageAt first + structural rename second -> must continue batch, never return early.
+      await act(async () => {
+        await registry.collections.channels.utils.writeBatch(() => {
+          registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+            ...registry.collections.channels.get("c-text")!,
+            lastMessageAt: "2026-12-16T00:02:00.000Z",
+          }))
+          registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+            ...registry.collections.channels.get("c-other")!,
+            name: "renamed-in-same-batch",
+          }))
+        })
+      })
+      await waitFor(() => expect(view.result.current.other?.name).toBe("renamed-in-same-batch"))
+
+      // DM lastMessageAt updates must still notify route projection.
+      await act(async () => {
+        await registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+          ...registry.collections.channels.get("dm-1")!,
+          lastMessageAt: "2026-12-16T00:03:00.000Z",
+        }))
+      })
+      await waitFor(() => expect(view.result.current.dm?.lastMessageAt).toBe("2026-12-16T00:03:00.000Z"))
+      valuesSpy.mockRestore()
+    } finally {
+      view.unmount()
+      await registry.cleanup()
+      queryClient.clear()
+    }
+  })
+
+  it("updates MessageJoinSubscriptionHub incrementally on tail append without re-reading unchanged prefix messages", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "viewer")
+    await registry.preload()
+    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+      { id: "m1", seq: 1, type: "chat", content: "one" },
+      { id: "m2", seq: 2, type: "chat", content: "two" },
+      { id: "m3", seq: 3, type: "chat", content: "three" },
+    ]))
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+
+    const view = renderHook(
+      ({ ids }: { ids: readonly string[] }) => useMessageWindowProjection("c1", ids, []),
+      { wrapper, initialProps: { ids: ["m1", "m2", "m3"] as readonly string[] } },
+    )
+    try {
+      expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["m1", "m2", "m3"])
+
+      await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+        { id: "m4", seq: 4, type: "chat", content: "four" },
+      ]))
+      const msgGetSpy = vi.spyOn(registry.collections.messages, "get")
+      msgGetSpy.mockClear()
+
+      view.rerender({ ids: ["m1", "m2", "m3", "m4"] })
+      expect(view.result.current.canonicalMessages?.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"])
+
+      const readIds = msgGetSpy.mock.calls.map(([id]) => id)
+      expect(readIds).toContain("m4")
+      expect(readIds).not.toContain("m1")
+      expect(readIds).not.toContain("m2")
+      expect(readIds).not.toContain("m3")
+      msgGetSpy.mockRestore()
+    } finally {
+      view.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
+  })
+
+  it("does not drop a DB mutation that occurs between initial render and passive subscribe", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "viewer")
+    await registry.preload()
+    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+      { id: "m1", seq: 1, type: "chat", content: "v1" },
+    ]))
+
+    const hub = getMessageJoinSubscriptionHub(registry)
+    const managed = hub.createManagedSubscription()
+    const rendered = managed.getSnapshot("c1", ["m1"])
+    expect(rendered.rows.map((r) => r.message.content)).toEqual(["v1"])
+    managed.sync("c1", ["m1"])
+
+    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+      { id: "m1", seq: 1, type: "chat", content: "v2-after-render" },
+    ]))
+
+    const unsubscribe = managed.subscribe(() => {})
+    try {
+      const afterSub = managed.getSnapshot("c1", ["m1"])
+      expect(Object.is(rendered, afterSub)).toBe(false)
+      expect(afterSub.rows.map((r) => r.message.content)).toEqual(["v2-after-render"])
+    } finally {
+      unsubscribe()
+    }
+
+    // Also prove through real React mount -> layout-phase DB mutation -> passive useSyncExternalStore subscribe.
+    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+      { id: "m1", seq: 1, type: "chat", content: "mount-v1" },
+    ]))
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+    let mutatedOnMount = false
+    const view = renderHook(() => {
+      const result = useMessageWindowProjection("c1", ["m1"], [])
+      React.useLayoutEffect(() => {
+        if (mutatedOnMount) return
+        mutatedOnMount = true
+        void ingestMessages(registry, "c1", messageSeedFixture("c1", [
+          { id: "m1", seq: 1, type: "chat", content: "mount-v2-after-render" },
+        ]))
+      }, [])
+      return result
+    }, { wrapper })
+    try {
+      await waitFor(() => {
+        expect(view.result.current.canonicalMessages?.map((m) => m.content)).toEqual(["mount-v2-after-render"])
+      })
+    } finally {
+      view.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
+  })
+
+  it("does not drop mutations to existing or appended messages between tail-append render and layout sync", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "viewer")
+    await registry.preload()
+    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+      { id: "m1", seq: 1, type: "chat", content: "m1-a" },
+      { id: "m2", seq: 2, type: "chat", content: "m2-v1" },
+    ]))
+
+    // Direct managed subscription sequence: active sub -> render tail-append -> mutate both -> sync.
+    const hub = getMessageJoinSubscriptionHub(registry)
+    const managed = hub.createManagedSubscription()
+    managed.sync("c1", ["m1"])
+    const unsubscribe = managed.subscribe(() => {})
+    try {
+      const renderedTail = managed.getSnapshot("c1", ["m1", "m2"])
+      expect(renderedTail.rows.map((r) => r.message.content)).toEqual(["m1-a", "m2-v1"])
+
+      await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+        { id: "m1", seq: 1, type: "chat", content: "m1-b" },
+        { id: "m2", seq: 2, type: "chat", content: "m2-v2" },
+      ]))
+
+      managed.sync("c1", ["m1", "m2"])
+      const afterSync = managed.getSnapshot("c1", ["m1", "m2"])
+      expect(Object.is(renderedTail, afterSync)).toBe(false)
+      expect(afterSync.rows.map((r) => r.message.content)).toEqual(["m1-b", "m2-v2"])
+    } finally {
+      unsubscribe()
+    }
+
+    // Real React sequence: child layout effect mutates both m1 and newly appended m2 before parent sync runs.
+    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+      { id: "m1", seq: 1, type: "chat", content: "react-m1-a" },
+      { id: "m2", seq: 2, type: "chat", content: "react-m2-v1" },
+    ]))
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+    let latestContents: string[] = []
+    let mutatedOnTail = false
+    function MutatorChild({ ids }: { ids: readonly string[] }) {
+      React.useLayoutEffect(() => {
+        if (ids.length === 2 && !mutatedOnTail) {
+          mutatedOnTail = true
+          void ingestMessages(registry, "c1", messageSeedFixture("c1", [
+            { id: "m1", seq: 1, type: "chat", content: "react-m1-b" },
+            { id: "m2", seq: 2, type: "chat", content: "react-m2-v2" },
+          ]))
+        }
+      }, [ids])
+      return null
+    }
+    function Parent({ ids }: { ids: readonly string[] }) {
+      const projection = useMessageWindowProjection("c1", ids, [])
+      const contents = (projection.canonicalMessages ?? []).map((m) => m.content)
+      React.useLayoutEffect(() => {
+        latestContents = contents
+      })
+      return React.createElement(MutatorChild, { ids })
+    }
+
+    const view = render(React.createElement(Parent, { ids: ["m1"] }), { wrapper })
+    try {
+      expect(latestContents).toEqual(["react-m1-a"])
+      view.rerender(React.createElement(Parent, { ids: ["m1", "m2"] }))
+      await waitFor(() => {
+        expect(latestContents).toEqual(["react-m1-b", "react-m2-v2"])
+      })
+    } finally {
+      view.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
+  })
+
+  it("preserves preview snapshot identity across unrelated-channel mutations between render and subscribe or sync", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "viewer")
+    await registry.preload()
+    await ingestMessages(registry, "c1", messageSeedFixture("c1", [
+      { id: "m1", seq: 1, type: "chat", content: "c1-one" },
+      { id: "m2", seq: 2, type: "chat", content: "c1-two" },
+    ]))
+    await ingestMessages(registry, "c2", messageSeedFixture("c2", [
+      { id: "u1", seq: 1, type: "chat", content: "c2-initial" },
+    ]))
+
+    const hub = getMessageJoinSubscriptionHub(registry)
+    const managed = hub.createManagedSubscription()
+
+    // 1. Unrelated mutation between initial getSnapshot and subscribe -> Object.is preserved.
+    const renderedInitial = managed.getSnapshot("c1", ["m1"])
+    managed.sync("c1", ["m1"])
+    await ingestMessages(registry, "c2", messageSeedFixture("c2", [
+      { id: "u1", seq: 1, type: "chat", content: "c2-before-subscribe" },
+    ]))
+    let notifies = 0
+    const unsubscribe = managed.subscribe(() => { notifies += 1 })
+    try {
+      const afterSub = managed.getSnapshot("c1", ["m1"])
+      expect(Object.is(renderedInitial, afterSub)).toBe(true)
+      expect(notifies).toBe(0)
+
+      // 2. Unrelated mutation between tail-append getSnapshot and sync -> Object.is preserved.
+      const renderedTail = managed.getSnapshot("c1", ["m1", "m2"])
+      await ingestMessages(registry, "c2", messageSeedFixture("c2", [
+        { id: "u1", seq: 1, type: "chat", content: "c2-before-sync" },
+      ]))
+      managed.sync("c1", ["m1", "m2"])
+      const afterSync = managed.getSnapshot("c1", ["m1", "m2"])
+      expect(Object.is(renderedTail, afterSync)).toBe(true)
+      expect(notifies).toBe(0)
+    } finally {
+      unsubscribe()
+      await registry.cleanup()
+      client.clear()
     }
   })
 })

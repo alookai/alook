@@ -10,6 +10,7 @@ import {
   distanceFromEnd,
   isInteractiveScrollTarget,
   messageContentBounds,
+  tryDetachedPureTailAppendGeometry,
 } from "./use-conversation-scroll-geometry"
 
 function makeMessageItem(id: string, seq: number): FlatItem {
@@ -478,5 +479,80 @@ describe("use-conversation-scroll-geometry", () => {
       false,
     )
     expect(shrinkBelowAdj).toEqual({ kind: "none" })
+  })
+
+  it("hits detached pure-tail-append fast-path only when 0px anchor drift and layout guards hold, and reuses knownGeo in computeLoadedBelowCount", () => {
+    const items: FlatItem[] = [
+      makeMessageItem("m1", 1),
+      makeMessageItem("m2", 2),
+      makeMessageItem("m3", 3),
+      makeMessageItem("m4", 4),
+    ]
+    const root = makeScrollRoot({ clientHeight: 400, clientWidth: 600, scrollHeight: 1600, scrollTop: 400 })
+    const makeBridge = (anchorStart: number, totalSize: number) => ({
+      getTotalSize: () => totalSize,
+      getListTopOffset: () => 0,
+      getItemBounds: (idx: number) => (idx === 1 ? { start: anchorStart, end: anchorStart + 80, size: 80 } : { start: idx * 80, end: (idx + 1) * 80, size: 80 }),
+      findLastIndexAbove: (offset: number) => (offset >= 750 ? 2 : 1),
+      findFirstMessageAtOrBelow: () => 1,
+      estimatePrefixHeight: () => 0,
+      syncScrollOffset: () => {},
+      setTransientPinKeys: () => {},
+    })
+    const baseSynced = {
+      root,
+      mode: "detached" as const,
+      itemsLength: 3,
+      firstKey: "msg:m1",
+      tailKey: "msg:m3",
+      totalSize: 1600,
+      tailPaddingEnd: 16,
+      viewportInsetEnd: 0,
+      dataState: "ready" as const,
+      hasMoreNewer: false,
+      newDividerBefore: undefined,
+    }
+    const baseGeo = { clientHeight: 400, clientWidth: 600, scrollHeight: 1600, scrollTop: 400, tailPaddingEnd: 16 }
+    // Anchor at index 1 (start = 420, default padTop = 8, scrollTop = 400 -> viewportOffset = 28).
+    const anchor = { anchorId: "m2", anchorKey: "msg:m2", viewportOffset: 28, firstMessageKey: "msg:m1" }
+    const baseParams = {
+      root,
+      items,
+      anchor,
+      bridge: makeBridge(420, 1680),
+      lastGeometry: baseGeo,
+      lastSyncedLayout: baseSynced,
+      firstKey: "msg:m1",
+      tailKey: "msg:m4",
+      hadPrevFirst: "msg:m1",
+      hadPrevTail: "msg:m3",
+      leadingChanged: false,
+      tailPaddingEnd: 16,
+      viewportInsetEnd: 0,
+      hasMoreNewer: false,
+      scrollBookkeepingNeedsAnchor: false,
+      hasPendingJump: false,
+      hasPreviewAnchor: false,
+    }
+
+    // Valid pure tail append with 0px drift -> fast-path updates scrollHeight cleanly.
+    const hit = tryDetachedPureTailAppendGeometry(baseParams)
+    expect(hit).toEqual({ ...baseGeo, scrollHeight: 1680 })
+
+    // computeLoadedBelowCount with knownGeo must compute count without reading DOM scrollHeight/clientHeight.
+    const shSpy = vi.fn(() => 9999)
+    Object.defineProperty(root, "scrollHeight", { configurable: true, get: shSpy })
+    expect(computeLoadedBelowCount(items, root, 0, baseParams.bridge, hit)).toBe(1)
+    expect(shSpy).not.toHaveBeenCalled()
+
+    // Guard aborts: scrollBookkeepingNeedsAnchor, tailPaddingEnd change, viewportInsetEnd change,
+    // hasMoreNewer change, underfilled scroller, prepend, and >0.5px anchor drift.
+    expect(tryDetachedPureTailAppendGeometry({ ...baseParams, scrollBookkeepingNeedsAnchor: true })).toBeNull()
+    expect(tryDetachedPureTailAppendGeometry({ ...baseParams, tailPaddingEnd: 32 })).toBeNull()
+    expect(tryDetachedPureTailAppendGeometry({ ...baseParams, viewportInsetEnd: 40 })).toBeNull()
+    expect(tryDetachedPureTailAppendGeometry({ ...baseParams, hasMoreNewer: true })).toBeNull()
+    expect(tryDetachedPureTailAppendGeometry({ ...baseParams, lastGeometry: { ...baseGeo, scrollHeight: 380 } })).toBeNull()
+    expect(tryDetachedPureTailAppendGeometry({ ...baseParams, firstKey: "msg:m0" })).toBeNull()
+    expect(tryDetachedPureTailAppendGeometry({ ...baseParams, bridge: makeBridge(422, 1680) })).toBeNull()
   })
 })

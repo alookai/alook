@@ -444,4 +444,161 @@ describe("ScrollArea", () => {
     expect(root).not.toHaveAttribute("data-overflow-y-end")
     expect(rootCommits).toBe(commitsAtBottom)
   })
+
+  it("caches viewport/track dimensions across rAF-coalesced scrolls, invalidates on empty-entries ResizeObserver and scrollbar mount, and keeps drag synchronous", async () => {
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = []
+    vi.stubGlobal("ResizeObserver", class {
+      private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
+      constructor(callback: ResizeObserverCallback) {
+        this.entry = { callback, targets: [] }
+        observers.push(this.entry)
+      }
+      observe(target: Element) { this.entry.targets.push(target) }
+      disconnect() {}
+      unobserve() {}
+    })
+
+    const pendingRafs = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    const origRaf = globalThis.requestAnimationFrame
+    const origCancelRaf = globalThis.cancelAnimationFrame
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextRafId++
+      pendingRafs.set(id, cb)
+      return id
+    }) as typeof requestAnimationFrame
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      pendingRafs.delete(id)
+    }) as typeof cancelAnimationFrame
+
+    try {
+      let rootCommits = 0
+      function CountingRoot(props: React.ComponentProps<"div">) {
+        React.useEffect(() => { rootCommits += 1 })
+        return <div {...props} />
+      }
+      const view = render(
+        <ScrollAreaRoot className="h-50 w-40" render={<CountingRoot />}>
+          <ScrollAreaViewport data-testid="raf-viewport">
+            <ScrollAreaContent><div>Tall content</div></ScrollAreaContent>
+          </ScrollAreaViewport>
+          <ScrollBar orientation="vertical" />
+        </ScrollAreaRoot>,
+      )
+
+      const root = view.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
+      const viewport = view.getByTestId("raf-viewport")
+      let clientHeight = 200
+      let scrollHeight = 1000
+      let clientHeightReads = 0
+      let scrollHeightReads = 0
+      Object.defineProperty(viewport, "clientHeight", {
+        configurable: true,
+        get() { clientHeightReads += 1; return clientHeight },
+      })
+      Object.defineProperty(viewport, "scrollHeight", {
+        configurable: true,
+        get() { scrollHeightReads += 1; return scrollHeight },
+      })
+      Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
+      Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 200 })
+
+      // Initial ResizeObserver reveals vertical scrollbar and caches viewport clientHeight.
+      const vpObs = observers.find((entry) => entry.targets.includes(viewport))!
+      await act(async () => {
+        vpObs.callback([], {} as ResizeObserver)
+        await Promise.resolve()
+      })
+      const scrollbar = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-scrollbar"]')!
+      const thumb = view.container.querySelector<HTMLElement>('[data-slot="scroll-area-thumb"]')!
+      expect(scrollbar).not.toBeNull()
+
+      let trackHeight = 200
+      let trackHeightReads = 0
+      Object.defineProperty(scrollbar, "offsetHeight", {
+        configurable: true,
+        get() { trackHeightReads += 1; return trackHeight },
+      })
+      Object.defineProperty(thumb, "offsetHeight", { configurable: true, value: 40 })
+
+      // ScrollBar mount bound ref invalidated trackHeight -> first rAF scroll reads fresh trackHeight once.
+      const commitsAfterReveal = rootCommits
+      clientHeightReads = 0
+      scrollHeightReads = 0
+      trackHeightReads = 0
+
+      // Multiple wheel ticks coalesce into a single rAF callback.
+      act(() => {
+        viewport.scrollTop = 100
+        fireEvent.scroll(viewport)
+        viewport.scrollTop = 200
+        fireEvent.scroll(viewport)
+        viewport.scrollTop = 400
+        fireEvent.scroll(viewport)
+      })
+      expect(root).toHaveAttribute("data-scrolling")
+      expect(pendingRafs.size).toBe(1)
+      expect(scrollHeightReads).toBe(0)
+
+      act(() => {
+        for (const [id, cb] of Array.from(pendingRafs.entries())) {
+          pendingRafs.delete(id)
+          cb(performance.now())
+        }
+      })
+      expect(scrollHeightReads).toBe(1)
+      expect(clientHeightReads).toBe(0)
+      expect(trackHeightReads).toBe(1)
+      expect(thumb.style.transform).toBe("translate3d(0,80px,0)")
+      expect(root).toHaveAttribute("data-overflow-y-start")
+      expect(root).toHaveAttribute("data-overflow-y-end")
+      expect(rootCommits).toBe(commitsAfterReveal)
+
+      // Subsequent scroll with dynamic scrollHeight growth reads fresh scrollHeight but 0 clientHeight/trackHeight.
+      scrollHeight = 1200
+      scrollHeightReads = 0
+      clientHeightReads = 0
+      trackHeightReads = 0
+      act(() => {
+        viewport.scrollTop = 500
+        fireEvent.scroll(viewport)
+      })
+      act(() => {
+        for (const [id, cb] of Array.from(pendingRafs.entries())) {
+          pendingRafs.delete(id)
+          cb(performance.now())
+        }
+      })
+      expect(scrollHeightReads).toBe(1)
+      expect(clientHeightReads).toBe(0)
+      expect(trackHeightReads).toBe(0)
+      expect(thumb.style.height).toBe("33px")
+
+      // Empty-entries ResizeObserver invalidates cached clientHeight and trackHeight.
+      clientHeight = 250
+      trackHeight = 250
+      await act(async () => {
+        vpObs.callback([], {} as ResizeObserver)
+        await Promise.resolve()
+      })
+      expect(clientHeightReads).toBe(1)
+      expect(trackHeightReads).toBe(1)
+      expect(thumb.style.height).toBe("52px")
+
+      // Pointer drag updates viewport and thumb synchronously without waiting for rAF.
+      thumb.setPointerCapture = vi.fn()
+      thumb.releasePointerCapture = vi.fn()
+      thumb.hasPointerCapture = vi.fn(() => true)
+      act(() => {
+        fireEvent.pointerDown(thumb, { button: 0, pointerId: 1, clientY: 10 })
+        fireEvent.pointerMove(thumb, { pointerId: 1, buttons: 1, clientY: 50 })
+      })
+      expect(pendingRafs.size).toBe(0)
+      expect(viewport.scrollTop).toBeGreaterThan(500)
+      expect(rootCommits).toBe(commitsAfterReveal)
+    } finally {
+      globalThis.requestAnimationFrame = origRaf
+      globalThis.cancelAnimationFrame = origCancelRaf
+    }
+  })
 })

@@ -176,17 +176,17 @@ export function projectCommunityWsEventToDb(
       notifyManager.batch(() => {
         void writeCanonicalProfilePatches(registry, graph.profiles.map(profile => communityUserProfilePatch(profile.id, profile)), true)
         ingestMessages(registry, event.channelId, graph.messages, graph.profiles, { alreadyValidated: true })
+        if (event.message.createdAt) {
+          patchRows(
+            registry,
+            "channels",
+            (row) => ({ ...row, lastMessageAt: event.message.createdAt }),
+            (row) => row.id === event.channelId && row.lastMessageAt !== event.message.createdAt,
+            [event.channelId],
+            ["lastMessageAt"],
+          )
+        }
       })
-      if (event.message.createdAt) {
-        patchRows(
-          registry,
-          "channels",
-          (row) => ({ ...row, lastMessageAt: event.message.createdAt }),
-          (row) => row.id === event.channelId,
-          [event.channelId],
-          ["lastMessageAt"],
-        )
-      }
       return projected
     }
     case "community:message.updated": {

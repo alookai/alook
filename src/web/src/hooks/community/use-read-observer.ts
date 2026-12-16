@@ -1,6 +1,6 @@
 "use client"
 
-import { createStore, useSelector } from "@tanstack/react-store";
+import { createStore } from "@tanstack/react-store";
 import { useCallback, useEffect, useLayoutEffect, useRef, useMemo } from "react"
 import { hasWorkTurnEmbed } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -122,10 +122,12 @@ export function useTimelineReadObserver({
   const protocol = useMemo(() => ({ scope: [queryClient, channelId, currentUser.id], store: createStore({ visibleIds: new Set<string>() as ReadonlySet<string>, ready: false, candidate: null as InboxReadCandidate | null, started: new Set<string>() as ReadonlySet<string>, settled: new Set<string>() as ReadonlySet<string> }) }), [queryClient, channelId, currentUser.id]).store
   const readLeaseRef = useRef<ReturnType<typeof registerReadSurface> | null>(null)
   const reservationLeaseRef = useRef<InboxReadReservationLease | null>(null)
-  const candidate = useSelector(protocol, (state) => state.candidate)
-  const settled = useSelector(protocol, (state) => state.settled)
-  const setCandidate = useCallback((candidate: InboxReadCandidate | null) => protocol.setState((state) => ({ ...state, candidate })), [protocol])
+  const setCandidate = useCallback(
+    (candidate: InboxReadCandidate | null) => protocol.setState((state) => (state.candidate === candidate ? state : { ...state, candidate })),
+    [protocol],
+  )
   const classifyCandidateRef = useRef<() => void>(() => undefined)
+  const cancelScheduledClassifyRef = useRef<(() => void) | null>(null)
   const syncBindingsRef = useRef<(() => void) | null>(null)
   const scrollRootElRef = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
@@ -136,6 +138,55 @@ export function useTimelineReadObserver({
   useLayoutEffect(() => {
     setCandidate(null)
     if (!channelId) return
+    let scheduledFrame: number | null = null
+    let scheduledTimeout: ReturnType<typeof setTimeout> | null = null
+    let microtaskToken = 0
+    const cancelScheduledClassify = () => {
+      microtaskToken += 1
+      if (scheduledFrame !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(scheduledFrame)
+        scheduledFrame = null
+      }
+      if (scheduledTimeout !== null) {
+        clearTimeout(scheduledTimeout)
+        scheduledTimeout = null
+      }
+    }
+    cancelScheduledClassifyRef.current = cancelScheduledClassify
+    let lastCandidate = protocol.get().candidate
+    let lastSettled = protocol.get().settled
+    const subscription = protocol.subscribe(() => {
+      const next = protocol.get()
+      const candidateChanged = next.candidate !== lastCandidate
+      const settledChanged = next.settled !== lastSettled
+      if (!candidateChanged && !settledChanged) return
+      lastCandidate = next.candidate
+      lastSettled = next.settled
+      if (!next.candidate) {
+        cancelScheduledClassify()
+        return
+      }
+      if (!candidateChanged && settledChanged) {
+        cancelScheduledClassify()
+        const token = microtaskToken
+        queueMicrotask(() => {
+          if (token !== microtaskToken) return
+          classifyCandidateRef.current()
+        })
+        return
+      }
+      if (scheduledFrame !== null || scheduledTimeout !== null) return
+      const run = () => {
+        scheduledFrame = null
+        scheduledTimeout = null
+        classifyCandidateRef.current()
+      }
+      if (typeof requestAnimationFrame === "function") {
+        scheduledFrame = requestAnimationFrame(run)
+      } else {
+        scheduledTimeout = setTimeout(run, 0)
+      }
+    })
     const reservationLease = registerInboxReadReservationSurface(
       queryClient,
       channelId,
@@ -150,12 +201,17 @@ export function useTimelineReadObserver({
     reservationLeaseRef.current = reservationLease
     readLeaseRef.current = readLease
     return () => {
+      cancelScheduledClassify()
+      if (cancelScheduledClassifyRef.current === cancelScheduledClassify) {
+        cancelScheduledClassifyRef.current = null
+      }
+      subscription.unsubscribe()
       reservationLeaseRef.current = null
       readLeaseRef.current = null
       releaseInboxReadReservationSurface(reservationLease)
       releaseReadSurface(readLease)
     }
-  }, [channelId, currentUser.id, queryClient, setCandidate])
+  }, [channelId, currentUser.id, protocol, queryClient, setCandidate])
 
   useEffect(() => {
     const lease = readLeaseRef.current
@@ -164,6 +220,7 @@ export function useTimelineReadObserver({
   }, [confirmedSeq, snapshotStatus])
 
   const classifyCandidate = useCallback(() => {
+    const candidate = protocol.get().candidate
     if (!candidate || !channelId) return
     const reservationLease = reservationLeaseRef.current
     if (!reservationLease) return
@@ -212,15 +269,16 @@ export function useTimelineReadObserver({
     }
     const node = queryMessageBodyById(scrollRootEl, correlated.id)
     if (!node) takeInboxReadReservationNegative(reservationLease)
-  }, [candidate, catchUp, channelId, feedStatus, messages, protocol, scrollRootEl, snapshotStatus, source, tailAttached])
+  }, [catchUp, channelId, feedStatus, messages, protocol, scrollRootEl, snapshotStatus, source, tailAttached])
 
   useLayoutEffect(() => {
     classifyCandidateRef.current = classifyCandidate
   }, [classifyCandidate])
 
   useEffect(() => {
+    cancelScheduledClassifyRef.current?.()
     classifyCandidate()
-  }, [settled, classifyCandidate])
+  }, [classifyCandidate])
 
   useEffect(() => {
     if (!channelId || !scrollRootEl) return

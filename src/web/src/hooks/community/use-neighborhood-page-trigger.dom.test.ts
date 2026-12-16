@@ -720,4 +720,83 @@ describe("bidirectional eviction ping-pong protection", () => {
     expect(onLoadNewer).toHaveBeenCalledTimes(0)
     view.unmount()
   })
+
+  it("skips unsettled-jump DOM queries while scrolling mid-list, still prefetches near edge when hasMore is false, and stays inert when disabled", async () => {
+    const { root, scrollRef, state } = makeMutableScrollRoot({ clientHeight: 500, scrollHeight: 12000, scrollTop: 6000 })
+    const row = document.createElement("div")
+    row.dataset.msgId = "m-mid"
+    root.appendChild(row)
+    const querySpy = vi.spyOn(root, "querySelectorAll")
+    const rectSpy = vi.spyOn(root, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      bottom: 500,
+      left: 0,
+      right: 400,
+      width: 400,
+      height: 500,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect)
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue({
+      top: 100,
+      bottom: 160,
+      left: 0,
+      right: 400,
+      width: 400,
+      height: 60,
+      x: 0,
+      y: 100,
+      toJSON: () => ({}),
+    } as DOMRect)
+
+    const onLoad = vi.fn(() => ({
+      accepted: true as const,
+      completed: new Promise<MessageRequestResult>(() => {}),
+    }))
+    const baseProps: Props = {
+      scrollRef,
+      direction: "older",
+      count: 400,
+      enabled: true,
+      hasMore: false,
+      cursor: "c_old_edge",
+      windowKey: {},
+      isFetching: false,
+      onLoad,
+    }
+    const view = render(createElement(Harness, baseProps))
+    querySpy.mockClear()
+    rectSpy.mockClear()
+
+    // Mid-list scroll far from edge: 0 loads, 0 [data-msg-id] scans, 0 viewport rect reads.
+    state.scrollTop = 5800
+    await act(async () => {
+      root.dispatchEvent(new Event("scroll"))
+      await flushRaf()
+    })
+    expect(onLoad).not.toHaveBeenCalled()
+    expect(querySpy.mock.calls.filter(([sel]) => sel === "[data-msg-id]")).toHaveLength(0)
+    expect(rectSpy).not.toHaveBeenCalled()
+
+    // Disabled near edge: 0 loads and 0 DOM scans.
+    view.rerender(createElement(Harness, { ...baseProps, enabled: false }))
+    state.scrollTop = 200
+    await act(async () => {
+      root.dispatchEvent(new Event("scroll"))
+      await flushRaf()
+    })
+    expect(onLoad).not.toHaveBeenCalled()
+    expect(rectSpy).not.toHaveBeenCalled()
+
+    // Re-enabled within 2.25 viewports of edge with hasMore: false + edgeCursor -> prefetches cleanly.
+    view.rerender(createElement(Harness, { ...baseProps, enabled: true }))
+    state.scrollTop = 180
+    await act(async () => {
+      root.dispatchEvent(new Event("scroll"))
+      await flushRaf()
+    })
+    expect(onLoad).toHaveBeenCalledOnce()
+    view.unmount()
+  })
 })

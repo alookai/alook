@@ -1724,4 +1724,67 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       globalThis.ResizeObserver = PrevRO
     }
   })
+
+  it("skips pin index map scans when no pins are active while still pinning requested message ids", () => {
+    const scopeKey = JSON.stringify([null, "chan-pin-map-skip", null])
+    const control = createMockScrollBridgeControl()
+    let offscreenMessageIdReads = 0
+    const makeTrackedItems = (count: number): FlatItem[] => Array.from({ length: count }, (_, idx) => {
+      const base = makeMessageItem(`m${idx}`, idx + 1)
+      if (base.kind === "message" && idx >= 20 && idx < 38) {
+        const originalId = base.m.id
+        Object.defineProperty(base.m, "id", {
+          configurable: true,
+          enumerable: true,
+          get() {
+            offscreenMessageIdReads += 1
+            return originalId
+          },
+        })
+      }
+      return base
+    })
+
+    const initialItems = makeTrackedItems(40)
+    let latestRows: number[] = []
+
+    function PinHarness({ items, pinnedMessageIds }: { items: FlatItem[]; pinnedMessageIds?: readonly string[] }) {
+      const scrollerRef = useRef<HTMLDivElement | null>(null)
+      const bindScroller = useCallback((node: HTMLDivElement | null) => {
+        if (node) installScrollerMetrics(node)
+        scrollerRef.current = node
+      }, [])
+      const getScrollElement = useCallback(() => scrollerRef.current, [])
+      const { virtualizer } = useMessageListVirtualizer({
+        getScrollElement,
+        items,
+        scopeKey,
+        tailPaddingEnd: 0,
+        pinnedMessageIds,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+        deferWarmScrollAttach: false,
+      })
+      const rows = virtualizer.getVirtualItems().map((row) => row.index)
+      useLayoutEffect(() => {
+        latestRows = rows
+      }, [rows])
+      return <div ref={bindScroller} style={{ overflow: "auto", height: 300, width: 480 }} />
+    }
+
+    const view = render(<PinHarness items={initialItems} />)
+    expect(latestRows).not.toContain(35)
+
+    // With no active pins, appending a tail item performs 0 reads of off-screen message ids for pin maps.
+    const nextItems = [...initialItems, makeMessageItem("m-tail-40", 41)]
+    offscreenMessageIdReads = 0
+    view.rerender(<PinHarness items={nextItems} />)
+    expect(offscreenMessageIdReads).toBe(0)
+
+    // Providing a far-away pinned message id builds the pin lookup and pins that index into virtual rows.
+    view.rerender(<PinHarness items={nextItems} pinnedMessageIds={["m35"]} />)
+    expect(offscreenMessageIdReads).toBeGreaterThan(0)
+    expect(latestRows).toContain(35)
+    view.unmount()
+  })
 })

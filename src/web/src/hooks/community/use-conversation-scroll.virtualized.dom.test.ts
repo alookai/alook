@@ -1253,4 +1253,44 @@ describe("MessageList virtualized scroll integration", () => {
     expect(onReadingRange).toHaveBeenLastCalledWith("m25", "m30")
     view.unmount()
   })
+
+  it("updates detached belowCount on pure tail append via virtualizer fast-path without forced root getBoundingClientRect", () => {
+    let messages = makeMessages(60, 1)
+    const renderList = () => React.createElement(MessageList, {
+      channelId: "chan-detached-tail-fastpath",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: false,
+      onOpenThread: vi.fn(),
+    })
+
+    const view = render(renderList())
+    resize()
+    const root = view.getByTestId(tid.messageScroller)
+
+    // Detach mid-list and allow scroll bookkeeping to settle.
+    act(() => {
+      fireEvent.wheel(root, { deltaY: -800 })
+      root.scrollTop = Math.max(0, Math.floor((root.scrollHeight - root.clientHeight) / 2))
+      root.dispatchEvent(new Event("scroll"))
+    })
+    runFrames()
+    expect(scrollState.current!.followingTail).toBe(false)
+    const beforeCount = scrollState.current!.belowCount
+    expect(beforeCount).toBeGreaterThan(0)
+
+    const rootRectSpy = vi.spyOn(root, "getBoundingClientRect")
+    rootRectSpy.mockClear()
+
+    // Pure tail append while detached -> belowCount increments cleanly without forced layout on root.
+    messages = [...messages, ...makeMessages(1, 61)]
+    view.rerender(renderList())
+
+    expect(scrollState.current!.belowCount).toBe(beforeCount + 1)
+    expect(rootRectSpy).not.toHaveBeenCalled()
+    rootRectSpy.mockRestore()
+    view.unmount()
+  })
 })
