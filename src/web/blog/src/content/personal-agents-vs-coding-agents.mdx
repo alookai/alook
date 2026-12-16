@@ -149,7 +149,7 @@ It's a fit if you want mobile chat control and don't mind self-hosting. Once tea
 
 Where an agent runs decides what it touches.
 
-- **Local coding agent:** Files and keys stay on your disk. Permissions stay scoped to a project folder, and interactive prompts catch destructive shell commands. Work pauses when your laptop sleeps unless you use a remote runner.
+- **Local coding agent:** The workspace runs on your machine. A hosted model may receive selected file contents. File access and command prompts depend on your sandbox and approval settings. Work pauses when your laptop sleeps unless you use a remote runner.
 - **Local personal agent, such as OpenClaw:** You own the data and get phone chat access. Because an always-on assistant reads incoming messages, a hostile email or chat prompt can reach whatever folders the host exposes. Running it in Docker, Podman, or OpenShell with a short tool allowlist limits that reach.
 - **Cloud personal agent:** Untrusted browsing runs on the vendor's VM, such as Meta Muse's Secure VM with Sentinel checks, and tasks keep going with your laptop shut. In return, the vendor holds your logins, cookies, and history.
 
