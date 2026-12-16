@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
@@ -1178,18 +1179,22 @@ describe("Turbo CI execution", () => {
     "storybook-audit",
   ]
 
-  it("isolates Turbo cache writes per job, splits zone Next caches, and caches Chromium, tsc, web-nm, and merge CLIs", () => {
-    // 8 turbo + 4 chromium + 1 vitest-fs + 6 web-nm + 1 d1-migrated + 1 ui-perf-seed + 1 tsc-buildinfo + 1 ci-ts + 1 pw-merge-cli = 24
+  it("isolates Turbo cache writes per job, splits zone Next caches, restricts per-SHA saves to main, and caches Chromium, tsc, web-nm, and merge CLIs", () => {
+    // 4 chromium + 6 web-nm + 1 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 14 static caches
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length + playwrightCachedJobs.length + webNmCachedJobs.length + 6)
-    // 2 main-only restore/save pairs: next-e2e-web, next-e2e-blog
+      .toHaveLength(playwrightCachedJobs.length + webNmCachedJobs.length + 4)
+    // 12 main-only restore/save pairs: 8 turbo + 1 tsc-buildinfo + 1 vitest-fs + 2 next-e2e
     expect(ciWorkflow.match(/uses: actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
-      .toHaveLength(2)
+      .toHaveLength(cachedJobs.length + 4)
     expect(ciWorkflow.match(/uses: actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
-      .toHaveLength(2)
+      .toHaveLength(cachedJobs.length + 4)
     for (const job of cachedJobs) {
       const definition = ciJob(job)
-      expect(definition).toContain("path: .turbo/cache")
+      expect(definition, job).toContain("path: .turbo/cache")
+      expect(definition, job).toContain("id: turbo-cache")
+      expect(definition, job).toContain("uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+      expect(definition, job).toContain("uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+      expect(definition, job).toContain("if: github.ref == 'refs/heads/main' && steps.turbo-cache.outputs.cache-hit != 'true'")
       if (job === "test-linux-unit") {
         expect(definition).toContain(
           "key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-${{ github.sha }}",
@@ -1211,7 +1216,9 @@ describe("Turbo CI execution", () => {
     expect(ciJob("static-checks")).not.toContain("**/node_modules/.cache/tsc")
     expect(ciJob("static-checks")).toContain("src/web/node_modules/.cache/tsc")
     expect(ciJob("static-checks")).toContain("src/daemon/agent-driver/node_modules/.cache/tsc")
+    expect(ciJob("static-checks")).toContain("id: tsc-buildinfo-cache")
     expect(ciJob("static-checks")).toContain("key: tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-")
+    expect(ciJob("static-checks")).toContain("if: github.ref == 'refs/heads/main' && steps.tsc-buildinfo-cache.outputs.cache-hit != 'true'")
     for (const job of webNmCachedJobs) {
       const definition = ciJob(job)
       expect(definition, job).toContain("key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}")
@@ -1223,7 +1230,9 @@ describe("Turbo CI execution", () => {
     expect(ciJob("storybook-audit")).not.toContain("web-nm-v2-")
     const linuxUnit = ciJob("test-linux-unit")
     expect(linuxUnit).toContain("path: node_modules/.cache/vitest-fs-cache")
+    expect(linuxUnit).toContain("id: vitest-fs-cache")
     expect(linuxUnit).toContain("key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-")
+    expect(linuxUnit).toContain("if: github.ref == 'refs/heads/main' && steps.vitest-fs-cache.outputs.cache-hit != 'true'")
     expect(ciJob("test-linux-runtime")).not.toContain("node_modules/.cache/vitest-fs-cache")
     expect(linuxUnit).toContain("execution_mode == 'main-smoke' && 'smoke' || 'full'")
     const buildJob = ciJob("ui-e2e-build")
@@ -1281,6 +1290,13 @@ describe("Turbo CI execution", () => {
     expect(existsSync(cleanupPath)).toBe(true)
     const cleanupWorkflow = normalizeWorkflow(readFileSync(cleanupPath, "utf8"))
     expect(cleanupWorkflow).toMatch(/^  pull_request:\n    types: \[closed\]/m)
+    expect(cleanupWorkflow).toMatch(
+      /^  workflow_run:\n    workflows: \["CI", "CodeQL"\]\n    types: \[completed\]\n    branches: \[main\]/m,
+    )
+    expect(cleanupWorkflow).toContain(
+      "if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main')",
+    )
+    expect(cleanupWorkflow).toContain('KEEP_PER_PREFIX: "1"')
     expect(cleanupWorkflow).toContain("actions: write")
     expect(cleanupWorkflow).not.toMatch(/^  pull_request_target:/m)
     expect(cleanupWorkflow).not.toMatch(/^\s*(?:-\s*)?uses:/m)
@@ -1288,6 +1304,67 @@ describe("Turbo CI execution", () => {
     expect(runBlocks.length).toBeGreaterThanOrEqual(1)
     for (const block of runBlocks) {
       expect(block).not.toContain("${{")
+    }
+
+    const jqFilterMatch = cleanupWorkflow.match(/jq -r -s --argjson keep "\$KEEP_PER_PREFIX" '\n([\s\S]*?)\n {10}'/)
+    expect(jqFilterMatch).not.toBeNull()
+    const jqFilter = jqFilterMatch![1]
+    const shaOld = "0".repeat(40)
+    const shaNew = "f".repeat(40)
+    const hash64 = "a".repeat(64)
+    const samplePayload = JSON.stringify({
+      actions_caches: [
+        { id: 1, size_in_bytes: 1100, created_at: "2026-12-16T18:00:00Z", key: `codeql-overlay-base-database-2-c801913f1ee29663-javascript-2.27.7-${shaOld}-100-1` },
+        { id: 2, size_in_bytes: 1110, created_at: "2026-12-16T19:00:00Z", key: `codeql-overlay-base-database-2-c801913f1ee29663-javascript-2.28.0-${shaNew}-101-1` },
+        { id: 3, size_in_bytes: 20, created_at: "2026-12-16T18:30:00Z", key: `codeql-overlay-base-database-2-2ecd53ea14c312b7-cpp-2.27.7-${shaNew}-101-1` },
+        { id: 4, size_in_bytes: 40, created_at: "2026-12-16T18:30:00Z", key: `codeql-overlay-base-database-2-d953d79b74456ce0-python-2.27.7-${shaNew}-101-1` },
+        { id: 5, size_in_bytes: 260, created_at: "2026-12-16T18:00:00Z", key: `next-e2e-web-Linux-X64-${hash64}-${shaOld}` },
+        { id: 6, size_in_bytes: 265, created_at: "2026-12-16T19:00:00Z", key: `next-e2e-web-Linux-X64-${hash64}-${shaNew}` },
+        { id: 7, size_in_bytes: 280, created_at: "2026-12-16T18:00:00Z", key: `next-e2e-blog-Linux-X64-${hash64}-${shaOld}` },
+        { id: 8, size_in_bytes: 285, created_at: "2026-12-16T19:00:00Z", key: `next-e2e-blog-Linux-X64-${hash64}-${shaNew}` },
+        { id: 9, size_in_bytes: 23, created_at: "2026-12-16T18:00:00Z", key: `vitest-fs-Linux-X64-test-linux-unit-full-1-${hash64}-${shaOld}` },
+        { id: 10, size_in_bytes: 24, created_at: "2026-12-16T19:00:00Z", key: `vitest-fs-Linux-X64-test-linux-unit-full-1-${hash64}-${shaNew}` },
+        { id: 11, size_in_bytes: 25, created_at: "2026-12-16T18:00:00Z", key: `vitest-fs-Linux-X64-test-linux-unit-full-2-${hash64}-${shaOld}` },
+        { id: 12, size_in_bytes: 26, created_at: "2026-12-16T19:00:00Z", key: `vitest-fs-Linux-X64-test-linux-unit-full-2-${hash64}-${shaNew}` },
+        { id: 13, size_in_bytes: 190, created_at: "2026-12-16T18:00:00Z", key: `turbo-Linux-X64-app-packed-artifact-${shaOld}` },
+        { id: 14, size_in_bytes: 198, created_at: "2026-12-16T19:00:00Z", key: `turbo-Linux-X64-app-packed-artifact-${shaNew}` },
+        { id: 15, size_in_bytes: 1, created_at: "2026-12-16T18:00:00Z", key: `turbo-Linux-X64-test-linux-unit-1-${shaOld}` },
+        { id: 16, size_in_bytes: 1, created_at: "2026-12-16T19:00:00Z", key: `turbo-Linux-X64-test-linux-unit-1-${shaNew}` },
+        { id: 17, size_in_bytes: 1, created_at: "2026-12-16T18:00:00Z", key: `turbo-Linux-X64-test-linux-unit-2-${shaOld}` },
+        { id: 18, size_in_bytes: 1, created_at: "2026-12-16T19:00:00Z", key: `turbo-Linux-X64-test-linux-unit-2-${shaNew}` },
+        { id: 19, size_in_bytes: 2, created_at: "2026-12-16T18:00:00Z", key: `tsc-buildinfo-Linux-X64-static-checks-${hash64}-${shaOld}` },
+        { id: 20, size_in_bytes: 2, created_at: "2026-12-16T19:00:00Z", key: `tsc-buildinfo-Linux-X64-static-checks-${hash64}-${shaNew}` },
+        { id: 21, size_in_bytes: 559, created_at: "2026-12-16T17:00:00Z", key: "v0-rust-x86_64-unknown-linux-gnu-build-unix-Linux-x64-0c0b627b-f6e541c8" },
+        { id: 22, size_in_bytes: 410, created_at: "2026-12-16T17:00:00Z", key: `web-nm-v2-Linux-X64-node22.23.5-${hash64}` },
+        { id: 23, size_in_bytes: 506, created_at: "2026-12-16T17:00:00Z", key: `node-cache-Linux-x64-pnpm-${hash64}` },
+        { id: 24, size_in_bytes: 307, created_at: "2026-12-16T17:00:00Z", key: "playwright-chromium-Linux-X64-1.65.1" },
+        { id: 25, size_in_bytes: 10, created_at: "2026-12-16T17:00:00Z", key: `d1-migrated-v1-Linux-X64-${hash64}` },
+        { id: 26, size_in_bytes: 1, created_at: "2026-12-16T17:00:00Z", key: `ui-perf-seed-v2-Linux-X64-${hash64}` },
+      ],
+    })
+    const prunedIds = execFileSync("jq", ["-r", "-s", "--argjson", "keep", "1", jqFilter], {
+      input: samplePayload,
+      encoding: "utf8",
+    })
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => Number(line.split("\t")[0]))
+      .sort((a, b) => a - b)
+    expect(prunedIds).toEqual([1, 5, 7, 9, 11, 13, 15, 17, 19])
+  })
+
+  it("keeps staging-*.yml workflows strictly workflow_dispatch-only so scoped CI can skip full runs safely", () => {
+    const stagingFiles = readdirSync(workflowRoot)
+      .filter((name) => /^staging-[^/]+\.yml$/.test(name))
+      .sort()
+    expect(stagingFiles.length).toBeGreaterThanOrEqual(3)
+    for (const filename of stagingFiles) {
+      const text = normalizeWorkflow(readFileSync(resolve(workflowRoot, filename), "utf8"))
+      const onMatch = text.match(/^on:\n([\s\S]*?)(?=^\S)/m)
+      expect(onMatch, filename).not.toBeNull()
+      const triggerKeys = [...onMatch![1].matchAll(/^  ([A-Za-z0-9_-]+):/gm)].map((match) => match[1])
+      expect(triggerKeys, filename).toEqual(["workflow_dispatch"])
     }
   })
 

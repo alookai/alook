@@ -794,6 +794,25 @@ describe("canonical execution plan", () => {
     expect(viewRatchet.jobs.db_query_check).toBe(false)
     expect(viewRatchet.jobs.ui_e2e).toBe(false)
 
+    const stagingWorkflow = plan([".github/workflows/staging-loadtest.yml"])
+    expect(stagingWorkflow.full).toBe(false)
+    expect(stagingWorkflow.workflow_changed).toBe(true)
+    expect(stagingWorkflow.jobs.test_linux).toBe(true)
+    expect(stagingWorkflow.jobs.db_query_check).toBe(false)
+    expect(stagingWorkflow.jobs.ui_e2e).toBe(false)
+    expect(stagingWorkflow.jobs.rust).toBe(false)
+    expect(stagingWorkflow.jobs.static_checks).toBe(false)
+    expect(stagingWorkflow.suites.ci_contracts).toEqual(["scripts/ci/contracts/workflow-contract.test.ts"])
+    expect(unitShardCount(stagingWorkflow)).toBe(1)
+
+    const stagingWithBenchmark = plan([
+      ".github/workflows/staging-route-benchmark.yml",
+      "src/benchmark/src/route.ts",
+    ])
+    expect(stagingWithBenchmark.full).toBe(false)
+    expect(stagingWithBenchmark.suites.ci_contracts).toEqual(["scripts/ci/contracts/workflow-contract.test.ts"])
+    expect(stagingWithBenchmark.jobs.db_query_check).toBe(false)
+
     for (const failClosedPath of [
       "scripts/ci/runners/changed-scopes.mjs",
       "scripts/ci/change-scope-manifest.json",
@@ -803,11 +822,17 @@ describe("canonical execution plan", () => {
       "scripts/ci/contracts/unregistered-new.test.ts",
       "scripts/ci/fixtures/unknown-ratchet.json",
       "scripts/workspace-packages.mjs",
+      ".github/workflows/cache-cleanup.yml",
+      ".github/workflows/staging-invalid.yaml",
     ]) {
       const fullPlan = plan([failClosedPath])
       expect(fullPlan.full, failClosedPath).toBe(true)
       expect(fullPlan.full_reason, failClosedPath).toBe("policy_change")
     }
+
+    const mixedStagingAndCi = plan([".github/workflows/staging-loadtest.yml", ".github/workflows/ci.yml"])
+    expect(mixedStagingAndCi.full).toBe(true)
+    expect(mixedStagingAndCi.full_reason).toBe("policy_change")
   })
 
   it("selects the active app package without retired CLI suites", () => {
@@ -2024,19 +2049,37 @@ describe("compatibility and CLI fail-closed behavior", () => {
     }
   })
 
-  it("scales unit_matrix dynamically from 1 shard on small/smoke runs to 5 shards on full and web-project-full runs", () => {
+  it("scales unit_matrix dynamically across narrow web, high-fanout web core, large PR, and full runs", () => {
     const base = {
       jobs: { test_linux: true },
       full: false,
-      paths: ["src/web/src/lib/a.ts"],
-      changes: [{ status: "M", path: "src/web/src/lib/a.ts" }],
+      paths: ["src/web/src/components/a.tsx"],
+      changes: [{ status: "M", path: "src/web/src/components/a.tsx" }],
       suites: { smoke: [], unit_tasks: ["@alook/web#test"], linux: [] },
     }
     expect(unitShardCount({ ...base, jobs: { test_linux: false } })).toBe(0)
     expect(createUnitMatrix({ ...base, jobs: { test_linux: false } })).toEqual({ include: [] })
     expect(unitShardCount({ ...base, suites: { ...base.suites, smoke: ["src/shared/src/refs.test.ts"] } })).toBe(1)
     expect(unitShardCount(base)).toBe(1)
-    expect(unitShardCount({ ...base, changes: [{ status: "A", path: "src/web/src/lib/new.ts" }] })).toBe(1)
+    expect(unitShardCount({ ...base, paths: ["src/web/src/components/new.tsx"], changes: [{ status: "A", path: "src/web/src/components/new.tsx" }] })).toBe(1)
+    for (const corePath of [
+      "src/web/src/hooks/use-chat.ts",
+      "src/web/src/stores/community/chat.ts",
+      "src/web/src/lib/a.ts",
+      "src/web/src/contexts/auth-context.tsx",
+    ]) {
+      expect(unitShardCount({
+        ...base,
+        paths: [corePath],
+        changes: [{ status: "M", path: corePath }],
+      }), corePath).toBe(4)
+    }
+    expect(unitShardCount({
+      ...base,
+      paths: ["src/web/src/lib/a.ts"],
+      changes: [{ status: "M", path: "src/web/src/lib/a.ts" }],
+      suites: { smoke: [], unit_tasks: ["@alook/daemon#test"], linux: [] },
+    })).toBe(1)
     expect(unitShardCount({ ...base, changes: [{ status: "D", path: "src/web/src/lib/old.ts" }] })).toBe(12)
     expect(unitShardCount({ ...base, changes: [{ status: "R100", old_path: "src/web/src/lib/a.ts", path: "src/web/src/lib/b.ts" }] })).toBe(12)
     expect(unitShardCount({ ...base, paths: ["src/web/vitest.dom.config.mts"], changes: [{ status: "M", path: "src/web/vitest.dom.config.mts" }] })).toBe(12)
@@ -2048,12 +2091,18 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(createUnitMatrix({ ...base, full: true })).toEqual({
       include: Array.from({ length: 12 }, (_, index) => ({ shard: index + 1, total: 13 })),
     })
-    const manyWebPaths = Array.from({ length: 25 }, (_, i) => `src/web/src/lib/f${i}.ts`)
+    const manyNonCoreWebPaths = Array.from({ length: 25 }, (_, i) => `src/web/src/components/f${i}.tsx`)
     expect(unitShardCount({
       ...base,
-      paths: manyWebPaths,
-      changes: manyWebPaths.map((path) => ({ status: "M", path })),
+      paths: manyNonCoreWebPaths,
+      changes: manyNonCoreWebPaths.map((path) => ({ status: "M", path })),
     })).toBe(2)
+    const manyWithCorePath = [...manyNonCoreWebPaths, "src/web/src/hooks/use-shared.ts"]
+    expect(unitShardCount({
+      ...base,
+      paths: manyWithCorePath,
+      changes: manyWithCorePath.map((path) => ({ status: "M", path })),
+    })).toBe(4)
 
     const sharedFanOutPlan = {
       ...base,
@@ -2071,13 +2120,23 @@ describe("compatibility and CLI fail-closed behavior", () => {
     })).toBe(1)
   })
 
-  it("projects 12 unit shards end-to-end when M-only src/shared changes fan out to @alook/web#test while keeping narrow M-only web changes at 1 shard", () => {
+  it("projects 12 shards for shared fan-out, 4 shards for web core paths, and 1 shard for narrow web changes", () => {
     const sharedPlan = plan(["src/shared/src/community-capabilities.ts"])
     expect(sharedPlan.full).toBe(false)
     expect(sharedPlan.suites.unit_tasks).toContain("@alook/shared#test")
     expect(sharedPlan.suites.unit_tasks).toContain("@alook/web#test")
     expect(unitShardCount(sharedPlan)).toBe(12)
     expect(JSON.parse(projectPlan(sharedPlan).unit_matrix).include).toHaveLength(12)
+
+    const coreWebPlan = plan(["src/web/src/hooks/community/use-work-threads.ts"])
+    expect(coreWebPlan.full).toBe(false)
+    expect(coreWebPlan.suites.unit_tasks).toContain("@alook/web#test")
+    expect(coreWebPlan.suites.unit_tasks).not.toContain("@alook/shared#test")
+    expect(unitShardCount(coreWebPlan)).toBe(4)
+    const coreProj = projectPlan(coreWebPlan)
+    expect(JSON.parse(coreProj.unit_matrix).include).toHaveLength(4)
+    expect(coreProj.run_linux_runtime).toBe("true")
+    expect(coreProj.unit_shard_count).toBe("5")
 
     const narrowWebPlan = plan(["src/web/src/app/page.tsx"])
     expect(narrowWebPlan.full).toBe(false)

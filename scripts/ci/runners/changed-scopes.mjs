@@ -23,6 +23,8 @@ const BLOG_CONTENT = /^src\/web\/blog\/src\/content\/[^/]+\.mdx$/
 const BLOG_ASSET = /^src\/web\/blog\/public\/blog(?:\/|$)/
 const MARKDOWN = /(?:^|\/)\w[^/]*\.md$/i
 const WORKFLOW = /^\.github\/workflows\//
+const STAGING_WORKFLOW = /^\.github\/workflows\/staging-[^/]+\.yml$/
+const HIGH_FANOUT_WEB_CORE = /^src\/web\/src\/(?:hooks|stores|lib|contexts)\//
 const GLOBAL_PATHS = new Set([
   "codecov.yml",
   "package.json",
@@ -63,6 +65,7 @@ const SCOPED_FIXTURE_CONTRACTS = {
   "scripts/ci/fixtures/web-view-effect-ratchet.json": "scripts/ci/contracts/web-view-effect-contract.test.ts",
 }
 const DB_QUERY_SKIP_FILES = [
+  STAGING_WORKFLOW,
   /(?:^|\/)wrangler\.toml$/,
   /(?:^|\/)eslint\.config\.[cm]?[jt]s$/,
   /^src\/web\/src\/lib\/(?:root-sitemap|analytics-consent|product-analytics(?:-[^/]+)?)(?:\.test)?\.tsx?$/,
@@ -281,6 +284,7 @@ function scopedScriptContract(path, manifest) {
   if (isMarkdown(path)) return null
   const declared = new Set((manifest.ci_contract_tests || []).map((entry) => entry.file))
   const pick = (candidate) => (declared.has(candidate) ? candidate : null)
+  if (STAGING_WORKFLOW.test(path)) return pick("scripts/ci/contracts/workflow-contract.test.ts")
   if (pathWithin(path, "scripts/ui-perf-check")) return pick("scripts/ci/contracts/ui-perf-check-boundary-contract.test.ts")
   if (pathWithin(path, "scripts/db-query-check")) return pick("scripts/ci/contracts/db-query-check-boundary-contract.test.ts")
   if (Object.hasOwn(SCOPED_FIXTURE_CONTRACTS, path)) return pick(SCOPED_FIXTURE_CONTRACTS[path])
@@ -333,9 +337,10 @@ function fullReason(paths, { forceFull, benchmarkOnly, fallbackReason, manifest 
   if (!docsOnly && !blogOnly && paths.every((path) => isMarkdown(path) || isBlogContent(path))) {
     return "mixed_content"
   }
-  if (paths.some((path) => WORKFLOW.test(path) || GLOBAL_PATHS.has(path)
+  if (paths.some((path) => (WORKFLOW.test(path) && !STAGING_WORKFLOW.test(path))
+    || GLOBAL_PATHS.has(path)
     || (path.startsWith("scripts/") && !isScopedScriptPath(path, manifest))
-    || (path.startsWith(".github/") && !isMarkdown(path)))) {
+    || (path.startsWith(".github/") && !isMarkdown(path) && !STAGING_WORKFLOW.test(path)))) {
     return "policy_change"
   }
   if (paths.some((path) => [".claude/", ".openai/", "docs/"]
@@ -718,6 +723,7 @@ export function unitShardCount(plan) {
     || plan.changes.some((change) => !change.status.startsWith("M") && !change.status.startsWith("A"))
     || plan.paths.some((path) => !moduleUnitInput(path))
   )) return 12
+  if (webSelected && plan.paths.some((path) => HIGH_FANOUT_WEB_CORE.test(path))) return 4
   if (webSelected && plan.paths.length >= 25) return 2
   return 1
 }

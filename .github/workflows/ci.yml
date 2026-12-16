@@ -268,7 +268,9 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Turbo cache
+        id: turbo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
@@ -276,6 +278,12 @@ jobs:
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @alook/web build:auth
+      - name: Save Turbo cache
+        if: github.ref == 'refs/heads/main' && steps.turbo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
 
   blog-build:
     name: Blog build
@@ -330,7 +338,9 @@ jobs:
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Turbo cache
+        id: turbo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
@@ -356,6 +366,12 @@ jobs:
             --attempt "${{ needs.ui-e2e-build.outputs.artifact_attempt }}" \
             --head-sha "${{ github.sha }}" --zones "$zones"
       - run: pnpm --filter @alook/web verify:blog-dry-run
+      - name: Save Turbo cache
+        if: github.ref == 'refs/heads/main' && steps.turbo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
 
   static-checks:
     name: Static checks
@@ -376,14 +392,17 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Turbo cache
+        id: turbo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - name: Restore TypeScript incremental caches
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tsc-buildinfo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             src/api/node_modules/.cache/tsc
@@ -426,6 +445,29 @@ jobs:
       - name: Dead code detection for selected tasks
         if: needs.scope.outputs.knip_tasks != '[]'
         run: node scripts/ci/runners/run-turbo.mjs --plan-group knip_tasks
+      - name: Save Turbo cache
+        if: github.ref == 'refs/heads/main' && steps.turbo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
+      - name: Save TypeScript incremental caches
+        if: github.ref == 'refs/heads/main' && steps.tsc-buildinfo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            src/api/node_modules/.cache/tsc
+            src/app/node_modules/.cache/tsc
+            src/daemon/node_modules/.cache/tsc
+            src/daemon/agent-driver/node_modules/.cache/tsc
+            src/email-worker/node_modules/.cache/tsc
+            src/queue-worker/node_modules/.cache/tsc
+            src/shared/node_modules/.cache/tsc
+            src/storybook/node_modules/.cache/tsc
+            src/web/node_modules/.cache/tsc
+            src/ws-do/node_modules/.cache/tsc
+            tests/utils/node_modules/.cache/tsc
+          key: tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '**/tsconfig*.json') }}-${{ github.sha }}
 
   static-checks-web-lint:
     name: Static checks Web Lint (${{ matrix.shard }}/${{ matrix.total }})
@@ -489,14 +531,18 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Turbo cache
+        id: turbo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-${{ github.sha }}
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Vitest FS cache
+        id: vitest-fs-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.cache/vitest-fs-cache
           key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ needs.scope.outputs.execution_mode == 'main-smoke' && 'smoke' || 'full' }}-${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml', 'vitest*.mts', 'src/**/vitest*.mts', 'scripts/ci/vitest-isolate-cleanup.mjs') }}-${{ github.sha }}
@@ -548,6 +594,18 @@ jobs:
             coverage/coverage-final.json
           if-no-files-found: error
           retention-days: 14
+      - name: Save Turbo cache
+        if: github.ref == 'refs/heads/main' && steps.turbo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-${{ github.sha }}
+      - name: Save Vitest FS cache
+        if: github.ref == 'refs/heads/main' && steps.vitest-fs-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/vitest-fs-cache
+          key: vitest-fs-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ needs.scope.outputs.execution_mode == 'main-smoke' && 'smoke' || 'full' }}-${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml', 'vitest*.mts', 'src/**/vitest*.mts', 'scripts/ci/vitest-isolate-cleanup.mjs') }}-${{ github.sha }}
 
   test-linux-runtime:
     name: Tests & Coverage Runtime (workerd)
@@ -570,7 +628,9 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Turbo cache
+        id: turbo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
@@ -619,6 +679,12 @@ jobs:
             coverage/coverage-final.json
           if-no-files-found: error
           retention-days: 14
+      - name: Save Turbo cache
+        if: github.ref == 'refs/heads/main' && steps.turbo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
 
   test-linux-native:
     name: Tests & Coverage Native (ubuntu-latest)
@@ -639,7 +705,9 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Turbo cache
+        id: turbo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
@@ -680,6 +748,12 @@ jobs:
           if node -e 'process.exit(JSON.parse(process.env.LINUX_SUITES).includes("daemon-packed") ? 0 : 1)'; then
             pnpm --filter @alook/daemon exec vitest run --config vitest.packed.config.mts --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemon-self-update.real.test.ts --silent=passed-only --reporter=minimal
           fi
+      - name: Save Turbo cache
+        if: github.ref == 'refs/heads/main' && steps.turbo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
 
   test-linux:
     name: Tests & Coverage (ubuntu-latest)
@@ -911,7 +985,9 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Turbo cache
+        id: turbo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
@@ -944,6 +1020,12 @@ jobs:
             fi
           done
           node scripts/ci/runners/run-turbo.mjs run test "${filters[@]}"
+      - name: Save Turbo cache
+        if: github.ref == 'refs/heads/main' && steps.turbo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
 
   app-packed-artifact:
     name: App Packed Artifact
@@ -975,7 +1057,9 @@ jobs:
         with:
           node-version: "22.23.5"
           cache: pnpm
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Turbo cache
+        id: turbo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
@@ -1028,6 +1112,12 @@ jobs:
             ${{ runner.temp }}/alook-app-packed-artifact/artifact-verification/negative-wrangler.log
           if-no-files-found: error
           retention-days: 7
+      - name: Save Turbo cache
+        if: github.ref == 'refs/heads/main' && steps.turbo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
 
   e2e:
     name: E2E Tests
