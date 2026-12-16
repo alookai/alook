@@ -1,11 +1,13 @@
 {
   "identifier": "native-caption-dev",
-  "description": "Native caption drag and double-click actions in the trusted development main document",
+  "description": "Native caption drag, double-click, and desktop window controls in the trusted development main document",
   "windows": [
     "main"
   ],
   "platforms": [
-    "macOS"
+    "macOS",
+    "windows",
+    "linux"
   ],
   "local": false,
   "remote": {
@@ -15,6 +17,9 @@
   },
   "permissions": [
     "core:window:allow-start-dragging",
-    "core:window:allow-internal-toggle-maximize"
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close"
   ]
 }

@@ -1,20 +1,26 @@
 {
   "identifier": "native-caption",
-  "description": "Native caption drag and double-click actions in the trusted main document",
+  "description": "Native caption drag, double-click, and desktop window controls in the trusted main and recovery documents",
   "windows": [
     "main"
   ],
   "platforms": [
-    "macOS"
+    "macOS",
+    "windows",
+    "linux"
   ],
   "local": true,
   "remote": {
     "urls": [
-      "https://alook.ai"
+      "https://alook.ai",
+      "http://alook-recovery.localhost"
     ]
   },
   "permissions": [
     "core:window:allow-start-dragging",
-    "core:window:allow-internal-toggle-maximize"
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close"
   ]
 }

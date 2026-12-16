@@ -178,6 +178,8 @@ fn apply_action(handle: &AppHandle, action: ZoomAction) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     *current = next;
     drop(current);
+    #[cfg(windows)]
+    crate::windows_chrome::refresh_window_metrics(&window);
     crate::native_geometry::changed(&window);
     persist_percent(&settings_path(handle)?, next)
 }

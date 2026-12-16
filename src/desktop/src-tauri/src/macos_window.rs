@@ -1,4 +1,7 @@
-use crate::native_geometry::GeometrySnapshot;
+use crate::{
+    desktop_chrome::{DesktopChromeMode, DesktopMaximizeButtonState},
+    native_geometry::GeometrySnapshot,
+};
 use block2::RcBlock;
 use objc2::{
     msg_send,
@@ -121,8 +124,26 @@ fn validate_top_inset(top: f64, fullscreen: bool) -> Result<f64, String> {
     Ok(top)
 }
 
+const MACOS_TRAFFIC_LIGHT_TRAILING_PADDING: f64 = 8.0;
+const MACOS_DEFAULT_LEFT_INSET: f64 = 80.0;
+
 fn caption_visible(fullscreen: bool) -> bool {
     !fullscreen
+}
+
+fn compute_traffic_light_left_inset(
+    max_button_right: f64,
+    viewport_width: f64,
+    fullscreen: bool,
+) -> f64 {
+    if fullscreen || !viewport_width.is_finite() || viewport_width <= 0.0 {
+        return 0.0;
+    }
+    if max_button_right.is_finite() && max_button_right > 0.0 {
+        (max_button_right + MACOS_TRAFFIC_LIGHT_TRAILING_PADDING).clamp(0.0, viewport_width)
+    } else {
+        MACOS_DEFAULT_LEFT_INSET.clamp(0.0, viewport_width)
+    }
 }
 
 pub fn measure_geometry(
@@ -184,6 +205,7 @@ pub fn measure_geometry(
         let fullscreen = window
             .is_fullscreen()
             .map_err(|_| "geometry_window_unavailable")?;
+        let mut max_button_right: f64 = 0.0;
         if !fullscreen {
             for button_type in [0usize, 1, 2] {
                 let button: *mut AnyObject =
@@ -207,9 +229,13 @@ pub fn measure_geometry(
                     bounds.origin.y + height - rect.origin.y
                 };
                 top = top.max(occupied.clamp(0.0, height - bottom));
+                let button_right = (rect.origin.x + rect.size.width - bounds.origin.x).clamp(0.0, width);
+                max_button_right = max_button_right.max(button_right);
             }
         }
         let top = validate_top_inset(top, fullscreen)?;
+        let left_inset = compute_traffic_light_left_inset(max_button_right, width, fullscreen);
+        let maximized = window.is_maximized().unwrap_or(false);
         Ok(GeometrySnapshot {
             top,
             right,
@@ -219,6 +245,13 @@ pub fn measure_geometry(
             viewport_height: height,
             caption: caption_visible(fullscreen),
             zoom: None,
+            chrome_mode: Some(DesktopChromeMode::IntegratedLeftControls),
+            left_inset: Some(left_inset),
+            right_inset: Some(0.0),
+            is_fullscreen: Some(fullscreen),
+            is_maximized: Some(maximized),
+            supports_snap_hover: Some(false),
+            maximize_button_state: Some(DesktopMaximizeButtonState::Idle),
         })
     }
 }
@@ -323,5 +356,14 @@ mod tests {
             Err("geometry_caption_unavailable".into())
         );
         assert_eq!(validate_top_inset(0.0, true), Ok(0.0));
+    }
+
+    #[test]
+    fn traffic_light_left_inset_measures_live_edge_with_padding_and_clears_in_fullscreen() {
+        assert_eq!(compute_traffic_light_left_inset(70.0, 1200.0, false), 78.0);
+        assert_eq!(compute_traffic_light_left_inset(0.0, 1200.0, false), 80.0);
+        assert_eq!(compute_traffic_light_left_inset(70.0, 1200.0, true), 0.0);
+        assert_eq!(compute_traffic_light_left_inset(500.0, 400.0, false), 400.0);
+        assert_eq!(compute_traffic_light_left_inset(f64::NAN, 1200.0, false), 80.0);
     }
 }

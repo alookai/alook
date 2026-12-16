@@ -1827,6 +1827,13 @@ fn recovery_html_for(development: bool) -> String {
     main{width:100%;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:max(24px,var(--app-safe-area-top,env(safe-area-inset-top))) max(24px,var(--app-safe-area-right,env(safe-area-inset-right))) max(24px,var(--app-safe-area-bottom,env(safe-area-inset-bottom))) max(24px,var(--app-safe-area-left,env(safe-area-inset-left)));text-align:center;cursor:pointer;outline:none;-webkit-user-select:none;user-select:none}
     [data-alook-native-caption]{display:none;position:fixed;top:0;left:0;right:0;height:var(--app-safe-area-top);z-index:1000;user-select:none}
     html[data-alook-native-caption="true"] [data-alook-native-caption]{display:block}
+    [data-alook-recovery-controls]{display:none;position:fixed;top:0;right:0;height:var(--app-safe-area-top,38px);z-index:1001;align-items:stretch}
+    html[data-alook-native-caption="true"][data-alook-recovery-win-controls="true"] [data-alook-recovery-controls]{display:flex}
+    [data-alook-recovery-controls] button{appearance:none;border:0;margin:0;padding:0;width:46px;height:100%;display:inline-flex;align-items:center;justify-content:center;background:transparent;color:var(--foreground);cursor:pointer}
+    [data-alook-recovery-controls] button:hover{background:color-mix(in srgb,var(--foreground) 10%,transparent)}
+    [data-alook-recovery-controls] button[data-action="close"]:hover{background:#e81123;color:#fff}
+    [data-alook-recovery-controls] button:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
+    [data-alook-recovery-controls] svg{width:12px;height:12px;color:currentColor}
     main:focus-visible svg{outline:3px solid var(--ring);outline-offset:4px;border-radius:50%}
     svg{width:48px;height:48px;color:var(--foreground)}
     p{margin:0;color:var(--muted-foreground);font-size:16px;line-height:1.55}
@@ -1837,6 +1844,11 @@ fn recovery_html_for(development: bool) -> String {
 </head>
 <body>
   <div data-alook-native-caption data-tauri-drag-region aria-hidden="true"></div>
+  <div data-alook-recovery-controls data-tauri-drag-region="false">
+    <button type="button" data-action="minimize" aria-label="Minimize"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2 6h8"/></svg></button>
+    <button type="button" data-action="maximize" aria-label="Maximize"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="2.2" y="2.2" width="7.6" height="7.6"/></svg></button>
+    <button type="button" data-action="close" aria-label="Close"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+  </div>
   <main data-testid="webview-recovery" role="button" tabindex="0" aria-label="Refresh">
     <svg data-testid="recovery-refresh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8.1 8.1 0 0 0-15.5-2M4 4v5h5M4 13a8.1 8.1 0 0 0 15.5 2M20 20v-5h-5"/></svg>
     <p data-testid="recovery-message" role="status" aria-live="polite">Network connection failed. Click to refresh</p>
@@ -1878,9 +1890,25 @@ fn recovery_html_for(development: bool) -> String {
     const onBlur=()=>{blurred=true};
     const onFocus=()=>{if(!blurred)return;blurred=false;refresh()};
     const onVisibilityChange=()=>{if(document.hidden){hidden=true;return}if(!hidden)return;hidden=false;refresh()};
+    const recoveryControls=typeof document.querySelector==="function"?document.querySelector('[data-alook-recovery-controls]'):null;
+    if(window.__ALOOK_NATIVE_RUNTIME__?.platform==="windows"&&document.documentElement?.dataset){
+      document.documentElement.dataset.alookRecoveryWinControls="true";
+    }
+    const onControlClick=event=>{
+      event.stopPropagation();
+      const action=event.currentTarget?.getAttribute?.("data-action");
+      const current=window.__TAURI__?.window?.getCurrentWindow?.();
+      if(!current)return;
+      if(action==="minimize"&&typeof current.minimize==="function")void Promise.resolve(current.minimize()).catch(()=>{});
+      else if(action==="maximize"&&typeof current.toggleMaximize==="function")void Promise.resolve(current.toggleMaximize()).catch(()=>{});
+      else if(action==="close"&&typeof current.close==="function")void Promise.resolve(current.close()).catch(()=>{});
+    };
     const listeners=[];
     const listen=(owner,type,handler)=>{owner.addEventListener(type,handler);listeners.push([owner,type,handler])};
     const cleanup=()=>{while(listeners.length){const [owner,type,handler]=listeners.pop();owner.removeEventListener(type,handler)}};
+    if(recoveryControls&&typeof recoveryControls.querySelectorAll==="function"){
+      for(const btn of recoveryControls.querySelectorAll("button[data-action]"))listen(btn,"click",onControlClick);
+    }
     listen(surface,"click",refresh);
     listen(surface,"keydown",onKeydown);
     listen(window,"hashchange",syncHash);
@@ -2189,6 +2217,101 @@ mod tests {
     }
 
     #[test]
+    fn recovery_windows_caption_controls_activate_only_on_windows_and_dispatch_window_actions() {
+        let html = recovery_html_for(false);
+        let script = html
+            .split("<script>")
+            .nth(1)
+            .unwrap()
+            .split(FRAME_READY_SCRIPT)
+            .next()
+            .unwrap();
+        let output = std::process::Command::new("node")
+            .arg("-e")
+            .arg(
+                r#"
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const script = process.argv[1];
+
+function runForPlatform(platform) {
+  const dataset = {};
+  const calls = [];
+  let stoppedCount = 0;
+  const buttonHandlers = new Map();
+  const makeButton = (action) => ({
+    getAttribute: (name) => (name === 'data-action' ? action : null),
+    addEventListener: (type, fn) => buttonHandlers.set(action + ':' + type, fn),
+    removeEventListener: (type) => buttonHandlers.delete(action + ':' + type),
+  });
+  const buttons = ['minimize', 'maximize', 'close'].map(makeButton);
+  const surface = {
+    setAttribute: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const message = { textContent: '' };
+  const controls = { querySelectorAll: () => buttons };
+  const context = {
+    URL,
+    URLSearchParams,
+    location: { hash: '#reason=initialization', replace: () => calls.push('replace') },
+    document: {
+      hidden: false,
+      documentElement: { dataset },
+      querySelector: (sel) => {
+        if (sel === '[data-testid="webview-recovery"]') return surface;
+        if (sel === '[data-testid="recovery-message"]') return message;
+        if (sel === '[data-alook-recovery-controls]') return controls;
+        return null;
+      },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    },
+    __ALOOK_NATIVE_RUNTIME__: { platform, formFactor: 'desktop' },
+    __TAURI__: {
+      window: {
+        getCurrentWindow: () => ({
+          minimize: async () => { calls.push('minimize'); },
+          toggleMaximize: async () => { calls.push('maximize'); },
+          close: async () => { calls.push('close'); },
+        }),
+      },
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  context.window = context;
+  vm.runInNewContext(script, context);
+  for (const btn of buttons) {
+    const action = btn.getAttribute('data-action');
+    const handler = buttonHandlers.get(action + ':click');
+    assert.equal(typeof handler, 'function');
+    handler({ currentTarget: btn, stopPropagation: () => { stoppedCount += 1; } });
+  }
+  return { dataset, calls, stoppedCount };
+}
+
+const winRes = runForPlatform('windows');
+assert.equal(winRes.dataset.alookRecoveryWinControls, 'true');
+assert.deepEqual(winRes.calls, ['minimize', 'maximize', 'close']);
+assert.equal(winRes.stoppedCount, 3);
+
+const macRes = runForPlatform('macos');
+assert.equal(macRes.dataset.alookRecoveryWinControls, undefined);
+"#,
+            )
+            .arg(script)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
     fn protocol_response_is_private_html() {
         let request = Request::builder()
             .uri("alook-recovery://localhost/network-error")
@@ -2391,6 +2514,9 @@ mod tests {
         for command in [
             "native_geometry_snapshot",
             "desktop_system_notification_show",
+            "desktop_tab_close_listen",
+            "desktop_tab_close_unlisten",
+            "desktop_window_set_maximize_rect",
         ] {
             assert!(authority
                 .resolve_access(command, "main", "main", &production)
@@ -2423,17 +2549,60 @@ mod tests {
                 .is_some(),
             cfg!(windows)
         );
-        assert!(authority
-            .resolve_access(
-                "desktop_system_notification_show",
-                "main",
-                "main",
-                &recovery
-            )
-            .is_none());
+        for command in [
+            "desktop_system_notification_show",
+            "desktop_tab_close_listen",
+            "desktop_tab_close_unlisten",
+            "desktop_window_set_maximize_rect",
+        ] {
+            assert!(
+                authority
+                    .resolve_access(command, "main", "main", &recovery)
+                    .is_none(),
+                "{command} must stay denied on recovery origin"
+            );
+        }
+        let untrusted = Origin::Remote {
+            url: Url::parse("https://untrusted.invalid/c").unwrap(),
+        };
+        for caption_command in [
+            "plugin:window|start_dragging",
+            "plugin:window|internal_toggle_maximize",
+            "plugin:window|minimize",
+            "plugin:window|toggle_maximize",
+            "plugin:window|close",
+        ] {
+            assert!(
+                authority
+                    .resolve_access(caption_command, "main", "main", &production)
+                    .is_some(),
+                "{caption_command} must be allowed on main/production"
+            );
+            assert!(
+                authority
+                    .resolve_access(caption_command, "main", "main", &recovery)
+                    .is_some(),
+                "{caption_command} must be allowed on main/recovery"
+            );
+            assert!(
+                authority
+                    .resolve_access(caption_command, "other", "other", &production)
+                    .is_none(),
+                "{caption_command} must be denied on non-main"
+            );
+            assert!(
+                authority
+                    .resolve_access(caption_command, "main", "main", &untrusted)
+                    .is_none(),
+                "{caption_command} must be denied on untrusted"
+            );
+        }
         let local = Origin::Local;
         for command in [
             "desktop_system_notification_show",
+            "desktop_tab_close_listen",
+            "desktop_tab_close_unlisten",
+            "desktop_window_set_maximize_rect",
             "daemon_pair",
             "daemon_runtime_capability",
             "close_splashscreen",

@@ -6,6 +6,9 @@ desktop => {
     if (typeof api?.webview?.getCurrentWebview !== 'function') return false
     if (api.webview.getCurrentWebview().label !== 'main') return true
     const edges = ['top', 'right', 'bottom', 'left']
+    const chromeModes = new Set(['integrated-left-controls', 'integrated-right-controls', 'native-frame-strip'])
+    const maximizeStates = new Set(['idle', 'hover', 'pressed'])
+    const desktopChromeKeys = ['chromeMode', 'leftInset', 'rightInset', 'isFullscreen', 'isMaximized', 'supportsSnapHover', 'maximizeButtonState']
     const retryDelays = [50, 150, 300, 600, 1000]
     const subscribers = new Set()
     let state = Object.freeze({ status: 'pending', insets: null })
@@ -34,6 +37,15 @@ desktop => {
       && value.left + value.right <= value.viewportWidth
       && value.top + value.bottom <= value.viewportHeight
       && (value.zoom === undefined || (Number.isFinite(value.zoom) && value.zoom > 0))
+      && (!desktop || (
+        (value.chromeMode === undefined || chromeModes.has(value.chromeMode))
+        && (value.leftInset === undefined || (Number.isFinite(value.leftInset) && value.leftInset >= 0))
+        && (value.rightInset === undefined || (Number.isFinite(value.rightInset) && value.rightInset >= 0))
+        && (value.isFullscreen === undefined || typeof value.isFullscreen === 'boolean')
+        && (value.isMaximized === undefined || typeof value.isMaximized === 'boolean')
+        && (value.supportsSnapHover === undefined || typeof value.supportsSnapHover === 'boolean')
+        && (value.maximizeButtonState === undefined || maximizeStates.has(value.maximizeButtonState))
+      ))
       && (value.windowHeight === undefined && value.windowBottom === undefined
         || Number.isFinite(value.windowHeight) && value.windowHeight >= value.viewportHeight
           && Number.isFinite(value.windowBottom) && value.windowBottom >= 0 && value.windowBottom <= value.windowHeight
@@ -100,8 +112,13 @@ desktop => {
       retryIndex = 0
       const keys = [...edges, 'viewportWidth', 'viewportHeight', 'caption']
       if (value.zoom !== undefined) keys.push('zoom')
+      if (desktop) {
+        for (const key of desktopChromeKeys) {
+          if (value[key] !== undefined) keys.push(key)
+        }
+      }
       if (value.windowHeight !== undefined) keys.push('windowHeight', 'windowBottom')
-      const compareKeys = desktop ? [...edges, 'caption', 'zoom'] : keys
+      const compareKeys = desktop ? [...edges, 'caption', 'zoom', ...desktopChromeKeys] : keys
       if (state.status === 'ready' && compareKeys.every(key => state.insets[key] === value[key])
         && (state.insets.windowHeight === undefined) === (value.windowHeight === undefined)) return
       const insets = Object.freeze(Object.fromEntries(keys.map(key => [key, value[key]])))
