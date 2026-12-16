@@ -3056,6 +3056,23 @@ it("uploads Alook Slides via page upload --slides (file & dir with theme.css + a
       filename: "extra.png",
     });
     expect(JSON.parse(cap.lines().at(-1)!)).toMatchObject({ success: { path: "./assets/abc123.png" } });
+
+    // Error paths: --cover with --slides, missing slides.md in dir, non-image asset
+    cap.lines().length = 0;
+    await main(["page", "upload", "--slides", mdFile, "--cover", imgPath]);
+    expect(JSON.parse(cap.lines().at(-1)!).error).toContain("--cover");
+
+    const emptyDir = join(folder, "no-slides");
+    await fs.mkdir(emptyDir, { recursive: true });
+    cap.lines().length = 0;
+    await main(["page", "upload", "--slides", emptyDir]);
+    expect(JSON.parse(cap.lines().at(-1)!).error).toContain("slides.md");
+
+    const badImg = join(folder, "bad.svg");
+    await fs.writeFile(badImg, "<svg/>");
+    cap.lines().length = 0;
+    await main(["page", "asset", "upload", "--id", "page_slides_1", "--file", badImg]);
+    expect(JSON.parse(cap.lines().at(-1)!).error).toContain("PNG, JPEG, WebP, or GIF");
   } finally {
     await fs.rm(folder, { recursive: true, force: true });
   }

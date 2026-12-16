@@ -206,6 +206,28 @@ describe("GET /p/:token public share route", () => {
       "## Architecture",
       "",
       "![Chart](./assets/chart.png)",
+      "",
+      "---",
+      "",
+      "<!-- layout: two-col -->",
+      "<!-- clicks -->",
+      "",
+      "## Comparison",
+      "",
+      "- **Bold** *italic* `code` [link](https://alook.ai)",
+      "",
+      "|||",
+      "",
+      "```ts",
+      "const ok = true",
+      "```",
+      "",
+      "---",
+      "",
+      "<!-- layout: quote -->",
+      "",
+      "> Ship clean slides.",
+      "> — Team",
     ].join("\n")
     const customCss = '@import url("https://evil.example/x.css"); .alook-slide-canvas.hero-slide { background-image: url("./assets/chart.png"); }'
 
@@ -247,6 +269,7 @@ describe("GET /p/:token public share route", () => {
 
     const res = await app.request(`https://alook.page/p/${validToken}`, {}, env)
     expect(res.status).toBe(200)
+    const etagWithTheme = res.headers.get("etag")!
     const csp = res.headers.get("content-security-policy") ?? ""
     expect(csp).toContain("script-src 'sha256-")
     expect(csp).toContain("style-src 'sha256-")
@@ -259,12 +282,30 @@ describe("GET /p/:token public share route", () => {
     expect(html).toContain(`data-testid="${PUBLIC_PAGE_TESTIDS.publicPageBadge}"`)
     expect(html).toContain(`/p/${validToken}/assets/chart.png`)
     expect(html).toContain('[data-slide-scope="public"] .alook-slide-canvas.hero-slide')
+    expect(html).toContain("<strong>Bold</strong>")
+    expect(html).toContain("<cite>Team</cite>")
     expect(html).not.toContain("evil.example")
+
+    // B4: Removing theme.css with unchanged Markdown invalidates composite ETag (returns 200, not stale 304)
+    const cachedHit = await app.request(`https://alook.page/p/${validToken}`, { headers: { "If-None-Match": etagWithTheme } }, env)
+    expect(cachedHit.status).toBe(304)
+    r2Map.delete("pages/page_slides/theme.css")
+    const afterThemeCleared = await app.request(`https://alook.page/p/${validToken}`, { headers: { "If-None-Match": etagWithTheme } }, env)
+    expect(afterThemeCleared.status).toBe(200)
+    expect(afterThemeCleared.headers.get("etag")).not.toBe(etagWithTheme)
 
     const assetRes = await app.request(`https://alook.page/p/${validToken}/assets/chart.png`, {}, env)
     expect(assetRes.status).toBe(200)
     expect(assetRes.headers.get("content-type")).toBe("image/png")
     expect(assetRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
+    const assetCached = await app.request(
+      `https://alook.page/p/${validToken}/assets/chart.png`,
+      { headers: { "If-None-Match": assetRes.headers.get("etag")! } },
+      env,
+    )
+    expect(assetCached.status).toBe(304)
+    const badAssetName = await app.request(`https://alook.page/p/${validToken}/assets/evil.svg`, {}, env)
+    expect(badAssetName.status).toBe(404)
 
     mocks.byToken.mockResolvedValueOnce(null)
     const revokedAsset = await app.request(`https://alook.page/p/${validToken}/assets/chart.png`, {}, env)

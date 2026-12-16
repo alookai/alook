@@ -5,20 +5,18 @@ import { preconnect } from "react-dom"
 import { useQuery } from "@tanstack/react-query"
 import { useThemeScope } from "@/lib/theme/theme-scope"
 import {
-  AlertCircle,
   Check,
   Copy,
   ExternalLink,
   Globe,
   ListFilter,
-  Lock,
-  Maximize,
-  Minimize,
-  RefreshCw,
   Shield,
-  XIcon,
 } from "@/components/icons/lucide"
-import { PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
+import {
+  ArtifactCornerActions,
+  ArtifactErrorState,
+  PageLoadingOverlay,
+} from "@/components/community/pages/page-loading-overlay"
 import { openMessageExternalLink } from "@/components/community/messages/markdown/message-external-link"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
@@ -316,8 +314,8 @@ export function OpenArtifactSheet({
       }}
       modal
     >
-      {displayedPage?.type === "docs" ? (
-        <OpenArtifactSheetContainer key={pageKey} open={open} fullscreen={fullscreen}>
+      <OpenArtifactSheetContainer key={pageKey} open={open} fullscreen={fullscreen}>
+        {displayedPage?.type === "docs" ? (
           <LazyAlookDocSheetSurface
             openNonce={displayedNonce}
             page={displayedPage}
@@ -335,9 +333,7 @@ export function OpenArtifactSheet({
             tocTrigger={(headings) => <DocTocPopover headings={headings} />}
             shareTrigger={(pageId) => <PageSharePopover pageId={pageId} />}
           />
-        </OpenArtifactSheetContainer>
-      ) : displayedPage?.type === "slides" ? (
-        <OpenArtifactSheetContainer key={pageKey} open={open} fullscreen={fullscreen}>
+        ) : displayedPage?.type === "slides" ? (
           <LazyAlookSlidesSheetSurface
             openNonce={displayedNonce}
             page={displayedPage}
@@ -359,19 +355,18 @@ export function OpenArtifactSheet({
             )}
             shareTrigger={(pageId) => <PageSharePopover pageId={pageId} />}
           />
-        </OpenArtifactSheetContainer>
-      ) : (
-        <OpenArtifactSheetSurface
-          key={pageKey}
-          openNonce={displayedNonce}
-          page={displayedPage}
-          sourceMessageId={displayedSourceMessageId}
-          open={open}
-          fullscreen={fullscreen}
-          onToggleFullscreen={() => setFullscreen((current) => !current)}
-          onClose={() => onOpenChange(false)}
-        />
-      )}
+        ) : (
+          <OpenArtifactSheetSurface
+            openNonce={displayedNonce}
+            page={displayedPage}
+            sourceMessageId={displayedSourceMessageId}
+            open={open}
+            fullscreen={fullscreen}
+            onToggleFullscreen={() => setFullscreen((current) => !current)}
+            onClose={() => onOpenChange(false)}
+          />
+        )}
+      </OpenArtifactSheetContainer>
     </Sheet>
   )
 }
@@ -395,14 +390,7 @@ function OpenArtifactSheetSurface({
 }) {
   const owner = useApplicationOwner()
   const { mode: scopedMode } = useThemeScope()
-  const resize = useSheetResize({
-    defaultWidth: DEFAULT_ARTIFACT_SHEET_WIDTH,
-    minWidth: MIN_ARTIFACT_SHEET_WIDTH,
-  })
-  const sheetRef = useRef<HTMLDivElement>(null)
   const [retryNonce, setRetryNonce] = useState(0)
-
-  useFlipMorph(sheetRef, fullscreen, open)
 
   const themeScheme: OpenArtifactThemeScheme = scopedMode === "dark" ? "dark" : "light"
   const typeInfo = describePageType(page?.type)
@@ -485,63 +473,17 @@ function OpenArtifactSheetSurface({
   }, [clearPrefetch, resetFrameReveal, tokenQuery])
 
   return (
-    <SheetContent
-      ref={sheetRef}
-      data-alook="artifact-sheet"
-      data-testid={tid.openArtifactSheet}
-      data-fullscreen={fullscreen ? "true" : "false"}
-      side="right"
-      showOverlay
-      showCloseButton={false}
-      style={{
-        "--open-artifact-width": `${resize.width}px`,
-        "--open-artifact-max-width": "85vw",
-        maxWidth: "none",
-      } as React.CSSProperties}
-      className={cn(
-        "data-[side=right]:h-full data-[side=right]:w-full data-[side=right]:max-w-none data-[side=right]:overflow-hidden",
-        fullscreen
-          ? "data-[side=right]:sm:inset-2 data-[side=right]:sm:left-2 data-[side=right]:sm:right-2 data-[side=right]:sm:h-auto data-[side=right]:sm:w-auto data-[side=right]:sm:rounded-xl data-[side=right]:sm:border"
-          : "data-[side=right]:sm:inset-y-2 data-[side=right]:sm:right-2 data-[side=right]:sm:h-auto data-[side=right]:sm:w-[clamp(26.25rem,var(--open-artifact-width),min(var(--open-artifact-max-width),calc(var(--app-safe-width)-1rem)))] data-[side=right]:sm:rounded-xl data-[side=right]:sm:border",
-      )}
-    >
-      {!fullscreen && <SheetResizeHandle {...resize} />}
-
+    <>
       <SheetTitle className="sr-only">{page?.title ?? "Page"}</SheetTitle>
       <SheetDescription className="sr-only">{typeInfo.label}</SheetDescription>
 
-      <div
-        data-testid={tid.sheetCornerActions}
-        className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-full border border-border bg-card p-1 text-foreground shadow-sm"
-      >
-        {page && tokenQuery.data?.canManageShare && (
-          <PageSharePopover pageId={page.id} />
-        )}
-
-        <IconButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          data-testid={tid.openArtifactFullscreen}
-          tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"}
-          aria-pressed={fullscreen}
-          onClick={onToggleFullscreen}
-          className="hidden size-8 sm:inline-flex"
-        >
-          {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
-        </IconButton>
-
-        <IconButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          tooltip="Close page"
-          onClick={onClose}
-          className="size-11 sm:size-8"
-        >
-          <XIcon className="size-4" />
-        </IconButton>
-      </div>
+      <ArtifactCornerActions
+        fullscreen={fullscreen}
+        onToggleFullscreen={onToggleFullscreen}
+        onClose={onClose}
+        closeTooltip="Close page"
+        leading={page && tokenQuery.data?.canManageShare ? <PageSharePopover pageId={page.id} /> : undefined}
+      />
 
       <div className="relative flex min-h-0 flex-1 flex-col bg-background">
         {(tokenQuery.isPending || tokenQuery.isFetching) && (
@@ -553,42 +495,7 @@ function OpenArtifactSheetSurface({
         )}
 
         {errorInfo && (
-          <div
-            role="alert"
-            data-testid={errorInfo.kind === "revoked" ? tid.openArtifactRevoked : tid.openArtifactStatus}
-            className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-12 text-center"
-          >
-            <div className="flex flex-col items-center gap-3">
-              <div className="grid size-14 place-items-center rounded-full bg-muted text-muted-foreground">
-                {errorInfo.kind === "revoked" || errorInfo.kind === "unauthenticated"
-                  ? <Lock className="size-7" aria-hidden="true" />
-                  : <AlertCircle className="size-7" aria-hidden="true" />}
-              </div>
-              <p className="max-w-65 text-sm font-medium text-foreground">{errorInfo.title}</p>
-              <p className="-mt-1.5 max-w-xs text-xs leading-relaxed text-muted-foreground">{errorInfo.description}</p>
-            </div>
-            <div className="flex items-center gap-2">
-              {errorInfo.retryable && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  data-testid={tid.openArtifactRetry}
-                  onClick={handleRetry}
-                  className="gap-1.5"
-                >
-                  <RefreshCw className="size-3.5" aria-hidden="true" />
-                  <span>Retry</span>
-                </Button>
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                onClick={onClose}
-              >
-                Close
-              </Button>
-            </div>
-          </div>
+          <ArtifactErrorState error={errorInfo} onRetry={handleRetry} onClose={onClose} />
         )}
 
         {verifiedEmbed && !verifiedEmbed.ok && (
@@ -644,6 +551,6 @@ function OpenArtifactSheetSurface({
           </>
         )}
       </div>
-    </SheetContent>
+    </>
   )
 }

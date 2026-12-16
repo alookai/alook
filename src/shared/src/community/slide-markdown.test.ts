@@ -9,6 +9,7 @@ import {
   parseSlideBlocks,
   parseSlideInline,
   parseSlidesDeck,
+  partitionSlideBlocks,
   resolveSlideImageSrc,
   serializeSlidesDeck,
 } from "./slide-markdown";
@@ -156,6 +157,26 @@ describe("slide-markdown", () => {
       { type: "col-break" },
       { type: "quote", text: "Wise words", attribution: "Author" },
     ]);
+
+    // Edge cases: empty deck, leading empty section, fenced code, ordered list, image, paragraph break, inline code/unclosed/whitespace URL, %ZZ, 9-class cap
+    expect(parseSlidesDeck("").slides[0]?.body).toBe("# Untitled deck");
+    expect(parseSlidesDeck("\n---\n\n## Second").slides).toHaveLength(1);
+    expect(normalizeSlideClassNames("c1 c2 c3 c4 c5 c6 c7 c8 c9")).toHaveLength(8);
+    expect(parseSlideAssetPath("./assets/%ZZ.png")).toBeNull();
+    expect(parseSlideBlocks("1. One\n2. Two\n\nPara line 1\nPara line 2\n```ts\nconst x = 1\n```\n![Alt](./assets/a.png)")).toEqual([
+      { type: "list", ordered: true, items: ["One", "Two"] },
+      { type: "paragraph", text: "Para line 1 Para line 2" },
+      { type: "code", language: "ts", code: "const x = 1" },
+      { type: "image", alt: "Alt", src: "./assets/a.png" },
+    ]);
+    expect(parseSlideInline("Run `cmd` with [unclosed and *lone and [sp](https://ex.com/a b)")).toEqual([
+      { type: "text", text: "Run " },
+      { type: "code", text: "cmd" },
+      { type: "text", text: " with [unclosed and *lone and [sp](https://ex.com/a b)" },
+    ]);
+    const twoCol = partitionSlideBlocks({ layout: "two-col", body: "## Heading\n\n- A\n- B\n\n|||\n\n- C", clicks: true });
+    expect(twoCol.kind).toBe("two-col");
+    if (twoCol.kind === "two-col") expect(twoCol.leftClicks).toBe(2);
   });
 });
 
@@ -221,5 +242,36 @@ describe("slide-theme-css", () => {
   it("returns empty string when theme.css exceeds 64 KiB", () => {
     const oversized = `.alook-slide-title { color: red; }\n`.repeat(Math.ceil((SLIDE_THEME_CSS_MAX_BYTES + 100) / 35));
     expect(scopeSlideThemeCss(oversized, scope, base)).toBe("");
+  });
+
+  it("blocks CSS-escaped url(), image-set(), stray closing brace, unclosed quotes, and handles @supports/body/unclosed comments (B1)", () => {
+    const payloads = `
+      /* unclosed comment check handled separately */
+      .alook-slide-canvas {
+        background-image: \\75rl("https://evil.example/leak.png");
+        mask-image: u\\72l(data:image/svg+xml,<svg/>);
+        border-image: image-set("https://evil.example/a.png" 1x);
+        content: "unclosed quote;
+        color: #222;
+      }
+      } body { background: red; }
+      body .alook-slide-title { font-size: 48px; }
+      @supports (display: grid) {
+        .alook-slide-cols { gap: 24px; }
+      }
+      <script>alert(1)</script>
+      .alook-slide-kicker { opacity: 0.9; }
+      /* trailing unclosed comment
+    `;
+    const scoped = scopeSlideThemeCss(payloads, scope, base);
+    expect(scoped).not.toContain("evil.example");
+    expect(scoped).not.toContain("image-set");
+    expect(scoped).not.toContain("unclosed quote");
+    expect(scoped).not.toContain("background:red");
+    expect(scoped).not.toContain("alert(1)");
+    expect(scoped).toContain(`${scope} .alook-slide-canvas{color:#222}`);
+    expect(scoped).toContain(`${scope} .alook-slide-title{font-size:48px}`);
+    expect(scoped).toContain(`@supports (display: grid){${scope} .alook-slide-cols{gap:24px}}`);
+    expect(scoped).toContain(`${scope} .alook-slide-kicker{opacity:0.9}`);
   });
 });

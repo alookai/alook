@@ -11,10 +11,12 @@ import {
   stripLeadingMatchingTitleHeading,
 } from "@alook/shared/doc-markdown"
 import {
+  buildSlideCompositeEtag,
   deleteDocFromR2,
   deletePageAssetsFromR2,
-  deletePageThemeCssFromR2,
+  headPageThemeCssFromR2,
   isMarkdownBackedPageType,
+  matchesIfNoneMatch,
   normalizeDocEtag,
   PAGE_ASSET_MAX_BYTES,
   purgePublicDocEdgeCache,
@@ -25,11 +27,13 @@ import {
   writeDocToR2,
   writePageAssetToR2,
   writePageThemeCssToR2,
+  type DocStorageEnv,
 } from "@alook/shared/doc-storage"
 import { sniffStickerImage } from "@alook/shared/community-meme"
 import { pageCoverKey, readPageCoverBody } from "@alook/shared/page-cover"
 import { registerDocAttachment, registerPageArchive, registerSlidesAttachment } from "@alook/shared/page-publish"
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown"
+import { SLIDE_THEME_CSS_MAX_BYTES } from "@alook/shared/slide-theme-css"
 import {
   buildPublicShareUrl,
   fetchPageHost,
@@ -113,6 +117,29 @@ function sharePayload(
   }
 }
 
+export async function servePageAssetResponse(
+  req: Request,
+  env: DocStorageEnv,
+  pageId: string,
+  name: string,
+  cacheControl: string,
+  notFoundResponse: () => Response,
+): Promise<Response> {
+  const asset = await readPageAssetFromR2(env, pageId, name)
+  if (!asset) return notFoundResponse()
+  const headers: Record<string, string> = {
+    "Content-Type": asset.contentType,
+    "Cache-Control": cacheControl,
+    "X-Content-Type-Options": "nosniff",
+    ...(asset.etag ? { ETag: `"${asset.etag}"` } : {}),
+  }
+  if (matchesIfNoneMatch(req.headers.get("if-none-match"), asset.etag)) {
+    await asset.body?.cancel().catch(() => {})
+    return new Response(null, { status: 304, headers })
+  }
+  return new Response(asset.body ?? await asset.arrayBuffer(), { status: 200, headers })
+}
+
 export const pagesRoutes = new Hono<AppEnv>()
   .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
@@ -162,22 +189,14 @@ export const pagesRoutes = new Hono<AppEnv>()
       : body.data.type === "docs"
         ? registerDocAttachment
         : registerPageArchive
-    const result = body.data.title !== undefined
-      ? await register(
-          db,
-          c.env,
-          agent.ownerUserId,
-          agent.userId,
-          body.data.archiveAttachmentId,
-          body.data.title,
-        )
-      : await register(
-          db,
-          c.env,
-          agent.ownerUserId,
-          agent.userId,
-          body.data.archiveAttachmentId,
-        )
+    const result = await register(
+      db,
+      c.env,
+      agent.ownerUserId,
+      agent.userId,
+      body.data.archiveAttachmentId,
+      ...(body.data.title !== undefined ? [body.data.title] as const : [] as const),
+    )
     const responseHeaders: Record<string, string> = { ...PRIVATE_NO_STORE_HEADERS }
     if (result.ok && "etag" in result && result.etag) {
       responseHeaders.ETag = `"${result.etag}"`
@@ -335,24 +354,26 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (!c.env.COMMUNITY_MEDIA) {
       return Response.json({ error: "Doc storage unavailable" }, { status: 503, headers: DOC_NO_CACHE_HEADERS })
     }
-    const stored = await readDocFromR2(c.env, access.page.id)
+    const [stored, themeHead] = await Promise.all([
+      readDocFromR2(c.env, access.page.id),
+      access.page.type === "slides" ? headPageThemeCssFromR2(c.env, access.page.id) : Promise.resolve(null),
+    ])
     if (!stored) {
       return Response.json({ error: "Doc content not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
     }
-    const quotedEtag = `"${stored.etag}"`
-    const ifNoneMatch = c.req.header("if-none-match")
-    if (ifNoneMatch) {
-      const matched = ifNoneMatch
-        .split(",")
-        .some((part) => part.trim() === "*" || normalizeDocEtag(part) === stored.etag)
-      if (matched) {
-        return new Response(null, {
-          status: 304,
-          headers: { ...DOC_NO_CACHE_HEADERS, ETag: quotedEtag },
-        })
-      }
+    const httpEtag = access.page.type === "slides"
+      ? buildSlideCompositeEtag(stored.etag, themeHead?.sha256)
+      : stored.etag
+    const quotedEtag = `"${httpEtag}"`
+    if (matchesIfNoneMatch(c.req.header("if-none-match"), httpEtag)) {
+      return new Response(null, {
+        status: 304,
+        headers: { ...DOC_NO_CACHE_HEADERS, ETag: quotedEtag },
+      })
     }
-    const themeCss = access.page.type === "slides" ? await readPageThemeCssFromR2(c.env, access.page.id) : null
+    const themeCss = access.page.type === "slides" && themeHead
+      ? await readPageThemeCssFromR2(c.env, access.page.id)
+      : null
     return Response.json(
       {
         id: access.page.id,
@@ -410,6 +431,11 @@ export const pagesRoutes = new Hono<AppEnv>()
         { status: 403, headers: DOC_NO_CACHE_HEADERS },
       )
     }
+    if (access.page.type === "slides" && typeof parsed.data.themeCss === "string") {
+      if (new TextEncoder().encode(parsed.data.themeCss).byteLength > SLIDE_THEME_CSS_MAX_BYTES) {
+        return Response.json({ error: "theme.css exceeds 64 KiB limit" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
+      }
+    }
     const nextTitle = parsed.data.title ?? deriveDocTitle(parsed.data.markdown, access.page.title)
     const written = await writeDocToR2(c.env, {
       pageId: access.page.id,
@@ -421,6 +447,9 @@ export const pagesRoutes = new Hono<AppEnv>()
     })
     if (!written.ok) {
       if (written.status === 409) {
+        const currentThemeCss = access.page.type === "slides" && written.current
+          ? await readPageThemeCssFromR2(c.env, access.page.id)
+          : null
         return Response.json(
           {
             error: written.error,
@@ -437,6 +466,7 @@ export const pagesRoutes = new Hono<AppEnv>()
                           written.current.title ?? access.page.title,
                         )
                       : {}),
+                    ...(currentThemeCss ? { themeCss: currentThemeCss } : {}),
                     etag: written.current.etag,
                     updatedAt: written.current.updatedAt ?? access.page.createdAt,
                     ...(written.current.updatedBy ? { updatedBy: written.current.updatedBy } : {}),
@@ -454,24 +484,26 @@ export const pagesRoutes = new Hono<AppEnv>()
     }
 
     let resolvedThemeCss: string | null = null
+    let themeSha256: string | null = null
     if (access.page.type === "slides") {
       if (parsed.data.themeCss !== undefined) {
-        if (parsed.data.themeCss) {
-          const themeSaved = await writePageThemeCssToR2(c.env, {
-            pageId: access.page.id,
-            ownerUserId: access.page.ownerUserId,
-            css: parsed.data.themeCss,
-          })
-          if (!themeSaved.ok) {
-            return Response.json({ error: themeSaved.error }, { status: themeSaved.status, headers: DOC_NO_CACHE_HEADERS })
-          }
-          resolvedThemeCss = parsed.data.themeCss
-        } else {
-          await deletePageThemeCssFromR2(c.env, access.page.id)
-          resolvedThemeCss = null
+        const themeSaved = await writePageThemeCssToR2(c.env, {
+          pageId: access.page.id,
+          ownerUserId: access.page.ownerUserId,
+          css: parsed.data.themeCss,
+        })
+        if (!themeSaved.ok) {
+          return Response.json({ error: themeSaved.error }, { status: themeSaved.status, headers: DOC_NO_CACHE_HEADERS })
         }
+        resolvedThemeCss = parsed.data.themeCss || null
+        themeSha256 = themeSaved.sha256
       } else {
-        resolvedThemeCss = await readPageThemeCssFromR2(c.env, access.page.id)
+        const [css, head] = await Promise.all([
+          readPageThemeCssFromR2(c.env, access.page.id),
+          headPageThemeCssFromR2(c.env, access.page.id),
+        ])
+        resolvedThemeCss = css
+        themeSha256 = head?.sha256 ?? null
       }
     }
 
@@ -485,7 +517,10 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (publicShareToken) {
       await purgePublicDocEdgeCache(publicShareToken)
     }
-    await emitPageReceipt(c, primaryDb, actor, `Updated Doc "${written.title}"`)
+    await emitPageReceipt(c, primaryDb, actor, `Updated ${access.page.type === "slides" ? "Slides" : "Doc"} "${written.title}"`)
+    const httpEtag = access.page.type === "slides"
+      ? buildSlideCompositeEtag(written.etag, themeSha256)
+      : written.etag
 
     return Response.json(
       {
@@ -502,7 +537,7 @@ export const pagesRoutes = new Hono<AppEnv>()
         canEdit: access.canEdit,
         canManageShare: access.canManageShare,
       },
-      { headers: { ...DOC_NO_CACHE_HEADERS, ETag: `"${written.etag}"` } },
+      { headers: { ...DOC_NO_CACHE_HEADERS, ETag: `"${httpEtag}"` } },
     )
   })
   .post("/:id/assets", requireCommunityActor(), async (c) => {
@@ -512,6 +547,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (!source.success) return Response.json({ error: "Invalid Page source" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
     const access = await resolveDocAccess(getPrimaryDb(c.env.DB), pageId, actor, source.data.sourceMessageId)
     if (!access) return Response.json({ error: "Page not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
+    if (access.page.type !== "slides") return Response.json({ error: "Assets are only supported for Slides" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
     if (!access.canEdit) return Response.json({ error: "Read-only access to this Page" }, { status: 403, headers: DOC_NO_CACHE_HEADERS })
     if (!c.env.COMMUNITY_MEDIA) return Response.json({ error: "Page asset storage unavailable" }, { status: 503, headers: DOC_NO_CACHE_HEADERS })
     const body = await readPageCoverBody(c.req.raw, PAGE_ASSET_MAX_BYTES)
@@ -547,22 +583,15 @@ export const pagesRoutes = new Hono<AppEnv>()
     const source = AlookPageSourceSchema.safeParse(Object.fromEntries(new URL(c.req.url).searchParams))
     if (!source.success) return Response.json({ error: "Invalid Page source" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
     const access = await resolveDocAccess(getDb(c.env.DB), pageId, actor, source.data.sourceMessageId, getPrimaryDb(c.env.DB))
-    if (!access) return Response.json({ error: "Page asset not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
-    const asset = await readPageAssetFromR2(c.env, access.page.id, name)
-    if (!asset) return Response.json({ error: "Page asset not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
-    const quotedEtag = asset.etag ? `"${asset.etag}"` : undefined
-    const headers: Record<string, string> = {
-      "Content-Type": asset.contentType,
-      "Cache-Control": "public, max-age=31536000, immutable",
-      "X-Content-Type-Options": "nosniff",
-      ...(quotedEtag ? { ETag: quotedEtag } : {}),
-    }
-    const ifNoneMatch = c.req.header("if-none-match")
-    if (ifNoneMatch && asset.etag && ifNoneMatch.split(",").some((p) => p.trim() === "*" || normalizeDocEtag(p) === asset.etag)) {
-      await asset.body?.cancel().catch(() => {})
-      return new Response(null, { status: 304, headers })
-    }
-    return new Response(asset.body ?? await asset.arrayBuffer(), { status: 200, headers })
+    if (!access || access.page.type !== "slides") return Response.json({ error: "Page asset not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
+    return servePageAssetResponse(
+      c.req.raw,
+      c.env,
+      access.page.id,
+      name,
+      "private, max-age=31536000, immutable",
+      () => Response.json({ error: "Page asset not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS }),
+    )
   })
   .get("/:id/cover", requireHumanAuth(), async (c) => {
     const human = c.get("humanAuth")!
@@ -589,10 +618,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       "Content-Type": image.httpMetadata?.contentType ?? "application/octet-stream",
       ETag: etag,
     }
-    const matched = c.req
-      .header("if-none-match")
-      ?.split(",")
-      .some((value) => value.trim().replace(/^W\//, "") === etag || value.trim() === "*")
+    const matched = matchesIfNoneMatch(c.req.header("if-none-match"), normalizeDocEtag(etag))
     if (matched) {
       await image.body.cancel()
       return new Response(null, { status: 304, headers })

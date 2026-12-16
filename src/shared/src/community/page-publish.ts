@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto"
-import { inflateRawSync } from "node:zlib"
 import {
   ALOOK_DOC_MAX_BYTES,
   AlookPageEmbedSchema,
@@ -20,10 +19,14 @@ import {
 } from "./doc-storage"
 import { sniffStickerImage } from "./meme"
 import { fetchPageHost, pageHostOrigin, type PageHostEnv } from "./page-viewer"
+import { extractPageZipEntry, readPageZipEntries } from "./page-zip"
 import { isSafeSlideAssetName } from "./slide-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
 
 const PAGE_LIMIT_HINT = "Delete an existing Page before creating a new one (run `alook page list` then `alook page delete --id <page_id>`)."
+const SLIDES_ZIP_MAX_ASSETS = 40
+const SLIDES_ZIP_MAX_BYTES = 16 * 1024 * 1024
+const SLIDES_ZIP_MAX_UNPACKED_BYTES = 32 * 1024 * 1024
 
 export interface PagePublishMediaBucket extends DocStorageBucket {
   get(key: string): Promise<{
@@ -41,6 +44,10 @@ export interface PagePublishEnv extends PageHostEnv {
   COMMUNITY_MEDIA?: PagePublishMediaBucket
 }
 
+function fail(status: number, error: string, code?: string) {
+  return { ok: false as const, status, error, ...(code ? { code } : {}) }
+}
+
 function pageLimitFailure(capacity: { ownedCount: number; limit: number }) {
   return {
     ok: false as const,
@@ -53,6 +60,46 @@ function pageLimitFailure(capacity: { ownedCount: number; limit: number }) {
   }
 }
 
+function pageIdFromAttachment(ownerUserId: string, attachmentId: string) {
+  const identity = createHash("sha256").update(JSON.stringify([ownerUserId, attachmentId])).digest("hex").slice(0, 32)
+  return { identity, id: `page_${identity}` }
+}
+
+async function checkPageCapacity(db: Database, ownerUserId: string) {
+  let capacity: { ownedCount: number; limit: number }
+  try {
+    capacity = await queries.productPlan.getPageCapacitySummary(db, ownerUserId)
+  } catch (error) {
+    if (error instanceof queries.productPlan.ProductEntitlementUnavailableError) {
+      return { ok: false as const, failure: fail(503, "Page limit unavailable", "PAGE_LIMIT_UNAVAILABLE") }
+    }
+    throw error
+  }
+  if (capacity.ownedCount >= capacity.limit) {
+    return { ok: false as const, failure: pageLimitFailure(capacity) }
+  }
+  return { ok: true as const, capacity }
+}
+
+async function handleEntitlementLimitRace(
+  db: Database,
+  ownerUserId: string,
+  capacity: { ownedCount: number; limit: number },
+  error: unknown,
+  cleanup: () => Promise<void>,
+  cleanupOnNonLimit = false,
+) {
+  if (!queries.productPlan.isPageEntitlementLimitError(error)) {
+    if (cleanupOnNonLimit) await cleanup().catch(() => undefined)
+    throw error
+  }
+  await cleanup().catch(() => undefined)
+  const latest = await queries.productPlan
+    .getPageCapacitySummary(db, ownerUserId)
+    .catch(() => ({ ownedCount: Math.max(capacity.ownedCount, capacity.limit), limit: capacity.limit }))
+  return pageLimitFailure(latest)
+}
+
 export async function registerPageArchive(
   db: Database,
   env: PagePublishEnv,
@@ -61,14 +108,7 @@ export async function registerPageArchive(
   attachmentId: string,
   title?: string,
 ) {
-  const fail = (status: number, error: string, code?: string) => ({
-    ok: false as const,
-    status,
-    error,
-    ...(code ? { code } : {}),
-  })
-  const identity = createHash("sha256").update(JSON.stringify([ownerUserId, attachmentId])).digest("hex").slice(0, 32)
-  const id = `page_${identity}`
+  const { identity, id } = pageIdFromAttachment(ownerUserId, attachmentId)
   const existing = await queries.communityPage.getReadableResource(db, id, botId)
   if (existing) {
     return {
@@ -90,16 +130,8 @@ export async function registerPageArchive(
   if (!attachment || attachment.contentType !== "application/zip" || !attachment.size || attachment.size > 16 * 1024 * 1024) {
     return fail(400, "A Page archive uploaded by this bot is required")
   }
-  let capacity: { ownedCount: number; limit: number }
-  try {
-    capacity = await queries.productPlan.getPageCapacitySummary(db, ownerUserId)
-  } catch (error) {
-    if (error instanceof queries.productPlan.ProductEntitlementUnavailableError) {
-      return fail(503, "Page limit unavailable", "PAGE_LIMIT_UNAVAILABLE")
-    }
-    throw error
-  }
-  if (capacity.ownedCount >= capacity.limit) return pageLimitFailure(capacity)
+  const cap = await checkPageCapacity(db, ownerUserId)
+  if (!cap.ok) return cap.failure
   const object = await env.COMMUNITY_MEDIA.get(attachment.r2Key)
   if (!object) return fail(400, "Page archive unavailable")
   if (object.size > 16 * 1024 * 1024) {
@@ -143,7 +175,7 @@ export async function registerPageArchive(
   const metadata = raw as { type?: unknown; title?: unknown }
   const embed = AlookPageEmbedSchema.safeParse({
     kind: "alook_page",
-    id: `page_${identity}`,
+    id,
     type: metadata.type,
     title: metadata.title,
   })
@@ -161,30 +193,20 @@ export async function registerPageArchive(
       createdAt: new Date().toISOString(),
     })
   } catch (error) {
-    if (!queries.productPlan.isPageEntitlementLimitError(error)) throw error
-    try {
+    return handleEntitlementLimitRace(db, ownerUserId, cap.capacity, error, async () => {
       const cleanup = await fetchPageHost(
-        env.ALOOK_PAGE_HOST,
+        env.ALOOK_PAGE_HOST!,
         origin,
         `/alook/resources/${artifactId}`,
         {
           method: "DELETE",
-          headers: { authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}`, "x-alook-subject": ownerUserId },
+          headers: { authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY!}`, "x-alook-subject": ownerUserId },
           signal: AbortSignal.timeout(10_000),
         },
         env.NODE_ENV,
       )
       await cleanup.body?.cancel()
-    } catch {
-      // Best-effort cleanup after entitlement race.
-    }
-    let latest = { ownedCount: Math.max(capacity.ownedCount, capacity.limit), limit: capacity.limit }
-    try {
-      latest = await queries.productPlan.getPageCapacitySummary(db, ownerUserId)
-    } catch {
-      // Fall back to known cap summary.
-    }
-    return pageLimitFailure(latest)
+    })
   }
   return page ? { ok: true as const, page: embed.data } : fail(404, "Publisher unavailable")
 }
@@ -196,65 +218,49 @@ function isMarkdownAttachment(attachment: { contentType: string | null; filename
   return false
 }
 
-const SLIDES_ZIP_MAX_ASSETS = 40
-const SLIDES_ZIP_MAX_BYTES = 16 * 1024 * 1024
+function decodeStrictUtf8(buf: Buffer, name: string): { ok: true; text: string } | { ok: false; error: string } {
+  try {
+    return { ok: true, text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(buf) }
+  } catch {
+    return { ok: false, error: `Invalid UTF-8 in ${name}` }
+  }
+}
 
 function extractSlidesZip(bytes: Uint8Array): { markdown: string; themeCss?: string; assets: Array<{ name: string; bytes: Uint8Array; contentType: string }> } | { error: string } {
-  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  let eocd = -1
-  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--) {
-    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break }
+  let files
+  try {
+    files = readPageZipEntries(bytes).files
+  } catch {
+    return { error: "Invalid Slides ZIP archive" }
   }
-  if (eocd < 0) return { error: "Invalid Slides ZIP archive" }
-  const count = buf.readUInt16LE(eocd + 10)
-  const cdOffset = buf.readUInt32LE(eocd + 16)
-  if (count === 0 || count > SLIDES_ZIP_MAX_ASSETS + 5 || cdOffset >= buf.length) return { error: "Invalid Slides ZIP entries" }
-
-  const rawEntries: Array<{ rawName: string; method: number; comp: number; uncomp: number; localOffset: number }> = []
-  for (let i = 0, cur = cdOffset; i < count; i++) {
-    if (cur + 46 > buf.length || buf.readUInt32LE(cur) !== 0x02014b50) return { error: "Corrupt Slides ZIP archive" }
-    const nameLen = buf.readUInt16LE(cur + 28)
-    const rawName = buf.subarray(cur + 46, cur + 46 + nameLen).toString("utf8")
-    if (!rawName.endsWith("/")) {
-      rawEntries.push({
-        rawName,
-        method: buf.readUInt16LE(cur + 10),
-        comp: buf.readUInt32LE(cur + 20),
-        uncomp: buf.readUInt32LE(cur + 24),
-        localOffset: buf.readUInt32LE(cur + 42),
-      })
-    }
-    cur += 46 + nameLen + buf.readUInt16LE(cur + 30) + buf.readUInt16LE(cur + 32)
-  }
-  const tops = new Set(rawEntries.map((e) => (e.rawName.includes("/") ? e.rawName.split("/")[0]! : "")))
-  const firstTop = [...tops][0] ?? ""
-  const top = tops.size === 1 && firstTop && !firstTop.startsWith(".") && firstTop !== "assets" ? firstTop : null
+  if (files.length === 0 || files.length > SLIDES_ZIP_MAX_ASSETS + 5) return { error: "Invalid Slides ZIP entries" }
 
   let markdown: string | null = null
   let themeCss: string | undefined
+  let totalUnpacked = 0
   const assets: Array<{ name: string; bytes: Uint8Array; contentType: string }> = []
   const seen = new Set<string>()
-  for (const e of rawEntries) {
-    const rel = (top ? e.rawName.slice(top.length + 1) : e.rawName).replace(/^\/+/, "")
+  for (const entry of files) {
+    const rel = entry.path.replace(/^\/+/, "")
     if (!rel || rel.includes("\\") || rel.includes("..")) return { error: `Unsafe Slides archive path: ${rel}` }
     const isMd = rel === "slides.md"
     const isThemeCss = rel === "theme.css"
     const assetName = /^assets\/([^/]+)$/.exec(rel)?.[1]
     if (!isMd && !isThemeCss && !assetName) return { error: `Unsupported Slides archive entry: ${rel}` }
-    if (e.method !== 0 && e.method !== 8) return { error: "Unsupported ZIP compression method" }
     const maxLen = isMd ? ALOOK_DOC_MAX_BYTES : isThemeCss ? SLIDE_THEME_CSS_MAX_BYTES : PAGE_ASSET_MAX_BYTES
-    if (e.uncomp > maxLen || e.localOffset + 30 > buf.length || buf.readUInt32LE(e.localOffset) !== 0x04034b50) {
-      return { error: `Entry too large or corrupt: ${rel}` }
-    }
-    const start = e.localOffset + 30 + buf.readUInt16LE(e.localOffset + 26) + buf.readUInt16LE(e.localOffset + 28)
-    if (start + e.comp > buf.length) return { error: "Truncated Slides ZIP archive" }
-    const comp = buf.subarray(start, start + e.comp)
     let raw: Buffer
-    try { raw = e.method === 0 ? Buffer.from(comp) : inflateRawSync(comp, { maxOutputLength: maxLen }) } catch { return { error: `Failed to unpack ${rel}` } }
-    if (isMd) {
-      markdown = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(raw)
-    } else if (isThemeCss) {
-      themeCss = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(raw)
+    try {
+      raw = extractPageZipEntry(bytes, entry, maxLen)
+    } catch {
+      return { error: `Failed to unpack ${rel}` }
+    }
+    totalUnpacked += raw.length
+    if (totalUnpacked > SLIDES_ZIP_MAX_UNPACKED_BYTES) return { error: "Slides archive unpacked size exceeds 32 MiB limit" }
+    if (isMd || isThemeCss) {
+      const decoded = decodeStrictUtf8(raw, rel)
+      if (!decoded.ok) return { error: decoded.error }
+      if (isMd) markdown = decoded.text
+      else themeCss = decoded.text
     } else if (assetName) {
       if (!isSafeSlideAssetName(assetName) || seen.has(assetName.toLowerCase())) return { error: `Invalid or duplicate slide asset: ${assetName}` }
       if (assets.length >= SLIDES_ZIP_MAX_ASSETS) return { error: `Slides archive exceeds ${SLIDES_ZIP_MAX_ASSETS} assets` }
@@ -277,9 +283,7 @@ async function registerMarkdownAttachment(
   kind: "docs" | "slides",
   title?: string,
 ) {
-  const fail = (status: number, error: string, code?: string) => ({ ok: false as const, status, error, ...(code ? { code } : {}) })
-  const identity = createHash("sha256").update(JSON.stringify([ownerUserId, attachmentId])).digest("hex").slice(0, 32)
-  const id = `page_${identity}`
+  const { identity, id } = pageIdFromAttachment(ownerUserId, attachmentId)
   const existing = await queries.communityPage.getReadableResource(db, id, botId)
   if (existing && existing.type === kind) {
     const meta = await headDocMetadataFromR2(env, existing.id)
@@ -297,14 +301,8 @@ async function registerMarkdownAttachment(
   if (!attachment || (!isMd && !isZip) || !attachment.size || attachment.size > maxBytes) {
     return fail(400, kind === "slides" ? "A UTF-8 slides.md file (<= 512 KiB) or Slides ZIP archive (<= 16 MiB) uploaded by this bot is required" : "A UTF-8 Markdown file (<= 512 KiB) uploaded by this bot is required")
   }
-  let capacity: { ownedCount: number; limit: number }
-  try {
-    capacity = await queries.productPlan.getPageCapacitySummary(db, ownerUserId)
-  } catch (error) {
-    if (error instanceof queries.productPlan.ProductEntitlementUnavailableError) return fail(503, "Page limit unavailable", "PAGE_LIMIT_UNAVAILABLE")
-    throw error
-  }
-  if (capacity.ownedCount >= capacity.limit) return pageLimitFailure(capacity)
+  const cap = await checkPageCapacity(db, ownerUserId)
+  if (!cap.ok) return cap.failure
   const object = await env.COMMUNITY_MEDIA.get(attachment.r2Key)
   if (!object || object.size > maxBytes) {
     await object?.body?.cancel().catch(() => undefined)
@@ -343,10 +341,7 @@ async function registerMarkdownAttachment(
   try {
     page = await queries.communityPage.createPage(db, { id, artifactId: `${kind === "slides" ? "sld" : "doc"}_${identity}`, ownerUserId, botId, archiveAttachmentId: attachmentId, type: kind, title: embed.data.title, createdAt: written.updatedAt })
   } catch (error) {
-    await cleanup()
-    if (!queries.productPlan.isPageEntitlementLimitError(error)) throw error
-    const latest = await queries.productPlan.getPageCapacitySummary(db, ownerUserId).catch(() => ({ ownedCount: Math.max(capacity.ownedCount, capacity.limit), limit: capacity.limit }))
-    return pageLimitFailure(latest)
+    return handleEntitlementLimitRace(db, ownerUserId, cap.capacity, error, cleanup, true)
   }
   if (!page) { await cleanup(); return fail(404, "Publisher unavailable") }
   return { ok: true as const, page: embed.data, etag: written.etag }

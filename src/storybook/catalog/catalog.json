@@ -5577,6 +5577,7 @@
       "source": "src/web/src/components/community/pages/alook-slides-stage.tsx",
       "application": "Web",
       "candidates": [
+        "SlideCanvas",
         "SlideContent",
         "SlideStage",
         "SlideThumb",
@@ -5599,6 +5600,10 @@
       "source": "src/web/src/components/community/pages/page-loading-overlay.tsx",
       "application": "Web",
       "candidates": [
+        "ArtifactConflictBanner",
+        "ArtifactCornerActions",
+        "ArtifactErrorState",
+        "ArtifactWindowButtons",
         "PageLoadingOverlay"
       ],
       "kind": "direct",

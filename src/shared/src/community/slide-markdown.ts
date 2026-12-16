@@ -45,10 +45,15 @@ const ASSET_PATH_RE = /^(?:\.\/)?assets\/([^/?#\\]+)$/;
 const DIRECTIVE_RE = /^<!--\s*([a-z-]+)(?:\s*:\s*([\s\S]*?))?\s*-->$/i;
 const IMAGE_LINE_RE = /^!\[([^\]]*)\]\(([^)\s]+)\)$/;
 
-const THEMES = new Set<string>(SLIDE_THEMES);
-const FONTS = new Set<string>(SLIDE_FONTS);
-const LAYOUTS = new Set<string>(SLIDE_LAYOUTS);
-const TONES = new Set<string>(SLIDE_TONES);
+const INLINE_DELIMITERS: ReadonlyArray<{ mark: string; type: "code" | "bold" | "italic" }> = [
+  { mark: "`", type: "code" },
+  { mark: "**", type: "bold" },
+  { mark: "*", type: "italic" },
+];
+
+function isOneOf<T extends string>(list: readonly T[], value: string): value is T {
+  return (list as readonly string[]).includes(value);
+}
 
 export function defaultSlideFontForTheme(theme: SlideTheme): SlideFont {
   return theme === "paper" || theme === "editorial" ? "serif" : "sans";
@@ -79,20 +84,18 @@ export function isSafeSlideExternalUrl(url: string): boolean {
   return trimmed.length > 0 && !/[\u0000-\u001f\u007f]/.test(trimmed) && /^https?:\/\/[^\s<>]+$/i.test(trimmed);
 }
 
-export function stripTrailingSlashes(value: string): string {
-  let end = value.length;
-  while (end > 0 && value[end - 1] === "/") end--;
-  return value.slice(0, end);
+export function buildSlideAssetUrl(name: string, assetBaseUrl: string): string {
+  let end = assetBaseUrl.length;
+  while (end > 0 && assetBaseUrl[end - 1] === "/") end--;
+  const base = assetBaseUrl.slice(0, end);
+  const q = base.indexOf("?");
+  const seg = `/${encodeURIComponent(name)}`;
+  return q >= 0 ? `${base.slice(0, q)}${seg}${base.slice(q)}` : `${base}${seg}`;
 }
 
 export function resolveSlideImageSrc(src: string, assetBaseUrl: string): string | null {
   const name = parseSlideAssetPath(src);
-  if (name) {
-    const base = stripTrailingSlashes(assetBaseUrl);
-    const q = base.indexOf("?");
-    const seg = `/${encodeURIComponent(name)}`;
-    return q >= 0 ? `${base.slice(0, q)}${seg}${base.slice(q)}` : `${base}${seg}`;
-  }
+  if (name) return buildSlideAssetUrl(name, assetBaseUrl);
   return isSafeSlideExternalUrl(src) ? src.trim() : null;
 }
 
@@ -162,17 +165,16 @@ export function parseSlidesDeck(markdown: string): SlidesDeck {
         const low = val.toLowerCase();
         if (i === 0 && key === "theme") {
           const normalized = low === "alook" ? "alook-light" : low;
-          if (THEMES.has(normalized)) theme = normalized as SlideTheme;
-        }
-        else if (i === 0 && key === "font" && FONTS.has(low)) explicitFont = low as SlideFont;
+          if (isOneOf(SLIDE_THEMES, normalized)) theme = normalized;
+        } else if (i === 0 && key === "font" && isOneOf(SLIDE_FONTS, low)) explicitFont = low;
         else if (key === "accent") {
           const valid = normalizeSlideHexColor(val);
           if (valid) {
             if (i === 0 && !sawSlideDir && !deckAccent) deckAccent = valid;
             else { slideAccent = valid; sawSlideDir = true; }
           }
-        } else if (key === "layout" && LAYOUTS.has(low)) { layout = low as SlideLayout; explicitLayout = true; sawSlideDir = true; }
-        else if (key === "tone" && TONES.has(low)) { tone = low as SlideTone; sawSlideDir = true; }
+        } else if (key === "layout" && isOneOf(SLIDE_LAYOUTS, low)) { layout = low; explicitLayout = true; sawSlideDir = true; }
+        else if (key === "tone" && isOneOf(SLIDE_TONES, low)) { tone = low; sawSlideDir = true; }
         else if (key === "kicker" && val) { kicker = val.slice(0, 80); sawSlideDir = true; }
         else if (key === "class" && val) { classNames = normalizeSlideClassNames([...classNames, ...val.split(/\s+/)]); sawSlideDir = true; }
         else if (key === "clicks" && (val === "" || low === "true")) { clicks = true; sawSlideDir = true; }
@@ -182,7 +184,7 @@ export function parseSlidesDeck(markdown: string): SlidesDeck {
       bodyLines.push(line);
     }
     const body = bodyLines.join("\n").trim();
-    if (!explicitLayout && i === 0 && !body && sections.length > 1) continue;
+    if (!explicitLayout && i === 0 && !body && !kicker) continue;
     slides.push({
       layout,
       ...(kicker ? { kicker } : {}),
@@ -200,9 +202,9 @@ export function parseSlidesDeck(markdown: string): SlidesDeck {
 }
 
 export function serializeSlidesDeck(deck: SlidesDeck): string {
-  const theme = THEMES.has(deck.theme) ? deck.theme : "alook-light";
+  const theme = isOneOf(SLIDE_THEMES, deck.theme) ? deck.theme : "alook-light";
   const defaultFont = defaultSlideFontForTheme(theme);
-  const font = FONTS.has(deck.font) ? deck.font : defaultFont;
+  const font = isOneOf(SLIDE_FONTS, deck.font) ? deck.font : defaultFont;
   const deckAccent = normalizeSlideHexColor(deck.accent);
   return `${deck.slides.map((s, idx) => {
     const dirs: string[] = [];
@@ -240,10 +242,10 @@ export function parseSlideBlocks(body: string): SlideBlock[] {
       blocks.push({ type: "code", language: (fence[2] ?? "").trim().slice(0, 32), code: codeLines.join("\n") });
       continue;
     }
-    const h = /^(#{1,3})\s+(.+?)\s*#*$/.exec(t);
-    if (h) { blocks.push({ type: "heading", level: h[1]!.length as 1 | 2 | 3, text: h[2]! }); i++; continue; }
-    const img = IMAGE_LINE_RE.exec(t);
-    if (img) { blocks.push({ type: "image", alt: img[1] ?? "", src: img[2]! }); i++; continue; }
+    const hm = /^(#{1,3})\s+(.+)$/.exec(t);
+    if (hm) { blocks.push({ type: "heading", level: hm[1]!.length as 1 | 2 | 3, text: hm[2]!.trim() }); i++; continue; }
+    const im = IMAGE_LINE_RE.exec(t);
+    if (im) { blocks.push({ type: "image", alt: im[1]!.trim(), src: im[2]!.trim() }); i++; continue; }
     if (t.startsWith(">")) {
       const q: string[] = [];
       for (; i < lines.length && lines[i]!.trim().startsWith(">"); i++) q.push(lines[i]!.trim().replace(/^>\s?/, ""));
@@ -274,6 +276,29 @@ export function parseSlideBlocks(body: string): SlideBlock[] {
   return blocks;
 }
 
+export type PartitionedSlideBlocks =
+  | { kind: "split"; copy: SlideBlock[]; image: SlideBlock | null }
+  | { kind: "two-col"; head: SlideBlock[]; left: SlideBlock[]; right: SlideBlock[]; leftClicks: number }
+  | { kind: "flow"; blocks: SlideBlock[] };
+
+export function partitionSlideBlocks(slide: Pick<SlideItem, "layout" | "body" | "clicks">): PartitionedSlideBlocks {
+  const blocks = parseSlideBlocks(slide.body);
+  if (slide.layout === "split") {
+    const imgIdx = blocks.findIndex((b) => b.type === "image");
+    return { kind: "split", copy: blocks.filter((_, idx) => idx !== imgIdx), image: imgIdx >= 0 ? blocks[imgIdx]! : null };
+  }
+  if (slide.layout === "two-col") {
+    const breakIdx = blocks.findIndex((b) => b.type === "col-break");
+    const head = blocks[0]?.type === "heading" ? [blocks[0]] : [];
+    const rest = blocks.slice(head.length);
+    const left = breakIdx >= 0 ? blocks.slice(head.length, breakIdx) : rest.slice(0, Math.ceil(rest.length / 2));
+    const right = breakIdx >= 0 ? blocks.slice(breakIdx + 1) : rest.slice(Math.ceil(rest.length / 2));
+    const leftClicks = slide.clicks ? left.reduce((n, b) => n + (b.type === "list" ? b.items.length : 0), 0) : 0;
+    return { kind: "two-col", head, left, right, leftClicks };
+  }
+  return { kind: "flow", blocks };
+}
+
 export function parseSlideInline(text: string): SlideInlineToken[] {
   const tokens: SlideInlineToken[] = [];
   const len = text.length;
@@ -285,35 +310,22 @@ export function parseSlideInline(text: string): SlideInlineToken[] {
   };
 
   while (i < len) {
-    const ch = text[i]!;
-    if (ch === "`") {
-      const close = text.indexOf("`", i + 1);
-      if (close > i + 1) {
+    let matched = false;
+    for (const { mark, type } of INLINE_DELIMITERS) {
+      if (!text.startsWith(mark, i)) continue;
+      const close = text.indexOf(mark, i + mark.length);
+      if (close > i + mark.length) {
         flushPlain(i);
-        tokens.push({ type: "code", text: text.slice(i + 1, close) });
-        i = close + 1;
+        tokens.push({ type, text: text.slice(i + mark.length, close) });
+        i = close + mark.length;
         plainStart = i;
-        continue;
+        matched = true;
       }
-    } else if (ch === "*" && text[i + 1] === "*") {
-      const close = text.indexOf("**", i + 2);
-      if (close > i + 2) {
-        flushPlain(i);
-        tokens.push({ type: "bold", text: text.slice(i + 2, close) });
-        i = close + 2;
-        plainStart = i;
-        continue;
-      }
-    } else if (ch === "*") {
-      const close = text.indexOf("*", i + 1);
-      if (close > i + 1) {
-        flushPlain(i);
-        tokens.push({ type: "italic", text: text.slice(i + 1, close) });
-        i = close + 1;
-        plainStart = i;
-        continue;
-      }
-    } else if (ch === "[") {
+      break;
+    }
+    if (matched) continue;
+
+    if (text[i] === "[") {
       const labelEnd = text.indexOf("]", i + 1);
       if (labelEnd > i + 1 && text[labelEnd + 1] === "(") {
         let j = labelEnd + 2;
@@ -322,7 +334,7 @@ export function parseSlideInline(text: string): SlideInlineToken[] {
         while (j < len) {
           const c = text[j]!;
           if (/\s/.test(c)) { valid = false; break; }
-          if (c === "(") { depth++; }
+          if (c === "(") depth++;
           else if (c === ")") {
             if (depth === 0) break;
             depth--;

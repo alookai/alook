@@ -1,256 +1,206 @@
-import { parseSlideAssetPath, stripTrailingSlashes } from "./slide-markdown"
+import { buildSlideAssetUrl, parseSlideAssetPath } from "./slide-markdown"
 
 export const SLIDE_THEME_CSS_MAX_BYTES = 64 * 1024
 
-export const SLIDE_THEME_CSS_VARS = [
-  "--slide-stage-bg", "--slide-bg", "--slide-card-bg", "--slide-ink",
-  "--slide-muted", "--slide-accent", "--slide-border", "--slide-display-font", "--slide-body-font",
-] as const
-
-export const SLIDE_THEME_CSS_CLASSES = [
-  ".alook-slide-stage", ".alook-slide-card", ".alook-slide-canvas", ".alook-slide-title",
-  ".alook-slide-kicker", ".alook-slide-bullet", ".alook-slide-media", ".alook-slide-col", ".alook-slide-quote",
-] as const
+export const SLIDE_BUILTIN_THEME_CSS = [
+  `:where(.alook-slide-stage){--slide-stage-bg:#eee8dc;--slide-bg:#faf6ee;--slide-card-bg:#fffdf8;--slide-ink:#1f1a15;--slide-muted:#5e5446;--slide-accent:#3d67a8;--slide-border:rgb(31 26 21/12%);--slide-stage-ink:var(--slide-ink)}`,
+  `:where(.alook-slide-stage[data-theme="alook-light"]){--slide-stage-bg:#e0d5c0;--slide-bg:#faf6ee;--slide-card-bg:#fffdf8;--slide-ink:#1f1a15;--slide-muted:#5a5041;--slide-accent:#3d67a8;--slide-border:#d9cdb7;--slide-stage-ink:#1f1a15}`,
+  `:where(.alook-slide-stage[data-theme="alook-dark"]){--slide-stage-bg:#000000;--slide-bg:#000000;--slide-card-bg:#0d0d0d;--slide-ink:#ededed;--slide-muted:#9e9e9e;--slide-accent:#5b7cff;--slide-border:rgb(255 255 255/10%);--slide-stage-ink:#ededed}`,
+  `:where(.alook-slide-stage[data-theme="paper"]){--slide-stage-bg:#eee8dc;--slide-bg:#faf6ee;--slide-card-bg:#fffdf8;--slide-ink:#1f1a15;--slide-muted:#5e5446;--slide-border:rgb(31 26 21/12%);--slide-stage-ink:var(--slide-ink)}`,
+  `:where(.alook-slide-stage[data-theme="swiss"]){--slide-stage-bg:#e8e8e6;--slide-bg:#ffffff;--slide-card-bg:#f7f7f5;--slide-ink:#141414;--slide-muted:#595959;--slide-border:rgb(20 20 20/12%);--slide-stage-ink:var(--slide-ink)}`,
+  `:where(.alook-slide-stage[data-theme="editorial"]){--slide-stage-bg:#e9e2d6;--slide-bg:#f7f2e7;--slide-card-bg:#fdfaf3;--slide-ink:#1b1917;--slide-muted:#625b52;--slide-border:rgb(27 25 23/14%);--slide-stage-ink:var(--slide-ink)}`,
+  `:where(.alook-slide-stage[data-theme="noir"]){--slide-stage-bg:#090a0e;--slide-bg:#12141a;--slide-card-bg:#1a1d26;--slide-ink:#f2f3f5;--slide-muted:#9aa1b0;--slide-border:rgb(255 255 255/14%);--slide-stage-ink:var(--slide-ink)}`,
+  `:where(.alook-slide-stage[data-font="serif"]){--slide-display-font:var(--font-instrument-serif,Georgia,"Times New Roman",serif);--slide-body-font:var(--font-dm-sans,"DM Sans",ui-sans-serif,system-ui,sans-serif);--slide-h-weight:400;--slide-h-tracking:-0.015em}:where(.alook-slide-stage[data-font="sans"]){--slide-display-font:var(--font-dm-sans,"DM Sans",ui-sans-serif,system-ui,sans-serif);--slide-body-font:var(--font-dm-sans,"DM Sans",ui-sans-serif,system-ui,sans-serif);--slide-h-weight:600;--slide-h-tracking:-0.025em}:where(.alook-slide-stage[data-font="mono"]){--slide-display-font:var(--font-dm-mono,"DM Mono",ui-monospace,Menlo,monospace);--slide-body-font:var(--font-dm-mono,"DM Mono",ui-monospace,Menlo,monospace);--slide-h-weight:500;--slide-h-tracking:-0.02em}:where(.alook-slide-stage[data-theme="alook-light"][data-font="sans"],.alook-slide-stage[data-theme="alook-dark"][data-font="sans"]){--slide-h-weight:800;--slide-h-tracking:-0.04em}`,
+  `:where(.alook-slide-card){border-radius:14px;border:1px solid var(--slide-border);box-shadow:0 16px 40px rgb(0 0 0/12%)}:where(.alook-slide-canvas){padding:52px 60px;background-color:var(--slide-bg);color:var(--slide-ink);font-family:var(--slide-body-font);overflow:hidden}:where(.alook-slide-canvas[data-tone="tinted"]){background-color:color-mix(in oklab,var(--slide-accent,#3D67A8) 10%,var(--slide-bg))}:where(.alook-slide-canvas[data-tone="inverted"]){background-color:var(--slide-ink);color:var(--slide-bg);--slide-muted:color-mix(in oklab,var(--slide-bg) 72%,transparent);--slide-border:color-mix(in oklab,var(--slide-bg) 18%,transparent)}:where(.alook-slide-stage[data-theme="noir"]) :where(.alook-slide-canvas[data-tone="inverted"]){background-color:#f5f3ee;color:#141414;--slide-muted:#525252;--slide-border:rgb(20 20 20/14%)}`,
+  `:where(.alook-slide-kicker){font-size:13px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:var(--slide-accent,#3D67A8);margin-bottom:14px}:where(.alook-slide-canvas[data-tone="inverted"]) :where(.alook-slide-kicker){color:color-mix(in oklab,var(--slide-accent,#3D67A8) 72%,white)}:where(.alook-slide-canvas h1,.alook-slide-canvas h2,.alook-slide-canvas h3,.alook-slide-canvas .alook-slide-title){font-family:var(--slide-display-font);font-weight:var(--slide-h-weight,400);letter-spacing:var(--slide-h-tracking,-0.015em);line-height:1.08;margin:0 0 18px}:where(.alook-slide-canvas h1){font-size:56px}:where(.alook-slide-canvas h2){font-size:42px}:where(.alook-slide-canvas h3){font-size:26px;margin-bottom:12px}:where(.alook-slide-canvas p){font-size:21px;line-height:1.55;margin:0 0 14px;color:var(--slide-muted)}:where(.alook-slide-canvas ul,.alook-slide-canvas ol){margin:8px 0 0;padding-left:24px;font-size:21px;line-height:1.6}:where(.alook-slide-canvas ul){list-style:disc}:where(.alook-slide-canvas ol){list-style:decimal}:where(.alook-slide-canvas li){margin-block:8px;transition:opacity 150ms ease}.alook-slide-canvas li[data-hidden="true"]{opacity:0.14}:where(.alook-slide-canvas code){font-family:var(--font-dm-mono,"DM Mono",ui-monospace,Menlo,monospace);font-size:0.86em;padding:2px 6px;border-radius:6px;background:color-mix(in oklab,var(--slide-ink) 8%,transparent)}:where(.alook-slide-canvas pre){margin:12px 0 0;padding:16px 20px;border-radius:12px;border:1px solid var(--slide-border);background:var(--slide-card-bg);font-family:var(--font-dm-mono,"DM Mono",ui-monospace,Menlo,monospace);font-size:15px;line-height:1.55;overflow:hidden}:where(.alook-slide-canvas pre code){background:none;padding:0;border:0;box-shadow:none}:where(.alook-slide-canvas a){color:var(--slide-accent,#3D67A8);text-decoration:underline;text-underline-offset:3px}`,
+  `:where(.alook-slide-canvas[data-layout="cover"] .alook-slide-body){max-width:780px}:where(.alook-slide-canvas[data-layout="cover"] h1,.alook-slide-canvas[data-layout="cover"] .alook-slide-title){font-size:68px;line-height:1.04}:where(.alook-slide-canvas[data-layout="cover"] p){font-size:24px}:where(.alook-slide-canvas[data-layout="quote"] .alook-slide-body){max-width:760px;margin:0 auto;text-align:center}:where(.alook-slide-canvas[data-layout="quote"] blockquote){margin:0}:where(.alook-slide-canvas[data-layout="quote"] blockquote p){font-family:var(--slide-display-font);font-weight:var(--slide-h-weight,400);font-size:42px;line-height:1.22;color:inherit}:where(.alook-slide-canvas[data-layout="quote"] cite){display:block;margin-top:20px;font-style:normal;font-size:17px;color:var(--slide-muted)}:where(.alook-slide-split){display:grid;grid-template-columns:1.05fr 0.95fr;gap:38px;align-items:center;height:100%}:where(.alook-slide-media){margin:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center}:where(.alook-slide-media img){max-width:100%;max-height:410px;object-fit:contain;border-radius:12px;border:1px solid var(--slide-border)}:where(.alook-slide-cols){display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:12px}`,
+  `:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h1,.alook-slide-canvas h2,.alook-slide-canvas h3,.alook-slide-canvas .alook-slide-title){line-height:1.0}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-layout="cover"] h1,.alook-slide-canvas[data-layout="cover"] .alook-slide-title){font-size:68px;line-height:0.98;letter-spacing:-0.045em}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h2){font-size:44px;letter-spacing:-0.035em}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h3){font-size:24px;font-weight:750;letter-spacing:-0.02em}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h1 em,.alook-slide-canvas h2 em,.alook-slide-canvas h3 em,.alook-slide-canvas blockquote em){font-style:normal;font-family:var(--font-caveat,"Caveat",cursive);font-weight:700;font-size:1.18em;letter-spacing:0;color:var(--slide-accent)}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-layout="quote"] blockquote p){font-weight:800;letter-spacing:-0.03em;font-size:40px;line-height:1.16}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-kicker){display:inline-flex;align-items:center;gap:7px;width:fit-content;padding:5px 13px;border:0;border-radius:10px 14px 11px 13px/12px 10px 13px 11px;rotate:-1.5deg;transform-origin:left center;font-family:var(--font-dm-sans,"DM Sans",system-ui,sans-serif);font-size:13px;font-weight:700;text-transform:none;letter-spacing:-0.01em;margin-bottom:18px}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(div.alook-slide-kicker)::before{content:"";width:6px;height:6px;border-radius:999px;flex-shrink:0}`,
+  `:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-card){border:1.5px solid #c9bba1;border-radius:18px;box-shadow:inset 0 2px 0 rgb(255 253 248/88%),0 5px 0 #b9a67e,0 22px 46px -12px rgb(60 45 20/26%)}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas){background-color:#faf6ee;background-image:linear-gradient(rgb(188 214 230/62%) 1px,transparent 1px),linear-gradient(90deg,rgb(188 214 230/62%) 1px,transparent 1px);background-size:32px 32px}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-kicker){background:#dbe6f6;color:#2f5591;box-shadow:inset 0 1px 0 rgb(255 255 255/60%),0 1px 0 rgb(60 45 20/8%),0 4px 8px -3px rgb(60 45 20/32%)}:where(.alook-slide-stage[data-theme="alook-light"]) :where(div.alook-slide-kicker)::before{background:#3d67a8}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-cols>.alook-slide-col){background:#fffdf8;border:1px solid #d9cdb7;border-radius:16px;padding:24px 26px;box-shadow:inset 0 1px 0 rgb(255 255 255/90%),0 4px 0 #d9cdb7,0 14px 26px -14px rgb(60 45 20/26%)}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas :not(pre)>code){background:#e3d8c4;color:#1f1a15;border:1.5px solid #c9bba1;border-radius:7px;padding:2px 8px;box-shadow:0 2px 0 #b9a67e;font-family:var(--font-dm-mono,"DM Mono",ui-monospace,monospace);font-size:0.8em;font-weight:500}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas pre){background:linear-gradient(180deg,#e4dac9,#f3ecdf);border:0;border-radius:12px;padding:15px 18px;box-shadow:inset 0 2.5px 5px -1px rgb(70 50 25/32%),inset 0 -1px 0 rgb(255 255 255/88%),inset 0 0 0 1px rgb(60 45 20/8%);color:#1f1a15}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas li)::marker{color:var(--slide-accent,#3d67a8)}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas[data-tone="tinted"]){background-color:#e4eef0}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas[data-tone="inverted"]){background-color:#1f1c18;color:#f1e3c2;--slide-muted:#c8bba0;--slide-accent:#78a0dc;--slide-border:#2a2620;background-image:linear-gradient(rgb(241 227 194/7%) 1px,transparent 1px),linear-gradient(90deg,rgb(241 227 194/7%) 1px,transparent 1px)}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(.alook-slide-kicker){background:#2d2922;color:#f1e3c2;box-shadow:inset 0 1px 0 rgb(255 255 255/12%),0 4px 10px -2px rgb(0 0 0/50%)}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(div.alook-slide-kicker)::before{background:#78a0dc}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(.alook-slide-cols>.alook-slide-col){background:#26221c;border-color:#363028;box-shadow:inset 0 1px 0 rgb(255 255 255/8%),0 4px 0 #14110e}`,
+  `:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-card){border:1px solid rgb(91 124 255/34%);border-radius:18px;box-shadow:inset 0 0 28px rgb(91 124 255/10%),0 4px 0 rgb(91 124 255/36%),0 14px 36px rgb(91 124 255/18%),0 24px 60px rgb(0 0 0/88%)}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas){background-color:#000000;background-image:radial-gradient(58% 55% at 88% 10%,rgb(91 124 255/16%),transparent 70%),linear-gradient(rgb(255 255 255/4.5%) 1px,transparent 1px),linear-gradient(90deg,rgb(255 255 255/4.5%) 1px,transparent 1px);background-size:100% 100%,32px 32px,32px 32px}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h1 em,.alook-slide-canvas h2 em,.alook-slide-canvas h3 em,.alook-slide-canvas blockquote em){color:#7d98ff;text-shadow:0 0 18px rgb(91 124 255/42%)}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-kicker){background:#1b2552;color:#d3dcff;box-shadow:inset 0 1px 0 rgb(255 255 255/14%),0 0 14px rgb(91 124 255/44%)}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(div.alook-slide-kicker)::before{background:#7d98ff;box-shadow:0 0 8px #5b7cff}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-cols>.alook-slide-col){background:radial-gradient(120% 130% at 50% 0%,rgb(91 124 255/13%),transparent 55%),linear-gradient(#15161c,#0b0c0f);border:1px solid rgb(255 255 255/10%);border-radius:16px;padding:24px 26px;box-shadow:inset 0 1px 0 rgb(255 255 255/10%),0 4px 0 rgb(91 124 255/28%),0 14px 28px -12px rgb(91 124 255/26%)}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas :not(pre)>code){background:linear-gradient(#1a1b22,#0f1014);color:#d3dcff;border:1px solid rgb(91 124 255/40%);border-radius:7px;padding:2px 8px;box-shadow:inset 0 0 8px rgb(91 124 255/22%),0 2px 0 rgb(91 124 255/48%);font-family:var(--font-dm-mono,"DM Mono",ui-monospace,monospace);font-size:0.8em}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas pre){background:linear-gradient(180deg,#040405,#15171c);border:0;border-radius:12px;padding:15px 18px;box-shadow:inset 0 4px 6px -2px #000,inset 0 -1px 0 rgb(210 220 240/28%),inset 0 0 0 1px rgb(255 255 255/6%);color:#d3dcff}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas li)::marker{color:#7d98ff}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-tone="tinted"]){background-color:#0b1022}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-tone="inverted"]){background-color:#faf6ee;color:#1f1a15;--slide-muted:#5a5041;--slide-accent:#3d67a8;--slide-border:#d9cdb7;background-image:linear-gradient(rgb(188 214 230/62%) 1px,transparent 1px),linear-gradient(90deg,rgb(188 214 230/62%) 1px,transparent 1px);background-size:32px 32px}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(h1 em,h2 em,h3 em,blockquote em){color:#3d67a8;text-shadow:none}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(.alook-slide-kicker){background:#dbe6f6;color:#2f5591;box-shadow:inset 0 1px 0 rgb(255 255 255/60%),0 4px 8px -3px rgb(60 45 20/32%)}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(div.alook-slide-kicker)::before{background:#3d67a8;box-shadow:none}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(.alook-slide-cols>.alook-slide-col){background:#fffdf8;border-color:#d9cdb7;box-shadow:inset 0 1px 0 rgb(255 255 255/90%),0 4px 0 #d9cdb7,0 14px 26px -14px rgb(60 45 20/26%)}`,
+].join("\n")
 
 const BLOCKED_AT_RULE_RE = /^@(?:import|charset|namespace)\b/i
 const CONDITIONAL_AT_RULE_RE = /^@(?:media|supports|container|layer)\b/i
 const KEYFRAMES_AT_RULE_RE = /^@(?:-webkit-)?keyframes\b/i
 const DANGEROUS_DECL_RE = /(?:expression\s*\(|behavior\s*:|-moz-binding\s*:|javascript\s*:|vbscript\s*:|@import)/i
+const DANGEROUS_VAL_RE = /(?:url|image-set)\s*\(|https?:|data:|blob:/i
+
+function scanQuotedEnd(src: string, start: number): number {
+  const quote = src[start]!
+  for (let i = start + 1; i < src.length; i++) {
+    if (src[i] === "\\" && i + 1 < src.length) { i++; continue }
+    if (src[i] === "\n" || src[i] === "\r") return -1
+    if (src[i] === quote) return i
+  }
+  return -1
+}
+
+function splitCssTopLevel(src: string, sep: ";" | ",", trackBrackets: boolean) {
+  const out: Array<{ text: string; balanced: boolean }> = []
+  let start = 0, depth = 0, unclosedQuote = false
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i]!
+    if (ch === '"' || ch === "'") {
+      const end = scanQuotedEnd(src, i)
+      if (end < 0) {
+        const nl = src.indexOf("\n", i + 1)
+        if (nl < 0) { unclosedQuote = true; break }
+        out.push({ text: src.slice(start, nl).trim(), balanced: false })
+        i = nl
+        start = nl + 1
+        depth = 0
+        continue
+      }
+      i = end
+      continue
+    }
+    if (ch === "(" || (trackBrackets && ch === "[")) depth++
+    else if (ch === ")" || (trackBrackets && ch === "]")) depth = Math.max(0, depth - 1)
+    else if (ch === sep && depth === 0) {
+      const text = src.slice(start, i).trim()
+      if (text) out.push({ text, balanced: true })
+      start = i + 1
+    }
+  }
+  const tail = src.slice(start).trim()
+  if (tail) out.push({ text: tail, balanced: !unclosedQuote && depth === 0 })
+  return out
+}
 
 function stripCommentsAndTagBreaks(css: string): string {
-  // 1. Strip /* ... */ comments in linear O(n) time (no polynomial regex)
   let noComments = ""
-  let i = 0
-  while (i < css.length) {
+  for (let i = 0; i < css.length; ) {
     const start = css.indexOf("/*", i)
-    if (start < 0) {
-      noComments += css.slice(i)
-      break
-    }
+    if (start < 0) { noComments += css.slice(i); break }
     noComments += css.slice(i, start)
     const end = css.indexOf("*/", start + 2)
     if (end < 0) break
     i = end + 2
   }
-
-  // 2. Linearly strip HTML tags / <script>...</script> blocks and guarantee zero '<' remain
-  const lower = noComments.toLowerCase()
+  const cleaned = noComments.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+  const lower = cleaned.toLowerCase()
   let out = ""
-  let pos = 0
-  while (pos < noComments.length) {
-    const ch = noComments[pos]!
-    const code = ch.charCodeAt(0)
-    if ((code < 32 && code !== 9 && code !== 10 && code !== 13) || code === 127) {
-      pos++
-      continue
+  for (let pos = 0; pos < cleaned.length; ) {
+    const lt = cleaned.indexOf("<", pos)
+    if (lt < 0) { out += cleaned.slice(pos); break }
+    out += cleaned.slice(pos, lt)
+    if (lower.startsWith("<script", lt) && (lt + 7 >= lower.length || /[\s>/]/.test(lower[lt + 7]!))) {
+      const closeTag = lower.indexOf("</script", lt + 7)
+      if (closeTag < 0) break
+      const closeGt = cleaned.indexOf(">", closeTag + 8)
+      pos = closeGt < 0 ? cleaned.length : closeGt + 1
+    } else {
+      const gt = cleaned.indexOf(">", lt + 1)
+      pos = gt < 0 ? lt + 1 : gt + 1
     }
-    if (ch === "<") {
-      if (lower.startsWith("<script", pos) && (pos + 7 >= lower.length || /[\s>/]/.test(lower[pos + 7]!))) {
-        const closeTag = lower.indexOf("</script", pos + 7)
-        if (closeTag < 0) break
-        const closeGt = noComments.indexOf(">", closeTag + 8)
-        pos = closeGt < 0 ? noComments.length : closeGt + 1
-      } else {
-        const gt = noComments.indexOf(">", pos + 1)
-        pos = gt < 0 ? pos + 1 : gt + 1
-      }
-      out += ";"
-      continue
-    }
-    out += ch
-    pos++
+    out += ";"
   }
   return out
 }
 
 function unescapeCssForCheck(value: string): string {
   return value.replace(/\\([0-9a-fA-F]{1,6}\s?|.)/g, (_, esc: string) => {
-    if (/^[0-9a-fA-F]/.test(esc)) {
-      const code = Number.parseInt(esc.trim(), 16)
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ""
-    }
-    return esc
+    if (!/^[0-9a-fA-F]/.test(esc)) return esc
+    const code = Number.parseInt(esc.trim(), 16)
+    return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ""
   })
-}
-
-function rewriteAssetUrl(rawInner: string, assetBaseUrl: string): string | null {
-  const trimmed = rawInner.trim().replace(/^["']|["']$/g, "").trim()
-  const name = parseSlideAssetPath(trimmed)
-  if (!name) return null
-  const base = stripTrailingSlashes(assetBaseUrl)
-  const q = base.indexOf("?")
-  const seg = `/${encodeURIComponent(name)}`
-  const resolved = q >= 0 ? `${base.slice(0, q)}${seg}${base.slice(q)}` : `${base}${seg}`
-  return `url("${resolved}")`
 }
 
 function sanitizeDeclarations(body: string, assetBaseUrl: string): string {
   const parts: string[] = []
-  let cur = ""
-  let quote: string | null = null
-  let parenDepth = 0
-
-  const flush = () => {
-    const raw = cur.trim()
-    cur = ""
-    if (!raw) return
+  for (const { text: raw, balanced } of splitCssTopLevel(body, ";", false)) {
+    if (!balanced) continue
     const colon = raw.indexOf(":")
-    if (colon <= 0) return
+    if (colon <= 0) continue
     const prop = raw.slice(0, colon).trim()
     const val = raw.slice(colon + 1).trim()
-    if (!prop || !val || !/^(?:--[A-Za-z0-9_-]+|-?[a-zA-Z][a-zA-Z0-9-]*)$/.test(prop)) return
-    const normalized = unescapeCssForCheck(`${prop}:${val}`)
-    if (DANGEROUS_DECL_RE.test(normalized)) return
-
+    if (!prop || !val || !/^(?:--[A-Za-z0-9_-]+|-?[a-zA-Z][a-zA-Z0-9-]*)$/.test(prop)) continue
+    if (DANGEROUS_DECL_RE.test(unescapeCssForCheck(`${prop}:${val}`))) continue
     let blocked = false
+    const safeTokens: string[] = []
     const rewrittenVal = val.replace(/url\(\s*([^)]*?)\s*\)/gi, (_, inner: string) => {
-      const safe = rewriteAssetUrl(inner, assetBaseUrl)
-      if (!safe) { blocked = true; return "none" }
+      const name = parseSlideAssetPath(inner.trim().replace(/^["']|["']$/g, "").trim())
+      if (!name) { blocked = true; return "none" }
+      const safe = `url("${buildSlideAssetUrl(name, assetBaseUrl)}")`
+      safeTokens.push(safe)
       return safe
     })
-    if (blocked || /[<>]/.test(rewrittenVal)) return
+    if (blocked || /[<>]/.test(rewrittenVal)) continue
+    let remainder = rewrittenVal
+    for (const tok of safeTokens) remainder = remainder.replace(tok, "")
+    if (DANGEROUS_VAL_RE.test(unescapeCssForCheck(remainder))) continue
     parts.push(`${prop}:${rewrittenVal}`)
   }
-
-  for (let i = 0; i < body.length; i++) {
-    const ch = body[i]!
-    if (quote) {
-      cur += ch
-      if (ch === "\\" && i + 1 < body.length) { cur += body[++i]!; continue }
-      if (ch === quote) quote = null
-      continue
-    }
-    if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue }
-    if (ch === "(") { parenDepth++; cur += ch; continue }
-    if (ch === ")") { parenDepth = Math.max(0, parenDepth - 1); cur += ch; continue }
-    if (ch === ";" && parenDepth === 0) { flush(); continue }
-    cur += ch
-  }
-  flush()
   return parts.join(";")
-}
-
-function splitSelectors(raw: string): string[] {
-  const list: string[] = []
-  let cur = ""
-  let depth = 0
-  let quote: string | null = null
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i]!
-    if (quote) {
-      cur += ch
-      if (ch === "\\" && i + 1 < raw.length) { cur += raw[++i] ?? ""; continue }
-      if (ch === quote) quote = null
-      continue
-    }
-    if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue }
-    if (ch === "(" || ch === "[") { depth++; cur += ch; continue }
-    if (ch === ")" || ch === "]") { depth = Math.max(0, depth - 1); cur += ch; continue }
-    if (ch === "," && depth === 0) {
-      if (cur.trim()) list.push(cur.trim())
-      cur = ""
-      continue
-    }
-    cur += ch
-  }
-  if (cur.trim()) list.push(cur.trim())
-  return list
 }
 
 function scopeSelectorList(rawSelectors: string, scopeSelector: string): string {
   const out: string[] = []
-  for (const sel of splitSelectors(rawSelectors)) {
-    if (!sel || /[<>@]/.test(sel)) continue
-    if (/^(?::root|html|body|:host)$/i.test(sel)) {
-      out.push(scopeSelector)
-    } else if (/^(?::root|html|body|:host)([\s>+~.:[#])/i.test(sel)) {
-      out.push(sel.replace(/^(?::root|html|body|:host)/i, scopeSelector))
-    } else if (/^\.alook-slide-stage(?:$|[\s>+~.:[#])/.test(sel)) {
-      out.push(`${scopeSelector}${sel}`, `${scopeSelector} ${sel}`)
-    } else {
-      out.push(`${scopeSelector} ${sel}`)
-    }
+  for (const { text: sel, balanced } of splitCssTopLevel(rawSelectors, ",", true)) {
+    if (!balanced || !sel || /[<>@{}]/u.test(sel)) continue
+    if (/^(?::root|html|body|:host)$/i.test(sel)) out.push(scopeSelector)
+    else if (/^(?::root|html|body|:host)([\s>+~.:[#])/i.test(sel)) out.push(sel.replace(/^(?::root|html|body|:host)/i, scopeSelector))
+    else if (/^\.alook-slide-stage(?:$|[\s>+~.:[#])/.test(sel)) out.push(`${scopeSelector}${sel}`, `${scopeSelector} ${sel}`)
+    else out.push(`${scopeSelector} ${sel}`)
   }
   return out.join(",")
 }
 
 function processCssBlocks(css: string, scopeSelector: string, assetBaseUrl: string, insideKeyframes = false): string {
   const out: string[] = []
-  let i = 0
-  const len = css.length
-
-  while (i < len) {
+  for (let i = 0, len = css.length; i < len; ) {
     while (i < len && /\s/.test(css[i]!)) i++
     if (i >= len) break
-
     const start = i
-    let quote: string | null = null
-    while (i < len) {
-      const ch = css[i]!
-      if (quote) {
-        if (ch === "\\" && i + 1 < len) { i += 2; continue }
-        if (ch === quote) quote = null
-        i++
+    while (i < len && css[i] !== ";" && css[i] !== "{") {
+      if (css[i] === '"' || css[i] === "'") {
+        const end = scanQuotedEnd(css, i)
+        if (end >= 0) { i = end + 1; continue }
+        const nl = css.indexOf("\n", i + 1)
+        i = nl < 0 ? len : nl + 1
         continue
       }
-      if (ch === '"' || ch === "'") { quote = ch; i++; continue }
-      if (ch === ";" || ch === "{") break
       i++
     }
     if (i >= len) break
-
     const prelude = css.slice(start, i).trim()
     if (css[i] === ";") { i++; continue }
-
-    i++
-    const bodyStart = i
-    let depth = 1
-    quote = null
-    while (i < len && depth > 0) {
-      const ch = css[i]!
-      if (quote) {
-        if (ch === "\\" && i + 1 < len) { i += 2; continue }
-        if (ch === quote) quote = null
-        i++
+    const bodyStart = ++i
+    for (let depth = 1; i < len && depth > 0; i++) {
+      if (css[i] === '"' || css[i] === "'") {
+        const end = scanQuotedEnd(css, i)
+        if (end >= 0) { i = end; continue }
+        const nl = css.indexOf("\n", i + 1)
+        i = nl < 0 ? len - 1 : nl
         continue
       }
-      if (ch === '"' || ch === "'") { quote = ch; i++; continue }
-      if (ch === "{") depth++
-      else if (ch === "}") depth--
-      i++
+      if (css[i] === "{") depth++
+      else if (css[i] === "}") depth--
     }
     const blockBody = css.slice(bodyStart, Math.max(bodyStart, i - 1))
     if (!prelude || BLOCKED_AT_RULE_RE.test(prelude)) continue
-
     if (prelude.startsWith("@")) {
-      if (KEYFRAMES_AT_RULE_RE.test(prelude)) {
-        const inner = processCssBlocks(blockBody, scopeSelector, assetBaseUrl, true)
-        if (inner) out.push(`${prelude}{${inner}}`)
-      } else if (CONDITIONAL_AT_RULE_RE.test(prelude)) {
-        const inner = processCssBlocks(blockBody, scopeSelector, assetBaseUrl, false)
+      const isKf = KEYFRAMES_AT_RULE_RE.test(prelude)
+      if (isKf || CONDITIONAL_AT_RULE_RE.test(prelude)) {
+        const inner = processCssBlocks(blockBody, scopeSelector, assetBaseUrl, isKf)
         if (inner) out.push(`${prelude}{${inner}}`)
       }
       continue
     }
-
     const decls = sanitizeDeclarations(blockBody, assetBaseUrl)
     if (!decls) continue
     if (insideKeyframes) {
-      if (/^(?:from|to|\d+(?:\.\d+)?%)(?:\s*,\s*(?:from|to|\d+(?:\.\d+)?%))*$/i.test(prelude)) {
-        out.push(`${prelude}{${decls}}`)
-      }
+      if (/^(?:from|to|\d+(?:\.\d+)?%)(?:\s*,\s*(?:from|to|\d+(?:\.\d+)?%))*$/i.test(prelude)) out.push(`${prelude}{${decls}}`)
     } else {
       const scoped = scopeSelectorList(prelude, scopeSelector)
       if (scoped) out.push(`${scoped}{${decls}}`)
     }
   }
-
   return out.join("\n")
 }
 
 export function scopeSlideThemeCss(rawCss: string, scopeSelector: string, assetBaseUrl: string): string {
   if (!rawCss || !scopeSelector.trim()) return ""
   if (new TextEncoder().encode(rawCss).byteLength > SLIDE_THEME_CSS_MAX_BYTES) return ""
-  const cleaned = stripCommentsAndTagBreaks(rawCss)
-  return processCssBlocks(cleaned, scopeSelector.trim(), assetBaseUrl, false)
+  return processCssBlocks(stripCommentsAndTagBreaks(rawCss), scopeSelector.trim(), assetBaseUrl, false)
 }

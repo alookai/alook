@@ -1,36 +1,27 @@
 "use client"
 
 import { useCallback, useMemo, useRef, useState } from "react"
-import { useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
-import {
-  AlertCircle, ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Code2Icon,
-  ImagePlus, ListFilter, Lock, Maximize, Minimize, Pencil, Plus, RefreshCw, Trash2, XIcon,
-} from "@/components/icons/lucide"
-import { PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Code2Icon, ImagePlus, ListFilter, Pencil, Plus, Trash2, XIcon } from "@/components/icons/lucide"
+import { ArtifactConflictBanner, ArtifactCornerActions, ArtifactErrorState, ArtifactWindowButtons, PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApplicationOwner } from "@/lib/application-owner"
 import {
   countSlideClicks, defaultSlideFontForTheme, normalizeSlideHexColor, parseSlidesDeck, serializeSlidesDeck,
   SLIDE_ACCENT_SWATCHES, SLIDE_FONTS, SLIDE_LAYOUTS, SLIDE_THEMES, SLIDE_TONES,
   type SlideItem, type SlidesDeck, type SlideTheme,
 } from "@alook/shared/slide-markdown"
-import { scopeSlideThemeCss } from "@alook/shared/slide-theme-css"
-import {
-  AlookDocConflictError, classifyPageViewerError, fetchDocContent, saveDocContent, uploadPageAsset,
-  type AlookDocConflictSnapshot, type AlookDocPayload, type AlookPageOpenTarget,
-} from "@/lib/community/media/open-artifact"
-import { useConsumePrefetchedDoc } from "@/hooks/community/use-page-viewer-prefetch"
+import { SLIDE_BUILTIN_THEME_CSS, scopeSlideThemeCss } from "@alook/shared/slide-theme-css"
+import { AlookDocConflictError, classifyPageViewerError, saveDocContent, uploadPageAsset, type AlookDocConflictSnapshot, type AlookDocPayload, type AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
+import { useAlookDocQuery } from "@/hooks/community/use-page-viewer-prefetch"
 import { useSlideKeyboardNav } from "@/hooks/community/use-slides-stage"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { SlideStage, SlideThumb } from "./alook-slides-stage"
 import styles from "./alook-slides.module.css"
 
-const CORNER_CLUSTER_CLASS = "absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-full border border-border bg-card p-1 text-foreground shadow-sm"
 const THEME_META: Record<SlideTheme, { label: string; bg: string; accent: string }> = {
   "alook-light": { label: "Alook Light", bg: "#faf6ee", accent: "#3d67a8" },
   "alook-dark": { label: "Alook Dark", bg: "#0d0d0d", accent: "#5b7cff" },
@@ -43,18 +34,10 @@ const THEME_META: Record<SlideTheme, { label: string; bg: string; accent: string
 export function AlookSlidesSheetSurface({
   openNonce, page, sourceMessageId, open, fullscreen, onToggleFullscreen, onClose, titleSlot, shareTrigger,
 }: {
-  openNonce: number
-  page: AlookPageOpenTarget | null
-  sourceMessageId?: string
-  open: boolean
-  fullscreen: boolean
-  onToggleFullscreen: () => void
-  onClose: () => void
-  titleSlot: (title: string, srOnly?: boolean) => React.ReactNode
-  shareTrigger: (pageId: string) => React.ReactNode
+  openNonce: number; page: AlookPageOpenTarget | null; sourceMessageId?: string; open: boolean; fullscreen: boolean
+  onToggleFullscreen: () => void; onClose: () => void
+  titleSlot: (title: string, srOnly?: boolean) => React.ReactNode; shareTrigger: (pageId: string) => React.ReactNode
 }) {
-  const owner = useApplicationOwner()
-  const { initialData: prefetched, consumeInFlightPrefetch } = useConsumePrefetchedDoc(page?.id ?? null, sourceMessageId, open)
   const [savedDoc, setSavedDoc] = useState<AlookDocPayload | null>(null)
   const [editing, setEditing] = useState(false)
   const [draftMarkdown, setDraftMarkdown] = useState("")
@@ -69,29 +52,7 @@ export function AlookSlidesSheetSurface({
   const [customHex, setCustomHex] = useState("")
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const docQuery = useQuery({
-    queryKey: applicationKey(owner, "alook-doc-content", page?.id ?? null, sourceMessageId ?? null, openNonce),
-    enabled: open && page !== null,
-    initialData: prefetched,
-    staleTime: Infinity,
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    refetchOnMount: false,
-    queryFn: async ({ signal }) => {
-      const token = captureApplicationOwner(owner)
-      assertApplicationOwner(token, signal)
-      if (!page) throw new Error("No slides selected")
-      const inFlight = await consumeInFlightPrefetch(signal)
-      assertApplicationOwner(token, signal)
-      if (inFlight) return inFlight
-      const result = await fetchDocContent(page.id, { signal, sourceMessageId })
-      assertApplicationOwner(token, signal)
-      return result
-    },
-  }, owner.queryClient)
-
+  const docQuery = useAlookDocQuery(page?.id ?? null, sourceMessageId, open, openNonce)
   const doc = savedDoc ?? docQuery.data ?? null
   const activeMarkdown = editing ? draftMarkdown : (doc?.markdown ?? "")
   const deck = useMemo(() => parseSlidesDeck(activeMarkdown), [activeMarkdown])
@@ -120,11 +81,7 @@ export function AlookSlidesSheetSurface({
 
   const goPrev = useCallback(() => {
     if (!editing && clickStep > 0) { setClickStep((c) => c - 1); return }
-    if (safeIdx > 0) {
-      const prevIdx = safeIdx - 1
-      setSlideIdx(prevIdx)
-      setClickStep(editing ? 0 : countSlideClicks(deck.slides[prevIdx]!))
-    }
+    if (safeIdx > 0) { setSlideIdx(safeIdx - 1); setClickStep(editing ? 0 : countSlideClicks(deck.slides[safeIdx - 1]!)) }
   }, [clickStep, deck.slides, editing, safeIdx])
 
   const toggleGrid = useCallback(() => setShowGrid((v) => !v), [])
@@ -133,36 +90,25 @@ export function AlookSlidesSheetSurface({
 
   const handleEnterEdit = useCallback(() => {
     if (!doc?.canEdit) return
-    setDraftMarkdown(doc.markdown)
-    setUseCustomTheme(Boolean(doc.themeCss))
-    setConflict(null)
-    setShowGrid(false)
-    setEditing(true)
+    setDraftMarkdown(doc.markdown); setUseCustomTheme(Boolean(doc.themeCss)); setConflict(null); setShowGrid(false); setEditing(true)
   }, [doc])
 
   const performSave = useCallback(async (overrideEtag?: string) => {
     if (!doc || !page || saving) return
-    setSaving(true)
-    setConflict(null)
+    setSaving(true); setConflict(null)
     try {
-      const clearCustomTheme = Boolean(doc.themeCss) && !useCustomTheme
       const updated = await saveDocContent(page.id, {
         markdown: draftMarkdown,
-        ...(clearCustomTheme ? { themeCss: null } : {}),
+        ...(Boolean(doc.themeCss) && !useCustomTheme ? { themeCss: null } : {}),
         ifMatch: overrideEtag ?? doc.etag,
         sourceMessageId,
       })
-      setSavedDoc(updated)
-      setDraftMarkdown(updated.markdown)
-      setUseCustomTheme(Boolean(updated.themeCss))
-      setEditing(false)
+      setSavedDoc(updated); setDraftMarkdown(updated.markdown); setUseCustomTheme(Boolean(updated.themeCss)); setEditing(false)
       toast.success("Slides saved")
     } catch (error) {
       if (error instanceof AlookDocConflictError) { setConflict(error.current ?? null); toast.error("Slides were updated elsewhere") }
       else toast.error(error instanceof Error ? error.message : "Could not save slides")
-    } finally {
-      setSaving(false)
-    }
+    } finally { setSaving(false) }
   }, [doc, draftMarkdown, page, saving, sourceMessageId, useCustomTheme])
 
   const handleImageUpload = useCallback(async (file: File) => {
@@ -170,14 +116,12 @@ export function AlookSlidesSheetSurface({
     setUploadingImg(true)
     try {
       const res = await uploadPageAsset(page.id, file, { sourceMessageId })
-      const alt = file.name.replace(/\.[^.]+$/, "").slice(0, 60) || "Slide image"
+      const alt = file.name.replace(/\.[^.]+$/, "").replace(/[\[\]\r\n]+/g, " ").trim().slice(0, 60) || "Slide image"
       updateCurrentSlide({ body: `${currentSlide.body.trim()}\n\n![${alt}](${res.path})`.trim() })
       toast.success("Image added")
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not upload image")
-    } finally {
-      setUploadingImg(false)
-    }
+    } finally { setUploadingImg(false) }
   }, [currentSlide.body, page, sourceMessageId, updateCurrentSlide, uploadingImg])
 
   const handleAddSlide = () => {
@@ -206,8 +150,9 @@ export function AlookSlidesSheetSurface({
   )
 
   return (
-    <div className={`${styles.shell} alook-slide-stage`} data-slide-scope={scopeId} data-theme={activeThemeCss ? "custom" : deck.theme} data-font={deck.font} data-slide-font={deck.font} style={deck.accent ? ({ "--slide-accent": deck.accent } as React.CSSProperties) : undefined}>
-      {scopedThemeCss && <style>{scopedThemeCss}</style>}
+    <div className={`${styles.shell} alook-slide-stage`} data-slide-scope={scopeId} data-theme={activeThemeCss ? "custom" : deck.theme} data-font={deck.font} style={!activeThemeCss && deck.accent ? ({ "--slide-accent": deck.accent } as React.CSSProperties) : undefined}>
+      <style>{SLIDE_BUILTIN_THEME_CSS}</style>
+      {scopedThemeCss && <style data-slides-custom-theme="true">{scopedThemeCss}</style>}
       {showHeader ? (
         <header data-testid={tid.slidesHeader} className={styles.floatingHeader}>
           <div className={`${styles.floatingTitle} flex min-w-0 items-baseline gap-2.5`}>
@@ -219,23 +164,19 @@ export function AlookSlidesSheetSurface({
           <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-card px-1.5 py-1 text-foreground shadow-sm">
             <Button type="button" variant={showGrid ? "secondary" : "ghost"} size="sm" data-testid={tid.slidesGridTrigger} onClick={() => setShowGrid((v) => !v)} className="hidden h-8 px-2 text-xs font-medium sm:inline-flex">Grid</Button>
             <Button type="button" variant={showMd ? "secondary" : "ghost"} size="sm" data-testid={tid.slidesMdTrigger} onClick={() => setShowMd((v) => !v)} className="h-8 gap-1 px-2 text-xs font-medium">
-              <Code2Icon className="size-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">MD</span>
+              <Code2Icon className="size-3.5" aria-hidden="true" /><span className="hidden sm:inline">MD</span>
             </Button>
 
             {editing && (
               <>
                 <Popover>
                   <PopoverTrigger render={<Button type="button" variant="ghost" size="sm" data-testid={tid.slidesLayoutTrigger} className="h-8 gap-1 px-2 text-xs font-medium" />}>
-                    <ListFilter className="size-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">Layout</span>
+                    <ListFilter className="size-3.5" aria-hidden="true" /><span className="hidden sm:inline">Layout</span>
                   </PopoverTrigger>
                   <PopoverContent align="end" className="w-56 p-3">
                     <p className="mb-2 text-xs font-medium text-foreground">Slide layout</p>
                     <div className="grid grid-cols-2 gap-1.5">
-                      {SLIDE_LAYOUTS.map((l) => (
-                        <Button key={l} type="button" size="sm" variant={currentSlide.layout === l ? "default" : "outline"} onClick={() => updateCurrentSlide({ layout: l })} className="h-8 text-xs capitalize">{l}</Button>
-                      ))}
+                      {SLIDE_LAYOUTS.map((l) => <Button key={l} type="button" size="sm" variant={currentSlide.layout === l ? "default" : "outline"} onClick={() => updateCurrentSlide({ layout: l })} className="h-8 text-xs capitalize">{l}</Button>)}
                     </div>
                     <label className="mt-3 flex items-center justify-between gap-2 text-xs text-foreground">
                       <span>Step-by-step clicks</span>
@@ -267,14 +208,7 @@ export function AlookSlidesSheetSurface({
                   <div>
                     <p className="mb-1.5 text-xs font-medium text-foreground">Deck theme</p>
                     {doc?.themeCss && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={activeThemeCss ? "default" : "outline"}
-                        aria-pressed={Boolean(activeThemeCss)}
-                        onClick={() => setUseCustomTheme(true)}
-                        className="mb-1.5 h-7 w-full justify-between px-2.5 text-xs"
-                      >
+                      <Button type="button" size="sm" variant={activeThemeCss ? "default" : "outline"} aria-pressed={Boolean(activeThemeCss)} onClick={() => setUseCustomTheme(true)} className="mb-1.5 h-7 w-full justify-between px-2.5 text-xs">
                         <span>Custom</span>
                         <span className={cn("font-mono text-xs", activeThemeCss ? "opacity-80" : "text-muted-foreground")}>theme.css</span>
                       </Button>
@@ -284,27 +218,8 @@ export function AlookSlidesSheetSurface({
                         const selected = !activeThemeCss && deck.theme === t
                         const meta = THEME_META[t]
                         return (
-                          <Button
-                            key={t}
-                            type="button"
-                            size="sm"
-                            variant={selected ? "default" : "outline"}
-                            aria-pressed={selected}
-                            onClick={() => {
-                              setUseCustomTheme(false)
-                              commitDeck((p) => ({
-                                ...p,
-                                theme: t,
-                                font: p.font === defaultSlideFontForTheme(p.theme) ? defaultSlideFontForTheme(t) : p.font,
-                              }))
-                            }}
-                            className="h-7 justify-start gap-1.5 px-2 text-xs"
-                          >
-                            <span
-                              aria-hidden="true"
-                              className="size-3 shrink-0 rounded-full border border-border/70"
-                              style={{ background: `linear-gradient(135deg, ${meta.bg} 55%, ${meta.accent} 55%)` }}
-                            />
+                          <Button key={t} type="button" size="sm" variant={selected ? "default" : "outline"} aria-pressed={selected} onClick={() => { setUseCustomTheme(false); commitDeck((p) => ({ ...p, theme: t, font: p.font === defaultSlideFontForTheme(p.theme) ? defaultSlideFontForTheme(t) : p.font })) }} className="h-7 justify-start gap-1.5 px-2 text-xs">
+                            <span aria-hidden="true" className="size-3 shrink-0 rounded-full border border-border/70" style={{ background: `linear-gradient(135deg, ${meta.bg} 55%, ${meta.accent} 55%)` }} />
                             <span className="truncate">{meta.label}</span>
                           </Button>
                         )
@@ -320,9 +235,7 @@ export function AlookSlidesSheetSurface({
                   <div>
                     <p className="mb-1.5 text-xs font-medium text-foreground">Accent</p>
                     <div className="flex items-center gap-1.5">
-                      {SLIDE_ACCENT_SWATCHES.map((hex) => (
-                        <button key={hex} type="button" aria-label={`Accent ${hex}`} onClick={() => commitDeck((p) => ({ ...p, accent: hex }))} className={cn("size-6 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1", deck.accent?.toLowerCase() === hex.toLowerCase() ? "ring-2 ring-ring" : "border-border")} style={{ background: hex }} />
-                      ))}
+                      {SLIDE_ACCENT_SWATCHES.map((hex) => <button key={hex} type="button" aria-label={`Accent ${hex}`} onClick={() => commitDeck((p) => ({ ...p, accent: hex }))} className={cn("size-6 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1", deck.accent?.toLowerCase() === hex.toLowerCase() ? "ring-2 ring-ring" : "border-border")} style={{ background: hex }} />)}
                     </div>
                     <div className="mt-2 flex gap-1.5">
                       <input type="text" value={customHex} onChange={(e) => setCustomHex(e.target.value)} placeholder="#3D67A8" aria-label="Custom slide accent hex" className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-xs" />
@@ -342,8 +255,7 @@ export function AlookSlidesSheetSurface({
             {!editing ? (
               <>
                 <Button type="button" variant="ghost" size="sm" data-testid={tid.slidesEditButton} onClick={handleEnterEdit} className="h-8 gap-1 px-2 text-xs font-medium">
-                  <Pencil className="size-3.5" aria-hidden="true" />
-                  <span>Edit</span>
+                  <Pencil className="size-3.5" aria-hidden="true" /><span>Edit</span>
                 </Button>
                 {page && doc?.canManageShare && shareTrigger(page.id)}
               </>
@@ -354,53 +266,31 @@ export function AlookSlidesSheetSurface({
               </>
             )}
 
-            <IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.openArtifactFullscreen} tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"} aria-pressed={fullscreen} onClick={onToggleFullscreen} className="hidden size-8 sm:inline-flex">
-              {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
-            </IconButton>
-            <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Close slides" onClick={onClose} className="size-8">
-              <XIcon className="size-4" />
-            </IconButton>
+            <ArtifactWindowButtons fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} onClose={onClose} closeTooltip="Close slides" compactClose />
           </div>
         </header>
       ) : (
         <>
           <div className="sr-only">{titleSlot(displayTitle, true)}</div>
-          <div data-testid={tid.sheetCornerActions} className={CORNER_CLUSTER_CLASS}>
-            <IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.openArtifactFullscreen} tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"} aria-pressed={fullscreen} onClick={onToggleFullscreen} className="hidden size-8 sm:inline-flex">
-              {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
-            </IconButton>
-            <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Close slides" onClick={onClose} className="size-11 sm:size-8">
-              <XIcon className="size-4" />
-            </IconButton>
-          </div>
+          <ArtifactCornerActions fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} onClose={onClose} closeTooltip="Close slides" />
         </>
       )}
 
       {conflict && editing && (
-        <div role="alert" data-testid={tid.docConflictBanner} className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted px-4 py-2 text-xs">
-          <p className="text-foreground">These slides changed on the server while you were editing.</p>
-          <div className="flex items-center gap-2">
-            <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => { if (!doc) return; setSavedDoc({ ...doc, title: conflict.title, markdown: conflict.markdown, etag: conflict.etag, updatedAt: conflict.updatedAt }); setDraftMarkdown(conflict.markdown); setConflict(null) }} className="h-7 px-2.5 text-xs">Reload latest</Button>
-            <Button type="button" size="sm" variant="default" disabled={saving} onClick={() => { void performSave(conflict.etag) }} className="h-7 px-2.5 text-xs">Overwrite with mine</Button>
-          </div>
-        </div>
+        <ArtifactConflictBanner
+          message="These slides changed on the server while you were editing."
+          saving={saving}
+          onReload={() => {
+            if (!doc) return
+            setSavedDoc({ ...doc, title: conflict.title, markdown: conflict.markdown, themeCss: conflict.themeCss, etag: conflict.etag, updatedAt: conflict.updatedAt })
+            setDraftMarkdown(conflict.markdown); setUseCustomTheme(Boolean(conflict.themeCss)); setConflict(null)
+          }}
+          onOverwrite={() => { void performSave(conflict.etag) }}
+        />
       )}
 
       {docQuery.isPending && !doc && <PageLoadingOverlay compact label="Opening Slides…" testId={tid.openArtifactStatus} />}
-
-      {errorInfo && (
-        <div role="alert" data-testid={errorInfo.kind === "revoked" ? tid.openArtifactRevoked : tid.openArtifactStatus} className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-12 text-center">
-          <div className="grid size-14 place-items-center rounded-full bg-muted text-muted-foreground">
-            {errorInfo.kind === "revoked" || errorInfo.kind === "unauthenticated" ? <Lock className="size-7" aria-hidden="true" /> : <AlertCircle className="size-7" aria-hidden="true" />}
-          </div>
-          <p className="text-sm font-medium text-foreground">{errorInfo.title}</p>
-          <p className="max-w-xs text-xs text-muted-foreground">{errorInfo.description}</p>
-          <div className="flex items-center gap-2">
-            {errorInfo.retryable && <Button type="button" variant="outline" data-testid={tid.openArtifactRetry} onClick={() => { void docQuery.refetch() }} className="gap-1.5"><RefreshCw className="size-3.5" aria-hidden="true" /><span>Retry</span></Button>}
-            <Button type="button" variant="outline" onClick={onClose}>Close</Button>
-          </div>
-        </div>
-      )}
+      {errorInfo && <ArtifactErrorState error={errorInfo} onRetry={() => { void docQuery.refetch() }} onClose={onClose} />}
 
       {doc && (
         <div className={styles.workspace}>

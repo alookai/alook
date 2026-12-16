@@ -73,11 +73,20 @@ export type AlookDocPayload = Omit<z.infer<typeof AlookDocPayloadSchema>, "headi
 const AlookDocConflictSnapshotSchema = z.object({
   title: z.string(),
   markdown: z.string(),
+  themeCss: z.string().optional(),
   doc: DocNodeSchema.optional(),
   headings: z.array(DocHeadingSchema).optional(),
   etag: z.string(),
   updatedAt: z.string(),
   updatedBy: z.string().optional(),
+})
+
+const UploadPageAssetResponseSchema = z.object({
+  path: z.string().min(1),
+  name: z.string().min(1),
+  contentType: z.string().min(1),
+  size: z.number(),
+  url: z.string().min(1),
 })
 
 export type AlookDocConflictSnapshot = Omit<z.infer<typeof AlookDocConflictSnapshotSchema>, "headings"> & {
@@ -144,11 +153,13 @@ export function extractAlookPagesFromEmbeds(
   return { pages, otherEmbeds }
 }
 
+function pageQuerySuffix(sourceMessageId?: string): string {
+  const trimmed = sourceMessageId?.trim()
+  return trimmed ? `?sourceMessageId=${encodeURIComponent(trimmed)}` : ""
+}
+
 export function buildPageCoverUrl(pageId: string, sourceMessageId?: string): string {
-  const base = `/api/community/pages/${encodeURIComponent(pageId)}/cover`
-  const trimmedSourceMessageId = sourceMessageId?.trim()
-  if (!trimmedSourceMessageId) return base
-  return `${base}?sourceMessageId=${encodeURIComponent(trimmedSourceMessageId)}`
+  return `/api/community/pages/${encodeURIComponent(pageId)}/cover${pageQuerySuffix(sourceMessageId)}`
 }
 
 export async function fetchPageViewerToken(
@@ -241,10 +252,8 @@ export async function fetchDocContent(
   pageId: string,
   options?: { signal?: AbortSignal; sourceMessageId?: string },
 ): Promise<AlookDocPayload> {
-  const sourceMessageId = options?.sourceMessageId?.trim()
-  const query = sourceMessageId ? `?sourceMessageId=${encodeURIComponent(sourceMessageId)}` : ""
   const data = await apiFetch<unknown>(
-    `/api/community/pages/${encodeURIComponent(pageId)}/doc${query}`,
+    `/api/community/pages/${encodeURIComponent(pageId)}/doc${pageQuerySuffix(options?.sourceMessageId)}`,
     { method: "GET", signal: options?.signal },
   )
   return AlookDocPayloadSchema.parse(data)
@@ -262,8 +271,7 @@ export async function saveDocContent(
   },
 ): Promise<AlookDocPayload> {
   const sourceMessageId = input.sourceMessageId?.trim()
-  const query = sourceMessageId ? `?sourceMessageId=${encodeURIComponent(sourceMessageId)}` : ""
-  const response = await fetch(`/api/community/pages/${encodeURIComponent(pageId)}/doc${query}`, {
+  const response = await fetch(`/api/community/pages/${encodeURIComponent(pageId)}/doc${pageQuerySuffix(sourceMessageId)}`, {
     method: "PUT",
     cache: "no-store",
     credentials: "include",
@@ -301,6 +309,7 @@ export async function saveDocContent(
           currentSnapshot = {
             title: latest.title,
             markdown: latest.markdown,
+            ...(latest.themeCss ? { themeCss: latest.themeCss } : {}),
             ...(latest.doc ? { doc: latest.doc } : {}),
             ...(latest.headings ? { headings: latest.headings } : {}),
             etag: latest.etag,
@@ -333,10 +342,8 @@ export async function uploadPageAsset(
   pageId: string,
   file: Blob,
   options?: { sourceMessageId?: string; signal?: AbortSignal },
-): Promise<{ path: string; name: string; contentType: string; size: number; url: string }> {
-  const sourceMessageId = options?.sourceMessageId?.trim()
-  const query = sourceMessageId ? `?sourceMessageId=${encodeURIComponent(sourceMessageId)}` : ""
-  const response = await fetch(`/api/community/pages/${encodeURIComponent(pageId)}/assets${query}`, {
+): Promise<z.infer<typeof UploadPageAssetResponseSchema>> {
+  const response = await fetch(`/api/community/pages/${encodeURIComponent(pageId)}/assets${pageQuerySuffix(options?.sourceMessageId)}`, {
     method: "POST",
     cache: "no-store",
     credentials: "include",
@@ -352,13 +359,7 @@ export async function uploadPageAsset(
     const msg = typeof raw?.error === "string" ? raw.error : `Failed to upload image (${response.status})`
     throw new ApiError(msg, response.status)
   }
-  return z.object({
-    path: z.string().min(1),
-    name: z.string().min(1),
-    contentType: z.string().min(1),
-    size: z.number(),
-    url: z.string().min(1),
-  }).parse(raw)
+  return UploadPageAssetResponseSchema.parse(raw)
 }
 
 export function describePageType(type?: string): {

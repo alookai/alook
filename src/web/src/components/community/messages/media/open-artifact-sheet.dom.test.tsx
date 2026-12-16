@@ -717,7 +717,7 @@ describe("OpenArtifactSheet", () => {
       expect(screen.getByTestId(tid.slidesHeader)).toBeTruthy()
       const slidesSheet = screen.getByTestId(tid.openArtifactSheet)
       expect(screen.getByTestId(tid.slidesStage).querySelector(".alook-slide-canvas.hero-cover")).toBeTruthy()
-      expect(slidesSheet.querySelector("style")?.textContent).toContain(".hero-cover")
+      expect(slidesSheet.querySelector("style[data-slides-custom-theme]")?.textContent).toContain(".hero-cover")
 
       fireEvent.click(screen.getByTestId(tid.slidesEditButton))
       const slideTitleInput = screen.getByLabelText("Slide title") as HTMLInputElement
@@ -739,7 +739,7 @@ describe("OpenArtifactSheet", () => {
       expect(customBtn.getAttribute("aria-pressed")).toBe("false")
       expect(swissBtn.getAttribute("aria-pressed")).toBe("true")
       expect(slidesSheet.querySelector(".alook-slide-stage")?.getAttribute("data-theme")).toBe("swiss")
-      expect(slidesSheet.querySelector("style")).toBeNull()
+      expect(slidesSheet.querySelector("style[data-slides-custom-theme]")).toBeNull()
       expect((screen.getByTestId(tid.slidesSaveButton) as HTMLButtonElement).disabled).toBe(false)
 
       // Clicking Custom restores custom <style> live and data-theme="custom"
@@ -747,7 +747,7 @@ describe("OpenArtifactSheet", () => {
       expect(customBtn.getAttribute("aria-pressed")).toBe("true")
       expect(swissBtn.getAttribute("aria-pressed")).toBe("false")
       expect(slidesSheet.querySelector(".alook-slide-stage")?.getAttribute("data-theme")).toBe("custom")
-      expect(slidesSheet.querySelector("style")?.textContent).toContain(".hero-cover")
+      expect(slidesSheet.querySelector("style[data-slides-custom-theme]")?.textContent).toContain(".hero-cover")
 
       // Switch back to Swiss and save -> clears custom themeCss on server
       fireEvent.click(swissBtn)
@@ -781,5 +781,25 @@ describe("OpenArtifactSheet", () => {
     expect(screen.queryByTestId(tid.slidesHeader)).toBeNull()
     expect(screen.getByTestId(tid.openArtifactSheet).querySelector("header")).toBeNull()
     expect(screen.getByTestId(tid.sheetCornerActions)).toBeTruthy()
+  })
+
+  it("uploads slide assets with sourceMessageId forwarding and throws ApiError on failure", async () => {
+    const { uploadPageAsset } = await import("@/lib/community/media/open-artifact")
+    const originalFetch = globalThis.fetch
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        path: "./assets/abc.png", name: "abc.png", contentType: "image/png", size: 4, url: "/api/community/pages/p1/assets/abc.png",
+      }), { status: 201, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "Too large" }), { status: 413, headers: { "Content-Type": "application/json" } }))
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: "image/png" })
+      const ok = await uploadPageAsset("p1", blob, { sourceMessageId: "msg_9" })
+      expect(ok.path).toBe("./assets/abc.png")
+      expect(String(fetchMock.mock.calls[0]?.[0])).toBe("/api/community/pages/p1/assets?sourceMessageId=msg_9")
+      await expect(uploadPageAsset("p1", blob)).rejects.toThrow("Too large")
+    } finally {
+      vi.stubGlobal("fetch", originalFetch)
+    }
   })
 })

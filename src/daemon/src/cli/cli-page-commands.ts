@@ -23,34 +23,58 @@ export function setLocalPageCoverCapturerForTesting(fn: LocalPageCoverCapturer |
   localPageCoverCapturerOverride = fn;
 }
 
+async function readValidatedSlideImage(filePath: string, cmd: string, label: string) {
+  const { lstat, readFile } = await import("node:fs/promises");
+  const { sniffStickerImage } = await import("@alook/shared/community-meme");
+  const info = await lstat(filePath);
+  if (info.isSymbolicLink() || !info.isFile()) throw new CliError(`${cmd}: ${label} must be a regular image file`);
+  if (info.size === 0 || info.size > 5 * 1024 * 1024) throw new CliError(`${cmd}: ${label} must be 1 byte..5 MiB`);
+  const data = new Uint8Array(await readFile(filePath));
+  const sniffed = sniffStickerImage(data);
+  if (!sniffed) throw new CliError(`${cmd}: ${label} must be PNG, JPEG, WebP, or GIF`);
+  return { data, contentType: sniffed.contentType };
+}
+
+async function uploadMarkdownFile(
+  api: ServerApi,
+  agent: string,
+  filePath: string,
+  type: "docs" | "slides",
+  options: { title?: string } = {},
+) {
+  const { readFile } = await import("node:fs/promises");
+  const { basename } = await import("node:path");
+  const { ALOOK_DOC_MAX_BYTES } = await import("@alook/shared");
+  const bytes = new Uint8Array(await readFile(filePath));
+  const label = type === "slides" ? "slides Markdown file" : "Markdown file";
+  if (bytes.byteLength === 0) throw new CliError(`page upload: ${label} is empty`);
+  if (bytes.byteLength > ALOOK_DOC_MAX_BYTES) throw new CliError(`page upload: ${label} exceeds 512 KiB limit`);
+  const base = basename(filePath);
+  const filename = base.toLowerCase().endsWith(".md") ? base : `${base}.md`;
+  const uploaded = await api.attachmentUpload({
+    agentId: agent,
+    file: { data: bytes, filename, contentType: "text/markdown" },
+  });
+  const title = options.title?.trim() || undefined;
+  return withTransientMutationRetry(() => api.pageCreate({
+    archiveAttachmentId: uploaded.id,
+    type,
+    ...(title ? { title } : {}),
+  }));
+}
+
 async function uploadSlidesSource(api: ServerApi, agent: string, targetPath: string, options: { title?: string } = {}) {
   const { lstat, readdir, readFile } = await import("node:fs/promises");
-  const { basename, join, resolve } = await import("node:path");
+  const { join, resolve } = await import("node:path");
   const { ALOOK_DOC_MAX_BYTES } = await import("@alook/shared");
-  const { sniffStickerImage } = await import("@alook/shared/community-meme");
   const { isSafeSlideAssetName } = await import("@alook/shared/slide-markdown");
   const title = options.title?.trim() || undefined;
   const full = resolve(targetPath);
   const stat = await lstat(full);
   if (stat.isSymbolicLink()) throw new CliError("page upload: --slides source cannot be a symbolic link");
-
-  if (stat.isFile()) {
-    const bytes = new Uint8Array(await readFile(full));
-    if (bytes.byteLength === 0) throw new CliError("page upload: slides Markdown file is empty");
-    if (bytes.byteLength > ALOOK_DOC_MAX_BYTES) throw new CliError("page upload: slides Markdown file exceeds 512 KiB limit");
-    const filename = basename(full).toLowerCase().endsWith(".md") ? basename(full) : `${basename(full)}.md`;
-    const uploaded = await api.attachmentUpload({
-      agentId: agent,
-      file: { data: bytes, filename, contentType: "text/markdown" },
-    });
-    return withTransientMutationRetry(() => api.pageCreate({
-      archiveAttachmentId: uploaded.id,
-      type: "slides",
-      ...(title ? { title } : {}),
-    }));
-  }
-
+  if (stat.isFile()) return uploadMarkdownFile(api, agent, full, "slides", options);
   if (!stat.isDirectory()) throw new CliError("page upload: --slides must be a Markdown file or directory");
+
   const slidesPath = join(full, "slides.md");
   const slidesStat = await lstat(slidesPath).catch(() => null);
   if (!slidesStat || slidesStat.isSymbolicLink() || !slidesStat.isFile()) {
@@ -82,12 +106,7 @@ async function uploadSlidesSource(api: ServerApi, agent: string, targetPath: str
     for (const name of names) {
       if (name.startsWith(".")) continue;
       if (!isSafeSlideAssetName(name)) throw new CliError(`page upload: invalid slide asset filename: ${name}`);
-      const assetPath = join(assetsDir, name);
-      const info = await lstat(assetPath);
-      if (info.isSymbolicLink() || !info.isFile()) throw new CliError(`page upload: slide asset must be a regular file: ${name}`);
-      if (info.size > 5 * 1024 * 1024) throw new CliError(`page upload: slide asset exceeds 5 MiB: ${name}`);
-      const data = new Uint8Array(await readFile(assetPath));
-      if (!sniffStickerImage(data)) throw new CliError(`page upload: slide asset must be PNG, JPEG, WebP, or GIF: ${name}`);
+      const { data } = await readValidatedSlideImage(join(assetsDir, name), "page upload", `slide asset (${name})`);
       entries.push({ path: `assets/${name}`, data });
     }
   }
@@ -104,46 +123,15 @@ async function uploadSlidesSource(api: ServerApi, agent: string, targetPath: str
 }
 
 async function uploadPageAssetFile(api: ServerApi, pageId: string, filePath: string) {
-  const { lstat, readFile } = await import("node:fs/promises");
   const { basename, resolve } = await import("node:path");
-  const { sniffStickerImage } = await import("@alook/shared/community-meme");
   if (!api.pageAssetUpload) throw new CliError("page asset upload: not supported by current API client");
   const full = resolve(filePath);
-  const info = await lstat(full);
-  if (info.isSymbolicLink() || !info.isFile()) throw new CliError("page asset upload: --file must be a regular image file");
-  if (info.size === 0 || info.size > 5 * 1024 * 1024) throw new CliError("page asset upload: image must be 1 byte..5 MiB");
-  const data = new Uint8Array(await readFile(full));
-  const sniffed = sniffStickerImage(data);
-  if (!sniffed) throw new CliError("page asset upload: image must be PNG, JPEG, WebP, or GIF");
+  const { data, contentType } = await readValidatedSlideImage(full, "page asset upload", "--file");
   return withTransientMutationRetry(() => api.pageAssetUpload!({
     id: pageId,
     data,
-    contentType: sniffed.contentType,
+    contentType,
     filename: basename(full),
-  }));
-}
-
-async function uploadDocFile(api: ServerApi, agent: string, filePath: string, options: { title?: string } = {}) {
-  const { readFile } = await import("node:fs/promises");
-  const { basename } = await import("node:path");
-  const { ALOOK_DOC_MAX_BYTES } = await import("@alook/shared");
-  const bytes = new Uint8Array(await readFile(filePath));
-  if (bytes.byteLength === 0) {
-    throw new CliError("page upload: Markdown file is empty");
-  }
-  if (bytes.byteLength > ALOOK_DOC_MAX_BYTES) {
-    throw new CliError("page upload: Markdown file exceeds 512 KiB limit");
-  }
-  const filename = basename(filePath).toLowerCase().endsWith(".md") ? basename(filePath) : `${basename(filePath)}.md`;
-  const uploaded = await api.attachmentUpload({
-    agentId: agent,
-    file: { data: bytes, filename, contentType: "text/markdown" },
-  });
-  const title = options.title?.trim() || undefined;
-  return withTransientMutationRetry(() => api.pageCreate({
-    archiveAttachmentId: uploaded.id,
-    type: "docs",
-    ...(title ? { title } : {}),
   }));
 }
 
@@ -233,28 +221,15 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       if (!dir && opts.cover) {
         throw new CliError("page upload: --cover is only supported for --dir HTML Pages");
       }
-      if (slides) {
-        printEnvelope({
-          success: await uploadSlidesSource(getApi(), agentId(program.opts()), slides, {
-            title: opts.title as string | undefined,
-          }),
-        });
-        return;
-      }
-      if (file) {
-        printEnvelope({
-          success: await uploadDocFile(getApi(), agentId(program.opts()), file, {
-            title: opts.title as string | undefined,
-          }),
-        });
-        return;
-      }
-      printEnvelope({
-        success: await uploadPageDirectory(getApi(), agentId(program.opts()), dir!, {
-          coverFile: opts.cover as string | undefined,
-          title: opts.title as string | undefined,
-        }),
-      });
+      const api = getApi();
+      const agent = agentId(program.opts());
+      const title = opts.title as string | undefined;
+      const result = slides
+        ? await uploadSlidesSource(api, agent, slides, { title })
+        : file
+          ? await uploadMarkdownFile(api, agent, file, "docs", { title })
+          : await uploadPageDirectory(api, agent, dir!, { coverFile: opts.cover as string | undefined, title });
+      printEnvelope({ success: result });
     });
 
   const assetCommand = silentCommand(pageCommand, "asset", "upload page-scoped images for Alook Slides (upload)");

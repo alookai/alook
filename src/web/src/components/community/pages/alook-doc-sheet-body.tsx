@@ -1,27 +1,16 @@
 "use client"
 
 import { useCallback, useMemo, useRef, useState } from "react"
-import { useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
+import { FileText, Pencil } from "@/components/icons/lucide"
 import {
-  AlertCircle,
-  FileText,
-  Lock,
-  Maximize,
-  Minimize,
-  Pencil,
-  RefreshCw,
-  XIcon,
-} from "@/components/icons/lucide"
-import { PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
+  ArtifactConflictBanner,
+  ArtifactCornerActions,
+  ArtifactErrorState,
+  ArtifactWindowButtons,
+  PageLoadingOverlay,
+} from "@/components/community/pages/page-loading-overlay"
 import { Button } from "@/components/ui/button"
-import { IconButton } from "@/components/ui/icon-button"
-import {
-  applicationKey,
-  assertApplicationOwner,
-  captureApplicationOwner,
-  useApplicationOwner,
-} from "@/lib/application-owner"
 import {
   docJsonToMarkdown,
   extractDocHeadings,
@@ -33,13 +22,12 @@ import {
 import {
   AlookDocConflictError,
   classifyPageViewerError,
-  fetchDocContent,
   saveDocContent,
   type AlookDocConflictSnapshot,
   type AlookDocPayload,
   type AlookPageOpenTarget,
 } from "@/lib/community/media/open-artifact"
-import { useConsumePrefetchedDoc } from "@/hooks/community/use-page-viewer-prefetch"
+import { useAlookDocQuery } from "@/hooks/community/use-page-viewer-prefetch"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -75,14 +63,6 @@ export function AlookDocSheetSurface({
   tocTrigger: (headings: DocHeading[]) => React.ReactNode
   shareTrigger: (pageId: string) => React.ReactNode
 }) {
-  const owner = useApplicationOwner()
-
-  const { initialData: prefetchedDoc, consumeInFlightPrefetch } = useConsumePrefetchedDoc(
-    page?.id ?? null,
-    sourceMessageId,
-    open,
-  )
-
   const [savedDoc, setSavedDoc] = useState<AlookDocPayload | null>(null)
   const [editing, setEditing] = useState(false)
   const [editorSessionKey, setEditorSessionKey] = useState(0)
@@ -93,35 +73,7 @@ export function AlookDocSheetSurface({
   const [conflict, setConflict] = useState<AlookDocConflictSnapshot | null>(null)
   const getMarkdownRef = useRef<(() => string) | null>(null)
 
-  const docQuery = useQuery({
-    queryKey: applicationKey(
-      owner,
-      "alook-doc-content",
-      page?.id ?? null,
-      sourceMessageId ?? null,
-      openNonce,
-    ),
-    enabled: open && page !== null,
-    initialData: prefetchedDoc,
-    staleTime: Infinity,
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    refetchOnMount: false,
-    queryFn: async ({ signal }) => {
-      const token = captureApplicationOwner(owner)
-      const assert = () => assertApplicationOwner(token, signal)
-      assert()
-      if (!page) throw new Error("No doc selected")
-      const inFlight = await consumeInFlightPrefetch(signal)
-      assert()
-      if (inFlight) return inFlight
-      const result = await fetchDocContent(page.id, { signal, sourceMessageId })
-      assert()
-      return result
-    },
-  }, owner.queryClient)
+  const docQuery = useAlookDocQuery(page?.id ?? null, sourceMessageId, open, openNonce)
 
   const doc = savedDoc ?? docQuery.data ?? null
   const displayTitle = editing ? (draftTitle || doc?.title || page?.title || "Untitled doc") : (doc?.title ?? page?.title ?? "Doc")
@@ -297,98 +249,35 @@ export function AlookDocSheetSurface({
 
             {page && doc?.canManageShare && !editing && shareTrigger(page.id)}
 
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              data-testid={tid.openArtifactFullscreen}
-              tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"}
-              aria-pressed={fullscreen}
-              onClick={onToggleFullscreen}
-              className="hidden size-8 sm:inline-flex"
-            >
-              {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
-            </IconButton>
-
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              tooltip="Close doc"
-              onClick={onClose}
-              className="size-11 sm:size-8"
-            >
-              <XIcon className="size-4" />
-            </IconButton>
+            <ArtifactWindowButtons
+              fullscreen={fullscreen}
+              onToggleFullscreen={onToggleFullscreen}
+              onClose={onClose}
+              closeTooltip="Close doc"
+            />
           </div>
         </header>
       ) : (
         <>
           <div className="sr-only">{titleSlot(displayTitle)}</div>
-          <div
-            data-testid={tid.sheetCornerActions}
-            className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-full border border-border bg-card p-1 text-foreground shadow-sm"
-          >
-            {!fullscreen && headings.length >= 3 && tocTrigger(headings)}
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              data-testid={tid.openArtifactFullscreen}
-              tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"}
-              aria-pressed={fullscreen}
-              onClick={onToggleFullscreen}
-              className="hidden size-8 sm:inline-flex"
-            >
-              {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
-            </IconButton>
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              tooltip="Close doc"
-              onClick={onClose}
-              className="size-11 sm:size-8"
-            >
-              <XIcon className="size-4" />
-            </IconButton>
-          </div>
+          <ArtifactCornerActions
+            fullscreen={fullscreen}
+            onToggleFullscreen={onToggleFullscreen}
+            onClose={onClose}
+            closeTooltip="Close doc"
+            leading={!fullscreen && headings.length >= 3 ? tocTrigger(headings) : undefined}
+          />
         </>
       )}
 
       <div className={styles.shell}>
         {conflict && editing && (
-          <div
-            role="alert"
-            data-testid={tid.docConflictBanner}
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/70 px-4 py-2.5 text-xs"
-          >
-            <p className="text-foreground">
-              This doc changed on the server while you were editing. Your draft is still here.
-            </p>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={saving}
-                onClick={handleReloadConflict}
-                className="h-7 px-2.5 text-xs"
-              >
-                Reload latest
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="default"
-                disabled={saving}
-                onClick={() => { void performSave(conflict.etag) }}
-                className="h-7 px-2.5 text-xs"
-              >
-                Overwrite with mine
-              </Button>
-            </div>
-          </div>
+          <ArtifactConflictBanner
+            message="This doc changed on the server while you were editing. Your draft is still here."
+            saving={saving}
+            onReload={handleReloadConflict}
+            onOverwrite={() => { void performSave(conflict.etag) }}
+          />
         )}
 
         {docQuery.isPending && !doc && (
@@ -400,38 +289,7 @@ export function AlookDocSheetSurface({
         )}
 
         {errorInfo && (
-          <div
-            role="alert"
-            data-testid={errorInfo.kind === "revoked" ? tid.openArtifactRevoked : tid.openArtifactStatus}
-            className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-12 text-center"
-          >
-            <div className="flex flex-col items-center gap-3">
-              <div className="grid size-14 place-items-center rounded-full bg-muted text-muted-foreground">
-                {errorInfo.kind === "revoked" || errorInfo.kind === "unauthenticated"
-                  ? <Lock className="size-7" aria-hidden="true" />
-                  : <AlertCircle className="size-7" aria-hidden="true" />}
-              </div>
-              <p className="max-w-65 text-sm font-medium text-foreground">{errorInfo.title}</p>
-              <p className="-mt-1.5 max-w-xs text-xs leading-relaxed text-muted-foreground">{errorInfo.description}</p>
-            </div>
-            <div className="flex items-center gap-2">
-              {errorInfo.retryable && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  data-testid={tid.openArtifactRetry}
-                  onClick={() => { void docQuery.refetch() }}
-                  className="gap-1.5"
-                >
-                  <RefreshCw className="size-3.5" aria-hidden="true" />
-                  <span>Retry</span>
-                </Button>
-              )}
-              <Button type="button" variant="outline" onClick={onClose}>
-                Close
-              </Button>
-            </div>
-          </div>
+          <ArtifactErrorState error={errorInfo} onRetry={() => { void docQuery.refetch() }} onClose={onClose} />
         )}
 
         {doc && parsedDoc && !editing && (

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
-import type { QueryClient } from "@tanstack/react-query"
+import { useQuery, type QueryClient } from "@tanstack/react-query"
 import {
   applicationKey,
   assertApplicationOwner,
@@ -185,7 +185,7 @@ export function usePageViewerPrefetchAction(
   }, [owner, pageId, pageType, trimmedSourceMessageId])
 }
 
-export function useConsumePrefetchedDoc(
+function useConsumePrefetchedDoc(
   pageId: string | null,
   sourceMessageId: string | undefined,
   open: boolean,
@@ -236,6 +236,38 @@ export function useConsumePrefetchedDoc(
   }, [owner.queryClient, owner.userId, pageId, prefetchKey, trimmedSourceMessageId])
 
   return { initialData, consumeInFlightPrefetch }
+}
+
+export function useAlookDocQuery(
+  pageId: string | null,
+  sourceMessageId: string | undefined,
+  open: boolean,
+  openNonce: number,
+) {
+  const owner = useApplicationOwner()
+  const { initialData, consumeInFlightPrefetch } = useConsumePrefetchedDoc(pageId, sourceMessageId, open)
+  return useQuery({
+    queryKey: applicationKey(owner, "alook-doc-content", pageId, sourceMessageId ?? null, openNonce),
+    enabled: open && pageId !== null,
+    initialData,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchOnMount: false,
+    queryFn: async ({ signal }) => {
+      const token = captureApplicationOwner(owner)
+      assertApplicationOwner(token, signal)
+      if (!pageId) throw new Error("No page selected")
+      const inFlight = await consumeInFlightPrefetch(signal)
+      assertApplicationOwner(token, signal)
+      if (inFlight) return inFlight
+      const result = await fetchDocContent(pageId, { signal, sourceMessageId })
+      assertApplicationOwner(token, signal)
+      return result
+    },
+  }, owner.queryClient)
 }
 
 export function useConsumePrefetchedPageViewer(

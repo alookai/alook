@@ -38,8 +38,10 @@ export function useSlideKeyboardNav(options: {
   useEffect(() => {
     if (!enabled) return
     const onKeyDown = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null
-      if (el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || el?.isContentEditable) return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const el = e.target instanceof Element ? e.target : null
+      if (el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || (el instanceof HTMLElement && el.isContentEditable)) return
+      if (e.key === " " && el?.closest("button, a, select, summary, [role='button'], [role='menuitem'], [role='switch']")) return
       if (e.key === "ArrowRight" || e.key === " ") {
         e.preventDefault()
         onNext()

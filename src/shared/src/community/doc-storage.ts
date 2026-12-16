@@ -83,6 +83,18 @@ export function normalizeDocEtag(etag: string): string {
   return etag.trim().replace(/^W\//, "").replace(/^"+|"+$/g, "")
 }
 
+export function matchesIfNoneMatch(header: string | null | undefined, etag: string): boolean {
+  if (!header || !etag) return false
+  return header.split(",").some((part) => {
+    const trimmed = part.trim()
+    return trimmed === "*" || normalizeDocEtag(trimmed) === etag
+  })
+}
+
+export function buildSlideCompositeEtag(docEtag: string, themeHash?: string | null): string {
+  return themeHash ? `${docEtag}:${themeHash.slice(0, 16)}` : docEtag
+}
+
 function computeDocSha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex")
 }
@@ -209,15 +221,11 @@ export async function readPageAssetFromR2(
 ): Promise<StoredPageAsset | null> {
   if (!env.COMMUNITY_MEDIA || !isSafeSlideAssetName(name)) return null
   const object = await env.COMMUNITY_MEDIA.get(pageAssetKey(pageId, name))
-  if (!object) return null
+  if (!object || (!object.arrayBuffer && !object.body)) return null
   const etag = normalizeDocEtag(object.customMetadata?.sha256 || object.etag || object.httpEtag || "")
   return {
     ...(object.body ? { body: object.body } : {}),
-    arrayBuffer: async () => {
-      if (object.arrayBuffer) return object.arrayBuffer()
-      const encoded = new TextEncoder().encode(await object.text())
-      return encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength) as ArrayBuffer
-    },
+    arrayBuffer: () => (object.arrayBuffer ? object.arrayBuffer() : new Response(object.body).arrayBuffer()),
     ...(object.size !== undefined ? { size: object.size } : {}),
     contentType: object.httpMetadata?.contentType ?? "application/octet-stream",
     etag,
@@ -261,27 +269,34 @@ export async function readPageThemeCssFromR2(env: DocStorageEnv, pageId: string)
   return object ? await object.text() : null
 }
 
+export async function headPageThemeCssFromR2(
+  env: DocStorageEnv,
+  pageId: string,
+): Promise<{ sha256: string } | null> {
+  if (!env.COMMUNITY_MEDIA) return null
+  const head = await env.COMMUNITY_MEDIA.head(pageThemeCssKey(pageId))
+  if (!head) return null
+  const sha256 = head.customMetadata?.sha256 || normalizeDocEtag(head.etag || head.httpEtag || "")
+  return sha256 ? { sha256 } : null
+}
+
 export async function writePageThemeCssToR2(
   env: DocStorageEnv,
-  input: { pageId: string; ownerUserId: string; css: string },
-): Promise<{ ok: true } | { ok: false; status: 400 | 503; error: string }> {
+  input: { pageId: string; ownerUserId: string; css: string | null },
+): Promise<{ ok: true; sha256: string | null } | { ok: false; status: 400 | 503; error: string }> {
   if (!env.COMMUNITY_MEDIA) return { ok: false, status: 503, error: "Slides theme storage unavailable" }
-  const bytes = new TextEncoder().encode(input.css)
+  const bytes = new TextEncoder().encode(input.css ?? "")
   if (bytes.byteLength > SLIDE_THEME_CSS_MAX_BYTES) return { ok: false, status: 400, error: "theme.css exceeds 64 KiB limit" }
   if (bytes.byteLength === 0) {
     await env.COMMUNITY_MEDIA.delete(pageThemeCssKey(input.pageId))
-    return { ok: true }
+    return { ok: true, sha256: null }
   }
+  const sha256 = computeDocSha256(bytes)
   await env.COMMUNITY_MEDIA.put(pageThemeCssKey(input.pageId), bytes, {
     httpMetadata: { contentType: "text/css; charset=utf-8" },
-    customMetadata: { ownerId: input.ownerUserId, sha256: computeDocSha256(bytes) },
+    customMetadata: { ownerId: input.ownerUserId, sha256 },
   })
-  return { ok: true }
-}
-
-export async function deletePageThemeCssFromR2(env: DocStorageEnv, pageId: string): Promise<void> {
-  if (!env.COMMUNITY_MEDIA) return
-  await env.COMMUNITY_MEDIA.delete(pageThemeCssKey(pageId))
+  return { ok: true, sha256 }
 }
 
 export async function deletePageAssetsFromR2(
