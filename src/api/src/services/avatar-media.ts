@@ -49,6 +49,23 @@ function ownsChild(subject: ApiAvatarSubject, key: string): boolean {
     : isOwnedBotAvatarObjectKey(key, subject.id)
 }
 
+export function resolveAvatarMediaKey(
+  subject: ApiAvatarSubject,
+  state: AvatarState,
+): { kind: "legacy"; key: string } | { kind: "versioned"; key: string; version: number } | { kind: "invalid" } {
+  if (state.avatarVersion === 0 && state.avatarObjectKey === null) {
+    return { kind: "legacy", key: aliasKey(subject) }
+  }
+  if (
+    state.avatarVersion > 0
+    && state.avatarObjectKey !== null
+    && ownsChild(subject, state.avatarObjectKey)
+  ) {
+    return { kind: "versioned", key: state.avatarObjectKey, version: state.avatarVersion }
+  }
+  return { kind: "invalid" }
+}
+
 async function readState(db: Database, subject: ApiAvatarSubject): Promise<AvatarState | null> {
   return subject.kind === "human"
     ? queries.user.getLiveHumanAvatarState(db, subject.id)

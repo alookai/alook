@@ -2,7 +2,11 @@ import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT
 import { Hono } from "hono"
 import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
-import { communityContractMiddleware } from "./community-contract"
+import {
+  communityContractMiddleware,
+  isCommunityMediaReadRequest,
+  rejectUnknownCommunityContract,
+} from "./community-contract"
 import { apiErrorHandler, requestIdMiddleware } from "./error-handler"
 import { validateJson, validateQuery } from "./validation"
 import type { AppEnv } from "../types"
@@ -247,6 +251,39 @@ describe("community contract and Zod v4 validation middleware", () => {
       expect(loggedText).toContain("[REDACTED]")
     } finally {
       errorSpy.mockRestore()
+    }
+  })
+
+  it("matches invite media GET/HEAD reads and rejects mutations, info, and traversal", () => {
+    for (const method of ["GET", "HEAD"]) {
+      for (const path of [
+        "/api/community/invites/tok123/icon",
+        "/api/community/invites/tok123/icon?v=server-icon%2Fs1%2Fk1",
+        "/api/community/invites/tok123/avatars/u_1",
+        "/api/community/invites/tok123/avatars/b_1?v=2",
+      ]) {
+        const req = new Request(`https://alook.ai${path}`, { method })
+        expect(isCommunityMediaReadRequest(req), `${method} ${path}`).toBe(true)
+        expect(rejectUnknownCommunityContract(req), `${method} ${path}`).toBeNull()
+      }
+    }
+
+    const rejected: Array<[string, string]> = [
+      ["POST", "/api/community/invites/tok123/icon"],
+      ["POST", "/api/community/invites/tok123/avatars/u_1"],
+      ["DELETE", "/api/community/invites/tok123/icon"],
+      ["GET", "/api/community/invites/tok123/info"],
+      ["GET", "/api/community/invites/tok123/join"],
+      ["GET", "/api/community/invites/tok123/avatars/"],
+      ["GET", "/api/community/invites/tok123/avatars/u_1/extra"],
+      ["GET", "/api/community/invites//icon"],
+      ["GET", "/api/community/invites/tok123/../info"],
+      ["GET", "/api/community/invites/tok123/avatars/.."],
+    ]
+    for (const [method, path] of rejected) {
+      const req = new Request(`https://alook.ai${path}`, { method })
+      expect(isCommunityMediaReadRequest(req), `${method} ${path}`).toBe(false)
+      expect(rejectUnknownCommunityContract(req)?.status, `${method} ${path}`).toBe(400)
     }
   })
 })
