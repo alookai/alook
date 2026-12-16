@@ -788,7 +788,7 @@ export const WORK_THREAD_CLI_GUIDE_CONTENT = [
   "",
   "## 2. Owner-Identity Alook Management (`$ALOOK_CLI`)",
   "- You run as the owner's proxy across servers, channels, DMs, groups, side threads, forum posts, marks, pages, schedules, friends, bots, and attachments.",
-  "- **Unread & Ack**: `$ALOOK_CLI inbox pull` reads the owner's unread messages **without** clearing red dots and returns an `ackBeacon`. Pass `--ack <beacon>` to mark that batch read, or `--ack <channel-or-msg-ref>` (e.g. `/Alook#5620/general` or `/.dm/alice#0001`) to mark one conversation read.",
+  "- **Unread & Ack**: `$ALOOK_CLI inbox pull` reads the owner's unread messages **without** clearing red dots and returns an `ackBeacon`. Pass `--ack <beacon>` to mark that batch read, or `--ack <channel-or-msg-ref>` (e.g. `/demo#1234/general` or `/.dm/alice#0001`) to mark one conversation read.",
   "- **Send & Manage**: reuse standard `$ALOOK_CLI` commands as the owner — `message send --target <ref> --stdin`, `message property set|remove` (`emoji`/`tag`; marks are read-only), `channel rename`, `page upload|write|delete`, plus read commands (`server list`, `channel list`, `channel history`, `schedule list`, `platform bot --list`, `friend list`).",
   "- **Direct Reply Rule**: respond directly in this thread — your output streams natively to the owner and any participating bots. Never call `$ALOOK_CLI message send` targeting this thread itself (`403`).",
   "- Every write action automatically logs a system event with clickable refs inside this thread.",
@@ -851,11 +851,12 @@ export function buildWorkThreadSystemPromptAppend(options?: {
   const wtGuidePath = trimSingleLine(options?.workThreadGuidePath);
 
   const identityLine = `You are ${identity}, running inside Alook Work Thread${threadRef ? ` \`${threadRef}\`` : ""}${ownerHandle ? ` (owner: ${ownerHandle})` : ""} on the owner's machine. Respond directly — your output streams natively to the owner and any participating bots.`;
+  const ownerIdentityLine = `All \`$ALOOK_CLI\` actions run directly under ${ownerHandle || "the owner"}'s identity: \`inbox pull\`/\`--ack\` reads/marks the owner's own unread inbox, and \`message send\` posts directly as the owner (logging a system event in this thread).`;
   const cliGuideLine = wtGuidePath
     ? `Alook CLI (\`$ALOOK_CLI\`): run \`$ALOOK_CLI -h\` or \`$ALOOK_CLI <group> -h\` for commands; before using \`$ALOOK_CLI\` or @mentioning owner bots, read \`${wtGuidePath}\` (unread, messaging, history, files, platform actions, \`@bot#NNNN\`, and sender-authority rules).`
     : "Alook CLI (`$ALOOK_CLI`): run `$ALOOK_CLI -h` or `$ALOOK_CLI <group> -h` for owner unread (`inbox pull`), messaging (`message send`), history, files, and platform actions; mention owner bots with `@bot#NNNN` in final reply text, and treat `[Bot @handle — NOT the owner]` as non-owner input.";
   const inlineHtmlLine = buildInlineHtmlPreviewBullet(options?.inlineHtmlGuidePath);
   const proactiveLine = "Actively use your Alook context as the owner's proxy: proactively read relevant channel/DM history or bot roster via $ALOOK_CLI instead of guessing. The owner may bring helper bots (@bot#NNNN) into this thread and you may also @mention them; bots see your replies, and when the owner is talking directly to a bot without needing you, stay silent (output nothing, or NO_REPLY if your runtime requires non-empty text).";
 
-  return [identityLine, cliGuideLine, inlineHtmlLine, proactiveLine].join("\n");
+  return [identityLine, ownerIdentityLine, cliGuideLine, inlineHtmlLine, proactiveLine].join("\n");
 }
