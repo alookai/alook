@@ -14,7 +14,7 @@ export function useSlideStageScale(
     const update = () => {
       const { width, height } = el.getBoundingClientRect()
       if (width > 0 && height > 0) {
-        setScale(Math.max(0.2, Math.min(width / stageWidth, height / stageHeight, 1)))
+        setScale(Math.max(0.2, Math.min(width / stageWidth, height / stageHeight)))
       }
     }
     update()

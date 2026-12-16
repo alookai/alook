@@ -35,7 +35,7 @@ describe("use-slides-stage", () => {
     vi.unstubAllGlobals()
   })
 
-  it("clamps stage scale to [0.2, 1] and reacts to ResizeObserver", () => {
+  it("scales up above 1 on large viewports, floors at 0.2, and reacts to ResizeObserver", () => {
     let roCallback: (() => void) | null = null
     let rect = { width: 480, height: 300 }
     vi.stubGlobal("ResizeObserver", class {
@@ -54,9 +54,13 @@ describe("use-slides-stage", () => {
     act(() => { roCallback?.() })
     expect(screen.getByTestId("viewport").getAttribute("data-scale")).toBe("0.20")
 
+    rect = { width: 1440, height: 900 }
+    act(() => { roCallback?.() })
+    expect(screen.getByTestId("viewport").getAttribute("data-scale")).toBe("1.50")
+
     rect = { width: 1920, height: 1080 }
     act(() => { roCallback?.() })
-    expect(screen.getByTestId("viewport").getAttribute("data-scale")).toBe("1.00")
+    expect(screen.getByTestId("viewport").getAttribute("data-scale")).toBe("2.00")
   })
 
   it("handles slide navigation keys without hijacking inputs, buttons on Space, or Cmd/Ctrl shortcuts (B5)", () => {

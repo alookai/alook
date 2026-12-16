@@ -34,6 +34,11 @@ vi.mock("@alook/shared/db", async () => {
 })
 
 import { app } from "../app"
+import {
+  CAVEAT_FONT_FACE_CSS,
+  PUBLIC_BADGE_CSS,
+  PUBLIC_BADGE_HTML,
+} from "../services/public-doc-html"
 
 const validToken = "P".repeat(43)
 const directUrl = "https://art-public123456.alook.page/_pub/v1/0123456789abcdef01234567/sig123/index.html"
@@ -165,6 +170,9 @@ describe("GET /p/:token public share route", () => {
     expect(html).toContain('.badge-shell{position:relative;display:inline-flex;align-items:center;height:36px;font-family:"DM Sans",ui-sans-serif')
     expect(html).toContain("Fast direct R2 doc.")
     expect(html).toContain("On this page")
+    expect(html).toContain(".doc-prose table { width: max-content; min-width: 100%;")
+    expect(html).toContain("overflow-wrap: break-word; word-break: normal;")
+    expect(html).toContain(".doc-prose td code { overflow-wrap: anywhere; }")
 
     getSpy.mockClear()
     const notModified = await app.request(
@@ -288,6 +296,9 @@ describe("GET /p/:token public share route", () => {
     expect(html).toContain('.badge-shell{position:relative;display:inline-flex;align-items:center;height:36px;font-family:"DM Sans",ui-sans-serif')
     expect(html).toContain("white-space:nowrap;flex-shrink:0")
     expect(html).toContain("@media (max-width:760px){.nav{left:calc(16px + env(safe-area-inset-left));transform:none;")
+    expect(html).toContain("@media (max-height:500px){.deck{padding:8px 12px calc(54px + env(safe-area-inset-bottom))}")
+    expect(html).toContain("Math.max(0.2,Math.min(wr.clientWidth/960,wr.clientHeight/540))")
+    expect(html).not.toContain("wr.clientHeight/540,1)")
     expect(html).toContain(".dots{display:none}")
     expect(html).toContain(`/p/${validToken}/assets/chart.png`)
     expect(html).toContain('[data-slide-scope="public"] .alook-slide-canvas.hero-slide')
@@ -322,5 +333,75 @@ describe("GET /p/:token public share route", () => {
     mocks.byToken.mockResolvedValueOnce(null)
     const revokedAsset = await app.request(`https://alook.page/p/${validToken}/assets/chart.png`, {}, env)
     expect(revokedAsset.status).toBe(404)
+  })
+
+  it.each(["page", "docs", "slides"] as const)(
+    "renders the unified badge, Caveat font-face, and font-src CSP across public %s shares",
+    async (shareType) => {
+      const mdRecord = {
+        etag: `${shareType}_etag`,
+        httpEtag: `"${shareType}_etag"`,
+        customMetadata: {},
+        text: async () => (shareType === "slides" ? "# Slide One\n\n---\n\n## Slide Two" : "# Shared Doc\n\nBody text."),
+      }
+      const env = makeEnv(
+        shareType === "page"
+          ? {}
+          : {
+              ALOOK_PAGE_HOST: undefined,
+              COMMUNITY_MEDIA: {
+                head: vi.fn(async (key: string) => (key === `docs/page_${shareType}/content.md` ? mdRecord : null)),
+                get: vi.fn(async (key: string) => (key === `docs/page_${shareType}/content.md` ? mdRecord : null)),
+              } as unknown as R2Bucket,
+            },
+      )
+      mocks.byToken.mockResolvedValueOnce({
+        id: `page_${shareType}`,
+        artifactId: `art_${shareType}`,
+        ownerUserId: "owner",
+        publicShareToken: validToken,
+        type: shareType,
+        title: `Shared ${shareType}`,
+        createdAt: "2026-12-16T05:00:00.000Z",
+      })
+
+      const res = await app.request(`https://alook.page/p/${validToken}`, {}, env)
+      expect(res.status).toBe(200)
+
+      const csp = res.headers.get("content-security-policy") ?? ""
+      expect(csp).toContain("font-src 'self' https://alook.ai")
+      expect(csp).not.toContain("unsafe-inline")
+      if (shareType === "page") {
+        expect(csp).toMatch(/script-src 'nonce-[A-Za-z0-9_-]+'/)
+        expect(csp).toMatch(/style-src 'nonce-[A-Za-z0-9_-]+'/)
+      } else {
+        expect(csp).toContain("script-src 'sha256-")
+        expect(csp).toContain("style-src 'sha256-")
+      }
+
+      const html = await res.text()
+      expect(html).toContain(PUBLIC_BADGE_HTML)
+      expect(html).toContain('id="alook-badge-clip"')
+      expect(html).not.toContain('<img src="/alook.svg"')
+      expect(html).toContain(CAVEAT_FONT_FACE_CSS)
+      expect(html).toContain('url("https://alook.ai/fonts/caveat-latin.woff2")')
+      expect(html).toContain(PUBLIC_BADGE_CSS)
+      expect(html).toContain('.badge-wordmark{font-family:"Caveat",cursive;')
+      expect(html).toContain('.badge-shell{position:relative;display:inline-flex;align-items:center;height:36px;font-family:"DM Sans",ui-sans-serif')
+      expect(html).not.toContain(".badge-icon-logo img")
+    },
+  )
+
+  it("includes font-src CSP and shared badge on unavailable and rate-limited page shells", async () => {
+    const unavailable = await app.request("https://alook.page/p/short", {}, makeEnv())
+    expect(unavailable.status).toBe(404)
+    expect(unavailable.headers.get("content-security-policy")).toContain("font-src 'self' https://alook.ai")
+    expect(await unavailable.text()).toContain(PUBLIC_BADGE_HTML)
+
+    mocks.rate.mockResolvedValueOnce({ allowed: false, retryAfterSec: 15 })
+    const limited = await app.request(`https://alook.page/p/${validToken}`, {}, makeEnv())
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get("content-security-policy")).toContain("font-src 'self' https://alook.ai")
+    expect(await limited.text()).toContain(PUBLIC_BADGE_HTML)
   })
 })
