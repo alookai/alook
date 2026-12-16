@@ -1,14 +1,14 @@
+import { runInNewContext } from "node:vm"
+import analyticsDocument from "../../public/analytics-events.html?raw"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent } from "@/test/react-dom-harness"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { createStore } from "@tanstack/store"
-import { drainCommunityFunnelEvents, _resetCommunityFunnelAnalyticsForTesting } from "./community/funnel-analytics"
+import { drainCommunityFunnelEvents, drainInvitedHumanJoined, _resetCommunityFunnelAnalyticsForTesting } from "./community/funnel-analytics"
 import { QueryClient } from "@tanstack/react-query"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { advanceCommunityOnboarding, finishCommunityOnboardingAgentSetup, completeCommunityOnboarding, readCommunityOnboardingState, startCommunityOnboarding, updateCommunityOnboardingInitialization, skipCommunityOnboarding } from "./community-onboarding"
-const mocks = vi.hoisted(() => ({ native: false, consent: null as string | null }))
-vi.mock("@alook/shared", async original => ({ ...await original<typeof import("@alook/shared")>(), isTauri: () => mocks.native }))
-vi.mock("@alook/shared/mode", async original => ({ ...await original<typeof import("@alook/shared/mode")>(), isTauri: () => mocks.native }))
+const mocks = vi.hoisted(() => ({ consent: null as string | null }))
 vi.mock("@/lib/analytics-consent", async original => ({ ...await original<typeof import("@/lib/analytics-consent")>(), readAnalyticsConsent: () => mocks.consent }))
 import { GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TRACKING_ENABLED, ONBOARDING_ANALYTICS_STAGES } from "./product-analytics-contract"
 import { beginOnboardingAnalytics, captureOnboardingFirstMessage, captureProductAnalytics, type ProductAnalyticsInput } from "./product-analytics"
@@ -29,7 +29,7 @@ beforeEach(() => {
   document.cookie = "_ga=; Max-Age=0; Path=/"
   sessionStorage.clear()
   _resetCommunityFunnelAnalyticsForTesting()
-  mocks.native = false; mocks.consent = null
+  mocks.consent = null
   vi.stubGlobal("fetch", vi.fn())
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -52,7 +52,7 @@ it.each(["denied", "native", "retired", "reactivated"] as const)("suppresses bot
   expect(fetch).toHaveBeenCalledOnce()
   expect(document.getElementById("alook-product-events")).not.toBeNull()
   if (change === "denied") mocks.consent = "denied"
-  else if (change === "native") mocks.native = true
+  else if (change === "native") vi.stubGlobal("__TAURI__", {})
   else {
     lifecycle.setState(state => ({ active: false, generation: state.generation + 1 }))
     if (change === "reactivated") lifecycle.setState(state => ({ ...state, active: true }))
@@ -235,9 +235,9 @@ describe("frontend product analytics", () => {
     expect(JSON.stringify(send.mock.calls)).not.toContain("private-")
     expect(send.mock.calls.map(([event]) => event.params)).toEqual([{}, {}, {}])
   })
-  it("does not load or send in native and explicitly denied browsers", async () => {
-    mocks.native = true; await captureProductAnalytics({ event: "login_page_view" })
-    mocks.native = false; mocks.consent = "denied"; await captureProductAnalytics({ event: "login_page_view" })
+  it("does not load or send in unconfirmed native and explicitly denied browsers", async () => {
+    vi.stubGlobal("__TAURI__", {}); await captureProductAnalytics({ event: "login_page_view" })
+    Reflect.deleteProperty(window, "__TAURI__"); mocks.consent = "denied"; await captureProductAnalytics({ event: "login_page_view" })
     expect(document.getElementById("alook-product-events")).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -307,10 +307,10 @@ it.each(addedEvents)("sends only the finite %s name, without private or unrelate
   expect(send).toHaveBeenCalledWith({ event, params: {} })
 })
 
-it.each(addedEvents)("does not send or attach %s for Native or explicit denial", async event => {
-  mocks.native = true
+it.each(addedEvents)("does not send or attach %s for unconfirmed native or explicit denial", async event => {
+  vi.stubGlobal("__TAURI__", {})
   await captureProductAnalytics({ event })
-  mocks.native = false; mocks.consent = "denied"
+  Reflect.deleteProperty(window, "__TAURI__"); mocks.consent = "denied"
   await captureProductAnalytics({ event })
   expect(document.getElementById("alook-product-events")).toBeNull()
 })
@@ -465,10 +465,10 @@ it.each([
   { event: "community_onboarding_started" },
   { event: "community_onboarding_stage_completed", stage: "harness" },
   { event: "community_onboarding_skipped", stage: "machine" },
-] as const)("excludes Native and denied browsers for $event", async input => {
-  mocks.native = true
+] as const)("excludes unconfirmed native and denied browsers for $event", async input => {
+  vi.stubGlobal("__TAURI__", {})
   await captureProductAnalytics(input)
-  mocks.native = false; mocks.consent = "denied"
+  Reflect.deleteProperty(window, "__TAURI__"); mocks.consent = "denied"
   await captureProductAnalytics(input)
   expect(document.getElementById("alook-product-events")).toBeNull()
 })
@@ -517,13 +517,13 @@ it.each(["cta", "checkout"] as const)("suppresses a delayed billing %s after the
   expect(send).not.toHaveBeenCalled()
 })
 
-it.each(["cta", "checkout"] as const)("does not create a private billing %s document under denial or Native", async event => {
+it.each(["cta", "checkout"] as const)("does not create a private billing %s document under denial or unconfirmed native", async event => {
   window.history.replaceState(null, "", "/c/me/bots")
   const send = () => event === "cta"
     ? trackPricingCtaClick({ plan_id: "studio", cta_action: "choose_plan", auth_state: "signed_in", current_plan: "free", entry_point: "billing_sheet" })
     : trackBeginCheckout({ plan_id: "studio", currency: "USD", value: 20, entry_point: "billing_sheet" })
   mocks.consent = "denied"; await send()
-  mocks.consent = null; mocks.native = true; await send()
+  mocks.consent = null; vi.stubGlobal("__TAURI__", {}); await send()
   expect(document.getElementById("alook-product-events")).toBeNull()
 })
 
@@ -535,4 +535,202 @@ it.each(["enter", "first_message"] as const)("fences the active legacy onboardin
   active = false
   const { send } = loadFrame()
   expect(send).not.toHaveBeenCalled()
+})
+
+function setNative(platform: string, formFactor = "desktop") {
+  vi.stubGlobal("__TAURI__", {})
+  vi.stubGlobal("__ALOOK_NATIVE_RUNTIME__", { platform, formFactor })
+}
+
+function loadEventDocument(frame: HTMLIFrameElement) {
+  const openTag = "<script>"
+  const closeTag = "</script>"
+  const scriptStart = analyticsDocument.indexOf(openTag)
+  const scriptEnd = scriptStart === -1 ? -1 : analyticsDocument.indexOf(closeTag, scriptStart + openTag.length)
+  const script = scriptStart === -1 || scriptEnd === -1 ? undefined : analyticsDocument.slice(scriptStart + openTag.length, scriptEnd)
+  const target = frame.contentWindow
+  if (!script || !target) throw new Error("Missing analytics document")
+  expect(target.location.origin).toBe(window.location.origin)
+  Object.defineProperty(target, "sessionStorage", { value: window.sessionStorage, configurable: true })
+  const scripts: { src: string }[] = []
+  const inert = { cookie: target.document.cookie, createElement: () => ({}), head: { appendChild: (tag: { src: string }) => scripts.push(tag) } }
+  runInNewContext(script, { window: target, document: inert, location: new URL(frame.src), URL })
+  fireEvent.load(frame)
+  const commands = target.dataLayer!.map(command => Array.from(command))
+  return { events: commands.filter(([name]) => name === "event"), scripts }
+}
+
+describe("Desktop product analytics", () => {
+  it.each([
+    ["legacy", "working", null],
+    ["legacy", "missing", "granted"],
+    ["invited", "working", "granted"],
+    ["invited", "denied before load", null],
+  ] as const)("observes %s claim before a %s sender with %s consent", async (scope, state, consent) => {
+    window.history.replaceState(null, "", "/c/me")
+    setNative("macos")
+    mocks.consent = consent
+    const invited = scope === "invited"
+    const drain = invited ? drainInvitedHumanJoined : drainCommunityFunnelEvents
+    const event = invited
+      ? { event: "invited_human_joined", surface: "community" }
+      : { event: "first_agent_reply_persisted", surface: "community", conversation_type: "dm" }
+    const headers = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
+    const order: string[] = []
+    const observe = (step: string) => {
+      const frame = document.getElementById("alook-product-events") as HTMLIFrameElement | null
+      order.push(step, !frame ? "absent" : frame.contentWindow && "sendProductEvent" in frame.contentWindow ? "sender" : "no sender")
+    }
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      observe("POST")
+      const response = Response.json({ events: [event] }, { headers })
+      const read = response.json.bind(response)
+      response.json = async () => {
+        const payload: unknown = await read()
+        observe("JSON")
+        return payload
+      }
+      return response
+    })
+    await drain(createStore({ active: true, generation: 1 }), { onResult: ok => observe(`result ${ok}`) })
+    observe("resolved")
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      invited ? "/api/community/analytics/funnel-events?event=invited_human_joined" : "/api/community/analytics/funnel-events",
+      expect.objectContaining({ method: "POST", headers, credentials: "same-origin", cache: "no-store" }),
+    )
+    expect(order).toEqual(["POST", "absent", "JSON", "absent", "result true", "no sender", "resolved", "no sender"])
+    const frame = document.getElementById("alook-product-events") as HTMLIFrameElement
+    const target = frame.contentWindow!
+    expect(target.dataLayer).toBeUndefined()
+    if (state === "missing") {
+      fireEvent.load(frame)
+      expect(frame.dataset.ready).toBe("true")
+      expect("sendProductEvent" in target).toBe(false)
+      expect(target.dataLayer).toBeUndefined()
+    } else if (state === "denied before load") {
+      sessionStorage.setItem("alook:landing-attribution", "stale")
+      mocks.consent = "denied"
+      expect(loadFrame().send).not.toHaveBeenCalled()
+      expect(frame.isConnected).toBe(false)
+      expect(sessionStorage.getItem("alook:landing-attribution")).toBeNull()
+    } else {
+      const { events } = loadEventDocument(frame)
+      expect(events).toEqual([["event", event.event, expect.objectContaining({
+        send_to: "G-STBCL8F4ZY",
+        ...(!invited && { surface: "community", conversation_type: "dm" }),
+      })]])
+    }
+    expect(window.dataLayer).toEqual([])
+  })
+
+  it.each(["__ALOOK_NATIVE_RUNTIME__", "__TAURI_INTERNALS__"])("does not treat a lone %s marker as Web or confirmed Desktop", async marker => {
+    vi.stubGlobal(marker, { platform: "macos", formFactor: "desktop" })
+    await captureProductAnalytics({ event: "sign_up", method: "email" })
+    await captureProductAnalytics({ event: "sign_up", method: "email" }, undefined, { googleAdsEnabled: true })
+    await drainCommunityFunnelEvents(createStore({ active: true, generation: 1 }))
+    expect(fetch).not.toHaveBeenCalled()
+    expect(document.getElementById(GOOGLE_ADS_SIGNUP_FRAME_ID)).toBeNull()
+    expect(document.getElementById("alook-product-events")).toBeNull()
+  })
+
+  it.each([
+    ["web", null, false],
+    ["web", null, true],
+    ["macos", "desktop", false],
+    ["macos", "desktop", true],
+    ["ios", "mobile", false],
+    ["ios", "mobile", true],
+    ["android", "mobile", false],
+    ["android", "mobile", true],
+  ] as const)("checks landing storage before %s (%s) signup attachment with googleAdsEnabled=%s", async (platform, formFactor, googleAdsEnabled) => {
+    window.history.replaceState(null, "", "/c/me")
+    if (formFactor) setNative(platform, formFactor)
+    if (formFactor === "mobile") mocks.consent = "granted"
+    const key = "alook:landing-attribution"
+    const landing = JSON.stringify({ pageLocation: "https://alook.ai/?utm_source=fixture", pageReferrer: "", expiresAt: Date.now() + 60_000 })
+    sessionStorage.setItem(key, landing)
+    const attached: [string, string | null][] = []
+    const append = document.body.appendChild.bind(document.body)
+    const spy = vi.spyOn(document.body, "appendChild").mockImplementation(node => {
+      if (node instanceof HTMLIFrameElement) attached.push([node.getAttribute("src")!, sessionStorage.getItem(key)])
+      return append(node)
+    })
+    try {
+      await captureProductAnalytics(
+        { event: "sign_up", method: "email" },
+        undefined,
+        googleAdsEnabled ? { googleAdsEnabled: true } : undefined,
+      )
+    } finally { spy.mockRestore() }
+    const ads = document.getElementById(GOOGLE_ADS_SIGNUP_FRAME_ID) as HTMLIFrameElement | null
+    const product = document.getElementById("alook-product-events") as HTMLIFrameElement | null
+    if (formFactor === "mobile") {
+      expect(attached).toEqual([])
+      expect(ads).toBeNull()
+      expect(product).toBeNull()
+      expect(sessionStorage.getItem(key)).toBe(landing)
+      expect(window.dataLayer).toEqual([])
+      return
+    }
+    if (platform === "web") {
+      if (googleAdsEnabled) {
+        expect(attached).toEqual([["/analytics-events.html#signup", landing], ["/analytics-events.html", landing]])
+        expect(loadEventDocument(ads!).events).toEqual([["event", "conversion", expect.objectContaining({ send_to: GOOGLE_ADS_SIGNUP_DESTINATION })]])
+      } else {
+        expect(attached).toEqual([["/analytics-events.html", landing]])
+        expect(ads).toBeNull()
+      }
+    } else {
+      expect(attached).toEqual([["/analytics-events.html", null]])
+      expect(ads).toBeNull()
+    }
+    const { events, scripts } = loadEventDocument(product!)
+    expect(scripts).toEqual([{ async: true, src: "https://www.googletagmanager.com/gtag/js?id=G-STBCL8F4ZY" }])
+    expect(events).toEqual([
+      ...(platform === "web" ? [["event", "page_view", expect.objectContaining({ page_location: "https://alook.ai/?utm_source=fixture" })]] : []),
+      ["event", "sign_up", expect.objectContaining({ method: "email", send_to: "G-STBCL8F4ZY" })],
+    ])
+    expect(sessionStorage.getItem(key)).toBeNull()
+    expect(window.dataLayer).toEqual([])
+  })
+
+  it("blocks a Web signup conversion loading after a switch to Desktop", async () => {
+    await captureProductAnalytics({ event: "sign_up", method: "email" }, undefined, { googleAdsEnabled: true })
+    setNative("windows")
+    expect(loadEventDocument(document.getElementById(GOOGLE_ADS_SIGNUP_FRAME_ID) as HTMLIFrameElement)).toEqual({ events: [], scripts: [] })
+    expect(loadEventDocument(document.getElementById("alook-product-events") as HTMLIFrameElement).events)
+      .toEqual([["event", "sign_up", expect.objectContaining({ method: "email" })]])
+  })
+
+  it("discards native landing attribution even without signup and sends the matching first message once", () => {
+    setNative("linux")
+    mocks.consent = "granted"
+    sessionStorage.setItem("alook:landing-attribution", "stale")
+    beginOnboardingAnalytics("owner", "room")
+    expect(sessionStorage.getItem("alook:landing-attribution")).toBeNull()
+    captureOnboardingFirstMessage("owner", "room")
+    captureOnboardingFirstMessage("owner", "room")
+    const { events } = loadEventDocument(document.getElementById("alook-product-events") as HTMLIFrameElement)
+    expect(events.map(([, event]) => event)).toEqual(["onboarding_enter_clicked", "onboarding_first_message"])
+  })
+
+  it.each([
+    ["ios", "mobile", "granted"], ["android", "mobile", "granted"],
+    ["android", "desktop", "granted"], ["macos", "mobile", "granted"],
+    ["unknown", "desktop", "granted"], ["macos", "desktop", "denied"],
+  ])("blocks capture and both scopes on %s / %s with %s consent", async (platform, formFactor, consent) => {
+    setNative(platform, formFactor)
+    mocks.consent = consent
+    const lifecycle = createStore({ active: true, generation: 1 })
+    const onResult = vi.fn()
+    await captureProductAnalytics({ event: "sign_up", method: "email" })
+    await captureProductAnalytics({ event: "sign_up", method: "email" }, undefined, { googleAdsEnabled: true })
+    await drainCommunityFunnelEvents(lifecycle, { onResult })
+    await drainInvitedHumanJoined(lifecycle, { onResult })
+    expect(onResult.mock.calls).toEqual([[false], [false]])
+    expect(fetch).not.toHaveBeenCalled()
+    expect(document.getElementById(GOOGLE_ADS_SIGNUP_FRAME_ID)).toBeNull()
+    expect(document.getElementById("alook-product-events")).toBeNull()
+    expect(window.dataLayer).toEqual([])
+  })
 })

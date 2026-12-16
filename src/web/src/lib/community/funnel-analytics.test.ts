@@ -6,7 +6,6 @@ const mocks = vi.hoisted(() => ({
   reply: vi.fn(),
   joined: vi.fn(),
   product: vi.fn(),
-  native: false,
   consent: null as string | null,
 }))
 
@@ -16,9 +15,11 @@ vi.mock("@/lib/analytics", () => ({
   trackInvitedHumanJoined: mocks.joined,
 }))
 
-vi.mock("@alook/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@alook/shared")>(), isTauri: () => mocks.native }))
 vi.mock("@/lib/analytics-consent", () => ({ readAnalyticsConsent: () => mocks.consent }))
-vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: mocks.product }))
+vi.mock("@/lib/product-analytics", async original => ({
+  ...await original<typeof import("@/lib/product-analytics")>(),
+  captureProductAnalytics: mocks.product,
+}))
 import { createStore } from "@tanstack/store"
 
 import {
@@ -39,7 +40,6 @@ describe("Community funnel analytics drain", () => {
     vi.clearAllMocks()
     _resetCommunityFunnelAnalyticsForTesting()
     lifecycle = createStore({ active: true, generation: 1 })
-    mocks.native = false
     mocks.consent = null
     vi.stubGlobal("window", { location: new URL("https://alook.ai/c/me") })
   })
@@ -158,7 +158,6 @@ describe.each([
   beforeEach(() => {
     vi.clearAllMocks()
     _resetCommunityFunnelAnalyticsForTesting()
-    mocks.native = false
     mocks.consent = null
     vi.stubGlobal("window", { location: new URL("https://alook.ai/c/me") })
   })
@@ -183,15 +182,15 @@ describe.each([
     }
   })
 
-  it("does not claim under denied, Native or retired ownership", async () => {
+  it("does not claim under denied, unconfirmed native or retired ownership", async () => {
     const lifecycle = createStore({ active: true, generation: 1 })
     const fetchMock = vi.fn()
     vi.stubGlobal("fetch", fetchMock)
     mocks.consent = "denied"
     await drainEvents(lifecycle)
-    mocks.consent = null; mocks.native = true
+    mocks.consent = null
+    vi.stubGlobal("window", { location: new URL("https://alook.ai/c/me"), __TAURI__: {} })
     await drainEvents(lifecycle)
-    mocks.native = false
     vi.stubGlobal("window", { location: new URL("http://localhost:3000/c/me") })
     await drainEvents(lifecycle)
     vi.stubGlobal("window", { location: new URL("https://alook.ai/c/me") })
@@ -261,7 +260,7 @@ describe("current funnel response qualification", () => {
   afterEach(() => vi.unstubAllGlobals())
   it.each([null, BUSINESS_SCHEMA_VERSION - 1, BUSINESS_SCHEMA_VERSION + 1])("drops unconfirmed optional receipts (%s) without global upgrade", async version => {
     vi.clearAllMocks(); _resetCommunityFunnelAnalyticsForTesting()
-    mocks.native = false; mocks.consent = null; vi.stubGlobal("window", { location: new URL("https://alook.ai/c/me") })
+    mocks.consent = null; vi.stubGlobal("window", { location: new URL("https://alook.ai/c/me") })
     const create = () => Response.json({ events: [{ event: "invited_human_joined", surface: "community" }, { event: "runtime_connected", surface: "community", connection_type: "local_daemon" }] }, { headers: version === null ? {} : { [COMMUNITY_CONTRACT_HEADER]: String(version) } })
     const fetchMock = vi.fn(async () => create()); vi.stubGlobal("fetch", fetchMock)
     const { businessSchemaLifecycle } = await import("@/lib/business-schema-lifecycle")

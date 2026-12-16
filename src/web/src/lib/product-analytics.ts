@@ -30,11 +30,19 @@ type EventFrameWindow = Window & {
 }
 const onboardingKey = "alook:onboarding-event"
 
+export function allowsProductAnalyticsPlatform(signupConversion = false): boolean {
+  if (typeof window === "undefined") return false
+  if (!isTauri()) return !("__ALOOK_NATIVE_RUNTIME__" in window) && !("__TAURI_INTERNALS__" in window)
+  if (signupConversion) return false
+  const runtime = (window as Window & { __ALOOK_NATIVE_RUNTIME__?: { formFactor?: unknown; platform?: unknown } }).__ALOOK_NATIVE_RUNTIME__
+  return runtime?.formFactor === "desktop"
+    && (runtime.platform === "macos" || runtime.platform === "windows" || runtime.platform === "linux")
+}
+
 function prepareProductAnalytics(signupConversion: boolean): HTMLIFrameElement | null {
-  if (typeof window === "undefined" || isTauri() || readAnalyticsConsent() === "denied") {
-    clearLandingAttribution()
-    return null
-  }
+  const allowed = allowsProductAnalyticsPlatform(signupConversion) && readAnalyticsConsent() !== "denied"
+  if (!allowed || isTauri()) clearLandingAttribution()
+  if (!allowed) return null
   try {
     const id = signupConversion ? GOOGLE_ADS_SIGNUP_FRAME_ID : "alook-product-events"
     let frame = document.getElementById(id) as HTMLIFrameElement | null
@@ -69,7 +77,7 @@ function sendFromAnalyticsFrame(
     if (readAnalyticsConsent() === "denied") { clearLandingAttribution(); frame.remove(); return }
     try {
       assertCurrent?.()
-      if (!frame.isConnected || isTauri()) return
+      if (!frame.isConnected || !allowsProductAnalyticsPlatform(signupConversion)) return
       dispatch(frame.contentWindow as EventFrameWindow | null)
     } catch {}
   }
@@ -83,7 +91,7 @@ export async function captureProductAnalytics(
   options?: { googleAdsEnabled?: boolean },
 ): Promise<void> {
   try {
-    if (typeof window === "undefined" || window.location.origin !== ANALYTICS_ORIGIN || isTauri() || readAnalyticsConsent() === "denied") return
+    if (typeof window === "undefined" || window.location.origin !== ANALYTICS_ORIGIN || !allowsProductAnalyticsPlatform() || readAnalyticsConsent() === "denied") return
     assertCurrent?.()
     if (!PRODUCT_ANALYTICS_EVENTS.some(event => event === input.event)) return
     const params: Record<string, unknown> = {}
