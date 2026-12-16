@@ -445,7 +445,7 @@ export function useMessageChannelController({
     runAcceptedIntent,
   }), [communityRuntime, actionContext, getMessage, source.capture, serverId, channelId, viewer.id, setReplyTo, onInsertQuote, resolveQuoteSourceRef, toggleReactionApi, addReactionApi, unpinMessageMutate, pinMessageMutate, toggleMark, createThreadAsync, deleteMessageAsync, messageScope, runAcceptedIntent])
 
-  const { hasMoreNewer, jumpToPresent } = feed
+  const { hasMoreNewer } = feed
   const acceptMessage = useCallback((
     markdown: string,
     attachments?: SendAttachment[],
@@ -479,11 +479,11 @@ export function useMessageChannelController({
       clearReply: () => setReplyTo(null),
     })
     if (accepted) {
-      if (hasMoreNewer) jumpToPresent()
+      if (hasMoreNewer) committedFeed.current.jumpToPresent()
       setLocalSubmitVersion((version) => version + 1)
     }
     return accepted
-  }, [captureSendCommand, channelId, communityRuntime, getMessage, hasMoreNewer, jumpToPresent, messageScope, replyTo, runAcceptedIntent, setLocalSubmitVersion, setReplyTo, viewer.avatar, viewer.id, viewer.name])
+  }, [captureSendCommand, channelId, communityRuntime, getMessage, hasMoreNewer, messageScope, replyTo, runAcceptedIntent, setLocalSubmitVersion, setReplyTo, viewer.avatar, viewer.id, viewer.name])
 
   const sendDecisionReply = useCallback(async (
     messageId: string,
@@ -514,15 +514,19 @@ export function useMessageChannelController({
     if (!accepted) {
       throw new Error("Could not send answer — try again.")
     }
-    if (hasMoreNewer) jumpToPresent()
+    if (hasMoreNewer) committedFeed.current.jumpToPresent()
     setLocalSubmitVersion((version) => version + 1)
     return { replyToId: messageId, queued: true }
-  }, [captureSendCommand, channelId, communityRuntime, getMessage, hasMoreNewer, jumpToPresent, messageScope, runAcceptedIntent, setLocalSubmitVersion, viewer.avatar, viewer.id, viewer.name])
+  }, [captureSendCommand, channelId, communityRuntime, getMessage, hasMoreNewer, messageScope, runAcceptedIntent, setLocalSubmitVersion, viewer.avatar, viewer.id, viewer.name])
 
   const threadActions = useMemo(
     () => ({ ...messageActions, onCreateThread: undefined }),
     [messageActions],
   )
+
+  const clearReply = useCallback(() => {
+    setReplyTo(null)
+  }, [setReplyTo])
 
   const handleTyping = useCallback(() => {
     if (committedFeed.current.navigationBlocked) return
@@ -534,6 +538,7 @@ export function useMessageChannelController({
     pinnedIds,
     replyTo,
     setReplyTo,
+    clearReply,
     scrollTargetId,
     setScrollTargetId,
     consumeScrollTarget,
@@ -552,5 +557,5 @@ export function useMessageChannelController({
     localSubmitVersion,
     handleTyping,
     typingScope,
-  }), [feed, pinnedIds, replyTo, setReplyTo, scrollTargetId, setScrollTargetId, consumeScrollTarget, onUserTakeover, contextTarget, setContextTarget, openContextSeq, openContextId, onSheetReply, jumpToSeq, jumpToQuote, messageActions, threadActions, acceptMessage, sendDecisionReply, localSubmitVersion, handleTyping, typingScope])
+  }), [feed, pinnedIds, replyTo, setReplyTo, clearReply, scrollTargetId, setScrollTargetId, consumeScrollTarget, onUserTakeover, contextTarget, setContextTarget, openContextSeq, openContextId, onSheetReply, jumpToSeq, jumpToQuote, messageActions, threadActions, acceptMessage, sendDecisionReply, localSubmitVersion, handleTyping, typingScope])
 }

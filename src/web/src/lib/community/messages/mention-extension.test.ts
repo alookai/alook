@@ -851,3 +851,24 @@ describe("detectMentionType", () => {
     expect(detectMentionType("cc @everyoneäx")).toBe(undefined)
   })
 })
+
+describe("orderMembersByRecentSpeakers — memoized stability", () => {
+  it("reuses the previous array reference when incoming messages keep the same recent-speaker priority order", () => {
+    const members = [member("u1", "Alice", "0001"), member("u2", "Bob", "0002"), member("u3", "Cara", "0003")]
+    const first = orderMembersByRecentSpeakers(members, [{ authorId: "u2", type: "chat" }])
+    expect(first.map((m) => m.id)).toEqual(["u2", "u1", "u3"])
+
+    const second = orderMembersByRecentSpeakers(members, [
+      { authorId: "u2", type: "chat" },
+      { authorId: "u2", type: "chat" },
+    ])
+    expect(second).toBe(first)
+
+    const third = orderMembersByRecentSpeakers(members, [
+      { authorId: "u2", type: "chat" },
+      { authorId: "u3", type: "chat" },
+    ])
+    expect(third).not.toBe(first)
+    expect(third.map((m) => m.id)).toEqual(["u3", "u2", "u1"])
+  })
+})

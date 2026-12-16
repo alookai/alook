@@ -47,6 +47,7 @@ export type MessageChannelControllerValue = {
   pinnedIds: Set<string>
   replyTo: ReplyTarget | null
   setReplyTo: (reply: ReplyTarget | null) => void
+  clearReply?: () => void
   scrollTargetId: string | null
   setScrollTargetId: (targetId: string | null) => void
   consumeScrollTarget: (targetId: string) => void

@@ -9,6 +9,7 @@ import {
   createCommunityDbRegistry,
   registerCommunityDbRegistry,
 } from "@/lib/community-db/collections"
+import { canonicalChannelRow } from "@/lib/community-db/schema"
 import {
   ingestAttentionSnapshot,
   captureCommunityLiveSnapshotToken,
@@ -29,9 +30,13 @@ vi.mock("@/lib/community/ws/read-state-reconciliation", () => ({
   reconcileAccountReadState: (...args: unknown[]) => reconcileAccountReadState(...args),
 }))
 
-vi.mock("./use-account-attention", () => ({
-  reconcileAccountAttention: (...args: unknown[]) => reconcileAccountAttention(...args),
-}))
+vi.mock("./use-account-attention", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./use-account-attention")>()
+  return {
+    ...actual,
+    reconcileAccountAttention: (...args: unknown[]) => reconcileAccountAttention(...args),
+  }
+})
 
 import {
   confirmReadSurface,
@@ -46,6 +51,7 @@ import {
   resumeReadCoordinator,
   submitReadIntent,
   submitReadIntentGeneration,
+  waitForInFlightOwnReadIfContiguous,
 } from "./read-coordinator"
 import {
   activateInboxProjectionTicket,
@@ -1596,5 +1602,130 @@ describe("read coordinator", () => {
     } finally {
       subscription.unsubscribe()
     }
+  })
+
+  async function seedContiguousReadClient(opts: {
+    channelType?: "text" | "forum"
+    clock?: number
+    lastUnreadSeq?: number
+    attentionInvalidated?: boolean
+    todosTruncated?: boolean
+    attentionTruncated?: boolean
+    unresolvedItem?: boolean
+  } = {}) {
+    const queryClient = createOwnedClient()
+    const registry = getCommunityDbRegistry(queryClient)!
+    await registry.preload()
+    const clock = opts.clock ?? 10
+    const channelType = opts.channelType ?? "text"
+    const channelId = "channel-1"
+    await registry.collections.channels.utils.writeUpsert(
+      canonicalChannelRow(channelResourceFixture({ id: channelId, serverId: "server-1", type: channelType })),
+    )
+    await registry.collections.readStateClock.utils.writeUpsert({ id: "account", revision: clock })
+    await registry.collections.attentionScopes.utils.writeUpsert({
+      scopeId: channelId,
+      channelId,
+      serverId: "server-1",
+      parentChannelId: null,
+      ordinaryUnread: true,
+      passiveUnread: false,
+      unreadCount: 1,
+      attentionCount: 0,
+      lastUnreadSeq: opts.lastUnreadSeq ?? 4,
+      lastAttentionSeq: null,
+    })
+    if (opts.unresolvedItem) {
+      await registry.collections.attentionItems.utils.writeUpsert({
+        id: "mention:m-unresolved",
+        kind: "mention",
+        scopeId: channelId,
+        messageId: "m-unresolved",
+        sourceId: "m-unresolved",
+        actorUserId: "u-2",
+        createdAt: "2026-12-16T00:00:00.000Z",
+      })
+    }
+    const attentionKey = communityKeys.accountAttention()
+    queryClient.setQueryData(attentionKey, {
+      loaded: true,
+      readRevision: clock,
+      todosTruncated: opts.todosTruncated ?? false,
+    })
+    const query = queryClient.getQueryCache().find({ queryKey: attentionKey, exact: true })!
+    if (opts.attentionTruncated) {
+      query.setOptions({ ...query.options, meta: { ...query.options.meta, attentionTruncated: true } })
+    }
+    if (opts.attentionInvalidated) {
+      query.invalidate()
+    }
+    ingestMessages(registry, channelId, messageSeedFixture(channelId, [
+      { id: "message-4", seq: 4, content: "hi", createdAt: "2026-12-16T00:00:04.000Z" },
+    ]))
+    return { queryClient, registry }
+  }
+
+  it("advances readStateClock and accountAttention contiguously on own PUT /read without HTTP reconciliation when all 6 guards pass", async () => {
+    const { queryClient, registry } = await seedContiguousReadClient({ clock: 10, lastUnreadSeq: 4 })
+    const lease = registerReadSurface(queryClient, "user-1", { kind: "timeline", channelId: "channel-1" }, 0)
+    apiFetch.mockResolvedValue({ changed: true, revision: 11, targetSeq: 4 })
+
+    submitReadIntent(lease, { kind: "timeline", channelId: "channel-1", messageId: "message-4", seq: 4 })
+    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+
+    expect(apiFetch).toHaveBeenCalledOnce()
+    expect(reconcileAccountReadState).not.toHaveBeenCalled()
+    expect(reconcileAccountAttention).not.toHaveBeenCalled()
+    expect(registry.collections.readStateClock.get("account")?.revision).toBe(11)
+    expect(queryClient.getQueryData(communityKeys.accountAttention())).toEqual({
+      loaded: true,
+      readRevision: 11,
+      todosTruncated: false,
+    })
+  })
+
+  it.each([
+    { label: "non-contiguous revision", seed: { clock: 10 }, response: { changed: true, revision: 12, targetSeq: 4 } },
+    { label: "invalidated accountAttention (pending channel B)", seed: { clock: 10, attentionInvalidated: true }, response: { changed: true, revision: 11, targetSeq: 4 } },
+    { label: "forum parent channel (openerUnread)", seed: { clock: 10, channelType: "forum" as const }, response: { changed: true, revision: 11, targetSeq: 4 } },
+    { label: "partial read (targetSeq < lastUnreadSeq)", seed: { clock: 10, lastUnreadSeq: 6 }, response: { changed: true, revision: 11, targetSeq: 4 } },
+    { label: "unresolved attention item without seq", seed: { clock: 10, unresolvedItem: true }, response: { changed: true, revision: 11, targetSeq: 4 } },
+    { label: "todosTruncated snapshot", seed: { clock: 10, todosTruncated: true }, response: { changed: true, revision: 11, targetSeq: 4 } },
+    { label: "attentionTruncated snapshot", seed: { clock: 10, attentionTruncated: true }, response: { changed: true, revision: 11, targetSeq: 4 } },
+  ])("falls back to reconcileAccountReadState when guard fails: $label", async ({ seed, response }) => {
+    const { queryClient } = await seedContiguousReadClient(seed)
+    const lease = registerReadSurface(queryClient, "user-1", { kind: "timeline", channelId: "channel-1" }, 0)
+    apiFetch.mockResolvedValue(response)
+
+    submitReadIntent(lease, { kind: "timeline", channelId: "channel-1", messageId: "message-4", seq: 4 })
+    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+
+    expect(reconcileAccountReadState).toHaveBeenCalledWith(queryClient, { targetRevision: response.revision })
+  })
+
+  it("waitForInFlightOwnReadIfContiguous yields to an active own PUT /read for clock + 1 and returns null otherwise", async () => {
+    const { queryClient, registry } = await seedContiguousReadClient({ clock: 10 })
+    const lease = registerReadSurface(queryClient, "user-1", { kind: "timeline", channelId: "channel-1" }, 0)
+    let resolveRead!: (value: { changed: boolean; revision: number; targetSeq: number }) => void
+    apiFetch.mockReturnValue(new Promise((resolve) => { resolveRead = resolve }))
+
+    expect(waitForInFlightOwnReadIfContiguous(queryClient, 11)).toBeNull()
+
+    submitReadIntent(lease, { kind: "timeline", channelId: "channel-1", messageId: "message-4", seq: 4 })
+    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+
+    expect(waitForInFlightOwnReadIfContiguous(queryClient, 12)).toBeNull()
+    const wait = waitForInFlightOwnReadIfContiguous(queryClient, 11)
+    expect(wait).not.toBeNull()
+
+    let settled = false
+    void wait!.then(() => { settled = true })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+
+    resolveRead({ changed: true, revision: 11, targetSeq: 4 })
+    await wait
+    expect(settled).toBe(true)
+    expect(registry.collections.readStateClock.get("account")?.revision).toBe(11)
   })
 })

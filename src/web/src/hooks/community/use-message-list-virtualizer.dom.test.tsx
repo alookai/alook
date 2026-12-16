@@ -1607,4 +1607,121 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       }
     }
   })
+
+  it("seeds live multi-line tall tail arrivals without synchronous offsetHeight reads and settles to exact height via ResizeObserver", () => {
+    const scopeKey = "test:live-tall-tail-arrival"
+    const initialItems: FlatItem[] = [
+      makeMessageItem("m-1", 1),
+      makeMessageItem("m-2", 2),
+    ]
+    const tallTailItem = makeMessageItem("m-tall-3", 3)
+    recordObservedScrollRect(scopeKey, 480, 640)
+    recordMeasuredItemSize(scopeKey, resolveItemCacheKey(initialItems[0]!)!, 92, 480)
+    recordMeasuredItemSize(scopeKey, resolveItemCacheKey(initialItems[1]!)!, 92, 480)
+
+    const offsetHeightReadsByIndex = new Map<number, number>()
+    const observedRows = new Map<HTMLElement, ResizeObserverCallback>()
+    const PrevRO = globalThis.ResizeObserver
+    class CapturingResizeObserver implements ResizeObserver {
+      private readonly cb: ResizeObserverCallback
+      constructor(cb: ResizeObserverCallback) { this.cb = cb }
+      observe(target: Element) { observedRows.set(target as HTMLElement, this.cb) }
+      unobserve(target: Element) { observedRows.delete(target as HTMLElement) }
+      disconnect() { observedRows.clear() }
+    }
+    globalThis.ResizeObserver = CapturingResizeObserver
+
+    const control = createMockScrollBridgeControl()
+    const virtualizerBox: { current: ReturnType<typeof useMessageListVirtualizer>["virtualizer"] | null } = { current: null }
+
+    function LiveTailHarness({
+      items,
+      onVirtualizer,
+    }: {
+      items: FlatItem[]
+      onVirtualizer: (instance: ReturnType<typeof useMessageListVirtualizer>["virtualizer"]) => void
+    }) {
+      const scrollerRef = useRef<HTMLDivElement | null>(null)
+      const bindScroller = useCallback((node: HTMLDivElement | null) => {
+        if (node) installScrollerMetrics(node)
+        scrollerRef.current = node
+      }, [])
+      const getScrollElement = useCallback(() => scrollerRef.current, [])
+      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
+        getScrollElement,
+        items,
+        scopeKey,
+        tailPaddingEnd: 0,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+        deferWarmScrollAttach: false,
+      })
+      useLayoutEffect(() => {
+        onVirtualizer(virtualizer)
+      }, [onVirtualizer, virtualizer])
+      const bindContainer = useCallback((node: HTMLDivElement | null) => {
+        virtualizer.containerRef(node)
+      }, [virtualizer])
+      const bindRow = useCallback((node: HTMLElement | null) => {
+        if (node) {
+          const idx = Number(node.getAttribute("data-index"))
+          Object.defineProperty(node, "offsetHeight", {
+            configurable: true,
+            get() {
+              offsetHeightReadsByIndex.set(idx, (offsetHeightReadsByIndex.get(idx) ?? 0) + 1)
+              return idx === 2 ? 220 : 92
+            },
+          })
+        }
+        measureRowElement(node)
+      }, [measureRowElement])
+      const rows = virtualizer.getVirtualItems()
+      return (
+        <div ref={bindScroller} data-testid="scroller" style={{ overflow: "auto", height: 640, width: 480 }}>
+          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+            {rows.map((row) => (
+              <div key={row.key} data-index={row.index} ref={bindRow}>
+                {items[row.index]?.key}
+              </div>
+            ))}
+          </div>
+        </div>
+      )
+    }
+
+    const captureVirtualizer = (instance: ReturnType<typeof useMessageListVirtualizer>["virtualizer"]) => {
+      virtualizerBox.current = instance
+    }
+
+    try {
+      const view = render(<LiveTailHarness items={initialItems} onVirtualizer={captureVirtualizer} />)
+      offsetHeightReadsByIndex.clear()
+      vi.mocked(control.writeFencedScrollTop).mockClear()
+
+      view.rerender(<LiveTailHarness items={[...initialItems, tallTailItem]} onVirtualizer={captureVirtualizer} />)
+      // Zero synchronous offsetHeight forced layout read on newly appended tail row!
+      expect(offsetHeightReadsByIndex.get(2) ?? 0).toBe(0)
+      // Estimate must NOT pollute the height cache before ResizeObserver fires.
+      expect(HEIGHT_CACHE.getCachedItemSize?.(scopeKey, resolveItemCacheKey(tallTailItem)!, 480)).toBeUndefined()
+
+      const tailNode = view.container.querySelector<HTMLElement>('[data-index="2"]')!
+      expect(tailNode).not.toBeNull()
+      const rowCb = observedRows.get(tailNode)
+      expect(rowCb).toBeDefined()
+
+      act(() => {
+        rowCb!(
+          [{ target: tailNode, borderBoxSize: [{ blockSize: 220, inlineSize: 480 }] } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        )
+      })
+
+      expect(virtualizerBox.current!.measurementsCache[2]?.size).toBe(220)
+      expect(HEIGHT_CACHE.getCachedItemSize?.(scopeKey, resolveItemCacheKey(tallTailItem)!, 480)).toBe(220)
+      expect(control.writeFencedScrollTop).not.toHaveBeenCalled()
+      view.unmount()
+    } finally {
+      globalThis.ResizeObserver = PrevRO
+    }
+  })
 })

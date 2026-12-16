@@ -14,6 +14,7 @@ import {
 import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageResourcesSchema, communityMessageProfileIds, type CommunityMessageRead } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import { readCommunityCollectionRow } from "@/lib/community-db/write"
 import { strippedProfileResourceSchema } from "@/lib/community-db/schema"
 import { communityKeys } from "@/lib/query-keys"
 import type { MessagesReadPage, Msg } from "@/lib/community/models/message"
@@ -37,7 +38,7 @@ import {
   captureCommunityLiveSnapshotToken,
   assertCommunityLiveSnapshotTokenCurrent,
   publishCommunityMessages,
-  getCanonicalCommunityMessages, getCanonicalCommunityMessageResources,
+  getCanonicalCommunityMessageResources,
 } from "@/lib/community-db/sync"
 
 /**
@@ -132,12 +133,19 @@ export function findCachedMessage(
   queryClient: QueryClient,
   messageId: string,
 ): OpenerPayload | undefined {
-  const message = getCanonicalCommunityMessages(queryClient).find((row) => row.id === messageId)
+  const registry = getCommunityDbRegistry(queryClient)
+  const message = registry ? readCommunityCollectionRow(registry, "messages", messageId) : undefined
   if (!message?.authorId || !message.createdAt) return undefined
   const graph = getCanonicalCommunityMessageResources(queryClient, [message])
   const author = graph?.profiles.find(profile => profile.id === message.authorId)
   if (!author) return undefined
-  const view = presentCanonicalMessage(message, message.replyToId ? getCanonicalCommunityMessages(queryClient).find(row => row.id === message.replyToId && row.channelId === message.channelId) : undefined)
+  const replyRow = message.replyToId && registry
+    ? readCommunityCollectionRow(registry, "messages", message.replyToId)
+    : undefined
+  const view = presentCanonicalMessage(
+    message,
+    replyRow?.channelId === message.channelId ? replyRow : undefined,
+  )
   return {
     ...view,
     authorId: message.authorId,

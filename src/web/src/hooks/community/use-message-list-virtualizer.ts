@@ -216,6 +216,7 @@ export function useMessageListVirtualizer({
   const hadPreviousScopeRef = useRef(false)
   const premeasuredBatchRef = useRef<{
     sizes: Map<HTMLElement, number>
+    estimated?: Set<HTMLElement>
     scrollWidth: number
     scrollVisible: boolean
   } | null>(null)
@@ -326,6 +327,7 @@ export function useMessageListVirtualizer({
       let size: number
       let measured: boolean
       if (premeasuredSize !== undefined) {
+        if (batch?.estimated?.has(element)) return premeasuredSize
         if (premeasuredSize > 0) {
           size = premeasuredSize
           measured = true
@@ -688,6 +690,7 @@ export function useMessageListVirtualizer({
         && scrollVisible
         && typeof ResizeObserver !== "undefined"
       const premeasuredSizes = new Map<HTMLElement, number>()
+      const estimatedNodes = new Set<HTMLElement>()
       const connected: HTMLElement[] = []
       for (let i = 0; i < pendingNodes.length; i += 1) {
         const node = pendingNodes[i]!
@@ -697,16 +700,12 @@ export function useMessageListVirtualizer({
           const idx = Number(node.getAttribute(virtualizer.options.indexAttribute))
           const item = Number.isInteger(idx) ? itemsRef.current[idx] : undefined
           if (item) {
-            if (isHiddenLeadingItem(item)) {
-              size = 0
-            } else {
+            if (isHiddenLeadingItem(item)) size = 0
+            else {
               const cacheKey = (heightCacheRef.current.resolveItemCacheKey ?? defaultResolveItemCacheKey)(item)
-              const cached = cacheKey !== null && widthBucket !== undefined
-                ? getCached?.(scopeKeyRef.current, cacheKey, widthBucket)
-                : undefined
-              if (cached !== undefined && cached > 0) {
-                size = cached
-              }
+              const cached = cacheKey !== null && widthBucket !== undefined ? getCached?.(scopeKeyRef.current, cacheKey, widthBucket) : undefined
+              if (cached !== undefined && cached > 0) size = cached
+              else if (!isFirstRowBatchForScope && idx >= prevItemsRef.current.length) { size = heightCacheRef.current.resolveItemSize(scopeKeyRef.current, item, widthBucket); estimatedNodes.add(node) }
             }
           }
         }
@@ -715,11 +714,7 @@ export function useMessageListVirtualizer({
       }
       if (connected.length > 0) {
         suppressSizeNotifyRef.current = true
-        premeasuredBatchRef.current = {
-          sizes: premeasuredSizes,
-          scrollWidth: rootWidth,
-          scrollVisible,
-        }
+        premeasuredBatchRef.current = { sizes: premeasuredSizes, estimated: estimatedNodes.size > 0 ? estimatedNodes : undefined, scrollWidth: rootWidth, scrollVisible }
         try {
           for (let i = 0; i < connected.length; i += 1) {
             const node = connected[i]!

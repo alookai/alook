@@ -252,14 +252,28 @@ test.describe("Inbox/read refresh ownership", () => {
       expect.stringContaining(`/c/channels/${serverId}/${channelA}`),
     ])
 
-    const reconciledAttention = page.waitForResponse((response) => (
-      response.request().method() === "GET"
-      && new URL(response.url()).pathname === "/api/community/users/me/attention"
+    const readSettled = page.waitForResponse((response) => (
+      response.request().method() === "PUT"
+      && new URL(response.url()).pathname === `/api/community/channels/${channelA}/read`
     ))
     readGate.resolve()
-    expect((await reconciledAttention).status()).toBe(200)
+    expect((await readSettled).status()).toBe(200)
     await expect(page.getByTestId(tid.inboxUnreadChannel(channelA))).toHaveCount(0)
     await expect(page.getByTestId(tid.inboxUnreadChannel(channelB))).toBeVisible()
+    await expect(page.getByTestId(tid.inboxTrigger).locator('[data-slot="inbox-unread-indicator"]'))
+      .toHaveAttribute("data-count", "1")
+
+    const readStateSnapshot = await (await confirmCommunityFixtureApiResponse(page.request.get(
+      "/api/community/users/me/read-state", { headers: CURRENT_COMMUNITY_FIXTURE_HEADERS },
+    ))).json() as { readStates: Array<{ channelId: string; lastReadSeq: number }> }
+    expect(readStateSnapshot.readStates.find((row) => row.channelId === channelA)?.lastReadSeq ?? 0).toBeGreaterThan(0)
+    expect(readStateSnapshot.readStates.find((row) => row.channelId === channelB)?.lastReadSeq ?? 0).toBe(0)
+
+    const attentionSnapshot = await (await confirmCommunityFixtureApiResponse(page.request.get(
+      "/api/community/users/me/attention", { headers: CURRENT_COMMUNITY_FIXTURE_HEADERS },
+    ))).json() as { scopes: Array<{ channelId: string; scopeId: string }> }
+    expect(attentionSnapshot.scopes.some((scope) => scope.channelId === channelA)).toBe(false)
+    expect(attentionSnapshot.scopes.some((scope) => scope.channelId === channelB)).toBe(true)
   })
 
   test("focused A never flashes while same-window B and DM remain unread", async ({ caseActors }) => {
@@ -319,6 +333,8 @@ test.describe("Inbox/read refresh ownership", () => {
     const bodyDm = `background dm ${stamp}`
     const messageA = await seedMessage("alice", channelA, bodyA)
     await expect(page.getByText(bodyA, { exact: true })).toBeVisible({ timeout: 20_000 })
+    const messageB = await seedMessage("alice", channelB, bodyB)
+    const messageDm = await seedDmMessage("carol", dmId, bodyDm)
     const staleResponse = await staleAttentionResponse
     expect(staleResponse.status()).toBe(200)
     const stalePayload = await staleResponse.json() as {
@@ -327,8 +343,6 @@ test.describe("Inbox/read refresh ownership", () => {
     expect(stalePayload.scopes.some((scope) => scope.scopeId === channelA)).toBe(true)
     expect(await readObserverGate.pending()).toBeGreaterThan(0)
     await expect(page.getByTestId(tid.inboxUnreadChannel(channelA))).toHaveCount(0)
-    const messageB = await seedMessage("alice", channelB, bodyB)
-    const messageDm = await seedDmMessage("carol", dmId, bodyDm)
     await readObserverGate.release()
     expect((await readResponse).status()).toBe(200)
     await expect(page.getByTestId(tid.inboxUnreadChannel(channelB))).toBeVisible({ timeout: 20_000 })

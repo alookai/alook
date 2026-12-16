@@ -15,7 +15,7 @@ import {
   restoreAttentionOptimisticSnapshot,
   type AttentionScopeOptimisticSnapshot,
 } from "@/lib/community-db/sync"
-import { reconcileAccountAttention } from "./use-account-attention"
+import { reconcileAccountAttention, scheduleAccountAttentionReconcile } from "./use-account-attention"
 
 export type InboxReadCandidate = {
   channelId: string
@@ -109,19 +109,24 @@ type ClaimedThreadOpener = ThreadOpenerHandoffTarget & {
 type LeaseState = {
   lease: InboxReadReservationLease
   onCandidate: (candidate: InboxReadCandidate | null) => void
+  isDeferralReadable?: () => boolean
 }
 
 type FocusedCandidate = {
   epoch: number
   candidate: InboxReadCandidate
+  seq?: number
   generation: number | null
   attentionOptimistic: CanonicalAttentionOptimistic | null
+  deferredAttentionReconcile: boolean
+  deferredMessageId?: string
 }
 
 type ManagerMapField =
   | "leases"
   | "channelLeaseStacks"
   | "focusedCandidates"
+  | "deferredGenerations"
   | "claimedOpeners"
   | "routeLeases"
   | "projectionTickets"
@@ -154,6 +159,7 @@ class ManagerState {
   readonly channelLeaseStacks = new Map<string, readonly symbol[]>()
   nextEpoch = 0
   readonly focusedCandidates = new Map<string, FocusedCandidate>()
+  readonly deferredGenerations = new Map<number, { channelId: string; messageId?: string }>()
   handoff: ThreadOpenerHandoff | null = null
   readonly claimedOpeners = new Map<number, ClaimedThreadOpener>()
   readonly routeLeases = new Map<symbol, ThreadOpenerRouteLease>()
@@ -612,21 +618,20 @@ export function registerInboxReadReservationSurface(
   queryClient: QueryClient,
   channelId: string,
   onCandidate: (candidate: InboxReadCandidate | null) => void,
+  options?: { isDeferralReadable?: () => boolean },
 ): InboxReadReservationLease {
   const state = managerFor(queryClient)
   const token = Symbol(channelId)
-  const lease = {
-    queryClient,
-    token,
-    epoch: ++state.nextEpoch,
-    channelId,
-  }
-  setManagerMap(state, "leases", token, { lease, onCandidate })
+  const lease = { queryClient, token, epoch: ++state.nextEpoch, channelId }
+  setManagerMap(state, "leases", token, { lease, onCandidate, isDeferralReadable: options?.isDeferralReadable })
   const prevStack = state.channelLeaseStacks.get(channelId) ?? []
   setManagerMap(state, "channelLeaseStacks", channelId, [...prevStack, token])
   const existingFocused = state.focusedCandidates.get(channelId)
   if (existingFocused && existingFocused.epoch !== lease.epoch) {
     void settleFocusedAttention(queryClient, channelId, existingFocused, false)
+    if (existingFocused.deferredAttentionReconcile && existingFocused.generation === null) {
+      scheduleAccountAttentionReconcile(queryClient, { channelId, messageId: existingFocused.deferredMessageId })
+    }
     deleteManagerMap(state, "focusedCandidates", channelId)
   }
   return lease
@@ -664,11 +669,19 @@ export function armInboxReadReservationCandidate(
 
   if (current) {
     void settleFocusedAttention(queryClient, input.channelId, current, false)
+    if (current.deferredAttentionReconcile && current.generation === null) {
+      scheduleAccountAttentionReconcile(queryClient, {
+        channelId: input.channelId,
+        messageId: current.deferredMessageId,
+      })
+    }
   }
   setManagerMap(state, "focusedCandidates", input.channelId, {
     epoch: lease.lease.epoch,
     candidate,
+    seq: input.seq,
     generation: null,
+    deferredAttentionReconcile: false,
     attentionOptimistic: (() => {
       if (input.seq === undefined) return null
       const registry = getCommunityDbRegistry(queryClient)
@@ -708,8 +721,44 @@ export function releaseInboxReadReservationSurface(lease: InboxReadReservationLe
   const focused = state.focusedCandidates.get(lease.channelId)
   if (focused?.epoch === lease.epoch) {
     void settleFocusedAttention(lease.queryClient, lease.channelId, focused, false)
+    if (focused.deferredAttentionReconcile && focused.generation === null) {
+      scheduleAccountAttentionReconcile(lease.queryClient, {
+        channelId: lease.channelId,
+        messageId: focused.deferredMessageId,
+      })
+    }
     deleteManagerMap(state, "focusedCandidates", lease.channelId)
   }
+}
+
+export function deferFocusedUnreadAttentionReconcile(
+  queryClient: QueryClient,
+  input: { channelId: string; seq?: number; messageId?: string },
+): boolean {
+  if (input.seq === undefined) return false
+  if (typeof document !== "undefined" && document.visibilityState !== "visible") return false
+  const state = managers.get(queryClient)
+  if (!state || state.disposed) return false
+  const lease = activeLeaseForChannel(state, input.channelId)
+  if (!lease || lease.lease.channelId !== input.channelId) return false
+  if (lease.isDeferralReadable && !lease.isDeferralReadable()) return false
+  const focused = state.focusedCandidates.get(input.channelId)
+  if (
+    !focused
+    || focused.epoch !== lease.lease.epoch
+    || focused.generation !== null
+    || focused.seq !== input.seq
+  ) {
+    return false
+  }
+  const channel = getCommunityDbRegistry(queryClient)?.collections.channels.get(input.channelId)
+  if (channel?.type === "work_thread") return false
+  setManagerMap(state, "focusedCandidates", input.channelId, {
+    ...focused,
+    deferredAttentionReconcile: true,
+    deferredMessageId: input.messageId,
+  })
+  return true
 }
 
 export function promoteInboxReadReservation(
@@ -725,6 +774,12 @@ export function promoteInboxReadReservation(
     && focused.candidate.channelId === lease.channelId
   ) {
     setManagerMap(state, "focusedCandidates", lease.channelId, { ...focused, generation })
+    if (focused.deferredAttentionReconcile) {
+      setManagerMap(state, "deferredGenerations", generation, {
+        channelId: lease.channelId,
+        messageId: focused.deferredMessageId,
+      })
+    }
     rememberProjectionCandidate(
       state,
       generation,
@@ -762,10 +817,21 @@ export async function settleInboxReadReservationGeneration(
   if (!state || state.disposed) return
   const claimed = state.claimedOpeners.get(generation) ?? null
   deleteManagerMap(state, "claimedOpeners", generation)
+  const deferredGeneration = state.deferredGenerations.get(generation) ?? null
+  deleteManagerMap(state, "deferredGenerations", generation)
   const targetChannelId = claimed?.childChannelId ?? channelId
   if (!committed) {
     const lease = activeLeaseForChannel(state, targetChannelId)
-    if (!lease) return
+    if (!lease) {
+      if (deferredGeneration) {
+        try {
+          await queueAuthoritativeRefetch(state)
+        } catch {
+          // Best-effort recovery when the surface has already unmounted.
+        }
+      }
+      return
+    }
     const focused = state.focusedCandidates.get(targetChannelId)
     if (focused?.generation === generation) {
       void settleFocusedAttention(queryClient, targetChannelId, focused, false)
@@ -900,9 +966,7 @@ export function terminateThreadOpenerReservationHandoff(
 
 export function clearThreadOpenerReservationHandoff(queryClient: QueryClient) {
   const handoff = managerFor(queryClient).handoff
-  return handoff
-    ? terminateThreadOpenerReservationHandoff(queryClient, handoff.nonce)
-    : false
+  return handoff ? terminateThreadOpenerReservationHandoff(queryClient, handoff.nonce) : false
 }
 
 export function beginOptimisticInboxReplyClear(
@@ -911,8 +975,7 @@ export function beginOptimisticInboxReplyClear(
 ): AttentionScopeOptimisticSnapshot | undefined {
   const scope = registry.collections.attentionScopes.get(channelId)
   const targetSeq = Math.max(scope?.lastUnreadSeq ?? 0, scope?.lastAttentionSeq ?? 0)
-  if (targetSeq <= 0) return undefined
-  return clearAttentionScopeOptimistically(registry, channelId, targetSeq)
+  return targetSeq <= 0 ? undefined : clearAttentionScopeOptimistically(registry, channelId, targetSeq)
 }
 
 export function disposeInboxReadReservation(queryClient: QueryClient) {
@@ -922,15 +985,12 @@ export function disposeInboxReadReservation(queryClient: QueryClient) {
   state.handoff = null
   clearManagerMap(state, "claimedOpeners")
   clearManagerMap(state, "routeLeases")
-  for (const [focusedChannelId, focused] of state.focusedCandidates.entries()) {
-    void settleFocusedAttention(queryClient, focusedChannelId, focused, true)
-  }
+  for (const [focusedChannelId, focused] of state.focusedCandidates.entries()) void settleFocusedAttention(queryClient, focusedChannelId, focused, true)
   clearManagerMap(state, "focusedCandidates")
+  clearManagerMap(state, "deferredGenerations")
   clearManagerMap(state, "channelLeaseStacks")
   clearManagerMap(state, "leases")
-  for (const ticket of state.projectionTickets.values()) {
-    void settleProjectionAttention(ticket, true)
-  }
+  for (const ticket of state.projectionTickets.values()) void settleProjectionAttention(ticket, true)
   clearManagerMap(state, "projectionTickets")
   clearManagerMap(state, "projectionCandidates")
   clearManagerMap(state, "projectionTerminals")

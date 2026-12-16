@@ -54,7 +54,7 @@ export type SocialEventContext = Pick<
   CommunityWsHandlerContext,
   "deliveryMode" | "queryClient" | "sub" | "viewerUserIdRef" | "projection"
   | "unreadBumpEvidence" | "messageEvidenceByChannel"
->
+> & Partial<Pick<CommunityWsHandlerContext, "matchesFocus">>
 export type PresenceMachineEventContext = Pick<
   CommunityWsHandlerContext,
   "queryClient" | "onMachineOnline"

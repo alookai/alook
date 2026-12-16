@@ -27,6 +27,7 @@ import type { ChannelRefDirectory } from "@/lib/community/messages/channel-ref"
 import type { CommunityDbRegistry } from "./collections"
 import { communityCollectionQuery, type CollectionWhere } from "./queries"
 import { useJoinedMessageSubscription } from "./message-join-hub"
+import { useStructuralChannelRefRows, useStructuralRouteChannel, useStructuralServerChannels } from "./channel-structural-projection"
 import { useCommunityPreviewProfiles } from "@/stores/community/profile-preview"
 
 import type {
@@ -179,16 +180,6 @@ function useViewerServerMembershipRows(viewerId: string | null | undefined) {
 function useFolderRows() { return useCollectionRows("folders") }
 function useFolderItemRows() { return useCollectionRows("folderItems") }
 function useNotificationSettingRows() { return useCollectionRows("notificationSettings") }
-function useChannelRows(serverId?: string, type?: ChannelRow["type"]) {
-  return useCollectionRows(
-    "channels",
-    ({ row }) => and(
-      serverId === undefined ? eq(1, 1) : eq(row.serverId, serverId),
-      type === undefined ? eq(1, 1) : eq(row.type, type),
-    ),
-    ["by-server-type", serverId ?? "__all__", type ?? "__all__"],
-  )
-}
 function useChannelMembershipRows(channelIds?: readonly string[]) {
   const stableIds = useStableIds(channelIds)
   return useCollectionRows(
@@ -319,7 +310,7 @@ export function useServerTreeProjection(serverId: string | null) {
   const directory = useMemo(() => readServerDirectoryWindow(snapshot), [snapshot])
   const servers = useCollectionQuery("servers", ({ row }) => eq(row.id, serverId ?? ""), true, ["by-id", serverId ?? ""])
   const categories = useCollectionQuery("categories", ({ row }) => eq(row.serverId, serverId ?? ""), true, ["by-server", serverId ?? ""])
-  const channels = useCollectionQuery("channels", ({ row }) => eq(row.serverId, serverId ?? ""), true, ["by-server", serverId ?? ""])
+  const channels = useStructuralServerChannels(registry, serverId, "tree")
   const attention = useServerAttentionScopes(serverId)
   const ready = servers.isReady && categories.isReady && channels.isReady
   const rows = { servers: servers.data, categories: categories.data, channels: channels.data }
@@ -535,11 +526,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
 }
 
 export function useRouteChannelProjection(channelId: string | null) {
-  const result = useCollectionQuery("channels", ({ row }) => eq(row.id, channelId ?? ""), true, ["by-id", channelId ?? ""])
-  return useMemo(() => {
-    if (!channelId || !result.data) return undefined
-    return result.data.find((row) => row.id === channelId)
-  }, [channelId, result.data])
+  return useStructuralRouteChannel(useOptionalCommunityDbRegistry(), channelId)
 }
 
 function useJoinedMessageQuery(channelId: string | null | undefined, ids?: readonly string[]) {
@@ -945,7 +932,8 @@ export function useAttentionItems(): readonly AttentionItemRow[] {
 }
 
 export function useChannelRefDirectoryProjection(): ChannelRefDirectory | undefined {
-  const rows = { servers: useServerRows(), channels: useChannelRows() }
+  const registry = useOptionalCommunityDbRegistry()
+  const rows = { servers: useServerRows(), channels: useStructuralChannelRefRows(registry) }
   return useMemo(() => {
     if (!rows.servers || !rows.channels) return undefined
     const channelsByServer = new Map<string, Array<{ id: string; name: string; type: "text" | "forum" }>>()
@@ -965,8 +953,9 @@ export function useChannelRefDirectoryProjection(): ChannelRefDirectory | undefi
 }
 
 function useForumSidebarRows(serverId: string) {
+  const registry = useOptionalCommunityDbRegistry()
   const serverProjection = useCollectionQuery("servers", ({ row }) => eq(row.id, serverId), true, ["by-id", serverId])
-  const channelProjection = useCollectionQuery("channels", ({ row }) => eq(row.serverId, serverId), true, ["by-server", serverId])
+  const channelProjection = useStructuralServerChannels(registry, serverId, "sidebar")
   const channels = channelProjection.data
   const channelIds = useMemo(() => (channels ?? []).map(row => row.id), [channels])
   const stableChannelIds = useStableIds(channelIds) ?? []
@@ -975,7 +964,7 @@ function useForumSidebarRows(serverId: string) {
   const stableOpenerIds = useStableIds(openerIds) ?? []
   const messageProjection = useCollectionQuery("messages", ({ row }) => inArray(row.id, [...stableOpenerIds]), true, ["by-ids", stableOpenerIds.join("\0")])
   const ready = serverProjection.isReady && channelProjection.isReady && membershipProjection.isReady && messageProjection.isReady
-  return { registry: channelProjection.registry, ready, servers: serverProjection.data, channels,
+  return { registry, ready, servers: serverProjection.data, channels,
     channelMemberships: membershipProjection.data, messages: messageProjection.data, attention: useServerAttentionScopes(serverId) }
 }
 

@@ -143,7 +143,14 @@ export function parseCommunityCollectionRows<N extends CommunityCollectionName>(
   if (scope && !validated) { validated = new WeakSet(); scope.validated.set(name, validated) }
   const view = getAcceptedView(registry)
   return rows.map(row => {
-    if (registry.collections[name].status === "ready" && row !== null && typeof row === "object" && validated?.has(row)) return row as CommunityCollectionRows[N]
+    if (
+      registry.collections[name].status === "ready"
+      && row !== null
+      && typeof row === "object"
+      && (validated?.has(row) || view.rows.get(row)?.get(name) === row)
+    ) {
+      return row as CommunityCollectionRows[N]
+    }
     const parsed = communityCollectionSchemas[name].parse(communityRowData(row)) as CommunityCollectionRows[N]
     validated?.add(parsed)
     let verified = view.rows.get(parsed)

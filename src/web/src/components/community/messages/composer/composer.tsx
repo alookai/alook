@@ -1,6 +1,6 @@
 "use client"
 
-import { createElement, forwardRef, useImperativeHandle, useRef, type RefObject } from "react"
+import { createElement, forwardRef, memo, useImperativeHandle, useRef, type RefObject } from "react"
 import { isMobile } from "@alook/shared"
 import { PlusCircle, Sticker } from "@/components/icons/lucide"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -117,7 +117,7 @@ const deferredComposerShell = forwardRef<
 })
 deferredComposerShell.displayName = "DeferredComposerShell"
 
-export const Composer = forwardRef<ComposerHandle, ComposerProps>(
+export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
   function Composer(props, ref) {
     const shouldDefer = Boolean(props.deferEditorMount) && !props.replyingTo
     const { mounted, focusRequested, activateNow } = useDeferredMount(shouldDefer)
@@ -170,4 +170,4 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(
       editorReadyRef,
     })
   },
-)
+))

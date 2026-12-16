@@ -55,12 +55,79 @@ export function ingestReadStateSnapshot(
   })
 }
 
+export type ContiguousReadClockAdvanceOptions = {
+  changed: boolean
+  isAttentionEligible: (previousClock: number, nextRevision: number) => boolean
+  onClockAdvanced?: (previousClock: number, nextRevision: number) => void
+}
+
+function canAdvanceReadStateClockContiguously(
+  registry: CommunityDbRegistry,
+  readState: ReadStateRow,
+  clock: number,
+  revision: number,
+  changedReads: ReadonlySet<string>,
+  options: ContiguousReadClockAdvanceOptions,
+): boolean {
+  // Guard 1: strict contiguity (changed === true, clock >= 0, revision === clock + 1).
+  if (!options.changed || clock < 0 || revision !== clock + 1) return false
+  // Guard 2: accountReadStateSnapshot query must not be in error status.
+  const readStateQuery = registry.queryClient.getQueryCache().find({
+    queryKey: communityKeys.accountReadStateSnapshot(),
+    exact: true,
+  })
+  if (readStateQuery?.state.status === "error") return false
+  // Guard 3: never skip reconciliation for forum parent channels (child openerUnread).
+  const targetChannel = readCommunityCollectionRow(registry, "channels", readState.channelId)
+  if (targetChannel?.type === "forum") return false
+  // Guard 4: target channel must have no unresolved items lacking a known seq
+  // and no remaining partial-read/unread scope after applying the read floor.
+  const scopes = collectionRows(registry, "attentionScopes")
+  const items = collectionRows(registry, "attentionItems")
+  const scopeById = new Map(scopes.map((scope) => [scope.scopeId, scope]))
+  for (const item of items) {
+    if (item.kind === "friend_request" || item.kind === "question") continue
+    const scope = item.scopeId ? scopeById.get(item.scopeId) : undefined
+    const channelId = item.readTarget?.channelId ?? scope?.channelId
+    if (channelId !== readState.channelId) continue
+    let seq = item.readTarget?.seq
+    if (seq === undefined && item.messageId) {
+      const message = readCommunityCollectionRow(registry, "messages", item.messageId)
+      if (message && message.channelId === channelId) seq = message.seq
+    }
+    if (seq === undefined) return false
+  }
+  const projected = confirmedAttentionProjection(
+    registry,
+    scopes,
+    items,
+    changedReads,
+    new Map([[readState.channelId, readState.lastReadSeq]]),
+  )
+  for (const scope of projected.scopes) {
+    if (scope.channelId !== readState.channelId) continue
+    if (
+      scope.ordinaryUnread
+      || scope.passiveUnread
+      || scope.attentionCount > 0
+      || scope.lastUnreadSeq > readState.lastReadSeq
+      || (scope.lastAttentionSeq != null && scope.lastAttentionSeq > readState.lastReadSeq)
+    ) {
+      return false
+    }
+  }
+  // Guards 5 & 6: idle, non-invalidated, non-truncated accountAttention at prior clock
+  // and no pending attention reconcile scheduled for another scope.
+  return options.isAttentionEligible(clock, revision)
+}
+
 export function publishCommunityConversationReadState(
   queryClient: QueryClient,
   readState: ReadStateRow,
   revision: number,
   proof: CommunityFreshQueryProof,
   mode: "snapshot" | "advance" = "snapshot",
+  contiguousAdvance?: ContiguousReadClockAdvanceOptions,
 ) {
   return withCommunityQueryProof(queryClient, proof, (registry) => {
     const clock = collectionRows(registry, "readStateClock").find((row) => row.id === "account")?.revision ?? -1
@@ -70,6 +137,23 @@ export function publishCommunityConversationReadState(
     const changedReads = (current?.lastReadSeq ?? 0) !== readState.lastReadSeq
       ? new Set([readState.channelId])
       : new Set<string>()
+    const advanceClock = mode === "advance"
+      && contiguousAdvance !== undefined
+      && canAdvanceReadStateClockContiguously(registry, readState, clock, revision, changedReads, contiguousAdvance)
+    if (advanceClock) {
+      notifyManager.batch(() => {
+        upsertRows(registry, "readStates", [{ ...readState, observedRevision: revision }])
+        replaceRows(registry, "readStateClock", [{ id: "account", revision }], () => true)
+        void afterCanonicalWrites(registry, () => {
+          projectConfirmedAttention(registry, changedReads)
+          if (queryClient.getQueryData(communityKeys.accountReadStateSnapshot()) !== undefined) {
+            queryClient.setQueryData(communityKeys.accountReadStateSnapshot(), { revision })
+          }
+          contiguousAdvance.onClockAdvanced?.(clock, revision)
+        })
+      })
+      return "published" as const
+    }
     upsertRows(registry, "readStates", [{ ...readState, observedRevision: revision }])
     void afterCanonicalWrites(registry, () => projectConfirmedAttention(registry, changedReads))
     return "published" as const
@@ -154,10 +238,20 @@ function attentionIntentActive(registry: CommunityDbRegistry, intent: AttentionI
     && registry.queryClient.getQueryCache().find({ queryKey: communityKeys.communityDbCollection(registry.scopeId, "attentionItems"), exact: true }) === intent.itemsQuery
 }
 
-function confirmedAttentionProjection(registry: CommunityDbRegistry, scopes: AttentionScopeRow[], items: AttentionItemRow[], changedReads: ReadonlySet<string> = new Set()) {
+function confirmedAttentionProjection(
+  registry: CommunityDbRegistry,
+  scopes: AttentionScopeRow[],
+  items: AttentionItemRow[],
+  changedReads: ReadonlySet<string> = new Set(),
+  floorOverrides?: ReadonlyMap<string, number>,
+) {
   const scopeById = new Map(scopes.map((scope) => [scope.scopeId, scope]))
-  const readFloorOf = (channelId: string | undefined) =>
-    channelId ? readCommunityCollectionRow(registry, "readStates", channelId)?.lastReadSeq : undefined
+  const readFloorOf = (channelId: string | undefined) => {
+    if (!channelId) return undefined
+    const override = floorOverrides?.get(channelId)
+    if (override !== undefined) return override
+    return readCommunityCollectionRow(registry, "readStates", channelId)?.lastReadSeq
+  }
   const removedByScope = new Map<string, number>()
   const survivingByScope = new Map<string, number>()
   const nextItems = items.filter((item) => {
@@ -493,9 +587,13 @@ export function absorbPassiveUnreadBumpInMemory(
   return true
 }
 
-export function ingestAttentionSnapshot(registry: CommunityDbRegistry, snapshot: AccountAttentionSnapshot) {
-  const included = AttentionIncludedSchema.parse(snapshot.included)
-  const resources = CommunityResourceBundleSchema.parse(snapshot.resources)
+export function ingestAttentionSnapshot(
+  registry: CommunityDbRegistry,
+  snapshot: AccountAttentionSnapshot,
+  options?: { alreadyValidated?: boolean },
+) {
+  const included = options?.alreadyValidated ? snapshot.included : AttentionIncludedSchema.parse(snapshot.included)
+  const resources = options?.alreadyValidated ? snapshot.resources : CommunityResourceBundleSchema.parse(snapshot.resources)
   const channels = new Map(resources.channels.map(channel => [channel.id, channel]))
   const profileIds = new Set(resources.profiles.map(profile => profile.id))
   const includedGroupDms = included.groupDms ?? []
@@ -519,7 +617,7 @@ export function ingestAttentionSnapshot(registry: CommunityDbRegistry, snapshot:
   notifyManager.batch(() => {
     const pending = collectionRows(registry, "friendships").filter((row) => row.kind === "incoming" && row.needsOwnerApproval == null)
     const blocked = new Set(collectionRows(registry, "friendships").filter((row) => row.kind === "blocked").map((row) => row.userId))
-    ingestCommunityResources(registry, resources)
+    ingestCommunityResources(registry, resources, { alreadyValidated: true })
     upsertRows(registry, "channelMemberships", included.dms.map(dm => canonicalChannelMembershipRow(dm.id, dm.userId, "access", { source: "added" })))
     patchRows(registry, "channels", row => ({ ...row, ...openerHints.get(row.id), ...groupHints.get(row.id) }), row => openerHints.has(row.id) || groupHints.has(row.id))
     const confirmed = confirmedAttentionProjection(registry, snapshot.scopes, snapshot.items)
@@ -693,10 +791,11 @@ export function publishAccountAttentionSnapshot(
   publication: {
     snapshot: AccountAttentionSnapshot
     proof: CommunityFreshQueryProof
+    alreadyValidated?: boolean
   },
 ) {
   return withCommunityQueryProof(queryClient, publication.proof, (registry) => {
-    ingestAttentionSnapshot(registry, publication.snapshot)
+    ingestAttentionSnapshot(registry, publication.snapshot, { alreadyValidated: publication.alreadyValidated })
     return "published" as const
   })
 }

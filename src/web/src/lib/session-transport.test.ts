@@ -231,4 +231,164 @@ describe("session transport sign-out ordering", () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it("removes abort listeners once response bodies settle or cancel across 50 sequential fetches", async () => {
+    const native = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith("/empty")) return new Response(null, { status: 204 })
+      return new Response(JSON.stringify({ ok: true }), {
+        headers: { "content-type": "application/json" },
+      })
+    })
+    const transport = createSessionTransport(native, origin)
+    const controller = new AbortController()
+    const addSpy = vi.spyOn(controller.signal, "addEventListener")
+    const removeSpy = vi.spyOn(controller.signal, "removeEventListener")
+
+    for (let i = 0; i < 50; i += 1) {
+      if (i % 5 === 0) {
+        const res = await transport.fetch("/api/community/empty", { signal: controller.signal })
+        expect(res.status).toBe(204)
+      } else if (i % 5 === 1) {
+        const res = await transport.fetch("/api/community/json", { signal: controller.signal })
+        expect(await res.json()).toEqual({ ok: true })
+      } else if (i % 5 === 2) {
+        const res = await transport.fetch("/api/community/cancel", { signal: controller.signal })
+        await res.body?.cancel()
+      } else {
+        const res = await transport.fetch("/api/community/text", { signal: controller.signal })
+        expect(await res.text()).toBe('{"ok":true}')
+      }
+    }
+
+    expect(addSpy).toHaveBeenCalledTimes(50)
+    expect(removeSpy).toHaveBeenCalledTimes(50)
+  })
+
+})
+
+async function openBody(rejectFormImmediately = false) {
+  const caller = new AbortController()
+  const removed = vi.spyOn(caller.signal, "removeEventListener")
+  let source!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({ start(controller) { source = controller } })
+  const original = new Response(body, { status: 202, statusText: "Accepted", headers: { "content-type": "text/plain" } })
+  if (rejectFormImmediately) original.formData = () => Promise.reject(new TypeError("Invalid MIME type"))
+  const native = vi.fn<typeof fetch>().mockImplementation(async (_, init) => {
+    const signal = init!.signal!
+    signal.addEventListener("abort", () => source.error(signal.reason), { once: true })
+    return original
+  })
+  const response = await createSessionTransport(native, origin).fetch("/api/community/messages", { signal: caller.signal })
+  expect(response).toBe(original)
+  expect(response.body).toBe(body)
+  expect(response.status).toBe(202)
+  expect(response.statusText).toBe("Accepted")
+  expect(response.headers.get("content-type")).toBe("text/plain")
+  return { caller, response, source, body, removed }
+}
+
+describe("session body lifetime", () => {
+  it.each(["release", "immediate reacquire", "locked cancel", "locked text", "locked pipe", "invalid form", "prevent cancel", "second consumer"])(
+    "forwards a late abort after %s", async scenario => {
+      const { caller, body, source, response, removed } = await openBody(scenario === "invalid form")
+      let pending: Promise<unknown>
+      if (scenario === "second consumer") {
+        pending = response.text()
+        await expect(response.json()).rejects.toThrow()
+      } else {
+        if (scenario === "invalid form") {
+          await expect(response.formData()).rejects.toThrow()
+          expect(response.bodyUsed).toBe(false)
+        }
+        if (scenario === "prevent cancel") {
+          const stopped = AbortSignal.abort()
+          await expect(body.pipeTo(new WritableStream(), { signal: stopped, preventCancel: true })).rejects.toThrow()
+        }
+        let reader = body.getReader()
+        if (scenario === "release" || scenario === "immediate reacquire") {
+          reader.releaseLock()
+          if (scenario === "release") await Promise.resolve()
+          reader = body.getReader()
+        }
+        if (scenario === "locked cancel") await expect(body.cancel()).rejects.toThrow()
+        if (scenario === "locked text") await expect(response.text()).rejects.toThrow()
+        if (scenario === "locked pipe") await expect(body.pipeTo(new WritableStream())).rejects.toThrow()
+        pending = reader.read()
+      }
+      await Promise.resolve()
+      expect(removed).not.toHaveBeenCalled()
+      const reason = new DOMException("caller stopped", "AbortError")
+      caller.abort(reason)
+      if (source.desiredSize !== null) {
+        source.enqueue(new Uint8Array([42]))
+        source.close()
+      }
+      await expect(pending).rejects.toBe(reason)
+    },
+  )
+
+  it.each(["close", "error", "reader cancel", "pipe", "pipe abort", "invalid json", "invalid MIME"])("detaches at real completion via %s", async scenario => {
+    const { response, body, source, removed } = await openBody()
+    if (scenario === "pipe") {
+      const done = body.pipeTo(new WritableStream())
+      source.close()
+      await done
+    } else if (scenario === "pipe abort") {
+      await expect(body.pipeTo(new WritableStream(), { signal: AbortSignal.abort() })).rejects.toThrow()
+    } else if (scenario === "invalid json" || scenario === "invalid MIME") {
+      const parsing = scenario === "invalid json" ? response.json() : response.formData()
+      source.close()
+      await expect(parsing).rejects.toThrow()
+      expect(response.bodyUsed).toBe(true)
+    } else {
+      const reader = body.getReader()
+      if (scenario === "reader cancel") await reader.cancel()
+      if (scenario === "close") source.close()
+      if (scenario === "error") source.error(new Error("connection dropped"))
+      if (scenario === "error") await expect(reader.closed).rejects.toThrow("connection dropped")
+      else await reader.closed
+    }
+    expect(removed).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps a live clone cancellable after the original branch is cancelled", async () => {
+    const { response, caller, removed } = await openBody()
+    const clone = response.clone()
+    const cancelled = response.body!.cancel()
+    const reading = clone.text()
+    await Promise.resolve()
+    expect(removed).not.toHaveBeenCalled()
+    caller.abort()
+    await expect(reading).rejects.toMatchObject({ name: "AbortError" })
+    await cancelled
+    expect(removed).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps native receiver checks, body state and independent consumption", async () => {
+    const { response, source, removed } = await openBody()
+    expect(response.bodyUsed).toBe(false)
+    expect(await response.text.call(new Response("other"))).toBe("other")
+    expect(removed).not.toHaveBeenCalled()
+    const reading = response.text()
+    expect(response.bodyUsed).toBe(true)
+    expect(() => response.clone()).toThrow()
+    source.enqueue(new TextEncoder().encode("original"))
+    source.close()
+    expect(await reading).toBe("original")
+    expect(removed).toHaveBeenCalledTimes(1)
+  })
+
+  it("tracks both replacement streams after cloning and detaches once", async () => {
+    const { response, source, removed } = await openBody()
+    const clone = response.clone()
+    const reader = response.body!.getReader()
+    const cancelled = clone.body!.cancel()
+    expect(removed).not.toHaveBeenCalled()
+    source.enqueue(new Uint8Array([42]))
+    source.close()
+    expect((await reader.read()).value).toEqual(new Uint8Array([42]))
+    await reader.closed
+    await cancelled
+    expect(removed).toHaveBeenCalledTimes(1)
+  })
 })

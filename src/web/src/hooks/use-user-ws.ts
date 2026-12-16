@@ -693,10 +693,10 @@ export function useUserWs(
       }
       const isCommunityBatch = isCommunityBrowserEventBatchCandidate(msg)
       if (isCommunityEventCandidate(msg) || isCommunityBatch) {
-        const byteCount = new TextEncoder().encode(e.data).byteLength
-        const maxBytes = isCommunityBatch
-          ? COMMUNITY_BROWSER_EVENT_BATCH_MAX_BYTES
-          : COMMUNITY_BROWSER_EVENT_MAX_BYTES
+        const maxBytes = isCommunityBatch ? COMMUNITY_BROWSER_EVENT_BATCH_MAX_BYTES : COMMUNITY_BROWSER_EVENT_MAX_BYTES
+        const byteCount = typeof e.data === "string" && e.data.length * 3 <= maxBytes
+          ? e.data.length
+          : new TextEncoder().encode(e.data).byteLength
         if (byteCount > maxBytes) {
           reportDroppedFrame("oversized", msg, byteCount)
           return

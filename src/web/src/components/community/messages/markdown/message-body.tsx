@@ -21,7 +21,7 @@ type MessageBodyProps = {
   perspective?: MessagePerspective
 }
 
-const PLAIN_TEXT_DISALLOWED = /[*_`~[\]<>\\|@$#/&:]|\r|\n\n|(?:^|\n)(?:[ \t]|[+\-=](?:\s|[+\-=]|$)|\d+[.)]\s)|\bwww\./i
+const PLAIN_TEXT_DISALLOWED = /[*_`~[\]<>\\|@$#/&]|\r|\n\n|(?:^|\n)(?:[ \t]|[+\-=](?:\s|[+\-=]|$)|\d+[.)]\s)|\bwww\.|(?:https?|mailto|tel|file|xmpp):/i
 const FULL_PLUGINS_REQUIRED = /\$\$|\\\(|\\\[|(?<![\\$])\$(?!\s)[^$\n]+?(?<!\s)\$|(?:`{3,}|~{3,})[ \t]*mermaid\b/i
 
 export function isPlainTextMessageBody(text: string): boolean {

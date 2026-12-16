@@ -59,10 +59,60 @@ function readRevisionMatches(captured: number | undefined, current: number, regi
   return captured === -1 && current === 0 && (registry?.collections.readStates.size ?? 0) === 0
 }
 
+type AccountAttentionQueryData = {
+  loaded: boolean
+  readRevision: number
+  todosTruncated?: boolean
+}
+
 export function accountAttentionMatchesReadState(registry: CommunityDbRegistry) {
-  const query = registry.queryClient.getQueryCache().find<{ loaded: boolean; readRevision: number; todosTruncated?: boolean }>({ queryKey: communityKeys.accountAttention(), exact: true })
+  const query = registry.queryClient.getQueryCache().find<AccountAttentionQueryData>({ queryKey: communityKeys.accountAttention(), exact: true })
   return query?.state.status === "success" && !query.state.isInvalidated && query.state.fetchStatus === "idle"
     && readRevisionMatches(query.state.data?.readRevision, currentReadRevision(registry), registry)
+}
+
+function hasPendingAccountAttentionReconcile(queryClient: QueryClient): boolean {
+  const state = attentionReconcileStates.get(queryClient)
+  return Boolean(state && (state.microtaskQueued || state.dirty || state.cooldownTimer !== null))
+}
+
+export function isAccountAttentionContiguousEligible(
+  queryClient: QueryClient,
+  expectedClock: number,
+): boolean {
+  if (hasPendingAccountAttentionReconcile(queryClient)) return false
+  const query = queryClient.getQueryCache().find<AccountAttentionQueryData>({
+    queryKey: communityKeys.accountAttention(),
+    exact: true,
+  })
+  return Boolean(
+    query
+    && query.state.status === "success"
+    && !query.state.isInvalidated
+    && query.state.fetchStatus === "idle"
+    && query.state.data?.loaded === true
+    && query.state.data.readRevision === expectedClock
+    && !query.meta?.attentionTruncated
+    && !query.state.data.todosTruncated,
+  )
+}
+
+export function advanceAccountAttentionReadRevisionIfContiguous(
+  queryClient: QueryClient,
+  expectedClock: number,
+  nextRevision: number,
+): boolean {
+  if (!isAccountAttentionContiguousEligible(queryClient, expectedClock)) return false
+  const query = queryClient.getQueryCache().find<AccountAttentionQueryData>({
+    queryKey: communityKeys.accountAttention(),
+    exact: true,
+  })
+  if (!query?.state.data) return false
+  queryClient.setQueryData<AccountAttentionQueryData>(communityKeys.accountAttention(), {
+    ...query.state.data,
+    readRevision: nextRevision,
+  })
+  return true
 }
 
 const accountAttentionQueryFn = (queryClient: QueryClient) => {
@@ -78,8 +128,13 @@ const accountAttentionQueryFn = (queryClient: QueryClient) => {
     assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
     if (!query || queryClient.getQueryCache().get(query.queryHash) !== query) throw new DOMException("Attention query retired", "AbortError")
     if (!readRevisionMatches(readRevision, currentReadRevision(token.registry), token.registry)) throw new StaleAttentionReadError()
-    await publishAccountAttentionSnapshot(queryClient, { snapshot, proof: { token: requestToken, signal } })
-    return { loaded: true, readRevision, todosTruncated: Boolean(snapshot.todosTruncated) }
+    if (meta) meta.attentionTruncated = Boolean(snapshot.truncated)
+    await publishAccountAttentionSnapshot(queryClient, { snapshot, proof: { token: requestToken, signal }, alreadyValidated: true })
+    return {
+      loaded: true,
+      readRevision,
+      todosTruncated: Boolean(snapshot.todosTruncated),
+    }
   }
 }
 
