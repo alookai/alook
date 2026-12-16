@@ -1,8 +1,8 @@
 "use client"
 
-import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, isTauri, type CommunityFunnelAnalyticsEvent } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, type CommunityFunnelAnalyticsEvent } from "@alook/shared"
 import { readAnalyticsConsent } from "@/lib/analytics-consent"
-import { captureProductAnalytics } from "@/lib/product-analytics"
+import { allowsProductAnalyticsPlatform, captureProductAnalytics } from "@/lib/product-analytics"
 import type { CommunityRuntime } from "@/stores/community/runtime"
 import {
   trackCommunityRuntimeConnected,
@@ -97,7 +97,7 @@ function drainFunnelEvents(
   options?: FunnelDrainOptions,
 ): Promise<void> {
   const generation = lifecycle.get().generation
-  const eligible = () => typeof window !== "undefined" && window.location.origin === "https://alook.ai" && !isTauri()
+  const eligible = () => typeof window !== "undefined" && window.location.origin === "https://alook.ai" && allowsProductAnalyticsPlatform()
     && readAnalyticsConsent() !== "denied"
     && lifecycle.get().active && lifecycle.get().generation === generation
   if (!eligible()) {
