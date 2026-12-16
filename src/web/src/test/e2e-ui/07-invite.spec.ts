@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test"
 import { test, expect } from "./_fixtures/case-fixture"
 import { gotoAfterUserWsAuth } from "./_fixtures/actions"
 import {
@@ -10,8 +11,28 @@ import {
 } from "../../lib/analytics-consent"
 import { WEB_URL } from "./_setup/paths"
 
+import { communityFixtureFetch } from "./_fixtures/business-contract"
+import { retrySeedRequest } from "./_fixtures/seed-retry"
 import { tid } from "./_fixtures/testids"
 import type { CaseActors } from "./_fixtures/case-fixture"
+
+const PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+)
+
+async function uploadPng(cookie: string, path: string, filename: string) {
+  const res = await retrySeedRequest(() => {
+    const form = new FormData()
+    form.append("file", new Blob([new Uint8Array(PNG_1X1)], { type: "image/png" }), filename)
+    return communityFixtureFetch(`${WEB_URL}${path}`, {
+      method: "POST",
+      headers: { Cookie: cookie, Origin: WEB_URL },
+      body: form,
+    })
+  })
+  expect(res.status, `POST ${path} failed`).toBe(200)
+}
 
 test("an offline friend comes online through reconnect and receives the invite DM", async ({ caseActors }) => {
   test.setTimeout(120_000)
@@ -313,5 +334,87 @@ test.describe("invite accept", () => {
     await bob.page.getByRole("button", { name: /join server/i }).first().click()
     await bob.page.waitForURL(new RegExp(`/c/channels/${serverId}`), { timeout: 20_000, waitUntil: "commit" })
     await expect(bob.page).toHaveURL(new RegExp(`/c/channels/${serverId}`))
+  })
+
+  test("unauthenticated visitor loads server icon and inviter/member avatars on /c/invite/:token", async ({ caseActors, caseResources }) => {
+    const actors = await caseActors(["alice", "bob"])
+    const { sessionCookie, userId } = actors
+    const { seedServer, seedJoinServer, createInvite } = actors.seed
+
+    const serverId = await seedServer("alice", `Public Media ${Date.now()}`)
+    await seedJoinServer("alice", "bob", serverId)
+    await Promise.all([
+      uploadPng(sessionCookie("alice"), `/api/community/servers/${serverId}/icon`, "server-icon.png"),
+      uploadPng(sessionCookie("alice"), "/api/community/users/me/avatar", "alice-avatar.png"),
+      uploadPng(sessionCookie("bob"), "/api/community/users/me/avatar", "bob-avatar.png"),
+    ])
+    const inviteToken = await createInvite("alice", serverId)
+    const encodedToken = encodeURIComponent(inviteToken)
+    const iconPath = `/api/community/invites/${encodedToken}/icon`
+    const avatarPathPrefix = `/api/community/invites/${encodedToken}/avatars/`
+    const avatarPaths = [userId("alice"), userId("bob")].map((uid) => `${avatarPathPrefix}${encodeURIComponent(uid)}`)
+
+    const expectReadyImages = async (locator: Locator, expectedCount: number, expectedPrefix: string) => {
+      await expect(locator).toHaveCount(expectedCount, { timeout: 20_000 })
+      for (let i = 0; i < expectedCount; i += 1) {
+        await expect(locator.nth(i)).toHaveAttribute("data-remote-image-state", "ready", { timeout: 20_000 })
+      }
+      const imgs = await locator.evaluateAll((els) =>
+        els.map((el) => {
+          const img = el as HTMLImageElement
+          return { src: img.getAttribute("src") ?? "", complete: img.complete, naturalWidth: img.naturalWidth }
+        }),
+      )
+      for (const img of imgs) {
+        expect(img.src).toContain(expectedPrefix)
+        expect(img.complete).toBe(true)
+        expect(img.naturalWidth).toBeGreaterThan(0)
+      }
+      return imgs.map((img) => img.src)
+    }
+
+    const context = await caseResources.newContext()
+    try {
+      expect((await context.cookies(WEB_URL)).filter((c) => c.name.startsWith("better-auth"))).toEqual([])
+      const page = await context.newPage()
+      const mediaResponses: Array<{ pathname: string; status: number; nosniff: string | undefined }> = []
+      const failedMediaResponses: Array<{ pathname: string; status: number }> = []
+      page.on("response", (response) => {
+        const { pathname } = new URL(response.url())
+        if (!pathname.startsWith("/api/community/") || !/(?:\/icon|\/avatars?(?:\/|$)|\/attachments\/)/.test(pathname)) return
+        const status = response.status()
+        if (status >= 400) failedMediaResponses.push({ pathname, status })
+        if (pathname === iconPath || pathname.startsWith(avatarPathPrefix)) {
+          mediaResponses.push({ pathname, status, nosniff: response.headers()["x-content-type-options"] })
+        }
+      })
+
+      await page.goto(`/c/invite/${inviteToken}`)
+
+      await expectReadyImages(
+        page.locator('[data-alook="invite-landing-icon"] img[data-remote-image-kind="identity"]'),
+        1,
+        iconPath,
+      )
+      const avatarSrcs = await expectReadyImages(
+        page.locator('[data-alook="invite-landing-card"] img[data-slot="avatar-image"][data-remote-image-kind="identity"]'),
+        3,
+        avatarPathPrefix,
+      )
+      for (const avatarPath of avatarPaths) {
+        expect(avatarSrcs.some((src) => src.includes(avatarPath))).toBe(true)
+      }
+
+      expect(failedMediaResponses).toEqual([])
+      for (const pathname of [iconPath, ...avatarPaths]) {
+        expect(mediaResponses.find((r) => r.pathname === pathname)).toEqual({
+          pathname,
+          status: 200,
+          nosniff: "nosniff",
+        })
+      }
+    } finally {
+      await caseResources.closeContext(context)
+    }
   })
 })
