@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 46 published slugs exactly once", () => {
+  it("covers all 47 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(46);
-    expect(new Set(slugs).size).toBe(46);
+    expect(slugs).toHaveLength(47);
+    expect(new Set(slugs).size).toBe(47);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -82,6 +82,7 @@ describe("blogTopics", () => {
         "cursor-vs-claude-code",
         "claude-cowork-vs-claude-code",
         "claude-code-vs-codex",
+        "claude-code-vs-github-copilot",
         "claude-code-codex-cursor-grok-which-to-choose",
         "claude-code-subagents-vs-independent-agents",
         "claude-code-and-codex-same-team",
@@ -138,6 +139,7 @@ describe("blogTopics", () => {
       "cursor-agent-teams": "Choose Cursor subagents, independent agents, or Projects for a task",
       "claude-cowork-vs-claude-code": "Choose Claude Cowork or Claude Code for a report, maintained script, or cross-tool handoff",
       "claude-code-vs-codex": "Choose Claude Code or Codex by patch review, permissions, runtime and plan usage",
+      "claude-code-vs-github-copilot": "Choose Claude Code or GitHub Copilot by task, pricing limits, CLI workflow, and using both together",
       "opencode-vs-claude-code": "Choose OpenCode or Claude Code by model choice, cost, memory and migration needs",
       "codex-vs-cursor": "Choose Codex or Cursor by workflow, pricing, and how they work together",
       "cursor-vs-claude-code": "Choose Cursor or Claude Code by editing workflow, models, pricing and first-project needs",

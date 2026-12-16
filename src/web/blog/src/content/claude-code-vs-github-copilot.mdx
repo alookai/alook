@@ -1,0 +1,223 @@
+export const metadata = {
+  "slug": "claude-code-vs-github-copilot",
+  "title": "Claude Code vs GitHub Copilot: Which One Fits the Task?",
+  "seoTitle": "Claude Code vs GitHub Copilot: Which Should You Use?",
+  "date": "2026-12-16",
+  "author": "Alook Team",
+  "excerpt": "Compare Claude Code and GitHub Copilot by task, from inline edits and CLI agents to pull request reviews, pricing limits, and using both together.",
+  "readingTime": "12 min read",
+  "image": "/blog/claude-code-vs-github-copilot/hero.png"
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Is Claude Code better than GitHub Copilot?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Neither wins across the board. Pick Claude Code when you want a dedicated agent session for multi-file changes and command-line edit-test loops. Pick GitHub Copilot when you want inline autocomplete while typing and native GitHub issue or pull request workflows."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can Claude Code replace GitHub Copilot for inline autocomplete?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Across its CLI, desktop app, and IDE extensions, Claude Code handles prompted tasks and diff reviews instead of ghost-text suggestions as you type. If you move agent work to Claude Code and only want light inline completions, Copilot Free covers up to 2,000 completions a month at $0."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is Claude Code included in a GitHub Copilot subscription?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. A Copilot plan gives you Claude models inside Copilot's own interface, plus GitHub's public-preview third-party Claude coding agent on eligible plans and org settings. Native Claude Code requires a paid Claude plan, an Anthropic API key, or a supported cloud provider like Amazon Bedrock, Google Cloud, or Microsoft Foundry."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is it worth paying for both Claude Code and GitHub Copilot?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Only when one tool leaves a recurring gap you hit every week, or when splitting workloads keeps you under a single plan's cap. Heavy agent sessions can drain Copilot Pro's 1,500 credits or Claude Pro's five-hour window quickly, so check whether upgrading one subscription beats paying for two overlapping ones."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do Copilot CLI and Claude Code CLI compare in the terminal?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Both offer interactive terminal sessions, scripted -p runs, Shift+Tab mode switching, and --cloud delegation, and Copilot CLI comes with every Copilot plan. They differ in controls and recovery. Copilot CLI uses explicit flags like --allow-tool, local /sandbox enable, and default/plan/Autopilot cycling. Claude Code cycles through default, acceptEdits, plan, and auto permission modes and pulls cloud sessions back locally with --teleport."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What is GitHub Copilot Fusion, and how does it compare to Claude Code?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "GitHub Copilot Fusion is Copilot's runtime model router and orchestrator. Fusion Standard is included across all Copilot plans, and Fusion High and Max require Pro+, Max, Business, or Enterprise. Instead of picking one fixed model, you choose an effort tier and Fusion routes steps across models automatically. Claude Code always runs Anthropic's Claude models inside Anthropic's own agent harness, prioritizing consistent single-provider behavior over cross-provider routing."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Which fits enterprise compliance and team billing better?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Teams standardized on GitHub Enterprise usually find Copilot Business ($19/seat/month) or Copilot Enterprise ($39/seat/month) simpler to roll out because policies, seat controls, and pooled AI credits live inside GitHub. Teams needing SCIM, audit logs, and compliance APIs on Anthropic's side adopt Claude Enterprise ($20/seat/month annual base plus API-rate usage, 20-seat minimum), or route Claude Code through existing cloud contracts on Amazon Bedrock, Google Cloud, or Microsoft Foundry."
+        }
+      }
+    ]
+  }
+];
+
+![Claude Code and GitHub Copilot comparison](/blog/claude-code-vs-github-copilot/hero.png)
+
+Start with GitHub Copilot when you're spending most of your day inside an editor or in GitHub issues and pull requests. Suggestions appear as you type. Reviews and cloud tasks stay tied to your repo. Start with Claude Code when you want to hand off a full change, let an agent edit files and run tests across the codebase, and track progress from your terminal or IDE.
+
+A year ago, this sounded like autocomplete versus an agent. That split's gone. Copilot now ships a terminal CLI, an IDE agent mode, and cloud agents. Claude Code runs across your terminal, desktop app, web, and supported IDEs. With that overlap, match the tool to your week before paying for a second subscription. Weighing OpenAI's CLI too? See [Claude Code vs Codex](/blog/claude-code-vs-codex).
+
+## Claude Code vs GitHub Copilot: What Is the Real Difference?
+
+Claude Code is Anthropic's coding agent. Give it a goal, and it reads your project, edits files, runs shell commands, and loops on test output inside one harness. GitHub Copilot started as inline editor help and grew into a multi-surface suite covering IDE autocomplete, chat, agent mode, a terminal CLI, and native GitHub workflows.
+
+| Dimension | Claude Code | GitHub Copilot |
+| --- | --- | --- |
+| Best starting point | Handing off a multi-file change in a dedicated agent session | Inline editor suggestions and GitHub issue or PR workflows |
+| Where you work | Terminal CLI, VS Code, JetBrains, desktop app, and web | Supported IDEs, Copilot CLI, GitHub.com, mobile, and cloud |
+| Models | Claude models (direct or via AWS, Google Cloud, Foundry) | Multi-provider models plus Copilot Fusion routing |
+| While you type | Prompted edits and diff review (no ghost-text autocomplete) | Inline code completions and next edit suggestions |
+| GitHub work | `@claude` via GitHub Action, org Code Review, local `/code-review` | Native issue assignment, cloud PRs, and inline PR reviews |
+
+One mix-up is worth clearing up first: using a Claude model inside GitHub isn't the same as running Claude Code. Three setups exist, and they aren't interchangeable:
+
+1. **A Claude model inside Copilot**: You stay in Copilot's editor, CLI, or cloud harness and pick a Claude model. Copilot's tools, diff UI, and AI credit meter govern the run.
+2. **GitHub's third-party Claude coding agent**: In public preview on GitHub, this runs Anthropic's Claude Agent SDK on GitHub infrastructure through your Copilot subscription, subject to plan and org policies.
+3. **Native Claude Code**: You run Anthropic's agent directly on a Claude plan, API key, or enterprise cloud provider, with Anthropic's permission modes, context handling, and usage windows.
+
+The same model won't behave the same way under a different harness. Speed, diff review, and quota burn shift with the client.
+
+## Claude Code vs GitHub Copilot by Task: Where to Start
+
+![Task choices for coding assistance: inline suggestions, multi-file changes, and GitHub issues or pull requests](/blog/claude-code-vs-github-copilot/task-choice.png)
+
+### Inline Suggestions and Small Edits: Start With Copilot
+
+Spending most of your day typing in VS Code or JetBrains makes GitHub Copilot the easy baseline. Ghost-text completions and next edit suggestions appear on the line you're changing, so you accept or skip them without leaving your editor flow. For a quick fix in a file that's already open, spinning up an agent just adds steps.
+
+Claude Code doesn't offer inline autocomplete. Across its terminal CLI, desktop app, and IDE extensions, it handles prompted changes and reviewable diffs instead of ghost-text suggestions as you type. Copilot stays worth keeping if you still write code by hand, even after handing bigger builds to an agent. At $10 a month, Pro pays off when you're still typing half the day.
+
+Small edits grow fast, though. Once a quick tweak turns into "what else breaks if I change this signature?", hand it to an agent. If you're also comparing AI-first editors before picking an extension, read [Cursor vs Claude Code](/blog/cursor-vs-claude-code) (now Grok Build).
+
+### Multi-File Changes and CLI Agents: Start With Claude Code
+
+When a task spans several modules, migrations, and tests, we start with Claude Code. One agent inspects the repo, plans the work, applies coordinated edits, and loops on your test suite until checks pass. You dial autonomy up or down with `Shift+Tab` in the CLI or the mode switcher in your editor, cycling through `default`, `acceptEdits`, `plan`, and `auto` where available. Current Claude models also support up to a 1M-token context window for large repositories.
+
+Copilot handles multi-file changes now too. Its IDE agent mode edits across supported IDEs, and **GitHub Copilot CLI** ships with every Copilot plan, subject to org policy on work accounts. Like Claude Code, Copilot CLI supports interactive sessions, scripted `-p` runs, `Shift+Tab` cycling across default, plan, and Autopilot modes, local `/sandbox enable`, and cloud runs. Controls and metering set them apart. Copilot CLI uses explicit flags like `--allow-tool` and spends AI credits based on the model and tokens used. Claude Code pairs permission modes with five-hour and weekly usage windows.
+
+### Same Model, Different Tool: A Dapr Workflow Test
+
+For a concrete multi-file job, look at [Milan Jovanović's June 2026 comparison](https://www.youtube.com/watch?v=VBmhUmDVMuk) on a Dapr order workflow. Both tools had to add a payment-refund compensation step on inventory failure and write tests for it, touching workflow code, activity wiring, and test files. He gave both the same prompt and model, Claude Fable 5 at max effort, noting max effort was heavier than the task needed. Copilot ran in agent mode with autopilot. Claude Code ran in VS Code in auto mode.
+
+Both tools wrote nearly identical code and wired up the same refund activity. Claude Code finished faster, registered the activity in `Program.cs`, wrote a compensation test, and added an Aspire dashboard command to trigger a refund. Milan preferred Copilot's diff view for checking edits. Yet that one Copilot prompt burned roughly 600 credits, about 9% of his Pro+ monthly allowance at the time. Before that test, he'd already gone through 7,000 Copilot credits in a single afternoon. With matching code from the same model, speed and credit burn outweighed the better diff view, and he switched.
+
+### GitHub Issues and Pull Request Review: Start With Copilot
+
+When a task already lives in a GitHub issue, assign it to Copilot's cloud agent. It works in the background and opens a linked pull request in your review queue. It's just as low-friction for PR review. Copilot's comments land on the diff lines your team's discussing, keeping feedback next to the code.
+
+Claude Code works on GitHub too, once a repo admin installs the Claude Code GitHub Action. After that, teammates tag `@claude` in an issue or PR comment for analysis, fixes, or workflow commits. For automated PR reviews, Anthropic offers a separate Code Review product for Team and Enterprise orgs. On any plan, you've also got `/code-review` inside a local Claude Code session before opening a PR. Automated comments from either tool flag spots to inspect, though they don't replace a teammate's sign-off on the merge.
+
+### Long-Running Cloud Tasks: Pick Your Starting Surface
+
+Both tools run background jobs in the cloud now, so your starting surface usually makes the call. Start a remote job with `claude --cloud` from your terminal, or open a cloud session in the browser or Claude app. When you're ready to tweak the branch locally, `--teleport` pulls it back into your terminal.
+
+Assigning a GitHub issue or running `copilot --cloud` from Copilot CLI launches the job in a GitHub-hosted cloud sandbox. You'll pick up that session or its draft PR across VS Code, the CLI, or GitHub Mobile without losing context. Whichever cloud agent you use, don't trust a green summary blindly when you're back. Read the diff against your original spec first. Then check which tests failed, got skipped, or were changed to pass.
+
+## Should You Pay for Both Claude Code and GitHub Copilot?
+
+Only pay for both when the second tool plugs a gap you hit every week. Say you're relying on Claude Code for multi-file builds and debugging, yet you still spend hours typing in an editor and miss tab completions. Copilot covers that cheaply. Paid individual and organization Copilot plans include unlimited inline completions and next edit suggestions without spending AI credits. Even better, **Copilot Free** gives you 2,000 completions a month at $0. Test Free first before paying $10 a month for Pro.
+
+The reverse test is just as quick. When you're on Copilot and delegating multi-file work every week, run one real branch through Claude Code and compare pacing, diff flow, and quota burn. If one plan already covers nearly everything you do each week, cancel the second.
+
+Sticker price rarely settles the bill. Rate limits do. In Milan's multi-file run above, one max-effort prompt used roughly 600 credits, about 9% of Pro+'s 7,000-credit monthly pool in the table below. On Claude Code, five-hour and weekly usage windows stall a heavy sprint mid-afternoon instead. Pick whichever quota you're comfortable planning a week around.
+
+Model choice is another reason to keep Copilot. Claude Code stays on Anthropic's models. Inside Copilot, you switch between Anthropic, OpenAI, Google, and other providers from the same editor or CLI. You've also got **GitHub Copilot Fusion**, Copilot's runtime model router and orchestrator. Instead of picking one fixed model, you choose an effort level and Copilot routes steps across models at runtime. Fusion Standard comes with all Copilot plans. Fusion High and Max require Pro+, Max, Business, or Enterprise. That's why one benchmark screenshot for "Copilot" won't match what you'll see on your codebase. Model and effort choices matter as much as the product name.
+
+### Claude Code vs GitHub Copilot Pricing, Credit Limits, and Governance
+
+Individual plan pricing as of December 2026:
+
+| Individual plan | Monthly price | Allowance and highlights |
+| --- | --- | --- |
+| GitHub Copilot Free | $0 | 2,000 inline completions/month, auto model selection, limited AI credits |
+| GitHub Copilot Pro | $10 | 1,500 AI credits/month (1,000 base + 500 flex), unlimited completions |
+| GitHub Copilot Pro+ | $39 | 7,000 AI credits/month (3,900 base + 3,100 flex), premium models |
+| GitHub Copilot Max | $100 | 20,000 AI credits/month (10,000 base + 10,000 flex), priority premium models |
+| Claude Pro | $20 ($17 billed annually) | 5-hour and weekly usage windows, includes Claude Code |
+| Claude Max | $100 | 5x Pro usage every 5 hours and every week |
+| Claude Ultra | $200 | 10x Pro weekly usage, no 5-hour limit for verified accounts |
+
+Those two meters aren't apples to apples. Copilot converts token usage into AI credits based on the model and tokens consumed, with 1 credit equal to $0.01. Claude tracks total usage across rolling five-hour and weekly windows. Heavy multi-file agent runs burn through either allowance far faster than chat questions.
+
+For companies, governance and billing often decide faster than features do. **Copilot Business** is $19 per seat/month with 1,900 pooled credits per user, and **Copilot Enterprise** is $39 per seat/month with 3,900 pooled credits per user. Both bill overage beyond the shared pool at $0.01 per credit and fit inside GitHub's existing org policies, seat controls, and repo permissions. On Anthropic's side, **Claude Team** starts at $20 per seat/month billed annually, or $25 monthly, for Standard seats, and $100 per seat/month annually, or $125 monthly, for Premium seats. **Claude Enterprise** starts at $20 per seat/month billed annually with a 20-seat minimum, plus usage at API rates. Teams routing AI spend through cloud contracts run Claude Code's CLI and IDE extensions on Amazon Bedrock, Google Cloud, or Microsoft Foundry.
+
+## How to Use Claude Code and GitHub Copilot Together
+
+![Example workflow: Claude Code edit, GitHub pull request, Copilot review suggestions, human review](/blog/claude-code-vs-github-copilot/workflow.png)
+
+### Split Building and Reviewing Across Both Tools
+
+One practical split gives each tool the step where it helps most. Let Claude Code build the multi-file change on a local branch and run your test suite. Once checks pass, push and open a PR, then let Copilot run the first review pass beside your teammates' inline comments. You'll keep Claude's full session history locally and Copilot's line-level feedback on the PR, while a human reviews the final diff before merge.
+
+The split works in reverse, too. Copilot drafts a PR from an issue, and Claude Code pulls the branch down to refactor edge cases or run `/code-review`. Whichever agent goes first, make sure only one owns the branch right now, and pass a short handoff note listing what changed, which checks ran, and what's still open. Our guide to Claude Code and Codex on the same team shows [a handoff note both agents can use](/blog/claude-code-and-codex-same-team).
+
+### Share Project Rules With AGENTS.md and CLAUDE.md
+
+Running two agents on one repo gets messy fast if they follow conflicting standards. You don't need two separate rulebooks.
+
+GitHub Copilot's repository instructions read the nearest `AGENTS.md` in your directory tree, or a single root `CLAUDE.md`. On Claude Code 2.1.277 or newer with its built-in plugin enabled, Claude Code reads `AGENTS.md` automatically whenever there's no `CLAUDE.md` or `CLAUDE.local.md` in the working directory or its parent folders. When a repo keeps both files, add one import line to `CLAUDE.md` so Claude loads the shared rules too:
+
+```text
+@AGENTS.md
+```
+
+There's also a project-instructions setting in Claude Code to load both file types directly, and `@AGENTS.md` stays reliable on older versions. Run `/context all` in your next Claude Code session to confirm which files loaded.
+
+When both agents edit the same repo at once, put them in separate worktrees to [keep parallel edits apart](/blog/multiple-ai-agents-edit-same-repository) so their diffs don't collide.
+
+### Keep Both Local Agents in One Alook Channel
+
+Even with shared rules, splitting work across Claude Code in your terminal and Copilot on GitHub or a teammate's machine scatters context across terminal scrollback, PR threads, and chat messages. Alook, an open-source workspace for teams and local agents, [connects GitHub Copilot](/agents/copilot) on your machine into a shared channel alongside Claude Code, using the subscriptions your team already pays for. Teammates bring their local agents into one room, keep requests and review follow-ups in the same thread, and inspect results together with each agent running locally on its owner's machine. Our breakdown of [multi agent collaboration workflows](/blog/multi-agent-workflow-patterns) walks through other ways teams coordinate those handoffs.
+
+## Claude Code vs GitHub Copilot FAQ
+
+### Is Claude Code better than GitHub Copilot?
+
+Neither wins across the board. Pick Claude Code when you want a dedicated agent session for multi-file changes and command-line edit-test loops. Pick GitHub Copilot when you want inline autocomplete while typing and native GitHub issue or pull request workflows.
+
+### Can Claude Code replace GitHub Copilot for inline autocomplete?
+
+No. Across its CLI, desktop app, and IDE extensions, Claude Code handles prompted tasks and diff reviews instead of ghost-text suggestions as you type. If you move agent work to Claude Code and only want light inline completions, Copilot Free covers up to 2,000 completions a month at $0.
+
+### Is Claude Code included in a GitHub Copilot subscription?
+
+No. A Copilot plan gives you Claude models inside Copilot's own interface, plus GitHub's public-preview third-party Claude coding agent on eligible plans and org settings. Native Claude Code requires a paid Claude plan, an Anthropic API key, or a supported cloud provider like Amazon Bedrock, Google Cloud, or Microsoft Foundry.
+
+### Is it worth paying for both Claude Code and GitHub Copilot?
+
+Only when one tool leaves a recurring gap you hit every week, or when splitting workloads keeps you under a single plan's cap. Heavy agent sessions can drain Copilot Pro's 1,500 credits or Claude Pro's five-hour window quickly, so check whether upgrading one subscription beats paying for two overlapping ones.
+
+### How do Copilot CLI and Claude Code CLI compare in the terminal?
+
+Both offer interactive terminal sessions, scripted `-p` runs, `Shift+Tab` mode switching, and `--cloud` delegation, and Copilot CLI comes with every Copilot plan. They differ in controls and recovery. Copilot CLI uses explicit flags like `--allow-tool`, local `/sandbox enable`, and default/plan/Autopilot cycling. Claude Code cycles through `default`, `acceptEdits`, `plan`, and `auto` permission modes and pulls cloud sessions back locally with `--teleport`.
+
+### What is GitHub Copilot Fusion, and how does it compare to Claude Code?
+
+GitHub Copilot Fusion is Copilot's runtime model router and orchestrator. Fusion Standard is included across all Copilot plans, and Fusion High and Max require Pro+, Max, Business, or Enterprise. Instead of picking one fixed model, you choose an effort tier and Fusion routes steps across models automatically. Claude Code always runs Anthropic's Claude models inside Anthropic's own agent harness, prioritizing consistent single-provider behavior over cross-provider routing.
+
+### Which fits enterprise compliance and team billing better?
+
+Teams standardized on GitHub Enterprise usually find Copilot Business ($19/seat/month) or Copilot Enterprise ($39/seat/month) simpler to roll out because policies, seat controls, and pooled AI credits live inside GitHub. Teams needing SCIM, audit logs, and compliance APIs on Anthropic's side adopt Claude Enterprise ($20/seat/month annual base plus API-rate usage, 20-seat minimum), or route Claude Code through existing cloud contracts on Amazon Bedrock, Google Cloud, or Microsoft Foundry.
