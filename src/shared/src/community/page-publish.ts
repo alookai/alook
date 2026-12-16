@@ -100,6 +100,107 @@ async function handleEntitlementLimitRace(
   return pageLimitFailure(latest)
 }
 
+const STATIC_PAGE_ZIP_MAX_BYTES = 16 * 1024 * 1024
+
+function resolveStaticPageHostConfig(env: PagePublishEnv) {
+  const origin = pageHostOrigin(env.ALOOK_PAGE_ORIGIN)
+  if (
+    !origin
+    || !env.ALOOK_PAGE_HOST
+    || !env.COMMUNITY_MEDIA
+    || !env.ALOOK_PAGE_SERVICE_KEY
+    || Buffer.byteLength(env.ALOOK_PAGE_SERVICE_KEY) < 32
+  ) {
+    return null
+  }
+  return {
+    origin,
+    host: env.ALOOK_PAGE_HOST,
+    media: env.COMMUNITY_MEDIA,
+    serviceKey: env.ALOOK_PAGE_SERVICE_KEY,
+  }
+}
+
+async function readStaticPageArchive(
+  db: Database,
+  media: PagePublishMediaBucket,
+  botId: string,
+  attachmentId: string,
+) {
+  const attachment = await queries.communityAttachment.getOwnedAttachmentById(db, attachmentId, botId)
+  if (!attachment || attachment.contentType !== "application/zip" || !attachment.size || attachment.size > STATIC_PAGE_ZIP_MAX_BYTES) {
+    return { ok: false as const, failure: fail(400, "A Page archive uploaded by this bot is required") }
+  }
+  const object = await media.get(attachment.r2Key)
+  if (!object) return { ok: false as const, failure: fail(400, "Page archive unavailable") }
+  if (object.size > STATIC_PAGE_ZIP_MAX_BYTES) {
+    await object.body?.cancel().catch(() => undefined)
+    return { ok: false as const, failure: fail(400, "Page archive unavailable") }
+  }
+  return { ok: true as const, object }
+}
+
+async function postStaticPageImport(
+  env: PagePublishEnv,
+  config: NonNullable<ReturnType<typeof resolveStaticPageHostConfig>>,
+  input: {
+    artifactId: string
+    ownerUserId: string
+    object: NonNullable<Awaited<ReturnType<PagePublishMediaBucket["get"]>>>
+    title?: string
+    stage?: boolean
+  },
+) {
+  const isDev = (env.NODE_ENV ?? process.env.NODE_ENV) === "development"
+  let response: Response
+  try {
+    const body = isDev ? await input.object.arrayBuffer() : input.object.body
+    const init: RequestInit & { duplex?: "half" } = {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${config.serviceKey}`,
+        "x-alook-subject": input.ownerUserId,
+        "content-type": "application/zip",
+        ...(input.title ? { "x-alook-title": encodeURIComponent(input.title) } : {}),
+        ...(input.stage ? { "x-alook-stage": "1" } : {}),
+      },
+      body,
+      ...(isDev ? {} : { duplex: "half" }),
+      signal: AbortSignal.timeout(30_000),
+    }
+    response = await fetchPageHost(config.host, config.origin, `/alook/import/${input.artifactId}`, init, env.NODE_ENV)
+  } catch {
+    return { ok: false as const, failure: fail(503, "Page host unavailable; retry this publication") }
+  }
+  if (!response.ok) {
+    await response.body?.cancel()
+    return {
+      ok: false as const,
+      failure: fail(response.status === 400 || response.status === 413 ? 400 : 503, "Page archive could not be published"),
+    }
+  }
+  let raw: unknown
+  try {
+    raw = await response.json()
+  } catch {
+    return { ok: false as const, failure: fail(503, "Invalid Page host response") }
+  }
+  if (!raw || typeof raw !== "object" || !("artifactId" in raw) || raw.artifactId !== input.artifactId) {
+    return { ok: false as const, failure: fail(503, "Invalid Page host response") }
+  }
+  return {
+    ok: true as const,
+    metadata: raw as { type?: unknown; title?: unknown; ver?: unknown; fileCount?: unknown; previousVer?: unknown },
+  }
+}
+
+function isArchiveUniqueConstraintError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  return error.message.includes("uq_community_page_archive")
+    || error.message.includes("community_page.archive_attachment_id")
+    || (error.cause !== error && isArchiveUniqueConstraintError(error.cause))
+}
+
 export async function registerPageArchive(
   db: Database,
   env: PagePublishEnv,
@@ -116,68 +217,28 @@ export async function registerPageArchive(
       page: { kind: "alook_page" as const, id: existing.id, type: existing.type, title: existing.title },
     }
   }
-  const origin = pageHostOrigin(env.ALOOK_PAGE_ORIGIN)
-  if (
-    !origin
-    || !env.ALOOK_PAGE_HOST
-    || !env.COMMUNITY_MEDIA
-    || !env.ALOOK_PAGE_SERVICE_KEY
-    || Buffer.byteLength(env.ALOOK_PAGE_SERVICE_KEY) < 32
-  ) {
-    return fail(503, "Page host unavailable")
-  }
-  const attachment = await queries.communityAttachment.getOwnedAttachmentById(db, attachmentId, botId)
-  if (!attachment || attachment.contentType !== "application/zip" || !attachment.size || attachment.size > 16 * 1024 * 1024) {
-    return fail(400, "A Page archive uploaded by this bot is required")
-  }
+  const hostConfig = resolveStaticPageHostConfig(env)
+  if (!hostConfig) return fail(503, "Page host unavailable")
+  const archive = await readStaticPageArchive(db, hostConfig.media, botId, attachmentId)
+  if (!archive.ok) return archive.failure
   const cap = await checkPageCapacity(db, ownerUserId)
-  if (!cap.ok) return cap.failure
-  const object = await env.COMMUNITY_MEDIA.get(attachment.r2Key)
-  if (!object) return fail(400, "Page archive unavailable")
-  if (object.size > 16 * 1024 * 1024) {
-    await object.body?.cancel().catch(() => undefined)
-    return fail(400, "Page archive unavailable")
+  if (!cap.ok) {
+    await archive.object.body?.cancel().catch(() => undefined)
+    return cap.failure
   }
   const artifactId = `art_${identity}`
-  const isDev = (env.NODE_ENV ?? process.env.NODE_ENV) === "development"
-  let response: Response
-  try {
-    const body = isDev ? await object.arrayBuffer() : object.body
-    const init: RequestInit & { duplex?: "half" } = {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}`,
-        "x-alook-subject": ownerUserId,
-        "content-type": "application/zip",
-        ...(title ? { "x-alook-title": encodeURIComponent(title) } : {}),
-      },
-      body,
-      ...(isDev ? {} : { duplex: "half" }),
-      signal: AbortSignal.timeout(30_000),
-    }
-    response = await fetchPageHost(env.ALOOK_PAGE_HOST, origin, `/alook/import/${artifactId}`, init, env.NODE_ENV)
-  } catch {
-    return fail(503, "Page host unavailable; retry this publication")
-  }
-  if (!response.ok) {
-    await response.body?.cancel()
-    return fail(response.status === 400 || response.status === 413 ? 400 : 503, "Page archive could not be published")
-  }
-  let raw: unknown
-  try {
-    raw = await response.json()
-  } catch {
-    return fail(503, "Invalid Page host response")
-  }
-  if (!raw || typeof raw !== "object" || !("artifactId" in raw) || raw.artifactId !== artifactId) {
-    return fail(503, "Invalid Page host response")
-  }
-  const metadata = raw as { type?: unknown; title?: unknown }
+  const imported = await postStaticPageImport(env, hostConfig, {
+    artifactId,
+    ownerUserId,
+    object: archive.object,
+    title,
+  })
+  if (!imported.ok) return imported.failure
   const embed = AlookPageEmbedSchema.safeParse({
     kind: "alook_page",
     id,
-    type: metadata.type,
-    title: metadata.title,
+    type: imported.metadata.type,
+    title: imported.metadata.title,
   })
   if (!embed.success || embed.data.type !== "page") return fail(503, "Invalid Page host response")
   let page
@@ -195,12 +256,12 @@ export async function registerPageArchive(
   } catch (error) {
     return handleEntitlementLimitRace(db, ownerUserId, cap.capacity, error, async () => {
       const cleanup = await fetchPageHost(
-        env.ALOOK_PAGE_HOST!,
-        origin,
+        hostConfig.host,
+        hostConfig.origin,
         `/alook/resources/${artifactId}`,
         {
           method: "DELETE",
-          headers: { authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY!}`, "x-alook-subject": ownerUserId },
+          headers: { authorization: `Bearer ${hostConfig.serviceKey}`, "x-alook-subject": ownerUserId },
           signal: AbortSignal.timeout(10_000),
         },
         env.NODE_ENV,
@@ -209,6 +270,125 @@ export async function registerPageArchive(
     })
   }
   return page ? { ok: true as const, page: embed.data } : fail(404, "Publisher unavailable")
+}
+
+export async function updatePageArchive(
+  db: Database,
+  env: PagePublishEnv,
+  ownerUserId: string,
+  botId: string,
+  pageId: string,
+  attachmentId: string,
+  title?: string,
+) {
+  const page = await queries.communityPage.getOwnedPage(db, pageId, ownerUserId)
+  if (!page) return fail(404, "Page not found")
+  if (page.type !== "page") {
+    return fail(400, "In-place archive updates are only supported for static HTML Pages")
+  }
+  const normalizedTitle = title?.trim() || undefined
+  if (page.archiveAttachmentId === attachmentId && (!normalizedTitle || normalizedTitle === page.title)) {
+    return {
+      ok: true as const,
+      page: { kind: "alook_page" as const, id: page.id, type: "page" as const, title: page.title },
+    }
+  }
+  const hostConfig = resolveStaticPageHostConfig(env)
+  if (!hostConfig) return fail(503, "Page host unavailable")
+  if (attachmentId !== page.archiveAttachmentId) {
+    const existingByArchive = await queries.communityPage.getPageByArchiveAttachmentId(db, attachmentId)
+    if (existingByArchive && existingByArchive.id !== page.id) {
+      return fail(409, "Page archive is already used by another Page")
+    }
+  }
+  const archive = await readStaticPageArchive(db, hostConfig.media, botId, attachmentId)
+  if (!archive.ok) return archive.failure
+  const staged = await postStaticPageImport(env, hostConfig, {
+    artifactId: page.artifactId,
+    ownerUserId,
+    object: archive.object,
+    title: normalizedTitle ?? page.title,
+    stage: true,
+  })
+  if (!staged.ok) return staged.failure
+  const ver = typeof staged.metadata.ver === "string" && staged.metadata.ver ? staged.metadata.ver : null
+  const fileCount = typeof staged.metadata.fileCount === "number" && Number.isInteger(staged.metadata.fileCount) && staged.metadata.fileCount >= 1
+    ? staged.metadata.fileCount
+    : null
+  const previousVer = typeof staged.metadata.previousVer === "string" ? staged.metadata.previousVer : null
+  const embed = AlookPageEmbedSchema.safeParse({
+    kind: "alook_page",
+    id: page.id,
+    type: staged.metadata.type,
+    title: staged.metadata.title,
+  })
+  if (!embed.success || embed.data.type !== "page" || !ver || !fileCount) {
+    return fail(503, "Invalid Page host response")
+  }
+  const cleanupStaged = async () => {
+    if (previousVer === ver) return
+    const res = await fetchPageHost(
+      hostConfig.host,
+      hostConfig.origin,
+      `/alook/resources/${page.artifactId}/versions/${encodeURIComponent(ver)}`,
+      {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${hostConfig.serviceKey}`, "x-alook-subject": ownerUserId },
+        signal: AbortSignal.timeout(10_000),
+      },
+      env.NODE_ENV,
+    )
+    await res.body?.cancel()
+  }
+  let updated
+  try {
+    updated = await queries.communityPage.updateOwnedStaticPage(db, {
+      id: page.id,
+      ownerUserId,
+      archiveAttachmentId: attachmentId,
+      title: embed.data.title,
+    })
+  } catch (error) {
+    await cleanupStaged().catch(() => undefined)
+    if (isArchiveUniqueConstraintError(error)) {
+      return fail(409, "Page archive is already used by another Page")
+    }
+    throw error
+  }
+  if (!updated) {
+    await cleanupStaged().catch(() => undefined)
+    return fail(404, "Page not found")
+  }
+  const commitOk = await fetchPageHost(
+    hostConfig.host,
+    hostConfig.origin,
+    `/alook/resources/${page.artifactId}/manifest`,
+    {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${hostConfig.serviceKey}`,
+        "x-alook-subject": ownerUserId,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ ver, title: embed.data.title, fileCount }),
+      signal: AbortSignal.timeout(15_000),
+    },
+    env.NODE_ENV,
+  ).then(async (res) => {
+    await res.body?.cancel()
+    return res.ok
+  }, () => false)
+  if (!commitOk) {
+    await queries.communityPage.updateOwnedStaticPage(db, {
+      id: page.id,
+      ownerUserId,
+      archiveAttachmentId: page.archiveAttachmentId,
+      title: page.title,
+    }).catch(() => undefined)
+    await cleanupStaged().catch(() => undefined)
+    return fail(503, "Page host unavailable; retry this update")
+  }
+  return { ok: true as const, page: embed.data, etag: ver }
 }
 
 function isMarkdownAttachment(attachment: { contentType: string | null; filename: string }): boolean {

@@ -1028,6 +1028,14 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
             title: "Spec",
           }));
         }
+        if (method === "PUT" && /\/api\/community\/pages\/[^/]+$/.test(String(url))) {
+          return jsonBody(JSON.stringify({
+            kind: "alook_page",
+            id: "page_1",
+            type: "page",
+            title: "Updated Page",
+          }));
+        }
         if (method === "POST" && String(url).includes("/invites/") && String(url).endsWith("/join")) {
           return jsonBody(JSON.stringify({ server: { name: "Studio", discriminator: "0042" } }));
         }
@@ -1109,6 +1117,7 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
         pageCover: (c) => run("pageCover", () => c.pageCover({ id: "page_1", data: new Uint8Array([1, 2]), contentType: "image/png" })),
         pageAssetUpload: (c) => run("pageAssetUpload", () => c.pageAssetUpload!({ id: "page_1", data: new Uint8Array([1, 2]), contentType: "image/png", filename: "hero.png" })),
         pageCreate: (c) => run("pageCreate", () => c.pageCreate({ type: "docs", title: "Spec" } as never)),
+        pageUpdate: (c) => run("pageUpdate", () => c.pageUpdate!({ id: "page_1", archiveAttachmentId: "att_v2", title: "Updated Page" })),
         pageDocRead: (c) => run("pageDocRead", () => c.pageDocRead!({ id: "page_1" })),
         pageDocWrite: (c) => run("pageDocWrite", () => c.pageDocWrite!({ id: "page_1", markdown: "# hi", ifMatch: "etag_1" })),
         read: (c) => run("read", () => c.read({ agentId: "a1", channel: "/Studio#0042/general" })),
@@ -1186,6 +1195,7 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
         "POST users.inbox.pull": null,
         "POST users.inbox.ack": null,
         "DELETE pages.delete": null,
+        "PUT pages.update": null,
         "PUT pages.cover": null,
         "POST pages.assets.upload": null,
         "POST pages.collection": null,

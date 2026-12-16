@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { queries } from "../db/exports";
 import { createPageZip } from "./page-zip";
-import { registerSlidesAttachment, type PagePublishMediaBucket } from "./page-publish";
+import { registerSlidesAttachment, updatePageArchive, type PagePublishMediaBucket } from "./page-publish";
 
 const PNG_1X1 = new Uint8Array(
   Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=", "base64"),
@@ -192,5 +192,190 @@ describe("registerSlidesAttachment", () => {
       expect(race.code).toBe("PAGE_LIMIT_REACHED");
     }
     expect([...store.keys()]).toEqual(["att/race.zip"]);
+  });
+});
+
+describe("updatePageArchive", () => {
+  const db = {} as Parameters<typeof updatePageArchive>[0];
+  const existingPage = {
+    id: "page_static_1",
+    artifactId: "art_static123456",
+    archiveAttachmentId: "att_v1",
+    ownerUserId: "owner_1",
+    botId: "bot_1",
+    publicShareToken: "P".repeat(43),
+    type: "page",
+    title: "Original Title",
+    createdAt: "2026-08-24T00:00:00.000Z",
+  };
+  const serviceKey = "test-page-host-service-key-32bytes-minimum-ok";
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("updates static HTML Page in place preserving id, title when omitted, and bypassing new-page quota cap", async () => {
+    const zipBytes = createPageZip([{ path: "index.html", data: new TextEncoder().encode("<h1>v2</h1>") }], "v2");
+    const { bucket } = makeMemoryBucket({ "att/v2.zip": zipBytes });
+    vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValue(existingPage as never);
+    vi.spyOn(queries.communityPage, "getPageByArchiveAttachmentId").mockResolvedValue(null as never);
+    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValue({
+      id: "att_v2", r2Key: "att/v2.zip", filename: "v2.zip", contentType: "application/zip", size: zipBytes.byteLength,
+    } as never);
+    const capacitySpy = vi.spyOn(queries.productPlan, "getPageCapacitySummary");
+    const updateRowSpy = vi.spyOn(queries.communityPage, "updateOwnedStaticPage").mockResolvedValue({
+      ...existingPage,
+      archiveAttachmentId: "att_v2",
+      title: "Original Title",
+    } as never);
+
+    const hostCalls: Array<{ method: string; path: string; stage: string | null; titleHeader: string | null; body?: unknown }> = [];
+    const pageHost = {
+      fetch: vi.fn(async (req: Request) => {
+        const u = new URL(req.url);
+        if (req.method === "POST" && u.pathname === `/alook/import/${existingPage.artifactId}`) {
+          hostCalls.push({ method: req.method, path: u.pathname, stage: req.headers.get("x-alook-stage"), titleHeader: req.headers.get("x-alook-title") });
+          return Response.json({
+            artifactId: existingPage.artifactId,
+            type: "page",
+            title: decodeURIComponent(req.headers.get("x-alook-title") ?? ""),
+            ver: "bbbb22223333",
+            fileCount: 1,
+            previousVer: "aaaa11112222",
+          });
+        }
+        if (req.method === "PUT" && u.pathname === `/alook/resources/${existingPage.artifactId}/manifest`) {
+          const body = await req.json();
+          hostCalls.push({ method: req.method, path: u.pathname, stage: null, titleHeader: null, body });
+          return Response.json({ artifactId: existingPage.artifactId, type: "page", title: "Original Title", ver: "bbbb22223333" });
+        }
+        return Response.json({ error: "unexpected" }, { status: 500 });
+      }),
+    };
+
+    const res = await updatePageArchive(
+      db,
+      {
+        COMMUNITY_MEDIA: bucket,
+        ALOOK_PAGE_ORIGIN: "https://page.alook.ai",
+        ALOOK_PAGE_HOST: pageHost,
+        ALOOK_PAGE_SERVICE_KEY: serviceKey,
+      },
+      "owner_1",
+      "bot_1",
+      existingPage.id,
+      "att_v2",
+    );
+
+    expect(res).toEqual({
+      ok: true,
+      page: { kind: "alook_page", id: existingPage.id, type: "page", title: "Original Title" },
+      etag: "bbbb22223333",
+    });
+    expect(capacitySpy).not.toHaveBeenCalled();
+    expect(updateRowSpy).toHaveBeenCalledWith(db, {
+      id: existingPage.id,
+      ownerUserId: "owner_1",
+      archiveAttachmentId: "att_v2",
+      title: "Original Title",
+    });
+    expect(hostCalls).toEqual([
+      { method: "POST", path: `/alook/import/${existingPage.artifactId}`, stage: "1", titleHeader: "Original%20Title" },
+      { method: "PUT", path: `/alook/resources/${existingPage.artifactId}/manifest`, stage: null, titleHeader: null, body: { ver: "bbbb22223333", title: "Original Title", fileCount: 1 } },
+    ]);
+  });
+
+  it("rejects missing/cross-owner (404), non-page types (400), archive reused by another page (409), and handles idempotent retry", async () => {
+    const { bucket } = makeMemoryBucket();
+    const env = {
+      COMMUNITY_MEDIA: bucket,
+      ALOOK_PAGE_ORIGIN: "https://page.alook.ai",
+      ALOOK_PAGE_HOST: { fetch: vi.fn() },
+      ALOOK_PAGE_SERVICE_KEY: serviceKey,
+    };
+
+    vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce(null as never);
+    await expect(updatePageArchive(db, env, "other_owner", "bot_1", "page_static_1", "att_v2")).resolves.toMatchObject({ ok: false, status: 404 });
+
+    vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce({ ...existingPage, type: "docs" } as never);
+    await expect(updatePageArchive(db, env, "owner_1", "bot_1", "page_static_1", "att_v2")).resolves.toMatchObject({ ok: false, status: 400 });
+
+    vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce({ ...existingPage, type: "slides" } as never);
+    await expect(updatePageArchive(db, env, "owner_1", "bot_1", "page_static_1", "att_v2")).resolves.toMatchObject({ ok: false, status: 400 });
+
+    vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce(existingPage as never);
+    vi.spyOn(queries.communityPage, "getPageByArchiveAttachmentId").mockResolvedValueOnce({ id: "page_other" });
+    await expect(updatePageArchive(db, env, "owner_1", "bot_1", "page_static_1", "att_taken")).resolves.toMatchObject({ ok: false, status: 409 });
+
+    // Idempotent retry with same attachment and omitted title returns immediately without touching page-host.
+    vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce(existingPage as never);
+    await expect(updatePageArchive(db, env, "owner_1", "bot_1", "page_static_1", "att_v1")).resolves.toEqual({
+      ok: true,
+      page: { kind: "alook_page", id: "page_static_1", type: "page", title: "Original Title" },
+    });
+    expect(env.ALOOK_PAGE_HOST.fetch).not.toHaveBeenCalled();
+  });
+
+  it("cleans up staged R2 version on DB error and reverts DB + cleans up staged R2 version on commit failure", async () => {
+    const zipBytes = createPageZip([{ path: "index.html", data: new TextEncoder().encode("<h1>v2</h1>") }], "v2");
+    const { bucket } = makeMemoryBucket({ "att/v2.zip": zipBytes });
+    vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValue(existingPage as never);
+    vi.spyOn(queries.communityPage, "getPageByArchiveAttachmentId").mockResolvedValue(null as never);
+    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValue({
+      id: "att_v2", r2Key: "att/v2.zip", filename: "v2.zip", contentType: "application/zip", size: zipBytes.byteLength,
+    } as never);
+
+    const deletedVersions: string[] = [];
+    let failCommit = false;
+    const pageHost = {
+      fetch: vi.fn(async (req: Request) => {
+        const u = new URL(req.url);
+        if (req.method === "POST" && u.pathname.startsWith("/alook/import/")) {
+          return Response.json({
+            artifactId: existingPage.artifactId,
+            type: "page",
+            title: "New Title",
+            ver: "cccc33334444",
+            fileCount: 1,
+            previousVer: "aaaa11112222",
+          });
+        }
+        if (req.method === "DELETE" && u.pathname.includes("/versions/")) {
+          deletedVersions.push(u.pathname);
+          return Response.json({ deleted: true });
+        }
+        if (req.method === "PUT" && u.pathname.endsWith("/manifest")) {
+          return failCommit ? Response.json({ error: "boom" }, { status: 500 }) : Response.json({ ok: true });
+        }
+        return Response.json({ error: "unexpected" }, { status: 500 });
+      }),
+    };
+    const env = {
+      COMMUNITY_MEDIA: bucket,
+      ALOOK_PAGE_ORIGIN: "https://page.alook.ai",
+      ALOOK_PAGE_HOST: pageHost,
+      ALOOK_PAGE_SERVICE_KEY: serviceKey,
+    };
+
+    // 1. DB throws unique constraint -> staged version cleaned up, returns 409.
+    const updateSpy = vi.spyOn(queries.communityPage, "updateOwnedStaticPage")
+      .mockRejectedValueOnce(new Error("UNIQUE constraint failed: community_page.archive_attachment_id"));
+    const dbErr = await updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_v2", "New Title");
+    expect(dbErr).toMatchObject({ ok: false, status: 409 });
+    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc33334444`]);
+
+    // 2. Commit fails -> DB reverted to original attachment/title and staged version cleaned up, returns 503.
+    deletedVersions.length = 0;
+    failCommit = true;
+    updateSpy.mockResolvedValue({ ...existingPage, archiveAttachmentId: "att_v2", title: "New Title" } as never);
+    const commitErr = await updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_v2", "New Title");
+    expect(commitErr).toMatchObject({ ok: false, status: 503 });
+    expect(updateSpy).toHaveBeenLastCalledWith(db, {
+      id: existingPage.id,
+      ownerUserId: "owner_1",
+      archiveAttachmentId: "att_v1",
+      title: "Original Title",
+    });
+    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc33334444`]);
   });
 });

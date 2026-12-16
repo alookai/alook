@@ -3120,6 +3120,67 @@ it("rolls back a newly created Page when cover upload fails, and reports page_id
  } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 
+it("updates an existing static HTML Page in place with page upload --id, preserving cover when omitted and never deleting on cover error", async () => {
+  const fs = await import("node:fs/promises");
+  const dir = await fs.mkdtemp(join(tmpdir(), "page-cli-update-"));
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=", "base64");
+  const localCapture = vi.fn(async () => ({ data: new Uint8Array(png), contentType: "image/png" as const, width: 1280, height: 800 }));
+  const upload = vi.fn(async () => ({ id: "att_v2" }));
+  const pageUpdate = vi.fn(async () => ({ kind: "alook_page" as const, id: "page_existing", type: "page", title: "Updated Title" }));
+  const pageCreate = vi.fn();
+  const pageCover = vi.fn(async () => ({ id: "page_existing", etag: "rev2" }));
+  const pageDelete = vi.fn();
+  setLocalPageCoverCapturerForTesting(localCapture);
+  setApiForTesting(stubApi({ attachmentUpload: upload, pageCreate, pageUpdate, pageCover, pageDelete }));
+  try {
+    await fs.writeFile(join(dir, "index.html"), "<h1>v2</h1>");
+    const mdPath = join(dir, "note.md");
+    await fs.writeFile(mdPath, "# Note");
+    const coverPath = join(dir, "cover.png");
+    await fs.writeFile(coverPath, png);
+
+    // 1. Update without --cover: preserves cover (does not run local preview capture or pageCover) and does not call pageCreate.
+    cap.lines().length = 0;
+    expect(await main(["page", "upload", "--id", "page_existing", "--dir", dir])).toBe(0);
+    expect(pageCreate).not.toHaveBeenCalled();
+    expect(localCapture).not.toHaveBeenCalled();
+    expect(pageCover).not.toHaveBeenCalled();
+    expect(pageUpdate).toHaveBeenCalledWith({ id: "page_existing", archiveAttachmentId: "att_v2" });
+    expect(parseEnvelope(cap.lines())).toEqual({
+      success: { kind: "alook_page", id: "page_existing", type: "page", title: "Updated Title" },
+    });
+
+    // 2. Update with --title and --cover: updates archive then replaces cover in place.
+    cap.lines().length = 0;
+    expect(await main(["page", "upload", "--id", "page_existing", "--dir", dir, "--title", "Custom v2", "--cover", coverPath])).toBe(0);
+    expect(pageUpdate).toHaveBeenLastCalledWith({ id: "page_existing", archiveAttachmentId: "att_v2", title: "Custom v2" });
+    expect(pageCover).toHaveBeenCalledWith({ id: "page_existing", data: new Uint8Array(png), contentType: "image/png" });
+
+    // 3. Cover failure on --id update must NEVER delete the live page.
+    pageCover.mockRejectedValueOnce(new Error("r2 timeout"));
+    cap.lines().length = 0;
+    await main(["page", "upload", "--id", "page_existing", "--dir", dir, "--cover", coverPath]);
+    expect(pageDelete).not.toHaveBeenCalled();
+    expect(parseEnvelope(cap.lines()).error).toContain("page_existing was updated");
+
+    // 4. Rejects --id with --file, --slides, or empty --id.
+    cap.lines().length = 0;
+    await main(["page", "upload", "--id", "page_existing", "--file", mdPath]);
+    expect(parseEnvelope(cap.lines()).error).toContain("--id is only supported for --dir");
+
+    cap.lines().length = 0;
+    await main(["page", "upload", "--id", "page_existing", "--slides", mdPath]);
+    expect(parseEnvelope(cap.lines()).error).toContain("--id is only supported for --dir");
+
+    cap.lines().length = 0;
+    await main(["page", "upload", "--id", "   ", "--dir", dir]);
+    expect(parseEnvelope(cap.lines()).error).toContain("--id cannot be empty");
+  } finally {
+    setLocalPageCoverCapturerForTesting(null);
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 it("page preview requires --out and rejects removed legacy page guide / page local subcommands", async () => {
   const fs = await import("node:fs/promises");
   const tmp = await fs.mkdtemp(join(tmpdir(), "page-static-cli-"));

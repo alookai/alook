@@ -119,6 +119,7 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
         ["POST", "/api/community/users/me/inbox/ack", JSON.stringify({ cursors: [] })],
         ["GET", "/api/community/users/me/inbox/snapshot"],
         ["POST", "/api/community/pages", "{}"],
+        ["PUT", "/api/community/pages/pg_1", JSON.stringify({ archiveAttachmentId: "att_2" })],
         ["PUT", "/api/community/pages/pg_1/doc", JSON.stringify({ markdown: "ok", ifMatch: "e1" })],
         ["PUT", "/api/community/pages/pg_1/cover", "{}"],
         ["DELETE", "/api/community/pages/pg_1"],

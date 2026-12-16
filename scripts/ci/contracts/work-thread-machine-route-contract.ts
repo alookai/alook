@@ -38,6 +38,7 @@ export const APPROVED_WORK_THREAD_POST_ROUTES: Readonly<Record<string, string>> 
   "POST /api/community/users/me/inbox/ack": "Explicit owner read-cursor ack + mention sync with work-thread system event",
   "POST /api/community/users/me/inbox/pull": "Read owner unread (read-only unless explicit --ack cursors supplied)",
   "PUT /api/community/messages/:id/properties": "Set message emoji/tag as owner (marks forbidden 403) with work-thread system event",
+  "PUT /api/community/pages/:id": "Update owner static HTML Page archive with work-thread system event",
   "PUT /api/community/pages/:id/cover": "Update owner Page cover with work-thread system event",
   "PUT /api/community/pages/:id/doc": "Update owner Doc markdown with work-thread system event",
 }

@@ -1238,12 +1238,14 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const headers = { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" };
 
     expect((await fetch(`${proxy.url}/api/community/pages`, { method: "POST", headers, body: JSON.stringify({ archiveAttachmentId: "att_1" }) })).status).toBe(200);
+    expect((await fetch(`${proxy.url}/api/community/pages/page_1`, { method: "PUT", headers, body: JSON.stringify({ archiveAttachmentId: "att_2" }) })).status).toBe(200);
     expect((await fetch(`${proxy.url}/api/community/pages?limit=10`, { method: "GET", headers })).status).toBe(200);
     expect((await fetch(`${proxy.url}/api/community/pages/page_1/cover`, { method: "PUT", headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "image/png" }, body: new Uint8Array([137, 80, 78, 71]) })).status).toBe(200);
     expect((await fetch(`${proxy.url}/api/community/pages/page_1/operations`, { method: "POST", headers, body: JSON.stringify({ kind: "manifest" }) })).status).toBe(200);
     expect((await fetch(`${proxy.url}/api/community/pages/page_1`, { method: "DELETE", headers })).status).toBe(200);
     expect(upstream.seen.map((r) => `${r.method} ${r.path}`)).toEqual([
       "POST /api/community/pages",
+      "PUT /api/community/pages/page_1",
       "GET /api/community/pages?limit=10",
       "PUT /api/community/pages/page_1/cover",
       "POST /api/community/pages/page_1/operations",

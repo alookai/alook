@@ -717,6 +717,15 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     locality: { kind: "cloud_only" },
   },
   {
+    id: "pages.update",
+    methods: ["PUT"],
+    pattern: /^\/api\/community\/pages\/[^/]+$/,
+    capability: "attach",
+    auditOperation: null,
+    workThreadAllowed: true,
+    locality: { kind: "cloud_only" },
+  },
+  {
     id: "pages.delete",
     methods: ["DELETE"],
     pattern: /^\/api\/community\/pages\/[^/]+$/,

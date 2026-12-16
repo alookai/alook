@@ -156,26 +156,47 @@ async function readMarkdownInput(opts: { file?: string; stdin?: boolean }, stdin
   return value ?? "";
 }
 
-async function uploadPageDirectory(api: ServerApi, agent: string, directory: string, options: { coverFile?: string; title?: string } = {}) {
+async function uploadPageDirectory(
+  api: ServerApi,
+  agent: string,
+  directory: string,
+  options: { id?: string; coverFile?: string; title?: string } = {},
+) {
+  if (options.id && !api.pageUpdate) {
+    throw new CliError("page upload --id: not supported by current API client");
+  }
   const { preparePageDirectory } = await import("./page-directory.js");
   const prepared = await preparePageDirectory(directory);
   const cover = options.coverFile !== undefined
     ? await (await import("./page-cover.js")).preparePageCover(options.coverFile)
-    : await (localPageCoverCapturerOverride ?? (await import("./page-local-preview.js")).captureLocalPagePreview)(directory);
+    : options.id
+      ? null
+      : await (localPageCoverCapturerOverride ?? (await import("./page-local-preview.js")).captureLocalPagePreview)(directory);
   const uploaded = await api.attachmentUpload({ agentId: agent, file: { data: prepared.bytes, filename: "page.zip", contentType: "application/zip" } });
   const title = options.title?.trim() || undefined;
-  const page = await withTransientMutationRetry(() => api.pageCreate({
-    archiveAttachmentId: uploaded.id,
-    ...(title ? { title } : {}),
-  }));
-  try {
-    await withTransientMutationRetry(() => api.pageCover({ id: page.id, data: cover.data, contentType: cover.contentType }));
-  } catch (error) {
-    const rolledBack = await api.pageDelete({ id: page.id }).then(() => true, () => false);
-    if (rolledBack) {
-      throw new CliError(`page upload: cover upload failed (${(error as Error).message}); rolled back Page creation. Retry page upload.`);
+  const page = options.id
+    ? await withTransientMutationRetry(() => api.pageUpdate!({
+        id: options.id!,
+        archiveAttachmentId: uploaded.id,
+        ...(title ? { title } : {}),
+      }))
+    : await withTransientMutationRetry(() => api.pageCreate({
+        archiveAttachmentId: uploaded.id,
+        ...(title ? { title } : {}),
+      }));
+  if (cover) {
+    try {
+      await withTransientMutationRetry(() => api.pageCover({ id: page.id, data: cover.data, contentType: cover.contentType }));
+    } catch (error) {
+      if (options.id) {
+        throw new CliError(`Page ${page.id} was updated; cover upload failed: ${(error as Error).message}. Retry with page upload --id ${page.id} --dir <dir> --cover <image>.`);
+      }
+      const rolledBack = await api.pageDelete({ id: page.id }).then(() => true, () => false);
+      if (rolledBack) {
+        throw new CliError(`page upload: cover upload failed (${(error as Error).message}); rolled back Page creation. Retry page upload.`);
+      }
+      throw new CliError(`Page ${page.id} was created; cover upload failed: ${(error as Error).message}. Delete it with page delete --id ${page.id} and re-upload.`);
     }
-    throw new CliError(`Page ${page.id} was created; cover upload failed: ${(error as Error).message}. Delete it with page delete --id ${page.id} and re-upload.`);
   }
   return page;
 }
@@ -192,7 +213,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       "Workflows (see @alook-rich-format.md):",
       "  - Markdown Doc: `page upload --file <doc.md>` -> `message send --target <ref> --page <id> --stdin`; edit via `page read --id <id>` then `page write --id <id> --if-match <etag>`.",
       "  - Alook Slides: `page upload --slides <slides.md|dir>` -> `message send --target <ref> --page <id> --stdin`; add images via `page asset upload --id <id> --file <img>`; edit via `page read`/`page write`.",
-      "  - Static HTML Page: `page preview --dir <dir> --out preview.png` -> inspect screenshot -> `page upload --dir <dir> --cover preview.png` -> `message send --target <ref> --page <id> --stdin`.",
+      "  - Static HTML Page: `page preview --dir <dir> --out preview.png` -> inspect screenshot -> `page upload --dir <dir> --cover preview.png` -> `message send --target <ref> --page <id> --stdin`; update in place via `page upload --id <id> --dir <dir> [--title <title>] [--cover <image>]`.",
     ].join("\n"),
   );
 
@@ -206,14 +227,19 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       printEnvelope({ success: await writeLocalPagePreviewFile(String(this.opts().dir), String(outPath)) });
     });
 
-  silentCommand(pageCommand, "upload", "upload a static HTML directory (--dir; requires root index.html; limits: 16 MiB compressed, 32 MiB unpacked, 2,000 files; auto-captures 16:10 cover or uses --cover), a Markdown Doc (--file <doc.md>, max 512 KiB), or an Alook Slides deck (--slides <slides.md|dir>, optional theme.css <= 64 KiB + assets/*) and return its reusable Page id")
+  silentCommand(pageCommand, "upload", "upload a static HTML directory (--dir; requires root index.html; limits: 16 MiB compressed, 32 MiB unpacked, 2,000 files; auto-captures 16:10 cover or uses --cover; pass --id <id> to update an existing HTML Page in place), a Markdown Doc (--file <doc.md>, max 512 KiB), or an Alook Slides deck (--slides <slides.md|dir>, optional theme.css <= 64 KiB + assets/*) and return its reusable Page id")
+    .option("--id <id>", "existing static HTML Page id to update in place (only supported with --dir)")
     .option("--dir <directory>", "directory containing root index.html and static assets")
     .option("--file <path>", "UTF-8 Markdown file (.md, max 512 KiB) to create an Alook Doc")
     .option("--slides <path>", "UTF-8 slides.md file (<= 512 KiB) or directory with slides.md + assets/* to create Alook Slides")
-    .option("--title <title>", "optional display title (defaults to Markdown H1 / filename, or index.html <title>)")
-    .option("--cover <image>", "optional 16:10 cover image override for --dir HTML Pages (PNG, JPEG or WebP, max 2 MiB)")
+    .option("--title <title>", "optional display title (defaults to Markdown H1 / filename, or index.html <title>; preserved on --id update when omitted)")
+    .option("--cover <image>", "optional 16:10 cover image override for --dir HTML Pages (PNG, JPEG or WebP, max 2 MiB; preserved on --id update when omitted)")
     .action(async function (this: Command) {
       const opts = this.opts();
+      const id = opts.id !== undefined ? String(opts.id).trim() : undefined;
+      if (opts.id !== undefined && !id) {
+        throw new CliError("page upload: --id cannot be empty");
+      }
       const dir = opts.dir ? String(opts.dir) : undefined;
       const file = opts.file ? String(opts.file) : undefined;
       const slides = opts.slides ? String(opts.slides) : undefined;
@@ -224,6 +250,9 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       if (!dir && opts.cover) {
         throw new CliError("page upload: --cover is only supported for --dir HTML Pages");
       }
+      if (id && !dir) {
+        throw new CliError("page upload: --id is only supported for --dir static HTML Pages (use `page write --id <id> --if-match <etag>` for Docs and Slides)");
+      }
       const api = getApi();
       const agent = agentId(program.opts());
       const title = opts.title as string | undefined;
@@ -231,7 +260,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
         ? await uploadSlidesSource(api, agent, slides, { title })
         : file
           ? await uploadMarkdownFile(api, agent, file, "docs", { title })
-          : await uploadPageDirectory(api, agent, dir!, { coverFile: opts.cover as string | undefined, title });
+          : await uploadPageDirectory(api, agent, dir!, { id, coverFile: opts.cover as string | undefined, title });
       printEnvelope({ success: result });
     });
 

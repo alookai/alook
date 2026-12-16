@@ -339,6 +339,17 @@ function buildDirectOpenResult(env, manifest, options = {}) {
   };
 }
 
+async function deletePrefix(bucket, prefix) {
+  let cursor;
+  for (let page = 0; page < 50; page += 1) {
+    const listed = await bucket.list({ prefix, limit: 500, cursor });
+    const keys = (listed.objects ?? []).map((o) => o.key);
+    if (keys.length > 0) await bucket.delete(keys);
+    if (!listed.truncated || !listed.cursor) break;
+    cursor = listed.cursor;
+  }
+}
+
 async function handleImport(request, env, artifactId) {
   const bucket = env.PAGES_BUCKET;
   const rawZip = await readBodyBytes(request, PAGE_ZIP_LIMITS.maxCompressedBytes);
@@ -370,13 +381,33 @@ async function handleImport(request, env, artifactId) {
   const headerTitle = decodeHeaderTitle(request.headers.get("x-alook-title"));
   const title = headerTitle ?? manifestTitle ?? extractTitleFromHtml(indexHtml) ?? "Alook Page";
   const ver = createHash("sha256").update(rawZip).digest("hex").slice(0, 12);
+  const stageOnly = request.headers.get("x-alook-stage") === "1";
+  const prevManifest = await readR2Json(bucket, `pages/${artifactId}/manifest.json`);
 
   const entries = [...files.entries()].filter(([relPath]) => relPath !== ".artifact.json");
-  await runPool(entries, R2_WRITE_CONCURRENCY, async ([relPath, bytes]) => {
-    await bucket.put(`pages/${artifactId}/${ver}/${relPath}`, bytes, {
-      httpMetadata: { contentType: contentTypeForPath(relPath) },
+  try {
+    await runPool(entries, R2_WRITE_CONCURRENCY, async ([relPath, bytes]) => {
+      await bucket.put(`pages/${artifactId}/${ver}/${relPath}`, bytes, {
+        httpMetadata: { contentType: contentTypeForPath(relPath) },
+      });
     });
-  });
+  } catch (error) {
+    if (prevManifest?.ver !== ver) {
+      await deletePrefix(bucket, `pages/${artifactId}/${ver}/`).catch(() => {});
+    }
+    throw error;
+  }
+
+  if (stageOnly) {
+    return json({
+      artifactId,
+      type: "page",
+      title,
+      ver,
+      fileCount: entries.length,
+      ...(prevManifest?.ver ? { previousVer: prevManifest.ver } : {}),
+    });
+  }
 
   const manifest = {
     artifactId,
@@ -384,7 +415,7 @@ async function handleImport(request, env, artifactId) {
     type: "page",
     title,
     fileCount: entries.length,
-    createdAt: new Date().toISOString(),
+    createdAt: prevManifest?.createdAt ?? new Date().toISOString(),
   };
   await bucket.put(`pages/${artifactId}/manifest.json`, JSON.stringify(manifest), {
     httpMetadata: { contentType: "application/json; charset=utf-8" },
@@ -393,20 +424,75 @@ async function handleImport(request, env, artifactId) {
   return json({ artifactId, type: "page", title, ver });
 }
 
+async function handleCommitManifest(request, env, artifactId) {
+  const bucket = env.PAGES_BUCKET;
+  const body = await readBodyJson(request, 4096);
+  const ver = typeof body?.ver === "string" && VERSION_RE.test(body.ver) ? body.ver : null;
+  const title = normalizeTitle(body?.title);
+  const fileCount = typeof body?.fileCount === "number" && Number.isInteger(body.fileCount) && body.fileCount >= 1
+    ? body.fileCount
+    : null;
+  if (!ver || !title || !fileCount) {
+    return json({ error: "Invalid Page manifest payload" }, 400);
+  }
+  const stagedIndex = await bucket.get(`pages/${artifactId}/${ver}/index.html`);
+  if (!stagedIndex) {
+    return json({ error: "Staged Page version not found" }, 404);
+  }
+  await stagedIndex.body?.cancel?.().catch?.(() => {});
+  const [prevManifest, pub] = await Promise.all([
+    readR2Json(bucket, `pages/${artifactId}/manifest.json`),
+    readR2Json(bucket, `pages/${artifactId}/public.json`),
+  ]);
+  const now = new Date().toISOString();
+  const manifest = {
+    artifactId,
+    ver,
+    type: "page",
+    title,
+    fileCount,
+    createdAt: prevManifest?.createdAt ?? now,
+    updatedAt: now,
+  };
+  await bucket.put(`pages/${artifactId}/manifest.json`, JSON.stringify(manifest), {
+    httpMetadata: { contentType: "application/json; charset=utf-8" },
+  });
+  if (pub?.tokenHash && TOKEN_HASH_RE.test(pub.tokenHash)) {
+    if (pub.title !== title) {
+      const nextPub = { ...pub, title };
+      await Promise.all([
+        bucket.put(`pages/${artifactId}/public.json`, JSON.stringify(nextPub), { httpMetadata: { contentType: "application/json" } }),
+        bucket.put(`pages/_public/${pub.tokenHash}.json`, JSON.stringify(nextPub), { httpMetadata: { contentType: "application/json" } }),
+      ]);
+    }
+    await purgeArtifactCache(artifactId, publicShellCacheUrls(env, pub.tokenHash));
+  } else {
+    await purgeArtifactCache(artifactId);
+  }
+  if (prevManifest?.ver && prevManifest.ver !== ver && VERSION_RE.test(prevManifest.ver)) {
+    await deletePrefix(bucket, `pages/${artifactId}/${prevManifest.ver}/`).catch(() => {});
+  }
+  return json({ artifactId, type: "page", title, ver, updatedAt: now });
+}
+
+async function handleDeleteVersion(env, artifactId, ver) {
+  if (!VERSION_RE.test(ver)) return json({ error: "Invalid Page version" }, 400);
+  const bucket = env.PAGES_BUCKET;
+  const manifest = await readR2Json(bucket, `pages/${artifactId}/manifest.json`);
+  if (manifest?.ver === ver) {
+    return json({ error: "Cannot delete active Page version" }, 409);
+  }
+  await deletePrefix(bucket, `pages/${artifactId}/${ver}/`);
+  return json({ deleted: true });
+}
+
 async function handleDelete(env, artifactId) {
   const bucket = env.PAGES_BUCKET;
   const pub = await readR2Json(bucket, `pages/${artifactId}/public.json`);
   if (pub?.tokenHash && TOKEN_HASH_RE.test(pub.tokenHash)) {
     await bucket.delete(`pages/_public/${pub.tokenHash}.json`).catch(() => {});
   }
-  let cursor;
-  for (let page = 0; page < 50; page += 1) {
-    const listed = await bucket.list({ prefix: `pages/${artifactId}/`, limit: 500, cursor });
-    const keys = (listed.objects ?? []).map((o) => o.key);
-    if (keys.length > 0) await bucket.delete(keys);
-    if (!listed.truncated || !listed.cursor) break;
-    cursor = listed.cursor;
-  }
+  await deletePrefix(bucket, `pages/${artifactId}/`);
   await purgeArtifactCache(artifactId, publicShellCacheUrls(env, pub?.tokenHash));
   return json({ deleted: true });
 }
@@ -508,7 +594,7 @@ async function handlePublicShareHost(request, url, env, ctx) {
   const minted = buildDirectOpenResult(env, manifest, { isPublic: true, tokenHash });
   const response = renderPublicSharePageResponse({
     token: rawToken,
-    title: pub.title || manifest.title,
+    title: manifest.title || pub.title,
     directUrl: minted.directUrl,
     contentOrigin: minted.contentOrigin,
   }, { "x-alook-cache": "MISS" });
@@ -654,6 +740,18 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
     if (deleteMatch && request.method === "DELETE") {
       if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
       return await handleDelete(env, deleteMatch[1]);
+    }
+
+    const commitManifestMatch = /^\/alook\/resources\/(art_[a-z0-9]{10,40})\/manifest$/.exec(url.pathname);
+    if (commitManifestMatch && request.method === "PUT") {
+      if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
+      return await handleCommitManifest(request, env, commitManifestMatch[1]);
+    }
+
+    const deleteVersionMatch = /^\/alook\/resources\/(art_[a-z0-9]{10,40})\/versions\/([a-f0-9]{8,32})$/.exec(url.pathname);
+    if (deleteVersionMatch && request.method === "DELETE") {
+      if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
+      return await handleDeleteVersion(env, deleteVersionMatch[1], deleteVersionMatch[2]);
     }
 
     const directOpenMatch = /^\/alook\/direct-open\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);

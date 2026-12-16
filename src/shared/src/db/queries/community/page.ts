@@ -114,6 +114,35 @@ export async function getOwnedPage(db: Database, id: string, ownerUserId: string
   return row ?? null;
 }
 
+export async function getPageByArchiveAttachmentId(db: Database, archiveAttachmentId: string) {
+  const [row] = await db.select({ id: communityPage.id })
+    .from(communityPage)
+    .where(eq(communityPage.archiveAttachmentId, archiveAttachmentId))
+    .limit(1);
+  return row ?? null;
+}
+
+export async function updateOwnedStaticPage(db: Database, data: {
+  id: string;
+  ownerUserId: string;
+  archiveAttachmentId: string;
+  title: string;
+}) {
+  const [row] = await db.update(communityPage)
+    .set({
+      archiveAttachmentId: data.archiveAttachmentId,
+      title: data.title,
+    })
+    .where(and(
+      eq(communityPage.id, data.id),
+      eq(communityPage.ownerUserId, data.ownerUserId),
+      eq(communityPage.type, "page"),
+      activeActor(db, data.ownerUserId),
+    ))
+    .returning();
+  return row ?? null;
+}
+
 export async function deleteOwnedPage(db: Database, id: string, ownerUserId: string) {
   const [row] = await db.delete(communityPage).where(and(
     eq(communityPage.id, id),

@@ -352,6 +352,190 @@ describe("static HTML page host", () => {
     expect(afterRevoke.status).toBe(404);
   });
 
+  it("stages, commits in-place updates, purges public shell cache, cleans old versions, and rolls back failed stages", async () => {
+    const bucket = createMemoryR2();
+    const env = makeEnv(bucket);
+    const artifactId = "art_upd123456789";
+    const token = "B".repeat(43);
+    const tokenHash = createHash("sha256").update(token).digest("hex").slice(0, 24);
+    const edgeStore = new Map();
+    const prevCaches = globalThis.caches;
+    globalThis.caches = {
+      default: {
+        async match(url) {
+          const entry = edgeStore.get(String(url));
+          return entry ? entry.clone() : undefined;
+        },
+        async put(url, res) {
+          edgeStore.set(String(url), res.clone());
+        },
+        async delete(url) {
+          return edgeStore.delete(String(url));
+        },
+      },
+    };
+    try {
+      const zipV1 = makeZip([
+        { name: "index.html", data: "<h1>Version 1</h1><script src='app.js'></script>" },
+        { name: "app.js", data: "console.log('v1')" },
+      ]);
+      const initRes = await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip", "x-alook-title": "Initial Title" },
+          body: zipV1,
+        }),
+        env,
+      );
+      expect(initRes.status).toBe(200);
+      const v1 = await initRes.json();
+
+      await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/public-share/${artifactId}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" },
+          body: JSON.stringify({ tokenHash, title: "Initial Title" }),
+        }),
+        env,
+      );
+
+      // Warm public shell edge cache for v1.
+      const shellV1Miss = await handleStaticPageHostRequest(new Request(`https://alook.page/${token}`), env);
+      expect(shellV1Miss.headers.get("x-alook-cache")).toBe("MISS");
+      const shellV1Hit = await handleStaticPageHostRequest(new Request(`https://alook.page/${token}`), env);
+      expect(shellV1Hit.headers.get("x-alook-cache")).toBe("HIT");
+      expect(await shellV1Hit.text()).toContain(v1.ver);
+
+      // Stage v2 without mutating live manifest.json yet.
+      const zipV2 = makeZip([
+        { name: "index.html", data: "<h1>Version 2</h1><script src='app.js'></script>" },
+        { name: "app.js", data: "console.log('v2')" },
+      ]);
+      const stageRes = await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${SERVICE_KEY}`,
+            "content-type": "application/zip",
+            "x-alook-title": "Updated Title",
+            "x-alook-stage": "1",
+          },
+          body: zipV2,
+        }),
+        env,
+      );
+      expect(stageRes.status).toBe(200);
+      const staged = await stageRes.json();
+      expect(staged).toMatchObject({ artifactId, type: "page", title: "Updated Title", fileCount: 2, previousVer: v1.ver });
+      expect(staged.ver).not.toBe(v1.ver);
+
+      // Active version cannot be deleted via rollback endpoint (409).
+      const denyActiveDelete = await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/resources/${artifactId}/versions/${v1.ver}`, {
+          method: "DELETE",
+          headers: { authorization: `Bearer ${SERVICE_KEY}` },
+        }),
+        env,
+      );
+      expect(denyActiveDelete.status).toBe(409);
+
+      // Live manifest still points to v1 until commit.
+      expect((await (await bucket.get(`pages/${artifactId}/manifest.json`)).json()).ver).toBe(v1.ver);
+
+      // Commit staged v2 -> swaps manifest, updates public.json, purges shell cache, deletes v1 files.
+      const commitRes = await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/resources/${artifactId}/manifest`, {
+          method: "PUT",
+          headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" },
+          body: JSON.stringify({ ver: staged.ver, title: "Updated Title", fileCount: 2 }),
+        }),
+        env,
+      );
+      expect(commitRes.status).toBe(200);
+      expect(bucket.store.has(`pages/${artifactId}/${v1.ver}/index.html`)).toBe(false);
+      expect(bucket.store.has(`pages/${artifactId}/${v1.ver}/app.js`)).toBe(false);
+      expect(bucket.store.has(`pages/${artifactId}/${staged.ver}/index.html`)).toBe(true);
+      expect(await (await bucket.get(`pages/${artifactId}/public.json`)).json()).toMatchObject({ title: "Updated Title" });
+      expect(await (await bucket.get(`pages/_public/${tokenHash}.json`)).json()).toMatchObject({ title: "Updated Title" });
+
+      // Next public share request is a fresh MISS serving updated title + v2 content.
+      const shellV2 = await handleStaticPageHostRequest(new Request(`https://alook.page/${token}`), env);
+      expect(shellV2.headers.get("x-alook-cache")).toBe("MISS");
+      const shellV2Html = await shellV2.text();
+      expect(shellV2Html).toContain("Updated Title");
+      expect(shellV2Html).toContain(staged.ver);
+      expect(shellV2Html).not.toContain(v1.ver);
+      const srcV2 = /src="(https:\/\/art-upd123456789\.alook\.page\/_pub\/[^"]+)"/.exec(shellV2Html);
+      expect(srcV2).not.toBeNull();
+      const frameV2 = await handleStaticPageHostRequest(
+        new Request(srcV2[1], { headers: { referer: "https://alook.page/", "sec-fetch-dest": "iframe", "sec-fetch-site": "same-site" } }),
+        env,
+      );
+      expect(frameV2.status).toBe(200);
+      expect(await frameV2.text()).toContain("<h1>Version 2</h1>");
+
+      // Re-uploading identical ZIP bytes with a new title preserves live v2 files.
+      const sameZipCommit = await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/resources/${artifactId}/manifest`, {
+          method: "PUT",
+          headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" },
+          body: JSON.stringify({ ver: staged.ver, title: "Title Only Update", fileCount: 2 }),
+        }),
+        env,
+      );
+      expect(sameZipCommit.status).toBe(200);
+      expect(bucket.store.has(`pages/${artifactId}/${staged.ver}/index.html`)).toBe(true);
+
+      // Staging v3 and rolling back deletes v3 files while keeping v2 live.
+      const zipV3 = makeZip([{ name: "index.html", data: "<h1>Version 3</h1>" }]);
+      const stageV3Res = await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip", "x-alook-stage": "1" },
+          body: zipV3,
+        }),
+        env,
+      );
+      const stagedV3 = await stageV3Res.json();
+      expect(bucket.store.has(`pages/${artifactId}/${stagedV3.ver}/index.html`)).toBe(true);
+      const rollbackRes = await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/resources/${artifactId}/versions/${stagedV3.ver}`, {
+          method: "DELETE",
+          headers: { authorization: `Bearer ${SERVICE_KEY}` },
+        }),
+        env,
+      );
+      expect(rollbackRes.status).toBe(200);
+      expect(bucket.store.has(`pages/${artifactId}/${stagedV3.ver}/index.html`)).toBe(false);
+      expect(bucket.store.has(`pages/${artifactId}/${staged.ver}/index.html`)).toBe(true);
+
+      // Mid-upload R2 write failure cleans up partial staged files without harming live v2.
+      const origPut = bucket.put.bind(bucket);
+      bucket.put = async (key, value, opts) => {
+        if (key.endsWith("/fail.js")) throw new Error("Simulated R2 write error");
+        return origPut(key, value, opts);
+      };
+      const zipFail = makeZip([
+        { name: "index.html", data: "<h1>Partial</h1>" },
+        { name: "fail.js", data: "throw 1" },
+      ]);
+      const failVer = createHash("sha256").update(zipFail).digest("hex").slice(0, 12);
+      const failRes = await handleStaticPageHostRequest(
+        new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip", "x-alook-stage": "1" },
+          body: zipFail,
+        }),
+        env,
+      );
+      expect(failRes.status).toBe(500);
+      expect(bucket.store.has(`pages/${artifactId}/${failVer}/index.html`)).toBe(false);
+      expect(bucket.store.has(`pages/${artifactId}/${staged.ver}/index.html`)).toBe(true);
+    } finally {
+      globalThis.caches = prevCaches;
+    }
+  });
+
   it("routes worker.mjs default.fetch through the static page host", async () => {
     const { default: worker } = await import("./worker.mjs");
     const response = await worker.fetch(new Request("https://page.alook.ai/__health"), makeEnv(createMemoryR2()));

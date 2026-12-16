@@ -31,7 +31,7 @@ import {
 } from "@alook/shared/doc-storage"
 import { sniffStickerImage } from "@alook/shared/community-meme"
 import { pageCoverKey, readPageCoverBody } from "@alook/shared/page-cover"
-import { registerDocAttachment, registerPageArchive, registerSlidesAttachment } from "@alook/shared/page-publish"
+import { registerDocAttachment, registerPageArchive, registerSlidesAttachment, updatePageArchive } from "@alook/shared/page-publish"
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "@alook/shared/slide-theme-css"
 import {
@@ -53,6 +53,8 @@ const createPageBodySchema = z.strictObject({
   type: z.enum(["page", "docs", "slides"]).optional(),
   title: z.string().trim().min(1).max(256).optional(),
 })
+
+const updatePageBodySchema = createPageBodySchema.omit({ type: true })
 
 const ASSET_EXT_BY_MIME: Record<string, string> = {
   "image/png": "png",
@@ -218,6 +220,37 @@ export const pagesRoutes = new Hono<AppEnv>()
               : {}),
           },
       { status: result.ok ? 201 : result.status, headers: responseHeaders },
+    )
+  })
+  .put("/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+    if (!gate.ok) return gate.response
+    const agent = gate.actor
+    const raw = await readBoundedJsonRequest(c.req.raw, 2048)
+    const body = updatePageBodySchema.safeParse(raw.ok ? raw.value : null)
+    if (!body.success) {
+      return Response.json({ error: "Invalid Page archive" }, { status: 400, headers: PRIVATE_NO_STORE_HEADERS })
+    }
+    const db = getPrimaryDb(c.env.DB)
+    const result = await updatePageArchive(
+      db,
+      c.env,
+      agent.ownerUserId,
+      agent.userId,
+      c.req.param("id"),
+      body.data.archiveAttachmentId,
+      body.data.title,
+    )
+    const responseHeaders: Record<string, string> = { ...PRIVATE_NO_STORE_HEADERS }
+    if (result.ok && "etag" in result && result.etag) {
+      responseHeaders.ETag = `"${result.etag}"`
+    }
+    if (result.ok) {
+      await emitPageReceipt(c, db, agent, `Updated Page "${result.page.title}"`)
+    }
+    return Response.json(
+      result.ok ? result.page : { error: result.error, ...("code" in result && result.code ? { code: result.code } : {}) },
+      { status: result.ok ? 200 : result.status, headers: responseHeaders },
     )
   })
   .post("/public-resolve", async (c) => {
