@@ -1,10 +1,47 @@
 import { describe, expect, it, vi } from "vitest"
 import { act, renderHook } from "@/test/react-dom-harness"
-import { createStaticDesktopChromeAdapter } from "@/lib/desktop-chrome/tauri-chrome-adapter"
+import { createStaticDesktopChromeAdapter, createTauriDesktopChromeAdapter } from "@/lib/desktop-chrome/tauri-chrome-adapter"
 import { useDesktopWindowChrome } from "./use-desktop-window-chrome"
 import { useSafeAreaBoundary } from "./use-safe-area-boundary"
 
 describe("useDesktopWindowChrome + useSafeAreaBoundary integration", () => {
+  it("publishes macOS caption changes through zoom, fullscreen and restore", () => {
+    const events = new EventTarget()
+    const insets = {
+      top: 32, right: 0, bottom: 0, left: 0, viewportWidth: 1200, viewportHeight: 800,
+      caption: true, zoom: 1, isFullscreen: false,
+    }
+    vi.stubGlobal("__TAURI__", {})
+    vi.stubGlobal("__ALOOK_NATIVE_RUNTIME__", { platform: "macos", formFactor: "desktop" })
+    vi.stubGlobal("__alookNativeGeometry", {
+      getSnapshot: () => ({ status: "ready", insets }),
+      subscribe(listener: () => void) {
+        events.addEventListener("change", listener)
+        return () => events.removeEventListener("change", listener)
+      },
+    })
+    const adapter = createTauriDesktopChromeAdapter()
+    const top = () => document.documentElement.style.getPropertyValue("--app-desktop-chrome-top")
+    const update = (patch: Partial<typeof insets>) => act(() => {
+      Object.assign(insets, patch)
+      events.dispatchEvent(new Event("change"))
+    })
+    const hook = renderHook(() => useDesktopWindowChrome(adapter, { ownTabChrome: true }))
+    try {
+      expect(top()).toBe("38px")
+      update({ zoom: 1.25 })
+      expect(top()).toBe("30.4px")
+      update({ isFullscreen: true, caption: false, top: 0 })
+      expect(top()).toBe("36px")
+      update({ isFullscreen: false, caption: true, top: 32 })
+      expect(top()).toBe("30.4px")
+    } finally {
+      hook.unmount()
+      vi.unstubAllGlobals()
+    }
+    expect(top()).toBe("")
+  })
+
   it("sets data-alook-desktop-tab-chrome, writes --app-desktop-chrome-top, and notifies useSafeAreaBoundary via alook:geometry-change", () => {
     const safeBounds = document.createElement("div")
     safeBounds.setAttribute("data-slot", "app-safe-bounds")

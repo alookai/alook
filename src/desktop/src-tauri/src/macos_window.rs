@@ -131,6 +131,32 @@ fn caption_visible(fullscreen: bool) -> bool {
     !fullscreen
 }
 
+fn compute_traffic_light_top_inset(
+    rect_y: f64,
+    rect_height: f64,
+    bounds_y: f64,
+    view_height: f64,
+    flipped: bool,
+) -> Option<f64> {
+    if !rect_y.is_finite()
+        || !rect_height.is_finite()
+        || rect_height <= 0.0
+        || !bounds_y.is_finite()
+        || !view_height.is_finite()
+        || view_height <= 0.0
+    {
+        return None;
+    }
+    let button_bottom = if flipped {
+        rect_y - bounds_y + rect_height
+    } else {
+        view_height - (rect_y - bounds_y)
+    };
+    let center_y = button_bottom - rect_height / 2.0;
+    let extent = button_bottom.max(2.0 * center_y);
+    extent.is_finite().then_some(extent)
+}
+
 fn compute_traffic_light_left_inset(
     max_button_right: f64,
     viewport_width: f64,
@@ -223,12 +249,15 @@ pub fn measure_geometry(
                 }
                 let button_bounds: NSRect = msg_send![button, bounds];
                 let rect: NSRect = msg_send![view, convertRect: button_bounds, fromView: button];
-                let occupied = if flipped {
-                    rect.origin.y + rect.size.height - bounds.origin.y
-                } else {
-                    bounds.origin.y + height - rect.origin.y
-                };
-                top = top.max(occupied.clamp(0.0, height - bottom));
+                if let Some(extent) = compute_traffic_light_top_inset(
+                    rect.origin.y,
+                    rect.size.height,
+                    bounds.origin.y,
+                    height,
+                    flipped,
+                ) {
+                    top = top.max(extent.clamp(0.0, height - bottom));
+                }
                 let button_right = (rect.origin.x + rect.size.width - bounds.origin.x).clamp(0.0, width);
                 max_button_right = max_button_right.max(button_right);
             }
@@ -356,6 +385,29 @@ mod tests {
             Err("geometry_caption_unavailable".into())
         );
         assert_eq!(validate_top_inset(0.0, true), Ok(0.0));
+    }
+
+    #[test]
+    fn traffic_light_top_inset_centers_buttons_in_both_coordinate_systems() {
+        let inset = compute_traffic_light_top_inset;
+        assert_eq!(inset(12.0, 14.0, 0.0, 800.0, true), Some(38.0));
+        assert_eq!(inset(774.0, 14.0, 0.0, 800.0, false), Some(38.0));
+        assert_eq!(inset(23.0, 12.0, 10.0, 800.0, true), Some(38.0));
+        assert_eq!(inset(785.0, 12.0, 10.0, 800.0, false), Some(38.0));
+        assert_eq!(inset(14.0, 14.0, 0.0, 800.0, true), Some(42.0));
+        assert_eq!(inset(-3.0, 14.0, 0.0, 800.0, true), Some(11.0));
+    }
+
+    #[test]
+    fn traffic_light_top_inset_ignores_invalid_or_overflowing_geometry() {
+        let inset = compute_traffic_light_top_inset;
+        for size in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(inset(12.0, size, 0.0, 800.0, true), None);
+            assert_eq!(inset(12.0, 14.0, 0.0, size, true), None);
+        }
+        assert_eq!(inset(f64::NAN, 14.0, 0.0, 800.0, true), None);
+        assert_eq!(inset(12.0, 14.0, f64::INFINITY, 800.0, false), None);
+        assert_eq!(inset(f64::MAX, 14.0, 0.0, 800.0, true), None);
     }
 
     #[test]
