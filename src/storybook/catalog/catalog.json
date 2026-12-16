@@ -7620,7 +7620,9 @@
       "application": "Web",
       "candidates": [
         "WorkThreadsSidebar",
-        "WorkThreadsSidebarBody"
+        "WorkThreadsSidebarBody",
+        "WorkThreadsSidebarView",
+        "WorkThreadsSidebarViewBody"
       ],
       "kind": "direct",
       "examples": [

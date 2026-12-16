@@ -1,6 +1,11 @@
+import { useSyncExternalStore } from "react"
+import type { BotCloneSummary, WorkPendingInput, WorkProjectSummary, WorkThreadSummary, WorkTurnBlock } from "@alook/shared"
 import type { Category, NavigationServer } from "@/lib/community/models/navigation"
 import type { CommunityProfile, DM } from "@/lib/community/models/people"
+import type { UnreadWorkThread } from "@/lib/community/models/inbox"
 import type { RenderMsg } from "@/lib/community/models/message"
+import type { MachineSummary } from "@/lib/community/bots/machines"
+import { buildActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
 
 export const DEMO_PROFILES = new Map<string, CommunityProfile>(
@@ -620,3 +625,178 @@ export const DEMO_MESSAGES: Record<string, RenderMsg[]> = {
 
 export const DEMO_UNREADS: Record<string, number> = { "demo-general": 3, "demo-design-review": 2, "demo-coffee-map": 2 }
 export const DEMO_MENTIONS: Record<string, string[]> = { "demo-coffee-map": ["coffee-map-5"] }
+
+const DEMO_EFFORTS = [{ value: "low" }, { value: "medium" }, { value: "high" }] as const
+const DEMO_WORK_BASE_MS = Date.parse("2026-10-21T08:15:00Z")
+const workIso = (baseMs: number, offsetMin: number) => new Date(baseMs - offsetMin * 60_000).toISOString()
+
+export const DEMO_WORK_MACHINES: readonly MachineSummary[] = [{
+  id: "demo-mac", hostname: "gus-macbook", displayName: "Gus’s MacBook Pro", platform: "darwin", arch: "arm64", osRelease: "25.0", daemonVersion: "0.1.56",
+  status: "online", lastSeenAt: "2026-10-21T05:00:00Z", createdAt: "2026-10-01T09:00:00Z", updatedAt: "2026-10-21T05:00:00Z",
+  availableRuntimes: [
+    { id: "claude", status: "healthy", reasoning: { updateMode: "live_next_turn", defaultModelId: "claude-sonnet-4-6", models: [
+      { id: "claude-sonnet-4-6", displayName: "Claude Sonnet 4.6", supportedReasoningEfforts: [...DEMO_EFFORTS] },
+      { id: "claude-opus-4-6", displayName: "Claude Opus 4.6", supportedReasoningEfforts: [...DEMO_EFFORTS] },
+    ] } },
+    { id: "codex-app", status: "healthy", reasoning: { updateMode: "live_next_turn", defaultModelId: "gpt-5.4", models: [
+      { id: "gpt-5.4", displayName: "GPT-5.4", supportedReasoningEfforts: [...DEMO_EFFORTS] },
+      { id: "gpt-5.3-codex", displayName: "GPT-5.3 Codex", supportedReasoningEfforts: [...DEMO_EFFORTS] },
+    ] } },
+    { id: "cursor", status: "healthy" },
+    { id: "pi", status: "healthy" },
+  ],
+}]
+
+export const DEMO_WORK_PROJECTS: readonly WorkProjectSummary[] = [
+  { id: "demo-proj-alook", machineId: "demo-mac", name: "alook", cwd: "~/workspace/alook", gitBranch: "feat/onboarding-refresh", defaultRuntime: "claude", defaultModel: "claude-sonnet-4-6", defaultEffort: "medium", createdAt: "2026-10-20T09:00:00Z", updatedAt: "2026-10-21T08:15:00Z" },
+  { id: "demo-proj-coffee", machineId: "demo-mac", name: "coffee-map", cwd: "~/workspace/coffee-map", gitBranch: "main", defaultRuntime: "codex-app", defaultModel: "gpt-5.4", defaultEffort: "medium", createdAt: "2026-10-19T11:00:00Z", updatedAt: "2026-10-21T07:40:00Z" },
+]
+
+export const DEMO_WORK_PENDING_INPUT: WorkPendingInput = {
+  requestId: "demo-req-onboarding-1",
+  turnId: "demo-turn-onboarding-2",
+  kind: "question",
+  title: "Keep the laptop command card collapsed on mobile?",
+  description: "Visitors on phones see the live room preview first. Choose how the terminal snippet starts.",
+  options: [
+    { id: "collapsed", label: "Collapsed by default", description: "Tap once to reveal or copy the setup command." },
+    { id: "expanded", label: "Expanded below preview", description: "Show the command card inline right away." },
+  ],
+  allowFreeText: true,
+  createdAt: "2026-10-21T08:15:00Z",
+}
+
+const DEMO_WORK_THREAD_OFFSETS_MIN: Readonly<Record<string, number>> = {
+  "demo-wt-onboarding": 0, "demo-wt-qa": 1, "demo-wt-coffee": 12, "demo-wt-idea": 120, "demo-wt-archived": 1440,
+}
+
+function workThread(
+  channelId: string, title: string, projectId: string | null, runtime: string, model: string, effort: string,
+  extra: Partial<WorkThreadSummary> = {},
+): WorkThreadSummary {
+  const project = projectId ? DEMO_WORK_PROJECTS.find((p) => p.id === projectId) : null
+  const updatedAt = workIso(DEMO_WORK_BASE_MS, DEMO_WORK_THREAD_OFFSETS_MIN[channelId] ?? 0)
+  return {
+    channelId, title, projectId, machineId: "demo-mac", cwd: project?.cwd ?? null, gitBranch: project?.gitBranch ?? null,
+    runtime, model, effort, status: "idle", activeTurnId: null, lastError: null, pinnedAt: null, archivedAt: null,
+    lastMessageAt: updatedAt, createdAt: updatedAt, updatedAt, ...extra,
+  }
+}
+
+export const DEMO_WORK_THREADS: readonly WorkThreadSummary[] = [
+  workThread("demo-wt-onboarding", "Split welcome flow for mobile", "demo-proj-alook", "claude", "claude-sonnet-4-6", "medium", {
+    status: "waiting_input", activeTurnId: "demo-turn-onboarding-2", pinnedAt: "2026-10-21T07:50:00Z", pendingInput: DEMO_WORK_PENDING_INPUT,
+  }),
+  workThread("demo-wt-qa", "Verify landing budget and mobile QA", "demo-proj-alook", "codex-app", "gpt-5.4", "high", {
+    status: "running", activeTurnId: "demo-turn-qa-2",
+  }),
+  workThread("demo-wt-coffee", "Clear note field on Add another", "demo-proj-coffee", "codex-app", "gpt-5.4", "medium"),
+  workThread("demo-wt-idea", "Sketch Friday release digest format", null, "claude", "claude-sonnet-4-6", "low"),
+  workThread("demo-wt-archived", "Audit local PII filter rules", "demo-proj-alook", "claude", "claude-sonnet-4-6", "medium", {
+    archivedAt: "2026-10-19T18:00:00Z",
+  }),
+]
+
+let cachedClientNowMs: number | null = null
+const subscribeNoop = () => () => {}
+const getClientNowMs = () => (cachedClientNowMs ??= Date.now())
+const getServerNowMs = () => null
+
+export function useDemoClientNowMs(): number | null {
+  return useSyncExternalStore(subscribeNoop, getClientNowMs, getServerNowMs)
+}
+
+export function stampDemoWorkThreads(threads: readonly WorkThreadSummary[], nowMs: number | null): WorkThreadSummary[] {
+  if (nowMs === null) return [...threads]
+  return threads.map((wt) => {
+    const offset = DEMO_WORK_THREAD_OFFSETS_MIN[wt.channelId]
+    if (offset === undefined || wt.lastMessageAt !== workIso(DEMO_WORK_BASE_MS, offset)) return wt
+    const ts = workIso(nowMs, offset)
+    return { ...wt, lastMessageAt: ts, updatedAt: ts }
+  })
+}
+
+function workTurnMsg(
+  id: string, seq: number, createdAt: string, runtime: string, model: string, effort: string,
+  durationMs: number, content: string, blocks: WorkTurnBlock[],
+): RenderMsg {
+  return {
+    id, type: "chat", content, createdAt, seq, grouped: false,
+    workTurn: { kind: "work_turn", turnId: `demo-turn-${id}`, runtime, model, effort, status: "completed", durationMs, blocks },
+  }
+}
+
+const workChat = (id: string, seq: number, createdAt: string, authorId: string, content: string): RenderMsg => ({
+  id, type: "chat", authorId, content, createdAt, seq, grouped: false,
+})
+
+export const DEMO_WORK_MESSAGES: Record<string, RenderMsg[]> = {
+  "demo-wt-onboarding": [
+    workChat("wt-onb-0", 1, "2026-10-21T08:05:00Z", "demo-gus", "Split Step 1 into \"Connect this computer\" and \"Explore on mobile first\", and verify 390px layout overflow."),
+    workTurnMsg("wt-onb-1", 2, "2026-10-21T08:06:18Z", "claude", "claude-sonnet-4-6", "medium", 18_400,
+      "Split the welcome step into two clear paths and verified 0px horizontal overflow at 390px.", [
+        { kind: "reasoning", text: "Checking the welcome step layout and mobile touch targets before splitting desktop and mobile entry paths." },
+        { kind: "tool_call", callId: "wt-read-1", name: "Read", category: "read", target: "src/components/onboarding/welcome-step.tsx", status: "completed", durationMs: 48 },
+        { kind: "tool_call", callId: "wt-edit-2", name: "Edit", category: "edit", target: "src/components/onboarding/welcome-step.tsx",
+          diff: { added: 8, removed: 3, preview: "@@ -24,4 +24,9 @@\n-  return <ConnectMachineCard />\n+  return isMobile ? <MobileExploreFirstCard /> : <ConnectMachineCard />" },
+          status: "completed", durationMs: 142 },
+        { kind: "tool_call", callId: "wt-cmd-3", name: "Bash", category: "command", target: "pnpm --filter @alook/web exec vitest run welcome-step.dom.test.tsx",
+          outputPreview: "Test Files  1 passed (1)\nTests       12 passed (12)\nDuration    0.94s", status: "completed", durationMs: 940 },
+        { kind: "text", text: "Split Step 1 into **Connect this computer** and **Explore on mobile first** with the inline local-only security note. All 12 DOM tests pass with 0px overflow at 390px." },
+      ]),
+    workChat("wt-onb-2", 3, "2026-10-21T08:11:00Z", "demo-alli", "Checked the mobile preview spacing. Keeping the terminal snippet collapsed by default keeps the first screen focused on the live room."),
+  ],
+  "demo-wt-qa": [
+    workChat("wt-qa-0", 1, "2026-10-21T08:08:00Z", "demo-gus", "Run the landing budget check and confirm zero forbidden chunks leak into /."),
+    workTurnMsg("wt-qa-1", 2, "2026-10-21T08:10:00Z", "codex-app", "gpt-5.4", "high", 9_200,
+      "Verified static module isolation and running the production build check now.", [
+        { kind: "tool_call", callId: "wt-qa-cmd-1", name: "Bash", category: "command", target: "pnpm --filter @alook/web exec vitest run landing-bundle-isolation.test.ts",
+          outputPreview: "Test Files  1 passed (1)\nTests       4 passed (4)", status: "completed", durationMs: 620 },
+        { kind: "text", text: "Static bundle isolation is green (0 forbidden packages in `/`). Running the full static build and `@2x` mobile check next." },
+      ]),
+  ],
+  "demo-wt-coffee": [
+    workChat("wt-coffee-0", 1, "2026-10-21T07:35:00Z", "demo-gus", "Fix Shelly's C1 report: stop duplicate saves on double tap and clear both inputs on Add another."),
+    workTurnMsg("wt-coffee-1", 2, "2026-10-21T07:40:00Z", "codex-app", "gpt-5.4", "medium", 11_600,
+      "Guarded the Save button against double taps and reset both inputs when starting a new place.", [
+        { kind: "tool_call", callId: "wt-coffee-edit-1", name: "Edit", category: "edit", target: "src/components/place-form.tsx",
+          diff: { added: 4, removed: 1, preview: "@@ -42,2 +42,5 @@\n-  function handleAddAnother() { setEditing(true) }\n+  function handleAddAnother() { setName(\"\"); setNote(\"\"); setEditing(true) }" },
+          status: "completed", durationMs: 95 },
+        { kind: "text", text: "Fixed both C1 issues in `place-form.tsx`: Save ignores duplicate taps while saving, and **Add another** resets both the cafe name and note fields." },
+      ]),
+  ],
+  "demo-wt-idea": [
+    workChat("wt-idea-0", 1, "2026-10-20T16:15:00Z", "demo-gus", "Draft a 3-bullet Friday release summary template for #announcements."),
+    workTurnMsg("wt-idea-1", 2, "2026-10-20T16:30:00Z", "claude", "claude-sonnet-4-6", "low", 4_800,
+      "Here is a short 3-bullet template grouped by Shipped, Fixed, and Needs sign-off.", [
+        { kind: "text", text: "Three short sections keep the Friday digest scannable:\n- **Shipped**: user-visible changes with links\n- **Fixed**: resolved regressions\n- **Needs sign-off**: open decisions waiting on an owner" },
+      ]),
+  ],
+  "demo-wt-archived": [
+    workChat("wt-arch-0", 1, "2026-10-19T17:00:00Z", "demo-gus", "Verify local PII rules scrub API keys before outbound messages leave the machine."),
+    workTurnMsg("wt-arch-1", 2, "2026-10-19T17:45:00Z", "claude", "claude-sonnet-4-6", "medium", 7_300,
+      "All 14 redaction fixtures passed on the local connector.", [
+        { kind: "text", text: "Verified all 14 local PII redaction fixtures across API tokens, emails, and bearer headers." },
+      ]),
+  ],
+}
+
+export const DEMO_INITIAL_WORK_UNREAD_IDS: readonly string[] = ["demo-wt-coffee"]
+
+export const DEMO_ACTIVE_BOT_CLONES: ReadonlyMap<string, readonly BotCloneSummary[]> = new Map([[
+  "demo-alli",
+  [{ id: "demo-clone-alli-1", purpose: "Check 390px mobile overflow in welcome flow", status: "working", createdAt: "2026-10-21T08:10:00Z", workingSince: "2026-10-21T08:10:00Z", model: "codex-app" }],
+]])
+
+export const DEMO_ACTIVE_OWNED_BOTS = [{ id: "demo-alli", isActive: true }, { id: "demo-cecilia", isActive: true }] as const
+
+export const DEMO_ACTIVE_SESSIONS_SNAPSHOT = buildActiveSessionsSnapshot({
+  ownedBots: DEMO_ACTIVE_OWNED_BOTS, profilesByUserId: DEMO_PROFILES, botClonesById: DEMO_ACTIVE_BOT_CLONES,
+  workProjects: DEMO_WORK_PROJECTS, workThreads: DEMO_WORK_THREADS,
+})
+
+export const DEMO_INBOX_WORK_THREADS: readonly UnreadWorkThread[] = [{
+  channelId: "demo-wt-onboarding", title: "Split welcome flow for mobile", status: "waiting_input", needsInput: true,
+  pendingInput: { requestId: DEMO_WORK_PENDING_INPUT.requestId, turnId: DEMO_WORK_PENDING_INPUT.turnId, kind: DEMO_WORK_PENDING_INPUT.kind, title: DEMO_WORK_PENDING_INPUT.title },
+  hydratedPendingInput: DEMO_WORK_PENDING_INPUT, lastMessageAt: "2026-10-21T08:15:00Z", lastUnreadSeq: 3, unreadCount: 1,
+}]
