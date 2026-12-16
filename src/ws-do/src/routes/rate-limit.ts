@@ -1,4 +1,9 @@
 import type { Logger } from "@alook/shared"
+import {
+  isPositiveFiniteNumber,
+  isShardedFixedWindow,
+  resolveRateLimitShardName,
+} from "../rate-limit-sharding"
 import { log as defaultLog } from "../router-context"
 
 export async function handleRateLimit(
@@ -30,16 +35,36 @@ export async function handleRateLimit(
   if (typeof key !== "string" || key.length === 0) {
     return new Response("key required", { status: 400 })
   }
-  // Prefix short fixed-window DO names with `wnam:` so existing pre-hint user
-  // DOs migrate into `wnam`; keep 24h rolling `automation:` DO names intact.
-  const doId = env.RATE_LIMIT_DO.idFromName((automation ? "automation:" : "wnam:") + name + ":" + key)
+  if (!automation && (!isPositiveFiniteNumber(windowMs) || !isPositiveFiniteNumber(max))) {
+    return new Response("windowMs and max must be positive numbers", { status: 400 })
+  }
+  // Short fixed windows (<= 60s) share 16 warm in-memory shards in `wnam`;
+  // long fixed windows (> 60s) stay on durable `wnam:` DOs, and 24h rolling
+  // `automation:` DOs remain strictly transactional.
+  const useSharded = !automation && isShardedFixedWindow(windowMs as number)
+  const doName = automation
+    ? `automation:${name}:${key}`
+    : useSharded
+      ? resolveRateLimitShardName(name, key)
+      : `wnam:${name}:${key}`
+  const doId = env.RATE_LIMIT_DO.idFromName(doName)
   const stub = env.RATE_LIMIT_DO.get(doId, { locationHint: "wnam" })
+  const internalUrl = automation
+    ? "http://internal/check-automation"
+    : useSharded
+      ? "http://internal/check-sharded"
+      : "http://internal/check"
+  const internalBody = automation
+    ? { period, max }
+    : useSharded
+      ? { scope: name, key, windowMs, max }
+      : { windowMs, max }
   try {
     return await stub.fetch(
-      new Request(automation ? "http://internal/check-automation" : "http://internal/check", {
+      new Request(internalUrl, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(automation ? { period, max } : { windowMs, max }),
+        body: JSON.stringify(internalBody),
       }),
     )
   } catch (err) {

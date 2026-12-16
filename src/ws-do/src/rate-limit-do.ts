@@ -1,5 +1,10 @@
 import { DurableObject } from "cloudflare:workers"
 import { AUTOMATION_PERMISSION_LIMITS, type RateLimitResult } from "@alook/shared"
+import {
+  isPositiveFiniteNumber,
+  isShardedFixedWindow,
+  ShardedFixedWindowStore,
+} from "./rate-limit-sharding"
 
 // One DO per policy/key keeps admission atomic. Automation uses rolling windows;
 // general policies use caller-supplied fixed windows.
@@ -36,6 +41,7 @@ export class RateLimitDurableObject extends DurableObject<Env> {
   private alarmInvalidationEpoch = 0
   private activeAutomationOps = 0
   private lastAutomationExpiryMs: number | null = null
+  private readonly shardedStore = new ShardedFixedWindowStore()
 
   private hasPendingFixedFlush(): boolean {
     return this.dirtyState || this.flushPromise !== null
@@ -294,6 +300,30 @@ export class RateLimitDurableObject extends DurableObject<Env> {
         return new Response("invalid automation policy", { status: 400 })
       }
       return Response.json(await this.checkAutomation(max, period))
+    }
+
+    if (url.pathname === "/check-sharded" && request.method === "POST") {
+      let body: unknown
+      try {
+        body = await request.json()
+      } catch {
+        return new Response("invalid json", { status: 400 })
+      }
+      const { scope, key, windowMs, max } = (body ?? {}) as {
+        scope?: unknown
+        key?: unknown
+        windowMs?: unknown
+        max?: unknown
+      }
+      if (
+        typeof scope !== "string" || scope.length === 0 ||
+        typeof key !== "string" || key.length === 0 ||
+        !isPositiveFiniteNumber(windowMs) || !isShardedFixedWindow(windowMs) ||
+        !isPositiveFiniteNumber(max)
+      ) {
+        return new Response("invalid sharded rate limit request", { status: 400 })
+      }
+      return Response.json(this.shardedStore.check(scope, key, windowMs, max))
     }
 
     if (url.pathname === "/check" && request.method === "POST") {

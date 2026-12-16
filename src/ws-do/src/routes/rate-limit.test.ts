@@ -6,6 +6,7 @@ import {
   type RouterHandler,
   type RouterTestContext,
 } from "./test-harness"
+import { resolveRateLimitShardName } from "../rate-limit-sharding"
 import { handleRateLimit } from "./rate-limit"
 
 const sharedMocks = getSharedMocks()
@@ -79,7 +80,28 @@ describe("ws-do router", () => {
       expect(rateLimitMock.stubFetch).not.toHaveBeenCalled()
     })
 
-    it("targets the exact limiter DO and preserves the internal request contract", async () => {
+    it("rejects non-positive or non-finite windowMs and max before selecting any DO", async () => {
+      for (const payload of [
+        { name: "message", key: "user-1", windowMs: 0, max: 2 },
+        { name: "message", key: "user-1", windowMs: -1, max: 2 },
+        { name: "message", key: "user-1", windowMs: "1000", max: 2 },
+        { name: "message", key: "user-1", windowMs: 1_000, max: 0 },
+        { name: "message", key: "user-1", windowMs: 1_000, max: -5 },
+        { name: "message", key: "user-1", windowMs: 1_000 },
+      ]) {
+        const res = await handler.fetch(new Request("http://localhost/rate-limit/check", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }), env as any)
+
+        expect(res.status).toBe(400)
+        expect(await res.text()).toBe("windowMs and max must be positive numbers")
+      }
+      expect(rateLimitMock.idFromName).not.toHaveBeenCalled()
+      expect(rateLimitMock.stubFetch).not.toHaveBeenCalled()
+    })
+
+    it("routes short fixed windows (<= 60s) to a deterministic wnam-shard DO via /check-sharded", async () => {
       rateLimitMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ allowed: true }), {
         status: 201,
         headers: { "x-rate-limit": "ok" },
@@ -90,16 +112,34 @@ describe("ws-do router", () => {
         body: JSON.stringify({ name: "message", key: "user-1", windowMs: 12_345, max: 7 }),
       }), env as any)
 
-      expect(rateLimitMock.idFromName).toHaveBeenCalledWith("wnam:message:user-1")
+      expect(rateLimitMock.idFromName).toHaveBeenCalledWith(resolveRateLimitShardName("message", "user-1"))
       expect(rateLimitMock.get).toHaveBeenCalledWith("mock-do-id", { locationHint: "wnam" })
       const internal = rateLimitMock.stubFetch.mock.calls[0][0] as Request
-      expect(internal.url).toBe("http://internal/check")
+      expect(internal.url).toBe("http://internal/check-sharded")
       expect(internal.method).toBe("POST")
       expect(internal.headers.get("content-type")).toBe("application/json")
-      expect(await internal.json()).toEqual({ windowMs: 12_345, max: 7 })
+      expect(await internal.json()).toEqual({ scope: "message", key: "user-1", windowMs: 12_345, max: 7 })
       expect(res.status).toBe(201)
       expect(res.headers.get("x-rate-limit")).toBe("ok")
       expect(await res.json()).toEqual({ allowed: true })
+    })
+
+    it("keeps long fixed windows (> 60s) on durable per-key wnam: DOs via /check", async () => {
+      rateLimitMock.stubFetch.mockResolvedValue(new Response(JSON.stringify({ allowed: true }), {
+        status: 200,
+      }))
+      const res = await handler.fetch(new Request("http://localhost/rate-limit/check", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "community:feedback", key: "user-1", windowMs: 3_600_000, max: 10 }),
+      }), env as any)
+
+      expect(rateLimitMock.idFromName).toHaveBeenCalledWith("wnam:community:feedback:user-1")
+      expect(rateLimitMock.get).toHaveBeenCalledWith("mock-do-id", { locationHint: "wnam" })
+      const internal = rateLimitMock.stubFetch.mock.calls[0][0] as Request
+      expect(internal.url).toBe("http://internal/check")
+      expect(await internal.json()).toEqual({ windowMs: 3_600_000, max: 10 })
+      expect(res.status).toBe(200)
     })
 
     it("returns 503 and logs warn without raw key on RATE_LIMIT_DO disconnect", async () => {
