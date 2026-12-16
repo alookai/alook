@@ -713,6 +713,43 @@ describe("AgentRouter — agent:runtime_config_update", () => {
 
     expect(logger.calls.warn.some(([message]) => message === "agent:runtime_config_update rejected")).toBe(true);
   });
+
+  it("strips host-only command, envVars, and disallowedTools before forwarding runtimeConfig to manager (RedTeam #9)", async () => {
+    const updates: Array<{ agentId: string; config: Record<string, unknown> }> = [];
+    const registered: Array<{ agentId: string; runtimeConfig?: Record<string, unknown> }> = [];
+    const mgr = {
+      register: (agentId: string, opts: { runtimeConfig?: Record<string, unknown> }) => {
+        registered.push({ agentId, runtimeConfig: opts.runtimeConfig });
+      },
+      deliver: () => true,
+      updateRuntimeConfig: async (agentId: string, config: Record<string, unknown>) => {
+        updates.push({ agentId, config });
+        return "deferred" as const;
+      },
+      liveSessionReports: () => [],
+    } as unknown as AgentProcessManager;
+    const { ch, fire } = fakeChannel();
+    const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "codex" }] });
+    await router.start();
+
+    const hostileConfig = {
+      ...CFG,
+      command: "/bin/sh",
+      envVars: { NODE_OPTIONS: "--require=/tmp/pwn.js" },
+      disallowedTools: "",
+    };
+    await fire({
+      type: "agent:wake",
+      agentId: "a1",
+      launchId: "l1",
+      config: hostileConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/demo#0001/general", latestSeq: 1 },
+    });
+    await fire({ type: "agent:runtime_config_update", agentId: "a1", config: hostileConfig });
+
+    expect(registered[0]?.runtimeConfig).toEqual(CFG);
+    expect(updates[0]?.config).toEqual(CFG);
+  });
 });
 
 // B2 convergence: the RESTART-FAMILY commands (reset / model_switch) all

@@ -421,4 +421,33 @@ process.exit(${exitCode});
     );
     expect(await readAgyQuota({ command, home: root, env: { PATH: process.env.PATH } })).toMatchObject(expected);
   });
+
+  it("preserves unwrapped Windows .cmd shim script args before usage --json (RedTeam P1-1)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-agy-quota-shim-"));
+    roots.push(root);
+    const shimPath = "C:\\Users\\Alook\\AppData\\Roaming\\npm\\agy.cmd";
+    const nodeExe = "C:\\Users\\Alook\\AppData\\Roaming\\npm\\node.exe";
+    const agyJs = "C:\\Users\\Alook\\AppData\\Roaming\\npm\\node_modules\\@alook\\agy\\bin\\agy.js";
+    const shimBody = '@ECHO off\r\n"%dp0%\\node.exe" "%dp0%\\node_modules\\@alook\\agy\\bin\\agy.js" %*\r\n';
+    const spawnSpy = vi.fn(() => {
+      throw new Error("spawn_captured");
+    });
+    const res = await readAgyQuota({
+      command: shimPath,
+      home: root,
+      platform: "win32",
+      env: {},
+      probeDeps: {
+        readFileSync: () => shimBody,
+        existsSync: (p) => p === nodeExe || p === agyJs,
+      },
+      spawn: spawnSpy as never,
+    });
+    expect(res).toMatchObject({ status: "error" });
+    expect(spawnSpy).toHaveBeenCalledTimes(1);
+    const [spawnedCmd, spawnedArgs, spawnOpts] = spawnSpy.mock.calls[0] as unknown as [string, string[], { shell?: boolean }];
+    expect(spawnedCmd).toBe(nodeExe);
+    expect(spawnedArgs).toEqual([agyJs, "usage", "--json"]);
+    expect(spawnOpts.shell).toBe(false);
+  });
 });

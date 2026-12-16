@@ -8,6 +8,13 @@
  */
 import type { AdapterLaunchConfig } from "../../internal/adapter.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
+import {
+  assertSafeDriverArg,
+  SAFE_DISALLOWED_TOOLS_ARG_RE,
+  SAFE_EFFORT_ARG_RE,
+  SAFE_MODEL_ARG_RE,
+  SAFE_SESSION_ID_ARG_RE,
+} from "../../internal/probe.js";
 
 /** Tools the host disables by default — runtime-native scheduling/plan tools that
  *  would bypass the host's reminder/task model. Overridable via
@@ -30,12 +37,14 @@ export function buildClaudeArgs(config: AdapterLaunchConfig, appendSystemPrompt?
     "--include-partial-messages",
   ];
   const disallowed = f.disallowedTools === undefined ? CLAUDE_DISALLOWED_TOOLS : f.disallowedTools;
-  if (disallowed) args.push("--disallowed-tools", disallowed);
+  if (disallowed) {
+    args.push("--disallowed-tools", assertSafeDriverArg("disallowedTools", disallowed, SAFE_DISALLOWED_TOOLS_ARG_RE));
+  }
   const trimmedAppend = appendSystemPrompt?.trim();
   if (trimmedAppend) args.push(`--append-system-prompt=${trimmedAppend}`);
-  if (f.model) args.push("--model", f.model);
-  if (f.reasoningEffort) args.push("--effort", f.reasoningEffort);
+  if (f.model) args.push("--model", assertSafeDriverArg("model", f.model, SAFE_MODEL_ARG_RE));
+  if (f.reasoningEffort) args.push("--effort", assertSafeDriverArg("reasoningEffort", f.reasoningEffort, SAFE_EFFORT_ARG_RE));
   if (f.fastMode) args.push("--settings", '{"fastMode":true}');
-  if (config.sessionId) args.push("--resume", config.sessionId);
+  if (config.sessionId) args.push("--resume", assertSafeDriverArg("sessionId", config.sessionId, SAFE_SESSION_ID_ARG_RE));
   return args;
 }

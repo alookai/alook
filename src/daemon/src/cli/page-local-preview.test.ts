@@ -7,6 +7,7 @@ import {
   captureLocalPagePreview,
   defaultPreviewTimeoutMs,
   findLocalBrowser,
+  isAllowedPreviewRequestUrl,
   parseDevToolsActivePort,
   resolveDevToolsStartupTimeoutMs,
   resolvePageTargetWsUrl,
@@ -255,6 +256,70 @@ describe("waitForDevToolsPort", () => {
       waitForDevToolsPort(exitedCase.child, 10_000, { browserPath: "/opt/chrome/chrome" }),
     ).rejects.toThrow(/Headless browser exited early \(21\).*browser="\/opt\/chrome\/chrome"/);
     expect(Date.now() - started).toBeLessThan(1_000);
+  });
+});
+
+describe("Headless preview SSRF & static server hardening (RedTeam #11)", () => {
+  it("locks CDP Fetch requests to the static server origin plus data/blob/about:blank", () => {
+    const allowedOrigin = "http://127.0.0.1:43210";
+    expect(isAllowedPreviewRequestUrl("http://127.0.0.1:43210/", allowedOrigin)).toBe(true);
+    expect(isAllowedPreviewRequestUrl("http://127.0.0.1:43210/assets/app.js", allowedOrigin)).toBe(true);
+    expect(isAllowedPreviewRequestUrl("data:image/png;base64,AAAA", allowedOrigin)).toBe(true);
+    expect(isAllowedPreviewRequestUrl("blob:http://127.0.0.1:43210/abc", allowedOrigin)).toBe(true);
+    expect(isAllowedPreviewRequestUrl("about:blank", allowedOrigin)).toBe(true);
+
+    for (const blocked of [
+      "http://169.254.169.254/latest/meta-data/",
+      "http://127.0.0.1:9999/secret",
+      "http://localhost:43210/",
+      "https://evil.example/exfil.png",
+      "file:///etc/passwd",
+      "ws://127.0.0.1:9222/devtools/browser",
+    ]) {
+      expect(isAllowedPreviewRequestUrl(blocked, allowedOrigin)).toBe(false);
+    }
+  });
+
+  it("enforces GET/HEAD, exact Host header, and restrictive CSP on startStaticPageServer", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "alook-preview-ssrf-"));
+    try {
+      await writeFile(join(dir, "index.html"), "<html><body>Hello</body></html>");
+      const { server, port } = await startStaticPageServer(dir);
+      try {
+        const okRes = await fetch(`http://127.0.0.1:${port}/`);
+        expect(okRes.status).toBe(200);
+        expect(okRes.headers.get("content-security-policy")).toBe(
+          "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; frame-src 'self'",
+        );
+        expect(okRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+        const headRes = await fetch(`http://127.0.0.1:${port}/`, { method: "HEAD" });
+        expect(headRes.status).toBe(200);
+        expect(await headRes.text()).toBe("");
+
+        const postRes = await fetch(`http://127.0.0.1:${port}/`, { method: "POST", body: "x" });
+        expect(postRes.status).toBe(405);
+        expect(postRes.headers.get("allow")).toBe("GET, HEAD");
+
+        const httpMod = await import("node:http");
+        const badHostStatus = await new Promise<number>((resolve, reject) => {
+          const req = httpMod.request(
+            { host: "127.0.0.1", port, path: "/", headers: { Host: "evil.example" } },
+            (res) => {
+              res.resume();
+              resolve(res.statusCode ?? 0);
+            },
+          );
+          req.on("error", reject);
+          req.end();
+        });
+        expect(badHostStatus).toBe(403);
+      } finally {
+        await new Promise<void>((r) => server.close(() => r()));
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

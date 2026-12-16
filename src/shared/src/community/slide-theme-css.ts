@@ -114,6 +114,23 @@ function rewriteAnimationRefs(val: string, keyframePrefix: string, declaredKeyfr
   return val.replace(/[A-Za-z_-][A-Za-z0-9_-]*/g, (ident) => (declaredKeyframes.has(ident) ? `${keyframePrefix}${ident}` : ident))
 }
 
+function hasUnquotedBraces(src: string): boolean {
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i]!
+    if (ch === "\\" && i + 1 < src.length) { i++; continue }
+    if (ch === '"' || ch === "'") {
+      const end = scanQuotedEnd(src, i)
+      if (end >= 0) { i = end; continue }
+      const nl = src.indexOf("\n", i + 1)
+      if (nl < 0) break
+      i = nl
+      continue
+    }
+    if (ch === "{" || ch === "}") return true
+  }
+  return false
+}
+
 function sanitizeDeclarations(
   body: string,
   assetBaseUrl: string,
@@ -127,7 +144,7 @@ function sanitizeDeclarations(
     if (colon <= 0) continue
     const prop = raw.slice(0, colon).trim()
     const val = raw.slice(colon + 1).trim()
-    if (!prop || !val || val.includes("\\") || !/^(?:--[A-Za-z0-9_-]+|-?[a-zA-Z][a-zA-Z0-9-]*)$/.test(prop)) continue
+    if (!prop || !val || val.includes("\\") || /[{}]/.test(val) || !/^(?:--[A-Za-z0-9_-]+|-?[a-zA-Z][a-zA-Z0-9-]*)$/.test(prop)) continue
     const lowerProp = prop.toLowerCase()
     if (lowerProp === "contain" || lowerProp === "isolation") continue
     if (lowerProp === "position") {
@@ -160,14 +177,46 @@ function sanitizeDeclarations(
   return parts.join(";")
 }
 
+function hasRootSiblingCombinator(sel: string): boolean {
+  let parenDepth = 0
+  let bracketDepth = 0
+  for (let i = 0; i < sel.length; i++) {
+    const ch = sel[i]!
+    if (ch === '"' || ch === "'") {
+      const end = scanQuotedEnd(sel, i)
+      if (end < 0) return true
+      i = end
+      continue
+    }
+    if (ch === "(") { parenDepth++; continue }
+    if (ch === ")") { parenDepth = Math.max(0, parenDepth - 1); continue }
+    if (ch === "[") { bracketDepth++; continue }
+    if (ch === "]") { bracketDepth = Math.max(0, bracketDepth - 1); continue }
+    if (parenDepth > 0 || bracketDepth > 0) continue
+    if (ch === "+" || ch === "~") return true
+    if (/\s/.test(ch)) {
+      let j = i + 1
+      while (j < sel.length && /\s/.test(sel[j]!)) j++
+      const next = sel[j]
+      if (next === "+" || next === "~") return true
+      return false
+    }
+  }
+  return false
+}
+
 function scopeSelectorList(rawSelectors: string, scopeSelector: string): string {
   const out: string[] = []
   for (const { text: sel, balanced } of splitCssTopLevel(rawSelectors, ",", true)) {
-    if (!balanced || !sel || /[<>@{}\\]/u.test(sel)) continue
+    if (!balanced || !sel || /[<>@{}\\]/u.test(sel) || /^[>+~]/.test(sel)) continue
     if (/^(?::root|html|body|:host)$/i.test(sel)) out.push(scopeSelector)
-    else if (/^(?::root|html|body|:host)([\s>+~.:[#])/i.test(sel)) out.push(sel.replace(/^(?::root|html|body|:host)/i, scopeSelector))
-    else if (/^\.alook-slide-stage(?:$|[\s>+~.:[#])/.test(sel)) out.push(`${scopeSelector}${sel}`, `${scopeSelector} ${sel}`)
-    else out.push(`${scopeSelector} ${sel}`)
+    else if (/^(?::root|html|body|:host)([\s>+~.:[#])/i.test(sel)) {
+      if (hasRootSiblingCombinator(sel)) continue
+      out.push(sel.replace(/^(?::root|html|body|:host)/i, scopeSelector))
+    } else if (/^\.alook-slide-stage(?:$|[\s>+~.:[#])/.test(sel)) {
+      if (hasRootSiblingCombinator(sel)) continue
+      out.push(`${scopeSelector}${sel}`, `${scopeSelector} ${sel}`)
+    } else out.push(`${scopeSelector} ${sel}`)
   }
   return out.join(",")
 }
@@ -214,7 +263,8 @@ function processCssBlocks(
     const prelude = css.slice(start, i).trim()
     if (css[i] === ";" || css[i] === "}") { i++; continue }
     const bodyStart = ++i
-    for (let depth = 1; i < len && depth > 0; i++) {
+    let depth = 1
+    for (; i < len && depth > 0; i++) {
       if (css[i] === "\\" && i + 1 < len) { i++; continue }
       if (css[i] === '"' || css[i] === "'") {
         const end = scanQuotedEnd(css, i)
@@ -226,6 +276,7 @@ function processCssBlocks(
       if (css[i] === "{") depth++
       else if (css[i] === "}") depth--
     }
+    if (depth !== 0) break
     const blockBody = css.slice(bodyStart, Math.max(bodyStart, i - 1))
     if (!prelude || BLOCKED_AT_RULE_RE.test(prelude)) continue
     if (prelude.startsWith("@")) {
@@ -239,6 +290,7 @@ function processCssBlocks(
       }
       continue
     }
+    if (hasUnquotedBraces(blockBody)) continue
     const decls = sanitizeDeclarations(blockBody, assetBaseUrl, keyframePrefix, declaredKeyframes)
     if (!decls) continue
     if (insideKeyframes) {

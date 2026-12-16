@@ -49,4 +49,28 @@ describe("buildClaudeArgs — model flag is conditional", () => {
     expect(idx).toBeGreaterThan(-1);
     expect(args[idx + 1]).toBe("sess-42");
   });
+
+  it("rejects shell injection payloads in model, reasoningEffort, sessionId, and disallowedTools (RedTeam #10)", () => {
+    expect(() =>
+      buildClaudeArgs({
+        runtimeConfig: makeRuntimeConfig({ model: { kind: "named", name: "opus&calc.exe" } }),
+      }),
+    ).toThrow(/model/i);
+    expect(() =>
+      buildClaudeArgs({
+        runtimeConfig: makeRuntimeConfig({ reasoningEffort: "high|whoami" }),
+      }),
+    ).toThrow(/reasoningEffort/i);
+    expect(() =>
+      buildClaudeArgs({
+        sessionId: "sess&calc.exe",
+        runtimeConfig: makeRuntimeConfig(),
+      }),
+    ).toThrow(/sessionId/i);
+    expect(() =>
+      buildClaudeArgs({
+        runtimeConfig: makeRuntimeConfig({ disallowedTools: "EnterPlanMode&calc.exe" }),
+      }),
+    ).toThrow(/disallowedTools/i);
+  });
 });

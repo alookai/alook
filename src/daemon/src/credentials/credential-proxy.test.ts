@@ -435,7 +435,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     proxy = await startCredentialProxy(broker);
     const reg = broker.mint("agent-1", "launch-1", ["send", "read"], REAL_KEY);
 
-    const r = await post(proxy.url, reg.voucher, "/send");
+    const r = await post(proxy.url, reg.voucher, "/api/community/channels/ch_1/messages");
     expect(r.status).toBe(200);
     const seen = upstream.seen.at(-1)!;
     expect(seen.authorization).toBe(`Bearer ${REAL_KEY}`);
@@ -453,11 +453,11 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     const a = broker.mint("agent-a", "l", ["send"], "sk_agent_AAA");
     const b = broker.mint("agent-b", "l", ["send"], "sk_agent_BBB");
 
-    await post(proxy.url, a.voucher, "/send");
+    await post(proxy.url, a.voucher, "/api/community/channels/ch_1/messages");
     expect(upstream.seen.at(-1)!.authorization).toBe("Bearer sk_agent_AAA");
     expect(upstream.seen.at(-1)!.agentId).toBe("agent-a");
 
-    await post(proxy.url, b.voucher, "/send");
+    await post(proxy.url, b.voucher, "/api/community/channels/ch_1/messages");
     expect(upstream.seen.at(-1)!.authorization).toBe("Bearer sk_agent_BBB");
     expect(upstream.seen.at(-1)!.agentId).toBe("agent-b");
   });
@@ -468,7 +468,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
     proxy = await startCredentialProxy(broker);
 
-    const r = await post(proxy.url, "vch_made_up", "/send");
+    const r = await post(proxy.url, "vch_made_up", "/api/community/channels/ch_1/messages");
     expect(r.status).toBe(401);
     expect(r.body).toContain("invalid local agent proxy token");
     expect(upstream.seen.length).toBe(0);
@@ -518,15 +518,19 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     ]);
   });
 
-  it("leaves non-/api paths untouched", async () => {
+  it("fails closed (404 not_found) on unmatched non-/api paths without forwarding Bearer runnerKey (RedTeam #12)", async () => {
     const upstream = await startUpstream();
     upstreamClose = upstream.close;
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
     proxy = await startCredentialProxy(broker);
-    const reg = broker.mint("agent-1", "l", ["send"], REAL_KEY);
+    const reg = broker.mint("agent-1", "l", ["send", "read"], REAL_KEY);
 
-    await post(proxy.url, reg.voucher, "/send");
-    expect(upstream.seen.at(-1)!.path).toBe("/send");
+    for (const unmatchedPath of ["/send", "/admin/secret", "/internal/debug"]) {
+      const r = await post(proxy.url, reg.voucher, unmatchedPath);
+      expect(r.status).toBe(404);
+      expect(JSON.parse(r.body)).toEqual({ error: "unknown API route", code: "not_found" });
+    }
+    expect(upstream.seen).toHaveLength(0);
   });
 
   it("a revoked voucher stops working", async () => {
@@ -537,7 +541,7 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     const reg = broker.mint("a", "l", ["send"], REAL_KEY);
     broker.revoke(reg.voucher);
 
-    const r = await post(proxy.url, reg.voucher, "/send");
+    const r = await post(proxy.url, reg.voucher, "/api/community/channels/ch_1/messages");
     expect(r.status).toBe(401);
   });
 
@@ -1120,7 +1124,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const reg = broker.mint("a", "l", ["send"], REAL_KEY);
 
     const start = Date.now();
-    const r = await post(proxy.url, reg.voucher, "/send");
+    const r = await post(proxy.url, reg.voucher, "/api/community/channels/ch_1/messages");
     expect(r.status).toBe(504);
     expect(JSON.parse(r.body).code).toBe("upstream_timeout");
     // Bounded by the timeout, not hanging indefinitely.
@@ -1134,7 +1138,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     proxy = await startCredentialProxy(broker, { upstreamTimeoutMs: 100 });
     const reg = broker.mint("a", "l", ["send"], REAL_KEY);
 
-    await post(proxy.url, reg.voucher, "/send");
+    await post(proxy.url, reg.voucher, "/api/community/channels/ch_1/messages");
     // Give the destroyed socket a moment to actually finish closing.
     await new Promise((r) => setTimeout(r, 300));
     expect(hung.connectionsClosed()).toBe(1);
@@ -1150,7 +1154,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const reg = broker.mint("a", "l", ["send"], REAL_KEY);
 
     const controller = new AbortController();
-    const pending = fetch(`${proxy.url}/send`, {
+    const pending = fetch(`${proxy.url}/api/community/channels/ch_1/messages`, {
       method: "POST",
       headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
       body: JSON.stringify({}),
@@ -1177,7 +1181,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const reg = broker.mint("a", "l", ["send"], REAL_KEY);
 
     const start = Date.now();
-    const res = await fetch(`${proxy.url}/send`, {
+    const res = await fetch(`${proxy.url}/api/community/channels/ch_1/messages`, {
       method: "POST",
       headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
       body: JSON.stringify({}),
@@ -1207,7 +1211,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const reg = broker.mint("a", "l", ["send"], REAL_KEY);
 
     const start = Date.now();
-    const res = await fetch(`${proxy.url}/send`, {
+    const res = await fetch(`${proxy.url}/api/community/channels/ch_1/messages`, {
       method: "POST",
       headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
       body: JSON.stringify({}),
@@ -1225,7 +1229,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     proxy = await startCredentialProxy(broker, { upstreamTimeoutMs: 2000 });
     const reg = broker.mint("agent-1", "l", ["send"], REAL_KEY);
 
-    const r = await post(proxy.url, reg.voucher, "/send");
+    const r = await post(proxy.url, reg.voucher, "/api/community/channels/ch_1/messages");
     expect(r.status).toBe(200);
   });
 

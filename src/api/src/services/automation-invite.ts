@@ -4,9 +4,10 @@ import { z } from "zod"
 import type { ApiAutomationMessageEnv } from "./automation-message"
 import { parseJsonWithSchema } from "./bot-creation"
 import { getPrimaryDb } from "./db"
-import { fanOutToServerMembers } from "./fanout"
+import { fanOutToServerAdminsAndCreator } from "./fanout"
 import { createCommunityMessage } from "./message-create"
 import type { ApiDispatchDeps } from "./message-dispatcher"
+import { requireServerCapability } from "./permissions"
 import { checkRateLimit } from "./rate-limit"
 import { addOwnedBotToServer } from "./server-domain"
 
@@ -74,6 +75,11 @@ export async function inviteAutomationFriend(
     )
   }
 
+  const inviteAuth = await requireServerCapability(db, server.id, ctx.userId, "server.create_invite")
+  if (!inviteAuth.ok) {
+    return Response.json({ error: inviteAuth.error }, { status: inviteAuth.status })
+  }
+
   const messageLimit = await checkRateLimit(ctx.env, "community:msgSend", ctx.userId)
   if (!messageLimit.allowed) {
     return Response.json(
@@ -97,7 +103,7 @@ export async function inviteAutomationFriend(
       maxActive: MAX_ACTIVE_INVITES_PER_SERVER,
     })
     if (created) {
-      void fanOutToServerMembers(deps, server.id, {
+      void fanOutToServerAdminsAndCreator(deps, server.id, ctx.userId, {
         type: WS_EVENTS.INVITE_CREATE,
         serverId: server.id,
         invite: {

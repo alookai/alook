@@ -208,4 +208,34 @@ describe("work-threads inline HTML prompt & rules", () => {
       ],
     })).toBe(false);
   });
+
+  it("rejects shell injection payloads in model, effort, runtime, and externalSessionId (RedTeam #10)", () => {
+    const baseSend = {
+      type: "work:send" as const,
+      channelId: "wt_1",
+      turnId: "turn_12345678",
+      cwd: null,
+      runtime: "claude",
+      model: "claude-opus-4-6",
+      effort: "high",
+      externalSessionId: "ses_abc-123:456",
+      prompt: "ok",
+    };
+    expect(WorkSendCommandSchema.safeParse(baseSend).success).toBe(true);
+    for (const cursorModel of ["composer-2.5[fast=true]", "grok-4.6[effort=high,fast=true]"]) {
+      expect(WorkSendCommandSchema.safeParse({ ...baseSend, model: cursorModel }).success).toBe(true);
+    }
+    for (const badModel of ["opus&calc.exe", "opus|whoami", "opus^calc", "%COMSPEC%", "--danger", "a b", "opus\r\ncalc"]) {
+      expect(WorkSendCommandSchema.safeParse({ ...baseSend, model: badModel }).success).toBe(false);
+    }
+    for (const badEffort of ["high&calc", "high|id", "--bad", "high low"]) {
+      expect(WorkSendCommandSchema.safeParse({ ...baseSend, effort: badEffort }).success).toBe(false);
+    }
+    for (const badSession of ["ses_1&calc.exe", "$(whoami)", "--resume", "ses 1"]) {
+      expect(WorkSendCommandSchema.safeParse({ ...baseSend, externalSessionId: badSession }).success).toBe(false);
+    }
+    for (const badRuntime of ["claude&calc", "../bin/sh", "-v"]) {
+      expect(WorkSendCommandSchema.safeParse({ ...baseSend, runtime: badRuntime }).success).toBe(false);
+    }
+  });
 });

@@ -27,7 +27,8 @@ symlinkSync(join(native, '@earendil-works/pi-durable/dist'), join(durable, 'dist
 const nativePi = pathToFileURL(join(native, '@earendil-works/pi-durable/dist/index.js')).href;
 writeFileSync(join(durable, 'fixture.mjs'), readFileSync(join(fixtures, 'pi-harness.mjs'), 'utf8').replaceAll("'@earendil-works/pi-durable'", JSON.stringify(nativePi)));
 process.env.QODER_PERSONAL_ACCESS_TOKEN = 'fixture-local-token';
-process.chdir(prefix);
+const prevNpmPrefix = process.env.npm_config_prefix;
+process.env.npm_config_prefix = prefix;
 const wait = async (test, label) => { for (let i = 0; i < 1000; i++) {
     if (test())
         return;
@@ -91,7 +92,13 @@ try {
                 driverFor: () => ({ id }),
                 baseContextFor: agentId => ({ agentId, workingDirectory: managerRoot, standingPrompt: 'Managed fixture', agentCliPath, credentialProxy: { broker, proxyUrl: 'http://127.0.0.1:9', runnerKey: 'fixture', capabilities: [] } }),
                 sessionFactory: async (input) => {
-                    managed = await nativeFactory(input);
+                    managed = await nativeFactory(command ? {
+                        ...input,
+                        config: {
+                            ...input.config,
+                            runtimeConfig: { ...(input.config.runtimeConfig ?? {}), command },
+                        },
+                    } : input);
                     opens++;
                     return managed;
                 },
@@ -101,7 +108,7 @@ try {
             const router = new daemon.AgentRouter({ manager, channel, logger, runtimeReport: [{ id, status: 'healthy' }], formatUnreadNoticeText: notice => 'hold WAKE ' + notice.latestSeq });
             try {
                 await router.start();
-                const wake = latestSeq => ({ type: 'agent:wake', agentId: 'fixture-agent', launchId: 'wake-' + latestSeq, config: { version: 1, runtime: id, model: { kind: 'named', name: model }, provider: { kind: 'default' }, mode: { kind: 'default' }, command }, unreadNotice: { kind: 'unread_notice', channel: '/fixture#1234/general', latestSeq } });
+                const wake = latestSeq => ({ type: 'agent:wake', agentId: 'fixture-agent', launchId: 'wake-' + latestSeq, config: { version: 1, runtime: id, model: { kind: 'named', name: model }, provider: { kind: 'default' }, mode: { kind: 'default' } }, unreadNotice: { kind: 'unread_notice', channel: '/fixture#1234/general', latestSeq } });
                 await handler(wake(1));
                 await wait(() => manager.snapshot().agents['fixture-agent']?.status === 'running', id + ' manager running');
                 await handler(wake(2));
@@ -124,6 +131,8 @@ try {
     }
 }
 finally {
+    if (prevNpmPrefix === undefined) delete process.env.npm_config_prefix;
+    else process.env.npm_config_prefix = prevNpmPrefix;
     process.chdir(repository);
     rmSync(prefix, { recursive: true, force: true });
 }

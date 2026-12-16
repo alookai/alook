@@ -1,5 +1,9 @@
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { messageModelObservation } from "../../internal/model-observation.js";
-import { readPiSdkVersion } from "./paths.js";
+import { killProcessTree, spawnAgentProcess } from "../../internal/kill-tree.js";
+import { scrubbedProbeEnv } from "../../internal/probe.js";
+import { readPiSdkVersion, resolvePiSdkEntryPath } from "./paths.js";
 
 import type {
   BackendAdapter, AdapterLaunchContext, AdapterEvent, VendorSessionHandle,
@@ -10,13 +14,58 @@ import { SettledUsageProjector } from "../../internal/token-usage.js";
 import { parsePiModelCatalog } from "../../internal/model-catalog.js";
 import {
   createPiSessionDependencies,
-  loadPiSdkModule,
   type PiSdkLoader,
   type PiSessionDependencies,
 } from "./session-deps.js";
 import { discoverPiRecentContext } from "./recent-context.js";
 
 const PI_MODEL_PROBE_TIMEOUT_MS = 5_000;
+const PI_PROBE_WORKER_SCRIPT = [
+  "const url = process.argv[1];",
+  "const sdk = await import(url);",
+  "const runtime = sdk.ModelRegistry && sdk.AuthStorage ? sdk.ModelRegistry.create(sdk.AuthStorage.create()) : await sdk.ModelRuntime.create();",
+  "const models = await runtime.getAvailable();",
+  "process.stdout.write(JSON.stringify(Array.isArray(models) ? models : []));",
+].join(" ");
+
+async function probePiModelsInSubprocess(entryPath: string | undefined, timeoutMs: number) {
+  if (!entryPath) return undefined;
+  const child = spawnAgentProcess(
+    process.execPath,
+    ["--input-type=module", "-e", PI_PROBE_WORKER_SCRIPT, pathToFileURL(entryPath).href],
+    { cwd: tmpdir(), env: scrubbedProbeEnv(), shell: false, stdin: "ignore" },
+  );
+  child.stderr?.resume();
+  return await new Promise<ReturnType<typeof parsePiModelCatalog>>((resolve) => {
+    let stdout = "";
+    let settled = false;
+    const finish = (value: ReturnType<typeof parsePiModelCatalog>) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      if (child.pid) void killProcessTree(child.pid, { graceMs: 100 }).catch(() => {});
+      else child.kill("SIGKILL");
+      finish(undefined);
+    }, timeoutMs);
+    timer.unref?.();
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      if (stdout.length < 1_048_576) stdout += chunk.toString();
+    });
+    child.on("error", () => finish(undefined));
+    child.on("close", (code) => {
+      if (code !== 0) return finish(undefined);
+      try {
+        const parsed: unknown = JSON.parse(stdout);
+        finish(Array.isArray(parsed) ? parsePiModelCatalog(parsed) : undefined);
+      } catch {
+        finish(undefined);
+      }
+    });
+  });
+}
 
 interface PiSdkAgentSession {
   prompt(text: string, options?: { streamingBehavior?: "steer" | "followUp" }): Promise<void>;
@@ -147,7 +196,7 @@ export class PiDriver implements BackendAdapter {
 
   constructor(
     private readonly dependenciesFor: (ctx: AdapterLaunchContext) => PiSessionDependencies = createPiSessionDependencies,
-    private readonly loadSdk: PiSdkLoader = loadPiSdkModule,
+    private readonly loadSdk?: PiSdkLoader,
     private readonly readVersion: () => string | undefined = readPiSdkVersion,
   ) {}
 
@@ -160,6 +209,10 @@ export class PiDriver implements BackendAdapter {
       return { status: "unhealthy" as const, lastError: "sdk_not_installed" };
     }
     if (!includeModels) return { status: "healthy" as const, version };
+    if (!this.loadSdk) {
+      const reasoning = await probePiModelsInSubprocess(resolvePiSdkEntryPath(), PI_MODEL_PROBE_TIMEOUT_MS);
+      return { status: "healthy" as const, version, reasoning };
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const reasoning = await Promise.race([

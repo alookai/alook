@@ -25,6 +25,9 @@ describe("safe redirect paths", () => {
     "/c/%0ame",
     "/" + "a".repeat(2048),
     "%",
+    "/c/%252e%252e/pricing%25ZZ",
+    "/%252f%25ZZ",
+    "/c/me?x=%250a%25ZZ",
   ])("rejects an unsafe path: %s", (path) => {
     expect(isSafeRedirectPath(path)).toBe(false);
     expect(safeRedirectPath(path)).toBe("/c/me");

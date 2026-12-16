@@ -9,7 +9,8 @@ import {
   formatAnalyticsConsentSetCookie,
 } from "../services/analytics-consent"
 import { getPublicPricing } from "../services/billing/catalog"
-import { billingClient, billingFailure, billingResponse } from "../services/billing/client"
+import { billingClient, billingFailure } from "../services/billing/client"
+import { bytesToHex } from "../services/bot-webhook-crypto"
 import { getDb, getPrimaryDb } from "../services/db"
 import type { ApiAnalyticsConsentDecision } from "../services/misc-domain"
 import { checkRateLimit } from "../services/rate-limit"
@@ -95,13 +96,48 @@ export const newsletterRoutes = new Hono<AppEnv>()
     return noStoreJson({ ok: true, status: "subscribed" }, 200)
   })
 
+class PublicPricingRateLimitError extends Error {
+  constructor(readonly retryAfterSec: number) {
+    super("public pricing rate limited")
+  }
+}
+
+async function hashClientIpForRateLimit(ip: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ip))
+  return bytesToHex(new Uint8Array(digest).slice(0, 16))
+}
+
 export const pricingRoutes = new Hono<AppEnv>()
   .get("/", async (c) => {
     try {
-      return billingResponse(
-        await getPublicPricing(getDb(c.env.DB), () => billingClient(c.env), c.env),
+      const pricing = await getPublicPricing(
+        getDb(c.env.DB),
+        () => billingClient(c.env),
+        c.env,
+        {
+          onCacheMiss: async () => {
+            const ipKey = await hashClientIpForRateLimit(resolveClientIp(c.req.raw))
+            const rate = await checkRateLimit(c.env, "billing:publicPricing", ipKey)
+            if (!rate.allowed) {
+              throw new PublicPricingRateLimitError(rate.retryAfterSec)
+            }
+          },
+        },
       )
+      return Response.json(pricing, {
+        status: 200,
+        headers: {
+          "Cache-Control": "public, max-age=60, stale-while-revalidate=300",
+        },
+      })
     } catch (error) {
+      if (error instanceof PublicPricingRateLimitError) {
+        return noStoreJson(
+          { error: "Too many pricing requests. Please try again later." },
+          429,
+          { "Retry-After": String(error.retryAfterSec) },
+        )
+      }
       return billingFailure(error, "public_pricing")
     }
   })

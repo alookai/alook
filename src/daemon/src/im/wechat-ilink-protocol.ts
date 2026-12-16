@@ -64,39 +64,60 @@ export function hasIlinkApiError(data: IlinkApiErrorLike | null | undefined): bo
   );
 }
 
-export function isAllowedUploadUrl(rawUrl: string, cdnBaseUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol === "https:") return true;
-    const cdnParsed = new URL(cdnBaseUrl);
-    return parsed.origin === cdnParsed.origin;
-  } catch {
-    return false;
-  }
+function isAllowedWeChatApiHost(host: string): boolean {
+  const lower = host.toLowerCase();
+  return lower === "weixin.qq.com" || lower.endsWith(".weixin.qq.com");
 }
 
-export function isAllowedInboundMediaUrl(rawUrl: string, cdnBaseUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
-    const host = parsed.hostname.toLowerCase();
-    if (ALLOWED_ILINK_CDN_HOSTS.has(host)) return true;
-    const cdnParsed = new URL(cdnBaseUrl);
-    return parsed.origin === cdnParsed.origin;
-  } catch {
-    return false;
-  }
+function isAllowedWeChatCdnHost(host: string): boolean {
+  const lower = host.toLowerCase();
+  return ALLOWED_ILINK_CDN_HOSTS.has(lower) || isAllowedWeChatApiHost(lower);
 }
 
-export function sanitizeRedirectBaseUrl(redirectHost: string): string | null {
-  const trimmed = redirectHost.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
-  if (!trimmed || /[\s/@\\]/.test(trimmed)) return null;
+function isStrictHttpsUrl(parsed: URL): boolean {
+  return (
+    parsed.protocol === "https:"
+    && !parsed.username
+    && !parsed.password
+    && (!parsed.port || parsed.port === "443")
+  );
+}
+
+export function sanitizeWeChatBaseUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim().replace(/\/+$/, "");
+  if (!trimmed || /[\s\\]/.test(trimmed)) return null;
   try {
-    const parsed = new URL(`https://${trimmed}`);
+    const parsed = new URL(trimmed);
+    if (!isStrictHttpsUrl(parsed) || !isAllowedWeChatApiHost(parsed.hostname)) return null;
     return parsed.origin;
   } catch {
     return null;
   }
+}
+
+function isAllowedWeChatMediaUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return isStrictHttpsUrl(parsed) && isAllowedWeChatCdnHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function isAllowedUploadUrl(rawUrl: string, _cdnBaseUrl?: string): boolean {
+  return isAllowedWeChatMediaUrl(rawUrl);
+}
+
+export function isAllowedInboundMediaUrl(rawUrl: string, _cdnBaseUrl?: string): boolean {
+  return isAllowedWeChatMediaUrl(rawUrl);
+}
+
+export function sanitizeRedirectBaseUrl(redirectHost: string): string | null {
+  const raw = redirectHost.trim();
+  if (!raw || /^http:\/\//i.test(raw)) return null;
+  const trimmed = raw.replace(/^https:\/\//i, "").replace(/\/+$/, "");
+  if (!trimmed || /[\s/@\\]/.test(trimmed)) return null;
+  return sanitizeWeChatBaseUrl(`https://${trimmed}`);
 }
 
 export function extractTextFromItems(items: readonly IlinkMessageItem[], depth = 0): string {

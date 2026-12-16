@@ -61,6 +61,7 @@ async function postSendMessageItems(
         method: "POST",
         headers: ilinkPostHeaders(token, body),
         body,
+        redirect: "manual",
       });
       const data = (await res.json().catch(() => null)) as IlinkApiErrorLike | null;
 

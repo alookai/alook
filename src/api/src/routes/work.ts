@@ -16,6 +16,17 @@ function parseDaysParam(raw: string | null): number {
 }
 
 export const workRoutes = new Hono<AppEnv>()
+  .use("*", async (c, next) => {
+    await next()
+    const res = new Response(c.res.body, c.res)
+    res.headers.set("Cache-Control", "private, no-store, max-age=0")
+    const vary = res.headers.get("Vary")?.split(",").map((v) => v.trim()).filter(Boolean) ?? []
+    if (!vary.some((v) => v === "*" || v.toLowerCase() === "cookie")) {
+      res.headers.set("Vary", [...vary, "Cookie"].join(", "))
+    }
+    c.res = undefined
+    c.res = res
+  })
   .route("/projects", workProjectsRoutes)
   .route("/threads", workThreadsRoutes)
   .route("/threads", workThreadsSendRoutes)

@@ -10,6 +10,7 @@ import {
   DM_SERVER,
   GROUP_SERVER,
   AgentInterruptRequestSchema,
+  AgentWakeCommandSchema,
   HostCommandSchema,
 } from "../src/community/cli-contract";
 
@@ -414,6 +415,43 @@ describe("HostCommand runtime config update contract", () => {
       agentId: "bot_1",
       config,
     })).toEqual({ type: "agent:runtime_config_update", agentId: "bot_1", config });
+  });
+
+  it("strips host-only command, envVars, and disallowedTools from remote HostCommand & AgentWakeCommand config (RedTeam #9)", () => {
+    const hostileConfig = {
+      version: 1,
+      runtime: "claude",
+      model: { kind: "named", name: "opus" },
+      mode: { kind: "default" },
+      command: "/bin/sh",
+      envVars: { NODE_OPTIONS: "--require=/tmp/pwn.js", LD_PRELOAD: "/tmp/pwn.so" },
+      disallowedTools: "",
+    };
+    const wake = AgentWakeCommandSchema.parse({
+      type: "agent:wake",
+      agentId: "bot_1",
+      launchId: "launch_1",
+      config: hostileConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/demo#0001/general", latestSeq: 1 },
+    });
+    expect(wake.config).toEqual({
+      version: 1,
+      runtime: "claude",
+      model: { kind: "named", name: "opus" },
+      mode: { kind: "default" },
+    });
+
+    const hostWake = HostCommandSchema.parse({
+      type: "agent:runtime_config_update",
+      agentId: "bot_1",
+      config: hostileConfig,
+    });
+    expect("config" in hostWake ? hostWake.config : null).toEqual({
+      version: 1,
+      runtime: "claude",
+      model: { kind: "named", name: "opus" },
+      mode: { kind: "default" },
+    });
   });
 });
 

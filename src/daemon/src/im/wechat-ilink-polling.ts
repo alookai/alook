@@ -110,6 +110,7 @@ export async function runWeChatPollLoop(
           headers: ilinkPostHeaders(ctx.state.token, body),
           body,
           signal: reqAbort.signal,
+          redirect: "manual",
         });
         data = (await res.json().catch(() => null)) as IlinkGetUpdatesResponse | null;
       } finally {

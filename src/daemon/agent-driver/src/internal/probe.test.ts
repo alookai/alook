@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { describe, it, expect, vi } from "vitest";
 import { execFileSync } from "child_process";
 import {
+  assertSafeWindowsShellArgs,
+  SAFE_MODEL_ARG_RE,
   extractWindowsShimTargets,
   resolveCommandOnPath,
   resolveClaudeCommand,
@@ -484,5 +486,44 @@ describe("Windows shim paths with spaces", () => {
     expect(extractWindowsShimTargets(opencodeCmd, () => opencodeShim)).toEqual([
       "C:\\Users\\Alook User\\AppData\\Roaming\\npm\\node_modules\\opencode-ai\\bin\\opencode",
     ]);
+  });
+
+  it("unwraps Windows npm .cmd shims to node.exe with shell: false and rejects shell metacharacters when shell: true (RedTeam #10)", () => {
+    const shimPath = "C:\\Users\\Alook User\\AppData\\Roaming\\npm\\claude.cmd";
+    const nodeExe = "C:\\Users\\Alook User\\AppData\\Roaming\\npm\\node.exe";
+    const cliJs = "C:\\Users\\Alook User\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js";
+    const shimBody = [
+      "@ECHO off",
+      'IF EXIST "%dp0%\\node.exe" (',
+      '  "%dp0%\\node.exe"  "%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*',
+      ")",
+    ].join("\r\n");
+
+    const spec = resolveSpawnSpec(
+      "claude",
+      ["--model", "opus"],
+      undefined,
+      {
+        which: (cmd) => (cmd === "claude" ? shimPath : null),
+        readFileSync: () => shimBody,
+        existsSync: (p) => p === nodeExe || p === cliJs,
+      },
+      "win32",
+    );
+    expect(spec).toEqual({
+      command: nodeExe,
+      args: [cliJs, "--model", "opus"],
+      shell: false,
+    });
+
+    expect(() => assertSafeWindowsShellArgs("C:\\tools\\claude.cmd", ["--model", "opus&calc.exe"])).toThrow();
+    expect(() => assertSafeWindowsShellArgs("C:\\tools\\claude.cmd", ["--gemini-dir", "C:\\tmp\\a|whoami"])).toThrow();
+    expect(() => assertSafeWindowsShellArgs("C:\\tools\\claude.cmd", ["--model", 'opus"'])).toThrow();
+    expect(SAFE_MODEL_ARG_RE.test("composer-2.5[fast=true]")).toBe(true);
+    expect(SAFE_MODEL_ARG_RE.test("grok-4.6[effort=high,fast=true]")).toBe(true);
+    for (const bad of ["opus&calc", "opus|id", "opus^x", "%COMSPEC%", "opus\r\ncalc"]) {
+      expect(SAFE_MODEL_ARG_RE.test(bad)).toBe(false);
+    }
+    expect(() => assertSafeWindowsShellArgs("C:\\tools\\claude.cmd", ["--settings", '{"fastMode":true}'])).not.toThrow();
   });
 });

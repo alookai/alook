@@ -2,7 +2,7 @@ import type Sqlite from "better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { Database } from "../../src/db"
 import { claimPendingEvents } from "../../src/db/queries/community/funnel-analytics"
-import { useInvite } from "../../src/db/queries/community/invite"
+import { listServerManagerUserIds, useInvite } from "../../src/db/queries/community/invite"
 import { createMigratedDb } from "../helpers/migrated-db"
 
 describe("invite membership funnel boundary", () => {
@@ -50,5 +50,20 @@ describe("invite membership funnel boundary", () => {
       member: { userId: "bot" },
     })
     await expect(claimPendingEvents(db, "owner", "invited_human_joined")).resolves.toEqual([])
+  })
+
+  it("lists only server owner and admin userIds via indexed server_id lookup (RedTeam #2)", async () => {
+    sqlite.prepare(
+      "INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES (?, ?, ?, ?, ?)",
+    ).run("m_owner", "srv_mgr", "owner", "owner", "2026-09-14T00:00:00.000Z")
+    sqlite.prepare(
+      "INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES (?, ?, ?, ?, ?)",
+    ).run("m_admin", "srv_mgr", "human", "admin", "2026-09-14T00:00:00.000Z")
+    sqlite.prepare(
+      "INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES (?, ?, ?, ?, ?)",
+    ).run("m_member", "srv_mgr", "bot", "member", "2026-09-14T00:00:00.000Z")
+
+    const managers = await listServerManagerUserIds(db, "srv_mgr")
+    expect(managers.sort()).toEqual(["human", "owner"])
   })
 })

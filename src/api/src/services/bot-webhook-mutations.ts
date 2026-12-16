@@ -155,14 +155,23 @@ export async function executeCreateBotWebhook(
         error: `${meta.label} App ID and App Secret are required`,
       }
     }
+    const verificationToken = body.feishuVerificationToken?.trim() || null
+    const encryptKey = body.feishuEncryptKey?.trim() || null
+    if (!verificationToken && !encryptKey) {
+      return {
+        ok: false,
+        status: 400,
+        error: `${meta.label} Encrypt Key or Verification Token is required`,
+      }
+    }
     config.region = resolveFeishuRegion(body.provider, body.feishuRegion)
     config.feishuAppId = appId
     outboundCreds = {
       platform: "feishu",
       appId,
       appSecret,
-      verificationToken: body.feishuVerificationToken?.trim() || null,
-      encryptKey: body.feishuEncryptKey?.trim() || null,
+      verificationToken,
+      encryptKey,
     }
   } else if (body.provider === "slack") {
     const signingSecret = body.signingSecret?.trim()
@@ -413,6 +422,13 @@ export async function executeUpdateBotWebhook(
           body.feishuEncryptKey !== undefined
             ? body.feishuEncryptKey.trim() || null
             : (prevFeishu?.encryptKey ?? null),
+      }
+      if (!nextCreds.verificationToken && !nextCreds.encryptKey) {
+        return {
+          ok: false,
+          status: 400,
+          error: `${meta.label} Encrypt Key or Verification Token is required`,
+        }
       }
       try {
         nextOutboundCredsEnc = await encryptOutboundImCreds(env, nextCreds)

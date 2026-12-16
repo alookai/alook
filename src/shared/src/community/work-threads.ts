@@ -35,8 +35,16 @@ export const WORK_THREAD_MAX_QUEUED_PROMPTS = 8;
 export const WORK_THREAD_MAX_SUBAGENTS = 8;
 export const WORK_THREAD_MAX_RETAINED_TURN_META = 64;
 
-export const WorkRuntimeSchema = z.string().trim().min(1).max(64);
+export const WORK_RUNTIME_REGEX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export const WORK_MODEL_REGEX = /^[A-Za-z0-9@][A-Za-z0-9._:/@+=,\-[\]]{0,127}$/;
+export const WORK_EFFORT_REGEX = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+export const WORK_EXTERNAL_SESSION_ID_REGEX = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$/;
+
+export const WorkRuntimeSchema = z.string().trim().min(1).max(64).regex(WORK_RUNTIME_REGEX);
 export type WorkRuntime = z.infer<typeof WorkRuntimeSchema>;
+export const WorkModelSchema = z.string().trim().min(1).max(128).regex(WORK_MODEL_REGEX);
+export const WorkEffortSchema = z.string().trim().min(1).max(32).regex(WORK_EFFORT_REGEX);
+export const WorkExternalSessionIdSchema = z.string().trim().min(1).max(256).regex(WORK_EXTERNAL_SESSION_ID_REGEX);
 
 export const WorkThreadStatusSchema = z.enum(["idle", "running", "waiting_input", "failed"]);
 export type WorkThreadStatus = z.infer<typeof WorkThreadStatusSchema>;
@@ -180,10 +188,10 @@ export const WorkSendCommandSchema = z.object({
   channelId: z.string().min(1),
   turnId: z.string().min(1),
   cwd: z.string().nullable(),
-  runtime: z.string().min(1),
-  model: z.string().nullable(),
-  effort: z.string().nullable(),
-  externalSessionId: z.string().nullable(),
+  runtime: WorkRuntimeSchema,
+  model: WorkModelSchema.nullable(),
+  effort: WorkEffortSchema.nullable(),
+  externalSessionId: WorkExternalSessionIdSchema.nullable(),
   prompt: z.string(),
   attachments: z.array(WorkAttachmentRefSchema).optional(),
   systemPromptAppend: z.string().optional(),
@@ -372,17 +380,17 @@ export const CreateWorkProjectSchema = z.object({
   name: z.string().trim().min(1).max(WORK_PROJECT_NAME_MAX_LENGTH),
   cwd: z.string().trim().min(1).max(WORK_CWD_MAX_LENGTH),
   gitBranch: z.string().trim().max(WORK_BRANCH_MAX_LENGTH).nullable().optional(),
-  defaultRuntime: z.string().trim().min(1).max(64).nullable().optional(),
-  defaultModel: z.string().trim().min(1).max(128).nullable().optional(),
-  defaultEffort: z.string().trim().min(1).max(32).nullable().optional(),
+  defaultRuntime: WorkRuntimeSchema.nullable().optional(),
+  defaultModel: WorkModelSchema.nullable().optional(),
+  defaultEffort: WorkEffortSchema.nullable().optional(),
 });
 
 export const UpdateWorkProjectSchema = z.object({
   name: z.string().trim().min(1).max(WORK_PROJECT_NAME_MAX_LENGTH).optional(),
   gitBranch: z.string().trim().max(WORK_BRANCH_MAX_LENGTH).nullable().optional(),
-  defaultRuntime: z.string().trim().min(1).max(64).nullable().optional(),
-  defaultModel: z.string().trim().min(1).max(128).nullable().optional(),
-  defaultEffort: z.string().trim().min(1).max(32).nullable().optional(),
+  defaultRuntime: WorkRuntimeSchema.nullable().optional(),
+  defaultModel: WorkModelSchema.nullable().optional(),
+  defaultEffort: WorkEffortSchema.nullable().optional(),
 });
 
 export const CheckWorkCwdSchema = z.object({
@@ -400,16 +408,16 @@ export const CreateWorkThreadSchema = z.object({
   machineId: z.string().min(1).nullable().optional(),
   cwd: z.string().trim().min(1).max(WORK_CWD_MAX_LENGTH).nullable().optional(),
   title: z.string().trim().max(WORK_THREAD_TITLE_MAX_LENGTH).optional(),
-  runtime: z.string().trim().min(1).max(64),
-  model: z.string().trim().min(1).max(128).nullable().optional(),
-  effort: z.string().trim().min(1).max(32).nullable().optional(),
+  runtime: WorkRuntimeSchema,
+  model: WorkModelSchema.nullable().optional(),
+  effort: WorkEffortSchema.nullable().optional(),
 });
 
 export const UpdateWorkThreadSchema = z.object({
   title: z.string().trim().min(1).max(WORK_THREAD_TITLE_MAX_LENGTH).optional(),
-  runtime: z.string().trim().min(1).max(64).optional(),
-  model: z.string().trim().min(1).max(128).nullable().optional(),
-  effort: z.string().trim().min(1).max(32).nullable().optional(),
+  runtime: WorkRuntimeSchema.optional(),
+  model: WorkModelSchema.nullable().optional(),
+  effort: WorkEffortSchema.nullable().optional(),
   pinned: z.boolean().optional(),
   archived: z.boolean().optional(),
 });
@@ -427,8 +435,8 @@ export const SendWorkTurnSchema = z
       .optional(),
     retryMessageId: z.string().trim().min(1).max(64).optional(),
     runtime: WorkRuntimeSchema.optional(),
-    model: z.string().trim().min(1).max(128).nullable().optional(),
-    effort: z.string().trim().min(1).max(32).nullable().optional(),
+    model: WorkModelSchema.nullable().optional(),
+    effort: WorkEffortSchema.nullable().optional(),
     mode: z.enum(["send", "steer", "queue"]).optional(),
     turnId: z.string().trim().regex(WORK_TURN_ID_REGEX).optional(),
     steerId: z.string().trim().regex(WORK_TURN_ID_REGEX).optional(),
@@ -476,9 +484,9 @@ export const LocalBridgeWorkSendRequestSchema = z.object({
   attachments: z.array(WorkAttachmentRefSchema).max(10).optional(),
   runtime: WorkRuntimeSchema,
   cwd: z.string().max(WORK_CWD_MAX_LENGTH).nullable().optional(),
-  model: z.string().trim().min(1).max(128).nullable().optional(),
-  effort: z.string().trim().min(1).max(32).nullable().optional(),
-  externalSessionId: z.string().min(1).max(256).nullable().optional(),
+  model: WorkModelSchema.nullable().optional(),
+  effort: WorkEffortSchema.nullable().optional(),
+  externalSessionId: WorkExternalSessionIdSchema.nullable().optional(),
   sessionKey: z.string().min(1).max(256).nullable().optional(),
   sender: WorkTurnSenderSchema.optional(),
   ownerHandle: z.string().min(1).max(128).optional(),
@@ -860,3 +868,18 @@ export function buildWorkThreadSystemPromptAppend(options?: {
 
   return [identityLine, ownerIdentityLine, cliGuideLine, inlineHtmlLine, proactiveLine].join("\n");
 }
+
+export function stripUntrustedRuntimeConfigOverrides(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  if (!("command" in record) && !("envVars" in record) && !("disallowedTools" in record)) {
+    return value;
+  }
+  const sanitized = { ...record };
+  delete sanitized.command;
+  delete sanitized.envVars;
+  delete sanitized.disallowedTools;
+  return sanitized;
+}
+
+export const UntrustedRuntimeConfigSchema = z.unknown().transform(stripUntrustedRuntimeConfigOverrides);

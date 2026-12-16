@@ -24,6 +24,7 @@ export interface ProbeDeps {
   which?: (cmd: string) => string | null;
   env?: NodeJS.ProcessEnv;
   existsSync?: (filePath: string) => boolean;
+  readFileSync?: (filePath: string, encoding: "utf8") => string;
 }
 
 function isRunnablePosixFile(candidate: string): boolean {
@@ -279,6 +280,64 @@ export function resolveUserLocalCliFallback(
   return null;
 }
 
+export const SAFE_MODEL_ARG_RE = /^[A-Za-z0-9@][A-Za-z0-9._:/@+=,\-[\]]{0,127}$/;
+export const SAFE_EFFORT_ARG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+export const SAFE_SESSION_ID_ARG_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$/;
+export const SAFE_DISALLOWED_TOOLS_ARG_RE = /^[A-Za-z0-9_*,.:/() -]{1,1024}$/;
+const WINDOWS_SHELL_METACHAR_RE = /[&|<>^%!`\r\n\0]/;
+const ALLOWED_QUOTED_SHELL_ARGS = new Set(['{"fastMode":true}']);
+
+export function assertSafeDriverArg(label: string, value: string, pattern: RegExp): string {
+  if (!pattern.test(value)) {
+    throw new Error(`Invalid ${label} argument: contains disallowed characters`);
+  }
+  return value;
+}
+
+export function assertSafeWindowsShellArgs(command: string, args: readonly string[]): void {
+  if (WINDOWS_SHELL_METACHAR_RE.test(command) || command.includes('"')) {
+    throw new Error("Refusing to invoke Windows shell with unsafe command characters");
+  }
+  for (const arg of args) {
+    if (WINDOWS_SHELL_METACHAR_RE.test(arg)) {
+      throw new Error("Refusing to invoke Windows shell with shell metacharacters in arguments");
+    }
+    if (arg.includes('"') && !ALLOWED_QUOTED_SHELL_ARGS.has(arg)) {
+      throw new Error("Refusing to invoke Windows shell with quoted argument");
+    }
+  }
+}
+
+function resolveWindowsShimDirectSpec(
+  shimPath: string,
+  args: string[],
+  deps: ProbeDeps,
+  platform: NodeJS.Platform,
+): SpawnSpec | null {
+  if (!needsWindowsShimShell(shimPath, platform)) return null;
+  const existsFn = deps.existsSync ?? fs.existsSync;
+  const targets = extractWindowsShimTargets(shimPath, deps.readFileSync);
+  const jsTarget = targets.find((target) => /\.(?:c?js|mjs)$/i.test(target) && existsFn(target));
+  if (jsTarget) {
+    const siblingNode = path.win32.join(path.win32.dirname(shimPath), "node.exe");
+    const nodeCmd =
+      existsFn(siblingNode)
+        ? siblingNode
+        : (resolveCommandOnPath("node", deps)
+          ?? (process.platform === "win32" && /node\.exe$/i.test(process.execPath) ? process.execPath : null));
+    if (nodeCmd) {
+      return { command: nodeCmd, args: [jsTarget, ...args], shell: false };
+    }
+  }
+  const exeTarget = targets.find(
+    (target) => /\.exe$/i.test(target) && !/(?:^|[\\/])node\.exe$/i.test(target) && existsFn(target),
+  );
+  if (exeTarget) {
+    return { command: exeTarget, args, shell: false };
+  }
+  return null;
+}
+
 export function resolveSpawnSpec(
   command: string,
   args: string[],
@@ -292,6 +351,8 @@ export function resolveSpawnSpec(
   const resolved = looksLikePath
     ? target
     : (resolveCommandOnPath(target, deps) ?? resolveUserLocalCliFallback(target, deps, platform) ?? target);
+  const direct = resolveWindowsShimDirectSpec(resolved, args, deps, platform);
+  if (direct) return direct;
   return { command: resolved, args, shell: needsWindowsShimShell(resolved, platform) };
 }
 
@@ -305,6 +366,24 @@ export function probeClaude(deps: ProbeDeps = {}): ProbeResult {
   const r = probeCommandVersion(command, [], deps);
   if (!r.ok) return { status: "unhealthy", lastError: r.error };
   return { status: "healthy", version: r.version };
+}
+
+export function scrubbedProbeEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { CI: "1" };
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    const upper = key.toUpperCase();
+    if (
+      upper.startsWith("ALOOK_")
+      || upper === "NODE_OPTIONS"
+      || upper === "LD_PRELOAD"
+      || upper === "DYLD_INSERT_LIBRARIES"
+    ) {
+      continue;
+    }
+    env[key] = value;
+  }
+  return env;
 }
 
 export function probeCliRuntime(binary: string, deps: ProbeDeps = {}, override?: string): ProbeResult {

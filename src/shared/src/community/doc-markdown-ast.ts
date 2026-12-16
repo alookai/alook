@@ -21,15 +21,82 @@ export interface DocHeading {
 
 const DOC_HEADING_ID_PREFIX = "alook-doc-h-"
 
-export function isSafeDocUrl(raw: string | undefined | null, allowMailto = true): boolean {
+function normalizeDocPathname(pathWithQuery: string): string | null {
+  try {
+    const base = new URL("https://alook.invalid")
+    const initial = new URL(pathWithQuery, base)
+    if (initial.origin !== base.origin) return null
+    let current = initial.pathname.replace(/\/{2,}/g, "/")
+    for (let depth = 0; depth < 8; depth += 1) {
+      let decoded: string
+      try {
+        decoded = decodeURIComponent(current)
+      } catch {
+        return null
+      }
+      if (decoded.includes("\\")) return null
+      const resolved = new URL(decoded, base)
+      if (resolved.origin !== base.origin) return null
+      const next = resolved.pathname.replace(/\/{2,}/g, "/")
+      if (next === current) return current.toLowerCase()
+      current = next
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function isBlockedPreviewDocTarget(rawUrl: string, pathname: string): boolean {
+  if (pathname === "/c/preview" || pathname.startsWith("/c/preview/")) return true
+  if (pathname.startsWith("/api/community/")) {
+    try {
+      const parsed = new URL(rawUrl, "https://alook.invalid")
+      if (parsed.searchParams.get("preview")?.toLowerCase() === "html") return true
+    } catch {
+      return true
+    }
+  }
+  return false
+}
+
+function isBlockedAlookImagePath(pathname: string): boolean {
+  if (pathname === "/auth" || pathname.startsWith("/auth/")) return true
+  if (pathname === "/c" || pathname.startsWith("/c/")) return true
+  if (pathname === "/api" || (pathname.startsWith("/api/") && !pathname.startsWith("/api/community/"))) {
+    return true
+  }
+  return false
+}
+
+export function isSafeDocUrl(
+  raw: string | undefined | null,
+  allowMailto = true,
+  isImage = !allowMailto,
+): boolean {
   if (!raw) return false
   const trimmed = raw.trim()
   if (!trimmed) return false
-  if (trimmed.startsWith("#") || (trimmed.startsWith("/") && !trimmed.startsWith("//"))) return true
+  if (trimmed.startsWith("#")) return !isImage
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.includes("\\")) return false
+    const pathname = normalizeDocPathname(trimmed)
+    if (!pathname || isBlockedPreviewDocTarget(trimmed, pathname)) return false
+    if (isImage) return pathname.startsWith("/api/community/")
+    return true
+  }
   try {
     const parsed = new URL(trimmed)
-    if (parsed.protocol === "https:" || parsed.protocol === "http:") return true
-    if (allowMailto && parsed.protocol === "mailto:") return true
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      const host = parsed.hostname.toLowerCase()
+      if (host === "alook.ai" || host.endsWith(".alook.ai") || host === "localhost") {
+        const pathname = normalizeDocPathname(parsed.pathname)
+        if (!pathname || isBlockedPreviewDocTarget(trimmed, pathname)) return false
+        if (isImage && isBlockedAlookImagePath(pathname)) return false
+      }
+      return true
+    }
+    if (allowMailto && !isImage && parsed.protocol === "mailto:") return true
     return false
   } catch {
     return false

@@ -144,7 +144,7 @@ export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog
 }
 
 async function readAgyCommand(spec: ReturnType<typeof agySpawnSpec>, args: string[], includeStderr: boolean): Promise<string> {
-  const child = spawnAgentProcess(spec.command, args, { cwd: process.cwd(), env: { ...process.env, CI: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, shell: spec.shell, stdin: "ignore" });
+  const child = spawnAgentProcess(spec.command, [...spec.args, ...args], { cwd: process.cwd(), env: { ...process.env, CI: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, shell: spec.shell, stdin: "ignore" });
   let output = "";
   const collect = (text: string) => { output += text; };
   return runBoundedDiscoveryProcess({
@@ -171,7 +171,7 @@ async function probeAgyModelsViaAcp(
   try {
     let proc: SpawnedProcessHandle;
     try {
-      proc = spawnAgentProcess(spec.command, ["acp", "--stdio", "--gemini-dir", probeDir], {
+      proc = spawnAgentProcess(spec.command, [...spec.args, "acp", "--stdio", "--gemini-dir", probeDir], {
         cwd: probeDir,
         env: { ...process.env, CI: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
         shell: spec.shell,
@@ -285,7 +285,7 @@ async function probeAgyModelsViaAcp(
 
 export async function probeAgy(command?: string, includeModels = false): Promise<ProbeResult> {
   const spec = agySpawnSpec(command);
-  const version = probeCommandVersion(spec.command, [], { env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
+  const version = probeCommandVersion(spec.command, spec.args, { env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
   if (!version.ok) return { status: "unhealthy", lastError: version.error };
   if (!isAgyVersionAtLeast(version.version, MIN_AGY_VERSION)) {
     return { status: "unhealthy", version: version.version, lastError: "agy_version_unsupported" };

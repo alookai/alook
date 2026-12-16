@@ -17,7 +17,9 @@ interface HotWindowEntry {
 
 interface ScopeBucket {
   entries: Map<string, HotWindowEntry>
+  singleHitKeys: Set<string>
   earliestExpiryMs: number
+  earliestExpiryDirty: boolean
   latestExpiryMs: number
   lastSweepAt: number
 }
@@ -71,14 +73,38 @@ export class ShardedFixedWindowStore {
     for (const [entryKey, entry] of bucket.entries) {
       if (now >= entry.windowEnd) {
         bucket.entries.delete(entryKey)
+        bucket.singleHitKeys.delete(entryKey)
         continue
       }
       if (entry.windowEnd < earliest) earliest = entry.windowEnd
       if (entry.windowEnd > latest) latest = entry.windowEnd
     }
     bucket.earliestExpiryMs = earliest
+    bucket.earliestExpiryDirty = false
     bucket.latestExpiryMs = latest
     bucket.lastSweepAt = now
+  }
+
+  private evictOldestSingleHit(bucket: ScopeBucket, max: number): boolean {
+    const victimKey = max > 1 ? bucket.singleHitKeys.values().next().value : undefined
+    if (victimKey === undefined) {
+      if (bucket.earliestExpiryDirty) {
+        let earliest = Number.POSITIVE_INFINITY
+        for (const entry of bucket.entries.values()) {
+          if (entry.windowEnd < earliest) earliest = entry.windowEnd
+        }
+        bucket.earliestExpiryMs = earliest
+        bucket.earliestExpiryDirty = false
+      }
+      return false
+    }
+    bucket.singleHitKeys.delete(victimKey)
+    const evicted = bucket.entries.get(victimKey)
+    bucket.entries.delete(victimKey)
+    if (evicted && evicted.windowEnd <= bucket.earliestExpiryMs) {
+      bucket.earliestExpiryDirty = true
+    }
+    return true
   }
 
   private pruneExpiredScopes(now: number): void {
@@ -114,7 +140,9 @@ export class ShardedFixedWindowStore {
 
     const bucket: ScopeBucket = {
       entries: new Map(),
+      singleHitKeys: new Set(),
       earliestExpiryMs: Number.POSITIVE_INFINITY,
+      earliestExpiryDirty: false,
       latestExpiryMs: 0,
       lastSweepAt: now,
     }
@@ -144,8 +172,11 @@ export class ShardedFixedWindowStore {
         existing.count = 1
         existing.windowStart = now
         existing.windowEnd = windowEnd
+        bucket.singleHitKeys.delete(key)
+        bucket.singleHitKeys.add(key)
         if (bucket.entries.size === 1) {
           bucket.earliestExpiryMs = windowEnd
+          bucket.earliestExpiryDirty = false
           bucket.latestExpiryMs = windowEnd
           if (windowEnd < this.earliestScopeExpiryMs) {
             this.earliestScopeExpiryMs = windowEnd
@@ -180,6 +211,9 @@ export class ShardedFixedWindowStore {
       }
 
       existing.count += 1
+      if (existing.count === 2) {
+        bucket.singleHitKeys.delete(key)
+      }
       return { allowed: true }
     }
 
@@ -193,17 +227,15 @@ export class ShardedFixedWindowStore {
     }
 
     if (bucket.entries.size >= this.maxKeysPerScope) {
-      if (now < bucket.earliestExpiryMs) {
-        return {
-          allowed: false,
-          retryAfterSec: toRetryAfterSec(bucket.earliestExpiryMs, now),
-        }
+      if (now >= bucket.earliestExpiryMs) {
+        this.sweepScope(bucket, now)
       }
-      this.sweepScope(bucket, now)
       if (bucket.entries.size >= this.maxKeysPerScope) {
-        return {
-          allowed: false,
-          retryAfterSec: toRetryAfterSec(bucket.earliestExpiryMs, now),
+        if (!this.evictOldestSingleHit(bucket, max)) {
+          return {
+            allowed: false,
+            retryAfterSec: toRetryAfterSec(bucket.earliestExpiryMs, now),
+          }
         }
       }
     }
@@ -211,6 +243,7 @@ export class ShardedFixedWindowStore {
     const windowEnd = now + windowMs
     const wasEmpty = bucket.entries.size === 0
     bucket.entries.set(key, { count: 1, windowStart: now, windowEnd })
+    bucket.singleHitKeys.add(key)
     if (wasEmpty) {
       bucket.earliestExpiryMs = windowEnd
       bucket.latestExpiryMs = windowEnd

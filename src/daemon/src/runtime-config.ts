@@ -33,6 +33,18 @@ import {
 
 export type AgentBackendSelection = BuiltinBackendSelection;
 
+export function sanitizeRemoteRuntimeConfig(config: RuntimeConfig): RuntimeConfig {
+  if (
+    config.command === undefined
+    && config.envVars === undefined
+    && config.disallowedTools === undefined
+  ) {
+    return config;
+  }
+  const { command: _cmd, envVars: _env, disallowedTools: _tools, ...rest } = config;
+  return rest;
+}
+
 export function toAgentBackendSelection(config: RuntimeConfig): AgentBackendSelection {
   return toBuiltinBackendSelection(config);
 }

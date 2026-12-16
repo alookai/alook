@@ -1,6 +1,6 @@
 import { addServicePortOptions, servicePortsFromOptions } from "../lib/service-topology.js";
 import { Command } from "commander";
-import { execSync, spawn as spawnAsync } from "child_process";
+import { execFileSync, execSync, spawn as spawnAsync } from "child_process";
 import { createInterface } from "readline";
 import { checkNodeVersion, checkPorts } from "../lib/checks.js";
 import { prepareSelfHosted } from "../lib/prepare-self-hosted.js";
@@ -13,6 +13,31 @@ import {
 } from "../lib/register.js";
 import { DEFAULT_PORTS, WEB_URL } from "../lib/constants.js";
 import { pairAndStartDaemon } from "../lib/daemon.js";
+
+export function copyToClipboard(
+  text: string,
+  platform: NodeJS.Platform = process.platform,
+  runFile: typeof execFileSync = execFileSync,
+): boolean {
+  const candidates: ReadonlyArray<[string, readonly string[]]> =
+    platform === "darwin"
+      ? [["pbcopy", []]]
+      : platform === "win32"
+        ? [["clip", []]]
+        : [
+            ["xclip", ["-selection", "clipboard"]],
+            ["xsel", ["--clipboard", "--input"]],
+          ];
+  for (const [cmd, args] of candidates) {
+    try {
+      runFile(cmd, args, { input: text, stdio: ["pipe", "ignore", "ignore"] });
+      return true;
+    } catch {
+      continue;
+    }
+  }
+  return false;
+}
 
 export function onboardCommand(): Command {
   return addServicePortOptions(new Command("onboard").description("Set up and start Alook locally"), DEFAULT_PORTS)
@@ -81,16 +106,8 @@ export function onboardCommand(): Command {
       console.log(`   Update: npx @alook/app update\n`);
 
       const signInURL = `${baseURL}/sign-in`;
-      if (email) {
-        try {
-          execSync(`printf '%s' ${JSON.stringify(email)} | pbcopy`, { stdio: "ignore" });
-          console.log(`   Email copied to clipboard.\n`);
-        } catch {
-          try {
-            execSync(`printf '%s' ${JSON.stringify(email)} | xclip -selection clipboard`, { stdio: "ignore" });
-            console.log(`   Email copied to clipboard.\n`);
-          } catch {}
-        }
+      if (email && copyToClipboard(email)) {
+        console.log(`   Email copied to clipboard.\n`);
       }
 
       const rl = createInterface({ input: process.stdin, output: process.stdout });

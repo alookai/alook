@@ -270,3 +270,19 @@ export async function listServerInvites(db: Database, serverId: string) {
     .leftJoin(user, eq(user.id, communityServerInvite.createdBy))
     .where(eq(communityServerInvite.serverId, serverId));
 }
+
+export async function listServerManagerUserIds(db: Database, serverId: string): Promise<string[]> {
+  const rows = await db
+    .select({ userId: communityServerMember.userId })
+    .from(communityServerMember)
+    .where(
+      and(
+        eq(communityServerMember.serverId, serverId),
+        or(
+          eq(communityServerMember.role, "owner"),
+          eq(communityServerMember.role, "admin"),
+        )!,
+      ),
+    );
+  return rows.map((row) => row.userId);
+}

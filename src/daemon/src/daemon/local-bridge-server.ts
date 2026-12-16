@@ -45,7 +45,12 @@ function isWindowsNamedPipe(socketPath: string): boolean {
 function isSharedSystemTempDir(dirPath: string): boolean {
   const resolved = path.resolve(dirPath);
   const tmpResolved = path.resolve(os.tmpdir());
-  return resolved === tmpResolved || resolved === "/tmp" || resolved === "/private/tmp";
+  let realResolved = resolved;
+  let realTmp = tmpResolved;
+  try { realResolved = fs.realpathSync(resolved); } catch {}
+  try { realTmp = fs.realpathSync(tmpResolved); } catch {}
+  const shared = new Set([tmpResolved, realTmp, "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"]);
+  return shared.has(resolved) || shared.has(realResolved);
 }
 
 function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
@@ -98,15 +103,39 @@ async function prepareUnixSocketPath(
   logger?: Pick<Logger, "warn">,
 ): Promise<boolean> {
   const parentDir = path.dirname(socketPath);
-  fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
-  if (!isSharedSystemTempDir(parentDir)) {
-    try {
-      fs.chmodSync(parentDir, 0o700);
-    } catch (err) {
-      logger?.warn("local bridge parent dir chmod failed", {
-        err: err instanceof Error ? err.message : String(err),
+  if (isSharedSystemTempDir(parentDir)) {
+    logger?.warn("local bridge socket parent directory is a shared temp dir; refusing bind", {
+      socketPath,
+    });
+    return false;
+  }
+  try {
+    const existingParent = fs.lstatSync(parentDir);
+    if (existingParent.isSymbolicLink() || !existingParent.isDirectory()) {
+      logger?.warn("local bridge parent dir is not a private directory; refusing bind", {
+        socketPath,
       });
+      return false;
     }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+  }
+  fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(parentDir, 0o700);
+  const dirStat = fs.lstatSync(parentDir);
+  if (
+    !dirStat.isDirectory()
+    || dirStat.isSymbolicLink()
+    || (process.platform !== "win32"
+      && ((dirStat.mode & 0o077) !== 0
+        || (typeof process.getuid === "function" && dirStat.uid !== process.getuid())))
+  ) {
+    logger?.warn("local bridge parent dir does not satisfy 0700 private ownership; refusing bind", {
+      socketPath,
+    });
+    return false;
   }
 
   let stat: fs.Stats | null = null;
@@ -336,19 +365,20 @@ export async function startLocalBridgeServer(
         let rejected = 0;
 
         for (const frame of record.frames) {
-          if (
-            !frame
-            || typeof frame !== "object"
-            || Array.isArray(frame)
-            || (frame as { type?: unknown }).type !== "agent:wake"
-            || !AgentWakeCommandSchema.safeParse(frame).success
-          ) {
+          const parsedFrame =
+            frame
+            && typeof frame === "object"
+            && !Array.isArray(frame)
+            && (frame as { type?: unknown }).type === "agent:wake"
+              ? AgentWakeCommandSchema.safeParse(frame)
+              : null;
+          if (!parsedFrame?.success) {
             rejected += 1;
             localServices.recordLocalWakeError?.();
             continue;
           }
           try {
-            const outcome = await localServices.wakeIngress(frame);
+            const outcome = await localServices.wakeIngress(parsedFrame.data);
             if (outcome === "accepted") accepted += 1;
             else if (outcome === "suppressed") suppressed += 1;
             else rejected += 1;
@@ -390,7 +420,16 @@ export async function startLocalBridgeServer(
       };
       server.once("error", onError);
       server.once("listening", onListening);
-      server.listen(socketPath);
+      if (!isPipe && process.platform !== "win32") {
+        const prevUmask = process.umask(0o177);
+        try {
+          server.listen(socketPath);
+        } finally {
+          process.umask(prevUmask);
+        }
+      } else {
+        server.listen(socketPath);
+      }
     });
     bound = true;
     if (!isPipe) {

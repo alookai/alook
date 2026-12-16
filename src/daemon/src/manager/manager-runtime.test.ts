@@ -17,6 +17,7 @@ import {
   truncateTargetToCodeUnits,
   type SessionFactory,
 } from "./manager-runtime.js";
+import { scrubAuditSecrets } from "./tool-audit-extractor.js";
 import type {
   AgentMessage,
   AgentEvent,
@@ -2829,6 +2830,51 @@ describe("AgentProcessManager — bot audit event emission", () => {
       { kind: "tool_call", payload: { name: "read", target: "/etc/passwd" } },
       expect.objectContaining({ sessionId: null, launchId: null })
     );
+  });
+
+  it("scrubs secrets and tokens from bot:audit_event text and tool_call.target while preserving file paths and Alook refs (RedTeam #14 / P1-4)", async () => {
+    const onBotAuditEvent = vi.fn();
+    const { mgr, session } = makeManager({ onBotAuditEvent });
+    mgr.deliver("a1", { seq: 1, text: "hello" });
+
+    await session.fire("runtime_event", {
+      kind: "text",
+      text: "Posted in /Alook#5620/general after reading /src/app.ts with Authorization: Bearer super_secret_tok and OPENAI_API_KEY=sk-proj-abc123456 and https://alice:hunter2@api.example.test/v1",
+    });
+    await session.fire("runtime_event", {
+      kind: "tool_call",
+      name: "Bash",
+      input: { command: "curl -H 'Authorization: Bearer topsecret99' https://api.example.test/v1?token=leaked123" },
+    });
+
+    const events = onBotAuditEvent.mock.calls.map(([, ev]) => ev as { kind: string; payload: { text?: string; target?: string } });
+    const textEvent = events.find((e) => e.kind === "text");
+    const toolEvent = events.find((e) => e.kind === "tool_call");
+    expect(textEvent?.payload.text).not.toContain("super_secret_tok");
+    expect(textEvent?.payload.text).not.toContain("sk-proj-abc123456");
+    expect(textEvent?.payload.text).not.toContain("hunter2");
+    expect(textEvent?.payload.text).toContain("/Alook#5620/general");
+    expect(textEvent?.payload.text).toContain("/src/app.ts");
+    expect(textEvent?.payload.text).toContain("[redacted");
+    expect(toolEvent?.payload.target).not.toContain("topsecret99");
+    expect(toolEvent?.payload.target).not.toContain("leaked123");
+    expect(toolEvent?.payload.target).toContain("[redacted");
+
+    // Multiple PEM private key blocks and pathological repeated unmatched headers stay O(n)
+    const multiPem = [
+      "first -----BEGIN PRIVATE KEY-----\nkey-body-1\n-----END PRIVATE KEY-----",
+      "second -----BEGIN RSA PRIVATE KEY-----\nkey-body-2\n-----END RSA PRIVATE KEY-----",
+      "keep -----BEGIN PUBLIC KEY-----\npub-body\n-----END PUBLIC KEY-----",
+    ].join("\n");
+    const scrubbedMulti = scrubAuditSecrets(multiPem);
+    expect(scrubbedMulti).toBe(
+      "first [redacted-private-key]\nsecond [redacted-private-key]\nkeep -----BEGIN PUBLIC KEY-----\npub-body\n-----END PUBLIC KEY-----",
+    );
+
+    const repeatedUnmatched = `${"-----BEGIN PRIVATE KEY-----".repeat(4000)}-----END X-----`;
+    const started = performance.now();
+    expect(scrubAuditSecrets(repeatedUnmatched)).toBe(repeatedUnmatched);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 
   it("carries sessionId (populated after session_init) into the context arg", async () => {

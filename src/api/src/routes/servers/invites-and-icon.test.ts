@@ -8,6 +8,7 @@ const mockGetMember = vi.fn()
 const mockGetServer = vi.fn()
 const mockUpdateServerIconIfCurrent = vi.fn()
 const mockListMemberUserIds = vi.fn()
+const mockListServerManagerUserIds = vi.fn()
 const mockListServerInvites = vi.fn()
 const mockCreateInvite = vi.fn()
 const mockListReadableMessageChannelsForUser = vi.fn()
@@ -49,6 +50,7 @@ vi.mock("@alook/shared/db", async () => {
       communityInvite: {
         ...actual.queries.communityInvite,
         listServerInvites: (...args: unknown[]) => mockListServerInvites(...args),
+        listServerManagerUserIds: (...args: unknown[]) => mockListServerManagerUserIds(...args),
         createInvite: (...args: unknown[]) => mockCreateInvite(...args),
       },
       communityChannel: {
@@ -111,6 +113,8 @@ describe("community/servers invites and icon routes", () => {
     })
     mockGetMember.mockResolvedValue({ id: "mem_1", userId: "human_1", role: "owner" })
     mockListMemberUserIds.mockResolvedValue(["human_1"])
+    mockListServerManagerUserIds.mockResolvedValue(["human_1"])
+    mockGetServer.mockResolvedValue({ id: "srv_1", ownerId: "human_1", invitePolicy: "everyone" })
     mockListReadableMessageChannelsForUser.mockResolvedValue([])
     mockGetMessagesByIdsInChannels.mockResolvedValue([])
     mockListChannelMembershipsForUserInChannels.mockResolvedValue([])
@@ -282,5 +286,104 @@ describe("community/servers invites and icon routes", () => {
       makeEnv(),
     )
     expect(capRes.status).toBe(409)
+  })
+
+  it("blocks non-member GET /:id/icon with 403 before 307 or R2 read (RedTeam #3)", async () => {
+    mockGetMember.mockResolvedValueOnce(null)
+    mockGetServer.mockResolvedValueOnce({ id: "srv_1", icon: "server-icon/srv_1/secret-key" })
+    const env = makeEnv()
+    const res = await app.request(
+      "https://alook.ai/api/community/servers/srv_1/icon?v=stale",
+      { headers: { Cookie: makeCookie() } },
+      env,
+    )
+    expect(res.status).toBe(403)
+    expect(res.headers.get("Location")).toBeNull()
+    expect(env.COMMUNITY_MEDIA.get).not.toHaveBeenCalled()
+  })
+
+  it("enforces invitePolicy & creator scoping on GET /:id/invites and narrows INVITE_CREATE fanout to admins + creator (RedTeam #2)", async () => {
+    const allInvites = [
+      { id: "inv_admin", token: "tok_admin", maxUses: 5, uses: 0, expiresAt: null, createdAt: "2026-01-01T00:00:00.000Z", creatorId: "owner_1" },
+      { id: "inv_self", token: "tok_self", maxUses: 5, uses: 0, expiresAt: null, createdAt: "2026-01-01T00:00:00.000Z", creatorId: "human_1" },
+    ]
+
+    // Non-admin under admins_only -> 403
+    mockGetMember.mockResolvedValueOnce({ id: "mem_2", userId: "human_1", role: "member" })
+    mockGetServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "owner_1", invitePolicy: "admins_only" })
+    const deniedList = await app.request(
+      "https://alook.ai/api/community/servers/srv_1/invites",
+      {
+        headers: {
+          Cookie: makeCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      },
+      makeEnv(),
+    )
+    expect(deniedList.status).toBe(403)
+
+    // Non-admin under everyone -> only sees own invite, not admin's token
+    mockGetMember.mockResolvedValueOnce({ id: "mem_2", userId: "human_1", role: "member" })
+    mockGetServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "owner_1", invitePolicy: "everyone" })
+    mockListServerInvites.mockResolvedValueOnce(allInvites)
+    const filteredList = await app.request(
+      "https://alook.ai/api/community/servers/srv_1/invites",
+      {
+        headers: {
+          Cookie: makeCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      },
+      makeEnv(),
+    )
+    expect(filteredList.status).toBe(200)
+    await expect(filteredList.json()).resolves.toMatchObject({
+      invites: [{ id: "inv_self", token: "tok_self" }],
+    })
+
+    // POST /:id/invites fans out INVITE_CREATE ONLY to admins + creator (not regular members)
+    const deliveredUsers: string[] = []
+    const wsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { userIds?: string[] }
+      if (Array.isArray(parsed.userIds)) deliveredUsers.push(...parsed.userIds)
+      return Response.json({ sent: 1 })
+    })
+    mockGetMember.mockResolvedValueOnce({ id: "mem_2", userId: "human_1", role: "member" })
+    mockGetServer.mockResolvedValueOnce({ id: "srv_1", ownerId: "owner_1", invitePolicy: "everyone" })
+    mockListServerManagerUserIds.mockResolvedValueOnce(["owner_1", "admin_1"])
+    mockListMemberUserIds.mockResolvedValueOnce(["owner_1", "admin_1", "human_1", "bystander_1"])
+    mockClaimIdempotencyKey.mockResolvedValueOnce({ kind: "claimed" })
+    mockCreateInvite.mockResolvedValueOnce({
+      id: "inv_new",
+      token: "tok_new",
+      maxUses: null,
+      uses: 0,
+      expiresAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    })
+    const waitUntilPromises: Promise<unknown>[] = []
+    const createRes = await app.request(
+      "https://alook.ai/api/community/servers/srv_1/invites",
+      {
+        method: "POST",
+        headers: {
+          Cookie: makeCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({}),
+      },
+      makeEnv({ WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher }),
+      {
+        waitUntil: (p: Promise<unknown>) => { waitUntilPromises.push(p) },
+        passThroughOnException: () => undefined,
+      } as unknown as ExecutionContext,
+    )
+    expect(createRes.status).toBe(201)
+    await Promise.all(waitUntilPromises)
+    expect(mockListMemberUserIds).not.toHaveBeenCalled()
+    expect(deliveredUsers.sort()).toEqual(["admin_1", "human_1", "owner_1"])
+    expect(deliveredUsers).not.toContain("bystander_1")
   })
 })

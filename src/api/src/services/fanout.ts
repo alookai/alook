@@ -112,6 +112,31 @@ export function fanOutToServerMembers(
   return work
 }
 
+export function fanOutToServerAdminsAndCreator(
+  deps: ApiFanoutDeps,
+  serverId: string,
+  creatorId: string,
+  event: BroadcastableEvent,
+): Promise<void> {
+  const work = (async () => {
+    try {
+      const managerIds = await withD1Retry(
+        () => queries.communityInvite.listServerManagerUserIds(deps.db, serverId),
+        { route: "fanout:server-managers" },
+      )
+      await broadcastToRecipients(deps, [...new Set([...managerIds, creatorId])], event)
+    } catch (err) {
+      log.warn("fanout_to_server_admins_failed", {
+        eventType: event.type,
+        targetId: serverId,
+        err: String(err),
+      })
+    }
+  })()
+  trackLifetime(deps, work)
+  return work
+}
+
 export function fanOutToDM(
   deps: ApiFanoutDeps,
   channelId: string,

@@ -7,6 +7,7 @@ import {
 import {
   ilinkGetHeaders,
   sanitizeRedirectBaseUrl,
+  sanitizeWeChatBaseUrl,
   sleepWithSignal,
 } from "./wechat-ilink-protocol.js";
 
@@ -35,6 +36,7 @@ export async function runWeChatQrLogin(
       {
         method: "GET",
         headers: ilinkGetHeaders(),
+        redirect: "manual",
         signal,
       },
     );
@@ -129,6 +131,7 @@ async function pollWeChatQrStatus(
           {
             method: "GET",
             headers: ilinkGetHeaders(),
+            redirect: "manual",
             signal,
           },
         );
@@ -187,11 +190,10 @@ async function pollWeChatQrStatus(
           if (typeof data.ilink_user_id === "string" && data.ilink_user_id.trim()) {
             ctx.state.ownerUserId = data.ilink_user_id.trim();
           }
-          if (typeof data.baseurl === "string" && data.baseurl.startsWith("http")) {
-            ctx.state.baseUrl = data.baseurl.replace(/\/+$/, "");
-          } else {
-            ctx.state.baseUrl = currentBaseUrl;
-          }
+          const validatedBaseUrl = typeof data.baseurl === "string"
+            ? sanitizeWeChatBaseUrl(data.baseurl)
+            : null;
+          ctx.state.baseUrl = validatedBaseUrl ?? currentBaseUrl;
           ctx.state.cursor = "";
           ctx.saveState();
           ctx.logger?.info("wechat qr login confirmed", {

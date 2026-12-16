@@ -73,9 +73,7 @@ async function authenticateHumanRequest(
     return { ok: false, response: unsupported }
   }
 
-  const pathname = new URL(request.url).pathname
-  const disableCookieCache =
-    pathname.startsWith("/api/community/") && !isCommunityMediaReadRequest(request)
+  const disableCookieCache = !isCommunityMediaReadRequest(request)
 
   const session = await resolveHumanSession(request, {
     primaryDb: getPrimaryDb(env.DB),
@@ -398,9 +396,7 @@ export function optionalHumanAuth(): MiddlewareHandler<AppEnv> {
         )
       }
 
-      const pathname = new URL(request.url).pathname
-      const disableCookieCache =
-        pathname.startsWith("/api/community/") && !isCommunityMediaReadRequest(request)
+      const disableCookieCache = !isCommunityMediaReadRequest(request)
       const session = await resolveHumanSession(request, {
         primaryDb: getPrimaryDb(c.env.DB),
         secret: c.env.BETTER_AUTH_SECRET,

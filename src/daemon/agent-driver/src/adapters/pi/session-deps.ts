@@ -1,9 +1,8 @@
 
-import { readFileSync } from "fs";
 import * as path from "path";
 import { pathToFileURL } from "url";
 import type { AdapterLaunchContext } from "../../internal/adapter.js";
-import { findPiSessionFile, resolvePiSdkPackageDir, resolvePiSessionDir } from "./paths.js";
+import { findPiSessionFile, resolvePiSdkEntryPath, resolvePiSessionDir } from "./paths.js";
 import { prepareCliTransport } from "../../internal/cli-transport.js";
 
 const PI_SDK_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
@@ -50,18 +49,12 @@ export type PiSdkLoader = () => Promise<PiSdkModule>;
 let cachedSdkPromise: Promise<PiSdkModule> | null = null;
 
 async function importPiSdkFromGlobalInstall(): Promise<PiSdkModule> {
-  const dir = resolvePiSdkPackageDir();
-  if (!dir) {
+  const entryPath = resolvePiSdkEntryPath();
+  if (!entryPath) {
     throw new Error(
       `${PI_SDK_PACKAGE_NAME} not found — install it (e.g. \`npm install -g ${PI_SDK_PACKAGE_NAME}\`) before launching a pi agent`,
     );
   }
-  const pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf-8")) as {
-    main?: string;
-    exports?: { "."?: { import?: string } };
-  };
-  const entry = pkg.exports?.["."]?.import ?? pkg.main ?? "./dist/index.js";
-  const entryPath = path.join(dir, entry);
   const barrel = (await import(pathToFileURL(entryPath).href)) as PiSdkModule;
   return withSessionDirHelper(barrel, entryPath);
 }

@@ -16,6 +16,7 @@ import {
   type QuotaReadOptions,
 } from "../../internal/quota-reader.js";
 import { asRecord } from "../../internal/utils.js";
+import type { ProbeDeps } from "../../internal/probe.js";
 import { agySpawnSpec } from "./probe.js";
 
 const API_KEY_ENV_PATTERN = /^(?:GEMINI_API_KEY|GOOGLE_GEMINI_BASE_URL)$/i;
@@ -252,7 +253,7 @@ function finalizeClassifiedObservation(
 }
 
 export async function readAgyQuota(
-  options: QuotaReadOptions & DiscoveryProcessDependencies = {},
+  options: QuotaReadOptions & DiscoveryProcessDependencies & { probeDeps?: ProbeDeps } = {},
 ): Promise<ProviderQuotaObservation | null> {
   const seq = ++agyReadSeq;
   const env = options.env ?? process.env;
@@ -269,7 +270,7 @@ export async function readAgyQuota(
     }));
   }
 
-  const spec = agySpawnSpec(options.command, { homeDir: home }, options.platform);
+  const spec = agySpawnSpec(options.command, { ...options.probeDeps, homeDir: home }, options.platform);
 
   try {
     // Use the dedicated non-interactive `agy usage --json` subcommand rather than
@@ -277,7 +278,7 @@ export async function readAgyQuota(
     // credentials are missing or cannot be refreshed (e.g. locked macOS Keychain).
     const child = (options.spawn ?? spawnAgentProcess)(
       spec.command,
-      ["usage", "--json"],
+      [...spec.args, "usage", "--json"],
       {
         cwd,
         env: buildAgyQuotaEnv(env),

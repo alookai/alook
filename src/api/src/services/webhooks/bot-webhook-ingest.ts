@@ -482,12 +482,17 @@ export async function ingestBotWebhook(
     const rawParsed = parseJsonBody(bodyResult.text)
     if (!rawParsed.ok) return errorResponse("invalid JSON payload", 400)
 
+    if (!creds.encryptKey && !creds.verificationToken) {
+      return errorResponse(`${brandLabel} webhook verification not configured`, 401)
+    }
+
     const encrypted = getStringField(rawParsed.value, "encrypt")
-    if (encrypted) {
-      if (!creds.encryptKey) {
-        return errorResponse(`${brandLabel} encrypt key not configured`, 401)
+    if (creds.encryptKey) {
+      if (!encrypted) {
+        return errorResponse(`encrypted ${brandLabel} payload required`, 401)
       }
       const sig = req.headers.get("x-lark-signature")
+      let signatureVerified = false
       if (sig) {
         const sigOk = await verifyFeishuSignature(
           req.headers.get("x-lark-request-timestamp"),
@@ -497,12 +502,20 @@ export async function ingestBotWebhook(
           sig,
         )
         if (!sigOk) return errorResponse(`invalid ${brandLabel} signature`, 401)
+        signatureVerified = true
       }
       const decrypted = await decryptFeishuPayload(creds.encryptKey, encrypted)
       if (!decrypted) return errorResponse(`failed to decrypt ${brandLabel} payload`, 401)
       const decParsed = parseJsonBody(decrypted)
       if (!decParsed.ok) return errorResponse(`invalid decrypted ${brandLabel} JSON`, 400)
       parsedPayload = decParsed.value
+      // Feishu/Lark sends encrypted url_verification challenges without X-Lark-Signature;
+      // all other encrypted event callbacks MUST carry a verified X-Lark-Signature.
+      if (getStringField(parsedPayload, "type") !== "url_verification" && !signatureVerified) {
+        return errorResponse(`missing ${brandLabel} signature`, 401)
+      }
+    } else if (encrypted) {
+      return errorResponse(`${brandLabel} encrypt key not configured`, 401)
     } else {
       parsedPayload = rawParsed.value
     }

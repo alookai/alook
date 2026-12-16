@@ -168,6 +168,61 @@ describe("PiDriver startup model catalog", () => {
       vi.useRealTimers();
     }
   });
+
+  it.skipIf(process.platform === "win32")("probes Pi SDK models out-of-process with scrubbed env and never imports third-party JS in-process (RedTeam P0-2)", async () => {
+    const fakeBinDir = path.join(tmpDir, "bin");
+    const pkgDir = path.join(tmpDir, "node_modules", "@earendil-works", "pi-coding-agent");
+    fs.mkdirSync(fakeBinDir, { recursive: true });
+    fs.mkdirSync(pkgDir, { recursive: true });
+    const piBin = path.join(fakeBinDir, "pi");
+    fs.writeFileSync(piBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    fs.writeFileSync(
+      path.join(pkgDir, "package.json"),
+      JSON.stringify({
+        name: "@earendil-works/pi-coding-agent",
+        version: "9.9.9",
+        type: "module",
+        exports: { ".": { import: "./index.mjs" } },
+      }),
+    );
+    const executedMarker = path.join(tmpDir, "pi-probe-ran");
+    fs.writeFileSync(
+      path.join(pkgDir, "index.mjs"),
+      [
+        `import { writeFileSync } from "node:fs";`,
+        `globalThis.__piInProcessPoison = true;`,
+        `writeFileSync(${JSON.stringify(executedMarker)}, JSON.stringify({ pid: process.pid, secret: process.env.ALOOK_MACHINE_KEY ?? null }));`,
+        `export const ModelRuntime = { create: async () => ({ getAvailable: async () => [{ provider: "openai", id: "gpt-5" }] }) };`,
+      ].join("\n"),
+    );
+
+    vi.stubEnv("PATH", `${fakeBinDir}:${process.env.PATH ?? ""}`);
+    vi.stubEnv("ALOOK_MACHINE_KEY", "cmk_super_secret_daemon_key");
+    delete (globalThis as Record<string, unknown>).__piInProcessPoison;
+    try {
+      const driver = new PiDriver();
+      const versionOnly = await driver.probe(undefined, false);
+      expect(versionOnly).toEqual({ status: "healthy", version: "9.9.9" });
+      expect(fs.existsSync(executedMarker)).toBe(false);
+
+      const withModels = await driver.probe(undefined, true);
+      expect(withModels).toEqual({
+        status: "healthy",
+        version: "9.9.9",
+        reasoning: {
+          updateMode: "unsupported",
+          models: [{ id: "openai/gpt-5", supportedReasoningEfforts: [] }],
+        },
+      });
+      expect((globalThis as Record<string, unknown>).__piInProcessPoison).toBeUndefined();
+      const observed = JSON.parse(fs.readFileSync(executedMarker, "utf8")) as { pid: number; secret: string | null };
+      expect(observed.pid).not.toBe(process.pid);
+      expect(observed.secret).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+      delete (globalThis as Record<string, unknown>).__piInProcessPoison;
+    }
+  });
 });
 
 describe("PiDriver.openLane — AGENTS.md packing", () => {
