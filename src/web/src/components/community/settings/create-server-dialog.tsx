@@ -6,6 +6,7 @@ import { ImagePlus } from "@/components/icons/lucide";
 import { toast } from "sonner"
 import { SeededBackdrop } from "@/components/avatar"
 import { Button } from "@/components/ui/button"
+import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
 import { isCjkBrandInitial } from "@/lib/brand-cjk-font"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { cn } from "@/lib/utils"
@@ -93,6 +94,7 @@ export function CreateServerDialog({ onClose, onCreateServer, previewName }: {
 
   const namePreview = previewSlug(name)
   const initial = name.trim() ? avatarInitial(name) : null
+  useBrandCjkFont(!iconPreview && initial ? initial : "")
   const dirty = previewName === undefined && (draftName.trim().length > 0 || iconFile !== null)
   const pickIcon = () => fileRef.current?.click()
   const submit = () => {

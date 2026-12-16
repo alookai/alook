@@ -5,7 +5,7 @@ import { DocumentNavigationLink } from "./document-navigation-link"
 import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
 /* eslint-disable @next/next/no-html-link-for-pages -- Product entrances require a new document to unload public tracking. */
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -14,6 +14,7 @@ import { trackLandingCtaClicked } from "@/lib/analytics";
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
 import { HeroScrollCue } from "./hero-scroll-cue";
 import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo";
+import { useLandingMotionPlayback } from "./use-landing-motion-playback";
 
 export type HeroSecondaryCta =
   | { href: string; label: string; kind?: "link" }
@@ -72,7 +73,7 @@ export function HeroSection({
   const [paperSettled, setPaperSettled] = useState(false);
   const [primaryCtaHovered, setPrimaryCtaHovered] = useState(false);
   const handlePaperSettled = useCallback(() => setPaperSettled(true), []);
-  const heroRef = useRef<HTMLElement>(null);
+  const { targetRef: heroRef, shouldReset: heroOffscreen } = useLandingMotionPlayback<HTMLElement>("playing");
   useEffect(() => {
     if (!onReady || !paperSettled || !heroRef.current) return;
     const pending = new Set(Array.from(heroRef.current.querySelectorAll("img")).filter((image) => !image.complete));
@@ -92,7 +93,7 @@ export function HeroSection({
         image.removeEventListener("error", finish);
       }
     };
-  }, [onReady, paperSettled]);
+  }, [heroRef, onReady, paperSettled]);
   const ctaSizingClassName = largeCtas
     ? "h-11 whitespace-nowrap px-4 text-[clamp(0.875rem,3vw,1rem)] sm:px-7"
     : "px-5";
@@ -101,6 +102,7 @@ export function HeroSection({
     <section
       ref={heroRef}
       data-testid={testId}
+      data-hero-motion-paused={heroOffscreen ? "true" : undefined}
       className={`hero-section relative flex h-screen items-center justify-center overflow-hidden${desktopSplit ? " hero-section-split" : ""}${nextSectionId ? " hero-section-scrollable" : ""}`}
       style={{ backgroundColor: "var(--landing-bg)" }}
     >

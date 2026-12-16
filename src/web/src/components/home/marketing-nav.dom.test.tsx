@@ -1,6 +1,6 @@
 import React, { type ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@/test/react-dom-harness";
+import { act, fireEvent, render, screen } from "@/test/react-dom-harness";
 
 vi.mock("next/link", () => ({
   default: ({ prefetch, ...props }: ComponentProps<"a"> & { prefetch?: boolean }) =>
@@ -18,20 +18,27 @@ function prefetchLinks(container: HTMLElement) {
   return links;
 }
 
-it("defers route prefetch until the homepage navigation is revealed, without changing link destinations", () => {
-  let bottom = 100;
+it("defers route prefetch until the homepage navigation is revealed via IntersectionObserver with zero mount layout reads", () => {
+  const observed: Element[] = [];
+  let notify!: IntersectionObserverCallback;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: IntersectionObserverCallback) { notify = callback; }
+    observe(element: Element) { observed.push(element); }
+    disconnect() {}
+  });
+  const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
   const { container } = render(<><section className="hero-section" data-testid="foreign-hero" /><div className="landing"><section className="hero-section" data-testid="owned-hero" /><MarketingNav isLoggedIn={false} revealAfterHero collapseLinksOnMobile /></div></>);
-  vi.spyOn(screen.getByTestId("foreign-hero"), "getBoundingClientRect").mockReturnValue({ bottom: -1 } as DOMRect);
-  vi.spyOn(screen.getByTestId("owned-hero"), "getBoundingClientRect").mockImplementation(() => ({ bottom }) as DOMRect);
-  fireEvent.scroll(window);
+  expect(rectSpy).not.toHaveBeenCalled();
+  expect(observed).toEqual([screen.getByTestId("owned-hero")]);
   for (const link of prefetchLinks(container)) expect(link).toHaveAttribute("data-prefetch", "disabled");
   expect(screen.getAllByRole("link", { name: "Pricing" })[0]).toHaveAttribute("href", "/pricing");
-  bottom = -1;
-  fireEvent.scroll(window);
+
+  act(() => notify([{ isIntersecting: false, boundingClientRect: { bottom: -1 } as DOMRectReadOnly } as IntersectionObserverEntry], {} as IntersectionObserver));
   for (const link of prefetchLinks(container)) expect(link).toHaveAttribute("data-prefetch", "auto");
-  bottom = 100;
-  fireEvent.scroll(window);
+
+  act(() => notify([{ isIntersecting: true, boundingClientRect: { bottom: 100 } as DOMRectReadOnly } as IntersectionObserverEntry], {} as IntersectionObserver));
   for (const link of prefetchLinks(container)) expect(link).toHaveAttribute("data-prefetch", "disabled");
+  vi.unstubAllGlobals();
 });
 
 it("preserves default prefetch outside the homepage reveal behavior", () => {
@@ -72,6 +79,8 @@ it("keeps sticky subpage navigation single-row and collapses links into the elli
   const { container } = render(<MarketingNav isLoggedIn={false} sticky currentPath="/pricing" ariaLabel="Site navigation" />);
   const brand = screen.getByRole("link", { name: "Alook home" });
   expect(brand).toHaveClass("shrink-0", "whitespace-nowrap");
+  expect(brand).toHaveTextContent("Alook");
+  expect(brand.querySelector('img[src="/alook.svg"]')).toHaveAttribute("alt", "");
   const outer = brand.parentElement!;
   expect(outer).not.toHaveClass("max-lg:flex-wrap", "max-sm:flex-wrap");
 

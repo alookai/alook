@@ -23,7 +23,13 @@ const config: StorybookConfig = {
     const aliases = Array.isArray(config.resolve?.alias) ? config.resolve.alias : Object.entries(config.resolve?.alias ?? {}).map(([find, replacement]) => ({ find, replacement }))
     config.resolve = {
       ...config.resolve,
-      alias: [{ find: "@", replacement: resolve(here, "../../web/src") }, { find: "@blog", replacement: resolve(here, "../../web/blog/src") }, ...aliases],
+      alias: [
+        { find: "@/app/public-utilities.css", replacement: resolve(here, "../preview/empty.css") },
+        { find: "@/app/community-utilities.css", replacement: resolve(here, "../preview/empty.css") },
+        { find: "@", replacement: resolve(here, "../../web/src") },
+        { find: "@blog", replacement: resolve(here, "../../web/blog/src") },
+        ...aliases,
+      ],
       dedupe: [...new Set([...(config.resolve?.dedupe ?? []), "react", "react-dom", "@tanstack/react-query", "@tanstack/react-store", "@tanstack/store"])],
     }
     config.css = { ...config.css, postcss: resolve(here, "..") }

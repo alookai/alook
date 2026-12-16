@@ -59,12 +59,23 @@ describe("thin edge Worker runtime", () => {
       "/404": "<main>404</main>",
     })
 
+    const expectBaselineSecurity = (response: Response, referrerPolicy = "strict-origin-when-cross-origin") => {
+      expect(response.headers.get("Strict-Transport-Security")).toBe("max-age=31536000")
+      expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff")
+      expect(response.headers.get("X-Frame-Options")).toBe("SAMEORIGIN")
+      expect(response.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'self'")
+      expect(response.headers.get("Referrer-Policy")).toBe(referrerPolicy)
+      expect(response.headers.get("Cross-Origin-Opener-Policy")).toBe("same-origin-allow-popups")
+      expect(response.headers.get("Permissions-Policy")).toBe("camera=(), geolocation=(), payment=(), usb=()")
+    }
+
     const channel = await handler.fetch!(
       new Request("https://alook.ai/c/channels/s1/c1", { headers: { "If-None-Match": '"old"' } }),
       { ASSETS: assets },
       {} as ExecutionContext,
     )
     expect(channel.status).toBe(200)
+    expectBaselineSecurity(channel)
     expect(channel.headers.get("Cache-Control")).toBe("private, no-cache, no-store, max-age=0, must-revalidate")
     expect(channel.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
     expect(await channel.text()).toContain("shell")
@@ -75,7 +86,7 @@ describe("thin edge Worker runtime", () => {
       {} as ExecutionContext,
     )
     expect(invite.status).toBe(200)
-    expect(invite.headers.get("Referrer-Policy")).toBe("no-referrer")
+    expectBaselineSecurity(invite, "no-referrer")
     expect(invite.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
     expect(await invite.text()).toContain("invite")
 
@@ -85,6 +96,7 @@ describe("thin edge Worker runtime", () => {
       {} as ExecutionContext,
     )
     expect(demo.status).toBe(200)
+    expectBaselineSecurity(demo)
     expect(demo.headers.get("Cache-Control")).toBe("private, no-cache, no-store, max-age=0, must-revalidate")
     expect(demo.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
     expect(await demo.text()).toContain("demo")
@@ -95,6 +107,7 @@ describe("thin edge Worker runtime", () => {
       {} as ExecutionContext,
     )
     expect(demoSlash.status).toBe(200)
+    expectBaselineSecurity(demoSlash)
     expect(demoSlash.headers.get("Cache-Control")).toBe("private, no-cache, no-store, max-age=0, must-revalidate")
     expect(demoSlash.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
     expect(await demoSlash.text()).toContain("demo")
@@ -105,6 +118,7 @@ describe("thin edge Worker runtime", () => {
       {} as ExecutionContext,
     )
     expect(bogus.status).toBe(404)
+    expectBaselineSecurity(bogus)
     expect(bogus.headers.get("Cache-Control")).toBe("no-store")
     expect(bogus.headers.get("X-Robots-Tag")).toBe("noindex")
     expect(await bogus.text()).toContain("404")

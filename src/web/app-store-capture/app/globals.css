@@ -1,4 +1,7 @@
+@layer theme, base, components, utilities;
 @import "../../src/app/globals.css";
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "../../src/app/community-globals.css";
 @source "../../src/**/*.{ts,tsx}";
 @source "../**/*.{ts,tsx}";
 

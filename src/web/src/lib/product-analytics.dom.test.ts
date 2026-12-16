@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({ native: false, consent: null as string | null 
 vi.mock("@alook/shared", async original => ({ ...await original<typeof import("@alook/shared")>(), isTauri: () => mocks.native }))
 vi.mock("@alook/shared/mode", async original => ({ ...await original<typeof import("@alook/shared/mode")>(), isTauri: () => mocks.native }))
 vi.mock("@/lib/analytics-consent", async original => ({ ...await original<typeof import("@/lib/analytics-consent")>(), readAnalyticsConsent: () => mocks.consent }))
-import { GOOGLE_ADS_SIGNUP_DESTINATION, ONBOARDING_ANALYTICS_STAGES } from "./product-analytics-contract"
+import { GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TRACKING_ENABLED, ONBOARDING_ANALYTICS_STAGES } from "./product-analytics-contract"
 import { beginOnboardingAnalytics, captureOnboardingFirstMessage, captureProductAnalytics, type ProductAnalyticsInput } from "./product-analytics"
 import { trackCommunityRuntimeConnected, trackFirstAgentReplyPersisted, trackLandingCtaClicked, trackPricingCtaClick, trackBeginCheckout } from "./analytics"
 import { GOOGLE_ADS_SIGNUP_FRAME_ID } from "./analytics-consent"
@@ -63,10 +63,20 @@ it.each(["denied", "native", "retired", "reactivated"] as const)("suppresses bot
 })
 
 describe("frontend product analytics", () => {
-  it.each(["allowed", "denied", "retired"] as const)("routes a completed signup when %s", async state => {
+  it("keeps GA4 sign_up active while pausing the Google Ads signup iframe by default", async () => {
+    expect(GOOGLE_ADS_TRACKING_ENABLED).toBe(false)
+    window.history.replaceState(null, "", "/c/me?token=private-token")
+    await captureProductAnalytics({ event: "sign_up", method: "email" })
+    expect(document.getElementById(GOOGLE_ADS_SIGNUP_FRAME_ID)).toBeNull()
+    const { send } = loadFrame()
+    expect(send).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", params: { method: "email" } })
+    expect(window.dataLayer).toEqual([])
+  })
+
+  it.each(["allowed", "denied", "retired"] as const)("routes a completed signup with Google Ads re-enabled when %s", async state => {
     window.history.replaceState(null, "", "/c/me?token=private-token")
     const assertCurrent = vi.fn()
-    await captureProductAnalytics({ event: "sign_up", method: "email" }, assertCurrent)
+    await captureProductAnalytics({ event: "sign_up", method: "email" }, assertCurrent, { googleAdsEnabled: true })
     const adsFrame = document.getElementById(GOOGLE_ADS_SIGNUP_FRAME_ID) as HTMLIFrameElement
     expect(adsFrame.getAttribute("src")).toBe("/analytics-events.html#signup")
     expect(adsFrame.referrerPolicy).toBe("no-referrer")

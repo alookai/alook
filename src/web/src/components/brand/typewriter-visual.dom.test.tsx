@@ -3,57 +3,72 @@ import { renderToString } from "react-dom/server";
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const themeState = vi.hoisted(() => ({ theme: "system" as string | undefined }));
 vi.mock("@gsap/react", () => ({ useGSAP: vi.fn() }));
+vi.mock("next-themes", () => ({
+  useTheme: () => ({ theme: themeState.theme }),
+}));
 
 import { TypewriterVisual } from "./typewriter-visual";
 
-const initialDarkMode = document.documentElement.classList.contains("dark");
-
 afterEach(() => {
+  themeState.theme = "system";
+  delete (HTMLImageElement.prototype as { decode?: unknown }).decode;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  document.documentElement.classList.toggle("dark", initialDarkMode);
 });
 
 describe("typewriter paper", () => {
   it.each([
     ["light", "/landing/typewriter-workspace.webp"],
     ["dark", "/landing/typewriter-workspace-dark.webp"],
-  ])("releases the hero after the %s workspace image decodes", async (theme, expectedImage) => {
-    document.documentElement.classList.toggle("dark", theme === "dark");
+  ])("renders a single %s <img> when an explicit theme is selected and releases the hero on decode", async (theme, expectedImage) => {
+    themeState.theme = theme;
     let finishDecode!: () => void;
     const decoded = new Promise<void>((resolve) => {
       finishDecode = resolve;
     });
-    const setSource = vi.fn();
-    vi.stubGlobal("Image", class {
-      set src(value: string) { setSource(value); }
-      decode() { return decoded; }
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+    Object.defineProperty(HTMLImageElement.prototype, "decode", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => decoded),
     });
     const settled = vi.fn();
-    render(<TypewriterVisual animateEntrance={false} onPaperSettled={settled} />);
-    expect(screen.getByRole("img", { name: /Alook workspace/ })).toBeInTheDocument();
-    expect(setSource).toHaveBeenCalledExactlyOnceWith(expectedImage);
+    const { container } = render(<TypewriterVisual animateEntrance={false} onPaperSettled={settled} />);
+    const img = screen.getByRole("img", { name: /Alook workspace/ }) as HTMLImageElement;
+    expect(img).toBeInTheDocument();
+    expect(img.getAttribute("src")).toBe(expectedImage);
+    expect(img.getAttribute("fetchpriority")).toBe("high");
+    expect(container.querySelector("picture")).toBeNull();
     expect(settled).not.toHaveBeenCalled();
     await act(async () => { finishDecode(); await decoded; });
     expect(settled).toHaveBeenCalledTimes(1);
   });
 
   it("releases the hero when the printed image cannot be decoded", async () => {
-    vi.stubGlobal("Image", class { async decode() { throw new Error("Image unavailable"); } });
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+    Object.defineProperty(HTMLImageElement.prototype, "decode", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(async () => { throw new Error("Image unavailable"); }),
+    });
     const settled = vi.fn();
     render(<TypewriterVisual animateEntrance={false} onPaperSettled={settled} />);
     await act(async () => {});
     expect(settled).toHaveBeenCalledTimes(1);
   });
 
-  it("references both themed workspace images from the initial SVG markup", () => {
+  it("renders a single-download <picture> with prefers-color-scheme source on SSR/system theme", () => {
     const settled = vi.fn();
     const html = renderToString(<TypewriterVisual animateEntrance={false} onPaperSettled={settled} />);
-    expect(html).toContain("<svg");
+    expect(html).toContain("<picture");
+    expect(html).toContain('media="(prefers-color-scheme: dark)"');
+    expect(html).toContain('srcSet="/landing/typewriter-workspace-dark.webp"');
+    expect(html).toContain('src="/landing/typewriter-workspace.webp"');
+    expect(html).toContain('fetchPriority="high"');
     expect(html).toContain("Alook workspace with two people and two bots");
-    expect(html).toContain('href="/landing/typewriter-workspace.webp"');
-    expect(html).toContain('href="/landing/typewriter-workspace-dark.webp"');
+    expect(html).not.toContain("<image");
     expect(html).not.toContain("<canvas");
     expect(settled).not.toHaveBeenCalled();
   });
@@ -83,11 +98,13 @@ describe("typewriter paper", () => {
     expect(illustration).toBeInTheDocument();
   });
 
-  it("links the illustration when its caller supplies a workspace destination", () => {
+  it("links the illustration with decorative empty alt when its caller supplies a workspace destination", () => {
     render(<TypewriterVisual paperHref="#workspace" />);
     const link = screen.getByRole("link", { name: "Explore the Alook workspace" });
     expect(link).toHaveAttribute("href", "#workspace");
-    expect(link.querySelector("svg")).toBeInTheDocument();
+    const img = link.querySelector("img");
+    expect(img).toBeInTheDocument();
+    expect(img).toHaveAttribute("alt", "");
   });
 
   it("keeps custom error-page paper", () => {

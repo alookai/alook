@@ -9,10 +9,6 @@ const TECHNOSTALGIA_COMMUNITY_CSS_PATH = path.join(SRC_ROOT, "components/brand/t
 // Monotonic ratchet of pre-existing CSS animation rules lacking an effective prefers-reduced-motion
 // override (missing or losing cascade specificity/!important/order). Keep sorted by code point; only shrink.
 const LEGACY_UNCOVERED_CSS_ANIMATIONS = [
-  "src/app/globals.css :: .tw-key:not(.tw-return-key):nth-child(2n+4)",
-  "src/app/globals.css :: .tw-key:not(.tw-return-key):nth-child(3n+1)",
-  "src/app/globals.css :: .tw-key:not(.tw-return-key):nth-child(4n+2)",
-  "src/app/globals.css :: .tw-key:not(.tw-return-key):nth-child(7n)",
   "src/app/globals.css :: [data-alook-popup-motion]:not([data-alook-userbar-popover]):not([data-alook-profile-card-popover])[data-closed]",
   "src/app/globals.css :: [data-alook-popup-motion]:not([data-alook-userbar-popover]):not([data-alook-profile-card-popover])[data-open]",
   'src/app/globals.css :: [data-slot="sheet-content"][data-side="bottom"][data-closed]',

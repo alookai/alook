@@ -69,21 +69,19 @@ describe("landing hero backend badge", () => {
     expect(screen.queryByRole("button")).toBeNull()
   })
 
-  it("updates the badge track width to match each active provider label", () => {
-    const widths: Record<string, number> = {
-      "Claude Code": 212.4,
-      Codex: 138.2,
-    }
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      const width = widths[this.textContent ?? ""] ?? 0
-      return { width, height: 40, top: 0, left: 0, right: width, bottom: 40, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
-    })
+  it("sizes the badge track in pure CSS with zero synchronous layout reads during mount and rotation", () => {
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    const offsetWidthSpy = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get")
+    const scrollWidthSpy = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get")
     render(<LandingHeroBackendBadge />)
     setVisible(true)
     const track = screen.getByTestId("landing-hero-backend-track")
-    expect(track).toHaveStyle({ width: "213px" })
+    expect(track.style.width).toBe("")
     advance()
-    expect(track).toHaveStyle({ width: "139px" })
+    expect(track.style.width).toBe("")
+    expect(rectSpy).not.toHaveBeenCalled()
+    expect(offsetWidthSpy).not.toHaveBeenCalled()
+    expect(scrollWidthSpy).not.toHaveBeenCalled()
   })
 
   it("keeps the first provider visible with reduced motion", () => {

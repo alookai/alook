@@ -10,6 +10,7 @@ const COMPONENTS_DIR = path.join(SRC_ROOT, "components")
 const CONTEXT_MENU_PATH = path.join(UI_DIR, "context-menu.tsx")
 const INBOX_DISMISS_PATH = path.join(SRC_ROOT, "hooks/community/use-inbox-outside-dismiss.ts")
 const TECHNOSTALGIA_COMMUNITY_CSS_PATH = path.join(SRC_ROOT, "components/brand/technostalgia-community.css")
+const COMMUNITY_GLOBALS_CSS_PATH = path.join(SRC_ROOT, "app/community-globals.css")
 const ALOOK_DOC_CSS_PATH = path.join(SRC_ROOT, "components/community/pages/alook-doc-editorial.module.css")
 
 const HOVER_HIGHLIGHT_BASE_UI_MODULES = new Set([
@@ -425,7 +426,7 @@ describe("Mobile touch popup & hover-first architecture contracts", () => {
     const violations: string[] = []
     let checkedGuardedRules = 0
 
-    for (const cssPath of [TECHNOSTALGIA_COMMUNITY_CSS_PATH, ALOOK_DOC_CSS_PATH]) {
+    for (const cssPath of [TECHNOSTALGIA_COMMUNITY_CSS_PATH, COMMUNITY_GLOBALS_CSS_PATH, ALOOK_DOC_CSS_PATH]) {
       const rel = relFromSrc(cssPath)
       const hoverRules = parseCssHoverRules(readFileSync(cssPath, "utf8"))
       for (const rule of hoverRules) {

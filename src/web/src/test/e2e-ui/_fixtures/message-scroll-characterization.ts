@@ -195,7 +195,10 @@ export async function establishScrollDistancePrecondition(
   })).then((geometry) => ({
     ...geometry,
     targetDistanceToEnd,
-    atTarget: Math.abs(geometry.distanceToEnd - targetDistanceToEnd) <= tolerance,
+    atTarget: Math.abs(geometry.distanceToEnd - targetDistanceToEnd) <= tolerance
+      && (targetDistanceToEnd > CONVERSATION_TAIL_SPACE_PX
+        ? geometry.distanceToEnd > CONVERSATION_TAIL_SPACE_PX
+        : geometry.distanceToEnd <= CONVERSATION_TAIL_SPACE_PX),
   }))
   const driveToTarget = async () => {
     const geometry = await readGeometry()

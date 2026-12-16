@@ -1,5 +1,6 @@
 "use client"
 
+import "@/app/community-preview.css"
 import type { CommunityMachineSummary } from "@alook/shared"
 import { BotCardView } from "@/components/community/bots/bot-card-view"
 import { ChannelHeader } from "@/components/community/channels/channel-header"

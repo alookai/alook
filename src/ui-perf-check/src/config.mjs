@@ -53,6 +53,7 @@ export function defineUiPerfCheckConfig(config) {
     extraRootHasSelectors: [...(config.css?.extraRootHasSelectors ?? [])],
     hotListSelectorPatterns: [...(config.css?.hotListSelectorPatterns ?? [])],
     hotListLabel: config.css?.hotListLabel ?? 'hot virtualized list rows',
+    legacyNonCompositedKeyframes: [...(config.css?.legacyNonCompositedKeyframes ?? [])],
   }
   const source = {
     roots: [...(config.source?.roots ?? [])],

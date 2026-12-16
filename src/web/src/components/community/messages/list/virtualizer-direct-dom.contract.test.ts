@@ -1,4 +1,4 @@
-import globalsCss from "../../../../app/globals.css?raw"
+import globalsCss from "../../../../app/community-globals.css?raw"
 import conversationScrollSource from "../../../../hooks/community/use-conversation-scroll.ts?raw"
 import messageListVirtualizerSource from "../../../../hooks/community/use-message-list-virtualizer.ts?raw"
 import reactOptionsSource from "../../../../hooks/community/virtualizer-react-options.ts?raw"

@@ -107,6 +107,7 @@ test.describe("composer and viewport scroll anchors", () => {
 
     for (const distance of [0, 2, CONVERSATION_TAIL_SPACE_PX, CONVERSATION_TAIL_SPACE_PX + 1, 100, 300]) {
       await editable.fill(composerLines(`dm-${distance}`))
+      await waitForCommittedGeometry(scroller)
       const precondition = distance === 0
         ? await establishExactPinnedPrecondition(scroller, `dm-composer-${distance}`, 0)
         : await establishScrollDistancePrecondition(scroller, `dm-composer-${distance}`, distance)

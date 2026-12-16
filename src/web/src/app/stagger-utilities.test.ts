@@ -7,6 +7,9 @@ import { describe, expect, it } from "vitest"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const webGlobalsPath = resolve(here, "globals.css")
+const publicUtilitiesPath = resolve(here, "public-utilities.css")
+const communityUtilitiesPath = resolve(here, "community-utilities.css")
+const communityGlobalsPath = resolve(here, "community-globals.css")
 const blogGlobalsPath = resolve(here, "../../blog/src/app/globals.css")
 const req = createRequire(import.meta.url)
 const lightningcss = req(
@@ -32,13 +35,23 @@ async function compileCss(cssPath: string, candidates: string[]) {
 
 describe("Tailwind v4 sibling-index() stagger utilities", () => {
   it("compiles @property, stagger-enter, stagger-fade, stagger-token-bar, and refactored sites in web globals.css", async () => {
-    const { built, minified } = await compileCss(webGlobalsPath, [
+    const candidates = [
       "stagger-enter",
       "stagger-fade",
       "stagger-token-bar",
+    ]
+    const [globalsOut, publicOut, communityUtilOut] = await Promise.all([
+      compileCss(webGlobalsPath, candidates),
+      compileCss(publicUtilitiesPath, candidates),
+      compileCss(communityUtilitiesPath, candidates),
     ])
+    const built = `${globalsOut.built}\n${publicOut.built}`
+    const minified = `${globalsOut.minified}\n${publicOut.minified}`
 
     expect(minified).toContain('@property --stagger-delay{syntax:"<time>";inherits:true;initial-value:0s}')
+    expect(communityUtilOut.built).toContain(".stagger-enter {")
+    expect(communityUtilOut.built).toContain(".stagger-fade {")
+    expect(communityUtilOut.built).toContain(".stagger-token-bar {")
 
     const enterBlock = built.slice(built.indexOf(".stagger-enter {"))
     expect(enterBlock).toContain("alook-stagger-enter")
@@ -75,9 +88,10 @@ describe("Tailwind v4 sibling-index() stagger utilities", () => {
     expect(built).toContain('animation: alook-menu-item-fade 140ms ease-out backwards;')
     expect(built).toContain("animation-delay: min(calc((sibling-index() - 1) * 18ms), 90ms)")
 
-    const workingBarIdx = built.indexOf(".following-bots-working-bar {")
+    const communityBuilt = await compileCss(communityGlobalsPath, [])
+    const workingBarIdx = communityBuilt.built.indexOf(".following-bots-working-bar {")
     expect(workingBarIdx).toBeGreaterThan(-1)
-    const workingBarBlock = built.slice(workingBarIdx, workingBarIdx + 650)
+    const workingBarBlock = communityBuilt.built.slice(workingBarIdx, workingBarIdx + 650)
     expect(workingBarBlock).toContain("@supports (animation-delay: calc(sibling-index() * 1ms))")
     expect(workingBarBlock).toContain("animation-delay: calc((sibling-index() - 1) * 180ms)")
     expect(workingBarBlock).toContain("@supports not (animation-delay: calc(sibling-index() * 1ms))")

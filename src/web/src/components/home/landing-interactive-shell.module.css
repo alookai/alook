@@ -56,12 +56,6 @@
   .skeletonUserTarget { width: 44px; height: 44px; }
 }
 
-:global(html[data-preview-root]) :global(.chat-input-line-height),
-:global(html[data-preview-root]) :global(.chat-composer .tiptap),
-:global(html[data-preview-root]) :global(.chat-composer .tiptap p),
-:global(html[data-preview-root]) :global(.chat-composer .tiptap li),
-:global(html[data-preview-root]) :global(.chat-placeholder-overlay) { line-height: 1.5rem; }
-
 .demoHeading { scroll-margin-top: 88px; max-width: 1080px; margin: 32px auto 48px; color: var(--landing-text); font-family: var(--font-crt); font-size: clamp(3rem, 4.6vw, 5rem); font-weight: 400; letter-spacing: -0.025em; line-height: 0.98; text-wrap: balance; }
 @media (max-width: 639px) { .demoHeading { margin: 24px 12px 32px; font-size: 2.75rem; } }
 

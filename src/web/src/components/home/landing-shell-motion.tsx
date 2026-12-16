@@ -1,7 +1,7 @@
 "use client"
 
+import "@/app/community-preview.css"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
-
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import {
   useEffect,

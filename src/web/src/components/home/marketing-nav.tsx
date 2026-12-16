@@ -1,5 +1,6 @@
 "use client";
 
+import "@/app/public-utilities.css";
 import { DocumentNavigationLink } from "./document-navigation-link"
 import { ThemeToggle } from "@/components/theme/theme-toggle"
 
@@ -79,13 +80,22 @@ export function MarketingNav({
 
   useEffect(() => {
     if (!revealAfterHero) return;
-
-    const update = () => {
-      const hero = navRef.current?.closest(".landing")?.querySelector(".hero-section");
-      setRevealed(Boolean(hero && hero.getBoundingClientRect().bottom <= 0));
-    };
-
-    update();
+    const hero = navRef.current?.closest(".landing")?.querySelector(".hero-section");
+    if (!hero) {
+      setRevealed(false);
+      return;
+    }
+    if (typeof IntersectionObserver === "function") {
+      const observer = new IntersectionObserver(
+        ([entry]) => {
+          setRevealed(Boolean(entry && !entry.isIntersecting && entry.boundingClientRect.bottom <= 0));
+        },
+        { threshold: 0 },
+      );
+      observer.observe(hero);
+      return () => observer.disconnect();
+    }
+    const update = () => setRevealed(hero.getBoundingClientRect().bottom <= 0);
     window.addEventListener("scroll", update, { passive: true });
     return () => window.removeEventListener("scroll", update);
   }, [revealAfterHero, setRevealed]);
@@ -109,7 +119,7 @@ export function MarketingNav({
         data-testid={containerTestId}
       >
         <Link prefetch={prefetch} href={homeHref} aria-label="Alook home" className="flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap">
-          <Image src="/alook.svg" alt="Alook" width={22} height={22} />
+          <Image src="/alook.svg" alt="" width={22} height={22} />
           <span
             className="text-lg tracking-tight"
             style={{
