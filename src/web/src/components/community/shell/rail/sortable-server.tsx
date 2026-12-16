@@ -40,6 +40,7 @@ type SortableServerProps = {
   onOpenSettings?: () => void;
   onOpenInvitePopover?: () => void;
   onOpenNotifications?: () => void;
+  onOverlayOpenChange?: (kind: "menu" | "confirm", open: boolean) => void;
   inFolder?: boolean;
   dragging?: boolean;
   preview?: RailOperation | null;
@@ -58,6 +59,7 @@ function SortableServerImpl({
   onOpenSettings,
   onOpenInvitePopover,
   onOpenNotifications,
+  onOverlayOpenChange,
   inFolder: _inFolder,
   dragging: isDragActive,
   preview,
@@ -139,7 +141,13 @@ function SortableServerImpl({
   );
 
   const withMenu = (
-    <ContextMenu actionsRef={menu.actionsRef} onOpenChange={menu.onOpenChange}>
+    <ContextMenu
+      actionsRef={menu.actionsRef}
+      onOpenChange={(open, details) => {
+        menu.onOpenChange(open, details)
+        if (!details.isCanceled) onOverlayOpenChange?.("menu", open)
+      }}
+    >
       <ContextMenuTrigger render={icon} {...menu.triggerProps} />
       {activated && (
         <ContextMenuContent className="w-52">
@@ -165,7 +173,10 @@ function SortableServerImpl({
             <>
               <ContextMenuSeparator />
               <ContextMenuItem
-                onClick={() => setConfirmLeave(true)}
+                onClick={() => {
+                  setConfirmLeave(true)
+                  onOverlayOpenChange?.("confirm", true)
+                }}
                 data-testid={tid.serverLeave}
                 className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive"
               >
@@ -186,20 +197,26 @@ function SortableServerImpl({
         >
           {withMenu}
         </TooltipTrigger>
-        <TooltipContent side="right" sideOffset={8}>
-          {server.name}
-        </TooltipContent>
+        {(activated || tooltipOpen) && (
+          <TooltipContent side="right" sideOffset={8}>
+            {server.name}
+          </TooltipContent>
+        )}
       </Tooltip>
       {confirmLeave && (
         <ConfirmDialog
           open
-          onOpenChange={setConfirmLeave}
+          onOpenChange={(nextOpen) => {
+            setConfirmLeave(nextOpen)
+            onOverlayOpenChange?.("confirm", nextOpen)
+          }}
           title={`Leave ${server.name}?`}
           description="You won't see this server's channels anymore, and you'll need a new invite to come back."
           confirmLabel="Leave server"
           confirmVariant="destructive"
           onConfirm={() => {
-            setConfirmLeave(false);
+            setConfirmLeave(false)
+            onOverlayOpenChange?.("confirm", false)
             onLeave?.();
           }}
         />

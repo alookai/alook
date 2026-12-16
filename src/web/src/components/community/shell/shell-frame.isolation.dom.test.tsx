@@ -488,18 +488,23 @@ describe("ShellFrame subscription isolation and rail/profile efficiency", () => 
         ),
       ),
     )
-    // Collapsed folder children remain mounted (preserving DOM identity/transitions),
-    // while DnD bindings only mount for the 10 folders + 10 top-level servers (20 total, not 70)
-    // and collapsed folders mount 0 RailEndDropTarget nodes.
-    const collapsedChildServerLink = railView.getByTestId(tid.serverIcon("s-0"))
-    expect(collapsedChildServerLink).toBeInTheDocument()
+    // Collapsed folders mount 0 child SortableServer nodes and 0 RailEndDropTarget nodes at rest,
+    // while DnD bindings mount only for the 10 folders + 10 top-level servers (20 total, not 70).
+    expect(railView.queryByTestId(tid.serverIcon("s-0"))).toBeNull()
     expect(railView.queryByTestId(tid.serverRailFolderEnd("folder-0"))).toBeNull()
     expect(counters.railDndBindingMounts).toBe(20)
 
-    fireEvent.click(railView.getByRole("button", { name: "Folder 0" }))
-    expect(railView.getByTestId(tid.serverIcon("s-0"))).toBe(collapsedChildServerLink)
+    const folderButton = railView.getByRole("button", { name: "Folder 0" })
+    fireEvent.click(folderButton)
+    const openedChildServerLink = railView.getByTestId(tid.serverIcon("s-0"))
+    expect(openedChildServerLink).toBeInTheDocument()
     expect(railView.getByTestId(tid.serverRailFolderEnd("folder-0"))).toBeInTheDocument()
     expect(counters.railDndBindingMounts).toBeGreaterThanOrEqual(25)
+
+    // Collapsing and reopening a small folder retains child DOM identity for NumberTicker transitions.
+    fireEvent.click(folderButton)
+    fireEvent.click(folderButton)
+    expect(railView.getByTestId(tid.serverIcon("s-0"))).toBe(openedChildServerLink)
     railView.unmount()
   })
 })

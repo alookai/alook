@@ -337,6 +337,7 @@ describe("ServerRail one-in-flight structural guard", () => {
     ["one", 1],
     ["multiple", 6],
     ["overflow", 48],
+    ["large-250", 250],
   ] as const)("keeps one count-independent viewport around a %s server list", async (_label, count) => {
     const cardinalityServers = Array.from({ length: count }, (_, index) => ({
       id: `server-${index}`,
@@ -355,7 +356,14 @@ describe("ServerRail one-in-flight structural guard", () => {
 
     expect(container.querySelectorAll('[data-slot="community-server-rail-viewport"]'))
       .toHaveLength(1)
-    expect(container.querySelectorAll("[data-sortable-server]")).toHaveLength(count)
+    const mountedCount = container.querySelectorAll("[data-sortable-server]").length
+    if (count <= 6) {
+      expect(mountedCount).toBe(count)
+    } else {
+      expect(mountedCount).toBeGreaterThan(0)
+      expect(mountedCount).toBeLessThan(count)
+      expect(mountedCount).toBeLessThanOrEqual(30)
+    }
     expect(container.querySelector(`[data-testid="${tid.serverRailScroll}"]`)).not.toBeNull()
     expect(container.querySelectorAll('[data-slot="community-server-rail-add"]'))
       .toHaveLength(1)
@@ -697,6 +705,196 @@ describe("ServerRail one-in-flight structural guard", () => {
     expect(latestSortableProps("srv-admin").onOpenInvitePopover).toEqual(expect.any(Function))
     expect(latestSortableProps("srv-member-restricted").onOpenInvitePopover).toBeUndefined()
     expect(latestSortableProps("srv-member-open").onOpenInvitePopover).toEqual(expect.any(Function))
+    view.unmount()
+  })
+
+  it("unmounts collapsed folder children at rest and bounds expanded mega-folder children", async () => {
+    const manyServers = Array.from({ length: 65 }, (_, index) => ({
+      id: `mega-${index}`,
+      name: `Mega ${index}`,
+      initial: "M",
+      active: index === 0,
+      unread: index === 50,
+      mentions: index === 50 ? 4 : 0,
+    }))
+    const megaFolders = [{
+      id: "mega-folder",
+      name: "Mega Group",
+      position: 0,
+      servers: manyServers.slice(2, 62),
+    }]
+    const view = render(createElement(ServerRail, {
+      servers: manyServers,
+      folders: megaFolders,
+      activeServerId: "mega-0",
+      view: "server",
+      onHome: vi.fn(),
+    }))
+
+    // Collapsed folder keeps 0 child SortableServer nodes mounted while preserving aggregates
+    expect(latestFolderProps("mega-folder")).toMatchObject({ open: false, unread: true, mentions: 4 })
+    expect(view.container.querySelector(`[data-server-id="mega-10"]`)).toBeNull()
+
+    // Expanding the 60-server mega-folder mounts bounded virtualized children
+    await act(async () => (latestFolderProps("mega-folder").onToggle as () => void)())
+    const mountedInMega = view.container.querySelectorAll('[data-slot="community-rail-mega-folder-items"] [data-sortable-server]').length
+    expect(mountedInMega).toBeGreaterThan(0)
+    expect(mountedInMega).toBeLessThanOrEqual(30)
+    expect(view.container.querySelector(`[data-server-id="mega-55"]`)).toBeNull()
+
+    // Collapsing mega-folder unmounts its children immediately
+    await act(async () => (latestFolderProps("mega-folder").onToggle as () => void)())
+    expect(view.container.querySelector('[data-slot="community-rail-mega-folder-items"]')).toBeNull()
+    view.unmount()
+  })
+
+  it("pins offscreen active, focused, dragged, and split menu/confirm overlay servers and scrolls active server into view", async () => {
+    const largeServers = Array.from({ length: 250 }, (_, index) => ({
+      id: `srv-${index}`,
+      name: `Server ${index}`,
+      initial: "S",
+      active: index === 0,
+      unread: false,
+      mentions: 0,
+    }))
+    const element = (activeServerId: string) => createElement(ServerRail, {
+      servers: largeServers.map((server) => ({ ...server, active: server.id === activeServerId })),
+      folders: [],
+      activeServerId,
+      view: "server",
+      onHome: vi.fn(),
+    })
+
+    const view = render(element("srv-0"))
+    const scrollEl = view.getByTestId(tid.serverRailScroll)
+    Object.defineProperty(scrollEl, "clientHeight", { configurable: true, value: 600 })
+
+    // Server 200 is not mounted initially
+    expect(view.container.querySelector('[data-server-id="srv-200"]')).toBeNull()
+
+    // Switching active server to #200 pins it in the virtualizer and scrolls scrollTop into view
+    view.rerender(element("srv-200"))
+    expect(view.container.querySelector('[data-server-id="srv-200"]')).not.toBeNull()
+    expect(scrollEl.scrollTop).toBeGreaterThan(8000)
+
+    // Opening confirm dialog while closing context menu keeps the server pinned via split overlay state
+    const overlayCb = latestSortableProps("srv-200").onOverlayOpenChange as (kind: "menu" | "confirm", open: boolean) => void
+    await act(async () => {
+      overlayCb("menu", true)
+      overlayCb("confirm", true)
+      overlayCb("menu", false)
+    })
+    // Switching active away to srv-0 still keeps srv-200 pinned while confirm dialog is open
+    view.rerender(element("srv-0"))
+    expect(view.container.querySelector('[data-server-id="srv-200"]')).not.toBeNull()
+
+    // Closing confirm unpins srv-200
+    await act(async () => {
+      overlayCb("confirm", false)
+    })
+    expect(view.container.querySelector('[data-server-id="srv-200"]')).toBeNull()
+
+    // Drag source at #180 stays pinned while dragging
+    const dndOptions = mocks.captureDndOptions.mock.calls.at(-1)![0] as {
+      onDragStart: (source: { kind: "server"; id: string }) => void
+      onCancel: () => void
+    }
+    await act(async () => dndOptions.onDragStart({ kind: "server", id: "srv-180" }))
+    expect(view.container.querySelector('[data-server-id="srv-180"]')).not.toBeNull()
+    await act(async () => dndOptions.onCancel())
+    expect(view.container.querySelector('[data-server-id="srv-180"]')).toBeNull()
+
+    view.unmount()
+  })
+
+  it("scrolls focusEntity to reconciled post-drop coordinates after cross-viewport DnD settles", async () => {
+    const largeServers = Array.from({ length: 250 }, (_, index) => ({
+      id: `srv-${index}`,
+      name: `Server ${index}`,
+      initial: "S",
+      active: index === 1,
+      unread: false,
+      mentions: 0,
+    }))
+    const initialOrder = largeServers.map((server) => ({ kind: "server" as const, id: server.id }))
+    const reconciledOrder = [
+      ...initialOrder.slice(1, 201),
+      initialOrder[0]!,
+      ...initialOrder.slice(201),
+    ]
+    const element = (topOrder: typeof initialOrder) => createElement(ServerRail, {
+      servers: largeServers,
+      folders: [],
+      topOrder,
+      activeServerId: "srv-1",
+      view: "server",
+      onHome: vi.fn(),
+    })
+
+    const view = render(element(initialOrder))
+    const scrollEl = view.getByTestId(tid.serverRailScroll)
+    Object.defineProperty(scrollEl, "clientHeight", { configurable: true, value: 600 })
+    scrollEl.scrollTop = 0
+
+    // Drop srv-0 after srv-200 (pre-drop index of srv-0 is 0; post-reconcile index is 200)
+    await act(async () => drop({
+      operation: "reorder-after",
+      source: { kind: "server", id: "srv-0" },
+      target: { kind: "server", id: "srv-200" },
+    }))
+    const { callbacks } = latestMutation()
+
+    // Reconcile projected topOrder before settlement while viewport is still at top (scrollTop = 0)
+    view.rerender(element(reconciledOrder))
+    expect(scrollEl.scrollTop).toBe(0)
+
+    await act(async () => {
+      callbacks.onSuccess({ createdFolderIds: {} })
+      callbacks.onSettled(undefined, null)
+    })
+    await act(async () => flushAnimationFrame())
+    await act(async () => flushAnimationFrame())
+
+    expect(scrollEl.scrollTop).toBeGreaterThan(8000)
+    expect(document.activeElement).toBe(view.getByTestId(tid.serverIcon("srv-0")))
+    view.unmount()
+  })
+
+  it("defers active-server auto-scroll latch while viewport clientHeight is 0 and scrolls once laid out", async () => {
+    const largeServers = Array.from({ length: 250 }, (_, index) => ({
+      id: `srv-${index}`,
+      name: `Server ${index}`,
+      initial: "S",
+      active: index === 200,
+      unread: false,
+      mentions: 0,
+    }))
+
+    const view = render(createElement(ServerRail, {
+      servers: largeServers,
+      folders: [],
+      activeServerId: "srv-200",
+      view: "server",
+      onHome: vi.fn(),
+    }))
+    const scrollEl = view.getByTestId(tid.serverRailScroll)
+    expect(scrollEl.clientHeight).toBe(0)
+    expect(scrollEl.scrollTop).toBe(0)
+
+    // Viewport transitions 0 -> 600 without activeServerId changing
+    Object.defineProperty(scrollEl, "clientHeight", { configurable: true, value: 600 })
+    await act(async () => {
+      window.dispatchEvent(new Event("resize"))
+    })
+    expect(scrollEl.scrollTop).toBeGreaterThan(8000)
+
+    // Once latched, manual user scroll + later resize must not hijack scrollTop back to srv-200
+    scrollEl.scrollTop = 0
+    await act(async () => {
+      window.dispatchEvent(new Event("resize"))
+    })
+    expect(scrollEl.scrollTop).toBe(0)
+
     view.unmount()
   })
 

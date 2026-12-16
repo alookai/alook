@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 435,
+    "composition": 436,
     "environment": 24,
     "direct": 198,
     "nonvisual": 31
@@ -6720,6 +6720,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/shell/rail/rail-mega-folder-children.tsx",
+      "application": "Web",
+      "candidates": [
+        "RailMegaFolderChildren"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-navigation--virtualized-large-rail",
+          "region": "Expanded 24-server virtualized mega-folder interior inside the 250-server ServerRail"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/shell/rail/rail-server-icon.tsx",
       "application": "Web",
       "candidates": [
@@ -12639,6 +12654,12 @@
       "id": "web-business-navigation--rail-seam-shipmas",
       "title": "Web/Business/Navigation",
       "name": "Rail Seam Shipmas",
+      "source": "src/storybook/stories/business/navigation.stories.tsx"
+    },
+    {
+      "id": "web-business-navigation--virtualized-large-rail",
+      "title": "Web/Business/Navigation",
+      "name": "Virtualized Large Rail",
       "source": "src/storybook/stories/business/navigation.stories.tsx"
     },
     {
