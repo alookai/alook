@@ -278,6 +278,10 @@ test.describe("committed message delivery QA", () => {
     await editable.pressSequentially(`@${bobInfo.name.slice(0, 3)}`)
     await alice.page.getByTestId(tid.mentionOption(bobInfo.id)).click()
     await editable.pressSequentially(` ${body}`)
+    const initialRead = bob.page.waitForResponse((response) => (
+      response.request().method() === "PUT"
+      && new URL(response.url()).pathname === `/api/community/channels/${channelId}/read`
+    ))
     await alice.page.keyboard.press("Enter")
     await expect.poll(() => duplicated, { timeout: 20_000 }).toBe(true)
 
@@ -297,6 +301,7 @@ test.describe("committed message delivery QA", () => {
     const messageId = communityFrameEvents(batch)[0]?.message?.id
     expect(messageId).toBeTruthy()
     await expect(bob.page.getByTestId(tid.message(messageId!))).toHaveCount(1)
+    expect((await initialRead).status()).toBe(200)
 
     const requestsBeforeReload = attentionRequests.length
     const pendingReloadRequests = new Map<Request, number>()

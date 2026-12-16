@@ -14,6 +14,10 @@ import {
 } from "@alook/shared"
 import { getMessageStreamState } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
+import {
+  registerInboxReadReservationSurface,
+  releaseInboxReadReservationSurface,
+} from "@/hooks/community/inbox-read-reservation"
 import { act } from "@/test/react-dom-harness"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, ingestDms, publishCommunityMessages } from "@/lib/community-db/sync"
@@ -399,5 +403,51 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
       unreadBump("dm_1", "u_me"),
     ]))
     await vi.waitFor(() => expect(notificationMocks.show).toHaveBeenCalledOnce())
+  })
+
+  it("does not defer unread.bump attention reconcile for secondary-only secondaryChannelId focus", async () => {
+    vi.useFakeTimers()
+    let parentLease: ReturnType<typeof registerInboxReadReservationSurface> | null = null
+    let childLease: ReturnType<typeof registerInboxReadReservationSurface> | null = null
+    try {
+      act(() => {
+        getCapturedRuntime().ui.setState((state) => ({
+          ...state,
+          subscription: { channelId: "child_1", secondaryChannelId: "parent_1" },
+        }))
+      })
+      await mountHook({ viewerUserId: "u_me" })
+      parentLease = registerInboxReadReservationSurface(capturedQueryClient, "parent_1", vi.fn(), {
+        isDeferralReadable: () => true,
+      })
+      childLease = registerInboxReadReservationSurface(capturedQueryClient, "child_1", vi.fn(), {
+        isDeferralReadable: () => true,
+      })
+      const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+      const attentionInvalidations = () => invalidateSpy.mock.calls.filter((call) => (
+        JSON.stringify(call[0]?.queryKey) === JSON.stringify(communityKeys.accountAttention())
+      ))
+
+      // Secondary-only channel must NOT defer attention reconciliation.
+      await capturedOnMessage!(await batchFor("m_parent_1", [
+        messageCreate("parent_1", "m_parent_1"),
+        unreadBump("parent_1", "u_me"),
+      ]))
+      await vi.advanceTimersByTimeAsync(500)
+      expect(attentionInvalidations()).toHaveLength(1)
+
+      // Control: primary focused channel with a readable reservation DOES defer.
+      invalidateSpy.mockClear()
+      await capturedOnMessage!(await batchFor("m_child_1", [
+        messageCreate("child_1", "m_child_1"),
+        unreadBump("child_1", "u_me"),
+      ]))
+      await vi.advanceTimersByTimeAsync(500)
+      expect(attentionInvalidations()).toHaveLength(0)
+    } finally {
+      if (parentLease) releaseInboxReadReservationSurface(parentLease)
+      if (childLease) releaseInboxReadReservationSurface(childLease)
+      vi.useRealTimers()
+    }
   })
 })

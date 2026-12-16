@@ -127,9 +127,11 @@ export function useTimelineReadObserver({
   const setCandidate = useCallback((candidate: InboxReadCandidate | null) => protocol.setState((state) => ({ ...state, candidate })), [protocol])
   const classifyCandidateRef = useRef<() => void>(() => undefined)
   const syncBindingsRef = useRef<(() => void) | null>(null)
+  const scrollRootElRef = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
+    scrollRootElRef.current = scrollRootEl
     protocol.setState((state) => ({ ...state, visibleIds: new Set(messages.map((message) => message.id)), ready: snapshotStatus === "ready" && feedStatus === "ready" }))
-  }, [feedStatus, messages, snapshotStatus, protocol])
+  }, [feedStatus, messages, snapshotStatus, protocol, scrollRootEl])
 
   useLayoutEffect(() => {
     setCandidate(null)
@@ -138,6 +140,7 @@ export function useTimelineReadObserver({
       queryClient,
       channelId,
       setCandidate,
+      { isDeferralReadable: () => Boolean(scrollRootElRef.current && readPresentationReadable(scrollRootElRef.current)) },
     )
     const readLease = registerReadSurface(
       queryClient,

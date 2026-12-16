@@ -639,4 +639,41 @@ describe("inbox read reservation", () => {
     await vi.waitFor(() => expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(4))
   })
 
+  it("falls back from attention deferral when isDeferralReadable returns false without tearing down the active reservation", async () => {
+    let readable = false
+    const onCandidate = vi.fn()
+    const lease = registerInboxReadReservationSurface(queryClient, "ch-unreadable", onCandidate, {
+      isDeferralReadable: () => readable,
+    })
+    expect(armInboxReadReservationCandidate(queryClient, {
+      channelId: "ch-unreadable",
+      lastMessageAt: "2026-11-01T00:05:00.000Z",
+      seq: 20,
+    })).toBe(true)
+    expect(onCandidate).toHaveBeenCalledTimes(1)
+    expect(onCandidate.mock.calls[0]?.[0]).toMatchObject({ channelId: "ch-unreadable" })
+
+    // Unreadable presentation falls back cleanly (returns false so caller reconciles)
+    // while keeping the armed focused reservation intact for positioning anti-flash.
+    expect(deferFocusedUnreadAttentionReconcile(queryClient, {
+      channelId: "ch-unreadable",
+      seq: 20,
+      messageId: "m20",
+    })).toBe(false)
+    expect(onCandidate).toHaveBeenCalledTimes(1)
+    expect(queryClient.invalidateQueries).not.toHaveBeenCalled()
+
+    // Once readable, the preserved reservation can defer and promote normally.
+    readable = true
+    expect(deferFocusedUnreadAttentionReconcile(queryClient, {
+      channelId: "ch-unreadable",
+      seq: 20,
+      messageId: "m20",
+    })).toBe(true)
+    expect(promoteInboxReadReservation(lease, 601)).toBe(true)
+    await settleInboxReadReservationGeneration(queryClient, 601, true, "ch-unreadable")
+    expect(onCandidate).toHaveBeenLastCalledWith(null)
+    expect(queryClient.invalidateQueries).not.toHaveBeenCalled()
+  })
+
 })

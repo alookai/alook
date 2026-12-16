@@ -136,6 +136,7 @@ export function handleUnreadBump(
 ) {
   const {
     queryClient,
+    sub,
     viewerUserIdRef,
     unreadBumpEvidence,
   } = context
@@ -145,9 +146,16 @@ export function handleUnreadBump(
     if (event.passive && absorbPassiveUnreadBumpInMemory(queryClient, event.channelId, evidence?.seq)) {
       return
     }
+    const isSecondaryOnlyFocus = Boolean(
+      sub?.secondaryChannelId
+      && event.channelId === sub.secondaryChannelId
+      && event.channelId !== sub.channelId
+      && event.channelId !== sub.dmConversationId,
+    )
     const deferredFocused = !event.passive
       && evidence?.seq !== undefined
       && Boolean(context.matchesFocus?.(event))
+      && !isSecondaryOnlyFocus
       && deferFocusedUnreadAttentionReconcile(queryClient, {
         channelId: event.channelId,
         seq: evidence.seq,

@@ -109,6 +109,7 @@ type ClaimedThreadOpener = ThreadOpenerHandoffTarget & {
 type LeaseState = {
   lease: InboxReadReservationLease
   onCandidate: (candidate: InboxReadCandidate | null) => void
+  isDeferralReadable?: () => boolean
 }
 
 type FocusedCandidate = {
@@ -617,16 +618,12 @@ export function registerInboxReadReservationSurface(
   queryClient: QueryClient,
   channelId: string,
   onCandidate: (candidate: InboxReadCandidate | null) => void,
+  options?: { isDeferralReadable?: () => boolean },
 ): InboxReadReservationLease {
   const state = managerFor(queryClient)
   const token = Symbol(channelId)
-  const lease = {
-    queryClient,
-    token,
-    epoch: ++state.nextEpoch,
-    channelId,
-  }
-  setManagerMap(state, "leases", token, { lease, onCandidate })
+  const lease = { queryClient, token, epoch: ++state.nextEpoch, channelId }
+  setManagerMap(state, "leases", token, { lease, onCandidate, isDeferralReadable: options?.isDeferralReadable })
   const prevStack = state.channelLeaseStacks.get(channelId) ?? []
   setManagerMap(state, "channelLeaseStacks", channelId, [...prevStack, token])
   const existingFocused = state.focusedCandidates.get(channelId)
@@ -744,6 +741,7 @@ export function deferFocusedUnreadAttentionReconcile(
   if (!state || state.disposed) return false
   const lease = activeLeaseForChannel(state, input.channelId)
   if (!lease || lease.lease.channelId !== input.channelId) return false
+  if (lease.isDeferralReadable && !lease.isDeferralReadable()) return false
   const focused = state.focusedCandidates.get(input.channelId)
   if (
     !focused

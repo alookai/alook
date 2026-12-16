@@ -1042,4 +1042,44 @@ describe("useTimelineReadObserver", () => {
       seq: 7,
     })
   })
+
+  it("reports live presentation readability via isDeferralReadable without releasing the reservation", () => {
+    refState.persistent = true
+    hookState.candidate = {
+      channelId: "channel-1",
+      lastMessageAt: "t4",
+      fingerprint: "readable-t4",
+      openerUnread: false,
+    }
+    const row = makeRow("message-4")
+    const boundary = makeContentBoundary(false)
+    const root = makeRoot([row], boundary)
+    const parent = document.createElement("section")
+    parent.setAttribute("data-thread-parent", "")
+    parent.append(root)
+    useTestRender({ scrollRootEl: null, tailAttached: false })
+    const options = reservation.register.mock.calls[0]?.[3] as { isDeferralReadable?: () => boolean } | undefined
+    expect(typeof options?.isDeferralReadable).toBe("function")
+    expect(options!.isDeferralReadable!()).toBe(false)
+    expect(reservation.negative).not.toHaveBeenCalled()
+
+    useTestRender({ scrollRootEl: root, tailAttached: false })
+    expect(reservation.register).toHaveBeenCalledOnce()
+    expect(options!.isDeferralReadable!()).toBe(false)
+    expect(reservation.negative).not.toHaveBeenCalled()
+
+    boundary.setAriaHidden(false)
+    boundary.setInert(false)
+    boundary.setAttribute("data-read-position-ready", "false")
+    expect(options!.isDeferralReadable!()).toBe(false)
+    expect(reservation.negative).not.toHaveBeenCalled()
+
+    boundary.setAttribute("data-read-position-ready", "true")
+    parent.setAttribute("data-read-observation-paused", "")
+    expect(options!.isDeferralReadable!()).toBe(false)
+    expect(reservation.negative).not.toHaveBeenCalled()
+
+    parent.removeAttribute("data-read-observation-paused")
+    expect(options!.isDeferralReadable!()).toBe(true)
+  })
 })
