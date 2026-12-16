@@ -440,6 +440,11 @@ describe("AgentRouter — agent:reset", () => {
     expect(resets[0].rewakePrompt).toContain("Preserve its scope and source links");
     expect(resets[0].rewakePrompt).toContain("distinguish explicit user instructions from your own inferences");
     expect(resets[0].rewakePrompt).toContain("Update or remove superseded notes");
+    expect(resets[0].rewakePrompt).toContain("target <= 32 KiB");
+    expect(resets[0].rewakePrompt).not.toContain("6 KiB");
+    expect(resets[0].rewakePrompt).toContain(
+      "Preserve explicit owner rules and workflow boundaries clearly — never compress them into cryptic fragments or evict them into experiences/.",
+    );
     // Ordering: onBeforeAgent completes before resetSession fires.
     expect(order[0]).toBe("before:a1");
     expect(order[1]).toBe("reset:a1");

@@ -321,7 +321,7 @@ export const ALOOK_MEMORY_GUIDE_CONTENT = [
   "- `## Rules` — Standing constraints, preferences, voice, and hard boundaries that apply across turns. Keep each rule short and distilled (distinguishing explicit owner instructions from your own inferences). Critical prohibitions and safety/delivery red lines belong here briefly, never buried inside a long `experiences/` file; never paste multi-step playbooks, case histories, or paragraph-length bullets here.",
   "- `## Experiences` — Trigger-indexed pointers to `experiences/` files in `When <situation> -> [Title](experiences/<file>.md)` form. Keep each file focused on one topic and small enough to read in full (split oversized files so nothing gets missed by partial greps), starting with a `When to read:` line. Put steps, checklists, edge cases, and supporting rationale there instead of duplicating them in `memory.md`.",
   "",
-  "When learning from a correction, update or merge existing entries instead of appending duplicates, and delete stale or superseded notes. If a rule grows into a multi-step procedure or `memory.md` exceeds ~6 KiB, move detail into `experiences/` and leave only its trigger pointer in `## Experiences`. Current task progress and status belong in mark notes, not `memory.md`.",
+  "When learning from a correction, update or merge existing entries instead of appending duplicates, and delete stale or superseded notes. If a rule grows into a multi-step procedure or `memory.md` exceeds ~32 KiB, move detail into `experiences/` and leave only its trigger pointer in `## Experiences`. Current task progress and status belong in mark notes, not `memory.md`.",
   "",
   "## Reset yourself (commit)",
   "",

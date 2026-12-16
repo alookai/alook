@@ -78,6 +78,8 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("before ending the turn or clearing a mark");
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toMatch(/update or replace obsolete or duplicate entries instead of appending/i);
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("one-off task status");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("exceeds ~32 KiB");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).not.toContain("6 KiB");
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("## Reset yourself (commit)");
     expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("$ALOOK_CLI commit");
   });

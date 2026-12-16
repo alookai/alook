@@ -7031,6 +7031,11 @@ describe("JIT pre-delivery unread preparation", () => {
     await vi.waitFor(() => expect(sentTexts).toHaveLength(2));
     expect(sentTexts[1]).toContain("First, read `@alook-memory.md`");
     expect(sentTexts[1]).toContain("1. Consistency & Inventory: Read `@alook-memory.md` first");
+    expect(sentTexts[1]).toContain("target <= 32 KiB");
+    expect(sentTexts[1]).not.toContain("6 KiB");
+    expect(sentTexts[1]).toContain(
+      "Preserve explicit owner rules and workflow boundaries clearly — never compress them into cryptic fragments or evict them into experiences/.",
+    );
     expect(sentTexts[1]).toContain("5. Follow up & save in-flight state:");
     expect(sentTexts[1]).toContain("update its mark note with current progress, blockers, and the exact next step");
     expect(sentTexts[1]).toContain("message mark list");

@@ -123,6 +123,9 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain("**Must update immediately**");
     expect(mainRendered).toContain("**before** ending the turn or clearing the mark");
     expect(mainRendered).toContain("**Keep memory clean**");
+    expect(mainRendered).toContain("target <= 32 KiB");
+    expect(mainRendered).toContain("nears 32 KiB");
+    expect(mainRendered).not.toContain("6 KiB");
     expect(mainRendered).toContain("**Skip** one-off task status/progress");
     expect(mainRendered).toContain("@alook-memory.md");
     expect(mainRendered).not.toContain("`commit`");
