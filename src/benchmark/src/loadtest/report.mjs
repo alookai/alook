@@ -54,7 +54,7 @@ function formatOutlierServerTiming(st) {
 
 function escapeMdCell(value) {
   if (value === null || value === undefined) return 'n/a'
-  return String(value).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+  return String(value).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
 }
 
 export function summarizeLoadtest({ metadata, messages, wsSummary, browserSummary }) {

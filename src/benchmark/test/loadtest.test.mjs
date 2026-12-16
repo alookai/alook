@@ -1740,3 +1740,101 @@ test('runLoadtest integrates Server-Timing, CDP/DOM/LoAF browser attribution, ad
     await rm(outDir, { recursive: true, force: true })
   }
 })
+
+test('loadtestMarkdown escapes backslashes before pipes in table cells so backslash-pipe cannot break Markdown columns', () => {
+  const report = summarizeLoadtest({
+    metadata: {
+      kind: 'staging-loadtest',
+      schemaVersion: 1,
+      runId: 'md-escape-test',
+      startedAt: '2026-12-16T00:00:00.000Z',
+      finishedAt: '2026-12-16T00:00:01.000Z',
+      elapsedMs: 1000,
+      scenario: { id: 'channel-broadcast-300', version: 1, description: 'test' },
+      config: {
+        authMode: 'static-session',
+        baseUrl: 'http://127.0.0.1:3000',
+        wsUrl: 'ws://127.0.0.1:3000/api/ws/user',
+        serverId: 'srv_1',
+        serverName: 'staging-loadtest',
+        channelId: 'ch_1',
+        channelName: 'loadtest-broadcast',
+        users: 2,
+        durationSec: 1,
+        ratePerSec: 1,
+        browserProbes: 1,
+        payloadBytes: 64,
+        drainMs: 1000,
+        timeoutMs: 5000,
+        seedIfMissing: false,
+        bucketSec: 10,
+        snapshotIntervalSec: 15,
+      },
+      runner: { node: process.version, platform: process.platform, arch: process.arch, cpus: 1, browser: 'fixture' },
+      setup: { loginMs: 1, loginSucceeded: 2, loginFailed: 0, wsConnectMs: 1, wsConnected: 1, wsFailed: 0, browserConnectMs: 1, browserConnected: 1, browserFailed: 0 },
+    },
+    messages: [
+      {
+        seq: 0,
+        elapsedSec: 0.1,
+        ok: true,
+        messageId: 'm0',
+        status: 201,
+        error: null,
+        ackMs: 25,
+        serverTiming: { authMs: 1, d1Ms: 10, d1Queries: 2, d1MaxMs: 6, d1MaxDesc: 'path\\dir|col', wsDoMs: 3, totalMs: 15 },
+        ws: { delivered: 1, dropped: 0, duplicates: 0, late: 0, latenciesMs: [20], receiveMs: { n: 1, p50: 20, p95: 20, p99: 20, min: 20, max: 20 } },
+        browser: { delivered: 1, dropped: 0, visibleLatenciesMs: [30], nextFrameLatenciesMs: [35], wsLatenciesMs: [22], wsToDomLatenciesMs: [8], domToNextFrameLatenciesMs: [5] },
+      },
+      {
+        seq: 1,
+        elapsedSec: 0.5,
+        ok: false,
+        messageId: null,
+        status: 500,
+        error: 'err\\|pipe',
+        ackMs: 10,
+        serverTiming: null,
+        ws: { delivered: 0, dropped: 0, duplicates: 0, late: 0, latenciesMs: [], receiveMs: { n: 0, p50: null, p95: null, p99: null, min: null, max: null } },
+        browser: { delivered: 0, dropped: 0, visibleLatenciesMs: [], nextFrameLatenciesMs: [], wsLatenciesMs: [], wsToDomLatenciesMs: [], domToNextFrameLatenciesMs: [] },
+      },
+    ],
+    wsSummary: { targetSubscribers: 1, connectedSubscribers: 1, connectFailed: 0, unexpectedDrops: 0, protocolErrors: 0 },
+    browserSummary: {
+      targetProbes: 1,
+      connectedProbes: 1,
+      connectFailed: 0,
+      wsDrops: 0,
+      pageErrors: 0,
+      consoleErrors: 0,
+      clocks: [],
+      attribution: summarizeBrowserAttribution([
+        {
+          probe: 0,
+          loaf: {
+            supported: true,
+            count: 1,
+            maxDurationMs: 60,
+            totalBlockingDurationMs: 10,
+            phaseSplitMs: { workBeforeRenderMs: 60, preLayoutRenderMs: 0, styleAndLayoutMs: 0, renderTotalMs: 0, renderPhaseCount: 0, noRenderPhaseCount: 1 },
+            topScripts: [
+              {
+                invoker: 'fn\\|invoker',
+                sourceURL: 'https://staging.alook.ai/app.js',
+                sourceFunctionName: 'run\\task',
+                duration: 55,
+                forcedStyleAndLayoutDuration: 0,
+              },
+            ],
+          },
+          snapshots: [],
+        },
+      ]),
+    },
+  })
+
+  const md = loadtestMarkdown(report)
+  assert.ok(md.includes('500 (err\\\\\\|pipe)'), `expected escaped backslash+pipe in outlier status cell, got:\n${md}`)
+  assert.ok(md.includes('d1_max=6.0(path\\\\dir\\|col)'), `expected escaped backslash and pipe in Server-Timing cell, got:\n${md}`)
+  assert.ok(md.includes('| 0 | fn\\\\\\|invoker | run\\\\task | https://staging.alook.ai/app.js |'), `expected escaped backslash+pipe in LoAF table row, got:\n${md}`)
+})
