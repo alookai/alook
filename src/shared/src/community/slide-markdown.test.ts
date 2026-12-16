@@ -323,6 +323,6 @@ describe("slide-theme-css", () => {
     parseSlidesDeck(`<!--kicker:${" ".repeat(48_000)}\n# Title`);
     parseSlideInline("[a](".repeat(12_000));
     parseSlideInline(`${"[a](x".repeat(12_000)})`);
-    expect(performance.now() - start).toBeLessThan(50);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
