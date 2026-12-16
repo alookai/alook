@@ -16,7 +16,7 @@ function ShortcutHarness({ onToggle }: { onToggle: () => void }) {
 }
 
 describe("InboxDockTrigger", () => {
-  it("renders one Inbox button with a passive keyboard hint", () => {
+  it("renders one wide Inbox pill with icon and label and no shortcut hint", () => {
     const view = render(
       <InboxDockTrigger breakpoint="desktop" hasUnread={false} unreadCount={0} todoCount={0} />,
     )
@@ -25,11 +25,14 @@ describe("InboxDockTrigger", () => {
     expect(trigger).toHaveAttribute("data-inbox-dock-state", "idle")
     expect(trigger).toHaveAttribute("aria-label", "Inbox")
     expect(view.getAllByRole("button")).toHaveLength(1)
-    expect(view.getByText(/^(⌘I|Ctrl[+]I)$/)).toHaveAttribute("aria-hidden", "true")
+    expect(trigger.querySelector('[data-slot="inbox-action-icon"] svg')).not.toBeNull()
+    expect(trigger.querySelector('[data-slot="inbox-action-label"]')).toHaveTextContent("Inbox")
+    expect(trigger.querySelector("kbd")).toBeNull()
     expect(trigger.querySelector('[data-slot="inbox-unread-indicator"]')).toHaveAttribute("data-unread", "false")
+    expect(trigger.querySelector('[data-slot="inbox-unread-circle"]')).toBeNull()
   })
 
-  it("renders the unread count and preserves the Inbox label", () => {
+  it("renders the solid unread pill with icon, Inbox label, and count badge", () => {
     const onOpenChange = vi.fn()
     const view = render(
       <InboxDockTrigger
@@ -44,12 +47,15 @@ describe("InboxDockTrigger", () => {
     expect(trigger).toHaveAttribute("data-slot", "community-inbox-action")
     expect(trigger).toHaveAttribute("data-inbox-dock-state", "unread")
     expect(trigger).toHaveAttribute("aria-label", "Inbox, 7 unread")
-    expect(view.container.querySelector('[data-slot="inbox-unread-circle"]')).not.toBeNull()
+    expect(trigger.querySelector('[data-slot="inbox-action-surface"]')).toHaveAttribute("data-variant", "unread")
+    expect(trigger.querySelector('[data-slot="inbox-action-icon"] svg')).not.toBeNull()
+    expect(trigger.querySelector('[data-slot="inbox-action-label"]')).toHaveTextContent("Inbox")
+    expect(view.container.querySelector('[data-slot="inbox-unread-circle"]')).toHaveTextContent("7")
     fireEvent.click(trigger)
     expect(onOpenChange).toHaveBeenCalledWith(true)
   })
 
-  it("caps >99 unread counts at 99+ with only the classic unread indicator and no question badge", () => {
+  it("caps >99 unread counts at 99+ inside the unread pill with no question badge", () => {
     const view = render(
       <InboxDockTrigger
         breakpoint="desktop"
@@ -63,8 +69,6 @@ describe("InboxDockTrigger", () => {
     expect(trigger).toHaveAttribute("data-inbox-dock-state", "questions")
     expect(trigger).toHaveAttribute("aria-label", "Inbox, 1 question, 99+ unread")
     expect(view.container.querySelector('[data-slot="inbox-unread-circle"]')?.textContent).toBe("99+")
-    const face = trigger.querySelector<HTMLElement>('[data-slot="inbox-action-face"]')!
-    expect(face.querySelectorAll(":scope > span:not(.sr-only)")).toHaveLength(1)
     expect(trigger.textContent).not.toContain("?")
   })
 

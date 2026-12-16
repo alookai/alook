@@ -387,7 +387,7 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
     shellThemeScope={shellThemeScope} serverThemeScope={activeServerThemeScope} userBarClearancePx={COMMUNITY_USER_BAR_BASE_HEIGHT}
     rail={<ServerRail servers={DEMO_SERVERS.map((item) => ({ ...item, active: !homePage && item.id === serverId, unread: unreadServers.some((room) => room.serverId === item.id) }))} folders={[]}
       view={isWorkbench ? "threads" : homePage ? "dm" : "server"} activeServerId={homePage ? "" : serverId}
-      workbenchUnreadCount={workbenchUnreadCount} workbenchNeedsInputCount={workbenchNeedsInputCount} bottomInset={COMMUNITY_USER_BAR_BASE_HEIGHT}
+      workbenchUnreadCount={0} workbenchNeedsInputCount={0} bottomInset={COMMUNITY_USER_BAR_BASE_HEIGHT}
       footer={<ActiveSessionsRailCounterView snapshot={activeSessionsSnapshot} onOpenBot={messagePerson} onOpenThread={openWorkThread} />}
       onHome={() => { showHome("friends"); setSurface("list") }} onThreads={openWorkbench} onServerNavigate={pickServer} />}
     sidebar={sidebar}

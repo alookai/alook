@@ -26,7 +26,6 @@
 @media (min-width: 640px) {
   :global(html[data-preview-root]) :global([data-testid="community-user-bar"] button[aria-label="User settings"]) { width: 28px; height: 28px; }
 }
-:global(html[data-preview-root]) :global([data-slot="inbox-unread-indicator"] svg),
 :global(html[data-preview-root]) :global([data-testid="community-user-bar"] button[aria-label="User settings"] > svg) { width: 16px; height: 16px; }
 
 .workspace { display: block; width: 100%; height: 100%; border: 0; }

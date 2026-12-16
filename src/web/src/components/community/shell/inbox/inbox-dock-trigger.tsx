@@ -1,12 +1,13 @@
 "use client"
 
 import { memo, useId, type Ref } from "react"
+import { Inbox } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
-import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { NumberTicker } from "@/components/ui/number-ticker"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
-import { InboxUnreadIndicator } from "./inbox-unread-indicator"
+import { InboxUnreadOverflowIcon } from "./inbox-unread-indicator"
 import styles from "./inbox-dock-trigger.module.css"
 
 type InboxDockState = "idle" | "unread" | "questions" | "open"
@@ -63,14 +64,15 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
   const effectivePartial = unreadCountPartial || (unreadCount === undefined && hasUnread)
   const effectiveTodoCount = Math.max(0, todoCount)
   const hasAttention = effectiveUnreadCount > 0 || effectiveTodoCount > 0
+  const showCount = hasAttention && !open
   const state = resolveInboxDockState({
     open,
     unreadCount: effectiveUnreadCount,
     todoCount: effectiveTodoCount,
   })
   const displayCount = effectiveUnreadCount > 0 ? effectiveUnreadCount : effectiveTodoCount
-  const mac = useHydratedClient() && /Mac|iPhone|iPad/.test(navigator.platform)
-  const countText = displayCount > 99 ? "99+" : `${displayCount}${effectivePartial ? "+" : ""}`
+  const overflow = displayCount > 99
+  const countText = overflow ? "99+" : `${displayCount}${effectivePartial ? "+" : ""}`
   const baseLabel = mobile ? (open || opening ? "Close Inbox" : "Open Inbox") : "Inbox"
   const ariaLabel = effectiveTodoCount > 0 && !open
     ? effectiveUnreadCount > 0
@@ -109,25 +111,42 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
       }}
       className={cn(
         styles.trigger,
-        "rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        (!hasAttention || open) && "text-muted-foreground aria-expanded:text-foreground",
+        "w-auto rounded-full px-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        hasAttention || open ? "text-foreground" : "text-muted-foreground hover:text-foreground aria-expanded:text-foreground",
       )}
     >
-      <span className={styles.surface} data-slot="inbox-action-surface">
-        <span data-slot="inbox-action-face" data-variant={hasAttention && !open ? "unread" : undefined} className={styles.face}>
-          <InboxUnreadIndicator
-            descriptionId={descriptionId}
-            description={srDescription}
-            showOverflowCount
-            count={effectiveUnreadCount}
-            fallbackCount={effectiveTodoCount}
-            partial={effectivePartial}
-            open={open}
-          />
+      <span id={descriptionId} className="sr-only">{srDescription}</span>
+      <span
+        data-slot="inbox-action-surface"
+        data-variant={showCount ? "unread" : undefined}
+        data-has-count={showCount ? "true" : undefined}
+        data-open={open ? "true" : undefined}
+        className={styles.surface}
+      >
+        <span data-slot="inbox-action-icon" className={styles.icon}>
+          <Inbox aria-hidden="true" className="size-3.5 shrink-0" />
         </span>
-        <kbd aria-hidden="true" className={cn(styles.shortcutHint, "font-mono text-muted-foreground")}>
-          {mac ? "⌘I" : "Ctrl+I"}
-        </kbd>
+        <span data-slot="inbox-action-label" className={cn(styles.label, "text-xs font-medium leading-none")}>
+          Inbox
+        </span>
+        <span
+          data-slot="inbox-unread-indicator"
+          data-count={String(effectiveUnreadCount)}
+          data-unread={showCount ? "true" : "false"}
+          data-partial={effectivePartial ? "true" : "false"}
+          aria-hidden="true"
+          className={styles.indicator}
+        >
+          {showCount ? (
+            <span data-slot="inbox-unread-circle" className={styles.countPill}>
+              {overflow
+                ? <span data-slot="inbox-unread-overflow-count">99+</span>
+                : effectivePartial
+                  ? <InboxUnreadOverflowIcon />
+                  : <NumberTicker value={displayCount} duration={220} />}
+            </span>
+          ) : null}
+        </span>
       </span>
     </IconButton>
   )

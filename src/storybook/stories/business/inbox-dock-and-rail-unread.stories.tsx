@@ -550,27 +550,26 @@ export const MobileDarkUnread: Story = {
   },
   play: async ({ canvasElement }) => {
     const trigger = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.inboxTrigger}"]`)!
-    const face = trigger.querySelector<HTMLElement>('[data-slot="inbox-action-face"]')!
+    const surface = trigger.querySelector<HTMLElement>('[data-slot="inbox-action-surface"]')!
+    const icon = trigger.querySelector<HTMLElement>('[data-slot="inbox-action-icon"]')!
+    const circle = trigger.querySelector<HTMLElement>('[data-slot="inbox-unread-circle"]')!
     const settings = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.userSettingsOpen}"]`)!
     const buttonBox = trigger.getBoundingClientRect()
-    const faceBox = face.getBoundingClientRect()
-    const hintBox = trigger.querySelector("kbd")!.getBoundingClientRect()
-    await expect(faceBox.width).toBe(28)
-    await expect(faceBox.height).toBe(28)
+    const surfaceBox = surface.getBoundingClientRect()
+    await expect(trigger.querySelector("kbd")).toBeNull()
+    await expect(icon.getBoundingClientRect().width).toBeGreaterThan(0)
+    await expect(circle.getBoundingClientRect().width).toBeGreaterThan(0)
+    await expect(surfaceBox.width).toBeGreaterThan(28)
     if (window.matchMedia("(min-width: 640px)").matches) {
       await expect(buttonBox.height).toBe(28)
-      await expect(hintBox.width).toBeGreaterThan(0)
-      await expect(buttonBox.width).toBeCloseTo(28 + hintBox.width)
-      await expect(faceBox.left).toBeCloseTo(buttonBox.left)
-      await expect(faceBox.top).toBeCloseTo(buttonBox.top)
-      await expect(hintBox.left).toBeCloseTo(faceBox.right)
-      await expect(hintBox.right).toBeCloseTo(buttonBox.right)
+      await expect(surfaceBox.height).toBe(28)
+      await expect(surfaceBox.left).toBeCloseTo(buttonBox.left)
+      await expect(surfaceBox.right).toBeCloseTo(buttonBox.right)
     } else {
-      await expect(buttonBox.width).toBe(44)
       await expect(buttonBox.height).toBe(44)
-      await expect(hintBox.width).toBe(0)
-      await expect(faceBox.left - buttonBox.left).toBeCloseTo(8)
-      await expect(faceBox.top - buttonBox.top).toBeCloseTo(8)
+      await expect(buttonBox.width).toBeGreaterThanOrEqual(44)
+      await expect(surfaceBox.height).toBe(30)
+      await expect(surfaceBox.top - buttonBox.top).toBeCloseTo(7)
     }
     await expect(settings.getBoundingClientRect().top).toBeCloseTo(buttonBox.top)
   },

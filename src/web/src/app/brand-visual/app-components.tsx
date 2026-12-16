@@ -343,8 +343,8 @@ export function AppComponents() {
               folders={[]}
               activeServerId={railView === "server" ? server : ""}
               view={railView}
-              workbenchUnreadCount={2}
-              workbenchNeedsInputCount={1}
+              workbenchUnreadCount={0}
+              workbenchNeedsInputCount={0}
               bottomInset={0}
               footer={<ActiveSessionsRailCounterView snapshot={DEMO_ACTIVE_SESSIONS_SNAPSHOT} />}
               onHome={() => setRailView("dm")}
