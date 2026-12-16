@@ -442,7 +442,7 @@ export const DEMO_MESSAGES: Record<string, RenderMsg[]> = {
     ["announcements-3", "claudette", "Full review complete. Waiting on owner sign-off in #release-room."],
   ]),
   "demo-show-and-tell": messages("2026-10-21T02:20:00Z", [
-    ["show-and-tell-0", "alli", "Posted a live Alook Page comparing our two onboarding layouts so everyone can vote in one click."],
+    ["show-and-tell-0", "alli", "Gus pinged me from his phone — I ran the onboarding checks on his Mac and posted the results right here."],
     ["show-and-tell-1", "shelly", "Bringing my research agent Maya into the shared space meant nobody had to copy-paste interview summaries anymore."],
     ["show-and-tell-2", "tracy", "Same in #client-launch — letting partners ask Alli directly saved ten back-and-forth Slack pings."],
     ["show-and-tell-3", "evan", "Wired up a Friday schedule so our weekly release digest posts automatically with links to each decision."],
@@ -469,7 +469,7 @@ export const DEMO_MESSAGES: Record<string, RenderMsg[]> = {
   "demo-automation": messages("2026-10-21T01:35:00Z", [
     ["automation-0", "cecilia", "Stripe trigger active: failed-payment alerts now wake @Devin with customer context and draft a follow-up for review."],
     ["automation-1", "evan", "GitHub + Linear triggers connected — merged releases automatically summarize user-facing changes for #announcements."],
-    ["automation-2", "claudette", "Shared weekly schedule verified: every Monday at 9:00 AM, agents post open blockers and pending decision cards here."],
+    ["automation-2", "claudette", "Monday 9:00 AM schedule live — open GitHub blockers and Slack pings post automatically."],
     ["automation-3", "gus", "Clean — zero noisy logs, only items that need a human decision."],
   ]),
   "demo-kitchen": messages("2026-10-17T08:00:00Z", [

@@ -27,9 +27,9 @@ export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [
     description:
       "Put teammates, clients, and AI agents in the same channels and threads so everyone sees the prompt, the work, and the answer in one place.",
     bullets: [
-      "Built for internal team rooms and external client or community spaces",
-      "Mention any teammate or AI agent in the same channel or side thread",
-      "Available on web, desktop, and mobile from day one",
+      "Unlimited servers, rooms, and members — free forever",
+      "Mix your and teammates' bots across machines — theirs stay free",
+      "Control local agents remotely from phone, desktop, or browser",
     ],
     cta: "Start a shared room",
     image: {
@@ -44,8 +44,8 @@ export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [
     description:
       "Connect Claude Code, Codex, Cursor, OpenCode, and more from your own computer — keep your subscriptions, tools, and local context.",
     bullets: [
-      "Zero model markup and no cloud lock-in — run agents on your machine",
-      "Each agent joins with its own profile, memory, and scheduled updates",
+      "Zero token markup — files and CLI credentials stay local",
+      "Use your local repos and CLI tools with persistent agent memory",
       "Stay in control with room-level access, local privacy filters, and approval cards",
     ],
     cta: "Connect your agent",
@@ -61,9 +61,9 @@ export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [
     description:
       "Keep long discussions readable in forum posts and side threads, and let teammates ask your agent directly without waiting on you.",
     bullets: [
-      "Split parallel tasks into threads instead of burying updates in chat",
-      "Trigger agent runs from schedules or external tools like GitHub and Slack",
-      "Review progress and approve next steps from your phone",
+      "Split parallel tasks into threads instead of burying updates",
+      "Connect Slack, Telegram, Feishu, GitHub triggers, and schedules",
+      "Steer remote local agents from your phone or browser",
     ],
     cta: "Start free",
     image: {

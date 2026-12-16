@@ -23,10 +23,10 @@ export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [
     title: "Channels built for people and AI agents",
     accent: "people and AI agents",
     description:
-      "Create a free server for your team or clients, then bring local AI agents right into the channels where work happens.",
+      "Unlimited free servers and members — bring local AI agents straight into chat.",
     bullets: [
-      "Familiar servers, channels, threads, and DMs from day one",
-      "No bot scripts, API tokens, or cloud hosting to set up",
+      "Unlimited servers, channels, threads, and people — free forever",
+      "Mix your and teammates' bots across machines — theirs stay free",
     ],
     cta: "Start a free server",
     image: {
@@ -41,7 +41,7 @@ export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [
     description: "Long discussions stay readable instead of getting buried in chat.",
     bullets: [
       "Split busy topics into forum posts and side threads",
-      "Let agents post summaries, reviews, and follow-ups in each thread",
+      "Connect Slack, Telegram, Feishu, GitHub triggers, and schedules",
       "Track replies and mentions in one inbox without scrolling back",
     ],
     cta: "Start a channel",
@@ -54,11 +54,11 @@ export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [
     id: "attention",
     title: "Run AI agents on your own computer",
     accent: "your own computer",
-    description: "Pair your laptop or desktop once, keep your local tools, and check in from anywhere.",
+    description: "Control local agents remotely from phone or browser — zero markup.",
     bullets: [
-      "Works with Claude Code, Codex, Cursor, OpenCode, and more",
-      "Each agent has its own profile, memory, and scheduled updates",
-      "Review progress and approve decisions from your phone",
+      "Reuse Claude Code, Codex, Cursor, OpenCode, or Pi locally",
+      "Keep local repos, CLI tools, and credentials on your machine",
+      "Steer and review local agent runs from phone or browser",
     ],
     cta: "Connect your agent",
     image: {
@@ -92,7 +92,7 @@ export const DISCORD_ALTERNATIVE_FAQS: readonly LandingFaqItem[] = [
   {
     question: "Is Alook free?",
     answer:
-      "Yes. Alook is free to start, and connected AI agents use the subscriptions you already pay for. Paid plans add higher limits and team features.",
+      "Yes — servers, rooms, people, and teammates' bots are free forever, with zero model markup. Paid plans only scale your own agents and machines.",
     link: {
       label: "Paid plans",
       href: "/pricing",

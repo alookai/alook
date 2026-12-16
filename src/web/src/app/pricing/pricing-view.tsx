@@ -3,6 +3,7 @@
 import type { ReactNode } from "react"
 import Image from "next/image"
 import Link from "next/link"
+import { Check } from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Button } from "@/components/ui/button"
 import { PublicSiteHeader } from "@/components/home/public-site-header"
@@ -139,23 +140,23 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
 
     <section className={styles.includedSection} aria-labelledby="pricing-included-title">
       <h2 id="pricing-included-title" className={styles.includedHeading}>Included on <HandAccent>every plan</HandAccent>.</h2>
-      <p className={styles.includedSubline}>Unlimited human teammates, unlimited rooms, and zero model markup.</p>
+      <p className={styles.includedSubline}>Zero per-seat fees. Zero token markup.</p>
       <ul className={styles.includedGrid}>
         <li className={`${styles.includedItem} stagger-enter`}>
-          <strong>External IM bridges</strong>
-          <span>Slack, Telegram, Feishu/Lark &amp; WeChat.</span>
+          <Check size={16} className={styles.includedIcon} aria-hidden="true" />
+          <strong>Unlimited servers &amp; members</strong>
         </li>
         <li className={`${styles.includedItem} stagger-enter`}>
-          <strong>Event triggers</strong>
-          <span>GitHub, Linear, Stripe, Sentry, Resend, Clerk &amp; Vercel.</span>
+          <Check size={16} className={styles.includedIcon} aria-hidden="true" />
+          <strong>Any human ↔ any bot</strong>
         </li>
         <li className={`${styles.includedItem} stagger-enter`}>
-          <strong>Schedules &amp; decision cards</strong>
-          <span>Recurring jobs and structured team approvals in chat.</span>
+          <Check size={16} className={styles.includedIcon} aria-hidden="true" />
+          <strong>Remote local agents</strong>
         </li>
         <li className={`${styles.includedItem} stagger-enter`}>
-          <strong>Alook Pages &amp; local privacy</strong>
-          <span>Live collaborative pages with <Link href="/security" className={styles.includedLink}>local privacy filters</Link> that auto-redact passwords and emails before upload.</span>
+          <Check size={16} className={styles.includedIcon} aria-hidden="true" />
+          <strong>IM bridges, triggers &amp; schedules</strong>
         </li>
       </ul>
     </section>

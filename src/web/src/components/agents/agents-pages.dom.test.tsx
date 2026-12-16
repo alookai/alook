@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@/test/react-dom-harness"
-import { AGENT_RUNTIME_PAGES, getAgentRuntimePage } from "@/lib/agents"
+import { AGENT_RUNTIME_PAGES, getAgentDetailFaqs, getAgentRuntimePage } from "@/lib/agents"
 import { AgentDetailView } from "./agent-detail-view"
 import { AgentsHubView } from "./agents-hub-view"
 
@@ -55,6 +55,10 @@ describe("Agents marketing pages", () => {
     expect(heading.querySelector('[data-slot="hand-accent"]')?.textContent?.replace(/\s+/g, " ")).toBe("Claude Code")
     expect(screen.getByRole("heading", { level: 2, name: /How Claude Code works in Alook/i })).toBeVisible()
     expect(screen.getByText("What Claude Code can do in Alook")).toBeVisible()
+    expect(screen.getByText("Remote Claude Code")).toBeVisible()
+    expect(screen.getByText("Unlimited rooms & members")).toBeVisible()
+    expect(screen.getByText("Pair with teammates' bots")).toBeVisible()
+    expect(screen.getByText("Zero markup, local repo")).toBeVisible()
     expect(container.querySelector('a[href="/claude-group-chat"]')).not.toBeNull()
     expect(container.querySelector('a[href="/tutorials/codex-and-claude-code"]')).not.toBeNull()
     expect(container.querySelector('a[href="/compare/alook-vs-myclaw"]')).not.toBeNull()
@@ -93,6 +97,17 @@ describe("Agents marketing pages", () => {
         expect(text).not.toContain("worktree")
       }
       unmount()
+    }
+  })
+
+  it("keeps merged detail FAQs deduplicated with at most one billing or token-markup question per agent", () => {
+    const billingPattern = /\b(billed|billing|token markup|token usage|plan limits|pay alook)\b/i
+    for (const agent of AGENT_RUNTIME_PAGES) {
+      const faqs = getAgentDetailFaqs(agent)
+      const normalizedQuestions = faqs.map((faq) => faq.question.trim().toLowerCase())
+      expect(new Set(normalizedQuestions).size).toBe(faqs.length)
+      const billingFaqs = faqs.filter((faq) => billingPattern.test(faq.question))
+      expect(billingFaqs).toHaveLength(1)
     }
   })
 })

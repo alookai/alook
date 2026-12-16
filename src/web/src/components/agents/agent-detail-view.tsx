@@ -19,6 +19,7 @@ import { buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import {
   AGENT_RUNTIME_PAGES,
+  getAgentDetailFaqs,
   getRelatedTutorialsForAgent,
   type AgentRuntimePage,
 } from "@/lib/agents"
@@ -72,7 +73,7 @@ function buildAgentSchema(agent: AgentRuntimePage) {
           text: step.description,
         })),
       },
-      buildFaqSchema(agent.faqs),
+      buildFaqSchema(getAgentDetailFaqs(agent)),
     ],
   })
 }
@@ -93,6 +94,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
       : allComparisons
   const useThreeColGrid = solutionCount + tutorials.length + comparisons.length === 3
   const otherAgents = AGENT_RUNTIME_PAGES.filter((item) => item.slug !== agent.slug)
+  const allFaqs = getAgentDetailFaqs(agent)
 
   return (
     <DirectoryPageShell currentPath="/agents" schemaJson={buildAgentSchema(agent)}>
@@ -272,7 +274,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
       <DirectoryFaqSection
         headingId="agent-faq-heading"
         heading={<>{agent.name} on Alook, <HandAccent>answered</HandAccent></>}
-        faqs={agent.faqs}
+        faqs={allFaqs}
         afterCard={(
           <div className={shared.siblingStrip} aria-label="Other supported agents">
             {otherAgents.map((item) => (
