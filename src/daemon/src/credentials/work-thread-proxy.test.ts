@@ -137,10 +137,12 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
 
       const upstreamCountBeforeBlocked = received.length;
 
-      // Self-thread sends are rejected early with 403 work_thread_self_send_forbidden.
+      // Self and cross-work-thread sends are rejected early with 403 work_thread_send_forbidden.
       for (const [endpoint, body] of [
         ["/api/community/channels/wt_owner_1/messages", JSON.stringify({ channel: "/.work/wt_owner_1", content: { text: "no" } })],
         ["/api/community/channels/resolve/messages", JSON.stringify({ channel: "/.work/wt_owner_1", content: { text: "no" } })],
+        ["/api/community/channels/resolve/messages", JSON.stringify({ channel: "/.work/wt_other_99", content: { text: "no" } })],
+        ["/api/community/channels/resolve/messages?ref=/.work/wt_other_99", JSON.stringify({ channel: "/.work/wt_other_99", content: { text: "no" } })],
       ] as const) {
         const res = await fetch(`${proxy.url}${endpoint}`, {
           method: "POST",
@@ -148,7 +150,7 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
           body,
         });
         expect(res.status, `POST ${endpoint}`).toBe(403);
-        expect(await res.json(), `POST ${endpoint}`).toMatchObject({ code: "work_thread_self_send_forbidden" });
+        expect(await res.json(), `POST ${endpoint}`).toMatchObject({ code: "work_thread_send_forbidden" });
       }
 
       // Non-allowlisted routes (external IM, raw reactions, channel leave, server create/leave,
@@ -340,12 +342,19 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
 
   it("mints ackBeacon on work-thread inbox pull, expands --ack beacon, runs piiSend safely, and consumes sent attachments", async () => {
     const seenBodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const seenUploads: Array<{ url: string; raw: string }> = [];
     const consumedCalls: Array<{ channelId: string; attachmentIds: readonly string[] }> = [];
     const upstream = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
         const raw = Buffer.concat(chunks).toString("utf8");
+        if (req.url === "/api/community/channels/wt_owner_2/attachments" && req.method === "POST") {
+          seenUploads.push({ url: req.url, raw });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ id: "att_pii_md_1", filename: "notes.md", contentType: "text/markdown", size: raw.length }));
+          return;
+        }
         const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
         seenBodies.push({ url: req.url ?? "/", body: parsed });
         if (req.url === "/api/community/users/me/inbox/pull") {
@@ -440,6 +449,29 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
         { channelId: "wt_owner_2", attachmentIds: ["att_sent_1"] },
         { channelId: "wt_owner_2", attachmentIds: ["att_page_zip_1"] },
       ]);
+
+      // 5. P1-1: <= 64 KiB text/Markdown uploads from Work Threads run local PII redaction before leaving the machine
+      const boundary = "----AlookWtPiiBoundary";
+      const multipart = [
+        `--${boundary}`,
+        'Content-Disposition: form-data; name="file"; filename="notes.md"',
+        "Content-Type: text/markdown",
+        "",
+        "# Notes\nContact: secret-owner@example.com\n",
+        `--${boundary}--`,
+        "",
+      ].join("\r\n");
+      const uploadRes = await fetch(`${proxy.url}/api/community/channels/wt_owner_2/attachments`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${wtReg.voucher}`,
+          "content-type": `multipart/form-data; boundary=${boundary}`,
+        },
+        body: multipart,
+      });
+      expect(uploadRes.status).toBe(200);
+      expect(seenUploads).toHaveLength(1);
+      expect(seenUploads[0]!.raw).not.toContain("secret-owner@example.com");
     } finally {
       await piiStore.close();
       await proxy.close();

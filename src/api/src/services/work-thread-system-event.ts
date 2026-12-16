@@ -1,4 +1,4 @@
-import { createLogger, formatCanonicalMessageRef } from "@alook/shared"
+import { createLogger, formatCanonicalMessageRef, formatRef, parseRef } from "@alook/shared"
 import type { ApiCommunityActor } from "../types"
 import { createCommunityMessage } from "./message-create"
 import type { ApiDispatchDeps } from "./message-dispatcher"
@@ -36,6 +36,15 @@ export async function emitWorkThreadAckReceipt(
   if (summary) await emitWorkThreadSystemEvent(deps, actor, summary)
 }
 
+export function normalizeWorkThreadRef(rawRef: string): string {
+  const trimmed = rawRef.trim()
+  try {
+    return formatRef(parseRef(trimmed))
+  } catch {
+    return trimmed
+  }
+}
+
 export function formatWorkThreadPropertySummary(params: {
   action: "set" | "remove"
   channel: string
@@ -43,7 +52,7 @@ export function formatWorkThreadPropertySummary(params: {
   type: "emoji" | "tag"
   value?: unknown
 }): string {
-  const ref = formatCanonicalMessageRef(params.channel, params.seq)
+  const ref = formatCanonicalMessageRef(normalizeWorkThreadRef(params.channel), params.seq)
   if (params.type === "emoji") {
     const emoji = typeof params.value === "string" && params.value.trim() ? params.value.trim() : "reaction"
     return params.action === "set" ? `Added ${emoji} to ${ref}` : `Removed ${emoji} on ${ref}`

@@ -247,7 +247,7 @@ describe("Phase 2 Work Thread channel-ization & owner-proxy flows (real SQLite)"
       env,
     )
     expect(selfMsgRes.status).toBe(403)
-    await expect(selfMsgRes.json()).resolves.toMatchObject({ code: "work_thread_self_send_forbidden" })
+    await expect(selfMsgRes.json()).resolves.toMatchObject({ code: "work_thread_send_forbidden" })
 
     const createSrvRes = await app.request(
       "https://alook.ai/api/community/servers",
@@ -933,14 +933,23 @@ describe("Phase 2 Work Thread channel-ization & owner-proxy flows (real SQLite)"
       .get("owner_1", unreadMsg!.id) as { read: number } | undefined
     expect(unreadMentionAfterSendNoAck?.read).toBe(0)
 
-    // 3. Self-send to actor.workThreadId is rejected 403 (both by ref and by direct path id)
+    // 3. Self AND cross-work-thread sends are rejected 403 (both by ref and by direct path id)
+    const otherThread = await queries.communityWorkThread.createWorkThread(db, "owner_1", {
+      machineId: thread.machineId,
+      cwd: "/repo/other",
+      runtime: "claude",
+      title: "Other Work Thread",
+    })
     for (const [url, body] of [
       ["https://alook.ai/api/community/channels/resolve/messages", { channel: `/.work/${thread.channelId}`, content: { text: "self" } }],
       [`https://alook.ai/api/community/channels/${thread.channelId}/messages`, { channel: `/.work/${thread.channelId}`, content: { text: "self" } }],
+      ["https://alook.ai/api/community/channels/resolve/messages", { channel: `/.work/${otherThread.channelId}`, content: { text: "other-wt" } }],
+      [`https://alook.ai/api/community/channels/${otherThread.channelId}/messages`, { channel: `/.work/${otherThread.channelId}`, content: { text: "other-wt" } }],
+      [`https://alook.ai/api/community/channels/${otherThread.channelId}/messages`, { content: { text: "direct-other-wt" } }],
     ] as const) {
       const res = await app.request(url, { method: "POST", headers, body: JSON.stringify(body) }, env)
-      expect(res.status).toBe(403)
-      await expect(res.json()).resolves.toMatchObject({ code: "work_thread_self_send_forbidden" })
+      expect(res.status, url).toBe(403)
+      await expect(res.json(), url).resolves.toMatchObject({ code: "work_thread_send_forbidden" })
     }
 
     // 4. Explicit ack advances owner read cursor, clears unread mention, and logs a work-thread system event

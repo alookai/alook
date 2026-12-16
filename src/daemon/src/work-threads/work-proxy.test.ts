@@ -147,14 +147,19 @@ describe("Work Thread scoped credential proxy (Route B — zero new CLI commands
         expect(await res.json()).toMatchObject({ code: "work_thread_scope_denied" });
       }
 
-      // Self-send to own work thread is rejected fail-closed with 403 work_thread_self_send_forbidden.
-      const selfSendRes = await fetch(`${proxy.url}/api/community/channels/ch_wt_1/messages`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/.work/ch_wt_1", content: { text: "loop" } }),
-      });
-      expect(selfSendRes.status).toBe(403);
-      expect(await selfSendRes.json()).toMatchObject({ code: "work_thread_self_send_forbidden" });
+      // Self and cross-work-thread sends are rejected fail-closed with 403 work_thread_send_forbidden.
+      for (const [endpoint, body] of [
+        ["/api/community/channels/ch_wt_1/messages", JSON.stringify({ channel: "/.work/ch_wt_1", content: { text: "loop" } })],
+        ["/api/community/channels/resolve/messages", JSON.stringify({ channel: "/.work/ch_wt_other", content: { text: "cross-wt" } })],
+      ] as const) {
+        const sendRes = await fetch(`${proxy.url}${endpoint}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+          body,
+        });
+        expect(sendRes.status, endpoint).toBe(403);
+        expect(await sendRes.json(), endpoint).toMatchObject({ code: "work_thread_send_forbidden" });
+      }
 
       // Regular bot voucher cannot spoof X-Work-Thread-Id.
       const botReg = broker.mint("bot_1", "l_1", ["read", "attach"], "crk_bot");

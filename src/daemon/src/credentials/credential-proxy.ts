@@ -70,16 +70,15 @@ const DEFAULT_UPSTREAM_KEEP_ALIVE_MSECS = 15_000;
 const DEFAULT_UPSTREAM_MAX_SOCKETS = 32;
 const DEFAULT_UPSTREAM_MAX_FREE_SOCKETS = 8;
 
-const SELF_SEND_FORBIDDEN_BODY = {
-  error: "cannot send message to the current work thread; reply directly instead",
-  code: "work_thread_self_send_forbidden",
+const WORK_THREAD_SEND_FORBIDDEN_BODY = {
+  error: "cannot send message to a work thread via CLI; reply directly in your thread instead",
+  code: "work_thread_send_forbidden",
 };
 
-function isSelfWorkThreadRef(ref: string | undefined, workThreadId: string): boolean {
+function isWorkThreadRef(ref: string | undefined | null): boolean {
   if (!ref) return false;
   try {
-    const parsed = parseRef(ref.trim());
-    return parsed.server === WORK_SERVER && parsed.channel === workThreadId;
+    return parseRef(ref.trim()).server === WORK_SERVER;
   } catch {
     return false;
   }
@@ -230,11 +229,12 @@ export async function startCredentialProxy(
         }
         if (
           matched?.spec.id === "channels.messages.send"
-          && pathChannelId
-          && pathChannelId !== "resolve"
-          && pathChannelId === reg.workThread.channelId
+          && (
+            (pathChannelId && pathChannelId !== "resolve" && pathChannelId === reg.workThread.channelId)
+            || isWorkThreadRef(requestUrl.searchParams.get("ref"))
+          )
         ) {
-          writeJson(res, 403, SELF_SEND_FORBIDDEN_BODY);
+          writeJson(res, 403, WORK_THREAD_SEND_FORBIDDEN_BODY);
           req.resume();
           return;
         }
@@ -300,8 +300,8 @@ export async function startCredentialProxy(
         writeJson(res, 404, { error: "local refs cannot be forwarded to Alook cloud", code: "not_found" });
         return;
       }
-      if (reg.workThread && isCommunitySend && isSelfWorkThreadRef(filteredSendChannel, reg.workThread.channelId)) {
-        writeJson(res, 403, SELF_SEND_FORBIDDEN_BODY);
+      if (reg.workThread && isCommunitySend && isWorkThreadRef(filteredSendChannel)) {
+        writeJson(res, 403, WORK_THREAD_SEND_FORBIDDEN_BODY);
         return;
       }
       if (!filteredBody) {

@@ -292,10 +292,12 @@ export async function applyBotAckCursors(
       }
       if (maxMessageByChannel.size > 0) {
         const targets = [...maxMessageByChannel.values()]
-        const synced = ownerSync
-          ? await syncOwnerAckReadState(db, botUserId, ownerSync, targets)
-          : false
-        if (!synced) {
+        if (ownerSync) {
+          const synced = await syncOwnerAckReadState(db, botUserId, ownerSync, targets)
+          if (!synced) {
+            throw new Error("owner read-state sync unavailable")
+          }
+        } else {
           await withD1Retry(
             () => queries.communityReadState.bumpReadCursorsBatch(db, botUserId, targets),
             { route: "community/users/me/inbox/ack:bump-batch" },
@@ -306,10 +308,27 @@ export async function applyBotAckCursors(
       batchedBumpDone = true
     } catch (err) {
       if (!isolateTransientErrors) throw err
+      if (ownerSync) {
+        const message = err instanceof Error ? err.message : String(err)
+        for (const [channelId, group] of cursorsByChannelId.entries()) {
+          for (const entry of group) {
+            outcomes[entry.index] = failOutcome({ ...entry, channelId }, "transient_error", message)
+          }
+        }
+        batchedBumpDone = true
+      }
     }
   }
 
-  if (!batchedBumpDone) {
+  if (!batchedBumpDone && ownerSync && authorizedCursorCount > 0) {
+    const err = new Error("owner read-state sync requires batch database support")
+    if (!isolateTransientErrors) throw err
+    for (const [channelId, group] of cursorsByChannelId.entries()) {
+      for (const entry of group) {
+        outcomes[entry.index] = failOutcome({ ...entry, channelId }, "transient_error", err.message)
+      }
+    }
+  } else if (!batchedBumpDone && !ownerSync) {
     await runWithConcurrency(
       [...cursorsByChannelId.entries()],
       ACK_CONCURRENCY,

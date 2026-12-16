@@ -35,7 +35,6 @@ export async function handleBotSend(
     localMachineId?: string
     verifiedBotBinding?: { machineId: string; isActive: boolean }
     authorKind?: "bot" | "human"
-    forbiddenChannelId?: string
     workThreadActor?: ApiWorkThreadMachineActor
   } = {},
 ): Promise<Response> {
@@ -66,11 +65,11 @@ export async function handleBotSend(
     )
   }
   const target = resolved.value.target
-  if (options.forbiddenChannelId && target.channelId === options.forbiddenChannelId) {
+  if (workThreadActor && target.kind === "work_thread") {
     return Response.json(
       {
-        error: "cannot send message to the current work thread; reply directly instead",
-        code: "work_thread_self_send_forbidden",
+        error: "cannot send message to a work thread via CLI; reply directly in your thread instead",
+        code: "work_thread_send_forbidden",
       },
       { status: 403 },
     )

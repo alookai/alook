@@ -1,5 +1,5 @@
 import { COMMUNITY_RESOURCE_CONTRACT_VERSION, LOCAL_MACHINE_ID_HEADER, MAX_FORUM_TAG_LENGTH, requestedCommunityContract, requestsCommunityContract } from "@alook/shared"
-import { queries } from "@alook/shared/db"
+import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { readCommunityConversationEntry } from "../../services/conversation-entry"
@@ -183,20 +183,29 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     }
     if (actor.kind === "work_thread_machine") {
       const pathId = c.req.param("id")
-      if (pathId && pathId !== REF_PLACEHOLDER_ID && pathId === actor.workThreadId) {
-        return c.json(
-          {
-            error: "cannot send message to the current work thread; reply directly instead",
-            code: "work_thread_self_send_forbidden",
-          },
-          403,
-        )
+      if (pathId && pathId !== REF_PLACEHOLDER_ID) {
+        const isTargetWorkThread =
+          pathId === actor.workThreadId
+          || Boolean(
+            await withD1Retry(
+              () => queries.communityWorkThread.getWorkThreadByChannelId(db, pathId),
+              { route: "community/messages:work-thread-path-guard" },
+            ),
+          )
+        if (isTargetWorkThread) {
+          return c.json(
+            {
+              error: "cannot send message to a work thread via CLI; reply directly in your thread instead",
+              code: "work_thread_send_forbidden",
+            },
+            403,
+          )
+        }
       }
       return handleBotSend(sendDeps, actor.userId, raw, {
         ...(localMachineId ? { localMachineId } : {}),
         authorKind: "human",
         requireAlignment: false,
-        forbiddenChannelId: actor.workThreadId,
         workThreadActor: actor,
       })
     }

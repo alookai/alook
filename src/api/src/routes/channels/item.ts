@@ -26,7 +26,7 @@ import {
 import { fetchUserPresence } from "../../services/presence"
 import { readArchivedForumPost } from "../../services/resolve-ref"
 import { scheduleWorkSessionClose } from "../../services/work-thread"
-import { emitWorkThreadSystemEvent } from "../../services/work-thread-system-event"
+import { emitWorkThreadSystemEvent, normalizeWorkThreadRef } from "../../services/work-thread-system-event"
 import type { AppEnv } from "../../types"
 import {
   makeDispatchDeps,
@@ -367,7 +367,8 @@ export const channelItemRoutes = new Hono<AppEnv>()
           changes: { name: changes.name },
         })
         if (actor.kind === "work_thread_machine") {
-          const targetRef = reqUrl.searchParams.get("ref")?.trim() || channel.name || "thread"
+          const rawRef = reqUrl.searchParams.get("ref")?.trim()
+          const targetRef = rawRef ? normalizeWorkThreadRef(rawRef) : (channel.name || "thread")
           await emitWorkThreadSystemEvent(
             makeDispatchDeps(c, db),
             actor,

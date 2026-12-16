@@ -1,4 +1,5 @@
-import { lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { WORK_THREAD_CLI_GUIDE_CONTENT } from "@alook/shared/community-cli-contract";
 import { INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
@@ -348,7 +349,18 @@ function syncManagedFile(target: string, content: string): boolean {
   } catch (error: unknown) {
     if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
   }
-  writeFileSync(target, content, "utf8");
+  const tmp = `${target}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`;
+  try {
+    writeFileSync(tmp, content, "utf8");
+    renameSync(tmp, target);
+  } catch (error) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // Best-effort cleanup of temp file.
+    }
+    throw error;
+  }
   return true;
 }
 
