@@ -313,4 +313,51 @@ describe("Page ownership, bindings, and public share", () => {
     expect(await updatePageTitle(store.db, "html-1", "Ignored")).toBeNull();
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
+
+  it("allows human owner (work_thread_machine) createPage while rejecting foreign users and foreign-owned bots", async () => {
+    const ownerArchive = await createAttachment(store.db, {
+      uploaderId: "owner",
+      r2Key: "attachments/owner-doc.md",
+      filename: "owner.md",
+      contentType: "text/markdown",
+      size: 64,
+    });
+    const created = await createPage(store.db, {
+      id: "owner-doc-1",
+      artifactId: "doc_owner_1",
+      archiveAttachmentId: ownerArchive.id,
+      ownerUserId: "owner",
+      botId: "owner",
+      type: "docs",
+      title: "Owner Spec",
+      createdAt: "now",
+    });
+    expect(created).toMatchObject({ id: "owner-doc-1", ownerUserId: "owner", botId: "owner", title: "Owner Spec" });
+
+    // Foreign human (botId !== ownerUserId, isBot = 0) must be rejected.
+    const foreignHuman = await createPage(store.db, {
+      id: "foreign-human-doc",
+      artifactId: "doc_foreign_human",
+      archiveAttachmentId: ownerArchive.id,
+      ownerUserId: "owner",
+      botId: "outsider",
+      type: "docs",
+      title: "Nope",
+      createdAt: "now",
+    });
+    expect(foreignHuman).toBeNull();
+
+    // Foreign-owned bot (ownerUserId mismatch) must be rejected.
+    const foreignBot = await createPage(store.db, {
+      id: "foreign-bot-doc",
+      artifactId: "doc_foreign_bot",
+      archiveAttachmentId: ownerArchive.id,
+      ownerUserId: "reader",
+      botId: "bot",
+      type: "docs",
+      title: "Nope",
+      createdAt: "now",
+    });
+    expect(foreignBot).toBeNull();
+  });
 });

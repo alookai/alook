@@ -1,6 +1,7 @@
 import { eq, and, exists, gt, gte, notExists, or, sql, type SQL } from "drizzle-orm";
 import { chunk } from "../chunk";
 import {
+  communityMention,
   communityMessage,
   communityReadState,
   communityReadStateRevision,
@@ -16,6 +17,10 @@ import { listDMs } from "./dm";
 import { listGroupDmChannelIdsForUser } from "./group-dm";
 import { listParticipatingThreadIdsByParentIds } from "./thread";
 import { listActiveWorkThreadChannelIdsForOwner } from "./work-thread-attention";
+import {
+  markManyChannelMentionsReadBuilder,
+  unreadAnyChannelMentionThroughSeqCondition,
+} from "./mention";
 
 /**
  * # Community read-state invariant
@@ -634,6 +639,63 @@ export async function listMessagesByChannelAndSeqPairs(
     Array<{ id: string; channelId: string; createdAt: string; seq: number }>
   >;
   return batchResults.flat();
+}
+
+export async function syncOwnerAckReadStateBatch(
+  db: Database,
+  userId: string,
+  messages: ReadonlyArray<CanonicalReadTarget>,
+): Promise<{ changed: boolean; revision: number; changedChannelIds: string[] }> {
+  if (messages.length === 0) {
+    return { changed: false, revision: 0, changedChannelIds: [] };
+  }
+  const maxByChannel = new Map<string, CanonicalReadTarget>();
+  for (const message of messages) {
+    if (!message.channelId || !message.id || !Number.isInteger(message.seq) || message.seq < 1) {
+      continue;
+    }
+    const existing = maxByChannel.get(message.channelId);
+    if (!existing || message.seq > existing.seq) {
+      maxByChannel.set(message.channelId, message);
+    }
+  }
+  const deduped = [...maxByChannel.values()];
+  if (deduped.length === 0) {
+    return { changed: false, revision: 0, changedChannelIds: [] };
+  }
+  const targetPairs = deduped.map((target) => ({
+    channelId: target.channelId,
+    targetSeq: target.seq,
+  }));
+  const readAdvances = readStateAdvancesAnyTargetCondition(db, userId, targetPairs);
+  const mentionAdvances = unreadAnyChannelMentionThroughSeqCondition(db, userId, targetPairs);
+  const readStatements = chunk(deduped, MASS_MARK_READ_CHUNK_SIZE).map((batch) =>
+    markManyReadToMessagesBuilder(db, userId, batch).returning({
+      channelId: communityReadState.channelId,
+    }),
+  );
+  const mentionStatements = chunk(targetPairs, MASS_MARK_READ_CHUNK_SIZE).map((batch) =>
+    markManyChannelMentionsReadBuilder(db, userId, batch).returning({
+      channelId: communityMention.channelId,
+    }),
+  );
+  const results = (await db.batch([
+    advanceReadStateRevisionWhenAnyBuilder(db, userId, [readAdvances, mentionAdvances]),
+    ...readStatements,
+    ...mentionStatements,
+    accountReadStateRevisionBuilder(db, userId),
+  ] as any)) as unknown as unknown[][];
+  const changed = ((results[0] as Array<{ revision: number }> | undefined)?.length ?? 0) > 0;
+  const changedChannelSet = new Set<string>();
+  const mutationSlice = results.slice(1, 1 + readStatements.length + mentionStatements.length);
+  for (const rows of mutationSlice) {
+    for (const row of (rows as Array<{ channelId: string | null }> | undefined) ?? []) {
+      if (row.channelId) changedChannelSet.add(row.channelId);
+    }
+  }
+  const revision =
+    (results.at(-1) as Array<{ revision: number }> | undefined)?.[0]?.revision ?? 0;
+  return { changed, revision, changedChannelIds: [...changedChannelSet] };
 }
 
 export async function bumpReadCursorsBatch(

@@ -417,6 +417,7 @@ export async function createMessageWithThread(
     extraStatementsForMessage?: (messageId: string) => unknown[]
     extraStatementsForThread?: (threadId: string) => unknown[]
     embeds?: string
+    skipAuthorWatermark?: boolean
   },
 ): Promise<ApiCreateMessageWithThreadResult> {
   const { db } = deps
@@ -448,6 +449,7 @@ export async function createMessageWithThread(
     ...(params.initialSeq !== undefined ? { initialSeq: params.initialSeq } : {}),
     extraStatementsForMessage,
     embeds: params.embeds,
+    ...(params.skipAuthorWatermark ? { skipAuthorWatermark: true } : {}),
     forumThread: {
       id: threadId,
       serverId,

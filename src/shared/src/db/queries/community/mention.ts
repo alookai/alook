@@ -429,6 +429,49 @@ export function unreadChannelMentionThroughSeqCondition(
   return guard ? and(guard, unreadExists)! : unreadExists;
 }
 
+function matchingUnreadMentionIdsQuery(
+  db: Database,
+  userId: string,
+  targets: readonly { channelId: string; targetSeq: number }[],
+) {
+  const encodedTargets = JSON.stringify(
+    targets.map(({ channelId, targetSeq }) => [channelId, targetSeq]),
+  );
+  const targetChannelId = sql<string>`CAST(json_extract(mention_target.value, '$[0]') AS TEXT)`;
+  const targetSeq = sql<number>`CAST(json_extract(mention_target.value, '$[1]') AS INTEGER)`;
+  return db
+    .select({ id: communityMention.id })
+    .from(sql`json_each(${encodedTargets}) AS mention_target`)
+    .innerJoin(
+      communityMention,
+      and(
+        eq(communityMention.userId, userId),
+        eq(communityMention.read, 0),
+        eq(communityMention.channelId, targetChannelId),
+        lte(communityMention.messageSeq, targetSeq),
+      ),
+    );
+}
+
+export function unreadAnyChannelMentionThroughSeqCondition(
+  db: Database,
+  userId: string,
+  targets: readonly { channelId: string; targetSeq: number }[],
+): SQL<unknown> {
+  return exists(matchingUnreadMentionIdsQuery(db, userId, targets));
+}
+
+export function markManyChannelMentionsReadBuilder(
+  db: Database,
+  userId: string,
+  targets: readonly { channelId: string; targetSeq: number }[],
+) {
+  return db
+    .update(communityMention)
+    .set({ read: 1 })
+    .where(inArray(communityMention.id, matchingUnreadMentionIdsQuery(db, userId, targets)));
+}
+
 /**
  * True when the given user is `@`-mentioned on the given message (`kind =
  * "mention"`). Used by wake_trigger audit rows to record `reason: "mention"`

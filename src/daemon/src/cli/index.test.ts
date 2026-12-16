@@ -3379,4 +3379,56 @@ describe("message send --external-ref", () => {
       property: { type: "mark", value: true, follow: true },
     });
   });
+
+  it("surfaces ackBeacon on read-only inbox pull and supports --ack <channel-or-msg-ref>", async () => {
+    const inboxPull = vi.fn(async () => ({
+      messages: [
+        { seq: "#12", channel: "/Alook#5620/general", sender: "@alice#0001", content: { text: "ping" }, time: "2026-01-01T00:00:00Z" },
+      ],
+      hasMore: false,
+      markedCount: 0,
+      ackBeacon: "b4d2",
+      ackApplied: [],
+      ackFailed: [],
+    }));
+    const read = vi.fn(async () => ({ items: [], hasMore: false, latestSeq: 12 }));
+    const ack = vi.fn(async ({ cursors }: { cursors: Array<{ channel: string; seq: number }> }) => ({
+      ok: true,
+      applied: cursors,
+      failed: [],
+    }));
+    setApiForTesting(stubApi({ inboxPull, read, ack }));
+
+    // 1. Read-only pull returns ackBeacon and does NOT trigger fallback api.ack()
+    expect(await main(["inbox", "pull"])).toBe(0);
+    expect(ack).not.toHaveBeenCalled();
+    expect(JSON.parse(cap.lines().at(-1)!)).toMatchObject({
+      success: {
+        acked: 0,
+        ackBeacon: "b4d2",
+        messages: [expect.objectContaining({ msg_ref: "/Alook#5620/general#12" })],
+      },
+    });
+
+    // 2. --ack <channel-ref> resolves latestSeq via api.read and calls api.ack
+    cap.lines().length = 0;
+    expect(await main(["inbox", "pull", "--ack", "/Alook#5620/general"])).toBe(0);
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ channel: "/Alook#5620/general", limit: 1 }));
+    expect(ack).toHaveBeenCalledWith(expect.objectContaining({
+      cursors: [{ channel: "/Alook#5620/general", seq: 12 }],
+    }));
+    expect(JSON.parse(cap.lines().at(-1)!)).toMatchObject({
+      success: { acked: 1, ackApplied: [{ channel: "/Alook#5620/general", seq: 12 }] },
+    });
+
+    // 3. --ack <msg-ref> calls api.ack directly without extra read
+    read.mockClear();
+    ack.mockClear();
+    cap.lines().length = 0;
+    expect(await main(["inbox", "pull", "--ack", "/.dm/alice#0001#9"])).toBe(0);
+    expect(read).not.toHaveBeenCalled();
+    expect(ack).toHaveBeenCalledWith(expect.objectContaining({
+      cursors: [{ channel: "/.dm/alice#0001", seq: 9 }],
+    }));
+  });
 });

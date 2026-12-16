@@ -68,8 +68,10 @@ export async function createPage(db: Database, data: {
     createdAt: sql<string>`${data.createdAt}`.as("created_at"),
   }).from(user).where(and(
     eq(user.id, data.botId),
-    eq(user.isBot, true),
-    sql`+${user.ownerUserId} = ${data.ownerUserId}`,
+    or(
+      eq(user.id, data.ownerUserId),
+      and(eq(user.isBot, true), sql`+${user.ownerUserId} = ${data.ownerUserId}`),
+    ),
     isNull(user.deletedAt),
     activeActor(db, data.ownerUserId),
   ))).onConflictDoNothing({ target: communityPage.id }).returning();

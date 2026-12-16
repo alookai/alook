@@ -1,7 +1,9 @@
 import { beforeAll, describe, expect, it, vi } from "vitest"
+import { QueryClient } from "@tanstack/react-query"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { MutedSystemEventFoldRow, MutedSystemEventRow } from "./muted-system-event"
 import { mutedSystemEventFromMessage, privateEventFromAuditEvent, type PrivateEventItem } from "@/lib/community/private-events"
+import { CommunityTestProvider } from "@/test/community-owner-fixture"
 
 beforeAll(() => {
   Object.defineProperty(window, "matchMedia", {
@@ -199,5 +201,82 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     expect(summaryEl?.textContent).toBe("o9cq80…a1b2: Sync release status at 10am")
     expect(summaryEl?.textContent).not.toContain("@im.wechat")
     expect(summaryEl?.getAttribute("title")).toBe(`${rawSender}: Sync release status at 10am`)
+  })
+
+  it("maps work-thread owner action system events with distinct icons and clickable channel ref pills", () => {
+    const sent = mutedSystemEventFromMessage({
+      id: "wt-sys-1",
+      authorName: "gus",
+      content: "Sent message to /Alook#5620/general#42",
+      createdAt: "2026-12-16T06:00:00.000Z",
+    })
+    const acked = mutedSystemEventFromMessage({
+      id: "wt-sys-2",
+      authorName: "gus",
+      content: "Marked /Alook#5620/general#42 read",
+      createdAt: "2026-12-16T06:01:00.000Z",
+    })
+    const reacted = mutedSystemEventFromMessage({
+      id: "wt-sys-3",
+      authorName: "gus",
+      content: "Added 👍 to /Alook#5620/general#42",
+      createdAt: "2026-12-16T06:02:00.000Z",
+    })
+    const updatedDoc = mutedSystemEventFromMessage({
+      id: "wt-sys-4",
+      authorName: "gus",
+      content: 'Updated Doc "Launch Spec"',
+      createdAt: "2026-12-16T06:03:00.000Z",
+    })
+
+    const removedUserNamedMark = mutedSystemEventFromMessage({
+      id: "wt-sys-7",
+      authorName: "gus",
+      content: "Removed mark from the group",
+      createdAt: "2026-12-16T06:06:00.000Z",
+    })
+    const removedPropertyEmoji = mutedSystemEventFromMessage({
+      id: "wt-sys-8",
+      authorName: "gus",
+      content: "Removed 👍 on /Alook#5620/general#42",
+      createdAt: "2026-12-16T06:07:00.000Z",
+    })
+
+    expect(sent.systemIcon).toBe("message")
+    expect(acked.systemIcon).toBe("check")
+    expect(reacted.systemIcon).toBe("check")
+    expect(updatedDoc.systemIcon).toBe("pencil")
+    expect(removedUserNamedMark.systemIcon).toBe("user-minus")
+    expect(removedPropertyEmoji.systemIcon).toBe("check")
+
+    const sentGroup = mutedSystemEventFromMessage({
+      id: "wt-sys-5",
+      authorName: "gus",
+      content: "Sent message to /.group/ab12cd34#5",
+      createdAt: "2026-12-16T06:04:00.000Z",
+    })
+    const sentDm = mutedSystemEventFromMessage({
+      id: "wt-sys-6",
+      authorName: "gus",
+      content: "Sent message to /.dm/alice#1234#18",
+      createdAt: "2026-12-16T06:05:00.000Z",
+    })
+    const queryClient = new QueryClient()
+    const { container } = render(
+      <CommunityTestProvider client={queryClient}>
+        <MutedSystemEventRow event={sent} />
+        <MutedSystemEventRow event={acked} />
+        <MutedSystemEventRow event={sentGroup} />
+        <MutedSystemEventRow event={sentDm} />
+      </CommunityTestProvider>,
+    )
+    const rows = container.querySelectorAll('[data-private-system-event="system"]')
+    expect(rows).toHaveLength(4)
+    expect(rows[0]?.textContent).toContain("Sent message to")
+    expect(rows[0]?.querySelector('[data-canonical-text="/Alook#5620/general#42"]')).not.toBeNull()
+    expect(rows[1]?.textContent).toContain("Marked")
+    expect(rows[1]?.querySelector('[data-canonical-text="/Alook#5620/general#42"]')).not.toBeNull()
+    expect(rows[2]?.querySelector('[data-canonical-text="/.group/ab12cd34#5"]')).not.toBeNull()
+    expect(rows[3]?.textContent).toContain("/.dm/alice#1234#18")
   })
 })

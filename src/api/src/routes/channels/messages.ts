@@ -1,5 +1,5 @@
 import { COMMUNITY_RESOURCE_CONTRACT_VERSION, LOCAL_MACHINE_ID_HEADER, MAX_FORUM_TAG_LENGTH, requestedCommunityContract, requestsCommunityContract } from "@alook/shared"
-import { queries } from "@alook/shared/db"
+import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { readCommunityConversationEntry } from "../../services/conversation-entry"
@@ -160,7 +160,7 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
       COMMUNITY_RESOURCE_CONTRACT_VERSION,
     )
   })
-  .post("/:id/messages", requireCommunityActor(), async (c) => {
+  .post("/:id/messages", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const db = getPrimaryDb(c.env.DB)
 
@@ -180,6 +180,34 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
             verifiedBotBinding: { machineId: actor.machineId, isActive: actor.isActive },
           })
         : handleBotSend(sendDeps, actor.userId, raw)
+    }
+    if (actor.kind === "work_thread_machine") {
+      const pathId = c.req.param("id")
+      if (pathId && pathId !== REF_PLACEHOLDER_ID) {
+        const isTargetWorkThread =
+          pathId === actor.workThreadId
+          || Boolean(
+            await withD1Retry(
+              () => queries.communityWorkThread.getWorkThreadByChannelId(db, pathId),
+              { route: "community/messages:work-thread-path-guard" },
+            ),
+          )
+        if (isTargetWorkThread) {
+          return c.json(
+            {
+              error: "cannot send message to a work thread via CLI; reply directly in your thread instead",
+              code: "work_thread_send_forbidden",
+            },
+            403,
+          )
+        }
+      }
+      return handleBotSend(sendDeps, actor.userId, raw, {
+        ...(localMachineId ? { localMachineId } : {}),
+        authorKind: "human",
+        requireAlignment: false,
+        workThreadActor: actor,
+      })
     }
     const pathId = c.req.param("id")
     if (!pathId || pathId === REF_PLACEHOLDER_ID) {

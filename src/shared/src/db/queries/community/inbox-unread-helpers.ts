@@ -115,6 +115,7 @@ export function agentMentionUnreadConditions(
   return [
     inArray(communityChannel.id, jsonTextSet(db, ids)),
     eq(communityMention.userId, botUserId),
+    eq(communityMention.read, 0),
     eq(communityMention.channelId, communityChannel.id),
     gt(
       communityMention.messageSeq,
@@ -123,6 +124,7 @@ export function agentMentionUnreadConditions(
     eq(communityMessage.id, communityMention.messageId),
     eq(communityMessage.channelId, communityChannel.id),
     isNull(communityMessage.deletedAt),
+    sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
     ne(communityMessage.authorId, botUserId),
     sql`${communityMessage.createdAt} > COALESCE(${communityChannelMember.addedAt}, ${communityServerMember.joinedAt}, '')`,
   ];

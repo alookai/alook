@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto"
 import { ALOOK_DOC_MAX_BYTES, AlookDocUpdateSchema, AlookPagePublicTokenSchema, AlookPageSharePatchSchema, AlookPageSourceSchema, deriveDocTitle, pageCoverContentType, readBoundedJsonRequest } from "@alook/shared"
 import { queries } from "@alook/shared/db"
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { z } from "zod"
 import { requireCommunityActor, requireHumanAuth } from "../middleware/auth"
 import { getDb, getPrimaryDb } from "../services/db"
@@ -30,7 +30,9 @@ import {
   syncPageHostPublicShare,
 } from "@alook/shared/page-viewer"
 import { checkRateLimit } from "../services/rate-limit"
-import type { ApiBotActor, ApiCommunityActor, AppEnv } from "../types"
+import { emitWorkThreadSystemEvent } from "../services/work-thread-system-event"
+import type { ApiCommunityActor, AppEnv } from "../types"
+import { makeDispatchDeps, requireBotOrWorkThreadActor } from "./route-helpers"
 
 const createPageBodySchema = z.strictObject({
   archiveAttachmentId: z.string().min(1).max(128),
@@ -58,16 +60,15 @@ const DOC_NO_CACHE_HEADERS = {
   "X-Content-Type-Options": "nosniff",
 }
 
-function requireBotActor(
+const emitPageReceipt = async (
+  c: Context<AppEnv>,
+  db: ReturnType<typeof getPrimaryDb>,
   actor: ApiCommunityActor,
-): { ok: true; bot: ApiBotActor } | { ok: false; response: Response } {
-  if (actor.kind !== "bot") {
-    return {
-      ok: false,
-      response: Response.json({ error: "forbidden: bot-only endpoint" }, { status: 403 }),
-    }
+  summary: string,
+) => {
+  if (actor.kind === "work_thread_machine") {
+    await emitWorkThreadSystemEvent(makeDispatchDeps(c, db), actor, summary)
   }
-  return { ok: true, bot: actor }
 }
 
 function buildHumanDocAst(
@@ -129,34 +130,40 @@ export const pagesRoutes = new Hono<AppEnv>()
       { headers: PRIVATE_NO_STORE_HEADERS },
     )
   })
-  .post("/", requireCommunityActor(), async (c) => {
-    const gate = requireBotActor(c.get("actor")!)
+  .post("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
+    const agent = gate.actor
     const raw = await readBoundedJsonRequest(c.req.raw, 2048)
     const body = createPageBodySchema.safeParse(raw.ok ? raw.value : null)
     if (!body.success) {
       return Response.json({ error: "Invalid Page archive" }, { status: 400 })
     }
+    const db = getPrimaryDb(c.env.DB)
     const register = body.data.type === "docs" ? registerDocAttachment : registerPageArchive
     const result = body.data.title !== undefined
       ? await register(
-          getPrimaryDb(c.env.DB),
+          db,
           c.env,
-          gate.bot.ownerUserId,
-          gate.bot.userId,
+          agent.ownerUserId,
+          agent.userId,
           body.data.archiveAttachmentId,
           body.data.title,
         )
       : await register(
-          getPrimaryDb(c.env.DB),
+          db,
           c.env,
-          gate.bot.ownerUserId,
-          gate.bot.userId,
+          agent.ownerUserId,
+          agent.userId,
           body.data.archiveAttachmentId,
         )
     const responseHeaders: Record<string, string> = { ...PRIVATE_NO_STORE_HEADERS }
     if (result.ok && "etag" in result && result.etag) {
       responseHeaders.ETag = `"${result.etag}"`
+    }
+    if (result.ok) {
+      const label = result.page.type === "docs" ? "Doc" : "Page"
+      await emitPageReceipt(c, db, agent, `Created ${label} "${result.page.title}"`)
     }
     return Response.json(
       result.ok
@@ -208,7 +215,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       { headers: PRIVATE_NO_STORE_HEADERS },
     )
   })
-  .delete("/:id", requireCommunityActor(), async (c) => {
+  .delete("/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const pageId = c.req.param("id")
     const ownerUserId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
@@ -233,6 +240,7 @@ export const pagesRoutes = new Hono<AppEnv>()
         await deleteDocFromR2(c.env, page.id)
         await purgePublicDocEdgeCache(page.publicShareToken)
         await queries.communityPage.deleteOwnedPage(db, page.id, ownerUserId)
+        await emitPageReceipt(c, db, actor, `Deleted Doc "${page.title}"`)
         return Response.json({ deleted: true }, { headers: PRIVATE_NO_STORE_HEADERS })
       } catch {
         return Response.json({ error: "Doc deletion failed; retry" }, { status: 503 })
@@ -273,6 +281,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
       await queries.communityPage.deleteOwnedPage(db, page.id, ownerUserId)
       await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
+      await emitPageReceipt(c, db, actor, `Deleted Page "${page.title}"`)
       return Response.json({ deleted: true }, { headers: PRIVATE_NO_STORE_HEADERS })
     } catch {
       return Response.json({ error: "Page deletion failed; retry" }, { status: 503 })
@@ -336,7 +345,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       { headers: { ...DOC_NO_CACHE_HEADERS, ETag: quotedEtag } },
     )
   })
-  .put("/:id/doc", requireCommunityActor(), async (c) => {
+  .put("/:id/doc", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const pageId = c.req.param("id")
     const source = AlookPageSourceSchema.safeParse(
@@ -426,6 +435,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (publicShareToken) {
       await purgePublicDocEdgeCache(publicShareToken)
     }
+    await emitPageReceipt(c, primaryDb, actor, `Updated Doc "${written.title}"`)
 
     return Response.json(
       {
@@ -479,14 +489,15 @@ export const pagesRoutes = new Hono<AppEnv>()
     }
     return new Response(image.body, { headers })
   })
-  .put("/:id/cover", requireCommunityActor(), async (c) => {
-    const gate = requireBotActor(c.get("actor")!)
+  .put("/:id/cover", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
+    const agent = gate.actor
     const pageId = c.req.param("id")
     const failure = (status: number, error: string) =>
       Response.json({ error }, { status, headers: DOC_NO_CACHE_HEADERS })
     const db = getPrimaryDb(c.env.DB)
-    const ownerUserId = gate.bot.ownerUserId
+    const ownerUserId = agent.ownerUserId
     const page = await queries.communityPage.getOwnedPage(db, pageId, ownerUserId)
     if (!page) return failure(404, "Page not found")
     if (!c.env.COMMUNITY_MEDIA) return failure(503, "Page cover storage unavailable")
@@ -508,6 +519,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
       return failure(404, "Page not found")
     }
+    await emitPageReceipt(c, db, agent, `Updated cover for "${page.title}"`)
     return Response.json({ id: page.id, etag: `"${sha256}"` }, { headers: DOC_NO_CACHE_HEADERS })
   })
   .get("/:id/share", requireHumanAuth(), async (c) => {

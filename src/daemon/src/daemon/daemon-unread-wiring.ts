@@ -155,6 +155,9 @@ export function createDaemonCredentialProxyOptions(
     onWorkThreadAttachmentUploaded: (channelId, attachmentId) => {
       deps.getWorkThreads?.()?.recordTurnAttachment(channelId, attachmentId);
     },
+    onWorkThreadAttachmentsConsumed: (channelId, attachmentIds) => {
+      deps.getWorkThreads?.()?.consumeTurnAttachments(channelId, attachmentIds);
+    },
     // Bot audit log — Producer B (authoritative for `alook <sub>`). Fires
     // ONLY on `verdict.ok === true`, before the upstream request is written.
     onProxyRequest: (agentId, _method, _pathname, metadata, subcommand) => {

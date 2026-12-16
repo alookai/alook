@@ -33,9 +33,9 @@ describe("work_thread_machine route security contract", () => {
     const apiRoutes = scanAllWorkThreadApiRoutes(ROOT)
     const report = crossCheckApiAndRoutePolicy(apiRoutes, PROXY_ROUTE_TABLE)
     expect(report.violations).toEqual([])
-    expect(report.pairs.length).toBe(27)
+    expect(report.pairs.length).toBe(38)
     expect(
-      report.pairs.filter((pair) => pair.apiKey.startsWith("POST ")).map((pair) => pair.apiKey).sort(),
+      report.pairs.filter((pair) => !pair.apiKey.startsWith("GET ")).map((pair) => pair.apiKey).sort(),
     ).toEqual(Object.keys(APPROVED_WORK_THREAD_POST_ROUTES).sort())
   })
 

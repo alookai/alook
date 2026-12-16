@@ -71,7 +71,9 @@ export interface ForwardProxyRequestParams {
   pullSendAlignmentGuard: PullSendAlignmentGuard;
   onPull: CredentialProxyOptions["onInboxPullResponse"];
   onPullSettled: CredentialProxyOptions["onInboxPullSettled"];
+  sentAttachmentIds?: readonly string[];
   onWorkThreadAttachmentUploaded?: CredentialProxyOptions["onWorkThreadAttachmentUploaded"];
+  onWorkThreadAttachmentsConsumed?: CredentialProxyOptions["onWorkThreadAttachmentsConsumed"];
   pendingPullObservations: Map<ReturnType<typeof setImmediate>, () => void>;
   reportInboxPullObservationError: (failure: InboxPullObservationFailure) => void;
   appendLocalInboxPull?: (cloudCount: number) => {
@@ -119,7 +121,9 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     pullSendAlignmentGuard,
     onPull,
     onPullSettled,
+    sentAttachmentIds,
     onWorkThreadAttachmentUploaded,
+    onWorkThreadAttachmentsConsumed,
     pendingPullObservations,
     reportInboxPullObservationError,
     appendLocalInboxPull,
@@ -148,7 +152,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   });
 
   const responseTransforms: JsonResponseTransform[] = [];
-  if (declaredResponseTransforms.includes("syncChannelFollow")) {
+  if (declaredResponseTransforms.includes("syncChannelFollow") && !reg.workThread) {
     responseTransforms.push(
       createSyncChannelFollowTransform({
         agentId: reg.agentId,
@@ -174,6 +178,21 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       const attachmentId = typeof ctx.body.id === "string" ? ctx.body.id.trim() : "";
       if (attachmentId) {
         onWorkThreadAttachmentUploaded(workChannelId, attachmentId);
+      }
+    });
+  }
+  const isWorkThreadPageCreate = matched?.spec.id === "pages.collection" && method === "POST";
+  if (
+    reg.workThread
+    && (isCommunitySend || isWorkThreadPageCreate)
+    && sentAttachmentIds
+    && sentAttachmentIds.length > 0
+    && onWorkThreadAttachmentsConsumed
+  ) {
+    const workChannelId = reg.workThread.channelId;
+    responseTransforms.push((ctx) => {
+      if (isCommunitySend ? ctx.body.state === "sent" : typeof ctx.body.id === "string" && ctx.body.id.trim().length > 0) {
+        onWorkThreadAttachmentsConsumed(workChannelId, sentAttachmentIds);
       }
     });
   }
@@ -262,6 +281,8 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
           agentId: reg.agentId,
           isInboxPull,
           isInboxAck,
+          isWorkThread: Boolean(reg.workThread),
+          ackBeacons,
           requestAckPulled,
           shouldObserveInboxPull,
           shouldTrackInboxPullStart,

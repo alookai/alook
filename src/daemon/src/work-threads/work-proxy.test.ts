@@ -100,6 +100,9 @@ describe("Work Thread scoped credential proxy (Route B — zero new CLI commands
         ["POST", "/api/community/platform/feedback"],
         ["GET", "/api/community/servers"],
         ["GET", "/api/community/pages"],
+        ["POST", "/api/community/channels/resolve/messages"],
+        ["POST", "/api/community/users/me/inbox/pull"],
+        ["POST", "/api/community/pages"],
         ["GET", "/api/community/channels/other_ch/attachments/att_1"],
         ["GET", "/api/community/channels/resolve/attachments/att_1?ref=/other#1/general"],
       ] as const) {
@@ -119,15 +122,16 @@ describe("Work Thread scoped credential proxy (Route B — zero new CLI commands
         expect(received.at(-1)?.botActorId).toBeUndefined();
       }
 
-      // Blocked routes return 403 work_thread_scope_denied (cloud writes, cross-channel uploads, webhooks, inbox, local routes).
+      // Blocked routes return 403 work_thread_scope_denied (cross-channel uploads, schedule create, webhooks, notifications, local routes).
       for (const [method, endpoint] of [
         ["POST", "/api/community/channels/other_ch/attachments"],
         ["POST", "/api/community/channels/resolve/attachments?target=/other#1/general"],
         ["POST", "/api/community/channels/resolve/attachments?Target=/other#1/general"],
-        ["POST", "/api/community/channels/resolve/messages"],
-        ["POST", "/api/community/users/me/inbox/pull"],
-        ["POST", "/api/community/pages"],
+        ["POST", "/api/community/schedule/events"],
+        ["PATCH", "/api/community/schedule/events/evt_1"],
+        ["DELETE", "/api/community/schedule/events/evt_1"],
         ["POST", "/api/community/servers"],
+        ["GET", "/api/community/users/me/notifications"],
         ["GET", "/api/community/friends/blocked"],
         ["GET", "/api/community/bots/me/webhooks"],
         ["GET", "/__alook/local/pii"],
@@ -139,8 +143,22 @@ describe("Work Thread scoped credential proxy (Route B — zero new CLI commands
           headers: { authorization: `Bearer ${reg.voucher}` },
           ...(method === "POST" ? { body: "{}" } : {}),
         });
-        expect(res.status).toBe(403);
+        expect(res.status, `${method} ${endpoint}`).toBe(403);
         expect(await res.json()).toMatchObject({ code: "work_thread_scope_denied" });
+      }
+
+      // Self and cross-work-thread sends are rejected fail-closed with 403 work_thread_send_forbidden.
+      for (const [endpoint, body] of [
+        ["/api/community/channels/ch_wt_1/messages", JSON.stringify({ channel: "/.work/ch_wt_1", content: { text: "loop" } })],
+        ["/api/community/channels/resolve/messages", JSON.stringify({ channel: "/.work/ch_wt_other", content: { text: "cross-wt" } })],
+      ] as const) {
+        const sendRes = await fetch(`${proxy.url}${endpoint}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+          body,
+        });
+        expect(sendRes.status, endpoint).toBe(403);
+        expect(await sendRes.json(), endpoint).toMatchObject({ code: "work_thread_send_forbidden" });
       }
 
       // Regular bot voucher cannot spoof X-Work-Thread-Id.

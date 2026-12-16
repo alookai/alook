@@ -22,7 +22,7 @@ describe("work-threads inline HTML prompt & rules", () => {
     expect([...selectHtmlPreviews("[alook-html-preview](<attachment-id>)", [attachment]).keys()]).toEqual([]);
   });
 
-  it("emits 4 crisp lines with on-demand guide pointers and zero legacy inline CLI bullet walls", () => {
+  it("emits 5 crisp lines with owner-identity rule, on-demand guide pointers, and zero legacy inline CLI bullet walls", () => {
     const htmlGuidePath = "/Users/dev/.alook/guides/alook-inline-html.md";
     const wtGuidePath = "/Users/dev/.alook/guides/alook-work-thread.md";
     const withGuides = buildWorkThreadSystemPromptAppend({
@@ -33,8 +33,9 @@ describe("work-threads inline HTML prompt & rules", () => {
       runtime: "claude",
     });
     const lines = withGuides.split("\n");
-    expect(lines).toHaveLength(4);
+    expect(lines).toHaveLength(5);
     expect(lines[0]).toBe("You are Work Agent (claude), running inside Alook Work Thread `/.work/wt_abc123` (owner: @gus#1813) on the owner's machine. Respond directly — your output streams natively to the owner and any participating bots.");
+    expect(lines[1]).toBe("All `$ALOOK_CLI` actions run directly under @gus#1813's identity: `inbox pull`/`--ack` reads/marks the owner's own unread inbox, and `message send` posts directly as the owner (logging a system event in this thread).");
     expect(formatWorkAgentIdentity("claude")).toBe("Work Agent (claude)");
     expect(formatWorkAgentIdentity("   ")).toBe("Work Agent");
     expect(formatWorkAgentIdentity()).toBe("Work Agent");
@@ -68,21 +69,22 @@ describe("work-threads inline HTML prompt & rules", () => {
       blocks: [],
       error: "boom",
     })).toBe(false);
-    expect(lines[1]).toContain(`read \`${wtGuidePath}\``);
-    expect(lines[1]).toContain("$ALOOK_CLI -h");
-    expect(lines[1]).toContain("$ALOOK_CLI <group> -h");
-    expect(lines[2]).toContain(`read \`${htmlGuidePath}\``);
-    expect(lines[2]).toContain("`vh`/`dvh`/`svh`/`lvh` rejected with 422");
-    expect(lines[2]).toContain("(<= 2 MiB)");
-    expect(lines[2]).toContain("`[alook-html-preview](attachment-id)` in its own paragraph.");
-    expect(lines[3]).toContain("Actively use your Alook context as the owner's proxy");
+    expect(lines[2]).toContain(`read \`${wtGuidePath}\``);
+    expect(lines[2]).toContain("$ALOOK_CLI -h");
+    expect(lines[2]).toContain("$ALOOK_CLI <group> -h");
+    expect(lines[3]).toContain(`read \`${htmlGuidePath}\``);
+    expect(lines[3]).toContain("`vh`/`dvh`/`svh`/`lvh` rejected with 422");
+    expect(lines[3]).toContain("(<= 2 MiB)");
+    expect(lines[3]).toContain("`[alook-html-preview](attachment-id)` in its own paragraph.");
+    expect(lines[4]).toContain("Actively use your Alook context as the owner's proxy");
     expect(withGuides).not.toContain("Available `$ALOOK_CLI` utilities");
     expect(withGuides).not.toContain("$ALOOK_CLI server list");
     expect(withGuides).not.toContain("message attachment download");
     expect(withGuides).not.toContain("platform machine|bot|server|feedback");
 
     const fallback = buildWorkThreadSystemPromptAppend();
-    expect(fallback.split("\n")).toHaveLength(4);
+    expect(fallback.split("\n")).toHaveLength(5);
+    expect(fallback).toContain("All `$ALOOK_CLI` actions run directly under the owner's identity:");
     expect(fallback).toContain("[alook-html-preview](attachment-id)");
     expect(fallback).not.toContain("[alook-html-preview](<attachmentId>)");
     expect(fallback).toContain("`vh`/`dvh`/`svh`/`lvh`");
@@ -96,6 +98,11 @@ describe("work-threads inline HTML prompt & rules", () => {
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("message attachment upload --file <path>");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("message attachment download --id <attachmentId> --out <path>");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("platform machine|bot|server|feedback");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("$ALOOK_CLI inbox pull");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("--ack <beacon>");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("/demo#1234/general");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).not.toContain("/Alook#5620/general");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("message send --target <ref> --stdin");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("403");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("@bot#NNNN");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("stay silent");
@@ -103,8 +110,8 @@ describe("work-threads inline HTML prompt & rules", () => {
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("$ALOOK_CLI platform bot --list");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("[Owner @handle]");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("[Bot @handle — NOT the owner]");
-    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("## 6. Proactive Context & Collaboration");
-    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("## 7. Ref Syntax & Clickable Pills");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("## 5. Proactive Context & Collaboration");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("## 6. Ref Syntax & Clickable Pills");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("plain text (never in backticks, never bare `#N`)");
   });
 

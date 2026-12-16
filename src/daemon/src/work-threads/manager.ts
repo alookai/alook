@@ -173,6 +173,14 @@ export class WorkThreadManager {
     turn.attachmentIds.push(id);
   }
 
+  consumeTurnAttachments(channelId: string, attachmentIds: readonly string[]): void {
+    const turn = this.sessions.get(channelId)?.activeTurn;
+    if (!turn || turn.settled || turn.attachmentIds.length === 0 || attachmentIds.length === 0) return;
+    const consumed = new Set(attachmentIds.map((id) => id.trim()).filter(Boolean));
+    if (consumed.size === 0) return;
+    turn.attachmentIds = turn.attachmentIds.filter((id) => !consumed.has(id));
+  }
+
   private localHost(): LocalWinWorkHost {
     return {
       isClosing: () => this.closing,
