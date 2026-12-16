@@ -44,6 +44,8 @@ export const ROUTE_BENCH_RUN_FLAG_SPEC = {
   'out-dir': { key: 'outDir', type: 'string' },
   'executable-path': { key: 'executablePath', type: 'string' },
   headless: { key: 'headless', type: 'boolean' },
+  'cpu-profile': { key: 'cpuProfile', type: 'boolean' },
+  'no-cpu-profile': { key: 'noCpuProfile', type: 'boolean' },
 }
 
 export function assertBoundedInt(value, { min, max }, label) {
@@ -101,6 +103,13 @@ export function validateRouteBenchRunOptions(rawOptions = {}) {
     '--timeout-ms',
   )
 
+  if (rawOptions.cpuProfile === true && rawOptions.noCpuProfile === true) {
+    throw new Error('Cannot combine --cpu-profile=true with --no-cpu-profile')
+  }
+  const cpuProfile = rawOptions.noCpuProfile === true
+    ? false
+    : rawOptions.cpuProfile !== false
+
   return {
     ...rawOptions,
     scale,
@@ -109,6 +118,7 @@ export function validateRouteBenchRunOptions(rawOptions = {}) {
     warmSamples,
     timeoutMs,
     headless: rawOptions.headless !== false,
+    cpuProfile,
   }
 }
 

@@ -61,6 +61,7 @@ export async function runRouteBench(rawOptions = {}, { executeBrowserProbe, veri
     browserVersion: null,
     pageErrors: 0,
     peaks: null,
+    cpuProfiles: {},
     phase: 'verify-session',
     routeType: null,
     mode: null,
@@ -96,6 +97,7 @@ export async function runRouteBench(rawOptions = {}, { executeBrowserProbe, veri
       warmSamples: options.warmSamples,
       timeoutMs: options.timeoutMs,
       headless: options.headless,
+      cpuProfile: options.cpuProfile,
       executablePath: options.executablePath ?? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
       onSample: (sample) => {
         if (sample) collectedSamples.push(sample)
@@ -122,6 +124,7 @@ export async function runRouteBench(rawOptions = {}, { executeBrowserProbe, veri
           : []
 
     const peaks = outcome?.peaks ?? liveState.peaks ?? null
+    const cpuProfiles = outcome?.cpuProfiles ?? liveState.cpuProfiles ?? {}
     const pageErrors = outcome?.pageErrors ?? liveState.pageErrors ?? 0
     const browserVersion = outcome?.browserVersion ?? liveState.browserVersion ?? null
     const sanitizedError = runError ? sanitizeFailureMessage(runError) : null
@@ -156,6 +159,7 @@ export async function runRouteBench(rawOptions = {}, { executeBrowserProbe, veri
         warmSamples: options.warmSamples,
         expectedSamples,
         timeoutMs: options.timeoutMs,
+        cpuProfile: options.cpuProfile,
         viewerUserId: viewerAccount.userId,
       },
       dataset: {
@@ -176,6 +180,8 @@ export async function runRouteBench(rawOptions = {}, { executeBrowserProbe, veri
       metadata,
       samples,
       peaks,
+      cpuProfiles,
+      cpuProfileEnabled: options.cpuProfile,
       status: runError ? 'failed' : undefined,
       error: sanitizedError,
       failedAt,

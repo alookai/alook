@@ -1,25 +1,6 @@
-import { distribution } from '../report.mjs'
+import { finiteNumbers, summarizeMetric } from './attribution-sanitize.mjs'
+import { buildRouteBenchAttribution, renderAttributionMarkdown } from './attribution-report.mjs'
 import { ROUTE_TYPES } from './constants.mjs'
-
-function finiteNumbers(values) {
-  return values.filter(value => typeof value === 'number' && Number.isFinite(value))
-}
-
-function summarizeMetric(values) {
-  const clean = finiteNumbers(values)
-  const dist = distribution(clean)
-  const mean = clean.length > 0
-    ? clean.reduce((sum, v) => sum + v, 0) / clean.length
-    : null
-  return {
-    n: dist.n,
-    min: dist.min,
-    p50: dist.p50,
-    p95: dist.p95,
-    max: dist.max,
-    mean,
-  }
-}
 
 function fmtPair(dist, decimals = 1) {
   if (!dist || dist.n === 0 || !Number.isFinite(dist.p50) || !Number.isFinite(dist.p95)) return 'n/a'
@@ -34,6 +15,8 @@ export function summarizeRouteBench({
   metadata,
   samples = [],
   peaks = null,
+  cpuProfiles = null,
+  cpuProfileEnabled,
   status,
   error = null,
   failedAt = null,
@@ -107,6 +90,22 @@ export function summarizeRouteBench({
     ?? (finiteNumbers(allOk.map(s => s.afterMetrics?.cdpNodes)).length
       ? Math.max(...finiteNumbers(allOk.map(s => s.afterMetrics?.cdpNodes)))
       : null)
+  const peakJsEventListeners = peaks?.peakJsEventListeners
+    ?? (finiteNumbers(allOk.map(s => s.afterMetrics?.jsEventListeners)).length
+      ? Math.max(...finiteNumbers(allOk.map(s => s.afterMetrics?.jsEventListeners)))
+      : null)
+
+  const resolvedCpuProfileEnabled = typeof cpuProfileEnabled === 'boolean'
+    ? cpuProfileEnabled
+    : metadata.config?.cpuProfile !== false
+
+  const attribution = buildRouteBenchAttribution({
+    samples: safeSamples,
+    cpuProfiles,
+    cpuProfileEnabled: resolvedCpuProfileEnabled,
+    peaks,
+    activeRouteTypes,
+  })
 
   return {
     schemaVersion: 1,
@@ -133,12 +132,18 @@ export function summarizeRouteBench({
       peakJsHeapUsedMb,
       peakDomNodes,
       peakCdpNodes,
+      peakJsEventListeners,
       initialJsHeapUsedMb: peaks?.initialJsHeapUsedMb ?? null,
       finalJsHeapUsedMb: peaks?.finalJsHeapUsedMb ?? null,
       initialDomNodes: peaks?.initialDomNodes ?? null,
       finalDomNodes: peaks?.finalDomNodes ?? null,
+      initialCdpNodes: peaks?.initialCdpNodes ?? null,
+      finalCdpNodes: peaks?.finalCdpNodes ?? null,
+      initialJsEventListeners: peaks?.initialJsEventListeners ?? null,
+      finalJsEventListeners: peaks?.finalJsEventListeners ?? null,
     },
     byRouteAndMode,
+    attribution,
   }
 }
 
@@ -211,6 +216,11 @@ export function routeBenchMarkdown(report) {
     'Percentiles use nearest-rank over successful samples. Event Timing (INP) and LoAF entries are filtered strictly to `entry.startTime >= clickTs` per switch.',
     '',
   )
+
+  const attributionMd = renderAttributionMarkdown(report)
+  if (attributionMd) {
+    lines.push(attributionMd)
+  }
 
   return lines.join('\n')
 }
