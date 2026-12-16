@@ -14,7 +14,6 @@ import {
   readCommunityForumRows,
   readCommunityThreadsResource,
   resourceProfile,
-  type ApiThreadsIncluded,
 } from "./forum-threads-read"
 import {
   readCommunityMessageProfiles,
@@ -34,7 +33,6 @@ export {
   readCommunityForumRows,
   readCommunityThreadsResource,
   resourceProfile,
-  type ApiThreadsIncluded,
 }
 
 interface SeedableProfileReader {
