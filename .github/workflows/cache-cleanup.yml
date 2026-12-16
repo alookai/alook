@@ -6,9 +6,11 @@ on:
   push:
     branches: [main]
   workflow_run:
-    workflows: ["CI", "CodeQL"]
+    workflows: ["CI"]
     types: [completed]
     branches: [main]
+  schedule:
+    - cron: "0 */2 * * *"
 
 permissions:
   actions: write
@@ -46,7 +48,7 @@ jobs:
           echo "Deleted ${deleted} cache(s) for ${target_ref} (${mib} MiB reclaimed)"
 
       - name: Prune superseded per-SHA caches on main
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main')
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request')
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

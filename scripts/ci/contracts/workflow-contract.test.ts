@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs"
+import { createRequire } from "node:module"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { resolvePlaywrightVersion } from "../runners/e2e-shards.mjs"
@@ -1194,8 +1195,10 @@ describe("Turbo CI execution", () => {
       expect(definition, job).toContain("id: turbo-cache")
       expect(definition, job).toContain("uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
       expect(definition, job).toContain("uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
-      expect(definition, job).toContain("if: github.ref == 'refs/heads/main' && steps.turbo-cache.outputs.cache-hit != 'true'")
       if (job === "test-linux-unit") {
+        expect(definition, job).toContain(
+          "if: github.ref == 'refs/heads/main' && needs.scope.outputs.execution_mode != 'main-smoke' && steps.turbo-cache.outputs.cache-hit != 'true'",
+        )
         expect(definition).toContain(
           "key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-${{ github.sha }}",
         )
@@ -1203,6 +1206,7 @@ describe("Turbo CI execution", () => {
           "turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-",
         )
       } else {
+        expect(definition, job).toContain("if: github.ref == 'refs/heads/main' && steps.turbo-cache.outputs.cache-hit != 'true'")
         expect(definition).toContain(
           "key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}",
         )
@@ -1291,10 +1295,11 @@ describe("Turbo CI execution", () => {
     const cleanupWorkflow = normalizeWorkflow(readFileSync(cleanupPath, "utf8"))
     expect(cleanupWorkflow).toMatch(/^  pull_request:\n    types: \[closed\]/m)
     expect(cleanupWorkflow).toMatch(
-      /^  workflow_run:\n    workflows: \["CI", "CodeQL"\]\n    types: \[completed\]\n    branches: \[main\]/m,
+      /^  workflow_run:\n    workflows: \["CI"\]\n    types: \[completed\]\n    branches: \[main\]\n  schedule:\n    - cron: "0 \*\/2 \* \* \*"/m,
     )
+    expect(cleanupWorkflow).not.toContain('"CodeQL"')
     expect(cleanupWorkflow).toContain(
-      "if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main')",
+      "if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request')",
     )
     expect(cleanupWorkflow).toContain('KEEP_PER_PREFIX: "1"')
     expect(cleanupWorkflow).toContain("actions: write")
@@ -1354,17 +1359,56 @@ describe("Turbo CI execution", () => {
     expect(prunedIds).toEqual([1, 5, 7, 9, 11, 13, 15, 17, 19])
   })
 
-  it("keeps staging-*.yml workflows strictly workflow_dispatch-only so scoped CI can skip full runs safely", () => {
+  it("keeps staging-*.yml workflows strictly workflow_dispatch-only using real YAML parsing", () => {
+    const knipRequire = createRequire(realpathSync(resolve(repositoryRoot, "src/web/node_modules/knip/package.json")))
+    const yaml = knipRequire("yaml") as {
+      parse: (source: string, options?: { uniqueKeys?: boolean }) => unknown
+    }
+    const assertWorkflowDispatchOnly = (source: string, label: string) => {
+      const parsed = yaml.parse(source, { uniqueKeys: true })
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error(`${label}: workflow must parse to a YAML mapping`)
+      }
+      const root = parsed as Record<string, unknown>
+      const nonCanonicalOnKeys = Object.keys(root).filter(
+        (key) => key !== "on" && /^(?:on|true|yes)$/i.test(key),
+      )
+      if (nonCanonicalOnKeys.length > 0) {
+        throw new Error(`${label}: forbidden non-canonical trigger key(s) ${JSON.stringify(nonCanonicalOnKeys)}`)
+      }
+      const onTrigger = root.on
+      if (!onTrigger || typeof onTrigger !== "object" || Array.isArray(onTrigger)) {
+        throw new Error(`${label}: workflow on trigger must be a YAML mapping`)
+      }
+      const triggerKeys = Object.keys(onTrigger as Record<string, unknown>)
+      if (triggerKeys.length !== 1 || triggerKeys[0] !== "workflow_dispatch") {
+        throw new Error(`${label}: expected exact triggers ["workflow_dispatch"], got ${JSON.stringify(triggerKeys)}`)
+      }
+    }
+
     const stagingFiles = readdirSync(workflowRoot)
       .filter((name) => /^staging-[^/]+\.yml$/.test(name))
       .sort()
     expect(stagingFiles.length).toBeGreaterThanOrEqual(3)
     for (const filename of stagingFiles) {
       const text = normalizeWorkflow(readFileSync(resolve(workflowRoot, filename), "utf8"))
-      const onMatch = text.match(/^on:\n([\s\S]*?)(?=^\S)/m)
-      expect(onMatch, filename).not.toBeNull()
-      const triggerKeys = [...onMatch![1].matchAll(/^  ([A-Za-z0-9_-]+):/gm)].map((match) => match[1])
-      expect(triggerKeys, filename).toEqual(["workflow_dispatch"])
+      expect(() => assertWorkflowDispatchOnly(text, filename), filename).not.toThrow()
+    }
+
+    const bypassCases: Array<[string, string]> = [
+      ["col0-comment", "name: X\non:\n  workflow_dispatch:\n# comment\n  push:\njobs: {}\n"],
+      ["double-quoted", "name: X\non:\n  workflow_dispatch:\n  \"pull_request\":\njobs: {}\n"],
+      ["single-quoted", "name: X\non:\n  workflow_dispatch:\n  'push':\njobs: {}\n"],
+      ["space-before-colon", "name: X\non:\n  workflow_dispatch:\n  pull_request :\njobs: {}\n"],
+      ["duplicate-on", "name: X\non:\n  workflow_dispatch:\non:\n  push:\njobs: {}\n"],
+      ["boolean-true-key", "name: X\non:\n  workflow_dispatch:\ntrue:\n  push:\njobs: {}\n"],
+      ["scalar-on", "name: X\non: push\njobs: {}\n"],
+      ["array-on", "name: X\non: [workflow_dispatch, push]\njobs: {}\n"],
+      ["flow-mapping", "name: X\non: { workflow_dispatch: {}, push: {} }\njobs: {}\n"],
+      ["merge-key", "name: X\nx: &extra\n  push:\non:\n  workflow_dispatch:\n  <<: *extra\njobs: {}\n"],
+    ]
+    for (const [caseName, sample] of bypassCases) {
+      expect(() => assertWorkflowDispatchOnly(sample, caseName), caseName).toThrow()
     }
   })
 

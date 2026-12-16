@@ -723,7 +723,7 @@ export function unitShardCount(plan) {
     || plan.changes.some((change) => !change.status.startsWith("M") && !change.status.startsWith("A"))
     || plan.paths.some((path) => !moduleUnitInput(path))
   )) return 12
-  if (webSelected && plan.paths.some((path) => HIGH_FANOUT_WEB_CORE.test(path))) return 4
+  if (webSelected && plan.paths.some((path) => HIGH_FANOUT_WEB_CORE.test(path) && !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path))) return 4
   if (webSelected && plan.paths.length >= 25) return 2
   return 1
 }

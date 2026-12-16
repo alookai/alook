@@ -2074,6 +2074,25 @@ describe("compatibility and CLI fail-closed behavior", () => {
         changes: [{ status: "M", path: corePath }],
       }), corePath).toBe(4)
     }
+    for (const coreTestOnlyPath of [
+      "src/web/src/hooks/use-foo.test.ts",
+      "src/web/src/hooks/community/use-chat.dom.test.tsx",
+      "src/web/src/lib/a.spec.ts",
+    ]) {
+      expect(unitShardCount({
+        ...base,
+        paths: [coreTestOnlyPath],
+        changes: [{ status: "M", path: coreTestOnlyPath }],
+      }), coreTestOnlyPath).toBe(1)
+    }
+    expect(unitShardCount({
+      ...base,
+      paths: ["src/web/src/hooks/use-foo.ts", "src/web/src/hooks/use-foo.test.ts"],
+      changes: [
+        { status: "M", path: "src/web/src/hooks/use-foo.ts" },
+        { status: "M", path: "src/web/src/hooks/use-foo.test.ts" },
+      ],
+    })).toBe(4)
     expect(unitShardCount({
       ...base,
       paths: ["src/web/src/lib/a.ts"],
