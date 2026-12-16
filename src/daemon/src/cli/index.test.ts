@@ -3175,6 +3175,12 @@ it("updates an existing static HTML Page in place with page upload --id, preserv
     cap.lines().length = 0;
     await main(["page", "upload", "--id", "   ", "--dir", dir]);
     expect(parseEnvelope(cap.lines()).error).toContain("--id cannot be empty");
+
+    // 5. Missing pageUpdate method on stub client fails cleanly before upload.
+    setApiForTesting(stubApi({ attachmentUpload: upload, pageCreate, pageCover, pageDelete }));
+    cap.lines().length = 0;
+    await main(["page", "upload", "--id", "page_existing", "--dir", dir]);
+    expect(parseEnvelope(cap.lines()).error).toContain("not supported by current API client");
   } finally {
     setLocalPageCoverCapturerForTesting(null);
     await fs.rm(dir, { recursive: true, force: true });

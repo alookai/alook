@@ -476,7 +476,6 @@ async function handleCommitManifest(request, env, artifactId) {
 }
 
 async function handleDeleteVersion(env, artifactId, ver) {
-  if (!VERSION_RE.test(ver)) return json({ error: "Invalid Page version" }, 400);
   const bucket = env.PAGES_BUCKET;
   const manifest = await readR2Json(bucket, `pages/${artifactId}/manifest.json`);
   if (manifest?.ver === ver) {

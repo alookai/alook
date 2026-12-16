@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { queries } from "../db/exports";
 import { createPageZip } from "./page-zip";
-import { registerSlidesAttachment, updatePageArchive, type PagePublishMediaBucket } from "./page-publish";
+import { registerPageArchive, registerSlidesAttachment, updatePageArchive, type PagePublishMediaBucket } from "./page-publish";
 
 const PNG_1X1 = new Uint8Array(
   Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=", "base64"),
@@ -377,5 +377,113 @@ describe("updatePageArchive", () => {
       title: "Original Title",
     });
     expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc33334444`]);
+
+    // 3. Concurrent page deletion (!updated) -> cleans up staged version and returns 404.
+    deletedVersions.length = 0;
+    failCommit = false;
+    updateSpy.mockResolvedValueOnce(null as never);
+    expect(await updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_v2")).toMatchObject({ ok: false, status: 404 });
+    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc33334444`]);
+
+    // 4. Unexpected DB error rethrows after cleaning up staged version.
+    deletedVersions.length = 0;
+    updateSpy.mockRejectedValueOnce(new Error("D1 offline"));
+    await expect(updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_v2")).rejects.toThrow("D1 offline");
+    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc33334444`]);
+
+    // 5. Host config / archive / page-host error paths.
+    expect(await updatePageArchive(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", existingPage.id, "att_v2")).toMatchObject({ ok: false, status: 503 });
+    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValueOnce(null as never);
+    expect(await updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_missing")).toMatchObject({ ok: false, status: 400 });
+    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValueOnce({
+      id: "att_gone", r2Key: "att/gone.zip", filename: "gone.zip", contentType: "application/zip", size: 10,
+    } as never);
+    expect(await updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_gone")).toMatchObject({ ok: false, status: 400 });
+    const oversizedBucket = makeMemoryBucket({ "att/huge.zip": new Uint8Array(1) }).bucket;
+    const origGet = oversizedBucket.get.bind(oversizedBucket);
+    oversizedBucket.get = async (k) => {
+      const obj = await origGet(k);
+      return obj ? { ...obj, size: 17 * 1024 * 1024 } : null;
+    };
+    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValueOnce({
+      id: "att_huge", r2Key: "att/huge.zip", filename: "huge.zip", contentType: "application/zip", size: 10,
+    } as never);
+    expect(await updatePageArchive(db, { ...env, COMMUNITY_MEDIA: oversizedBucket }, "owner_1", "bot_1", existingPage.id, "att_huge")).toMatchObject({ ok: false, status: 400 });
+
+    const errorHosts = [
+      { fetch: vi.fn(async () => { throw new Error("network down"); }), expected: 503 },
+      { fetch: vi.fn(async () => Response.json({ error: "bad zip" }, { status: 400 })), expected: 400 },
+      { fetch: vi.fn(async () => new Response("not-json", { status: 200 })), expected: 503 },
+      { fetch: vi.fn(async () => Response.json({ artifactId: "art_wrong" })), expected: 503 },
+      { fetch: vi.fn(async () => Response.json({ artifactId: existingPage.artifactId, type: "docs", title: "Bad" })), expected: 503 },
+    ];
+    for (const h of errorHosts) {
+      expect(await updatePageArchive(db, { ...env, ALOOK_PAGE_HOST: { fetch: h.fetch } }, "owner_1", "bot_1", existingPage.id, "att_v2")).toMatchObject({ ok: false, status: h.expected });
+    }
+  });
+});
+
+describe("registerPageArchive", () => {
+  const db = {} as Parameters<typeof registerPageArchive>[0];
+  const serviceKey = "test-page-host-service-key-32bytes-minimum-ok";
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("registers static HTML Page, handles idempotency, capacity limit, and entitlement race cleanup", async () => {
+    const zipBytes = createPageZip([{ path: "index.html", data: new TextEncoder().encode("<h1>Hi</h1>") }], "hi");
+    const { bucket } = makeMemoryBucket({ "att/hi.zip": zipBytes });
+    const deleted: string[] = [];
+    const pageHost = {
+      fetch: vi.fn(async (req: Request) => {
+        const u = new URL(req.url);
+        if (req.method === "POST" && u.pathname.startsWith("/alook/import/")) {
+          const artifactId = u.pathname.split("/").pop()!;
+          return Response.json({ artifactId, type: "page", title: "Hi", ver: "111122223333" });
+        }
+        if (req.method === "DELETE") {
+          deleted.push(u.pathname);
+          return Response.json({ deleted: true });
+        }
+        return Response.json({ error: "unexpected" }, { status: 500 });
+      }),
+    };
+    const env = {
+      COMMUNITY_MEDIA: bucket,
+      ALOOK_PAGE_ORIGIN: "https://page.alook.ai",
+      ALOOK_PAGE_HOST: pageHost,
+      ALOOK_PAGE_SERVICE_KEY: serviceKey,
+    };
+
+    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValue({
+      id: "att_hi", r2Key: "att/hi.zip", filename: "hi.zip", contentType: "application/zip", size: zipBytes.byteLength,
+    } as never);
+
+    // 1. Idempotent re-register returns existing page.
+    vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValueOnce({ id: "page_hi", type: "page", title: "Hi" } as never);
+    expect(await registerPageArchive(db, env, "owner_1", "bot_1", "att_hi")).toEqual({
+      ok: true,
+      page: { kind: "alook_page", id: "page_hi", type: "page", title: "Hi" },
+    });
+
+    // 2. Capacity reached returns 409 before importing.
+    vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValue(null as never);
+    vi.spyOn(queries.productPlan, "getPageCapacitySummary").mockResolvedValueOnce({ ownedCount: 8, limit: 8 } as never);
+    expect(await registerPageArchive(db, env, "owner_1", "bot_1", "att_hi")).toMatchObject({ ok: false, status: 409, code: "PAGE_LIMIT_REACHED" });
+
+    // 3. Happy path creates page.
+    vi.spyOn(queries.productPlan, "getPageCapacitySummary").mockResolvedValue({ ownedCount: 0, limit: 8 } as never);
+    vi.spyOn(queries.communityPage, "createPage").mockResolvedValueOnce({ id: "page_created" } as never);
+    expect(await registerPageArchive(db, env, "owner_1", "bot_1", "att_hi", "Hi")).toMatchObject({
+      ok: true,
+      page: { kind: "alook_page", type: "page", title: "Hi" },
+    });
+
+    // 4. Entitlement limit race cleans up imported artifact on page-host.
+    vi.spyOn(queries.communityPage, "createPage").mockRejectedValueOnce(new Error("PAGE_LIMIT_REACHED"));
+    vi.spyOn(queries.productPlan, "isPageEntitlementLimitError").mockReturnValueOnce(true);
+    expect(await registerPageArchive(db, env, "owner_1", "bot_1", "att_hi")).toMatchObject({ ok: false, status: 409, code: "PAGE_LIMIT_REACHED" });
+    expect(deleted.length).toBe(1);
   });
 });

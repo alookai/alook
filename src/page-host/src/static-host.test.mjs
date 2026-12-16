@@ -531,6 +531,33 @@ describe("static HTML page host", () => {
       expect(failRes.status).toBe(500);
       expect(bucket.store.has(`pages/${artifactId}/${failVer}/index.html`)).toBe(false);
       expect(bucket.store.has(`pages/${artifactId}/${staged.ver}/index.html`)).toBe(true);
+
+      // Auth & validation guards on manifest commit and version delete endpoints + private page commit.
+      bucket.put = origPut;
+      expect((await handleStaticPageHostRequest(new Request(`https://page.alook.ai/alook/resources/${artifactId}/manifest`, { method: "PUT", body: "{}" }), env)).status).toBe(401);
+      expect((await handleStaticPageHostRequest(new Request(`https://page.alook.ai/alook/resources/${artifactId}/versions/${staged.ver}`, { method: "DELETE" }), env)).status).toBe(401);
+      expect((await handleStaticPageHostRequest(new Request(`https://page.alook.ai/alook/resources/${artifactId}/manifest`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({ ver: "bad", title: "", fileCount: 0 }),
+      }), env)).status).toBe(400);
+      expect((await handleStaticPageHostRequest(new Request(`https://page.alook.ai/alook/resources/${artifactId}/manifest`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({ ver: "deadbeef1234", title: "Missing", fileCount: 1 }),
+      }), env)).status).toBe(404);
+
+      const privId = "art_priv123456789";
+      const privStage = await (await handleStaticPageHostRequest(new Request(`https://page.alook.ai/alook/import/${privId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip", "x-alook-stage": "1" },
+        body: makeZip([{ name: "index.html", data: "<h1>Private</h1>" }]),
+      }), env)).json();
+      expect((await handleStaticPageHostRequest(new Request(`https://page.alook.ai/alook/resources/${privId}/manifest`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({ ver: privStage.ver, title: "Private Page", fileCount: 1 }),
+      }), env)).status).toBe(200);
     } finally {
       globalThis.caches = prevCaches;
     }
