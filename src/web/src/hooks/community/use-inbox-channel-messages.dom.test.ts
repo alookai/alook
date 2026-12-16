@@ -2,7 +2,7 @@ import "fake-indexeddb/auto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { createElement, type PropsWithChildren } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, renderHook, waitFor } from "@/test/react-dom-harness"
+import { act, render, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { channelResourceFixture, fullResourceBundleFixture, messageReadPageFixture, messageResourceFixture, resourceBundleFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
@@ -740,163 +740,165 @@ describe("exact Inbox channel check", () => {
     expect(view.queryByText("Unread 70")).toBeNull()
   })
 
-  it("shows a compact loading indicator while hydrating unread context alongside a hydrated mention", async () => {
+  it("renders only @mention messages in seq order on mentionsOnly cards without calling useInboxChannelMessages or showing earlier-unread banner/skeleton", async () => {
     const owner = await setup()
-    let release!: (value: unknown) => void
-    const held = new Promise((resolve) => { release = resolve })
-    mocks.api.mockReturnValueOnce(held)
-    const mentionMsg = row(4)
+    const m120 = {
+      id: "m120",
+      seq: 120,
+      authorId: "u_alice",
+      authorName: "Alice",
+      content: "Second ping @viewer",
+      createdAt: "2026-10-01T00:02:00.000Z",
+      replyTo: { id: "m119", authorName: "Bob", text: "Original context" },
+      reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u_alice"] }],
+    }
+    const m80 = {
+      id: "m80",
+      seq: 80,
+      authorId: "u_bob",
+      authorName: "Bob",
+      content: "First ping @viewer",
+      createdAt: "2026-10-01T00:01:20.000Z",
+    }
+    mocks.api.mockImplementation(() => {
+      throw new Error("mentionsOnly card must never fetch channel history")
+    })
+
     const view = render(
       createElement(InboxUnreadMessages, {
         channelId: "parent",
-        throughSeq: 5,
-        mentions: [{ id: "att-4", channelId: "parent", channelName: "general", serverId: "s1", serverName: "S1", m: mentionMsg }],
+        throughSeq: 150,
+        mentionsOnly: true,
+        mentions: [
+          { id: "men-120", kind: "mention", server: "Workspace", serverId: "s1", channel: "alerts", channelId: "parent", m: m120 },
+          { id: "men-80", kind: "mention", server: "Workspace", serverId: "s1", channel: "alerts", channelId: "parent", m: m80 },
+        ],
       }),
       { wrapper: owner.wrapper },
     )
     try {
-      expect(view.getByText("Body 4")).toBeVisible()
-      expect(view.container.querySelector('[data-slot="inbox-context-loading"]')).not.toBeNull()
-      await act(async () => {
-        release(messageReadPageFixture({ messages: [row(3), row(4), row(5)], hasMore: false }))
-        await held
-      })
-      await waitFor(() => {
-        expect(view.container.querySelector('[data-slot="inbox-context-loading"]')).toBeNull()
-      })
-      expect(view.getByText("Body 3")).toBeVisible()
-      expect(view.getByText("Body 5")).toBeVisible()
+      expect(mocks.api).not.toHaveBeenCalled()
+      expect(view.queryByRole("status", { name: "Loading unread messages" })).toBeNull()
+      expect(view.container.querySelector('[data-slot="inbox-earlier-unread-banner"]')).toBeNull()
+      expect(view.queryByText("This conversation is unavailable")).toBeNull()
+      const renderedRows = [...view.container.querySelectorAll("[data-inbox-message-key]")]
+      expect(renderedRows.map((node) => node.textContent)).toEqual([
+        expect.stringContaining("First ping @viewer"),
+        expect.stringContaining("Second ping @viewer"),
+      ])
+      expect(view.getByText("Original context")).toBeVisible()
     } finally {
       view.unmount()
     }
   })
 
-  it("makes the earlier-unread and mention-gap banners jump to the channel when onOpenChannel is provided", async () => {
+  it("renders hydrated Decision Card todos and forum post openers on mentionsOnly cards without fetching channel history", async () => {
     const owner = await setup()
-    const makeRows = (start: number, end: number) => Array.from({ length: end - start + 1 }, (_, index) => {
-      const seq = start + index
-      const minute = Math.floor(seq / 60)
-      const second = seq % 60
-      return messageResourceFixture({
-        id: `m${seq}`,
-        channelId: "parent",
-        seq,
-        authorId: "peer",
-        createdAt: `2026-10-01T00:${String(minute).padStart(2, "0")}:${String(second).padStart(2, "0")}.000Z`,
-        content: `Unread ${seq}`,
-      })
+    await writeCommunityCollectionRows(owner.registry, "channels", [
+      canonicalChannelRow(channelResourceFixture({ id: "ch_forum", type: "forum", name: "ideas", creatorId: owner.account })),
+      canonicalChannelRow(channelResourceFixture({ id: "post_1", type: "thread", name: "Launch plan", parentChannelId: "ch_forum", parentMessageId: "m_opener", creatorId: owner.account })),
+    ], (c) => c.id)
+    mocks.api.mockImplementation(() => {
+      throw new Error("mentionsOnly forum/todo card must never fetch channel history")
     })
-    mocks.api.mockResolvedValueOnce(messageReadPageFixture({
-      messages: makeRows(61, 100),
-      hasMore: true,
-      cursor: "cursor-61",
-    }))
-    const onOpenChannel = vi.fn()
-    const olderMention = {
-      id: "att-5",
-      channelId: "parent",
-      channelName: "general",
-      serverId: "s1",
-      serverName: "S1",
-      m: messageResourceFixture({
-        id: "m5",
-        channelId: "parent",
-        seq: 5,
-        authorId: "peer",
-        createdAt: "2026-10-01T00:00:05.000Z",
-        content: "Older mention 5",
-      }),
+
+    const forumOpener = {
+      id: "m_opener",
+      seq: 12,
+      authorId: "u_alice",
+      authorName: "Alice",
+      content: "Launch plan @viewer",
+      createdAt: "2026-10-01T00:00:12.000Z",
+      thread: { id: "post_1", name: "Launch plan", messageCount: 2, participantCount: 1 },
     }
-    const view = render(
+    const todoMsg = {
+      id: "m_todo",
+      seq: 20,
+      authorId: "u_alice",
+      authorName: "Alice",
+      content: "Pick option @viewer",
+      createdAt: "2026-10-01T00:00:20.000Z",
+      decisionCard: {
+        summary: "Approve release?",
+        questions: [{ id: "q1", question: "Ship?", options: [{ id: "yes", label: "Yes" }] }],
+        respondedUserIds: [],
+      },
+    }
+    const openPost = vi.fn()
+    const selectTodo = vi.fn()
+    const forumView = render(
       createElement(InboxUnreadMessages, {
-        channelId: "parent",
-        throughSeq: 100,
-        mentions: [olderMention],
-        onOpenChannel,
+        channelId: "ch_forum",
+        channelType: "forum",
+        throughSeq: 12,
+        mentionsOnly: true,
+        mentions: [{ id: "men-forum", kind: "mention", server: "Workspace", serverId: "s1", channel: "ideas", channelId: "ch_forum", m: forumOpener }],
+        openForumPosts: new Map([["m_opener", openPost]]),
       }),
       { wrapper: owner.wrapper },
     )
     try {
-      await waitFor(() => {
-        expect(view.container.querySelector('[data-slot="inbox-earlier-unread-banner"]')).not.toBeNull()
-        expect(view.container.querySelector('[data-slot="inbox-mention-gap-banner"]')).not.toBeNull()
-      })
-      const topBanner = view.container.querySelector('button[data-slot="inbox-earlier-unread-banner"]')
-      const gapBanner = view.container.querySelector('button[data-slot="inbox-mention-gap-banner"]')
-      expect(topBanner).not.toBeNull()
-      expect(gapBanner).not.toBeNull()
-      fireEvent.click(topBanner!)
-      fireEvent.click(gapBanner!)
-      expect(onOpenChannel).toHaveBeenCalledTimes(2)
+      expect(mocks.api).not.toHaveBeenCalled()
+      expect(forumView.getByText(/Launch plan/)).toBeVisible()
+    } finally {
+      forumView.unmount()
+    }
 
-      // When the hydrated mention is immediately adjacent (seq 70 before window start seq 71),
-      // no omitted-messages gap separator should render between them.
-      view.rerender(createElement(InboxUnreadMessages, {
+    const todoView = render(
+      createElement(InboxUnreadMessages, {
         channelId: "parent",
-        throughSeq: 100,
-        mentions: [{
-          ...olderMention,
-          id: "att-70",
-          m: messageResourceFixture({
-            id: "m70",
-            channelId: "parent",
-            seq: 70,
-            authorId: "peer",
-            createdAt: "2026-10-01T00:01:10.000Z",
-            content: "Adjacent mention 70",
-          }),
-        }],
-        onOpenChannel,
-      }))
-      await waitFor(() => expect(view.getByText("Adjacent mention 70")).toBeVisible())
-      expect(view.container.querySelector('[data-slot="inbox-mention-gap-banner"]')).toBeNull()
-
-      // Active Decision Card todo mentions and multiple non-adjacent pre-window mentions
-      // both preserve their omitted-messages gap separators.
-      const todoMention = {
-        ...olderMention,
-        id: "att-20",
-        m: {
-          ...messageResourceFixture({
-            id: "m20",
-            channelId: "parent",
-            seq: 20,
-            authorId: "bot",
-            createdAt: "2026-10-01T00:00:20.000Z",
-            content: "Pick deployment window",
-          }),
-          decisionCard: {
-            kind: "question" as const,
-            summary: "Pick deployment window",
-            questions: [{
-              id: "q1",
-              question: "Pick deployment window",
-              options: [{ label: "Now" }],
-            }],
-          },
-        },
-      }
-      view.rerender(createElement(InboxUnreadMessages, {
-        channelId: "parent",
-        throughSeq: 100,
-        mentions: [olderMention, todoMention],
-        activeTodosByMessageId: new Map([["m20", {
+        throughSeq: 20,
+        mentionsOnly: true,
+        mentions: [{ id: "men-todo", kind: "mention", server: "Workspace", serverId: "s1", channel: "parent", channelId: "parent", m: todoMsg }],
+        activeTodosByMessageId: new Map([["m_todo", {
           id: "todo-20",
-          messageId: "m20",
+          messageId: "m_todo",
           channelId: "parent",
           serverId: "s1",
-          server: "S1",
-          channel: "general",
-          createdAt: "2026-10-01T00:00:20.000Z",
-          m: todoMention.m,
+          server: "Workspace",
+          channel: "parent",
+          createdAt: todoMsg.createdAt,
+          m: todoMsg,
         }]]),
-        onOpenChannel,
-      }))
-      await waitFor(() => {
-        expect(view.container.querySelectorAll('[data-slot="inbox-mention-gap-banner"]')).toHaveLength(2)
-      })
+        onSelectTodo: selectTodo,
+      }),
+      { wrapper: owner.wrapper },
+    )
+    try {
+      expect(mocks.api).not.toHaveBeenCalled()
+      expect(todoView.getByText("Approve release?")).toBeVisible()
     } finally {
-      view.unmount()
+      todoView.unmount()
     }
+  })
+
+  it("advances read cursor cleanly when marking a mentions-only card read through latest unread seq", async () => {
+    const owner = await setup()
+    await writeCommunityCollectionRows(owner.registry, "attentionScopes", [{
+      scopeId: "parent",
+      channelId: "parent",
+      serverId: "server-1",
+      parentChannelId: null,
+      ordinaryUnread: false,
+      passiveUnread: true,
+      lastUnreadSeq: 52,
+      lastAttentionSeq: 40,
+      attentionCount: 2,
+    }], (s) => s.scopeId)
+    mocks.api.mockImplementation((path: string, init?: { method?: string; body?: string }) => {
+      if (path === "/api/community/channels/parent/messages/seq/52") return Promise.resolve({ id: "m52" })
+      if (path === "/api/community/channels/parent/read" && init?.method === "PUT") {
+        expect(JSON.parse(init.body ?? "{}")).toEqual({ lastReadMessageId: "m52" })
+        return Promise.resolve({ changed: true, targetSeq: 52, revision: 2 })
+      }
+      throw new Error(`unexpected apiFetch: ${path}`)
+    })
+
+    const hook = renderHook(() => useMarkInboxChannelRead(), { wrapper: owner.wrapper })
+    await act(async () => {
+      await hook.result.current.mutateAsync({ channelId: "parent", throughSeq: 52 })
+    })
+    expect(mocks.reconcile).toHaveBeenCalledWith(owner.client, { targetRevision: 2 })
+    expect(owner.registry.collections.attentionScopes.get("parent")).toBeUndefined()
   })
 })

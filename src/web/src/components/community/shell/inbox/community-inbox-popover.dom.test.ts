@@ -2731,4 +2731,48 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(pinnedTab.querySelector("tabs-count")).toBeNull()
     view.unmount()
   })
+
+  it("forwards mentionsOnly=true and mention-only unreadCount to InboxUnreadMessages while keeping ✓ mark-read throughSeq", () => {
+    const renderUnreadMessages = vi.fn(() => React.createElement("div", { "data-testid": "mentions-only-preview" }, "Only mentions"))
+    const onMarkChannelRead = vi.fn().mockResolvedValue(undefined)
+    const unreads: UnreadServer[] = [{
+      serverId: "s1",
+      serverName: "Workspace",
+      channels: [{
+        channelId: "ch-mentions",
+        channelName: "alerts",
+        type: "text",
+        lastMessageAt: "2026-12-16T05:00:00.000Z",
+        lastUnreadSeq: 120,
+        unreadCount: 2,
+        mentionCount: 2,
+        mentionsOnly: true,
+        hasDirectUnread: true,
+        children: [],
+      }],
+    }]
+    const view = renderInboxMessages(React.createElement(InboxPopover, {
+      unreads,
+      unreadDms: [],
+      mentions: [],
+      marked: [],
+      hasProjectedUnreads: true,
+      hasProjectedMentions: true,
+      renderUnreadMessages,
+      onMarkChannelRead,
+    }))
+    try {
+      expect(renderUnreadMessages).toHaveBeenCalledWith(expect.objectContaining({
+        channelId: "ch-mentions",
+        throughSeq: 120,
+        mentionsOnly: true,
+      }))
+      const card = view.getByTestId(tid.inboxUnreadCard("ch-mentions"))
+      expect(card.querySelector('[data-slot="inbox-card-unread-count"]')?.textContent).toBe("2")
+      fireEvent.click(view.getByTestId(tid.inboxMarkChannelRead("ch-mentions")))
+      expect(onMarkChannelRead).toHaveBeenCalledExactlyOnceWith("ch-mentions", 120)
+    } finally {
+      view.unmount()
+    }
+  })
 })

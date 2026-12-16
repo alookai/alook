@@ -1,5 +1,5 @@
-import { eq, and, inArray, desc, exists, lte, sql, type SQL } from "drizzle-orm";
-import { communityChannel, communityMention, communityMessage } from "../../community-schema";
+import { eq, and, gt, inArray, desc, exists, lte, sql, type SQL } from "drizzle-orm";
+import { communityChannel, communityMention, communityMessage, communityReadState } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
@@ -50,11 +50,19 @@ export function buildUnreadMentionScopesAnchorScopedQuery(
     .from(communityMention)
     .crossJoin(communityMessage)
     .crossJoin(communityChannel)
+    .leftJoin(
+      communityReadState,
+      and(
+        eq(communityReadState.userId, userId),
+        eq(communityReadState.channelId, communityMessage.channelId),
+      ),
+    )
     .where(and(
       eq(communityMention.userId, userId),
       eq(communityMention.read, 0),
       eq(communityMessage.id, communityMention.messageId),
       eq(communityChannel.id, communityMessage.channelId),
+      gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
       inArray(
         sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
         jsonTextSet(db, uniqueIds),
@@ -123,9 +131,17 @@ export async function listUnreadMentions(
         eq(communityChannel.id, communityMessage.channelId)
       )
       .innerJoin(user, eq(communityMessage.authorId, user.id))
+      .leftJoin(
+        communityReadState,
+        and(
+          eq(communityReadState.userId, userId),
+          eq(communityReadState.channelId, communityMessage.channelId),
+        ),
+      )
       .where(
         and(
           ...baseConditions,
+          gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
           ...extra,
           ...(suppressMuted ? [mentionNotificationEligibleSql(userId, channelSql)] : []),
         ),
@@ -171,7 +187,18 @@ export async function listUnreadMentions(
         eq(communityMention.messageId, communityMessage.id)
       )
       .innerJoin(user, eq(communityMessage.authorId, user.id))
-      .where(and(...baseConditions, ...extra))
+      .leftJoin(
+        communityReadState,
+        and(
+          eq(communityReadState.userId, userId),
+          eq(communityReadState.channelId, communityMessage.channelId),
+        ),
+      )
+      .where(and(
+        ...baseConditions,
+        gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
+        ...extra,
+      ))
       // Deterministic truncation: stream in `idx_mention_user_read_created` order
       // without materializing all unread mentions into a TEMP B-TREE.
       .orderBy(desc(communityMention.createdAt));
@@ -233,11 +260,19 @@ export async function listUnreadMentionScopes(
       .from(communityMention)
       .crossJoin(communityMessage)
       .crossJoin(communityChannel)
+      .leftJoin(
+        communityReadState,
+        and(
+          eq(communityReadState.userId, userId),
+          eq(communityReadState.channelId, communityMessage.channelId),
+        ),
+      )
       .where(and(
         eq(communityMention.userId, userId),
         eq(communityMention.read, 0),
         eq(communityMessage.id, communityMention.messageId),
         eq(communityChannel.id, communityMessage.channelId),
+        gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
         inArray(
           sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
           jsonTextSet(db, uniqueIds),
@@ -260,11 +295,19 @@ export async function listUnreadMentionScopes(
           .from(communityMention)
           .crossJoin(communityMessage)
           .crossJoin(communityChannel)
+          .leftJoin(
+            communityReadState,
+            and(
+              eq(communityReadState.userId, userId),
+              eq(communityReadState.channelId, communityMessage.channelId),
+            ),
+          )
           .where(and(
             eq(communityMention.userId, userId),
             eq(communityMention.read, 0),
             eq(communityMessage.id, communityMention.messageId),
             eq(communityChannel.id, communityMessage.channelId),
+            gt(communityMessage.seq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
             inArray(communityChannel.id, ids),
           ))
           .groupBy(communityChannel.id)

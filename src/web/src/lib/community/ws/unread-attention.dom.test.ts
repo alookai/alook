@@ -239,50 +239,67 @@ it("reconciles passive unread.bump on read->unread transition, absorbs subsequen
   await waitFor(() => expect(attentionCalls()).toBe(4))
 })
 
-it("reconciles passive unread.bump on an active mentions-only Inbox scope even without paired message evidence", async () => {
+it("absorbs subsequent non-mention passive bumps on a mentions-only Inbox scope without bumping count, while reconciling new @mentions", async () => {
   await mountHook({ viewerUserId: "u_me" })
-  let nextSeq = 10
-  let nextUnread = 2
+  let nextAttentionCount = 1
+  let nextAttentionSeq = 10
+  let nextUnreadSeq = 10
   transport(() => {
-    const activeMentionSnapshot = attention(nextSeq, "text")
-    activeMentionSnapshot.scopes = [{
-      ...activeMentionSnapshot.scopes[0]!,
-      ordinaryUnread: true,
+    const mentionSnapshot = attention(nextUnreadSeq, "text")
+    mentionSnapshot.scopes = [{
+      ...mentionSnapshot.scopes[0]!,
+      ordinaryUnread: false,
       passiveUnread: true,
-      unreadCount: nextUnread,
-      lastAttentionSeq: 10,
-      attentionCount: 1,
+      unreadCount: undefined,
+      lastUnreadSeq: nextUnreadSeq,
+      lastAttentionSeq: nextAttentionSeq,
+      attentionCount: nextAttentionCount,
     }]
-    return Promise.resolve(activeMentionSnapshot)
+    return Promise.resolve(mentionSnapshot)
   })
   const attentionCalls = () => getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/attention").length
 
-  // Initial mention activates the mentions-only scope in Inbox.
+  // Initial @mention surfaces the mentions-only scope in Inbox with attentionCount=1.
   await act(async () => {
     await capturedOnMessage!(currentCommunityEventFixture(unreadBump("c1", "u_me", { serverId: "s1", isMention: true })))
   })
   await waitFor(() => expect(canonicalRegistry!.collections.attentionScopes.get("c1")).toMatchObject({
-    ordinaryUnread: true,
+    ordinaryUnread: false,
+    passiveUnread: true,
     lastUnreadSeq: 10,
-    unreadCount: 2,
+    lastAttentionSeq: 10,
     attentionCount: 1,
   }))
   expect(attentionCalls()).toBe(1)
 
-  // Follow-up non-mention passive bump WITHOUT paired message.create (e.g. multi-message WS batch) must NOT be swallowed.
-  nextSeq = 12
-  nextUnread = 4
+  // Follow-up non-mention passive bump does NOT bump attentionCount or trigger /attention reconcile,
+  // while advancing lastUnreadSeq in-memory when paired message evidence is present.
   await act(async () => {
-    await capturedOnMessage!(currentCommunityEventFixture({
-      ...unreadBump("c1", "u_me", { serverId: "s1", railChannelId: "c1" }),
-      passive: true,
-    }))
+    await capturedOnMessage!(await passiveBatch("c1", "m_11", 11))
+  })
+  await Promise.resolve()
+  expect(canonicalRegistry!.collections.attentionScopes.get("c1")).toMatchObject({
+    ordinaryUnread: false,
+    passiveUnread: true,
+    lastUnreadSeq: 11,
+    lastAttentionSeq: 10,
+    attentionCount: 1,
+  })
+  expect(attentionCalls()).toBe(1)
+
+  // A new @mention reconciles and increments attentionCount to 2.
+  nextAttentionCount = 2
+  nextAttentionSeq = 12
+  nextUnreadSeq = 12
+  await act(async () => {
+    await capturedOnMessage!(currentCommunityEventFixture(unreadBump("c1", "u_me", { serverId: "s1", isMention: true })))
   })
   await waitFor(() => expect(canonicalRegistry!.collections.attentionScopes.get("c1")).toMatchObject({
-    ordinaryUnread: true,
+    ordinaryUnread: false,
+    passiveUnread: true,
     lastUnreadSeq: 12,
-    unreadCount: 4,
-    attentionCount: 1,
+    lastAttentionSeq: 12,
+    attentionCount: 2,
   }))
   expect(attentionCalls()).toBe(2)
 })

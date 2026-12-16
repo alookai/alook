@@ -154,7 +154,7 @@ describe("per-channel default_notification_level (SQL + JS parity on migrated SQ
       expect(resolveEffectiveNotificationLevel(plainLookup, chNothing)).toBe("nothing");
       expect(resolveEffectiveNotificationLevel(plainLookup, thNothing)).toBe("nothing");
 
-      // 2. Human inbox: ch_mentions triggers on mention and reports full unread backlog (2) while mentionCount stays 1; ch_nothing & th_under_nothing are suppressed
+      // 2. Human inbox: ch_mentions only counts the mention (1), ch_nothing & th_under_nothing are suppressed
       const humanUnread = await inboxQueries.listEligibleUnreadChannels(
         db,
         "u_default",
@@ -163,11 +163,11 @@ describe("per-channel default_notification_level (SQL + JS parity on migrated SQ
       );
       expect(
         humanUnread
-          .map((r) => ({ id: r.channelId, unread: r.unreadCount, mentions: r.mentionCount }))
+          .map((r) => ({ id: r.channelId, unread: r.unreadCount }))
           .sort((a, b) => a.id.localeCompare(b.id)),
       ).toEqual([
-        { id: "ch_inherit", unread: 1, mentions: 0 },
-        { id: "ch_mentions", unread: 2, mentions: 1 },
+        { id: "ch_inherit", unread: 1 },
+        { id: "ch_mentions", unread: 1 },
       ]);
 
       // 3. Mention suppression & ServerRail mention badge: ch_nothing and th_under_nothing mentions are hidden for u_default, visible for u_srv_all

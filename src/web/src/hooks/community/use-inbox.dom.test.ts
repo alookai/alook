@@ -1202,6 +1202,78 @@ describe("useInboxAttention", () => {
     }
   })
 
+  it("marks ordinaryUnread: false attention scopes as mentionsOnly with exact attentionCount while keeping ordinaryUnread: true scopes unfiltered", async () => {
+    const at = "2026-10-08T00:00:00.000Z"
+    const mMention1 = { id: "m-10", channelId: "ch-mentions", type: "chat" as const, authorId: "peer", authorName: "Peer", seq: 10, createdAt: at, content: "ping 1" }
+    const mMention2 = { id: "m-12", channelId: "ch-mentions", type: "chat" as const, authorId: "peer", authorName: "Peer", seq: 12, createdAt: "2026-10-08T00:01:00.000Z", content: "ping 2" }
+    const snapshot = attentionSnapshotScenarioFixture({
+      scopes: [
+        {
+          scopeId: "ch-mentions",
+          channelId: "ch-mentions",
+          serverId: "srv-1",
+          parentChannelId: null,
+          ordinaryUnread: false,
+          passiveUnread: true,
+          lastUnreadSeq: 25,
+          lastAttentionSeq: 12,
+          attentionCount: 2,
+        },
+        {
+          scopeId: "ch-all",
+          channelId: "ch-all",
+          serverId: "srv-1",
+          parentChannelId: null,
+          ordinaryUnread: true,
+          passiveUnread: true,
+          lastUnreadSeq: 8,
+          unreadCount: 5,
+          lastAttentionSeq: null,
+          attentionCount: 0,
+        },
+      ],
+      items: [
+        { id: "mention:men-12", kind: "mention" as const, sourceId: "men-12", scopeId: "ch-mentions", messageId: "m-12", actorUserId: "peer", createdAt: mMention2.createdAt },
+        { id: "mention:men-10", kind: "mention" as const, sourceId: "men-10", scopeId: "ch-mentions", messageId: "m-10", actorUserId: "peer", createdAt: mMention1.createdAt },
+      ],
+      limit: 100,
+      truncated: false,
+      included: {
+        servers: [{ id: "srv-1", name: "Workspace", discriminator: "0001" }],
+        channels: [
+          { id: "ch-mentions", serverId: "srv-1", name: "alerts", type: "text" as const, parentChannelId: null, parentMessageId: null, creatorId: "peer", archived: false, lastMessageAt: mMention2.createdAt },
+          { id: "ch-all", serverId: "srv-1", name: "general", type: "text" as const, parentChannelId: null, parentMessageId: null, creatorId: "peer", archived: false, lastMessageAt: at },
+        ],
+        dms: [],
+        profiles: [{ userId: "peer", name: "Peer", discriminator: "0002", avatar: "", avatarVersion: 0 }],
+        messages: [mMention1, mMention2],
+      },
+    })
+    const harness = await createHarness()
+    try {
+      act(() => ingestAttentionSnapshot(harness.registry, snapshot))
+      await waitFor(() => expect(harness.latest.servers[0]?.channels).toHaveLength(2))
+      const mentionsChannel = harness.latest.servers[0]!.channels.find((ch) => ch.channelId === "ch-mentions")
+      const allChannel = harness.latest.servers[0]!.channels.find((ch) => ch.channelId === "ch-all")
+      expect(mentionsChannel).toMatchObject({
+        channelId: "ch-mentions",
+        mentionsOnly: true,
+        unreadCount: 2,
+        mentionCount: 2,
+        lastUnreadSeq: 25,
+      })
+      expect(allChannel).toMatchObject({
+        channelId: "ch-all",
+        unreadCount: 5,
+        mentionCount: 0,
+        lastUnreadSeq: 8,
+      })
+      expect(allChannel?.mentionsOnly).toBeUndefined()
+    } finally {
+      harness.dispose()
+    }
+  })
+
   it("skips marked list recomputation on unrelated websocket seen-message events when disabled", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },

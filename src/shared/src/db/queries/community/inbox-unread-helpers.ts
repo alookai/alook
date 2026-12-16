@@ -417,7 +417,7 @@ export function mergeActiveAndPassiveUnreadRows<
 ): Array<T & { ordinaryUnread: boolean }> {
   const byChannelId = new Map<string, T & { ordinaryUnread: boolean }>();
   for (const row of activeRows) {
-    byChannelId.set(row.channelId, { ...row, ordinaryUnread: true });
+    byChannelId.set(row.channelId, { ...row, ordinaryUnread: row.ordinaryUnread !== false });
   }
   for (const row of passiveRows) {
     const existing = byChannelId.get(row.channelId);
@@ -461,82 +461,10 @@ export async function runBatchedActiveAndPassiveQueries<
     statements.push(buildPassive(passiveIds));
   }
   const results = await runBatchDynamic(db, statements);
-  const allRows = allIdx >= 0 ? (results[allIdx] as T[]) : [];
-  const rawMentionRows = mentionsIdx >= 0 ? (results[mentionsIdx] as T[]) : [];
+  const allRows = allIdx >= 0 ? (results[allIdx] as T[]).map((row) => ({ ...row, ordinaryUnread: true })) : [];
+  const mentionRows = mentionsIdx >= 0 ? (results[mentionsIdx] as T[]).map((row) => ({ ...row, ordinaryUnread: false })) : [];
   const passiveRows = passiveIdx >= 0 ? mapPassive(results[passiveIdx] as TRawPassive[]) : [];
-  const mentionRows = rawMentionRows.length > 0
-    ? ((await runBatchDynamic(db, [buildActive(rawMentionRows.map((row) => row.channelId), false)]))[0] as T[])
-    : [];
   return mergeActiveAndPassiveUnreadRows([...allRows, ...mentionRows], passiveRows);
-}
-
-export type UnreadChannelTailRow = {
-  channelId: string;
-  lastUnreadSeq: number;
-  unreadCount: number;
-};
-
-/**
- * Fetches actual unread tail (`lastUnreadSeq`, `unreadCount`) for a small set
- * of non-participating thread scopes surfaced solely via `mentionScopeRows`,
- * so follow-up messages after the `@mention` are not clipped at `lastAttentionSeq`.
- */
-export async function listUnreadChannelTailsByIds(
-  db: Database,
-  userId: string,
-  channelIds: readonly string[],
-): Promise<UnreadChannelTailRow[]> {
-  const uniqueIds = [...new Set(channelIds)];
-  if (uniqueIds.length === 0) return [];
-  const fromQuery = db
-    .select({
-      channelId: sql<string>`${communityChannel.id}`.as("channel_id"),
-      lastUnreadSeq: sql<number>`MAX(${communityMessage.seq})`.mapWith(Number).as("last_unread_seq"),
-      unreadCount: sql<number>`COUNT(*)`.mapWith(Number).as("unread_count"),
-    })
-    .from(communityChannel);
-  if (typeof (fromQuery as { leftJoin?: unknown }).leftJoin !== "function") return [];
-  return fromQuery
-    .leftJoin(
-      communityServerMember,
-      and(
-        eq(communityServerMember.serverId, communityChannel.serverId),
-        eq(communityServerMember.userId, userId),
-      ),
-    )
-    .leftJoin(
-      communityReadState,
-      and(
-        eq(communityReadState.channelId, communityChannel.id),
-        eq(communityReadState.userId, userId),
-      ),
-    )
-    .crossJoin(communityMessage)
-    .where(
-      and(
-        inArray(communityChannel.id, jsonTextSet(db, uniqueIds)),
-        isNull(communityMessage.deletedAt),
-        sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
-        ne(communityMessage.authorId, userId),
-        or(
-          and(
-            or(isNotNull(communityReadState.id), isNull(communityChannel.serverId)),
-            eq(communityMessage.channelId, communityChannel.id),
-            gt(
-              communityMessage.seq,
-              sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`,
-            ),
-          ),
-          and(
-            isNull(communityReadState.id),
-            isNotNull(communityServerMember.id),
-            eq(communityMessage.channelId, communityChannel.id),
-            gt(communityMessage.createdAt, communityServerMember.joinedAt),
-          ),
-        ),
-      ),
-    )
-    .groupBy(communityChannel.id);
 }
 
 export async function runPartitionedUnreadQuery<

@@ -233,6 +233,7 @@ function UnreadDeckCard({
   throughSeq = 0,
   unreadCount = 0,
   mentions,
+  mentionsOnly,
   isActive,
   isPreviewOnly,
   renderUnreadMessages,
@@ -262,6 +263,7 @@ function UnreadDeckCard({
   throughSeq?: number
   unreadCount?: number
   mentions: Mention[]
+  mentionsOnly?: boolean
   isActive: boolean
   isPreviewOnly: boolean
   renderUnreadMessages: (input: InboxUnreadMessagesInput) => ReactNode
@@ -381,7 +383,8 @@ function UnreadDeckCard({
                   channelId={channelId}
                   channelType={channelType}
                   throughSeq={throughSeq}
-                  mentions={mentions} onOpenChannel={onOpen}
+                  mentions={mentions}
+                  mentionsOnly={mentionsOnly}
                   onToggleReaction={onToggleReaction}
                   onReact={onReact}
                   onCopyMessage={onCopyMessage}
@@ -986,6 +989,7 @@ function UnreadsTab({
           identityHref={`/c/me/${encodeURIComponent(dm.channelId)}`}
           onOpen={() => onOpenDm?.(dm)}
           mentions={mentionsByChannel.get(dm.channelId) ?? EMPTY_MENTIONS}
+          mentionsOnly={dm.mentionsOnly}
           isActive={meta.isActive}
           isPreviewOnly={meta.isPreviewOnly}
           renderUnreadMessages={input => renderMessages({
@@ -1040,6 +1044,7 @@ function UnreadsTab({
           identityTestId={tid.inboxUnreadChannel(channel.channelId)}
           onOpen={() => onOpenChannel?.(server, channel, true)}
           mentions={mentionsByChannel.get(channel.channelId) ?? EMPTY_MENTIONS}
+          mentionsOnly={channel.mentionsOnly}
           isActive={meta.isActive}
           isPreviewOnly={meta.isPreviewOnly}
           renderUnreadMessages={input => renderMessages({
@@ -1090,6 +1095,7 @@ function UnreadsTab({
           identityTestId={tid.inboxUnreadChild(child.channelId)}
           onOpen={() => onOpenThread(server, channel, child)}
           mentions={mentionsByChannel.get(child.channelId) ?? EMPTY_MENTIONS}
+          mentionsOnly={child.mentionsOnly}
           isActive={meta.isActive}
           isPreviewOnly={meta.isPreviewOnly}
           renderUnreadMessages={input => renderMessages({
