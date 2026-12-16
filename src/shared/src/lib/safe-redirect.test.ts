@@ -1,5 +1,33 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { isSafeRedirectPath, safeRedirectPath } from "./safe-redirect";
+import {
+  isPreviewRoutePath,
+  isSafeRedirectPath,
+  normalizeRedirectPathname,
+  safeRedirectPath,
+} from "./safe-redirect";
+
+interface AdversarialUrlFixture {
+  maxDecodePasses: number;
+  previewBypassPaths: string[];
+  malformedPercentPaths: string[];
+  encodedBackslashPaths: string[];
+  encodedSlashOpenRedirectPaths: string[];
+  rawOpenRedirectPaths: string[];
+  decodeLimitBoundary: {
+    acceptedAtCap: Array<{ path: string; expectedNormalizedPathname: string; layers: number }>;
+    rejectedAboveCap: Array<{ path: string; layers: number }>;
+  };
+  validControlPaths: Array<{ path: string; expectedNormalizedPathname: string }>;
+}
+
+const adversarialFixture: AdversarialUrlFixture = JSON.parse(
+  readFileSync(
+    resolve(import.meta.dirname, "../../../../scripts/ci/fixtures/adversarial-url-paths.json"),
+    "utf8",
+  ),
+);
 
 describe("safe redirect paths", () => {
   it.each([
@@ -14,12 +42,10 @@ describe("safe redirect paths", () => {
 
   it.each([
     "https://evil.example/c",
-    "//evil.example/c",
-    "/\\evil.example/c",
-    "/%5Cevil.example/c",
-    "/%2Fevil.example/c",
-    "/%252Fevil.example/c",
-    "/%255Cevil.example/c",
+    ...adversarialFixture.rawOpenRedirectPaths,
+    ...adversarialFixture.encodedBackslashPaths,
+    ...adversarialFixture.encodedSlashOpenRedirectPaths,
+    ...adversarialFixture.malformedPercentPaths,
     "/c/me#secret",
     "/c/\nme",
     "/c/%0ame",
@@ -31,6 +57,26 @@ describe("safe redirect paths", () => {
   ])("rejects an unsafe path: %s", (path) => {
     expect(isSafeRedirectPath(path)).toBe(false);
     expect(safeRedirectPath(path)).toBe("/c/me");
+  });
+
+  it("enforces the shared adversarial URL fixture and decode-pass cap boundary", () => {
+    for (const path of adversarialFixture.previewBypassPaths) {
+      const normalized = normalizeRedirectPathname(path);
+      expect(normalized === null || isPreviewRoutePath(normalized), path).toBe(true);
+    }
+    for (const entry of adversarialFixture.decodeLimitBoundary.acceptedAtCap) {
+      expect(isSafeRedirectPath(entry.path), entry.path).toBe(true);
+      expect(normalizeRedirectPathname(entry.path), entry.path).toBe(entry.expectedNormalizedPathname);
+    }
+    for (const entry of adversarialFixture.decodeLimitBoundary.rejectedAboveCap) {
+      expect(isSafeRedirectPath(entry.path), entry.path).toBe(false);
+      expect(normalizeRedirectPathname(entry.path), entry.path).toBeNull();
+    }
+    for (const entry of adversarialFixture.validControlPaths) {
+      expect(isSafeRedirectPath(entry.path), entry.path).toBe(true);
+      expect(normalizeRedirectPathname(entry.path), entry.path).toBe(entry.expectedNormalizedPathname);
+      expect(isPreviewRoutePath(entry.expectedNormalizedPathname), entry.path).toBe(false);
+    }
   });
 
   it("uses a caller-provided fallback for a missing value", () => {

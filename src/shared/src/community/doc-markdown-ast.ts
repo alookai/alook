@@ -20,6 +20,7 @@ export interface DocHeading {
 }
 
 const DOC_HEADING_ID_PREFIX = "alook-doc-h-"
+const MAX_PERCENT_DECODE_PASSES = 4
 
 function normalizeDocPathname(pathWithQuery: string): string | null {
   try {
@@ -27,7 +28,7 @@ function normalizeDocPathname(pathWithQuery: string): string | null {
     const initial = new URL(pathWithQuery, base)
     if (initial.origin !== base.origin) return null
     let current = initial.pathname.replace(/\/{2,}/g, "/")
-    for (let depth = 0; depth < 8; depth += 1) {
+    for (let depth = 0; depth <= MAX_PERCENT_DECODE_PASSES; depth += 1) {
       let decoded: string
       try {
         decoded = decodeURIComponent(current)
