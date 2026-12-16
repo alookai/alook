@@ -544,7 +544,7 @@ export function BrandVisual() {
           </div>
           <div className={s.grid2}>
             <Panel label="Calendar">
-              <ScrollArea orientation="horizontal" className="max-w-full">
+              <ScrollArea orientation="horizontal" className="max-w-full rounded-none">
                 <Calendar
                   mode="single"
                   defaultMonth={SPECIMEN_CALENDAR_DATE}

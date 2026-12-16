@@ -1,9 +1,21 @@
 import {
   checkKeyboardFocusGeometry,
+  checkRoundedChildCornerClipping,
+  hasVisibleOpenPopupOverlay,
+  settleOpenPopupAnimations,
   type KeyboardFocusGeometryViolation,
   type KeyboardFocusGeometryViolationKind,
   type KeyboardFocusPrimer,
+  type RoundedChildCornerClippingViolation,
 } from "./focus-geometry-audit"
+import {
+  createPerformanceMetricsCollector,
+  createRuntimeHygieneCollector,
+  type PerformanceMetricsCollector,
+  type PerformanceMetricsResult,
+  type RuntimeHygieneCollector,
+  type RuntimeHygieneResult,
+} from "./story-audit-collectors"
 import {
   captureThemeParitySnapshot,
   compareThemeParitySnapshots,
@@ -14,9 +26,18 @@ import {
 
 export {
   checkKeyboardFocusGeometry,
+  checkRoundedChildCornerClipping,
+  settleOpenPopupAnimations,
   type KeyboardFocusGeometryViolation,
   type KeyboardFocusGeometryViolationKind,
   type KeyboardFocusPrimer,
+  type RoundedChildCornerClippingViolation,
+  createPerformanceMetricsCollector,
+  createRuntimeHygieneCollector,
+  type PerformanceMetricsCollector,
+  type PerformanceMetricsResult,
+  type RuntimeHygieneCollector,
+  type RuntimeHygieneResult,
   captureThemeParitySnapshot,
   compareThemeParitySnapshots,
   installThemeParityTransitionFreeze,
@@ -81,26 +102,10 @@ export type GeometryAuditResult = {
   hitTestOcclusions: HitTestOcclusion[]
   hitTestSampled: number
   lucideIconBorderRadiusViolations: LucideIconBorderRadiusViolation[]
+  roundedChildCornerClipViolations: RoundedChildCornerClippingViolation[]
   keyboardFocusViolations: KeyboardFocusGeometryViolation[]
   keyboardFocusSampled: number
   keyboardFocusVisibleMatched: number
-}
-
-export type RuntimeHygieneResult = {
-  pageErrors: string[]
-  unhandledRejections: string[]
-  consoleErrors: string[]
-  failedAssetResponses: Array<{ url: string; status: number }>
-}
-
-export type PerformanceMetricsResult = {
-  cls: number
-  longTaskCount: number
-  maxLongTaskMs: number
-  mountDurationMs: number
-  perturbationDurationMs: number
-  domNodeCount: number
-  domNodeDeltaAfterUnmount: number | null
 }
 
 export type ThemeParityResult = {
@@ -113,6 +118,7 @@ export type ThemeParityResult = {
   darkActionBarViolations: ActionBarBoundsViolation[]
   darkHorizontalOverflows: HorizontalOverflowViolation[]
   darkLucideIconBorderRadiusViolations: LucideIconBorderRadiusViolation[]
+  darkRoundedChildCornerClipViolations: RoundedChildCornerClippingViolation[]
   darkKeyboardFocusViolations: KeyboardFocusGeometryViolation[]
   parityViolations: ThemeParityViolation[]
 }
@@ -144,6 +150,7 @@ export type UniversalAuditOptions = {
   skipHorizontalOverflowCheck?: boolean
   skipBrokenImageCheck?: boolean
   skipLucideIconBorderRadiusCheck?: boolean
+  skipRoundedChildCornerClipCheck?: boolean
   skipKeyboardFocusGeometryCheck?: boolean
   skipThemeParity?: boolean
   maxHitTestSamples?: number
@@ -508,187 +515,6 @@ export function checkLucideIconBorderRadius(
   return violations
 }
 
-export type RuntimeHygieneCollector = {
-  snapshot: () => RuntimeHygieneResult
-  dispose: () => void
-}
-
-function isExpectedMockApiUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url, window.location.origin)
-    return parsed.pathname.startsWith("/api/")
-  } catch {
-    return false
-  }
-}
-
-function formatConsoleArg(arg: unknown): string {
-  if (typeof arg === "string") return arg
-  if (arg instanceof Error) return `${arg.name}: ${arg.message}`
-  try {
-    return JSON.stringify(arg)
-  } catch {
-    return String(arg)
-  }
-}
-
-const BENIGN_BROWSER_RESIZE_OBSERVER_RE =
-  /ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/
-
-export function createRuntimeHygieneCollector(): RuntimeHygieneCollector {
-  const pageErrors: string[] = []
-  const unhandledRejections: string[] = []
-  const consoleErrors: string[] = []
-  const failedAssetResponses: Array<{ url: string; status: number }> = []
-  const seenFailedUrls = new Set<string>()
-  const resourceStartIndex = performance.getEntriesByType("resource").length
-
-  const onError = (event: ErrorEvent) => {
-    const msg = event.error instanceof Error
-      ? `${event.error.name}: ${event.error.message}`
-      : event.message || "Uncaught error"
-    if (BENIGN_BROWSER_RESIZE_OBSERVER_RE.test(msg)) return
-    pageErrors.push(msg)
-  }
-
-  const onRejection = (event: PromiseRejectionEvent) => {
-    const reason = event.reason instanceof Error
-      ? `${event.reason.name}: ${event.reason.message}`
-      : String(event.reason)
-    unhandledRejections.push(reason)
-  }
-
-  const originalConsoleError = console.error
-  console.error = (...args: unknown[]) => {
-    const rendered = args.map(formatConsoleArg).join(" ")
-    if (!BENIGN_BROWSER_RESIZE_OBSERVER_RE.test(rendered)) {
-      consoleErrors.push(rendered)
-    }
-    originalConsoleError.apply(console, args)
-  }
-
-  const originalFetch = window.fetch.bind(window)
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const response = await originalFetch(input, init)
-    const url = typeof input === "string"
-      ? input
-      : input instanceof URL
-        ? input.href
-        : input.url
-    if (response.status >= 400) {
-      const isApi = isExpectedMockApiUrl(url)
-      if (!isApi || response.status === 501) {
-        const key = `${response.status}:${url}`
-        if (!seenFailedUrls.has(key)) {
-          seenFailedUrls.add(key)
-          failedAssetResponses.push({ url, status: response.status })
-        }
-      }
-    }
-    return response
-  }
-
-  window.addEventListener("error", onError)
-  window.addEventListener("unhandledrejection", onRejection)
-
-  return {
-    snapshot() {
-      const resources = performance.getEntriesByType("resource").slice(resourceStartIndex)
-      for (const entry of resources) {
-        const timing = entry as PerformanceResourceTiming & { responseStatus?: number }
-        const status = timing.responseStatus
-        if (typeof status === "number" && status >= 400) {
-          const isApi = isExpectedMockApiUrl(timing.name)
-          if (!isApi || status === 501) {
-            const key = `${status}:${timing.name}`
-            if (!seenFailedUrls.has(key)) {
-              seenFailedUrls.add(key)
-              failedAssetResponses.push({ url: timing.name, status })
-            }
-          }
-        }
-      }
-      return {
-        pageErrors: [...pageErrors],
-        unhandledRejections: [...unhandledRejections],
-        consoleErrors: [...consoleErrors],
-        failedAssetResponses: [...failedAssetResponses],
-      }
-    },
-    dispose() {
-      window.removeEventListener("error", onError)
-      window.removeEventListener("unhandledrejection", onRejection)
-      console.error = originalConsoleError
-      window.fetch = originalFetch
-    },
-  }
-}
-
-export type PerformanceMetricsCollector = {
-  snapshot: (mountDurationMs: number, perturbationDurationMs: number, domNodeCount: number, domNodeDeltaAfterUnmount?: number | null) => PerformanceMetricsResult
-  dispose: () => void
-}
-
-export function createPerformanceMetricsCollector(): PerformanceMetricsCollector {
-  let cls = 0
-  let longTaskCount = 0
-  let maxLongTaskMs = 0
-  const observers: PerformanceObserver[] = []
-
-  if (typeof PerformanceObserver !== "undefined") {
-    try {
-      const clsObserver = new PerformanceObserver((list) => {
-        for (const entry of list.getEntries()) {
-          const shift = entry as PerformanceEntry & { hadRecentInput?: boolean; value?: number }
-          if (!shift.hadRecentInput && typeof shift.value === "number") {
-            cls += shift.value
-          }
-        }
-      })
-      clsObserver.observe({ type: "layout-shift", buffered: false })
-      observers.push(clsObserver)
-    } catch {
-      // Browser may not support layout-shift observer in all contexts.
-    }
-
-    try {
-      const longTaskObserver = new PerformanceObserver((list) => {
-        for (const entry of list.getEntries()) {
-          if (entry.duration > 50) {
-            longTaskCount += 1
-            if (entry.duration > maxLongTaskMs) {
-              maxLongTaskMs = entry.duration
-            }
-          }
-        }
-      })
-      longTaskObserver.observe({ type: "longtask", buffered: false })
-      observers.push(longTaskObserver)
-    } catch {
-      // Browser may not support longtask observer in all contexts.
-    }
-  }
-
-  return {
-    snapshot(mountDurationMs, perturbationDurationMs, domNodeCount, domNodeDeltaAfterUnmount = null) {
-      return {
-        cls: Math.round(cls * 10000) / 10000,
-        longTaskCount,
-        maxLongTaskMs: Math.round(maxLongTaskMs * 10) / 10,
-        mountDurationMs: Math.round(mountDurationMs * 10) / 10,
-        perturbationDurationMs: Math.round(perturbationDurationMs * 10) / 10,
-        domNodeCount,
-        domNodeDeltaAfterUnmount,
-      }
-    },
-    dispose() {
-      for (const observer of observers) {
-        observer.disconnect()
-      }
-    },
-  }
-}
-
 function readMissingThemeTokens(surface: HTMLElement): string[] {
   const style = window.getComputedStyle(surface)
   const missing: string[] = []
@@ -729,6 +555,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
   const brokenImages: BrokenImageViolation[] = []
   const hitTestOcclusions: HitTestOcclusion[] = []
   const lucideIconBorderRadiusViolations: LucideIconBorderRadiusViolation[] = []
+  const roundedChildCornerClipViolations: RoundedChildCornerClippingViolation[] = []
   const keyboardFocusViolations: KeyboardFocusGeometryViolation[] = []
   let hitTestSampled = 0
   let keyboardFocusSampled = 0
@@ -752,6 +579,12 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       const hit = checkInteractiveHitTest(root, stage, options.maxHitTestSamples ?? 24)
       hitTestSampled += hit.sampled
       hitTestOcclusions.push(...hit.occlusions)
+      // Run rounded-child corner-clipping BEFORE keyboard focus traversal so open popups are
+      // measured in settled resting/highlighted state and cannot be dismissed by focus blur.
+      if (!options.skipRoundedChildCornerClipCheck) {
+        await settleOpenPopupAnimations(root)
+        roundedChildCornerClipViolations.push(...checkRoundedChildCornerClipping(root, stage))
+      }
       if (!options.skipKeyboardFocusGeometryCheck) {
         const focusAudit = await checkKeyboardFocusGeometry(root, stage, {
           primeKeyboardFocus: options.primeKeyboardFocus,
@@ -764,78 +597,18 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
     }
   }
 
-  const perturbationStart = performance.now()
-  const fontsReady = typeof document !== "undefined" ? (document.fonts as FontFaceSet | undefined)?.ready : undefined
-  if (fontsReady !== undefined) {
-    let fontsTimeoutId: ReturnType<typeof setTimeout> | undefined
-    await Promise.race([
-      fontsReady.catch(() => undefined),
-      new Promise<void>((resolve) => {
-        fontsTimeoutId = setTimeout(resolve, 2_500)
+  const settleNumberFlows = async () => {
+    const numberFlows = Array.from(root.querySelectorAll<HTMLElement>("number-flow-react"))
+    const flowAnimations = numberFlows.flatMap((el) =>
+      (el.shadowRoot?.getAnimations() ?? []).filter((anim) => {
+        const timing = anim.effect?.getComputedTiming()
+        return timing?.iterations !== Infinity
       }),
-    ]).finally(() => {
-      if (fontsTimeoutId !== undefined) clearTimeout(fontsTimeoutId)
-    })
-  }
-  await waitAnimationFrames(2)
-  await inspectStage("baseline", true)
-
-  const initialWidth = options.initialViewport?.width ?? window.innerWidth
-  const initialHeight = options.initialViewport?.height ?? window.innerHeight
-
-  if (options.setViewport && !options.skipViewportPerturbations) {
-    const widths = options.perturbationWidths ?? [820, 390]
-    for (const width of widths) {
-      if (Math.abs(width - initialWidth) < 8) continue
-      const targetHeight = width <= 420 ? 844 : initialHeight
-      await options.setViewport(width, targetHeight)
-      await waitAnimationFrames(3)
-      await inspectStage(`viewport:${width}x${targetHeight}`, false)
+    )
+    if (flowAnimations.length > 0) {
+      await Promise.allSettled(flowAnimations.map((anim) => anim.finished))
+      await waitAnimationFrames(1)
     }
-    await options.setViewport(initialWidth, initialHeight)
-    await waitAnimationFrames(3)
-    await inspectStage("viewport:restore", false)
-  }
-
-  for (const scroller of findScrollableRoots(root)) {
-    const originalTop = scroller.scrollTop
-    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
-    if (maxScroll > 20) {
-      for (const [label, target] of [
-        ["scroll:top", 0],
-        ["scroll:mid", Math.floor(maxScroll / 2)],
-        ["scroll:bottom", maxScroll],
-      ] as const) {
-        scroller.scrollTop = target
-        scroller.dispatchEvent(new Event("scroll"))
-        await waitAnimationFrames(2)
-        await inspectStage(label, false)
-      }
-      scroller.scrollTop = originalTop
-      scroller.dispatchEvent(new Event("scroll"))
-      await waitAnimationFrames(2)
-    }
-  }
-
-  const numberFlows = Array.from(root.querySelectorAll<HTMLElement>("number-flow-react"))
-  const flowAnimations = numberFlows.flatMap((el) =>
-    (el.shadowRoot?.getAnimations() ?? []).filter((anim) => {
-      const timing = anim.effect?.getComputedTiming()
-      return timing?.iterations !== Infinity
-    }),
-  )
-  if (flowAnimations.length > 0) {
-    await Promise.allSettled(flowAnimations.map((anim) => anim.finished))
-    await waitAnimationFrames(1)
-  }
-
-  for (const target of findVisibilityToggleTargets(root)) {
-    const prevDisplay = target.style.display
-    target.style.display = "none"
-    await waitAnimationFrames(2)
-    target.style.display = prevDisplay
-    await waitAnimationFrames(3)
-    await inspectStage("visibility:restore", false)
   }
 
   const surface = root.querySelector<HTMLElement>("[data-storybook-product-surface]") ?? document.documentElement
@@ -849,11 +622,14 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
     darkActionBarViolations: [],
     darkHorizontalOverflows: [],
     darkLucideIconBorderRadiusViolations: [],
+    darkRoundedChildCornerClipViolations: [],
     darkKeyboardFocusViolations: [],
     parityViolations: [],
   }
 
-  if (!options.skipThemeParity) {
+  const runThemeParityPass = async () => {
+    if (options.skipThemeParity || themeParity.checked) return
+    await settleNumberFlows()
     themeParity.checked = true
     const docEl = document.documentElement
     const wasDark = docEl.classList.contains("dark")
@@ -890,6 +666,10 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       themeParity.darkActionBarViolations = checkActionBarBounds(root, "theme:dark")
       if (!options.skipLucideIconBorderRadiusCheck) {
         themeParity.darkLucideIconBorderRadiusViolations = checkLucideIconBorderRadius(root, "theme:dark")
+      }
+      if (!options.skipRoundedChildCornerClipCheck) {
+        await settleOpenPopupAnimations(root)
+        themeParity.darkRoundedChildCornerClipViolations = checkRoundedChildCornerClipping(root, "theme:dark")
       }
       if (!options.skipKeyboardFocusGeometryCheck) {
         const darkFocusAudit = await checkKeyboardFocusGeometry(root, "theme:dark", {
@@ -934,6 +714,79 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
     }
   }
 
+  const perturbationStart = performance.now()
+  const fontsReady = typeof document !== "undefined" ? (document.fonts as FontFaceSet | undefined)?.ready : undefined
+  if (fontsReady !== undefined) {
+    let fontsTimeoutId: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      fontsReady.catch(() => undefined),
+      new Promise<void>((resolve) => {
+        fontsTimeoutId = setTimeout(resolve, 2_500)
+      }),
+    ]).finally(() => {
+      if (fontsTimeoutId !== undefined) clearTimeout(fontsTimeoutId)
+    })
+  }
+  await waitAnimationFrames(2)
+  await inspectStage("baseline", true)
+
+  // If a non-modal popup (DropdownMenu / Select / ContextMenu / Popover) is open at baseline,
+  // run the Light-vs-Dark parity & dark corner-clipping pass BEFORE viewport resize perturbations
+  // (since Base UI menus/selects intentionally close on window resize).
+  if (hasVisibleOpenPopupOverlay(root)) {
+    await runThemeParityPass()
+  }
+
+  const initialWidth = options.initialViewport?.width ?? window.innerWidth
+  const initialHeight = options.initialViewport?.height ?? window.innerHeight
+
+  if (options.setViewport && !options.skipViewportPerturbations) {
+    const widths = options.perturbationWidths ?? [820, 390]
+    for (const width of widths) {
+      if (Math.abs(width - initialWidth) < 8) continue
+      const targetHeight = width <= 420 ? 844 : initialHeight
+      await options.setViewport(width, targetHeight)
+      await waitAnimationFrames(3)
+      await inspectStage(`viewport:${width}x${targetHeight}`, false)
+    }
+    await options.setViewport(initialWidth, initialHeight)
+    await waitAnimationFrames(3)
+    await inspectStage("viewport:restore", false)
+  }
+
+  for (const scroller of findScrollableRoots(root)) {
+    const originalTop = scroller.scrollTop
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+    if (maxScroll > 20) {
+      for (const [label, target] of [
+        ["scroll:top", 0],
+        ["scroll:mid", Math.floor(maxScroll / 2)],
+        ["scroll:bottom", maxScroll],
+      ] as const) {
+        scroller.scrollTop = target
+        scroller.dispatchEvent(new Event("scroll"))
+        await waitAnimationFrames(2)
+        await inspectStage(label, false)
+      }
+      scroller.scrollTop = originalTop
+      scroller.dispatchEvent(new Event("scroll"))
+      await waitAnimationFrames(2)
+    }
+  }
+
+  await settleNumberFlows()
+
+  for (const target of findVisibilityToggleTargets(root)) {
+    const prevDisplay = target.style.display
+    target.style.display = "none"
+    await waitAnimationFrames(2)
+    target.style.display = prevDisplay
+    await waitAnimationFrames(3)
+    await inspectStage("visibility:restore", false)
+  }
+
+  await runThemeParityPass()
+
   const perturbationDurationMs = performance.now() - perturbationStart
   const domNodeCount = root.querySelectorAll("*").length
   const runtime = options.runtimeCollector?.snapshot() ?? {
@@ -971,6 +824,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       hitTestOcclusions,
       hitTestSampled,
       lucideIconBorderRadiusViolations,
+      roundedChildCornerClipViolations,
       keyboardFocusViolations,
       keyboardFocusSampled,
       keyboardFocusVisibleMatched,

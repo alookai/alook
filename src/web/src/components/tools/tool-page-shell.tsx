@@ -26,7 +26,7 @@ export const TOOL_ACTION_BTN = "min-h-11 sm:min-h-8"
 export const TOOL_TABS_LIST_CLASS = "h-auto max-w-full flex-wrap justify-start gap-1 overflow-visible rounded-2xl!"
 export const TOOL_BRIDGE_CLASS = "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/8 px-3.5 py-3 text-sm leading-snug"
 export const TOOL_BRIDGE_LINK_CLASS = "inline-flex items-center gap-1.5 font-semibold underline underline-offset-4 hover:opacity-75 sm:whitespace-nowrap"
-const TOOL_PAGE_FOCUS = "[&_a:focus-visible]:rounded-md [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-4 [&_a:focus-visible]:outline-ring [&_summary:focus-visible]:rounded-md [&_summary:focus-visible]:outline-2 [&_summary:focus-visible]:outline-offset-2 [&_summary:focus-visible]:outline-ring"
+const TOOL_PAGE_FOCUS = "[&_a:focus-visible]:rounded-md [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-4 [&_a:focus-visible]:outline-ring [&_summary:not([data-slot=tool-summary]):focus-visible]:rounded-md [&_summary:not([data-slot=tool-summary]):focus-visible]:outline-2 [&_summary:not([data-slot=tool-summary]):focus-visible]:outline-offset-2 [&_summary:not([data-slot=tool-summary]):focus-visible]:outline-ring"
 
 const subWin = (event: "popstate" | "hashchange") => (onChange: () => void) => {
   if (typeof window === "undefined") return () => {}
@@ -161,7 +161,7 @@ export function ToolTextInputCard(p: TextInputCardProps) {
 export function ToolEmbedDisclosure({ label, snippet, testId, copied, onCopy }: { label: string; snippet: string; testId: string; copied: boolean; onCopy: () => void }) {
   return (
     <details className={`${TOOL_SURFACE_CLASS} overflow-hidden rounded-xl`}>
-      <summary className={`${TOOL_SUMMARY_CLASS} px-3.5 py-2.5 text-sm font-medium`}>
+      <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} px-3.5 py-2.5 text-sm font-medium`}>
         <span className="inline-flex items-center gap-2"><Code2Icon className="size-4" aria-hidden="true" /><span>{label}</span></span>
         <ChevronDown className="size-4 text-muted-foreground" aria-hidden="true" />
       </summary>

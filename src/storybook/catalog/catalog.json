@@ -11931,6 +11931,18 @@
       "source": "src/storybook/stories/business/composer-suggestions.stories.tsx"
     },
     {
+      "id": "web-business-composer-suggestions--mentions-open",
+      "title": "Web/Business/Composer suggestions",
+      "name": "Mentions Open",
+      "source": "src/storybook/stories/business/composer-suggestions.stories.tsx"
+    },
+    {
+      "id": "web-business-composer-suggestions--channel-references-open",
+      "title": "Web/Business/Composer suggestions",
+      "name": "Channel References Open",
+      "source": "src/storybook/stories/business/composer-suggestions.stories.tsx"
+    },
+    {
       "id": "web-business-conversation-headers--desktop-default",
       "title": "Web/Business/Conversation Headers",
       "name": "Desktop Default",
@@ -13611,6 +13623,18 @@
       "source": "src/storybook/stories/foundations/menus.stories.tsx"
     },
     {
+      "id": "web-foundations-menus--dropdown-open-highlighted",
+      "title": "Web/Foundations/Menus",
+      "name": "Dropdown Open Highlighted",
+      "source": "src/storybook/stories/foundations/menus.stories.tsx"
+    },
+    {
+      "id": "web-foundations-menus--context-menu-open-highlighted",
+      "title": "Web/Foundations/Menus",
+      "name": "Context Menu Open Highlighted",
+      "source": "src/storybook/stories/foundations/menus.stories.tsx"
+    },
+    {
       "id": "web-foundations-step-motion--forward-and-back",
       "title": "Web/Foundations/Step motion",
       "name": "Forward And Back",
@@ -13722,6 +13746,12 @@
       "id": "web-foundations-select--long-placeholder",
       "title": "Web/Foundations/Select",
       "name": "Long Placeholder",
+      "source": "src/storybook/stories/foundations/select.stories.tsx"
+    },
+    {
+      "id": "web-foundations-select--open-highlighted",
+      "title": "Web/Foundations/Select",
+      "name": "Open Highlighted",
       "source": "src/storybook/stories/foundations/select.stories.tsx"
     },
     {

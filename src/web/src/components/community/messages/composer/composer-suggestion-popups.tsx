@@ -408,7 +408,7 @@ const ChannelRefRow = memo(function ChannelRefRow({
       aria-selected={selected}
       title={showServerPrefix ? `${item.serverName} / ${item.name}` : item.name}
       className={[
-        "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm transition-colors",
+        "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         selected ? "bg-accent" : "hover:bg-accent/50",
       ].join(" ")}
       onMouseDown={(event) => {
@@ -458,7 +458,7 @@ export const MentionRow = memo(function MentionRow({
         aria-selected={selected}
         title={item.kind === "member" ? `${item.name}#${item.discriminator}` : `@${item.label}`}
         className={[
-          "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm transition-colors",
+          "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           selected ? "bg-accent" : "hover:bg-accent/50",
         ].join(" ")}
         onMouseDown={(event) => {

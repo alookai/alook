@@ -44,13 +44,13 @@ function SessionTurnCard({ turn, index }: { turn: SessionTurn; index: number }) 
       {turn.text ? <p className="m-0 text-sm leading-relaxed wrap-break-word whitespace-pre-wrap text-foreground"><RedactedText text={turn.text} /></p> : null}
       {turn.thinking.map((thought, idx) => (
         <details key={`${turn.id}-think-${idx}`} className="rounded-lg border border-border bg-muted/40">
-          <summary className={`${TOOL_SUMMARY_CLASS} px-3 py-2 text-xs font-medium text-muted-foreground`}><span className="inline-flex items-center gap-1.5"><Brain className="size-3.5" aria-hidden="true" />Thinking</span><ChevronDown className="size-3.5" aria-hidden="true" /></summary>
+          <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} px-3 py-2 text-xs font-medium text-muted-foreground`}><span className="inline-flex items-center gap-1.5"><Brain className="size-3.5" aria-hidden="true" />Thinking</span><ChevronDown className="size-3.5" aria-hidden="true" /></summary>
           <p className="m-0 border-t border-border px-3 py-2.5 text-xs leading-relaxed wrap-break-word whitespace-pre-wrap text-muted-foreground"><RedactedText text={thought} /></p>
         </details>
       ))}
       {turn.toolCalls.map((call) => (
         <details key={call.id} className="rounded-lg border border-border bg-muted/30">
-          <summary className={`${TOOL_SUMMARY_CLASS} px-3 py-2 text-xs font-medium text-foreground`}>
+          <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} px-3 py-2 text-xs font-medium text-foreground`}>
             <span className="inline-flex min-w-0 items-center gap-1.5 font-mono"><Terminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="truncate">{call.name}</span>{call.isError ? <Badge variant="destructive" className="text-xs">Error</Badge> : null}</span>
             <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </summary>

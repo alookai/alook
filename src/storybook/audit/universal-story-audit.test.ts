@@ -7,6 +7,7 @@ import {
   checkKeyboardFocusGeometry,
   checkLucideIconBorderRadius,
   checkRootHorizontalOverflow,
+  checkRoundedChildCornerClipping,
   checkVirtualRowOverlaps,
   createRuntimeHygieneCollector,
   runUniversalStoryAudit,
@@ -414,5 +415,90 @@ describe("universal-story-audit probe", () => {
         delete (document as unknown as Record<string, unknown>).fonts
       }
     }
+  })
+
+  it("detects rounded menu/option children clipped by circular & elliptical overflow ancestor corners and guards false positives", () => {
+    const host = createHost()
+    host.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:24px;padding:16px;">
+        <!-- Case 1 (RED): Technostalgia padded popup (16px outer, 1px border, 6px pad) with unfixed 16px viewport clipping 9px items + 1px inset highlight -->
+        <div data-slot="dropdown-menu-content" style="width:220px;border:1px solid #333;border-radius:16px;padding:6px;overflow:hidden;">
+          <div data-slot="scroll-area" style="border-radius:inherit;">
+            <div data-slot="scroll-area-viewport" style="border-radius:inherit;overflow-x:hidden;overflow-y:auto;">
+              <div role="menuitem" data-testid="tn-clipped-first" data-highlighted="" style="height:36px;border-radius:9px;box-shadow:inset 0 0 0 1px rgba(120,150,255,0.35);">First</div>
+              <div role="menuitem" data-testid="tn-middle" style="height:36px;border-radius:9px;">Middle</div>
+              <div role="menuitem" data-testid="tn-clipped-last" style="height:36px;border-radius:9px;">Last</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Case 2 (GREEN): Concentric 9px ScrollAreaRoot matches 9px items -->
+        <div data-slot="dropdown-menu-content" style="width:220px;border:1px solid #333;border-radius:16px;padding:6px;overflow:hidden;">
+          <div data-slot="scroll-area" style="border-radius:9px;">
+            <div data-slot="scroll-area-viewport" style="border-radius:inherit;overflow-x:hidden;overflow-y:auto;">
+              <div role="menuitem" data-testid="tn-clean-first" data-highlighted="" style="height:36px;border-radius:9px;box-shadow:inset 0 0 0 1px rgba(120,150,255,0.35);">First</div>
+              <div role="menuitem" data-testid="tn-clean-last" style="height:36px;border-radius:9px;">Last</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Case 3 (RED): Elliptical ancestor corner (24px / 12px) clipping 6px option -->
+        <div data-slot="elliptical-popup" style="width:220px;border-radius:24px / 12px;overflow:auto;">
+          <div role="option" data-testid="elliptical-clipped" style="height:36px;border-radius:6px;">Elliptical option</div>
+        </div>
+
+        <!-- Case 4 (GREEN false-positive guards): non-rounded header, scrolled-past item, inset item, sub-threshold 1px delta -->
+        <div style="width:220px;border-radius:16px;overflow:hidden;">
+          <div role="menuitem" data-testid="fp-square-header" style="height:32px;border-radius:0px;">Full-bleed header</div>
+        </div>
+        <div style="width:220px;height:60px;border-radius:16px;overflow:auto;position:relative;">
+          <div role="option" data-testid="fp-scrolled-past" style="margin-top:-12px;height:36px;border-radius:8px;">Scrolled past top edge</div>
+          <div style="height:80px;"></div>
+        </div>
+        <div style="width:220px;border-radius:16px;padding:8px;overflow:hidden;">
+          <div role="option" data-testid="fp-inset-ok" style="height:36px;border-radius:8px;">Inset enough</div>
+        </div>
+        <div style="width:220px;border:1px solid #333;border-radius:10px;overflow:hidden;">
+          <div role="option" data-testid="fp-subthreshold" style="height:36px;border-radius:8px;">1px border sub-threshold</div>
+        </div>
+      </div>
+    `
+
+    const violations = checkRoundedChildCornerClipping(host, "synthetic", { includeDocumentPortals: false })
+    const ids = violations.map((v) => v.targetTestId)
+    expect(ids).toEqual(["tn-clipped-first", "tn-clipped-last", "elliptical-clipped"])
+
+    const first = violations.find((v) => v.targetTestId === "tn-clipped-first")!
+    expect(first.maxClipDepthPx).toBeGreaterThan(2.5)
+    expect(first.maxClipDepthPx).toBeLessThan(3.3)
+    expect(first.targetHighlighted).toBe(true)
+    expect(first.insetHighlightSummary).toContain("inset(0px 0px 0px 1px)")
+    expect(first.ancestorSlot).toBe("scroll-area-viewport")
+    expect(first.clippedCorners.join(" ")).toContain("TL(")
+    expect(first.clippedCorners.join(" ")).toContain("TR(")
+
+    const last = violations.find((v) => v.targetTestId === "tn-clipped-last")!
+    expect(last.clippedCorners.join(" ")).toContain("BL(")
+    expect(last.clippedCorners.join(" ")).toContain("BR(")
+  })
+
+  it("catches outward focus ring on flush rounded child clipped by ancestor corner arc without falsely skipping via scrolled-past guard", async () => {
+    const host = createHost()
+    host.innerHTML = `
+      <style>
+        .probe-flush-outward:focus-visible { outline: none; box-shadow: 0 0 0 2px rgb(61, 103, 168); }
+      </style>
+      <div data-testid="rounded-clip-parent" style="width:200px;border-radius:12px;overflow:auto;">
+        <button type="button" data-testid="flush-outward-btn" class="probe-flush-outward" style="display:block;width:100%;height:36px;border-radius:12px;border:0;background:transparent;">Flush rounded button</button>
+      </div>
+    `
+    const result = await checkKeyboardFocusGeometry(host, "synthetic", {
+      primeKeyboardFocus: primeKeyboardFocusVisible,
+    })
+    expect(result.violations).toHaveLength(1)
+    expect(result.violations[0]).toMatchObject({
+      kind: "focus-ring-clipped-by-overflow",
+      targetTestId: "flush-outward-btn",
+    })
   })
 })

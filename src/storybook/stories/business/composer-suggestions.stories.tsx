@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { useRef, useState } from "react"
-import { fn } from "storybook/test"
+import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 import { CommunityMentionList, ChannelRefList } from "@/components/community/messages/composer/composer-suggestion-popups"
 import { Button } from "@/components/ui/button"
 import type { MentionItem } from "@/lib/community/messages/mention-extension"
@@ -31,3 +31,23 @@ export const ChannelReferences: Story = { args: { kind: "channels" } }
 export const Loading: Story = { args: { status: "loading" } }
 export const Empty: Story = { args: { status: "empty" } }
 export const Unavailable: Story = { args: { status: "error" } }
+export const MentionsOpen: Story = {
+  args: { kind: "mentions", status: "ready" },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole("button", { name: "Open mentions" }))
+    const firstOption = await within(document.body).findByRole("option", { name: /everyone/i })
+    await waitFor(async () => {
+      await expect(firstOption).toBeVisible()
+    })
+  },
+}
+export const ChannelReferencesOpen: Story = {
+  args: { kind: "channels", status: "ready" },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole("button", { name: "Open channels" }))
+    const firstOption = await within(document.body).findByRole("option", { name: /general/i })
+    await waitFor(async () => {
+      await expect(firstOption).toBeVisible()
+    })
+  },
+}
