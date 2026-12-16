@@ -1625,6 +1625,27 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
       warmLocalFake.emit({ type: "assistant_message_completed", text: "Warm kept" });
       warmLocalFake.emit({ type: "turn_completed", turnId: "d_lc2", commandIds: ["turn_lc_2"], result: { outcome: "success", backendSessionId: "sess_lc" } });
       await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_lc_2")).toBe(true));
+
+      // Attachment isolation: attachment IDs sent to another channel via message send are consumed and NOT double-attached to work:turn_done
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "wt_local_then_cloud",
+        turnId: "turn_lc_3",
+        cwd: null,
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: "sess_lc",
+        prompt: "Upload two files, send one externally, keep one for this reply",
+      });
+      mgr.recordTurnAttachment("wt_local_then_cloud", "att_external_1");
+      mgr.recordTurnAttachment("wt_local_then_cloud", "att_reply_2");
+      mgr.consumeTurnAttachments("wt_local_then_cloud", ["att_external_1"]);
+      warmLocalFake.emit({ type: "assistant_message_completed", text: "Sent external file and kept local file" });
+      warmLocalFake.emit({ type: "turn_completed", turnId: "d_lc3", commandIds: ["turn_lc_3"], result: { outcome: "success", backendSessionId: "sess_lc" } });
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_lc_3")).toBe(true));
+      const doneFrame = frames.find((f) => f.type === "work:turn_done" && f.turnId === "turn_lc_3");
+      expect(doneFrame && doneFrame.type === "work:turn_done" ? doneFrame.attachmentIds : undefined).toEqual(["att_reply_2"]);
     } finally {
       await mgr.closeAll();
     }

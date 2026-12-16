@@ -162,7 +162,7 @@ Multiplayer Projects cut down handoff friction inside one Grok Build team. Every
 Grok Build splits shared project memory from personal habits across two stores:
 
 - **Project store at `/cursor/stores/self`**: holds shared project notes, architecture decisions, and working instructions that every member's agents read and update.
-- **Personal user store at `/cursor/stores/user`**: carries your own preferences and skills across Projects without exposing them to teammates' agents.
+- **Personal user store at `/cursor/stores/user`**: carries your own preferences and skills across Projects without exposing them to teammates' agents. If you package reusable instructions as portable `SKILL.md` files across Cursor, Claude Code, and Codex, you can scaffold and validate them offline with our [SKILL.md generator and linter](/tools/skill-md-generator).
 
 Keep those shared notes current. It's easy for one outdated rule in `/cursor/stores/self` to throw off every teammate's agents at once.
 

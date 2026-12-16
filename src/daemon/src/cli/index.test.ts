@@ -3014,6 +3014,70 @@ it("uploads, reads, and writes Markdown Docs with ETag optimistic locking withou
   }
 });
 
+it("uploads Alook Slides via page upload --slides (file & dir with theme.css + assets) and uploads assets via page asset upload", async () => {
+  const fs = await import("node:fs/promises");
+  const folder = await fs.mkdtemp(join(tmpdir(), "alook-slides-cli-"));
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=", "base64");
+  const upload = vi.fn(async () => ({ id: "att_slides_1" }));
+  const pageCreate = vi.fn(async () => ({ kind: "alook_page" as const, id: "page_slides_1", type: "slides", title: "Deck" }));
+  const pageAssetUpload = vi.fn(async () => ({
+    path: "./assets/abc123.png",
+    name: "abc123.png",
+    contentType: "image/png",
+    size: png.byteLength,
+    url: "/api/community/pages/page_slides_1/assets/abc123.png",
+  }));
+  setApiForTesting(stubApi({ attachmentUpload: upload, pageCreate, pageAssetUpload }));
+
+  try {
+    const mdFile = join(folder, "deck.md");
+    await fs.writeFile(mdFile, "# Deck\n\n---\n\n## Slide 2\n");
+    expect(await main(["page", "upload", "--slides", mdFile])).toBe(0);
+    expect(pageCreate).toHaveBeenCalledWith({ archiveAttachmentId: "att_slides_1", type: "slides" });
+
+    const deckDir = join(folder, "deck-dir");
+    await fs.mkdir(join(deckDir, "assets"), { recursive: true });
+    await fs.writeFile(join(deckDir, "slides.md"), "# Deck Dir\n\n![Hero](./assets/hero.png)\n");
+    await fs.writeFile(join(deckDir, "theme.css"), ":root { --slide-accent: #C84B31; }\n");
+    await fs.writeFile(join(deckDir, "assets", "hero.png"), png);
+    expect(await main(["page", "upload", "--slides", deckDir, "--title", "Custom Deck"])).toBe(0);
+    expect(upload).toHaveBeenLastCalledWith(expect.objectContaining({
+      file: expect.objectContaining({ filename: "slides.zip", contentType: "application/zip" }),
+    }));
+    expect(pageCreate).toHaveBeenLastCalledWith({ archiveAttachmentId: "att_slides_1", type: "slides", title: "Custom Deck" });
+
+    const imgPath = join(folder, "extra.png");
+    await fs.writeFile(imgPath, png);
+    expect(await main(["page", "asset", "upload", "--id", "page_slides_1", "--file", imgPath])).toBe(0);
+    expect(pageAssetUpload).toHaveBeenCalledWith({
+      id: "page_slides_1",
+      data: new Uint8Array(png),
+      contentType: "image/png",
+      filename: "extra.png",
+    });
+    expect(JSON.parse(cap.lines().at(-1)!)).toMatchObject({ success: { path: "./assets/abc123.png" } });
+
+    // Error paths: --cover with --slides, missing slides.md in dir, non-image asset
+    cap.lines().length = 0;
+    await main(["page", "upload", "--slides", mdFile, "--cover", imgPath]);
+    expect(JSON.parse(cap.lines().at(-1)!).error).toContain("--cover");
+
+    const emptyDir = join(folder, "no-slides");
+    await fs.mkdir(emptyDir, { recursive: true });
+    cap.lines().length = 0;
+    await main(["page", "upload", "--slides", emptyDir]);
+    expect(JSON.parse(cap.lines().at(-1)!).error).toContain("slides.md");
+
+    const badImg = join(folder, "bad.svg");
+    await fs.writeFile(badImg, "<svg/>");
+    cap.lines().length = 0;
+    await main(["page", "asset", "upload", "--id", "page_slides_1", "--file", badImg]);
+    expect(JSON.parse(cap.lines().at(-1)!).error).toContain("PNG, JPEG, WebP, or GIF");
+  } finally {
+    await fs.rm(folder, { recursive: true, force: true });
+  }
+});
+
 it("uploads required cover only during page upload and rejects removed cover commands/flags", async () => {
  const fs = await import("node:fs/promises"); const dir = await fs.mkdtemp(join(tmpdir(), "page-cli-cover-"));
  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=", "base64");
@@ -3378,5 +3442,57 @@ describe("message send --external-ref", () => {
       seq: 3,
       property: { type: "mark", value: true, follow: true },
     });
+  });
+
+  it("surfaces ackBeacon on read-only inbox pull and supports --ack <channel-or-msg-ref>", async () => {
+    const inboxPull = vi.fn(async () => ({
+      messages: [
+        { seq: "#12", channel: "/Alook#5620/general", sender: "@alice#0001", content: { text: "ping" }, time: "2026-01-01T00:00:00Z" },
+      ],
+      hasMore: false,
+      markedCount: 0,
+      ackBeacon: "b4d2",
+      ackApplied: [],
+      ackFailed: [],
+    }));
+    const read = vi.fn(async () => ({ items: [], hasMore: false, latestSeq: 12 }));
+    const ack = vi.fn(async ({ cursors }: { cursors: Array<{ channel: string; seq: number }> }) => ({
+      ok: true,
+      applied: cursors,
+      failed: [],
+    }));
+    setApiForTesting(stubApi({ inboxPull, read, ack }));
+
+    // 1. Read-only pull returns ackBeacon and does NOT trigger fallback api.ack()
+    expect(await main(["inbox", "pull"])).toBe(0);
+    expect(ack).not.toHaveBeenCalled();
+    expect(JSON.parse(cap.lines().at(-1)!)).toMatchObject({
+      success: {
+        acked: 0,
+        ackBeacon: "b4d2",
+        messages: [expect.objectContaining({ msg_ref: "/Alook#5620/general#12" })],
+      },
+    });
+
+    // 2. --ack <channel-ref> resolves latestSeq via api.read and calls api.ack
+    cap.lines().length = 0;
+    expect(await main(["inbox", "pull", "--ack", "/Alook#5620/general"])).toBe(0);
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ channel: "/Alook#5620/general", limit: 1 }));
+    expect(ack).toHaveBeenCalledWith(expect.objectContaining({
+      cursors: [{ channel: "/Alook#5620/general", seq: 12 }],
+    }));
+    expect(JSON.parse(cap.lines().at(-1)!)).toMatchObject({
+      success: { acked: 1, ackApplied: [{ channel: "/Alook#5620/general", seq: 12 }] },
+    });
+
+    // 3. --ack <msg-ref> calls api.ack directly without extra read
+    read.mockClear();
+    ack.mockClear();
+    cap.lines().length = 0;
+    expect(await main(["inbox", "pull", "--ack", "/.dm/alice#0001#9"])).toBe(0);
+    expect(read).not.toHaveBeenCalled();
+    expect(ack).toHaveBeenCalledWith(expect.objectContaining({
+      cursors: [{ channel: "/.dm/alice#0001", seq: 9 }],
+    }));
   });
 });

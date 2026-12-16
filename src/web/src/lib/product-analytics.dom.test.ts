@@ -232,11 +232,17 @@ describe("frontend product analytics", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
   it("rechecks denial before a delayed document can send", async () => {
+    sessionStorage.setItem("alook:landing-attribution", JSON.stringify({
+      pageLocation: "https://alook.ai/?utm_source=google",
+      pageReferrer: "https://www.google.com/",
+      expiresAt: Date.now() + 60_000,
+    }))
     await captureProductAnalytics({ event: "login_page_view" })
     mocks.consent = "denied"
     const { send } = loadFrame()
     expect(send).not.toHaveBeenCalled()
     expect(document.getElementById("alook-product-events")).toBeNull()
+    expect(sessionStorage.getItem("alook:landing-attribution")).toBeNull()
   })
   it("isolates a failing frontend sender from product navigation", async () => {
     await captureProductAnalytics({ event: "login_page_view" })

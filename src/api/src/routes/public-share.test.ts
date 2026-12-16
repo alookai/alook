@@ -184,4 +184,134 @@ describe("GET /p/:token public share route", () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it("renders public Slides with zero top header, strict sha256 CSP, scoped theme.css, and immutable /p/:token/assets/:name", async () => {
+    const png1x1 = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=",
+      "base64",
+    )
+    const slidesMd = [
+      "<!-- theme: editorial -->",
+      "<!-- accent: #3D67A8 -->",
+      "<!-- class: hero-slide -->",
+      "",
+      "# Q4 Deck",
+      "",
+      "---",
+      "",
+      "<!-- layout: split -->",
+      "<!-- tone: inverted -->",
+      "<!-- accent: #C84B31 -->",
+      "",
+      "## Architecture",
+      "",
+      "![Chart](./assets/chart.png)",
+      "",
+      "---",
+      "",
+      "<!-- layout: two-col -->",
+      "<!-- clicks -->",
+      "",
+      "## Comparison",
+      "",
+      "- **Bold** *italic* `code` [link](https://alook.ai)",
+      "",
+      "|||",
+      "",
+      "```ts",
+      "const ok = true",
+      "```",
+      "",
+      "---",
+      "",
+      "<!-- layout: quote -->",
+      "",
+      "> Ship clean slides.",
+      "> — Team",
+    ].join("\n")
+    const customCss = '@import url("https://evil.example/x.css"); .alook-slide-canvas.hero-slide { background-image: url("./assets/chart.png"); }'
+
+    const r2Map = new Map<string, { bytes: Uint8Array; contentType: string; etag: string }>([
+      ["docs/page_slides/content.md", { bytes: new TextEncoder().encode(slidesMd), contentType: "text/markdown", etag: "sld_etag_1" }],
+      ["pages/page_slides/theme.css", { bytes: new TextEncoder().encode(customCss), contentType: "text/css", etag: "css_etag_1" }],
+      ["pages/page_slides/assets/chart.png", { bytes: new Uint8Array(png1x1), contentType: "image/png", etag: "img_etag_1" }],
+    ])
+    const env = makeEnv({
+      ALOOK_PAGE_HOST: undefined,
+      COMMUNITY_MEDIA: {
+        head: vi.fn(async (key: string) => {
+          const item = r2Map.get(key)
+          return item ? { etag: item.etag, httpEtag: `"${item.etag}"`, customMetadata: {} } : null
+        }),
+        get: vi.fn(async (key: string) => {
+          const item = r2Map.get(key)
+          if (!item) return null
+          return {
+            etag: item.etag,
+            httpEtag: `"${item.etag}"`,
+            httpMetadata: { contentType: item.contentType },
+            customMetadata: {},
+            text: async () => new TextDecoder().decode(item.bytes),
+            arrayBuffer: async () => item.bytes.slice().buffer,
+          }
+        }),
+      } as unknown as R2Bucket,
+    })
+    mocks.byToken.mockResolvedValue({
+      id: "page_slides",
+      artifactId: "sld_public",
+      ownerUserId: "owner",
+      publicShareToken: validToken,
+      type: "slides",
+      title: "Q4 Deck",
+      createdAt: "2026-12-16T05:00:00.000Z",
+    })
+
+    const res = await app.request(`https://alook.page/p/${validToken}`, {}, env)
+    expect(res.status).toBe(200)
+    const etagWithTheme = res.headers.get("etag")!
+    const csp = res.headers.get("content-security-policy") ?? ""
+    expect(csp).toContain("script-src 'sha256-")
+    expect(csp).toContain("style-src 'sha256-")
+    expect(csp).not.toContain("unsafe-inline")
+    expect(csp).not.toContain("unsafe-hashes")
+
+    const html = await res.text()
+    expect(html).not.toContain("<header")
+    expect(html).toContain(`data-testid="${PUBLIC_PAGE_TESTIDS.publicSlidesDeck}"`)
+    expect(html).toContain(`data-testid="${PUBLIC_PAGE_TESTIDS.publicPageBadge}"`)
+    expect(html).toContain(`/p/${validToken}/assets/chart.png`)
+    expect(html).toContain('[data-slide-scope="public"] .alook-slide-canvas.hero-slide')
+    expect(html).toContain("<strong>Bold</strong>")
+    expect(html).toContain("<cite>Team</cite>")
+    expect(html).not.toContain("evil.example")
+
+    // B4: Removing theme.css with unchanged Markdown invalidates composite ETag (returns 200, not stale 304)
+    const cachedHit = await app.request(`https://alook.page/p/${validToken}`, { headers: { "If-None-Match": etagWithTheme } }, env)
+    expect(cachedHit.status).toBe(304)
+    r2Map.delete("pages/page_slides/theme.css")
+    const afterThemeCleared = await app.request(`https://alook.page/p/${validToken}`, { headers: { "If-None-Match": etagWithTheme } }, env)
+    expect(afterThemeCleared.status).toBe(200)
+    expect(afterThemeCleared.headers.get("etag")).not.toBe(etagWithTheme)
+
+    const assetRes = await app.request(`https://alook.page/p/${validToken}/assets/chart.png`, {}, env)
+    expect(assetRes.status).toBe(200)
+    expect(assetRes.headers.get("content-type")).toBe("image/png")
+    expect(assetRes.headers.get("cache-control")).toBe("private, no-cache")
+    const assetCached = await app.request(
+      `https://alook.page/p/${validToken}/assets/chart.png`,
+      { headers: { "If-None-Match": assetRes.headers.get("etag")! } },
+      env,
+    )
+    expect(assetCached.status).toBe(304)
+    mocks.rate.mockResolvedValueOnce({ allowed: false, retryAfterSec: 30 })
+    const limitedAsset = await app.request(`https://alook.page/p/${validToken}/assets/chart.png`, {}, env)
+    expect(limitedAsset.status).toBe(429)
+    const badAssetName = await app.request(`https://alook.page/p/${validToken}/assets/evil.svg`, {}, env)
+    expect(badAssetName.status).toBe(404)
+
+    mocks.byToken.mockResolvedValueOnce(null)
+    const revokedAsset = await app.request(`https://alook.page/p/${validToken}/assets/chart.png`, {}, env)
+    expect(revokedAsset.status).toBe(404)
+  })
 })

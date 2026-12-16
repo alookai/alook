@@ -6,6 +6,7 @@ import {
   lookupMaxSeq,
   normalizeChannelKey,
   parsePositiveSeq,
+  type InboxAckBeaconStore,
 } from "./inbox-ack-beacon-store.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import type { AckStateConsumer } from "./proxy-ack-rewrite.js";
@@ -33,6 +34,8 @@ export interface HandleInboxPullOrAckResponseParams {
   agentId: string;
   isInboxPull: boolean;
   isInboxAck: boolean;
+  isWorkThread?: boolean;
+  ackBeacons?: InboxAckBeaconStore;
   requestAckPulled: boolean;
   shouldObserveInboxPull: boolean;
   shouldTrackInboxPullStart: boolean;
@@ -66,6 +69,8 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
     agentId,
     isInboxPull,
     isInboxAck,
+    isWorkThread,
+    ackBeacons,
     requestAckPulled,
     shouldObserveInboxPull,
     shouldTrackInboxPullStart,
@@ -108,12 +113,22 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
             hasMore?: unknown;
           };
           const ackCursors = parseValidChannelIdCursors(pullObj.ackCursors);
-          pullSendAlignmentGuard.recordInboxPull(agentId, {
-            messages: pullObj.messages,
-            ackCursors,
-          });
+          if (!isWorkThread) {
+            pullSendAlignmentGuard.recordInboxPull(agentId, {
+              messages: pullObj.messages,
+              ackCursors,
+            });
+          }
           const idByChannel = new Map((ackCursors ?? []).map((c) => [normalizeChannelKey(c.channel), c.channelId]));
           const applied = consumeAckState(pullObj.ackApplied, pullObj.ackFailed, false, idByChannel);
+          if (isWorkThread && ackCursors && ackCursors.length > 0 && ackBeacons && !res.destroyed && !res.writableEnded) {
+            const beaconId = ackBeacons.allocateId(agentId);
+            ackBeacons.commitAccepted(agentId, beaconId, ackCursors);
+            const pullRecord = parsedJson as Record<string, unknown>;
+            responseBody = Buffer.from(JSON.stringify({ ...pullRecord, ackBeacon: beaconId }), "utf8");
+            delete outHeaders["transfer-encoding"];
+            outHeaders["content-length"] = responseBody.byteLength;
+          }
           const emptyFinalPull = pullObj.messages.length === 0 && pullObj.hasMore === false;
           const appliedIndex = createMaxSeqIndex();
           accumulateMaxSeq(appliedIndex, applied);

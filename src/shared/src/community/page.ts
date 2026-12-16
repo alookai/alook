@@ -21,6 +21,7 @@ export const AlookDocUpdateSchema = z.strictObject({
   markdown: z.string(),
   title: z.string().trim().min(1).max(256).optional(),
   ifMatch: z.string().trim().min(1).max(256),
+  themeCss: z.string().max(64 * 1024).nullable().optional(),
 });
 
 export type AlookDocUpdate = z.infer<typeof AlookDocUpdateSchema>;
@@ -29,7 +30,7 @@ export function deriveDocTitle(markdown: string, fallback = "Untitled doc"): str
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   for (const rawLine of lines) {
     const line = rawLine.trim();
-    if (!line) continue;
+    if (!line || /^<!--[\s\S]*-->$/.test(line)) continue;
     const headingMatch = line.match(/^#{1,6}\s+(.+?)\s*#*$/);
     if (headingMatch?.[1]) {
       const cleaned = stripInlineMarkdown(headingMatch[1]).slice(0, 256).trim();
@@ -64,6 +65,7 @@ export function extractDocExcerpt(markdown: string, maxChars = ALOOK_DOC_EXCERPT
       continue;
     }
     if (inFence || !trimmed) continue;
+    if (/^<!--[\s\S]*-->$/.test(trimmed) || trimmed === "|||") continue;
     if (/^[-*_]{3,}$/.test(trimmed)) continue;
     if (/^\|?[\s:-]+\|[\s|:-]*$/.test(trimmed)) continue;
     if (/^>\s*\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\]$/i.test(trimmed)) continue;

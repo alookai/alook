@@ -1,53 +1,89 @@
 "use client"
 
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
+import { AlertCircle, Lock, Maximize, Minimize, RefreshCw, XIcon } from "@/components/icons/lucide"
+import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
+import type { PageViewerErrorKind } from "@/lib/community/media/open-artifact"
+import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 
 export function PageLoadingOverlay({
-  title,
-  label = "Opening page…",
-  compact = false,
-  testId,
-  className,
-}: {
-  title?: string
-  label?: string
-  compact?: boolean
-  testId?: string
-  className?: string
-}) {
+  title, label = "Opening page…", compact = false, testId, className,
+}: { title?: string; label?: string; compact?: boolean; testId?: string; className?: string }) {
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
-      data-testid={testId}
-      className={cn(
-        "flex flex-1 flex-col items-center justify-center bg-background px-6 text-center select-none",
-        compact ? "gap-2 py-8" : "gap-3 py-12",
-        className,
-      )}
-    >
-      <div
-        aria-hidden="true"
-        className={cn(
-          "flex items-center justify-center",
-          compact ? "h-28 w-32" : "h-32 w-40 sm:h-36 sm:w-44",
-        )}
-      >
-        <AlookLoading
-          size={compact ? 128 : 168}
-          label={label}
-          className={compact ? undefined : "scale-90 sm:scale-100"}
-        />
+    <div role="status" aria-live="polite" aria-atomic="true" data-testid={testId} className={cn("flex flex-1 flex-col items-center justify-center bg-background px-6 text-center select-none", compact ? "gap-2 py-8" : "gap-3 py-12", className)}>
+      <div aria-hidden="true" className={cn("flex items-center justify-center", compact ? "h-28 w-32" : "h-32 w-40 sm:h-36 sm:w-44")}>
+        <AlookLoading size={compact ? 128 : 168} label={label} className={compact ? undefined : "scale-90 sm:scale-100"} />
       </div>
       <div className="flex max-w-xs flex-col items-center gap-1">
-        {title && (
-          <p className="w-full truncate text-sm font-medium tracking-tight text-foreground">
-            {title}
-          </p>
-        )}
+        {title && <p className="w-full truncate text-sm font-medium tracking-tight text-foreground">{title}</p>}
         <p className="text-xs text-muted-foreground">{label}</p>
+      </div>
+    </div>
+  )
+}
+
+export function ArtifactWindowButtons({
+  fullscreen, onToggleFullscreen, onClose, closeTooltip, compactClose = false,
+}: { fullscreen: boolean; onToggleFullscreen: () => void; onClose: () => void; closeTooltip: string; compactClose?: boolean }) {
+  return (
+    <>
+      <IconButton type="button" variant="ghost" size="icon-sm" data-testid={tid.openArtifactFullscreen} tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"} aria-pressed={fullscreen} onClick={onToggleFullscreen} className="hidden size-8 sm:inline-flex">
+        {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
+      </IconButton>
+      <IconButton type="button" variant="ghost" size="icon-sm" tooltip={closeTooltip} onClick={onClose} className={compactClose ? "size-8" : "size-11 sm:size-8"}>
+        <XIcon className="size-4" />
+      </IconButton>
+    </>
+  )
+}
+
+export function ArtifactCornerActions({
+  fullscreen, onToggleFullscreen, onClose, closeTooltip, leading,
+}: { fullscreen: boolean; onToggleFullscreen: () => void; onClose: () => void; closeTooltip: string; leading?: React.ReactNode }) {
+  return (
+    <div data-testid={tid.sheetCornerActions} className="absolute top-3 right-3 z-30 flex items-center gap-0.5 rounded-full border border-border bg-card p-1 text-foreground shadow-sm">
+      {leading}
+      <ArtifactWindowButtons fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} onClose={onClose} closeTooltip={closeTooltip} />
+    </div>
+  )
+}
+
+export function ArtifactErrorState({
+  error, onRetry, onClose,
+}: { error: { kind: PageViewerErrorKind; title: string; description: string; retryable: boolean }; onRetry: () => void; onClose: () => void }) {
+  return (
+    <div role="alert" data-testid={error.kind === "revoked" ? tid.openArtifactRevoked : tid.openArtifactStatus} className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-12 text-center">
+      <div className="flex flex-col items-center gap-3">
+        <div className="grid size-14 place-items-center rounded-full bg-muted text-muted-foreground">
+          {error.kind === "revoked" || error.kind === "unauthenticated" ? <Lock className="size-7" aria-hidden="true" /> : <AlertCircle className="size-7" aria-hidden="true" />}
+        </div>
+        <p className="max-w-65 text-sm font-medium text-foreground">{error.title}</p>
+        <p className="-mt-1.5 max-w-xs text-xs leading-relaxed text-muted-foreground">{error.description}</p>
+      </div>
+      <div className="flex items-center gap-2">
+        {error.retryable && (
+          <Button type="button" variant="outline" data-testid={tid.openArtifactRetry} onClick={onRetry} className="gap-1.5">
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </Button>
+        )}
+        <Button type="button" variant="outline" onClick={onClose}>Close</Button>
+      </div>
+    </div>
+  )
+}
+
+export function ArtifactConflictBanner({
+  message, saving, onReload, onOverwrite,
+}: { message: string; saving: boolean; onReload: () => void; onOverwrite: () => void }) {
+  return (
+    <div role="alert" data-testid={tid.docConflictBanner} className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/70 px-4 py-2 text-xs">
+      <p className="text-foreground">{message}</p>
+      <div className="flex items-center gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={saving} onClick={onReload} className="h-7 px-2.5 text-xs">Reload latest</Button>
+        <Button type="button" size="sm" variant="default" disabled={saving} onClick={onOverwrite} className="h-7 px-2.5 text-xs">Overwrite with mine</Button>
       </div>
     </div>
   )

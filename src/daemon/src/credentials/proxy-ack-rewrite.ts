@@ -39,6 +39,7 @@ export type PreparedRequestBodyResult =
     pausedRequestGuard: PausedRequestErrorGuard | undefined;
     piiAttachmentFiltersHeader: string | undefined;
     filteredSendChannel: string | undefined;
+    sentAttachmentIds: string[];
     piiTriggeredFilters: { id: string; name: string }[];
     extFiltered: ExternalSendFilterResult | undefined;
     requestHasAckCursors: boolean;
@@ -71,11 +72,20 @@ export async function prepareRequestBodyAndAckState(params: {
   let pausedRequestGuard: PausedRequestErrorGuard | undefined;
   let piiAttachmentFiltersHeader: string | undefined;
   let filteredSendChannel: string | undefined;
+  let sentAttachmentIds: string[] = [];
   let piiTriggeredFilters: { id: string; name: string }[] = [];
   let extFiltered: ExternalSendFilterResult | undefined;
 
   const isCommunitySend = matched?.spec.id === "channels.messages.send";
   const isCommunityInboxPull = matched?.spec.id === "users.inbox.pull";
+  const isWorkThreadPageCreate = Boolean(
+    reg.workThread && matched?.spec.id === "pages.collection" && req.method === "POST",
+  );
+  const piiSubjectId = reg.workThread ? "work_threads" : reg.agentId;
+  const extractAttachmentIds = (rawAttachments: unknown): string[] =>
+    Array.isArray(rawAttachments)
+      ? rawAttachments.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+      : [];
 
   let requestHasAckCursors = false;
   let requestAckPulled = false;
@@ -106,7 +116,7 @@ export async function prepareRequestBodyAndAckState(params: {
 
   if (matched?.spec.requestTransform === "piiExternalSend") {
     try {
-      extFiltered = await filterPiiExternalSendRequest(req, reg.agentId, piiProxy);
+      extFiltered = await filterPiiExternalSendRequest(req, piiSubjectId, piiProxy);
       filteredBody = extFiltered.body;
       piiTriggeredFilters = extFiltered.triggeredFilters;
     } catch (error) {
@@ -116,8 +126,9 @@ export async function prepareRequestBodyAndAckState(params: {
     if (res.destroyed) return { handled: true };
   } else if (piiProxy && matched?.spec.requestTransform === "piiSend") {
     try {
-      const filtered = await filterPiiRequest(req, reg.agentId, piiProxy);
+      const filtered = await filterPiiRequest(req, piiSubjectId, piiProxy);
       filteredSendChannel = filtered.channel;
+      sentAttachmentIds = extractAttachmentIds(filtered.bodyObj.attachments);
       piiTriggeredFilters = filtered.triggeredFilters;
       if (isCommunitySend) expandBeaconAck(filtered.bodyObj, filtered.rawAck);
       filteredBody = Buffer.from(JSON.stringify(filtered.bodyObj), "utf8");
@@ -128,7 +139,7 @@ export async function prepareRequestBodyAndAckState(params: {
     if (res.destroyed) return { handled: true };
   } else if (piiProxy && matched?.spec.requestTransform === "piiDocWrite") {
     try {
-      const filtered = await filterPiiDocUpdateRequest(req, reg.agentId, piiProxy);
+      const filtered = await filterPiiDocUpdateRequest(req, piiSubjectId, piiProxy);
       filteredBody = filtered.body;
       piiTriggeredFilters = filtered.triggeredFilters;
     } catch (error) {
@@ -136,9 +147,9 @@ export async function prepareRequestBodyAndAckState(params: {
       return { handled: true };
     }
     if (res.destroyed) return { handled: true };
-  } else if (piiProxy && !reg.workThread && matched?.spec.requestTransform === "piiAttachmentUpload") {
+  } else if (piiProxy && matched?.spec.requestTransform === "piiAttachmentUpload") {
     try {
-      const filtered = await filterPiiAttachmentUploadRequest(req, reg.agentId, piiProxy);
+      const filtered = await filterPiiAttachmentUploadRequest(req, piiSubjectId, piiProxy);
       if (filtered.kind === "buffered") {
         filteredBody = filtered.body;
         filteredContentType = filtered.contentType;
@@ -153,7 +164,7 @@ export async function prepareRequestBodyAndAckState(params: {
       return { handled: true };
     }
     if (res.destroyed) return { handled: true };
-  } else if (isCommunitySend || isCommunityInboxPull) {
+  } else if (isCommunitySend || isCommunityInboxPull || isWorkThreadPageCreate) {
     if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
       req.resume();
       writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
@@ -197,8 +208,14 @@ export async function prepareRequestBodyAndAckState(params: {
             }
           }
         }
-        if (isCommunitySend && !filteredSendChannel && typeof bodyObj.channel === "string" && bodyObj.channel.trim()) {
-          filteredSendChannel = bodyObj.channel;
+        if (isCommunitySend) {
+          if (!filteredSendChannel && typeof bodyObj.channel === "string" && bodyObj.channel.trim()) {
+            filteredSendChannel = bodyObj.channel;
+          }
+          sentAttachmentIds = extractAttachmentIds(bodyObj.attachments);
+        }
+        if (isWorkThreadPageCreate && typeof bodyObj.archiveAttachmentId === "string" && bodyObj.archiveAttachmentId.trim()) {
+          sentAttachmentIds = [bodyObj.archiveAttachmentId.trim()];
         }
         const hasRawAck = "ack" in bodyObj;
         const hasRawAckCursors = "ackCursors" in bodyObj;
@@ -228,6 +245,7 @@ export async function prepareRequestBodyAndAckState(params: {
     pausedRequestGuard,
     piiAttachmentFiltersHeader,
     filteredSendChannel,
+    sentAttachmentIds,
     piiTriggeredFilters,
     extFiltered,
     requestHasAckCursors,

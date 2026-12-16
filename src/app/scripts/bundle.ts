@@ -26,6 +26,7 @@ const WEB_WORKER_RUNTIME_FILES = [
   "src/lib/changelog.ts",
   "src/lib/changelog.json",
   "src/lib/compare.ts",
+  "src/lib/compare-workspace-pages.ts",
   "src/lib/step-guides.ts",
   "src/lib/usecases.ts",
   "src/lib/brand-copy.ts",

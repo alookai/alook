@@ -1,16 +1,22 @@
 import { AlookPagePublicTokenSchema } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import {
+  buildSlideCompositeEtag,
   headDocMetadataFromR2,
+  headPageThemeCssFromR2,
+  isMarkdownBackedPageType,
+  matchesIfNoneMatch,
   matchPublicDocEdgeCache,
-  normalizeDocEtag,
   putPublicDocEdgeCache,
   readDocFromR2,
+  readPageThemeCssFromR2,
 } from "@alook/shared/doc-storage"
 import { issuePublicPageViewer, pageHostOrigin } from "@alook/shared/page-viewer"
+import { isSafeSlideAssetName } from "@alook/shared/slide-markdown"
 import { Hono } from "hono"
 import { getDb } from "../services/db"
 import { renderPublicDocResponse } from "../services/public-doc-html"
+import { renderPublicSlidesResponse } from "../services/public-slides-html"
 import {
   renderPublicPageRateLimitedResponse,
   renderPublicPageResponse,
@@ -19,6 +25,7 @@ import {
 import { checkRateLimit } from "../services/rate-limit"
 import { resolveClientIp } from "../services/request-security"
 import type { AppEnv } from "../types"
+import { servePageAssetResponse } from "./pages"
 
 export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => {
   const token = c.req.param("token")
@@ -35,32 +42,47 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   const page = await queries.communityPage.getPageByPublicShareToken(db, parsed.data)
   if (!page || !page.publicShareToken) return renderPublicPageUnavailableResponse(404)
 
-  if (page.type === "docs") {
+  if (isMarkdownBackedPageType(page.type)) {
     if (!c.env.COMMUNITY_MEDIA) return renderPublicPageUnavailableResponse(503)
-    const head = await headDocMetadataFromR2(c.env, page.id)
+    const [head, themeHead] = await Promise.all([
+      headDocMetadataFromR2(c.env, page.id),
+      page.type === "slides" ? headPageThemeCssFromR2(c.env, page.id) : Promise.resolve(null),
+    ])
     if (!head) return renderPublicPageUnavailableResponse(404)
-    const ifNoneMatch = c.req.header("if-none-match")
-    if (ifNoneMatch && normalizeDocEtag(ifNoneMatch) === head.etag) {
+    const compositeEtag = page.type === "slides" ? buildSlideCompositeEtag(head.etag, themeHead?.sha256) : head.etag
+    if (matchesIfNoneMatch(c.req.header("if-none-match"), compositeEtag)) {
       return new Response(null, {
         status: 304,
         headers: {
           "Cache-Control": "private, no-cache",
-          ETag: `"${head.etag}"`,
+          ETag: `"${compositeEtag}"`,
         },
       })
     }
-    const cacheVariant = `${head.etag}:${page.title}`
+    const cacheVariant = `${page.type}:${compositeEtag}:${page.title}`
     const cachedDoc = await matchPublicDocEdgeCache(parsed.data, cacheVariant)
     if (cachedDoc) return cachedDoc
-    const stored = await readDocFromR2(c.env, page.id)
+    const [stored, themeCss] = await Promise.all([
+      readDocFromR2(c.env, page.id),
+      themeHead ? readPageThemeCssFromR2(c.env, page.id) : Promise.resolve(null),
+    ])
     if (!stored) return renderPublicPageUnavailableResponse(404)
-    const response = renderPublicDocResponse({
-      title: page.title,
-      markdown: stored.markdown,
-      updatedAt: stored.updatedAt ?? page.createdAt,
-      etag: stored.etag,
-    })
-    await putPublicDocEdgeCache(parsed.data, response, `${stored.etag}:${page.title}`)
+    const storedEtag = page.type === "slides" ? buildSlideCompositeEtag(stored.etag, themeHead?.sha256) : stored.etag
+    const response = page.type === "slides"
+      ? renderPublicSlidesResponse({
+          token: parsed.data,
+          title: page.title,
+          markdown: stored.markdown,
+          ...(themeCss ? { themeCss } : {}),
+          etag: storedEtag,
+        })
+      : renderPublicDocResponse({
+          title: page.title,
+          markdown: stored.markdown,
+          updatedAt: stored.updatedAt ?? page.createdAt,
+          etag: stored.etag,
+        })
+    await putPublicDocEdgeCache(parsed.data, response, `${page.type}:${storedEtag}:${page.title}`)
     return response
   }
 
@@ -88,4 +110,29 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
     directUrl: result.directUrl,
     contentOrigin: result.contentOrigin,
   })
+}).get("/:token/assets/:name", async (c) => {
+  const token = c.req.param("token")
+  const name = c.req.param("name")
+  const parsed = AlookPagePublicTokenSchema.safeParse(token)
+  const notFound = () => new Response("Not found", { status: 404, headers: { "Cache-Control": "private, no-store" } })
+  if (!parsed.success || !isSafeSlideAssetName(name)) return notFound()
+  const rateKey = `public:${await queries.communityPage.publicShareTokenHash(parsed.data)}:${resolveClientIp(c.req.raw)}`
+  const rate = await checkRateLimit(c.env, "community:pageOpen", rateKey)
+  if (!rate.allowed) {
+    return new Response("Too many requests", {
+      status: 429,
+      headers: { "Cache-Control": "private, no-store", "Retry-After": String(rate.retryAfterSec) },
+    })
+  }
+  const db = getDb(c.env.DB)
+  const page = await queries.communityPage.getPageByPublicShareToken(db, parsed.data)
+  if (!page || !page.publicShareToken || page.type !== "slides") return notFound()
+  return servePageAssetResponse(
+    c.req.raw,
+    c.env,
+    page.id,
+    name,
+    "private, no-cache",
+    notFound,
+  )
 })

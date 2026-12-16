@@ -173,7 +173,7 @@ function guidesAndCapabilitiesSection(): string {
     "",
     "| When / Capability | Read first / Command |",
     "|---|---|",
-    "| Inline HTML snippet, decision card (`--ask`), full-screen/shareable Alook Page (decks, demos, reports, sites), or living Markdown Doc | `@alook-rich-format.md` + `page -h` / `message send -h` |",
+    "| Inline HTML snippet, decision card (`--ask`), editable Markdown Doc, interactive Alook Slides deck, or full-screen static HTML Page | `@alook-rich-format.md` + `page -h` / `message send -h` |",
     "| Ref syntax table, visibility rules, `/c/invite/...` join, Alook product/UI instructions, unsupported Alook gap / owner product feedback, or external alerts (GitHub/Sentry/Stripe/CI) & IM (Telegram/Feishu/Slack/WeChat) | `@alook-doc.md` + `platform trigger -h` |",
     "| Spawning, steering, or coordinating local clones (`/.local/clones`) | `@alook-local-clones.md` + `clone -h` |",
     "| Editing `memory.md` / `experiences/` or reviewing memory | `@alook-memory.md` |",

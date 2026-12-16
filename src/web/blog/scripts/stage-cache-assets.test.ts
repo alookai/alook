@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { stageBlogCacheAssets, stageBlogPrefixedStaticAssets } from "./stage-cache-assets";
+import { stageBlogBuildId, stageBlogCacheAssets, stageBlogPrefixedStaticAssets } from "./stage-cache-assets";
 
 const roots: string[] = [];
 function fixture() {
@@ -49,5 +49,19 @@ describe("Blog static cache packaging", () => {
 		expect(() => stageBlogPrefixedStaticAssets(root)).toThrow("no Next static assets");
 		mkdirSync(join(root, "assets/_next/static"), { recursive: true });
 		expect(() => stageBlogPrefixedStaticAssets(root)).toThrow("no Next static assets");
+	});
+	it("stages .next/BUILD_ID into .open-next/blog-build-id.js and fails if missing or empty", () => {
+		const root = fixture();
+		const outDir = join(root, ".open-next");
+		mkdirSync(outDir, { recursive: true });
+		expect(() => stageBlogBuildId(root, outDir)).toThrow("missing .next/BUILD_ID");
+
+		mkdirSync(join(root, ".next"), { recursive: true });
+		writeFileSync(join(root, ".next/BUILD_ID"), "   \n");
+		expect(() => stageBlogBuildId(root, outDir)).toThrow("BUILD_ID is empty");
+
+		writeFileSync(join(root, ".next/BUILD_ID"), "build-2026-12-16\n");
+		expect(stageBlogBuildId(root, outDir)).toBe("build-2026-12-16");
+		expect(readFileSync(join(outDir, "blog-build-id.js"), "utf8")).toContain('return "build-2026-12-16"');
 	});
 });

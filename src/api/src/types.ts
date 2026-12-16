@@ -53,7 +53,7 @@ export interface ApiHumanAuthContext {
   user: { isBot: boolean }
 }
 
-type ApiWorkThreadMachineActor = {
+export type ApiWorkThreadMachineActor = {
   kind: "work_thread_machine"
   userId: string
   ownerUserId: string

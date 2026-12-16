@@ -9,8 +9,8 @@ import { maintainAccounts } from "./services/account-maintenance/maintain"
 import type { ApiEnv } from "./types"
 
 const PUBLIC_SHARE_HOSTS = new Set(["alook.page", "alook.page.localhost"])
-const PUBLIC_SHARE_ROOT_TOKEN_PATH = /^\/([A-Za-z0-9_-]{43})$/
-const PUBLIC_SHARE_PREFIX_TOKEN_PATH = /^\/p\/([A-Za-z0-9_-]{43})$/
+const PUBLIC_SHARE_ROOT_TOKEN_PATH = /^\/([A-Za-z0-9_-]{43})(?:\/assets\/([A-Za-z0-9._-]+))?$/
+const PUBLIC_SHARE_PREFIX_TOKEN_PATH = /^\/p\/([A-Za-z0-9_-]{43})(?:\/assets\/[A-Za-z0-9._-]+)?$/
 const PUBLIC_SHARE_API_PREFIX = "/api/public/pages/"
 const MAIN_SITE_ORIGIN = "https://alook.ai/"
 const WS_TOKEN_PATH = "/api/ws/token"
@@ -74,12 +74,11 @@ async function handlePublicShareHost(
     )
   }
 
-  const rootToken = PUBLIC_SHARE_ROOT_TOKEN_PATH.exec(pathname)
-  if (rootToken) {
+  const rootMatch = PUBLIC_SHARE_ROOT_TOKEN_PATH.exec(pathname)
+  if (rootMatch) {
     const rewrittenUrl = new URL(url.toString())
-    rewrittenUrl.pathname = `/p/${rootToken[1]}`
-    const rewritten = new Request(rewrittenUrl.toString(), request)
-    return await app.fetch(rewritten, env, ctx)
+    rewrittenUrl.pathname = rootMatch[2] ? `/p/${rootMatch[1]}/assets/${rootMatch[2]}` : `/p/${rootMatch[1]}`
+    return await app.fetch(new Request(rewrittenUrl.toString(), request), env, ctx)
   }
   if (PUBLIC_SHARE_PREFIX_TOKEN_PATH.test(pathname)) {
     return await app.fetch(request, env, ctx)

@@ -11,6 +11,7 @@ const mockListOwnedPages = vi.fn()
 const mockGetOwnedPage = vi.fn()
 const mockGetReadablePage = vi.fn()
 const mockGetReadableResource = vi.fn()
+const mockListReadablePageChannels = vi.fn()
 const mockDeleteOwnedPage = vi.fn()
 const mockGetPageByPublicShareToken = vi.fn()
 const mockSetPagePublicShareToken = vi.fn()
@@ -47,6 +48,7 @@ vi.mock("@alook/shared/db", async () => {
         getOwnedPage: (...args: unknown[]) => mockGetOwnedPage(...args),
         getReadablePage: (...args: unknown[]) => mockGetReadablePage(...args),
         getReadableResource: (...args: unknown[]) => mockGetReadableResource(...args),
+        listReadablePageChannels: (...args: unknown[]) => mockListReadablePageChannels(...args),
         deleteOwnedPage: (...args: unknown[]) => mockDeleteOwnedPage(...args),
         getPageByPublicShareToken: (...args: unknown[]) => mockGetPageByPublicShareToken(...args),
         setPagePublicShareToken: (...args: unknown[]) => mockSetPagePublicShareToken(...args),
@@ -56,6 +58,7 @@ vi.mock("@alook/shared/db", async () => {
 })
 
 import { app } from "../app"
+import { pagesRoutes } from "./pages"
 import { resolveDocAccess } from "@alook/shared/doc-storage"
 
 const SECRET = "pages-test-secret"
@@ -140,8 +143,10 @@ function makeFakeR2(): R2Bucket {
     async delete(key: string | string[]) {
       for (const k of Array.isArray(key) ? key : [key]) store.delete(k)
     },
-    async list() {
-      return { objects: [], truncated: false }
+    async list(opts?: { prefix?: string }) {
+      const prefix = opts?.prefix ?? ""
+      const objects = [...store.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key }))
+      return { objects, truncated: false }
     },
   } as unknown as R2Bucket
 }
@@ -201,7 +206,7 @@ describe("pages & public-pages routes", () => {
       contractVersion: BUSINESS_SCHEMA_VERSION,
       error: {
         code: "not_allowed",
-        message: "forbidden: bot-only endpoint",
+        message: "forbidden: bot or work thread required",
         retryable: false,
       },
     })
@@ -302,6 +307,7 @@ describe("pages & public-pages routes", () => {
     )
     expect(humanCoverForbidden.status).toBe(403)
 
+    mockGetOwnedPage.mockResolvedValueOnce({ ...storedPage, type: "page" })
     mockResolveBotActor.mockResolvedValueOnce({
       kind: "bot",
       actor: {
@@ -405,7 +411,7 @@ describe("pages & public-pages routes", () => {
     expect(viewerData.title).toBe("Shared HTML")
   })
 
-  it("grants read-only access and blocks writes for work_thread_machine actors in resolveDocAccess and pages routes", async () => {
+  it("grants owner-identity edit access (without share management) for work_thread_machine actors in resolveDocAccess and pages routes", async () => {
     const access = await resolveDocAccess(
       {} as Database,
       "page_doc_1",
@@ -419,7 +425,7 @@ describe("pages & public-pages routes", () => {
     )
     expect(access).toMatchObject({
       page: { id: "page_doc_1", ownerUserId: "owner_1" },
-      canEdit: false,
+      canEdit: true,
       canManageShare: false,
     })
 
@@ -448,11 +454,11 @@ describe("pages & public-pages routes", () => {
       env,
     )
     expect(readable.status).toBe(200)
-    const docBody = (await readable.json()) as { canEdit: boolean; canManageShare: boolean }
-    expect(docBody.canEdit).toBe(false)
+    const docBody = (await readable.json()) as { canEdit: boolean; canManageShare: boolean; etag: string }
+    expect(docBody.canEdit).toBe(true)
     expect(docBody.canManageShare).toBe(false)
 
-    const forbiddenWrite = await app.request(
+    const editableWrite = await app.request(
       "https://alook.ai/api/community/pages/page_doc_1/doc",
       {
         method: "PUT",
@@ -461,10 +467,242 @@ describe("pages & public-pages routes", () => {
           "X-Work-Thread-Id": "wt_1",
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ markdown: "# nope" }),
+        body: JSON.stringify({ markdown: "# Launch Notes\n\nUpdated", ifMatch: docBody.etag }),
       },
       env,
     )
-    expect(forbiddenWrite.status).toBe(403)
+    expect(editableWrite.status).toBe(200)
+
+    const forbiddenShare = await app.request(
+      "https://alook.ai/api/community/pages/page_doc_1/share",
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: "Bearer cmk_work_thread_machine_token",
+          "X-Work-Thread-Id": "wt_1",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ publicAccess: true }),
+      },
+      env,
+    )
+    expect(forbiddenShare.status).toBe(403)
+  })
+
+  it("supports slides read/write preserving theme.css, page-scoped asset upload/immutable read, and R2 cascade delete", async () => {
+    const png1x1 = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=",
+      "base64",
+    )
+    const slidesPage = {
+      id: "page_slides_1",
+      artifactId: "sld_1",
+      archiveAttachmentId: "att_slides_1",
+      ownerUserId: "owner_1",
+      botId: "bot_1",
+      publicShareToken: null,
+      type: "slides",
+      title: "Launch Deck",
+      createdAt: "2026-12-16T05:00:00.000Z",
+    }
+    mockGetReadableResource.mockResolvedValue(slidesPage)
+    mockGetOwnedPage.mockResolvedValue(slidesPage)
+    mockDeleteOwnedPage.mockResolvedValue({ id: slidesPage.id })
+
+    await env.COMMUNITY_MEDIA.put("docs/page_slides_1/content.md", "<!-- theme: noir -->\n\n# Launch Deck")
+    await env.COMMUNITY_MEDIA.put("pages/page_slides_1/theme.css", ":root { --slide-accent: #C84B31; }")
+
+    const getRes = await app.request(
+      "https://alook.ai/api/community/pages/page_slides_1/doc",
+      { method: "GET", headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },
+      env,
+    )
+    expect(getRes.status).toBe(200)
+    const initial = (await getRes.json()) as { type: string; markdown: string; themeCss?: string; etag: string }
+    expect(initial.type).toBe("slides")
+    expect(initial.themeCss).toBe(":root { --slide-accent: #C84B31; }")
+
+    // Human Markdown edit omitting themeCss MUST preserve existing theme.css
+    const putPreserve = await app.request(
+      "https://alook.ai/api/community/pages/page_slides_1/doc",
+      {
+        method: "PUT",
+        headers: {
+          Cookie: humanCookie(),
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({ markdown: "<!-- theme: noir -->\n\n# Launch Deck\n\n---\n\n## Slide 2", ifMatch: initial.etag }),
+      },
+      env,
+    )
+    expect(putPreserve.status).toBe(200)
+    const preserved = (await putPreserve.json()) as { themeCss?: string; etag: string }
+    expect(preserved.themeCss).toBe(":root { --slide-accent: #C84B31; }")
+
+    // Reject non-image SVG upload (415)
+    const badAsset = await app.request(
+      "https://alook.ai/api/community/pages/page_slides_1/assets",
+      {
+        method: "POST",
+        headers: { Cookie: humanCookie(), "Content-Type": "image/svg+xml", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+        body: "<svg onload=alert(1)/>",
+      },
+      env,
+    )
+    expect(badAsset.status).toBe(415)
+
+    // Upload valid PNG asset
+    const uploadAsset = await app.request(
+      "https://alook.ai/api/community/pages/page_slides_1/assets",
+      {
+        method: "POST",
+        headers: { Cookie: humanCookie(), "Content-Type": "image/png", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+        body: png1x1,
+      },
+      env,
+    )
+    expect(uploadAsset.status).toBe(201)
+    const assetJson = (await uploadAsset.json()) as { path: string; name: string; contentType: string; url: string }
+    expect(assetJson.path).toMatch(/^\.\/assets\/[0-9a-f]{16}\.png$/)
+    expect(assetJson.contentType).toBe("image/png")
+
+    // Serve asset with private immutable Cache-Control (B3) + 304 on If-None-Match
+    const readAsset = await app.request(
+      `https://alook.ai${assetJson.url}`,
+      { method: "GET", headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },
+      env,
+    )
+    expect(readAsset.status).toBe(200)
+    expect(readAsset.headers.get("cache-control")).toBe("private, max-age=31536000, immutable")
+    expect(readAsset.headers.get("content-type")).toBe("image/png")
+    const assetEtag = readAsset.headers.get("etag")!
+    const cachedAsset = await app.request(
+      `https://alook.ai${assetJson.url}`,
+      { method: "GET", headers: { Cookie: humanCookie(), "If-None-Match": assetEtag, [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },
+      env,
+    )
+    expect(cachedAsset.status).toBe(304)
+
+    // B4: Oversized UTF-8 themeCss (> 64 KiB bytes, < 64K UTF-16 chars) rejected BEFORE mutating content.md
+    const beforeMd = await (await env.COMMUNITY_MEDIA.get("docs/page_slides_1/content.md"))!.text()
+    const oversizedUtf8Css = `:root{--x:"${"\u00e9".repeat(35_000)}"}`
+    const badThemeRes = await app.request(
+      "https://alook.ai/api/community/pages/page_slides_1/doc",
+      {
+        method: "PUT",
+        headers: { Cookie: humanCookie(), "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+        body: JSON.stringify({ markdown: "# Should Not Persist", themeCss: oversizedUtf8Css, ifMatch: preserved.etag }),
+      },
+      env,
+    )
+    expect(badThemeRes.status).toBe(400)
+    expect(await (await env.COMMUNITY_MEDIA.get("docs/page_slides_1/content.md"))!.text()).toBe(beforeMd)
+
+    // P2: 409 conflict snapshot includes themeCss (tested directly against pagesRoutes before contract-envelope wrapping)
+    const conflictRes = await pagesRoutes.request(
+      "https://alook.ai/page_slides_1/doc",
+      {
+        method: "PUT",
+        headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+        body: JSON.stringify({ markdown: "# Stale", ifMatch: "wrong_etag" }),
+      },
+      env,
+    )
+    expect(conflictRes.status).toBe(409)
+    const conflictJson = (await conflictRes.json()) as { current?: { themeCss?: string } }
+    expect(conflictJson.current?.themeCss).toBe(":root { --slide-accent: #C84B31; }")
+
+    // B4: Clearing themeCss with unchanged Markdown invalidates composite HTTP ETag (no stale 304)
+    const beforeClearGet = await pagesRoutes.request(
+      "https://alook.ai/page_slides_1/doc",
+      { method: "GET", headers: { Cookie: humanCookie() } },
+      env,
+    )
+    const compositeBeforeClear = beforeClearGet.headers.get("etag")!
+    expect(compositeBeforeClear).toContain(":")
+    const cachedBeforeClear = await pagesRoutes.request(
+      "https://alook.ai/page_slides_1/doc",
+      { method: "GET", headers: { Cookie: humanCookie(), "If-None-Match": compositeBeforeClear } },
+      env,
+    )
+    expect(cachedBeforeClear.status).toBe(304)
+    const clearedRes = await pagesRoutes.request(
+      "https://alook.ai/page_slides_1/doc",
+      {
+        method: "PUT",
+        headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+        body: JSON.stringify({ markdown: beforeMd, themeCss: null, ifMatch: preserved.etag }),
+      },
+      env,
+    )
+    expect(clearedRes.status).toBe(200)
+    expect(clearedRes.headers.get("etag")).not.toBe(compositeBeforeClear)
+    const afterClearGet = await pagesRoutes.request(
+      "https://alook.ai/page_slides_1/doc",
+      { method: "GET", headers: { Cookie: humanCookie(), "If-None-Match": compositeBeforeClear } },
+      env,
+    )
+    expect(afterClearGet.status).toBe(200)
+    expect(((await afterClearGet.json()) as { themeCss?: string }).themeCss).toBeUndefined()
+
+    // B2: Reject asset upload/read on type:"docs" pages to prevent R2 orphans
+    mockGetReadableResource.mockResolvedValueOnce({ ...slidesPage, id: "page_doc_only", type: "docs" })
+    const docAssetUpload = await app.request(
+      "https://alook.ai/api/community/pages/page_doc_only/assets",
+      { method: "POST", headers: { Cookie: humanCookie(), "Content-Type": "image/png", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, body: png1x1 },
+      env,
+    )
+    expect(docAssetUpload.status).toBe(400)
+    mockGetReadableResource.mockResolvedValueOnce({ ...slidesPage, id: "page_doc_only", type: "docs" })
+    const docAssetGet = await app.request(
+      `https://alook.ai/api/community/pages/page_doc_only/assets/${assetJson.name}`,
+      { method: "GET", headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },
+      env,
+    )
+    expect(docAssetGet.status).toBe(404)
+
+    // Reject readonly asset upload (403)
+    mockGetReadableResource.mockResolvedValueOnce({ ...slidesPage, ownerUserId: "other_owner" })
+    mockListReadablePageChannels.mockResolvedValueOnce([])
+    const roAssetUpload = await app.request(
+      "https://alook.ai/api/community/pages/page_slides_1/assets",
+      { method: "POST", headers: { Cookie: humanCookie(), "Content-Type": "image/png", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, body: png1x1 },
+      env,
+    )
+    expect(roAssetUpload.status).toBe(403)
+
+    // Reject path traversal asset name
+    const badName = await app.request(
+      "https://alook.ai/api/community/pages/page_slides_1/assets/..evil.png",
+      { method: "GET", headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },
+      env,
+    )
+    expect(badName.status).toBe(400)
+
+    // P1-3: Reject PUT /:id/cover on slides/docs and defensively delete any legacy page-covers/<id> on DELETE
+    mockResolveBotActor.mockResolvedValueOnce({
+      kind: "bot",
+      actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true },
+    })
+    const coverOnSlides = await app.request(
+      "https://alook.ai/api/community/pages/page_slides_1/cover",
+      { method: "PUT", headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "image/png", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, body: png1x1 },
+      env,
+    )
+    expect(coverOnSlides.status).toBe(400)
+    await env.COMMUNITY_MEDIA.put("page-covers/page_slides_1", png1x1)
+
+    // Cascade delete removes content.md, theme.css, assets/*, and any legacy cover
+    const delRes = await app.request(
+      "https://alook.ai/api/community/pages/page_slides_1",
+      { method: "DELETE", headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },
+      env,
+    )
+    expect(delRes.status).toBe(200)
+    expect(await env.COMMUNITY_MEDIA.get("docs/page_slides_1/content.md")).toBeNull()
+    expect(await env.COMMUNITY_MEDIA.get("pages/page_slides_1/theme.css")).toBeNull()
+    expect(await env.COMMUNITY_MEDIA.get(`pages/page_slides_1/assets/${assetJson.name}`)).toBeNull()
+    expect(await env.COMMUNITY_MEDIA.get("page-covers/page_slides_1")).toBeNull()
   })
 })

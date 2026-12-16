@@ -23,9 +23,21 @@
   gap: 32px;
 }
 
+.layout[data-headerless="true"] {
+  padding-top: 68px;
+}
+
 @media (min-width: 640px) {
   .layout {
     padding: 36px 36px 88px;
+  }
+
+  .layout[data-headerless="true"] {
+    padding-top: 36px;
+  }
+
+  .layout[data-headerless="true"] .headerBlock {
+    padding-right: 120px;
   }
 }
 

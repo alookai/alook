@@ -17,7 +17,7 @@ const EXPECTED_POLICY_ROUTE_COUNTS: Readonly<Record<string, number>> = {
 const SENSITIVE_DENYLIST_PATHS = [
   "attachment-preview.ts", "auth.ts", "automation.ts", "automation/", "billing.ts", "bots/avatar.ts", "bots/session.ts",
   "bots/telemetry-and-notifications.ts", "bots/webhooks.ts", "channels/access-and-pins.ts", "channels/create.ts",
-  "channels/item.ts", "daemon.ts", "daemon/", "friends/mutations.ts", "internal.ts", "invites.ts", "machines/control.ts",
+  "daemon.ts", "daemon/", "friends/mutations.ts", "internal.ts", "invites.ts", "machines/control.ts",
   "messages/external-send.ts", "messages/forward.ts", "messages/marks-and-reactions.ts", "native-oauth-web.ts",
   "notifications-devices.ts", "servers/invites-and-icon.ts", "stripe-webhook.ts", "users/account-deletion.ts",
   "users/dms.ts", "users/notifications.ts", "webhooks.ts", "work.ts", "work/", "ws-token.ts",
@@ -25,11 +25,21 @@ const SENSITIVE_DENYLIST_PATHS = [
 
 // Non-GET routes explicitly approved for `work_thread_machine`; every other allowlisted route must be `GET`.
 export const APPROVED_WORK_THREAD_POST_ROUTES: Readonly<Record<string, string>> = {
+  "DELETE /api/community/messages/:id/properties": "Remove message emoji/tag as owner (marks forbidden 403) with work-thread system event",
+  "DELETE /api/community/pages/:id": "Delete owner Page/Doc with work-thread system event",
+  "PATCH /api/community/channels/:id": "Rename side thread by ref (same scope as bots) with work-thread system event",
   "POST /api/community/bots/creation-requests": "Owner-approval bot creation card in bound work thread",
   "POST /api/community/channels/:id/attachments": "Attachment upload strictly scoped to actor.workThreadId",
+  "POST /api/community/channels/:id/messages": "Send message as owner (self-thread send forbidden 403) with work-thread system event",
   "POST /api/community/machines/:id/discover-models": "Read-only model discovery on owner machine (local_first)",
+  "POST /api/community/pages": "Create owner Page/Doc with work-thread system event",
   "POST /api/community/platform/feedback": "Rate-limited platform feedback attributed to owner/work thread",
   "POST /api/community/servers/setup-requests": "Owner-approval server setup card in bound work thread",
+  "POST /api/community/users/me/inbox/ack": "Explicit owner read-cursor ack + mention sync with work-thread system event",
+  "POST /api/community/users/me/inbox/pull": "Read owner unread (read-only unless explicit --ack cursors supplied)",
+  "PUT /api/community/messages/:id/properties": "Set message emoji/tag as owner (marks forbidden 403) with work-thread system event",
+  "PUT /api/community/pages/:id/cover": "Update owner Page cover with work-thread system event",
+  "PUT /api/community/pages/:id/doc": "Update owner Doc markdown with work-thread system event",
 }
 
 export interface ExtractedWorkThreadApiRoute {
@@ -479,7 +489,9 @@ export function crossCheckApiAndRoutePolicy(
     }
     for (const method of spec.methods) {
       if (!isWorkThreadAllowedByPolicy(spec, method)) continue
-      if (method !== "GET" && method !== "POST") violations.push(`route-policy "${spec.id}": workThreadAllowed permits forbidden HTTP method ${method}`)
+      if (method !== "GET" && method !== "POST" && method !== "PUT" && method !== "PATCH" && method !== "DELETE") {
+        violations.push(`route-policy "${spec.id}": workThreadAllowed permits forbidden HTTP method ${method}`)
+      }
       policyEntries.set(`${method} ${spec.id}`, { spec, method })
     }
   }
@@ -495,10 +507,16 @@ export function crossCheckApiAndRoutePolicy(
     if (seenApiKeys.has(apiKey)) violations.push(`${route.file}: duplicate allowWorkThreadMachine route registration "${apiKey}"`)
     seenApiKeys.add(apiKey)
     if (route.method !== "GET" && !Object.hasOwn(APPROVED_WORK_THREAD_POST_ROUTES, apiKey)) violations.push(`${route.file}: non-GET route "${apiKey}" is not in APPROVED_WORK_THREAD_POST_ROUTES`)
-    const samplePath = route.fullPath.replace(/:[^/]+/g, "sample-id")
-    const matched = policyTable === PROXY_ROUTE_TABLE
-      ? (() => { const m = matchProxyRoute(route.method, samplePath, samplePath); return m && !m.methodMismatchStatus && !m.queryMismatchStatus ? m.spec : null })()
-      : (policyTable.find((s) => s.pattern.test(samplePath) && (s.methods === "*" || s.methods.includes(route.method))) ?? null)
+    const samplePaths = [
+      route.fullPath.replace(/:[^/]+/g, "sample-id"),
+      ...(route.fullPath.includes("/:") ? [route.fullPath.replace(/:[^/]+/g, "resolve")] : []),
+    ]
+    const findPolicyMatch = (candidate: string) =>
+      policyTable === PROXY_ROUTE_TABLE
+        ? (() => { const m = matchProxyRoute(route.method, candidate, candidate); return m && !m.methodMismatchStatus && !m.queryMismatchStatus ? m.spec : null })()
+        : (policyTable.find((s) => s.pattern.test(candidate) && (s.methods === "*" || s.methods.includes(route.method))) ?? null)
+    const matched = samplePaths.map(findPolicyMatch).find((s) => s !== null && isWorkThreadAllowedByPolicy(s, route.method))
+      ?? findPolicyMatch(samplePaths[0]!)
     if (!matched || !isWorkThreadAllowedByPolicy(matched, route.method)) {
       violations.push(`API allowlist -> route-policy mismatch: "${apiKey}" (${route.file}) is not permitted for work threads in src/daemon/src/credentials/route-policy.ts`)
       continue

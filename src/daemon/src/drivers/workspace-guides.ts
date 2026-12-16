@@ -1,4 +1,5 @@
-import { lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { WORK_THREAD_CLI_GUIDE_CONTENT } from "@alook/shared/community-cli-contract";
 import { INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
@@ -14,7 +15,7 @@ export const LEGACY_ALOOK_PAGE_GUIDE_FILENAME = "alook-page.md";
 export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "# Alook Rich Format Guide",
   "",
-  "Use this guide whenever you embed inline HTML previews, send decision cards, or create, read, edit, share, or delete an Alook Doc (Markdown) or static HTML Alook Page.",
+  "Use this guide whenever you embed inline HTML previews, send decision cards, or create, read, edit, share, or delete an Alook Doc (Markdown), Alook Slides deck, or static HTML Alook Page.",
   "",
   "## Message formatting",
   "",
@@ -55,7 +56,8 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "| Plain text / `.md` attachment | Plans, reviews, logs, summaries, code diffs | Inline prose in chat |",
   "| Inline HTML (`[alook-html-preview](id)`) | One-off charts, diagrams, sequence flows, or small visual snippets inside a message | Single-file inline preview (80–2000px) |",
   "| **Alook Doc** (`type: \"docs\"`) | Living specs, RFCs, meeting notes, and editable Markdown documents shared with humans and bots | Editorial Markdown reader + lazy Tiptap editor, ETag-locked writes, optional public `/p/<token>` link |",
-  "| **Alook Page** | Full-screen or multi-file static HTML/CSS/JS sites, demos, decks, reports, or shareable web pages | Hosted static site card, reusable across channels, optional public `alook.page` link |",
+  "| **Alook Slides** (`type: \"slides\"`) | Interactive 16:9 presentation decks authored in Markdown (`---`-separated slides) with optional `theme.css` & `./assets/*` images | Live 16:9 stage + in-place editor, ETag-locked writes, optional public `/p/<token>` link |",
+  "| **Alook Page** | Full-screen or multi-file static HTML/CSS/JS sites, demos, reports, or shareable web pages | Hosted static site card, reusable across channels, optional public `alook.page` link |",
   "",
   "### Workflows & rules",
   "",
@@ -64,6 +66,10 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "- **Alook Docs (Markdown)**:",
   "  - **Publish**: `$ALOOK_CLI page upload --file <doc.md> [--title \"...\"]` → `$ALOOK_CLI message send --target <ref> --page <page_id> --stdin` (no preview/cover needed).",
   "  - **Read & Edit**: `$ALOOK_CLI page read --id <page_id>` (returns `markdown`, `title`, `etag`) → `$ALOOK_CLI page write --id <page_id> --if-match <etag> (--file <doc.md> | --stdin) [--title \"...\"]`. On `409`, re-read and merge before retrying.",
+  "- **Alook Slides (Markdown + optional `theme.css` & `./assets/*`)**:",
+  "  - **Format**: separate slides with `---`. Deck directives on slide 1: `<!-- theme: alook-light|alook-dark|paper|swiss|editorial|noir -->` (default `alook-light`; `alook-light` & `alook-dark` render `DM Sans` 800 + handwritten `Caveat` blue emphasis on `*emphasized*` heading words, tilted cut-paper sticker kickers, and Technostalgia hardware surfaces), `<!-- font: serif|sans|mono -->`, `<!-- accent: #hex -->`. Per-slide directives: `<!-- layout: cover|default|split|two-col|quote -->`, `<!-- kicker: ... -->`, `<!-- tone: surface|tinted|inverted -->`, `<!-- accent: #hex -->`, `<!-- class: custom-cls -->`, `<!-- clicks -->`. Use `|||` for `two-col` splits and `![alt](./assets/<name>)` for local PNG/JPEG/WebP/GIF images (`<= 5 MiB`). Add an optional scoped `theme.css` (`<= 64 KiB`) in the deck directory for custom theming.",
+  "  - **Publish**: `$ALOOK_CLI page upload --slides <slides.md|dir> [--title \"...\"]` → `$ALOOK_CLI message send --target <ref> --page <page_id> --stdin` (directory auto-uploads `slides.md`, optional `theme.css`, and `assets/*`; upload extra images anytime via `$ALOOK_CLI page asset upload --id <page_id> --file <img>`).",
+  "  - **Read & Edit**: `$ALOOK_CLI page read --id <page_id>` → `$ALOOK_CLI page write --id <page_id> --if-match <etag> (--file <slides.md> | --stdin)` (omitting `theme.css` preserves existing custom theme).",
   "- **Static HTML Alook Page**:",
   "  - **Build & verify locally**: author a self-contained static HTML/CSS/JS directory with root `index.html`. Run `$ALOOK_CLI page preview --dir <dir> --out preview.png` and inspect the 16:10 screenshot before uploading.",
   "  - **Upload & share**: `$ALOOK_CLI page upload --dir <dir> [--title \"...\"] [--cover preview.png]` → `$ALOOK_CLI message send --target <ref> --page <page_id> --stdin`.",
@@ -348,7 +354,18 @@ function syncManagedFile(target: string, content: string): boolean {
   } catch (error: unknown) {
     if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
   }
-  writeFileSync(target, content, "utf8");
+  const tmp = `${target}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`;
+  try {
+    writeFileSync(tmp, content, "utf8");
+    renameSync(tmp, target);
+  } catch (error) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // Best-effort cleanup of temp file.
+    }
+    throw error;
+  }
   return true;
 }
 

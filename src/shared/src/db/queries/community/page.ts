@@ -68,8 +68,10 @@ export async function createPage(db: Database, data: {
     createdAt: sql<string>`${data.createdAt}`.as("created_at"),
   }).from(user).where(and(
     eq(user.id, data.botId),
-    eq(user.isBot, true),
-    sql`+${user.ownerUserId} = ${data.ownerUserId}`,
+    or(
+      eq(user.id, data.ownerUserId),
+      and(eq(user.isBot, true), sql`+${user.ownerUserId} = ${data.ownerUserId}`),
+    ),
     isNull(user.deletedAt),
     activeActor(db, data.ownerUserId),
   ))).onConflictDoNothing({ target: communityPage.id }).returning();
@@ -184,7 +186,7 @@ export async function listReadablePageChannels(db: Database, id: string, readerI
 export async function updatePageTitle(db: Database, id: string, title: string) {
   const [row] = await db.update(communityPage)
     .set({ title })
-    .where(and(eq(communityPage.id, id), eq(communityPage.type, "docs")))
+    .where(and(eq(communityPage.id, id), or(eq(communityPage.type, "docs"), eq(communityPage.type, "slides"))))
     .returning({
       id: communityPage.id,
       title: communityPage.title,

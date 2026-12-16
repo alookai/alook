@@ -1,5 +1,6 @@
 <!doctype html>
 <title>Alook</title>
+<meta name="robots" content="noindex, nofollow">
 <script>
 (() => {
 if (location.origin !== 'https://alook.ai') return;
@@ -29,6 +30,55 @@ if (location.hash === '#signup') {
   };
   return;
 }
+if (/(?:^|;\s*)alook_analytics_consent=v1\.denied(?:;|$)/.test(document.cookie)) {
+  try { window.sessionStorage?.removeItem('alook:landing-attribution'); } catch {}
+  return;
+}
+const landingAttributionKey = 'alook:landing-attribution';
+const publicPathRe = /^\/(?:download|pricing|security|changelog|contact|privacy|terms|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|(?:tools|compare|agents|tutorials|usecases)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/;
+const clickKeys = ['gclid', 'gbraid', 'wbraid', 'gad_source'];
+const campaignKeys = ['utm_id', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_source_platform', 'utm_creative_format', 'utm_marketing_tactic'];
+function takeMissedLandingAttribution() {
+  const hasGaSession = /(?:^|;\s*)_ga_STBCL8F4ZY=/.test(document.cookie);
+  let raw = null;
+  try {
+    const storage = window.sessionStorage;
+    if (!storage) return null;
+    raw = storage.getItem(landingAttributionKey);
+    if (raw !== null) storage.removeItem(landingAttributionKey);
+  } catch {
+    return null;
+  }
+  if (!window.frameElement || hasGaSession || !raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.pageLocation !== 'string' || typeof parsed.pageReferrer !== 'string'
+      || typeof parsed.expiresAt !== 'number' || !Number.isFinite(parsed.expiresAt) || parsed.expiresAt <= Date.now()) return null;
+    const loc = new URL(parsed.pageLocation);
+    if (loc.origin !== location.origin || !publicPathRe.test(loc.pathname)) return null;
+    const safeLocation = new URL(loc.pathname, location.origin);
+    for (const key of clickKeys) {
+      const value = loc.searchParams.get(key);
+      if (value && /^[a-zA-Z0-9_-]{1,512}$/.test(value)) safeLocation.searchParams.set(key, value);
+    }
+    for (const key of campaignKeys) {
+      const value = loc.searchParams.get(key);
+      if (value && /^[\p{L}\p{N} _~.+-]{1,128}$/u.test(value)) safeLocation.searchParams.set(key, value);
+    }
+    let safeReferrer = '';
+    if (parsed.pageReferrer) {
+      try {
+        const ref = new URL(parsed.pageReferrer);
+        if ((ref.protocol === 'https:' || ref.protocol === 'http:') && (ref.origin !== location.origin || publicPathRe.test(ref.pathname))) {
+          safeReferrer = ref.origin + ref.pathname;
+        }
+      } catch {}
+    }
+    return { page_location: safeLocation.href, page_referrer: safeReferrer };
+  } catch {
+    return null;
+  }
+}
 gtag('consent', 'default', { analytics_storage: 'granted', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' });
 gtag('js', new Date());
 const fields = { page_location: 'https://alook.ai/analytics/product', page_referrer: '', page_title: 'Alook' };
@@ -50,7 +100,11 @@ const authReasons = {
   ACCOUNT_NOT_LINKED: 'Account not linked', SIGNUP_DISABLED: 'Sign-up disabled',
   NETWORK_ERROR: 'Network request failed', UNKNOWN_ERROR: 'No recognized error detail returned'
 };
-gtag('config', 'G-STBCL8F4ZY', { send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false, ...fields });
+const landing = takeMissedLandingAttribution();
+gtag('config', 'G-STBCL8F4ZY', { send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false, ...fields, ...(landing || {}) });
+if (landing) {
+  gtag('event', 'page_view', { ...fields, ...landing, send_to: 'G-STBCL8F4ZY' });
+}
 window.sendProductEvent = function ({ event, params }) {
   if (!['landing_cta_clicked', 'blog_newsletter_subscribed', 'login_page_view', 'sign_up', 'sign_in_success', 'sign_in_failed', 'onboarding_enter_clicked', 'onboarding_first_message', 'invitation_link_visit', 'community_onboarding_started', 'community_onboarding_stage_completed', 'community_onboarding_skipped', 'community_onboarding_completed', 'human_invitation_sent', 'human_invitation_copied', 'invited_human_joined', 'runtime_connected', 'first_agent_reply_persisted', 'pricing_cta_click', 'begin_checkout'].includes(event)) return;
   const safe = {};

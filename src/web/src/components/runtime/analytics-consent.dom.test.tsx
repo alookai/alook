@@ -88,7 +88,7 @@ afterEach(() => {
 })
 
 describe("AnalyticsConsent", () => {
-  it.each(["/", "/privacy", "/blog/public-article", "/tutorials", "/tutorials/first-agent", "/usecases", "/usecases/team-updates", "/terms"])("waits for default persistence before loading GTM on public %s without a choice UI", async pathname => {
+  it.each(["/", "/privacy", "/blog/public-article", "/tutorials", "/tutorials/first-agent", "/usecases", "/usecases/team-updates", "/terms"])("mounts GTM without waiting for default persistence on public %s without a choice UI", async pathname => {
     route.pathname = pathname
     window.history.replaceState({}, "", pathname)
     let finish!: (response: Response) => void
@@ -98,7 +98,7 @@ describe("AnalyticsConsent", () => {
     await waitFor(() => expect(fetcher).toHaveBeenCalledOnce())
     expect(screen.queryByTestId(tid.analyticsConsentBanner)).not.toBeInTheDocument()
     expect(screen.queryByTestId(tid.analyticsPreferenceControl)).not.toBeInTheDocument()
-    expect(screen.queryByTestId("google-tag-manager")).not.toBeInTheDocument()
+    expect(screen.getByTestId("google-tag-manager")).toBeInTheDocument()
     expect(screen.getByTestId(tid.ahrefsAnalyticsFrame)).toHaveAttribute("sandbox", "allow-scripts")
     expect(consentCommands().at(-1)?.[2]).toEqual({
       analytics_storage: "granted", ad_storage: "granted", ad_user_data: "granted", ad_personalization: "denied",
@@ -113,7 +113,7 @@ describe("AnalyticsConsent", () => {
       document.cookie = "alook_analytics_consent=v1.granted; Path=/"
       finish(new Response(JSON.stringify({ decision: "granted" })))
     })
-    await screen.findByTestId("google-tag-manager")
+    expect(screen.getByTestId("google-tag-manager")).toBeInTheDocument()
   })
 
   it("honors a previous Privacy denial without resaving it", async () => {
@@ -300,6 +300,17 @@ describe("AnalyticsConsent", () => {
     } finally {
       readyStateSpy.mockRestore()
     }
+  })
+
+  it("clears stored landing attribution when consent is denied", () => {
+    sessionStorage.setItem("alook:landing-attribution", JSON.stringify({
+      pageLocation: "https://alook.ai/?utm_source=google",
+      pageReferrer: "https://www.google.com/",
+      expiresAt: Date.now() + 60_000,
+    }))
+    document.cookie = "alook_analytics_consent=v1.denied; Path=/"
+    render(<AnalyticsConsent />)
+    expect(sessionStorage.getItem("alook:landing-attribution")).toBeNull()
   })
 })
 

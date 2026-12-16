@@ -338,6 +338,20 @@ export function computeTargetScrollTop(
   return null
 }
 
+function queryFirstNewTarget(root: HTMLDivElement, items: FlatItem[], id: string, messageIdx: number | null): HTMLElement | null {
+  const body = queryMessageBodyById(root, id)
+  if (body) return body
+  const item = messageIdx !== null ? items[messageIdx] : undefined
+  return item?.kind === "bot_error_fold" ? queryRowByKey(root, item.key) : null
+}
+
+function classifyRectVisibility(rect: DOMRect, viewport: DOMRect, viewportInsetEnd: number): NewDividerVisibility {
+  if (rect.height <= 0 || rect.width <= 0 || viewport.height <= 0 || viewport.width <= 0) return "pending"
+  if (rect.bottom <= viewport.top) return "above"
+  if (rect.top >= viewport.bottom - viewportInsetEnd) return "below"
+  return rect.right > viewport.left && rect.left < viewport.right ? "visible" : "pending"
+}
+
 export function computeNewDividerVisibility(
   root: HTMLDivElement | null,
   ctx: { items: FlatItem[]; newDividerBefore?: string; newDividerSeq?: number; visible: boolean; dataState: MessagePositionState; viewportInsetEnd: number },
@@ -348,26 +362,29 @@ export function computeNewDividerVisibility(
   const viewport = root.getBoundingClientRect()
   const divider = queryNewDivider(root, id)
   if (divider) {
-    const rect = divider.getBoundingClientRect()
-    if (rect.height <= 0 || rect.width <= 0 || viewport.height <= 0 || viewport.width <= 0) return "pending"
-    if (rect.bottom <= viewport.top) return "above"
-    if (rect.top >= viewport.bottom - ctx.viewportInsetEnd) return "below"
-    return rect.right > viewport.left && rect.left < viewport.right ? "visible" : "pending"
+    const dividerState = classifyRectVisibility(divider.getBoundingClientRect(), viewport, ctx.viewportInsetEnd)
+    if (dividerState !== "above") return dividerState
+    const messageIdx = findMessageIndex(ctx.items, id)
+    const firstNewEl = queryFirstNewTarget(root, ctx.items, id, messageIdx)
+    if (firstNewEl) return classifyRectVisibility(firstNewEl.getBoundingClientRect(), viewport, ctx.viewportInsetEnd)
+    if (bridge && messageIdx !== null) {
+      const msgBounds = bridge.getItemBounds(messageIdx)
+      if (msgBounds && bridge.getListTopOffset() + msgBounds.end - root.scrollTop > 0) return "pending"
+    }
+    return "above"
   }
   const targetIdx = findMountScrollTargetIndex(ctx.items, id)
   if (targetIdx !== null) {
-    const rect = queryMessageBodyById(root, id)?.getBoundingClientRect()
-    if (rect) {
-      if (rect.bottom <= viewport.top) return "above"
-      if (rect.top >= viewport.bottom - ctx.viewportInsetEnd) return "below"
-      return "visible"
-    }
+    const messageIdx = findMessageIndex(ctx.items, id)
+    const firstNewEl = queryFirstNewTarget(root, ctx.items, id, messageIdx)
+    if (firstNewEl) return classifyRectVisibility(firstNewEl.getBoundingClientRect(), viewport, ctx.viewportInsetEnd)
     if (bridge) {
       const bounds = bridge.getItemBounds(targetIdx)
       if (bounds) {
+        const bottomBounds = messageIdx !== null ? (bridge.getItemBounds(messageIdx) ?? bounds) : bounds
         const listTopOffset = bridge.getListTopOffset()
         const topInRoot = listTopOffset + bounds.start - root.scrollTop
-        const bottomInRoot = listTopOffset + bounds.end - root.scrollTop
+        const bottomInRoot = listTopOffset + bottomBounds.end - root.scrollTop
         if (bottomInRoot <= 0) return "above"
         if (topInRoot >= root.clientHeight - ctx.viewportInsetEnd) return "below"
         return "pending"

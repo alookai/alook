@@ -14,6 +14,7 @@ import { useHtmlPreviewViewport } from "./use-html-preview-viewport"
 import { tid } from "@/lib/community/testids"
 import type { Msg } from "@/lib/community/models/message"
 import { clearMessageListHeightCache, getCachedItemSize } from "@/components/community/messages/list/message-list-height-cache"
+import { ConversationFooterShell, ConversationFooterSlotProvider } from "@/components/community/messages/composer/conversation-footer-shell"
 import { MessageList } from "@/components/community/messages/list/message-list"
 
 const scrollState = vi.hoisted(() => ({
@@ -392,6 +393,55 @@ describe("MessageList virtualized scroll integration", () => {
     expect(rootBelow.querySelector('[data-msg-id="m230"]')).toBeNull()
     expect(scrollState.current!.newDividerVisibility).toBe("below")
     viewBelow.unmount()
+  })
+
+  it("hides the floating scroll-to-New pill while the first unread message is still visible in viewport", () => {
+    const messages = makeMessages(20)
+    const renderWithRail = (channelId: string, newDividerBefore: string) => React.createElement(
+      ConversationFooterSlotProvider, { reserveAccessorySlot: true },
+      React.createElement(MessageList, {
+        channelId, channel: "general", messages, positionEntry: {}, newDividerBefore,
+        positionDataState: "ready", initialScrollReady: true, onOpenThread: vi.fn(),
+      }),
+      React.createElement(ConversationFooterShell, null, React.createElement("div", null, "composer")),
+    )
+
+    const viewAllVisible = render(renderWithRail("chan-new-all-visible", "m18"))
+    resize()
+    expect(scrollState.current!.newDividerVisibility).toBe("visible")
+    expect(viewAllVisible.queryByTestId(tid.scrollToNew)).toBeNull()
+    viewAllVisible.unmount()
+
+    scrollFixture.bodyHeights.set("m19", 500)
+    const viewClipped = render(renderWithRail("chan-new-slightly-clipped", "m19"))
+    resize()
+    const clippedRoot = viewClipped.getByTestId(tid.messageScroller)
+    expect(clippedRoot.querySelector<HTMLElement>("[data-new-divider]")!.getBoundingClientRect().bottom).toBeLessThanOrEqual(clippedRoot.getBoundingClientRect().top)
+    expect(clippedRoot.querySelector<HTMLElement>('[data-msg-id="m19"]')!.getBoundingClientRect().bottom).toBeGreaterThan(clippedRoot.getBoundingClientRect().top)
+    expect(scrollState.current!.newDividerVisibility).toBe("visible")
+    expect(viewClipped.queryByTestId(tid.scrollToNew)).toBeNull()
+    viewClipped.unmount()
+    scrollFixture.bodyHeights.delete("m19")
+
+    const viewBacklog = render(renderWithRail("chan-new-backlog", "m5"))
+    resize()
+    const backlogRoot = viewBacklog.getByTestId(tid.messageScroller)
+    expect(scrollState.current!.newDividerVisibility).toBe("above")
+    expect(viewBacklog.getByTestId(tid.scrollToNew)).toBeInTheDocument()
+
+    fireEvent.wheel(backlogRoot, { deltaY: -40 })
+    act(() => { backlogRoot.scrollTop = 640; backlogRoot.dispatchEvent(new Event("scroll")) })
+    runFrames(8)
+    const m5El = backlogRoot.querySelector<HTMLElement>('[data-msg-id="m5"]')!
+    const m5Divider = backlogRoot.querySelector<HTMLElement>("[data-new-divider]")!
+    const clipDelta = (m5Divider.getBoundingClientRect().bottom - backlogRoot.getBoundingClientRect().top) + 12
+    act(() => { backlogRoot.scrollTop = Math.max(0, backlogRoot.scrollTop + clipDelta); backlogRoot.dispatchEvent(new Event("scroll")) })
+    runFrames(8)
+    expect(m5Divider.getBoundingClientRect().bottom).toBeLessThanOrEqual(backlogRoot.getBoundingClientRect().top)
+    expect(m5El.getBoundingClientRect().bottom).toBeGreaterThan(backlogRoot.getBoundingClientRect().top)
+    expect(scrollState.current!.newDividerVisibility).toBe("visible")
+    expect(viewBacklog.queryByTestId(tid.scrollToNew)).toBeNull()
+    viewBacklog.unmount()
   })
 
   it("preserves DOM identity and scroll position during optimistic temp-ID reconciliation", () => {

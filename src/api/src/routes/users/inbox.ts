@@ -12,8 +12,9 @@ import { applyBotAckCursors, mergeAckCursorResults } from "../../services/bot-in
 import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
 import { parseBoundedInt } from "../../services/member-dto"
+import { emitWorkThreadAckReceipt } from "../../services/work-thread-system-event"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, requireBotActor } from "../route-helpers"
+import { makeDispatchDeps, makeFanoutDeps, requireBotOrWorkThreadActor } from "../route-helpers"
 
 const MAX_PULL = 200
 const log = createLogger({ service: "api-community-inbox" })
@@ -317,77 +318,106 @@ export const usersInboxRoutes = new Hono<AppEnv>()
 
     return c.json({ marked, limit, resources }, 200)
   })
-  .get("/me/inbox/snapshot", requireCommunityActor({ allowInactiveBot: true }), async (c) => {
-    const gate = requireBotActor(c.get("actor")!)
-    if (!gate.ok) return gate.response
-    const { userId: botUserId, isActive } = gate.bot
+  .get(
+    "/me/inbox/snapshot",
+    requireCommunityActor({ allowInactiveBot: true, allowWorkThreadMachine: true }),
+    async (c) => {
+      const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+      if (!gate.ok) return gate.response
+      const actor = gate.actor
+      const botUserId = actor.userId
+      const isActive = actor.kind === "bot" ? actor.isActive : true
 
-    if (!isActive) {
-      return c.json({ rows: [], pendingChannels: 0, pendingMessages: 0 }, 200)
-    }
+      if (!isActive) {
+        return c.json({ rows: [], pendingChannels: 0, pendingMessages: 0 }, 200)
+      }
 
-    const db = getDb(c.env.DB)
-    const snapshot = await withD1Retry(
-      () => queries.communityAgentInbox.getInboxSnapshotForAgent(db, botUserId),
-      { route: "community/users/me/inbox/snapshot:snapshot" },
-    )
-    const rows = await withD1Retry(
-      () => queries.communityAgentInbox.toInboxRows(db, snapshot, botUserId),
-      { route: "community/users/me/inbox/snapshot:rows" },
-    )
+      const db = getDb(c.env.DB)
+      const snapshot = await withD1Retry(
+        () => queries.communityAgentInbox.getInboxSnapshotForAgent(db, botUserId),
+        { route: "community/users/me/inbox/snapshot:snapshot" },
+      )
+      const rows = await withD1Retry(
+        () => queries.communityAgentInbox.toInboxRows(db, snapshot, botUserId),
+        { route: "community/users/me/inbox/snapshot:rows" },
+      )
 
-    return c.json(
-      {
-        rows,
-        pendingChannels: rows.length,
-        pendingMessages: rows.reduce((n, r) => n + r.pendingCount, 0),
-      },
-      200,
-    )
-  })
-  .post("/me/inbox/pull", requireCommunityActor({ allowInactiveBot: true }), async (c) => {
-    const gate = requireBotActor(c.get("actor")!)
-    if (!gate.ok) return gate.response
-    const { userId: botUserId, isActive } = gate.bot
+      return c.json(
+        {
+          rows,
+          pendingChannels: rows.length,
+          pendingMessages: rows.reduce((n, r) => n + r.pendingCount, 0),
+        },
+        200,
+      )
+    },
+  )
+  .post(
+    "/me/inbox/pull",
+    requireCommunityActor({ allowInactiveBot: true, allowWorkThreadMachine: true }),
+    async (c) => {
+      const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+      if (!gate.ok) return gate.response
+      const actor = gate.actor
+      const isWorkThread = actor.kind === "work_thread_machine"
+      const botUserId = actor.userId
+      const isActive = actor.kind === "bot" ? actor.isActive : true
 
-    if (!isActive) {
-      return c.json({ messages: [], hasMore: false, markedCount: 0 }, 200)
-    }
+      if (!isActive) {
+        return c.json({ messages: [], hasMore: false, markedCount: 0 }, 200)
+      }
 
-    const db = getPrimaryDb(c.env.DB)
-    let raw: unknown = {}
-    try {
-      const text = await c.req.raw.text()
-      if (text) raw = JSON.parse(text)
-    } catch {
-      return c.json({ error: "invalid JSON body" }, 400)
-    }
-    const parsed = CommunityAgentInboxPullRequestSchema.safeParse(raw)
-    if (!parsed.success) {
-      return c.json({ error: "invalid payload", details: flattenError(parsed.error) }, 400)
-    }
+      const db = getPrimaryDb(c.env.DB)
+      const fanoutDeps = isWorkThread ? makeFanoutDeps(c, db) : undefined
+      let raw: unknown = {}
+      try {
+        const text = await c.req.raw.text()
+        if (text) raw = JSON.parse(text)
+      } catch {
+        return c.json({ error: "invalid JSON body" }, 400)
+      }
+      const parsed = CommunityAgentInboxPullRequestSchema.safeParse(raw)
+      if (!parsed.success) {
+        return c.json({ error: "invalid payload", details: flattenError(parsed.error) }, 400)
+      }
 
-    const max = Math.min(parsed.data.max ?? MAX_PULL, MAX_PULL)
-    const preAckCursors = parsed.data.ackCursors ?? []
-    const ackPulled = parsed.data.ackPulled === true
-    const shouldReturnAckResult = preAckCursors.length > 0 || ackPulled
+      const max = Math.min(parsed.data.max ?? MAX_PULL, MAX_PULL)
+      const preAckCursors = parsed.data.ackCursors ?? []
+      // Work threads read the owner's unread without clearing red dots until explicit --ack.
+      const ackPulled = !isWorkThread && parsed.data.ackPulled === true
+      const shouldReturnAckResult = isWorkThread || preAckCursors.length > 0 || ackPulled
 
-    const [preAckResult, anchorScope, notificationSettings] = await Promise.all([
-      preAckCursors.length > 0
-        ? applyBotAckCursors(db, botUserId, preAckCursors, { isolateTransientErrors: true })
-        : Promise.resolve(null),
-      withD1Retry(
-        () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, botUserId),
-        { route: "community/users/me/inbox/pull:visibility" },
-      ),
-      withD1Retry(
-        () =>
-          queries.communityNotificationEligibility.loadUserNotificationSettingLookup(db, botUserId, {
-            includeServerDefaults: true,
-          }),
-        { route: "community/users/me/inbox/pull:notification-settings" },
-      ),
-    ])
+      const preAckChangedChannelIds = isWorkThread ? new Set<string>() : undefined
+      const [preAckResult, anchorScope, notificationSettings] = await Promise.all([
+        preAckCursors.length > 0
+          ? applyBotAckCursors(db, botUserId, preAckCursors, {
+              isolateTransientErrors: true,
+              callerKind: isWorkThread ? "human" : "bot",
+              ...(fanoutDeps
+                ? { syncOwnerReadState: { fanoutDeps, changedChannelIds: preAckChangedChannelIds } }
+                : {}),
+            })
+          : Promise.resolve(null),
+        withD1Retry(
+          () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, botUserId),
+          { route: "community/users/me/inbox/pull:visibility" },
+        ),
+        withD1Retry(
+          () =>
+            queries.communityNotificationEligibility.loadUserNotificationSettingLookup(db, botUserId, {
+              includeServerDefaults: true,
+            }),
+          { route: "community/users/me/inbox/pull:notification-settings" },
+        ),
+      ])
+      if (preAckResult) {
+        await emitWorkThreadAckReceipt(
+          makeDispatchDeps(c, db),
+          actor,
+          preAckResult.applied,
+          preAckChangedChannelIds,
+        )
+      }
     const resolvedChannels: NonNullable<
       Parameters<typeof queries.communityAgentInbox.listUnreadMessagesForAgent>[2]["resolvedChannels"]
     > = new Map()
@@ -505,21 +535,23 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       ? mergeAckCursorResults(preAckResult, postAckResult)
       : null
 
-    return c.json(
-      {
-        messages,
-        hasMore,
-        markedCount,
-        ...(ackCursors.length > 0 ? { ackCursors } : {}),
-        ...(mergedAck ? { ackApplied: mergedAck.applied, ackFailed: mergedAck.failed } : {}),
-      },
-      200,
-    )
-  })
-  .post("/me/inbox/ack", requireCommunityActor(), async (c) => {
-    const gate = requireBotActor(c.get("actor")!)
+      return c.json(
+        {
+          messages,
+          hasMore,
+          markedCount,
+          ...(ackCursors.length > 0 ? { ackCursors } : {}),
+          ...(mergedAck ? { ackApplied: mergedAck.applied, ackFailed: mergedAck.failed } : {}),
+        },
+        200,
+      )
+    },
+  )
+  .post("/me/inbox/ack", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
-    const { userId: botUserId } = gate.bot
+    const actor = gate.actor
+    const isWorkThread = actor.kind === "work_thread_machine"
 
     const db = getPrimaryDb(c.env.DB)
     let raw: unknown
@@ -533,7 +565,14 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       return c.json({ error: "invalid payload", details: flattenError(parsed.error) }, 400)
     }
 
-    const response = await applyBotAckCursors(db, botUserId, parsed.data.cursors)
+    const changedChannelIds = isWorkThread ? new Set<string>() : undefined
+    const response = await applyBotAckCursors(db, actor.userId, parsed.data.cursors, {
+      callerKind: isWorkThread ? "human" : "bot",
+      ...(isWorkThread
+        ? { syncOwnerReadState: { fanoutDeps: makeFanoutDeps(c, db), changedChannelIds } }
+        : {}),
+    })
+    await emitWorkThreadAckReceipt(makeDispatchDeps(c, db), actor, response.applied, changedChannelIds)
     return c.json(response, 200)
   })
   .post("/me/inbox/dms/read-all", requireHumanAuth(), async (c) => {

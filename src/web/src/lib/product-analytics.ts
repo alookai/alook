@@ -1,7 +1,7 @@
 "use client"
 
 import { isTauri } from "@alook/shared/mode"
-import { GOOGLE_ADS_SIGNUP_FRAME_ID, googleCommand, isPublicAnalyticsPath, readAnalyticsConsent } from "@/lib/analytics-consent"
+import { GOOGLE_ADS_SIGNUP_FRAME_ID, clearLandingAttribution, googleCommand, isPublicAnalyticsPath, readAnalyticsConsent } from "@/lib/analytics-consent"
 import { LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ONBOARDING_ANALYTICS_STAGES, ONBOARDING_SETUP_MODES, ONBOARDING_HARNESS_IDS, PRODUCT_ANALYTICS_EVENTS, ANALYTICS_ORIGIN, GOOGLE_ADS_SIGNUP_DESTINATION, pricingCtaParams, checkoutParams, type BlogNewsletterPlacement, type OnboardingAnalyticsContext, type OnboardingSetupMode, type PricingCtaFields, type CheckoutFields } from "@/lib/product-analytics-contract"
 import { authFailureParams } from "@/lib/auth-failure"
 
@@ -31,7 +31,10 @@ type EventFrameWindow = Window & {
 const onboardingKey = "alook:onboarding-event"
 
 function prepareProductAnalytics(signupConversion: boolean): HTMLIFrameElement | null {
-  if (typeof window === "undefined" || isTauri() || readAnalyticsConsent() === "denied") return null
+  if (typeof window === "undefined" || isTauri() || readAnalyticsConsent() === "denied") {
+    clearLandingAttribution()
+    return null
+  }
   try {
     const id = signupConversion ? GOOGLE_ADS_SIGNUP_FRAME_ID : "alook-product-events"
     let frame = document.getElementById(id) as HTMLIFrameElement | null
@@ -63,7 +66,7 @@ function sendFromAnalyticsFrame(
   const frame = prepareProductAnalytics(signupConversion)
   if (!frame) return
   const send = () => {
-    if (readAnalyticsConsent() === "denied") { frame.remove(); return }
+    if (readAnalyticsConsent() === "denied") { clearLandingAttribution(); frame.remove(); return }
     try {
       assertCurrent?.()
       if (!frame.isConnected || isTauri()) return

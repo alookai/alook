@@ -581,20 +581,13 @@ async function resolveAgentDeliverableChannelsByPolicy(
 }
 
 const channelJoinBaselineGuard = sql`${communityMessage.createdAt} > COALESCE(${communityChannelMember.addedAt}, ${communityServerMember.joinedAt}, '')`;
-
-/**
- * Bounded unread message predicate paired with `CROSS JOIN community_message`
- * after `community_read_state`, `community_channel_member`, and
- * `community_server_member`:
- * - With a read cursor (`rs.id IS NOT NULL`), seeks `idx_message_channel_seq(channel_id=? AND seq>?)`.
- * - Without a read cursor (`rs.id IS NULL`), seeks `idx_message_channel_created(channel_id=? AND created_at>?)`
- *   using the join baseline (with `+seq > 0` keeping the created_at index choice while filtering seq=0).
- */
+const nonSystemAgentMessage = sql`COALESCE(${communityMessage.type}, 'default') != 'system'`;
 export const agentUnreadMessageWindow = or(
   and(
     isNotNull(communityReadState.id),
     eq(communityMessage.channelId, communityChannel.id),
     isNull(communityMessage.deletedAt),
+    nonSystemAgentMessage,
     sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
     channelJoinBaselineGuard,
   ),
@@ -602,6 +595,7 @@ export const agentUnreadMessageWindow = or(
     isNull(communityReadState.id),
     eq(communityMessage.channelId, communityChannel.id),
     isNull(communityMessage.deletedAt),
+    nonSystemAgentMessage,
     sql`+${communityMessage.seq} > 0`,
     channelJoinBaselineGuard,
   ),
@@ -720,11 +714,13 @@ export async function hasDeliverableUnreadForAgentScope(
         .leftJoin(communityServerMember, and(eq(communityServerMember.serverId, communityChannel.serverId), eq(communityServerMember.userId, botUserId)))
         .where(and(
           eq(communityMention.userId, botUserId),
+          eq(communityMention.read, 0),
           eq(communityMention.channelId, channelId),
           gt(communityMention.messageSeq, seen),
           eq(communityMessage.id, communityMention.messageId),
           eq(communityMessage.channelId, channelId),
           isNull(communityMessage.deletedAt),
+          nonSystemAgentMessage,
           ne(communityMessage.authorId, botUserId),
           channelJoinBaselineGuard,
         ))
@@ -738,6 +734,7 @@ export async function hasDeliverableUnreadForAgentScope(
         .where(and(
           eq(communityMessage.channelId, channelId),
           isNull(communityMessage.deletedAt),
+          nonSystemAgentMessage,
           ne(communityMessage.authorId, botUserId),
           gt(communityMessage.seq, seen),
           channelJoinBaselineGuard,

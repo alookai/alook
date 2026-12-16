@@ -336,6 +336,7 @@ export async function resolveAudienceAndWake(
   const eligibleWakeCandidates: ApiWakeCandidateRow[] = []
   for (const candidate of wakeCandidates) {
     browserExcludedBotUserIds.add(candidate.botUserId)
+    if (isSystemMessage) continue
     if (seenWakeBotIds.has(candidate.botUserId)) continue
     if (!notificationSet.has(candidate.botUserId) || !allowed(candidate.botUserId)) continue
     seenWakeBotIds.add(candidate.botUserId)

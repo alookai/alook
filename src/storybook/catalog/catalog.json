@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 436,
+    "composition": 439,
     "environment": 24,
     "direct": 198,
     "nonvisual": 31
@@ -4738,7 +4738,8 @@
         "MessageOpenArtifactCard",
         "OpenArtifactCard",
         "PageFallbackSvg",
-        "RuntimeOpenArtifactCard"
+        "RuntimeOpenArtifactCard",
+        "SlidesFallbackSvg"
       ],
       "kind": "direct",
       "examples": [
@@ -5531,9 +5532,78 @@
       "reason": "Thin dynamic-import wrapper around AlookDocSheetSurface with no standalone UI surface."
     },
     {
+      "source": "src/web/src/components/community/pages/alook-slides-sheet-body.tsx",
+      "application": "Web",
+      "candidates": [
+        "AlookSlidesSheetSurface"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--editable-slides-sheet",
+          "region": "Editable Alook Light Technostalgia Slides sheet surface with floating header, Style popover, and navigation"
+        },
+        {
+          "story": "web-business-open-artifact--alook-dark-slides",
+          "region": "Alook Dark Technostalgia Slides sheet surface"
+        },
+        {
+          "story": "web-business-open-artifact--readonly-slides-sheet",
+          "region": "Readonly headerless Slides sheet surface with floating corner actions"
+        },
+        {
+          "story": "web-business-open-artifact--custom-theme-slides",
+          "region": "Slides sheet surface rendering scoped custom theme.css with Custom theme toggle"
+        }
+      ],
+      "reason": "AlookSlidesSheetSurface composes SlideStage, SlideThumb, Style/Layout/Image popovers, and ETag sync inside OpenArtifactSheet for type='slides' pages."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-slides-sheet-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyAlookSlidesSheetSurface"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--editable-slides-sheet",
+          "region": "Preloadable lazy loader wrapper for the Slides sheet surface"
+        }
+      ],
+      "reason": "Thin dynamic-import wrapper around AlookSlidesSheetSurface with no standalone UI surface."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-slides-stage.tsx",
+      "application": "Web",
+      "candidates": [
+        "SlideCanvas",
+        "SlideContent",
+        "SlideStage",
+        "SlideThumb",
+        "Tag"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--editable-slides-sheet",
+          "region": "Scaled 960x540 16:9 SlideStage canvas inside the Slides sheet"
+        },
+        {
+          "story": "web-business-open-artifact--custom-theme-slides",
+          "region": "SlideStage and SlideThumb filmstrip previews with custom theme.css"
+        }
+      ],
+      "reason": "SlideStage and SlideThumb render inside AlookSlidesSheetSurface across all four authored Slides stories."
+    },
+    {
       "source": "src/web/src/components/community/pages/page-loading-overlay.tsx",
       "application": "Web",
       "candidates": [
+        "ArtifactConflictBanner",
+        "ArtifactCornerActions",
+        "ArtifactErrorState",
+        "ArtifactWindowButtons",
         "PageLoadingOverlay"
       ],
       "kind": "direct",
@@ -12708,6 +12778,42 @@
       "id": "web-business-open-artifact--doc-editor",
       "title": "Web/Business/Open Artifact",
       "name": "Doc Editor",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--readonly-page-sheet",
+      "title": "Web/Business/Open Artifact",
+      "name": "Readonly Page Sheet",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--readonly-doc-sheet",
+      "title": "Web/Business/Open Artifact",
+      "name": "Readonly Doc Sheet",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--editable-slides-sheet",
+      "title": "Web/Business/Open Artifact",
+      "name": "Editable Slides Sheet",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--readonly-slides-sheet",
+      "title": "Web/Business/Open Artifact",
+      "name": "Readonly Slides Sheet",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--alook-dark-slides",
+      "title": "Web/Business/Open Artifact",
+      "name": "Alook Dark Slides",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--custom-theme-slides",
+      "title": "Web/Business/Open Artifact",
+      "name": "Custom Theme Slides",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {
