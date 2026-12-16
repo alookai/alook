@@ -22,5 +22,15 @@
     "typecheck": "node scripts/prepare-logo.mjs && tsc --noEmit",
     "qa:frames": "python3 scripts/extract-qa.py",
     "verify:assets": "python3 scripts/verify-assets.py"
+  },
+  "overrides": {
+    "cross-spawn@^7.0.0": "^7.1.1",
+    "fast-uri@^3.0.0": "^3.1.9",
+    "semver@^6.0.0": "^6.3.2",
+    "semver@^7.0.0": "^7.8.6",
+    "source-map-js@^1.0.0": "^1.2.2",
+    "terser@^5.0.0": "^5.51.3",
+    "ws@^8.0.0": "^8.23.0",
+    "zod@^4.0.0": "^4.6.6"
   }
 }
