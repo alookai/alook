@@ -88,18 +88,15 @@ function WorkThreadsSidebarViewBody({
   projects, threads, machines, activeChannelId, activeDraftProjectId = null, activeDraftInScratch = false,
   unreadChannelIds = EMPTY_STRING_SET, collapseOverrides: controlledCollapse, projectOrder = EMPTY_STRING_ARRAY,
   threadOrderByGroup = EMPTY_THREAD_ORDER, isPending = false, isError = false, onRetry = noop,
-  onSetProjectCollapsed, onSetProjectOrder = noop, onSetThreadGroupOrder = noop, onSelectThread,
-  onOpenAddProject = noop, onNewThread = noop, onNewScratchThread = noop, onDeleteProject = noop,
+  onSetProjectCollapsed, onSetProjectOrder: setProjectOrder = noop, onSetThreadGroupOrder: setThreadGroupOrder = noop,
+  onSelectThread, onOpenAddProject = noop, onNewThread = noop, onNewScratchThread = noop, onDeleteProject = noop,
   onRenameThread = noop, onTogglePinThread = noop, onToggleArchiveThread = noop, onDeleteThread = noop, children,
 }: WorkThreadsSidebarViewProps) {
   const [localCollapse, setLocalCollapse] = useState<Record<string, boolean>>({})
   const collapseOverrides = controlledCollapse ?? localCollapse
-  const setProjectCollapsed = useCallback(
-    (projectId: string, collapsed: boolean) => (onSetProjectCollapsed ? onSetProjectCollapsed(projectId, collapsed) : setLocalCollapse((prev) => ({ ...prev, [projectId]: collapsed }))),
-    [onSetProjectCollapsed],
-  )
-  const setProjectOrder = onSetProjectOrder
-  const setThreadGroupOrder = onSetThreadGroupOrder
+  const setProjectCollapsed = useCallback((projectId: string, collapsed: boolean) => (
+    onSetProjectCollapsed ? onSetProjectCollapsed(projectId, collapsed) : setLocalCollapse((prev) => ({ ...prev, [projectId]: collapsed }))
+  ), [onSetProjectCollapsed])
   const scrollViewportRef = useRef<HTMLDivElement | null>(null)
   useCommunityDndScrolling(scrollViewportRef, WORK_SIDEBAR_DND_ITEM_TYPE)
   const [expandedCaps, setExpandedCaps] = useState<Record<string, boolean>>({})
@@ -561,7 +558,7 @@ type WorkThreadsSidebarProps = {
   onOpenMachines?: () => void
 }
 
-function WorkThreadsSidebarBody({
+export function WorkThreadsSidebar({
   activeChannelId,
   onSelectThread,
   onDeletedActiveThread,
@@ -707,7 +704,7 @@ function WorkThreadsSidebarBody({
   const handleRetry = useCallback(() => { void threadsQuery.refetch() }, [threadsQuery])
 
   return (
-    <WorkThreadsSidebarViewBody
+    <WorkThreadsSidebarView
       projects={projects} threads={threads} machines={machines} activeChannelId={activeChannelId}
       activeDraftProjectId={activeDraftProjectId} activeDraftInScratch={activeDraftInScratch}
       unreadChannelIds={unreadChannelIds} collapseOverrides={collapseOverrides} projectOrder={projectOrder}
@@ -721,14 +718,6 @@ function WorkThreadsSidebarBody({
       {addProjectOpen && (
         <AddWorkProjectDialog open onOpenChange={setAddProjectOpen} machines={machines} onCreated={handleNewThread} />
       )}
-    </WorkThreadsSidebarViewBody>
-  )
-}
-
-export function WorkThreadsSidebar(props: WorkThreadsSidebarProps) {
-  return (
-    <CommunityDndProvider>
-      <WorkThreadsSidebarBody {...props} />
-    </CommunityDndProvider>
+    </WorkThreadsSidebarView>
   )
 }

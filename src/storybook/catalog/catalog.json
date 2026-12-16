@@ -6751,8 +6751,7 @@
       "application": "Web",
       "candidates": [
         "DaemonUpdatePanel",
-        "DaemonUpdateRailAlert",
-        "Icon"
+        "DaemonUpdateRailAlert"
       ],
       "kind": "direct",
       "examples": [
@@ -7638,7 +7637,6 @@
       "application": "Web",
       "candidates": [
         "WorkThreadsSidebar",
-        "WorkThreadsSidebarBody",
         "WorkThreadsSidebarView",
         "WorkThreadsSidebarViewBody"
       ],

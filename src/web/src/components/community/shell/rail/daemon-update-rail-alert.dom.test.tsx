@@ -1,8 +1,12 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { render, screen, setupUser } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import type { UserBarUpdateState } from "../user-bar/user-bar-extension-state"
 import { DaemonUpdatePanel, DaemonUpdateRailAlert } from "./daemon-update-rail-alert"
+
+const mobileState = vi.hoisted(() => ({ isMobile: false }))
+vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mobileState.isMobile }))
+afterEach(() => { mobileState.isMobile = false })
 
 function makeUpdate(values: Partial<UserBarUpdateState> = {}): UserBarUpdateState {
   return {
@@ -145,5 +149,57 @@ describe("DaemonUpdateRailAlert", () => {
     expect(screen.getByTestId(tid.daemonUpdateNotice)).toBeVisible()
     await user.click(screen.getByTestId(tid.daemonUpdateAction))
     expect(onRequestUpdate).toHaveBeenCalledOnce()
+  })
+
+  it("places the popover above the rail with a 44px touch target on mobile", async () => {
+    mobileState.isMobile = true
+    render(
+      <DaemonUpdateRailAlert
+        update={makeUpdate({ phase: "expanded" })}
+        eligibleMachines={machines}
+        open
+        onOpenChange={vi.fn()}
+        onRequestUpdate={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByTestId(tid.daemonUpdateBadge).className).toContain("size-11")
+    const popover = await screen.findByTestId(tid.serverRailDaemonUpdatePopover)
+    expect(popover).toHaveAttribute("data-side", "top")
+  })
+
+  it("does not steal focus from a focused composer when auto-opening", async () => {
+    const view = render(
+      <>
+        <input aria-label="Composer draft" />
+        <DaemonUpdateRailAlert
+          update={makeUpdate({ phase: "collapsedBadge" })}
+          eligibleMachines={machines}
+          open={false}
+          onOpenChange={vi.fn()}
+          onRequestUpdate={vi.fn()}
+        />
+      </>,
+    )
+
+    const composer = screen.getByLabelText("Composer draft")
+    composer.focus()
+    expect(composer).toHaveFocus()
+
+    view.rerender(
+      <>
+        <input aria-label="Composer draft" />
+        <DaemonUpdateRailAlert
+          update={makeUpdate({ phase: "expanded" })}
+          eligibleMachines={machines}
+          open
+          onOpenChange={vi.fn()}
+          onRequestUpdate={vi.fn()}
+        />
+      </>,
+    )
+
+    expect(await screen.findByTestId(tid.serverRailDaemonUpdatePopover)).toBeVisible()
+    expect(composer).toHaveFocus()
   })
 })

@@ -1675,7 +1675,7 @@ describe("ShellFrameView", () => {
         daemonUpdate: {
           ...extensionProps.daemonUpdate,
           update: {
-            phase: "available",
+            phase: "expanded",
             targetMachineIds: ["m1"],
             pendingMachineIds: [],
             acceptedMachineIds: [],
@@ -1699,5 +1699,45 @@ describe("ShellFrameView", () => {
     } finally {
       view.unmount()
     }
+  })
+
+  it("suppresses the daemon update rail popover on mobile detail surfaces while keeping it open on list surfaces", () => {
+    const activeUpdate = {
+      ...extensionProps.daemonUpdate,
+      update: {
+        phase: "expanded" as const,
+        targetMachineIds: ["m1"],
+        pendingMachineIds: [],
+        acceptedMachineIds: [],
+        failedMachineIds: [],
+      },
+    }
+    const updateActiveExtension = { ...extensionProps.userBarExtension, active: "update" as const }
+    const renderForSurface = (surface: CommunitySurface) => {
+      mocks.railProps.mockClear()
+      const view = render(createElement(
+        ShellFrameView,
+        {
+          ...extensionProps,
+          daemonUpdate: activeUpdate,
+          userBarExtension: updateActiveExtension,
+          breakpoint: "mobile" as const,
+          routeCommitted: true,
+          rail,
+          profile,
+          inbox,
+          sidebar: () => createElement("sidebar-content"),
+          checkpoint: committedCheckpoint(surface === "detail" ? "/c/channels/s1/c1" : "/c/me", surface),
+        },
+        createElement("main-content"),
+      ))
+      const footer = latestProps(mocks.railProps).footer as { props: { children: Array<{ type: { name?: string }; props?: { open?: boolean } } | null> } }
+      const alert = footer.props.children.find((child) => child?.type.name === "DaemonUpdateRailAlert")
+      view.unmount()
+      return alert?.props?.open
+    }
+
+    expect(renderForSurface("detail")).toBe(false)
+    expect(renderForSurface("list")).toBe(true)
   })
 })

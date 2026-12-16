@@ -33,8 +33,8 @@ import { InboxMessagePreview } from "@/components/community/shell/inbox/inbox-me
 import { flattenMessageItems } from "@/lib/community/messages/message-list-items"
 import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import {
-  DEMO_ACTIVE_SESSIONS_SNAPSHOT, DEMO_CHANNELS, DEMO_INBOX_WORK_THREADS, DEMO_MESSAGES,
-  DEMO_PROFILES, DEMO_SERVERS, DEMO_WORK_MACHINES, DEMO_WORK_PENDING_INPUT,
+  buildDemoUnreadServers, DEMO_ACTIVE_SESSIONS_SNAPSHOT, DEMO_CHANNELS, DEMO_INBOX_WORK_THREADS, DEMO_INITIAL_WORK_UNREAD_IDS,
+  DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS, DEMO_WORK_MACHINES, DEMO_WORK_PENDING_INPUT,
   DEMO_WORK_PROJECTS, DEMO_WORK_THREADS, stampDemoWorkThreads, useDemoClientNowMs,
 } from "@/components/home/landing-interactive-shell-data"
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
@@ -338,20 +338,11 @@ export function AppComponents() {
       <div className={s.appGrid}>
         <Specimen label="Server rail" note="Click a server" className={s.specRail}>
           <div className={s.railHost}>
-            <ServerRail
-              servers={DEMO_SERVERS}
-              folders={[]}
-              activeServerId={railView === "server" ? server : ""}
-              view={railView}
-              workbenchUnreadCount={0}
-              workbenchNeedsInputCount={0}
-              bottomInset={0}
+            <ServerRail servers={DEMO_SERVERS} folders={[]} activeServerId={railView === "server" ? server : ""} view={railView}
+              workbenchUnreadCount={0} workbenchNeedsInputCount={0} bottomInset={0}
               footer={<ActiveSessionsRailCounterView snapshot={DEMO_ACTIVE_SESSIONS_SNAPSHOT} />}
-              onHome={() => setRailView("dm")}
-              onThreads={() => setRailView("threads")}
-              onServer={() => setRailView("server")}
-              onServerNavigate={(id: string) => { setServer(id); setRailView("server") }}
-            />
+              onHome={() => setRailView("dm")} onThreads={() => setRailView("threads")} onServer={() => setRailView("server")}
+              onServerNavigate={(id: string) => { setServer(id); setRailView("server") }} />
           </div>
         </Specimen>
         <Specimen label="Channel tree" note="Hover and select" className={s.specTree}>
@@ -400,14 +391,10 @@ export function AppComponents() {
                   surface="extension"
                   showBackdrop={false}
                   showHeaderTitle={false}
-                  unreads={[{
-                    serverId: "demo-studio",
-                    serverName: "Alook",
-                    channels: [
-                      { channelId: "demo-general", channelName: "general", type: "text" as const, lastMessageAt: MESSAGES[2]?.createdAt ?? new Date().toISOString(), lastUnreadSeq: 3, unreadCount: 2, mentionCount: 1, hasDirectUnread: true, children: [] },
-                      { channelId: "demo-design-review", channelName: "design-review", type: "text" as const, lastMessageAt: MESSAGES[1]?.createdAt ?? new Date().toISOString(), lastUnreadSeq: 2, unreadCount: 1, mentionCount: 0, hasDirectUnread: true, children: [] },
-                    ].filter((c) => !inboxReadIds.has(c.channelId)),
-                  }].filter((srv) => srv.channels.length > 0)}
+                  unreads={buildDemoUnreadServers({
+                    ...(inboxReadIds.has("demo-general") ? {} : { "demo-general": 2 }),
+                    ...(inboxReadIds.has("demo-design-review") ? {} : { "demo-design-review": 1 }),
+                  })}
                   unreadDms={inboxReadIds.has("demo-dm-alli") ? [] : [{
                     channelId: "demo-dm-alli",
                     otherUserId: "demo-alli",
@@ -472,24 +459,9 @@ export function AppComponents() {
                 />
               </div>
             ) : null}
-            <UserBar
-              breakpoint="desktop"
-              user={{ id: "demo-gus", name: "Gus", avatar: LANDING_HUMAN_AVATARS.gus, runningBotCount: 2 }}
-              onEditProfile={() => {}}
-              inboxBar={(
-                <InboxDockTrigger
-                  breakpoint="desktop"
-                  hasUnread={inboxReadIds.size < 4}
-                  unreadCount={Math.max(0, 4 - inboxReadIds.size)}
-                  todoCount={inboxReadIds.has("demo-wt-onboarding") ? 0 : 1}
-                  open={inboxOpen}
-                  onOpenChange={setInboxOpen}
-                />
-              )}
-              hasUnread={false}
-              inboxOpen={inboxOpen}
-              onInboxOpenChange={setInboxOpen}
-            />
+            <UserBar breakpoint="desktop" user={{ id: "demo-gus", name: "Gus", avatar: LANDING_HUMAN_AVATARS.gus, runningBotCount: 2 }} onEditProfile={noop}
+              inboxBar={<InboxDockTrigger breakpoint="desktop" hasUnread={inboxReadIds.size < 4} unreadCount={Math.max(0, 4 - inboxReadIds.size)} todoCount={inboxReadIds.has("demo-wt-onboarding") ? 0 : 1} open={inboxOpen} onOpenChange={setInboxOpen} />}
+              hasUnread={false} inboxOpen={inboxOpen} onInboxOpenChange={setInboxOpen} />
           </div>
         </Specimen>
         <Specimen label="Member list" note="Hover a row, open a profile" className={s.specMembers}>
@@ -619,15 +591,12 @@ const WORK_TURN_STOPPED_BLOCKS: readonly WorkTurnBlock[] = [
 ]
 
 const EMPTY_WORK_BLOCKS: readonly WorkTurnBlock[] = []
-
-const WORK_SPECIMEN_UNREAD_IDS = new Set(["demo-wt-coffee"])
+const WORK_SPECIMEN_UNREAD_IDS = new Set(DEMO_INITIAL_WORK_UNREAD_IDS)
 
 export function WorkTurnBlocksSpecimen() {
   const clientNowMs = useDemoClientNowMs()
   const [activeThreadId, setActiveThreadId] = useState(DEMO_WORK_THREADS[0]!.channelId)
   const [specimenThreads, setSpecimenThreads] = useState(() => [...DEMO_WORK_THREADS])
-  const [headerMenuOpen, setHeaderMenuOpen] = useState(false)
-  const [runtimeOpen, setRuntimeOpen] = useState(false)
   const displayThreads = stampDemoWorkThreads(specimenThreads, clientNowMs)
   const activeThread = displayThreads.find((t) => t.channelId === activeThreadId) ?? displayThreads[0]!
   return (
@@ -642,14 +611,13 @@ export function WorkTurnBlocksSpecimen() {
               <WorkThreadHeader channelId={activeThread.channelId} thread={activeThread} compactRuntime={compactRuntimeLabel(activeThread.runtime)}
                 mobileLocationLabel="alook" machineDisplayName={DEMO_WORK_MACHINES[0]!.displayName} machineOnline
                 isActive={activeThread.status === "running" || activeThread.status === "waiting_input"} isWaitingInput={activeThread.status === "waiting_input"}
-                stopping={false} renaming={false} renameDraft="" membersOpen={false} headerMenuOpen={headerMenuOpen}
-                onMobileBack={noop} onOpenRuntimePicker={() => setRuntimeOpen(true)} onStartRename={noop} onRenameDraftChange={noop}
-                onCommitRename={noop} onCancelRename={noop} onStopThread={noop} onToggleMembers={noop} onHeaderMenuOpenChange={setHeaderMenuOpen}
+                stopping={false} renaming={false} renameDraft="" membersOpen={false} headerMenuOpen={false}
+                onMobileBack={noop} onOpenRuntimePicker={noop} onStartRename={noop} onRenameDraftChange={noop}
+                onCommitRename={noop} onCancelRename={noop} onStopThread={noop} onToggleMembers={noop} onHeaderMenuOpenChange={noop}
                 onTogglePin={noop} onToggleArchive={noop} onDeleteThread={noop} />
               <div className="flex flex-col gap-2 px-4 py-3">
                 <WorkPendingInputCard pendingInput={DEMO_WORK_PENDING_INPUT} onRespond={async () => {}} />
                 <WorkThreadRuntimeBar thread={{ ...activeThread, status: "idle", activeTurnId: null }} machines={DEMO_WORK_MACHINES} canChangeAgent={false}
-                  open={runtimeOpen} onOpenChange={setRuntimeOpen}
                   onUpdateThread={(patch) => setSpecimenThreads((items) => items.map((wt) => wt.channelId === activeThread.channelId ? { ...wt, ...patch } : wt))} />
               </div>
             </div>

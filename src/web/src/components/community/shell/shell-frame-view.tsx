@@ -345,7 +345,7 @@ export function ShellFrameView({
     if (open) daemonUpdateHandlersRef.current.open()
     else daemonUpdateHandlersRef.current.collapse?.()
   }, [daemonUpdateHandlersRef])
-  const daemonUpdateOpen = userBarExtension.active === "update"
+  const daemonUpdateOpen = userBarExtension.active === "update" && !(breakpoint === "mobile" && surface === "detail")
   const userBarActiveExtension: "none" | "inbox" | "profile" =
     userBarExtension.active === "inbox" || userBarExtension.active === "profile"
       ? userBarExtension.active

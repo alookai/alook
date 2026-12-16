@@ -112,39 +112,28 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
       }}
       className={cn(
         styles.trigger,
-        "w-auto rounded-full px-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        "h-11 w-auto min-w-11 gap-0 rounded-full border-0 bg-transparent p-0 hover:bg-transparent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-w-7 dark:hover:bg-transparent",
         hasAttention || open ? "text-foreground" : "text-muted-foreground hover:text-foreground aria-expanded:text-foreground",
       )}
     >
       <span id={descriptionId} className="sr-only">{srDescription}</span>
       <span
-        data-slot="inbox-action-surface"
-        data-variant={showCount ? "unread" : undefined}
-        data-has-count={showCount ? "true" : undefined}
-        data-open={open ? "true" : undefined}
-        className={styles.surface}
+        data-slot="inbox-action-surface" data-variant={showCount ? "unread" : undefined} data-has-count={showCount ? "true" : undefined} data-open={open ? "true" : undefined}
+        className={cn(styles.surface, "relative isolate inline-flex h-7.5 min-w-7.5 items-center justify-center rounded-full bg-transparent px-2.5 whitespace-nowrap shadow-none data-[has-count=true]:pr-1.5 data-[variant=unread]:text-(--inbox-unread-foreground) sm:h-7 sm:min-w-7")}
       >
-        <span data-slot="inbox-action-icon" className={styles.icon}>
+        <span data-slot="inbox-action-icon" className="relative z-1 inline-grid flex-none place-items-center">
           <Inbox aria-hidden="true" className="size-4 shrink-0" />
         </span>
-        <span data-slot="inbox-action-label" className={cn(styles.label, "text-xs font-medium")}>
+        <span data-slot="inbox-action-label" className={cn(styles.label, "relative z-1 ms-1.5 flex-none text-xs leading-tight whitespace-nowrap", showCount ? "font-semibold" : "font-medium")}>
           Inbox
         </span>
         <span
-          data-slot="inbox-unread-indicator"
-          data-count={String(effectiveUnreadCount)}
-          data-unread={showCount ? "true" : "false"}
-          data-partial={effectivePartial ? "true" : "false"}
-          aria-hidden="true"
-          className={styles.countSlot}
+          data-slot="inbox-unread-indicator" data-count={String(effectiveUnreadCount)} data-unread={showCount ? "true" : "false"} data-partial={effectivePartial ? "true" : "false"} aria-hidden="true"
+          className={cn(styles.countSlot, "relative z-1 inline-grid flex-none items-center")}
         >
-          <span className={styles.countClip}>
-            <span data-slot="inbox-unread-circle" className={styles.countPill}>
-              {overflow
-                ? <span data-slot="inbox-unread-overflow-count">99+</span>
-                : effectivePartial
-                  ? <InboxUnreadOverflowIcon />
-                  : <NumberTicker value={retainedCount} duration={220} />}
+          <span className="inline-flex min-w-0 items-center overflow-hidden">
+            <span data-slot="inbox-unread-circle" className={cn(styles.countPill, "inline-grid flex-none place-items-center rounded-full px-1 leading-none font-bold tabular-nums")}>
+              {overflow ? <span data-slot="inbox-unread-overflow-count">99+</span> : effectivePartial ? <InboxUnreadOverflowIcon /> : <NumberTicker value={retainedCount} duration={220} />}
             </span>
           </span>
         </span>
