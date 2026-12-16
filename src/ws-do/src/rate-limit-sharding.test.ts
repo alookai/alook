@@ -1,0 +1,173 @@
+import { describe, expect, it, vi } from "vitest"
+import {
+  isPositiveFiniteNumber,
+  isShardedFixedWindow,
+  MAX_KEYS_PER_SCOPE_PER_SHARD,
+  MAX_SCOPES_PER_SHARD,
+  RATE_LIMIT_SHARD_COUNT,
+  resolveRateLimitShardName,
+  SHARDED_WINDOW_MAX_MS,
+  ShardedFixedWindowStore,
+} from "./rate-limit-sharding"
+
+describe("rate-limit sharding", () => {
+  it("validates positive finite numbers and short fixed-window boundaries", () => {
+    expect(isPositiveFiniteNumber(1)).toBe(true)
+    expect(isPositiveFiniteNumber(0.5)).toBe(true)
+    expect(isPositiveFiniteNumber(0)).toBe(false)
+    expect(isPositiveFiniteNumber(-1)).toBe(false)
+    expect(isPositiveFiniteNumber(Number.NaN)).toBe(false)
+    expect(isPositiveFiniteNumber(Number.POSITIVE_INFINITY)).toBe(false)
+    expect(isPositiveFiniteNumber("1000")).toBe(false)
+
+    expect(isShardedFixedWindow(1)).toBe(true)
+    expect(isShardedFixedWindow(10_000)).toBe(true)
+    expect(isShardedFixedWindow(SHARDED_WINDOW_MAX_MS)).toBe(true)
+    expect(isShardedFixedWindow(SHARDED_WINDOW_MAX_MS + 1)).toBe(false)
+    expect(isShardedFixedWindow(3_600_000)).toBe(false)
+    expect(isShardedFixedWindow(0)).toBe(false)
+    expect(isShardedFixedWindow(-10)).toBe(false)
+  })
+
+  it("maps keys deterministically into [0, 15] with balanced spread across sequential IDs", () => {
+    const counts = new Array<number>(RATE_LIMIT_SHARD_COUNT).fill(0)
+    for (let i = 0; i < 300; i += 1) {
+      const key = `loadtest_user_${String(i).padStart(3, "0")}`
+      const name = resolveRateLimitShardName("community:msgSend", key)
+      expect(name).toBe(resolveRateLimitShardName("community:msgSend", key))
+      const match = /^wnam-shard:(\d+)$/.exec(name)
+      expect(match).not.toBeNull()
+      const idx = Number(match![1])
+      expect(idx).toBeGreaterThanOrEqual(0)
+      expect(idx).toBeLessThan(RATE_LIMIT_SHARD_COUNT)
+      counts[idx] += 1
+    }
+    expect(counts.every((count) => count >= 5 && count <= 40)).toBe(true)
+  })
+
+  it("isolates scopes and keys containing colons without delimiter collisions", () => {
+    const store = new ShardedFixedWindowStore()
+    expect(store.check("a:b", "c", 10_000, 1, 1_000)).toEqual({ allowed: true })
+    expect(store.check("a:b", "c", 10_000, 1, 1_001)).toEqual({ allowed: false, retryAfterSec: 10 })
+    expect(store.check("a", "b:c", 10_000, 1, 1_001)).toEqual({ allowed: true })
+  })
+
+  it("enforces exact fixed-window caps, rollover, and Retry-After semantics", () => {
+    const store = new ShardedFixedWindowStore()
+    expect(store.check("community:msgSend", "u1", 10_000, 2, 1_000)).toEqual({ allowed: true })
+    expect(store.check("community:msgSend", "u1", 10_000, 2, 4_200)).toEqual({ allowed: true })
+    expect(store.check("community:msgSend", "u1", 10_000, 2, 4_201)).toEqual({
+      allowed: false,
+      retryAfterSec: 7,
+    })
+    expect(store.check("community:msgSend", "u1", 10_000, 2, 10_999)).toEqual({
+      allowed: false,
+      retryAfterSec: 1,
+    })
+    expect(store.check("community:msgSend", "u1", 10_000, 2, 11_000)).toEqual({ allowed: true })
+  })
+
+  it("clamps windowEnd and updates earliestExpiryMs when windowMs shrinks mid-window", () => {
+    const store = new ShardedFixedWindowStore({ maxKeysPerScope: 1 })
+    expect(store.check("auth:otpSend", "u1", 60_000, 2, 1_000)).toEqual({ allowed: true })
+    expect(store.check("auth:otpSend", "u1", 10_000, 2, 2_000)).toEqual({ allowed: true })
+    expect(store.check("auth:otpSend", "u1", 10_000, 2, 2_500)).toEqual({
+      allowed: false,
+      retryAfterSec: 9,
+    })
+    expect(store.check("auth:otpSend", "u2", 10_000, 2, 2_500)).toEqual({
+      allowed: false,
+      retryAfterSec: 9,
+    })
+    expect(store.check("auth:otpSend", "u2", 10_000, 2, 11_000)).toEqual({ allowed: true })
+  })
+
+  it("evaluates existing keys in place at cap and fast-rejects unseen keys in O(1) while unexpired", () => {
+    const store = new ShardedFixedWindowStore()
+    for (let i = 0; i < MAX_KEYS_PER_SCOPE_PER_SHARD; i += 1) {
+      expect(store.check("community:pageOpen", `ip_${i}`, 60_000, 2, 10_000)).toEqual({
+        allowed: true,
+      })
+    }
+
+    expect(store.check("community:pageOpen", "ip_0", 60_000, 2, 15_000)).toEqual({ allowed: true })
+    expect(store.check("community:pageOpen", "ip_0", 60_000, 2, 15_001)).toEqual({
+      allowed: false,
+      retryAfterSec: 55,
+    })
+
+    const mapIterSpy = vi.spyOn(Map.prototype, Symbol.iterator)
+    try {
+      expect(store.check("community:pageOpen", "unseen_1", 60_000, 2, 20_000)).toEqual({
+        allowed: false,
+        retryAfterSec: 50,
+      })
+      expect(store.check("community:pageOpen", "unseen_2", 60_000, 2, 69_999)).toEqual({
+        allowed: false,
+        retryAfterSec: 1,
+      })
+      expect(mapIterSpy).not.toHaveBeenCalled()
+
+      expect(store.check("community:msgSend", "user_1", 10_000, 30, 20_000)).toEqual({
+        allowed: true,
+      })
+
+      expect(store.check("community:pageOpen", "unseen_3", 60_000, 2, 70_000)).toEqual({
+        allowed: true,
+      })
+      expect(mapIterSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      mapIterSpy.mockRestore()
+    }
+  })
+
+  it("allows existing key rollover at cap without losing O(1) fast-reject on subsequent flood", () => {
+    const store = new ShardedFixedWindowStore({ maxKeysPerScope: 2 })
+    expect(store.check("scope", "k_short", 10_000, 1, 1_000)).toEqual({ allowed: true })
+    expect(store.check("scope", "k_long", 60_000, 1, 1_000)).toEqual({ allowed: true })
+
+    expect(store.check("scope", "k_short", 10_000, 1, 11_000)).toEqual({ allowed: true })
+    expect(store.check("scope", "unseen_1", 10_000, 1, 11_500)).toEqual({
+      allowed: false,
+      retryAfterSec: 10,
+    })
+
+    const mapIterSpy = vi.spyOn(Map.prototype, Symbol.iterator)
+    try {
+      expect(store.check("scope", "unseen_2", 10_000, 1, 12_000)).toEqual({
+        allowed: false,
+        retryAfterSec: 9,
+      })
+      expect(mapIterSpy).not.toHaveBeenCalled()
+    } finally {
+      mapIterSpy.mockRestore()
+    }
+  })
+
+  it("caps total scopes fail-closed in O(1) and prunes expired scopes once elapsed", () => {
+    const store = new ShardedFixedWindowStore()
+    for (let i = 0; i < MAX_SCOPES_PER_SHARD; i += 1) {
+      expect(store.check(`scope_${i}`, "k1", 10_000, 2, 5_000)).toEqual({ allowed: true })
+    }
+
+    const mapIterSpy = vi.spyOn(Map.prototype, Symbol.iterator)
+    try {
+      expect(store.check("scope_overflow_1", "k1", 10_000, 2, 8_000)).toEqual({
+        allowed: false,
+        retryAfterSec: 7,
+      })
+      expect(store.check("scope_overflow_2", "k1", 10_000, 2, 14_999)).toEqual({
+        allowed: false,
+        retryAfterSec: 1,
+      })
+      expect(mapIterSpy).not.toHaveBeenCalled()
+
+      expect(store.check("scope_overflow_3", "k1", 10_000, 2, 15_000)).toEqual({
+        allowed: true,
+      })
+      expect(mapIterSpy).toHaveBeenCalled()
+    } finally {
+      mapIterSpy.mockRestore()
+    }
+  })
+})

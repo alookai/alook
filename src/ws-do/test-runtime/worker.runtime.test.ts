@@ -3,6 +3,7 @@
 import { runInDurableObject } from "cloudflare:test"
 import { env, exports } from "cloudflare:workers"
 import { describe, expect, it } from "vitest"
+import { resolveRateLimitShardName } from "../src/rate-limit-sharding"
 
 const runtimeEnv = env as unknown as {
   DB: D1Database
@@ -37,6 +38,66 @@ describe("ws-do workerd runtime", () => {
     await expect((await check()).json()).resolves.toEqual({ allowed: true })
     await expect((await check()).json()).resolves.toEqual({ allowed: true })
     await expect((await check()).json()).resolves.toMatchObject({ allowed: false })
+  })
+
+  it("isolates keys and scopes on sharded warm DOs with zero storage writes or alarms while keeping >60s limits durable", async () => {
+    const baseKey = `user:${crypto.randomUUID()}`
+    const shortCheck = (name: string, key: string, windowMs = 10_000, max = 1) =>
+      worker.fetch(new Request("https://worker.test/rate-limit/check", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name, key, windowMs, max }),
+      }))
+
+    const shardName = resolveRateLimitShardName("community:msgSend", baseKey)
+    expect(shardName).toMatch(/^wnam-shard:(?:[0-9]|1[0-5])$/)
+
+    await expect((await shortCheck("community:msgSend", baseKey, 10_000, 1)).json()).resolves.toEqual({ allowed: true })
+    await expect((await shortCheck("community:msgSend", baseKey, 10_000, 1)).json()).resolves.toMatchObject({
+      allowed: false,
+      retryAfterSec: expect.any(Number),
+    })
+
+    // Colon-containing scope/key boundaries stay isolated even on the same shard DO directly.
+    const shardStub = runtimeEnv.RATE_LIMIT_DO.get(runtimeEnv.RATE_LIMIT_DO.idFromName(shardName))
+    const directSharded = (body: unknown) => shardStub.fetch(new Request("https://worker.test/check-sharded", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }))
+    const tag = crypto.randomUUID()
+    await expect((await directSharded({ scope: `a:${tag}`, key: "b", windowMs: 10_000, max: 1 })).json()).resolves.toEqual({ allowed: true })
+    await expect((await directSharded({ scope: `a:${tag}`, key: "b", windowMs: 10_000, max: 1 })).json()).resolves.toMatchObject({ allowed: false })
+    await expect((await directSharded({ scope: "a", key: `${tag}:b`, windowMs: 10_000, max: 1 })).json()).resolves.toEqual({ allowed: true })
+
+    // Sharded hot path performs zero SQLite storage writes and schedules no alarm.
+    await runInDurableObject(shardStub, async (_instance, state) => {
+      const entries = await state.storage.list()
+      expect(entries.size).toBe(0)
+      expect(await state.storage.getAlarm()).toBeNull()
+    })
+
+    // Long fixed windows (> 60s) remain on durable per-key wnam: DOs with storage + cleanup alarm.
+    const longKey = `feedback-${crypto.randomUUID()}`
+    await expect((await shortCheck("community:feedback", longKey, 3_600_000, 2)).json()).resolves.toEqual({ allowed: true })
+    const longStub = runtimeEnv.RATE_LIMIT_DO.get(
+      runtimeEnv.RATE_LIMIT_DO.idFromName(`wnam:community:feedback:${longKey}`),
+    )
+    await runInDurableObject(longStub, async (_instance, state) => {
+      expect(await state.storage.get("state")).toMatchObject({ count: 1 })
+      expect(await state.storage.getAlarm()).toBeTypeOf("number")
+    })
+
+    // Upfront router validation and strict /check-sharded boundary validation reject invalid inputs with 400.
+    expect((await shortCheck("community:msgSend", baseKey, 0, 1)).status).toBe(400)
+    expect((await shortCheck("community:msgSend", baseKey, 10_000, -1)).status).toBe(400)
+    expect((await directSharded({ scope: "community:feedback", key: baseKey, windowMs: 60_001, max: 1 })).status).toBe(400)
+    expect((await directSharded({ scope: "", key: baseKey, windowMs: 10_000, max: 1 })).status).toBe(400)
+    expect((await directSharded({ scope: "community:msgSend", key: "", windowMs: 10_000, max: 1 })).status).toBe(400)
+    expect((await shardStub.fetch(new Request("https://worker.test/check-sharded", {
+      method: "POST",
+      body: "not-json",
+    }))).status).toBe(400)
   })
 
   it("persists the counter across stubs for the same Durable Object id", async () => {
