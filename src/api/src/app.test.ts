@@ -147,6 +147,20 @@ describe("alook-api Hono app and worker entry", () => {
       )
       expect(prefixToken.status).toBe(200)
 
+      const rootAsset = await worker.fetch!(
+        new Request(`https://alook.page/${validToken}/assets/hero.png`) as WorkerRequest,
+        {} as ApiEnv,
+        {} as ExecutionContext,
+      )
+      expect(rootAsset.status).toBe(200)
+
+      const prefixAsset = await worker.fetch!(
+        new Request(`https://alook.page/p/${validToken}/assets/hero.png`) as WorkerRequest,
+        {} as ApiEnv,
+        {} as ExecutionContext,
+      )
+      expect(prefixAsset.status).toBe(200)
+
       const publicViewerApi = await worker.fetch!(
         new Request(`https://alook.page/api/public/pages/${validToken}/viewer-token`, {
           method: "POST",
@@ -160,6 +174,8 @@ describe("alook-api Hono app and worker entry", () => {
         `http://alook.page.localhost/p/${validToken}`,
         `https://alook.page/p/${validToken}`,
         `https://alook.page/p/${validToken}`,
+        `https://alook.page/p/${validToken}/assets/hero.png`,
+        `https://alook.page/p/${validToken}/assets/hero.png`,
         `https://alook.page/api/public/pages/${validToken}/viewer-token`,
       ])
 

@@ -69,7 +69,7 @@ const slidesPage: AlookPageEmbed = {
   kind: "alook_page",
   id: "storybook-page-slides",
   type: "slides",
-  title: "Design System Review",
+  title: "Multi-Agent Slides",
 }
 
 const noCoverPage: AlookPageEmbed = {
@@ -195,4 +195,69 @@ function InteractiveDocEditorExample() {
 export const DocEditor: Story = {
   parameters: { layout: "fullscreen" },
   render: () => <InteractiveDocEditorExample />,
+}
+
+const readonlyStaticPage: AlookPageEmbed = {
+  kind: "alook_page",
+  id: "storybook-page-readonly",
+  type: "page",
+  title: "Q4 Architecture Brief",
+}
+
+const readonlyMarkdownDocPage: AlookPageEmbed = {
+  kind: "alook_page",
+  id: "storybook-page-doc-readonly",
+  type: "docs",
+  title: "Alook In-House Docs Spec",
+}
+
+const readonlySlidesPage: AlookPageEmbed = {
+  kind: "alook_page",
+  id: "storybook-page-slides-readonly",
+  type: "slides",
+  title: "Design System Review",
+}
+
+export const ReadonlyPageSheet: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => <OpenSheetExample page={readonlyStaticPage} />,
+}
+
+export const ReadonlyDocSheet: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => <OpenSheetExample page={readonlyMarkdownDocPage} />,
+}
+
+export const EditableSlidesSheet: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => <OpenSheetExample page={slidesPage} />,
+}
+
+const customThemeSlidesPage: AlookPageEmbed = {
+  kind: "alook_page",
+  id: "storybook-page-slides-custom-theme",
+  type: "slides",
+  title: "Living Botanical Archive",
+}
+
+const alookDarkSlidesPage: AlookPageEmbed = {
+  kind: "alook_page",
+  id: "storybook-page-slides-alook-dark",
+  type: "slides",
+  title: "Built for Late-Night Shipping",
+}
+
+export const ReadonlySlidesSheet: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => <OpenSheetExample page={readonlySlidesPage} />,
+}
+
+export const AlookDarkSlides: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => <OpenSheetExample page={alookDarkSlidesPage} />,
+}
+
+export const CustomThemeSlides: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => <OpenSheetExample page={customThemeSlidesPage} />,
 }

@@ -632,4 +632,154 @@ describe("OpenArtifactSheet", () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it("hides top <header> on non-editable Pages and readonly Docs while exposing discreet floating corner actions", async () => {
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
+      embedUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
+      directUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
+      allowedOrigins: ["https://art-launch.alook.page"],
+      expiresAt: "2026-11-27T13:00:00Z",
+      canManageShare: false,
+    })
+
+    const pageView = renderCommunity(
+      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
+    )
+    await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
+    const pageSheet = screen.getByTestId(tid.openArtifactSheet)
+    expect(pageSheet.querySelector("header")).toBeNull()
+    expect(screen.getByTestId(tid.sheetCornerActions)).toBeTruthy()
+    pageView.unmount()
+
+    const roDoc = { kind: "alook_page" as const, id: "pg_ro_doc", type: "docs", title: "Readonly Spec" }
+    const roMd = "# Readonly Spec\n\n## One\n\n## Two\n\n## Three"
+    const roAst = stripLeadingMatchingTitleHeading(markdownToDocJson(roMd), "Readonly Spec")
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
+      id: roDoc.id,
+      type: "docs",
+      title: "Readonly Spec",
+      markdown: roMd,
+      doc: roAst,
+      headings: extractDocHeadings(roAst),
+      etag: "etag_ro",
+      updatedAt: "2026-12-16T05:00:00.000Z",
+      canEdit: false,
+      canManageShare: false,
+    })
+
+    renderCommunity(<OpenArtifactSheet page={roDoc} open onOpenChange={vi.fn()} />)
+    const roReader = await waitFor(() => screen.getByTestId(tid.docReader))
+    const docSheet = screen.getByTestId(tid.openArtifactSheet)
+    expect(docSheet.querySelector("header")).toBeNull()
+    expect(roReader.parentElement?.getAttribute("data-headerless")).toBe("true")
+    expect(screen.getByTestId(tid.sheetCornerActions)).toBeTruthy()
+    expect(screen.getByTestId(tid.docTocTrigger)).toBeTruthy()
+    expect(screen.queryByTestId(tid.docEditButton)).toBeNull()
+  })
+
+  it("opens Alook Slides in editable mode with stylized header/theme.css/edit/save and hides header when readonly", async () => {
+    const slidesTarget = { kind: "alook_page" as const, id: "pg_slides_1", type: "slides", title: "Q4 Deck" }
+    const slidesMd = "<!-- theme: paper -->\n<!-- class: hero-cover -->\n\n# Q4 Deck\n\n---\n\n## Slide Two"
+
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
+      id: slidesTarget.id,
+      type: "slides",
+      title: "Q4 Deck",
+      markdown: slidesMd,
+      themeCss: ".alook-slide-canvas.hero-cover { --slide-accent: #C84B31; }",
+      etag: "sld_v1",
+      updatedAt: "2026-12-16T05:00:00.000Z",
+      canEdit: true,
+      canManageShare: true,
+    })
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          id: slidesTarget.id,
+          type: "slides",
+          title: "Q4 Deck",
+          markdown: "<!-- theme: swiss -->\n<!-- font: serif -->\n<!-- class: hero-cover -->\n\n# Q4 Deck\n\n---\n\n## Slide Two\n",
+          etag: "sld_v2",
+          updatedAt: "2026-12-16T05:01:00.000Z",
+          canEdit: true,
+          canManageShare: true,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    )
+    const originalFetch = globalThis.fetch
+    vi.stubGlobal("fetch", fetchMock)
+
+    try {
+      const view = renderCommunity(<OpenArtifactSheet page={slidesTarget} open onOpenChange={vi.fn()} />)
+      await waitFor(() => screen.getByTestId(tid.slidesStage))
+      expect(screen.getByTestId(tid.slidesHeader)).toBeTruthy()
+      const slidesSheet = screen.getByTestId(tid.openArtifactSheet)
+      expect(screen.getByTestId(tid.slidesStage).querySelector(".alook-slide-canvas.hero-cover")).toBeTruthy()
+      expect(slidesSheet.querySelector("style")?.textContent).toContain(".hero-cover")
+
+      fireEvent.click(screen.getByTestId(tid.slidesEditButton))
+      const slideTitleInput = screen.getByLabelText("Slide title") as HTMLInputElement
+      expect(slideTitleInput.value).toBe("Q4 Deck")
+      expect((screen.getByLabelText("Slide content") as HTMLTextAreaElement).value).not.toContain("# Q4 Deck")
+      fireEvent.click(screen.getByTestId(tid.slidesStyleTrigger))
+
+      const customBtn = await waitFor(() => screen.getByRole("button", { name: /Custom/i }))
+      const alookLightBtn = screen.getByRole("button", { name: "Alook Light" })
+      const paperBtn = screen.getByRole("button", { name: "Paper" })
+      const swissBtn = screen.getByRole("button", { name: "Swiss" })
+      expect(customBtn.getAttribute("aria-pressed")).toBe("true")
+      expect(alookLightBtn.getAttribute("aria-pressed")).toBe("false")
+      expect(paperBtn.getAttribute("aria-pressed")).toBe("false")
+      expect(slidesSheet.querySelector(".alook-slide-stage")?.getAttribute("data-theme")).toBe("custom")
+
+      // Switching to built-in Swiss disables custom <style> live and marks dirty
+      fireEvent.click(swissBtn)
+      expect(customBtn.getAttribute("aria-pressed")).toBe("false")
+      expect(swissBtn.getAttribute("aria-pressed")).toBe("true")
+      expect(slidesSheet.querySelector(".alook-slide-stage")?.getAttribute("data-theme")).toBe("swiss")
+      expect(slidesSheet.querySelector("style")).toBeNull()
+      expect((screen.getByTestId(tid.slidesSaveButton) as HTMLButtonElement).disabled).toBe(false)
+
+      // Clicking Custom restores custom <style> live and data-theme="custom"
+      fireEvent.click(customBtn)
+      expect(customBtn.getAttribute("aria-pressed")).toBe("true")
+      expect(swissBtn.getAttribute("aria-pressed")).toBe("false")
+      expect(slidesSheet.querySelector(".alook-slide-stage")?.getAttribute("data-theme")).toBe("custom")
+      expect(slidesSheet.querySelector("style")?.textContent).toContain(".hero-cover")
+
+      // Switch back to Swiss and save -> clears custom themeCss on server
+      fireEvent.click(swissBtn)
+      fireEvent.click(screen.getByTestId(tid.slidesSaveButton))
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      const putBody = JSON.parse(String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body ?? "{}")) as {
+        markdown?: string
+        themeCss?: string | null
+      }
+      expect(putBody.themeCss).toBeNull()
+      expect(putBody.markdown).toContain("<!-- theme: swiss -->")
+      view.unmount()
+    } finally {
+      vi.stubGlobal("fetch", originalFetch)
+    }
+
+    const roSlides = { kind: "alook_page" as const, id: "pg_slides_ro", type: "slides", title: "Readonly Deck" }
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
+      id: roSlides.id,
+      type: "slides",
+      title: "Readonly Deck",
+      markdown: "# Readonly Deck\n\n---\n\n## Next",
+      etag: "sld_ro",
+      updatedAt: "2026-12-16T05:00:00.000Z",
+      canEdit: false,
+      canManageShare: false,
+    })
+
+    renderCommunity(<OpenArtifactSheet page={roSlides} open onOpenChange={vi.fn()} />)
+    await waitFor(() => screen.getByTestId(tid.slidesStage))
+    expect(screen.queryByTestId(tid.slidesHeader)).toBeNull()
+    expect(screen.getByTestId(tid.openArtifactSheet).querySelector("header")).toBeNull()
+    expect(screen.getByTestId(tid.sheetCornerActions)).toBeTruthy()
+  })
 })

@@ -184,4 +184,90 @@ describe("GET /p/:token public share route", () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it("renders public Slides with zero top header, strict sha256 CSP, scoped theme.css, and immutable /p/:token/assets/:name", async () => {
+    const png1x1 = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=",
+      "base64",
+    )
+    const slidesMd = [
+      "<!-- theme: editorial -->",
+      "<!-- accent: #3D67A8 -->",
+      "<!-- class: hero-slide -->",
+      "",
+      "# Q4 Deck",
+      "",
+      "---",
+      "",
+      "<!-- layout: split -->",
+      "<!-- tone: inverted -->",
+      "<!-- accent: #C84B31 -->",
+      "",
+      "## Architecture",
+      "",
+      "![Chart](./assets/chart.png)",
+    ].join("\n")
+    const customCss = '@import url("https://evil.example/x.css"); .alook-slide-canvas.hero-slide { background-image: url("./assets/chart.png"); }'
+
+    const r2Map = new Map<string, { bytes: Uint8Array; contentType: string; etag: string }>([
+      ["docs/page_slides/content.md", { bytes: new TextEncoder().encode(slidesMd), contentType: "text/markdown", etag: "sld_etag_1" }],
+      ["pages/page_slides/theme.css", { bytes: new TextEncoder().encode(customCss), contentType: "text/css", etag: "css_etag_1" }],
+      ["pages/page_slides/assets/chart.png", { bytes: new Uint8Array(png1x1), contentType: "image/png", etag: "img_etag_1" }],
+    ])
+    const env = makeEnv({
+      ALOOK_PAGE_HOST: undefined,
+      COMMUNITY_MEDIA: {
+        head: vi.fn(async (key: string) => {
+          const item = r2Map.get(key)
+          return item ? { etag: item.etag, httpEtag: `"${item.etag}"`, customMetadata: {} } : null
+        }),
+        get: vi.fn(async (key: string) => {
+          const item = r2Map.get(key)
+          if (!item) return null
+          return {
+            etag: item.etag,
+            httpEtag: `"${item.etag}"`,
+            httpMetadata: { contentType: item.contentType },
+            customMetadata: {},
+            text: async () => new TextDecoder().decode(item.bytes),
+            arrayBuffer: async () => item.bytes.slice().buffer,
+          }
+        }),
+      } as unknown as R2Bucket,
+    })
+    mocks.byToken.mockResolvedValue({
+      id: "page_slides",
+      artifactId: "sld_public",
+      ownerUserId: "owner",
+      publicShareToken: validToken,
+      type: "slides",
+      title: "Q4 Deck",
+      createdAt: "2026-12-16T05:00:00.000Z",
+    })
+
+    const res = await app.request(`https://alook.page/p/${validToken}`, {}, env)
+    expect(res.status).toBe(200)
+    const csp = res.headers.get("content-security-policy") ?? ""
+    expect(csp).toContain("script-src 'sha256-")
+    expect(csp).toContain("style-src 'sha256-")
+    expect(csp).not.toContain("unsafe-inline")
+    expect(csp).not.toContain("unsafe-hashes")
+
+    const html = await res.text()
+    expect(html).not.toContain("<header")
+    expect(html).toContain(`data-testid="${PUBLIC_PAGE_TESTIDS.publicSlidesDeck}"`)
+    expect(html).toContain(`data-testid="${PUBLIC_PAGE_TESTIDS.publicPageBadge}"`)
+    expect(html).toContain(`/p/${validToken}/assets/chart.png`)
+    expect(html).toContain('[data-slide-scope="public"] .alook-slide-canvas.hero-slide')
+    expect(html).not.toContain("evil.example")
+
+    const assetRes = await app.request(`https://alook.page/p/${validToken}/assets/chart.png`, {}, env)
+    expect(assetRes.status).toBe(200)
+    expect(assetRes.headers.get("content-type")).toBe("image/png")
+    expect(assetRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
+
+    mocks.byToken.mockResolvedValueOnce(null)
+    const revokedAsset = await app.request(`https://alook.page/p/${validToken}/assets/chart.png`, {}, env)
+    expect(revokedAsset.status).toBe(404)
+  })
 })

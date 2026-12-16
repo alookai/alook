@@ -10,7 +10,8 @@ import type { ApiEnv } from "./types"
 
 const PUBLIC_SHARE_HOSTS = new Set(["alook.page", "alook.page.localhost"])
 const PUBLIC_SHARE_ROOT_TOKEN_PATH = /^\/([A-Za-z0-9_-]{43})$/
-const PUBLIC_SHARE_PREFIX_TOKEN_PATH = /^\/p\/([A-Za-z0-9_-]{43})$/
+const PUBLIC_SHARE_ROOT_ASSET_PATH = /^\/([A-Za-z0-9_-]{43})\/assets\/([A-Za-z0-9._-]+)$/
+const PUBLIC_SHARE_PREFIX_TOKEN_PATH = /^\/p\/([A-Za-z0-9_-]{43})(?:\/assets\/[A-Za-z0-9._-]+)?$/
 const PUBLIC_SHARE_API_PREFIX = "/api/public/pages/"
 const MAIN_SITE_ORIGIN = "https://alook.ai/"
 const WS_TOKEN_PATH = "/api/ws/token"
@@ -78,6 +79,13 @@ async function handlePublicShareHost(
   if (rootToken) {
     const rewrittenUrl = new URL(url.toString())
     rewrittenUrl.pathname = `/p/${rootToken[1]}`
+    const rewritten = new Request(rewrittenUrl.toString(), request)
+    return await app.fetch(rewritten, env, ctx)
+  }
+  const rootAsset = PUBLIC_SHARE_ROOT_ASSET_PATH.exec(pathname)
+  if (rootAsset) {
+    const rewrittenUrl = new URL(url.toString())
+    rewrittenUrl.pathname = `/p/${rootAsset[1]}/assets/${rootAsset[2]}`
     const rewritten = new Request(rewrittenUrl.toString(), request)
     return await app.fetch(rewritten, env, ctx)
   }

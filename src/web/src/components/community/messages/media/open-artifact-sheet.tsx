@@ -9,7 +9,6 @@ import {
   Check,
   Copy,
   ExternalLink,
-  File,
   Globe,
   ListFilter,
   Lock,
@@ -61,6 +60,7 @@ import {
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { LazyAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
+import { LazyAlookSlidesSheetSurface } from "@/components/community/pages/alook-slides-sheet-lazy"
 
 const DEFAULT_ARTIFACT_SHEET_WIDTH = 760
 const MIN_ARTIFACT_SHEET_WIDTH = 420
@@ -336,6 +336,30 @@ export function OpenArtifactSheet({
             shareTrigger={(pageId) => <PageSharePopover pageId={pageId} />}
           />
         </OpenArtifactSheetContainer>
+      ) : displayedPage?.type === "slides" ? (
+        <OpenArtifactSheetContainer key={pageKey} open={open} fullscreen={fullscreen}>
+          <LazyAlookSlidesSheetSurface
+            openNonce={displayedNonce}
+            page={displayedPage}
+            sourceMessageId={displayedSourceMessageId}
+            open={open}
+            fullscreen={fullscreen}
+            onToggleFullscreen={() => setFullscreen((current) => !current)}
+            onClose={() => onOpenChange(false)}
+            titleSlot={(title, srOnly) => (
+              <>
+                <SheetTitle className="sr-only">{title}</SheetTitle>
+                {!srOnly && (
+                  <span data-slides-title className="truncate text-current">
+                    {title}
+                  </span>
+                )}
+                <SheetDescription className="sr-only">Slide deck</SheetDescription>
+              </>
+            )}
+            shareTrigger={(pageId) => <PageSharePopover pageId={pageId} />}
+          />
+        </OpenArtifactSheetContainer>
       ) : (
         <OpenArtifactSheetSurface
           key={pageKey}
@@ -483,51 +507,41 @@ function OpenArtifactSheetSurface({
     >
       {!fullscreen && <SheetResizeHandle {...resize} />}
 
-      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted/70 text-foreground/80">
-            <File className="size-4 shrink-0" aria-hidden="true" />
-          </span>
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <SheetTitle className="truncate text-sm font-medium sm:text-base">
-              {page?.title ?? "Page"}
-            </SheetTitle>
-            <SheetDescription className="flex items-center gap-2 truncate text-xs text-muted-foreground">
-              <span>{typeInfo.label}</span>
-            </SheetDescription>
-          </div>
-        </div>
+      <SheetTitle className="sr-only">{page?.title ?? "Page"}</SheetTitle>
+      <SheetDescription className="sr-only">{typeInfo.label}</SheetDescription>
 
-        <div className="flex shrink-0 items-center gap-1">
-          {page && tokenQuery.data?.canManageShare && (
-            <PageSharePopover pageId={page.id} />
-          )}
+      <div
+        data-testid={tid.sheetCornerActions}
+        className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-full border border-border bg-card p-1 text-foreground shadow-sm"
+      >
+        {page && tokenQuery.data?.canManageShare && (
+          <PageSharePopover pageId={page.id} />
+        )}
 
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            data-testid={tid.openArtifactFullscreen}
-            tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"}
-            aria-pressed={fullscreen}
-            onClick={onToggleFullscreen}
-            className="hidden size-8 sm:inline-flex"
-          >
-            {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
-          </IconButton>
+        <IconButton
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          data-testid={tid.openArtifactFullscreen}
+          tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"}
+          aria-pressed={fullscreen}
+          onClick={onToggleFullscreen}
+          className="hidden size-8 sm:inline-flex"
+        >
+          {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
+        </IconButton>
 
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            tooltip="Close page"
-            onClick={onClose}
-            className="size-11 sm:size-8"
-          >
-            <XIcon className="size-4" />
-          </IconButton>
-        </div>
-      </header>
+        <IconButton
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          tooltip="Close page"
+          onClick={onClose}
+          className="size-11 sm:size-8"
+        >
+          <XIcon className="size-4" />
+        </IconButton>
+      </div>
 
       <div className="relative flex min-h-0 flex-1 flex-col bg-background">
         {(tokenQuery.isPending || tokenQuery.isFetching) && (

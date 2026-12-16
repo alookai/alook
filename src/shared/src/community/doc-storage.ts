@@ -7,6 +7,15 @@ import {
 import { queries, type Database } from "../db/exports"
 import { requireMessageSurfaceCommunicationAccess } from "./permissions"
 
+import { isSafeSlideAssetName } from "./slide-markdown"
+import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
+
+export const PAGE_ASSET_MAX_BYTES = 5 * 1024 * 1024
+
+export function isMarkdownBackedPageType(type: string): type is "docs" | "slides" {
+  return type === "docs" || type === "slides"
+}
+
 export interface StoredDocContent {
   markdown: string
   etag: string
@@ -16,11 +25,23 @@ export interface StoredDocContent {
   updatedBy?: string
 }
 
+export interface StoredPageAsset {
+  body?: ReadableStream<Uint8Array>
+  arrayBuffer(): Promise<ArrayBuffer>
+  size?: number
+  contentType: string
+  etag: string
+}
+
 export interface DocStorageBucket {
   get(key: string): Promise<{
     text(): Promise<string>
+    arrayBuffer?(): Promise<ArrayBuffer>
+    body?: ReadableStream<Uint8Array>
+    size?: number
     etag?: string
     httpEtag?: string
+    httpMetadata?: { contentType?: string }
     customMetadata?: Record<string, string>
   } | null>
   head(key: string): Promise<{
@@ -37,7 +58,12 @@ export interface DocStorageBucket {
       onlyIf?: { etagMatches?: string }
     },
   ): Promise<{ etag?: string; httpEtag?: string } | null>
-  delete(key: string): Promise<void>
+  delete(key: string | string[]): Promise<void>
+  list?(options?: {
+    prefix?: string
+    cursor?: string
+    limit?: number
+  }): Promise<{ objects: Array<{ key: string }>; truncated: boolean; cursor?: string }>
 }
 
 export interface DocStorageEnv {
@@ -172,6 +198,113 @@ export async function deleteDocFromR2(
   await env.COMMUNITY_MEDIA.delete(docContentKey(pageId))
 }
 
+export function pageAssetKey(pageId: string, name: string): string {
+  return `pages/${pageId}/assets/${name}`
+}
+
+export async function readPageAssetFromR2(
+  env: DocStorageEnv,
+  pageId: string,
+  name: string,
+): Promise<StoredPageAsset | null> {
+  if (!env.COMMUNITY_MEDIA || !isSafeSlideAssetName(name)) return null
+  const object = await env.COMMUNITY_MEDIA.get(pageAssetKey(pageId, name))
+  if (!object) return null
+  const etag = normalizeDocEtag(object.customMetadata?.sha256 || object.etag || object.httpEtag || "")
+  return {
+    ...(object.body ? { body: object.body } : {}),
+    arrayBuffer: async () => {
+      if (object.arrayBuffer) return object.arrayBuffer()
+      const encoded = new TextEncoder().encode(await object.text())
+      return encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength) as ArrayBuffer
+    },
+    ...(object.size !== undefined ? { size: object.size } : {}),
+    contentType: object.httpMetadata?.contentType ?? "application/octet-stream",
+    etag,
+  }
+}
+
+export async function writePageAssetToR2(
+  env: DocStorageEnv,
+  input: {
+    pageId: string
+    ownerUserId: string
+    name: string
+    bytes: Uint8Array
+    contentType: string
+  },
+): Promise<{ ok: true; name: string; etag: string } | { ok: false; status: 400 | 503; error: string }> {
+  if (!env.COMMUNITY_MEDIA) {
+    return { ok: false, status: 503, error: "Page asset storage unavailable" }
+  }
+  if (!isSafeSlideAssetName(input.name)) {
+    return { ok: false, status: 400, error: "Invalid asset filename" }
+  }
+  if (input.bytes.byteLength === 0 || input.bytes.byteLength > PAGE_ASSET_MAX_BYTES) {
+    return { ok: false, status: 400, error: "Asset must be between 1 byte and 5 MiB" }
+  }
+  const sha256 = computeDocSha256(input.bytes)
+  await env.COMMUNITY_MEDIA.put(pageAssetKey(input.pageId, input.name), input.bytes, {
+    httpMetadata: { contentType: input.contentType },
+    customMetadata: { ownerId: input.ownerUserId, sha256 },
+  })
+  return { ok: true, name: input.name, etag: sha256 }
+}
+
+export function pageThemeCssKey(pageId: string): string {
+  return `pages/${pageId}/theme.css`
+}
+
+export async function readPageThemeCssFromR2(env: DocStorageEnv, pageId: string): Promise<string | null> {
+  if (!env.COMMUNITY_MEDIA) return null
+  const object = await env.COMMUNITY_MEDIA.get(pageThemeCssKey(pageId))
+  return object ? await object.text() : null
+}
+
+export async function writePageThemeCssToR2(
+  env: DocStorageEnv,
+  input: { pageId: string; ownerUserId: string; css: string },
+): Promise<{ ok: true } | { ok: false; status: 400 | 503; error: string }> {
+  if (!env.COMMUNITY_MEDIA) return { ok: false, status: 503, error: "Slides theme storage unavailable" }
+  const bytes = new TextEncoder().encode(input.css)
+  if (bytes.byteLength > SLIDE_THEME_CSS_MAX_BYTES) return { ok: false, status: 400, error: "theme.css exceeds 64 KiB limit" }
+  if (bytes.byteLength === 0) {
+    await env.COMMUNITY_MEDIA.delete(pageThemeCssKey(input.pageId))
+    return { ok: true }
+  }
+  await env.COMMUNITY_MEDIA.put(pageThemeCssKey(input.pageId), bytes, {
+    httpMetadata: { contentType: "text/css; charset=utf-8" },
+    customMetadata: { ownerId: input.ownerUserId, sha256: computeDocSha256(bytes) },
+  })
+  return { ok: true }
+}
+
+export async function deletePageThemeCssFromR2(env: DocStorageEnv, pageId: string): Promise<void> {
+  if (!env.COMMUNITY_MEDIA) return
+  await env.COMMUNITY_MEDIA.delete(pageThemeCssKey(pageId))
+}
+
+export async function deletePageAssetsFromR2(
+  env: DocStorageEnv,
+  pageId: string,
+): Promise<void> {
+  const bucket = env.COMMUNITY_MEDIA
+  if (!bucket) return
+  await bucket.delete(pageThemeCssKey(pageId)).catch(() => {})
+  if (!bucket.list) return
+  const prefix = `pages/${pageId}/assets/`
+  let cursor: string | undefined
+  for (let page = 0; page < 50; page++) {
+    const listing = await bucket.list({ prefix, limit: 500, ...(cursor ? { cursor } : {}) })
+    const keys = listing.objects.map((obj) => obj.key)
+    if (keys.length > 0) {
+      await bucket.delete(keys)
+    }
+    if (!listing.truncated || !listing.cursor) break
+    cursor = listing.cursor
+  }
+}
+
 function publicDocEdgeCacheKey(token: string, variant?: string): Request {
   const base = `https://alook.internal/public-doc/${encodeURIComponent(token)}`
   if (!variant) return new Request(base, { method: "GET" })
@@ -266,7 +399,7 @@ export async function resolveDocAccess(
   if (!resolved && fallbackDb && fallbackDb !== db) {
     resolved = await find(fallbackDb)
   }
-  if (!resolved || resolved.page.type !== "docs") return null
+  if (!resolved || !isMarkdownBackedPageType(resolved.page.type)) return null
 
   const { page, linkedChannel } = resolved
   const isOwner = actor.kind === "human" && page.ownerUserId === actor.userId

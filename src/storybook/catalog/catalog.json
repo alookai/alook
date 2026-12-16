@@ -11,7 +11,8 @@
     "composition": 435,
     "environment": 24,
     "direct": 198,
-    "nonvisual": 31
+    "nonvisual": 31,
+    "pending": 3
   },
   "entries": [
     {
@@ -4738,7 +4739,8 @@
         "MessageOpenArtifactCard",
         "OpenArtifactCard",
         "PageFallbackSvg",
-        "RuntimeOpenArtifactCard"
+        "RuntimeOpenArtifactCard",
+        "SlidesFallbackSvg"
       ],
       "kind": "direct",
       "examples": [
@@ -5529,6 +5531,39 @@
         }
       ],
       "reason": "Thin dynamic-import wrapper around AlookDocSheetSurface with no standalone UI surface."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-slides-sheet-body.tsx",
+      "application": "Web",
+      "candidates": [
+        "AlookSlidesSheetSurface"
+      ],
+      "kind": "pending",
+      "examples": [],
+      "reason": "The isolated visual exposure still needs an explicit author mapping."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-slides-sheet-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyAlookSlidesSheetSurface"
+      ],
+      "kind": "pending",
+      "examples": [],
+      "reason": "The isolated visual exposure still needs an explicit author mapping."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-slides-stage.tsx",
+      "application": "Web",
+      "candidates": [
+        "SlideContent",
+        "SlideStage",
+        "SlideThumb",
+        "Tag"
+      ],
+      "kind": "pending",
+      "examples": [],
+      "reason": "The isolated visual exposure still needs an explicit author mapping."
     },
     {
       "source": "src/web/src/components/community/pages/page-loading-overlay.tsx",
@@ -12687,6 +12722,42 @@
       "id": "web-business-open-artifact--doc-editor",
       "title": "Web/Business/Open Artifact",
       "name": "Doc Editor",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--readonly-page-sheet",
+      "title": "Web/Business/Open Artifact",
+      "name": "Readonly Page Sheet",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--readonly-doc-sheet",
+      "title": "Web/Business/Open Artifact",
+      "name": "Readonly Doc Sheet",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--editable-slides-sheet",
+      "title": "Web/Business/Open Artifact",
+      "name": "Editable Slides Sheet",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--readonly-slides-sheet",
+      "title": "Web/Business/Open Artifact",
+      "name": "Readonly Slides Sheet",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--alook-dark-slides",
+      "title": "Web/Business/Open Artifact",
+      "name": "Alook Dark Slides",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--custom-theme-slides",
+      "title": "Web/Business/Open Artifact",
+      "name": "Custom Theme Slides",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {

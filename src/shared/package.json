@@ -56,6 +56,8 @@
     "./community-permissions": "./src/community/permissions.ts",
     "./doc-markdown-ast": "./src/community/doc-markdown-ast.ts",
     "./doc-markdown": "./src/community/doc-markdown.ts",
+    "./slide-markdown": "./src/community/slide-markdown.ts",
+    "./slide-theme-css": "./src/community/slide-theme-css.ts",
     "./doc-storage": "./src/community/doc-storage.ts",
     "./page-viewer": "./src/community/page-viewer.ts",
     "./page-publish": "./src/community/page-publish.ts",

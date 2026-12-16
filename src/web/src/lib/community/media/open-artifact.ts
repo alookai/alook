@@ -52,9 +52,10 @@ const DocHeadingSchema = z.object({
 
 const AlookDocPayloadSchema = z.object({
   id: z.string().trim().min(1),
-  type: z.literal("docs"),
+  type: z.enum(["docs", "slides"]),
   title: z.string().trim().min(1),
   markdown: z.string(),
+  themeCss: z.string().optional(),
   doc: DocNodeSchema.optional(),
   headings: z.array(DocHeadingSchema).optional(),
   etag: z.string().trim().min(1),
@@ -254,6 +255,7 @@ export async function saveDocContent(
   input: {
     markdown: string
     title?: string
+    themeCss?: string | null
     ifMatch: string
     sourceMessageId?: string
     signal?: AbortSignal
@@ -272,6 +274,7 @@ export async function saveDocContent(
     body: JSON.stringify({
       markdown: input.markdown,
       ...(input.title ? { title: input.title } : {}),
+      ...(input.themeCss !== undefined ? { themeCss: input.themeCss } : {}),
       ifMatch: input.ifMatch,
     }),
     signal: input.signal,
@@ -326,12 +329,47 @@ export async function saveDocContent(
   return AlookDocPayloadSchema.parse(raw)
 }
 
+export async function uploadPageAsset(
+  pageId: string,
+  file: Blob,
+  options?: { sourceMessageId?: string; signal?: AbortSignal },
+): Promise<{ path: string; name: string; contentType: string; size: number; url: string }> {
+  const sourceMessageId = options?.sourceMessageId?.trim()
+  const query = sourceMessageId ? `?sourceMessageId=${encodeURIComponent(sourceMessageId)}` : ""
+  const response = await fetch(`/api/community/pages/${encodeURIComponent(pageId)}/assets${query}`, {
+    method: "POST",
+    cache: "no-store",
+    credentials: "include",
+    headers: {
+      "Content-Type": file.type || "application/octet-stream",
+      [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION),
+    },
+    body: file,
+    signal: options?.signal,
+  })
+  const raw = await response.json().catch(() => null) as Record<string, unknown> | null
+  if (!response.ok) {
+    const msg = typeof raw?.error === "string" ? raw.error : `Failed to upload image (${response.status})`
+    throw new ApiError(msg, response.status)
+  }
+  return z.object({
+    path: z.string().min(1),
+    name: z.string().min(1),
+    contentType: z.string().min(1),
+    size: z.number(),
+    url: z.string().min(1),
+  }).parse(raw)
+}
+
 export function describePageType(type?: string): {
-  kind: "page" | "docs"
+  kind: "page" | "docs" | "slides"
   label: string
 } {
   if (type === "docs") {
     return { kind: "docs", label: "Doc" }
+  }
+  if (type === "slides") {
+    return { kind: "slides", label: "Slides" }
   }
   return { kind: "page", label: "Page" }
 }

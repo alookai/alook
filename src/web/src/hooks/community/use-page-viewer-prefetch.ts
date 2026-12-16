@@ -120,7 +120,7 @@ export function usePageViewerPrefetchAction(
   const trimmedSourceMessageId = sourceMessageId?.trim() || undefined
 
   return useCallback(() => {
-    if (pageType === "docs") {
+    if (pageType === "docs" || pageType === "slides") {
       const queryKey = applicationKey(
         owner,
         "alook-doc-content-prefetch",

@@ -221,105 +221,140 @@ export function AlookDocSheetSurface({
   }, [])
 
   const errorInfo = docQuery.isError && !doc ? classifyPageViewerError(docQuery.error) : null
+  const showHeader = Boolean(doc?.canEdit)
 
   return (
     <>
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3 sm:px-4">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted/70 text-foreground/80">
-            <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-          </span>
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {titleSlot(displayTitle)}
-            {editing && (
-              <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-                <span
-                  className={cn(
-                    "size-1.5 rounded-full",
-                    isDirty ? "bg-warning" : "bg-primary",
-                  )}
-                  aria-hidden="true"
-                />
-                <span className="hidden sm:inline">{saving ? "Saving…" : isDirty ? "Unsaved" : "Editing"}</span>
-              </span>
-            )}
+      {showHeader ? (
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-3 sm:px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted/70 text-foreground/80">
+              <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+            </span>
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              {titleSlot(displayTitle)}
+              {editing && (
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  <span
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      isDirty ? "bg-warning" : "bg-primary",
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span className="hidden sm:inline">{saving ? "Saving…" : isDirty ? "Unsaved" : "Editing"}</span>
+                </span>
+              )}
+            </div>
           </div>
-        </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          {!editing && !fullscreen && headings.length >= 3 && tocTrigger(headings)}
+          <div className="flex shrink-0 items-center gap-1">
+            {!editing && !fullscreen && headings.length >= 3 && tocTrigger(headings)}
 
-          {doc?.canEdit && !editing && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid={tid.docEditButton}
-              onPointerEnter={warmEditorChunk}
-              onPointerDown={warmEditorChunk}
-              onFocus={warmEditorChunk}
-              onClick={handleEnterEdit}
-              className="h-11 gap-1.5 px-2.5 text-xs font-medium sm:h-8"
-            >
-              <Pencil className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>Edit</span>
-            </Button>
-          )}
-
-          {editing && (
-            <>
+            {doc?.canEdit && !editing && (
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                disabled={saving}
-                data-testid={tid.docCancelButton}
-                onClick={handleCancelEdit}
-                className="h-11 px-2.5 text-xs font-medium sm:h-8"
+                data-testid={tid.docEditButton}
+                onPointerEnter={warmEditorChunk}
+                onPointerDown={warmEditorChunk}
+                onFocus={warmEditorChunk}
+                onClick={handleEnterEdit}
+                className="h-11 gap-1.5 px-2.5 text-xs font-medium sm:h-8"
               >
-                Cancel
+                <Pencil className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>Edit</span>
               </Button>
-              <Button
-                type="button"
-                variant="default"
-                size="sm"
-                disabled={saving || !isDirty}
-                data-testid={tid.docSaveButton}
-                onClick={() => { void performSave() }}
-                className="h-11 px-3 text-xs font-medium sm:h-8"
-              >
-                {saving ? "Saving…" : "Save"}
-              </Button>
-            </>
-          )}
+            )}
 
-          {page && doc?.canManageShare && !editing && shareTrigger(page.id)}
+            {editing && (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={saving}
+                  data-testid={tid.docCancelButton}
+                  onClick={handleCancelEdit}
+                  className="h-11 px-2.5 text-xs font-medium sm:h-8"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  disabled={saving || !isDirty}
+                  data-testid={tid.docSaveButton}
+                  onClick={() => { void performSave() }}
+                  className="h-11 px-3 text-xs font-medium sm:h-8"
+                >
+                  {saving ? "Saving…" : "Save"}
+                </Button>
+              </>
+            )}
 
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            data-testid={tid.openArtifactFullscreen}
-            tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"}
-            aria-pressed={fullscreen}
-            onClick={onToggleFullscreen}
-            className="hidden size-8 sm:inline-flex"
+            {page && doc?.canManageShare && !editing && shareTrigger(page.id)}
+
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid={tid.openArtifactFullscreen}
+              tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"}
+              aria-pressed={fullscreen}
+              onClick={onToggleFullscreen}
+              className="hidden size-8 sm:inline-flex"
+            >
+              {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
+            </IconButton>
+
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              tooltip="Close doc"
+              onClick={onClose}
+              className="size-11 sm:size-8"
+            >
+              <XIcon className="size-4" />
+            </IconButton>
+          </div>
+        </header>
+      ) : (
+        <>
+          <div className="sr-only">{titleSlot(displayTitle)}</div>
+          <div
+            data-testid={tid.sheetCornerActions}
+            className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-full border border-border bg-card p-1 text-foreground shadow-sm"
           >
-            {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
-          </IconButton>
-
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            tooltip="Close doc"
-            onClick={onClose}
-            className="size-11 sm:size-8"
-          >
-            <XIcon className="size-4" />
-          </IconButton>
-        </div>
-      </header>
+            {!fullscreen && headings.length >= 3 && tocTrigger(headings)}
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid={tid.openArtifactFullscreen}
+              tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"}
+              aria-pressed={fullscreen}
+              onClick={onToggleFullscreen}
+              className="hidden size-8 sm:inline-flex"
+            >
+              {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
+            </IconButton>
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              tooltip="Close doc"
+              onClick={onClose}
+              className="size-11 sm:size-8"
+            >
+              <XIcon className="size-4" />
+            </IconButton>
+          </div>
+        </>
+      )}
 
       <div className={styles.shell}>
         {conflict && editing && (
@@ -406,6 +441,7 @@ export function AlookDocSheetSurface({
             parsedDoc={parsedDoc.doc}
             updatedAt={doc.updatedAt}
             fullscreen={fullscreen}
+            headerless={!showHeader}
             headings={parsedDoc.headings}
           />
         )}
