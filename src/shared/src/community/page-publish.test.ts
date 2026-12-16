@@ -52,7 +52,7 @@ describe("registerSlidesAttachment", () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
-    vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValue(null);
+    vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValue(null as never);
     vi.spyOn(queries.productPlan, "getPageCapacitySummary").mockResolvedValue({ ownedCount: 0, limit: 20 } as never);
     vi.spyOn(queries.communityPage, "createPage").mockResolvedValue({ id: "page_ok" } as never);
   });

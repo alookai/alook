@@ -80,7 +80,13 @@ function docContentKey(pageId: string): string {
 }
 
 export function normalizeDocEtag(etag: string): string {
-  return etag.trim().replace(/^W\//, "").replace(/^"+|"+$/g, "")
+  let s = etag.trim()
+  if (s.startsWith("W/")) s = s.slice(2)
+  let start = 0
+  let end = s.length
+  while (start < end && s[start] === '"') start++
+  while (end > start && s[end - 1] === '"') end--
+  return s.slice(start, end)
 }
 
 export function matchesIfNoneMatch(header: string | null | undefined, etag: string): boolean {

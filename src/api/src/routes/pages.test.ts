@@ -585,7 +585,7 @@ describe("pages & public-pages routes", () => {
 
     // B4: Oversized UTF-8 themeCss (> 64 KiB bytes, < 64K UTF-16 chars) rejected BEFORE mutating content.md
     const beforeMd = await (await env.COMMUNITY_MEDIA.get("docs/page_slides_1/content.md"))!.text()
-    const oversizedUtf8Css = `:root{--x:"${"中".repeat(25_000)}"}`
+    const oversizedUtf8Css = `:root{--x:"${"\u00e9".repeat(35_000)}"}`
     const badThemeRes = await app.request(
       "https://alook.ai/api/community/pages/page_slides_1/doc",
       {
