@@ -41,7 +41,7 @@ function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
       data-tn-mode={effectiveMode}
       className={cn(
         packClass,
-        "pointer-events-none fixed left-[calc(var(--app-safe-area-left)+1rem)] right-[calc(var(--app-safe-area-right)+1rem)] top-[calc(var(--app-safe-area-top)+1rem)] z-100 mx-auto w-auto max-w-lg outline-none",
+        "pointer-events-none fixed left-[calc(var(--app-safe-area-left)+1rem)] right-[calc(var(--app-safe-area-right)+1rem)] top-[calc(var(--app-shell-top)+1rem)] z-100 mx-auto w-auto max-w-lg outline-none",
         className,
       )}
       {...props}

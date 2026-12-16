@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useRef, useState } from "react"
-import { useQuickSwitcherShortcut } from "@/hooks/community/use-quick-switcher-shortcut"
+import { useQuickSwitcherShortcut, type QuickSwitcherOpenOptions } from "@/hooks/community/use-quick-switcher-shortcut"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useCommunityPreviewNavigation } from "./community-preview-navigation"
 import type { QuickSwitcherItem } from "./quick-switcher-model"
@@ -28,6 +28,7 @@ function QuickSwitcherDialogLive({
   onSelectWorkThread,
 }: QuickSwitcherDialogProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const [openInNewTab, setOpenInNewTab] = useState(false)
   const isControlled = controlledOpen !== undefined
   const open = isControlled ? controlledOpen : uncontrolledOpen
   const [rendered, setRendered] = useState(open)
@@ -58,15 +59,18 @@ function QuickSwitcherDialogLive({
     } else if (!quickSwitcherContentLazy.isLoaded()) {
       setRendered(false)
     }
+    if (!nextOpen) setOpenInNewTab(false)
     if (!isControlled) setUncontrolledOpen(nextOpen)
     onOpenChange?.(nextOpen)
   }, [captureFocusOrigin, isControlled, onOpenChange])
 
   const toggleOpen = useCallback(() => {
+    setOpenInNewTab(false)
     applyOpenChange(!open)
   }, [applyOpenChange, open])
 
-  const openPalette = useCallback(() => {
+  const openPalette = useCallback((options?: QuickSwitcherOpenOptions) => {
+    setOpenInNewTab(Boolean(options?.openInNewTab))
     applyOpenChange(true)
   }, [applyOpenChange])
 
@@ -89,6 +93,7 @@ function QuickSwitcherDialogLive({
       onOpenChangeComplete={handleOpenChangeComplete}
       onSelectThreads={onSelectThreads}
       onSelectWorkThread={onSelectWorkThread}
+      openInNewTab={openInNewTab}
     />
   )
 }

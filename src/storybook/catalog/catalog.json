@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 4,
-    "composition": 431,
-    "environment": 21,
-    "direct": 196,
+    "composition": 433,
+    "environment": 24,
+    "direct": 197,
     "nonvisual": 31
   },
   "entries": [
@@ -6209,6 +6209,69 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/shell/desktop-tabs/desktop-tab-bar.tsx",
+      "application": "Web",
+      "candidates": [
+        "DesktopTabBar"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-desktop-tab-bar--mac-os-integrated-chrome",
+          "region": "macOS integrated overlay chrome with traffic-light left inset, pinned/active/badge tabs, and drag track"
+        },
+        {
+          "story": "web-business-desktop-tab-bar--windows-integrated-chrome",
+          "region": "Windows integrated titlebar with right-side DesktopWindowControls and hover maximize state"
+        },
+        {
+          "story": "web-business-desktop-tab-bar--linux-native-frame-strip",
+          "region": "Linux 34px tab strip below native window titlebar"
+        },
+        {
+          "story": "web-business-desktop-tab-bar--single-tab-visible",
+          "region": "Single-tab always-visible chrome with close button omitted"
+        },
+        {
+          "story": "web-business-desktop-tab-bar--mac-os-fullscreen-no-traffic-lights",
+          "region": "macOS fullscreen chrome with 0px left inset and 36px height"
+        }
+      ],
+      "reason": "The authored Desktop Tab Bar stories mount the real DesktopTabBar component across all three desktop chrome modes in Light and Dark."
+    },
+    {
+      "source": "src/web/src/components/community/shell/desktop-tabs/desktop-tab-item.tsx",
+      "application": "Web",
+      "candidates": [
+        "DesktopTabItem",
+        "TabKindIcon",
+        "TabStatusIndicator"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-desktop-tab-bar--mac-os-integrated-chrome",
+          "region": "Pinned, active, unread, mention, Work Thread running, and Work Thread waiting-input tab items"
+        }
+      ],
+      "reason": "DesktopTabBar composes DesktopTabItem directly with real ContextMenu, IconButton close control, and status indicators."
+    },
+    {
+      "source": "src/web/src/components/community/shell/desktop-tabs/desktop-tabs-host.tsx",
+      "application": "Web",
+      "candidates": [
+        "DesktopTabsHost"
+      ],
+      "kind": "environment",
+      "examples": [
+        {
+          "story": "web-business-desktop-tab-bar--mac-os-integrated-chrome",
+          "region": "DesktopTabBar presentation driven by DesktopTabsHost in desktop Tauri runtime"
+        }
+      ],
+      "reason": "DesktopTabsHost is a runtime-gated Tauri desktop host projecting CommunityDB/TanStack state into DesktopTabBar; its presentation is verified through DesktopTabBar stories and DOM tests."
+    },
+    {
       "source": "src/web/src/components/community/shell/dm-sidebar-slot.tsx",
       "application": "Web",
       "candidates": [
@@ -6781,6 +6844,8 @@
       "source": "src/web/src/components/community/shell/shell-frame.tsx",
       "application": "Web",
       "candidates": [
+        "DesktopTabsErrorBoundary",
+        "LazyDesktopTabsHost",
         "ShellFrame"
       ],
       "kind": "composition",
@@ -7481,6 +7546,53 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/desktop-chrome/desktop-window-caption-fallback-bar.tsx",
+      "application": "Web",
+      "candidates": [
+        "DesktopWindowCaptionFallbackBar"
+      ],
+      "kind": "environment",
+      "examples": [
+        {
+          "story": "web-business-desktop-tab-bar--windows-integrated-chrome",
+          "region": "Lazy-loaded Windows non-/c fallback caption bar wrapping DesktopWindowControls"
+        }
+      ],
+      "reason": "DesktopWindowCaptionFallbackBar is loaded exclusively on Tauri Windows non-/c routes when DesktopTabBar is not active."
+    },
+    {
+      "source": "src/web/src/components/desktop-chrome/desktop-window-caption-fallback.tsx",
+      "application": "Web",
+      "candidates": [
+        "DesktopCaptionFallbackErrorBoundary",
+        "DesktopWindowCaptionFallback",
+        "LazyDesktopWindowCaptionFallbackBar"
+      ],
+      "kind": "environment",
+      "examples": [
+        {
+          "story": "web-business-desktop-tab-bar--windows-integrated-chrome",
+          "region": "Shared DesktopWindowControls rendered on Windows non-/c routes when Tauri integrated chrome is active"
+        }
+      ],
+      "reason": "DesktopWindowCaptionFallback is a Tauri Windows runtime-gated lazy boundary for non-/c caption controls; its controls are previewed in WindowsIntegratedChrome and verified by DOM tests."
+    },
+    {
+      "source": "src/web/src/components/desktop-chrome/desktop-window-controls.tsx",
+      "application": "Web",
+      "candidates": [
+        "DesktopWindowControls"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-desktop-tab-bar--windows-integrated-chrome",
+          "region": "Right-aligned Minimize, Maximize/Restore, and Close caption buttons with Win11 Snap hover state"
+        }
+      ],
+      "reason": "WindowsIntegratedChrome mounts the real DesktopWindowControls component inside DesktopTabBar."
     },
     {
       "source": "src/web/src/components/dev/mock-network-banner.tsx",
@@ -11700,6 +11812,36 @@
       "title": "Web/Business/DecisionCard",
       "name": "Technostalgia Answers",
       "source": "src/storybook/stories/business/decision-card.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-tab-bar--mac-os-integrated-chrome",
+      "title": "Web/Business/Desktop Tab Bar",
+      "name": "Mac Os Integrated Chrome",
+      "source": "src/storybook/stories/business/desktop-tab-bar.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-tab-bar--windows-integrated-chrome",
+      "title": "Web/Business/Desktop Tab Bar",
+      "name": "Windows Integrated Chrome",
+      "source": "src/storybook/stories/business/desktop-tab-bar.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-tab-bar--linux-native-frame-strip",
+      "title": "Web/Business/Desktop Tab Bar",
+      "name": "Linux Native Frame Strip",
+      "source": "src/storybook/stories/business/desktop-tab-bar.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-tab-bar--single-tab-visible",
+      "title": "Web/Business/Desktop Tab Bar",
+      "name": "Single Tab Visible",
+      "source": "src/storybook/stories/business/desktop-tab-bar.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-tab-bar--mac-os-fullscreen-no-traffic-lights",
+      "title": "Web/Business/Desktop Tab Bar",
+      "name": "Mac Os Fullscreen No Traffic Lights",
+      "source": "src/storybook/stories/business/desktop-tab-bar.stories.tsx"
     },
     {
       "id": "web-business-development-diagnostic--draggable",

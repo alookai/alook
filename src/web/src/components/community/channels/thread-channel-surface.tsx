@@ -65,6 +65,7 @@ export function ThreadChannelSurface({
   canManagePins,
   anchorMessageId = null,
   anchorSeq = null,
+  silentAnchorRestore = false,
   parentChannelId,
   parentMessageId,
   parentIsForum,
@@ -105,6 +106,7 @@ export function ThreadChannelSurface({
   canManagePins: boolean
   anchorMessageId?: string | null
   anchorSeq?: number | null
+  silentAnchorRestore?: boolean
   parentChannelId: string | null
   parentMessageId: string | null
   parentIsForum: boolean
@@ -283,6 +285,7 @@ export function ThreadChannelSurface({
       viewer={viewer}
       anchorMessageId={anchorMessageId}
       anchorSeq={anchorSeq}
+      silentAnchorRestore={silentAnchorRestore}
       feed={feed}
       uiHandlers={uiHandlers}
       onOpenThread={ignoreNestedThread}

@@ -2,7 +2,11 @@
 
 import { useEffect } from "react"
 
-const quickSwitcherOpenListeners = new Set<() => void>()
+export type QuickSwitcherOpenOptions = {
+  openInNewTab?: boolean
+}
+
+const quickSwitcherOpenListeners = new Set<(options?: QuickSwitcherOpenOptions) => void>()
 
 export function openQuickSwitcher(): void {
   for (const listener of quickSwitcherOpenListeners) {
@@ -10,14 +14,20 @@ export function openQuickSwitcher(): void {
   }
 }
 
+export function openQuickSwitcherForNewTab(): void {
+  for (const listener of quickSwitcherOpenListeners) {
+    listener({ openInNewTab: true })
+  }
+}
+
 export function useQuickSwitcherShortcut(
   enabled: boolean,
   onToggle: () => void,
-  onOpen?: () => void,
+  onOpen?: (options?: QuickSwitcherOpenOptions) => void,
 ): void {
   useEffect(() => {
     if (!enabled) return
-    const handleOpen = onOpen ?? onToggle
+    const handleOpen = onOpen ?? (() => onToggle())
     quickSwitcherOpenListeners.add(handleOpen)
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.altKey || event.shiftKey) return

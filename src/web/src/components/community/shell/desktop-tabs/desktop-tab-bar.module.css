@@ -1,0 +1,174 @@
+.bar {
+  display: flex;
+  align-items: center;
+  background-color: var(--app-frame);
+  color: var(--foreground);
+  user-select: none;
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  box-sizing: border-box;
+}
+
+.bar[data-chrome-mode="native-frame-strip"] {
+  border-bottom: 1px solid var(--shell-edge-color, var(--border));
+}
+
+.bar[data-window-focused="false"] .tabList {
+  opacity: 0.76;
+}
+
+.tabList {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  height: 100%;
+  padding-block: 4px;
+  padding-inline: 6px 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.bar[data-chrome-mode="native-frame-strip"] .tabList {
+  padding-block: 3px;
+  padding-inline: 8px 4px;
+}
+
+.tabSlot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  min-width: 4.5rem;
+  max-width: 12.5rem;
+  flex: 0 1 auto;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--muted-foreground);
+  transition: background-color var(--motion-fast, 120ms) var(--ease-out, ease-out),
+    color var(--motion-fast, 120ms) var(--ease-out, ease-out),
+    border-color var(--motion-fast, 120ms) var(--ease-out, ease-out);
+}
+
+.tabSlot[data-active="false"] + .tabSlot[data-active="false"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -2px;
+  top: 50%;
+  width: 1px;
+  height: 14px;
+  transform: translateY(-50%);
+  background-color: var(--shell-edge-color, var(--border));
+  pointer-events: none;
+  transition: opacity var(--motion-fast, 120ms) var(--ease-out, ease-out);
+}
+
+.tabSlot[data-active="false"]:hover::before,
+.tabSlot[data-active="false"]:focus-within::before,
+.tabSlot[data-active="false"]:hover + .tabSlot[data-active="false"]::before,
+.tabSlot[data-active="false"]:focus-within + .tabSlot[data-active="false"]::before {
+  opacity: 0;
+}
+
+.tabSlot[data-pinned="true"] {
+  flex: 0 0 auto;
+  max-width: 8.5rem;
+}
+
+.tabSlot[data-active="false"]:hover {
+  background-color: color-mix(in oklab, var(--accent) 55%, transparent);
+  color: var(--foreground);
+}
+
+.tabSlot[data-active="true"] {
+  background-color: var(--background);
+  color: var(--foreground);
+  border-color: var(--shell-edge-color, var(--border));
+  box-shadow: var(--e1);
+}
+
+.tabTrigger {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding-inline: 7px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  outline: none;
+}
+
+.tabSlot[data-closable="true"] .tabTrigger {
+  padding-inline-end: 22px;
+}
+
+.tabLabel {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tabSlot[data-active="true"] .tabLabel,
+.tabSlot[data-unread="true"] .tabLabel {
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.tabCloseWrap {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 2px;
+  display: flex;
+  align-items: center;
+}
+
+.tabCloseButton {
+  opacity: 0;
+  transition: opacity var(--motion-fast, 120ms) var(--ease-out, ease-out);
+}
+
+.tabSlot[data-active="true"] .tabCloseButton,
+.tabSlot:hover .tabCloseButton,
+.tabSlot:focus-within .tabCloseButton {
+  opacity: 1;
+}
+
+@keyframes desktopTabRunningPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.82);
+  }
+}
+
+.runningDot {
+  animation: desktopTabRunningPulse 1.4s var(--ease-in-out, ease-in-out) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabSlot,
+  .tabSlot[data-active="false"] + .tabSlot[data-active="false"]::before,
+  .tabCloseButton {
+    transition: none;
+  }
+
+  .runningDot {
+    animation: none;
+  }
+}

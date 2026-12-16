@@ -28,6 +28,7 @@ import { resolveChannelDisplayName } from "@/lib/community/channels/channel-disp
 import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
 import { useCurrentChannelId, useUiHandlers } from "@/stores/community"
 import { useCurrentUser } from "@/contexts/community/current-user"
+import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import { useChannelRouteModel } from "@/hooks/community/use-channel-route-model"
 import { useForumOpenerHint } from "@/hooks/community/use-forum-opener-hint"
@@ -101,6 +102,7 @@ type RouteTarget = {
   searchParams: URLSearchParams
   routeCommitted: boolean
   anchorSeq: number | null
+  silentAnchorRestore?: boolean
   resume: boolean
   routeModel: ReturnType<typeof useChannelRouteModel>
   currentUser: ReturnType<typeof useCurrentUser>
@@ -152,26 +154,31 @@ function ChannelRouteLayer({ serverParam, channelId, targetHref, routeCommitted 
   const entryIntent = resume ? null : matchingIntent
   const routeAnchorSeq = parsePositiveSeqParam(searchParams.get("seq")) ?? null
   const intentAnchorSeq = entryIntent ? (parsePositiveSeqParam(new URLSearchParams(normalizeCommunityHref(entryIntent.href).search).get("seq")) ?? null) : undefined
+  const desktopTabs = useOptionalDesktopTabActions()
+  const canonicalRouteKey = `/c/channels/${encodeURIComponent(serverId)}/${encodeURIComponent(channelId)}`
+  const silentTabAnchorSeq = routeAnchorSeq === null && intentAnchorSeq === undefined ? (desktopTabs?.peekSilentRestoreAnchorSeq(canonicalRouteKey) ?? null) : null
   const scope = JSON.stringify([currentUser.id, serverId, channelId])
-  const [captured, setCaptured] = useAtom(useCreateAtom({ scope, anchorSeq: routeAnchorSeq }))
+  const [captured, setCaptured] = useAtom(useCreateAtom({ scope, anchorSeq: routeAnchorSeq ?? silentTabAnchorSeq, silent: routeAnchorSeq === null && silentTabAnchorSeq !== null }))
   const anchorSeq = intentAnchorSeq !== undefined ? intentAnchorSeq
-    : routeAnchorSeq ?? (captured.scope === scope ? captured.anchorSeq : null)
+    : routeAnchorSeq ?? silentTabAnchorSeq ?? (captured.scope === scope ? captured.anchorSeq : null)
+  const silentAnchorRestore = intentAnchorSeq === undefined && routeAnchorSeq === null && (silentTabAnchorSeq !== null || (captured.scope === scope && captured.silent))
   useLayoutEffect(() => {
+    if (silentTabAnchorSeq !== null && routeCommitted) desktopTabs?.clearSilentRestoreAnchorSeq(canonicalRouteKey)
     if (resume && captured.scope === scope) return
-    if (!entryIntent && routeAnchorSeq === null && routeCommitted && captured.scope === scope) return
-    const next = intentAnchorSeq !== undefined ? intentAnchorSeq : routeAnchorSeq
+    if (!entryIntent && routeAnchorSeq === null && silentTabAnchorSeq === null && routeCommitted && captured.scope === scope) return
+    const next = intentAnchorSeq !== undefined ? intentAnchorSeq : (routeAnchorSeq ?? silentTabAnchorSeq)
+    const nextSilent = intentAnchorSeq === undefined && routeAnchorSeq === null && silentTabAnchorSeq !== null
     setCaptured(current => (
-      (current.scope === scope && current.anchorSeq === next)
-      || (current.anchorSeq === null && next === null)
-        ? current
-        : { scope, anchorSeq: next }
+      (current.scope === scope && current.anchorSeq === next && current.silent === nextSilent)
+      || (current.anchorSeq === null && next === null && !current.silent && !nextSilent)
+        ? current : { scope, anchorSeq: next, silent: nextSilent }
     ))
-  }, [resume, scope, captured.scope, entryIntent, intentAnchorSeq, routeAnchorSeq, routeCommitted, setCaptured])
+  }, [canonicalRouteKey, desktopTabs, resume, scope, captured.scope, entryIntent, intentAnchorSeq, routeAnchorSeq, silentTabAnchorSeq, routeCommitted, setCaptured])
   const routeModel = useChannelRouteModel(serverId, serverParam, channelId, currentUser.id, anchorSeq, searchParams.get("tag"), routeCommitted)
   const content = <ChannelRouteFrame key={currentUser.id}
     serverId={serverId} serverParam={serverParam} channelId={channelId}
     searchParams={searchParams} routeCommitted={routeCommitted} resume={resume}
-    routeModel={routeModel} anchorSeq={anchorSeq} currentUser={currentUser} />
+    routeModel={routeModel} anchorSeq={anchorSeq} silentAnchorRestore={silentAnchorRestore} currentUser={currentUser} />
   return <MobilePage active={foreground} backgroundVisible={backgroundVisible}
     parentPath={routeModel.layoutHint.parentChannelId ? channelHref(serverParam, routeModel.layoutHint.parentChannelId) : serverRootHref(serverParam)}>
     {content}
@@ -419,12 +426,13 @@ type ChannelTargetPaneProps = RouteTarget & {
 }
 
 const ChannelTargetPane = memo(function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, routeCommitted,
-  routeModel, anchorSeq, currentUser, breakpoint, navigationRef, split, layoutPending, resolvingParent, onOpenChild,
+  routeModel, anchorSeq, silentAnchorRestore = false, currentUser, breakpoint, navigationRef, split, layoutPending, resolvingParent, onOpenChild,
   splitRole = "thread", splitParentHint, splitParentFallback, onParentIdentity }: ChannelTargetPaneProps) {
   const isSplitParent = splitRole === "parent"
   const active = useConversationActivity()
   const presented = useConversationPresentation()
   const currentAnchorSeq = isSplitParent ? null : anchorSeq
+  const currentSilentRestore = isSplitParent ? false : silentAnchorRestore
   const uiHandlers = useUiHandlers()
   const currentChannelId = useCurrentChannelId()
   const [splitStatus, setSplitStatus] = useState<SplitParentChannelStatus | null>(null)
@@ -815,6 +823,7 @@ const ChannelTargetPane = memo(function ChannelTargetPane({ serverId, serverPara
               viewer={currentUser}
               canManagePins={canManageServer(myRole)}
               anchorSeq={currentAnchorSeq}
+              silentAnchorRestore={currentSilentRestore}
               parentChannelId={currentChannelMeta?.parentChannelId ?? null}
               parentMessageId={currentChannelMeta?.parentMessageId ?? null}
               parentIsForum={isForumPostChild}
@@ -926,6 +935,7 @@ const ChannelTargetPane = memo(function ChannelTargetPane({ serverId, serverPara
             viewer={currentUser}
             canManagePins={canManageServer(myRole)}
             anchorSeq={currentAnchorSeq}
+            silentAnchorRestore={currentSilentRestore}
             onNavigateParent={navigateServerRoot}
             isPrivate={isPrivate}
             isReadOnly={isReadOnlyChannel}

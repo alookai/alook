@@ -104,6 +104,7 @@ describe("community public Link bridge", () => {
 })
 
 import { CommunityPreviewNavigation } from "./community-preview-navigation"
+import { DesktopTabsActionsContext, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
 
 it("keeps preview links local without prefetching real account routes", async () => {
   const onActivate = vi.fn()
@@ -117,4 +118,35 @@ it("keeps preview links local without prefetching real account routes", async ()
   expect(owner.warm).not.toHaveBeenCalled()
   await setupUser().click(anchor)
   expect(onActivate).toHaveBeenCalledOnce()
+})
+
+it("intercepts Cmd/Ctrl+Click (+ Shift) and middle-click in desktop tab mode", () => {
+  const onActivate = vi.fn()
+  const openInTab = vi.fn()
+  const bridge: DesktopTabNavigationBridge = {
+    openInTab,
+    closeActiveTab: vi.fn(),
+    openNewTab: vi.fn(),
+    reopenClosedTab: vi.fn(),
+    promoteWorkDraftTab: vi.fn(),
+    peekSilentRestoreAnchorSeq: () => null,
+    clearSilentRestoreAnchorSeq: vi.fn(),
+  }
+  const view = render(
+    <DesktopTabsActionsContext value={bridge}>
+      <CommunityNavigationLink href="/c/channels/s1/c1" onActivate={onActivate}>General</CommunityNavigationLink>
+    </DesktopTabsActionsContext>,
+  )
+  const anchor = view.getByRole("link")
+
+  fireEvent.click(anchor, { metaKey: true })
+  expect(openInTab).toHaveBeenLastCalledWith("/c/channels/s1/c1", { activate: false })
+  expect(onActivate).not.toHaveBeenCalled()
+
+  fireEvent.click(anchor, { ctrlKey: true, shiftKey: true })
+  expect(openInTab).toHaveBeenLastCalledWith("/c/channels/s1/c1", { activate: true })
+
+  fireEvent(anchor, new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }))
+  expect(openInTab).toHaveBeenLastCalledWith("/c/channels/s1/c1", { activate: false })
+  expect(openInTab).toHaveBeenCalledTimes(3)
 })

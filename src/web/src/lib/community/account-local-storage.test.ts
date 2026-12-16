@@ -9,6 +9,7 @@ import { getLastChannel, lastChannelKey, setLastChannel } from "./navigation/las
 import { commitLastCommunityRoute, lastCommunityRouteKey } from "./navigation/last-community-route"
 import { getLastMeLeaf, setLastMeLocation } from "./navigation/last-me-location"
 import { getLastWorkThreadId, lastWorkThreadKey, setLastWorkThreadId } from "./navigation/last-work-thread"
+import { desktopTabsStorageKey } from "./navigation/desktop-tabs-store"
 
 describe("account-local-storage", () => {
   let backing: Map<string, string>
@@ -48,6 +49,7 @@ describe("account-local-storage", () => {
     backing.set("alook:work-threads:collapsed:user-a", JSON.stringify(["proj_1"]))
     backing.set("alook:work-threads:unread:user-a", JSON.stringify({ unread: { ch_wt_1: true }, seenAt: {} }))
     backing.set("alook:work-threads:order:user-a", JSON.stringify({ projects: ["proj_1"], threads: {} }))
+    backing.set(desktopTabsStorageKey("user-a"), JSON.stringify({ version: 1, accountId: "user-a", tabs: [], activeTabId: "t1", closedStack: [] }))
     backing.set("alook-theme", "dark")
     scheduleComposerDraftWrite("ch_2", { type: "doc", content: [{ type: "paragraph" }] }, 500)
 
@@ -66,6 +68,7 @@ describe("account-local-storage", () => {
     expect(backing.has("alook:work-threads:collapsed:user-a")).toBe(false)
     expect(backing.has("alook:work-threads:unread:user-a")).toBe(false)
     expect(backing.has("alook:work-threads:order:user-a")).toBe(false)
+    expect(backing.has(desktopTabsStorageKey("user-a"))).toBe(false)
     expect(readComposerDraft("ch_2")).toBeNull()
     expect(backing.has(LOCAL_STORAGE_OWNER_KEY)).toBe(false)
     expect(backing.get("alook-theme")).toBe("dark")
@@ -77,6 +80,7 @@ describe("account-local-storage", () => {
     setLastWorkThreadId("wt_secret")
     backing.set(draftStorageKey("dm_secret"), JSON.stringify({ type: "doc", content: [] }))
     backing.set("alook:work-threads:order:user-a", JSON.stringify({ projects: ["proj_secret"], threads: {} }))
+    backing.set(desktopTabsStorageKey("user-a"), JSON.stringify({ version: 1, accountId: "user-a", tabs: [], activeTabId: "t1", closedStack: [] }))
 
     bindAccountLocalStorageOwner("user-a")
     expect(getLastChannel("srv_1")).toBe("ch_secret")
@@ -88,6 +92,7 @@ describe("account-local-storage", () => {
     expect(backing.has(lastWorkThreadKey())).toBe(false)
     expect(backing.has(draftStorageKey("dm_secret"))).toBe(false)
     expect(backing.has("alook:work-threads:order:user-a")).toBe(false)
+    expect(backing.has(desktopTabsStorageKey("user-a"))).toBe(false)
     expect(backing.get(LOCAL_STORAGE_OWNER_KEY)).toBe("user-b")
   })
 })

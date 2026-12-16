@@ -86,6 +86,7 @@ export type MessageChannelControllerProps = {
   viewer: Viewer
   anchorMessageId?: string | null
   anchorSeq?: number | null
+  silentAnchorRestore?: boolean
   feed: MessageFeed
   uiHandlers: MessageUiHandlers
   onOpenThread: (threadId: string) => void

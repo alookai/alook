@@ -120,12 +120,14 @@
 
 :root {
   --app-safe-area-top: env(safe-area-inset-top, 0px);
+  --app-desktop-chrome-top: 0px;
+  --app-shell-top: max(var(--app-safe-area-top), var(--app-desktop-chrome-top));
   --app-safe-area-right: env(safe-area-inset-right, 0px);
   --app-safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --app-safe-area-left: env(safe-area-inset-left, 0px);
   --app-safe-width: calc(100vw - var(--app-safe-area-left) - var(--app-safe-area-right));
-  --app-safe-height: calc(100dvh - var(--app-safe-area-top) - var(--app-safe-area-bottom));
-  --app-overlay-safe-height: max(0px, calc(100dvh - var(--app-safe-area-top) - max(var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px))));
+  --app-safe-height: calc(100dvh - var(--app-shell-top) - var(--app-safe-area-bottom));
+  --app-overlay-safe-height: max(0px, calc(100dvh - var(--app-shell-top) - max(var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px))));
   --app-popup-user-bar-covered: max(0px, calc(var(--alook-keyboard-bottom, 0px) - var(--app-safe-area-bottom)));
   --app-popup-user-bar-clearance: max(0px, calc(6rem - var(--app-popup-user-bar-covered)));
   --community-composer-inline-start: 0.75rem;
@@ -2398,7 +2400,7 @@ body {
 }
 
 .app-safe-viewport {
-  top: var(--app-safe-area-top);
+  top: var(--app-shell-top);
   right: var(--app-safe-area-right);
   bottom: var(--app-safe-area-bottom);
   left: var(--app-safe-area-left);
@@ -2427,7 +2429,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
 
   .app-safe-side-sheet-popup {
-    padding-top: var(--app-safe-area-top);
+    padding-top: var(--app-shell-top);
     padding-right: var(--app-safe-area-right);
     padding-bottom: max(var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px));
     padding-left: var(--app-safe-area-left);
@@ -2441,12 +2443,12 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 
 @media (min-width: 640px) {
   html[data-alook-native-resize="true"] {
-    --app-popup-user-bar-covered: max(0px, calc(var(--app-native-window-height) - var(--app-safe-area-top) - var(--app-native-window-safe-bottom) - var(--app-safe-height)), calc(var(--alook-keyboard-bottom, 0px) - var(--app-safe-area-bottom)));
+    --app-popup-user-bar-covered: max(0px, calc(var(--app-native-window-height) - var(--app-shell-top) - var(--app-native-window-safe-bottom) - var(--app-safe-height)), calc(var(--alook-keyboard-bottom, 0px) - var(--app-safe-area-bottom)));
     --app-popup-user-bar-clearance: max(0px, calc(6rem - var(--app-popup-user-bar-covered)));
   }
 
   html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] {
-    --community-native-full-safe-height: calc(var(--app-native-window-height) - var(--app-safe-area-top) - var(--app-native-window-safe-bottom));
+    --community-native-full-safe-height: calc(var(--app-native-window-height) - var(--app-shell-top) - var(--app-native-window-safe-bottom));
   }
 
   html[data-alook-native-resize="true"] .community-shell-extended[data-slot="community-shell-root"] > [data-community-rail] {
@@ -2532,19 +2534,19 @@ html[data-community-startup-active] body {
 
 .app-safe-auth-page {
   --app-auth-available-height: var(--app-overlay-safe-height);
-  padding: var(--app-safe-area-top) var(--app-safe-area-right) max(var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px)) var(--app-safe-area-left);
+  padding: var(--app-shell-top) var(--app-safe-area-right) max(var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px)) var(--app-safe-area-left);
 }
 
 @media (min-width: 640px) {
   .app-safe-auth-page {
-    --app-auth-available-height: max(0px, calc(100dvh - max(2rem, var(--app-safe-area-top)) - max(2rem, var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px))));
-    padding: max(2rem, var(--app-safe-area-top)) max(2rem, var(--app-safe-area-right)) max(2rem, var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px)) max(2rem, var(--app-safe-area-left));
+    --app-auth-available-height: max(0px, calc(100dvh - max(2rem, var(--app-shell-top)) - max(2rem, var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px))));
+    padding: max(2rem, var(--app-shell-top)) max(2rem, var(--app-safe-area-right)) max(2rem, var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px)) max(2rem, var(--app-safe-area-left));
   }
 }
 
 @media (max-width: 639px) {
   [data-slot="community-shell-root"] [data-mobile-layer="true"] {
-    top: var(--app-safe-area-top) !important;
+    top: var(--app-shell-top) !important;
     right: var(--app-safe-area-right) !important;
     bottom: var(--app-safe-area-bottom) !important;
     left: var(--app-safe-area-left) !important;
@@ -2566,6 +2568,10 @@ html[data-community-startup-active] body {
 
 [data-alook-native-caption="true"] .app-native-caption {
   display: block;
+}
+
+html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
+  display: none;
 }
 
 .app-auth-form-viewport {
@@ -3634,6 +3640,15 @@ html[data-community-startup-active] body {
 @layer components {
   .alook-rounded-inherit {
     border-radius: inherit;
+  }
+
+  .alook-rounded-t-inherit {
+    border-top-left-radius: inherit;
+    border-top-right-radius: inherit;
+  }
+
+  .alook-rounded-tr-inherit {
+    border-top-right-radius: inherit;
   }
 
   .alook-rounded-t-inherit {

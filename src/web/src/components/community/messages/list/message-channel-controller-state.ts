@@ -64,6 +64,7 @@ export function useMessageChannelController({
   viewer,
   anchorMessageId = null,
   anchorSeq = null,
+  silentAnchorRestore = false,
   feed,
   uiHandlers,
   onOpenThread,
@@ -88,10 +89,11 @@ export function useMessageChannelController({
   }, [replyIntent, replyMessage])
   const [localSubmitVersion, setLocalSubmitVersion] = useAtom(useCreateAtom(0))
   const resolvedAnchorMessageId = feed.resolvedAnchorMessageId ?? anchorMessageId ?? null
+  const initialScrollTargetId = silentAnchorRestore ? null : resolvedAnchorMessageId
   const [targetEntryState, setTargetEntryState] = useState(() => ({
     entry: feed.positionEntry,
-    atom: createAtom<string | null>(resolvedAnchorMessageId),
-    initialAnchorApplied: resolvedAnchorMessageId !== null,
+    atom: createAtom<string | null>(initialScrollTargetId),
+    initialAnchorApplied: silentAnchorRestore || initialScrollTargetId !== null,
     consumed: false,
     userTakenOver: false,
   }))
@@ -99,14 +101,15 @@ export function useMessageChannelController({
   if (targetEntry.entry !== feed.positionEntry) {
     targetEntry = {
       entry: feed.positionEntry,
-      atom: createAtom<string | null>(resolvedAnchorMessageId),
-      initialAnchorApplied: resolvedAnchorMessageId !== null,
+      atom: createAtom<string | null>(initialScrollTargetId),
+      initialAnchorApplied: silentAnchorRestore || initialScrollTargetId !== null,
       consumed: false,
       userTakenOver: false,
     }
     setTargetEntryState(targetEntry)
   } else if (
-    resolvedAnchorMessageId !== null
+    !silentAnchorRestore
+    && resolvedAnchorMessageId !== null
     && !targetEntry.initialAnchorApplied
     && !targetEntry.consumed
     && !targetEntry.userTakenOver

@@ -40,8 +40,8 @@ export function ToasterProvider() {
           loading: <Loader2Icon className="size-4 animate-spin motion-reduce:animate-none" />,
           close: <XIcon className="size-3.5" />,
         }}
-        offset={{ top: "calc(var(--app-safe-area-top) + 32px)", right: "calc(var(--app-safe-area-right) + 32px)", bottom: "calc(var(--app-safe-area-bottom) + 32px)", left: "calc(var(--app-safe-area-left) + 32px)" }}
-        mobileOffset={{ top: "calc(var(--app-safe-area-top) + 16px)", right: "calc(var(--app-safe-area-right) + 16px)", bottom: "calc(var(--app-safe-area-bottom) + 16px)", left: "calc(var(--app-safe-area-left) + 16px)" }}
+        offset={{ top: "calc(var(--app-shell-top) + 32px)", right: "calc(var(--app-safe-area-right) + 32px)", bottom: "calc(var(--app-safe-area-bottom) + 32px)", left: "calc(var(--app-safe-area-left) + 32px)" }}
+        mobileOffset={{ top: "calc(var(--app-shell-top) + 16px)", right: "calc(var(--app-safe-area-right) + 16px)", bottom: "calc(var(--app-safe-area-bottom) + 16px)", left: "calc(var(--app-safe-area-left) + 16px)" }}
       />
     </div>
   );

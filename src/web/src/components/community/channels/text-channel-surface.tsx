@@ -43,6 +43,7 @@ export function TextChannelSurface({
   canManagePins,
   anchorMessageId = null,
   anchorSeq = null,
+  silentAnchorRestore = false,
   onNavigateParent,
   isPrivate,
   isReadOnly = false,
@@ -76,6 +77,7 @@ export function TextChannelSurface({
   canManagePins: boolean
   anchorMessageId?: string | null
   anchorSeq?: number | null
+  silentAnchorRestore?: boolean
   onNavigateParent?: () => void
   isPrivate?: boolean
   isReadOnly?: boolean
@@ -150,6 +152,7 @@ export function TextChannelSurface({
       viewer={viewer}
       anchorMessageId={anchorMessageId}
       anchorSeq={anchorSeq}
+      silentAnchorRestore={silentAnchorRestore}
       feed={feed}
       uiHandlers={uiHandlers}
       onOpenThread={onOpenThread}

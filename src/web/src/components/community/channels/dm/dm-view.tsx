@@ -93,15 +93,22 @@ import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-com
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { ConversationResolutionErrorFrame } from "../conversation-resolution-error-frame"
 import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
+import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useDmSeqContext } from "./use-dm-seq-context"
 
 function useDmAnchorSeq(dmId: string, routeCommitted: boolean, embedded: boolean): number | null {
   const { pathname, searchParams } = useCommunityApplicationLocation()
-  const routeMatchesDm = !embedded && pathname === dmHref(dmId)
+  const desktopTabs = useOptionalDesktopTabActions()
+  const routeKey = dmHref(dmId)
+  const routeMatchesDm = !embedded && pathname === routeKey
   const routeAnchorSeq = routeMatchesDm
     ? (parsePositiveSeqParam(searchParams?.get("seq") ?? null) ?? null)
     : null
-  const [captured, setCaptured] = useState({ dmId, anchorSeq: routeAnchorSeq })
+  const silentTabAnchorSeq = routeMatchesDm && routeAnchorSeq === null
+    ? (desktopTabs?.peekSilentRestoreAnchorSeq(routeKey) ?? null)
+    : null
+  const effectiveAnchorSeq = routeAnchorSeq ?? silentTabAnchorSeq
+  const [captured, setCaptured] = useState({ dmId, anchorSeq: effectiveAnchorSeq })
   if (!routeMatchesDm) {
     if (captured.dmId !== dmId || captured.anchorSeq !== null) {
       setCaptured({ dmId, anchorSeq: null })
@@ -109,18 +116,18 @@ function useDmAnchorSeq(dmId: string, routeCommitted: boolean, embedded: boolean
     return null
   }
   if (captured.dmId !== dmId) {
-    setCaptured({ dmId, anchorSeq: routeAnchorSeq })
-    return routeAnchorSeq
+    setCaptured({ dmId, anchorSeq: effectiveAnchorSeq })
+    return effectiveAnchorSeq
   }
-  if (routeAnchorSeq !== null && captured.anchorSeq !== routeAnchorSeq) {
-    setCaptured({ dmId, anchorSeq: routeAnchorSeq })
-    return routeAnchorSeq
+  if (effectiveAnchorSeq !== null && captured.anchorSeq !== effectiveAnchorSeq) {
+    setCaptured({ dmId, anchorSeq: effectiveAnchorSeq })
+    return effectiveAnchorSeq
   }
-  if (routeAnchorSeq === null && !routeCommitted && captured.anchorSeq !== null) {
+  if (effectiveAnchorSeq === null && !routeCommitted && captured.anchorSeq !== null) {
     setCaptured({ dmId, anchorSeq: null })
     return null
   }
-  return routeAnchorSeq ?? captured.anchorSeq
+  return effectiveAnchorSeq ?? captured.anchorSeq
 }
 
 const ignoreDmThread = () => {}
@@ -205,6 +212,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       : dmsQuery.isError || dmsQuery.isSuccess ? "unavailable" : "pending"
   const dmBlocked = !isGroupDm && !!peerId && blocked.some((b) => (b.userId ?? b.id) === peerId)
   const historyAllowed = !dmBlocked && metadata.canRead
+  const desktopTabs = useOptionalDesktopTabActions()
   const anchorSeq = useDmAnchorSeq(dmId, routeCommitted, embedded)
 
   const dmFeed = useDmMessages(dmId, {
@@ -634,9 +642,11 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
 
   const routeReady = historyAllowed && !navigationBlocked
   useEffect(() => {
-    if (embedded || !conversationActive || !routeCommitted || !routeReady) return
+    if (embedded || !conversationActive || !routeCommitted) return
+    desktopTabs?.clearSilentRestoreAnchorSeq(dmHref(dmId))
+    if (!routeReady) return
     commitCommunityChannelRoute(currentUser.id, null, dmId)
-  }, [conversationActive, currentUser.id, dmId, embedded, routeCommitted, routeReady])
+  }, [conversationActive, currentUser.id, desktopTabs, dmId, embedded, routeCommitted, routeReady])
   useNativeSystemNotificationConversationDismissal(
     currentUser.id,
     { kind: "dm", channelId: dmId },
