@@ -30,7 +30,7 @@ function shellQuote(value: string): string {
 
 export function writeWindowsBashEnv(binDir: string, cliName: string, envPrefix: string, previous: string | undefined): string {
   const startup = path.join(binDir, `${cliName}.bash-env`).replaceAll("\\", "/");
-  const envValue = startup.replace(/[$`]/g, "\\$&");
+  const envValue = startup.replace(/[\\$`]/g, "\\$&");
   const source = previous && previous !== envValue && previous.replaceAll("\\", "/") !== startup
     ? `. ${shellQuote(previous.replaceAll("\\", "/"))}\n` : "";
   fs.writeFileSync(startup, source + `export ${shellQuote(`${envPrefix}_CLI=${path.join(binDir, cliName).replaceAll("\\", "/")}`)}\n`);

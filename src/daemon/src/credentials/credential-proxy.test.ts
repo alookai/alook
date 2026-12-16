@@ -3015,4 +3015,24 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect(seen).toHaveLength(2);
     expect(seen[1]!.body).not.toContain("SECRET_TOKEN");
   });
+
+  it("parses bearer headers and trims upstream trailing slashes linearly", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "broker-linear-"));
+    try {
+      const broker = new CredentialBroker({
+        upstreamBaseUrl: "https://example.test///",
+        voucherDir: dir,
+      });
+      expect(broker.upstreamBaseUrl).toBe("https://example.test");
+      const reg = broker.mint("bot", "launch", ["read"], REAL_KEY);
+      expect(broker.check(`bearer   ${reg.voucher}  `, "read").ok).toBe(true);
+      expect(broker.check(`BEARER\t${reg.voucher}`, "read").ok).toBe(true);
+      expect(broker.check("Bearer", "read")).toMatchObject({ ok: false, code: "missing_voucher" });
+      expect(broker.check(`Bearer${reg.voucher}`, "read")).toMatchObject({ ok: false, code: "missing_voucher" });
+      expect(broker.check(`Bearer ${reg.voucher}\nforged`, "read")).toMatchObject({ ok: false, code: "missing_voucher" });
+      expect(broker.check(`Bearer ${" ".repeat(10_000)}`, "read")).toMatchObject({ ok: false, code: "missing_voucher" });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -360,7 +360,7 @@ export function buildMermaidBlockQuote(source: string): BlockQuotePayload | null
 }
 
 function escapeTableCell(cell: string): string {
-  return cell.replace(/\r\n?|\n/g, " ").replace(/\|/g, "\\|").trim()
+  return cell.replace(/\r\n?|\n/g, " ").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").trim()
 }
 
 export function buildTableBlockQuote(data: {

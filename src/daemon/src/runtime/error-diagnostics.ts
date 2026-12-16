@@ -88,6 +88,25 @@ export function extractHttpStatus(message: string): number | null {
   return semantic ? Number(semantic[1]) : null;
 }
 
+function isModelConfigErrorMessage(message: string): boolean {
+  for (const line of message.split(/\r?\n/)) {
+    const modelWord = /\bmodel\b/i.exec(line);
+    if (modelWord && /\bnot supported/i.test(line.slice(modelWord.index + modelWord[0].length))) {
+      return true;
+    }
+    const lower = line.toLowerCase();
+    const unsupportedIdx = lower.indexOf("unsupported");
+    if (unsupportedIdx !== -1 && lower.indexOf("model", unsupportedIdx + "unsupported".length) !== -1) {
+      return true;
+    }
+    const modelIdx = lower.indexOf("model");
+    if (modelIdx !== -1 && /not available\b/i.test(line.slice(modelIdx + "model".length))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function classifyRuntimeError(message: string, httpStatus: number | null): RuntimeErrorClass {
   const explicit = /\b([A-Z][A-Za-z0-9_]*(?:Error|Exception))\b/.exec(message);
   if (explicit) return explicit[1];
@@ -103,7 +122,7 @@ export function classifyRuntimeError(message: string, httpStatus: number | null)
   if (/\brate.?limit|too many requests\b/i.test(message)) return "RateLimitError";
   if (isRuntimeAuthActionRequiredText(message)) return "AuthError";
   if (/\bnot found\b/i.test(message)) return "NotFoundError";
-  if (/\bmodel\b.*\bnot supported|unsupported.*model|model.*not available\b/i.test(message))
+  if (isModelConfigErrorMessage(message))
     return "ModelConfigError";
   if (/\b(?:ETIMEDOUT|timeout|timed out)\b/i.test(message)) return "TimeoutError";
   if (/ECONNRESET|EPIPE|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|\bUnable to connect to API\b/i.test(message))

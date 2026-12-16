@@ -55,7 +55,16 @@ describe("MultiplayerAiPage render", () => {
       const heroLinks = Array.from(hero!.querySelectorAll("a"))
       expect(heroLinks.some(link => link.getAttribute("href") === (isLoggedIn ? "/c/me" : "/sign-in"))).toBe(true)
       expect(heroLinks.some(link => link.getAttribute("href") === "#workspace" && link.textContent?.includes("See how it works"))).toBe(true)
-      expect(heroLinks.some(link => link.getAttribute("href")?.includes("github.com"))).toBe(false)
+      expect(heroLinks.some((link) => {
+        const href = link.getAttribute("href")
+        if (!href) return false
+        try {
+          const host = new URL(href, "https://alook.ai").hostname
+          return host === "github.com" || host.endsWith(".github.com")
+        } catch {
+          return false
+        }
+      })).toBe(false)
 
       const trustItems = Array.from(hero!.querySelectorAll('ul[aria-label="Key highlights"] li')).map(li => li.textContent?.trim())
       expect(trustItems).toEqual([

@@ -126,11 +126,14 @@ function serializeInline(nodes: readonly DocNode[] | undefined, inTableCell = fa
     if (node.type !== "text") continue
     let text = node.text ?? ""
     if (!text) continue
-    if (inTableCell) {
-      text = text.replace(/\|/g, "\\|").replace(/\r?\n/g, " ")
-    }
     const marks = node.marks ?? []
     const hasCode = marks.some((m) => m.type === "code")
+    if (inTableCell) {
+      // CommonMark/GFM inline code does not unescape `\\`; only table-cell `|` needs `\|`.
+      text = hasCode
+        ? text.split("|").join("\\|").replace(/\r?\n/g, " ")
+        : text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ")
+    }
     if (hasCode) {
       let maxRun = 0
       for (const match of text.matchAll(/`+/g)) {

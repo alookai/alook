@@ -8,19 +8,36 @@ import {
 } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripHtmlTags } from "../src/lib/blog/headings";
 import { readStaticBlogMetadata } from "../src/lib/blog/source-grammar.mjs";
 
 const SITE_URL = "https://alook.ai";
 
+const HTML_ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&apos;": "'",
+  "&nbsp;": " ",
+};
+
 function decodeHtmlEntities(text: string): string {
-  return text
-    .replaceAll("&amp;", "&")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'")
-    .replaceAll("&apos;", "'")
-    .replaceAll("&nbsp;", " ");
+  return text.replace(
+    /&(?:amp|lt|gt|quot|#39|apos|nbsp);/g,
+    (entity) => HTML_ENTITIES[entity] ?? entity,
+  );
+}
+
+function stripStyleBlocks(text: string): string {
+  let out = text;
+  let prev: string;
+  do {
+    prev = out;
+    out = out.replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, "");
+  } while (out !== prev);
+  return out;
 }
 
 function stripExportStatement(content: string, exportName: string): string {
@@ -200,10 +217,9 @@ function cleanInlineHtml(fragment: string, escapePipes: boolean = false): string
     .replace(
       /<code\b[^>]*>([\s\S]*?)<\/code>/gi,
       (_m, inner: string) => `\`${decodeHtmlEntities(inner).trim()}\``,
-    )
-    .replace(/<[^>]+>/g, "");
+    );
 
-  text = decodeHtmlEntities(text).replace(/\s+/g, " ").trim();
+  text = decodeHtmlEntities(stripHtmlTags(text)).replace(/\s+/g, " ").trim();
   return escapePipes ? text.replaceAll("|", "\\|") : text;
 }
 
@@ -243,7 +259,7 @@ function extractAttr(tag: string, attr: string): string {
 function convertNonCodeMdx(chunk: string): string {
   let out = chunk;
 
-  out = out.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
+  out = stripStyleBlocks(out);
 
   out = replaceSelfClosingJsxTag(out, "AlookDiagram", (tag) => {
     const label =

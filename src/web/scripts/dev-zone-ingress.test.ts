@@ -86,6 +86,7 @@ describe("development zone selection", () => {
         request.on("data", (chunk) => chunks.push(chunk))
         request.on("end", () => {
           response.writeHead(zone === "blog" ? 206 : 201, {
+            "content-type": "application/json; charset=utf-8",
             location: `/${zone}-location`,
             "set-cookie": [`zone=${zone}; Path=/`, "shared=yes; Path=/"],
             "x-backend": zone,

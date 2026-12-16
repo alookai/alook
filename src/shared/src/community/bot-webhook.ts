@@ -1340,7 +1340,7 @@ export function formatVercelWebhookEvent(payload: unknown): FormattedWebhookEven
 
 export function formatGitLabWebhookEvent(eventHeader: string | null, payload: unknown): FormattedWebhookEvent {
   const root = isRecord(payload) ? payload : {}
-  const kind = asString(root.object_kind) ?? asString(eventHeader)?.toLowerCase().replace(/\s+hook$/i, "").replace(/\s+/g, "_") ?? "event"
+  const kind = asString(root.object_kind) ?? ((h) => (h ? (h.endsWith("hook") && /\s/.test(h[h.length - 5] ?? "") ? h.slice(0, -4).trimEnd() : h).replace(/\s+/g, "_") : null))(asString(eventHeader)?.toLowerCase()) ?? "event"
   const project = isRecord(root.project) ? root.project : null
   const repo = asString(project?.path_with_namespace) ?? asString(project?.name)
   const userObj = isRecord(root.user) ? root.user : null

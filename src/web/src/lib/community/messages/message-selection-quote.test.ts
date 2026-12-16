@@ -131,6 +131,12 @@ describe("message-selection-quote formatting", () => {
     expect(tableQuote.quotedText).toContain("| … |  |")
     expect(tableQuote.quotedText.length).toBeLessThanOrEqual(MAX_SELECTION_QUOTE_CHARS)
 
+    const escapedTableQuote = buildTableBlockQuote({
+      headers: ["Expr"],
+      rows: [["a\\|b"]],
+    })!
+    expect(escapedTableQuote.quotedText).toContain("| a\\\\\\|b |")
+
     expect(buildHtmlPreviewBlockQuote("dashboard.html")).toEqual({
       kind: "html",
       preview: "dashboard.html",

@@ -68,10 +68,19 @@ function sanitizeIdSegment(id: string): string {
   return id.replace(/[^A-Za-z0-9._-]/g, "_") || "_";
 }
 
+export function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") end -= 1;
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function parseBearer(authHeader: string | undefined): string | null {
   if (!authHeader) return null;
-  const m = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
-  return m ? m[1].trim() : null;
+  const trimmed = authHeader.trim();
+  if (trimmed.length < 8 || trimmed.slice(0, 6).toLowerCase() !== "bearer") return null;
+  if (!/\s/.test(trimmed[6]!)) return null;
+  const token = trimmed.slice(6).trim();
+  return token.length > 0 && !/[\r\n]/.test(token) ? token : null;
 }
 
 export class CredentialBroker {
@@ -84,7 +93,7 @@ export class CredentialBroker {
 
   constructor(config: CredentialBrokerConfig) {
     if (!config.upstreamBaseUrl) throw new Error("CredentialBroker: upstreamBaseUrl is required");
-    this.upstreamBaseUrl = config.upstreamBaseUrl.replace(/\/+$/, "");
+    this.upstreamBaseUrl = stripTrailingSlashes(config.upstreamBaseUrl);
     this.voucherPrefix = config.voucherPrefix ?? "vch_";
     this.clientLabel = config.clientLabel ?? "cli";
     this.headerNames = config.headerNames ?? DEFAULT_HEADER_NAMES;

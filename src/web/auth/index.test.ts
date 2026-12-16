@@ -75,7 +75,13 @@ describe("alook-auth Worker", () => {
     expect(body).not.toContain("access_denied");
     expect(body).not.toMatch(/href=["']ai\.alook:/);
 
-    const script = body.match(/<script>([\s\S]+)<\/script>/)?.[1];
+    const openTag = "<script>";
+    const closeTag = "</script>";
+    const scriptStart = body.indexOf(openTag);
+    const scriptEnd = scriptStart === -1 ? -1 : body.indexOf(closeTag, scriptStart + openTag.length);
+    const script = scriptStart === -1 || scriptEnd === -1
+      ? undefined
+      : body.slice(scriptStart + openTag.length, scriptEnd);
     expect(script).toBeDefined();
     const digest = createHash("sha256").update(script!).digest("base64");
     expect(response.headers.get("Content-Security-Policy"))
@@ -113,7 +119,7 @@ describe("alook-auth Worker", () => {
     expect(body).toMatch(/\.avatar \{ animation: none; transform: none; will-change: auto; \}/);
     expect(body).toContain("min-height: 48px");
     expect(body).toContain("button:focus-visible");
-    expect(body.match(/<script>/g)).toHaveLength(1);
+    expect(body.toLowerCase().split("<script").length - 1).toBe(1);
     expect(body).not.toMatch(/<(?:img|link)\b/i);
   });
 

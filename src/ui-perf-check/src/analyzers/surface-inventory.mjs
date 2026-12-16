@@ -118,9 +118,15 @@ export function inspectOverlayFile(relPath, content, options = {}) {
   }
 }
 
+function stripTrailingSlashes(value) {
+  let end = value.length
+  while (end > 0 && value[end - 1] === '/') end -= 1
+  return end === value.length ? value : value.slice(0, end)
+}
+
 export function normalizeAppPageRoute(relPath, appRouterRoot) {
   if (!appRouterRoot) return null
-  const normalizedRoot = appRouterRoot.replace(/\/+$/, '')
+  const normalizedRoot = stripTrailingSlashes(appRouterRoot)
   const prefix = `${normalizedRoot}/`
   if (!relPath.startsWith(prefix)) return null
   if (!/\/page\.[cm]?[jt]sx?$/.test(relPath) && !new RegExp(`^${normalizedRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/page\\.[cm]?[jt]sx?$`).test(relPath)) {
@@ -206,7 +212,7 @@ export function discoverInteractiveSurfaces(root, options = {}) {
     if (found) overlays.push(found)
   }
 
-  const normalizedAppRoot = appRouterRoot ? appRouterRoot.replace(/\/+$/, '') : null
+  const normalizedAppRoot = appRouterRoot ? stripTrailingSlashes(appRouterRoot) : null
   const appPageCandidates = normalizedAppRoot
     ? (override
         ? Object.keys(override)

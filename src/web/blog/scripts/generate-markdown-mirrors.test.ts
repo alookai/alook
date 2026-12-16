@@ -126,6 +126,34 @@ Draft body.
     expect(convertBlogMdxToMarkdown(draft)).toBeNull();
   });
 
+  it("decodes HTML entities in a single pass and strips nested script/style tags to a fixed point", () => {
+    const sample = `
+export const metadata = {
+  slug: "security-edge",
+  title: "Security Edge",
+  date: "2026-12-16",
+  author: "Alook Team",
+  excerpt: "Entity and tag sanitization.",
+  readingTime: "2 min read",
+};
+
+<st<style></style>yle>.hidden{display:none}</style>
+<table>
+  <tr><th>Case</th><th>Output</th></tr>
+  <tr><td>Entity</td><td>&amp;lt;b&amp;gt;literal&amp;lt;/b&amp;gt;</td></tr>
+  <tr><td>Nested</td><td><scr<script>ipt>alert(1)</script>clean</td></tr>
+</table>
+`;
+    const result = convertBlogMdxToMarkdown(sample);
+    expect(result).not.toBeNull();
+    const md = result!.markdown;
+    expect(md).toContain("| Entity | &lt;b&gt;literal&lt;/b&gt; |");
+    expect(md).not.toContain("<b>literal</b>");
+    expect(md).not.toContain("<script");
+    expect(md).not.toContain("<style");
+    expect(md).toContain("| Nested | alert(1)clean |");
+  });
+
   it("generates clean .md mirrors for every published blog post and clears stale top-level .md files", () => {
     const blogDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
     const outDir = mkdtempSync(resolve(tmpdir(), "alook-blog-md-"));

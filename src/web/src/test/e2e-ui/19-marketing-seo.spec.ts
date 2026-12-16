@@ -576,7 +576,14 @@ test("homepage initial scrollY=0 load stays within deterministic network and tra
       const totalTransferBytes = sameOrigin.reduce((sum, entry) => sum + entry.bytes, 0)
 
       const demoRequests = all.filter((entry) => /\/demo(?:[/?#]|$)/.test(entry.url))
-      const twitterAvatarRequests = all.filter((entry) => entry.url.includes("pbs.twimg.com"))
+      const twitterAvatarRequests = all.filter((entry) => {
+        try {
+          const host = new URL(entry.url).hostname
+          return host === "pbs.twimg.com" || host.endsWith(".pbs.twimg.com")
+        } catch {
+          return false
+        }
+      })
       const belowFoldAssetRequests = all.filter((entry) =>
         entry.url.includes("/landing/values/") || entry.url.includes("/landing/posters/"),
       )

@@ -367,11 +367,12 @@ export class StorybookAuditReporter implements Reporter {
         "| Story | Stage | Rule | Target | Ring | Ancestor | Detail |",
         "|---|---|---|---|---|---|---|",
         ...keyboardFocusFindings.map(({ storyId, violation: v }) => {
+          const escapeCell = (value: string) => value.replace(/\\/g, "\\\\").replace(/\|/g, "\\|")
           const target = `${v.targetTag}${v.targetTestId ? `[data-testid="${v.targetTestId}"]` : v.targetSlot ? `[data-slot="${v.targetSlot}"]` : ""}${v.targetLabel ? ` "${v.targetLabel}"` : ""}`
           const anc = v.ancestorTag
             ? `${v.ancestorTag}${v.ancestorTestId ? `[data-testid="${v.ancestorTestId}"]` : v.ancestorSlot ? `[data-slot="${v.ancestorSlot}"]` : ""} (r=${v.ancestorBorderRadius}, ov=${v.ancestorOverflow})`
             : "-"
-          return `| \`${storyId}\` | \`${v.stage}\` | \`${v.kind}\` | ${target.replace(/\|/g, "\\|")} | ${v.focusRingSummary.replace(/\|/g, "\\|")} | ${anc.replace(/\|/g, "\\|")} | ${v.detail.replace(/\|/g, "\\|")} |`
+          return `| \`${storyId}\` | \`${v.stage}\` | \`${v.kind}\` | ${escapeCell(target)} | ${escapeCell(v.focusRingSummary)} | ${escapeCell(anc)} | ${escapeCell(v.detail)} |`
         }),
         "",
       )
