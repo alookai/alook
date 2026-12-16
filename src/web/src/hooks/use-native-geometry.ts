@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react"
 
-type Geometry = Readonly<{
+export type NativeGeometrySnapshot = Readonly<{
   top: number
   right: number
   bottom: number
@@ -10,17 +10,31 @@ type Geometry = Readonly<{
   viewportWidth: number
   viewportHeight: number
   caption: boolean
+  zoom?: number
   windowHeight?: number
   windowBottom?: number
+  chromeMode?: "integrated-left-controls" | "integrated-right-controls" | "native-frame-strip"
+  leftInset?: number
+  rightInset?: number
+  isFullscreen?: boolean
+  isMaximized?: boolean
+  supportsSnapHover?: boolean
+  maximizeButtonState?: "idle" | "hover" | "pressed"
 }>
-type GeometryState = Readonly<{ status: "pending" | "ready" | "error"; insets: Geometry | null }>
+
+export type NativeGeometryState = Readonly<{
+  status: "pending" | "ready" | "error"
+  insets: NativeGeometrySnapshot | null
+}>
+
 type GeometryWindow = Window & {
   __alookNativeGeometry?: {
-    getSnapshot: () => GeometryState
+    getSnapshot: () => NativeGeometryState
     subscribe: (callback: () => void) => () => void
   }
 }
-const unknown: GeometryState = Object.freeze({ status: "pending", insets: null })
+
+const unknown: NativeGeometryState = Object.freeze({ status: "pending", insets: null })
 const serverSnapshot = () => unknown
 const snapshot = () => (window as GeometryWindow).__alookNativeGeometry?.getSnapshot() ?? unknown
 const subscribe = (callback: () => void) => {
@@ -37,6 +51,6 @@ const subscribe = (callback: () => void) => {
   }
 }
 
-export function useNativeGeometry() {
+export function useNativeGeometry(): NativeGeometryState {
   return useSyncExternalStore(subscribe, snapshot, serverSnapshot)
 }

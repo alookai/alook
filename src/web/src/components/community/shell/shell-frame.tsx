@@ -6,7 +6,9 @@ import { MobilePageBackContext, type MobilePageBack } from "@/contexts/community
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
+import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { isDesktop, isTauri } from "@alook/shared/mode"
+import { DesktopTabsActionsContext, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
 import { useQueryClient } from "@tanstack/react-query"
 import { useBreakpoint } from "@/hooks/use-mobile"
 
@@ -49,6 +51,36 @@ import {
   useRouteChannelProjection,
   useServerTreeProjection,
 } from "@/lib/community-db/projections"
+
+function loadDesktopTabsHost() {
+  return import("./desktop-tabs/desktop-tabs-bundle")
+    .then((mod) => ({ default: mod.DesktopTabsHost }))
+    .catch((error: unknown) => {
+      LazyDesktopTabsHost = lazy(loadDesktopTabsHost)
+      throw error
+    })
+}
+
+let LazyDesktopTabsHost = lazy(loadDesktopTabsHost)
+
+class DesktopTabsErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true }
+  }
+
+  componentDidCatch() {
+    LazyDesktopTabsHost = lazy(loadDesktopTabsHost)
+  }
+
+  render() {
+    return this.state.hasError ? null : this.props.children
+  }
+}
 
 export function ShellFrame(props: ShellFrameProps) {
   const {
@@ -427,9 +459,25 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
     [breakpoint, committedFrame, navigation, ownerDeleteRouteScope, openInbox],
   )
 
+  const [desktopTabBridge, setDesktopTabBridge] = useState<DesktopTabNavigationBridge | null>(null)
+  const desktopNative = isTauri() && isDesktop()
+
   return (
     <CommunityRouteContext value={routeContextValue}>
     <MobilePageBackContext value={pageBackRegistry}>
+    <DesktopTabsActionsContext value={desktopTabBridge}>
+    {desktopNative && (
+      <DesktopTabsErrorBoundary>
+        <Suspense fallback={null}>
+          <LazyDesktopTabsHost
+            accountId={currentUser.id}
+            frameHref={frameHref}
+            onNavigate={navigation.push}
+            onBridgeChange={setDesktopTabBridge}
+          />
+        </Suspense>
+      </DesktopTabsErrorBoundary>
+    )}
     <ShellFrameView
       mobileMotionRef={mobileMotionRef}
       breakpoint={breakpoint}
@@ -450,6 +498,7 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
     >
       {children}
     </ShellFrameView>
+    </DesktopTabsActionsContext>
     </MobilePageBackContext>
     </CommunityRouteContext>
   )

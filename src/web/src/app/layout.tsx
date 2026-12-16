@@ -11,6 +11,7 @@ import { MockNetworkBanner } from "@/components/dev/mock-network-banner";
 import { NativeKeyboardSync } from "@/hooks/use-native-keyboard";
 import { NativeRouteContainmentGuard } from "@/hooks/use-native-route-guard";
 import { TauriThemeSync } from "@/components/theme/tauri-theme-sync";
+import { DesktopWindowCaptionFallback } from "@/components/desktop-chrome/desktop-window-caption-fallback";
 import { ThemeColorSync } from "@/components/theme/theme-color-sync";
 import { ServiceWorkerRegistration } from "@/components/runtime/service-worker-registration";
 import { siteMetadata, siteStructuredData, siteViewport } from "@/lib/seo/site-metadata";
@@ -60,6 +61,7 @@ export default function RootLayout({
       >
         <div data-slot="app-safe-bounds" aria-hidden className="app-safe-viewport app-safe-overlay-viewport pointer-events-none invisible fixed" />
         <div data-alook-native-caption="" data-tauri-drag-region="" aria-hidden className="app-native-caption" />
+        <DesktopWindowCaptionFallback />
         <MockNetworkBanner />
         <ServiceWorkerRegistration />
         {siteStructuredData.map((schema) => (

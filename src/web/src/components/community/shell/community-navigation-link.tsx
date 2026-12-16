@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, type ComponentProps } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { prepareNavigationMetadata } from "@/lib/community/navigation/navigation-metadata"
+import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 
 const absentLifecycle = createStore({ active: true, generation: 0 })
 type Props = ComponentProps<"a"> & {
@@ -17,9 +18,10 @@ type Props = ComponentProps<"a"> & {
 
 export function CommunityNavigationLink({
   href, onActivate, prefetchMode = "intent", active = false, navigationDisabled = false,
-  onPointerEnter, onFocus, onPointerDown, onClick, ...props
+  onPointerEnter, onFocus, onPointerDown, onMouseDown, onAuxClick, onClick, ...props
 }: Props) {
   const preview = useCommunityPreviewNavigation()
+  const desktopTabs = useOptionalDesktopTabActions()
   const registry = useOptionalCommunityDbRegistry()
   const lifecycle = useSelector(registry?.runtime.lifecycle ?? absentLifecycle, state => state)
   const warmed = useRef<{ href: string; registry: typeof registry; generation: number } | null>(null)
@@ -39,11 +41,31 @@ export function CommunityNavigationLink({
     onPointerEnter={event => { onPointerEnter?.(event); if (!event.defaultPrevented) warm() }}
     onFocus={event => { onFocus?.(event); if (!event.defaultPrevented) warm() }}
     onPointerDown={event => { onPointerDown?.(event); if (!event.defaultPrevented && event.pointerType === "touch") warm() }}
+    onMouseDown={event => {
+      onMouseDown?.(event)
+      if (!event.defaultPrevented && enabled && desktopTabs && event.button === 1) {
+        event.preventDefault()
+      }
+    }}
+    onAuxClick={event => {
+      onAuxClick?.(event)
+      if (!enabled || event.defaultPrevented || !desktopTabs || event.button !== 1) return
+      if ((props.target && props.target !== "_self") || event.currentTarget.hasAttribute("download")) return
+      event.preventDefault()
+      desktopTabs.openInTab(href, { activate: event.shiftKey })
+    }}
     onClick={event => {
       onClick?.(event)
       if (!enabled) { event.preventDefault(); return }
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+      if (event.defaultPrevented || event.button !== 0 || event.altKey
         || props.target && props.target !== "_self" || event.currentTarget.hasAttribute("download")) return
+      if (event.metaKey || event.ctrlKey) {
+        if (!desktopTabs) return
+        event.preventDefault()
+        desktopTabs.openInTab(href, { activate: event.shiftKey })
+        return
+      }
+      if (event.shiftKey) return
       event.preventDefault()
       onActivate()
     }} />

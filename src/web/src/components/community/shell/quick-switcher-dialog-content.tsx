@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
+import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import {
   Bot,
@@ -583,14 +584,17 @@ function ConnectedQuickSwitcherBody({
   workThreadsData,
   onSelectThreads,
   onSelectWorkThread,
+  openInNewTab = false,
   onClose,
 }: {
   workThreadsData: WorkThreadsListData | undefined
   onSelectThreads?: () => void
   onSelectWorkThread?: (channelId: string) => void
+  openInNewTab?: boolean
   onClose: () => void
 }) {
   const router = useRouter()
+  const desktopTabs = useOptionalDesktopTabActions()
   const queryClient = useContext(QueryClientContext)
   const servers = useCanonicalServersById()
   const dms = useDmProjection({ includePresence: false })
@@ -750,6 +754,13 @@ function ConnectedQuickSwitcherBody({
       const key = footprintPathnameForItem(item)
       if (key) recordRecentCommunityRoute(currentAccountId, key)
     }
+    if (openInNewTab && desktopTabs) {
+      if (item.kind === "work_thread" && item.workThreadChannelId) {
+        setLastWorkThreadId(item.workThreadChannelId)
+      }
+      desktopTabs.openInTab(item.href, { activate: true })
+      return
+    }
     if (item.id === "home:threads" && onSelectThreads) {
       onSelectThreads()
       return
@@ -762,7 +773,7 @@ function ConnectedQuickSwitcherBody({
       }
     }
     router.push(item.href)
-  }, [onSelectThreads, onSelectWorkThread, registry, router])
+  }, [desktopTabs, onSelectThreads, onSelectWorkThread, openInNewTab, registry, router])
 
   return (
     <QuickSwitcherPaletteBody
@@ -781,6 +792,7 @@ export function QuickSwitcherDialogContent({
   onOpenChangeComplete,
   onSelectThreads,
   onSelectWorkThread,
+  openInNewTab = false,
 }: {
   open: boolean
   rendered: boolean
@@ -789,6 +801,7 @@ export function QuickSwitcherDialogContent({
   onOpenChangeComplete: (nextOpen: boolean) => void
   onSelectThreads?: () => void
   onSelectWorkThread?: (channelId: string) => void
+  openInNewTab?: boolean
 }) {
   const workThreadsQuery = useWorkThreads({ enabled: open })
 
@@ -820,6 +833,7 @@ export function QuickSwitcherDialogContent({
             workThreadsData={workThreadsQuery.data}
             onSelectThreads={onSelectThreads}
             onSelectWorkThread={onSelectWorkThread}
+            openInNewTab={openInNewTab}
             onClose={() => onOpenChange(false)}
           />
         ) : null}

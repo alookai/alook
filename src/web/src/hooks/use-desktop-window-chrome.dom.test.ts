@@ -1,0 +1,131 @@
+import { describe, expect, it, vi } from "vitest"
+import { act, renderHook } from "@/test/react-dom-harness"
+import { createStaticDesktopChromeAdapter } from "@/lib/desktop-chrome/tauri-chrome-adapter"
+import { useDesktopWindowChrome } from "./use-desktop-window-chrome"
+import { useSafeAreaBoundary } from "./use-safe-area-boundary"
+
+describe("useDesktopWindowChrome + useSafeAreaBoundary integration", () => {
+  it("sets data-alook-desktop-tab-chrome, writes --app-desktop-chrome-top, and notifies useSafeAreaBoundary via alook:geometry-change", () => {
+    const safeBounds = document.createElement("div")
+    safeBounds.setAttribute("data-slot", "app-safe-bounds")
+    let topPx = 0
+    vi.spyOn(safeBounds, "getBoundingClientRect").mockImplementation(() => ({
+      x: 0,
+      y: topPx,
+      top: topPx,
+      left: 0,
+      right: 1200,
+      bottom: 800,
+      width: 1200,
+      height: 800 - topPx,
+      toJSON: () => ({}),
+    } as DOMRect))
+    document.body.appendChild(safeBounds)
+
+    const onGeometryChange = vi.fn(() => {
+      const topVar = document.documentElement.style.getPropertyValue("--app-desktop-chrome-top")
+      topPx = Number.parseFloat(topVar || "0") || 0
+    })
+    window.addEventListener("alook:geometry-change", onGeometryChange)
+
+    const linuxAdapter = createStaticDesktopChromeAdapter({
+      chromeMode: "native-frame-strip",
+      insets: { left: 0, right: 0, height: 34 },
+      isFullscreen: false,
+      isMaximized: false,
+      isWindowFocused: true,
+      supportsSnapHover: false,
+      maximizeButtonState: "idle",
+    })
+
+    const boundaryHook = renderHook(() => useSafeAreaBoundary(true))
+    expect(boundaryHook.result.current?.top).toBe(0)
+
+    const chromeHook = renderHook(() => useDesktopWindowChrome(linuxAdapter, { ownTabChrome: true }))
+    expect(document.documentElement.getAttribute("data-alook-desktop-tab-chrome")).toBe("active")
+    expect(document.documentElement.style.getPropertyValue("--app-desktop-chrome-top")).toBe("34px")
+    expect(onGeometryChange).toHaveBeenCalled()
+
+    // Triggering alook:geometry-change synchronously refreshes useSafeAreaBoundary.
+    act(() => {
+      window.dispatchEvent(new Event("alook:geometry-change"))
+    })
+    expect(boundaryHook.result.current?.top).toBe(34)
+
+    chromeHook.unmount()
+    expect(document.documentElement.getAttribute("data-alook-desktop-tab-chrome")).toBeNull()
+    expect(document.documentElement.style.getPropertyValue("--app-desktop-chrome-top")).toBe("")
+
+    boundaryHook.unmount()
+    window.removeEventListener("alook:geometry-change", onGeometryChange)
+    safeBounds.remove()
+  })
+
+  it("does not toggle root chrome attributes or emit alook:geometry-change on focus/blur or maximizeButtonState transitions", () => {
+    const listeners = new Set<() => void>()
+    let snapshot: import("@/lib/desktop-chrome/types").DesktopChromeSnapshot = {
+      chromeMode: "integrated-right-controls",
+      insets: { left: 0, right: 138, height: 38 },
+      isFullscreen: false,
+      isMaximized: false,
+      isWindowFocused: true,
+      supportsSnapHover: true,
+      maximizeButtonState: "idle",
+    }
+    const reactiveAdapter: import("@/lib/desktop-chrome/types").DesktopWindowChromeAdapter = {
+      getSnapshot: () => snapshot,
+      subscribe: (cb) => {
+        listeners.add(cb)
+        return () => listeners.delete(cb)
+      },
+      windowActions: {
+        minimize: async () => {},
+        toggleMaximize: async () => {},
+        close: async () => {},
+        reportMaximizeButtonRect: () => {},
+      },
+      onNativeCloseTabRequest: () => () => {},
+    }
+
+    const emit = (patch: Partial<import("@/lib/desktop-chrome/types").DesktopChromeSnapshot>) => {
+      snapshot = { ...snapshot, ...patch }
+      for (const listener of listeners) listener()
+    }
+
+    const chromeHook = renderHook(() => useDesktopWindowChrome(reactiveAdapter, { ownTabChrome: true }))
+    expect(document.documentElement.getAttribute("data-alook-desktop-tab-chrome")).toBe("active")
+    expect(document.documentElement.style.getPropertyValue("--app-desktop-chrome-top")).toBe("38px")
+
+    const onGeometryChange = vi.fn()
+    const attrMutations: string[] = []
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.attributeName === "data-alook-desktop-tab-chrome") {
+          attrMutations.push(document.documentElement.getAttribute("data-alook-desktop-tab-chrome") ?? "removed")
+        }
+      }
+    })
+    observer.observe(document.documentElement, { attributes: true })
+    window.addEventListener("alook:geometry-change", onGeometryChange)
+
+    act(() => emit({ maximizeButtonState: "hover" }))
+    act(() => emit({ maximizeButtonState: "pressed" }))
+    act(() => emit({ maximizeButtonState: "idle" }))
+    act(() => emit({ isWindowFocused: false }))
+    act(() => emit({ isWindowFocused: true }))
+
+    expect(onGeometryChange).not.toHaveBeenCalled()
+    expect(attrMutations).toEqual([])
+    expect(document.documentElement.getAttribute("data-alook-desktop-tab-chrome")).toBe("active")
+    expect(document.documentElement.style.getPropertyValue("--app-desktop-chrome-top")).toBe("38px")
+
+    // Unmount still cleans up and fires alook:geometry-change once.
+    chromeHook.unmount()
+    expect(document.documentElement.getAttribute("data-alook-desktop-tab-chrome")).toBeNull()
+    expect(document.documentElement.style.getPropertyValue("--app-desktop-chrome-top")).toBe("")
+    expect(onGeometryChange).toHaveBeenCalledTimes(1)
+
+    observer.disconnect()
+    window.removeEventListener("alook:geometry-change", onGeometryChange)
+  })
+})

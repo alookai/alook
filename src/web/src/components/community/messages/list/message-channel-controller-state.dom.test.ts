@@ -803,4 +803,59 @@ describe("useMessageChannelController", () => {
     await expect(latest.sendDecisionReply("m_card", "Confirm ship: No", "dc-nonce-3")).rejects.toThrow("Conversation is unavailable")
   })
 
+  it("suppresses scrollTargetId highlight flash, router.replace, and MessageContextSheet when silentAnchorRestore is true", () => {
+    const entrySilent = {}
+    const pendingSilentFeed = {
+      ...feed,
+      positionEntry: entrySilent,
+      resolvedAnchorMessageId: null,
+      targetPositionDataState: "pending",
+    } as MessageChannelControllerProps["feed"]
+
+    const view = rtlRender(React.createElement(Probe, {
+      value: props({
+        anchorMessageId: null,
+        anchorSeq: 42,
+        silentAnchorRestore: true,
+        feed: pendingSilentFeed,
+      }),
+    }))
+    expect(latest.scrollTargetId).toBeNull()
+    expect(latest.contextTarget).toBeNull()
+    expect(mocks.router.replace).not.toHaveBeenCalled()
+
+    const resolvedSilentFeed = {
+      ...feed,
+      messages: [{ id: "m42", seq: 42, content: "restored", type: "chat" } as never],
+      positionEntry: entrySilent,
+      resolvedAnchorMessageId: "m42",
+      targetPositionDataState: "ready",
+    } as MessageChannelControllerProps["feed"]
+
+    view.rerender(React.createElement(Probe, {
+      value: props({
+        anchorMessageId: null,
+        anchorSeq: 42,
+        silentAnchorRestore: true,
+        feed: resolvedSilentFeed,
+      }),
+    }))
+    expect(latest.scrollTargetId).toBeNull()
+    expect(latest.contextTarget).toBeNull()
+    expect(mocks.router.replace).not.toHaveBeenCalled()
+
+    const entryExplicit = {}
+    view.rerender(React.createElement(Probe, {
+      value: props({
+        anchorMessageId: null,
+        anchorSeq: 42,
+        silentAnchorRestore: false,
+        feed: { ...resolvedSilentFeed, positionEntry: entryExplicit },
+      }),
+    }))
+    expect(latest.scrollTargetId).toBe("m42")
+    expect(latest.contextTarget).toBeNull()
+    expect(mocks.router.replace).not.toHaveBeenCalled()
+  })
+
 })

@@ -5,6 +5,7 @@ import { isPresenceOnline, type WorkThreadSummary } from "@alook/shared"
 import { FolderPlus } from "lucide-react"
 import { Plus, Pointer } from "@/components/icons/lucide"
 import { useCurrentUser } from "@/contexts/community/current-user"
+import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useCommunityRouter } from "@/contexts/community/module-route"
 import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/channels/message-header"
 import { Button } from "@/components/ui/button"
@@ -27,6 +28,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
   channelId?: string | null; routeCommitted?: boolean
 }) {
   const router = useCommunityRouter()
+  const desktopTabs = useOptionalDesktopTabActions()
   const uiHandlers = useUiHandlers()
   const currentUser = useCurrentUser()
   const breakpoint = useBreakpoint()
@@ -118,8 +120,9 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
 
   const handleDraftCreated = useCallback((newChannelId: string) => {
     setLastWorkThreadId(newChannelId)
+    desktopTabs?.promoteWorkDraftTab(newChannelId)
     router.replace(workThreadHref(newChannelId))
-  }, [router])
+  }, [desktopTabs, router])
 
   if (isDraft) {
     return (

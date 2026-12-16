@@ -6870,5 +6870,81 @@
     "kind": "environment",
     "examples": [],
     "reason": "Community route host wiring /c/me/threads and /c/me/threads/:id to live route sync, cold-entry recovery, and WorkThreadView."
+  },
+  "src/web/src/components/community/shell/desktop-tabs/desktop-tab-bar.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-desktop-tab-bar--mac-os-integrated-chrome",
+        "region": "macOS integrated overlay chrome with traffic-light left inset, pinned/active/badge tabs, and drag track"
+      },
+      {
+        "story": "web-business-desktop-tab-bar--windows-integrated-chrome",
+        "region": "Windows integrated titlebar with right-side DesktopWindowControls and hover maximize state"
+      },
+      {
+        "story": "web-business-desktop-tab-bar--linux-native-frame-strip",
+        "region": "Linux 34px tab strip below native window titlebar"
+      },
+      {
+        "story": "web-business-desktop-tab-bar--single-tab-visible",
+        "region": "Single-tab always-visible chrome with close button omitted"
+      },
+      {
+        "story": "web-business-desktop-tab-bar--mac-os-fullscreen-no-traffic-lights",
+        "region": "macOS fullscreen chrome with 0px left inset and 36px height"
+      }
+    ],
+    "reason": "The authored Desktop Tab Bar stories mount the real DesktopTabBar component across all three desktop chrome modes in Light and Dark."
+  },
+  "src/web/src/components/community/shell/desktop-tabs/desktop-tab-item.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-desktop-tab-bar--mac-os-integrated-chrome",
+        "region": "Pinned, active, unread, mention, Work Thread running, and Work Thread waiting-input tab items"
+      }
+    ],
+    "reason": "DesktopTabBar composes DesktopTabItem directly with real ContextMenu, IconButton close control, and status indicators."
+  },
+  "src/web/src/components/community/shell/desktop-tabs/desktop-tabs-host.tsx": {
+    "kind": "environment",
+    "examples": [
+      {
+        "story": "web-business-desktop-tab-bar--mac-os-integrated-chrome",
+        "region": "DesktopTabBar presentation driven by DesktopTabsHost in desktop Tauri runtime"
+      }
+    ],
+    "reason": "DesktopTabsHost is a runtime-gated Tauri desktop host projecting CommunityDB/TanStack state into DesktopTabBar; its presentation is verified through DesktopTabBar stories and DOM tests."
+  },
+  "src/web/src/components/desktop-chrome/desktop-window-controls.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-desktop-tab-bar--windows-integrated-chrome",
+        "region": "Right-aligned Minimize, Maximize/Restore, and Close caption buttons with Win11 Snap hover state"
+      }
+    ],
+    "reason": "WindowsIntegratedChrome mounts the real DesktopWindowControls component inside DesktopTabBar."
+  },
+  "src/web/src/components/desktop-chrome/desktop-window-caption-fallback.tsx": {
+    "kind": "environment",
+    "examples": [
+      {
+        "story": "web-business-desktop-tab-bar--windows-integrated-chrome",
+        "region": "Shared DesktopWindowControls rendered on Windows non-/c routes when Tauri integrated chrome is active"
+      }
+    ],
+    "reason": "DesktopWindowCaptionFallback is a Tauri Windows runtime-gated lazy boundary for non-/c caption controls; its controls are previewed in WindowsIntegratedChrome and verified by DOM tests."
+  },
+  "src/web/src/components/desktop-chrome/desktop-window-caption-fallback-bar.tsx": {
+    "kind": "environment",
+    "examples": [
+      {
+        "story": "web-business-desktop-tab-bar--windows-integrated-chrome",
+        "region": "Lazy-loaded Windows non-/c fallback caption bar wrapping DesktopWindowControls"
+      }
+    ],
+    "reason": "DesktopWindowCaptionFallbackBar is loaded exclusively on Tauri Windows non-/c routes when DesktopTabBar is not active."
   }
 }
