@@ -3,12 +3,12 @@
  * Guardrail lint for community WS events.
  *
  * 1. `type: "community:*"` hardcoded literals under
- *    `src/web/src/app/api/community` and `src/ws-do/src` (the Durable Object
+ *    `src/api/src` and `src/ws-do/src` (the Durable Object
  *    that emits presence/machine/typing broadcasts) — should be `WS_EVENTS.*`
  *    from `@alook/shared` so a rename fires a typecheck error at the send site.
  *
  * 2. `as never` inside any `broadcastToUser*` / `fanOutTo*` call under
- *    `src/web/src` — defeats the discriminated `CommunityWsEvent` union.
+ *    `src/web/src` and `src/api/src` — defeats the discriminated `CommunityWsEvent` union.
  *
  * Excludes `*.test.ts` so tests can still assert against raw strings.
  * Falls back to `git grep` when `rg` isn't on PATH (rare, but keeps hooks
@@ -20,7 +20,7 @@ import { existsSync, readFileSync } from "node:fs"
 const ROOT = new URL("../../..", import.meta.url).pathname.replace(/\/$/, "")
 
 const PATTERN_LITERAL = 'type:\\s*"community:'
-const LITERAL_PATHS = ["src/web/src/app/api/community", "src/api/src", "src/ws-do/src"]
+const LITERAL_PATHS = ["src/api/src", "src/ws-do/src"]
 
 const PATTERN_AS_NEVER =
   "(broadcastToUser(?:Safe)?|fanOutToChannel|fanOutToDM|fanOutToServerMembers)\\([^)]*as never"
