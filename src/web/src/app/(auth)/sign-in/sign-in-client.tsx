@@ -286,16 +286,6 @@ function SignInForm({
     return () => window.cancelAnimationFrame(rafId)
   }, [isProd, loading, viewState])
 
-  const rateLimitHandler = {
-    onError: (ctx: { response: Response }) => {
-      if (ctx.response.status === 429) {
-        setEmailError("")
-        const seconds = parseRetryAfterSeconds(ctx.response.headers)
-        if (seconds != null) setRetryAfter(seconds)
-      }
-    },
-  }
-
   function handleEmailSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
     const form = e.currentTarget
@@ -313,11 +303,24 @@ function SignInForm({
     else setEmailError("")
     setRetryAfter(null)
     setLoading(true)
+    let parsedRetryAfter: number | null = null
     try {
       const { error } = await authClient.emailOtp.sendVerificationOtp({
         email: targetEmail,
         type: "sign-in",
-        fetchOptions: rateLimitHandler,
+        fetchOptions: {
+          onError: (ctx: { response: Response }) => {
+            if (ctx.response.status === 429) {
+              if (isResend) setOtpError("")
+              else setEmailError("")
+              const seconds = parseRetryAfterSeconds(ctx.response.headers)
+              if (seconds != null) {
+                parsedRetryAfter = seconds
+                setRetryAfter(seconds)
+              }
+            }
+          },
+        },
       })
       if (error) {
         failed("send_code", error)
@@ -325,6 +328,10 @@ function SignInForm({
           const message = error.message ?? "Failed to send code"
           if (isResend) setOtpError(message)
           else setEmailError(message)
+        } else if (parsedRetryAfter == null) {
+          const fallback = error.message ?? "Too many requests. Please try again shortly."
+          if (isResend) setOtpError(fallback)
+          else setEmailError(fallback)
         }
       } else {
         setEmail(targetEmail)
@@ -382,6 +389,11 @@ function SignInForm({
       { onError: () => {} },
     )
     if (signInErr) {
+      if (signInErr.code === "ACCOUNT_DELETED") {
+        setEmailError(signInErr.message ?? "This account has been deleted and cannot sign in.")
+        setLoading(false)
+        return
+      }
       const { error: signUpErr } = await signUp.email(
         { name: targetEmail.split("@")[0], email: targetEmail, password: DEV_PASSWORD },
         { onError: () => {} },

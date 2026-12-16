@@ -6,6 +6,9 @@ const reasons: Record<string, string> = {
   USER_EMAIL_NOT_FOUND: "User email not found",
   EMAIL_NOT_VERIFIED: "Email not verified",
   INVALID_EMAIL: "Invalid email",
+  INVALID_EMAIL_DOMAIN: "Invalid email domain",
+  DISPOSABLE_EMAIL_NOT_ALLOWED: "Disposable email not allowed",
+  ACCOUNT_DELETED: "Account deleted",
   INVALID_EMAIL_OR_PASSWORD: "Invalid email or password",
   INVALID_OTP: "Invalid OTP",
   OTP_EXPIRED: "OTP expired",
@@ -45,6 +48,9 @@ const callbackCodeAliases: Record<string, string> = {
   unable_to_get_user_info: "FAILED_TO_GET_USER_INFO",
   email_not_found: "USER_EMAIL_NOT_FOUND",
   email_not_verified: "EMAIL_NOT_VERIFIED",
+  disposable_email_not_allowed: "DISPOSABLE_EMAIL_NOT_ALLOWED",
+  invalid_email_domain: "INVALID_EMAIL_DOMAIN",
+  account_deleted: "ACCOUNT_DELETED",
   account_not_linked: "ACCOUNT_NOT_LINKED",
   unable_to_link_account: "ACCOUNT_NOT_LINKED",
   account_already_linked_to_different_user: "ACCOUNT_NOT_LINKED",
@@ -63,6 +69,9 @@ const callbackMessages: Record<string, string> = {
   EMAIL_NOT_VERIFIED: "Verify your email address with your provider, or sign in with email.",
   ACCOUNT_NOT_LINKED: "Could not link that account. Try signing in with your original method.",
   SIGNUP_DISABLED: "Sign-up with this provider is unavailable. Try email instead.",
+  DISPOSABLE_EMAIL_NOT_ALLOWED: "Disposable email addresses are not allowed. Use a permanent email address or another account.",
+  INVALID_EMAIL_DOMAIN: "This email domain cannot receive emails. Try another sign-in method or use a different email.",
+  ACCOUNT_DELETED: "This account has been deleted and cannot sign in.",
 }
 
 export function oauthCallbackErrorMessage(errorCode: string): string {

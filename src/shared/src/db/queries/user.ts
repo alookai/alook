@@ -146,7 +146,7 @@ export type InternalUser = PublicUser & InternalUserFields;
 //     public-facing surface (profile, block, search, friend-request-by-
 //     username, DM-ref resolution) — a tombstoned account must never appear
 //     live on any of these.
-//   - "Self" lookups (`getUserSelf`, `getUsersByIds`, `getUserByEmail`) never
+//   - "Self" lookups (`getUserSelf`, `getUsersByIds`, `getUserByEmailInternal`) never
 //     filter `deletedAt`. Used for the caller's own row, or for hydrating
 //     already-known ids/emails from an internal/identity/history context
 //     (own profile, own post/DM creation, Better-Auth adapter, email
@@ -192,6 +192,18 @@ export async function getUserInternal(
     .select(internalUserColumns)
     .from(user)
     .where(eq(user.id, id));
+  return (rows[0] as InternalUser | undefined) ?? null;
+}
+
+export async function getUserByEmailInternal(
+  db: Database,
+  email: string
+): Promise<InternalUser | null> {
+  const rows = await db
+    .select(internalUserColumns)
+    .from(user)
+    .where(eq(user.email, email))
+    .limit(1);
   return (rows[0] as InternalUser | undefined) ?? null;
 }
 

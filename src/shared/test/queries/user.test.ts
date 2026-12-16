@@ -18,6 +18,10 @@ it("publishes only live human avatars and keeps the internal identity fields", a
     ]).run();
     await expect(userQueries.getUserInternal(db, "bot")).resolves.toMatchObject({ id: "bot", isBot: true, ownerUserId: "human" });
     await expect(userQueries.getUserInternal(db, "gone")).resolves.toMatchObject({ id: "gone", deletedAt: "2026-09-07T06:00:00Z" });
+    await expect(userQueries.getUserByEmailInternal(db, "human@example.test")).resolves.toMatchObject({ id: "human", email: "human@example.test", isBot: false, deletedAt: null });
+    await expect(userQueries.getUserByEmailInternal(db, "gone@example.test")).resolves.toMatchObject({ id: "gone", email: "gone@example.test", isBot: false, deletedAt: "2026-09-07T06:00:00Z" });
+    await expect(userQueries.getUserByEmailInternal(db, "bot@example.test")).resolves.toMatchObject({ id: "bot", email: "bot@example.test", isBot: true, ownerUserId: "human", deletedAt: null });
+    await expect(userQueries.getUserByEmailInternal(db, "missing@example.test")).resolves.toBeNull();
     await expect(userQueries.getLiveHumanAvatarState(db, "bot")).resolves.toBeNull();
     await expect(userQueries.getLiveHumanAvatarState(db, "gone")).resolves.toBeNull();
     const state = { id: "human", image: "/old.jpg", avatarVersion: 4, avatarObjectKey: "old" };

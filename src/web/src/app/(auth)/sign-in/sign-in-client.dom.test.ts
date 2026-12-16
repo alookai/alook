@@ -63,9 +63,11 @@ vi.mock("./sign-in-fields", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./sign-in-fields")>()),
   SignInOtpField: ({
     autoFocus = true,
+    error,
     onChange,
   }: {
     autoFocus?: boolean
+    error?: string
     onChange: (value: string) => Promise<void>
   }) => {
     mocks.verifyInput = onChange
@@ -73,6 +75,7 @@ vi.mock("./sign-in-fields", async (importOriginal) => ({
       "aria-label": "Verification code",
       "data-testid": "otp-field-stub",
       "data-autofocus": String(autoFocus),
+      "data-error": error ?? "",
     })
   },
 }))
@@ -834,6 +837,121 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(replaceSpy).not.toHaveBeenCalled()
     } finally {
       vi.unstubAllGlobals()
+    }
+  })
+
+  it.each([
+    [
+      "DISPOSABLE_EMAIL_NOT_ALLOWED",
+      400,
+      "Disposable email addresses are not allowed. Please use a permanent email address.",
+    ],
+    [
+      "INVALID_EMAIL_DOMAIN",
+      400,
+      "This email domain cannot receive emails. Please check the address or use another email.",
+    ],
+    [
+      "ACCOUNT_DELETED",
+      403,
+      "This account has been deleted and cannot sign in.",
+    ],
+  ])("surfaces %s (%i) inline under the email input on OTP send", async (code, status, message) => {
+    mocks.send.mockResolvedValueOnce({ error: { code, status, message } })
+    render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+    const user = setupUser()
+    await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+    await user.type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
+    await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+
+    expect(screen.getByRole("alert")).toHaveTextContent(message)
+    expect(screen.queryByTestId("sign-in-code-pane")).toBeNull()
+  })
+
+  it("short-circuits dev sign-in on ACCOUNT_DELETED without falling through to signUp.email", async () => {
+    mocks.devSignIn.mockResolvedValueOnce({
+      error: {
+        code: "ACCOUNT_DELETED",
+        status: 403,
+        message: "This account has been deleted and cannot sign in.",
+      },
+    })
+    render(createElement(SignInPageClient, { isProd: false, appleEnabled: false }))
+    const user = setupUser()
+    await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+    await user.type(screen.getByRole("textbox", { name: "Email" }), "deleted@example.com")
+    await user.click(screen.getByRole("button", { name: "Sign in", exact: true }))
+
+    expect(mocks.devSignUp).not.toHaveBeenCalled()
+    expect(screen.getByRole("alert")).toHaveTextContent("This account has been deleted and cannot sign in.")
+  })
+
+  it("renders inline fallback when 429 lacks Retry-After on email and resend panes, and clears stale otpError on resend 429", async () => {
+    mocks.send.mockResolvedValueOnce({ error: { status: 429 } })
+    render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+    const user = setupUser()
+    await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+    await user.type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
+    await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Too many requests. Please try again shortly.")
+
+    mocks.send.mockResolvedValueOnce({ error: null })
+    await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+    expect(screen.getByTestId("sign-in-code-pane")).toBeVisible()
+
+    // Resend 429 without Retry-After routes fallback to OTP error
+    mocks.send.mockResolvedValueOnce({
+      error: { status: 429, message: "Too many requests. Try again in 60s." },
+    })
+    await user.click(screen.getByRole("button", { name: "Resend code", exact: true }))
+    expect(screen.getByTestId("otp-field-stub")).toHaveAttribute(
+      "data-error",
+      "Too many requests. Try again in 60s.",
+    )
+
+    // Resend 429 WITH Retry-After clears stale otpError and sets countdown
+    mocks.send.mockImplementationOnce(
+      async ({ fetchOptions }: { fetchOptions?: { onError?: (ctx: { response: Response }) => void } }) => {
+        fetchOptions?.onError?.({
+          response: new Response(null, { status: 429, headers: { "Retry-After": "12" } }),
+        })
+        return { error: { status: 429, message: "Too many requests" } }
+      },
+    )
+    await user.click(screen.getByRole("button", { name: "Resend code", exact: true }))
+    expect(screen.getByTestId("otp-field-stub")).toHaveAttribute("data-error", "")
+    expect(screen.getByRole("button", { name: "Resend code (12s)" })).toBeDisabled()
+  })
+
+  it.each([
+    [
+      "DISPOSABLE_EMAIL_NOT_ALLOWED",
+      "Disposable email addresses are not allowed. Use a permanent email address or another account.",
+    ],
+    [
+      "INVALID_EMAIL_DOMAIN",
+      "This email domain cannot receive emails. Try another sign-in method or use a different email.",
+    ],
+    [
+      "ACCOUNT_DELETED",
+      "This account has been deleted and cannot sign in.",
+    ],
+  ])("maps Web OAuth callback ?error=%s to user-facing copy and cleans query params", (code, expectedMessage) => {
+    const dom = Reflect.get(globalThis, "jsdom")
+    const originalUrl = window.location.href
+    dom.reconfigure({
+      url: `https://alook.ai/sign-in?oauth_provider=github&error=${code}&error_description=internal`,
+    })
+    mocks.searchParams = new URLSearchParams(window.location.search)
+    try {
+      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+      const alert = screen.getByTestId("oauth-callback-error")
+      expect(alert).toHaveTextContent(expectedMessage)
+      expect(alert).not.toHaveTextContent("internal")
+      expect(window.location.search).toBe("")
+    } finally {
+      dom.reconfigure({ url: originalUrl })
     }
   })
 })

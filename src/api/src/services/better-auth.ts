@@ -1,9 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { betterAuth } from "better-auth"
+import { APIError, createAuthMiddleware } from "better-auth/api"
 import { emailOTP, lastLoginMethod, oneTimeToken } from "better-auth/plugins"
 import { nanoid } from "nanoid"
 import { z } from "zod"
-import { COMMUNITY_BOT_EMAIL_DOMAIN, createLogger, DEV_EMAIL_WORKER_URL, isValidEmail, resolveMode, sanitizeCommunityName } from "@alook/shared"
+import { createLogger, DEV_EMAIL_WORKER_URL, isValidEmail, resolveMode, sanitizeCommunityName } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { getAuthOtpRateLimitPolicy } from "./account-deletion-challenge"
 import {
@@ -15,8 +16,22 @@ import {
   mapAppleProfileToUser,
 } from "./apple-auth"
 import { appleOauthHardeningPlugin } from "./apple-oauth-hardening"
+import {
+  getAuthOtpIpRateLimitPolicy,
+  resolveAuthRateLimitIpKey,
+} from "./auth-client-ip"
 import type { ApiExecutionContextLike } from "./broadcast"
 import { getPrimaryDb } from "./db"
+import {
+  API_AUTH_ERROR_CODES,
+  API_AUTH_ERROR_MESSAGES,
+  isDisposableEmail,
+  isReservedBotEmailDomain,
+} from "./disposable-email"
+import {
+  checkEmailDomainMx,
+  createEmailDomainMxChecker,
+} from "./disposable-email-mx"
 import { getOtpSubject, renderOtpEmail, type OtpType as ApiOtpType } from "@alook/shared/email-templates"
 import {
   API_LAST_LOGIN_METHOD_COOKIE,
@@ -69,6 +84,8 @@ export type ApiBetterAuthEnv = Pick<
   | "DEV_AUTH_OTP"
   | "AUTH_OTP_RATE_LIMIT_MAX"
   | "AUTH_OTP_RATE_LIMIT_WINDOW_SEC"
+  | "AUTH_OTP_IP_RATE_LIMIT_MAX"
+  | "AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC"
   | "RESEND_API_KEY"
 >
 
@@ -83,6 +100,7 @@ export interface ApiAuthRuntimeDeps {
   generateAppleClientSecret?: typeof generateAppleClientSecret
   getOtpSubject?: typeof getOtpSubject
   renderOtpEmail?: typeof renderOtpEmail
+  dohFetch?: typeof fetch
   waitUntilFallback?: () => ((promise: Promise<unknown>) => void) | undefined
 }
 
@@ -123,20 +141,38 @@ async function scheduleAuthBackgroundTask(
   await promise
 }
 
+const OTP_SEND_TYPES = new Set<EmailOtpType>([
+  "sign-in",
+  "email-verification",
+  "forget-password",
+])
+const OTP_SEND_PATHS = new Set([
+  "/email-otp/send-verification-otp",
+  "/email-otp/request-password-reset",
+  "/forget-password/email-otp",
+])
+
 function normalizeAuthEmail(email: string): string {
   return email.trim().toLowerCase()
+}
+
+function isAppReviewSignInEmail(
+  env: Pick<ApiBetterAuthEnv, "APP_REVIEW_EMAIL">,
+  input: { email: string; type: string },
+): boolean {
+  const reviewEmail = normalizeAuthEmail(env.APP_REVIEW_EMAIL ?? "")
+  return (
+    input.type === "sign-in"
+    && isValidEmail(reviewEmail)
+    && normalizeAuthEmail(input.email) === reviewEmail
+  )
 }
 
 function resolveAppReviewSignInOtp(
   env: ApiBetterAuthEnv,
   input: { email: string; type: EmailOtpType },
 ): string | undefined {
-  const reviewEmail = normalizeAuthEmail(env.APP_REVIEW_EMAIL ?? "")
-  if (
-    input.type !== "sign-in"
-    || !isValidEmail(reviewEmail)
-    || normalizeAuthEmail(input.email) !== reviewEmail
-  ) {
+  if (!isAppReviewSignInEmail(env, input)) {
     return undefined
   }
 
@@ -145,6 +181,45 @@ function resolveAppReviewSignInOtp(
     throw new Error(APP_REVIEW_OTP_UNAVAILABLE)
   }
   return reviewOtp
+}
+
+function throwRateLimitExceeded(retryAfterSec: number): never {
+  throw new APIError(
+    "TOO_MANY_REQUESTS",
+    {
+      code: API_AUTH_ERROR_CODES.RATE_LIMIT_EXCEEDED,
+      message: `Too many requests. Try again in ${retryAfterSec}s.`,
+    },
+    { "Retry-After": String(retryAfterSec) },
+  )
+}
+
+function throwAccountDeleted(): never {
+  throw new APIError("FORBIDDEN", {
+    code: API_AUTH_ERROR_CODES.ACCOUNT_DELETED,
+    message: API_AUTH_ERROR_MESSAGES.ACCOUNT_DELETED,
+  })
+}
+
+function throwDisposableEmailError(): never {
+  throw new APIError("BAD_REQUEST", {
+    code: API_AUTH_ERROR_CODES.DISPOSABLE_EMAIL_NOT_ALLOWED,
+    message: API_AUTH_ERROR_MESSAGES.DISPOSABLE_EMAIL_NOT_ALLOWED,
+  })
+}
+
+function throwInvalidEmailDomainError(): never {
+  throw new APIError("BAD_REQUEST", {
+    code: API_AUTH_ERROR_CODES.INVALID_EMAIL_DOMAIN,
+    message: API_AUTH_ERROR_MESSAGES.INVALID_EMAIL_DOMAIN,
+  })
+}
+
+function throwInvalidEmailError(): never {
+  throw new APIError("BAD_REQUEST", {
+    code: API_AUTH_ERROR_CODES.INVALID_EMAIL,
+    message: API_AUTH_ERROR_MESSAGES.INVALID_EMAIL,
+  })
 }
 
 export async function sendOtpEmail(
@@ -203,6 +278,28 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
   const mode = resolveMode({ nodeEnv: env.NODE_ENV ?? process.env.NODE_ENV })
   const isProd = mode === "production"
   const otpPolicy = getAuthOtpRateLimitPolicy(env)
+  const otpIpPolicy = getAuthOtpIpRateLimitPolicy(env)
+  const appReviewEmailNormalized = normalizeAuthEmail(env.APP_REVIEW_EMAIL ?? "")
+  const appReviewAllowEmails = isValidEmail(appReviewEmailNormalized)
+    ? new Set([appReviewEmailNormalized])
+    : undefined
+  const isolatedMxChecker = deps?.dohFetch
+    ? createEmailDomainMxChecker({ fetchImpl: deps.dohFetch })
+    : undefined
+  const checkMx = (email: string, allowEmails?: ReadonlySet<string>) =>
+    isolatedMxChecker
+      ? isolatedMxChecker.checkEmailMx(email, { allowEmails })
+      : checkEmailDomainMx(email, { allowEmails })
+  const assertEmailDomainAllowedForCreation = async (
+    rawEmail: string,
+    allowEmails?: ReadonlySet<string>,
+  ) => {
+    if (isReservedBotEmailDomain(rawEmail)) throwInvalidEmailError()
+    if (isDisposableEmail(rawEmail, { allowEmails })) throwDisposableEmailError()
+    const mxVerdict = await checkMx(rawEmail, allowEmails)
+    if (mxVerdict.kind === "disposable_mx") throwDisposableEmailError()
+    if (mxVerdict.kind === "no_mx") throwInvalidEmailDomainError()
+  }
   const appleAuth = resolveAppleAuthConfig(env)
   const applePlugins = appleAuth.enabled
     ? [appleOauthHardeningPlugin(appleAuth.config.clientId)]
@@ -296,16 +393,104 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
     rateLimit: {
       enabled: false,
     },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (OTP_SEND_PATHS.has(ctx.path)) {
+          const body = ctx.body as Record<string, unknown> | undefined
+          if (typeof body?.email !== "string") return
+          const rawEmail = body.email
+          const otpType: EmailOtpType | null =
+            ctx.path === "/email-otp/send-verification-otp"
+              ? (typeof body.type === "string" && OTP_SEND_TYPES.has(body.type as EmailOtpType)
+                  ? (body.type as EmailOtpType)
+                  : null)
+              : "forget-password"
+          if (!otpType) return
+          if (!z.email().safeParse(rawEmail.toLowerCase()).success) return
+          if (isReservedBotEmailDomain(rawEmail)) throwInvalidEmailError()
+
+          const normalizedEmail = normalizeAuthEmail(rawEmail)
+          const isAppReview = isAppReviewSignInEmail(env, {
+            email: normalizedEmail,
+            type: otpType,
+          })
+          if (!isAppReview) {
+            const ipKey = await resolveAuthRateLimitIpKey(ctx.headers)
+            if (ipKey) {
+              const ipRate = await checkRateLimitImpl(
+                env,
+                "auth:otpSendIp",
+                ipKey,
+                otpIpPolicy,
+              )
+              if (!ipRate.allowed) {
+                log.warn("OTP send IP rate-limited", {
+                  retryAfterSec: ipRate.retryAfterSec,
+                })
+                throwRateLimitExceeded(ipRate.retryAfterSec)
+              }
+            }
+          }
+
+          const db = primaryDbImpl(env.DB)
+          const existing = await queries.user.getUserByEmailInternal(db, normalizedEmail)
+          if (existing && (existing.deletedAt !== null || existing.isBot)) {
+            throwAccountDeleted()
+          }
+          if (!existing) {
+            if (otpType !== "sign-in") return
+            await assertEmailDomainAllowedForCreation(
+              normalizedEmail,
+              isAppReview ? appReviewAllowEmails : undefined,
+            )
+          }
+
+          const rate = await checkRateLimitImpl(
+            env,
+            "auth:otpSend",
+            isAppReview ? APP_REVIEW_RATE_LIMIT_KEY : normalizedEmail,
+            {
+              windowMs: otpPolicy.windowMs,
+              max: otpPolicy.max,
+            },
+          )
+          if (!rate.allowed) {
+            log.warn(
+              "OTP send rate-limited",
+              isAppReview
+                ? { retryAfterSec: rate.retryAfterSec }
+                : { to: normalizedEmail, retryAfterSec: rate.retryAfterSec },
+            )
+            throwRateLimitExceeded(rate.retryAfterSec)
+          }
+          return
+        }
+
+        if (ctx.path === "/sign-up/email") {
+          const body = ctx.body as Record<string, unknown> | undefined
+          if (typeof body?.email !== "string") return
+          const rawEmail = body.email
+          if (!z.email().safeParse(rawEmail.toLowerCase()).success) return
+          if (isReservedBotEmailDomain(rawEmail)) throwInvalidEmailError()
+
+          const normalizedEmail = normalizeAuthEmail(rawEmail)
+          const db = primaryDbImpl(env.DB)
+          const existing = await queries.user.getUserByEmailInternal(db, normalizedEmail)
+          if (existing && (existing.deletedAt !== null || existing.isBot)) {
+            throwAccountDeleted()
+          }
+          if (!existing && isDisposableEmail(normalizedEmail, { allowEmails: appReviewAllowEmails })) {
+            throwDisposableEmailError()
+          }
+        }
+      }),
+    },
     databaseHooks: {
       user: {
         create: {
           before: async (user) => {
-            const emailDomain = user.email?.split("@")[1]?.toLowerCase()
-            if (
-              emailDomain === COMMUNITY_BOT_EMAIL_DOMAIN
-              || emailDomain?.endsWith(`.${COMMUNITY_BOT_EMAIL_DOMAIN}`)
-            ) {
-              return false as unknown as { data: typeof user }
+            if (typeof user.email === "string") {
+              await assertEmailDomainAllowedForCreation(user.email, appReviewAllowEmails)
             }
             const id = (user as { id?: string }).id ?? nanoid()
             const trimmed = (user.name ?? "").trim()
@@ -351,16 +536,20 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
       session: {
         create: {
           before: async (session) => {
+            let target: Awaited<ReturnType<typeof queries.user.getUserInternal>> | undefined
             try {
               const db = primaryDbImpl(env.DB)
-              const target = await queries.user.getUserInternal(db, session.userId)
-              if (target?.isBot === true || target?.deletedAt !== null) {
-                return false as unknown as { data: typeof session }
-              }
-              return { data: session }
+              target = await queries.user.getUserInternal(db, session.userId)
             } catch {
               return { data: session }
             }
+            if (!target || target.isBot === true) {
+              return false as unknown as { data: typeof session }
+            }
+            if (target.deletedAt !== null) {
+              throwAccountDeleted()
+            }
+            return { data: session }
           },
           after: async (_session, ctx) => {
             if (!ctx) return
@@ -413,35 +602,12 @@ export function createAuth(env: ApiBetterAuthEnv, deps?: ApiAuthRuntimeDeps) {
             generateOTP({ email, type }) {
               return resolveAppReviewSignInOtp(env, { email, type })
             },
-            async sendVerificationOTP({ email, otp, type }, ctx) {
+            async sendVerificationOTP({ email, otp, type }) {
               const normalizedEmail = normalizeAuthEmail(email)
               const appReviewOtp = resolveAppReviewSignInOtp(env, {
                 email: normalizedEmail,
                 type,
               })
-              const rate = await checkRateLimitImpl(
-                env,
-                "auth:otpSend",
-                appReviewOtp ? APP_REVIEW_RATE_LIMIT_KEY : normalizedEmail,
-                {
-                  windowMs: otpPolicy.windowMs,
-                  max: otpPolicy.max,
-                },
-              )
-              if (!rate.allowed) {
-                if (appReviewOtp) {
-                  await ctx?.context.internalAdapter.deleteVerificationByIdentifier(
-                    `sign-in-otp-${normalizedEmail}`,
-                  )
-                }
-                log.warn(
-                  "OTP send rate-limited",
-                  appReviewOtp
-                    ? { retryAfterSec: rate.retryAfterSec }
-                    : { to: normalizedEmail, retryAfterSec: rate.retryAfterSec },
-                )
-                throw new Error(`OTP rate limit; retry in ${rate.retryAfterSec}s`)
-              }
               if (appReviewOtp) {
                 if (otp !== appReviewOtp) throw new Error(APP_REVIEW_OTP_UNAVAILABLE)
                 return
@@ -497,6 +663,8 @@ function authConfiguration(env: ApiBetterAuthEnv): readonly (string | undefined)
     env.DEV_AUTH_OTP,
     env.AUTH_OTP_RATE_LIMIT_MAX,
     env.AUTH_OTP_RATE_LIMIT_WINDOW_SEC,
+    env.AUTH_OTP_IP_RATE_LIMIT_MAX,
+    env.AUTH_OTP_IP_RATE_LIMIT_WINDOW_SEC,
     env.RESEND_API_KEY,
     env.ENABLE_SERVER_TIMING,
   ]
