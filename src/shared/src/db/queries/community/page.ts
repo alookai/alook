@@ -114,17 +114,10 @@ export async function getOwnedPage(db: Database, id: string, ownerUserId: string
   return row ?? null;
 }
 
-export async function getPageByArchiveAttachmentId(db: Database, archiveAttachmentId: string) {
-  const [row] = await db.select({ id: communityPage.id })
-    .from(communityPage)
-    .where(eq(communityPage.archiveAttachmentId, archiveAttachmentId))
-    .limit(1);
-  return row ?? null;
-}
-
 export async function updateOwnedStaticPage(db: Database, data: {
   id: string;
   ownerUserId: string;
+  expectedArchiveAttachmentId: string;
   archiveAttachmentId: string;
   title: string;
 }) {
@@ -137,6 +130,7 @@ export async function updateOwnedStaticPage(db: Database, data: {
       eq(communityPage.id, data.id),
       eq(communityPage.ownerUserId, data.ownerUserId),
       eq(communityPage.type, "page"),
+      eq(communityPage.archiveAttachmentId, data.expectedArchiveAttachmentId),
       activeActor(db, data.ownerUserId),
     ))
     .returning();

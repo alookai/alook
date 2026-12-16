@@ -241,16 +241,12 @@ export const pagesRoutes = new Hono<AppEnv>()
       body.data.archiveAttachmentId,
       body.data.title,
     )
-    const responseHeaders: Record<string, string> = { ...PRIVATE_NO_STORE_HEADERS }
-    if (result.ok && "etag" in result && result.etag) {
-      responseHeaders.ETag = `"${result.etag}"`
-    }
     if (result.ok) {
       await emitPageReceipt(c, db, agent, `Updated Page "${result.page.title}"`)
     }
     return Response.json(
       result.ok ? result.page : { error: result.error, ...("code" in result && result.code ? { code: result.code } : {}) },
-      { status: result.ok ? 200 : result.status, headers: responseHeaders },
+      { status: result.ok ? 200 : result.status, headers: PRIVATE_NO_STORE_HEADERS },
     )
   })
   .post("/public-resolve", async (c) => {

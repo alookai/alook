@@ -391,6 +391,16 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
           }));
           return;
         }
+        if (req.url === "/api/community/pages/page_wt_1" && req.method === "PUT") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            kind: "alook_page",
+            id: "page_wt_1",
+            type: "page",
+            title: "Demo v2",
+          }));
+          return;
+        }
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ ok: true }));
       });
@@ -439,16 +449,23 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
       expect(consumedCalls).toEqual([{ channelId: "wt_owner_2", attachmentIds: ["att_sent_1"] }]);
       expect((seenBodies.at(-1)?.body.content as { text: string }).text).not.toContain("alice@example.com");
 
-      // 4. Page creation consumes archiveAttachmentId so the zip/md archive is never auto-attached to the work thread reply
+      // 4. Page creation and in-place update both consume archiveAttachmentId so page.zip never leaks onto the work thread reply
       const pageRes = await fetch(`${proxy.url}/api/community/pages`, {
         method: "POST",
         headers: { authorization: `Bearer ${wtReg.voucher}`, "content-type": "application/json" },
         body: JSON.stringify({ archiveAttachmentId: "att_page_zip_1", title: "Demo" }),
       });
       expect(pageRes.status).toBe(200);
+      const pageUpdateRes = await fetch(`${proxy.url}/api/community/pages/page_wt_1`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${wtReg.voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ archiveAttachmentId: "att_page_zip_2", title: "Demo v2" }),
+      });
+      expect(pageUpdateRes.status).toBe(200);
       expect(consumedCalls).toEqual([
         { channelId: "wt_owner_2", attachmentIds: ["att_sent_1"] },
         { channelId: "wt_owner_2", attachmentIds: ["att_page_zip_1"] },
+        { channelId: "wt_owner_2", attachmentIds: ["att_page_zip_2"] },
       ]);
 
       // 5. P1-1: <= 64 KiB text/Markdown uploads from Work Threads run local PII redaction before leaving the machine

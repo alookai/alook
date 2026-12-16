@@ -32,7 +32,7 @@ import {
 import type { PausedRequestErrorGuard } from "../pii/attachment-filter.js";
 import type { CredentialProxyOptions } from "./proxy-types.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
-import type { MatchedProxyRoute } from "./route-policy.js";
+import { isWorkThreadPageArchiveWrite, type MatchedProxyRoute } from "./route-policy.js";
 
 export interface ForwardProxyRequestParams {
   req: http.IncomingMessage;
@@ -181,10 +181,10 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       }
     });
   }
-  const isWorkThreadPageCreate = matched?.spec.id === "pages.collection" && method === "POST";
+  const isWorkThreadPageArchive = isWorkThreadPageArchiveWrite(matched?.spec.id, method);
   if (
     reg.workThread
-    && (isCommunitySend || isWorkThreadPageCreate)
+    && (isCommunitySend || isWorkThreadPageArchive)
     && sentAttachmentIds
     && sentAttachmentIds.length > 0
     && onWorkThreadAttachmentsConsumed

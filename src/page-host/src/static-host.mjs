@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { ALOOK_LOGO_SVG, renderPublicSharePageResponse, renderPublicShareUnavailableResponse } from "./public-shell.mjs";
 import { isAllowedStaticPagePath, PAGE_ZIP_LIMITS, StaticZipError, unpackStaticPageZip } from "./zip.mjs";
 
@@ -339,6 +339,15 @@ function buildDirectOpenResult(env, manifest, options = {}) {
   };
 }
 
+async function writePublicRecord(bucket, record) {
+  const payload = JSON.stringify(record);
+  const opts = { httpMetadata: { contentType: "application/json" } };
+  await Promise.all([
+    bucket.put(`pages/${record.artifactId}/public.json`, payload, opts),
+    bucket.put(`pages/_public/${record.tokenHash}.json`, payload, opts),
+  ]);
+}
+
 async function deletePrefix(bucket, prefix) {
   let cursor;
   for (let page = 0; page < 50; page += 1) {
@@ -380,7 +389,7 @@ async function handleImport(request, env, artifactId) {
 
   const headerTitle = decodeHeaderTitle(request.headers.get("x-alook-title"));
   const title = headerTitle ?? manifestTitle ?? extractTitleFromHtml(indexHtml) ?? "Alook Page";
-  const ver = createHash("sha256").update(rawZip).digest("hex").slice(0, 12);
+  const ver = createHash("sha256").update(rawZip).update(randomBytes(8)).digest("hex").slice(0, 12);
   const stageOnly = request.headers.get("x-alook-stage") === "1";
   const prevManifest = await readR2Json(bucket, `pages/${artifactId}/manifest.json`);
 
@@ -392,7 +401,8 @@ async function handleImport(request, env, artifactId) {
       });
     });
   } catch (error) {
-    if (prevManifest?.ver !== ver) {
+    const latest = await readR2Json(bucket, `pages/${artifactId}/manifest.json`).catch(() => null);
+    if (latest?.ver !== ver && latest?.previousVer !== ver) {
       await deletePrefix(bucket, `pages/${artifactId}/${ver}/`).catch(() => {});
     }
     throw error;
@@ -444,10 +454,24 @@ async function handleCommitManifest(request, env, artifactId) {
     readR2Json(bucket, `pages/${artifactId}/manifest.json`),
     readR2Json(bucket, `pages/${artifactId}/public.json`),
   ]);
+  if (body && "expectedPreviousVer" in body && (prevManifest?.ver ?? null) !== body.expectedPreviousVer) {
+    return json({ error: "Page was updated concurrently; retry" }, 409);
+  }
+  const previousVer = prevManifest?.ver && prevManifest.ver !== ver && VERSION_RE.test(prevManifest.ver)
+    ? prevManifest.ver
+    : prevManifest?.previousVer && prevManifest.previousVer !== ver && VERSION_RE.test(prevManifest.previousVer)
+      ? prevManifest.previousVer
+      : undefined;
+  const evictedVer = prevManifest?.ver && prevManifest.ver !== ver
+    && prevManifest?.previousVer && prevManifest.previousVer !== ver && prevManifest.previousVer !== previousVer
+    && VERSION_RE.test(prevManifest.previousVer)
+    ? prevManifest.previousVer
+    : null;
   const now = new Date().toISOString();
   const manifest = {
     artifactId,
     ver,
+    ...(previousVer ? { previousVer } : {}),
     type: "page",
     title,
     fileCount,
@@ -458,19 +482,13 @@ async function handleCommitManifest(request, env, artifactId) {
     httpMetadata: { contentType: "application/json; charset=utf-8" },
   });
   if (pub?.tokenHash && TOKEN_HASH_RE.test(pub.tokenHash)) {
-    if (pub.title !== title) {
-      const nextPub = { ...pub, title };
-      await Promise.all([
-        bucket.put(`pages/${artifactId}/public.json`, JSON.stringify(nextPub), { httpMetadata: { contentType: "application/json" } }),
-        bucket.put(`pages/_public/${pub.tokenHash}.json`, JSON.stringify(nextPub), { httpMetadata: { contentType: "application/json" } }),
-      ]);
-    }
+    if (pub.title !== title) await writePublicRecord(bucket, { ...pub, title });
     await purgeArtifactCache(artifactId, publicShellCacheUrls(env, pub.tokenHash));
   } else {
     await purgeArtifactCache(artifactId);
   }
-  if (prevManifest?.ver && prevManifest.ver !== ver && VERSION_RE.test(prevManifest.ver)) {
-    await deletePrefix(bucket, `pages/${artifactId}/${prevManifest.ver}/`).catch(() => {});
+  if (evictedVer) {
+    await deletePrefix(bucket, `pages/${artifactId}/${evictedVer}/`).catch(() => {});
   }
   return json({ artifactId, type: "page", title, ver, updatedAt: now });
 }
@@ -478,8 +496,8 @@ async function handleCommitManifest(request, env, artifactId) {
 async function handleDeleteVersion(env, artifactId, ver) {
   const bucket = env.PAGES_BUCKET;
   const manifest = await readR2Json(bucket, `pages/${artifactId}/manifest.json`);
-  if (manifest?.ver === ver) {
-    return json({ error: "Cannot delete active Page version" }, 409);
+  if (manifest?.ver === ver || manifest?.previousVer === ver) {
+    return json({ error: "Cannot delete active or retained Page version" }, 409);
   }
   await deletePrefix(bucket, `pages/${artifactId}/${ver}/`);
   return json({ deleted: true });
@@ -534,10 +552,7 @@ async function handlePublicShareHost(request, url, env, ctx) {
       type: "page",
       tokenHash,
     };
-    await Promise.all([
-      bucket.put(`pages/_public/${tokenHash}.json`, JSON.stringify(pub), { httpMetadata: { contentType: "application/json" } }),
-      bucket.put(`pages/${pub.artifactId}/public.json`, JSON.stringify(pub), { httpMetadata: { contentType: "application/json" } }),
-    ]);
+    await writePublicRecord(bucket, pub);
     return pub;
   };
 
@@ -785,10 +800,7 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
       }
       const title = normalizeTitle(body.title) ?? manifest?.title ?? "Alook Page";
       const record = { artifactId, tokenHash, title, type: "page" };
-      await Promise.all([
-        env.PAGES_BUCKET.put(`pages/${artifactId}/public.json`, JSON.stringify(record), { httpMetadata: { contentType: "application/json" } }),
-        env.PAGES_BUCKET.put(`pages/_public/${tokenHash}.json`, JSON.stringify(record), { httpMetadata: { contentType: "application/json" } }),
-      ]);
+      await writePublicRecord(env.PAGES_BUCKET, record);
       await purgeArtifactCache(artifactId, publicShellCacheUrls(env, prev?.tokenHash));
       return json({ synced: true });
     }

@@ -218,7 +218,6 @@ describe("updatePageArchive", () => {
     const zipBytes = createPageZip([{ path: "index.html", data: new TextEncoder().encode("<h1>v2</h1>") }], "v2");
     const { bucket } = makeMemoryBucket({ "att/v2.zip": zipBytes });
     vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValue(existingPage as never);
-    vi.spyOn(queries.communityPage, "getPageByArchiveAttachmentId").mockResolvedValue(null as never);
     vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValue({
       id: "att_v2", r2Key: "att/v2.zip", filename: "v2.zip", contentType: "application/zip", size: zipBytes.byteLength,
     } as never);
@@ -239,15 +238,15 @@ describe("updatePageArchive", () => {
             artifactId: existingPage.artifactId,
             type: "page",
             title: decodeURIComponent(req.headers.get("x-alook-title") ?? ""),
-            ver: "bbbb22223333",
+            ver: "bbbb222233334444",
             fileCount: 1,
-            previousVer: "aaaa11112222",
+            previousVer: "aaaa111122223333",
           });
         }
         if (req.method === "PUT" && u.pathname === `/alook/resources/${existingPage.artifactId}/manifest`) {
           const body = await req.json();
           hostCalls.push({ method: req.method, path: u.pathname, stage: null, titleHeader: null, body });
-          return Response.json({ artifactId: existingPage.artifactId, type: "page", title: "Original Title", ver: "bbbb22223333" });
+          return Response.json({ artifactId: existingPage.artifactId, type: "page", title: "Original Title", ver: "bbbb222233334444" });
         }
         return Response.json({ error: "unexpected" }, { status: 500 });
       }),
@@ -270,22 +269,28 @@ describe("updatePageArchive", () => {
     expect(res).toEqual({
       ok: true,
       page: { kind: "alook_page", id: existingPage.id, type: "page", title: "Original Title" },
-      etag: "bbbb22223333",
     });
     expect(capacitySpy).not.toHaveBeenCalled();
     expect(updateRowSpy).toHaveBeenCalledWith(db, {
       id: existingPage.id,
       ownerUserId: "owner_1",
+      expectedArchiveAttachmentId: "att_v1",
       archiveAttachmentId: "att_v2",
       title: "Original Title",
     });
     expect(hostCalls).toEqual([
       { method: "POST", path: `/alook/import/${existingPage.artifactId}`, stage: "1", titleHeader: "Original%20Title" },
-      { method: "PUT", path: `/alook/resources/${existingPage.artifactId}/manifest`, stage: null, titleHeader: null, body: { ver: "bbbb22223333", title: "Original Title", fileCount: 1 } },
+      {
+        method: "PUT",
+        path: `/alook/resources/${existingPage.artifactId}/manifest`,
+        stage: null,
+        titleHeader: null,
+        body: { ver: "bbbb222233334444", title: "Original Title", fileCount: 1, expectedPreviousVer: "aaaa111122223333" },
+      },
     ]);
   });
 
-  it("rejects missing/cross-owner (404), non-page types (400), archive reused by another page (409), and handles idempotent retry", async () => {
+  it("rejects missing/cross-owner (404), non-page types (400), unowned foreign attachment (400), and handles idempotent retry", async () => {
     const { bucket } = makeMemoryBucket();
     const env = {
       COMMUNITY_MEDIA: bucket,
@@ -303,9 +308,10 @@ describe("updatePageArchive", () => {
     vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce({ ...existingPage, type: "slides" } as never);
     await expect(updatePageArchive(db, env, "owner_1", "bot_1", "page_static_1", "att_v2")).resolves.toMatchObject({ ok: false, status: 400 });
 
+    // P2-1: Unowned/foreign attachment ID fails ownership check with 400 instead of leaking existence via 409.
     vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce(existingPage as never);
-    vi.spyOn(queries.communityPage, "getPageByArchiveAttachmentId").mockResolvedValueOnce({ id: "page_other" });
-    await expect(updatePageArchive(db, env, "owner_1", "bot_1", "page_static_1", "att_taken")).resolves.toMatchObject({ ok: false, status: 409 });
+    vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValueOnce(null as never);
+    await expect(updatePageArchive(db, env, "owner_1", "bot_1", "page_static_1", "att_foreign_tenant")).resolves.toMatchObject({ ok: false, status: 400 });
 
     // Idempotent retry with same attachment and omitted title returns immediately without touching page-host.
     vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValueOnce(existingPage as never);
@@ -316,17 +322,16 @@ describe("updatePageArchive", () => {
     expect(env.ALOOK_PAGE_HOST.fetch).not.toHaveBeenCalled();
   });
 
-  it("cleans up staged R2 version on DB error and reverts DB + cleans up staged R2 version on commit failure", async () => {
+  it("enforces D1/manifest CAS, cleans up staged R2 version on DB/malformed/commit failures, and guards D1 rollback", async () => {
     const zipBytes = createPageZip([{ path: "index.html", data: new TextEncoder().encode("<h1>v2</h1>") }], "v2");
     const { bucket } = makeMemoryBucket({ "att/v2.zip": zipBytes });
-    vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValue(existingPage as never);
-    vi.spyOn(queries.communityPage, "getPageByArchiveAttachmentId").mockResolvedValue(null as never);
+    const getOwnedSpy = vi.spyOn(queries.communityPage, "getOwnedPage").mockResolvedValue(existingPage as never);
     vi.spyOn(queries.communityAttachment, "getOwnedAttachmentById").mockResolvedValue({
       id: "att_v2", r2Key: "att/v2.zip", filename: "v2.zip", contentType: "application/zip", size: zipBytes.byteLength,
     } as never);
 
     const deletedVersions: string[] = [];
-    let failCommit = false;
+    let commitStatus = 200;
     const pageHost = {
       fetch: vi.fn(async (req: Request) => {
         const u = new URL(req.url);
@@ -335,9 +340,9 @@ describe("updatePageArchive", () => {
             artifactId: existingPage.artifactId,
             type: "page",
             title: "New Title",
-            ver: "cccc33334444",
+            ver: "cccc333344445555",
             fileCount: 1,
-            previousVer: "aaaa11112222",
+            previousVer: "aaaa111122223333",
           });
         }
         if (req.method === "DELETE" && u.pathname.includes("/versions/")) {
@@ -345,7 +350,9 @@ describe("updatePageArchive", () => {
           return Response.json({ deleted: true });
         }
         if (req.method === "PUT" && u.pathname.endsWith("/manifest")) {
-          return failCommit ? Response.json({ error: "boom" }, { status: 500 }) : Response.json({ ok: true });
+          return commitStatus === 200
+            ? Response.json({ ok: true })
+            : Response.json({ error: "conflict-or-err" }, { status: commitStatus });
         }
         return Response.json({ error: "unexpected" }, { status: 500 });
       }),
@@ -362,34 +369,67 @@ describe("updatePageArchive", () => {
       .mockRejectedValueOnce(new Error("UNIQUE constraint failed: community_page.archive_attachment_id"));
     const dbErr = await updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_v2", "New Title");
     expect(dbErr).toMatchObject({ ok: false, status: 409 });
-    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc33334444`]);
+    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc333344445555`]);
 
-    // 2. Commit fails -> DB reverted to original attachment/title and staged version cleaned up, returns 503.
+    // 2. Commit fails (500) -> CAS-guarded D1 revert + staged version cleaned up, returns 503.
     deletedVersions.length = 0;
-    failCommit = true;
+    commitStatus = 500;
     updateSpy.mockResolvedValue({ ...existingPage, archiveAttachmentId: "att_v2", title: "New Title" } as never);
     const commitErr = await updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_v2", "New Title");
     expect(commitErr).toMatchObject({ ok: false, status: 503 });
     expect(updateSpy).toHaveBeenLastCalledWith(db, {
       id: existingPage.id,
       ownerUserId: "owner_1",
+      expectedArchiveAttachmentId: "att_v2",
       archiveAttachmentId: "att_v1",
       title: "Original Title",
     });
-    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc33334444`]);
+    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc333344445555`]);
 
-    // 3. Concurrent page deletion (!updated) -> cleans up staged version and returns 404.
+    // 2b. Manifest CAS conflict (409) -> CAS-guarded D1 revert + staged cleanup, returns 409.
     deletedVersions.length = 0;
-    failCommit = false;
+    commitStatus = 409;
+    const manifestConflict = await updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_v2", "New Title");
+    expect(manifestConflict).toMatchObject({ ok: false, status: 409 });
+    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc333344445555`]);
+
+    // 3a. Concurrent D1 CAS mismatch (!updated, page still exists) -> cleans up staged version and returns 409.
+    deletedVersions.length = 0;
+    commitStatus = 200;
     updateSpy.mockResolvedValueOnce(null as never);
+    expect(await updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_v2")).toMatchObject({ ok: false, status: 409 });
+    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc333344445555`]);
+
+    // 3b. Concurrent page deletion (!updated, page gone) -> cleans up staged version and returns 404.
+    deletedVersions.length = 0;
+    updateSpy.mockResolvedValueOnce(null as never);
+    getOwnedSpy.mockResolvedValueOnce(existingPage as never).mockResolvedValueOnce(null as never);
     expect(await updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_v2")).toMatchObject({ ok: false, status: 404 });
-    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc33334444`]);
+    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc333344445555`]);
 
     // 4. Unexpected DB error rethrows after cleaning up staged version.
     deletedVersions.length = 0;
     updateSpy.mockRejectedValueOnce(new Error("D1 offline"));
     await expect(updatePageArchive(db, env, "owner_1", "bot_1", existingPage.id, "att_v2")).rejects.toThrow("D1 offline");
-    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc33334444`]);
+    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/cccc333344445555`]);
+
+    // 5. P2-2: Malformed page-host response after staging ver cleans up the staged R2 version before returning 503.
+    deletedVersions.length = 0;
+    const malformedHost = {
+      fetch: vi.fn(async (req: Request) => {
+        const u = new URL(req.url);
+        if (req.method === "POST") {
+          return Response.json({ artifactId: existingPage.artifactId, type: "page", title: "Bad", ver: "eeee555566667777", fileCount: 0 });
+        }
+        if (req.method === "DELETE") {
+          deletedVersions.push(u.pathname);
+          return Response.json({ deleted: true });
+        }
+        return Response.json({ error: "unexpected" }, { status: 500 });
+      }),
+    };
+    expect(await updatePageArchive(db, { ...env, ALOOK_PAGE_HOST: malformedHost }, "owner_1", "bot_1", existingPage.id, "att_v2")).toMatchObject({ ok: false, status: 503 });
+    expect(deletedVersions).toEqual([`/alook/resources/${existingPage.artifactId}/versions/eeee555566667777`]);
 
     // 5. Host config / archive / page-host error paths.
     expect(await updatePageArchive(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", existingPage.id, "att_v2")).toMatchObject({ ok: false, status: 503 });

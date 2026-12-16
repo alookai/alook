@@ -10,7 +10,6 @@ import {
   createPage,
   deleteOwnedPage,
   getOwnedPage,
-  getPageByArchiveAttachmentId,
   getPageByPublicShareToken,
   getReadablePage,
   getReadableResource,
@@ -378,23 +377,32 @@ describe("Page ownership, bindings, and public share", () => {
     });
 
     reads = [];
-    expect(await getPageByArchiveAttachmentId(store.db, nextArchive.id)).toBeNull();
     expect(await updateOwnedStaticPage(store.db, {
       id: htmlPage.id,
       ownerUserId: "outsider",
+      expectedArchiveAttachmentId: htmlPage.archiveAttachmentId,
       archiveAttachmentId: nextArchive.id,
       title: "Hacked",
     })).toBeNull();
     expect(await updateOwnedStaticPage(store.db, {
       id: "doc-upd",
       ownerUserId: "owner",
+      expectedArchiveAttachmentId: docArchive.id,
       archiveAttachmentId: nextArchive.id,
       title: "Wrong Type",
+    })).toBeNull();
+    expect(await updateOwnedStaticPage(store.db, {
+      id: htmlPage.id,
+      ownerUserId: "owner",
+      expectedArchiveAttachmentId: "stale-archive-id",
+      archiveAttachmentId: nextArchive.id,
+      title: "Stale CAS",
     })).toBeNull();
 
     const updated = await updateOwnedStaticPage(store.db, {
       id: htmlPage.id,
       ownerUserId: "owner",
+      expectedArchiveAttachmentId: htmlPage.archiveAttachmentId,
       archiveAttachmentId: nextArchive.id,
       title: "Updated HTML Title",
     });
@@ -406,7 +414,6 @@ describe("Page ownership, bindings, and public share", () => {
       type: "page",
       title: "Updated HTML Title",
     });
-    expect(await getPageByArchiveAttachmentId(store.db, nextArchive.id)).toEqual({ id: htmlPage.id });
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
 });

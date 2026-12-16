@@ -13,7 +13,6 @@ const mockGetReadablePage = vi.fn()
 const mockGetReadableResource = vi.fn()
 const mockListReadablePageChannels = vi.fn()
 const mockDeleteOwnedPage = vi.fn()
-const mockGetPageByArchiveAttachmentId = vi.fn()
 const mockUpdateOwnedStaticPage = vi.fn()
 const mockGetOwnedAttachmentById = vi.fn()
 const mockGetPageByPublicShareToken = vi.fn()
@@ -53,7 +52,6 @@ vi.mock("@alook/shared/db", async () => {
         getReadableResource: (...args: unknown[]) => mockGetReadableResource(...args),
         listReadablePageChannels: (...args: unknown[]) => mockListReadablePageChannels(...args),
         deleteOwnedPage: (...args: unknown[]) => mockDeleteOwnedPage(...args),
-        getPageByArchiveAttachmentId: (...args: unknown[]) => mockGetPageByArchiveAttachmentId(...args),
         updateOwnedStaticPage: (...args: unknown[]) => mockUpdateOwnedStaticPage(...args),
         getPageByPublicShareToken: (...args: unknown[]) => mockGetPageByPublicShareToken(...args),
         setPagePublicShareToken: (...args: unknown[]) => mockSetPagePublicShareToken(...args),
@@ -809,7 +807,6 @@ describe("pages & public-pages routes", () => {
       createdAt: "2026-08-24T00:00:00.000Z",
     }
     mockGetOwnedPage.mockResolvedValueOnce(htmlPage)
-    mockGetPageByArchiveAttachmentId.mockResolvedValueOnce(null)
     mockGetOwnedAttachmentById.mockResolvedValueOnce({
       id: "att_v2",
       r2Key: "att/v2.zip",
