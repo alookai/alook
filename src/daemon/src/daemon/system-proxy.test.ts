@@ -8,7 +8,7 @@ import {
 } from "./system-proxy.js";
 
 describe("parseMacScutilProxy", () => {
-  it("parses enabled HTTP/HTTPS proxies with http:// scheme and merges ExceptionsList", () => {
+  it("parses enabled HTTP/HTTPS proxies with http:// scheme and merges ExceptionsList with ::1", () => {
     const sample = `
 <dictionary> {
   ExceptionsList : <array> {
@@ -31,7 +31,7 @@ describe("parseMacScutilProxy", () => {
     expect(parseMacScutilProxy(sample)).toEqual({
       HTTP_PROXY: "http://127.0.0.1:7890",
       HTTPS_PROXY: "http://proxy.corp.local:7891",
-      NO_PROXY: "*.local,169.254/16,localhost,127.0.0.1",
+      NO_PROXY: "*.local,169.254/16,localhost,127.0.0.1,::1",
     });
   });
 
@@ -47,7 +47,7 @@ describe("parseMacScutilProxy", () => {
 `;
     expect(parseMacScutilProxy(sample)).toEqual({
       ALL_PROXY: "socks5h://127.0.0.1:1080",
-      NO_PROXY: "127.0.0.1,localhost",
+      NO_PROXY: "127.0.0.1,localhost,::1",
     });
   });
 
@@ -66,7 +66,7 @@ describe("parseMacScutilProxy", () => {
 `;
     expect(parseMacScutilProxy(sample)).toEqual({
       HTTPS_PROXY: "http://[::1]:8080",
-      NO_PROXY: "127.0.0.1,localhost",
+      NO_PROXY: "127.0.0.1,localhost,::1",
     });
   });
 
@@ -101,11 +101,11 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settin
     expect(parseWindowsRegProxy(sample)).toEqual({
       HTTP_PROXY: "http://127.0.0.1:7890",
       HTTPS_PROXY: "http://127.0.0.1:7890",
-      NO_PROXY: "*.corp.local,10.*,127.0.0.1,localhost",
+      NO_PROXY: "*.corp.local,10.*,127.0.0.1,localhost,::1",
     });
   });
 
-  it("parses per-scheme http/https strings and socks-only fallback", () => {
+  it("parses per-scheme http/https strings, socks-only fallback, bare socks5://, trailing slash, and https=https://", () => {
     const httpHttps = `
     ProxyEnable    REG_DWORD    1
     ProxyServer    REG_SZ    http=http://127.0.0.1:7890;https=[::1]:7891;socks=127.0.0.1:7892
@@ -113,7 +113,7 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settin
     expect(parseWindowsRegProxy(httpHttps)).toEqual({
       HTTP_PROXY: "http://127.0.0.1:7890",
       HTTPS_PROXY: "http://[::1]:7891",
-      NO_PROXY: "127.0.0.1,localhost",
+      NO_PROXY: "127.0.0.1,localhost,::1",
     });
 
     const socksOnly = `
@@ -122,7 +122,36 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settin
 `;
     expect(parseWindowsRegProxy(socksOnly)).toEqual({
       ALL_PROXY: "socks5h://127.0.0.1:1080",
-      NO_PROXY: "127.0.0.1,localhost",
+      NO_PROXY: "127.0.0.1,localhost,::1",
+    });
+
+    const bareSocks5 = `
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    socks5://127.0.0.1:1080/
+`;
+    expect(parseWindowsRegProxy(bareSocks5)).toEqual({
+      ALL_PROXY: "socks5h://127.0.0.1:1080",
+      NO_PROXY: "127.0.0.1,localhost,::1",
+    });
+
+    const trailingSlashBare = `
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    http://127.0.0.1:7890/
+`;
+    expect(parseWindowsRegProxy(trailingSlashBare)).toEqual({
+      HTTP_PROXY: "http://127.0.0.1:7890",
+      HTTPS_PROXY: "http://127.0.0.1:7890",
+      NO_PROXY: "127.0.0.1,localhost,::1",
+    });
+
+    const explicitTlsHttps = `
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    http=http://127.0.0.1:7890/;https=https://proxy.corp.local:8443/
+`;
+    expect(parseWindowsRegProxy(explicitTlsHttps)).toEqual({
+      HTTP_PROXY: "http://127.0.0.1:7890",
+      HTTPS_PROXY: "https://proxy.corp.local:8443",
+      NO_PROXY: "127.0.0.1,localhost,::1",
     });
   });
 
@@ -137,19 +166,22 @@ HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settin
     expect(
       parseWindowsRegProxy("    ProxyEnable    REG_DWORD    0x1\n    ProxyServer    REG_SZ    user:pass@proxy:8080\n"),
     ).toEqual({});
+    expect(
+      parseWindowsRegProxy("    ProxyEnable    REG_DWORD    0x1\n    ProxyServer    REG_SZ    http://127.0.0.1:7890/evil\n"),
+    ).toEqual({});
   });
 });
 
 describe("detectSystemProxy and env helpers", () => {
-  it("invokes scutil on darwin, reg on win32, skips linux, and fails open on errors", async () => {
+  it("invokes /usr/sbin/scutil on darwin, reg on win32, skips linux, and fails open on errors", async () => {
     const macExec = vi.fn().mockResolvedValue({
       stdout: "HTTPEnable : 1\nHTTPProxy : 127.0.0.1\nHTTPPort : 7890\n",
     });
     const macResult = await detectSystemProxy("darwin", { execCommand: macExec });
-    expect(macExec).toHaveBeenCalledWith("scutil", ["--proxy"], expect.objectContaining({ timeout: 2_000 }));
+    expect(macExec).toHaveBeenCalledWith("/usr/sbin/scutil", ["--proxy"], expect.objectContaining({ timeout: 2_000 }));
     expect(macResult).toEqual({
       HTTP_PROXY: "http://127.0.0.1:7890",
-      NO_PROXY: "127.0.0.1,localhost",
+      NO_PROXY: "127.0.0.1,localhost,::1",
     });
 
     const winExec = vi.fn().mockResolvedValue({
@@ -164,7 +196,7 @@ describe("detectSystemProxy and env helpers", () => {
     expect(winResult).toEqual({
       HTTP_PROXY: "http://127.0.0.1:7890",
       HTTPS_PROXY: "http://127.0.0.1:7890",
-      NO_PROXY: "127.0.0.1,localhost",
+      NO_PROXY: "127.0.0.1,localhost,::1",
     });
 
     const linuxExec = vi.fn();
@@ -181,22 +213,41 @@ describe("detectSystemProxy and env helpers", () => {
     expect(skipExec).not.toHaveBeenCalled();
   });
 
-  it("detects explicit proxy env case-insensitively and preserves existing NO_PROXY", () => {
+  it("sets lowercase proxy env alongside uppercase on POSIX, uppercase only on win32, and preserves existing NO_PROXY", () => {
     expect(hasExplicitProxyEnv({ PATH: "/usr/bin" })).toBe(false);
     expect(hasExplicitProxyEnv({ http_proxy: "   " })).toBe(false);
     expect(hasExplicitProxyEnv({ https_proxy: "http://127.0.0.1:8080" })).toBe(true);
     expect(hasExplicitProxyEnv({ ALL_PROXY: "socks5h://127.0.0.1:1080" })).toBe(true);
 
-    const env: NodeJS.ProcessEnv = {
+    const posixEnv: NodeJS.ProcessEnv = {
       http_proxy: "",
       no_proxy: "corp.internal",
     };
-    applySystemProxyEnv(env, {
+    applySystemProxyEnv(
+      posixEnv,
+      {
+        HTTP_PROXY: "http://127.0.0.1:7890",
+        HTTPS_PROXY: "http://127.0.0.1:7890",
+        NO_PROXY: "127.0.0.1,localhost,::1",
+        UNRELATED_KEY: "ignored",
+      },
+      "darwin",
+    );
+    expect(posixEnv).toEqual({
       HTTP_PROXY: "http://127.0.0.1:7890",
-      NO_PROXY: "127.0.0.1,localhost",
-      UNRELATED_KEY: "ignored",
+      http_proxy: "http://127.0.0.1:7890",
+      HTTPS_PROXY: "http://127.0.0.1:7890",
+      https_proxy: "http://127.0.0.1:7890",
+      no_proxy: "corp.internal",
     });
-    expect(env).toEqual({
+
+    const winEnv: NodeJS.ProcessEnv = { http_proxy: "", no_proxy: "corp.internal" };
+    applySystemProxyEnv(
+      winEnv,
+      { HTTP_PROXY: "http://127.0.0.1:7890", NO_PROXY: "127.0.0.1,localhost,::1" },
+      "win32",
+    );
+    expect(winEnv).toEqual({
       HTTP_PROXY: "http://127.0.0.1:7890",
       no_proxy: "corp.internal",
     });

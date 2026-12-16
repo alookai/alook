@@ -1,12 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { homedir } from "node:os";
 import * as path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import type { BackendCapabilities, BackendProbe, BuiltinBackendId } from "@alook/agent-driver";
 import { detectRuntimeInstallInfo, type RuntimeInstallInfo } from "@alook/agent-driver/host";
 import type { HostReadyRuntime, MachineUpdateRuntimeCommand } from "@alook/shared/community-cli-contract";
 import { envWithNodeDirOnPath } from "../cli/daemon-self-update.js";
 import { getDriver } from "../drivers/index.js";
 import type { Logger } from "../logger.js";
+import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { applySystemProxyEnv, detectSystemProxy, hasExplicitProxyEnv } from "./system-proxy.js";
 
 const DEFAULT_RUNTIME_UPDATE_TIMEOUT_MS = 600_000;
@@ -14,18 +16,11 @@ const KILL_GRACE_MS = 5_000;
 const MAX_STREAM_TAIL_BYTES = 4_096;
 const MAX_LOG_DETAIL_CHARS = 300;
 const SELF_UPDATE_ARGS: Partial<Record<BuiltinBackendId, readonly string[]>> = {
-  claude: ["update"],
-  "codex-cli": ["update"],
-  opencode: ["upgrade"],
-  agy: ["update"],
-  grok: ["update"],
-  cursor: ["update"],
+  claude: ["update"], "codex-cli": ["update"], opencode: ["upgrade"],
+  agy: ["update"], grok: ["update"], cursor: ["update"],
 };
 
-export interface RuntimeUpdateSpawnSpec {
-  readonly file: string;
-  readonly args: readonly string[];
-}
+export interface RuntimeUpdateSpawnSpec { readonly file: string; readonly args: readonly string[]; }
 
 export interface RuntimeUpdaterDeps {
   readonly onRuntimeUpdated: (runtime: HostReadyRuntime) => void;
@@ -43,106 +38,53 @@ export interface RuntimeUpdaterDeps {
 }
 
 const clampVer = (value: string | undefined) => value?.trim().slice(0, 64) || undefined;
+const errCode = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code ?? "spawn_failed";
 
-function createTailCollector(maxBytes = MAX_STREAM_TAIL_BYTES) {
-  let buf = Buffer.alloc(0);
-  return {
-    push(chunk: unknown) {
-      const next = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
-      if (next.length === 0) return;
-      if (next.length >= maxBytes) {
-        buf = Buffer.from(next.subarray(next.length - maxBytes));
-        return;
-      }
-      const combined = buf.length === 0 ? next : Buffer.concat([buf, next]);
-      buf = combined.length > maxBytes
-        ? Buffer.from(combined.subarray(combined.length - maxBytes))
-        : Buffer.from(combined);
-    },
-    text() {
-      return buf.toString("utf8");
-    },
-  };
-}
-
-function stripAnsiAndControl(raw: string): string {
-  let out = "";
-  for (let i = 0; i < raw.length; i += 1) {
-    const code = raw.charCodeAt(i);
-    if (code === 0x1b) {
-      const next = raw.charCodeAt(i + 1);
-      if (next === 0x5b) {
-        i += 2;
-        while (i < raw.length) {
-          const c = raw.charCodeAt(i);
-          if (c >= 0x40 && c <= 0x7e) break;
-          i += 1;
-        }
-        continue;
-      }
-      if (next === 0x5d) {
-        i += 2;
-        while (i < raw.length) {
-          const c = raw.charCodeAt(i);
-          if (c === 0x07) break;
-          if (c === 0x1b && raw.charCodeAt(i + 1) === 0x5c) {
-            i += 1;
-            break;
-          }
-          i += 1;
-        }
-        continue;
-      }
-      if (next >= 0x40 && next <= 0x5f) {
-        i += 1;
-        continue;
-      }
-      continue;
-    }
-    out += code < 0x20 || code === 0x7f ? " " : raw[i];
-  }
-  return out;
+function appendTail(cur: Buffer, chunk: Buffer | string): Buffer {
+  const next = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
+  if (next.length === 0) return cur;
+  if (next.length >= MAX_STREAM_TAIL_BYTES) return Buffer.from(next.subarray(next.length - MAX_STREAM_TAIL_BYTES));
+  const combined = cur.length === 0 ? next : Buffer.concat([cur, next]);
+  return combined.length > MAX_STREAM_TAIL_BYTES ? Buffer.from(combined.subarray(combined.length - MAX_STREAM_TAIL_BYTES)) : combined;
 }
 
 function formatUpdateOutputDetail(raw: string): string {
-  if (!raw) return "";
-  const collapsed = stripAnsiAndControl(raw).replace(/\s+/g, " ").trim();
+  const collapsed = stripVTControlCharacters(raw).replace(/[\x00-\x1f\x7f\s]+/g, " ").trim();
   if (!collapsed) return "";
-  const redacted = collapsed
-    .replace(/\b(Bearer|Basic)\s+["']?[^\s"',;]+["']?/gi, "$1 [REDACTED]")
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s]+@/gi, "$1[REDACTED]@")
-    .replace(
-      /\b(?:sk-[A-Za-z0-9_-]{8,}|(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{8,}|xox[A-Za-z]-[A-Za-z0-9-]{8,}|npm_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{16,}|AKIA[0-9A-Z]{16})\b/g,
-      "[REDACTED]",
-    )
-    .replace(
-      /\b((?:access[-_]?token|refresh[-_]?token|api[-_]?key|client[-_]?secret|password|passwd|auth[-_]?token)\s*[=:]\s*)["']?([^\s&;,"']+)["']?/gi,
-      "$1[REDACTED]",
-    );
-  return redacted.length > MAX_LOG_DETAIL_CHARS
-    ? redacted.slice(-MAX_LOG_DETAIL_CHARS).trimStart()
-    : redacted;
+  const redacted = scrubRuntimeErrorDiagnosticText(
+    collapsed
+      .slice(-1_000)
+      .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s]+@/gi, "$1[REDACTED]@")
+      .replace(/\b(Bearer|Basic)\s+["']?[^\s"',;]+["']?/gi, "$1 [REDACTED]")
+      .replace(/\b(?:(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{8,}|npm_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{16,}|AKIA[0-9A-Z]{16})\b/g, "[REDACTED]"),
+  );
+  return redacted.length > MAX_LOG_DETAIL_CHARS ? redacted.slice(-MAX_LOG_DETAIL_CHARS).trimStart() : redacted;
 }
 
-function waitForTurn(prev: Promise<void>, stopSignal?: AbortSignal): Promise<boolean> {
-  if (stopSignal?.aborted) return Promise.resolve(false);
-  if (!stopSignal) return prev.then(() => true, () => true);
-
+function waitForTurn(prev: Promise<void>, stopSignal?: AbortSignal): Promise<void> {
+  if (!stopSignal) return prev.catch(() => {});
+  if (stopSignal.aborted) return Promise.resolve();
   return new Promise((resolve) => {
-    let settled = false;
-    const finish = (acquired: boolean) => {
-      if (settled) return;
-      settled = true;
-      stopSignal.removeEventListener("abort", onAbort);
-      resolve(acquired);
-    };
-    const onAbort = () => finish(false);
-    stopSignal.addEventListener("abort", onAbort, { once: true });
-    void prev.then(
-      () => finish(!stopSignal.aborted),
-      () => finish(!stopSignal.aborted),
-    );
+    const done = () => { stopSignal.removeEventListener("abort", done); resolve(); };
+    stopSignal.addEventListener("abort", done, { once: true });
+    void prev.finally(done);
   });
+}
+
+function killProcessTree(child: ChildProcess, signal: NodeJS.Signals, platform: NodeJS.Platform, spawnFn: typeof spawn): void {
+  if (child.pid && child.pid > 0) {
+    try {
+      if (platform === "win32") {
+        const killer = spawnFn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+        killer.once("error", () => { try { child.kill(signal); } catch {} });
+        killer.unref?.();
+        return;
+      }
+      process.kill(-child.pid, signal);
+      return;
+    } catch {}
+  }
+  try { child.kill(signal); } catch {}
 }
 
 export function resolveAllowlistedUpdateSpawnSpec(
@@ -164,36 +106,30 @@ export class RuntimeUpdater {
 
   constructor(private readonly deps: RuntimeUpdaterDeps) {}
 
+  private checkCancelled(runtimeId: BuiltinBackendId): boolean {
+    if (!this.deps.stopSignal?.aborted) return false;
+    this.deps.logger?.warn("runtime update cancelled", { runtimeId });
+    return true;
+  }
+
   async handleCommand({ runtimeId }: MachineUpdateRuntimeCommand): Promise<void> {
     if (this.inFlight.has(runtimeId)) {
       this.deps.logger?.info("runtime update already in progress", { runtimeId });
       return;
     }
-    if (this.deps.stopSignal?.aborted) {
-      this.deps.logger?.warn("runtime update cancelled", { runtimeId });
-      return;
-    }
+    if (this.checkCancelled(runtimeId)) return;
 
     this.inFlight.add(runtimeId);
     const prev = this.queueTail;
     let releaseTurn!: () => void;
-    const nextTail = new Promise<void>((resolve) => {
-      releaseTurn = resolve;
-    });
-    this.queueTail = nextTail;
+    this.queueTail = new Promise<void>((resolve) => { releaseTurn = resolve; });
 
     try {
-      const acquired = await waitForTurn(prev, this.deps.stopSignal);
-      if (!acquired) {
-        this.deps.logger?.warn("runtime update cancelled", { runtimeId });
-        return;
-      }
+      await waitForTurn(prev, this.deps.stopSignal);
+      if (this.checkCancelled(runtimeId)) return;
       await this.runSingleUpdate(runtimeId);
     } catch (error) {
-      this.deps.logger?.warn("runtime update threw", {
-        runtimeId,
-        error: error instanceof Error ? error.name : "unknown_error",
-      });
+      this.deps.logger?.warn("runtime update threw", { runtimeId, error: error instanceof Error ? error.name : "unknown_error" });
     } finally {
       this.inFlight.delete(runtimeId);
       releaseTurn();
@@ -205,18 +141,16 @@ export class RuntimeUpdater {
     const env = this.deps.env ?? process.env;
     const nodePath = this.deps.nodePath ?? process.execPath;
     const probeFn = this.deps.probeRuntime ?? ((id) => getDriver(id).probe());
-    const detectFn =
-      this.deps.detectInstall
-      ?? ((id, version) => detectRuntimeInstallInfo(id, { env, platform, version }));
+    const detectFn = this.deps.detectInstall ?? ((id, version) => detectRuntimeInstallInfo(id, { env, platform, version }));
 
     const before = await probeFn(runtimeId);
-    if (this.deps.stopSignal?.aborted) {
-      this.deps.logger?.warn("runtime update cancelled", { runtimeId });
-      return;
-    }
+    if (this.checkCancelled(runtimeId)) return;
 
-    const beforeVersion = before.status === "healthy" ? before.version : undefined;
-    const spec = resolveAllowlistedUpdateSpawnSpec(runtimeId, detectFn(runtimeId, beforeVersion), { platform });
+    const spec = resolveAllowlistedUpdateSpawnSpec(
+      runtimeId,
+      detectFn(runtimeId, before.status === "healthy" ? before.version : undefined),
+      { platform },
+    );
     if (!spec) {
       this.deps.logger?.warn("runtime update not supported", { runtimeId });
       return;
@@ -226,29 +160,17 @@ export class RuntimeUpdater {
     if (!ok || this.deps.stopSignal?.aborted) return;
 
     const refreshed = await probeFn(runtimeId);
-    const refreshedVersion = refreshed.status === "healthy" ? refreshed.version : undefined;
     const after = refreshed.installMethod && refreshed.updateCapability
       ? refreshed
-      : detectFn(runtimeId, refreshedVersion);
-    const installFields = { installMethod: after.installMethod, updateCapability: after.updateCapability };
+      : detectFn(runtimeId, refreshed.status === "healthy" ? refreshed.version : undefined);
+    const base = { id: runtimeId, installMethod: after.installMethod, updateCapability: after.updateCapability };
 
     if (refreshed.status === "healthy") {
       const version = clampVer(refreshed.version);
-      this.deps.onRuntimeUpdated({
-        id: runtimeId,
-        status: "healthy",
-        ...(version ? { version } : {}),
-        ...installFields,
-      });
+      this.deps.onRuntimeUpdated({ ...base, status: "healthy", ...(version ? { version } : {}) });
       this.deps.logger?.info("runtime updated", { runtimeId, version });
     } else {
-      this.deps.onRuntimeUpdated({
-        id: runtimeId,
-        status: "unhealthy",
-        lastError: refreshed.error.code,
-        lastErrorAt: new Date().toISOString(),
-        ...installFields,
-      });
+      this.deps.onRuntimeUpdated({ ...base, status: "unhealthy", lastError: refreshed.error.code, lastErrorAt: new Date().toISOString() });
       this.deps.logger?.warn("runtime unhealthy after update", { runtimeId, errorCode: refreshed.error.code });
     }
   }
@@ -268,40 +190,26 @@ export class RuntimeUpdater {
       if (/^AGY_CLI_DISABLE_AUTO_UPDATE$/i.test(key)) delete childEnv[key];
     }
 
-    if (this.deps.stopSignal?.aborted) {
-      this.deps.logger?.warn("runtime update cancelled", { runtimeId });
-      return false;
+    if (!hasExplicitProxyEnv(childEnv) && !this.deps.stopSignal?.aborted) {
+      const detectProxy = this.deps.detectSystemProxy ?? (() => detectSystemProxy(platform, { signal: this.deps.stopSignal }));
+      try { applySystemProxyEnv(childEnv, await detectProxy(), platform); } catch {}
     }
-
-    if (!hasExplicitProxyEnv(childEnv)) {
-      const detectProxy = this.deps.detectSystemProxy
-        ?? (() => detectSystemProxy(platform, { signal: this.deps.stopSignal }));
-      try {
-        const detected = await detectProxy();
-        applySystemProxyEnv(childEnv, detected);
-      } catch {
-        // Best-effort proxy lookup fails open.
-      }
-    }
-
-    if (this.deps.stopSignal?.aborted) {
-      this.deps.logger?.warn("runtime update cancelled", { runtimeId });
-      return false;
-    }
+    if (this.checkCancelled(runtimeId)) return false;
 
     return new Promise((resolve) => {
       let settled = false;
       let timedOut = false;
       let aborted = false;
       let child: ChildProcess | null = null;
-      const stdoutTail = createTailCollector();
-      const stderrTail = createTailCollector();
+      let stdoutTail: Buffer = Buffer.alloc(0);
+      let stderrTail: Buffer = Buffer.alloc(0);
       const cancelTimers: Array<ReturnType<typeof setTimeout>> = [];
       const killTimers: Array<ReturnType<typeof setTimeout>> = [];
 
-      const getDetail = () =>
-        formatUpdateOutputDetail(stderrTail.text()) || formatUpdateOutputDetail(stdoutTail.text());
-
+      const warnWithDetail = (msg: string, extra: Record<string, unknown>) => {
+        const detail = formatUpdateOutputDetail(stderrTail.toString("utf8")) || formatUpdateOutputDetail(stdoutTail.toString("utf8"));
+        this.deps.logger?.warn(msg, { runtimeId, ...extra, ...(detail ? { detail } : {}) });
+      };
       const schedule = (list: Array<ReturnType<typeof setTimeout>>, fn: () => void, ms: number) => {
         const handle = setTimeout(fn, ms);
         handle.unref?.();
@@ -316,6 +224,8 @@ export class RuntimeUpdater {
         settled = true;
         clearTimers(cancelTimers);
         this.deps.stopSignal?.removeEventListener("abort", onAbort);
+        child?.stdout?.destroy();
+        child?.stderr?.destroy();
         resolve(ok);
       };
       const terminateChild = (settleOnTimeout: boolean) => {
@@ -323,76 +233,55 @@ export class RuntimeUpdater {
           if (settleOnTimeout) finish(false);
           return;
         }
-        try { child.kill("SIGTERM"); } catch { /* exited */ }
+        killProcessTree(child, "SIGTERM", platform, spawnFn);
         schedule(killTimers, () => {
-          if (child && child.exitCode === null && child.signalCode === null) {
-            try { child.kill("SIGKILL"); } catch { /* exited */ }
-          }
-          if (settleOnTimeout && !settled) {
-            schedule(cancelTimers, () => finish(false), Math.min(killGraceMs, 1_000));
-          }
+          if (child && child.exitCode === null && child.signalCode === null) killProcessTree(child, "SIGKILL", platform, spawnFn);
+          if (settleOnTimeout && !settled) schedule(cancelTimers, () => finish(false), Math.min(killGraceMs, 1_000));
         }, killGraceMs);
       };
       const onAbort = () => {
         aborted = true;
-        this.deps.logger?.warn("runtime update cancelled", { runtimeId });
+        this.checkCancelled(runtimeId);
         terminateChild(false);
         finish(false);
       };
 
-      if (this.deps.stopSignal?.aborted) return finish(false);
       try {
         child = spawnFn(spec.file, [...spec.args], {
           cwd: homedir(),
           env: childEnv,
           shell: false,
+          detached: platform !== "win32",
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
         });
       } catch (error) {
-        this.deps.logger?.warn("runtime update spawn failed", {
-          runtimeId,
-          code: (error as NodeJS.ErrnoException | undefined)?.code ?? "spawn_failed",
-        });
+        this.deps.logger?.warn("runtime update spawn failed", { runtimeId, code: errCode(error) });
         return finish(false);
       }
 
-      child.stdout?.on("data", (chunk: Buffer | string) => stdoutTail.push(chunk));
-      child.stderr?.on("data", (chunk: Buffer | string) => stderrTail.push(chunk));
+      child.stdout?.on("data", (chunk: Buffer | string) => { stdoutTail = appendTail(stdoutTail, chunk); });
+      child.stderr?.on("data", (chunk: Buffer | string) => { stderrTail = appendTail(stderrTail, chunk); });
       child.stdout?.on("error", () => {});
       child.stderr?.on("error", () => {});
 
       this.deps.stopSignal?.addEventListener("abort", onAbort, { once: true });
       schedule(cancelTimers, () => {
         timedOut = true;
-        const detail = getDetail();
-        this.deps.logger?.warn("runtime update timed out", {
-          runtimeId,
-          timeoutMs,
-          ...(detail ? { detail } : {}),
-        });
+        warnWithDetail("runtime update timed out", { timeoutMs });
         terminateChild(true);
       }, timeoutMs);
 
       const complete = (code: number | null, signal: NodeJS.Signals | null) => {
         if (aborted || timedOut) return finish(false);
         if (code === 0) return finish(true);
-        const detail = getDetail();
-        this.deps.logger?.warn("runtime update failed", {
-          runtimeId,
-          code,
-          signal,
-          ...(detail ? { detail } : {}),
-        });
+        warnWithDetail("runtime update failed", { code, signal });
         finish(false);
       };
 
       child.once("error", (error) => {
         clearTimers(killTimers);
-        this.deps.logger?.warn("runtime update process error", {
-          runtimeId,
-          code: (error as NodeJS.ErrnoException | undefined)?.code ?? "spawn_failed",
-        });
+        this.deps.logger?.warn("runtime update process error", { runtimeId, code: errCode(error) });
         finish(false);
       });
       child.once("exit", (code, signal) => {

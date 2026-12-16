@@ -29,17 +29,20 @@ const STUB_CAPS: BackendCapabilities = {
 
 const NO_PROXY_DETECT = async () => ({});
 
-function createFakeChild(options: { withPipes?: boolean } = {}) {
+function createFakeChild(options: { withPipes?: boolean; pid?: number } = {}) {
   const emitter = new EventEmitter();
   const stdout = options.withPipes ? new PassThrough() : null;
   const stderr = options.withPipes ? new PassThrough() : null;
   const killCalls: Array<string | number | undefined> = [];
+  const unref = vi.fn();
   let exitCode: number | null = null;
   let signalCode: NodeJS.Signals | null = null;
 
   const child = Object.assign(emitter, {
+    pid: options.pid,
     stdout,
     stderr,
+    unref,
     get exitCode() { return exitCode; },
     get signalCode() { return signalCode; },
     kill(signal?: NodeJS.Signals | number) {
@@ -53,6 +56,7 @@ function createFakeChild(options: { withPipes?: boolean } = {}) {
     stdout,
     stderr,
     killCalls,
+    unref,
     emitClose(code: number | null, signal: NodeJS.Signals | null = null) {
       stdout?.end();
       stderr?.end();
@@ -103,6 +107,7 @@ describe("RuntimeUpdater", () => {
     expect(spawnCalls[0]!.file).toBe("/usr/local/bin/codex");
     expect(spawnCalls[0]!.args).toEqual(["update"]);
     expect(spawnCalls[0]!.options.shell).toBe(false);
+    expect(spawnCalls[0]!.options.detached).toBe(true);
     expect(spawnCalls[0]!.options.stdio).toEqual(["ignore", "pipe", "pipe"]);
     expect(spawnCalls[0]!.options.windowsHide).toBe(true);
     expect(spawnCalls[0]!.options.cwd).toBe(homedir());
@@ -493,7 +498,9 @@ describe("RuntimeUpdater", () => {
     });
     expect(detectProxy).toHaveBeenCalledTimes(1);
     expect(capturedEnvs[0]?.HTTP_PROXY).toBe("http://127.0.0.1:7890");
+    expect(capturedEnvs[0]?.http_proxy).toBe("http://127.0.0.1:7890");
     expect(capturedEnvs[0]?.HTTPS_PROXY).toBe("http://127.0.0.1:7890");
+    expect(capturedEnvs[0]?.https_proxy).toBe("http://127.0.0.1:7890");
     expect(capturedEnvs[0]?.no_proxy).toBe("corp.local");
     expect(capturedEnvs[0]?.NO_PROXY).toBeUndefined();
 
@@ -607,6 +614,147 @@ describe("RuntimeUpdater", () => {
 
     await timeoutUpdater.handleCommand({ type: "machine:update_runtime", runtimeId: "claude" });
     expect(timeoutFake.killCalls).toEqual(["SIGTERM", "SIGKILL"]);
+  });
+
+  it("redacts URL query tokens, JSON-quoted creds, Alook tokens, Basic auth, emails, paths, and key prefixes", async () => {
+    const payloads = [
+      "GET https://dl.example.com?token=eyJsecret1&X-Amz-Signature=deadbeef99&sig=sigval12&key=qkey88 failed token=baretok1 secret=baresec2",
+      'body={"api_key": "jsonApiKey99", "access_token": "jsonAccTok77"} err=cmk_alooksecret1 cmt_alooktok2 crk_alookkey3',
+      "Basic dXNlcjpwYXNz github_pat_abcdef123456 npm_1234567890ab AIzaSyA1234567890abcdef AKIAIOSFODNN7EXAMPLE alice@corp.example.com /Users/alice/private/key.pem",
+    ];
+    const details: string[] = [];
+
+    for (const payload of payloads) {
+      const logger = { info: vi.fn(), warn: vi.fn() };
+      const updater = new RuntimeUpdater({
+        platform: "darwin",
+        env: { PATH: "/usr/local/bin" },
+        detectSystemProxy: NO_PROXY_DETECT,
+        logger,
+        onRuntimeUpdated: vi.fn(),
+        probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
+        detectInstall: () => ({ installMethod: "native", updateCapability: "supported", executablePath: "/usr/local/bin/codex" }),
+        spawnProcess: (() => {
+          const fake = createFakeChild({ withPipes: true });
+          queueMicrotask(() => {
+            fake.stderr!.write(payload);
+            fake.emitClose(1);
+          });
+          return fake.child;
+        }) as unknown as typeof spawn,
+      });
+      await updater.handleCommand({ type: "machine:update_runtime", runtimeId: "codex-cli" });
+      const warn = logger.warn.mock.calls.find(([m]) => m === "runtime update failed")?.[1] as { detail?: string };
+      expect(warn?.detail).toBeDefined();
+      details.push(warn.detail!);
+    }
+
+    const [queryDetail, jsonDetail, miscDetail] = details;
+    for (const leaked of ["eyJsecret1", "deadbeef99", "sigval12", "qkey88", "baretok1", "baresec2"]) {
+      expect(queryDetail).not.toContain(leaked);
+    }
+    for (const leaked of ["jsonApiKey99", "jsonAccTok77", "cmk_alooksecret1", "cmt_alooktok2", "crk_alookkey3"]) {
+      expect(jsonDetail).not.toContain(leaked);
+    }
+    for (const leaked of [
+      "dXNlcjpwYXNz",
+      "github_pat_abcdef123456",
+      "npm_1234567890ab",
+      "AIzaSyA1234567890abcdef",
+      "AKIAIOSFODNN7EXAMPLE",
+      "alice@corp.example.com",
+      "/Users/alice/private/key.pem",
+    ]) {
+      expect(miscDetail).not.toContain(leaked);
+    }
+  });
+
+  it("kills POSIX process group (-pid), spawns taskkill /T /F on win32 with detached: false, and destroys pipes on timeout/abort", async () => {
+    const processKillSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+    try {
+      const timeoutFake = createFakeChild({ withPipes: true, pid: 42424 });
+      const posixTimeoutUpdater = new RuntimeUpdater({
+        platform: "darwin",
+        env: { PATH: "/usr/local/bin" },
+        detectSystemProxy: NO_PROXY_DETECT,
+        onRuntimeUpdated: vi.fn(),
+        probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
+        detectInstall: () => ({ installMethod: "native", updateCapability: "supported", executablePath: "/usr/local/bin/claude" }),
+        spawnProcess: (() => timeoutFake.child) as unknown as typeof spawn,
+        timeoutMs: 15,
+        killGraceMs: 15,
+      });
+      await posixTimeoutUpdater.handleCommand({ type: "machine:update_runtime", runtimeId: "claude" });
+      expect(processKillSpy).toHaveBeenCalledWith(-42424, "SIGTERM");
+      expect(processKillSpy).toHaveBeenCalledWith(-42424, "SIGKILL");
+      expect(timeoutFake.stdout!.destroyed).toBe(true);
+      expect(timeoutFake.stderr!.destroyed).toBe(true);
+
+      processKillSpy.mockClear();
+      processKillSpy.mockImplementationOnce(() => { throw new Error("ESRCH"); });
+      const abortController = new AbortController();
+      const abortFake = createFakeChild({ withPipes: true, pid: 43434 });
+      let abortSpawned = false;
+      const posixAbortUpdater = new RuntimeUpdater({
+        platform: "darwin",
+        env: { PATH: "/usr/local/bin" },
+        detectSystemProxy: NO_PROXY_DETECT,
+        onRuntimeUpdated: vi.fn(),
+        probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
+        detectInstall: () => ({ installMethod: "native", updateCapability: "supported", executablePath: "/usr/local/bin/claude" }),
+        spawnProcess: (() => { abortSpawned = true; return abortFake.child; }) as unknown as typeof spawn,
+        stopSignal: abortController.signal,
+        killGraceMs: 15,
+      });
+      const abortRun = posixAbortUpdater.handleCommand({ type: "machine:update_runtime", runtimeId: "claude" });
+      await vi.waitFor(() => expect(abortSpawned).toBe(true));
+      abortController.abort();
+      await abortRun;
+      expect(processKillSpy).toHaveBeenCalledWith(-43434, "SIGTERM");
+      expect(abortFake.killCalls).toEqual(["SIGTERM"]);
+      expect(abortFake.stdout!.destroyed).toBe(true);
+      expect(abortFake.stderr!.destroyed).toBe(true);
+    } finally {
+      processKillSpy.mockRestore();
+    }
+
+    const winSpawns: Array<{ file: string; args: readonly string[]; options: Record<string, unknown> }> = [];
+    const winFake = createFakeChild({ withPipes: true, pid: 5150 });
+    const killerFake = createFakeChild();
+    const winUpdater = new RuntimeUpdater({
+      platform: "win32",
+      env: { PATH: "C:\\Windows\\System32" },
+      detectSystemProxy: NO_PROXY_DETECT,
+      onRuntimeUpdated: vi.fn(),
+      probeRuntime: async () => healthyProbe("1.0.0", "native", "supported"),
+      detectInstall: () => ({
+        installMethod: "native",
+        updateCapability: "supported",
+        executablePath: "C:\\Users\\dev\\.local\\bin\\claude.exe",
+      }),
+      spawnProcess: ((file: string, args: readonly string[], options: Record<string, unknown>) => {
+        winSpawns.push({ file, args, options });
+        if (file === "taskkill") {
+          queueMicrotask(() => killerFake.child.emit("error", new Error("ENOENT")));
+          return killerFake.child;
+        }
+        return winFake.child;
+      }) as unknown as typeof spawn,
+      timeoutMs: 15,
+      killGraceMs: 15,
+    });
+
+    await winUpdater.handleCommand({ type: "machine:update_runtime", runtimeId: "claude" });
+    expect(winSpawns[0]!.options.detached).toBe(false);
+    expect(winSpawns[1]).toEqual({
+      file: "taskkill",
+      args: ["/pid", "5150", "/T", "/F"],
+      options: { windowsHide: true, stdio: "ignore" },
+    });
+    expect(killerFake.unref).toHaveBeenCalled();
+    expect(winFake.killCalls).toContain("SIGTERM");
+    expect(winFake.stdout!.destroyed).toBe(true);
+    expect(winFake.stderr!.destroyed).toBe(true);
   });
 
   it("advertises runtime-update-v1 capability and resends ready frame on applyRuntimeProbe", async () => {
