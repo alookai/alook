@@ -160,7 +160,7 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
       COMMUNITY_RESOURCE_CONTRACT_VERSION,
     )
   })
-  .post("/:id/messages", requireCommunityActor(), async (c) => {
+  .post("/:id/messages", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const db = getPrimaryDb(c.env.DB)
 
@@ -180,6 +180,25 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
             verifiedBotBinding: { machineId: actor.machineId, isActive: actor.isActive },
           })
         : handleBotSend(sendDeps, actor.userId, raw)
+    }
+    if (actor.kind === "work_thread_machine") {
+      const pathId = c.req.param("id")
+      if (pathId && pathId !== REF_PLACEHOLDER_ID && pathId === actor.workThreadId) {
+        return c.json(
+          {
+            error: "cannot send message to the current work thread; reply directly instead",
+            code: "work_thread_self_send_forbidden",
+          },
+          403,
+        )
+      }
+      return handleBotSend(sendDeps, actor.userId, raw, {
+        ...(localMachineId ? { localMachineId } : {}),
+        authorKind: "human",
+        requireAlignment: false,
+        forbiddenChannelId: actor.workThreadId,
+        workThreadActor: actor,
+      })
     }
     const pathId = c.req.param("id")
     if (!pathId || pathId === REF_PLACEHOLDER_ID) {

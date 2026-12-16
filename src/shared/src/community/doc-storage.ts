@@ -269,12 +269,11 @@ export async function resolveDocAccess(
   if (!resolved || resolved.page.type !== "docs") return null
 
   const { page, linkedChannel } = resolved
-  if (actor.kind === "work_thread_machine") {
-    return { page, canEdit: false, canManageShare: false }
-  }
   const isOwner = actor.kind === "human" && page.ownerUserId === actor.userId
-  const isHouseholdBot = actor.kind === "bot" && actor.ownerUserId === page.ownerUserId
-  if (isOwner || isHouseholdBot) {
+  const isHouseholdAgent =
+    (actor.kind === "bot" || actor.kind === "work_thread_machine")
+    && (actor.ownerUserId ?? actor.userId) === page.ownerUserId
+  if (isOwner || isHouseholdAgent) {
     return {
       page,
       canEdit: true,
@@ -283,16 +282,16 @@ export async function resolveDocAccess(
   }
 
   if (linkedChannel) {
-    const commAccess = await requireMessageSurfaceCommunicationAccess(db, linkedChannel.channelId, actor.userId)
+    const commAccess = await requireMessageSurfaceCommunicationAccess(db, linkedChannel.channelId, viewerId)
     return { page, canEdit: commAccess.ok, canManageShare: false }
   }
 
-  const channels = await queries.communityPage.listReadablePageChannels(db, page.id, actor.userId)
+  const channels = await queries.communityPage.listReadablePageChannels(db, page.id, viewerId)
   const uniqueChannelIds = [...new Set(channels.map((entry) => entry.channelId))]
   if (uniqueChannelIds.length > 0) {
     const accessResults = await Promise.all(
       uniqueChannelIds.map((channelId) =>
-        requireMessageSurfaceCommunicationAccess(db, channelId, actor.userId),
+        requireMessageSurfaceCommunicationAccess(db, channelId, viewerId),
       ),
     )
     if (accessResults.some((result) => result.ok)) {

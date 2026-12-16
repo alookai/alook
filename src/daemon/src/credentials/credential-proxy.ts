@@ -1,6 +1,7 @@
 import * as http from "http";
 import * as https from "https";
 import { URL } from "url";
+import { parseRef, WORK_SERVER } from "@alook/shared/community-cli-contract";
 import {
   CredentialBroker,
   type Capability,
@@ -68,6 +69,16 @@ const DEFAULT_UPSTREAM_KEEP_ALIVE_TIMEOUT_MS = 180_000;
 const DEFAULT_UPSTREAM_KEEP_ALIVE_MSECS = 15_000;
 const DEFAULT_UPSTREAM_MAX_SOCKETS = 32;
 const DEFAULT_UPSTREAM_MAX_FREE_SOCKETS = 8;
+
+function isSelfWorkThreadRef(ref: string | undefined, workThreadId: string): boolean {
+  if (!ref) return false;
+  try {
+    const parsed = parseRef(ref.trim());
+    return parsed.server === WORK_SERVER && parsed.channel === workThreadId;
+  } catch {
+    return false;
+  }
+}
 
 export async function startCredentialProxy(
   broker: CredentialBroker,
@@ -206,8 +217,21 @@ export async function startCredentialProxy(
         const hasCrossChannelUpload = isAttachmentUpload && Boolean(pathChannelId && pathChannelId !== "resolve" && pathChannelId !== reg.workThread.channelId);
         if (!allowed || hasCrossTargetQuery || hasCrossChannelUpload) {
           writeJson(res, 403, {
-            error: "work thread voucher is restricted to owner-readable cloud GET endpoints, its own thread uploads, and owner platform actions",
+            error: "work thread voucher is restricted to owner-readable cloud GET endpoints, its own thread uploads, and owner actions",
             code: "work_thread_scope_denied",
+          });
+          req.resume();
+          return;
+        }
+        if (
+          matched?.spec.id === "channels.messages.send"
+          && pathChannelId
+          && pathChannelId !== "resolve"
+          && pathChannelId === reg.workThread.channelId
+        ) {
+          writeJson(res, 403, {
+            error: "cannot send message to the current work thread; reply directly instead",
+            code: "work_thread_self_send_forbidden",
           });
           req.resume();
           return;
@@ -257,6 +281,7 @@ export async function startCredentialProxy(
         pausedRequestGuard,
         piiAttachmentFiltersHeader,
         filteredSendChannel,
+        sentAttachmentIds,
         piiTriggeredFilters,
         extFiltered,
         requestHasAckCursors,
@@ -273,6 +298,13 @@ export async function startCredentialProxy(
         writeJson(res, 404, { error: "local refs cannot be forwarded to Alook cloud", code: "not_found" });
         return;
       }
+      if (reg.workThread && isCommunitySend && isSelfWorkThreadRef(filteredSendChannel, reg.workThread.channelId)) {
+        writeJson(res, 403, {
+          error: "cannot send message to the current work thread; reply directly instead",
+          code: "work_thread_self_send_forbidden",
+        });
+        return;
+      }
       if (!filteredBody) {
         const bodyBarrier = await checkLocalRefBodyBarrier({ req, res, method, matched });
         if (bodyBarrier.handled) return;
@@ -280,7 +312,7 @@ export async function startCredentialProxy(
       }
 
       // Main-bot `inbox pull --ack <localBeacon>` is resolved 100% locally.
-      if (!reg.clone && matched?.spec.id === "users.inbox.pull" && clonesService && rawPullAck) {
+      if (!reg.clone && !reg.workThread && matched?.spec.id === "users.inbox.pull" && clonesService && rawPullAck) {
         const handledLocally = await handleCloneOrLocalBeaconInboxPull({
           req,
           res,
@@ -340,8 +372,8 @@ export async function startCredentialProxy(
       const observer = matched?.spec.responseObserver;
       const isInboxPull = observer === "inboxPull";
       const isInboxAck = observer === "inboxAck";
-      const shouldObserveInboxPull = Boolean(isInboxPull && onPull && !reg.clone);
-      const shouldTrackInboxPullStart = Boolean(isInboxPull && (onPull || onPullSettled) && !reg.clone);
+      const shouldObserveInboxPull = Boolean(isInboxPull && onPull && !reg.clone && !reg.workThread);
+      const shouldTrackInboxPullStart = Boolean(isInboxPull && (onPull || onPullSettled) && !reg.clone && !reg.workThread);
       let inboxPullObservationToken: unknown;
       if (shouldTrackInboxPullStart) {
         try {
@@ -356,7 +388,7 @@ export async function startCredentialProxy(
       }
       if (!reg.clone && !reg.workThread) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
 
-      if (matched?.spec.id === "channels.messages.send") {
+      if (matched?.spec.id === "channels.messages.send" && !reg.workThread) {
         await pullSendAlignmentGuard.waitForInFlightPulls(reg.agentId);
         if (res.destroyed) return;
         const alignment = pullSendAlignmentGuard.checkSend(reg.agentId, {
@@ -422,10 +454,12 @@ export async function startCredentialProxy(
         pullSendAlignmentGuard,
         onPull,
         onPullSettled,
+        sentAttachmentIds,
         onWorkThreadAttachmentUploaded: options.onWorkThreadAttachmentUploaded,
+        onWorkThreadAttachmentsConsumed: options.onWorkThreadAttachmentsConsumed,
         pendingPullObservations,
         reportInboxPullObservationError,
-        ...(isInboxPull && !reg.clone && clonesService
+        ...(isInboxPull && !reg.clone && !reg.workThread && clonesService
           ? {
               appendLocalInboxPull: (cloudCount: number) => {
                 try {

@@ -23,10 +23,40 @@ const INBOX_PULL_OUTPUT_DEADLINE_MS = 9_000;
 async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
   const api = getApi();
   const agent = agentId(opts);
+  const rawAckOpt = opts.ack !== undefined ? String(opts.ack).trim() : undefined;
+  if (rawAckOpt && rawAckOpt.startsWith("/")) {
+    let parsed: ReturnType<typeof parseRef>;
+    try {
+      parsed = parseRef(rawAckOpt);
+    } catch (err) {
+      throw new CliError(`inbox pull: ${(err as Error).message}`);
+    }
+    const targetChannel = formatRef({
+      server: parsed.server,
+      channel: parsed.channel,
+      ...(parsed.threadRootSeq !== undefined ? { threadRootSeq: parsed.threadRootSeq } : {}),
+    });
+    let seq = parsed.seq;
+    if (seq === undefined) {
+      const { latestSeq } = await api.read({ agentId: agent, channel: targetChannel, limit: 1 });
+      if (!latestSeq || latestSeq < 1) {
+        return { acked: 0, ackApplied: [], pulledAt: nowLocalISO() };
+      }
+      seq = latestSeq;
+    }
+    const result = await api.ack({ agentId: agent, cursors: [{ channel: targetChannel, seq }] });
+    return {
+      acked: result.applied.length,
+      ackApplied: result.applied,
+      ...(result.failed.length > 0 ? { failed: result.failed } : {}),
+      pulledAt: nowLocalISO(),
+    };
+  }
+
   const max = opts.max ? Number(opts.max) : undefined;
   const ack = parseAckBeaconOption(opts.ack, "inbox pull");
   const pullStartedAt = performance.now();
-  const { messages, hasMore, markedCount, ackCursors, ackApplied, ackFailed } = await api.inboxPull({
+  const { messages, hasMore, markedCount, ackCursors, ackBeacon, ackApplied, ackFailed } = await api.inboxPull({
     agentId: agent,
     max,
     ...(ack ? { ack } : {}),
@@ -73,6 +103,7 @@ async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
     messages: formatAgentMessages(messages),
     hasMore,
     acked,
+    ...(ackBeacon ? { ackBeacon } : {}),
     pulledAt,
     ...(failed ? { failed } : {}),
     ...(ackError ? { ackError } : {}),
@@ -275,9 +306,9 @@ export function registerCommunityCommands(program: Command): void {
   const jsonAction = createJsonAction(program);
 
   const inbox = silentCommand(program, "inbox", "pull unread messages across channels and advance read waterlines (pull)");
-  silentCommand(inbox, "pull", "fetch unread messages from all channels and advance their read waterlines")
+  silentCommand(inbox, "pull", "fetch unread messages from all channels and advance read waterlines (read-only in Work Threads until --ack)")
     .option("--max <n>", "max messages to return")
-    .option("--ack <id>", "acknowledge an inline delivery beacon (e.g. a7f2) and return only newer unread messages")
+    .option("--ack <id|ref>", "acknowledge a delivery/pull beacon id (e.g. a7f2) or mark a specific channel/message ref read (e.g. /demo#1234/general)")
     .addHelpText(
       "after",
       [

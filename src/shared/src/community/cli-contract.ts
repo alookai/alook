@@ -347,9 +347,9 @@ export interface InboxPullResponse {
   markedCount: number;
   /** Optional per-channel high-water cursors with opaque channelId for fast ack. */
   ackCursors?: Array<{ channel: ChannelRef; channelId: string; seq: Seq }>;
+  ackBeacon?: string;
   /** Applied cursors when `ackCursors` or `ackPulled` was processed in the same request. */
   ackApplied?: Cursor[];
-  /** Per-cursor ack failures when `ackCursors` or `ackPulled` was processed in the same request. */
   ackFailed?: AckFailure[];
 }
 

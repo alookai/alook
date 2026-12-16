@@ -1,11 +1,37 @@
 "use client"
 
-import { memo, useMemo } from "react"
-import { CalendarDays, ChevronRight, InfoIcon, Link2, MessageSquare, MessagesSquare, Pencil, UserMinus, UserPlus, Users } from "@/components/icons/lucide"
+import { memo, useMemo, type ReactNode } from "react"
+import { CalendarDays, Check, ChevronRight, InfoIcon, Link2, MessageSquare, MessagesSquare, Pencil, UserMinus, UserPlus, Users } from "@/components/icons/lucide"
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
+import { ChannelRefPill } from "@/components/community/messages/markdown/channel-ref-pill"
 import { formatMessageTime } from "@/lib/community/format-time"
+import { parseChannelRefDestination } from "@/lib/community/messages/channel-ref"
 import type { PrivateEventItem, PrivateEventKind, SystemEventIconKind } from "@/lib/community/private-events"
-import { BOT_WEBHOOK_PROVIDERS, type BotWebhookProvider } from "@alook/shared"
+import { BOT_WEBHOOK_PROVIDERS, extractChannelRefsFromText, type BotWebhookProvider } from "@alook/shared"
+
+function renderSystemSummaryWithRefs(summary: string): ReactNode {
+  const refs = extractChannelRefsFromText(summary)
+  if (refs.length === 0) return summary
+  let lastEmitted = 0
+  let searchCursor = 0
+  let hasRef = false
+  const parts: ReactNode[] = []
+  for (const token of refs) {
+    const index = summary.indexOf(token, searchCursor)
+    if (index < 0) continue
+    searchCursor = index + token.length
+    if (!parseChannelRefDestination(token)) continue
+    hasRef = true
+    if (index > lastEmitted) {
+      parts.push(summary.slice(lastEmitted, index))
+    }
+    parts.push(<ChannelRefPill key={`${index}:${token}`}>{token}</ChannelRefPill>)
+    lastEmitted = searchCursor
+  }
+  if (!hasRef) return summary
+  if (lastEmitted < summary.length) parts.push(summary.slice(lastEmitted))
+  return parts
+}
 
 const KNOWN_WEBHOOK_PROVIDERS = new Set<string>(BOT_WEBHOOK_PROVIDERS)
 
@@ -56,6 +82,15 @@ function PrivateEventIcon({
   if (systemIcon === "pencil") {
     return <Pencil className="size-3.5 shrink-0 text-muted-foreground/65" />
   }
+  if (systemIcon === "message") {
+    return <MessageSquare className="size-3.5 shrink-0 text-muted-foreground/65" />
+  }
+  if (systemIcon === "check") {
+    return <Check className="size-3.5 shrink-0 text-muted-foreground/65" />
+  }
+  if (systemIcon === "schedule") {
+    return <CalendarDays className="size-3.5 shrink-0 text-muted-foreground/65" />
+  }
   return <InfoIcon className="size-3.5 shrink-0 text-muted-foreground/65" />
 }
 
@@ -101,7 +136,7 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
           <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">{source}</span>
         ) : null}
         <span className="min-w-0 truncate text-muted-foreground" title={event.summaryTitle ?? summary}>
-          {summary}
+          {event.eventKind === "system" ? renderSystemSummaryWithRefs(summary) : summary}
         </span>
         {repeatCount ? (
           <span

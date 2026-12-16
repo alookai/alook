@@ -1,7 +1,7 @@
 import { canManageServer, canonicalCommunityUserImage, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityReadSchemas, CommunityResourceWsEventSchema, evaluateChannelCapability, FORUM_ARCHIVE_TAG, isChannelBotDefaultPermission, isChannelPostingPolicy, isForum, isGroupDm, isNullableChannelDefaultNotificationLevel, isThread, isUniqueConstraintError, isWorkThread, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, MAX_FORUM_TAG_LENGTH, normalizeChannelBotDefaultPermission, PRESENCE_MEMBER_CAP, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy } from "@alook/shared"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
-import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import {
   readCommunityForumRows,
   readCommunityThreadsResource,
@@ -26,6 +26,7 @@ import {
 import { fetchUserPresence } from "../../services/presence"
 import { readArchivedForumPost } from "../../services/resolve-ref"
 import { scheduleWorkSessionClose } from "../../services/work-thread"
+import { emitWorkThreadSystemEvent } from "../../services/work-thread-system-event"
 import type { AppEnv } from "../../types"
 import {
   makeDispatchDeps,
@@ -95,18 +96,16 @@ export const channelItemRoutes = new Hono<AppEnv>()
       },
     )
   })
-  .patch("/:id", requireCommunityActor(), async (c) => {
+  .patch("/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
-    if (actor.kind === "work_thread_machine") {
-      return c.json({ error: "forbidden: not available to work threads" }, 403)
-    }
     const userId = actor.userId
+    const reqUrl = new URL(c.req.url)
 
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
     const [channelId, targetErr] = await resolveChannelRenameTarget(
       db,
-      new URL(c.req.url),
+      reqUrl,
       actor,
       c.req.param("id"),
     )
@@ -119,7 +118,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
     const isSideThread = isThread(channel.type) && Boolean(channel.parentChannelId)
     const parentIsForum = isSideThread && isForum(access.value.anchor.type)
 
-    if (actor.kind === "bot") {
+    if (isAgentActor(actor)) {
       if (parentIsForum) {
         return c.json({ error: "forum posts cannot be renamed" }, 400)
       }
@@ -155,7 +154,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return c.json({ error: "invalid request body" }, 400)
     }
-    if (actor.kind === "bot") {
+    if (isAgentActor(actor)) {
       const extraKeys = Object.keys(body).filter((key) => key !== "name")
       if (extraKeys.length > 0) {
         return c.json({ error: "bots may only rename side threads" }, 403)
@@ -367,6 +366,14 @@ export const channelItemRoutes = new Hono<AppEnv>()
           channelId,
           changes: { name: changes.name },
         })
+        if (actor.kind === "work_thread_machine") {
+          const targetRef = reqUrl.searchParams.get("ref")?.trim() || channel.name || "thread"
+          await emitWorkThreadSystemEvent(
+            makeDispatchDeps(c, db),
+            actor,
+            `Renamed ${targetRef} to "${changes.name}"`,
+          )
+        }
       }
       const remainingChanges = { ...changes }
       delete remainingChanges.name

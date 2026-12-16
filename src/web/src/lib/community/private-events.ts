@@ -3,7 +3,15 @@ import type { AuditEvent } from "@/lib/community/models/audit"
 import type { Msg } from "@/lib/community/models/message"
 
 export type PrivateEventKind = "schedule" | "webhook" | "im" | "system"
-export type SystemEventIconKind = "thread" | "users" | "user-plus" | "user-minus" | "pencil"
+export type SystemEventIconKind =
+  | "thread"
+  | "users"
+  | "user-plus"
+  | "user-minus"
+  | "pencil"
+  | "message"
+  | "check"
+  | "schedule"
 
 export type PrivateEventItem = {
   id: string
@@ -152,9 +160,14 @@ function classifySystemEventIcon(
   systemKind?: Msg["systemKind"],
 ): SystemEventIconKind {
   if (systemKind === "thread") return "thread"
-  if (/^(Renamed|Cleared) the group/i.test(content)) return "pencil"
-  if (/^Removed | left the group/i.test(content)) return "user-minus"
   if (/^Created the group/i.test(content)) return "users"
+  if (/^Removed | left the group/i.test(content) && !/^Removed (mark|tags|[^\s]+ on \/)/i.test(content)) {
+    return "user-minus"
+  }
+  if (/^Sent message to /i.test(content)) return "message"
+  if (/schedule event/i.test(content)) return "schedule"
+  if (/^(Marked|Added|Removed|Tagged) /i.test(content)) return "check"
+  if (/^(Renamed|Cleared|Created|Updated|Deleted) /i.test(content)) return "pencil"
   return "user-plus"
 }
 

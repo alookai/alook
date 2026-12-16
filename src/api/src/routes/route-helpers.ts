@@ -158,13 +158,13 @@ export async function resolveChannelLeaveTarget(
 export async function resolveChannelRenameTarget(
   db: Database,
   url: URL,
-  actor: { kind: "human" | "bot"; userId: string },
+  actor: { kind: "human" | "bot" | "work_thread_machine"; userId: string },
   pathChannelId: string | undefined,
 ): Promise<[string, null] | [null, Response]> {
   if (!pathChannelId) {
     return [null, Response.json({ error: "missing channel id" }, { status: 400 })]
   }
-  if (actor.kind !== "bot") {
+  if (actor.kind === "human") {
     return [pathChannelId, null]
   }
   if (pathChannelId !== REF_PLACEHOLDER_ID) {
@@ -196,7 +196,7 @@ export async function resolveChannelRenameTarget(
   const resolved = await resolveTargetForMember(db, actor.userId, ref, {
     createDmIfMissing: false,
     createThreadIfMissing: false,
-    callerKind: "bot",
+    callerKind: actor.kind === "bot" ? "bot" : "human",
   })
   if ("error" in resolved) {
     return [null, Response.json({ error: resolved.message }, { status: resolved.error })]

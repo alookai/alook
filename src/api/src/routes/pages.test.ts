@@ -201,7 +201,7 @@ describe("pages & public-pages routes", () => {
       contractVersion: BUSINESS_SCHEMA_VERSION,
       error: {
         code: "not_allowed",
-        message: "forbidden: bot-only endpoint",
+        message: "forbidden: bot or work thread required",
         retryable: false,
       },
     })
@@ -405,7 +405,7 @@ describe("pages & public-pages routes", () => {
     expect(viewerData.title).toBe("Shared HTML")
   })
 
-  it("grants read-only access and blocks writes for work_thread_machine actors in resolveDocAccess and pages routes", async () => {
+  it("grants owner-identity edit access (without share management) for work_thread_machine actors in resolveDocAccess and pages routes", async () => {
     const access = await resolveDocAccess(
       {} as Database,
       "page_doc_1",
@@ -419,7 +419,7 @@ describe("pages & public-pages routes", () => {
     )
     expect(access).toMatchObject({
       page: { id: "page_doc_1", ownerUserId: "owner_1" },
-      canEdit: false,
+      canEdit: true,
       canManageShare: false,
     })
 
@@ -448,11 +448,11 @@ describe("pages & public-pages routes", () => {
       env,
     )
     expect(readable.status).toBe(200)
-    const docBody = (await readable.json()) as { canEdit: boolean; canManageShare: boolean }
-    expect(docBody.canEdit).toBe(false)
+    const docBody = (await readable.json()) as { canEdit: boolean; canManageShare: boolean; etag: string }
+    expect(docBody.canEdit).toBe(true)
     expect(docBody.canManageShare).toBe(false)
 
-    const forbiddenWrite = await app.request(
+    const editableWrite = await app.request(
       "https://alook.ai/api/community/pages/page_doc_1/doc",
       {
         method: "PUT",
@@ -461,10 +461,25 @@ describe("pages & public-pages routes", () => {
           "X-Work-Thread-Id": "wt_1",
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ markdown: "# nope" }),
+        body: JSON.stringify({ markdown: "# Launch Notes\n\nUpdated", ifMatch: docBody.etag }),
       },
       env,
     )
-    expect(forbiddenWrite.status).toBe(403)
+    expect(editableWrite.status).toBe(200)
+
+    const forbiddenShare = await app.request(
+      "https://alook.ai/api/community/pages/page_doc_1/share",
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: "Bearer cmk_work_thread_machine_token",
+          "X-Work-Thread-Id": "wt_1",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ publicAccess: true }),
+      },
+      env,
+    )
+    expect(forbiddenShare.status).toBe(403)
   })
 })

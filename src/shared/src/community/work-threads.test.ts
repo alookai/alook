@@ -96,6 +96,9 @@ describe("work-threads inline HTML prompt & rules", () => {
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("message attachment upload --file <path>");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("message attachment download --id <attachmentId> --out <path>");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("platform machine|bot|server|feedback");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("$ALOOK_CLI inbox pull");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("--ack <beacon>");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("message send --target <ref> --stdin");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("403");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("@bot#NNNN");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("stay silent");
@@ -103,8 +106,8 @@ describe("work-threads inline HTML prompt & rules", () => {
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("$ALOOK_CLI platform bot --list");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("[Owner @handle]");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("[Bot @handle — NOT the owner]");
-    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("## 6. Proactive Context & Collaboration");
-    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("## 7. Ref Syntax & Clickable Pills");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("## 5. Proactive Context & Collaboration");
+    expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("## 6. Ref Syntax & Clickable Pills");
     expect(WORK_THREAD_CLI_GUIDE_CONTENT).toContain("plain text (never in backticks, never bare `#N`)");
   });
 

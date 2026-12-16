@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
+import { PiiStore } from "../pii/store.js";
 import { CredentialBroker, startCredentialProxy } from "./credential-proxy.js";
 import { InboxAckBeaconStore } from "./inbox-ack-beacon-store.js";
 
@@ -108,18 +109,58 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
         expect(res.status, `POST ${ownUpload}`).toBe(200);
       }
 
+      // Owner-identity write endpoints and inbox pull/ack/snapshot are permitted.
+      const allowedOwnerWrites: ReadonlyArray<[string, string, string?]> = [
+        ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "/Alook#5620/general", content: { text: "hello" } })],
+        ["PUT", "/api/community/messages/resolve/properties?type=emoji", JSON.stringify({ channel: "/Alook#5620/general", seq: 1, property: { type: "emoji", value: "👍" } })],
+        ["DELETE", "/api/community/messages/resolve/properties?type=mark", JSON.stringify({ channel: "/Alook#5620/general", seq: 1, property: { type: "mark", value: true } })],
+        ["PATCH", `/api/community/channels/resolve?ref=${encodeURIComponent("/Alook#5620/general/#1")}`, JSON.stringify({ name: "renamed" })],
+        ["POST", "/api/community/users/me/inbox/pull", "{}"],
+        ["POST", "/api/community/users/me/inbox/ack", JSON.stringify({ cursors: [] })],
+        ["GET", "/api/community/users/me/inbox/snapshot"],
+        ["POST", "/api/community/pages", "{}"],
+        ["PUT", "/api/community/pages/pg_1/doc", JSON.stringify({ markdown: "ok", ifMatch: "e1" })],
+        ["PUT", "/api/community/pages/pg_1/cover", "{}"],
+        ["DELETE", "/api/community/pages/pg_1"],
+        ["POST", "/api/community/schedule/events", "{}"],
+        ["PATCH", "/api/community/schedule/events/evt_1", "{}"],
+        ["DELETE", "/api/community/schedule/events/evt_1"],
+      ];
+      for (const [method, endpoint, body] of allowedOwnerWrites) {
+        const res = await fetch(`${proxy.url}${endpoint}`, {
+          method,
+          headers: {
+            authorization: `Bearer ${reg.voucher}`,
+            ...(body ? { "content-type": "application/json" } : {}),
+          },
+          ...(body ? { body } : {}),
+        });
+        expect(res.status, `${method} ${endpoint}`).toBe(200);
+      }
+
       const upstreamCountBeforeBlocked = received.length;
 
-      // ALL cloud writes, blocked friends, inbox, webhooks, and cross-channel uploads are 403 work_thread_scope_denied.
+      // Self-thread sends are rejected early with 403 work_thread_self_send_forbidden.
+      for (const [endpoint, body] of [
+        ["/api/community/channels/wt_owner_1/messages", JSON.stringify({ channel: "/.work/wt_owner_1", content: { text: "no" } })],
+        ["/api/community/channels/resolve/messages", JSON.stringify({ channel: "/.work/wt_owner_1", content: { text: "no" } })],
+      ] as const) {
+        const res = await fetch(`${proxy.url}${endpoint}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+          body,
+        });
+        expect(res.status, `POST ${endpoint}`).toBe(403);
+        expect(await res.json(), `POST ${endpoint}`).toMatchObject({ code: "work_thread_self_send_forbidden" });
+      }
+
+      // Non-allowlisted routes (external IM, raw reactions, channel leave, server create/leave,
+      // invites, friends mutations/blocked, profile/avatar, notifications, webhooks/triggers,
+      // and cross-channel uploads) remain 403 work_thread_scope_denied.
       const blocked: ReadonlyArray<[string, string, string?]> = [
-        ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "/Alook#5620/general", content: { text: "no" } })],
-        ["POST", "/api/community/channels/wt_owner_1/messages", JSON.stringify({ channel: "/.work/wt_owner_1", content: { text: "no" } })],
         ["POST", "/api/community/messages/external-send", JSON.stringify({ externalRef: "ext_tg_1", text: "no" })],
-        ["PUT", "/api/community/messages/m1/properties", JSON.stringify({ property: { type: "mark", value: true } })],
-        ["DELETE", "/api/community/messages/m1/properties", JSON.stringify({ property: { type: "mark" } })],
         ["PUT", "/api/community/messages/m1/reactions/%F0%9F%91%8D"],
         ["DELETE", "/api/community/messages/m1/reactions/%F0%9F%91%8D"],
-        ["PATCH", `/api/community/channels/resolve?ref=${encodeURIComponent("/Alook#5620/general/#1")}`, JSON.stringify({ name: "nope" })],
         ["DELETE", `/api/community/channels/resolve/members/self?ref=${encodeURIComponent("/Alook#5620/general")}`],
         ["DELETE", `/api/community/channels/resolve/participants/self?ref=${encodeURIComponent("/Alook#5620/general/#1")}`],
         ["POST", "/api/community/channels/other_ch/attachments", "{}"],
@@ -139,17 +180,7 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
         ["GET", "/api/community/users/me/notifications"],
         ["PUT", "/api/community/users/me/notifications/channel/resolve", "{}"],
         ["DELETE", "/api/community/users/me/notifications/server/resolve"],
-        ["POST", "/api/community/users/me/inbox/pull", "{}"],
-        ["POST", "/api/community/users/me/inbox/ack", "{}"],
-        ["GET", "/api/community/users/me/inbox/snapshot"],
-        ["POST", "/api/community/pages", "{}"],
-        ["PUT", "/api/community/pages/pg_1/doc", JSON.stringify({ markdown: "no", ifMatch: "e1" })],
-        ["PUT", "/api/community/pages/pg_1/cover", "{}"],
         ["POST", "/api/community/pages/pg_1/operations", "{}"],
-        ["DELETE", "/api/community/pages/pg_1"],
-        ["POST", "/api/community/schedule/events", "{}"],
-        ["PATCH", "/api/community/schedule/events/evt_1", "{}"],
-        ["DELETE", "/api/community/schedule/events/evt_1"],
         ["GET", "/api/community/bots/me/webhooks"],
         ["POST", "/api/community/bots/trigger-requests", "{}"],
       ];
@@ -302,6 +333,93 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
       expect(sent.state).toBe("sent");
       expect(seenRequests.some((r) => r.method === "GET" && r.url.includes(encodeURIComponent("/.work/wt_live_1")))).toBe(true);
     } finally {
+      await proxy.close();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+
+  it("mints ackBeacon on work-thread inbox pull, expands --ack beacon, runs piiSend safely, and consumes sent attachments", async () => {
+    const seenBodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const consumedCalls: Array<{ channelId: string; attachmentIds: readonly string[] }> = [];
+    const upstream = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+        seenBodies.push({ url: req.url ?? "/", body: parsed });
+        if (req.url === "/api/community/users/me/inbox/pull") {
+          const ackCursors = Array.isArray(parsed.ackCursors) ? parsed.ackCursors : [];
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            messages: ackCursors.length > 0
+              ? []
+              : [{ seq: "#7", channel: "/Alook#5620/general", sender: "@alice#0001", content: { text: "ping" }, time: "2026-01-01T00:00:00Z" }],
+            hasMore: false,
+            markedCount: 0,
+            ...(ackCursors.length > 0
+              ? { ackApplied: ackCursors, ackFailed: [] }
+              : { ackCursors: [{ channel: "/Alook#5620/general", channelId: "ch_gen", seq: 7 }], ackApplied: [], ackFailed: [] }),
+          }));
+          return;
+        }
+        if (req.url === "/api/community/channels/resolve/messages") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            state: "sent",
+            message: { seq: "#8", channel: "/Alook#5620/general", sender: "@gus#1813", content: { text: (parsed.content as { text: string }).text }, time: "2026-01-01T00:00:01Z" },
+          }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    const port = (upstream.address() as { port: number }).port;
+    const baseDir = makeTempDir("alook-wt-owner-proxy-");
+    const broker = new CredentialBroker({
+      upstreamBaseUrl: `http://127.0.0.1:${port}`,
+      voucherDir: path.join(baseDir, "vouchers"),
+    });
+    const ackBeacons = new InboxAckBeaconStore({ generateId: () => "b4d2" });
+    const piiStore = new PiiStore(path.join(baseDir, "pii"));
+    const proxy = await startCredentialProxy(broker, {
+      ackBeacons,
+      pii: piiStore,
+      onWorkThreadAttachmentsConsumed: (channelId, attachmentIds) => {
+        consumedCalls.push({ channelId, attachmentIds });
+      },
+    });
+
+    try {
+      const wtReg = broker.mintWorkThread("wt_owner_2", "cmk_owner_key");
+      const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: wtReg.voucher });
+
+      // 1. Plain inbox pull mints ackBeacon and stores cursors under work thread agentId
+      const pulled = await api.inboxPull({ agentId: wtReg.agentId, ackPulled: true });
+      expect(pulled.messages).toHaveLength(1);
+      expect(pulled.ackBeacon).toBe("b4d2");
+
+      // 2. Follow-up inbox pull --ack b4d2 expands ackCursors cleanly
+      const ackedPull = await api.inboxPull({ agentId: wtReg.agentId, ack: "b4d2", ackPulled: true });
+      expect(ackedPull.messages).toEqual([]);
+      expect(ackedPull.ackApplied).toEqual([{ channel: "/Alook#5620/general", channelId: "ch_gen", seq: 7 }]);
+      expect(seenBodies.at(-1)?.body.ackCursors).toEqual([{ channel: "/Alook#5620/general", channelId: "ch_gen", seq: 7 }]);
+
+      // 3. Outbound message send passes piiSend safely (no colon-in-agentId 422) AND consumes sent attachmentIds
+      const sent = await api.send({
+        agentId: wtReg.agentId,
+        channel: "/Alook#5620/general",
+        content: { text: "Reach me at alice@example.com" },
+        attachments: ["att_sent_1"],
+      });
+      expect(sent.state).toBe("sent");
+      expect(consumedCalls).toEqual([{ channelId: "wt_owner_2", attachmentIds: ["att_sent_1"] }]);
+      expect((seenBodies.at(-1)?.body.content as { text: string }).text).not.toContain("alice@example.com");
+    } finally {
+      await piiStore.close();
       await proxy.close();
       await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }

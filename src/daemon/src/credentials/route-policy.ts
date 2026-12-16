@@ -291,6 +291,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     params: (match) => ({ channelId: decodeSegment(match[1]!) }),
     capability: "send",
     auditOperation: "send",
+    workThreadAllowed: true,
     requestTransform: "piiSend",
     responseTransform: ["annotatePii", "ingestLocalWakes"],
     locality: { kind: "cloud_only" },
@@ -351,6 +352,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/channels\/resolve$/,
     capability: "send",
     auditOperation: null,
+    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
 
@@ -369,6 +371,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     propertyAuditQuery: true,
     responseTransform: ["syncChannelFollow"],
     cloneReadAllowed: true,
+    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
@@ -396,6 +399,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/users\/me\/inbox\/pull$/,
     capability: "read",
     auditOperation: "inboxPull",
+    workThreadAllowed: true,
     responseObserver: "inboxPull",
     locality: { kind: "cloud_only" },
   },
@@ -405,6 +409,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/users\/me\/inbox\/ack$/,
     capability: "read",
     auditOperation: null,
+    workThreadAllowed: true,
     responseObserver: "inboxAck",
     locality: { kind: "cloud_only" },
   },
@@ -414,6 +419,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/users\/me\/inbox\/snapshot$/,
     capability: "read",
     auditOperation: "inboxSnapshot",
+    workThreadAllowed: ["GET"],
     locality: { kind: "cloud_only" },
   },
   {
@@ -641,6 +647,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: (method) => (method === "GET" ? "read" : "send"),
     auditOperation: (method) => (method === "GET" ? "scheduleList" : method === "POST" ? "scheduleCreate" : null),
     cloneReadAllowed: true,
+    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
@@ -655,6 +662,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
         : null
     ),
     cloneReadAllowed: true,
+    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
@@ -672,6 +680,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/pages\/[^/]+\/doc$/,
     capability: "send",
     auditOperation: null,
+    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
     requestTransform: "piiDocWrite",
     responseTransform: ["annotatePii"],
@@ -682,6 +691,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/pages\/[^/]+\/cover$/,
     capability: "attach",
     auditOperation: null,
+    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
@@ -698,6 +708,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/pages\/[^/]+$/,
     capability: "send",
     auditOperation: null,
+    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
@@ -707,6 +718,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: (method) => (method === "GET" ? "read" : "attach"),
     auditOperation: null,
     cloneReadAllowed: true,
+    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
 

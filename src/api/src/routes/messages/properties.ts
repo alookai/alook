@@ -13,8 +13,17 @@ import {
   setReactionForActor,
 } from "../../services/message-properties"
 import { resolveMessageRefForBot } from "../../services/resolve-ref"
+import {
+  emitWorkThreadSystemEvent,
+  formatWorkThreadPropertySummary,
+} from "../../services/work-thread-system-event"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, requireBotActor, tryGetExecutionCtx } from "../route-helpers"
+import {
+  makeDispatchDeps,
+  makeFanoutDeps,
+  requireBotOrWorkThreadActor,
+  tryGetExecutionCtx,
+} from "../route-helpers"
 
 type PropertyType = MessagePropertyMutation["type"]
 
@@ -265,8 +274,10 @@ function unsupportedProperty(
 
 async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Promise<Response> {
   const actor = c.get("actor")!
-  const gate = requireBotActor(actor)
+  const gate = requireBotOrWorkThreadActor(actor)
   if (!gate.ok) return gate.response
+  const agentActor = gate.actor
+  const isWorkThread = agentActor.kind === "work_thread_machine"
   if (c.req.param("id") !== "resolve") return c.json({ error: "not found" }, 404)
 
   let raw: unknown
@@ -278,7 +289,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
 
   const db = getPrimaryDb(c.env.DB)
   const fanoutDeps = makeFanoutDeps(c, db)
-  const target = await resolveTarget(db, gate.bot.userId, raw)
+  const target = await resolveTarget(db, agentActor.userId, raw)
   if (!target.ok) return Response.json({ error: target.error }, { status: target.status })
 
   if (!hasExactMutationKeys(raw)) {
@@ -298,19 +309,32 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       const canWrite = await queries.communityChannel.canUserWriteChannel(
         db,
         target.channelId,
-        gate.bot.userId,
+        agentActor.userId,
       )
       if (!canWrite) return c.json({ error: "This channel is read-only" }, 403)
       checkedWrite = true
     }
     const result = await mutateForumTagsForActor(fanoutDeps, {
       messageId: target.messageId,
-      userId: gate.bot.userId,
+      userId: agentActor.userId,
       action,
       tags: parsed.property.value,
       ...(checkedWrite ? { skipWriteCheck: true } : {}),
     })
     if (!result.ok) return c.json({ error: result.error }, result.status)
+    if (isWorkThread && result.value.changed) {
+      await emitWorkThreadSystemEvent(
+        makeDispatchDeps(c, db),
+        agentActor,
+        formatWorkThreadPropertySummary({
+          action,
+          channel: raw.channel.trim(),
+          seq: raw.seq,
+          type: "tag",
+          value: parsed.property.value,
+        }),
+      )
+    }
     return c.json({
       type: "tag",
       value: result.value.tags,
@@ -359,31 +383,49 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
 
     const [prevMark, scope] = await Promise.all([
       action === "set"
-        ? queries.communityMessageMark.getMessageMark(db, gate.bot.userId, target.messageId)
+        ? queries.communityMessageMark.getMessageMark(db, agentActor.userId, target.messageId)
         : Promise.resolve(null),
       resolveMarkFollowScope(db, target, raw.channel.trim(), raw.seq),
     ])
     const changedRow =
       action === "set"
         ? await queries.communityMessageMark.markMessage(db, {
-            userId: gate.bot.userId,
+            userId: agentActor.userId,
             channelId: target.channelId,
             messageId: target.messageId,
             ...(hasNote ? { note: parsed.property.note as string | null } : {}),
             ...(hasFollow ? { following: parsed.property.follow as boolean } : {}),
           })
         : await queries.communityMessageMark.unmarkMessage(db, {
-            userId: gate.bot.userId,
+            userId: agentActor.userId,
             messageId: target.messageId,
           })
     const changed = changedRow !== null
 
+    const resolveFollowSync = async (resetBackoff: boolean): Promise<ChannelFollowSyncDelta> =>
+      isWorkThread
+        ? { state: "unfollowed", channel: scope.channelRef, channelId: scope.channelId }
+        : syncMarkChannelFollow(fanoutDeps, c, {
+            botId: agentActor.userId,
+            scope,
+            resetBackoff,
+          })
+
+    if (isWorkThread && (changed || action === "set")) {
+      await emitWorkThreadSystemEvent(
+        makeDispatchDeps(c, db),
+        agentActor,
+        formatWorkThreadPropertySummary({
+          action,
+          channel: raw.channel.trim(),
+          seq: raw.seq,
+          type: "mark",
+        }),
+      )
+    }
+
     if (action === "remove") {
-      const follow = await syncMarkChannelFollow(fanoutDeps, c, {
-        botId: gate.bot.userId,
-        scope,
-        resetBackoff: false,
-      })
+      const follow = await resolveFollowSync(false)
       return c.json({ type: "mark", value: true, changed, follow })
     }
 
@@ -402,12 +444,8 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       const following = knownMark.following
       const resetBackoff = following && (!prevMark || !prevMark.following)
       const [peers, follow] = await Promise.all([
-        queries.communityMessageMark.listOtherBotMarks(db, gate.bot.userId, [target.messageId]),
-        syncMarkChannelFollow(fanoutDeps, c, {
-          botId: gate.bot.userId,
-          scope,
-          resetBackoff,
-        }),
+        queries.communityMessageMark.listOtherBotMarks(db, agentActor.userId, [target.messageId]),
+        resolveFollowSync(resetBackoff),
       ])
       return c.json({
         type: "mark",
@@ -421,16 +459,12 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     }
 
     const [peers, mark] = await Promise.all([
-      queries.communityMessageMark.listOtherBotMarks(db, gate.bot.userId, [target.messageId]),
-      queries.communityMessageMark.getMessageMark(db, gate.bot.userId, target.messageId),
+      queries.communityMessageMark.listOtherBotMarks(db, agentActor.userId, [target.messageId]),
+      queries.communityMessageMark.getMessageMark(db, agentActor.userId, target.messageId),
     ])
     const following = mark ? mark.following : false
     const resetBackoff = following && (!prevMark || !prevMark.following)
-    const follow = await syncMarkChannelFollow(fanoutDeps, c, {
-      botId: gate.bot.userId,
-      scope,
-      resetBackoff,
-    })
+    const follow = await resolveFollowSync(resetBackoff)
     return c.json({
       type: "mark",
       value: true,
@@ -446,15 +480,28 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     action === "set"
       ? await setReactionForActor(fanoutDeps, {
           messageId: target.messageId,
-          userId: gate.bot.userId,
+          userId: agentActor.userId,
           emoji: parsed.property.value,
         })
       : await removeReactionForActor(fanoutDeps, {
           messageId: target.messageId,
-          userId: gate.bot.userId,
+          userId: agentActor.userId,
           emoji: parsed.property.value,
         })
   if (!result.ok) return c.json({ error: result.error }, result.status)
+  if (isWorkThread && result.value.changed) {
+    await emitWorkThreadSystemEvent(
+      makeDispatchDeps(c, db),
+      agentActor,
+      formatWorkThreadPropertySummary({
+        action,
+        channel: raw.channel.trim(),
+        seq: raw.seq,
+        type: "emoji",
+        value: result.value.emoji,
+      }),
+    )
+  }
   return c.json({ type: "emoji", value: result.value.emoji, changed: result.value.changed })
 }
 
@@ -528,5 +575,5 @@ export const messagePropertiesRoutes = new Hono<AppEnv>()
     }
     return c.json({ capabilities, properties })
   })
-  .put("/:id/properties", requireCommunityActor(), (c) => mutateProperty(c, "set"))
-  .delete("/:id/properties", requireCommunityActor(), (c) => mutateProperty(c, "remove"))
+  .put("/:id/properties", requireCommunityActor({ allowWorkThreadMachine: true }), (c) => mutateProperty(c, "set"))
+  .delete("/:id/properties", requireCommunityActor({ allowWorkThreadMachine: true }), (c) => mutateProperty(c, "remove"))
