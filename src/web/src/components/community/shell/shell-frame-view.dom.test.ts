@@ -1672,6 +1672,16 @@ describe("ShellFrameView", () => {
       ShellFrameView,
       {
         ...extensionProps,
+        daemonUpdate: {
+          ...extensionProps.daemonUpdate,
+          update: {
+            phase: "available",
+            targetMachineIds: ["m1"],
+            pendingMachineIds: [],
+            acceptedMachineIds: [],
+            failedMachineIds: [],
+          },
+        },
         breakpoint: "desktop" as const,
         routeCommitted: true,
         rail,
@@ -1683,8 +1693,8 @@ describe("ShellFrameView", () => {
       createElement("main-content"),
     ))
     try {
-      const footer = latestProps(mocks.railProps).footer as { props: { children: Array<{ type: { name?: string } }> } }
-      const names = footer.props.children.map((child) => child.type.name)
+      const footer = latestProps(mocks.railProps).footer as { props: { children: Array<{ type: { name?: string } } | null> } }
+      const names = footer.props.children.filter(Boolean).map((child) => child!.type.name)
       expect(names).toEqual(["OfflineMachineRailAlert", "DaemonUpdateRailAlert", "ActiveSessionsRailCounter"])
     } finally {
       view.unmount()

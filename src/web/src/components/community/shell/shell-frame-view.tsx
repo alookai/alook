@@ -2,6 +2,7 @@
 
 import { MobilePage } from "./mobile-page"
 import { lazy, Suspense, useCallback, useMemo, useRef, useState, type RefObject } from "react"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import type { MobileEntryMotion } from "@/contexts/community/mobile-page-motion"
 import { useSurfaceContinuityMotion } from "@/hooks/use-surface-continuity-motion"
 import { ChannelSidebarSkeleton } from "@/components/community/channels/sidebar/channel-sidebar"
@@ -326,19 +327,25 @@ export function ShellFrameView({
     profile.updateOwnStatus,
     profileInExtension,
   ])
-  const daemonUpdateRequest = daemonUpdate.request
-  const onRequestDaemonUpdate = useCallback(() => { void daemonUpdateRequest() }, [daemonUpdateRequest])
+  const daemonUpdateHandlersRef = useLatestRef({
+    open: onUserBarOpenUpdate,
+    collapse: daemonUpdate.collapse,
+    request: daemonUpdate.request,
+  })
+  const onRequestDaemonUpdate = useCallback(() => {
+    void daemonUpdateHandlersRef.current.request()
+  }, [daemonUpdateHandlersRef])
   const dismissSuspended = Boolean(
     profile.preview
     || profile.attachmentPreview
     || profile.activePage
     || profile.editingProfile,
   )
-  const daemonUpdateCollapse = daemonUpdate.collapse
   const onRailDaemonUpdateOpenChange = useCallback((open: boolean) => {
-    if (open) onUserBarOpenUpdate()
-    else daemonUpdateCollapse?.()
-  }, [daemonUpdateCollapse, onUserBarOpenUpdate])
+    if (open) daemonUpdateHandlersRef.current.open()
+    else daemonUpdateHandlersRef.current.collapse?.()
+  }, [daemonUpdateHandlersRef])
+  const daemonUpdateOpen = userBarExtension.active === "update"
   const userBarActiveExtension: "none" | "inbox" | "profile" =
     userBarExtension.active === "inbox" || userBarExtension.active === "profile"
       ? userBarExtension.active
@@ -388,26 +395,29 @@ export function ShellFrameView({
       ? <MobilePage key={modulePlan.route === "me-thread-detail" ? "me-thread-detail" : "me-detail"} parentPath={meDetailParentPath}>{content}</MobilePage>
       : content
   }, [children, checkpoint.targetHref, dmRetryNonce, handleDmChunkRetry, mainDmId, mainHref, mainKind, mainModule, modulePlan.route, profile.currentUser.id, routeCommitted, surface])
+  const daemonUpdateMachines = daemonUpdate.update ? daemonUpdate.eligibleMachines : undefined
   const railFooter = useMemo(() => (
     <>
       <OfflineMachineRailAlert onOpenMachines={rail.onOpenMachines} />
-      <DaemonUpdateRailAlert
-        update={daemonUpdate.update}
-        eligibleMachines={daemonUpdate.eligibleMachines}
-        open={userBarExtension.active === "update"}
-        onOpenChange={onRailDaemonUpdateOpenChange}
-        onRequestUpdate={onRequestDaemonUpdate}
-      />
+      {daemonUpdate.update ? (
+        <DaemonUpdateRailAlert
+          update={daemonUpdate.update}
+          eligibleMachines={daemonUpdateMachines ?? []}
+          open={daemonUpdateOpen}
+          onOpenChange={onRailDaemonUpdateOpenChange}
+          onRequestUpdate={onRequestDaemonUpdate}
+        />
+      ) : null}
       <ActiveSessionsRailCounter isWorkThreadsRoute={isThreadsSidebar} />
     </>
   ), [
-    daemonUpdate.eligibleMachines,
     daemonUpdate.update,
+    daemonUpdateMachines,
+    daemonUpdateOpen,
     isThreadsSidebar,
     onRailDaemonUpdateOpenChange,
     onRequestDaemonUpdate,
     rail.onOpenMachines,
-    userBarExtension.active,
   ])
   if (modulePlan.route === "community-root-redirect") {
     return <CommunitySessionPendingFrame pathname={contentHref}>{main}</CommunitySessionPendingFrame>
