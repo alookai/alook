@@ -8,7 +8,7 @@ export type BlogHeading = {
 
 const NON_SLUG_CHARS = /[^\p{L}\p{N}\p{M} _-]/gu;
 
-function stripHtmlTags(text: string): string {
+export function stripHtmlTags(text: string): string {
   let out = text;
   let prev: string;
   do {

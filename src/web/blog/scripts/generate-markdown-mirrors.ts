@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripHtmlTags } from "../src/lib/blog/headings";
 import { readStaticBlogMetadata } from "../src/lib/blog/source-grammar.mjs";
 
 const SITE_URL = "https://alook.ai";
@@ -27,16 +28,6 @@ function decodeHtmlEntities(text: string): string {
     /&(?:amp|lt|gt|quot|#39|apos|nbsp);/g,
     (entity) => HTML_ENTITIES[entity] ?? entity,
   );
-}
-
-function stripHtmlTags(text: string): string {
-  let out = text;
-  let prev: string;
-  do {
-    prev = out;
-    out = out.replace(/<[^<>]+>/g, "");
-  } while (out !== prev);
-  return out;
 }
 
 function stripStyleBlocks(text: string): string {

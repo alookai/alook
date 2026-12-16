@@ -1,4 +1,5 @@
 import type { LocalCloneRuntime } from "../clones/runtime.js";
+import { stripTrailingSlashes } from "../credentials/credential-broker.js";
 import type { CredentialProxyOptions, startCredentialProxy } from "../credentials/index.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
@@ -206,11 +207,7 @@ export function createPrepareUnreadDelivery(
         body: JSON.stringify({ max: MAX_INLINE_UNREAD_MESSAGES + 1 }),
         signal: AbortSignal.any([deps.stopSignal, AbortSignal.timeout(JIT_INBOX_PULL_TIMEOUT_MS)]),
       };
-      const serverBase = (() => {
-        let end = deps.serverUrl.length;
-        while (end > 0 && deps.serverUrl[end - 1] === "/") end -= 1;
-        return end === deps.serverUrl.length ? deps.serverUrl : deps.serverUrl.slice(0, end);
-      })();
+      const serverBase = stripTrailingSlashes(deps.serverUrl);
       const res = deps.useProxyUpstreamPool
         ? await deps.proxy.fetchUpstream("/api/community/users/me/inbox/pull", init)
         : await fetch(`${serverBase}/api/community/users/me/inbox/pull`, init);
