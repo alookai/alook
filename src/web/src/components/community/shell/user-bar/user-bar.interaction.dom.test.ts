@@ -5,8 +5,9 @@ import { UserBar, UserBarSkeleton } from "./user-bar"
 import styles from "./user-bar.module.css"
 import { UserBarExtensionDrawer } from "./user-bar-extension-drawer"
 import { tid } from "@/lib/community/testids"
-import type { UserBarExtensionKind } from "./user-bar-extension-state"
 import { requestNativeBack } from "@/components/ui/native-back-layer"
+
+type UserBarSlotKind = "none" | "inbox" | "profile"
 
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => true }))
 
@@ -61,30 +62,15 @@ describe("UserBar native mobile spacing", () => {
 })
 
 describe("UserBar Inbox switching", () => {
-  it.each([
-    ["collapsedBadge", "Open machine update"],
-    ["updating", "Machine update in progress"],
-    ["retry", "Retry machine update"],
-  ] as const)("opens the %s badge once without dispatching an update", async (phase, label) => {
-    const open = vi.fn()
-    const request = vi.fn()
-    const user = setupUser()
+  it("renders the running-bots ring around the avatar without a daemon update button inside UserBar", () => {
     render(createElement(UserBar, {
       breakpoint: "mobile",
       user: { id: "u1", name: "User", avatar: "U", runningBotCount: 2 },
       hasUnread: true,
       unreadCount: 3,
-      extension: {
-        active: "none", inbox: null, profile: null, update: null,
-        updateBadgePhase: phase, eligibleMachines: [],
-        onOpenUpdate: open, onRequestUpdate: request, onDismiss: vi.fn(),
-      },
+      extension: { active: "none", inbox: null, profile: null, onDismiss: vi.fn() },
     }))
-    const badge = screen.getByRole("button", { name: label })
-    badge.focus()
-    await user.keyboard("{Enter}")
-    expect(open).toHaveBeenCalledOnce()
-    expect(request).not.toHaveBeenCalled()
+    expect(screen.queryByTestId(tid.daemonUpdateBadge)).toBeNull()
     expect(screen.getByRole("button", { name: "Open profile. 2 running bots." })).toBeInTheDocument()
     expect(screen.getByTestId(tid.userBarRunningBotsRing)).toBeInTheDocument()
   })
@@ -92,14 +78,12 @@ describe("UserBar Inbox switching", () => {
   it("dismisses the real mobile extension once through native Back", async () => {
     const dismissed = vi.fn()
     function Harness() {
-      const [active, setActive] = useState<UserBarExtensionKind>("inbox")
+      const [active, setActive] = useState<UserBarSlotKind>("inbox")
       const inbox = createElement("button", null, "Inbox item")
       return createElement(UserBar, {
         breakpoint: "mobile", user: { id: "u1", name: "User", avatar: "U" },
         hasUnread: false, inboxOpen: active === "inbox",
-        extension: { active, inbox, profile: null, update: null, updateBadgePhase: null, eligibleMachines: [],
-          onOpenUpdate: vi.fn(), onRequestUpdate: vi.fn(), onDismiss: () => { dismissed(); setActive("none") },
-        },
+        extension: { active, inbox, profile: null, onDismiss: () => { dismissed(); setActive("none") } },
       })
     }
     render(createElement(Harness))
@@ -111,7 +95,7 @@ describe("UserBar Inbox switching", () => {
     const errors = vi.spyOn(console, "error")
     const focus = vi.spyOn(HTMLElement.prototype, "focus")
     function Harness() {
-      const [active, setActive] = useState<UserBarExtensionKind>("none")
+      const [active, setActive] = useState<UserBarSlotKind>("none")
       const inbox = createElement("button", null, "Inbox item")
       return createElement(UserBar, {
         breakpoint: "mobile",
@@ -125,11 +109,6 @@ describe("UserBar Inbox switching", () => {
           active,
           inbox,
           profile: createElement("button", null, "Edit status"),
-          update: null,
-          updateBadgePhase: null,
-          eligibleMachines: [],
-          onOpenUpdate: vi.fn(),
-          onRequestUpdate: vi.fn(),
           onDismiss: () => setActive("none"),
         },
       })
@@ -258,11 +237,6 @@ describe("UserBar Inbox switching", () => {
         active: "inbox",
         inbox,
         profile: null,
-        update: null,
-        updateBadgePhase: null,
-        eligibleMachines: [],
-        onOpenUpdate: vi.fn(),
-        onRequestUpdate: vi.fn(),
         onDismiss: vi.fn(),
       },
     }))
@@ -307,11 +281,6 @@ describe("UserBar Inbox switching", () => {
             active,
             inbox,
             profile: createElement("button", null, "Edit status"),
-            update: null,
-            updateBadgePhase: null,
-            eligibleMachines: [],
-            onOpenUpdate: vi.fn(),
-            onRequestUpdate: vi.fn(),
             onDismiss: () => setActive("none"),
           },
         }),
@@ -341,18 +310,10 @@ describe("UserBar Inbox switching", () => {
   })
 
   it.each(["mobile", "desktop"] as const)("dismisses any open %s extension slot on avatar, username, or blank User Bar click before opening profile", async (breakpoint) => {
-    const updateState = {
-      phase: "expanded" as const,
-      targetMachineIds: ["m1"],
-      acceptedMachineIds: [],
-      failedMachineIds: [],
-      pendingMachineIds: [],
-    }
     const openProfileSpy = vi.fn()
-    const openUpdateSpy = vi.fn()
     const editProfileSpy = vi.fn()
-    function Harness({ initial }: { initial: UserBarExtensionKind }) {
-      const [active, setActive] = useState<UserBarExtensionKind>(initial)
+    function Harness({ initial }: { initial: UserBarSlotKind }) {
+      const [active, setActive] = useState<UserBarSlotKind>(initial)
       const inbox = createElement("button", null, "Inbox item")
       return createElement(UserBar, {
         breakpoint,
@@ -370,21 +331,13 @@ describe("UserBar Inbox switching", () => {
           active,
           inbox,
           profile: createElement("button", null, "Edit status"),
-          update: updateState,
-          updateBadgePhase: active === "update" ? null : "collapsedBadge",
-          eligibleMachines: [],
-          onOpenUpdate: () => {
-            openUpdateSpy()
-            setActive("update")
-          },
-          onRequestUpdate: vi.fn(),
           onDismiss: () => setActive("none"),
         },
       })
     }
 
     const user = setupUser()
-    for (const initial of ["inbox", "profile", "update"] as const) {
+    for (const initial of ["inbox", "profile"] as const) {
       for (const targetKind of ["avatar", "name", "blank"] as const) {
         openProfileSpy.mockClear()
         const view = render(createElement(Harness, { initial }))
@@ -407,12 +360,8 @@ describe("UserBar Inbox switching", () => {
       }
     }
 
-    openUpdateSpy.mockClear()
     editProfileSpy.mockClear()
     const view = render(createElement(Harness, { initial: "inbox" }))
-    await user.click(screen.getByTestId(tid.daemonUpdateBadge))
-    expect(openUpdateSpy).toHaveBeenCalledOnce()
-    expect(screen.getByRole("dialog", { name: "Machine update" })).toBeInTheDocument()
     await user.click(screen.getByTestId(tid.userSettingsOpen))
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     expect(editProfileSpy).toHaveBeenCalledOnce()
@@ -559,11 +508,6 @@ describe("UserBar Inbox switching", () => {
           active: "inbox",
           inbox,
           profile: null,
-          update: null,
-          updateBadgePhase: null,
-          eligibleMachines: [],
-          onOpenUpdate: vi.fn(),
-          onRequestUpdate: vi.fn(),
           onDismiss: vi.fn(),
         },
       }))
@@ -633,11 +577,6 @@ describe("UserBar Inbox switching", () => {
         active: "inbox",
         inbox: createElement("div", null, "Inbox panel"),
         profile: null,
-        update: null,
-        updateBadgePhase: null,
-        eligibleMachines: [],
-        onOpenUpdate: vi.fn(),
-        onRequestUpdate: vi.fn(),
         onDismiss: vi.fn(),
       },
     }))
@@ -671,26 +610,13 @@ describe("UserBar Inbox switching", () => {
     expect(onInboxPrefetch).toHaveBeenCalledTimes(2)
   })
 
-  it.each(["profile", "update"] as const)(
-    "keeps a single inline Inbox action mounted when switching from mobile %s to Inbox",
-    (activeExtension) => {
-      const makeExtension = (active: "none" | "inbox" | "profile" | "update") => ({
+  it(
+    "keeps a single inline Inbox action mounted when switching from mobile profile to Inbox",
+    () => {
+      const makeExtension = (active: UserBarSlotKind) => ({
         active,
         inbox: createElement("div", null, "Inbox content"),
         profile: createElement("div", null, "Profile content"),
-        update: {
-          phase: "expanded" as const,
-          latestVersion: "0.2.0",
-          targetMachineIds: ["m1"],
-          acceptedMachineIds: [],
-          pendingMachineIds: [],
-          failedMachineIds: [],
-          offlineMachineIds: [],
-        },
-        updateBadgePhase: "available" as const,
-        eligibleMachines: [{ id: "m1", displayName: "MacBook", daemonVersion: "0.1.9" }],
-        onOpenUpdate: vi.fn(),
-        onRequestUpdate: vi.fn(),
         onDismiss: vi.fn(),
       })
 
@@ -702,7 +628,7 @@ describe("UserBar Inbox switching", () => {
         inbox: createElement("div", null, "Inbox content"),
         hasUnread: true,
         inboxOpen: false,
-        extension: makeExtension(activeExtension),
+        extension: makeExtension("profile"),
       }))
 
       const dock = view.getByTestId(tid.userBar)
@@ -732,7 +658,7 @@ describe("UserBar Inbox switching", () => {
         inbox: createElement("div", null, "Inbox content"),
         hasUnread: true,
         inboxOpen: false,
-        extension: makeExtension(activeExtension),
+        extension: makeExtension("profile"),
       }))
       expect(view.getByTestId(tid.inboxTrigger)).toBe(trigger)
     },

@@ -31,6 +31,9 @@
     "overlay:src/web/src/components/community/shell/rail/active-sessions-rail-counter.tsx": [
       "offline_machine_alert"
     ],
+    "overlay:src/web/src/components/community/shell/rail/daemon-update-rail-alert.tsx": [
+      "offline_machine_alert"
+    ],
     "overlay:src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx": [
       "offline_machine_alert"
     ],

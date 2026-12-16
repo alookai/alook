@@ -1665,4 +1665,29 @@ describe("ShellFrameView", () => {
       clearLoadedDmRoute()
     }
   })
+
+  it("stacks sporadic OfflineMachineRailAlert and DaemonUpdateRailAlert above ActiveSessionsRailCounter in railFooter", () => {
+    mocks.railProps.mockClear()
+    const view = render(createElement(
+      ShellFrameView,
+      {
+        ...extensionProps,
+        breakpoint: "desktop" as const,
+        routeCommitted: true,
+        rail,
+        profile,
+        inbox,
+        sidebar: () => createElement("sidebar-content"),
+        checkpoint: committedCheckpoint("/c/me", "list"),
+      },
+      createElement("main-content"),
+    ))
+    try {
+      const footer = latestProps(mocks.railProps).footer as { props: { children: Array<{ type: { name?: string } }> } }
+      const names = footer.props.children.map((child) => child.type.name)
+      expect(names).toEqual(["OfflineMachineRailAlert", "DaemonUpdateRailAlert", "ActiveSessionsRailCounter"])
+    } finally {
+      view.unmount()
+    }
+  })
 })

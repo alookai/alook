@@ -10,7 +10,7 @@
     "server-output": 4,
     "composition": 442,
     "environment": 24,
-    "direct": 198,
+    "direct": 199,
     "nonvisual": 31
   },
   "entries": [
@@ -6747,6 +6747,27 @@
       "reason": "Direct specimen stories mount ActiveSessionsRailCounterView inside realistic desktop and mobile ServerRail shells plus a Light/Dark heat-tier comparison board; live query/WS hydration and /c cold-boot isolation are covered by DOM unit tests."
     },
     {
+      "source": "src/web/src/components/community/shell/rail/daemon-update-rail-alert.tsx",
+      "application": "Web",
+      "candidates": [
+        "DaemonUpdatePanel",
+        "DaemonUpdateRailAlert",
+        "Icon"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-user-bar-machine-update--rail-footer-stacked",
+          "region": "ServerRail bottom-left daemon update alert trigger and right-anchored update popover above ActiveSessionsRailCounter"
+        },
+        {
+          "story": "web-business-user-bar-machine-update--available",
+          "region": "Connector update panel states (available, updating, retry)"
+        }
+      ],
+      "reason": "Direct stories mount DaemonUpdateRailAlert and DaemonUpdatePanel across available, updating, retry, and stacked ServerRail footer states."
+    },
+    {
       "source": "src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx",
       "application": "Web",
       "candidates": [
@@ -7074,8 +7095,6 @@
       "source": "src/web/src/components/community/shell/user-bar/user-bar-extension-slot.tsx",
       "application": "Web",
       "candidates": [
-        "DaemonUpdateExtension",
-        "Icon",
         "UserBarExtensionSlot"
       ],
       "kind": "composition",
@@ -7111,7 +7130,6 @@
       "application": "Web",
       "candidates": [
         "Inner",
-        "UpdateBadgeIcon",
         "UserBar",
         "UserBarSkeleton"
       ],
@@ -13250,6 +13268,18 @@
       "id": "web-business-user-bar-machine-update--retry",
       "title": "Web/Business/User bar machine update",
       "name": "Retry",
+      "source": "src/storybook/stories/business/user-bar-update.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-machine-update--rail-footer-stacked",
+      "title": "Web/Business/User bar machine update",
+      "name": "Rail Footer Stacked",
+      "source": "src/storybook/stories/business/user-bar-update.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-machine-update--rail-footer-stacked-dark",
+      "title": "Web/Business/User bar machine update",
+      "name": "Rail Footer Stacked Dark",
       "source": "src/storybook/stories/business/user-bar-update.stories.tsx"
     },
     {

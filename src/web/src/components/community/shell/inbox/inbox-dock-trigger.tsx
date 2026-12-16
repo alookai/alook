@@ -7,7 +7,7 @@ import { NumberTicker } from "@/components/ui/number-ticker"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
-import { InboxUnreadOverflowIcon } from "./inbox-unread-indicator"
+import { InboxUnreadOverflowIcon, useRetainedInboxCount } from "./inbox-unread-indicator"
 import styles from "./inbox-dock-trigger.module.css"
 
 type InboxDockState = "idle" | "unread" | "questions" | "open"
@@ -63,16 +63,17 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
   const effectiveUnreadCount = Math.max(0, unreadCount ?? (hasUnread ? 1 : 0))
   const effectivePartial = unreadCountPartial || (unreadCount === undefined && hasUnread)
   const effectiveTodoCount = Math.max(0, todoCount)
-  const hasAttention = effectiveUnreadCount > 0 || effectiveTodoCount > 0
+  const total = effectiveUnreadCount || effectiveTodoCount
+  const retainedCount = useRetainedInboxCount(total)
+  const hasAttention = total > 0
   const showCount = hasAttention && !open
   const state = resolveInboxDockState({
     open,
     unreadCount: effectiveUnreadCount,
     todoCount: effectiveTodoCount,
   })
-  const displayCount = effectiveUnreadCount > 0 ? effectiveUnreadCount : effectiveTodoCount
-  const overflow = displayCount > 99
-  const countText = overflow ? "99+" : `${displayCount}${effectivePartial ? "+" : ""}`
+  const overflow = retainedCount > 99
+  const countText = total > 99 ? "99+" : `${total}${effectivePartial ? "+" : ""}`
   const baseLabel = mobile ? (open || opening ? "Close Inbox" : "Open Inbox") : "Inbox"
   const ariaLabel = effectiveTodoCount > 0 && !open
     ? effectiveUnreadCount > 0
@@ -124,9 +125,9 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
         className={styles.surface}
       >
         <span data-slot="inbox-action-icon" className={styles.icon}>
-          <Inbox aria-hidden="true" className="size-3.5 shrink-0" />
+          <Inbox aria-hidden="true" className="size-4 shrink-0" />
         </span>
-        <span data-slot="inbox-action-label" className={cn(styles.label, "text-xs font-medium leading-none")}>
+        <span data-slot="inbox-action-label" className={cn(styles.label, "text-xs font-medium")}>
           Inbox
         </span>
         <span
@@ -135,17 +136,17 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
           data-unread={showCount ? "true" : "false"}
           data-partial={effectivePartial ? "true" : "false"}
           aria-hidden="true"
-          className={styles.indicator}
+          className={styles.countSlot}
         >
-          {showCount ? (
+          <span className={styles.countClip}>
             <span data-slot="inbox-unread-circle" className={styles.countPill}>
               {overflow
                 ? <span data-slot="inbox-unread-overflow-count">99+</span>
                 : effectivePartial
                   ? <InboxUnreadOverflowIcon />
-                  : <NumberTicker value={displayCount} duration={220} />}
+                  : <NumberTicker value={retainedCount} duration={220} />}
             </span>
-          ) : null}
+          </span>
         </span>
       </span>
     </IconButton>

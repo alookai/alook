@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest"
 import {
   initialUserBarExtensionState,
   userBarExtensionReducer,
-  userBarUpdateBadgePhase,
   type UserBarExtensionAction,
   type UserBarExtensionState,
 } from "./user-bar-extension-state"
@@ -31,7 +30,6 @@ describe("userBarExtensionReducer", () => {
         pendingMachineIds: [],
       },
     })
-    expect(userBarUpdateBadgePhase(expanded)).toBeNull()
     expect(reduce([{
       type: "update.sync",
       collapsed: true,
@@ -57,7 +55,6 @@ describe("userBarExtensionReducer", () => {
       ])
       expect(state.active).toBe(extension)
       expect(state.update?.phase).toBe("collapsedBadge")
-      expect(userBarUpdateBadgePhase(state)).toBe("collapsedBadge")
     },
   )
 
@@ -90,7 +87,6 @@ describe("userBarExtensionReducer", () => {
       acceptedMachineIds: ["m1"],
       failedMachineIds: [],
     })
-    expect(userBarUpdateBadgePhase(updating)).toBe("updating")
     expect(userBarExtensionReducer(updating, { type: "update.open" })).toMatchObject({
       active: "update",
       update: { phase: "updating", acceptedMachineIds: ["m1"] },

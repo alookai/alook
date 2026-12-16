@@ -29,7 +29,19 @@ describe("InboxDockTrigger", () => {
     expect(trigger.querySelector('[data-slot="inbox-action-label"]')).toHaveTextContent("Inbox")
     expect(trigger.querySelector("kbd")).toBeNull()
     expect(trigger.querySelector('[data-slot="inbox-unread-indicator"]')).toHaveAttribute("data-unread", "false")
-    expect(trigger.querySelector('[data-slot="inbox-unread-circle"]')).toBeNull()
+  })
+
+  it("retains the previous non-zero count while animating the badge out on open or clear", () => {
+    const view = render(
+      <InboxDockTrigger breakpoint="desktop" hasUnread unreadCount={5} todoCount={0} open={false} />,
+    )
+    const trigger = view.getByTestId(tid.inboxTrigger)
+    expect(trigger.querySelector('[data-slot="inbox-unread-indicator"]')).toHaveAttribute("data-unread", "true")
+    expect(trigger.querySelector('[data-slot="inbox-unread-circle"]')).toHaveTextContent("5")
+
+    view.rerender(<InboxDockTrigger breakpoint="desktop" hasUnread={false} unreadCount={0} todoCount={0} open={false} />)
+    expect(trigger.querySelector('[data-slot="inbox-unread-indicator"]')).toHaveAttribute("data-unread", "false")
+    expect(trigger.querySelector('[data-slot="inbox-unread-circle"]')).toHaveTextContent("5")
   })
 
   it("renders the solid unread pill with icon, Inbox label, and count badge", () => {

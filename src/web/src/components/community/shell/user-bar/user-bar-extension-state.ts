@@ -1,6 +1,6 @@
 export type UserBarExtensionKind = "none" | "inbox" | "update" | "profile"
 
-export type UserBarUpdatePhase =
+type UserBarUpdatePhase =
   | "expanded"
   | "collapsedBadge"
   | "updating"
@@ -215,11 +215,4 @@ export function userBarExtensionReducer(
           : state.update,
       }
   }
-}
-
-export function userBarUpdateBadgePhase(
-  state: UserBarExtensionState,
-): Exclude<UserBarUpdatePhase, "expanded"> | null {
-  if (!state.update || state.active === "update") return null
-  return state.update.phase === "expanded" ? "collapsedBadge" : state.update.phase
 }

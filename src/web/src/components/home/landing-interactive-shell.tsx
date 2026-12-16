@@ -396,7 +396,7 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
       inboxBar={<InboxDockTrigger breakpoint={breakpoint} hasUnread={totalUnread > 0} unreadCount={totalUnread} todoCount={workbenchNeedsInputCount} open={extension === "inbox"} onOpenChange={(open) => setExtension(open ? "inbox" : "none")} />}
       hasUnread={false} inboxOpen={extension === "inbox"} onInboxOpenChange={(open) => setExtension(open ? "inbox" : "none")}
       onOpenProfile={() => setExtension((current) => current === "profile" ? "none" : "profile")} onEditProfile={() => setExtension("profile")}
-      extension={{ active: extension, inbox, profile: selfProfile, update: null, updateBadgePhase: null, eligibleMachines: [], onOpenUpdate: () => {}, onRequestUpdate: () => {}, onDismiss: () => setExtension("none") }} />}
+      extension={{ active: extension, inbox, profile: selfProfile, onDismiss: () => setExtension("none") }} />}
     overlays={<ThemeScopeProvider scope={activeServerThemeScope} mountPortalHost={Boolean(activeServerThemeScope)}>
       {!annotationRemoved && !homePage && conversation === "demo-general" && (
         <LandingShellBotAnnotation scrollRoot={scrollRoot} visible={!annotationDismissed} onExited={() => setAnnotationRemoved(true)} />

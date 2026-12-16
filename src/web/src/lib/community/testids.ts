@@ -93,6 +93,7 @@ export const tid = {
   serverRailOfflineMachinesPopover: "community-server-rail-offline-machines-popover",
   serverRailOfflineMachineRow: (id: string) => `community-server-rail-offline-machine-${id}`,
   serverRailOfflineMachinesOpen: "community-server-rail-offline-machines-open",
+  serverRailDaemonUpdatePopover: "community-server-rail-daemon-update-popover",
   serverRailActiveSessions: "community-server-rail-active-sessions",
   serverRailActiveSessionsPopover: "community-server-rail-active-sessions-popover",
   serverRailActiveSessionsClose: "community-server-rail-active-sessions-close",
