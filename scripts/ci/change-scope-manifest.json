@@ -858,6 +858,13 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/soft-delete-message-fk-contract.test.ts",
+      "prefixes": [
+        "src/shared/src/db/",
+        "src/web/migrations/"
+      ]
+    },
+    {
       "file": "scripts/ci/release/sync-release-manifest.test.ts",
       "prefixes": [
         "src/shared/src/lib/release-manifest.ts"

@@ -2,7 +2,7 @@ import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
 import { communityBotCreationRequest as requests } from "../../bot-creation-schema"
-import { communityChannel } from "../../community-schema"
+import { communityChannel, communityMessage } from "../../community-schema"
 import { communityMachine } from "../../community-machine-schema"
 import { user } from "../../schema"
 import { BotCreationError, resolveBotCreationConfiguration, BotCreationPayloadSchema, type BotCreationItem, type BotCreationPayload, type BotCreationProposal, type BotCreationSubmit } from "../../../community/bot-creation"
@@ -57,8 +57,13 @@ export function projectCreationRequest(row: typeof requests.$inferSelect): BotCr
 }
 
 export async function getCreationRequest(db: Database, requestId: string, scope: { ownerId: string } | { requesterId: string }) {
-  const rows = await db.select().from(requests).where(and(eq(requests.id, requestId), "ownerId" in scope ? eq(requests.ownerId, scope.ownerId) : eq(requests.requesterId, scope.requesterId))).limit(1)
-  return rows[0] ?? null
+  const rows = await db
+    .select({ request: requests })
+    .from(requests)
+    .innerJoin(communityMessage, and(eq(communityMessage.id, requests.messageId), isNull(communityMessage.deletedAt)))
+    .where(and(eq(requests.id, requestId), "ownerId" in scope ? eq(requests.ownerId, scope.ownerId) : eq(requests.requesterId, scope.requesterId)))
+    .limit(1)
+  return rows[0]?.request ?? null
 }
 
 
@@ -115,11 +120,14 @@ export async function decideCreationRequest(db: Database, ownerId: string, reque
   const targetStatus = decision === "decline" ? "declined" : "approved"
   if (!canTransitionBotCreation(row.status, targetStatus)) return { row, changed: false }
   assertValidBotCreationTransition("pending", targetStatus)
-  const pending = and(eq(requests.id, requestId), eq(requests.ownerId, ownerId), eq(requests.status, "pending"))
+  const liveMessage = exists(db.select({ id: communityMessage.id }).from(communityMessage).where(and(eq(communityMessage.id, row.messageId), isNull(communityMessage.deletedAt))))
+  const pending = and(eq(requests.id, requestId), eq(requests.ownerId, ownerId), eq(requests.status, "pending"), liveMessage)
   const now = new Date().toISOString()
   if (decision === "decline") {
     const changed = await db.update(requests).set({ status: "declined", resolvedAt: now }).where(pending).returning({ id: requests.id })
-    return { row: (await getCreationRequest(db, requestId, { ownerId }))!, changed: changed.length > 0 }
+    const latest = await getCreationRequest(db, requestId, { ownerId })
+    if (!latest) throw new BotCreationError("REQUEST_NOT_FOUND", "Creation request not found", 404)
+    return { row: latest, changed: changed.length > 0 }
   }
   await assertRequester(db, ownerId, row.requesterId)
   await assertCapacity(db, ownerId, row.bots.length)
@@ -143,7 +151,9 @@ export async function decideCreationRequest(db: Database, ownerId: string, reque
         return buildBotCreationStatements(db, { ownerId, name: item.name, description: item.description, machineId: item.machineId, runtime: item.backendId, modelName: item.model, reasoningEffort: item.reasoningEffort }, { botId: item.createdBot!.id, discriminator: item.createdBot!.discriminator, nowIso: now }, and(claimed, ownedMachine))
       })
       const results = await db.batch([claim, ...statements] as never)
-      return { row: (await getCreationRequest(db, requestId, { ownerId }))!, changed: (results[0] as Array<{ id: string }>).length > 0 }
+      const latest = await getCreationRequest(db, requestId, { ownerId })
+      if (!latest) throw new BotCreationError("REQUEST_NOT_FOUND", "Creation request not found", 404)
+      return { row: latest, changed: (results[0] as Array<{ id: string }>).length > 0 }
     })
   } catch (error) {
     const winner = await getCreationRequest(db, requestId, { ownerId })
