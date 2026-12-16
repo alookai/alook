@@ -1,6 +1,6 @@
 {
   "name": "@alook/shared",
-  "version": "0.1.97",
+  "version": "0.1.98",
   "type": "module",
   "private": true,
   "exports": {
