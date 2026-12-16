@@ -12,6 +12,7 @@ const INBOX_DISMISS_PATH = path.join(SRC_ROOT, "hooks/community/use-inbox-outsid
 const TECHNOSTALGIA_COMMUNITY_CSS_PATH = path.join(SRC_ROOT, "components/brand/technostalgia-community.css")
 const COMMUNITY_GLOBALS_CSS_PATH = path.join(SRC_ROOT, "app/community-globals.css")
 const ALOOK_DOC_CSS_PATH = path.join(SRC_ROOT, "components/community/pages/alook-doc-editorial.module.css")
+const INBOX_DOCK_TRIGGER_CSS_PATH = path.join(SRC_ROOT, "components/community/shell/inbox/inbox-dock-trigger.module.css")
 
 const HOVER_HIGHLIGHT_BASE_UI_MODULES = new Set([
   "@base-ui/react/context-menu",
@@ -421,12 +422,19 @@ describe("Mobile touch popup & hover-first architecture contracts", () => {
       /\[class~="hover:bg-accent\/4[05]"\]/,
       /\.slashItem\b/,
       /\.bubbleButton\b/,
+      /\[data-slot="community-inbox-action"\]/,
+      /\.trigger\b/,
     ]
 
     const violations: string[] = []
     let checkedGuardedRules = 0
 
-    for (const cssPath of [TECHNOSTALGIA_COMMUNITY_CSS_PATH, COMMUNITY_GLOBALS_CSS_PATH, ALOOK_DOC_CSS_PATH]) {
+    for (const cssPath of [
+      TECHNOSTALGIA_COMMUNITY_CSS_PATH,
+      COMMUNITY_GLOBALS_CSS_PATH,
+      ALOOK_DOC_CSS_PATH,
+      INBOX_DOCK_TRIGGER_CSS_PATH,
+    ]) {
       const rel = relFromSrc(cssPath)
       const hoverRules = parseCssHoverRules(readFileSync(cssPath, "utf8"))
       for (const rule of hoverRules) {

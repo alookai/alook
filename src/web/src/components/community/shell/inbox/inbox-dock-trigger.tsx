@@ -1,12 +1,13 @@
 "use client"
 
 import { memo, useId, type Ref } from "react"
+import { Inbox } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
-import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { NumberTicker } from "@/components/ui/number-ticker"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
-import { InboxUnreadIndicator } from "./inbox-unread-indicator"
+import { InboxUnreadOverflowIcon, useRetainedInboxCount } from "./inbox-unread-indicator"
 import styles from "./inbox-dock-trigger.module.css"
 
 type InboxDockState = "idle" | "unread" | "questions" | "open"
@@ -62,15 +63,17 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
   const effectiveUnreadCount = Math.max(0, unreadCount ?? (hasUnread ? 1 : 0))
   const effectivePartial = unreadCountPartial || (unreadCount === undefined && hasUnread)
   const effectiveTodoCount = Math.max(0, todoCount)
-  const hasAttention = effectiveUnreadCount > 0 || effectiveTodoCount > 0
+  const total = effectiveUnreadCount || effectiveTodoCount
+  const retainedCount = useRetainedInboxCount(total)
+  const hasAttention = total > 0
+  const showCount = hasAttention && !open
   const state = resolveInboxDockState({
     open,
     unreadCount: effectiveUnreadCount,
     todoCount: effectiveTodoCount,
   })
-  const displayCount = effectiveUnreadCount > 0 ? effectiveUnreadCount : effectiveTodoCount
-  const mac = useHydratedClient() && /Mac|iPhone|iPad/.test(navigator.platform)
-  const countText = displayCount > 99 ? "99+" : `${displayCount}${effectivePartial ? "+" : ""}`
+  const overflow = retainedCount > 99
+  const countText = total > 99 ? "99+" : `${total}${effectivePartial ? "+" : ""}`
   const baseLabel = mobile ? (open || opening ? "Close Inbox" : "Open Inbox") : "Inbox"
   const ariaLabel = effectiveTodoCount > 0 && !open
     ? effectiveUnreadCount > 0
@@ -109,25 +112,31 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
       }}
       className={cn(
         styles.trigger,
-        "rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        (!hasAttention || open) && "text-muted-foreground aria-expanded:text-foreground",
+        "h-11 w-auto min-w-11 gap-0 rounded-full border-0 bg-transparent p-0 hover:bg-transparent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-w-7 dark:hover:bg-transparent",
+        hasAttention || open ? "text-foreground" : "text-muted-foreground hover:text-foreground aria-expanded:text-foreground",
       )}
     >
-      <span className={styles.surface} data-slot="inbox-action-surface">
-        <span data-slot="inbox-action-face" data-variant={hasAttention && !open ? "unread" : undefined} className={styles.face}>
-          <InboxUnreadIndicator
-            descriptionId={descriptionId}
-            description={srDescription}
-            showOverflowCount
-            count={effectiveUnreadCount}
-            fallbackCount={effectiveTodoCount}
-            partial={effectivePartial}
-            open={open}
-          />
+      <span id={descriptionId} className="sr-only">{srDescription}</span>
+      <span
+        data-slot="inbox-action-surface" data-variant={showCount ? "unread" : undefined} data-has-count={showCount ? "true" : undefined} data-open={open ? "true" : undefined}
+        className={cn(styles.surface, "relative isolate inline-flex h-7.5 min-w-7.5 items-center justify-center rounded-full bg-transparent px-2.5 whitespace-nowrap shadow-none data-[has-count=true]:pr-1.5 data-[variant=unread]:text-(--inbox-unread-foreground) sm:h-7 sm:min-w-7")}
+      >
+        <span data-slot="inbox-action-icon" className="relative z-1 inline-grid flex-none place-items-center">
+          <Inbox aria-hidden="true" className="size-4 shrink-0" />
         </span>
-        <kbd aria-hidden="true" className={cn(styles.shortcutHint, "font-mono text-muted-foreground")}>
-          {mac ? "⌘I" : "Ctrl+I"}
-        </kbd>
+        <span data-slot="inbox-action-label" className={cn(styles.label, "relative z-1 ms-1.5 flex-none text-xs leading-tight whitespace-nowrap", showCount ? "font-semibold" : "font-medium")}>
+          Inbox
+        </span>
+        <span
+          data-slot="inbox-unread-indicator" data-count={String(effectiveUnreadCount)} data-unread={showCount ? "true" : "false"} data-partial={effectivePartial ? "true" : "false"} aria-hidden="true"
+          className={cn(styles.countSlot, "relative z-1 inline-grid flex-none items-center")}
+        >
+          <span className="inline-flex min-w-0 items-center overflow-hidden">
+            <span data-slot="inbox-unread-circle" className={cn(styles.countPill, "inline-grid flex-none place-items-center rounded-full px-1 leading-none font-bold tabular-nums")}>
+              {overflow ? <span data-slot="inbox-unread-overflow-count">99+</span> : effectivePartial ? <InboxUnreadOverflowIcon /> : <NumberTicker value={retainedCount} duration={220} />}
+            </span>
+          </span>
+        </span>
       </span>
     </IconButton>
   )

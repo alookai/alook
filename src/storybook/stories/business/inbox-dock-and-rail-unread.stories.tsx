@@ -9,6 +9,8 @@ import { readHandlers } from "../../preview/read-handlers"
 import { CommunityShellLayout } from "@/components/community/shell/community-shell-layout"
 import { createThemeScope } from "@/lib/theme/pack-contract"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
+import { ActiveSessionsRailCounterView } from "@/components/community/shell/rail/active-sessions-rail-counter"
+import { DaemonUpdateRailAlert } from "@/components/community/shell/rail/daemon-update-rail-alert"
 import { InboxDockTrigger } from "@/components/community/shell/inbox/inbox-dock-trigger"
 import { InboxPopover, type InboxTab } from "@/components/community/shell/inbox/community-inbox-popover"
 import { ForumPostItem } from "@/components/community/channels/forum/forum-post-item"
@@ -25,7 +27,7 @@ import { DmHeader } from "@/components/community/channels/dm/dm-header"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { MessageHeader } from "@/components/community/channels/message-header"
 import { Avatar } from "@/components/community/community-avatar"
-import { DEMO_CHANNELS, DEMO_DMS, DEMO_PROFILES, DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
+import { DEMO_ACTIVE_SESSIONS_SNAPSHOT, DEMO_CHANNELS, DEMO_DMS, DEMO_PROFILES, DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
 import type { InboxPinnedDm } from "@/lib/community/models/inbox"
 import { cn } from "@/lib/utils"
 import type { Breakpoint } from "@/hooks/use-mobile"
@@ -293,6 +295,18 @@ function ShellPreview({
             homeUnread={homeUnreadCount > 0}
             homeUnreadCount={homeUnreadCount}
             bottomInset={clearancePx}
+            footer={(
+              <>
+                <DaemonUpdateRailAlert
+                  update={showUpdateBadge || activeExtension === "update" ? SAMPLE_UPDATE_STATE : null}
+                  eligibleMachines={[{ ...fixtureMachine, displayName: "MacBook Pro" }]}
+                  open={activeExtension === "update"}
+                  onOpenChange={(nextOpen) => setActiveExtension(nextOpen ? "update" : "none")}
+                  onRequestUpdate={fn()}
+                />
+                <ActiveSessionsRailCounterView snapshot={DEMO_ACTIVE_SESSIONS_SNAPSHOT} />
+              </>
+            )}
             onHome={fn()}
             onThreads={fn()}
             onServer={fn()}
@@ -327,7 +341,7 @@ function ShellPreview({
             onOpenProfile={() => setActiveExtension((cur) => (cur === "profile" ? "none" : "profile"))}
             onEditProfile={fn()}
             extension={{
-              active: activeExtension,
+              active: activeExtension === "inbox" || activeExtension === "profile" ? activeExtension : "none",
               inbox: inboxOpen ? inboxPopover : null,
               profile: activeExtension === "profile" ? (
                 <ProfileCard
@@ -349,11 +363,6 @@ function ShellPreview({
                   extension
                 />
               ) : null,
-              update: activeExtension === "update" ? SAMPLE_UPDATE_STATE : null,
-              updateBadgePhase: showUpdateBadge && activeExtension !== "update" ? "collapsedBadge" : null,
-              eligibleMachines: [{ ...fixtureMachine, displayName: "MacBook Pro" }],
-              onOpenUpdate: () => setActiveExtension((cur) => (cur === "update" ? "none" : "update")),
-              onRequestUpdate: fn(),
               onDismiss: () => setActiveExtension("none"),
             }}
           />
@@ -550,27 +559,26 @@ export const MobileDarkUnread: Story = {
   },
   play: async ({ canvasElement }) => {
     const trigger = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.inboxTrigger}"]`)!
-    const face = trigger.querySelector<HTMLElement>('[data-slot="inbox-action-face"]')!
+    const surface = trigger.querySelector<HTMLElement>('[data-slot="inbox-action-surface"]')!
+    const icon = trigger.querySelector<HTMLElement>('[data-slot="inbox-action-icon"]')!
+    const circle = trigger.querySelector<HTMLElement>('[data-slot="inbox-unread-circle"]')!
     const settings = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.userSettingsOpen}"]`)!
     const buttonBox = trigger.getBoundingClientRect()
-    const faceBox = face.getBoundingClientRect()
-    const hintBox = trigger.querySelector("kbd")!.getBoundingClientRect()
-    await expect(faceBox.width).toBe(28)
-    await expect(faceBox.height).toBe(28)
+    const surfaceBox = surface.getBoundingClientRect()
+    await expect(trigger.querySelector("kbd")).toBeNull()
+    await expect(icon.getBoundingClientRect().width).toBeGreaterThan(0)
+    await expect(circle.getBoundingClientRect().width).toBeGreaterThan(0)
+    await expect(surfaceBox.width).toBeGreaterThan(28)
     if (window.matchMedia("(min-width: 640px)").matches) {
       await expect(buttonBox.height).toBe(28)
-      await expect(hintBox.width).toBeGreaterThan(0)
-      await expect(buttonBox.width).toBeCloseTo(28 + hintBox.width)
-      await expect(faceBox.left).toBeCloseTo(buttonBox.left)
-      await expect(faceBox.top).toBeCloseTo(buttonBox.top)
-      await expect(hintBox.left).toBeCloseTo(faceBox.right)
-      await expect(hintBox.right).toBeCloseTo(buttonBox.right)
+      await expect(surfaceBox.height).toBe(28)
+      await expect(surfaceBox.left).toBeCloseTo(buttonBox.left)
+      await expect(surfaceBox.right).toBeCloseTo(buttonBox.right)
     } else {
-      await expect(buttonBox.width).toBe(44)
       await expect(buttonBox.height).toBe(44)
-      await expect(hintBox.width).toBe(0)
-      await expect(faceBox.left - buttonBox.left).toBeCloseTo(8)
-      await expect(faceBox.top - buttonBox.top).toBeCloseTo(8)
+      await expect(buttonBox.width).toBeGreaterThanOrEqual(44)
+      await expect(surfaceBox.height).toBe(30)
+      await expect(surfaceBox.top - buttonBox.top).toBeCloseTo(7)
     }
     await expect(settings.getBoundingClientRect().top).toBeCloseTo(buttonBox.top)
   },
@@ -633,7 +641,12 @@ export const MobileDarkUpdate: Story = {
     initialExtension: "update",
   },
   play: async ({ canvasElement }) => {
-    await assertJoinedMobileExtensionGeometry(canvasElement)
+    await waitFor(async () => {
+      await expect(canvasElement.querySelector(`[data-testid="${tid.daemonUpdateBadge}"]`)).not.toBeNull()
+      await expect(document.querySelector(`[data-testid="${tid.serverRailDaemonUpdatePopover}"]`)).not.toBeNull()
+      await expect(document.querySelector(`[data-testid="${tid.daemonUpdateNotice}"]`)).not.toBeNull()
+      await expect(canvasElement.querySelector(`[data-testid="${tid.userBarExtension}"]`)).toBeNull()
+    })
   },
 }
 
@@ -666,7 +679,12 @@ export const MobileLightUpdate: Story = {
     initialExtension: "update",
   },
   play: async ({ canvasElement }) => {
-    await assertJoinedMobileExtensionGeometry(canvasElement)
+    await waitFor(async () => {
+      await expect(canvasElement.querySelector(`[data-testid="${tid.daemonUpdateBadge}"]`)).not.toBeNull()
+      await expect(document.querySelector(`[data-testid="${tid.serverRailDaemonUpdatePopover}"]`)).not.toBeNull()
+      await expect(document.querySelector(`[data-testid="${tid.daemonUpdateNotice}"]`)).not.toBeNull()
+      await expect(canvasElement.querySelector(`[data-testid="${tid.userBarExtension}"]`)).toBeNull()
+    })
   },
 }
 

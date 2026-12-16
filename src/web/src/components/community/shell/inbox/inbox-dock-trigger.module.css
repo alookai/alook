@@ -1,75 +1,86 @@
-.trigger {
-  width: 44px;
-  height: 44px;
-  gap: 0;
-  border: 0;
-  background: transparent;
-}
 .trigger::after { content: none; }
 
-.face {
-  position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius);
-}
-
 .surface {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 9999px;
+  transition: background-color 180ms ease-out, color 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms ease-out, padding-inline 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.trigger:hover .surface,
+.surface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-color: var(--inbox-unread);
+  opacity: 0;
+  transform: scale(0.96);
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1), filter 150ms ease-out;
+}
+
+.surface[data-variant="unread"]::before {
+  opacity: 1;
+  transform: scale(1);
+}
+
 .trigger[aria-expanded="true"] .surface {
-  background: var(--accent);
+  background: color-mix(in oklab, var(--foreground) 9%, transparent);
 }
 
-.face[data-variant="unread"] {
-  background: var(--inbox-unread);
-  border-radius: 50%;
+@media (hover: hover) and (pointer: fine) {
+  .trigger:hover .surface:not([data-variant="unread"]) {
+    background: color-mix(in oklab, var(--foreground) 9%, transparent);
+  }
+  .trigger:hover .surface[data-variant="unread"]::before {
+    filter: brightness(0.96);
+  }
 }
 
-.face [data-slot="inbox-unread-overflow-count"] {
+.trigger:active .surface[data-variant="unread"] { transform: translateY(0.5px); }
+.trigger:active .surface[data-variant="unread"]::before { filter: brightness(0.93); }
+
+.countSlot {
+  grid-template-columns: 0fr;
+  margin-inline-start: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: grid-template-columns 220ms cubic-bezier(0.22, 1, 0.36, 1), margin-inline-start 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out;
+}
+
+.countSlot[data-unread="true"] {
+  grid-template-columns: 1fr;
+  margin-inline-start: 6px;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.countPill {
+  min-width: 19px;
+  height: 19px;
+  background-color: rgb(255 251 242 / 68%);
+  color: var(--inbox-unread-foreground);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 45%);
   font-size: 11px;
+  transform: scale(0.85);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.shortcutHint {
-  display: none;
-  padding: 0 8px 0 2px;
-  border: none;
-  background: transparent;
-  box-shadow: none;
-  font-size: 10px;
-  line-height: 1;
-}
+.countSlot[data-unread="true"] .countPill { transform: scale(1); }
+.countPill > :not([data-slot="inbox-unread-ellipsis"]) { transform: translateY(1px); }
+.countPill [data-slot="inbox-unread-ellipsis"] { width: 12px; height: 12px; }
+.countPill [data-slot="inbox-unread-overflow-count"] { font-size: 10px; }
 
 @media (min-width: 640px) {
-  .trigger {
-    width: auto;
-    height: 28px;
-  }
+  .countPill { min-width: 18px; height: 18px; }
 
-  .surface {
-    background: color-mix(in oklab, var(--foreground) 5%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
+  @container (max-width: 211px) {
+    .label { display: none; }
+    .surface:not([data-has-count="true"]) { padding-inline: 0; }
+    .surface[data-has-count="true"] { padding-inline: 7px 5px; }
+    .countSlot[data-unread="true"] { margin-inline-start: 4px; }
   }
+}
 
-  .trigger:hover .surface,
-  .trigger[aria-expanded="true"] .surface {
-    background: color-mix(in oklab, var(--foreground) 10%, transparent);
-  }
-
-  @container (min-width: 196px) {
-    .shortcutHint { display: inline-flex; }
-  }
-
-  @container (width < calc(174px + 3.75rem)) {
-    :global([data-slot="community-user-bar-actions"][data-has-update="true"]) > .trigger .shortcutHint {
-      display: none;
-    }
-  }
+@media (prefers-reduced-motion: reduce) {
+  .surface, .surface::before, .countSlot, .countPill { transition: none; }
+  .surface::before, .trigger:active .surface[data-variant="unread"] { transform: none; }
 }

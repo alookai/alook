@@ -38,6 +38,7 @@ import {
   useWorkLiveTurnUsage,
   type WorkLiveTurnPhase,
 } from "@/stores/community/work-stream"
+import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { cn } from "@/lib/utils"
 import { readCachedWorkRuntimeModel } from "./work-draft-store"
 import { formatWorkSessionPhase, formatWorkUsageSummary } from "./work-running-bars"
@@ -88,11 +89,12 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   const liveSessionPhase = useWorkLiveTurnSessionPhase(thread.channelId)
   const liveUsage = useWorkLiveTurnUsage(thread.channelId)
   const liveMatchesThread = Boolean(liveTurnId && (!thread.activeTurnId || liveTurnId === thread.activeTurnId))
+  const isPreview = useCommunityPreviewNavigation()
   const activeMachine = useMemo(() => (thread.machineId ? machines.find((m) => m.id === thread.machineId) : undefined), [machines, thread.machineId])
   const machineOnline = activeMachine ? isPresenceOnline(activeMachine.status) : true
   const runtimeOptions = useMemo(() => normalizeRuntimes(activeMachine, thread.runtime), [activeMachine, thread.runtime])
   const activeRuntimeOption = runtimeOptions.find((r) => r.id === thread.runtime)
-  const discovered = useRuntimeModels(activeMachine?.id ?? "", thread.runtime, { open: configOpen && !isActive })
+  const discovered = useRuntimeModels(isPreview ? "" : (activeMachine?.id ?? ""), thread.runtime, { open: !isPreview && configOpen && !isActive })
   const models = useMemo(() => activeRuntimeOption?.reasoning?.models ?? [], [activeRuntimeOption?.reasoning?.models])
   const matchedModel = useMemo(
     () => (thread.model ? models.find((m) => m.id === thread.model) ?? null : null),
@@ -150,7 +152,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
           onOpenChange={(open) => {
             const nextOpen = !isActive && open
             setConfigOpen(nextOpen)
-            if (activeMachine?.id) discovered.onOpenChange(nextOpen)
+            if (!isPreview && activeMachine?.id) discovered.onOpenChange(nextOpen)
           }}
         >
           <DropdownMenuTrigger

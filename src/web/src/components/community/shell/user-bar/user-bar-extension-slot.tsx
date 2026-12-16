@@ -1,19 +1,12 @@
 "use client"
 
 import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from "react"
-import { CircleAlert, Download, LoaderCircle } from "@/components/icons/lucide";
-import { Button } from "@/components/ui/button"
-import type { MachineSummary } from "@/hooks/community/use-machines"
 import { useKeyboardTransitionAttr, useNativeKeyboard, useNativeKeyboardOpen } from "@/hooks/use-native-keyboard"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import styles from "../inbox/community-inbox-popover.module.css"
 import { COMMUNITY_USER_BAR_HEIGHT_CSS } from "../shell-frame-geometry"
 import { installInboxOutsideDismissGuard, USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
-import {
-  type UserBarExtensionKind,
-  type UserBarUpdateState,
-} from "./user-bar-extension-state"
 
 function isTextEntryTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
@@ -22,14 +15,11 @@ function isTextEntryTarget(target: EventTarget | null): boolean {
 
 type Props = {
   id?: string
-  active: Exclude<UserBarExtensionKind, "none">
+  active: "inbox" | "profile"
   inbox?: ReactNode
   profile?: ReactNode
-  update: UserBarUpdateState | null
-  eligibleMachines: readonly MachineSummary[]
   onDismiss: () => void
   onDismissOutside?: () => void
-  onRequestUpdate: () => void
   interactive?: boolean
   dismissSuspended?: boolean
   animate?: boolean
@@ -44,11 +34,8 @@ export function UserBarExtensionSlot({
   active,
   inbox,
   profile,
-  update,
-  eligibleMachines,
   onDismiss,
   onDismissOutside = onDismiss,
-  onRequestUpdate,
   interactive = true,
   dismissSuspended = false,
   animate = true,
@@ -147,11 +134,7 @@ export function UserBarExtensionSlot({
     onInitialFocus?.()
   }, [active, interactive, presentation, focusOnOpen, onInitialFocus])
 
-  const title = active === "inbox"
-    ? "Inbox"
-    : active === "profile"
-      ? "Your profile"
-      : "Machine update"
+  const title = active === "inbox" ? "Inbox" : "Your profile"
 
   return (
     <div
@@ -194,89 +177,6 @@ export function UserBarExtensionSlot({
         >
           <div className="shrink-0">{profile}</div>
         </div>
-      )}
-      {active === "update" && update && (
-        <DaemonUpdateExtension
-          update={update}
-          eligibleMachines={eligibleMachines}
-          onRequestUpdate={onRequestUpdate}
-        />
-      )}
-    </div>
-  )
-}
-
-function DaemonUpdateExtension({
-  update,
-  eligibleMachines,
-  onRequestUpdate,
-}: {
-  update: UserBarUpdateState
-  eligibleMachines: readonly MachineSummary[]
-  onRequestUpdate: () => void
-}) {
-  const accepted = new Set(update.acceptedMachineIds)
-  const pending = new Set(update.pendingMachineIds)
-  const updatingCount = update.targetMachineIds.filter((machineId) => (
-    accepted.has(machineId) || pending.has(machineId)
-  )).length
-  const retryCount = update.failedMachineIds.length
-  const initialCount = update.targetMachineIds.length
-  const activeCount = updatingCount || initialCount
-  const unavailable = new Set([
-    ...update.acceptedMachineIds,
-    ...update.failedMachineIds,
-    ...update.pendingMachineIds,
-  ])
-  const availableCount = update.targetMachineIds.filter((machineId) => (
-    !unavailable.has(machineId)
-  )).length
-  const updating = update.phase === "updating" || update.pendingMachineIds.length > 0
-  const retry = update.phase === "retry"
-  const description = retry
-    ? updatingCount > 0
-      ? `${updatingCount} ${updatingCount === 1 ? "machine is" : "machines are"} updating. ${retryCount} ${retryCount === 1 ? "update" : "updates"} didn’t start.`
-      : `${retryCount} ${retryCount === 1 ? "update" : "updates"} didn’t start.`
-    : updating
-      ? availableCount > 0
-        ? `${updatingCount} ${updatingCount === 1 ? "machine is" : "machines are"} updating. ${availableCount} ${availableCount === 1 ? "machine is" : "machines are"} ready to update.`
-        : `${activeCount} ${activeCount === 1 ? "machine is" : "machines are"} updating. This notice will disappear once finished.`
-      : initialCount === 1
-        ? "Update the connector on your machine to get the latest improvements."
-        : "Update the connector on your machines to get the latest improvements."
-  const Icon = retry ? CircleAlert : updating ? LoaderCircle : Download
-
-  return (
-    <div data-testid={tid.daemonUpdateNotice} className="flex min-h-36 flex-col justify-between gap-5 p-5">
-      <div className="flex items-start gap-3">
-        <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-secondary text-secondary-foreground">
-          <Icon
-            className={cn("size-4", updating && "animate-spin motion-reduce:animate-none")}
-            aria-hidden
-          />
-        </div>
-        <div className="min-w-0">
-          <h2 className="font-semibold">
-            {retry ? "Connector update needs attention" : updating ? "Updating connectors" : "Connector update available"}
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">{description}</p>
-          {eligibleMachines.length > 0 && (
-            <p className="mt-2 truncate text-xs text-muted-foreground">
-              {eligibleMachines.map((machine) => machine.displayName || machine.hostname).join(", ")}
-            </p>
-          )}
-        </div>
-      </div>
-      {(!updating || retry || availableCount > 0) && (
-        <Button
-          type="button"
-          size="lg"
-          data-testid={tid.daemonUpdateAction}
-          className="self-end px-3 sm:px-2"
-          onClick={onRequestUpdate}
-        >
-          {retry ? "Retry" : "Update"}
-        </Button>
       )}
     </div>
   )

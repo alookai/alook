@@ -60,7 +60,6 @@
   pointer-events: none;
   content: "";
 }
-.update::before { background: var(--secondary); }
 .squareButton:hover::before,
 .inbox[aria-expanded="true"]::before { background: var(--accent); }
 

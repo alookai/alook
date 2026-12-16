@@ -12,13 +12,12 @@ import {
   type RefObject,
   type ReactNode,
 } from "react"
-import { CircleAlert, Download, LoaderCircle, Settings } from "@/components/icons/lucide";
+import { Settings } from "@/components/icons/lucide";
 import { isMobile } from "@alook/shared"
 import { InboxUnreadIndicator } from "../inbox/inbox-unread-indicator"
 import { Avatar } from "../../community-avatar"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
-import type { MachineSummary } from "@/hooks/community/use-machines"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { Presence } from "@/lib/community/models/people"
 import type { Breakpoint } from "@/hooks/use-mobile"
@@ -34,21 +33,12 @@ import { UserBarPopover } from "./user-bar-popover"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import styles from "./user-bar.module.css"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
-import {
-  type UserBarExtensionKind,
-  type UserBarUpdatePhase,
-  type UserBarUpdateState,
-} from "./user-bar-extension-state"
+type UserBarSlotKind = "none" | "inbox" | "profile"
 
 type UserBarExtension = {
-  active: UserBarExtensionKind
+  active: UserBarSlotKind
   inbox: ReactNode
   profile: ReactNode
-  update: UserBarUpdateState | null
-  updateBadgePhase: Exclude<UserBarUpdatePhase, "expanded"> | null
-  eligibleMachines: readonly MachineSummary[]
-  onOpenUpdate: () => void
-  onRequestUpdate: () => void
   onDismiss: () => void
   dismissSuspended?: boolean
 }
@@ -84,9 +74,8 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
   const profileNameTriggerRef = useRef<HTMLButtonElement>(null)
   const lastProfileTriggerRef = useRef<HTMLButtonElement | null>(null)
   const inboxTriggerRef = useRef<HTMLButtonElement>(null)
-  const updateBadgeRef = useRef<HTMLButtonElement>(null)
   const baseRef = useRef<HTMLDivElement>(null)
-  const [pendingExtensionFocus, setPendingExtensionFocus] = useAtom(useCreateAtom<UserBarExtensionKind>("none"))
+  const [pendingExtensionFocus, setPendingExtensionFocus] = useAtom(useCreateAtom<UserBarSlotKind>("none"))
   const [popoverDismissNonce, setPopoverDismissNonce] = useState(0)
   const hasOpenExtension = Boolean(
     inboxOpen
@@ -118,7 +107,6 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
         const focusTarget = visible ? trigger : profileTriggerRef.current
         focusTarget?.focus()
       }
-      else updateBadgeRef.current?.focus()
     })
   }
   const extensionContent = extension && extension.active !== "none" ? (
@@ -127,11 +115,8 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
       active={extension.active}
       inbox={extension.inbox}
       profile={extension.profile}
-      update={extension.update}
-      eligibleMachines={extension.eligibleMachines}
       onDismiss={dismissExtensionWithFocus}
       onDismissOutside={extension.onDismiss}
-      onRequestUpdate={extension.onRequestUpdate}
       interactive={mobile}
       animate={mobile}
       dismissSuspended={extension.dismissSuspended}
@@ -225,7 +210,6 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
             profileNameTriggerRef={profileNameTriggerRef}
             lastProfileTriggerRef={lastProfileTriggerRef}
             inboxTriggerRef={inboxTriggerRef}
-            updateBadgeRef={updateBadgeRef}
             onRequestExtensionFocus={setPendingExtensionFocus}
             extension={extension}
           />
@@ -260,7 +244,7 @@ export function UserBarSkeleton() {
   )
 }
 
-function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, inbox, inboxBar, hasUnread, unreadCount, unreadCountPartial, inboxOpen, inboxOpening, onInboxOpenChange, onInboxPrefetch, hasOpenExtension, dismissOpenSlot, profileTriggerRef, profileNameTriggerRef, lastProfileTriggerRef, inboxTriggerRef, updateBadgeRef, onRequestExtensionFocus, extension }: {
+function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, inbox, inboxBar, hasUnread, unreadCount, unreadCountPartial, inboxOpen, inboxOpening, onInboxOpenChange, onInboxPrefetch, hasOpenExtension, dismissOpenSlot, profileTriggerRef, profileNameTriggerRef, lastProfileTriggerRef, inboxTriggerRef, onRequestExtensionFocus, extension }: {
   extensionId: string
   breakpoint: Breakpoint
   user: { id: string; name: string; avatar: string; presence?: Presence; runningBotCount?: number }
@@ -281,24 +265,13 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
   profileNameTriggerRef: RefObject<HTMLButtonElement | null>
   lastProfileTriggerRef: RefObject<HTMLButtonElement | null>
   inboxTriggerRef: RefObject<HTMLButtonElement | null>
-  updateBadgeRef: RefObject<HTMLButtonElement | null>
-  onRequestExtensionFocus: (extension: UserBarExtensionKind) => void
+  onRequestExtensionFocus: (extension: UserBarSlotKind) => void
   extension?: UserBarExtension
 }) {
   const inboxDescriptionId = useId()
   const mobile = breakpoint === "mobile"
   const runningBotCount = user.runningBotCount ?? 0
   const hasRunningBots = runningBotCount > 0
-  const updateBadgeLabel = extension?.updateBadgePhase === "retry"
-    ? "Retry machine update"
-    : extension?.updateBadgePhase === "updating"
-      ? "Machine update in progress"
-      : "Open machine update"
-  const UpdateBadgeIcon = extension?.updateBadgePhase === "retry"
-    ? CircleAlert
-    : extension?.updateBadgePhase === "updating"
-      ? LoaderCircle
-      : Download
   return (
     <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
       <button ref={profileTriggerRef} onClick={(e) => {
@@ -349,34 +322,8 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
       </button>
       <div
         data-slot="community-user-bar-actions"
-        data-has-update={extension?.updateBadgePhase ? "true" : undefined}
         className="flex shrink-0 items-center gap-1"
       >
-        {extension?.updateBadgePhase && (
-          <IconButton variant="ghost" size="icon-sm"
-            ref={updateBadgeRef}
-            type="button"
-            data-testid={tid.daemonUpdateBadge}
-            className={cn(
-              styles.target,
-              styles.actionTarget,
-              styles.squareButton,
-              styles.update,
-              "rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-              extension.updateBadgePhase === "retry" ? "bg-warning/15 text-warning" : "text-secondary-foreground",
-            )}
-            tooltip={updateBadgeLabel}
-            onClick={() => {
-              onRequestExtensionFocus("update")
-              extension.onOpenUpdate()
-            }}
-          >
-            <UpdateBadgeIcon className={cn(
-              "size-4",
-              extension.updateBadgePhase === "updating" && "animate-spin motion-reduce:animate-none",
-            )} />
-          </IconButton>
-        )}
         {inboxBar ?? (inbox ? (() => {
           const effectiveUnreadCount = unreadCount ?? (hasUnread ? 1 : 0)
           const effectivePartial = unreadCountPartial ?? (unreadCount === undefined && hasUnread)

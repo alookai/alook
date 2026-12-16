@@ -270,12 +270,14 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await expect(inboxIcon).not.toHaveClass(/fill-current/)
     const readTriggerSurfaceStyle = () => inboxTrigger.evaluate((element) => {
       if (!(element instanceof HTMLElement)) throw new Error("Expected HTMLElement inbox trigger")
-      const face = element.querySelector<HTMLElement>('[data-slot="inbox-action-face"]')!
-      const style = getComputedStyle(face)
+      const surface = element.querySelector<HTMLElement>('[data-slot="inbox-action-surface"]')!
+      const style = getComputedStyle(surface)
       return {
         background: style.background,
-        target: [element.offsetWidth, element.offsetHeight],
-        face: [face.offsetWidth, face.offsetHeight],
+        targetHeight: element.offsetHeight,
+        targetWidth: element.offsetWidth,
+        surfaceHeight: surface.offsetHeight,
+        surfaceWidth: surface.offsetWidth,
       }
     })
     const readTriggerFocusRing = () => inboxTrigger.evaluate((element) => (
@@ -285,8 +287,10 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await waitForElementMotion(inboxTrigger)
     const closedTriggerSurfaceStyle = await readTriggerSurfaceStyle()
     const closedTriggerFocusRing = await readTriggerFocusRing()
-    expect(closedTriggerSurfaceStyle.target).toEqual([44, 44])
-    expect(closedTriggerSurfaceStyle.face).toEqual([28, 28])
+    expect(closedTriggerSurfaceStyle.targetHeight).toBe(44)
+    expect(closedTriggerSurfaceStyle.targetWidth).toBeGreaterThanOrEqual(44)
+    expect(closedTriggerSurfaceStyle.surfaceHeight).toBe(30)
+    expect(closedTriggerSurfaceStyle.surfaceWidth).toBeGreaterThan(30)
     await inboxTrigger.click()
     await bob.page.mouse.move(0, 0)
     const mobileSurface = bob.page.getByTestId(tid.userBarExtension)
@@ -305,14 +309,14 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       const openStyle = await readTriggerSurfaceStyle()
       return {
         backgroundChanged: openStyle.background !== closedTriggerSurfaceStyle.background,
-        target: openStyle.target,
-        face: openStyle.face,
+        targetHeight: openStyle.targetHeight,
+        surfaceHeight: openStyle.surfaceHeight,
         boxShadow: await readTriggerFocusRing(),
       }
     }).toEqual({
       backgroundChanged: true,
-      target: [44, 44],
-      face: [28, 28],
+      targetHeight: 44,
+      surfaceHeight: 30,
       boxShadow: "none",
     })
     await expect(bob.page.getByRole("button", { name: "Close Inbox" })).toHaveCount(1)

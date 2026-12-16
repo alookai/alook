@@ -2,6 +2,7 @@
 
 import { MobilePage } from "./mobile-page"
 import { lazy, Suspense, useCallback, useMemo, useRef, useState, type RefObject } from "react"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import type { MobileEntryMotion } from "@/contexts/community/mobile-page-motion"
 import { useSurfaceContinuityMotion } from "@/hooks/use-surface-continuity-motion"
 import { ChannelSidebarSkeleton } from "@/components/community/channels/sidebar/channel-sidebar"
@@ -13,6 +14,7 @@ import { CommunityModuleRoute } from "./community-module-route"
 import { resolveCommunityModulePlan, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { ServerRail } from "./rail/server-rail"
 import { ActiveSessionsRailCounter } from "./rail/active-sessions-rail-counter"
+import { DaemonUpdateRailAlert } from "./rail/daemon-update-rail-alert"
 import { OfflineMachineRailAlert } from "./rail/offline-machine-rail-alert"
 import { UserBar } from "./user-bar/user-bar"
 import { LazyInboxPopover, preloadInboxPopover } from "./inbox/community-inbox-popover-lazy"
@@ -30,7 +32,6 @@ import type { useShellProfileController } from "./user-bar/use-shell-profile-con
 import type { useShellInboxController } from "./inbox/use-shell-inbox-controller"
 import type { useShellDaemonUpdateController } from "./user-bar/use-shell-daemon-update-controller"
 import type { UserBarExtensionState } from "./user-bar/user-bar-extension-state"
-import { userBarUpdateBadgePhase } from "./user-bar/user-bar-extension-state"
 import { COMMUNITY_USER_BAR_BASE_HEIGHT } from "./shell-frame-geometry"
 import type { OpenProfile } from "../social/profile-types"
 import { useRunningOwnedBots } from "@/hooks/community/use-running-owned-bots"
@@ -326,35 +327,41 @@ export function ShellFrameView({
     profile.updateOwnStatus,
     profileInExtension,
   ])
-  const daemonUpdateRequest = daemonUpdate.request
-  const onRequestDaemonUpdate = useCallback(() => { void daemonUpdateRequest() }, [daemonUpdateRequest])
+  const daemonUpdateHandlersRef = useLatestRef({
+    open: onUserBarOpenUpdate,
+    collapse: daemonUpdate.collapse,
+    request: daemonUpdate.request,
+  })
+  const onRequestDaemonUpdate = useCallback(() => {
+    void daemonUpdateHandlersRef.current.request()
+  }, [daemonUpdateHandlersRef])
   const dismissSuspended = Boolean(
     profile.preview
     || profile.attachmentPreview
     || profile.activePage
     || profile.editingProfile,
   )
+  const onRailDaemonUpdateOpenChange = useCallback((open: boolean) => {
+    if (open) daemonUpdateHandlersRef.current.open()
+    else daemonUpdateHandlersRef.current.collapse?.()
+  }, [daemonUpdateHandlersRef])
+  const daemonUpdateOpen = userBarExtension.active === "update" && !(breakpoint === "mobile" && surface === "detail")
+  const userBarActiveExtension: "none" | "inbox" | "profile" =
+    userBarExtension.active === "inbox" || userBarExtension.active === "profile"
+      ? userBarExtension.active
+      : "none"
   const userBarExtensionProp = useMemo(() => ({
-    active: userBarExtension.active,
+    active: userBarActiveExtension,
     inbox: inboxElement,
     profile: profileElement,
-    update: daemonUpdate.update,
-    updateBadgePhase: userBarUpdateBadgePhase(userBarExtension),
-    eligibleMachines: daemonUpdate.eligibleMachines,
-    onOpenUpdate: onUserBarOpenUpdate,
-    onRequestUpdate: onRequestDaemonUpdate,
     onDismiss: dismissUserBarExtension,
     dismissSuspended,
   }), [
-    daemonUpdate.eligibleMachines,
-    daemonUpdate.update,
     dismissSuspended,
     dismissUserBarExtension,
     inboxElement,
-    onRequestDaemonUpdate,
-    onUserBarOpenUpdate,
     profileElement,
-    userBarExtension,
+    userBarActiveExtension,
   ])
   const userBarClearancePx = COMMUNITY_USER_BAR_BASE_HEIGHT
   const [dmRetryNonce, setDmRetryNonce] = useState(0)
@@ -388,12 +395,30 @@ export function ShellFrameView({
       ? <MobilePage key={modulePlan.route === "me-thread-detail" ? "me-thread-detail" : "me-detail"} parentPath={meDetailParentPath}>{content}</MobilePage>
       : content
   }, [children, checkpoint.targetHref, dmRetryNonce, handleDmChunkRetry, mainDmId, mainHref, mainKind, mainModule, modulePlan.route, profile.currentUser.id, routeCommitted, surface])
+  const daemonUpdateMachines = daemonUpdate.update ? daemonUpdate.eligibleMachines : undefined
   const railFooter = useMemo(() => (
     <>
-      <ActiveSessionsRailCounter isWorkThreadsRoute={isThreadsSidebar} />
       <OfflineMachineRailAlert onOpenMachines={rail.onOpenMachines} />
+      {daemonUpdate.update ? (
+        <DaemonUpdateRailAlert
+          update={daemonUpdate.update}
+          eligibleMachines={daemonUpdateMachines ?? []}
+          open={daemonUpdateOpen}
+          onOpenChange={onRailDaemonUpdateOpenChange}
+          onRequestUpdate={onRequestDaemonUpdate}
+        />
+      ) : null}
+      <ActiveSessionsRailCounter isWorkThreadsRoute={isThreadsSidebar} />
     </>
-  ), [isThreadsSidebar, rail.onOpenMachines])
+  ), [
+    daemonUpdate.update,
+    daemonUpdateMachines,
+    daemonUpdateOpen,
+    isThreadsSidebar,
+    onRailDaemonUpdateOpenChange,
+    onRequestDaemonUpdate,
+    rail.onOpenMachines,
+  ])
   if (modulePlan.route === "community-root-redirect") {
     return <CommunitySessionPendingFrame pathname={contentHref}>{main}</CommunitySessionPendingFrame>
   }
