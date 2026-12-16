@@ -31,7 +31,11 @@ import {
   restoreAttentionOptimisticSnapshot,
   type AttentionScopeOptimisticSnapshot,
 } from "@/lib/community-db/sync"
-import { reconcileAccountAttention } from "./use-account-attention"
+import {
+  advanceAccountAttentionReadRevisionIfContiguous,
+  isAccountAttentionContiguousEligible,
+  reconcileAccountAttention,
+} from "./use-account-attention"
 
 export const READ_COORDINATOR_DEBOUNCE_MS = 500
 
@@ -354,6 +358,20 @@ class ReadCoordinator {
     })
   }
 
+  waitForInFlightOwnReadIfContiguous(targetRevision: number): Promise<void> | null {
+    if (this.disposed) return null
+    const clock = getCommunityDbRegistry(this.queryClient)?.collections.readStateClock.get("account")?.revision
+    if (clock === undefined || clock < 0 || targetRevision !== clock + 1) return null
+    const pending: Promise<unknown>[] = []
+    for (const scope of this.scopesMap.values()) {
+      if (scope.inFlight?.phase === "mutation") {
+        pending.push(scope.inFlight.completion)
+      }
+    }
+    if (pending.length === 0) return null
+    return Promise.allSettled(pending).then(() => undefined)
+  }
+
   private schedule(key: string, delay: number) {
     const scope = this.scope(key)
     if (this.disposed || !scope || scope.inFlight || scope.timer !== null) return
@@ -486,12 +504,21 @@ class ReadCoordinator {
       return { committed: false, reconciled: false }
     }
     if (!this.attemptActive(key, attemptEpoch, identityEpoch)) return { committed: false, reconciled: false }
+    let contiguousClockAdvanced = false
     if (target.intent.seq === response.targetSeq && target.messageCreatedAt) await publishCommunityConversationReadState(this.queryClient, {
       channelId: target.intent.channelId,
       lastReadMessageId: target.intent.messageId,
       lastReadAt: target.messageCreatedAt!,
       lastReadSeq: response.targetSeq,
-    }, response.revision, { token: target.proof, signal: target.request.signal ?? undefined }, "advance")
+    }, response.revision, { token: target.proof, signal: target.request.signal ?? undefined }, "advance", {
+      changed: response.changed,
+      isAttentionEligible: (previousClock) => isAccountAttentionContiguousEligible(this.queryClient, previousClock),
+      onClockAdvanced: (previousClock, nextRevision) => {
+        if (advanceAccountAttentionReadRevisionIfContiguous(this.queryClient, previousClock, nextRevision)) {
+          contiguousClockAdvanced = true
+        }
+      },
+    })
     await settleInboxReadReservationGeneration(this.queryClient, target.generation, true, target.intent.channelId)
     if (!this.attemptActive(key, attemptEpoch, identityEpoch)) return { committed: false, reconciled: false }
     this.update(key, (scope) => ({ ...scope, confirmedSeq: Math.max(scope.confirmedSeq, response.targetSeq), dirty: sameIntent(scope.dirty ?? target, target) ? null : scope.dirty, inFlight: scope.inFlight ? { ...scope.inFlight, phase: "reconciling" } : null }))
@@ -499,7 +526,16 @@ class ReadCoordinator {
     const defer = active.deferInboxDms?.() === true || active.drainCutoff !== undefined && current.accepted !== null && current.accepted.generation > active.drainCutoff
     try {
       target.request.assertActive()
-      await reconcileAccountReadState(this.queryClient, { targetRevision: response.revision })
+      if (contiguousClockAdvanced) {
+        const registry = getCommunityDbRegistry(this.queryClient)
+        if (registry) {
+          projectRegisteredReadCoordinatorSnapshot(this.queryClient, {
+            readStates: [...registry.collections.readStates.values()],
+          })
+        }
+      } else {
+        await reconcileAccountReadState(this.queryClient, { targetRevision: response.revision })
+      }
       if (!this.attemptActive(key, attemptEpoch, identityEpoch)) return { committed: true, reconciled: false }
       target.request.assertActive()
       publishInboxProjectionGenerationTerminal(this.queryClient, target.generation, defer ? "deferred" : "success")
@@ -668,4 +704,11 @@ export function flushPendingReadIntents(
 
 export function resumeReadCoordinator(queryClient: QueryClient) {
   coordinators.get(queryClient)?.resume()
+}
+
+export function waitForInFlightOwnReadIfContiguous(
+  queryClient: QueryClient,
+  targetRevision: number,
+): Promise<void> | null {
+  return coordinators.get(queryClient)?.waitForInFlightOwnReadIfContiguous(targetRevision) ?? null
 }

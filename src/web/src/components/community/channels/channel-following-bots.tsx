@@ -516,7 +516,7 @@ export function useConversationFollowingBots(
   const query = useChannelFollowingBots(channelId, { enabled })
   const hasFollowingBots = enabled && query.bots.length > 0
 
-  const toggle = hasFollowingBots ? (
+  const toggle = useMemo(() => (hasFollowingBots ? (
     <FollowingBotsToggleButton
       open={drawer.open}
       totalCount={query.bots.length}
@@ -525,7 +525,7 @@ export function useConversationFollowingBots(
       controlsId={trayId}
       onToggle={drawer.toggle}
     />
-  ) : null
+  ) : null), [drawer.open, drawer.toggle, hasFollowingBots, query.bots.length, query.runningCount, showCount, trayId])
 
   const tray = hasFollowingBots ? (
     <FollowingBotsTray

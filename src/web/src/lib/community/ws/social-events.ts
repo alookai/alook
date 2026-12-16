@@ -33,6 +33,8 @@ import {
   dismissMobileSystemNotificationConversation,
 } from "@/lib/community/notifications/mobile-system-notification"
 import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
+import { deferFocusedUnreadAttentionReconcile } from "@/hooks/community/inbox-read-reservation"
+import { waitForInFlightOwnReadIfContiguous } from "@/hooks/community/read-coordinator"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { absorbPassiveUnreadBumpInMemory, applyCommunityDmBlockAccess } from "@/lib/community-db/sync"
 
@@ -85,8 +87,7 @@ function applyReadStateEnvelope(
       }
     }
   }
-  const outcome = projectReadStateEnvelope(context.queryClient, event)
-  if (outcome === "gap") {
+  const runGapReconcile = () => {
     void reconcileAccountReadState(context.queryClient, {
       targetRevision: event.revision,
     }).then((snapshot) => {
@@ -98,6 +99,21 @@ function applyReadStateEnvelope(
       }
       dismissAdvancedNativeConversations(viewerId, context, previousReadSeq, snapshot.readStates)
     }).catch(() => undefined)
+  }
+  const outcome = projectReadStateEnvelope(context.queryClient, event)
+  if (outcome === "gap") {
+    const ownRead = event.type === "community:read_state.advanced"
+      ? waitForInFlightOwnReadIfContiguous(context.queryClient, event.revision)
+      : null
+    if (ownRead) {
+      void ownRead.then(() => {
+        if (projectReadStateEnvelope(context.queryClient, event) === "gap") {
+          runGapReconcile()
+        }
+      })
+      return
+    }
+    runGapReconcile()
   }
 }
 
@@ -129,7 +145,17 @@ export function handleUnreadBump(
     if (event.passive && absorbPassiveUnreadBumpInMemory(queryClient, event.channelId, evidence?.seq)) {
       return
     }
-    scheduleAccountAttentionReconcile(queryClient, { channelId: event.channelId, messageId: evidence?.messageId })
+    const deferredFocused = !event.passive
+      && evidence?.seq !== undefined
+      && Boolean(context.matchesFocus?.(event))
+      && deferFocusedUnreadAttentionReconcile(queryClient, {
+        channelId: event.channelId,
+        seq: evidence.seq,
+        messageId: evidence.messageId,
+      })
+    if (!deferredFocused) {
+      scheduleAccountAttentionReconcile(queryClient, { channelId: event.channelId, messageId: evidence?.messageId })
+    }
     if (!event.passive && evidence && isDesktop()) {
       void resolveDesktopSystemNotificationCandidate(
         evidence.messageEvent,

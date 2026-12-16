@@ -24,6 +24,8 @@ import {
 import { clearTypingIndicator, typingScopeKey } from "@/lib/community/messages/typing"
 import type { CommunityWsHandlerContext } from "@/lib/community/ws/handler-context"
 import { appendContiguousTailMessageToWindow, scheduleFocusedMessageGapRepair } from "@/lib/community/messages/message-reconcile"
+import { messageWindowIdentity } from "@/lib/community/messages/message-window"
+import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { armInboxReadReservationCandidate } from "@/hooks/community/inbox-read-reservation"
 import {
   approvalProfilePatches,
@@ -56,6 +58,29 @@ function warmLiveForumChildOwner(
     .catch(() => undefined)
 }
 
+function shouldSkipRedundantOverlayDispatch(
+  queryClient: CommunityWsHandlerContext["queryClient"],
+  channelId: string,
+  scope: { kind: "channel"; id: string; serverId: string } | { kind: "dm"; id: string },
+  projected: { authorId?: string | null; clientNonce?: string | null },
+  viewerId: string | null | undefined,
+  appendedToWindow: boolean,
+): boolean {
+  if (!appendedToWindow) return false
+  if (viewerId && projected.authorId === viewerId) return false
+  if (projected.clientNonce && !projected.clientNonce.startsWith("srv:")) return false
+  const overlayEntry = getCommunityRuntime(queryClient).messageStream.get().entries.get(messageScopeKey(scope))
+  if (overlayEntry && overlayEntry.state.outboxByNonce.size > 0) return false
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.channelMessages(channelId) })) {
+    const identity = messageWindowIdentity(query.queryKey)
+    if (!identity) continue
+    if (identity.initial.mode !== "newest" || identity.tag !== null) {
+      if (query.getObserversCount() > 0) return false
+    }
+  }
+  return true
+}
+
 export function handleMessageCreate(
   event: CommunityMessageCreate,
   {
@@ -76,7 +101,7 @@ export function handleMessageCreate(
     && matchesFocus(event)
   const projected = projectCommunityWsEventToDb(queryClient, event, contract)
   if (!projected) return
-  appendContiguousTailMessageToWindow(queryClient, event.channelId, projected)
+  const appendedToWindow = appendContiguousTailMessageToWindow(queryClient, event.channelId, projected)
   runWorkMessagePersistedHooks(queryClient, {
     channelId: event.channelId,
     clientNonce: event.message.clientNonce,
@@ -100,20 +125,26 @@ export function handleMessageCreate(
         { kind: "channel", scopeId: event.channelId, serverId },
         event.message.seq,
       )
-      getCommunityRuntime(queryClient).messageStream.actions.dispatch(
-        { kind: "channel", id: event.channelId, serverId },
-        { type: "wsMessage", message: projected },
-      )
+      const scope = { kind: "channel" as const, id: event.channelId, serverId }
+      if (!shouldSkipRedundantOverlayDispatch(queryClient, event.channelId, scope, projected, viewerId, appendedToWindow)) {
+        getCommunityRuntime(queryClient).messageStream.actions.dispatch(
+          scope,
+          { type: "wsMessage", message: projected },
+        )
+      }
     } else if (event.channelId !== sub.dmConversationId) {
       void scheduleFocusedMessageGapRepair(
         queryClient,
         { kind: "dm", scopeId: event.channelId },
         event.message.seq,
       )
-      getCommunityRuntime(queryClient).messageStream.actions.dispatch(
-        { kind: "dm", id: event.channelId },
-        { type: "wsMessage", message: projected },
-      )
+      const scope = { kind: "dm" as const, id: event.channelId }
+      if (!shouldSkipRedundantOverlayDispatch(queryClient, event.channelId, scope, projected, viewerId, appendedToWindow)) {
+        getCommunityRuntime(queryClient).messageStream.actions.dispatch(
+          scope,
+          { type: "wsMessage", message: projected },
+        )
+      }
     }
   }
   if (event.channelId === sub.dmConversationId) {
@@ -122,10 +153,13 @@ export function handleMessageCreate(
       { kind: "dm", scopeId: event.channelId },
       event.message.seq,
     )
-    getCommunityRuntime(queryClient).messageStream.actions.dispatch(
-      { kind: "dm", id: event.channelId },
-      { type: "wsMessage", message: projected },
-    )
+    const scope = { kind: "dm" as const, id: event.channelId }
+    if (!shouldSkipRedundantOverlayDispatch(queryClient, event.channelId, scope, projected, viewerId, appendedToWindow)) {
+      getCommunityRuntime(queryClient).messageStream.actions.dispatch(
+        scope,
+        { type: "wsMessage", message: projected },
+      )
+    }
   }
   // Replayed messages must not clear current typing; only the first delivery does.
   if (hasSeenMessage) return

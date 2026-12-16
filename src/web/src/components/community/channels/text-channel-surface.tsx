@@ -165,9 +165,20 @@ export function TextChannelSurface({
     setRightPanel(null)
   }, [channelId, setRightPanel])
 
-  const togglePanel = (panel: Exclude<RightPanel, null>) => {
+  const togglePanel = useCallback((panel: Exclude<RightPanel, null>) => {
     setRightPanel((current) => current === panel ? null : panel)
-  }
+  }, [setRightPanel])
+  const handleOpenPinned = useCallback(() => {
+    setRightPanel("pinned")
+  }, [setRightPanel])
+  const handleLeaveChannel = useMemo(() => (
+    onLeaveChannel
+      ? async () => {
+          await onLeaveChannel()
+          onNavigateParent?.()
+        }
+      : undefined
+  ), [onLeaveChannel, onNavigateParent])
   const canWrite = canPost
   const inputActive = routeActive && feed.navigationBlocked === false && canWrite
   const insertQuote = useCallback((quote: ComposerQuoteInput) => {
@@ -217,6 +228,42 @@ export function TextChannelSurface({
     </>
   ) : undefined
 
+  const headerElement = useMemo(() => (
+    <ChannelHeader
+      channel={channelName}
+      titleState={channelTitleState}
+      kind="text"
+      rightPanel={rightPanel}
+      onToggle={togglePanel}
+      extraActions={followingBots.toggle}
+      notifLevel={notificationLevel}
+      inheritedNotifLevel={inheritedNotificationLevel}
+      defaultNotifHint={defaultNotificationHint}
+      onSetNotifLevel={onSetNotificationLevel}
+      mobileBack={onNavigateParent}
+      isPrivate={isPrivate}
+      isReadOnly={isReadOnly}
+      leaveDescription={isPrivate ? PRIVATE_CHANNEL_LEAVE_DESCRIPTION : undefined}
+      showLeave={canShowLeaveChannel}
+      onLeave={handleLeaveChannel}
+    />
+  ), [
+    canShowLeaveChannel,
+    channelName,
+    channelTitleState,
+    defaultNotificationHint,
+    followingBots.toggle,
+    handleLeaveChannel,
+    inheritedNotificationLevel,
+    isPrivate,
+    isReadOnly,
+    notificationLevel,
+    onNavigateParent,
+    onSetNotificationLevel,
+    rightPanel,
+    togglePanel,
+  ])
+
   return (
     <MessageChannelController
       channelId={channelId}
@@ -230,7 +277,7 @@ export function TextChannelSurface({
       feed={feed}
       uiHandlers={uiHandlers}
       onOpenThread={onOpenThread}
-      onOpenPinned={() => setRightPanel("pinned")}
+      onOpenPinned={handleOpenPinned}
       onInsertQuote={insertQuote}
       resolveUserName={resolveUserName}
     >
@@ -243,26 +290,7 @@ export function TextChannelSurface({
           secondary={secondary}
           loadingPending={feed.isLoading}
           loadingPendingLabel="Loading conversation"
-          header={(
-            <ChannelHeader
-              channel={channelName}
-              titleState={channelTitleState}
-              kind="text"
-              rightPanel={rightPanel}
-              onToggle={togglePanel}
-              extraActions={followingBots.toggle}
-              notifLevel={notificationLevel}
-              inheritedNotifLevel={inheritedNotificationLevel}
-              defaultNotifHint={defaultNotificationHint}
-              onSetNotifLevel={onSetNotificationLevel}
-              mobileBack={onNavigateParent}
-              isPrivate={isPrivate}
-              isReadOnly={isReadOnly}
-              leaveDescription={isPrivate ? PRIVATE_CHANNEL_LEAVE_DESCRIPTION : undefined}
-              showLeave={canShowLeaveChannel}
-              onLeave={onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent?.() } : undefined}
-            />
-          )}
+          header={headerElement}
           headerTray={followingBots.tray}
           messageListProps={{
             ...buildMessageListProps(feed),
@@ -320,7 +348,7 @@ export function TextChannelSurface({
                 onAcceptSend={controller.acceptMessage}
                 onTyping={controller.handleTyping}
                 replyingTo={controller.replyTo ?? undefined}
-                onCancelReply={() => controller.setReplyTo(null)}
+                onCancelReply={controller.clearReply}
                 autoFocus={breakpoint === "desktop" && !embedded && !secondary}
                 deferEditorMount={breakpoint === "mobile" || embedded || secondary}
                 draftKey={`${serverId}/${channelId}`}

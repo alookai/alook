@@ -43,6 +43,11 @@ function mentionDisplayLabel(label: string): string {
   return label.replace(/#\d{4,}$/, "")
 }
 
+const recentSpeakerOrderCache = new WeakMap<
+  Member[],
+  { recentIds: readonly string[]; result: Member[] }
+>()
+
 // Reorders channel @-mention candidates so recent speakers in the current
 // conversation appear first (most recent speaker first), while members who
 // have not spoken in the loaded window keep their existing relative order.
@@ -56,6 +61,7 @@ export function orderMembersByRecentSpeakers(
     memberByUserId.set(member.userId, member)
   }
   const recent: Member[] = []
+  const recentIds: string[] = []
   const seen = new Set<string>()
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i]
@@ -64,16 +70,31 @@ export function orderMembersByRecentSpeakers(
     if (!member) continue
     seen.add(message.authorId)
     recent.push(member)
+    recentIds.push(message.authorId)
     if (recent.length === members.length) break
   }
   if (recent.length === 0) return members
+  const cached = recentSpeakerOrderCache.get(members)
+  if (
+    cached
+    && cached.recentIds.length === recentIds.length
+    && cached.recentIds.every((id, index) => id === recentIds[index])
+  ) {
+    return cached.result
+  }
   const ordered = recent.length === members.length
     ? recent
     : [...recent, ...members.filter((member) => !seen.has(member.userId))]
+  let sameAsInput = true
   for (let i = 0; i < members.length; i += 1) {
-    if (ordered[i] !== members[i]) return ordered
+    if (ordered[i] !== members[i]) {
+      sameAsInput = false
+      break
+    }
   }
-  return members
+  const result = sameAsInput ? members : ordered
+  recentSpeakerOrderCache.set(members, { recentIds, result })
+  return result
 }
 
 // Pure ranker — exported for tests. Items are everyone/here followed by

@@ -14,6 +14,92 @@ function sessionTimeoutError() {
   return new DOMException("Session request timed out", "TimeoutError")
 }
 
+function intercept<T extends object>(target: T, method: keyof T, invoke: (call: () => unknown) => unknown) {
+  const original = target[method]
+  if (typeof original !== "function" || !Object.isExtensible(target)) return
+  if (Object.getOwnPropertyDescriptor(target, method)?.configurable === false) return
+  Object.defineProperty(target, method, {
+    configurable: true,
+    writable: true,
+    value(this: unknown, ...args: unknown[]) {
+      const call = () => Reflect.apply(original, this, args)
+      return this === target ? invoke(call) : call()
+    },
+  })
+}
+
+function watchBody(body: ReadableStream<Uint8Array>, settle: () => void) {
+  const getReader = body.getReader.bind(body)
+  intercept(body, "getReader", call => {
+    const reader = call() as ReadableStreamDefaultReader<Uint8Array>
+    const closed = reader.closed
+    let released = false
+    intercept(reader, "releaseLock", release => {
+      const result = release()
+      released = true
+      return result
+    })
+    void closed.then(settle, () => {
+      if (!released || reader.closed !== closed) settle()
+    })
+    return reader
+  })
+  intercept(body, "cancel", call => {
+    const locked = body.locked
+    const result = call() as Promise<void>
+    if (!locked) void result.then(settle, settle)
+    return result
+  })
+  intercept(body, "pipeTo", call => {
+    const result = call() as Promise<void>
+    void result.then(settle, () => {
+      if (body.locked) return
+      // Streams Standard, ReadableStreamReaderGenericRelease replaces the closed
+      // promise only when the stream is already closed or errored.
+      const probe = getReader()
+      const closed = probe.closed
+      probe.releaseLock()
+      if (probe.closed !== closed) settle()
+    })
+    return result
+  })
+}
+
+function attachBodyAbortCleanup(response: Response, cleanup: () => void): Response {
+  let pending = 0
+  function bind(target: Response) {
+    pending++
+    let settled = false
+    function settle() {
+      if (settled) return
+      settled = true
+      if (--pending === 0) cleanup()
+    }
+    if (!target.body) {
+      settle()
+      return
+    }
+    watchBody(target.body, settle)
+    for (const method of ["text", "json", "arrayBuffer", "blob", "formData", "bytes"] as const) {
+      intercept(target, method, call => {
+        const available = !target.bodyUsed && !target.body?.locked
+        const result = call() as Promise<unknown>
+        if (available && target.bodyUsed) void result.then(settle, settle)
+        return result
+      })
+    }
+    intercept(target, "clone", call => {
+      const previous = target.body
+      const clone = call() as Response
+      if (target.body && target.body !== previous) watchBody(target.body, settle)
+      bind(clone)
+      return clone
+    })
+  }
+  bind(response)
+  return response
+}
+
 export function createSessionTransport(nativeFetch: typeof fetch, origin: string) {
   const pending = new Set<Promise<void>>()
   let activeLease: { key: symbol; released: Promise<void>; release: () => void } | undefined
@@ -78,7 +164,14 @@ export function createSessionTransport(nativeFetch: typeof fetch, origin: string
     const completion = transport.then(response => {
       clearTimer()
       receivedHeaders = true
-      if (signal?.aborted) wire.abort(signal.reason)
+      if (signal?.aborted) {
+        wire.abort(signal.reason)
+        signal.removeEventListener("abort", onAbort)
+        return response
+      }
+      if (signal) {
+        return attachBodyAbortCleanup(response, () => signal.removeEventListener("abort", onAbort))
+      }
       return response
     }, error => {
       clearTimer()

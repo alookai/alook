@@ -1596,4 +1596,128 @@ describe("community DB projections", () => {
       warmClient.clear()
     }
   })
+
+  it("reveals a warm channel directory at first subscription without waiting for another write", async () => {
+    const source = new QueryClient()
+    const seed = createCommunityDbRegistry(source, "viewer")
+    await seed.preload()
+    ingestServerDetail(seed, serverDirectoryFixture({ id: "s1", name: "Server", categories: [
+      { id: "cat", name: "Channels", channels: [
+        { id: "large", name: "Large", active: false, unread: false },
+        { id: "beta", name: "Beta", active: false, unread: false },
+      ] },
+    ] }))
+    const client = new QueryClient()
+    for (const [key, value] of source.getQueriesData({})) {
+      if (value !== undefined) client.setQueryData(key, value)
+    }
+    await seed.cleanup()
+    source.clear()
+    const registry = createCommunityDbRegistry(client, "viewer")
+    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
+      QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children),
+    )
+    const view = renderHook(() => useServerTreeProjection("s1"), { wrapper })
+    try {
+      await waitFor(() => expect(registry.collections.channels.status).toBe("ready"))
+      expect(registry.collections.channels.base.get("beta")?.name).toBe("Beta")
+      await waitFor(() => expect(view.result.current?.categories[0]?.channels.map(row => row.id)).toEqual(["large", "beta"]))
+    } finally {
+      view.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
+  })
+
+  it("keeps structural text-channel projections render-silent on lastMessageAt-only patches while preserving canonical lastMessageAt and thread reactivity", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(queryClient, "viewer-structural")
+    await registry.preload()
+    ingestServers(registry, serverRailResponseFixture({
+      servers: [{ id: "s1", name: "Server", initial: "S", active: false, unread: false, mentions: 0, ownerId: "viewer-structural" }],
+    }, "viewer-structural"))
+    ingestServerDetail(registry, serverDirectoryFixture({
+      id: "s1",
+      name: "Server",
+      categories: [{ id: "cat1", name: "General", channels: [{ id: "c1", name: "general", active: false, unread: false }] }],
+    }))
+    await registry.collections.channels.utils.writeUpsert(canonicalChannelRow(channelResourceFixture({
+      id: "t1",
+      serverId: "s1",
+      categoryId: null,
+      type: "thread",
+      name: "thread-one",
+      parentChannelId: "c1",
+      parentMessageId: "m-root",
+      lastMessageAt: "2026-12-16T00:00:00.000Z",
+    })))
+
+    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      React.createElement(CommunityDbProvider, { registry }, children),
+    )
+    let textRenders = 0
+    let threadRenders = 0
+    const textView = renderHook(() => {
+      textRenders += 1
+      return {
+        tree: useServerTreeProjection("s1"),
+        route: useRouteChannelProjection("c1"),
+        dir: useChannelRefDirectoryProjection(),
+      }
+    }, { wrapper })
+    const threadView = renderHook(() => {
+      threadRenders += 1
+      return useRouteChannelProjection("t1")
+    }, { wrapper })
+
+    try {
+      await waitFor(() => expect(textView.result.current.tree?.id).toBe("s1"))
+      const beforeTree = textView.result.current.tree
+      const beforeRoute = textView.result.current.route
+      const beforeDir = textView.result.current.dir
+      const beforeTextRenders = textRenders
+      const beforeThreadRenders = threadRenders
+
+      await act(async () => {
+        await registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+          ...registry.collections.channels.get("c1")!,
+          lastMessageAt: "2026-12-16T00:01:00.000Z",
+        }))
+      })
+
+      expect(registry.collections.channels.get("c1")?.lastMessageAt).toBe("2026-12-16T00:01:00.000Z")
+      expect(textRenders).toBe(beforeTextRenders)
+      expect(textView.result.current.tree).toBe(beforeTree)
+      expect(textView.result.current.route).toBe(beforeRoute)
+      expect(textView.result.current.dir).toBe(beforeDir)
+
+      // Non-volatile structural edits (e.g. rename) still propagate immediately.
+      await act(async () => {
+        await registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+          ...registry.collections.channels.get("c1")!,
+          name: "announcements",
+        }))
+      })
+      await waitFor(() => expect(textView.result.current.route?.name).toBe("announcements"))
+      expect(textView.result.current.tree?.categories[0]?.channels[0]?.name).toBe("announcements")
+      expect(textView.result.current.dir?.[0]?.channels[0]?.name).toBe("announcements")
+
+      // Thread lastMessageAt remains reactive for thread/forum activity views.
+      await act(async () => {
+        await registry.collections.channels.utils.writeUpsert(canonicalChannelRow({
+          ...registry.collections.channels.get("t1")!,
+          lastMessageAt: "2026-12-16T00:02:00.000Z",
+        }))
+      })
+      await waitFor(() => expect(threadView.result.current?.lastMessageAt).toBe("2026-12-16T00:02:00.000Z"))
+      expect(threadRenders).toBeGreaterThan(beforeThreadRenders)
+    } finally {
+      textView.unmount()
+      threadView.unmount()
+      await registry.cleanup()
+      queryClient.clear()
+    }
+  })
 })

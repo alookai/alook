@@ -14,6 +14,25 @@ import { retainBlobUrl } from "@/lib/community/media/blob-url-lease"
 
 export type RemoteImageStatus = "pending" | "ready" | "error"
 
+const onlineReconnectListeners = new Set<() => void>()
+
+function handleWindowOnline() {
+  for (const listener of [...onlineReconnectListeners]) listener()
+}
+
+function subscribeWindowOnline(listener: () => void): () => void {
+  if (onlineReconnectListeners.size === 0) {
+    window.addEventListener("online", handleWindowOnline)
+  }
+  onlineReconnectListeners.add(listener)
+  return () => {
+    if (!onlineReconnectListeners.delete(listener)) return
+    if (onlineReconnectListeners.size === 0) {
+      window.removeEventListener("online", handleWindowOnline)
+    }
+  }
+}
+
 function isImmediateLocalSource(source?: string): boolean {
   return Boolean(source && source.startsWith("blob:"))
 }
@@ -209,9 +228,7 @@ export function useRemoteImageAttempt({ source, retainImage = false }: { source?
   })
   useEffect(() => {
     if (source === undefined) return
-    const onOnline = () => retryAfterReconnect()
-    window.addEventListener("online", onOnline)
-    return () => window.removeEventListener("online", onOnline)
+    return subscribeWindowOnline(() => retryAfterReconnect())
   }, [source])
 
   const sourceChanged = state.source !== source

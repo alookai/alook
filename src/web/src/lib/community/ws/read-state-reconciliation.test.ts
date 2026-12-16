@@ -136,4 +136,28 @@ describe("native account read-state reconciliation", () => {
     expect((await reconcileAccountReadState(owner.client, { targetRevision: 3, reconcileAttention: false })).revision).toBe(3)
     expect(apiFetch).toHaveBeenCalledTimes(2)
   })
+
+  it("skips eager parallel initialAttention when targetRevision advances past the local readStateClock", async () => {
+    await owner.registry.collections.readStateClock.utils.writeUpsert({ id: "account", revision: 4 })
+    const readGate = deferred<ReturnType<typeof snapshot>>()
+    let attentionCalls = 0
+    apiFetch.mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/community/users/me/read-state")) return readGate.promise
+      if (url === "/api/community/users/me/attention") {
+        attentionCalls += 1
+        return attention
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+
+    const pending = reconcileAccountReadState(owner.client, { targetRevision: 5 })
+    await Promise.resolve()
+    await Promise.resolve()
+    // Must not eagerly fetch /attention while /read-state is still in flight for a newer revision.
+    expect(attentionCalls).toBe(0)
+
+    readGate.resolve(snapshot(5))
+    await pending
+    expect(attentionCalls).toBe(1)
+  })
 })

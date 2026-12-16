@@ -4,7 +4,7 @@ import { QueryClient } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { getCommunityDbRegistry, createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { ingestServerDetail, ingestMessages, ingestAttentionSnapshot, captureCommunityLiveSnapshotToken, publishCommunityChannelFields, publishCommunityChannelMetadata } from "@/lib/community-db/sync"
-import { activateInboxProjectionTicket, armInboxReadReservationCandidate, armThreadOpenerReservationHandoff, clearThreadOpenerReservationHandoff, completeThreadOpenerReservationHandoff, getThreadOpenerReservationHandoff, inboxChannelRowTarget, inboxDmRowTarget, inboxReadCandidateFingerprint, inboxThreadRowTarget, publishInboxProjectionGenerationTerminal, promoteInboxReadReservation, registerInboxProjectionTicket, registerThreadOpenerRouteLease, registerInboxReadReservationSurface, releaseThreadOpenerRouteLease, releaseInboxReadReservationSurface, cancelInboxProjectionTicket, settleInboxReadReservationGeneration, takeInboxReadReservationNegative, terminateThreadOpenerReservationHandoff, type InboxRowTarget } from "./inbox-read-reservation"
+import { activateInboxProjectionTicket, armInboxReadReservationCandidate, armThreadOpenerReservationHandoff, clearThreadOpenerReservationHandoff, completeThreadOpenerReservationHandoff, deferFocusedUnreadAttentionReconcile, getThreadOpenerReservationHandoff, inboxChannelRowTarget, inboxDmRowTarget, inboxReadCandidateFingerprint, inboxThreadRowTarget, publishInboxProjectionGenerationTerminal, promoteInboxReadReservation, registerInboxProjectionTicket, registerThreadOpenerRouteLease, registerInboxReadReservationSurface, releaseThreadOpenerRouteLease, releaseInboxReadReservationSurface, cancelInboxProjectionTicket, settleInboxReadReservationGeneration, takeInboxReadReservationNegative, terminateThreadOpenerReservationHandoff, type InboxRowTarget } from "./inbox-read-reservation"
 
 function client() {
   const value = createOwnedClient()
@@ -578,6 +578,65 @@ describe("inbox read reservation", () => {
       channelId: "shared-ch",
       lastMessageAt: "2026-11-01T00:00:03.000Z",
     })).toBe(false)
+  })
+
+  it("flushes deferred focused unread attention reconcile on all 4 un-promoted or failure exit paths and drops it on promoted success", async () => {
+    // 1. Promoted + settled success: does NOT flush extra attention reconcile
+    const lease1 = registerInboxReadReservationSurface(queryClient, "ch-def", vi.fn())
+    expect(armInboxReadReservationCandidate(queryClient, {
+      channelId: "ch-def",
+      lastMessageAt: "2026-11-01T00:01:00.000Z",
+      seq: 10,
+    })).toBe(true)
+    expect(deferFocusedUnreadAttentionReconcile(queryClient, { channelId: "ch-def", seq: 10, messageId: "m10" })).toBe(true)
+    expect(promoteInboxReadReservation(lease1, 501)).toBe(true)
+    await settleInboxReadReservationGeneration(queryClient, 501, true, "ch-def")
+    await Promise.resolve()
+    expect(queryClient.invalidateQueries).not.toHaveBeenCalled()
+
+    // 2. Exit path 1 — negative visibility (scrolled up / tab hidden)
+    expect(armInboxReadReservationCandidate(queryClient, {
+      channelId: "ch-def",
+      lastMessageAt: "2026-11-01T00:02:00.000Z",
+      seq: 11,
+    })).toBe(true)
+    expect(deferFocusedUnreadAttentionReconcile(queryClient, { channelId: "ch-def", seq: 11, messageId: "m11" })).toBe(true)
+    expect(takeInboxReadReservationNegative(lease1)).toBe(true)
+    await vi.waitFor(() => expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(1))
+
+    // 3. Exit path 2 — superseding 2nd message before 1st promoted
+    expect(armInboxReadReservationCandidate(queryClient, {
+      channelId: "ch-def",
+      lastMessageAt: "2026-11-01T00:03:00.000Z",
+      seq: 12,
+    })).toBe(true)
+    expect(deferFocusedUnreadAttentionReconcile(queryClient, { channelId: "ch-def", seq: 12, messageId: "m12" })).toBe(true)
+    expect(armInboxReadReservationCandidate(queryClient, {
+      channelId: "ch-def",
+      lastMessageAt: "2026-11-01T00:03:01.000Z",
+      seq: 13,
+    })).toBe(true)
+    await vi.waitFor(() => expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(2))
+
+    // 4. Exit path 3 — unmount / channel switch before promotion
+    expect(deferFocusedUnreadAttentionReconcile(queryClient, { channelId: "ch-def", seq: 13, messageId: "m13" })).toBe(true)
+    releaseInboxReadReservationSurface(lease1)
+    await vi.waitFor(() => expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(3))
+
+    // 5. Exit path 4 — promoted PUT /read fails AFTER channel switch (even when !lease!)
+    const lease2 = registerInboxReadReservationSurface(queryClient, "ch-def", vi.fn())
+    expect(armInboxReadReservationCandidate(queryClient, {
+      channelId: "ch-def",
+      lastMessageAt: "2026-11-01T00:04:00.000Z",
+      seq: 14,
+    })).toBe(true)
+    expect(deferFocusedUnreadAttentionReconcile(queryClient, { channelId: "ch-def", seq: 14, messageId: "m14" })).toBe(true)
+    expect(promoteInboxReadReservation(lease2, 502)).toBe(true)
+    releaseInboxReadReservationSurface(lease2)
+    await Promise.resolve()
+    expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(3)
+    await settleInboxReadReservationGeneration(queryClient, 502, false, "ch-def")
+    await vi.waitFor(() => expect(queryClient.invalidateQueries).toHaveBeenCalledTimes(4))
   })
 
 })

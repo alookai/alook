@@ -175,7 +175,7 @@ export function projectCommunityWsEventToDb(
       const graph = validateCommunityMessagePublication(registry, [projected, ...(event.relatedMessages ?? [])], event.profiles)
       notifyManager.batch(() => {
         void writeCanonicalProfilePatches(registry, graph.profiles.map(profile => communityUserProfilePatch(profile.id, profile)), true)
-        ingestMessages(registry, event.channelId, graph.messages, graph.profiles)
+        ingestMessages(registry, event.channelId, graph.messages, graph.profiles, { alreadyValidated: true })
       })
       if (event.message.createdAt) {
         patchRows(

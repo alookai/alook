@@ -684,4 +684,40 @@ describe("MessageBody — plain-text fast path", () => {
       expect(needsFullMessageBodyPlugins(heavy), heavy).toBe(true)
     }
   })
+
+  it("matches Streamdown output across bare-colon plain-text cases while routing URI schemes to rich rendering", () => {
+    const plainColonCases = [
+      "12:30",
+      "key: value",
+      ":smile:",
+      "lt:abcd1234: payload",
+      "C: drive",
+      "a:1\nb:2",
+    ]
+    for (const text of plainColonCases) {
+      expect(isPlainTextMessageBody(text), text).toBe(true)
+      const plainView = render(React.createElement(RealMessageBody, { text }))
+      const richView = render(React.createElement(MessageBody, { text }))
+      const plainBody = plainView.container.querySelector("[data-community-message-body]")!
+      const richBody = richView.container.querySelector("[data-community-message-body]")!
+      expect(plainBody, text).toHaveAttribute("data-message-body-mode", "plain")
+      expect((plainBody.textContent ?? "").replace(/\n/g, ""), text).toBe((richBody.textContent ?? "").replace(/\n/g, ""))
+      expect(plainBody.querySelectorAll("a"), text).toHaveLength(0)
+      expect(richBody.querySelectorAll("a"), text).toHaveLength(0)
+      expect(plainBody.querySelectorAll("br").length, text).toBe(richBody.querySelectorAll("br").length)
+      plainView.unmount()
+      richView.unmount()
+    }
+
+    for (const uriText of [
+      "https://example.com",
+      "http://example.com",
+      "mailto:a@b.com",
+      "tel:+15551234",
+      "file:///tmp/a",
+      "xmpp:a@b.com",
+    ]) {
+      expect(isPlainTextMessageBody(uriText), uriText).toBe(false)
+    }
+  })
 })

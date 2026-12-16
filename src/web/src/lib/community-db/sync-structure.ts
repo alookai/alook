@@ -303,8 +303,12 @@ export function publishCommunityResourceBundle(queryClient: QueryClient, resourc
   })
 }
 
-export function ingestCommunityResources(registry: CommunityDbRegistry, input: CommunityResourceBundle) {
-  const resources = CommunityResourceBundleSchema.parse(input)
+export function ingestCommunityResources(
+  registry: CommunityDbRegistry,
+  input: CommunityResourceBundle,
+  options?: { alreadyValidated?: boolean },
+) {
+  const resources = options?.alreadyValidated ? input : CommunityResourceBundleSchema.parse(input)
   if (resources.viewerId !== registry.accountId) throw new Error("Attention account mismatch")
   validateCommunityMessagePublication(registry, resources.messages, resources.profiles, { alreadyValidated: true })
   for (const server of resources.servers) registry.runtime.ws.actions.grantServerAccess(server.id)

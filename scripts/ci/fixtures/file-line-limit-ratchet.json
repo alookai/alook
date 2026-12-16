@@ -20,9 +20,8 @@
     "src/web/src/components/community/social/bot-trigger-request-card.tsx": 1057,
     "src/web/src/components/home/landing-shell-motion.tsx": 1885,
     "src/web/src/hooks/community/use-conversation-scroll.ts": 1616,
-    "src/web/src/hooks/community/use-message-list-virtualizer.ts": 1031,
+    "src/web/src/hooks/community/use-message-list-virtualizer.ts": 1026,
     "src/web/src/hooks/use-user-ws.ts": 1130,
-    "src/web/src/lib/community-db/projections.ts": 1005,
     "src/web/src/lib/community/media/share-image-session.ts": 1392,
     "src/web/src/lib/community/messages/message-selection-quote.ts": 1121
   }
