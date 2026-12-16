@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 47 published slugs exactly once", () => {
+  it("covers all 50 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(47);
-    expect(new Set(slugs).size).toBe(47);
+    expect(slugs).toHaveLength(50);
+    expect(new Set(slugs).size).toBe(50);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -69,6 +69,8 @@ describe("blogTopics", () => {
         "paperclip-alternatives",
         "grok-bot-alternatives",
         "meta-muse-alternatives",
+        "hermes-agent-alternatives",
+        "openclaw-alternatives",
       ],
       [
         "claude-agent-teams",
@@ -91,6 +93,7 @@ describe("blogTopics", () => {
         "codex-memory",
         "claude-code-memory",
         "share-claude-code-session",
+        "remote-control-claude-code-and-codex-from-phone",
         "multiple-ai-agents-edit-same-repository",
         "prevent-coding-agents-duplicating-work",
       ],
@@ -166,6 +169,10 @@ describe("blogTopics", () => {
         "Compare local, open-source, and team-ready Grok Bot alternatives by runtime control and monthly cost",
       "meta-muse-alternatives":
         "Compare local, private, and team-ready Meta Muse alternatives by privacy boundaries, pricing, and collaboration",
+      "hermes-agent-alternatives":
+        "Compare local, open-source, and team-ready Hermes Agent alternatives by collaboration, execution backends, and monthly cost",
+      "openclaw-alternatives":
+        "Compare local, open-source, and team-ready OpenClaw alternatives by setup upkeep, billing, and multi-agent rooms",
       "claude-code-subagents-vs-independent-agents":
         "Choose nested vs independent agents for my Claude Code work",
       "claude-code-and-codex-same-team":
@@ -178,6 +185,8 @@ describe("blogTopics", () => {
         "Verify Claude Code memory across fresh sessions and fix stale notes",
       "share-claude-code-session":
         "Share a Claude Code session or transcript so a teammate can review or continue the work",
+      "remote-control-claude-code-and-codex-from-phone":
+        "Remote control local Claude Code and Codex CLI from a phone and fix Remote Control connection errors",
       "multiple-ai-agents-edit-same-repository":
         "Run parallel agents on one repo without conflicts",
       "prevent-coding-agents-duplicating-work":
@@ -236,6 +245,8 @@ describe("topic discovery", () => {
       "paperclip-alternatives",
       "grok-bot-alternatives",
       "meta-muse-alternatives",
+      "hermes-agent-alternatives",
+      "openclaw-alternatives",
     ]);
   });
 

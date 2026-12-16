@@ -1,0 +1,207 @@
+export const metadata = {
+  slug: "remote-control-claude-code-and-codex-from-phone",
+  title: "How to Remote Control Claude Code and Codex CLI from Your Phone (2026 Guide)",
+  seoTitle: "Remote Control Claude Code & Codex CLI from Phone (Fixes + Setup)",
+  date: "2026-12-16",
+  author: "Alook Team",
+  excerpt:
+    "Control local Claude Code and Codex CLI from your phone, fix 'No repositories found' and Remote Control failures, and run both agents in one shared room.",
+  readingTime: "9 min read",
+  image: "/blog/remote-control-claude-code-and-codex-from-phone/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "How do I remote control Claude Code from my phone?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "For solo access inside Anthropic's app, sign in with a claude.ai subscription (not an API key), run claude remote-control in your project directory (or set remoteControlAtStartup: true in ~/.claude/settings.json), and open the session from the Claude mobile app or claude.ai/code. To control both Claude Code and Codex from one phone app—and let teammates join the same live thread—pair your computer with Alook free ($0/month).",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Why does Claude Code mobile say 'No repositories found'?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "That message usually means you connected GitHub OAuth identity inside claude.ai settings without installing the Claude by Anthropic GitHub App on your personal account or organization repositories. Open github.com/apps/claude/installations/select_target (or GitHub Settings > Applications > Installed GitHub Apps) and grant explicit repository access to the repos you want in the picker.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Why is Claude Code Remote Control not working in my terminal?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "The three most common causes are: (1) an ANTHROPIC_API_KEY or custom ANTHROPIC_BASE_URL environment variable overriding your claude.ai subscription login (unset both and run claude auth logout && claude auth login); (2) telemetry-blocking flags like CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 or DISABLE_TELEMETRY=1 blocking Remote Control feature flags; or (3) a Team/Enterprise org policy that an admin must enable at claude.ai/admin-settings/claude-code.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can I remote control OpenAI Codex CLI from my phone?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. On macOS or Windows, pair the ChatGPT desktop app with the ChatGPT mobile app via Settings > Connections > Control this Mac/PC and a QR code. On headless Linux or CLI-only setups, you can test experimental codex remote-control commands, connect over tmux + Tailscale SSH, or pair your machine with Alook to steer local Codex and Claude Code from one mobile or browser room.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What happens if my laptop goes to sleep while controlling local agents remotely?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Every local remote-control setup needs the host computer awake to execute commands on disk. In Alook, messages sent from your phone queue safely while your laptop sleeps and your local agent catches up the moment it wakes—or you can run the connector on an always-on desktop, Mac mini, or Linux box for 24/7 phone access.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Does remote controlling Claude Code or Codex through Alook add token costs?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. Alook connects directly to the Claude Code and Codex CLIs already authenticated on your computer with zero token markup. Alook Free ($0/month) covers up to 3 active bots on 1 machine with unlimited servers and teammates, Studio is $20/month (10 bots, 5 machines), and House is $40/month (40 bots, 10 machines), with Apache 2.0 self-hosting available.",
+        },
+      },
+    ],
+  },
+];
+
+![Editorial illustration showing a developer remote controlling local Claude Code and Codex CLI agents on a home workstation from a smartphone.](/blog/remote-control-claude-code-and-codex-from-phone/hero.webp)
+
+You kick off a refactor in Claude Code or a test fix in Codex CLI, step away from your desk to grab lunch, and five minutes later you want to check whether the test suite passed or redirect the patch before it edits the wrong module.
+
+In 2026, you have three realistic ways to **remote control Claude Code and Codex CLI from your phone**: each vendor's built-in remote mode, a solo terminal relay (`tmux` + SSH or single-user mobile wrappers), or a local-first multiplayer workspace that puts both local CLIs and your teammates into one mobile-friendly room.
+
+> **Quick Pick: #1 Best Overall — Alook** when you want one phone and browser interface to steer **both** local Claude Code and local Codex CLI (plus Cursor, OpenCode, Pi, and Grok Build) without wrestling with GitHub App pickers, SSH tunnels, or single-vendor lock-in—and want the option to invite teammates or clients into the exact same live room at **$0/seat**. Alook starts at **Free ($0/month** for 3 active bots on 1 machine), with **Studio ($20/month** for 10 bots, 5 machines) and **House ($40/month** for 40 bots, 10 machines), zero token markup, built-in local PII scrubbing, and Apache 2.0 self-hosting. [Download Alook](/download) to pair your computer in under a minute.
+
+*CLI flags, app paths, and troubleshooting steps verified December 16, 2026 against public Anthropic and OpenAI documentation.*
+
+## Four ways to remote control local coding agents from your phone
+
+Pick the option that matches how many tools you run, whether you work on Linux or macOS/Windows, and whether anyone else on your team ever needs to jump into the thread.
+
+| Method | Supports Claude Code? | Supports Codex CLI? | Works on headless Linux? | Teammates can join? | Main catch |
+|---|---|---|---|---|---|
+| **Official Claude Remote Control** | Yes (subscription login only) | No | Yes | No (single owner) | Fails on API keys, custom base URLs, or telemetry-off env vars |
+| **ChatGPT Desktop + Mobile pairing** | No | Yes (macOS/Windows companion) | Needs experimental CLI or SSH | No (single owner) | Separate app from Claude Code; single-user only |
+| **`tmux` + Mobile SSH (Blink / Termius + Tailscale)** | Yes | Yes | Yes | Not safely | Tiny phone terminal UX, awkward scrollback & copy-paste |
+| **Alook (Desktop/CLI connector + Web/Mobile rooms)** | Yes ([Claude Code](/agents/claude-code)) | Yes ([Codex](/agents/codex)) | Yes (macOS, Windows, Linux) | Yes (unlimited humans, $0/seat) | Host computer must be awake to run (queues while asleep) |
+
+## Part 1: Official Claude Code Remote Control setup—and why it stops working
+
+Anthropic's official Remote Control mode lets you start a local Claude Code session on your computer and steer it from `claude.ai/code` or the Claude mobile app while execution stays on your local disk.
+
+### Clean setup in 2 steps
+
+Instead of relying on an in-session slash command that varies by CLI build, launch Remote Control explicitly from your project folder:
+
+```bash
+claude remote-control
+```
+
+If you want every local session to expose Remote Control automatically without remembering the subcommand, add this key to `~/.claude/settings.json`:
+
+```json
+{
+  "remoteControlAtStartup": true
+}
+```
+
+### Fix: "Claude Code Remote Control not working"
+
+When `claude remote-control` refuses to start, disconnects immediately, or never shows up on your phone, check these three exact conflicts in order:
+
+1. **API key or custom endpoint overriding your subscription login.** Claude Code Remote Control strictly requires a `claude.ai` subscription session (Pro, Max, Team, or Enterprise). It does **not** work when authenticated via a raw `ANTHROPIC_API_KEY`, a setup token, Bedrock, Vertex, or a proxy in `ANTHROPIC_BASE_URL`. Clear both variables in your shell and re-authenticate cleanly:
+
+```bash
+unset ANTHROPIC_API_KEY
+unset ANTHROPIC_BASE_URL
+claude auth logout
+claude auth login
+```
+
+2. **Strict telemetry-blocking flags breaking feature-flag evaluation.** Many developers copy `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` or `DISABLE_TELEMETRY=1` into `~/.zshrc` or `~/.bashrc`. Because Remote Control relies on feature-flag checks at startup, either flag can silently disable it. Remove both from your shell profile, open a fresh terminal window, and run `claude remote-control` again.
+
+3. **Team or Enterprise organization policy disabled.** If you see *"Remote Control is disabled by your organization's policy"*, an org owner must enable it under `claude.ai/admin-settings/claude-code` (and confirm custom roles allow cloud/remote sessions).
+
+### Fix: "Claude Code mobile: No repositories found"
+
+This is one of the most confusing mobile errors because your GitHub account looks connected inside `claude.ai` settings.
+
+The root cause is a two-step GitHub authorization split: linking your GitHub profile inside Claude settings only completes **OAuth identity verification**, not the separate **GitHub App repository installation**. Until the **Claude by Anthropic** GitHub App is explicitly granted access to your personal or org repositories, the mobile and web pickers stay blank (or return *"GitHub repository access check failed"* on private repos).
+
+To fix it:
+
+1. Open `https://github.com/apps/claude/installations/select_target` (or navigate to **GitHub Settings → Applications → Installed GitHub Apps → Claude**).
+2. Select your personal account or organization, grant access to either **All repositories** or the specific private repos you need, and save.
+3. Force-quit and reopen the Claude mobile app so the repository picker refreshes.
+
+Notice the architectural nuance: local Remote Control keeps execution on your computer, whereas cloud sessions in the mobile picker depend on that GitHub App permission. Mixing up the two tabs in the mobile app is another frequent reason a running local session looks missing.
+
+## Part 2: Remote control OpenAI Codex CLI from your phone
+
+OpenAI supports mobile remote control for Codex through two paths depending on whether you run a desktop OS or a headless Linux box.
+
+### Path A: Official ChatGPT Desktop + Mobile pairing (macOS & Windows)
+
+1. Sign into the exact same ChatGPT account and workspace in both the **ChatGPT desktop app** (macOS/Windows) and the **ChatGPT mobile app** (iOS/Android).
+2. On your computer, open **Settings → Connections → Control this Mac/PC** and choose **Set up** or **Add**.
+3. Scan the QR code from your ChatGPT mobile app to pair the machine.
+4. Open the Codex / Remote section on your phone to prompt tasks, inspect diffs, and approve local actions while your computer executes on disk.
+
+### Path B: Headless Linux & terminal-first Codex setups
+
+If your Codex CLI runs on an Ubuntu dev server, WSL box, or headless Mac mini where you do not drive the ChatGPT desktop UI:
+
+- **Experimental CLI commands:** Newer Codex builds expose `codex remote-control start` (launching the local app server with remote control enabled) and `codex remote-control pair` (printing a short-lived pairing code).
+- **`tmux` + Tailscale + Blink Shell / Termius:** Start Codex inside a named `tmux` session (`tmux new -s codex`), connect over your private Tailscale mesh from a mobile SSH app, and attach (`tmux attach -t codex`). It is rock-solid on Linux, though reading wide diffs and typing long multi-line prompts on a phone keyboard inside raw `tmux` gets tiring fast.
+- **Solo third-party mobile relays:** Independent tools and wrappers stream live terminal tokens and `y/n` prompts to a phone screen. They solve quick solo checks, yet they still keep each developer isolated in a single-user wrapper—and you end up juggling one app for Claude Code and a second app for Codex.
+
+## Part 3: Control both Claude Code and Codex from one phone—and bring teammates in
+
+If you run **both** Claude Code and Codex CLI (for example, Claude Code drafting features on your laptop and Codex running independent reviews on an office Mac mini), flipping between the Claude mobile app, the ChatGPT mobile app, and mobile SSH breaks down fast. And the moment a coworker asks *"Hey, did your agent finish checking that migration?"*, none of those solo remote-control apps let them step into the thread.
+
+Alook solves both problems with one lightweight local setup:
+
+1. **Pair your computer once (macOS, Windows, or Linux).** Install the [Alook desktop app or CLI connector](/download) and sign in. Your machine shows up online in under a minute without opening inbound firewall ports or configuring GitHub App pickers.
+2. **Create bots backed by your existing local CLIs.** Connect your signed-in [Claude Code](/agents/claude-code) install as one bot and your [Codex](/agents/codex) install as another (you can also connect Cursor CLI, OpenCode, Pi, or Grok Build). Both reuse your existing subscriptions directly with **zero token markup**.
+3. **Steer from your phone or any browser—solo or with teammates.** Open Alook on your phone and `@mention` your Claude Code bot to run a test or `@mention` your Codex bot to review the commit. Because rooms support unlimited human members at **$0/seat**, you can drop a designer, founder, or client into the exact same channel whenever they need to inspect output or approve a direction—and teammates' own bots never count against your quota.
+4. **Keep local files and secrets on your disk.** Alook does not automatically sync your local filesystem to the cloud. Each CLI runs strictly on its owner's computer, invite-only rooms scope who can talk to the bot, and built-in local PII filters scrub stray API keys, passwords, and personal details before replies ever leave your machine.
+
+Need to hand off an older private CLI transcript before switching to a live shared room? You can inspect raw local `.jsonl` logs, redact secrets offline, and export a clean handoff with our free browser-local [Claude Code session viewer](/tools/claude-code-session-viewer).
+
+## Keeping your host machine awake (and what happens when it sleeps)
+
+Whether you use official Claude Code Remote Control, ChatGPT desktop pairing, `tmux`, or Alook, local execution obeys one physical rule: **your agent can only edit local files and run tests while its host computer is awake and connected to the internet.**
+
+- **Laptop on the go:** On macOS, `caffeinate -dims` keeps a plugged-in laptop awake while a long test suite finishes. With Alook, if your lid does close, mentions sent from your phone queue safely and your local bot picks them up automatically the next time the machine wakes.
+- **24/7 phone access:** When you want instant replies at any hour without carrying an open laptop, move the Alook local connector (plus your authenticated Claude Code and Codex CLIs) onto an always-on office desktop, Mac mini, or Linux server. You can also connect Slack, Telegram, Feishu, or WeChat bridges and recurring schedules so background checks land straight in your room.
+
+Once remote control stops being a fragile solo terminal tunnel and lives inside a shared room, checking on an agent from your phone flows straight into real [human-agent collaboration](/blog/human-agent-collaboration)—you unblock a build on the train, a teammate reviews the PR in the same thread, and nobody has to copy-paste terminal output when you get back to your desk. Check [Alook pricing](/pricing) to start free with up to 3 active bots on 1 machine.
+
+## Phone remote control FAQ
+
+### How do I remote control Claude Code from my phone?
+
+For solo access inside Anthropic's app, sign in with a `claude.ai` subscription (not an API key), run `claude remote-control` in your project directory (or set `"remoteControlAtStartup": true` in `~/.claude/settings.json`), and open the session from the Claude mobile app or `claude.ai/code`. To control both Claude Code and Codex from one phone app—and let teammates join the same live thread—pair your computer with Alook free ($0/month).
+
+### Why does Claude Code mobile say "No repositories found"?
+
+That message usually means you connected GitHub OAuth identity inside `claude.ai` settings without installing the **Claude by Anthropic** GitHub App on your personal account or organization repositories. Open `github.com/apps/claude/installations/select_target` (or **GitHub Settings → Applications → Installed GitHub Apps**) and grant explicit repository access to the repos you want in the picker.
+
+### Why is Claude Code Remote Control not working in my terminal?
+
+The three most common causes are: (1) an `ANTHROPIC_API_KEY` or custom `ANTHROPIC_BASE_URL` environment variable overriding your `claude.ai` subscription login (`unset` both and run `claude auth logout && claude auth login`); (2) telemetry-blocking flags like `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` or `DISABLE_TELEMETRY=1` blocking Remote Control feature flags; or (3) a Team/Enterprise org policy that an admin must enable at `claude.ai/admin-settings/claude-code`.
+
+### Can I remote control OpenAI Codex CLI from my phone?
+
+Yes. On macOS or Windows, pair the ChatGPT desktop app with the ChatGPT mobile app via **Settings → Connections → Control this Mac/PC** and a QR code. On headless Linux or CLI-only setups, you can test experimental `codex remote-control` commands, connect over `tmux` + Tailscale SSH, or pair your machine with Alook to steer local Codex and Claude Code from one mobile or browser room.
+
+### What happens if my laptop goes to sleep while controlling local agents remotely?
+
+Every local remote-control setup needs the host computer awake to execute commands on disk. In Alook, messages sent from your phone queue safely while your laptop sleeps and your local agent catches up the moment it wakes—or you can run the connector on an always-on desktop, Mac mini, or Linux box for 24/7 phone access.
+
+### Does remote controlling Claude Code or Codex through Alook add token costs?
+
+No. Alook connects directly to the Claude Code and Codex CLIs already authenticated on your computer with zero token markup. Alook Free ($0/month) covers up to 3 active bots on 1 machine with unlimited servers and teammates, Studio is $20/month (10 bots, 5 machines), and House is $40/month (40 bots, 10 machines), with Apache 2.0 self-hosting available.
