@@ -136,6 +136,25 @@ Sometimes the agents themselves work fine, and the real problem is finding the r
 
 When teammates need to ask each other’s Claude Code or Codex agents questions and work through the answers together, Alook gives them a shared channel.
 
+### Paperclip vs herdr vs Alook
+
+Comparing **Paperclip vs herdr** usually comes down to whether your bottleneck is company-style task governance or managing live terminal sessions—and Alook covers the third gap, when teammates and their local agents need one shared room.
+
+<div className="overflow-x-auto thin-scrollbar">
+<div style={{ minWidth: "600px" }}>
+
+| Dimension | Paperclip | herdr | Alook |
+|---|---|---|---|
+| Core focus | Standing agent roles, org charts, budgets, and approvals | Managing parallel local agent terminal sessions (working, blocked, idle) | Shared team and client rooms where people and local agents collaborate live |
+| Execution & remote access | Configured company workers and external adapters | Background terminal server keeping sessions alive across detach or SSH | Each owner's local CLI agent (Claude Code, Codex, Cursor, OpenCode, Pi) steered from desktop or phone |
+| Team sharing | Shared org queue, task assignments, and experimental Agent Chat | Single-developer terminal session dashboard | Unlimited free servers and members ($0/seat); teammates' bots never count against your quota |
+| Billing & local privacy | Configured model/API accounts with org spend caps | Uses your existing local CLI subscriptions on your machine | Zero token markup on your own local plans; local files and CLI credentials stay on disk with local PII scrubbing |
+
+</div>
+</div>
+
+Pick Paperclip for org budgets and standing roles, herdr when you only need a clearer dashboard over your own terminal sessions, and Alook when colleagues and external clients need to work directly with local agents in one thread.
+
 ### Paseo for worktrees and desktop-to-phone access
 
 [Paseo](https://github.com/getpaseo/paseo) connects a local daemon on your dev machine to desktop and mobile interfaces, combining agent sessions, separate worktrees, file access, diffs, and pull request workflows.
@@ -164,7 +183,7 @@ In Alook, the researcher asks the developer’s agent to check that assumption a
 
 Everyone keeps using their existing Claude Code, Cursor, or Codex setup. Because each local agent runs on its owner’s connected computer, that machine needs to stay online while the agent works.
 
-Choose Alook when teammates and their agents need to work through decisions together. If you need an autonomous hierarchy with role budgets and org approvals, start with Paperclip. For another shared-room option, see [Alook vs Buzz](/blog/alook-vs-buzz), including Buzz's built-in Git and workflow features.
+Choose Alook when teammates and their agents need to work through decisions together in [human-agent collaboration](/blog/human-agent-collaboration). If you need an autonomous hierarchy with role budgets and org approvals, start with Paperclip. For another shared-room option, see [Alook vs Buzz](/blog/alook-vs-buzz), including Buzz's built-in Git and workflow features.
 
 ## Moving one job out of Paperclip
 

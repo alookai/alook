@@ -71,7 +71,7 @@ A fresh conversation starts with a new context window.
 
 For our test, the team chose a separate session to check saved memory instead of resuming the earlier conversation.
 
-Claude Code added direct `AGENTS.md` support in version 2.1.277. When a project already has a `CLAUDE.md`, Claude reads that by default. We check `/config` when a project relies on both formats.
+Claude Code added direct `AGENTS.md` support in version 2.1.277. When a project already has a `CLAUDE.md`, Claude reads that by default. We check `/config` when a project relies on both formats, or audit our shared instruction files locally with the [AGENTS.md and CLAUDE.md generator](/tools/agents-md-generator).
 
 <span id="where-is-claude-code-auto-memory-stored" />
 
@@ -135,7 +135,7 @@ The default memory directory follows the Git repository. Its worktrees and subdi
 
 ## Do you need a Claude Code memory plugin?
 
-For our label, the built-in notes were enough: the next session returned the saved value. We'd consider a plugin for a different job, such as searching a large archive or retrieving notes from another client. We'd first look at where it stores those records and who can access them.
+For our label, the built-in notes were enough: the next session returned the saved value. We'd consider a plugin for a different job, such as searching a large archive or retrieving notes from another client. When you just need to inspect a saved local `.jsonl` session or redact keys before sharing it, our offline [Claude Code session viewer](/tools/claude-code-session-viewer) handles that directly in your browser. We'd first look at where it stores those records and who can access them.
 
 By default, those notes stay on the machine and are scoped to the project. A teammate using another agent needs the decision shared with them. For our team, the conversation is where we leave that decision and its source. Our guide to [agent collaboration](https://alook.ai/blog/shared-context-between-agents) covers the handoff.
 

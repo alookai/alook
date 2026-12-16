@@ -40,7 +40,7 @@ export const jsonLd = [
 
 *Illustrative interface. /export saves the conversation as text; the code file is shared separately.*
 
-**To share a Claude Code session, send a session link for cloud work or run `/export` in the local CLI.** If your teammate is taking over the task, include the working files, current state, and next action too. A chat transcript on its own does not give someone your local setup or uncommitted code.
+**To share a Claude Code session, send a session link for cloud work or run `/export` in the local CLI.** If your teammate is taking over the task, include the working files, current state, and next action too. A chat transcript on its own does not give someone your local setup or uncommitted code. Need to inspect a local `.jsonl` transcript and scrub API keys or secrets before sharing? Drop it into our free offline [Claude Code session viewer](/tools/claude-code-session-viewer).
 
 Say you have been updating a signup flow in Claude Code, and a teammate asks why you added an email check. If they just want the reasoning, send them the conversation. If they are picking up the remaining work, include the code and spell out what is still unfinished.
 
@@ -150,7 +150,7 @@ Inside the conversation you want to share, pass a filename:
 
 Passing a filename writes the transcript straight to disk. Entering `/export` with no filename opens a prompt to copy the conversation to your clipboard or save it to a file.
 
-Skim the exported text first to make sure it covers the discussion your teammate needs. Then attach it in your team's usual channel with a clear ask: "Please read the discussion on the email check and let me know if it matches the product requirement."
+Skim the exported text first to make sure it covers the discussion your teammate needs. If you want to read the raw local `.jsonl` session log, redact stray secrets or emails offline, and export a clean Markdown handoff without uploading anything, use the [Claude Code session viewer and redactor](/tools/claude-code-session-viewer). Then attach it in your team's usual channel with a clear ask: "Please read the discussion on the email check and let me know if it matches the product requirement."
 
 If the transcript mentions a generated document or diff that your teammate needs to inspect, send that file along too. Depending on availability and sharing settings, Claude Code also supports [Artifacts](https://code.claude.com/docs/en/artifacts) for sharing generated pages and outputs, which is separate from exporting the chat transcript itself.
 

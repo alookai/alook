@@ -53,6 +53,14 @@ export const jsonLd = [
           "@type": "Answer",
           "text": "Provider choice is the core difference. OpenCode Desktop connects to any configured provider, and Claude Desktop's Code tab runs Claude Code on Claude models. OpenCode Desktop ships native macOS, Windows, and Linux builds, and opencode pair opens that server in a browser tab, with --remote for off-machine access. Claude Desktop puts Code beside regular Claude chat and Cowork, with built-in diff views, app previews, and cloud session handoff under one Anthropic login."
         }
+      },
+      {
+        "@type": "Question",
+        "name": "How can a team reuse Claude and Codex subscriptions with OpenCode?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Each developer keeps their own Claude or Codex subscription signed in locally on their own machine rather than pooling one personal login behind a shared OpenCode server. To collaborate across machines, connect each person's local OpenCode, Claude Code, or Codex agent into Alook: servers and teammates are unlimited and free ($0/seat), teammates' bots never count against your quota, you can steer your local agent remotely from phone or browser, and Alook charges zero token markup while keeping local files, CLI credentials, and PII scrubbing on each owner's computer."
+        }
       }
     ]
   }
@@ -142,7 +150,7 @@ OpenCode V2 loads `AGENTS.md` first and falls back to `CLAUDE.md` whenever a fol
 
 V1 upgrades come in two parts. Supported config fields normalize automatically in memory, yet V1 plugins won't run until they're ported to V2. Pin a tested OpenCode release before moving an active repo, and test each plugin against your own suite.
 
-Moving from OpenCode to Claude Code is smoother than it used to be. Claude Code v2.1.281+ reads `AGENTS.md` by default when no `CLAUDE.md` or `.claude/CLAUDE.md` sits in your working folder or above it. Adding an uncommitted `CLAUDE.local.md` overrides that fallback, too. If your repo keeps both files, open `/config` and set **Project instructions** to `claude-md-and-agents-md` so Claude loads both natively. Older versions still need an `@AGENTS.md` import inside `CLAUDE.md`. Either way, you'll need to rebuild your OpenCode plugins and permission rules in Claude Code.
+Moving from OpenCode to Claude Code is smoother than it used to be. Claude Code v2.1.281+ reads `AGENTS.md` by default when no `CLAUDE.md` or `.claude/CLAUDE.md` sits in your working folder or above it. Adding an uncommitted `CLAUDE.local.md` overrides that fallback, too. If your repo keeps both files, open `/config` and set **Project instructions** to `claude-md-and-agents-md` so Claude loads both natively. Older versions still need an `@AGENTS.md` import inside `CLAUDE.md`. Either way, you'll need to rebuild your OpenCode plugins and permission rules in Claude Code. To audit shared `AGENTS.md` and `CLAUDE.md` rules offline, use our [AGENTS.md generator](/tools/agents-md-generator); to translate MCP server configs between OpenCode, Claude Code, and Codex without manual rewrites, use our [MCP config converter](/tools/mcp-config-converter).
 
 ## Should You Choose OpenCode or Claude Code?
 
@@ -171,6 +179,10 @@ OpenCode V2 renames key permission config and action names (`permission` to `per
 ### OpenCode Desktop vs Claude Desktop: what is different?
 
 Provider choice is the core difference. OpenCode Desktop connects to any configured provider, and Claude Desktop's Code tab runs Claude Code on Claude models. OpenCode Desktop ships native macOS, Windows, and Linux builds, and `opencode pair` opens that server in a browser tab, with `--remote` for off-machine access. Claude Desktop puts Code beside regular Claude chat and Cowork, with built-in diff views, app previews, and cloud session handoff under one Anthropic login.
+
+### How can a team reuse Claude and Codex subscriptions with OpenCode?
+
+Each developer keeps their own Claude or Codex subscription signed in locally on their own machine rather than pooling one personal login behind a shared OpenCode server. To collaborate across machines, connect each person's local OpenCode, Claude Code, or Codex agent into Alook: servers and teammates are unlimited and free ($0/seat), teammates' bots never count against your quota, you can steer your local agent remotely from phone or browser, and Alook charges zero token markup while keeping local files, CLI credentials, and PII scrubbing on each owner's computer.
 
 ## Use OpenCode and Claude Code Together with Your Team
 

@@ -123,4 +123,10 @@ describe("Compare marketing pages", () => {
     expect(schema).toContain(page.metaDescription!)
     expect(container.querySelector('a[href="/blog/meta-muse-alternatives"]')).not.toBeNull()
   })
+
+  it("links alook-vs-grok-bot to /blog/grok-bot-alternatives in the sources bar", () => {
+    const page = getComparisonPage("alook-vs-grok-bot")!
+    const { container } = render(<CompareDetailView page={page} />)
+    expect(container.querySelector('a[href="/blog/grok-bot-alternatives"]')).not.toBeNull()
+  })
 })

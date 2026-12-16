@@ -90,6 +90,12 @@ describe("HTTP cache configuration", () => {
     ])
   })
 
+  it.each(["/analytics-events", "/analytics-events.html"])("declares X-Robots-Tag noindex, nofollow for %s", (pathname) => {
+    expect(matchingHeaders("public/_headers", pathname, "X-Robots-Tag")).toEqual([
+      "noindex, nofollow",
+    ])
+  })
+
   it.each(["/c/channels/server/channel", "/c/invite/token", "/api/community/users/me/profile"])("does not declare a static public document policy for %s", (pathname) => {
     expect(matchingPolicies("public/_headers", pathname)).toEqual([])
   })

@@ -23,6 +23,10 @@ function documentSender(origin = "https://alook.ai", hash = "", cookie = "", emb
 }
 
 describe("actual isolated product-event document", () => {
+  it("declares noindex, nofollow robots metadata so /analytics-events stays out of search indexes", () => {
+    expect(rawContractInput0).toContain('<meta name="robots" content="noindex, nofollow">')
+  })
+
   it("starts Ads only for the one labeled signup with fixed fields", () => {
     const receiver = documentSender("https://alook.ai", "#signup")
     expect(receiver.scripts).toEqual([])
