@@ -1,3 +1,12 @@
+/*
+  Strict-Transport-Security: max-age=31536000
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Content-Security-Policy: frame-ancestors 'self'
+  Referrer-Policy: strict-origin-when-cross-origin
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
+  Permissions-Policy: camera=(), geolocation=(), payment=(), usb=()
+
 /_next/static/*
   Cache-Control: public, max-age=31536000, immutable
 
@@ -30,7 +39,6 @@
 
 /blog/:slug.md
   Content-Type: text/markdown; charset=utf-8
-  X-Content-Type-Options: nosniff
   X-Robots-Tag: noindex
   Link: <https://alook.ai/blog/:slug>; rel="canonical"
 

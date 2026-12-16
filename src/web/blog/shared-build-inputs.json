@@ -28,7 +28,6 @@
     "src/lib/landing-sign-in-cta.ts",
     "src/lib/product-analytics.ts",
     "src/lib/product-analytics-contract.ts",
-    "src/lib/public-worker-response.ts",
     "src/lib/seo/"
   ]
 }
