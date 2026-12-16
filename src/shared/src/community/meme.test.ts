@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  BUILTIN_MEMES,
+  findBuiltinMemeByHash,
+  findBuiltinMemeByR2Key,
+  isBuiltinMemeUrl,
   sniffMemeThumbnailImage,
   sniffStickerImage,
 } from "./meme";
@@ -179,5 +183,22 @@ describe("meme image sniffing", () => {
     expect(sniffMemeThumbnailImage(makeWebpVp8x(120, 90, false))?.contentType).toBe("image/webp");
     expect(sniffMemeThumbnailImage(makeWebpVp8x(120, 90, true))).toBeNull();
     expect(sniffMemeThumbnailImage(makeGif(120, 90))).toBeNull();
+  });
+
+  it("identifies built-in memes by canonical sha256 hash, content-addressed r2Key, and URL", () => {
+    for (const builtin of BUILTIN_MEMES) {
+      expect(findBuiltinMemeByHash(builtin.sourceHash)?.slug).toBe(builtin.slug);
+      expect(findBuiltinMemeByHash(builtin.sourceHash.toUpperCase())?.slug).toBe(builtin.slug);
+      expect(findBuiltinMemeByR2Key(`attachments/sha256/${builtin.sourceHash}`)?.slug).toBe(builtin.slug);
+      expect(isBuiltinMemeUrl(builtin.url)).toBe(true);
+      expect(isBuiltinMemeUrl(`https://alook.ai${builtin.url}`)).toBe(true);
+    }
+    expect(findBuiltinMemeByHash("0".repeat(64))).toBeNull();
+    expect(findBuiltinMemeByHash(null)).toBeNull();
+    expect(findBuiltinMemeByR2Key("attachments/sha256/not-a-hash")).toBeNull();
+    expect(findBuiltinMemeByR2Key("builtin-memes/alook-cooking.gif")).toBeNull();
+    expect(isBuiltinMemeUrl("/api/community/channels/memes/attachments/att_1")).toBe(false);
+    expect(isBuiltinMemeUrl("https://cdn.alook.test/alook-cooking.gif")).toBe(false);
+    expect(isBuiltinMemeUrl(undefined)).toBe(false);
   });
 });

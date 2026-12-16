@@ -248,4 +248,48 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     await waitFor(() => expect(view.getByTestId(tid.memeTile("meme_older"))).toBeVisible())
     expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" }))
   })
+
+  it("never offers Save pill, Save context menu, or Lightbox Save button for sent built-in Alook memes", async () => {
+    const builtinAttachment: Extract<Attachment, { kind: "image" }> = {
+      id: "att_builtin_sent_1",
+      kind: "image",
+      name: "alook-cooking.gif",
+      url: "/api/community/memes/builtin/alook-cooking",
+      contentType: "image/gif",
+      width: 320,
+      height: 320,
+      displayMode: "sticker",
+    }
+
+    const view = renderCommunity(
+      createElement("div", null,
+        createElement(MessageImageAttachment, { attachment: builtinAttachment, testId: "builtin-sticker-img" }),
+        createElement(ImageLightbox, {
+          image: {
+            attachmentId: builtinAttachment.id,
+            originalUrl: builtinAttachment.url,
+            name: builtinAttachment.name,
+            width: 320,
+            height: 320,
+          },
+          onClose: vi.fn(),
+        }),
+      ),
+    )
+
+    expect(view.queryByTestId(tid.attachmentSaveMeme)).toBeNull()
+    expect(view.queryByTestId(tid.lightboxSaveMeme)).toBeNull()
+
+    fireEvent.contextMenu(view.getByTestId("builtin-sticker-img"), { button: 2 })
+    expect(screen.queryByRole("menuitem", { name: /Save.*Memes/i })).toBeNull()
+
+    // Legacy non-canonical URL whose bytes match a built-in meme on server still settles cleanly without throwing
+    mocks.apiFetch.mockResolvedValueOnce({ meme: null, deduped: true, builtin: true, builtinSlug: "alook-cooking" })
+    const legacyBuiltinView = renderCommunity(
+      createElement(MessageImageAttachment, { attachment: stickerAttachment, testId: "legacy-builtin-sticker" }),
+    )
+    const legacySave = legacyBuiltinView.getByTestId(tid.attachmentSaveMeme)
+    fireEvent.click(legacySave)
+    await waitFor(() => expect(legacySave.getAttribute("data-saved")).toBe("true"))
+  })
 })

@@ -1,6 +1,7 @@
 import React, { useLayoutEffect } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act } from "@/test/react-dom-harness"
+import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
+import { tid } from "@/lib/community/testids"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { useCommunityRuntime, type CommunityRuntime } from "@/stores/community/runtime"
 import { acceptChannelMessage, runAcceptedMessageIntent } from "../list/message-channel-controller-send"
@@ -448,5 +449,35 @@ describe("Composer committed send lifecycle", () => {
     expect(accept).not.toHaveBeenCalled()
     expect(clearContent).not.toHaveBeenCalled()
     expect(transferPendingFiles).not.toHaveBeenCalled()
+  })
+
+  it("accepts built-in meme clicks synchronously with sourceUrl and displayMode='sticker'", async () => {
+    const accept = vi.fn(() => true)
+    const view = render(React.createElement(Composer, {
+      channel: "general",
+      context: "channel",
+      members: [],
+      enableMemes: true,
+      sendContract: "accepted",
+      onAcceptSend: accept,
+    } satisfies ComposerProps))
+
+    fireEvent.click(view.getByTestId(tid.composerMemesTrigger))
+    const cookingTile = await waitFor(() => {
+      const tile = document.querySelector<HTMLButtonElement>(`[data-testid="${tid.memeTile("alook-cooking")}"]`)
+      if (!tile) throw new Error("waiting for builtin tile")
+      return tile
+    })
+    fireEvent.click(cookingTile)
+
+    expect(accept).toHaveBeenCalledWith("", [
+      expect.objectContaining({
+        previewObjectUrl: "/api/community/memes/builtin/alook-cooking",
+        sourceUrl: "/api/community/memes/builtin/alook-cooking",
+        width: 320,
+        height: 320,
+        displayMode: "sticker",
+      }),
+    ])
   })
 })

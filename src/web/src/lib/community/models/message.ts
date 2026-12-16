@@ -100,6 +100,22 @@ export function applyMessageReaction(source: Msg["reactions"], emoji: string, us
   return rows.filter((row) => row.userIds.length).map((row) => ({ ...row, count: row.userIds.length, me: viewerId !== null && row.userIds.includes(viewerId) }))
 }
 
+export function isApprovalCardMessage(
+  message: Pick<Msg, "botCreation" | "serverSetup" | "botTrigger">,
+): boolean {
+  return Boolean(message.botCreation || message.serverSetup || message.botTrigger)
+}
+
+export function isWorkAgentApprovalCardMessage(
+  message: Pick<Msg, "botCreation" | "serverSetup" | "botTrigger">,
+): boolean {
+  return Boolean(
+    (message.botCreation && message.botCreation.requesterId === message.botCreation.ownerUserId)
+    || (message.serverSetup && message.serverSetup.requesterId === message.serverSetup.ownerUserId)
+    || (message.botTrigger && message.botTrigger.requesterId === message.botTrigger.ownerUserId),
+  )
+}
+
 export function messageProfileIds(message: Partial<Pick<CommunityMessageResource, "authorId" | "replyTo" | "thread" | "approval" | "botCreation" | "serverSetup" | "botTrigger">>): string[] {
   return [
     ...(message.authorId ? [message.authorId] : []),
@@ -152,6 +168,7 @@ export type SendAttachment = {
   width?: number
   height?: number
   existingAttachmentId?: string
+  sourceUrl?: string
   displayMode?: AttachmentDisplayMode | null
 }
 

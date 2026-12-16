@@ -89,7 +89,9 @@ export const memesRoutes = new Hono<AppEnv>()
       }
 
       return result.ok
-        ? c.json({ meme: result.meme, deduped: result.deduped }, result.status)
+        ? "builtin" in result
+          ? c.json({ meme: null, deduped: true as const, builtin: true as const, builtinSlug: result.builtinSlug }, result.status)
+          : c.json({ meme: result.meme, deduped: result.deduped }, result.status)
         : c.json({ error: result.error }, result.status)
     } catch (err) {
       return internalError(c, "memes_create_failed", { userId }, err)

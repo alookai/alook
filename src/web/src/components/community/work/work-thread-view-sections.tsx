@@ -415,7 +415,7 @@ function WorkTurnRow({
   children: ReactNode
 }) {
   return (
-    <div className={cn("relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1", rowClassName)}>
+    <div className={cn("relative -mx-2 -my-1 flex min-w-0 gap-2 rounded-md px-2 py-1", rowClassName)}>
       <MessageCellLayout renderer="current" slots={{ ...EMPTY_CELL_SLOTS, actions, avatar }}>
         {children}
       </MessageCellLayout>
@@ -645,7 +645,7 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
       data-exiting={isExiting ? "true" : undefined}
       className={cn("alook-work-turn-shell", !isExiting && "alook-work-turn-enter")}
     >
-      <div className={cn("min-h-0", isExiting && "overflow-hidden")}>
+      <div className={cn("min-h-0 min-w-0", isExiting && "overflow-hidden")}>
         <div className="flow-root pt-4 pb-0">
           <WorkTurnRow
             rowClassName={cn("group/work-turn transition-colors", terminal && "hover:bg-accent/40")}

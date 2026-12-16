@@ -95,7 +95,7 @@ export async function submitCreationRequest(
   const messageId = nanoid()
   const row: typeof requests.$inferInsert = { id: input.requestId, requesterId, ownerId, channelId: targetChannelId, messageId, status: "pending", bots, createdAt: new Date().toISOString(), resolvedAt: null, decisionNonce: null }
   try {
-    await createMessage(db, { id: messageId, authorId: requesterId, authorKind: "bot", channelId: targetChannelId, content: `Request to create ${bots.length} bot${bots.length === 1 ? "" : "s"}`, type: "bot_creation_request", clientNonce: `bot-creation:${input.requestId}`, extraStatements: [db.insert(requests).values(row)] })
+    await createMessage(db, { id: messageId, authorId: requesterId, authorKind: "bot", channelId: targetChannelId, content: `Request to create ${bots.length} bot${bots.length === 1 ? "" : "s"}`, type: "bot_creation_request", clientNonce: `bot-creation:${input.requestId}`, skipAuthorWatermark: requesterId === ownerId, extraStatements: [db.insert(requests).values(row)] })
   } catch (error) {
     const winner = await getCreationRequest(db, input.requestId, { requesterId })
     if (winner) {

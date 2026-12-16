@@ -1,12 +1,13 @@
 "use client"
 
 import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react"
-import { QueryClientContext, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { QueryClientContext, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import {
+  BUILTIN_MEMES,
+  isBuiltinMemeUrl,
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
   MAX_USER_MEMES,
-  type BuiltinMemeResource,
   type CommunityMemeCreateResponse,
   type CommunityMemeDeleteResponse,
   type CommunityMemeResource,
@@ -15,10 +16,73 @@ import {
 import { apiFetch, toastApiError } from "@/lib/api/client"
 import { ApiError } from "@/lib/errors"
 import { prepareMemeUpload } from "@/lib/community/memes/meme-media"
+import { PERSIST_MAX_AGE_MS } from "@/lib/query-client"
 import { communityKeys } from "@/lib/query-keys"
 
 const MEMES_PATH = "/api/community/memes"
 const COLLECTED_KEY = [...communityKeys.memes(), "collected"] as const
+const MEMES_STALE_TIME_MS = 5 * 60 * 1000
+const MAX_WARMED_MEME_IMAGES = 64
+const EAGER_WARM_MEME_LIMIT = 20
+
+const warmedMemeImages = new Map<string, HTMLImageElement>()
+
+function warmMemeImages(urls: readonly string[]): void {
+  if (typeof Image === "undefined") return
+  for (const url of urls) {
+    if (!url) continue
+    const existing = warmedMemeImages.get(url)
+    if (existing) {
+      warmedMemeImages.delete(url)
+      warmedMemeImages.set(url, existing)
+      continue
+    }
+    const img = new Image()
+    img.decoding = "async"
+    img.src = url
+    void img.decode?.().catch(() => undefined)
+    warmedMemeImages.set(url, img)
+    if (warmedMemeImages.size > MAX_WARMED_MEME_IMAGES) {
+      const oldest = warmedMemeImages.keys().next().value
+      if (oldest !== undefined) warmedMemeImages.delete(oldest)
+    }
+  }
+}
+
+function collectWarmMemeUrls(memes: readonly CommunityMemeResource[] | undefined): string[] {
+  const urls: string[] = []
+  for (const meme of memes ?? []) {
+    if (urls.length >= EAGER_WARM_MEME_LIMIT) break
+    urls.push(meme.thumbnailUrl ?? meme.url)
+  }
+  for (const builtin of BUILTIN_MEMES) {
+    if (urls.length >= EAGER_WARM_MEME_LIMIT) break
+    urls.push(builtin.url)
+  }
+  return urls
+}
+
+function memesQueryOptions() {
+  return {
+    queryKey: communityKeys.memes(),
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      apiFetch<CommunityMemesListResponse>(MEMES_PATH, { method: "GET", signal }),
+    staleTime: MEMES_STALE_TIME_MS,
+    gcTime: PERSIST_MAX_AGE_MS,
+    refetchOnWindowFocus: false,
+  } as const
+}
+
+export function warmMemeImage(url: string): void {
+  warmMemeImages([url])
+}
+
+export function prefetchMemes(queryClient: QueryClient): Promise<void> {
+  warmMemeImages(collectWarmMemeUrls(queryClient.getQueryData<CommunityMemesListResponse>(communityKeys.memes())?.memes))
+  return queryClient.query(memesQueryOptions()).then((data) => {
+    warmMemeImages(collectWarmMemeUrls(data.memes))
+  }).catch(() => undefined)
+}
 
 export function isAnimatedMeme(item: { contentType?: string | null; url?: string | null; thumbnailUrl?: string | null }): boolean {
   const mime = item.contentType?.toLowerCase() ?? ""
@@ -46,10 +110,14 @@ export function useMemesPanel(enabled: boolean) {
   )
 
   const query = useQuery<CommunityMemesListResponse>({
-    queryKey: memesKey,
-    queryFn: ({ signal }) => apiFetch<CommunityMemesListResponse>(MEMES_PATH, { method: "GET", signal }),
-    enabled, staleTime: 5 * 60 * 1000, gcTime: 30 * 60 * 1000,
+    ...memesQueryOptions(),
+    enabled,
   })
+
+  useEffect(() => {
+    if (!enabled) return
+    warmMemeImages(collectWarmMemeUrls(query.data?.memes))
+  }, [enabled, query.data?.memes])
 
   const upload = useMutation({
     mutationFn: async (file: File) => {
@@ -65,7 +133,7 @@ export function useMemesPanel(enabled: boolean) {
       return apiFetch<CommunityMemeCreateResponse>(MEMES_PATH, { method: "POST", body })
     },
     onSuccess: (data) => {
-      setMemes((list) => upsertMeme(list, data.meme))
+      if (data.meme) setMemes((list) => upsertMeme(list, data.meme))
       toast(data.deduped ? "Already in Memes" : "Added to Memes")
     },
     onError: (error) => toastMemeMutationError(error, "Couldn’t upload sticker"),
@@ -97,61 +165,41 @@ export function useMemesPanel(enabled: boolean) {
     })
   }, [setMemes])
 
-  const [sendingBuiltinSlug, setSendingBuiltinSlug] = useState<string | null>(null)
-  const builtinAbortRef = useRef<AbortController | null>(null)
-  useEffect(() => () => { builtinAbortRef.current?.abort() }, [])
-
-  const sendBuiltin = useCallback(async (meme: BuiltinMemeResource, onReady: (file: File) => void) => {
-    if (builtinAbortRef.current) return
-    const controller = new AbortController()
-    builtinAbortRef.current = controller
-    setSendingBuiltinSlug(meme.slug)
-    try {
-      const res = await fetch(meme.url, { signal: controller.signal })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const bytes = await res.arrayBuffer()
-      if (bytes.byteLength === 0) throw new Error("Empty sticker")
-      onReady(new File([bytes], `${meme.slug}.gif`, { type: meme.contentType }))
-    } catch (error) {
-      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error("Couldn’t send sticker")
-    } finally {
-      if (builtinAbortRef.current === controller) {
-        builtinAbortRef.current = null
-        setSendingBuiltinSlug(null)
-      }
-    }
-  }, [])
-
-  return { query, upload, remove, markUsedLocally, sendingBuiltinSlug, sendBuiltin }
+  return { query, upload, remove, markUsedLocally }
 }
 
-export function useSaveAttachmentToMemes(attachmentId: string | undefined) {
+export function useSaveAttachmentToMemes(attachmentId: string | undefined, attachmentUrl?: string | null) {
   const queryClient = useContext(QueryClientContext)
   const [saving, setSaving] = useState(false)
+  const isBuiltin = isBuiltinMemeUrl(attachmentUrl)
   const subscribe = useCallback((onChange: () => void) => queryClient?.getQueryCache().subscribe(onChange) ?? (() => {}), [queryClient])
   const getSnapshot = useCallback(() => {
-    if (!queryClient || !attachmentId) return false
+    if (!queryClient || !attachmentId || isBuiltin) return false
     const collected = queryClient.getQueryData<Record<string, string>>(COLLECTED_KEY)
     return Boolean(
       (collected && attachmentId in collected)
       || queryClient.getQueryData<CommunityMemesListResponse>(communityKeys.memes())?.memes.some((m) => m.attachmentId === attachmentId),
     )
-  }, [attachmentId, queryClient])
+  }, [attachmentId, isBuiltin, queryClient])
   const saved = useSyncExternalStore(subscribe, getSnapshot, () => false)
-  const canSave = Boolean(attachmentId && queryClient)
+  const canSave = Boolean(attachmentId && queryClient && !isBuiltin)
 
   const save = useCallback(() => {
-    if (!attachmentId || !queryClient || saving || saved) return
+    if (!attachmentId || !queryClient || isBuiltin || saving || saved) return
     setSaving(true)
     void apiFetch<CommunityMemeCreateResponse>(MEMES_PATH, { method: "POST", body: JSON.stringify({ sourceAttachmentId: attachmentId }) })
       .then((data) => {
-        queryClient.setQueryData<Record<string, string>>(COLLECTED_KEY, (prev) => ({ ...prev, [attachmentId]: data.meme.id, [data.meme.attachmentId]: data.meme.id }))
-        queryClient.setQueryData<CommunityMemesListResponse>(communityKeys.memes(), (c) => (c ? { memes: upsertMeme(c.memes, data.meme) } : undefined))
+        if (data.meme) {
+          queryClient.setQueryData<Record<string, string>>(COLLECTED_KEY, (prev) => ({ ...prev, [attachmentId]: data.meme.id, [data.meme.attachmentId]: data.meme.id }))
+          queryClient.setQueryData<CommunityMemesListResponse>(communityKeys.memes(), (c) => (c ? { memes: upsertMeme(c.memes, data.meme) } : undefined))
+        } else {
+          queryClient.setQueryData<Record<string, string>>(COLLECTED_KEY, (prev) => ({ ...prev, [attachmentId]: `builtin:${data.builtinSlug}` }))
+        }
         toast(data.deduped ? "Already in Memes" : "Saved to Memes")
       })
       .catch((error) => toastMemeMutationError(error, "Couldn’t save to Memes"))
       .finally(() => setSaving(false))
-  }, [attachmentId, queryClient, saved, saving])
+  }, [attachmentId, isBuiltin, queryClient, saved, saving])
 
   return { canSave, saved, saving, save }
 }

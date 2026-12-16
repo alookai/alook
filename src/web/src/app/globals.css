@@ -2085,6 +2085,7 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
 
 [data-alook-popup-motion]:not([data-alook-userbar-popover]):not([data-alook-profile-card-popover])[data-closed] {
   animation: alook-popup-out 140ms var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+  pointer-events: none;
 }
 
 [data-alook-profile-card-popover][data-open] {

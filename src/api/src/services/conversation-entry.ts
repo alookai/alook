@@ -475,6 +475,7 @@ async function readEntryWindow(
             () =>
               queries.communityWorkThread.getFirstWorkTurnMessageAfterSeq(db, {
                 channelId,
+                ownerUserId: viewerId,
                 afterSeq: boundarySeq,
                 throughSeq: result.page.latestSeq,
               }),

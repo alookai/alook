@@ -2617,4 +2617,84 @@ describe("WorkThreadView (Route B)", () => {
     fireEvent.click(membersBtn)
     expect(membersBtn).toHaveAttribute("aria-pressed", "false")
   })
+
+  it("orders Work Thread @bot mention candidates by recent speakers first while preserving non-speaker order", () => {
+    mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
+    mocks.bots = [
+      {
+        id: "bot_alpha",
+        name: "Alpha",
+        discriminator: "1001",
+        description: "",
+        image: null,
+        avatarVersion: 1,
+        machineId: "m_1",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+        isActive: true,
+        presence: "online",
+      },
+      {
+        id: "bot_beta",
+        name: "Beta",
+        discriminator: "1002",
+        description: "",
+        image: null,
+        avatarVersion: 1,
+        machineId: "m_1",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+        isActive: true,
+        presence: "online",
+      },
+      {
+        id: "bot_gamma",
+        name: "Gamma",
+        discriminator: "1003",
+        description: "",
+        image: null,
+        avatarVersion: 1,
+        machineId: "m_1",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+        isActive: true,
+        presence: "online",
+      },
+      {
+        id: "bot_delta",
+        name: "Delta",
+        discriminator: "1004",
+        description: "",
+        image: null,
+        avatarVersion: 1,
+        machineId: "m_1",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+        isActive: true,
+        presence: "online",
+      },
+    ]
+    mocks.messages = [
+      { id: "m_1", seq: 1, type: "chat", authorId: "bot_gamma", authorName: "Gamma", content: "earlier" },
+      { id: "m_2", seq: 2, type: "chat", authorId: "u_owner", authorName: "Gus", content: "prompt" },
+      { id: "m_3", seq: 3, type: "chat", authorId: "bot_beta", authorName: "Beta", content: "latest" },
+      { id: "m_4", seq: 4, type: "system", authorId: "bot_delta", authorName: "Delta", content: "joined" },
+    ]
+
+    render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(mocks.composerMembers.map((m) => m.userId)).toEqual([
+      "bot_beta",
+      "bot_gamma",
+      "bot_alpha",
+      "bot_delta",
+    ])
+  })
 })

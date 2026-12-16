@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  useContext,
   useRef,
   useState,
   type ChangeEventHandler,
@@ -10,6 +11,7 @@ import {
   type RefObject,
   type ReactNode,
 } from "react"
+import { QueryClientContext } from "@tanstack/react-query"
 import { EditorContent, type Editor } from "@tiptap/react"
 import { Camera, FileIcon, ImageIcon, LoaderCircle, PlusCircle, Sticker, X } from "@/components/icons/lucide";
 import { isMobile } from "@alook/shared"
@@ -27,6 +29,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { prefetchMemes } from "@/hooks/community/use-memes"
 import type { PendingFile } from "@/hooks/use-file-attachments"
 import type {
   ChannelRefCandidatePresentation,
@@ -244,6 +247,7 @@ export function ComposerView({
   const nativeMobile = hydratedClient && isMobile()
   const showAndroidAttachmentMenu = hydratedClient && shouldShowMobileAttachmentMenu()
   const hoverCapable = useHoverCapable()
+  const queryClient = useContext(QueryClientContext)
   const [attachMenuOpen, setAttachMenuOpen] = useState(false)
   const [memesOpen, setMemesOpen] = useState(false)
   const cameraInputRef = useRef<HTMLInputElement>(null)
@@ -254,12 +258,16 @@ export function ComposerView({
     onFileSelect(event)
     event.currentTarget.value = ""
   }
+  const warmMemesPicker = () => {
+    void memesPopoverLazy.preload()
+    if (queryClient) void prefetchMemes(queryClient)
+  }
   const memesTriggerButton = (
     <Button
       variant="ghost" size="icon" type="button" data-testid={tid.composerMemesTrigger}
       data-send-active={!sendDisabled ? "true" : undefined}
       disabled={memesDisabled} aria-label="Open memes"
-      onPointerEnter={() => { void memesPopoverLazy.preload() }} onFocus={() => { void memesPopoverLazy.preload() }}
+      onPointerEnter={warmMemesPicker} onPointerDown={warmMemesPicker} onFocus={warmMemesPicker}
       className="community-composer-memes absolute right-12 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground sm:right-11"
     >
       <Sticker className="size-5" />
@@ -522,6 +530,7 @@ export function ComposerView({
               <PopoverTrigger render={memesTriggerButton} />
             )}
             <PopoverContent
+              data-alook-memes-popover=""
               side="top"
               align="end"
               alignOffset={sendDisabled ? -42 : -54}
@@ -532,7 +541,7 @@ export function ComposerView({
               aria-label="Memes"
               className="flex max-h-[min(22rem,var(--available-height,calc(100dvh-var(--app-shell-top,0px)-6rem)))] w-auto max-w-[min(24rem,var(--available-width,calc(100vw-1.5rem)))] flex-col overflow-hidden p-0 sm:max-w-[min(20rem,var(--available-width,calc(100vw-1.5rem)))]"
             >
-              {memesOpen && <memesPopoverLazy.Component onSelectMeme={onSelectMeme} onClose={() => setMemesOpen(false)} />}
+              <memesPopoverLazy.Component open={memesOpen} onSelectMeme={onSelectMeme} onClose={() => setMemesOpen(false)} />
             </PopoverContent>
           </Popover>
         )}

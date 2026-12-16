@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUILTIN_MEMES, BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { groupAttachments } from "../services/member-dto"
 import type { ApiEnv } from "../types"
 
 const mockGetSessionWithUserByToken = vi.fn()
@@ -69,6 +70,8 @@ vi.mock("@alook/shared/db", async () => {
   }
 })
 
+import { Hono } from "hono"
+import { privateMediaResponseCacheMiddleware } from "../middleware/private-media-cache"
 import { app } from "../app"
 import { createCommunityMessage } from "../services/message-create"
 
@@ -581,6 +584,7 @@ describe("community/memes routes", () => {
     expect(okRes.status).toBe(200)
     expect(okRes.headers.get("content-type")).toBe("image/gif")
     expect(okRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
+    expect(okRes.headers.get("vary")).toBeNull()
     expect(okRes.headers.get("etag")).toBe('"etag-cooking"')
     expect(okRes.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'")
     expect(okRes.headers.get("x-content-type-options")).toBe("nosniff")
@@ -594,5 +598,131 @@ describe("community/memes routes", () => {
     )
     expect(notMod.status).toBe(304)
     expect(notMod.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
+    expect(notMod.headers.get("vary")).toBeNull()
+  })
+
+  it("blocks saving or uploading built-in memes as duplicate personal memes and rewrites built-in sticker URLs", async () => {
+    const builtin = BUILTIN_MEMES[0]
+    const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x40, 0x01, 0x40, 0x01])
+    const shared = await import("@alook/shared")
+    const spy = vi.spyOn(shared, "findBuiltinMemeByHash").mockReturnValue(builtin)
+    try {
+      // 1. JSON collect from a sent built-in sticker attachment returns idempotent builtin dedupe with 0 DB/R2 writes
+      mockGetReadableAttachmentById.mockResolvedValueOnce({
+        id: "att_sent_builtin",
+        r2Key: `attachments/sha256/${builtin.sourceHash}`,
+        thumbnailR2Key: null,
+        filename: `${builtin.slug}.gif`,
+        contentType: "image/gif",
+        size: gifBytes.byteLength,
+        width: 320,
+        height: 320,
+        displayMode: "sticker",
+      })
+      mockR2Get.mockResolvedValueOnce({
+        size: gifBytes.byteLength,
+        body: new Response(gifBytes).body,
+      })
+
+      const collectRes = await app.request(
+        "https://alook.ai/api/community/memes",
+        {
+          method: "POST",
+          headers: baseHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ sourceAttachmentId: "att_sent_builtin" }),
+        },
+        makeEnv(),
+      )
+      expect(collectRes.status).toBe(200)
+      await expect(collectRes.json()).resolves.toEqual({
+        meme: null,
+        deduped: true,
+        builtin: true,
+        builtinSlug: builtin.slug,
+      })
+      expect(mockCreateUserMemeWithAttachment).not.toHaveBeenCalled()
+      expect(mockR2Put).not.toHaveBeenCalled()
+
+      // 2. Multipart upload of a built-in GIF file also returns idempotent builtin dedupe with 0 DB/R2 writes
+      const form = new FormData()
+      form.append("file", new File([gifBytes], `${builtin.slug}.gif`, { type: "image/gif" }))
+      const uploadRes = await app.request(
+        "https://alook.ai/api/community/memes",
+        {
+          method: "POST",
+          headers: baseHeaders(),
+          body: form,
+        },
+        makeEnv(),
+      )
+      expect(uploadRes.status).toBe(200)
+      await expect(uploadRes.json()).resolves.toEqual({
+        meme: null,
+        deduped: true,
+        builtin: true,
+        builtinSlug: builtin.slug,
+      })
+      expect(mockCreateUserMemeWithAttachment).not.toHaveBeenCalled()
+      expect(mockR2Put).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+    }
+
+    // 3. groupAttachments rewrites built-in sticker r2Key to canonical /api/community/memes/builtin/:slug URL
+    const grouped = groupAttachments([
+      {
+        id: "att_builtin_chat",
+        messageId: "msg_1",
+        targetId: "ch_1",
+        filename: `${builtin.slug}.gif`,
+        r2Key: `attachments/sha256/${builtin.sourceHash}`,
+        thumbnailR2Key: "attachment-thumbnails/sha256/ignored",
+        contentType: "image/gif",
+        size: 1234,
+        width: 320,
+        height: 320,
+        displayMode: "sticker",
+      },
+      {
+        id: "att_custom_chat",
+        messageId: "msg_1",
+        targetId: "ch_1",
+        filename: "custom.webp",
+        r2Key: `attachments/sha256/${"a".repeat(64)}`,
+        thumbnailR2Key: null,
+        contentType: "image/webp",
+        size: 512,
+        width: 200,
+        height: 200,
+        displayMode: "sticker",
+      },
+    ])
+    expect(grouped.msg_1?.[0]).toMatchObject({
+      id: "att_builtin_chat",
+      url: builtin.url,
+      thumbnailUrl: null,
+    })
+    expect(grouped.msg_1?.[1]).toMatchObject({
+      id: "att_custom_chat",
+      url: "/api/community/channels/memes/attachments/att_custom_chat",
+    })
+  })
+
+  it("strips Set-Cookie while preserving public Cache-Control without Vary: Authorization", async () => {
+    const publicMediaApp = new Hono()
+      .use("*", privateMediaResponseCacheMiddleware as never)
+      .get("/public-gif", () =>
+        new Response("gif", {
+          headers: {
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "Set-Cookie": "sid=leak",
+          },
+        }),
+      )
+    const res = await publicMediaApp.request("https://alook.ai/public-gif")
+    expect(res.status).toBe(200)
+    expect(res.headers.get("set-cookie")).toBeNull()
+    expect(res.headers.get("vary")).toBeNull()
+    expect(res.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
   })
 })

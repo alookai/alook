@@ -113,10 +113,10 @@ const memeToMsg = (id: string, authorName: string, meme: SelectedMeme): RenderMs
 
 const INITIAL_MESSAGES: RenderMsg[] = [
   { id: "sb-msg-1", type: "chat", authorName: "Cecilia", content: "Backend contract locked — ready to ship!", grouped: false },
-  memeToMsg("sb-msg-2", "Alli", { ...BUILTIN_MEMES[0], file: new File([], "alook-cooking.gif", { type: "image/gif" }) }),
+  memeToMsg("sb-msg-2", "Alli", BUILTIN_MEMES[0]),
 ]
 
-function createMemeMswHandlers(memes: CommunityMemeResource[]) {
+function createMemeMswHandlers(memes: CommunityMemeResource[], onListMemes?: () => void) {
   return [
     http.get("*/api/community/memes/builtin/:slug", ({ params }) => {
       const match = BUILTIN_STORY_PREVIEWS[String(params.slug ?? "")] ?? BUILTIN_STORY_PREVIEWS["alook-cooking"]!
@@ -124,7 +124,10 @@ function createMemeMswHandlers(memes: CommunityMemeResource[]) {
         headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=31536000, immutable" },
       })
     }),
-    http.get("*/api/community/memes", () => communityJson({ memes })),
+    http.get("*/api/community/memes", () => {
+      onListMemes?.()
+      return communityJson({ memes })
+    }),
     http.post("*/api/community/memes", async ({ request }) => {
       const isJson = (request.headers.get("content-type") ?? "").includes("application/json")
       const body = isJson ? ((await request.json().catch(() => ({}))) as { sourceAttachmentId?: string }) : {}
@@ -350,7 +353,56 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const ComposerOptionALight: Story = { render: () => <ComposerOptionAWorkbench /> }
+let composerOptionAMemeListFetches = 0
+const composerOptionAMswHandlers = createMemeMswHandlers(STORY_MEMES, () => {
+  composerOptionAMemeListFetches += 1
+})
+
+export const ComposerOptionALight: Story = {
+  parameters: { msw: { handlers: composerOptionAMswHandlers } },
+  render: () => <ComposerOptionAWorkbench />,
+  play: async ({ canvasElement }) => {
+    composerOptionAMemeListFetches = 0
+    const trigger = canvasElement.querySelector<HTMLButtonElement>(`[data-testid="${tid.composerMemesTrigger}"]`)
+    await expect(trigger).not.toBeNull()
+    // Built-in sticker already in chat must not expose a Save button
+    await expect(canvasElement.querySelector(`[data-testid="${tid.attachmentSaveMeme}"]`)).toBeNull()
+
+    // First open loads memes once and applies GPU-only open/close motion
+    await userEvent.click(trigger!)
+    await waitFor(async () => {
+      await expect(document.querySelector(`[data-testid="${tid.memeTile("sb-meme-cooking")}"]`)).not.toBeNull()
+    })
+    const popup = document.querySelector<HTMLElement>('[data-slot="popover-content"][data-alook-memes-popover]')
+    await expect(popup).not.toBeNull()
+    const popupStyle = getComputedStyle(popup!)
+    await expect(popupStyle.transitionProperty).toContain("opacity")
+    await expect(popupStyle.transitionProperty).toContain("transform")
+    await expect(popupStyle.animationName).toBe("none")
+    const fetchesAfterFirstOpen = composerOptionAMemeListFetches
+    await expect(fetchesAfterFirstOpen).toBe(1)
+
+    // Close and reopen: 0 redundant fetches, instant cached grid
+    await userEvent.click(trigger!)
+    await waitFor(async () => {
+      await expect(document.querySelector(`[data-testid="${tid.memesGrid}"]`)).toBeNull()
+    })
+    await userEvent.click(trigger!)
+    await waitFor(async () => {
+      await expect(document.querySelector(`[data-testid="${tid.memeTile("sb-meme-cooking")}"]`)).not.toBeNull()
+    })
+    await expect(composerOptionAMemeListFetches).toBe(fetchesAfterFirstOpen)
+
+    // Clicking a built-in meme closes popover and appends sticker immediately
+    const builtinTile = document.querySelector<HTMLButtonElement>(`[data-testid="${tid.memeTile("alook-lgtm")}"]`)
+    await expect(builtinTile).not.toBeNull()
+    await userEvent.click(builtinTile!)
+    await waitFor(async () => {
+      await expect(document.querySelector(`[data-testid="${tid.memesGrid}"]`)).toBeNull()
+    })
+    await expect(canvasElement.querySelectorAll('img[src="/api/community/memes/builtin/alook-lgtm"]').length).toBe(1)
+  },
+}
 export const ComposerOptionADark: Story = { globals: { theme: "dark" }, render: () => <ComposerOptionAWorkbench /> }
 export const MemesPopoverLight: Story = { render: () => <MemesPopoverSurfaceShowcase /> }
 export const MemesPopoverDark: Story = { globals: { theme: "dark" }, render: () => <MemesPopoverSurfaceShowcase /> }

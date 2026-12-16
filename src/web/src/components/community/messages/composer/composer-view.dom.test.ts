@@ -693,6 +693,24 @@ describe("ComposerView", () => {
     expect(view.getByTestId(tid.composerMemesTrigger)).not.toHaveAttribute("data-send-active")
   })
 
+  it("wires GPU-only Base UI open/close motion attributes and reduced-motion CSS rules on the Memes popover", async () => {
+    const view = render(createElement(
+      ComposerView,
+      baseProps({ showSend: true, sendDisabled: true, memesTriggerVisible: true, onSelectMeme: vi.fn() }),
+    ))
+    fireEvent.click(view.getByTestId(tid.composerMemesTrigger))
+    const popup = await waitFor(() => {
+      const node = document.querySelector<HTMLElement>('[data-slot="popover-content"][data-alook-memes-popover]')
+      if (!node) throw new Error("waiting for memes popover")
+      return node
+    })
+    expect(popup).toHaveAttribute("data-alook-popup-motion", "")
+    expect(popup).toHaveAttribute("data-alook-memes-popover", "")
+    expect(resolvedRawInput0).toContain("[data-alook-popup-motion][data-alook-memes-popover][data-starting-style]")
+    expect(resolvedRawInput0).toContain("[data-alook-popup-motion][data-alook-memes-popover][data-ending-style]")
+    expect(resolvedRawInput0).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\[data-alook-popup-motion\]\[data-alook-memes-popover\]/)
+  })
+
   it("renders the three skeleton placeholders inside ComposerSkeleton", async () => {
     const renderer = render(createElement(ComposerSkeleton))
     const skeletons = renderer.container.querySelectorAll("[data-skeleton]")
