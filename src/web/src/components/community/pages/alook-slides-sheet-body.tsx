@@ -259,7 +259,7 @@ export function AlookSlidesSheetSurface({
             )}
 
             <Popover>
-              <PopoverTrigger render={<button type="button" aria-label="Deck and slide style" data-testid={tid.slidesStyleTrigger} onClick={() => { if (!editing && doc?.canEdit) handleEnterEdit() }} className="inline-flex size-8 items-center justify-center rounded-full hover:bg-accent" />}>
+              <PopoverTrigger render={<button type="button" aria-label="Deck and slide style" data-testid={tid.slidesStyleTrigger} onClick={() => { if (!editing && doc?.canEdit) handleEnterEdit() }} className="inline-flex size-8 items-center justify-center rounded-full outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1" />}>
                 <span className="size-4 rounded-full border border-border" style={{ background: currentSlide.accent ?? deck.accent ?? "#3D67A8" }} />
               </PopoverTrigger>
               <PopoverContent align="end" className="w-64 p-3">
@@ -321,7 +321,7 @@ export function AlookSlidesSheetSurface({
                     <p className="mb-1.5 text-xs font-medium text-foreground">Accent</p>
                     <div className="flex items-center gap-1.5">
                       {SLIDE_ACCENT_SWATCHES.map((hex) => (
-                        <button key={hex} type="button" aria-label={`Accent ${hex}`} onClick={() => commitDeck((p) => ({ ...p, accent: hex }))} className={cn("size-6 rounded-full border", deck.accent?.toLowerCase() === hex.toLowerCase() ? "ring-2 ring-ring" : "border-border")} style={{ background: hex }} />
+                        <button key={hex} type="button" aria-label={`Accent ${hex}`} onClick={() => commitDeck((p) => ({ ...p, accent: hex }))} className={cn("size-6 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1", deck.accent?.toLowerCase() === hex.toLowerCase() ? "ring-2 ring-ring" : "border-border")} style={{ background: hex }} />
                       ))}
                     </div>
                     <div className="mt-2 flex gap-1.5">
@@ -418,7 +418,7 @@ export function AlookSlidesSheetSurface({
               <ScrollArea className="min-h-0 flex-1">
                 <div className="flex flex-col gap-2 p-2">
                   {deck.slides.map((s, idx) => (
-                    <button key={idx} type="button" onClick={() => { setSlideIdx(idx); setClickStep(0) }} className={cn("flex flex-col items-start gap-1 rounded-lg p-1 text-left transition-colors", idx === safeIdx ? "bg-accent ring-1 ring-primary" : "hover:bg-accent/50")}>
+                    <button key={idx} type="button" onClick={() => { setSlideIdx(idx); setClickStep(0) }} className={cn("flex flex-col items-start gap-1 rounded-lg p-1 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring", idx === safeIdx ? "bg-accent ring-1 ring-primary" : "hover:bg-accent/50")}>
                       <SlideThumb slide={s} deckAccent={deck.accent} assetBaseUrl={assetBaseUrl} width={118} />
                       <span className="px-1 font-mono text-xs text-muted-foreground">{String(idx + 1).padStart(2, "0")}</span>
                     </button>
@@ -433,7 +433,7 @@ export function AlookSlidesSheetSurface({
               <ScrollArea className="h-full w-full">
                 <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3">
                   {deck.slides.map((s, idx) => (
-                    <button key={idx} type="button" onClick={() => { setSlideIdx(idx); setClickStep(0); setShowGrid(false) }} className={cn("flex flex-col items-center gap-2 rounded-xl border border-border bg-card p-2.5 text-left transition-colors", idx === safeIdx ? "ring-2 ring-primary" : "hover:bg-accent/40")}>
+                    <button key={idx} type="button" onClick={() => { setSlideIdx(idx); setClickStep(0); setShowGrid(false) }} className={cn("flex flex-col items-center gap-2 rounded-xl border border-border bg-card p-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring", idx === safeIdx ? "ring-2 ring-primary" : "hover:bg-accent/40")}>
                       <SlideThumb slide={s} deckAccent={deck.accent} assetBaseUrl={assetBaseUrl} width={220} />
                       <span className="font-mono text-xs text-muted-foreground">Slide {idx + 1}</span>
                     </button>

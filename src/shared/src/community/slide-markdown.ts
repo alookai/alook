@@ -44,7 +44,6 @@ const ASSET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:png|jpe?g|webp|gif)
 const ASSET_PATH_RE = /^(?:\.\/)?assets\/([^/?#\\]+)$/;
 const DIRECTIVE_RE = /^<!--\s*([a-z-]+)(?:\s*:\s*([\s\S]*?))?\s*-->$/i;
 const IMAGE_LINE_RE = /^!\[([^\]]*)\]\(([^)\s]+)\)$/;
-const INLINE_RE = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[([^\]]+)\]\(((?:[^()\s]+|\([^()\s]*\))+)\))/g;
 
 const THEMES = new Set<string>(SLIDE_THEMES);
 const FONTS = new Set<string>(SLIDE_FONTS);
@@ -80,10 +79,16 @@ export function isSafeSlideExternalUrl(url: string): boolean {
   return trimmed.length > 0 && !/[\u0000-\u001f\u007f]/.test(trimmed) && /^https?:\/\/[^\s<>]+$/i.test(trimmed);
 }
 
+export function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") end--;
+  return value.slice(0, end);
+}
+
 export function resolveSlideImageSrc(src: string, assetBaseUrl: string): string | null {
   const name = parseSlideAssetPath(src);
   if (name) {
-    const base = assetBaseUrl.replace(/\/+$/, "");
+    const base = stripTrailingSlashes(assetBaseUrl);
     const q = base.indexOf("?");
     const seg = `/${encodeURIComponent(name)}`;
     return q >= 0 ? `${base.slice(0, q)}${seg}${base.slice(q)}` : `${base}${seg}`;
@@ -271,20 +276,74 @@ export function parseSlideBlocks(body: string): SlideBlock[] {
 
 export function parseSlideInline(text: string): SlideInlineToken[] {
   const tokens: SlideInlineToken[] = [];
-  let last = 0;
-  INLINE_RE.lastIndex = 0;
-  for (let m: RegExpExecArray | null; (m = INLINE_RE.exec(text)) !== null; ) {
-    if (m.index > last) tokens.push({ type: "text", text: text.slice(last, m.index) });
-    const full = m[1]!;
-    if (full.startsWith("`")) tokens.push({ type: "code", text: full.slice(1, -1) });
-    else if (full.startsWith("**")) tokens.push({ type: "bold", text: full.slice(2, -2) });
-    else if (full.startsWith("*")) tokens.push({ type: "italic", text: full.slice(1, -1) });
-    else if (m[2] !== undefined && m[3] !== undefined) {
-      tokens.push(isSafeSlideExternalUrl(m[3]) ? { type: "link", text: m[2], href: m[3].trim() } : { type: "text", text: m[2] });
+  const len = text.length;
+  let plainStart = 0;
+  let i = 0;
+
+  const flushPlain = (end: number) => {
+    if (end > plainStart) tokens.push({ type: "text", text: text.slice(plainStart, end) });
+  };
+
+  while (i < len) {
+    const ch = text[i]!;
+    if (ch === "`") {
+      const close = text.indexOf("`", i + 1);
+      if (close > i + 1) {
+        flushPlain(i);
+        tokens.push({ type: "code", text: text.slice(i + 1, close) });
+        i = close + 1;
+        plainStart = i;
+        continue;
+      }
+    } else if (ch === "*" && text[i + 1] === "*") {
+      const close = text.indexOf("**", i + 2);
+      if (close > i + 2) {
+        flushPlain(i);
+        tokens.push({ type: "bold", text: text.slice(i + 2, close) });
+        i = close + 2;
+        plainStart = i;
+        continue;
+      }
+    } else if (ch === "*") {
+      const close = text.indexOf("*", i + 1);
+      if (close > i + 1) {
+        flushPlain(i);
+        tokens.push({ type: "italic", text: text.slice(i + 1, close) });
+        i = close + 1;
+        plainStart = i;
+        continue;
+      }
+    } else if (ch === "[") {
+      const labelEnd = text.indexOf("]", i + 1);
+      if (labelEnd > i + 1 && text[labelEnd + 1] === "(") {
+        let j = labelEnd + 2;
+        let depth = 0;
+        let valid = true;
+        while (j < len) {
+          const c = text[j]!;
+          if (/\s/.test(c)) { valid = false; break; }
+          if (c === "(") { depth++; }
+          else if (c === ")") {
+            if (depth === 0) break;
+            depth--;
+          }
+          j++;
+        }
+        if (valid && j < len && j > labelEnd + 2 && text[j] === ")") {
+          const label = text.slice(i + 1, labelEnd);
+          const href = text.slice(labelEnd + 2, j);
+          flushPlain(i);
+          tokens.push(isSafeSlideExternalUrl(href) ? { type: "link", text: label, href: href.trim() } : { type: "text", text: label });
+          i = j + 1;
+          plainStart = i;
+          continue;
+        }
+      }
     }
-    last = m.index + full.length;
+    i++;
   }
-  if (last < text.length) tokens.push({ type: "text", text: text.slice(last) });
+
+  flushPlain(len);
   return tokens;
 }
 

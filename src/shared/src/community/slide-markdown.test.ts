@@ -136,15 +136,19 @@ describe("slide-markdown", () => {
     expect(resolveSlideImageSrc("javascript:alert(1)", "/p/tok/assets")).toBeNull();
     expect(resolveSlideImageSrc("data:image/svg+xml,<svg/>", "/p/tok/assets")).toBeNull();
 
-    const tokens = parseSlideInline("Click [bad](javascript:alert(1)) and [ok](https://alook.ai) **now**");
+    const tokens = parseSlideInline("Click [bad](javascript:alert(1)) and [ok](https://alook.ai/a_(b)) **now** *fast*");
     expect(tokens).toEqual([
       { type: "text", text: "Click " },
       { type: "text", text: "bad" },
       { type: "text", text: " and " },
-      { type: "link", text: "ok", href: "https://alook.ai" },
+      { type: "link", text: "ok", href: "https://alook.ai/a_(b)" },
       { type: "text", text: " " },
       { type: "bold", text: "now" },
+      { type: "text", text: " " },
+      { type: "italic", text: "fast" },
     ]);
+    // Linear time on pathological ReDoS-shaped inputs
+    expect(parseSlideInline(`[\\](${"!".repeat(2000)}`).length).toBeGreaterThan(0);
 
     const blocks = parseSlideBlocks("## Left\n\n|||\n\n> Wise words\n> — Author");
     expect(blocks).toEqual([
@@ -198,7 +202,7 @@ describe("slide-theme-css", () => {
         content: "javascript:alert(1)";
         color: #111111;
       }
-      </style><script>alert(1)</script><style>
+      </style><script>alert(1)</script ><style>
       .alook-slide-title { font-weight: 700; }
     `;
 

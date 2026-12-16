@@ -1,4 +1,4 @@
-import { parseSlideAssetPath } from "./slide-markdown"
+import { parseSlideAssetPath, stripTrailingSlashes } from "./slide-markdown"
 
 export const SLIDE_THEME_CSS_MAX_BYTES = 64 * 1024
 
@@ -18,12 +18,49 @@ const KEYFRAMES_AT_RULE_RE = /^@(?:-webkit-)?keyframes\b/i
 const DANGEROUS_DECL_RE = /(?:expression\s*\(|behavior\s*:|-moz-binding\s*:|javascript\s*:|vbscript\s*:|@import)/i
 
 function stripCommentsAndTagBreaks(css: string): string {
-  return css
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<\/?[a-z][^>]*>/gi, "")
-    .replace(/<\/?style/gi, "")
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+  // 1. Strip /* ... */ comments in linear O(n) time (no polynomial regex)
+  let noComments = ""
+  let i = 0
+  while (i < css.length) {
+    const start = css.indexOf("/*", i)
+    if (start < 0) {
+      noComments += css.slice(i)
+      break
+    }
+    noComments += css.slice(i, start)
+    const end = css.indexOf("*/", start + 2)
+    if (end < 0) break
+    i = end + 2
+  }
+
+  // 2. Linearly strip HTML tags / <script>...</script> blocks and guarantee zero '<' remain
+  const lower = noComments.toLowerCase()
+  let out = ""
+  let pos = 0
+  while (pos < noComments.length) {
+    const ch = noComments[pos]!
+    const code = ch.charCodeAt(0)
+    if ((code < 32 && code !== 9 && code !== 10 && code !== 13) || code === 127) {
+      pos++
+      continue
+    }
+    if (ch === "<") {
+      if (lower.startsWith("<script", pos) && (pos + 7 >= lower.length || /[\s>/]/.test(lower[pos + 7]!))) {
+        const closeTag = lower.indexOf("</script", pos + 7)
+        if (closeTag < 0) break
+        const closeGt = noComments.indexOf(">", closeTag + 8)
+        pos = closeGt < 0 ? noComments.length : closeGt + 1
+      } else {
+        const gt = noComments.indexOf(">", pos + 1)
+        pos = gt < 0 ? pos + 1 : gt + 1
+      }
+      out += ";"
+      continue
+    }
+    out += ch
+    pos++
+  }
+  return out
 }
 
 function unescapeCssForCheck(value: string): string {
@@ -40,7 +77,7 @@ function rewriteAssetUrl(rawInner: string, assetBaseUrl: string): string | null 
   const trimmed = rawInner.trim().replace(/^["']|["']$/g, "").trim()
   const name = parseSlideAssetPath(trimmed)
   if (!name) return null
-  const base = assetBaseUrl.replace(/\/+$/, "")
+  const base = stripTrailingSlashes(assetBaseUrl)
   const q = base.indexOf("?")
   const seg = `/${encodeURIComponent(name)}`
   const resolved = q >= 0 ? `${base.slice(0, q)}${seg}${base.slice(q)}` : `${base}${seg}`

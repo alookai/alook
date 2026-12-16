@@ -107,6 +107,7 @@
 :where(.shell[data-theme="alook-dark"]) :where(.stageCanvas[data-tone="inverted"]) :where(.twoCols > :global(.alook-slide-col)) { background: #fffdf8; border-color: #d9cdb7; box-shadow: inset 0 1px 0 rgb(255 255 255 / 90%), 0 4px 0 #d9cdb7, 0 14px 26px -14px rgb(60 45 20 / 26%); }
 
 .navPill { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 15; display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 9999px; border: 1px solid var(--border); background: var(--card); box-shadow: var(--e1, 0 2px 8px rgb(0 0 0 / 8%)); }
-.dotBtn { width: 6px; height: 6px; border-radius: 9999px; background: var(--border); border: 0; padding: 0; cursor: pointer; transition: width 150ms ease, background-color 150ms ease; }
+.dotBtn { width: 6px; height: 6px; border-radius: 9999px; background: var(--border); border: 0; padding: 0; cursor: pointer; outline: none; transition: width 150ms ease, background-color 150ms ease; }
+.dotBtn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .dotBtn[data-active="true"] { width: 18px; background: var(--slide-accent, var(--primary)); }
 @media (prefers-reduced-motion: reduce) { .stageCanvas li, .dotBtn { transition: none; } }
