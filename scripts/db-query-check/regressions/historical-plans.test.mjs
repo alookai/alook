@@ -56,8 +56,8 @@ test('historical regression: detects origin/main unread partition scans and corr
 
   const oldAttention = `
     SELECT c.id,
-      SUM(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND cm.read = 0) THEN 1 ELSE 0 END),
-      MAX(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND cm.read = 0) THEN m.seq ELSE NULL END)
+      SUM(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm INDEXED BY idx_mention_user_read WHERE cm.user_id = ? AND cm.message_id = m.id AND cm.read = 0) THEN 1 ELSE 0 END),
+      MAX(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm INDEXED BY idx_mention_user_read WHERE cm.user_id = ? AND cm.message_id = m.id AND cm.read = 0) THEN m.seq ELSE NULL END)
     FROM community_channel c
     INNER JOIN community_message m ON m.channel_id = c.id
     INNER JOIN community_server s ON s.id = c.server_id
@@ -215,7 +215,7 @@ test('historical regression (Batch 2): detects OFFSET, post-seek PK, Cartesian j
 
   const badMentionMark = `
     UPDATE community_mention SET read = 1 WHERE id IN (
-      SELECT cm.id FROM community_mention cm
+      SELECT cm.id FROM community_mention cm INDEXED BY idx_mention_user_read
       INNER JOIN community_message m ON m.id = cm.message_id
       WHERE cm.user_id = ? AND cm.read = 0 AND m.channel_id = ? AND m.seq <= ?
     )
@@ -374,4 +374,53 @@ test('historical regression: detects duplicate same-direction seq range predicat
     LIMIT ?
   `
   assert.deepEqual(analyzeQuery(db, boundedBefore, ['c1', 0, 49950, 51]).unscopedSearches, [])
+})
+
+test('historical regression (2026-12-16): detects mentionsOnly community_message range scan + EXISTS(community_mention), passes idx_mention_user_channel_seq plan', t => {
+  const db = openAlookDb(t)
+
+  const preFixAgentMentions = `
+    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.last_read_seq, 0) AS last_read_seq
+    FROM community_channel c
+    LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = c.id
+    LEFT JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.user_id = ? AND cm.relation = 'access'
+    LEFT JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    CROSS JOIN community_message m
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND m.author_id <> ?
+      AND (
+        (rs.id IS NOT NULL AND m.channel_id = c.id AND m.deleted_at IS NULL AND m.seq > COALESCE(rs.last_read_seq, 0) AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
+        OR
+        (rs.id IS NULL AND m.channel_id = c.id AND m.deleted_at IS NULL AND +m.seq > 0 AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
+      )
+      AND EXISTS (SELECT 1 FROM community_mention men WHERE men.user_id = ? AND men.message_id = m.id)
+    ORDER BY m.channel_id ASC, m.seq ASC LIMIT ?
+  `
+  const badAgentRes = analyzeQuery(db, preFixAgentMentions, ['b1', 'b1', 'b1', '["c1"]', 'b1', 'b1', 50])
+  assert.equal(badAgentRes.error, undefined)
+  assert.equal(
+    badAgentRes.unscopedSearches.some(r => r.table === 'community_message' && /idx_mention_user_channel_seq/.test(r.reason)),
+    true,
+  )
+
+  const fixedAgentMentions = `
+    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.last_read_seq, 0) AS last_read_seq
+    FROM community_channel c
+    LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = c.id
+    LEFT JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.user_id = ? AND cm.relation = 'access'
+    LEFT JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    CROSS JOIN community_mention men
+    CROSS JOIN community_message m
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND men.user_id = ? AND men.channel_id = c.id AND men.message_seq > COALESCE(rs.last_read_seq, 0)
+      AND m.id = men.message_id AND m.channel_id = c.id AND m.deleted_at IS NULL AND m.author_id <> ?
+      AND m.created_at > COALESCE(cm.added_at, sm.joined_at, '')
+    GROUP BY m.id
+    ORDER BY m.channel_id ASC, m.seq ASC LIMIT ?
+  `
+  const goodAgentRes = analyzeQuery(db, fixedAgentMentions, ['b1', 'b1', 'b1', '["c1"]', 'b1', 'b1', 50])
+  assert.equal(goodAgentRes.error, undefined)
+  assert.deepEqual(goodAgentRes.scans, [])
+  assert.deepEqual(goodAgentRes.unscopedSearches, [])
+  assert.equal(goodAgentRes.plan.some(row => row.detail.includes('idx_mention_user_channel_seq')), true)
 })

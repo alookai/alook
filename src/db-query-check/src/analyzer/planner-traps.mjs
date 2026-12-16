@@ -254,3 +254,83 @@ export function partialIndexBindPeekRisks(db, sql, params, plan, schema) {
   }
   return risks
 }
+
+export function rangeScanCorrelatedExistsRisks(db, plan, schema, getForeignKeys) {
+  const indexByName = new Map(schema.filter(item => item.type === 'index').map(item => [item.name, item]))
+  const outerRangeScans = []
+  const childExistsProbes = []
+  const usedDrivingIndexes = new Set()
+
+  for (const row of plan) {
+    const detail = row.detail ?? ''
+    const existsMatch = /\bSEARCH\s+\S+\s+(?:AS\s+\S+\s+)?EXISTS\s+USING\s+(?:COVERING\s+)?INDEX\s+(\S+)\s+\(([^()]*)\)/.exec(detail)
+    if (existsMatch) {
+      const source = indexByName.get(existsMatch[1])
+      if (!source) continue
+      const eqCols = new Set()
+      for (const term of existsMatch[2].split(' AND ')) {
+        const field = /^([a-zA-Z_][a-zA-Z_0-9]*)=/.exec(term.trim())
+        if (field) eqCols.add(field[1])
+      }
+      if (eqCols.size >= 2) childExistsProbes.push({ table: source.tbl_name, index: source.name, eqCols, detail })
+      continue
+    }
+    const searchMatch = /\bSEARCH\s+\S+\s+(?:AS\s+\S+\s+)?USING\s+(?:COVERING\s+)?INDEX\s+(\S+)\s+\(([^()]*)\)/.exec(detail)
+    if (!searchMatch) continue
+    const source = indexByName.get(searchMatch[1])
+    if (!source) continue
+    usedDrivingIndexes.add(source.name)
+    const eqCols = new Set()
+    let hasRange = false
+    for (const term of searchMatch[2].split(' AND ')) {
+      const trimmed = term.trim()
+      const eqField = /^([a-zA-Z_][a-zA-Z_0-9]*)=/.exec(trimmed)
+      if (eqField) eqCols.add(eqField[1])
+      else if (/^[a-zA-Z_][a-zA-Z_0-9]*[<>]/.test(trimmed)) hasRange = true
+    }
+    if (eqCols.size > 0 && hasRange) {
+      outerRangeScans.push({ table: source.tbl_name, index: source.name, eqCols, detail })
+    }
+  }
+
+  if (!outerRangeScans.length || !childExistsProbes.length) return []
+  const indexColsCache = new Map()
+  const getIndexCols = name => {
+    if (indexColsCache.has(name)) return indexColsCache.get(name)
+    const cols = db.prepare('SELECT name FROM pragma_index_info(?) ORDER BY seqno').all(name).map(c => c.name)
+    indexColsCache.set(name, cols)
+    return cols
+  }
+
+  const risks = []
+  const seen = new Set()
+  for (const child of childExistsProbes) {
+    const fks = getForeignKeys(child.table)
+    const childIndexes = schema.filter(
+      item => item.type === 'index' && item.tbl_name === child.table && !item.name.startsWith('sqlite_autoindex_'),
+    )
+    for (const outer of outerRangeScans) {
+      if (outer.table === child.table) continue
+      const fk = fks.find(entry => entry.table === outer.table && child.eqCols.has(entry.from))
+      if (!fk) continue
+      const filterCols = [...child.eqCols].filter(col => col !== fk.from)
+      if (!filterCols.length) continue
+      const drivingIndex = childIndexes.find(idx => {
+        if (usedDrivingIndexes.has(idx.name)) return false
+        const cols = getIndexCols(idx.name)
+        return cols.length >= 3 && filterCols.includes(cols[0]) && outer.eqCols.has(cols[1])
+      })
+      if (!drivingIndex) continue
+      const key = `${outer.table}:${outer.index}:${child.table}:${drivingIndex.name}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      risks.push({
+        table: outer.table,
+        index: outer.index,
+        detail: `${outer.detail} + ${child.detail}`,
+        reason: `range scan on ${outer.table} (${outer.index}) filtered by correlated EXISTS on ${child.table} (${child.index}) scans O(parent_range); drive from ${child.table} via composite index ${drivingIndex.name} instead`,
+      })
+    }
+  }
+  return risks
+}

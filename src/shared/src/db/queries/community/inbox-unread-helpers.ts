@@ -1,10 +1,11 @@
-import { and, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, ne, or, sql, type SQLWrapper } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { jsonTextSet } from "../json-set";
 import { runBatch, runBatchDynamic } from "../../batch";
 import {
   communityChannel,
   communityChannelMember,
+  communityMention,
   communityMessage,
   communityMessageSeq,
   communityReadState,
@@ -14,7 +15,6 @@ import {
 import { user } from "../../schema";
 import type { Database } from "../..";
 import {
-  hasAttentionSql,
   type NotificationSettingLookup,
 } from "./notification-eligibility";
 
@@ -43,7 +43,6 @@ export function homeUnreadMessageConditions(
   db: Database,
   userId: string,
   ids: string[],
-  mentionsOnly: boolean,
 ) {
   return [
     inArray(communityChannel.id, jsonTextSet(db, ids)),
@@ -55,16 +54,121 @@ export function homeUnreadMessageConditions(
       communityMessage.seq,
       sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`,
     ),
-    ...(mentionsOnly ? [hasAttentionSql(userId, communityMessage.id)] : []),
   ];
 }
 
-export function unreadAggregateColumns() {
+export function homeUnreadMentionConditions(
+  db: Database,
+  userId: string,
+  ids: string[],
+) {
+  return [
+    inArray(communityChannel.id, jsonTextSet(db, ids)),
+    eq(communityMention.userId, userId),
+    eq(communityMention.channelId, communityChannel.id),
+    gt(
+      communityMention.messageSeq,
+      sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`,
+    ),
+    eq(communityMessage.id, communityMention.messageId),
+    eq(communityMessage.channelId, communityChannel.id),
+    isNull(communityMessage.deletedAt),
+    sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+    ne(communityMessage.authorId, userId),
+  ];
+}
+
+export function serverMentionUnreadConditions(
+  db: Database,
+  userId: string,
+  ids: readonly string[],
+  opts?: { excludeSelf?: boolean; channelIdRef?: SQLWrapper },
+) {
+  const idCond = opts?.channelIdRef
+    ? eq(communityChannel.id, opts.channelIdRef)
+    : inArray(communityChannel.id, jsonTextSet(db, ids));
+  return [
+    idCond,
+    eq(communityMention.userId, userId),
+    eq(communityMention.channelId, communityChannel.id),
+    gt(
+      communityMention.messageSeq,
+      sql<number>`CASE WHEN ${communityReadState.id} IS NOT NULL THEN COALESCE(${communityReadState.lastReadSeq}, 0) ELSE -1 END`,
+    ),
+    eq(communityMessage.id, communityMention.messageId),
+    eq(communityMessage.channelId, communityChannel.id),
+    isNull(communityMessage.deletedAt),
+    sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+    ...(opts?.excludeSelf === false ? [] : [ne(communityMessage.authorId, userId)]),
+    or(
+      isNotNull(communityReadState.id),
+      gt(communityMessage.createdAt, communityServerMember.joinedAt),
+    ),
+  ];
+}
+
+export function agentMentionUnreadConditions(
+  db: Database,
+  botUserId: string,
+  ids: readonly string[],
+) {
+  return [
+    inArray(communityChannel.id, jsonTextSet(db, ids)),
+    eq(communityMention.userId, botUserId),
+    eq(communityMention.channelId, communityChannel.id),
+    gt(
+      communityMention.messageSeq,
+      sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`,
+    ),
+    eq(communityMessage.id, communityMention.messageId),
+    eq(communityMessage.channelId, communityChannel.id),
+    isNull(communityMessage.deletedAt),
+    ne(communityMessage.authorId, botUserId),
+    sql`${communityMessage.createdAt} > COALESCE(${communityChannelMember.addedAt}, ${communityServerMember.joinedAt}, '')`,
+  ];
+}
+
+export function unreadAggregateColumns(distinctMessages = false) {
   return {
     lastMessageAt: sql<string>`MAX(${communityMessage.createdAt})`.as("last_message_at"),
     lastUnreadSeq: sql<number>`MAX(${communityMessage.seq})`.mapWith(Number).as("last_unread_seq"),
-    unreadCount: sql<number>`COUNT(*)`.mapWith(Number).as("unread_count"),
+    unreadCount: (distinctMessages
+      ? sql<number>`COUNT(DISTINCT ${communityMessage.id})`
+      : sql<number>`COUNT(*)`).mapWith(Number).as("unread_count"),
   };
+}
+
+export function buildHomeUnreadGroupQuery(
+  db: Database,
+  userId: string,
+  ids: string[],
+  mentionsOnly: boolean,
+  opts?: { unarchivedOnly?: boolean },
+) {
+  const base = db
+    .select({ channelId: communityChannel.id, ...unreadAggregateColumns(mentionsOnly) })
+    .from(communityChannel)
+    .leftJoin(
+      communityReadState,
+      and(eq(communityReadState.channelId, communityChannel.id), eq(communityReadState.userId, userId)),
+    )
+    .leftJoin(communityMessageSeq, eq(communityMessageSeq.channelId, communityChannel.id));
+  const seqGate = or(
+    isNull(communityMessageSeq.nextSeq),
+    gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
+  );
+  const archivedCond = opts?.unarchivedOnly ? [eq(communityChannel.archived, 0)] : [];
+  if (mentionsOnly) {
+    return base
+      .crossJoin(communityMention)
+      .crossJoin(communityMessage)
+      .where(and(...archivedCond, seqGate, ...homeUnreadMentionConditions(db, userId, ids)))
+      .groupBy(communityChannel.id);
+  }
+  return base
+    .crossJoin(communityMessage)
+    .where(and(...archivedCond, seqGate, ...homeUnreadMessageConditions(db, userId, ids)))
+    .groupBy(communityChannel.id);
 }
 
 /**

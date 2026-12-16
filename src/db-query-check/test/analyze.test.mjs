@@ -342,3 +342,75 @@ test('planner traps and seek risks detect OFFSET, partial-index STAT4 bind-peeki
   const badDescIdxDoubleGt = analyzeQuery(db, 'SELECT id FROM event INDEXED BY idx_event_owner_seq_desc WHERE owner_id = ? AND seq > ? AND seq > ? ORDER BY seq ASC LIMIT 50', ['u1', 0, 5000])
   assert.equal(badDescIdxDoubleGt.unscopedSearches.some(r => r.index === 'idx_event_owner_seq_desc' && r.unboundedColumn === 'seq' && /redundant post-seek range filter/.test(r.reason)), true)
 })
+
+test('rangeScanCorrelatedExistsRisks rejects parent range scan + EXISTS(child) when child has a composite driving index, and accepts child-driven & scalar-count shapes', t => {
+  const db = fixture(t)
+  db.exec(`
+    CREATE TABLE user(id TEXT PRIMARY KEY);
+    CREATE TABLE room(id TEXT PRIMARY KEY, workspace_id TEXT, archived INTEGER DEFAULT 0);
+    CREATE TABLE read_cursor(id TEXT PRIMARY KEY, user_id TEXT REFERENCES user(id), room_id TEXT REFERENCES room(id), last_read_seq INTEGER);
+    CREATE INDEX idx_read_cursor_user_room ON read_cursor(user_id, room_id);
+    CREATE TABLE post(id TEXT PRIMARY KEY, room_id TEXT REFERENCES room(id), author_id TEXT REFERENCES user(id), seq INTEGER NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT);
+    CREATE INDEX idx_post_room_seq ON post(room_id, seq);
+    CREATE INDEX idx_post_room_created ON post(room_id, created_at);
+    CREATE TABLE notification(id TEXT PRIMARY KEY, post_id TEXT REFERENCES post(id), user_id TEXT REFERENCES user(id), kind TEXT NOT NULL, read INTEGER DEFAULT 0, room_id TEXT, post_seq INTEGER);
+    CREATE UNIQUE INDEX uq_notification_post_user_kind ON notification(post_id, user_id, kind);
+    CREATE INDEX idx_notification_user_room_seq ON notification(user_id, room_id, post_seq, post_id);
+  `)
+
+  const preFixSeqScan = analyzeQuery(
+    db,
+    `SELECT p.id FROM room rm
+     LEFT JOIN read_cursor rc ON rc.user_id = ? AND rc.room_id = rm.id
+     CROSS JOIN post p
+     WHERE rm.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+       AND p.room_id = rm.id AND p.deleted_at IS NULL AND p.author_id <> ?
+       AND p.seq > COALESCE(rc.last_read_seq, 0)
+       AND EXISTS (SELECT 1 FROM notification n WHERE n.user_id = ? AND n.post_id = p.id)
+     ORDER BY p.room_id ASC, p.seq ASC LIMIT ?`,
+    ['u1', '["r1"]', 'u1', 'u1', 50],
+  )
+  assert.equal(preFixSeqScan.unscopedSearches.some(r => r.table === 'post' && /idx_notification_user_room_seq/.test(r.reason)), true)
+
+  const preFixCreatedScan = analyzeQuery(
+    db,
+    `SELECT p.id FROM room rm
+     CROSS JOIN post p
+     WHERE rm.id = ? AND p.room_id = rm.id AND p.created_at > ?
+       AND EXISTS (SELECT 1 FROM notification n WHERE n.user_id = ? AND n.post_id = p.id)
+     LIMIT 1`,
+    ['r1', '2026-01-01T00:00:00Z', 'u1'],
+  )
+  assert.equal(preFixCreatedScan.unscopedSearches.some(r => r.index === 'idx_post_room_created' && /idx_notification_user_room_seq/.test(r.reason)), true)
+
+  const fixedChildDriven = analyzeQuery(
+    db,
+    `SELECT p.id FROM room rm
+     LEFT JOIN read_cursor rc ON rc.user_id = ? AND rc.room_id = rm.id
+     CROSS JOIN notification n
+     CROSS JOIN post p
+     WHERE rm.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+       AND n.user_id = ? AND n.room_id = rm.id AND n.post_seq > COALESCE(rc.last_read_seq, 0)
+       AND p.id = n.post_id AND p.room_id = rm.id AND p.deleted_at IS NULL AND p.author_id <> ?
+     GROUP BY p.id
+     ORDER BY p.room_id ASC, p.seq ASC LIMIT ?`,
+    ['u1', '["r1"]', 'u1', 'u1', 50],
+  )
+  assert.deepEqual(fixedChildDriven.unscopedSearches, [])
+
+  const allLevelScalarCount = analyzeQuery(
+    db,
+    `SELECT rm.id,
+            COUNT(*) AS unread_count,
+            SUM(CASE WHEN EXISTS (SELECT 1 FROM notification n WHERE n.user_id = ? AND n.post_id = p.id AND +n.read = 0) THEN 1 ELSE 0 END) AS notify_count
+     FROM room rm
+     LEFT JOIN read_cursor rc ON rc.user_id = ? AND rc.room_id = rm.id
+     CROSS JOIN post p
+     WHERE rm.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+       AND p.room_id = rm.id AND p.deleted_at IS NULL AND p.author_id <> ?
+       AND p.seq > COALESCE(rc.last_read_seq, 0)
+     GROUP BY rm.id`,
+    ['u1', 'u1', '["r1"]', 'u1'],
+  )
+  assert.deepEqual(allLevelScalarCount.unscopedSearches, [])
+})

@@ -138,6 +138,7 @@ export function buildEnrollOwnerBotStatements(
     ownerUserId: string;
     botUserIds: readonly string[];
     messageId?: string;
+    messageSeq?: number;
     addedAt?: string;
   },
 ): BatchItem<"sqlite">[] {
@@ -166,6 +167,8 @@ export function buildEnrollOwnerBotStatements(
       statements.push(
         db.insert(communityMention).values({
           messageId: input.messageId,
+          channelId: input.channelId,
+          ...(input.messageSeq !== undefined ? { messageSeq: input.messageSeq } : {}),
           userId: botUserId,
           kind: MENTION_KIND.MENTION,
         }).onConflictDoNothing(),
@@ -182,6 +185,7 @@ export async function enrollAndExtractOwnerBotMentions(
     ownerUserId: string;
     content: string;
     messageId?: string;
+    messageSeq?: number;
     messageCreatedAt?: string;
     authorId?: string;
     ownerBots?: readonly ActiveOwnerBotIdentity[];
@@ -194,19 +198,22 @@ export async function enrollAndExtractOwnerBotMentions(
   const resolved = await resolveActiveOwnerBotMentionsForWorkThread(db, input);
   if (resolved.mentionedBotUserIds.length > 0) {
     let referenceIso = input.messageCreatedAt;
+    let messageSeq = input.messageSeq;
     if (!referenceIso && input.messageId) {
       const msgRows = await db
-        .select({ createdAt: communityMessage.createdAt })
+        .select({ createdAt: communityMessage.createdAt, seq: communityMessage.seq })
         .from(communityMessage)
         .where(eq(communityMessage.id, input.messageId))
         .limit(1);
       referenceIso = msgRows[0]?.createdAt;
+      messageSeq = messageSeq ?? msgRows[0]?.seq;
     }
     const statements = buildEnrollOwnerBotStatements(db, {
       channelId: input.channelId,
       ownerUserId: input.ownerUserId,
       botUserIds: resolved.mentionedBotUserIds,
       messageId: input.messageId,
+      messageSeq,
       addedAt: isoMinusOneMs(referenceIso),
     });
     if (statements.length > 0) await runBatchDynamic(db, statements);

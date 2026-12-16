@@ -68,7 +68,8 @@ export function communityWriteDb() {
     );
     CREATE TABLE community_mention (
       id TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES community_message(id), user_id TEXT NOT NULL REFERENCES user(id),
-      kind TEXT NOT NULL DEFAULT 'mention', read INTEGER DEFAULT 0, created_at TEXT
+      kind TEXT NOT NULL DEFAULT 'mention', read INTEGER DEFAULT 0, created_at TEXT,
+      channel_id TEXT, message_seq INTEGER
     );
     CREATE TABLE community_funnel_analytics_event (
       id TEXT PRIMARY KEY NOT NULL,
