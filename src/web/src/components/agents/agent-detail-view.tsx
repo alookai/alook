@@ -3,6 +3,7 @@ import { ArrowRight, ArrowUpRight } from "@/components/icons/lucide"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Cassette, Mac } from "@/components/brand/retro-objects"
 import { DocumentNavigationLink } from "@/components/home/document-navigation-link"
+import { ZoneLink } from "@/components/layout/public-layout"
 import {
   buildBreadcrumbSchema,
   buildFaqSchema,
@@ -28,24 +29,88 @@ import { cn } from "@/lib/utils"
 import { AgentChannelPreview } from "./agent-hero-preview"
 import styles from "./agents-pages.module.css"
 
-const AGENT_RELATED_SOLUTIONS: Partial<Record<string, {
+const AGENT_RELATED_RESOURCES: Partial<Record<string, readonly {
   href: string
   badge: string
   title: string
   description: string
-}>> = {
-  "claude-code": {
-    href: "/claude-group-chat",
-    badge: "Group chat",
-    title: "Claude group chat for teams",
-    description: "Put teammates and your local Claude Code in one shared room without sharing your Anthropic login or pasting transcripts.",
-  },
-  codex: {
-    href: "/chatgpt-group-chat",
-    badge: "Group chat",
-    title: "ChatGPT & Codex group chat",
-    description: "Collaborate with teammates and your local OpenAI Codex agent in one shared group chat instead of copying terminal output.",
-  },
+}[]>> = {
+  "claude-code": [
+    {
+      href: "/claude-group-chat",
+      badge: "Group chat",
+      title: "Claude group chat for teams",
+      description: "Put teammates and your local Claude Code in one shared room without sharing your Anthropic login or pasting transcripts.",
+    },
+    {
+      href: "/tools/claude-code-session-viewer",
+      badge: "Free tool",
+      title: "Claude Code session viewer",
+      description: "Inspect local JSONL sessions, scrub keys, and export handoffs offline.",
+    },
+    {
+      href: "/tools/agents-md-generator",
+      badge: "Free tool",
+      title: "AGENTS.md & CLAUDE.md generator",
+      description: "Generate and audit shared repo instruction files locally in your browser.",
+    },
+  ],
+  codex: [
+    {
+      href: "/chatgpt-group-chat",
+      badge: "Group chat",
+      title: "ChatGPT & Codex group chat",
+      description: "Collaborate with teammates and your local OpenAI Codex agent in one shared group chat instead of copying terminal output.",
+    },
+    {
+      href: "/tools/agents-md-generator",
+      badge: "Free tool",
+      title: "AGENTS.md generator",
+      description: "Generate and audit AGENTS.md repo rules for Codex locally offline.",
+    },
+    {
+      href: "/tools/mcp-config-converter",
+      badge: "Free tool",
+      title: "MCP config converter",
+      description: "Convert Codex config.toml MCP servers to Claude Code, Cursor, or OpenCode.",
+    },
+  ],
+  cursor: [
+    {
+      href: "/tools/agents-md-generator",
+      badge: "Free tool",
+      title: "AGENTS.md & rules generator",
+      description: "Generate and audit shared AGENTS.md and Cursor rules files offline.",
+    },
+    {
+      href: "/tools/mcp-config-converter",
+      badge: "Free tool",
+      title: "MCP config converter",
+      description: "Convert Cursor MCP JSON configs to Codex TOML, Claude Code, or OpenCode.",
+    },
+    {
+      href: "/tools/skill-md-generator",
+      badge: "Free tool",
+      title: "SKILL.md generator & linter",
+      description: "Build and validate reusable agent skill files offline in your browser.",
+    },
+  ],
+  opencode: [
+    {
+      href: "/tools/skill-md-generator",
+      badge: "Free tool",
+      title: "SKILL.md generator & linter",
+      description: "Build and validate reusable SKILL.md instruction files offline in your browser.",
+    },
+  ],
+  grok: [
+    {
+      href: "/blog/grok-bot-alternatives",
+      badge: "Alternatives",
+      title: "7 Best Grok Bot alternatives",
+      description: "Compare local, open-source, and team-ready Grok Bot alternatives in 2026.",
+    },
+  ],
 }
 
 function buildAgentSchema(agent: AgentRuntimePage) {
@@ -79,20 +144,20 @@ function buildAgentSchema(agent: AgentRuntimePage) {
 }
 
 export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
-  const relatedSolution = AGENT_RELATED_SOLUTIONS[agent.slug]
+  const relatedResources = AGENT_RELATED_RESOURCES[agent.slug] ?? []
   const allTutorials = getRelatedTutorialsForAgent(agent)
   const allComparisons = agent.relatedCompareSlugs
     .map((slug) => getComparisonPage(slug))
     .filter((item): item is NonNullable<typeof item> => Boolean(item))
-  const solutionCount = relatedSolution ? 1 : 0
+  const resourceCount = relatedResources.length
   // Keep cross-link grids balanced (no lonely trailing orphan card in 2-col layouts)
-  const totalRaw = solutionCount + allTutorials.length + allComparisons.length
+  const totalRaw = resourceCount + allTutorials.length + allComparisons.length
   const tutorials = totalRaw % 2 === 1 && allTutorials.length > 3 ? allTutorials.slice(0, 3) : allTutorials
   const comparisons =
-    (solutionCount + tutorials.length + allComparisons.length) % 2 === 1 && tutorials.length > 0 && allComparisons.length > 2
+    (resourceCount + tutorials.length + allComparisons.length) % 2 === 1 && tutorials.length > 0 && allComparisons.length > 2
       ? allComparisons.slice(0, 2)
       : allComparisons
-  const useThreeColGrid = solutionCount + tutorials.length + comparisons.length === 3
+  const useThreeColGrid = resourceCount + tutorials.length + comparisons.length === 3
   const otherAgents = AGENT_RUNTIME_PAGES.filter((item) => item.slug !== agent.slug)
   const allFaqs = getAgentDetailFaqs(agent)
 
@@ -212,7 +277,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
         </div>
       </section>
 
-      {(relatedSolution || tutorials.length > 0 || comparisons.length > 0) && (
+      {(relatedResources.length > 0 || tutorials.length > 0 || comparisons.length > 0) && (
         <section className={`${shared.band} ${shared.bandMuted}`} aria-labelledby="agent-related-heading">
           <div className={shared.container}>
             <div className={shared.sectionIntro}>
@@ -228,20 +293,20 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
             </div>
 
             <div className={useThreeColGrid ? shared.crossGridThree : shared.crossGrid}>
-              {relatedSolution && (
-                <Link href={relatedSolution.href} className={shared.cardLink}>
+              {relatedResources.map((resource) => (
+                <ZoneLink key={resource.href} href={resource.href} zone="main" className={shared.cardLink}>
                   <Card className={styles.crossCard}>
                     <div>
                       <Badge variant="secondary" className="mb-2 h-auto px-2 py-0.5 text-xs">
-                        {relatedSolution.badge}
+                        {resource.badge}
                       </Badge>
-                      <h3>{relatedSolution.title}</h3>
-                      <p>{relatedSolution.description}</p>
+                      <h3>{resource.title}</h3>
+                      <p>{resource.description}</p>
                     </div>
                     <ArrowRight size={18} className="shrink-0" aria-hidden="true" />
                   </Card>
-                </Link>
-              )}
+                </ZoneLink>
+              ))}
               {tutorials.map((guide) => (
                 <DocumentNavigationLink key={guide.slug} href={`/tutorials/${guide.slug}`} className={shared.cardLink}>
                   <Card className={styles.crossCard}>

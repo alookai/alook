@@ -74,6 +74,26 @@ describe("Agents marketing pages", () => {
     const { container } = render(<AgentDetailView agent={codex} />)
     const relatedSection = container.querySelector('section[aria-labelledby="agent-related-heading"]')
     expect(relatedSection?.querySelector('a[href="/chatgpt-group-chat"]')).not.toBeNull()
+    expect(relatedSection?.querySelector('a[href="/tools/agents-md-generator"]')).not.toBeNull()
+    expect(relatedSection?.querySelector('a[href="/tools/mcp-config-converter"]')).not.toBeNull()
+  })
+
+  it("links agent detail pages to relevant offline tools and cross-zone alternatives guides", () => {
+    const expectedLinks: readonly [string, readonly string[]][] = [
+      ["claude-code", ["/tools/claude-code-session-viewer", "/tools/agents-md-generator"]],
+      ["cursor", ["/tools/agents-md-generator", "/tools/mcp-config-converter", "/tools/skill-md-generator"]],
+      ["opencode", ["/tools/skill-md-generator"]],
+      ["grok", ["/blog/grok-bot-alternatives"]],
+    ]
+    for (const [slug, hrefs] of expectedLinks) {
+      const agent = getAgentRuntimePage(slug)!
+      const { container, unmount } = render(<AgentDetailView agent={agent} />)
+      const relatedSection = container.querySelector('section[aria-labelledby="agent-related-heading"]')
+      for (const href of hrefs) {
+        expect(relatedSection?.querySelector(`a[href="${href}"]`)).not.toBeNull()
+      }
+      unmount()
+    }
   })
 
   it("renders zero raw Markdown backticks, balanced Pair & compare grids, and plain-English first capability rows across all agent pages", () => {

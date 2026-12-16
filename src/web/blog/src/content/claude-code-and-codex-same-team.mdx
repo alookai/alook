@@ -162,7 +162,7 @@ Claude Code makes the change and Codex reviews the diff, or the two agents swap 
 
 Closing a terminal doesn't always lose your context, since [Claude Code can resume saved sessions](https://code.claude.com/docs/en/common-workflows#resume-previous-conversations). A fresh session starts without that history, so save the working files or make a commit, then hand the new agent the decisions and the next action.
 
-Shared project instructions hold standing rules, not the latest review comments. If a teammate needs the chat log itself, use our [Claude Code session-sharing guide](/blog/share-claude-code-session), and send the working files separately.
+Shared project instructions hold standing rules, not the latest review comments. You can generate or audit shared `AGENTS.md` and `CLAUDE.md` rules with our offline [AGENTS.md generator](/tools/agents-md-generator). If a teammate needs the chat log itself, use our [Claude Code session-sharing guide](/blog/share-claude-code-session) or redact a local `.jsonl` transcript in the [Claude Code session viewer](/tools/claude-code-session-viewer), and send the working files separately.
 
 ## Four ways to use Claude Code and Codex together
 
@@ -241,7 +241,7 @@ A read-only review doesn't need its own branch. If the reviewing agent will chan
 
 Some Claude Code tutorials register `codex mcp-server` so Claude can call Codex through the Model Context Protocol (MCP). OpenAI has [removed that command and the standalone `codex-mcp-server` binary](https://learn.chatgpt.com/docs/mcp-server), so if a configuration launches either one, it needs a new integration before you upgrade.
 
-The removed command exposed Codex as a server. Codex can still act as a client and connect to external MCP servers, and `codex mcp` manages those connections.
+The removed command exposed Codex as a server. Codex can still act as a client and connect to external MCP servers, and `codex mcp` manages those connections. When you need to keep the same MCP servers synced between Claude Code JSON and Codex `config.toml`, convert them locally with our free [MCP config converter](/tools/mcp-config-converter).
 
 On November 26, 2026, `codex --help` on our Codex CLI 0.164.0 listed `mcp` for managing external servers but did not list `mcp-server`. OpenAI's [0.154.0 release notes](https://github.com/openai/codex/releases/tag/rust-v0.154.0) also record the removal of the old entry point. If an integration fails after an upgrade, look for `codex mcp-server` in its configuration.
 
@@ -251,7 +251,7 @@ For a single review inside Claude Code, we'd start with the official plugin abov
 
 For scripts or custom shell workflows, `codex exec` runs Codex non-interactively and `codex review` runs a review, and your script handles the output. On 0.164.0, `codex exec --help` lists `--model` and `--sandbox`, while `codex review --help` doesn't list `--model` but does offer configuration overrides.
 
-For a workflow that expects MCP tool calls, a third-party bridge such as `claude-codex-bridge` is a third approach. Its README says `npx claude-codex-bridge setup` registers both directions and installs a skill and an agent. We read its source on November 26, 2026 but haven't run the bridge: the Codex server starts `codex exec`, including `exec resume` for subsequent turns, instead of `codex mcp-server`, and the latest commit at that date was February 11, 2026. We'd choose it when an existing workflow needs MCP calls and the team is ready to maintain the bridge as the CLIs change.
+For a workflow that expects MCP tool calls, a third-party bridge such as `claude-codex-bridge` is a third approach. Its README says `npx claude-codex-bridge setup` registers both directions and installs a skill and an agent. When you package reusable task instructions for both tools yourself, our offline [SKILL.md generator and linter](/tools/skill-md-generator) helps check frontmatter and structure before you commit them. We read its source on November 26, 2026 but haven't run the bridge: the Codex server starts `codex exec`, including `exec resume` for subsequent turns, instead of `codex mcp-server`, and the latest commit at that date was February 11, 2026. We'd choose it when an existing workflow needs MCP calls and the team is ready to maintain the bridge as the CLIs change.
 
 For an integration that needs authentication, conversation history, approvals or streamed events, OpenAI points to the Codex app server. It speaks JSON-RPC rather than MCP, so existing MCP clients need changes. OpenAI marks the command experimental and unsupported for production workloads.
 
@@ -288,7 +288,7 @@ If you want [multi agent collaboration with your teammates](https://alook.ai), A
 
 **Each bot keeps its identity and saved context across conversations.** When work resumes, it can look back at the channel messages and at notes it saved about responsibilities or decisions. Those notes stay private to that bot.
 
-The [Codex and Claude Code tutorial](/tutorials/codex-and-claude-code) shows how to connect the CLIs and bring both bots into a server. Each bot uses its owner's configured tools, and it only responds while its computer is online. Teams using Slack can compare the different entry points in our [Claude Code Slack integration guide](/blog/claude-code-slack-integration).
+The [Codex and Claude Code tutorial](/tutorials/codex-and-claude-code) shows how to connect the CLIs and bring both bots into a server. Each bot uses its owner's configured tools, and it only responds while its computer is online. For how teams structure follow-ups and sign-off across people and bots, see our guide to [human-agent collaboration](/blog/human-agent-collaboration). Teams using Slack can compare the different entry points in our [Claude Code Slack integration guide](/blog/claude-code-slack-integration).
 
 ## Claude Code and Codex FAQ
 

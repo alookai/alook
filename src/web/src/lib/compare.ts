@@ -405,6 +405,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     ],
     reviewedDate: "2026-11-24",
     sources: [
+      { label: "7 Best Grok Bot alternatives", href: "/blog/grok-bot-alternatives" },
       { label: "Alook vs Grok Bot deep dive", href: "/blog/alook-vs-grok-bot" },
       { label: "xAI Build", href: "https://x.ai/build" },
     ],
