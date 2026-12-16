@@ -70,6 +70,11 @@ const DEFAULT_UPSTREAM_KEEP_ALIVE_MSECS = 15_000;
 const DEFAULT_UPSTREAM_MAX_SOCKETS = 32;
 const DEFAULT_UPSTREAM_MAX_FREE_SOCKETS = 8;
 
+const SELF_SEND_FORBIDDEN_BODY = {
+  error: "cannot send message to the current work thread; reply directly instead",
+  code: "work_thread_self_send_forbidden",
+};
+
 function isSelfWorkThreadRef(ref: string | undefined, workThreadId: string): boolean {
   if (!ref) return false;
   try {
@@ -229,10 +234,7 @@ export async function startCredentialProxy(
           && pathChannelId !== "resolve"
           && pathChannelId === reg.workThread.channelId
         ) {
-          writeJson(res, 403, {
-            error: "cannot send message to the current work thread; reply directly instead",
-            code: "work_thread_self_send_forbidden",
-          });
+          writeJson(res, 403, SELF_SEND_FORBIDDEN_BODY);
           req.resume();
           return;
         }
@@ -299,10 +301,7 @@ export async function startCredentialProxy(
         return;
       }
       if (reg.workThread && isCommunitySend && isSelfWorkThreadRef(filteredSendChannel, reg.workThread.channelId)) {
-        writeJson(res, 403, {
-          error: "cannot send message to the current work thread; reply directly instead",
-          code: "work_thread_self_send_forbidden",
-        });
+        writeJson(res, 403, SELF_SEND_FORBIDDEN_BODY);
         return;
       }
       if (!filteredBody) {

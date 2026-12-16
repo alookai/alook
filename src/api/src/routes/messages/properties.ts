@@ -303,6 +303,15 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     return unsupportedProperty(parsed.property.type, target.channelType, capabilities)
   }
 
+  const emitPropertyReceipt = async (type: "emoji" | "tag", value: unknown) => {
+    if (!isWorkThread) return
+    await emitWorkThreadSystemEvent(
+      makeDispatchDeps(c, db),
+      agentActor,
+      formatWorkThreadPropertySummary({ action, channel: raw.channel.trim(), seq: raw.seq, type, value }),
+    )
+  }
+
   if (parsed.property.type === "tag") {
     let checkedWrite = false
     if (typeof queries.communityChannel.canUserWriteChannel === "function") {
@@ -322,19 +331,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       ...(checkedWrite ? { skipWriteCheck: true } : {}),
     })
     if (!result.ok) return c.json({ error: result.error }, result.status)
-    if (isWorkThread && result.value.changed) {
-      await emitWorkThreadSystemEvent(
-        makeDispatchDeps(c, db),
-        agentActor,
-        formatWorkThreadPropertySummary({
-          action,
-          channel: raw.channel.trim(),
-          seq: raw.seq,
-          type: "tag",
-          value: parsed.property.value,
-        }),
-      )
-    }
+    if (result.value.changed) await emitPropertyReceipt("tag", parsed.property.value)
     return c.json({
       type: "tag",
       value: result.value.tags,
@@ -482,19 +479,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
           emoji: parsed.property.value,
         })
   if (!result.ok) return c.json({ error: result.error }, result.status)
-  if (isWorkThread && result.value.changed) {
-    await emitWorkThreadSystemEvent(
-      makeDispatchDeps(c, db),
-      agentActor,
-      formatWorkThreadPropertySummary({
-        action,
-        channel: raw.channel.trim(),
-        seq: raw.seq,
-        type: "emoji",
-        value: result.value.emoji,
-      }),
-    )
-  }
+  if (result.value.changed) await emitPropertyReceipt("emoji", result.value.emoji)
   return c.json({ type: "emoji", value: result.value.emoji, changed: result.value.changed })
 }
 

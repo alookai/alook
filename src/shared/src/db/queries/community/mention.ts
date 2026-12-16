@@ -429,33 +429,7 @@ export function unreadChannelMentionThroughSeqCondition(
   return guard ? and(guard, unreadExists)! : unreadExists;
 }
 
-export function unreadAnyChannelMentionThroughSeqCondition(
-  db: Database,
-  userId: string,
-  targets: readonly { channelId: string; targetSeq: number }[],
-): SQL<unknown> {
-  const encodedTargets = JSON.stringify(
-    targets.map(({ channelId, targetSeq }) => [channelId, targetSeq]),
-  );
-  const targetChannelId = sql<string>`CAST(json_extract(mention_target.value, '$[0]') AS TEXT)`;
-  const targetSeq = sql<number>`CAST(json_extract(mention_target.value, '$[1]') AS INTEGER)`;
-  return exists(
-    db
-      .select({ one: sql<number>`1` })
-      .from(sql`json_each(${encodedTargets}) AS mention_target`)
-      .innerJoin(
-        communityMention,
-        and(
-          eq(communityMention.userId, userId),
-          eq(communityMention.read, 0),
-          eq(communityMention.channelId, targetChannelId),
-          lte(communityMention.messageSeq, targetSeq),
-        ),
-      ),
-  );
-}
-
-export function markManyChannelMentionsReadBuilder(
+function matchingUnreadMentionIdsQuery(
   db: Database,
   userId: string,
   targets: readonly { channelId: string; targetSeq: number }[],
@@ -465,7 +439,7 @@ export function markManyChannelMentionsReadBuilder(
   );
   const targetChannelId = sql<string>`CAST(json_extract(mention_target.value, '$[0]') AS TEXT)`;
   const targetSeq = sql<number>`CAST(json_extract(mention_target.value, '$[1]') AS INTEGER)`;
-  const matchingMentionIds = db
+  return db
     .select({ id: communityMention.id })
     .from(sql`json_each(${encodedTargets}) AS mention_target`)
     .innerJoin(
@@ -477,10 +451,25 @@ export function markManyChannelMentionsReadBuilder(
         lte(communityMention.messageSeq, targetSeq),
       ),
     );
+}
+
+export function unreadAnyChannelMentionThroughSeqCondition(
+  db: Database,
+  userId: string,
+  targets: readonly { channelId: string; targetSeq: number }[],
+): SQL<unknown> {
+  return exists(matchingUnreadMentionIdsQuery(db, userId, targets));
+}
+
+export function markManyChannelMentionsReadBuilder(
+  db: Database,
+  userId: string,
+  targets: readonly { channelId: string; targetSeq: number }[],
+) {
   return db
     .update(communityMention)
     .set({ read: 1 })
-    .where(inArray(communityMention.id, matchingMentionIds));
+    .where(inArray(communityMention.id, matchingUnreadMentionIdsQuery(db, userId, targets)));
 }
 
 /**

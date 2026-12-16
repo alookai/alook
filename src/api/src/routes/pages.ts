@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto"
 import { ALOOK_DOC_MAX_BYTES, AlookDocUpdateSchema, AlookPagePublicTokenSchema, AlookPageSharePatchSchema, AlookPageSourceSchema, deriveDocTitle, pageCoverContentType, readBoundedJsonRequest } from "@alook/shared"
 import { queries } from "@alook/shared/db"
-import { Hono } from "hono"
+import { Hono, type Context } from "hono"
 import { z } from "zod"
 import { requireCommunityActor, requireHumanAuth } from "../middleware/auth"
 import { getDb, getPrimaryDb } from "../services/db"
@@ -58,6 +58,17 @@ const PRIVATE_NO_STORE_HEADERS = { "Cache-Control": "private, no-store" }
 const DOC_NO_CACHE_HEADERS = {
   "Cache-Control": "private, no-cache",
   "X-Content-Type-Options": "nosniff",
+}
+
+const emitPageReceipt = async (
+  c: Context<AppEnv>,
+  db: ReturnType<typeof getPrimaryDb>,
+  actor: ApiCommunityActor,
+  summary: string,
+) => {
+  if (actor.kind === "work_thread_machine") {
+    await emitWorkThreadSystemEvent(makeDispatchDeps(c, db), actor, summary)
+  }
 }
 
 function buildHumanDocAst(
@@ -150,13 +161,9 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (result.ok && "etag" in result && result.etag) {
       responseHeaders.ETag = `"${result.etag}"`
     }
-    if (result.ok && agent.kind === "work_thread_machine") {
+    if (result.ok) {
       const label = result.page.type === "docs" ? "Doc" : "Page"
-      await emitWorkThreadSystemEvent(
-        makeDispatchDeps(c, db),
-        agent,
-        `Created ${label} "${result.page.title}"`,
-      )
+      await emitPageReceipt(c, db, agent, `Created ${label} "${result.page.title}"`)
     }
     return Response.json(
       result.ok
@@ -233,9 +240,7 @@ export const pagesRoutes = new Hono<AppEnv>()
         await deleteDocFromR2(c.env, page.id)
         await purgePublicDocEdgeCache(page.publicShareToken)
         await queries.communityPage.deleteOwnedPage(db, page.id, ownerUserId)
-        if (actor.kind === "work_thread_machine") {
-          await emitWorkThreadSystemEvent(makeDispatchDeps(c, db), actor, `Deleted Doc "${page.title}"`)
-        }
+        await emitPageReceipt(c, db, actor, `Deleted Doc "${page.title}"`)
         return Response.json({ deleted: true }, { headers: PRIVATE_NO_STORE_HEADERS })
       } catch {
         return Response.json({ error: "Doc deletion failed; retry" }, { status: 503 })
@@ -276,9 +281,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
       await queries.communityPage.deleteOwnedPage(db, page.id, ownerUserId)
       await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
-      if (actor.kind === "work_thread_machine") {
-        await emitWorkThreadSystemEvent(makeDispatchDeps(c, db), actor, `Deleted Page "${page.title}"`)
-      }
+      await emitPageReceipt(c, db, actor, `Deleted Page "${page.title}"`)
       return Response.json({ deleted: true }, { headers: PRIVATE_NO_STORE_HEADERS })
     } catch {
       return Response.json({ error: "Page deletion failed; retry" }, { status: 503 })
@@ -432,13 +435,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (publicShareToken) {
       await purgePublicDocEdgeCache(publicShareToken)
     }
-    if (actor.kind === "work_thread_machine") {
-      await emitWorkThreadSystemEvent(
-        makeDispatchDeps(c, primaryDb),
-        actor,
-        `Updated Doc "${written.title}"`,
-      )
-    }
+    await emitPageReceipt(c, primaryDb, actor, `Updated Doc "${written.title}"`)
 
     return Response.json(
       {
@@ -522,13 +519,7 @@ export const pagesRoutes = new Hono<AppEnv>()
       await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
       return failure(404, "Page not found")
     }
-    if (agent.kind === "work_thread_machine") {
-      await emitWorkThreadSystemEvent(
-        makeDispatchDeps(c, db),
-        agent,
-        `Updated cover for "${page.title}"`,
-      )
-    }
+    await emitPageReceipt(c, db, agent, `Updated cover for "${page.title}"`)
     return Response.json({ id: page.id, etag: `"${sha256}"` }, { headers: DOC_NO_CACHE_HEADERS })
   })
   .get("/:id/share", requireHumanAuth(), async (c) => {

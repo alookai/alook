@@ -5,7 +5,7 @@ import type { ApiDispatchDeps } from "./message-dispatcher"
 
 const log = createLogger({ service: "api-work-thread-system-event" })
 
-export function formatWorkThreadAckSummary(
+function formatWorkThreadAckSummary(
   applied: ReadonlyArray<{ channel: string; seq: number }>,
 ): string | null {
   if (applied.length === 0) return null
@@ -18,6 +18,22 @@ export function formatWorkThreadAckSummary(
     .map((cursor) => formatCanonicalMessageRef(cursor.channel, cursor.seq))
   const suffix = applied.length > 3 ? ` +${applied.length - 3} more` : ""
   return `Marked ${applied.length} conversations read (${refs.join(", ")}${suffix})`
+}
+
+export async function emitWorkThreadAckReceipt(
+  deps: ApiDispatchDeps,
+  actor: ApiCommunityActor,
+  applied: ReadonlyArray<{ channel: string; channelId?: string; seq: number }>,
+  changedChannelIds?: ReadonlySet<string>,
+): Promise<void> {
+  if (actor.kind !== "work_thread_machine" || !changedChannelIds || changedChannelIds.size === 0) {
+    return
+  }
+  const changedApplied = applied.filter(
+    (cursor) => cursor.channelId && changedChannelIds.has(cursor.channelId),
+  )
+  const summary = formatWorkThreadAckSummary(changedApplied)
+  if (summary) await emitWorkThreadSystemEvent(deps, actor, summary)
 }
 
 export function formatWorkThreadPropertySummary(params: {

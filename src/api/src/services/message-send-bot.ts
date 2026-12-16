@@ -22,7 +22,7 @@ import {
   resolveMessageTarget,
   type ApiMessageTargetDescriptor,
 } from "./resolve-ref"
-import { emitWorkThreadSystemEvent, formatWorkThreadAckSummary } from "./work-thread-system-event"
+import { emitWorkThreadAckReceipt, emitWorkThreadSystemEvent } from "./work-thread-system-event"
 
 const log = createLogger({ service: "api-community-message-send" })
 
@@ -152,12 +152,9 @@ export async function handleBotSend(
     if (!workThreadActor) return
     const msgRef = formatCanonicalMessageRef(channelRef, seq)
     await emitWorkThreadSystemEvent(deps, workThreadActor, `Sent message to ${msgRef}`)
-    if (!piggybackAck || !piggybackChangedChannelIds || piggybackChangedChannelIds.size === 0) return
-    const changedApplied = piggybackAck.applied.filter(
-      (cursor) => cursor.channelId && piggybackChangedChannelIds.has(cursor.channelId),
-    )
-    const ackSummary = formatWorkThreadAckSummary(changedApplied)
-    if (ackSummary) await emitWorkThreadSystemEvent(deps, workThreadActor, ackSummary)
+    if (piggybackAck) {
+      await emitWorkThreadAckReceipt(deps, workThreadActor, piggybackAck.applied, piggybackChangedChannelIds)
+    }
   }
 
   const botSentResponse = (

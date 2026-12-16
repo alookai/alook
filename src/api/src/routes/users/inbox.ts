@@ -12,7 +12,7 @@ import { applyBotAckCursors, mergeAckCursorResults } from "../../services/bot-in
 import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
 import { parseBoundedInt } from "../../services/member-dto"
-import { emitWorkThreadSystemEvent, formatWorkThreadAckSummary } from "../../services/work-thread-system-event"
+import { emitWorkThreadAckReceipt } from "../../services/work-thread-system-event"
 import type { AppEnv } from "../../types"
 import { makeDispatchDeps, makeFanoutDeps, requireBotOrWorkThreadActor } from "../route-helpers"
 
@@ -410,14 +410,13 @@ export const usersInboxRoutes = new Hono<AppEnv>()
           { route: "community/users/me/inbox/pull:notification-settings" },
         ),
       ])
-      if (isWorkThread && preAckResult && preAckChangedChannelIds && preAckChangedChannelIds.size > 0) {
-        const changedApplied = preAckResult.applied.filter(
-          (cursor) => cursor.channelId && preAckChangedChannelIds.has(cursor.channelId),
+      if (preAckResult) {
+        await emitWorkThreadAckReceipt(
+          makeDispatchDeps(c, db),
+          actor,
+          preAckResult.applied,
+          preAckChangedChannelIds,
         )
-        const ackSummary = formatWorkThreadAckSummary(changedApplied)
-        if (ackSummary) {
-          await emitWorkThreadSystemEvent(makeDispatchDeps(c, db), actor, ackSummary)
-        }
       }
     const resolvedChannels: NonNullable<
       Parameters<typeof queries.communityAgentInbox.listUnreadMessagesForAgent>[2]["resolvedChannels"]
@@ -573,15 +572,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
         ? { syncOwnerReadState: { fanoutDeps: makeFanoutDeps(c, db), changedChannelIds } }
         : {}),
     })
-    if (isWorkThread && changedChannelIds && changedChannelIds.size > 0) {
-      const changedApplied = response.applied.filter(
-        (cursor) => cursor.channelId && changedChannelIds.has(cursor.channelId),
-      )
-      const ackSummary = formatWorkThreadAckSummary(changedApplied)
-      if (ackSummary) {
-        await emitWorkThreadSystemEvent(makeDispatchDeps(c, db), actor, ackSummary)
-      }
-    }
+    await emitWorkThreadAckReceipt(makeDispatchDeps(c, db), actor, response.applied, changedChannelIds)
     return c.json(response, 200)
   })
   .post("/me/inbox/dms/read-all", requireHumanAuth(), async (c) => {
