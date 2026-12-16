@@ -1,5 +1,16 @@
 [
   {
+    "version": "v0.1.100",
+    "date": "2026-12-17",
+    "summary": "Desktop release (macOS, Windows, Linux) + Alook Slides, attachment & Page forwarding, and performance upgrades",
+    "highlights": [
+      "Shipped the v0.1.100 Desktop app across macOS, Windows, and Linux with unified desktop top tab bar theme scope and alignment, desktop product analytics, and updated Rust security dependencies.",
+      "Includes everything from v0.1.99: Alook Slides decks, in-place static HTML Page updates, cross-channel attachment and Alook Page forwarding, streamlined forward cards, and zero-clipping Popup corners.",
+      "Includes the refined warm-orange inline Inbox pill, bottom-left rail daemon update alert, virtualized server rails, zero-hitch message scrolling, RuntimeUpdater hardening, and 32 KiB agent memory.md with Red Lines."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.100"
+  },
+  {
     "version": "v0.1.99",
     "date": "2026-12-17",
     "summary": "Alook Slides, in-place static Page updates, attachment & Page forwarding, smoother chat & rail performance, and daemon upgrades",
