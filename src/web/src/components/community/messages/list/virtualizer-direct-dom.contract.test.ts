@@ -56,7 +56,10 @@ describe("community virtualizer direct DOM contract", () => {
     expect(messageListViewSource).not.toContain("animation-timeline")
     expect(messageListViewSource).toContain('data-slot="message-list-fade-layer"')
     expect(globalsCss).toMatch(
-      /\[data-slot="scroll-area"\]\[data-overflow-y-end\]\s*>\s*\[data-slot="message-list-fade-layer"\]\s*\{[^}]*-webkit-mask-image:\s*linear-gradient\([^}]*mask-image:\s*linear-gradient\(/,
+      /\[data-slot="scroll-area"\]\s*>\s*\[data-slot="message-list-fade-layer"\]\s*\{[^}]*-webkit-mask-image:\s*linear-gradient\([^}]*mask-image:\s*linear-gradient\(/,
+    )
+    expect(globalsCss).not.toMatch(
+      /\[data-slot="scroll-area"\]\[data-overflow-y-end\]\s*>\s*\[data-slot="message-list-fade-layer"\]\s*\{[^}]*mask-image:/,
     )
     expect(globalsCss).not.toMatch(/\[data-slot="scroll-area"\][^}]*:has\(/)
     expect(conversationScrollSource).not.toContain("useVirtualizer")

@@ -2390,4 +2390,49 @@ describe("useConversationScroll", () => {
       h.view.unmount()
     }
   })
+
+  it("does not snap scrollTop back to bottom when detach syncLayout runs before onScroll after first wheel or flick away from tail, while preserving hidden-resume anchor restore", () => {
+    const h = mount()
+    try {
+      const max = h.root.scrollHeight - h.root.clientHeight
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(h.root.scrollTop).toBe(max)
+
+      act(() => {
+        h.root.dispatchEvent(new WheelEvent("wheel", { deltaY: -48, bubbles: true }))
+        h.root.scrollTop = max - 48
+      })
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      expect(h.root.scrollTop).toBe(max - 48)
+
+      act(() => {
+        h.root.scrollTop = max
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+
+      act(() => {
+        h.root.dispatchEvent(Object.assign(new Event("touchstart", { bubbles: true }), { touches: [{ clientY: 200 }] }))
+        h.root.dispatchEvent(Object.assign(new Event("touchmove", { bubbles: true }), { touches: [{ clientY: 236 }] }))
+        h.root.dispatchEvent(Object.assign(new Event("touchend", { bubbles: true }), { touches: [] }))
+        h.root.scrollTop = max - 36
+      })
+      expect(h.root.scrollTop).toBe(max - 36)
+
+      act(() => {
+        h.root.scrollTop = max - 80
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames()
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      const detachedTop = h.root.scrollTop
+      h.update({ active: false })
+      h.root.scrollTop = 0
+      h.update({ active: true })
+      expect(Math.abs(h.root.scrollTop - detachedTop)).toBeLessThanOrEqual(1)
+    } finally {
+      h.view.unmount()
+    }
+  })
 })

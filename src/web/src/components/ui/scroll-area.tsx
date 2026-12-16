@@ -25,20 +25,16 @@ function ScrollAreaRoot({
   ...props
 }: ScrollAreaRootProps) {
   const ctx = useScrollAreaController()
+  const mergedRef = useMergedRef(ctx.bindRootRef, ref)
 
   const element = useRender({
     defaultTagName: "div",
     render,
-    ref,
+    ref: mergedRef,
     props: {
       "data-slot": "scroll-area",
       ...props,
       "data-hovering": ctx.hovering ? "" : undefined,
-      "data-scrolling": ctx.scrolling ? "" : undefined,
-      "data-overflow-x-start": ctx.overflowEdges.xStart ? "" : undefined,
-      "data-overflow-x-end": ctx.overflowEdges.xEnd ? "" : undefined,
-      "data-overflow-y-start": ctx.overflowEdges.yStart ? "" : undefined,
-      "data-overflow-y-end": ctx.overflowEdges.yEnd ? "" : undefined,
       className: cn("relative alook-rounded-inherit", className),
       onPointerEnter: (event: React.PointerEvent<HTMLDivElement>) => {
         if (event.pointerType !== "touch") {
@@ -73,12 +69,11 @@ function ScrollAreaViewport({
   const ctx = useScrollAreaContext()
   const fallbackRef = React.useRef<HTMLDivElement | null>(null)
   const targetRef = ctx?.viewportRef ?? fallbackRef
-  const mergedRef = useMergedRef(targetRef, ref)
+  const mergedRef = useMergedRef(ctx ? ctx.bindViewportRef : fallbackRef, ref)
 
   useScrollAreaElementObserver(targetRef, ctx?.computeThumbPosition, true)
 
   const hidden = ctx?.hiddenState
-  const edges = ctx?.overflowEdges
   const resolvedTabIndex = tabIndex !== undefined
     ? tabIndex
     : hidden && hidden.x && hidden.y
@@ -92,10 +87,6 @@ function ScrollAreaViewport({
     props: {
       "data-slot": "scroll-area-viewport",
       ...props,
-      "data-overflow-x-start": edges?.xStart ? "" : undefined,
-      "data-overflow-x-end": edges?.xEnd ? "" : undefined,
-      "data-overflow-y-start": edges?.yStart ? "" : undefined,
-      "data-overflow-y-end": edges?.yEnd ? "" : undefined,
       tabIndex: resolvedTabIndex,
       className: cn(
         "base-ui-disable-scrollbar size-full rounded-[inherit] scrollbar-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -163,9 +154,10 @@ function ScrollBar({
   const mounted = keepMounted || !hidden
   const fallbackBarRef = React.useRef<HTMLDivElement | null>(null)
   const scrollbarTargetRef = orientation === "vertical" ? ctx?.scrollbarYRef : ctx?.scrollbarXRef
+  const scrollbarBindRef = orientation === "vertical" ? ctx?.bindScrollbarYRef : ctx?.bindScrollbarXRef
   const observedBarRef = scrollbarTargetRef ?? fallbackBarRef
   const thumbTargetRef = orientation === "vertical" ? ctx?.thumbYRef : ctx?.thumbXRef
-  const mergedBarRef = useMergedRef(observedBarRef, ref)
+  const mergedBarRef = useMergedRef(scrollbarBindRef ?? fallbackBarRef, ref)
 
   useScrollAreaElementObserver(observedBarRef, ctx?.computeThumbPosition, true, mounted)
 
@@ -180,7 +172,6 @@ function ScrollBar({
       data-slot="scroll-area-scrollbar"
       data-orientation={orientation}
       data-hovering={ctx?.hovering ? "" : undefined}
-      data-scrolling={ctx?.scrolling ? "" : undefined}
       className={cn(
         "pointer-events-none absolute z-20 flex touch-none select-none p-0.5 opacity-0 transition-opacity duration-150 ease-out motion-reduce:transition-none data-hovering:pointer-events-auto data-hovering:opacity-100 data-scrolling:pointer-events-auto data-scrolling:opacity-100",
         orientation === "vertical" && "inset-y-0 right-0 w-2.5 flex-col",

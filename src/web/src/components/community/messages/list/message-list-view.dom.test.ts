@@ -545,6 +545,8 @@ describe("renderMessageListView", () => {
     expect(fadeLayer).not.toBeNull()
     expect(fadeLayer.parentElement).toBe(scrollArea)
     expect(fadeLayer).toHaveClass("relative", "z-10", "size-full", "min-h-0", "min-w-0", "alook-rounded-inherit")
+    if (capsuleHeight >= 40) expect(fadeLayer).toHaveAttribute("data-fade-static", "")
+    else expect(fadeLayer).not.toHaveAttribute("data-fade-static")
     expect(viewport.parentElement).toBe(fadeLayer)
     expect(viewport).not.toHaveClass("scroll-fade-b", "supports-[animation-timeline:scroll()]:scroll-fade-b")
 
@@ -580,6 +582,8 @@ describe("renderMessageListView", () => {
     const skeletonViewport = skeleton.getByTestId("community-message-scroller")
     expect(skeletonFadeLayer.parentElement).toBe(skeletonRoot)
     expect(skeletonFadeLayer).toHaveClass("relative", "z-10", "size-full", "min-h-0", "min-w-0", "alook-rounded-inherit")
+    if (capsuleHeight >= 40) expect(skeletonFadeLayer).toHaveAttribute("data-fade-static", "")
+    else expect(skeletonFadeLayer).not.toHaveAttribute("data-fade-static")
     expect(skeletonViewport.parentElement).toBe(skeletonFadeLayer)
     expect(skeletonViewport).not.toHaveClass("scroll-fade-b", "supports-[animation-timeline:scroll()]:scroll-fade-b")
   })
