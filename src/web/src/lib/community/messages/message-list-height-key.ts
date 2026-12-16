@@ -199,16 +199,18 @@ function forwardedSignature(message: RenderMsg): string {
   const forwarded = message.forwarded
   if (!forwarded) return "0"
   const items = Array.isArray(forwarded.items) ? forwarded.items : []
-  const visibleLimit = Math.min(2, items.length)
+  const visibleLimit = Math.min(5, items.length)
   let visibleChars = 0
   let visibleAttachments = 0
+  let visiblePages = 0
   for (let i = 0; i < visibleLimit; i += 1) {
     const entry = items[i]
     if (!entry) continue
     visibleChars += entry.content?.length ?? 0
     visibleAttachments += entry.attachments?.length ?? 0
+    visiblePages += entry.pages?.length ?? 0
   }
-  return `${items.length}:${visibleChars}:${visibleAttachments}`
+  return `${items.length}:${visibleChars}:${visibleAttachments}:${visiblePages}`
 }
 
 function embedsSignature(message: RenderMsg): string {

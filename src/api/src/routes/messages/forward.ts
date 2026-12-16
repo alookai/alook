@@ -1,4 +1,4 @@
-import { ALOOK_FORWARD_EMBED_KIND, canonicalCommunityUserImage, COMMUNITY_RESOURCE_CONTRACT_VERSION, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, formatHandle, formatRef, ForwardMessagesRequestSchema, MAX_ATTACHMENTS_PER_MESSAGE, MAX_FORWARDED_ITEM_CONTENT_LENGTH, parsePiiAttachmentFiltersJson, requestedCommunityContract, type ForwardedMessageAttachmentSummary, type ForwardedMessageEmbed, type ForwardedMessageItem } from "@alook/shared"
+import { ALOOK_FORWARD_EMBED_KIND, ALOOK_PAGE_EMBED_KIND, canonicalCommunityUserImage, COMMUNITY_RESOURCE_CONTRACT_VERSION, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, formatHandle, formatRef, ForwardMessagesRequestSchema, getAlookPageEmbeds, MAX_ATTACHMENTS_PER_MESSAGE, MAX_FORWARDED_ITEM_CONTENT_LENGTH, parsePiiAttachmentFiltersJson, requestedCommunityContract, type AlookPageEmbed, type ForwardedMessageAttachmentSummary, type ForwardedMessageEmbed, type ForwardedMessageItem } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
@@ -95,10 +95,11 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       }
     }
 
-    const attachments = await queries.communityAttachment.listByMessageIds(
-      db,
-      orderedMessages.map((message) => message.id),
-    )
+    const orderedMessageIds = orderedMessages.map((message) => message.id)
+    const [attachments, pageRows] = await Promise.all([
+      queries.communityAttachment.listByMessageIds(db, orderedMessageIds),
+      queries.communityPage.listByMessageIds(db, orderedMessageIds),
+    ])
     const attachmentsByMessageId = new Map<string, ForwardedMessageAttachmentSummary[]>()
     const reusedAttachmentIds: string[] = []
     const seenAttachmentIds = new Set<string>()
@@ -119,12 +120,54 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       }
     }
 
+    const excerptByMessageAndPageId = new Map<string, string>()
+    if (pageRows.length > 0) {
+      for (const message of orderedMessages) {
+        const rawEmbeds = Array.isArray(message.embeds) ? message.embeds : undefined
+        for (const page of getAlookPageEmbeds(rawEmbeds)) {
+          if (page.excerpt) excerptByMessageAndPageId.set(`${message.id}:${page.id}`, page.excerpt)
+        }
+        const nested = extractForwardedMessageFromEmbeds(rawEmbeds).card
+        for (const nestedItem of nested?.items ?? []) {
+          for (const page of nestedItem.pages ?? []) {
+            if (page.excerpt && !excerptByMessageAndPageId.has(`${message.id}:${page.id}`)) {
+              excerptByMessageAndPageId.set(`${message.id}:${page.id}`, page.excerpt)
+            }
+          }
+        }
+      }
+    }
+
+    const pagesByMessageId = new Map<string, AlookPageEmbed[]>()
+    const boundPageIds: string[] = []
+    const seenBoundPageIds = new Set<string>()
+    for (const page of pageRows) {
+      if (!seenBoundPageIds.has(page.id)) {
+        if (boundPageIds.length >= MAX_ATTACHMENTS_PER_MESSAGE) continue
+        seenBoundPageIds.add(page.id)
+        boundPageIds.push(page.id)
+      }
+      const list = pagesByMessageId.get(page.messageId) ?? []
+      if (!list.some((entry) => entry.id === page.id)) {
+        const excerpt = excerptByMessageAndPageId.get(`${page.messageId}:${page.id}`)
+        list.push({
+          kind: ALOOK_PAGE_EMBED_KIND,
+          id: page.id,
+          type: page.type,
+          title: page.title,
+          ...(excerpt ? { excerpt } : {}),
+        })
+        pagesByMessageId.set(page.messageId, list)
+      }
+    }
+
     const items: ForwardedMessageItem[] = []
     for (const message of orderedMessages) {
       const nestedForward = extractForwardedMessageFromEmbeds(
         Array.isArray(message.embeds) ? message.embeds : undefined,
       ).card
       const messageAttachments = attachmentsByMessageId.get(message.id)
+      const messagePages = pagesByMessageId.get(message.id)
       const contentText = message.content.trim()
         ? truncateForwardedContent(message.content)
         : nestedForward
@@ -151,6 +194,9 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
         createdAt: message.createdAt,
         ...(messageAttachments && messageAttachments.length > 0
           ? { attachments: messageAttachments }
+          : {}),
+        ...(messagePages && messagePages.length > 0
+          ? { pages: messagePages }
           : {}),
       })
     }
@@ -211,6 +257,11 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       content: comment?.trim() ?? "",
       embeds: JSON.stringify([forwardEmbed]),
       attachmentIds: reusedAttachmentIds.length > 0 ? reusedAttachmentIds : undefined,
+      extraStatementsForMessage: boundPageIds.length > 0
+        ? (messageId) => boundPageIds.map((id) =>
+            queries.communityPage.pageBindingStatement(db, { id, messageId, authorId: userId }),
+          )
+        : undefined,
       clientNonce: nonce,
       contract,
     })

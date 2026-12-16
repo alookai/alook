@@ -7,6 +7,7 @@ import {
   type MessageBlockActionsContextValue,
 } from "./markdown/message-block-action-bar"
 import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
+import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 
@@ -48,6 +49,8 @@ export interface MessageRowProps {
   onJumpToId?: (id: string, seq?: number) => void
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
+  pageSourceMessageId?: string
   resolveUserName?: (userId: string) => string
   onImageLoad?: () => void
 
@@ -66,7 +69,7 @@ function MessageRowImpl(props: MessageRowProps) {
   const {
     m, bodyKey, viewerUserId, onSubmitDecisionCard, liveRespondedUserIds, hoverCapable, pinned, highlighted, onOpenThread, onOpenProfile,
     onToggleReactionId, onReactId, onReplyId, onQuoteBlockId, mentionText, onInsertMentionText, onPinId, onMarkId, onCreateThreadId,
-    onCopyId, onDeleteId, canModerateDelete, onRetryId, onDismissId, onJumpToId, onPreviewImage, onPreviewAttachment,
+    onCopyId, onDeleteId, canModerateDelete, onRetryId, onDismissId, onJumpToId, onPreviewImage, onPreviewAttachment, onOpenPage, pageSourceMessageId,
     resolveUserName, onImageLoad,
     selectMode, selected, onToggleSelectId, onEnterSelectId, onShareSingleId, workAgentRuntime,
   } = props
@@ -136,6 +139,8 @@ function MessageRowImpl(props: MessageRowProps) {
         onDismiss={onDismissId ? onDismiss : undefined}
         onPreviewImage={onPreviewImage}
         onPreviewAttachment={onPreviewAttachment}
+        onOpenPage={onOpenPage}
+        pageSourceMessageId={pageSourceMessageId}
         resolveUserName={resolveUserName}
         onImageLoad={onImageLoad}
         selectMode={selectMode}

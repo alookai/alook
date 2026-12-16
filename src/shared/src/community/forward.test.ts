@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { ALOOK_PAGE_EMBED_KIND } from "./page"
 import {
   ALOOK_FORWARD_EMBED_KIND,
   ForwardMessagesRequestSchema,
@@ -71,5 +72,73 @@ describe("forwarded message embed contract", () => {
       targetChannelId: "ch_2",
       messageIds: [],
     }).success).toBe(false)
+  })
+
+  it("validates forwarded items carrying Alook Pages and formats previews and agent text", () => {
+    const doc = {
+      kind: ALOOK_PAGE_EMBED_KIND,
+      id: "page_doc_1",
+      type: "docs" as const,
+      title: "Architecture Spec",
+      excerpt: "Key decisions",
+    }
+    const slides = {
+      kind: ALOOK_PAGE_EMBED_KIND,
+      id: "page_slides_2",
+      type: "slides" as const,
+      title: "Q3 Deck",
+    }
+
+    const singlePageOnly = ForwardedMessageEmbedSchema.parse({
+      kind: ALOOK_FORWARD_EMBED_KIND,
+      sourceKind: "channel",
+      sourceLabel: "#design",
+      items: [
+        {
+          authorId: "user-claire",
+          authorName: "Claire",
+          content: "",
+          createdAt: "2026-12-09T12:00:00.000Z",
+          pages: [doc],
+        },
+      ],
+    })
+    expect(singlePageOnly.items[0]?.pages).toEqual([doc])
+    expect(formatForwardedMessagePreview(singlePageOnly)).toBe("Forwarded: Architecture Spec")
+    expect(formatForwardedMessageAgentText(singlePageOnly, "")).toContain("> Claire: [Doc: Architecture Spec]")
+
+    const multiPageWithAttachment = ForwardedMessageEmbedSchema.parse({
+      kind: ALOOK_FORWARD_EMBED_KIND,
+      sourceKind: "dm",
+      items: [
+        {
+          authorName: "Claire",
+          content: "",
+          createdAt: "2026-12-09T12:00:00.000Z",
+          attachments: [
+            { id: "att_1", filename: "notes.pdf", contentType: "application/pdf", size: 1024 },
+          ],
+          pages: [doc, slides],
+        },
+      ],
+    })
+    expect(formatForwardedMessagePreview(multiPageWithAttachment)).toBe("Forwarded: 1 attachment, 2 pages")
+    const multiPageOnly = ForwardedMessageEmbedSchema.parse({
+      kind: ALOOK_FORWARD_EMBED_KIND,
+      sourceKind: "dm",
+      items: [
+        {
+          authorName: "Claire",
+          content: "",
+          createdAt: "2026-12-09T12:00:00.000Z",
+          pages: [doc, slides],
+        },
+      ],
+    })
+    expect(formatForwardedMessagePreview(multiPageOnly)).toBe("Forwarded: 2 pages")
+    const agentText = formatForwardedMessageAgentText(multiPageWithAttachment, "")
+    expect(agentText).toContain("[1 attachment(s)]")
+    expect(agentText).toContain("[Doc: Architecture Spec]")
+    expect(agentText).toContain("[Slides: Q3 Deck]")
   })
 })

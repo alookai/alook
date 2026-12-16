@@ -9,6 +9,7 @@ import type { CommunityWsSubscription } from "@/lib/community/ws/ws-connection-t
 // ── Types ────────────────────────────────────────────────────────────────────
 
 export type ForwardedMessagesPreviewTarget = {
+  messageId?: string
   card: ForwardedMessageEmbed
   attachments?: readonly Attachment[]
   readOnly?: boolean

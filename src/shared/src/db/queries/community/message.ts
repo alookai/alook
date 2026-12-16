@@ -19,7 +19,7 @@ import { nanoid } from "nanoid";
 import type { Database } from "../..";
 import type { CommunityMessagePosition } from "../../../community/resources";
 import {
-  isMessageAttachmentConflict,
+  isMessageAttachmentConflict, isMessagePageConflict,
   isMessageSeqConflict,
   parseInsertedAuthorProfile,
   parseUpdatedChannelMetrics,
@@ -27,7 +27,7 @@ import {
   type InsertedMessageAuthorProfile,
 } from "./message-insert-helpers";
 
-export { isMessageAttachmentConflict, type InsertedMessageAuthorProfile };
+export { isMessageAttachmentConflict, isMessagePageConflict, type InsertedMessageAuthorProfile };
 import { DECISION_CARD_MESSAGE_TYPE } from "../../../community/decision-card";
 import { attachmentReadableSql } from "./attachment";
 import { markChannelMentionsReadBuilder, markMessageMentionReadBuilder } from "./mention";

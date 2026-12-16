@@ -279,6 +279,7 @@ type MessageProps = {
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
+  pageSourceMessageId?: string
   highlighted?: boolean
   resolveUserName?: (userId: string) => string
   onImageLoad?: () => void
@@ -311,7 +312,7 @@ function useMessageRowView({
   const {
     m, bodyKey, compact, pinned, readOnly, avatarSize = 40, hideAvatar = false, hideAuthorName = false, onOpenThread, onOpenProfile, onJumpReply,
     onToggleReaction, onReact, onReply, onMentionAuthor, onPin, onMark, onCreateThread, onCopy, onDelete, canModerateDelete, onRetry, onDismiss,
-    onPreviewImage, onPreviewAttachment, onOpenPage, highlighted, resolveUserName, onImageLoad,
+    onPreviewImage, onPreviewAttachment, onOpenPage, pageSourceMessageId, highlighted, resolveUserName, onImageLoad,
     selectMode, selected, onToggleSelect, onEnterSelect, onShareSingle,
     viewerUserId, onSubmitDecisionCard, allowDecisionCardSubmit, liveRespondedUserIds, hoverCapable = true,
     disableSwipeReply = false, insetToolbar = false, showQuickCopy = false, workspaceCwd, workAgentRuntime,
@@ -654,6 +655,7 @@ function useMessageRowView({
                 )}
                 {m.forwarded && (
                   <ForwardedMessageCard
+                    messageId={m.id}
                     card={m.forwarded}
                     attachments={m.attachments}
                     readOnly={readOnly}
@@ -666,6 +668,7 @@ function useMessageRowView({
             <MessageEmbedList
               message={m}
               visibleAttachments={visibleAttachments}
+              pageSourceMessageId={pageSourceMessageId}
               selectMode={selectMode}
               onPreviewImage={onPreviewImage}
               onPreviewAttachment={onPreviewAttachment}

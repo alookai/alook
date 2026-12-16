@@ -141,7 +141,7 @@ export function CommunityMentionList({
     <div
       data-slot="composer-suggestion-popup"
       data-testid={tid.mentionPopup}
-      className="alook-fade-in fixed z-100 w-64 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-(--e2)"
+      className="alook-fade-in fixed z-100 w-64 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-(--e2)"
       style={anchoredPopoverStyle(
         geometry.rect,
         geometry.viewport,
@@ -152,6 +152,7 @@ export function CommunityMentionList({
       <ScrollArea
         viewportRef={listRef}
         viewportClassName="relative overflow-x-hidden overflow-y-auto"
+        contentClassName="p-1"
         viewportProps={{ style: { maxHeight: "var(--anchored-popover-max-height)" } }}
       >
         {items.length > 0 && (
@@ -293,7 +294,7 @@ export function ChannelRefList({
     <div
       data-slot="composer-suggestion-popup"
       data-testid={tid.channelRefPopup}
-      className="alook-fade-in fixed z-100 w-64 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-(--e2)"
+      className="alook-fade-in fixed z-100 w-64 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-(--e2)"
       style={anchoredPopoverStyle(
         geometry.rect,
         geometry.viewport,
@@ -304,6 +305,7 @@ export function ChannelRefList({
       <ScrollArea
         viewportRef={listRef}
         viewportClassName="relative overflow-x-hidden overflow-y-auto"
+        contentClassName="p-1"
         viewportProps={{ style: { maxHeight: "var(--anchored-popover-max-height)" } }}
       >
         {items.length > 0 && (

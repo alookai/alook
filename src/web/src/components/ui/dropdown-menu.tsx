@@ -87,7 +87,7 @@ function DropdownMenuContent({
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
           data-alook-popup-motion=""
-          className={cn("pointer-events-auto z-50 flex max-h-(--available-height) w-(--anchor-width) min-w-32 origin-(--transform-origin) flex-col overflow-hidden rounded-lg bg-popover p-2 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none data-closed:overflow-hidden", className )}
+          className={cn("pointer-events-auto z-50 flex max-h-(--available-height) w-(--anchor-width) min-w-32 origin-(--transform-origin) flex-col overflow-hidden rounded-lg bg-popover p-0 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none data-closed:overflow-hidden", className )}
           {...props}
           {...initialFocusProps}
           ref={mergedRef}
@@ -96,7 +96,7 @@ function DropdownMenuContent({
         >
           <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
             <ScrollAreaViewport className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-              <ScrollAreaContent data-alook-menu-items="">{children}</ScrollAreaContent>
+              <ScrollAreaContent data-alook-menu-items="" className="p-2">{children}</ScrollAreaContent>
             </ScrollAreaViewport>
             <ScrollBar />
           </ScrollAreaRoot>
@@ -194,7 +194,7 @@ function DropdownMenuSubContent({
   return (
     <DropdownMenuContent
       data-slot="dropdown-menu-sub-content"
-      className={cn("w-auto min-w-24 rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10", className )}
+      className={cn("w-auto min-w-24 rounded-lg bg-popover p-0 text-popover-foreground shadow-lg ring-1 ring-foreground/10", className )}
       align={align}
       alignOffset={alignOffset}
       side={side}

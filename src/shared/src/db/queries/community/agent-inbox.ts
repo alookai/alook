@@ -30,8 +30,8 @@ import {
   toDecisionCardAgentPayload,
 } from "../../../community/decision-card";
 import {
-  extractForwardedMessageFromEmbeds,
-  formatForwardedMessageAgentText,
+  extractForwardedMessageFromEmbeds, formatForwardedMessageAgentText,
+  mergeForwardedPageEmbeds,
 } from "../../../community/forward";
 import { formatHandle } from "../../../lib/discriminator";
 import {
@@ -374,7 +374,7 @@ export async function toAgentMessages(
         ? { text: formatForwardedMessageAgentText(forwardedCard, r.content) }
         : { text: r.content };
     if (atts && atts.length > 0) content.attachments = atts;
-    const pages = getAlookPageEmbeds(rawEmbeds);
+    const pages = mergeForwardedPageEmbeds(getAlookPageEmbeds(rawEmbeds), forwardedCard);
     if (pages.length > 0) content.pages = pages;
     const replyTo = r.replyToId ? replyByMessageId.get(`${r.channelId}\u0000${r.replyToId}`) : undefined;
     if (replyTo) content.replyTo = replyTo;

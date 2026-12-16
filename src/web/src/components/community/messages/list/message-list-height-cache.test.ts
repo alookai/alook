@@ -653,7 +653,7 @@ describe("message-list-height-cache", () => {
 
     expect(estimateFlatItemSize(serverSetupMsg, 640)).toBeGreaterThan(plainEstimate + 80)
     expect(estimateFlatItemSize(botTriggerMsg, 640)).toBeGreaterThan(plainEstimate + 80)
-    expect(estimateFlatItemSize(forwardedMsg, 640)).toBeGreaterThan(plainEstimate + 80)
+    expect(estimateFlatItemSize(forwardedMsg, 640)).toBeGreaterThan(plainEstimate + 60)
     expect(estimateFlatItemSize(htmlPreviewMsg, 640)).toBeGreaterThan(estimateFlatItemSize(plainFileMsg, 640) + 200)
     expect(estimateFlatItemSize(failedMsg, 640)).toBeGreaterThan(plainEstimate)
   })

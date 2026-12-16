@@ -13,11 +13,13 @@ import { useChannelTree } from "@/components/community/channels/sidebar/use-chan
 import { ForwardMessageDialog } from "@/components/community/messages/forward-message-dialog"
 import { ForwardedMessageCard } from "@/components/community/messages/forwarded-message-card"
 import { ForwardedMessagesSheet } from "@/components/community/messages/forwarded-messages-sheet"
+import { OpenArtifactSheet } from "@/components/community/messages/media/open-artifact-sheet"
 import type { ForwardedMessagesPreviewTarget } from "@/stores/community"
 import type { ForwardServerOption, ForwardTarget } from "@/hooks/community/use-forward-picker"
+import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import { tid } from "@/lib/community/testids"
 import { sortDmsByActivity } from "@/lib/community/channels/dm-order"
-import type { RenderMsg } from "@/lib/community/models/message"
+import type { Attachment, RenderMsg } from "@/lib/community/models/message"
 import type { Category } from "@/lib/community/models/navigation"
 import type { DM } from "@/lib/community/models/people"
 import { ShipmasSidebarBackdrop, ShipmasSidebarControls } from "@/lib/theme/packs/shipmas-decorations"
@@ -495,32 +497,153 @@ export const ForwardPickerDialog: Story = {
   render: () => <ForwardDialogShowcase />,
 }
 
+const SINGLE_PUBLIC_ATTACHMENTS: Attachment[] = [
+  {
+    id: "att-1",
+    kind: "file",
+    name: "release-notes.md",
+    url: "/api/community/channels/ch-general/attachments/att-1",
+    contentType: "text/markdown",
+    sizeBytes: 4210,
+    size: "4.1 KB",
+  },
+]
+
+const TEXT_WITH_PAGE_FORWARD: ForwardedMessageEmbed = {
+  kind: "forwarded_message",
+  sourceKind: "channel",
+  sourceLabel: "#product-specs",
+  sourceRef: "/acme#1234/product-specs#108",
+  items: [
+    {
+      authorId: "user-alice",
+      authorName: "Alice",
+      authorAvatar: "A",
+      content: "Here is the updated Q4 architecture spec with the rollout checklist.",
+      createdAt: "2026-12-09T14:21:00.000Z",
+      attachments: [
+        { id: "att-1", filename: "release-notes.md", contentType: "text/markdown", size: 4210 },
+      ],
+      pages: [
+        {
+          kind: "alook_page",
+          id: "storybook-page-markdown-doc",
+          type: "docs",
+          title: "Alook In-House Docs Spec",
+          excerpt: "Plain Markdown stored in R2 with zero-hydration editorial reading and lazy Tiptap editing.",
+        },
+      ],
+    },
+  ],
+}
+
+const FILE_ONLY_FORWARD: ForwardedMessageEmbed = {
+  kind: "forwarded_message",
+  sourceKind: "channel",
+  sourceLabel: "#design",
+  sourceRef: "/acme#1234/design#74",
+  items: [{
+    authorId: "user-bob",
+    authorName: "Bob",
+    authorAvatar: "B",
+    content: "",
+    createdAt: "2026-12-09T14:22:00.000Z",
+    attachments: [{ id: "att-pdf", filename: "launch-deck.pdf", contentType: "application/pdf", size: 184320 }],
+  }],
+}
+
+const FILE_ONLY_ATTACHMENTS: Attachment[] = [{
+  id: "att-pdf",
+  kind: "file",
+  name: "launch-deck.pdf",
+  url: "/api/community/channels/ch-design/attachments/att-pdf",
+  contentType: "application/pdf",
+  sizeBytes: 184320,
+  size: "180 KB",
+}]
+
+const PAGE_ONLY_FORWARD: ForwardedMessageEmbed = {
+  kind: "forwarded_message",
+  sourceKind: "channel",
+  sourceLabel: "#engineering",
+  sourceRef: "/acme#1234/engineering#215",
+  items: [{
+    authorId: "user-claire",
+    authorName: "Claire",
+    authorAvatar: "C",
+    content: "",
+    createdAt: "2026-12-09T14:23:00.000Z",
+    pages: [{ kind: "alook_page", id: "storybook-page-slides", type: "slides", title: "Multi-Agent Architecture Deck" }],
+  }],
+}
+
+const FIVE_MESSAGE_BUNDLE_FORWARD: ForwardedMessageEmbed = {
+  kind: "forwarded_message",
+  sourceKind: "channel",
+  sourceLabel: "#release",
+  sourceRef: "/acme#1234/release#90",
+  items: [
+    ...BUNDLE_DM_FORWARD.items,
+    { authorId: "user-bob", authorName: "Bob", authorAvatar: "B", content: "Published v0.1.98 tag and verified rollout.", createdAt: "2026-12-09T14:26:00.000Z" },
+  ],
+}
+
+const SEVEN_MESSAGE_BUNDLE_FORWARD: ForwardedMessageEmbed = {
+  kind: "forwarded_message",
+  sourceKind: "dm",
+  items: [
+    ...FIVE_MESSAGE_BUNDLE_FORWARD.items,
+    { authorId: "user-claire", authorName: "Claire", authorAvatar: "C", content: "Captured final desktop and mobile checks.", createdAt: "2026-12-09T14:27:00.000Z" },
+    { authorId: "user-devon", authorName: "Devon", authorAvatar: "D", content: "All clear on my side too.", createdAt: "2026-12-09T14:28:00.000Z" },
+  ],
+}
+
+const FORWARDED_CARD_EXAMPLES: ReadonlyArray<{
+  label: string
+  messageId: string
+  card: ForwardedMessageEmbed
+  attachments?: readonly Attachment[]
+  withSourceRef?: boolean
+}> = [
+  { label: "Text + attachment + Alook Page (Doc)", messageId: "msg-fwd-doc", card: TEXT_WITH_PAGE_FORWARD, attachments: SINGLE_PUBLIC_ATTACHMENTS, withSourceRef: true },
+  { label: "File-only forward", messageId: "msg-fwd-file-only", card: FILE_ONLY_FORWARD, attachments: FILE_ONLY_ATTACHMENTS, withSourceRef: true },
+  { label: "Alook Page-only forward (Slides)", messageId: "msg-fwd-page-only", card: PAGE_ONLY_FORWARD, withSourceRef: true },
+  { label: "5-message bundle (5 lines)", messageId: "msg-fwd-bundle-5", card: FIVE_MESSAGE_BUNDLE_FORWARD, withSourceRef: true },
+  { label: "7-message bundle (4 lines + overflow = 5 lines)", messageId: "msg-fwd-bundle-7", card: SEVEN_MESSAGE_BUNDLE_FORWARD },
+]
+
 function ForwardedCardsShowcase() {
   const [sheetTarget, setSheetTarget] = useState<ForwardedMessagesPreviewTarget | null>(null)
+  const [activePage, setActivePage] = useState<AlookPageOpenTarget | null>(null)
   return (
     <AccountFixtures>
-      <div className="max-w-2xl space-y-6 p-4">
-        <div className="space-y-1">
-          <div className="text-xs font-medium text-muted-foreground">Single public channel forward</div>
-          <ForwardedMessageCard
-            card={SINGLE_PUBLIC_FORWARD}
-            onOpenSourceRef={() => {}}
-            onOpenForwarded={setSheetTarget}
-          />
-        </div>
-        <div className="space-y-1">
-          <div className="text-xs font-medium text-muted-foreground">Multi-message private DM forward (click to open sheet)</div>
-          <ForwardedMessageCard
-            card={BUNDLE_DM_FORWARD}
-            onOpenForwarded={setSheetTarget}
-          />
-        </div>
+      <div className="max-w-2xl space-y-5 p-4">
+        {FORWARDED_CARD_EXAMPLES.map(({ label, messageId, card, attachments, withSourceRef }) => (
+          <div key={messageId} className="space-y-1">
+            <div className="text-xs font-medium text-muted-foreground">{label}</div>
+            <ForwardedMessageCard
+              messageId={messageId}
+              card={card}
+              attachments={attachments}
+              onOpenSourceRef={withSourceRef ? () => {} : undefined}
+              onOpenForwarded={setSheetTarget}
+            />
+          </div>
+        ))}
       </div>
       <ForwardedMessagesSheet
         target={sheetTarget}
         open={Boolean(sheetTarget)}
         onOpenChange={(nextOpen) => {
           if (!nextOpen) setSheetTarget(null)
+        }}
+        onOpenPage={setActivePage}
+      />
+      <OpenArtifactSheet
+        page={activePage}
+        open={Boolean(activePage)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setActivePage(null)
         }}
       />
     </AccountFixtures>

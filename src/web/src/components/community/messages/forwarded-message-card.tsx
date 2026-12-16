@@ -1,19 +1,18 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { Forward } from "lucide-react"
-import { ChevronRight, File, ImageIcon } from "@/components/icons/lucide"
+import { ChevronRight, File, FileText, ImageIcon, Presentation } from "@/components/icons/lucide"
 import type { ForwardedMessageEmbed, ForwardedMessageItem } from "@alook/shared"
 import { Avatar } from "@/components/community/community-avatar"
-import { Card, CardFooter } from "@/components/ui/card"
+import { Card } from "@/components/ui/card"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { describePageType } from "@/lib/community/media/open-artifact"
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { useUiHandlers, type ForwardedMessagesPreviewTarget } from "@/stores/community"
-import { ForwardedSourceLink } from "./forwarded-message-source"
 
-const PREVIEW_ITEM_LIMIT = 4
+const PREVIEW_ITEM_LIMIT = 5
 
 function collapseSingleLine(text: string): string {
   return text.replace(/\s+/gu, " ").trim()
@@ -28,41 +27,63 @@ function formatAttachmentFallbackText(item: ForwardedMessageItem): string {
   return `${attachments.length} attachments`
 }
 
+function formatPageFallbackText(item: ForwardedMessageItem): string {
+  const pages = item.pages
+  if (!pages || pages.length === 0) return ""
+  if (pages.length === 1) {
+    return describePageType(pages[0]!.type).label
+  }
+  return `${pages.length} pages`
+}
+
 function ForwardedCompactItemRow({ item }: { item: ForwardedMessageItem }) {
   const avatarLabel = item.authorAvatar ?? item.authorName.slice(0, 1).toUpperCase()
   const singleLineText = collapseSingleLine(item.content)
   const attachments = item.attachments ?? []
+  const pages = item.pages ?? []
   const hasAttachments = attachments.length > 0
   const primaryAttachment = attachments[0]
   const primaryIsImage = Boolean(primaryAttachment?.contentType.toLowerCase().startsWith("image/"))
-  const AttachmentIcon = primaryIsImage ? ImageIcon : File
-  const fallbackText = !singleLineText && hasAttachments
-    ? formatAttachmentFallbackText(item)
+  const primaryPageKind = pages[0] ? describePageType(pages[0].type).kind : null
+  const FallbackIcon = hasAttachments
+    ? (primaryIsImage ? ImageIcon : File)
+    : primaryPageKind === "docs"
+      ? FileText
+      : primaryPageKind === "slides"
+        ? Presentation
+        : File
+  const fallbackText = !singleLineText
+    ? [formatAttachmentFallbackText(item), formatPageFallbackText(item)].filter(Boolean).join(" · ")
     : ""
 
   return (
     <div
       data-slot="forwarded-preview-row"
-      className="flex min-w-0 items-center gap-2 text-sm leading-snug"
+      className="flex min-w-0 items-center gap-2 text-sm leading-5"
     >
-      <span className="shrink-0">
+      <span className="flex size-5 shrink-0 items-center justify-center">
         <Avatar
           label={avatarLabel}
           seed={item.authorId ?? item.authorName}
-          size={18}
+          size={20}
         />
       </span>
-      <p className="min-w-0 flex-1 truncate text-muted-foreground">
-        <span className="mr-1.5 font-semibold text-foreground">{item.authorName}</span>
-        {singleLineText ? (
+      {singleLineText ? (
+        <p className="min-w-0 flex-1 truncate leading-5 text-muted-foreground">
+          <span className="mr-1 font-semibold text-foreground">{item.authorName}:</span>
           <span className="text-foreground/85">{singleLineText}</span>
-        ) : fallbackText ? (
-          <span className="inline-flex items-center gap-1 text-muted-foreground">
-            <AttachmentIcon className="inline size-3 shrink-0" aria-hidden />
-            <span>{fallbackText}</span>
-          </span>
-        ) : null}
-      </p>
+        </p>
+      ) : fallbackText ? (
+        <div className="flex min-w-0 flex-1 items-center gap-1 leading-5 text-muted-foreground">
+          <span className="shrink-0 font-semibold text-foreground">{item.authorName}:</span>
+          <FallbackIcon className="size-3.5 shrink-0" aria-hidden />
+          <span className="min-w-0 truncate">{fallbackText}</span>
+        </div>
+      ) : (
+        <p className="min-w-0 flex-1 truncate leading-5 font-semibold text-foreground">
+          {item.authorName}
+        </p>
+      )}
     </div>
   )
 }
@@ -130,6 +151,7 @@ function ConnectedForwardedCardTrigger({
 }
 
 export function ForwardedMessageCard({
+  messageId,
   card,
   attachments,
   readOnly = false,
@@ -138,6 +160,7 @@ export function ForwardedMessageCard({
   onOpenForwarded,
   className,
 }: {
+  messageId?: string
   card: ForwardedMessageEmbed
   attachments?: readonly Attachment[]
   readOnly?: boolean
@@ -148,13 +171,17 @@ export function ForwardedMessageCard({
 }) {
   const hasCommunityDb = useOptionalCommunityDbRegistry() !== null
   const isBundle = card.items.length > 1
-  const visibleItems = card.items.slice(0, PREVIEW_ITEM_LIMIT)
-  const hiddenCount = Math.max(0, card.items.length - PREVIEW_ITEM_LIMIT)
+  const hasOverflow = card.items.length > PREVIEW_ITEM_LIMIT
+  const visibleItems = hasOverflow
+    ? card.items.slice(0, PREVIEW_ITEM_LIMIT - 1)
+    : card.items
+  const hiddenCount = card.items.length - visibleItems.length
   const ariaLabel = isBundle
     ? `View ${card.items.length} forwarded messages`
     : "View forwarded message"
 
   const previewTarget: ForwardedMessagesPreviewTarget = {
+    ...(messageId ? { messageId } : {}),
     card,
     ...(attachments ? { attachments } : {}),
     ...(readOnly ? { readOnly } : {}),
@@ -171,7 +198,7 @@ export function ForwardedMessageCard({
       ))}
       {hiddenCount > 0 && (
         <p className="pt-0.5 text-xs font-medium text-muted-foreground">
-          +{hiddenCount} more {hiddenCount === 1 ? "message" : "messages"}
+          +{hiddenCount} more messages
         </p>
       )}
     </div>
@@ -213,21 +240,6 @@ export function ForwardedMessageCard({
           {previewRows}
         </ForwardedCardTriggerButton>
       )}
-
-      <CardFooter className="flex items-center gap-x-1.5 rounded-none border-t border-border/50 bg-muted/30 px-3.5 py-1.5 text-xs text-muted-foreground group-data-[size=sm]/card:px-3.5 group-data-[size=sm]/card:py-1.5 dark:bg-muted/15">
-        <Forward className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="shrink-0 font-medium text-foreground/80">
-          {isBundle ? `Forwarded · ${card.items.length} messages` : "Forwarded"}
-        </span>
-        <span aria-hidden className="shrink-0 opacity-50">·</span>
-        <span className="flex min-w-0 flex-1 items-center">
-          <ForwardedSourceLink
-            card={card}
-            readOnly={readOnly}
-            onOpenSourceRef={onOpenSourceRef}
-          />
-        </span>
-      </CardFooter>
     </Card>
   )
 }

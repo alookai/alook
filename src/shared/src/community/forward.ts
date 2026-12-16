@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH } from "../constants/community";
+import { AlookPageEmbedSchema, type AlookPageEmbed } from "./page";
 
 export const ALOOK_FORWARD_EMBED_KIND = "forwarded_message" as const;
 export const MAX_FORWARDED_MESSAGES = 10;
@@ -22,6 +23,7 @@ export const ForwardedMessageItemSchema = z.strictObject({
   content: z.string().max(MAX_FORWARDED_ITEM_CONTENT_LENGTH),
   createdAt: z.iso.datetime(),
   attachments: z.array(ForwardedMessageAttachmentSummarySchema).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+  pages: z.array(AlookPageEmbedSchema).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
 });
 
 export const ForwardedMessageEmbedSchema = z.strictObject({
@@ -73,8 +75,19 @@ export function formatForwardedMessagePreview(card: ForwardedMessageEmbed): stri
     const first = card.items[0]!;
     const snippet = first.content.replace(/\s+/gu, " ").trim();
     if (snippet) return `Forwarded: ${snippet}`;
+    const pageCount = first.pages?.length ?? 0;
     const attCount = first.attachments?.length ?? 0;
-    if (attCount > 0) return attCount === 1 ? "Forwarded: 1 attachment" : `Forwarded: ${attCount} attachments`;
+    if (pageCount > 0 && attCount === 0) {
+      return pageCount === 1 ? `Forwarded: ${first.pages![0]!.title}` : `Forwarded: ${pageCount} pages`;
+    }
+    if (attCount > 0 && pageCount === 0) {
+      return attCount === 1 ? "Forwarded: 1 attachment" : `Forwarded: ${attCount} attachments`;
+    }
+    if (attCount > 0 && pageCount > 0) {
+      const attPart = attCount === 1 ? "1 attachment" : `${attCount} attachments`;
+      const pagePart = pageCount === 1 ? "1 page" : `${pageCount} pages`;
+      return `Forwarded: ${attPart}, ${pagePart}`;
+    }
     return "Forwarded message";
   }
   return `Forwarded ${card.items.length} messages`;
@@ -92,10 +105,35 @@ export function formatForwardedMessageAgentText(
         ? "[Forwarded from Group Chat]"
         : "[Forwarded message]";
   const lines = card.items.map((item) => {
-    const body = item.content.trim() || (item.attachments?.length ? `[${item.attachments.length} attachment(s)]` : "");
-    return `> ${item.authorName}: ${body}`;
+    const text = item.content.trim();
+    if (text) return `> ${item.authorName}: ${text}`;
+    const parts: string[] = [];
+    if (item.pages?.length) {
+      for (const page of item.pages) {
+        const label = page.type === "docs" ? "Doc" : page.type === "slides" ? "Slides" : "Page";
+        parts.push(`[${label}: ${page.title}]`);
+      }
+    }
+    if (item.attachments?.length) {
+      parts.push(`[${item.attachments.length} attachment(s)]`);
+    }
+    return `> ${item.authorName}: ${parts.join(" ")}`;
   });
   const block = [header, ...lines].join("\n");
   const trimmedComment = comment.trim();
   return trimmedComment ? `${trimmedComment}\n\n${block}` : block;
+}
+
+export function mergeForwardedPageEmbeds(
+  directPages: readonly AlookPageEmbed[],
+  card: ForwardedMessageEmbed | undefined,
+): AlookPageEmbed[] {
+  if (!card) return [...directPages];
+  const byId = new Map(directPages.map((page) => [page.id, page]));
+  for (const item of card.items) {
+    for (const page of item.pages ?? []) {
+      if (!byId.has(page.id)) byId.set(page.id, page);
+    }
+  }
+  return [...byId.values()];
 }

@@ -1532,4 +1532,288 @@ describe("alook-api workerd runtime", () => {
       .first<{ scope_key: string }>()
     expect(after).toBeNull()
   })
+
+  it("forwards attachments and Alook Pages across users and channels with viewer-token, doc, cover, re-forward, and deleted-page resilience in workerd", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const nowIso = new Date().toISOString()
+    const mkUser = async (name: string) => {
+      const u = await queries.user.createUser(primaryDb, {
+        name,
+        email: `${crypto.randomUUID()}@runtime.test`,
+      })
+      const token = `rt_fwd_${crypto.randomUUID()}`
+      await primaryDb.insert(schema.session).values({
+        id: `rt_sess_${crypto.randomUUID()}`,
+        userId: u.id,
+        token,
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      return {
+        user: u,
+        headers: {
+          Cookie: await signSessionCookie(token, runtimeEnv.BETTER_AUTH_SECRET),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      }
+    }
+
+    const owner = await mkUser("PageOwner")
+    const forwarder = await mkUser("Forwarder")
+    const recipient = await mkUser("Recipient")
+
+    const srvRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/servers", {
+        method: "POST",
+        headers: { ...owner.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: `fwd-srv-${crypto.randomUUID().slice(0, 6)}` }),
+      }),
+    )
+    expect(srvRes.status).toBe(201)
+    const { server: srv } = (await srvRes.json()) as { server: { id: string } }
+
+    for (const member of [forwarder.user, recipient.user]) {
+      await runtimeEnv.DB.prepare(
+        "INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES (?, ?, ?, 'member', ?)",
+      ).bind(`mem_${crypto.randomUUID()}`, srv.id, member.id, nowIso).run()
+    }
+
+    const privCatId = `cat_${crypto.randomUUID()}`
+    await runtimeEnv.DB.prepare(
+      "INSERT INTO community_category (id, server_id, name, private, creator_id) VALUES (?, ?, 'secret-src', 1, ?)",
+    ).bind(privCatId, srv.id, owner.user.id).run()
+    const srcChanId = `ch_src_${crypto.randomUUID()}`
+    await runtimeEnv.DB.prepare(
+      "INSERT INTO community_channel (id, server_id, name, type, category_id, creator_id, created_at) VALUES (?, ?, 'source-priv', 'text', ?, ?, ?)",
+    ).bind(srcChanId, srv.id, privCatId, owner.user.id, nowIso).run()
+    await runtimeEnv.DB.prepare(
+      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES (?, ?, ?, 'access', ?)",
+    ).bind(`cm_${crypto.randomUUID()}`, srcChanId, forwarder.user.id, nowIso).run()
+
+    const mkChan = async (name: string) => {
+      const res = await worker.fetch(
+        new Request("https://alook.ai/api/community/channels", {
+          method: "POST",
+          headers: { ...owner.headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "text", serverId: srv.id, name }),
+        }),
+      )
+      expect(res.status).toBe(201)
+      return ((await res.json()) as { channel: { id: string } }).channel
+    }
+    const targetB = await mkChan("target-b")
+    const targetC = await mkChan("target-c")
+
+    const fileAtt = await queries.communityAttachment.createAttachment(primaryDb, {
+      uploaderId: owner.user.id,
+      r2Key: `attachments/rt-fwd-${crypto.randomUUID()}.txt`,
+      filename: "notes.txt",
+      contentType: "text/plain",
+      size: 42,
+    })
+    const docArchive = await queries.communityAttachment.createAttachment(primaryDb, {
+      uploaderId: owner.user.id,
+      r2Key: `attachments/rt-doc-${crypto.randomUUID()}.md`,
+      filename: "spec.md",
+      contentType: "text/markdown",
+      size: 64,
+    })
+    const htmlArchive = await queries.communityAttachment.createAttachment(primaryDb, {
+      uploaderId: owner.user.id,
+      r2Key: `attachments/rt-html-${crypto.randomUUID()}.zip`,
+      filename: "page.zip",
+      contentType: "application/zip",
+      size: 128,
+    })
+
+    const docPageId = `pg_doc_${crypto.randomUUID().slice(0, 8)}`
+    const htmlPageId = `pg_html_${crypto.randomUUID().slice(0, 8)}`
+    await queries.communityPage.createPage(primaryDb, {
+      id: docPageId,
+      artifactId: `art_${docPageId}`,
+      archiveAttachmentId: docArchive.id,
+      ownerUserId: owner.user.id,
+      botId: owner.user.id,
+      type: "docs",
+      title: "Launch Spec",
+      createdAt: nowIso,
+    })
+    await queries.communityPage.createPage(primaryDb, {
+      id: htmlPageId,
+      artifactId: `art_${htmlPageId}`,
+      archiveAttachmentId: htmlArchive.id,
+      ownerUserId: owner.user.id,
+      botId: owner.user.id,
+      type: "page",
+      title: "Status Dashboard",
+      createdAt: nowIso,
+    })
+
+    const docKey = `docs/${docPageId}/content.md`
+    const coverKey = `page-covers/${htmlPageId}`
+    r2KeysToClean.push(docKey, coverKey)
+    await runtimeEnv.COMMUNITY_MEDIA.put(docKey, "# Launch Spec\n\nAll systems go.", {
+      httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+      customMetadata: { title: "Launch Spec", excerpt: "All systems go." },
+    })
+    await runtimeEnv.COMMUNITY_MEDIA.put(coverKey, new Uint8Array([137, 80, 78, 71]), {
+      httpMetadata: { contentType: "image/png" },
+    })
+
+    const msgFileOnlyId = `m_file_${crypto.randomUUID().slice(0, 8)}`
+    const msgPageId = `m_page_${crypto.randomUUID().slice(0, 8)}`
+    await runtimeEnv.DB.prepare(
+      "INSERT INTO community_message (id, channel_id, author_id, content, type, seq, created_at) VALUES (?, ?, ?, '', 'default', 1, ?)",
+    ).bind(msgFileOnlyId, srcChanId, owner.user.id, nowIso).run()
+    await runtimeEnv.DB.prepare(
+      "INSERT INTO community_message_attachment (message_id, attachment_id, position) VALUES (?, ?, 0)",
+    ).bind(msgFileOnlyId, fileAtt.id).run()
+
+    const pageEmbedsJson = JSON.stringify([
+      { kind: "alook_page", id: docPageId, type: "docs", title: "Launch Spec", excerpt: "All systems go." },
+      { kind: "alook_page", id: htmlPageId, type: "page", title: "Status Dashboard" },
+    ])
+    await runtimeEnv.DB.prepare(
+      "INSERT INTO community_message (id, channel_id, author_id, content, type, seq, embeds, created_at) VALUES (?, ?, ?, 'Review these pages', 'default', 2, ?, ?)",
+    ).bind(msgPageId, srcChanId, owner.user.id, pageEmbedsJson, nowIso).run()
+    await queries.communityPage.pageBindingStatement(primaryDb, {
+      id: docPageId,
+      messageId: msgPageId,
+      authorId: owner.user.id,
+    }).run()
+    await queries.communityPage.pageBindingStatement(primaryDb, {
+      id: htmlPageId,
+      messageId: msgPageId,
+      authorId: owner.user.id,
+    }).run()
+
+    const fwdRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/messages/forward", {
+        method: "POST",
+        headers: { ...forwarder.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceChannelId: srcChanId,
+          targetChannelId: targetB.id,
+          messageIds: [msgFileOnlyId, msgPageId],
+        }),
+      }),
+    )
+    expect(fwdRes.status).toBe(201)
+    const fwdJson = (await fwdRes.json()) as {
+      message: {
+        id: string
+        attachments?: Array<{ id: string }>
+        embeds?: Array<{
+          items?: Array<{
+            attachments?: Array<{ id: string }>
+            pages?: Array<{ id: string; excerpt?: string }>
+          }>
+        }>
+      }
+    }
+    const fwdMsgId = fwdJson.message.id
+    expect(fwdJson.message.attachments?.map((a) => a.id)).toEqual([fileAtt.id])
+    expect(fwdJson.message.embeds?.[0]?.items?.[0]?.attachments?.map((a) => a.id)).toEqual([fileAtt.id])
+    expect(fwdJson.message.embeds?.[0]?.items?.[1]?.pages).toEqual([
+      { kind: "alook_page", id: docPageId, type: "docs", title: "Launch Spec", excerpt: "All systems go." },
+      { kind: "alook_page", id: htmlPageId, type: "page", title: "Status Dashboard" },
+    ])
+
+    const deniedDirect = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${htmlPageId}/viewer-token`, {
+        method: "POST",
+        headers: { ...recipient.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ sourceMessageId: msgPageId }),
+      }),
+    )
+    expect(deniedDirect.status).toBe(404)
+
+    const viewerTokenRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${htmlPageId}/viewer-token`, {
+        method: "POST",
+        headers: { ...recipient.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ sourceMessageId: fwdMsgId }),
+      }),
+    )
+    expect(viewerTokenRes.status).toBe(200)
+    await expect(viewerTokenRes.json()).resolves.toMatchObject({
+      canManageShare: false,
+      directUrl: "https://alook.page/direct/runtime-open",
+    })
+
+    const docRes = await worker.fetch(
+      new Request(
+        `https://alook.ai/api/community/pages/${docPageId}/doc?sourceMessageId=${encodeURIComponent(fwdMsgId)}`,
+        { headers: recipient.headers },
+      ),
+    )
+    expect(docRes.status).toBe(200)
+    await expect(docRes.json()).resolves.toMatchObject({
+      title: "Launch Spec",
+      markdown: "# Launch Spec\n\nAll systems go.",
+      canManageShare: false,
+    })
+
+    const coverRes = await worker.fetch(
+      new Request(
+        `https://alook.ai/api/community/pages/${htmlPageId}/cover?sourceMessageId=${encodeURIComponent(fwdMsgId)}`,
+        { headers: recipient.headers },
+      ),
+    )
+    expect(coverRes.status).toBe(200)
+    expect(coverRes.headers.get("Content-Type")).toBe("image/png")
+
+    const refwdRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/messages/forward", {
+        method: "POST",
+        headers: { ...forwarder.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceChannelId: targetB.id,
+          targetChannelId: targetC.id,
+          messageIds: [fwdMsgId],
+        }),
+      }),
+    )
+    expect(refwdRes.status).toBe(201)
+    const refwdJson = (await refwdRes.json()) as {
+      message: {
+        id: string
+        attachments?: Array<{ id: string }>
+        embeds?: Array<{
+          items?: Array<{ pages?: Array<{ id: string; excerpt?: string }> }>
+        }>
+      }
+    }
+    expect(refwdJson.message.attachments?.map((a) => a.id)).toEqual([fileAtt.id])
+    expect(refwdJson.message.embeds?.[0]?.items?.[0]?.pages).toEqual([
+      { kind: "alook_page", id: docPageId, type: "docs", title: "Launch Spec", excerpt: "All systems go." },
+      { kind: "alook_page", id: htmlPageId, type: "page", title: "Status Dashboard" },
+    ])
+    const refwdDocRes = await worker.fetch(
+      new Request(
+        `https://alook.ai/api/community/pages/${docPageId}/doc?sourceMessageId=${encodeURIComponent(refwdJson.message.id)}`,
+        { headers: recipient.headers },
+      ),
+    )
+    expect(refwdDocRes.status).toBe(200)
+
+    await queries.communityPage.deleteOwnedPage(primaryDb, htmlPageId, owner.user.id)
+    const afterDeleteRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/messages/forward", {
+        method: "POST",
+        headers: { ...forwarder.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceChannelId: srcChanId,
+          targetChannelId: targetC.id,
+          messageIds: [msgPageId],
+        }),
+      }),
+    )
+    expect(afterDeleteRes.status).toBe(201)
+    const afterDeleteJson = (await afterDeleteRes.json()) as {
+      message: { embeds?: Array<{ items?: Array<{ pages?: Array<{ id: string }> }> }> }
+    }
+    expect(afterDeleteJson.message.embeds?.[0]?.items?.[0]?.pages?.map((p) => p.id)).toEqual([docPageId])
+  })
 })

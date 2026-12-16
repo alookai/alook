@@ -37,9 +37,9 @@ const DECISION_CARD_DISMISSED_HEIGHT_PX = 64
 const BOT_ERROR_HEIGHT_PX = 96
 const STRUCTURED_CARD_HEIGHT_PX = 140
 const STRUCTURED_CARD_EXTRA_ROW_HEIGHT_PX = 48
-const FORWARDED_CARD_BASE_HEIGHT_PX = 76
-const FORWARDED_CARD_ITEM_HEIGHT_PX = 38
-const FORWARDED_CARD_COLLAPSE_TOGGLE_HEIGHT_PX = 24
+const FORWARDED_CARD_BASE_HEIGHT_PX = 28
+const FORWARDED_CARD_ITEM_HEIGHT_PX = 26
+const FORWARDED_CARD_MAX_LINES = 5
 const REACTIONS_HEIGHT_PX = 32
 const THREAD_PILL_HEIGHT_PX = 32
 const DELETED_THREAD_GAP_PX = 6
@@ -340,10 +340,8 @@ export function estimateFlatItemSize(
     if (m.content) bodyHeight += estimateTextHeight(m.content, textColumnWidth, scale)
     if (m.forwarded) {
       const totalItems = Array.isArray(m.forwarded.items) ? m.forwarded.items.length : 1
-      const visibleItems = Math.max(1, Math.min(2, totalItems))
-      bodyHeight += FORWARDED_CARD_BASE_HEIGHT_PX
-        + visibleItems * FORWARDED_CARD_ITEM_HEIGHT_PX
-        + (totalItems > 2 ? FORWARDED_CARD_COLLAPSE_TOGGLE_HEIGHT_PX : 0)
+      const visibleLines = Math.max(1, Math.min(FORWARDED_CARD_MAX_LINES, totalItems))
+      bodyHeight += FORWARDED_CARD_BASE_HEIGHT_PX + visibleLines * FORWARDED_CARD_ITEM_HEIGHT_PX
     }
   }
 

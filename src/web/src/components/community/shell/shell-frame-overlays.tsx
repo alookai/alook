@@ -112,6 +112,7 @@ export function ShellFrameOverlays({
             onOpenProfile={controller.openProfile}
             onPreviewImage={controller.previewImage}
             onPreviewAttachment={controller.previewAttachment}
+            onOpenPage={controller.openPage}
           />
         )}
         {nextPage && (

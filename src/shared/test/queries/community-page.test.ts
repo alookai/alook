@@ -6,6 +6,7 @@ import {
   getPageCapacitySummary,
   isPageEntitlementLimitError,
 } from "../../src/db/queries/product-plan";
+import { isMessagePageConflict } from "../../src/db/queries/community/message";
 import {
   createPage,
   deleteOwnedPage,
@@ -13,6 +14,7 @@ import {
   getPageByPublicShareToken,
   getReadablePage,
   getReadableResource,
+  listByMessageIds,
   listOwnedPages,
   listReadablePageChannels,
   pageBindingStatement,
@@ -415,5 +417,39 @@ describe("Page ownership, bindings, and public share", () => {
       title: "Updated HTML Title",
     });
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
+  });
+
+  it("lists bound Pages across multiple messages with indexed plans and excludes deleted Pages", async () => {
+    await resource("page-1");
+    await resource("page-2");
+    await pageBindingStatement(store.db, binding("page-1", "public-message"));
+    await pageBindingStatement(store.db, binding("page-2", "dm-message"));
+
+    expect(await listByMessageIds(store.db, [])).toEqual([]);
+    expect(await listByMessageIds(store.db, [""])).toEqual([]);
+
+    reads = [];
+    const rows = await listByMessageIds(store.db, ["public-message", "dm-message", "public-message"]);
+    expect(rows.map((row) => [row.messageId, row.id])).toEqual([
+      ["public-message", "page-1"],
+      ["dm-message", "page-2"],
+    ]);
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
+
+    await deleteOwnedPage(store.db, "page-1", "owner");
+    const afterDelete = await listByMessageIds(store.db, ["public-message", "dm-message"]);
+    expect(afterDelete.map((row) => [row.messageId, row.id])).toEqual([
+      ["dm-message", "page-2"],
+    ]);
+
+    let conflictError: unknown;
+    try {
+      pageBindingStatement(store.db, binding("page-1", "public-message")).run();
+    } catch (error) {
+      conflictError = error;
+    }
+    expect(isMessagePageConflict(conflictError)).toBe(true);
+    expect(isMessagePageConflict(new Error("unrelated error"))).toBe(false);
+    expect(isMessagePageConflict(null)).toBe(false);
   });
 });

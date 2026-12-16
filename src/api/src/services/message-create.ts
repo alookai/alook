@@ -584,7 +584,8 @@ export async function createCommunityMessage(
           : await queries.communityMessage.createMessage(db, baseMessageData)
   } catch (err) {
     const attachmentConflict = queries.communityMessage.isMessageAttachmentConflict(err)
-    if (clientNonce !== undefined && (attachmentConflict || isUniqueConstraintError(err))) {
+    const pageConflict = queries.communityMessage.isMessagePageConflict(err)
+    if (clientNonce !== undefined && (attachmentConflict || pageConflict || isUniqueConstraintError(err))) {
       const replay = await getCommunityMessageReplay({
         db,
         authorId,
@@ -598,6 +599,13 @@ export async function createCommunityMessage(
         ok: false,
         status: 400,
         error: "attachment not found or not attachable to this target",
+      }
+    }
+    if (pageConflict) {
+      return {
+        ok: false,
+        status: 400,
+        error: "page not found or not attachable to this target",
       }
     }
     throw err

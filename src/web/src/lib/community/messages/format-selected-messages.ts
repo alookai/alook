@@ -1,6 +1,7 @@
 import type { WorkTurnEmbed } from "@alook/shared"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { formatMessageTime } from "@/lib/community/format-time"
+import { describePageType } from "@/lib/community/media/open-artifact"
 import type { Attachment, RenderMsg } from "@/lib/community/models/message"
 import { extractVisibleFinalText, formatWorkTurnCopyText } from "@/lib/community/work/work-turn-presentation"
 
@@ -27,12 +28,15 @@ function formatMessageBody(message: RenderMsg): string {
   const attachmentLines = (message.attachments ?? [])
     .map(formatAttachmentSummary)
     .filter(Boolean)
+  const pageLines = (message.pages ?? [])
+    .map((page) => `[${describePageType(page.type).label}: ${page.title}]`)
+  const mediaLines = [...attachmentLines, ...pageLines]
 
-  if (text && attachmentLines.length > 0) {
-    return `${text}\n${attachmentLines.join("\n")}`
+  if (text && mediaLines.length > 0) {
+    return `${text}\n${mediaLines.join("\n")}`
   }
   if (text) return text
-  if (attachmentLines.length > 0) return attachmentLines.join("\n")
+  if (mediaLines.length > 0) return mediaLines.join("\n")
   return ""
 }
 

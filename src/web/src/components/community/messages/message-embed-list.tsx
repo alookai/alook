@@ -17,6 +17,7 @@ import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 export function MessageEmbedList({
   message,
   visibleAttachments,
+  pageSourceMessageId,
   selectMode,
   onPreviewImage,
   onPreviewAttachment,
@@ -25,6 +26,7 @@ export function MessageEmbedList({
 }: {
   message: RenderMsg
   visibleAttachments: Array<{ attachment: Attachment; index: number }>
+  pageSourceMessageId?: string
   selectMode?: boolean
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
@@ -88,7 +90,7 @@ export function MessageEmbedList({
             <MessageOpenArtifactCard
               key={`${message.id}:${page.id}`}
               page={page}
-              sourceMessageId={message.id}
+              sourceMessageId={pageSourceMessageId ?? message.id}
               onOpenPage={onOpenPage}
               disabled={selectMode}
             />

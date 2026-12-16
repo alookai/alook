@@ -107,22 +107,27 @@ const PUBLIC_CHANNEL_CARD: ForwardedMessageEmbed = {
 }
 
 function CardWithSheetHost({
+  messageId,
   card,
   attachments,
   readOnly,
   onOpenSourceRef,
   onPreviewAttachment,
+  onOpenPage,
 }: {
+  messageId?: string
   card: ForwardedMessageEmbed
   attachments?: readonly Attachment[]
   readOnly?: boolean
   onOpenSourceRef?: (ref: string) => void
   onPreviewAttachment?: (attachment: Extract<Attachment, { kind: "file" }>) => void
+  onOpenPage?: (target: NonNullable<ForwardedMessageEmbed["items"][number]["pages"]>[number] & { sourceMessageId?: string }) => void
 }) {
   const [target, setTarget] = useState<ForwardedMessagesPreviewTarget | null>(null)
   return (
     <>
       <ForwardedMessageCard
+        messageId={messageId}
         card={card}
         attachments={attachments}
         readOnly={readOnly}
@@ -136,6 +141,7 @@ function CardWithSheetHost({
           if (!nextOpen) setTarget(null)
         }}
         onPreviewAttachment={onPreviewAttachment}
+        onOpenPage={onOpenPage}
       />
     </>
   )
@@ -155,58 +161,93 @@ describe("ForwardedMessageCard", () => {
     mocks.channelRefSeq = 42
   })
 
-  it("renders a compact single-line public channel forward with clickable source badge and opens via uiHandlers", () => {
+  it("renders an ultra-minimal single card without footer chrome, uses an Author: colon separator, and passes messageId and onOpenSourceRef via uiHandlers", () => {
     const onOpenSourceRef = vi.fn()
 
     const view = render(
-      <ForwardedMessageCard card={PUBLIC_CHANNEL_CARD} onOpenSourceRef={onOpenSourceRef} />,
+      <ForwardedMessageCard
+        messageId="msg-fwd-container"
+        card={PUBLIC_CHANNEL_CARD}
+        onOpenSourceRef={onOpenSourceRef}
+      />,
     )
 
     expect(view.getByTestId(tid.forwardMessageCard)).toBeTruthy()
-    expect(view.getByText("Forwarded")).toBeTruthy()
-    expect(view.getByText("Alice")).toBeTruthy()
+    expect(view.queryByText("Forwarded")).toBeNull()
+    expect(view.queryByRole("button", { name: "#general" })).toBeNull()
+    expect(view.getByText("Alice:")).toBeTruthy()
     expect(view.getByText("Release notes are ready.")).toBeTruthy()
     expect(view.queryByText("notes.md")).toBeNull()
 
     const previewParagraph = view.container.querySelector('[data-slot="forwarded-preview-row"] p')
     expect(previewParagraph).toHaveClass("truncate")
 
-    fireEvent.click(view.getByRole("button", { name: "#general" }))
-    expect(onOpenSourceRef).toHaveBeenCalledWith("/acme#1234/general#42")
-    expect(mocks.previewForwardedMessages).not.toHaveBeenCalled()
-
     fireEvent.click(view.getByTestId(tid.forwardMessageCardTrigger))
     expect(mocks.previewForwardedMessages).toHaveBeenCalledWith({
+      messageId: "msg-fwd-container",
       card: PUBLIC_CHANNEL_CARD,
       onOpenSourceRef,
     })
   })
 
-  it("navigates across channels through the default ConnectedForwardedSourceLink when onOpenSourceRef is omitted", () => {
-    const view = render(<ForwardedMessageCard card={PUBLIC_CHANNEL_CARD} />)
-
-    fireEvent.click(view.getByRole("button", { name: "#general" }))
-    expect(mocks.navigate).toHaveBeenCalledWith("srv-acme", "ch-general", { seq: 42 })
-    expect(mocks.jumpToSeq).not.toHaveBeenCalled()
+  it("navigates across channels through the default ConnectedForwardedSourceLink inside ForwardedMessagesSheet when onOpenSourceRef is omitted", () => {
+    const owner = createApplicationOwner("test-forward-source-nav")
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <ForwardedMessagesSheet
+          target={{ card: PUBLIC_CHANNEL_CARD }}
+          open
+          onOpenChange={() => {}}
+        />
+      </ApplicationOwnerProvider>,
+    )
+    try {
+      fireEvent.click(view.getByRole("button", { name: "#general" }))
+      expect(mocks.navigate).toHaveBeenCalledWith("srv-acme", "ch-general", { seq: 42 })
+      expect(mocks.jumpToSeq).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      retireApplicationOwner(owner)
+    }
   })
 
-  it("jumps directly in-pane via jumpToSeq when forwarding from the currently open channel", () => {
+  it("jumps directly in-pane via jumpToSeq inside ForwardedMessagesSheet when forwarding from the currently open channel", () => {
     const paneJump = vi.fn()
     mocks.currentChannelId = "ch-general"
     mocks.paneNav = { channelId: "ch-general", jumpToSeq: paneJump }
 
-    const view = render(<ForwardedMessageCard card={PUBLIC_CHANNEL_CARD} />)
-
-    fireEvent.click(view.getByRole("button", { name: "#general" }))
-    expect(paneJump).toHaveBeenCalledWith(42)
-    expect(mocks.navigate).not.toHaveBeenCalled()
+    const owner = createApplicationOwner("test-forward-source-jump")
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <ForwardedMessagesSheet
+          target={{ card: PUBLIC_CHANNEL_CARD }}
+          open
+          onOpenChange={() => {}}
+        />
+      </ApplicationOwnerProvider>,
+    )
+    try {
+      fireEvent.click(view.getByRole("button", { name: "#general" }))
+      expect(paneJump).toHaveBeenCalledWith(42)
+      expect(mocks.navigate).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      retireApplicationOwner(owner)
+    }
   })
 
-  it("renders plain source text without a clickable button when readOnly or when the source ref is unresolved", () => {
+  it("renders plain source text inside ForwardedMessagesSheet without a clickable button when readOnly or when the source ref is unresolved", () => {
     const onOpenSourceRef = vi.fn()
+    const owner = createApplicationOwner("test-forward-source-plain")
 
     const readOnlyView = render(
-      <ForwardedMessageCard card={PUBLIC_CHANNEL_CARD} readOnly onOpenSourceRef={onOpenSourceRef} />,
+      <ApplicationOwnerProvider owner={owner}>
+        <ForwardedMessagesSheet
+          target={{ card: PUBLIC_CHANNEL_CARD, readOnly: true, onOpenSourceRef }}
+          open
+          onOpenChange={() => {}}
+        />
+      </ApplicationOwnerProvider>,
     )
     expect(readOnlyView.queryByRole("button", { name: "#general" })).toBeNull()
     expect(readOnlyView.getByText("#general")).toBeTruthy()
@@ -214,13 +255,23 @@ describe("ForwardedMessageCard", () => {
 
     mocks.channelRefState = "missing"
     mocks.channelRefTarget = null
-    const unresolvedView = render(<ForwardedMessageCard card={PUBLIC_CHANNEL_CARD} />)
+    const unresolvedView = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <ForwardedMessagesSheet
+          target={{ card: PUBLIC_CHANNEL_CARD }}
+          open
+          onOpenChange={() => {}}
+        />
+      </ApplicationOwnerProvider>,
+    )
     expect(unresolvedView.queryByRole("button", { name: "#general" })).toBeNull()
     expect(unresolvedView.getByText("#general")).toBeTruthy()
+    unresolvedView.unmount()
+    retireApplicationOwner(owner)
   })
 
-  it("collapses multi-line bundle items to single truncated rows and opens the full MessageRow sheet on click", () => {
-    const card: ForwardedMessageEmbed = {
+  it("shows all 5 rows when <= 5 items and caps to 4 preview rows plus +N more messages when > 5", () => {
+    const fiveCard: ForwardedMessageEmbed = {
       kind: "forwarded_message",
       sourceKind: "dm",
       items: [
@@ -228,33 +279,46 @@ describe("ForwardedMessageCard", () => {
         { authorName: "Bob", content: "Second line", createdAt: "2026-12-09T12:01:00.000Z" },
         { authorName: "Claire", content: "Third line", createdAt: "2026-12-09T12:02:00.000Z" },
         { authorName: "Devon", content: "Fourth line", createdAt: "2026-12-09T12:03:00.000Z" },
-        { authorName: "Elena", content: "Fifth hidden message", createdAt: "2026-12-09T12:04:00.000Z" },
+        { authorName: "Elena", content: "Fifth message visible", createdAt: "2026-12-09T12:04:00.000Z" },
+      ],
+    }
+
+    const fiveView = render(<ForwardedMessageCard card={fiveCard} />)
+    expect(fiveView.container.querySelectorAll('[data-slot="forwarded-preview-row"]')).toHaveLength(5)
+    expect(fiveView.getByText("Fifth message visible")).toBeTruthy()
+    expect(fiveView.queryByText(/more messages/)).toBeNull()
+    fiveView.unmount()
+
+    const sixCard: ForwardedMessageEmbed = {
+      ...fiveCard,
+      items: [
+        ...fiveCard.items,
+        { authorName: "Frank", content: "Sixth hidden message", createdAt: "2026-12-09T12:05:00.000Z" },
       ],
     }
 
     const owner = createApplicationOwner("test-forward-bundle")
     const view = render(
       <ApplicationOwnerProvider owner={owner}>
-        <CardWithSheetHost card={card} />
+        <CardWithSheetHost card={sixCard} />
       </ApplicationOwnerProvider>,
     )
 
-    expect(view.getByText("Forwarded · 5 messages")).toBeTruthy()
-    expect(view.getByText("Direct Message")).toBeTruthy()
     expect(view.getByText("First paragraph Second paragraph details")).toBeTruthy()
-    expect(view.getByText("+1 more message")).toBeTruthy()
-    expect(view.queryByText("Fifth hidden message")).toBeNull()
+    expect(view.getByText("+2 more messages")).toBeTruthy()
+    expect(view.queryByText("Fifth message visible")).toBeNull()
+    expect(view.queryByText("Sixth hidden message")).toBeNull()
     expect(view.container.querySelectorAll('[data-slot="forwarded-preview-row"]')).toHaveLength(4)
 
     fireEvent.click(view.getByTestId(tid.forwardMessageCardTrigger))
 
     const sheet = view.getByTestId(tid.forwardMessagesSheet)
     expect(within(sheet).getByText("Forwarded messages")).toBeTruthy()
-    expect(within(sheet).getByText("5 messages")).toBeTruthy()
+    expect(within(sheet).getByText("6 messages")).toBeTruthy()
     expect(within(sheet).getByText("First paragraph")).toBeTruthy()
     expect(within(sheet).getByText("Second paragraph details")).toBeTruthy()
-    expect(within(sheet).getByText("Fifth hidden message")).toBeTruthy()
-    expect(sheet.querySelectorAll('[data-slot="forwarded-sheet-message"]')).toHaveLength(5)
+    expect(within(sheet).getByText("Sixth hidden message")).toBeTruthy()
+    expect(sheet.querySelectorAll('[data-slot="forwarded-sheet-message"]')).toHaveLength(6)
     view.unmount()
     retireApplicationOwner(owner)
   })
@@ -346,7 +410,11 @@ describe("ForwardedMessageCard", () => {
     retireApplicationOwner(owner)
   })
 
-  it("uses generic fallback labels instead of filenames for image-only and multi-attachment-only preview rows", () => {
+  it("uses generic fallback labels for image-only, attachment-only, and Page-only preview rows and renders Alook Page cards in ForwardedMessagesSheet with real sourceMessageId", () => {
+    const onOpenPage = vi.fn()
+    const docPage = { kind: "alook_page" as const, id: "pg-doc-1", type: "docs" as const, title: "Architecture Spec" }
+    const slidesPage = { kind: "alook_page" as const, id: "pg-slides-1", type: "slides" as const, title: "Q4 Deck" }
+    const htmlPage = { kind: "alook_page" as const, id: "pg-html-1", type: "page" as const, title: "Status Page" }
     const card: ForwardedMessageEmbed = {
       kind: "forwarded_message",
       sourceKind: "channel",
@@ -371,15 +439,62 @@ describe("ForwardedMessageCard", () => {
             { id: "att-b", filename: "diagram.png", contentType: "image/png", size: 2048 },
           ],
         },
+        {
+          authorId: "u-claire",
+          authorName: "Claire",
+          content: "",
+          createdAt: "2026-12-09T12:02:00.000Z",
+          pages: [docPage],
+        },
+        {
+          authorId: "u-devon",
+          authorName: "Devon",
+          content: "",
+          createdAt: "2026-12-09T12:03:00.000Z",
+          pages: [slidesPage],
+        },
+        {
+          authorId: "u-elena",
+          authorName: "Elena",
+          content: "",
+          createdAt: "2026-12-09T12:04:00.000Z",
+          pages: [htmlPage, docPage],
+        },
       ],
     }
 
-    const view = render(<ForwardedMessageCard card={card} />)
-    expect(view.queryByText("hero-final-v3.png")).toBeNull()
-    expect(view.queryByText("spec.pdf")).toBeNull()
-    expect(view.queryByText("diagram.png")).toBeNull()
-    expect(view.getByText("Image")).toBeTruthy()
-    expect(view.getByText("2 attachments")).toBeTruthy()
+    const owner = createApplicationOwner("test-forward-pages")
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <CardWithSheetHost
+          messageId="msg-fwd-real-123"
+          card={card}
+          onOpenPage={onOpenPage}
+        />
+      </ApplicationOwnerProvider>,
+    )
+    try {
+      expect(view.queryByText("hero-final-v3.png")).toBeNull()
+      expect(view.queryByText("spec.pdf")).toBeNull()
+      expect(view.queryByText("diagram.png")).toBeNull()
+      expect(view.getByText("Image")).toBeTruthy()
+      expect(view.getByText("2 attachments")).toBeTruthy()
+      expect(view.getByText("Doc")).toBeTruthy()
+      expect(view.getByText("Slides")).toBeTruthy()
+      expect(view.getByText("2 pages")).toBeTruthy()
+
+      fireEvent.click(view.getByTestId(tid.forwardMessageCardTrigger))
+      const sheet = view.getByTestId(tid.forwardMessagesSheet)
+      const [docButton] = within(sheet).getAllByRole("button", { name: /Architecture Spec/i })
+      fireEvent.click(docButton!)
+      expect(onOpenPage).toHaveBeenCalledWith({
+        ...docPage,
+        sourceMessageId: "msg-fwd-real-123",
+      })
+    } finally {
+      view.unmount()
+      retireApplicationOwner(owner)
+    }
   })
 
   it("navigates to privacy settings via navigatePath when clicking Turn it off on a filtered attachment inside ForwardedMessagesSheet", () => {

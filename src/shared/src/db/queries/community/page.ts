@@ -1,8 +1,9 @@
-import { and, count, desc, eq, exists, getTableColumns, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, getTableColumns, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { Database } from "../..";
 import { communityMessagePage, communityPage } from "../../page-schema";
 import { communityChannel, communityMessage } from "../../community-schema";
 import { user } from "../../schema";
+import { jsonTextSet } from "../json-set";
 import { messageChannelReadableSql } from "./channel";
 
 const channelColumns = { id: communityChannel.id, type: communityChannel.type, serverId: communityChannel.serverId, parentChannelId: communityChannel.parentChannelId, creatorId: communityChannel.creatorId };
@@ -94,6 +95,22 @@ function readablePageQuery(db: Database, key: "id" | "artifactId", value: string
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
     .where(and(eq(communityPage[key], value), ...(sourceMessageId ? [eq(communityMessagePage.messageId, sourceMessageId)] : []), activeActor(db, readerId),
       messageChannelReadableSql(db, readerId, channelColumns))).limit(sourceMessageId ? 1 : 2);
+}
+
+export async function listByMessageIds(db: Database, messageIds: readonly string[]) {
+  const uniqueIds = [...new Set(messageIds.filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) return [];
+  const msgIds = jsonTextSet(db, uniqueIds).as("page_msg_ids");
+  return db
+    .select({ ...getTableColumns(communityPage), messageId: communityMessagePage.messageId })
+    .from(msgIds)
+    .crossJoin(communityMessagePage)
+    .crossJoin(communityPage)
+    .where(and(
+      eq(communityMessagePage.messageId, msgIds.value),
+      eq(communityPage.id, communityMessagePage.pageId),
+    ))
+    .orderBy(asc(communityPage.createdAt), asc(communityPage.id));
 }
 
 export async function getReadablePage(db: Database, id: string, readerId: string, sourceMessageId?: string) {
