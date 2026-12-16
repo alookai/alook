@@ -15,6 +15,7 @@ import {
 import { resolveAuthMode, resolveStaticSessionConfig } from './static-session.mjs'
 import { resolveLoadScenario } from './scenarios/index.mjs'
 import { summarizeLoadtest, loadtestMarkdown } from './report.mjs'
+import { compactServerTimingSummary } from './attribution.mjs'
 
 export async function runLoadtest(rawOptions = {}, suppliedScenario) {
   const scenario = suppliedScenario ?? resolveLoadScenario(rawOptions.scenario ?? 'channel-broadcast-300')
@@ -81,6 +82,8 @@ export async function runLoadtest(rawOptions = {}, suppliedScenario) {
       drainMs: config.drainMs,
       timeoutMs: config.timeoutMs,
       seedIfMissing: config.seedIfMissing,
+      bucketSec: config.bucketSec,
+      snapshotIntervalSec: config.snapshotIntervalSec,
     },
     runner: {
       node: process.version,
@@ -99,10 +102,19 @@ export async function runLoadtest(rawOptions = {}, suppliedScenario) {
     browserSummary: outcome.browserSummary,
   })
 
-  const messageLines = outcome.messages.map(({ ws, browser, ...rest }) => JSON.stringify({
+  const messageLines = outcome.messages.map(({ ws, browser, serverTiming, ...rest }) => JSON.stringify({
     ...rest,
+    serverTiming: compactServerTimingSummary(serverTiming),
     ws: { delivered: ws.delivered, dropped: ws.dropped, duplicates: ws.duplicates, late: ws.late, receiveMs: ws.receiveMs },
-    browser: { delivered: browser.delivered, dropped: browser.dropped, visibleMs: browser.visibleMs, nextFrameMs: browser.nextFrameMs, wsReceiveMs: browser.wsReceiveMs },
+    browser: {
+      delivered: browser.delivered,
+      dropped: browser.dropped,
+      visibleMs: browser.visibleMs,
+      nextFrameMs: browser.nextFrameMs,
+      wsReceiveMs: browser.wsReceiveMs,
+      wsToDomMs: browser.wsToDomMs,
+      domToNextFrameMs: browser.domToNextFrameMs,
+    },
   })).join('\n')
 
   await writeFile(`${outDir}/metadata.json`, JSON.stringify(metadata, null, 2) + '\n')

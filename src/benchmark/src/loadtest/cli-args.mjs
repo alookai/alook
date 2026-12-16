@@ -77,4 +77,6 @@ export const LOAD_FLAG_SPEC = {
   'out-dir': { key: 'outDir', type: 'string' },
   'seed-if-missing': { key: 'seedIfMissing', type: 'boolean' },
   headless: { key: 'headless', type: 'boolean' },
+  'bucket-sec': { key: 'bucketSec', type: 'number' },
+  'snapshot-interval-sec': { key: 'snapshotIntervalSec', type: 'number' },
 }

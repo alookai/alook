@@ -8,7 +8,7 @@ import {
   COMMUNITY_CONTRACT_VERSION as SHARED_CONTRACT_VERSION,
   communityBrowserEventBatchType as sharedBatchTypeForContract,
 } from '@alook/shared/community-contract'
-import { prepareFixture, messageEvents, connectReceiver } from '../src/client.mjs'
+import { api, prepareFixture, messageEvents, connectReceiver } from '../src/client.mjs'
 import {
   COMMUNITY_BROWSER_EVENT_BATCH_TYPE,
   COMMUNITY_CONTRACT_VERSION,
@@ -171,4 +171,41 @@ test('fixture rejects mismatched protocol, old channel shape, unreadable targets
     payload = '<html>private-upstream-response</html>'
     await assert.rejects(prepareFixture(config), error => !error.message.includes('private-upstream-response'))
   } finally { await new Promise(resolve => server.close(resolve)) }
+})
+
+test('api exposes serverTimingHeader when present and null when absent', async () => {
+  let sendTiming = true
+  const server = http.createServer((request, response) => {
+    response.setHeader('Content-Type', 'application/json')
+    response.setHeader('X-Alook-Community-Contract', String(COMMUNITY_CONTRACT_VERSION))
+    if (sendTiming) {
+      response.setHeader('Server-Timing', 'auth;dur=1.4, d1;dur=8.2;desc="queries=3", ws_do;dur=4.1, total;dur=14.0')
+    }
+    response.end(JSON.stringify({ ok: true }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const baseUrl = `http://127.0.0.1:${server.address().port}`
+  const account = { userId: 'u1', cookie: 'session=fixture' }
+
+  try {
+    const withTiming = await api(baseUrl, account, '/api/community/ping', {
+      communityContractVersion: COMMUNITY_CONTRACT_VERSION,
+    })
+    assert.equal(withTiming.status, 200)
+    assert.equal(withTiming.ok, true)
+    assert.equal(
+      withTiming.serverTimingHeader,
+      'auth;dur=1.4, d1;dur=8.2;desc="queries=3", ws_do;dur=4.1, total;dur=14.0',
+    )
+
+    sendTiming = false
+    const withoutTiming = await api(baseUrl, account, '/api/community/ping', {
+      communityContractVersion: COMMUNITY_CONTRACT_VERSION,
+    })
+    assert.equal(withoutTiming.status, 200)
+    assert.equal(withoutTiming.serverTimingHeader, null)
+  } finally {
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
+  }
 })

@@ -6,6 +6,12 @@ import { loginLoadtestAccount, mapWithConcurrency } from '../auth.mjs'
 import { buildStaticSessionAccounts, verifyStaticSession } from '../static-session.mjs'
 import { findSeededTarget, seedLoadtest } from '../seed.mjs'
 import { launchBrowserProbes } from '../browser-probes.mjs'
+import {
+  DEFAULT_BUCKET_SEC,
+  parseServerTiming,
+  sanitizeError,
+  summarizeBrowserAttribution,
+} from '../attribution.mjs'
 
 export const channelBroadcast300Scenario = {
   id: 'channel-broadcast-300',
@@ -21,6 +27,8 @@ export const channelBroadcast300Scenario = {
     timeoutMs: 15000,
     loginConcurrency: 10,
     wsConcurrency: 25,
+    bucketSec: DEFAULT_BUCKET_SEC,
+    snapshotIntervalSec: 15,
   },
 
   validate(config) {
@@ -50,6 +58,12 @@ export const channelBroadcast300Scenario = {
     }
     if (!Number.isInteger(config.wsConcurrency) || config.wsConcurrency < 1 || config.wsConcurrency > 100) {
       throw new Error('wsConcurrency must be an integer between 1 and 100')
+    }
+    if (!Number.isFinite(config.bucketSec) || config.bucketSec < 1 || config.bucketSec > 600) {
+      throw new Error('bucketSec must be between 1 and 600')
+    }
+    if (!Number.isFinite(config.snapshotIntervalSec) || config.snapshotIntervalSec < 1 || config.snapshotIntervalSec > 600) {
+      throw new Error('snapshotIntervalSec must be between 1 and 600')
     }
   },
 
@@ -205,6 +219,11 @@ export const channelBroadcast300Scenario = {
       const intervalMs = 1000 / config.ratePerSec
       const senders = wsAccounts
       const inFlight = new Set()
+
+      if (browserPool.probes.length > 0) {
+        await browserPool.collectSnapshot('start', 0)
+      }
+
       sendWindowStartedMs = performance.now()
 
       const drainTimer = browserPool.probes.length > 0
@@ -213,6 +232,21 @@ export const channelBroadcast300Scenario = {
               for (const entry of entries) recordArrival(browserDomBySeq, entry.seq, entry)
             })
           }, 1000)
+        : null
+
+      let snapshotInFlight = false
+      let pendingSnapshot = null
+      const snapshotTimer = browserPool.probes.length > 0
+        ? setInterval(() => {
+            if (snapshotInFlight) return
+            snapshotInFlight = true
+            const elapsedSec = Math.max(0, (performance.now() - sendWindowStartedMs) / 1000)
+            pendingSnapshot = browserPool.collectSnapshot('tick', elapsedSec)
+              .catch(() => {})
+              .finally(() => {
+                snapshotInFlight = false
+              })
+          }, Math.round(config.snapshotIntervalSec * 1000))
         : null
 
       try {
@@ -228,17 +262,20 @@ export const channelBroadcast300Scenario = {
             ? prefix
             : prefix + 'x'.repeat(config.payloadBytes - prefix.length)
           const startedMs = performance.now()
+          const elapsedSec = Math.round(Math.max(0, (startedMs - sendWindowStartedMs) / 1000) * 1000) / 1000
           const record = {
             seq,
             nonce,
             senderIndex: sender.index,
             startedMs,
+            elapsedSec,
             finishedMs: null,
             ackMs: null,
             status: null,
             ok: false,
             messageId: null,
             error: null,
+            serverTiming: null,
             requestBodyBytes: Buffer.byteLength(JSON.stringify({ content, nonce })),
             responseBodyBytes: null,
           }
@@ -260,21 +297,24 @@ export const channelBroadcast300Scenario = {
               record.status = response.status
               record.ackMs = response.wallMs
               record.responseBodyBytes = response.responseBodyBytes
+              record.serverTiming = parseServerTiming(response.serverTimingHeader)
               record.messageId = typeof response.data?.message?.id === 'string' ? response.data.message.id : null
               if (response.ok && !response.parseError && !response.protocolError && record.messageId) {
                 record.ok = true
               } else {
-                record.error = response.protocolError
-                  ? 'protocol-mismatch'
-                  : response.parseError
-                    ? 'invalid-json'
-                    : response.status === 429
-                      ? 'rate-limited'
-                      : `http-${response.status}`
+                record.error = sanitizeError(
+                  response.protocolError
+                    ? 'protocol-mismatch'
+                    : response.parseError
+                      ? 'invalid-json'
+                      : response.status === 429
+                        ? 'rate-limited'
+                        : `http-${response.status}`,
+                )
               }
             } catch (error) {
               record.ackMs = performance.now() - startedMs
-              record.error = error?.name === 'TimeoutError' ? 'send-timeout' : 'send-transport-error'
+              record.error = sanitizeError(error?.name === 'TimeoutError' ? 'send-timeout' : 'send-transport-error')
             } finally {
               record.finishedMs = performance.now()
             }
@@ -284,7 +324,7 @@ export const channelBroadcast300Scenario = {
           task.finally(() => inFlight.delete(task))
         }
 
-        await Promise.allSettled([...inFlight])
+        await Promise.allSettled(Array.from(inFlight))
         sendWindowFinishedMs = performance.now()
 
         const expectedWsTotal = connectedWs.length
@@ -319,6 +359,18 @@ export const channelBroadcast300Scenario = {
         }
       } finally {
         if (drainTimer) clearInterval(drainTimer)
+        if (snapshotTimer) clearInterval(snapshotTimer)
+      }
+
+      if (pendingSnapshot) {
+        await pendingSnapshot.catch(() => {})
+      }
+
+      let browserAttribution = summarizeBrowserAttribution([])
+      if (browserPool.probes.length > 0) {
+        const finalElapsedSec = Math.max(0, (performance.now() - sendWindowStartedMs) / 1000)
+        await browserPool.collectSnapshot('end', finalElapsedSec)
+        browserAttribution = await browserPool.collectAttribution()
       }
 
       const wsStates = connectedWs.map(item => item.socket.state())
@@ -333,6 +385,7 @@ export const channelBroadcast300Scenario = {
         pageErrors: browserPool.probes.reduce((sum, item) => sum + item.state.pageErrors, 0),
         consoleErrors: browserPool.probes.reduce((sum, item) => sum + item.state.consoleErrors, 0),
         clocks: browserPool.probes.map(item => ({ probe: item.state.probe, ...item.clock })),
+        attribution: browserAttribution,
       }
     } finally {
       for (const item of connectedWs) item.socket.close()
@@ -394,25 +447,34 @@ export const channelBroadcast300Scenario = {
       const visibleLatenciesMs = []
       const nextFrameLatenciesMs = []
       const wsBrowserLatenciesMs = []
+      const wsToDomLatenciesMs = []
+      const domToNextFrameLatenciesMs = []
       let browserDelivered = 0
       let browserDropped = 0
 
       if (msg.ok && msg.messageId) {
         for (const probeIdx of activeProbeIndices) {
           const domEntry = domByProbe.get(probeIdx)
+          const wsEntry = browserWsByProbe.get(probeIdx)
           const roundTrip = probeClockRoundTrip.get(probeIdx) ?? 10
-          if (domEntry && domEntry.visibleNodeMs >= msg.startedMs - roundTrip - 50) {
+          const domAccepted = Boolean(domEntry && domEntry.visibleNodeMs >= msg.startedMs - roundTrip - 50)
+          const wsAccepted = Boolean(wsEntry && wsEntry.at >= msg.startedMs - 5)
+
+          if (domAccepted) {
             browserDelivered++
             visibleLatenciesMs.push(Math.max(0, domEntry.visibleNodeMs - msg.startedMs))
             if (domEntry.nextFrameNodeMs !== null) {
               nextFrameLatenciesMs.push(Math.max(0, domEntry.nextFrameNodeMs - msg.startedMs))
+              domToNextFrameLatenciesMs.push(Math.max(0, domEntry.nextFrameNodeMs - domEntry.visibleNodeMs))
+            }
+            if (wsAccepted && domEntry.visibleNodeMs >= wsEntry.at - roundTrip - 50) {
+              wsToDomLatenciesMs.push(Math.max(0, domEntry.visibleNodeMs - wsEntry.at))
             }
           } else {
             browserDropped++
           }
 
-          const wsEntry = browserWsByProbe.get(probeIdx)
-          if (wsEntry && wsEntry.at >= msg.startedMs - 5) {
+          if (wsAccepted) {
             wsBrowserLatenciesMs.push(Math.max(0, wsEntry.at - msg.startedMs))
           }
         }
@@ -420,12 +482,14 @@ export const channelBroadcast300Scenario = {
 
       return {
         seq: msg.seq,
+        elapsedSec: msg.elapsedSec,
         messageId: msg.messageId,
         senderIndex: msg.senderIndex,
         status: msg.status,
         ok: msg.ok,
         error: msg.error,
         ackMs: msg.ackMs,
+        serverTiming: msg.serverTiming,
         requestBodyBytes: msg.requestBodyBytes,
         responseBodyBytes: msg.responseBodyBytes,
         ws: {
@@ -442,9 +506,13 @@ export const channelBroadcast300Scenario = {
           visibleMs: distribution(visibleLatenciesMs),
           nextFrameMs: distribution(nextFrameLatenciesMs),
           wsReceiveMs: distribution(wsBrowserLatenciesMs),
+          wsToDomMs: distribution(wsToDomLatenciesMs),
+          domToNextFrameMs: distribution(domToNextFrameLatenciesMs),
           visibleLatenciesMs,
           nextFrameLatenciesMs,
           wsLatenciesMs: wsBrowserLatenciesMs,
+          wsToDomLatenciesMs,
+          domToNextFrameLatenciesMs,
         },
       }
     })
