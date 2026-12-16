@@ -181,16 +181,17 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       }
     });
   }
+  const isWorkThreadPageCreate = matched?.spec.id === "pages.collection" && method === "POST";
   if (
     reg.workThread
-    && isCommunitySend
+    && (isCommunitySend || isWorkThreadPageCreate)
     && sentAttachmentIds
     && sentAttachmentIds.length > 0
     && onWorkThreadAttachmentsConsumed
   ) {
     const workChannelId = reg.workThread.channelId;
     responseTransforms.push((ctx) => {
-      if (ctx.body.state === "sent") {
+      if (isCommunitySend ? ctx.body.state === "sent" : typeof ctx.body.id === "string" && ctx.body.id.trim().length > 0) {
         onWorkThreadAttachmentsConsumed(workChannelId, sentAttachmentIds);
       }
     });

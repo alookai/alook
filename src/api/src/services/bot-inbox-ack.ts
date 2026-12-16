@@ -137,71 +137,25 @@ async function resolveTargetAuth(
 async function syncOwnerAckReadState(
   db: Database,
   userId: string,
-  fanoutDeps: ApiFanoutDeps,
+  ownerSync: { fanoutDeps: ApiFanoutDeps; changedChannelIds?: Set<string> },
   targets: ReadonlyArray<{ id: string; channelId: string; createdAt: string; seq: number }>,
 ): Promise<boolean> {
   if (
     targets.length === 0
     || typeof db.batch !== "function"
-    || typeof queries.communityReadState?.readStateAdvancesAnyTargetCondition !== "function"
-    || typeof queries.communityReadState?.advanceReadStateRevisionWhenAnyBuilder !== "function"
-    || typeof queries.communityReadState?.markReadToExistingMessageBuilder !== "function"
-    || typeof queries.communityReadState?.accountReadStateRevisionBuilder !== "function"
-    || typeof queries.communityMention?.unreadChannelMentionThroughSeqCondition !== "function"
-    || typeof queries.communityMention?.markChannelMentionsReadBuilder !== "function"
+    || typeof queries.communityReadState?.syncOwnerAckReadStateBatch !== "function"
   ) {
     return false
   }
-  const readAdvances = queries.communityReadState.readStateAdvancesAnyTargetCondition(
-    db,
-    userId,
-    targets.map((target) => ({ channelId: target.channelId, targetSeq: target.seq })),
-  )
-  const mentionConditions = targets.map((target) =>
-    queries.communityMention.unreadChannelMentionThroughSeqCondition(
-      db,
-      userId,
-      target.channelId,
-      target.seq,
-    ),
-  )
-  const revisionCondition = queries.communityReadState.advanceReadStateRevisionWhenAnyBuilder(
-    db,
-    userId,
-    [readAdvances, mentionConditions[0]!, ...mentionConditions.slice(1)],
-  )
-  const results = (await withD1Retry(
-    () =>
-      db.batch([
-        revisionCondition,
-        ...targets.map((target) =>
-          queries.communityReadState.markReadToExistingMessageBuilder(db, {
-            userId,
-            channelId: target.channelId,
-            message: target,
-          }),
-        ),
-        ...targets.map((target) =>
-          queries.communityMention.markChannelMentionsReadBuilder(
-            db,
-            userId,
-            target.channelId,
-            target.seq,
-          ),
-        ),
-        queries.communityReadState.accountReadStateRevisionBuilder(db, userId),
-      ] as never),
+  const synced = await withD1Retry(
+    () => queries.communityReadState.syncOwnerAckReadStateBatch(db, userId, targets),
     { route: "community/users/me/inbox/ack:owner-sync" },
-  )) as unknown as unknown[][]
-  const changed = (results[0] as Array<{ revision: number }> | undefined)?.length
-    ? (results[0] as Array<{ revision: number }>).length > 0
-    : false
-  const revision =
-    (results.at(-1) as Array<{ revision: number }> | undefined)?.[0]?.revision ?? 0
-  if (changed) {
-    await broadcastToUserSafe(fanoutDeps, userId, {
+  )
+  for (const channelId of synced.changedChannelIds) ownerSync.changedChannelIds?.add(channelId)
+  if (synced.changed) {
+    await broadcastToUserSafe(ownerSync.fanoutDeps, userId, {
       type: WS_EVENTS.READ_STATE_ADVANCED,
-      revision,
+      revision: synced.revision,
       inboxChanged: true,
     })
   }
@@ -215,12 +169,12 @@ export async function applyBotAckCursors(
   options: {
     isolateTransientErrors?: boolean
     callerKind?: "bot" | "human"
-    syncOwnerReadState?: { fanoutDeps: ApiFanoutDeps }
+    syncOwnerReadState?: { fanoutDeps: ApiFanoutDeps; changedChannelIds?: Set<string> }
   } = {},
 ): Promise<CommunityCliAckResponse> {
   const isolateTransientErrors = options.isolateTransientErrors === true
   const callerKind = options.callerKind ?? "bot"
-  const ownerSyncDeps = options.syncOwnerReadState?.fanoutDeps
+  const ownerSync = options.syncOwnerReadState
   if (cursors.length === 0) return { ok: true, applied: [], failed: [] }
 
   const resolutionKeyFor = (cursor: { channel: string; channelId?: string }) =>
@@ -296,7 +250,7 @@ export async function applyBotAckCursors(
   }
 
   let batchedBumpDone = false
-  if (canBatchDb && authorizedCursorCount > 1) {
+  if (canBatchDb && (authorizedCursorCount > 1 || (authorizedCursorCount > 0 && Boolean(ownerSync)))) {
     try {
       const pairs: Array<{ channelId: string; seq: number }> = []
       for (const [channelId, group] of cursorsByChannelId.entries()) {
@@ -338,8 +292,8 @@ export async function applyBotAckCursors(
       }
       if (maxMessageByChannel.size > 0) {
         const targets = [...maxMessageByChannel.values()]
-        const synced = ownerSyncDeps
-          ? await syncOwnerAckReadState(db, botUserId, ownerSyncDeps, targets)
+        const synced = ownerSync
+          ? await syncOwnerAckReadState(db, botUserId, ownerSync, targets)
           : false
         if (!synced) {
           await withD1Retry(
@@ -363,36 +317,6 @@ export async function applyBotAckCursors(
         const scopeTarget = { channelId }
         for (const entry of group) {
           try {
-            if (ownerSyncDeps && typeof db.batch === "function") {
-              const found = await withD1Retry(
-                () => queries.communityMessage.getMessageByChannelAndSeq(db, scopeTarget, entry.seq),
-                { route: "community/users/me/inbox/ack:lookup-one" },
-              )
-              if (!found) {
-                outcomes[entry.index] = failOutcome(
-                  { ...entry, channelId },
-                  "no_such_seq",
-                  `no message with seq #${entry.seq} in ${entry.channel}`,
-                )
-                continue
-              }
-              const synced = await syncOwnerAckReadState(db, botUserId, ownerSyncDeps, [
-                {
-                  id: found.id,
-                  channelId: found.channelId,
-                  createdAt: found.createdAt,
-                  seq: found.seq,
-                },
-              ])
-              if (!synced) {
-                await withD1Retry(
-                  () => queries.communityReadState.bumpReadCursor(db, botUserId, scopeTarget, entry.seq),
-                  { route: "community/users/me/inbox/ack:bump" },
-                )
-              }
-              outcomes[entry.index] = { ok: true, channel: entry.channel, channelId, seq: entry.seq }
-              continue
-            }
             const bumped = await withD1Retry(
               () => queries.communityReadState.bumpReadCursor(db, botUserId, scopeTarget, entry.seq),
               { route: "community/users/me/inbox/ack:bump" },

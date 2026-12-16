@@ -17,9 +17,8 @@ import {
   scheduleOwnerUserId,
   validateScheduleFields,
 } from "../services/schedule"
-import { emitWorkThreadSystemEvent } from "../services/work-thread-system-event"
 import type { AppEnv } from "../types"
-import { makeDispatchDeps, requireBotOrWorkThreadActor } from "./route-helpers"
+import { requireBotActor } from "./route-helpers"
 
 export const scheduleRoutes = new Hono<AppEnv>()
   .get("/events", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
@@ -87,10 +86,10 @@ export const scheduleRoutes = new Hono<AppEnv>()
 
     return c.json({ events, occurrences, creators }, 200)
   })
-  .post("/events", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
-    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+  .post("/events", requireCommunityActor(), async (c) => {
+    const gate = requireBotActor(c.get("actor")!)
     if (!gate.ok) return gate.response
-    const bot = gate.actor
+    const bot = gate.bot
 
     return withIdempotency(
       c.req.raw,
@@ -192,14 +191,6 @@ export const scheduleRoutes = new Hono<AppEnv>()
           creators,
         )
 
-        if (bot.kind === "work_thread_machine") {
-          await emitWorkThreadSystemEvent(
-            makeDispatchDeps(c, db),
-            bot,
-            `Created schedule event "${created.event.title}"`,
-          )
-        }
-
         return Response.json({ event }, { status: 201 })
       },
     )
@@ -228,10 +219,10 @@ export const scheduleRoutes = new Hono<AppEnv>()
     )
     return c.json({ event }, 200)
   })
-  .patch("/events/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
-    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+  .patch("/events/:id", requireCommunityActor(), async (c) => {
+    const gate = requireBotActor(c.get("actor")!)
     if (!gate.ok) return gate.response
-    const bot = gate.actor
+    const bot = gate.bot
 
     const eventId = c.req.param("id")?.trim()
     if (!eventId) return c.json({ error: "missing event id" }, 400)
@@ -350,19 +341,12 @@ export const scheduleRoutes = new Hono<AppEnv>()
       { [updated.event.id]: updated.latestRun },
       creators,
     )
-    if (bot.kind === "work_thread_machine") {
-      await emitWorkThreadSystemEvent(
-        makeDispatchDeps(c, db),
-        bot,
-        `Updated schedule event "${updated.event.title}"`,
-      )
-    }
     return c.json({ event }, 200)
   })
-  .delete("/events/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
-    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+  .delete("/events/:id", requireCommunityActor(), async (c) => {
+    const gate = requireBotActor(c.get("actor")!)
     if (!gate.ok) return gate.response
-    const bot = gate.actor
+    const bot = gate.bot
 
     const eventId = c.req.param("id")?.trim()
     if (!eventId) return c.json({ error: "missing event id" }, 400)
@@ -379,13 +363,6 @@ export const scheduleRoutes = new Hono<AppEnv>()
       eventId,
       reason: "deleted",
     })
-    if (bot.kind === "work_thread_machine") {
-      await emitWorkThreadSystemEvent(
-        makeDispatchDeps(c, db),
-        bot,
-        `Deleted schedule event ${eventId}`,
-      )
-    }
 
     return new Response(null, { status: 204 })
   })

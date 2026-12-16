@@ -343,6 +343,9 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
   }
 
   if (parsed.property.type === "mark") {
+    if (isWorkThread) {
+      return c.json({ error: "forbidden: work threads may only set or remove emoji and tag properties" }, 403)
+    }
     if (parsed.property.value !== true) {
       return c.json({ error: "mark value must be true" }, 400)
     }
@@ -402,30 +405,12 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
           })
     const changed = changedRow !== null
 
-    const resolveFollowSync = async (resetBackoff: boolean): Promise<ChannelFollowSyncDelta> =>
-      isWorkThread
-        ? { state: "unfollowed", channel: scope.channelRef, channelId: scope.channelId }
-        : syncMarkChannelFollow(fanoutDeps, c, {
-            botId: agentActor.userId,
-            scope,
-            resetBackoff,
-          })
-
-    if (isWorkThread && (changed || action === "set")) {
-      await emitWorkThreadSystemEvent(
-        makeDispatchDeps(c, db),
-        agentActor,
-        formatWorkThreadPropertySummary({
-          action,
-          channel: raw.channel.trim(),
-          seq: raw.seq,
-          type: "mark",
-        }),
-      )
-    }
-
     if (action === "remove") {
-      const follow = await resolveFollowSync(false)
+      const follow = await syncMarkChannelFollow(fanoutDeps, c, {
+        botId: agentActor.userId,
+        scope,
+        resetBackoff: false,
+      })
       return c.json({ type: "mark", value: true, changed, follow })
     }
 
@@ -445,7 +430,11 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       const resetBackoff = following && (!prevMark || !prevMark.following)
       const [peers, follow] = await Promise.all([
         queries.communityMessageMark.listOtherBotMarks(db, agentActor.userId, [target.messageId]),
-        resolveFollowSync(resetBackoff),
+        syncMarkChannelFollow(fanoutDeps, c, {
+          botId: agentActor.userId,
+          scope,
+          resetBackoff,
+        }),
       ])
       return c.json({
         type: "mark",
@@ -464,7 +453,11 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     ])
     const following = mark ? mark.following : false
     const resetBackoff = following && (!prevMark || !prevMark.following)
-    const follow = await resolveFollowSync(resetBackoff)
+    const follow = await syncMarkChannelFollow(fanoutDeps, c, {
+      botId: agentActor.userId,
+      scope,
+      resetBackoff,
+    })
     return c.json({
       type: "mark",
       value: true,

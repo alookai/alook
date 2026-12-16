@@ -11,7 +11,7 @@ export function formatWorkThreadAckSummary(
   if (applied.length === 0) return null
   if (applied.length === 1) {
     const only = applied[0]!
-    return `Marked ${only.channel} read up to #${only.seq}`
+    return `Marked ${formatCanonicalMessageRef(only.channel, only.seq)} read`
   }
   const refs = applied
     .slice(0, 3)
@@ -24,16 +24,13 @@ export function formatWorkThreadPropertySummary(params: {
   action: "set" | "remove"
   channel: string
   seq: number
-  type: "emoji" | "tag" | "mark"
+  type: "emoji" | "tag"
   value?: unknown
 }): string {
   const ref = formatCanonicalMessageRef(params.channel, params.seq)
   if (params.type === "emoji") {
     const emoji = typeof params.value === "string" && params.value.trim() ? params.value.trim() : "reaction"
     return params.action === "set" ? `Added ${emoji} to ${ref}` : `Removed ${emoji} on ${ref}`
-  }
-  if (params.type === "mark") {
-    return params.action === "set" ? `Marked ${ref}` : `Removed mark on ${ref}`
   }
   const tags = Array.isArray(params.value)
     ? params.value.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
@@ -61,6 +58,7 @@ export async function emitWorkThreadSystemEvent(
       body: { content: trimmed },
       source: "cli",
       explicitMentionedUserIds: [],
+      skipAuthorWatermark: true,
     })
     if (!res.ok) {
       log.warn("work_thread_system_event_rejected", {

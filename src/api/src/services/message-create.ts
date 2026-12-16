@@ -134,6 +134,7 @@ export async function createCommunityMessage(
     allowEmbedOnly?: boolean
     explicitMentionedUserIds?: readonly string[]
     preserveReadState?: boolean
+    skipAuthorWatermark?: boolean
   },
 ): Promise<ApiCreateMessageResult> {
   const { db } = deps
@@ -162,6 +163,7 @@ export async function createCommunityMessage(
     allowEmbedOnly,
     explicitMentionedUserIds,
     preserveReadState,
+    skipAuthorWatermark,
   } = params
 
   const finishEarlyError = async (
@@ -553,6 +555,7 @@ export async function createCommunityMessage(
       ...[...replyTargets].map((userId) => ({ userId, kind: MENTION_KIND.REPLY })),
     ],
     forumThread: params.forumThread,
+    ...(skipAuthorWatermark ? { skipAuthorWatermark: true } : {}),
     ...(isPreservedQuestionReply
       ? {
           preserveReadStateWhenOtherUnread:

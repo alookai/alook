@@ -78,6 +78,9 @@ export async function prepareRequestBodyAndAckState(params: {
 
   const isCommunitySend = matched?.spec.id === "channels.messages.send";
   const isCommunityInboxPull = matched?.spec.id === "users.inbox.pull";
+  const isWorkThreadPageCreate = Boolean(
+    reg.workThread && matched?.spec.id === "pages.collection" && req.method === "POST",
+  );
   const piiSubjectId = reg.workThread ? "work_threads" : reg.agentId;
   const extractAttachmentIds = (rawAttachments: unknown): string[] =>
     Array.isArray(rawAttachments)
@@ -161,7 +164,7 @@ export async function prepareRequestBodyAndAckState(params: {
       return { handled: true };
     }
     if (res.destroyed) return { handled: true };
-  } else if (isCommunitySend || isCommunityInboxPull) {
+  } else if (isCommunitySend || isCommunityInboxPull || isWorkThreadPageCreate) {
     if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
       req.resume();
       writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
@@ -210,6 +213,9 @@ export async function prepareRequestBodyAndAckState(params: {
             filteredSendChannel = bodyObj.channel;
           }
           sentAttachmentIds = extractAttachmentIds(bodyObj.attachments);
+        }
+        if (isWorkThreadPageCreate && typeof bodyObj.archiveAttachmentId === "string" && bodyObj.archiveAttachmentId.trim()) {
+          sentAttachmentIds = [bodyObj.archiveAttachmentId.trim()];
         }
         const hasRawAck = "ack" in bodyObj;
         const hasRawAckCursors = "ackCursors" in bodyObj;

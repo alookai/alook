@@ -387,12 +387,15 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       const ackPulled = !isWorkThread && parsed.data.ackPulled === true
       const shouldReturnAckResult = isWorkThread || preAckCursors.length > 0 || ackPulled
 
+      const preAckChangedChannelIds = isWorkThread ? new Set<string>() : undefined
       const [preAckResult, anchorScope, notificationSettings] = await Promise.all([
         preAckCursors.length > 0
           ? applyBotAckCursors(db, botUserId, preAckCursors, {
               isolateTransientErrors: true,
               callerKind: isWorkThread ? "human" : "bot",
-              ...(fanoutDeps ? { syncOwnerReadState: { fanoutDeps } } : {}),
+              ...(fanoutDeps
+                ? { syncOwnerReadState: { fanoutDeps, changedChannelIds: preAckChangedChannelIds } }
+                : {}),
             })
           : Promise.resolve(null),
         withD1Retry(
@@ -407,8 +410,11 @@ export const usersInboxRoutes = new Hono<AppEnv>()
           { route: "community/users/me/inbox/pull:notification-settings" },
         ),
       ])
-      if (isWorkThread && preAckResult && preAckResult.applied.length > 0) {
-        const ackSummary = formatWorkThreadAckSummary(preAckResult.applied)
+      if (isWorkThread && preAckResult && preAckChangedChannelIds && preAckChangedChannelIds.size > 0) {
+        const changedApplied = preAckResult.applied.filter(
+          (cursor) => cursor.channelId && preAckChangedChannelIds.has(cursor.channelId),
+        )
+        const ackSummary = formatWorkThreadAckSummary(changedApplied)
         if (ackSummary) {
           await emitWorkThreadSystemEvent(makeDispatchDeps(c, db), actor, ackSummary)
         }
@@ -560,12 +566,18 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       return c.json({ error: "invalid payload", details: flattenError(parsed.error) }, 400)
     }
 
+    const changedChannelIds = isWorkThread ? new Set<string>() : undefined
     const response = await applyBotAckCursors(db, actor.userId, parsed.data.cursors, {
       callerKind: isWorkThread ? "human" : "bot",
-      ...(isWorkThread ? { syncOwnerReadState: { fanoutDeps: makeFanoutDeps(c, db) } } : {}),
+      ...(isWorkThread
+        ? { syncOwnerReadState: { fanoutDeps: makeFanoutDeps(c, db), changedChannelIds } }
+        : {}),
     })
-    if (isWorkThread && response.applied.length > 0) {
-      const ackSummary = formatWorkThreadAckSummary(response.applied)
+    if (isWorkThread && changedChannelIds && changedChannelIds.size > 0) {
+      const changedApplied = response.applied.filter(
+        (cursor) => cursor.channelId && changedChannelIds.has(cursor.channelId),
+      )
+      const ackSummary = formatWorkThreadAckSummary(changedApplied)
       if (ackSummary) {
         await emitWorkThreadSystemEvent(makeDispatchDeps(c, db), actor, ackSummary)
       }

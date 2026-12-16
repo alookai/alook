@@ -925,6 +925,14 @@ describe("Phase 2 Work Thread channel-ization & owner-proxy flows (real SQLite)"
     expect(sendJson.message.sender).toBe("@Gus#1813")
     expect(mocks.dispatchWorkCommand).not.toHaveBeenCalled()
 
+    // P1-2: Sending WITHOUT --ack must preserve owner unread cursor & unread @mention in target channel
+    const rsAfterSendNoAck = await queries.communityReadState.getReadState(db, { userId: "owner_1", channelId: ch.id })
+    expect(rsAfterSendNoAck?.lastReadSeq ?? 0).toBeLessThan(unreadMsg!.seq)
+    const unreadMentionAfterSendNoAck = database.sqlite
+      .prepare("SELECT read FROM community_mention WHERE user_id = ? AND message_id = ?")
+      .get("owner_1", unreadMsg!.id) as { read: number } | undefined
+    expect(unreadMentionAfterSendNoAck?.read).toBe(0)
+
     // 3. Self-send to actor.workThreadId is rejected 403 (both by ref and by direct path id)
     for (const [url, body] of [
       ["https://alook.ai/api/community/channels/resolve/messages", { channel: `/.work/${thread.channelId}`, content: { text: "self" } }],
@@ -956,7 +964,19 @@ describe("Phase 2 Work Thread channel-ization & owner-proxy flows (real SQLite)"
       .get("owner_1", unreadMsg!.id) as { read: number } | undefined
     expect(mentionAfterAck?.read).toBe(1)
 
-    // 5. Emoji + mark properties succeed as owner (without adding owner to community_bot_follow) and log system events
+    // Repeat ack for same seq is a no-op and must NOT emit a duplicate system event
+    const ackRepeatRes = await app.request(
+      "https://alook.ai/api/community/users/me/inbox/ack",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ cursors: [{ channel: channelRef, channelId: ch.id, seq: unreadMsg!.seq }] }),
+      },
+      env,
+    )
+    expect(ackRepeatRes.status).toBe(200)
+
+    // 5. Emoji succeeds as owner and logs system event; mark writes are forbidden (403) while GET /me/marks stays readable
     const emojiRes = await app.request(
       "https://alook.ai/api/community/messages/resolve/properties?type=emoji",
       {
@@ -969,19 +989,24 @@ describe("Phase 2 Work Thread channel-ization & owner-proxy flows (real SQLite)"
     expect(emojiRes.status).toBe(200)
     await expect(emojiRes.json()).resolves.toMatchObject({ type: "emoji", value: "👍", changed: true })
 
-    const markRes = await app.request(
-      "https://alook.ai/api/community/messages/resolve/properties?type=mark",
-      {
-        method: "PUT",
-        headers,
-        body: JSON.stringify({ channel: channelRef, seq: unreadMsg!.seq, property: { type: "mark", value: true } }),
-      },
-      env,
-    )
-    expect(markRes.status).toBe(200)
-    await expect(
-      queries.communityBotFollow.hasBotChannelFollow(db, { botId: "owner_1", channelId: ch.id }),
-    ).resolves.toBe(false)
+    for (const method of ["PUT", "DELETE"] as const) {
+      const markDenied = await app.request(
+        "https://alook.ai/api/community/messages/resolve/properties?type=mark",
+        {
+          method,
+          headers,
+          body: JSON.stringify({ channel: channelRef, seq: unreadMsg!.seq, property: { type: "mark", value: true } }),
+        },
+        env,
+      )
+      expect(markDenied.status, `${method} mark`).toBe(403)
+    }
+    const markRow = database.sqlite
+      .prepare("SELECT id FROM community_message_mark WHERE user_id = ? AND message_id = ?")
+      .get("owner_1", unreadMsg!.id)
+    expect(markRow).toBeUndefined()
+    const readMarksRes = await app.request("https://alook.ai/api/community/users/me/marks", { method: "GET", headers }, env)
+    expect(readMarksRes.status).toBe(200)
 
     // 6. Side-thread rename via PATCH /channels/resolve?ref=... succeeds and emits system event
     const sideThread = await queries.communityChannel.createChannel(db, {
@@ -1009,13 +1034,194 @@ describe("Phase 2 Work Thread channel-ization & owner-proxy flows (real SQLite)"
     expect(systemContents).toEqual(
       expect.arrayContaining([
         `Sent message to ${channelRef}${sendJson.message.seq}`,
-        `Marked ${channelRef} read up to #${unreadMsg!.seq}`,
+        `Marked ${unreadMsgRef} read`,
         `Added 👍 to ${unreadMsgRef}`,
-        `Marked ${unreadMsgRef}`,
         `Renamed ${threadRef} to "Deploy review"`,
       ]),
     )
+    expect(systemContents.filter((c) => c === `Marked ${unreadMsgRef} read`)).toHaveLength(1)
+    expect(systemContents).not.toContain(`Marked ${unreadMsgRef}`)
     expect(wtMessages.every((m) => m.type === "system" && m.author_id === "owner_1")).toBe(true)
     expect(mocks.dispatchWorkCommand).not.toHaveBeenCalled()
+  })
+
+  it("enforces schedule write 403s (keeping GET read-only), 30+ channel O(1)-bind owner ack sync, and hides type=system from participating bots", async () => {
+    const db = database.db
+    const env = makeEnv()
+
+    const { server: srv } = await queries.communityServer.createServer(db, { name: "Scale", ownerId: "owner_1" })
+    await queries.communityMember.addMember(db, { serverId: srv.id, userId: "bot_own", role: "member" })
+    database.sqlite
+      .prepare("UPDATE community_server_member SET joined_at = '2020-01-01T00:00:00.000Z' WHERE server_id = ?")
+      .run(srv.id)
+
+    const thread = await queries.communityWorkThread.createWorkThread(db, "owner_1", {
+      machineId: "mach_1",
+      title: "Scale & Isolation",
+      runtime: "claude",
+    })
+    mocks.resolveWorkThreadMachineAuth.mockResolvedValue({
+      kind: "work_thread_machine",
+      actor: {
+        kind: "work_thread_machine",
+        userId: "owner_1",
+        ownerUserId: "owner_1",
+        machineId: "mach_1",
+        workThreadId: thread.channelId,
+      },
+    })
+    mocks.resolveBotAuth.mockResolvedValue({
+      kind: "bot",
+      actor: { botUserId: "bot_own", ownerUserId: "owner_1", machineId: "mach_1", isActive: true },
+    })
+    const wtHeaders = {
+      Authorization: "Bearer cmk_test_work_token",
+      "X-Work-Thread-Id": thread.channelId,
+      "Content-Type": "application/json",
+    }
+
+    // 1. P1-1: Ack 30 channels with unread messages + mentions in ONE shot (proves O(1) binds < D1 100-bind limit)
+    const ackCursors: Array<{ channel: string; channelId: string; seq: number }> = []
+    for (let i = 1; i <= 30; i += 1) {
+      const ch = await queries.communityChannel.createChannel(db, {
+        serverId: srv.id,
+        name: `ch-${i}`,
+        type: "text",
+        creatorId: "owner_1",
+      })
+      const msg = await queries.communityMessage.createMessage(db, {
+        channelId: ch.id,
+        authorId: "bot_own",
+        authorKind: "bot",
+        content: `Ping #${i} @Gus#1813`,
+      })
+      database.sqlite
+        .prepare(
+          "INSERT INTO community_mention (id, message_id, channel_id, user_id, kind, message_seq, read, created_at) VALUES (?, ?, ?, ?, 'mention', ?, 0, ?)",
+        )
+        .run(`mnt_scale_${i}`, msg!.id, ch.id, "owner_1", msg!.seq, msg!.createdAt)
+      ackCursors.push({ channel: `/${srv.name}#${srv.discriminator}/ch-${i}`, channelId: ch.id, seq: msg!.seq })
+    }
+
+    mocks.broadcastToUserSafe.mockClear()
+    const batchAckRes = await app.request(
+      "https://alook.ai/api/community/users/me/inbox/ack",
+      { method: "POST", headers: wtHeaders, body: JSON.stringify({ cursors: ackCursors }) },
+      env,
+    )
+    expect(batchAckRes.status).toBe(200)
+    const batchAckJson = (await batchAckRes.json()) as { ok: boolean; applied: unknown[]; failed: unknown[] }
+    expect(batchAckJson.ok).toBe(true)
+    expect(batchAckJson.applied).toHaveLength(30)
+    expect(batchAckJson.failed).toEqual([])
+    const remainingUnreadMentions = database.sqlite
+      .prepare("SELECT COUNT(*) AS n FROM community_mention WHERE user_id = ? AND read = 0")
+      .get("owner_1") as { n: number }
+    expect(remainingUnreadMentions.n).toBe(0)
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledTimes(1)
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner_1",
+      expect.objectContaining({ type: WS_EVENTS.READ_STATE_ADVANCED, inboxChanged: true }),
+    )
+
+    // 2. P0-2: ALL schedule writes (POST/PATCH/DELETE) are rejected 403 for work_thread_machine; GET stays read-only 200
+    const firstCh = ackCursors[0]!
+    const botCreated = await queries.communitySchedule.createScheduleEvent(db, {
+      ownerUserId: "owner_1",
+      createdByUserId: "bot_own",
+      title: "Weekly Deploy Check",
+      description: "Check prod",
+      startAtMs: Date.parse("2027-01-01T10:00:00Z"),
+      durationMinutes: 30,
+      timeZone: "UTC",
+      recurrence: null,
+      sourceMessageId: (database.sqlite
+        .prepare("SELECT id FROM community_message WHERE channel_id = ? AND seq = 1")
+        .get(firstCh.channelId) as { id: string }).id,
+      sourceChannelId: firstCh.channelId,
+    })
+    expect(botCreated.ok).toBe(true)
+    const eventId = botCreated.ok ? botCreated.event.id : ""
+
+    const listScheduleRes = await app.request(
+      "https://alook.ai/api/community/schedule/events",
+      { method: "GET", headers: wtHeaders },
+      env,
+    )
+    expect(listScheduleRes.status).toBe(200)
+    const getScheduleRes = await app.request(
+      `https://alook.ai/api/community/schedule/events/${eventId}`,
+      { method: "GET", headers: wtHeaders },
+      env,
+    )
+    expect(getScheduleRes.status).toBe(200)
+
+    const createDenied = await app.request(
+      "https://alook.ai/api/community/schedule/events",
+      {
+        method: "POST",
+        headers: wtHeaders,
+        body: JSON.stringify({
+          title: "Dead Event",
+          startAt: "2027-01-01T10:00:00Z",
+          timeZone: "UTC",
+          sourceMessageRef: `${firstCh.channel}#${firstCh.seq}`,
+        }),
+      },
+      env,
+    )
+    expect(createDenied.status).toBe(403)
+    const patchDenied = await app.request(
+      `https://alook.ai/api/community/schedule/events/${eventId}`,
+      { method: "PATCH", headers: wtHeaders, body: JSON.stringify({ title: "Nope" }) },
+      env,
+    )
+    expect(patchDenied.status).toBe(403)
+    const delDenied = await app.request(
+      `https://alook.ai/api/community/schedule/events/${eventId}`,
+      { method: "DELETE", headers: wtHeaders },
+      env,
+    )
+    expect(delDenied.status).toBe(403)
+
+    // 3. P1-4: Participating bot with notificationLevel="all" in the Work Thread ignores owner type="system" receipts
+    await db.insert(communityChannelMember).values({
+      id: "cm_wt_bot_all",
+      channelId: thread.channelId,
+      userId: "bot_own",
+      relation: "access",
+      source: "mention",
+      addedAt: "2020-01-01T00:00:00.000Z",
+      hasUnread: 0,
+    })
+    database.sqlite
+      .prepare(
+        "INSERT INTO community_notification_setting (id, user_id, channel_id, level) VALUES (?, ?, ?, 'all')",
+      )
+      .run("ns_wt_bot_all", "bot_own", thread.channelId)
+
+    const botUnread = await queries.communityAgentInbox.listUnreadMessagesForAgent(db, "bot_own", { max: 50 })
+    expect(botUnread.some((m) => m.channelId === thread.channelId)).toBe(false)
+    const botHasDeliverable = await queries.communityAgentInbox.hasDeliverableUnreadForAgentScope(
+      db,
+      "bot_own",
+      thread.channelId,
+      0,
+    )
+    expect(botHasDeliverable).toBe(false)
+
+    // Bot can send into the Work Thread without hitting 409 unaligned from owner system receipts
+    const botSendRes = await app.request(
+      "https://alook.ai/api/community/channels/resolve/messages",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer crk_valid_bot", "Content-Type": "application/json" },
+        body: JSON.stringify({ channel: `/.work/${thread.channelId}`, content: { text: "Bot reply ok" } }),
+      },
+      env,
+    )
+    expect(botSendRes.status).toBe(200)
+    await expect(botSendRes.json()).resolves.toMatchObject({ state: "sent" })
   })
 })

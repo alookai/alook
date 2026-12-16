@@ -11,7 +11,6 @@ export type SystemEventIconKind =
   | "pencil"
   | "message"
   | "check"
-  | "schedule"
 
 export type PrivateEventItem = {
   id: string
@@ -161,11 +160,10 @@ function classifySystemEventIcon(
 ): SystemEventIconKind {
   if (systemKind === "thread") return "thread"
   if (/^Created the group/i.test(content)) return "users"
-  if (/^Removed | left the group/i.test(content) && !/^Removed (mark|tags|[^\s]+ on \/)/i.test(content)) {
+  if (/^Removed | left the group/i.test(content) && !/^Removed \S+ on \//i.test(content)) {
     return "user-minus"
   }
   if (/^Sent message to /i.test(content)) return "message"
-  if (/schedule event/i.test(content)) return "schedule"
   if (/^(Marked|Added|Removed|Tagged) /i.test(content)) return "check"
   if (/^(Renamed|Cleared|Created|Updated|Deleted) /i.test(content)) return "pencil"
   return "user-plus"

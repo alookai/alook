@@ -24,7 +24,7 @@ async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
   const api = getApi();
   const agent = agentId(opts);
   const rawAckOpt = opts.ack !== undefined ? String(opts.ack).trim() : undefined;
-  if (rawAckOpt && rawAckOpt.startsWith("/")) {
+  if (rawAckOpt && rawAckOpt.startsWith("/") && !isLocalRef(rawAckOpt)) {
     let parsed: ReturnType<typeof parseRef>;
     try {
       parsed = parseRef(rawAckOpt);

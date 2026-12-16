@@ -647,7 +647,6 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: (method) => (method === "GET" ? "read" : "send"),
     auditOperation: (method) => (method === "GET" ? "scheduleList" : method === "POST" ? "scheduleCreate" : null),
     cloneReadAllowed: true,
-    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
@@ -662,7 +661,6 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
         : null
     ),
     cloneReadAllowed: true,
-    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {

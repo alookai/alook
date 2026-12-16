@@ -789,7 +789,7 @@ export const WORK_THREAD_CLI_GUIDE_CONTENT = [
   "## 2. Owner-Identity Alook Management (`$ALOOK_CLI`)",
   "- You run as the owner's proxy across servers, channels, DMs, groups, side threads, forum posts, marks, pages, schedules, friends, bots, and attachments.",
   "- **Unread & Ack**: `$ALOOK_CLI inbox pull` reads the owner's unread messages **without** clearing red dots and returns an `ackBeacon`. Pass `--ack <beacon>` to mark that batch read, or `--ack <channel-or-msg-ref>` (e.g. `/Alook#5620/general` or `/.dm/alice#0001`) to mark one conversation read.",
-  "- **Send & Manage**: reuse standard `$ALOOK_CLI` commands as the owner — `message send --target <ref> --stdin`, `message property set|remove`, `channel rename`, `schedule create|update|delete`, `page upload|write|delete`, plus read commands (`server list`, `channel list`, `channel history`, `platform bot --list`, `friend list`).",
+  "- **Send & Manage**: reuse standard `$ALOOK_CLI` commands as the owner — `message send --target <ref> --stdin`, `message property set|remove` (`emoji`/`tag`; marks are read-only), `channel rename`, `page upload|write|delete`, plus read commands (`server list`, `channel list`, `channel history`, `schedule list`, `platform bot --list`, `friend list`).",
   "- **Direct Reply Rule**: respond directly in this thread — your output streams natively to the owner and any participating bots. Never call `$ALOOK_CLI message send` targeting this thread itself (`403`).",
   "- Every write action automatically logs a system event with clickable refs inside this thread.",
   "",

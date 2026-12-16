@@ -108,6 +108,7 @@ export async function handleBotSend(
     }
   }
 
+  const piggybackChangedChannelIds = workThreadActor ? new Set<string>() : undefined
   const applyPiggybackedAcks = async (
     committedTargetSeq: number | null,
     isReplay: boolean,
@@ -116,7 +117,7 @@ export async function handleBotSend(
     const coveredTargetCursors: CommunityAgentCursor[] = []
     const unverifiedTargetCursors: CommunityAgentCursor[] = []
     for (const cursor of targetAckCursors) {
-      if (!isReplay && committedTargetSeq !== null && cursor.seq < committedTargetSeq) {
+      if (!workThreadActor && !isReplay && committedTargetSeq !== null && cursor.seq < committedTargetSeq) {
         coveredTargetCursors.push({ channel: cursor.channel, channelId, seq: cursor.seq })
       } else {
         unverifiedTargetCursors.push(cursor)
@@ -132,13 +133,31 @@ export async function handleBotSend(
       const bumpedResult = await applyBotAckCursors(db, botUserId, cursorsToBump, {
         isolateTransientErrors: true,
         callerKind: authorKind,
-        ...(workThreadActor ? { syncOwnerReadState: { fanoutDeps: deps } } : {}),
+        ...(workThreadActor
+          ? { syncOwnerReadState: { fanoutDeps: deps, changedChannelIds: piggybackChangedChannelIds } }
+          : {}),
       })
       return mergeAckCursorResults(targetApplied, bumpedResult)
     } catch (err) {
       log.warn("bot_send_piggyback_ack_failed", { botUserId, channelId, err: String(err) })
       return targetApplied ?? undefined
     }
+  }
+
+  const emitWorkThreadSendReceipts = async (
+    channelRef: string,
+    seq: number,
+    piggybackAck: CommunityCliAckResponse | undefined,
+  ) => {
+    if (!workThreadActor) return
+    const msgRef = formatCanonicalMessageRef(channelRef, seq)
+    await emitWorkThreadSystemEvent(deps, workThreadActor, `Sent message to ${msgRef}`)
+    if (!piggybackAck || !piggybackChangedChannelIds || piggybackChangedChannelIds.size === 0) return
+    const changedApplied = piggybackAck.applied.filter(
+      (cursor) => cursor.channelId && piggybackChangedChannelIds.has(cursor.channelId),
+    )
+    const ackSummary = formatWorkThreadAckSummary(changedApplied)
+    if (ackSummary) await emitWorkThreadSystemEvent(deps, workThreadActor, ackSummary)
   }
 
   const botSentResponse = (
@@ -181,6 +200,7 @@ export async function handleBotSend(
       ...(skipNoncePrecheck ? { skipNoncePrecheck: true } : {}),
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
       source: "cli",
+      ...(workThreadActor ? { skipAuthorWatermark: true } : {}),
       ...(botEmbedsJson ? { embeds: botEmbedsJson } : {}),
       ...(pagePublication ? { extraStatementsForMessage: pagePublication.statements } : {}),
     })
@@ -493,11 +513,8 @@ export async function handleBotSend(
           ),
       applyPiggybackedAcks(created.message.seq ?? null, created.deduped === true),
     ])
-    if (workThreadActor && !created.deduped) {
-      const msgRef = formatCanonicalMessageRef(message.channel, created.message.seq)
-      await emitWorkThreadSystemEvent(deps, workThreadActor, `Sent message to ${msgRef}`)
-      const ackSummary = piggybackAck ? formatWorkThreadAckSummary(piggybackAck.applied) : null
-      if (ackSummary) await emitWorkThreadSystemEvent(deps, workThreadActor, ackSummary)
+    if (!created.deduped) {
+      await emitWorkThreadSendReceipts(message.channel, created.message.seq, piggybackAck)
     }
     return botSentResponse(message, {
       threadId: created.thread.id,
@@ -564,6 +581,7 @@ export async function handleBotSend(
     target,
     body: { content: effectiveContent, replyToId },
     source: "cli",
+    ...(workThreadActor ? { skipAuthorWatermark: true } : {}),
     ...(resolvedChannel ? { resolvedChannel } : {}),
     ...(resolvedChannelAccess?.isPrivate !== undefined
       ? { resolvedChannelIsPrivate: resolvedChannelAccess.isPrivate }
@@ -669,11 +687,8 @@ export async function handleBotSend(
         ),
     applyPiggybackedAcks(result.row.seq ?? null, result.deduped === true),
   ])
-  if (workThreadActor && !result.deduped) {
-    const msgRef = formatCanonicalMessageRef(message.channel, result.row.seq)
-    await emitWorkThreadSystemEvent(deps, workThreadActor, `Sent message to ${msgRef}`)
-    const ackSummary = piggybackAck ? formatWorkThreadAckSummary(piggybackAck.applied) : null
-    if (ackSummary) await emitWorkThreadSystemEvent(deps, workThreadActor, ackSummary)
+  if (!result.deduped) {
+    await emitWorkThreadSendReceipts(message.channel, result.row.seq, piggybackAck)
   }
   return botSentResponse(message, { deduped: result.deduped, localWakes, piggybackAck })
 }

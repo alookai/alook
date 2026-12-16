@@ -88,9 +88,6 @@ function PrivateEventIcon({
   if (systemIcon === "check") {
     return <Check className="size-3.5 shrink-0 text-muted-foreground/65" />
   }
-  if (systemIcon === "schedule") {
-    return <CalendarDays className="size-3.5 shrink-0 text-muted-foreground/65" />
-  }
   return <InfoIcon className="size-3.5 shrink-0 text-muted-foreground/65" />
 }
 

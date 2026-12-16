@@ -25,22 +25,19 @@ const SENSITIVE_DENYLIST_PATHS = [
 
 // Non-GET routes explicitly approved for `work_thread_machine`; every other allowlisted route must be `GET`.
 export const APPROVED_WORK_THREAD_POST_ROUTES: Readonly<Record<string, string>> = {
-  "DELETE /api/community/messages/:id/properties": "Remove message emoji/tag/mark as owner with work-thread system event",
+  "DELETE /api/community/messages/:id/properties": "Remove message emoji/tag as owner (marks forbidden 403) with work-thread system event",
   "DELETE /api/community/pages/:id": "Delete owner Page/Doc with work-thread system event",
-  "DELETE /api/community/schedule/events/:id": "Delete owner schedule event with work-thread system event",
   "PATCH /api/community/channels/:id": "Rename side thread by ref (same scope as bots) with work-thread system event",
-  "PATCH /api/community/schedule/events/:id": "Update owner schedule event with work-thread system event",
   "POST /api/community/bots/creation-requests": "Owner-approval bot creation card in bound work thread",
   "POST /api/community/channels/:id/attachments": "Attachment upload strictly scoped to actor.workThreadId",
   "POST /api/community/channels/:id/messages": "Send message as owner (self-thread send forbidden 403) with work-thread system event",
   "POST /api/community/machines/:id/discover-models": "Read-only model discovery on owner machine (local_first)",
   "POST /api/community/pages": "Create owner Page/Doc with work-thread system event",
   "POST /api/community/platform/feedback": "Rate-limited platform feedback attributed to owner/work thread",
-  "POST /api/community/schedule/events": "Create owner schedule event with work-thread system event",
   "POST /api/community/servers/setup-requests": "Owner-approval server setup card in bound work thread",
   "POST /api/community/users/me/inbox/ack": "Explicit owner read-cursor ack + mention sync with work-thread system event",
   "POST /api/community/users/me/inbox/pull": "Read owner unread (read-only unless explicit --ack cursors supplied)",
-  "PUT /api/community/messages/:id/properties": "Set message emoji/tag/mark as owner with work-thread system event",
+  "PUT /api/community/messages/:id/properties": "Set message emoji/tag as owner (marks forbidden 403) with work-thread system event",
   "PUT /api/community/pages/:id/cover": "Update owner Page cover with work-thread system event",
   "PUT /api/community/pages/:id/doc": "Update owner Doc markdown with work-thread system event",
 }

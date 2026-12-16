@@ -113,7 +113,7 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
       const allowedOwnerWrites: ReadonlyArray<[string, string, string?]> = [
         ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "/Alook#5620/general", content: { text: "hello" } })],
         ["PUT", "/api/community/messages/resolve/properties?type=emoji", JSON.stringify({ channel: "/Alook#5620/general", seq: 1, property: { type: "emoji", value: "👍" } })],
-        ["DELETE", "/api/community/messages/resolve/properties?type=mark", JSON.stringify({ channel: "/Alook#5620/general", seq: 1, property: { type: "mark", value: true } })],
+        ["DELETE", "/api/community/messages/resolve/properties?type=tag", JSON.stringify({ channel: "/Alook#5620/general", seq: 1, property: { type: "tag", value: ["bug"] } })],
         ["PATCH", `/api/community/channels/resolve?ref=${encodeURIComponent("/Alook#5620/general/#1")}`, JSON.stringify({ name: "renamed" })],
         ["POST", "/api/community/users/me/inbox/pull", "{}"],
         ["POST", "/api/community/users/me/inbox/ack", JSON.stringify({ cursors: [] })],
@@ -122,9 +122,6 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
         ["PUT", "/api/community/pages/pg_1/doc", JSON.stringify({ markdown: "ok", ifMatch: "e1" })],
         ["PUT", "/api/community/pages/pg_1/cover", "{}"],
         ["DELETE", "/api/community/pages/pg_1"],
-        ["POST", "/api/community/schedule/events", "{}"],
-        ["PATCH", "/api/community/schedule/events/evt_1", "{}"],
-        ["DELETE", "/api/community/schedule/events/evt_1"],
       ];
       for (const [method, endpoint, body] of allowedOwnerWrites) {
         const res = await fetch(`${proxy.url}${endpoint}`, {
@@ -181,6 +178,9 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
         ["PUT", "/api/community/users/me/notifications/channel/resolve", "{}"],
         ["DELETE", "/api/community/users/me/notifications/server/resolve"],
         ["POST", "/api/community/pages/pg_1/operations", "{}"],
+        ["POST", "/api/community/schedule/events", "{}"],
+        ["PATCH", "/api/community/schedule/events/evt_1", "{}"],
+        ["DELETE", "/api/community/schedule/events/evt_1"],
         ["GET", "/api/community/bots/me/webhooks"],
         ["POST", "/api/community/bots/trigger-requests", "{}"],
       ];
@@ -371,6 +371,16 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
           }));
           return;
         }
+        if (req.url === "/api/community/pages" && req.method === "POST") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            kind: "alook_page",
+            id: "page_wt_1",
+            type: "page",
+            title: "Demo",
+          }));
+          return;
+        }
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ ok: true }));
       });
@@ -418,6 +428,18 @@ describe("Work Thread owner-proxy route policy and broker cleanup", () => {
       expect(sent.state).toBe("sent");
       expect(consumedCalls).toEqual([{ channelId: "wt_owner_2", attachmentIds: ["att_sent_1"] }]);
       expect((seenBodies.at(-1)?.body.content as { text: string }).text).not.toContain("alice@example.com");
+
+      // 4. Page creation consumes archiveAttachmentId so the zip/md archive is never auto-attached to the work thread reply
+      const pageRes = await fetch(`${proxy.url}/api/community/pages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${wtReg.voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ archiveAttachmentId: "att_page_zip_1", title: "Demo" }),
+      });
+      expect(pageRes.status).toBe(200);
+      expect(consumedCalls).toEqual([
+        { channelId: "wt_owner_2", attachmentIds: ["att_sent_1"] },
+        { channelId: "wt_owner_2", attachmentIds: ["att_page_zip_1"] },
+      ]);
     } finally {
       await piiStore.close();
       await proxy.close();
