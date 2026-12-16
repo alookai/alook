@@ -1,0 +1,155 @@
+name: Staging Scroll Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      pairs:
+        description: Counterbalanced Control vs Arrivals pairs (1-15)
+        type: number
+        required: true
+        default: 5
+      wheel_steps:
+        description: Deterministic wheel ticks per history scroll leg (15-100)
+        type: number
+        required: true
+        default: 40
+      arrival_interval_ms:
+        description: Live arrival send interval in milliseconds (200-2000)
+        type: number
+        required: true
+        default: 400
+      timeout_ms:
+        description: Per-step timeout in milliseconds (5000-120000)
+        type: number
+        required: true
+        default: 30000
+      profile:
+        description: Run separate post-timed CDP Tracing and CPU profiling passes
+        type: boolean
+        required: true
+        default: true
+      upload_raw_trace:
+        description: Save redacted gzipped raw CDP trace files (requires profile=true)
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-loadtest
+  cancel-in-progress: false
+
+jobs:
+  scroll-benchmark:
+    name: Staging scroll benchmark (${{ inputs.pairs }} pairs)
+    runs-on: ubuntu-latest
+    environment: staging-loadtest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Validate workflow inputs
+        env:
+          BENCH_PAIRS: ${{ inputs.pairs }}
+          BENCH_WHEEL_STEPS: ${{ inputs.wheel_steps }}
+          BENCH_ARRIVAL_INTERVAL_MS: ${{ inputs.arrival_interval_ms }}
+          BENCH_TIMEOUT_MS: ${{ inputs.timeout_ms }}
+          BENCH_PROFILE: ${{ inputs.profile }}
+          BENCH_UPLOAD_RAW_TRACE: ${{ inputs.upload_raw_trace }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$BENCH_PAIRS" =~ ^[0-9]+$ ]] || [ "$BENCH_PAIRS" -lt 1 ] || [ "$BENCH_PAIRS" -gt 15 ]; then
+            echo "Invalid pairs (expected 1-15): $BENCH_PAIRS" >&2
+            exit 1
+          fi
+          if ! [[ "$BENCH_WHEEL_STEPS" =~ ^[0-9]+$ ]] || [ "$BENCH_WHEEL_STEPS" -lt 15 ] || [ "$BENCH_WHEEL_STEPS" -gt 100 ]; then
+            echo "Invalid wheel_steps (expected 15-100): $BENCH_WHEEL_STEPS" >&2
+            exit 1
+          fi
+          if ! [[ "$BENCH_ARRIVAL_INTERVAL_MS" =~ ^[0-9]+$ ]] || [ "$BENCH_ARRIVAL_INTERVAL_MS" -lt 200 ] || [ "$BENCH_ARRIVAL_INTERVAL_MS" -gt 2000 ]; then
+            echo "Invalid arrival_interval_ms (expected 200-2000): $BENCH_ARRIVAL_INTERVAL_MS" >&2
+            exit 1
+          fi
+          if ! [[ "$BENCH_TIMEOUT_MS" =~ ^[0-9]+$ ]] || [ "$BENCH_TIMEOUT_MS" -lt 5000 ] || [ "$BENCH_TIMEOUT_MS" -gt 120000 ]; then
+            echo "Invalid timeout_ms (expected 5000-120000): $BENCH_TIMEOUT_MS" >&2
+            exit 1
+          fi
+          case "$BENCH_PROFILE" in
+            true|false) ;;
+            *)
+              echo "Invalid profile (expected true|false): $BENCH_PROFILE" >&2
+              exit 1
+              ;;
+          esac
+          case "$BENCH_UPLOAD_RAW_TRACE" in
+            true|false) ;;
+            *)
+              echo "Invalid upload_raw_trace (expected true|false): $BENCH_UPLOAD_RAW_TRACE" >&2
+              exit 1
+              ;;
+          esac
+          if [ "$BENCH_UPLOAD_RAW_TRACE" = "true" ] && [ "$BENCH_PROFILE" != "true" ]; then
+            echo "Invalid inputs: upload_raw_trace=true requires profile=true" >&2
+            exit 1
+          fi
+
+      - name: Install benchmark dependencies and Chromium
+        run: |
+          pnpm install --frozen-lockfile --filter @alook/benchmark...
+          pnpm --filter @alook/benchmark exec playwright install --with-deps chromium
+
+      - name: Run staging history-scroll benchmark
+        env:
+          LOADTEST_SESSION_SEED: ${{ secrets.LOADTEST_SESSION_SEED }}
+          STAGING_BETTER_AUTH_SECRET: ${{ secrets.STAGING_BETTER_AUTH_SECRET }}
+          LOADTEST_BASE_URL: ${{ vars.LOADTEST_BASE_URL || 'https://staging.alook.ai' }}
+          BENCH_PAIRS: ${{ inputs.pairs }}
+          BENCH_WHEEL_STEPS: ${{ inputs.wheel_steps }}
+          BENCH_ARRIVAL_INTERVAL_MS: ${{ inputs.arrival_interval_ms }}
+          BENCH_TIMEOUT_MS: ${{ inputs.timeout_ms }}
+          BENCH_PROFILE: ${{ inputs.profile }}
+          BENCH_UPLOAD_RAW_TRACE: ${{ inputs.upload_raw_trace }}
+          OUT_DIR: src/benchmark/artifacts/scroll-bench-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [ "$BENCH_PROFILE" != "true" ]; then
+            EXTRA_ARGS+=(--no-profile)
+          elif [ "$BENCH_UPLOAD_RAW_TRACE" = "true" ]; then
+            EXTRA_ARGS+=(--save-raw-trace)
+          fi
+          pnpm --filter @alook/benchmark exec tsx src/cli.mjs scroll-bench \
+            --base-url "$LOADTEST_BASE_URL" \
+            --pairs "$BENCH_PAIRS" \
+            --wheel-steps "$BENCH_WHEEL_STEPS" \
+            --arrival-interval-ms "$BENCH_ARRIVAL_INTERVAL_MS" \
+            --timeout-ms "$BENCH_TIMEOUT_MS" \
+            --out-dir "$GITHUB_WORKSPACE/$OUT_DIR" \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Publish step summary
+        if: always()
+        env:
+          OUT_DIR: src/benchmark/artifacts/scroll-bench-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          if [ -f "$OUT_DIR/summary.md" ]; then
+            cat "$OUT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload scroll benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: staging-scroll-benchmark-${{ inputs.pairs }}p-${{ github.run_id }}-${{ github.run_attempt }}
+          path: src/benchmark/artifacts/scroll-bench-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 30

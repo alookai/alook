@@ -17,6 +17,13 @@ import {
   parseRouteBenchSeedArgs,
   parseRouteBenchTeardownArgs,
 } from './route-bench/cli-args.mjs'
+import { seedScrollBench, teardownScrollBench } from './scroll-bench/seeder.mjs'
+import { runScrollBench } from './scroll-bench/runner.mjs'
+import {
+  parseScrollBenchRunArgs,
+  parseScrollBenchSeedArgs,
+  parseScrollBenchTeardownArgs,
+} from './scroll-bench/cli-args.mjs'
 
 async function main(args) {
   const [command, path, third] = args
@@ -133,8 +140,33 @@ async function main(args) {
     if (report.totals.failed > 0 || report.totals.pageErrors > 0) {
       process.exitCode = 1
     }
+  } else if (command === 'seed-scroll-bench') {
+    const options = parseScrollBenchSeedArgs(args.slice(1))
+    const summary = await seedScrollBench(options)
+    console.log(JSON.stringify(summary))
+  } else if (command === 'teardown-scroll-bench') {
+    const options = parseScrollBenchTeardownArgs(args.slice(1))
+    const summary = await teardownScrollBench(options)
+    console.log(JSON.stringify(summary))
+  } else if (command === 'scroll-bench') {
+    const options = parseScrollBenchRunArgs(args.slice(1))
+    const { report, outDir } = await runScrollBench(options)
+    console.log(JSON.stringify({
+      runId: report.runId,
+      baseUrl: report.config.baseUrl,
+      channelId: report.config.channelId,
+      outDir,
+      attempted: report.totals.attempted,
+      succeeded: report.totals.succeeded,
+      failed: report.totals.failed,
+      pageErrors: report.totals.pageErrors,
+      traceDataLossOccurred: report.profiling.traceDataLossOccurred,
+    }))
+    if (report.totals.failed > 0 || report.totals.pageErrors > 0) {
+      process.exitCode = 1
+    }
   } else {
-    console.log('Usage: node src/cli.mjs run CONFIG | calibrate CONFIG | compare BASE_ARTIFACT_DIR HEAD_ARTIFACT_DIR | setup CONFIG | accounts LOCAL_URL FIXTURE_FILE [COUNT] | adapter TARGET_ENTRY OUTPUT | report ARTIFACT_DIR [WORKER_LOG_JSONL] | seed-loadtest [OPTIONS] | load [OPTIONS] | seed-route-bench [OPTIONS] | teardown-route-bench [OPTIONS] | route-bench [OPTIONS]')
+    console.log('Usage: node src/cli.mjs run CONFIG | calibrate CONFIG | compare BASE_ARTIFACT_DIR HEAD_ARTIFACT_DIR | setup CONFIG | accounts LOCAL_URL FIXTURE_FILE [COUNT] | adapter TARGET_ENTRY OUTPUT | report ARTIFACT_DIR [WORKER_LOG_JSONL] | seed-loadtest [OPTIONS] | load [OPTIONS] | seed-route-bench [OPTIONS] | teardown-route-bench [OPTIONS] | route-bench [OPTIONS] | seed-scroll-bench [OPTIONS] | teardown-scroll-bench [OPTIONS] | scroll-bench [OPTIONS]')
     if (command && command !== 'help' && command !== '--help') process.exitCode = 1
   }
 }
