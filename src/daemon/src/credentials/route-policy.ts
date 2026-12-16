@@ -717,6 +717,15 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     locality: { kind: "cloud_only" },
   },
   {
+    id: "pages.update",
+    methods: ["PUT"],
+    pattern: /^\/api\/community\/pages\/[^/]+$/,
+    capability: "attach",
+    auditOperation: null,
+    workThreadAllowed: true,
+    locality: { kind: "cloud_only" },
+  },
+  {
     id: "pages.delete",
     methods: ["DELETE"],
     pattern: /^\/api\/community\/pages\/[^/]+$/,
@@ -827,6 +836,14 @@ export function resolveProxyAuditOperation(pathname: string, method?: string): s
   const matched = matchProxyRoute(method ?? "GET", pathname, pathname);
   if (!matched || matched.methodMismatchStatus || matched.queryMismatchStatus) return null;
   return matched.auditOperation;
+}
+
+export function isWorkThreadPageArchiveWrite(
+  specId: string | undefined,
+  method: string | undefined,
+): boolean {
+  return (specId === "pages.collection" && method === "POST")
+    || (specId === "pages.update" && method === "PUT");
 }
 
 export function resolveProxyRoute(pathname: string, method?: string, requestUrl = pathname) {

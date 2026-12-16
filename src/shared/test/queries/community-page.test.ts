@@ -18,6 +18,7 @@ import {
   pageBindingStatement,
   publicShareTokenHash,
   setPagePublicShareToken,
+  updateOwnedStaticPage,
   updatePageTitle,
 } from "../../src/db/queries/community/page";
 
@@ -359,5 +360,60 @@ describe("Page ownership, bindings, and public share", () => {
       createdAt: "now",
     });
     expect(foreignBot).toBeNull();
+  });
+
+  it("updates owned static HTML Pages in place with indexed plans while rejecting cross-owner and non-page types", async () => {
+    const htmlPage = await resource("html-upd");
+    const shareToken = "S".repeat(43);
+    await setPagePublicShareToken(store.db, htmlPage.id, "owner", shareToken);
+    const docArchive = await createAttachment(store.db, {
+      uploaderId: "bot", r2Key: "attachments/doc-upd.md", filename: "doc.md", contentType: "text/markdown", size: 64,
+    });
+    await createPage(store.db, {
+      id: "doc-upd", artifactId: "doc_upd", archiveAttachmentId: docArchive.id, ownerUserId: "owner", botId: "bot", type: "docs", title: "Doc", createdAt: "now",
+    });
+    const nextArchive = await createAttachment(store.db, {
+      uploaderId: "bot", r2Key: "attachments/html-upd-v2.zip", filename: "v2.zip", contentType: "application/zip", size: 256,
+    });
+
+    reads = [];
+    expect(await updateOwnedStaticPage(store.db, {
+      id: htmlPage.id,
+      ownerUserId: "outsider",
+      expectedArchiveAttachmentId: htmlPage.archiveAttachmentId,
+      archiveAttachmentId: nextArchive.id,
+      title: "Hacked",
+    })).toBeNull();
+    expect(await updateOwnedStaticPage(store.db, {
+      id: "doc-upd",
+      ownerUserId: "owner",
+      expectedArchiveAttachmentId: docArchive.id,
+      archiveAttachmentId: nextArchive.id,
+      title: "Wrong Type",
+    })).toBeNull();
+    expect(await updateOwnedStaticPage(store.db, {
+      id: htmlPage.id,
+      ownerUserId: "owner",
+      expectedArchiveAttachmentId: "stale-archive-id",
+      archiveAttachmentId: nextArchive.id,
+      title: "Stale CAS",
+    })).toBeNull();
+
+    const updated = await updateOwnedStaticPage(store.db, {
+      id: htmlPage.id,
+      ownerUserId: "owner",
+      expectedArchiveAttachmentId: htmlPage.archiveAttachmentId,
+      archiveAttachmentId: nextArchive.id,
+      title: "Updated HTML Title",
+    });
+    expect(updated).toMatchObject({
+      id: htmlPage.id,
+      artifactId: htmlPage.artifactId,
+      archiveAttachmentId: nextArchive.id,
+      publicShareToken: shareToken,
+      type: "page",
+      title: "Updated HTML Title",
+    });
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
 });

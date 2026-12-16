@@ -13,6 +13,8 @@ const mockGetReadablePage = vi.fn()
 const mockGetReadableResource = vi.fn()
 const mockListReadablePageChannels = vi.fn()
 const mockDeleteOwnedPage = vi.fn()
+const mockUpdateOwnedStaticPage = vi.fn()
+const mockGetOwnedAttachmentById = vi.fn()
 const mockGetPageByPublicShareToken = vi.fn()
 const mockSetPagePublicShareToken = vi.fn()
 const mockCheckRateLimit = vi.fn()
@@ -50,8 +52,13 @@ vi.mock("@alook/shared/db", async () => {
         getReadableResource: (...args: unknown[]) => mockGetReadableResource(...args),
         listReadablePageChannels: (...args: unknown[]) => mockListReadablePageChannels(...args),
         deleteOwnedPage: (...args: unknown[]) => mockDeleteOwnedPage(...args),
+        updateOwnedStaticPage: (...args: unknown[]) => mockUpdateOwnedStaticPage(...args),
         getPageByPublicShareToken: (...args: unknown[]) => mockGetPageByPublicShareToken(...args),
         setPagePublicShareToken: (...args: unknown[]) => mockSetPagePublicShareToken(...args),
+      },
+      communityAttachment: {
+        ...actual.queries.communityAttachment,
+        getOwnedAttachmentById: (...args: unknown[]) => mockGetOwnedAttachmentById(...args),
       },
     },
   }
@@ -704,5 +711,153 @@ describe("pages & public-pages routes", () => {
     expect(await env.COMMUNITY_MEDIA.get("pages/page_slides_1/theme.css")).toBeNull()
     expect(await env.COMMUNITY_MEDIA.get(`pages/page_slides_1/assets/${assetJson.name}`)).toBeNull()
     expect(await env.COMMUNITY_MEDIA.get("page-covers/page_slides_1")).toBeNull()
+  })
+
+  it("updates static HTML Pages in place via PUT /api/community/pages/:id while enforcing auth, type, ownership, and payload checks", async () => {
+    // 1. Human actor rejected with 403 BEFORE body parsing.
+    const humanRes = await app.request(
+      "https://alook.ai/api/community/pages/page_html_1",
+      {
+        method: "PUT",
+        headers: {
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: "{not-json",
+      },
+      env,
+    )
+    expect(humanRes.status).toBe(403)
+
+    // 2. Bot actor with invalid payload -> 400.
+    mockResolveBotActor.mockResolvedValue({
+      kind: "bot",
+      actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true },
+    })
+    const badBody = await app.request(
+      "https://alook.ai/api/community/pages/page_html_1",
+      {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer crk_bot_tok",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ archiveAttachmentId: "att_v2", extra: true }),
+      },
+      env,
+    )
+    expect(badBody.status).toBe(400)
+
+    // 3. Missing / cross-owner page -> 404.
+    mockGetOwnedPage.mockResolvedValueOnce(null)
+    const missing = await app.request(
+      "https://alook.ai/api/community/pages/page_other",
+      {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer crk_bot_tok",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ archiveAttachmentId: "att_v2" }),
+      },
+      env,
+    )
+    expect(missing.status).toBe(404)
+
+    // 4. Non-static page (docs) -> 400.
+    mockGetOwnedPage.mockResolvedValueOnce({
+      id: "page_doc_1",
+      artifactId: "doc_1",
+      archiveAttachmentId: "att_doc_1",
+      ownerUserId: "owner_1",
+      botId: "bot_1",
+      publicShareToken: null,
+      type: "docs",
+      title: "Doc",
+      createdAt: "2026-08-24T00:00:00.000Z",
+    })
+    const wrongType = await app.request(
+      "https://alook.ai/api/community/pages/page_doc_1",
+      {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer crk_bot_tok",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ archiveAttachmentId: "att_v2" }),
+      },
+      env,
+    )
+    expect(wrongType.status).toBe(400)
+
+    // 5. Happy path: updates static HTML Page in place preserving page_id and returning updated embed.
+    const htmlPage = {
+      id: "page_html_1",
+      artifactId: "art_html123456",
+      archiveAttachmentId: "att_v1",
+      ownerUserId: "owner_1",
+      botId: "bot_1",
+      publicShareToken: "P".repeat(43),
+      type: "page",
+      title: "Old Title",
+      createdAt: "2026-08-24T00:00:00.000Z",
+    }
+    mockGetOwnedPage.mockResolvedValueOnce(htmlPage)
+    mockGetOwnedAttachmentById.mockResolvedValueOnce({
+      id: "att_v2",
+      r2Key: "att/v2.zip",
+      filename: "page.zip",
+      contentType: "application/zip",
+      size: 64,
+    })
+    await env.COMMUNITY_MEDIA.put("att/v2.zip", new Uint8Array([0x50, 0x4b, 0x05, 0x06]))
+    mockUpdateOwnedStaticPage.mockResolvedValueOnce({
+      ...htmlPage,
+      archiveAttachmentId: "att_v2",
+      title: "Refreshed Title",
+    })
+    const hostFetch = vi.fn(async (req: Request) => {
+      const path = new URL(req.url).pathname
+      if (req.method === "POST" && path === `/alook/import/${htmlPage.artifactId}`) {
+        return Response.json({
+          artifactId: htmlPage.artifactId,
+          type: "page",
+          title: "Refreshed Title",
+          ver: "dddd44445555",
+          fileCount: 2,
+          previousVer: "aaaa11112222",
+        })
+      }
+      if (req.method === "PUT" && path === `/alook/resources/${htmlPage.artifactId}/manifest`) {
+        return Response.json({ artifactId: htmlPage.artifactId, type: "page", title: "Refreshed Title", ver: "dddd44445555" })
+      }
+      return Response.json({ error: "unexpected" }, { status: 500 })
+    })
+    env.ALOOK_PAGE_HOST = { fetch: hostFetch } as unknown as ApiEnv["ALOOK_PAGE_HOST"]
+
+    const okRes = await app.request(
+      "https://alook.ai/api/community/pages/page_html_1",
+      {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer crk_bot_tok",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ archiveAttachmentId: "att_v2", title: "Refreshed Title" }),
+      },
+      env,
+    )
+    expect(okRes.status).toBe(200)
+    await expect(okRes.json()).resolves.toEqual({
+      kind: "alook_page",
+      id: "page_html_1",
+      type: "page",
+      title: "Refreshed Title",
+    })
   })
 })

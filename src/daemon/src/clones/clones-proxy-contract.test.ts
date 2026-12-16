@@ -182,6 +182,7 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       ["PATCH", "/api/community/users/me/profile", JSON.stringify({ bio: "nope" })],
       ["POST", "/api/community/schedule/events", JSON.stringify({})],
       ["POST", "/api/community/pages", JSON.stringify({ archiveAttachmentId: "att_1" })],
+      ["PUT", "/api/community/pages/pg_1", JSON.stringify({ archiveAttachmentId: "att_2" })],
       ["PUT", "/api/community/pages/pg_1/doc", JSON.stringify({ markdown: "nope", ifMatch: "e1" })],
       ["DELETE", "/api/community/pages/pg_1"],
     ];
