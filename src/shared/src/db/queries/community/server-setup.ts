@@ -324,6 +324,7 @@ export async function submitServerSetupRequest(
       content: `Request to create server ${spec.name}`,
       type: "server_setup_request",
       clientNonce: `server-setup:${input.requestId}`,
+      skipAuthorWatermark: requesterId === ownerId,
       extraStatements: [db.insert(requests).values(row)],
     })
   } catch (error) {

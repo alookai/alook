@@ -100,7 +100,7 @@ function StackCard({
   onReady?: () => void
 }) {
   const download = useFileDownload(item.attachment)
-  const saveMeme = useSaveAttachmentToMemes(item.attachment.id)
+  const saveMeme = useSaveAttachmentToMemes(item.attachment.id, item.attachment.url)
   const rest = IMAGE_STACK_REST_TRANSFORMS[slot] ?? IMAGE_STACK_REST_TRANSFORMS[IMAGE_STACK_REST_TRANSFORMS.length - 1]
   const isThrowingOut = throwPhase === "throw" && throwDirection !== null
   const isSettlingHidden = throwPhase === "settle"

@@ -3,6 +3,7 @@ import {
   ATTACHMENT_DISPLAY_MODE_STICKER,
   COMMUNITY_MEME_ATTACHMENT_TARGET_ID,
   createLogger,
+  findBuiltinMemeByHash,
   isThread,
   MAX_ATTACHMENT_SIZE_BYTES,
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
@@ -14,6 +15,7 @@ import {
   sniffStickerImage,
   validateMemeThumbnailBytes,
   type AttachmentDisplayMode,
+  type BuiltinMemeSlug,
   type CommunityMemeResource,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
@@ -42,6 +44,7 @@ export type ApiAttachmentUploadResult =
 
 export type MemeMutationResult =
   | { ok: true; status: 200 | 201; meme: CommunityMemeResource; deduped: boolean }
+  | { ok: true; status: 200; meme: null; deduped: true; builtin: true; builtinSlug: BuiltinMemeSlug }
   | { ok: false; status: 400 | 404 | 409 | 413 | 502; error: string }
 
 type MemeThumbnailPayload = { bytes: Uint8Array; contentType: string }
@@ -430,6 +433,10 @@ async function persistOwnedMeme(input: {
     return { ok: false, status: 400, error: "unsupported meme image format (allowed: webp, gif, png, jpeg)" }
   }
   const sourceHash = sha256Hex(input.bytes)
+  const builtin = findBuiltinMemeByHash(sourceHash)
+  if (builtin) {
+    return { ok: true, status: 200, meme: null, deduped: true, builtin: true, builtinSlug: builtin.slug }
+  }
 
   const [existing, count] = await withD1Retry(
     () =>

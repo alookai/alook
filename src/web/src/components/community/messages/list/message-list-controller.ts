@@ -2,7 +2,7 @@
 
 import { createStore, useAtom, useCreateAtom, useSelector } from "@tanstack/react-store";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import type { RenderMsg } from "@/lib/community/models/message"
+import { isApprovalCardMessage, type RenderMsg } from "@/lib/community/models/message"
 import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping, type LeadingItemState } from "@/lib/community/messages/message-list-items"
 import { useConversationScroll, type NewDividerVisibility, type VirtualizerScrollBridge } from "@/hooks/community/use-conversation-scroll"
 import { useBoundaryLoadingVisible, useSyncScrollRef } from "@/hooks/community/use-boundary-loading-visible"
@@ -357,6 +357,8 @@ export function useMessageListController({
         prev
         && !prev.workTurn
         && !message.workTurn
+        && !isApprovalCardMessage(prev)
+        && !isApprovalCardMessage(message)
         && !message.replyTo
         && (prev.authorId && message.authorId
           ? prev.authorId === message.authorId

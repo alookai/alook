@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
-import { fireEvent, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render } from "@/test/react-dom-harness"
+import type { WorkThreadSummary } from "@alook/shared"
 import { formatLiveToolStatus } from "@/lib/community/work/work-turn-presentation"
+import { workStreamStore } from "@/stores/community/work-stream"
+import { WorkLiveTurnRow } from "./work-thread-view-sections"
 import { WorkTurnBlocks } from "./work-turn-blocks"
 import { WorkTurnRetryContext } from "./work-turn-retry-context"
 
@@ -614,5 +617,86 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
       />,
     )
     expect(view.getByTestId("mock-message-body")).toHaveAttribute("data-pii-count", "0")
+  })
+
+  it("constrains WorkLiveTurnRow and WorkTurnRow grid tracks with min-w-0 and minmax(0, 1fr) while streaming collapsed thoughts", () => {
+    const channelId = "ch_stream_overflow"
+    const longToken = `Investigating_${"superlongsegmentwithoutspaces".repeat(6)}`
+    const thread: WorkThreadSummary = {
+      channelId,
+      projectId: null,
+      title: "Streaming overflow check",
+      machineId: "m_1",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "high",
+      cwd: "/tmp/work",
+      gitBranch: null,
+      status: "running",
+      activeTurnId: "turn_overflow",
+      lastError: null,
+      pinnedAt: null,
+      archivedAt: null,
+      lastMessageAt: null,
+      updatedAt: "2026-12-16T00:00:00.000Z",
+      createdAt: "2026-12-16T00:00:00.000Z",
+      queuedPrompts: [],
+      pendingInput: null,
+      subagents: [],
+    }
+    act(() => {
+      workStreamStore.setState((prev) => {
+        const next = new Map(prev)
+        next.set(channelId, {
+          channelId,
+          turnId: "turn_overflow",
+          streamSeq: 1,
+          startedAtMs: Date.now() - 2000,
+          blocks: [{ kind: "reasoning", text: longToken }],
+          pendingInput: null,
+          subagents: [],
+          needsHydration: false,
+          bufferedPatches: [],
+          optimisticPending: false,
+        })
+        return next
+      })
+    })
+
+    try {
+      const view = render(
+        <WorkLiveTurnRow channelId={channelId} thread={thread} isMobile />,
+      )
+
+      const liveTurn = view.getByTestId("work-live-turn")
+      expect(liveTurn).toHaveClass("alook-work-turn-shell")
+      const innerGridChild = liveTurn.firstElementChild as HTMLElement
+      expect(innerGridChild).toHaveClass("min-w-0")
+      expect(innerGridChild).not.toHaveClass("overflow-hidden")
+
+      const workTurnRow = liveTurn.querySelector<HTMLElement>(".group\\/work-turn")!
+      expect(workTurnRow).toHaveClass("min-w-0")
+
+      const fold = liveTurn.querySelector('[data-slot="work-turn-fold"]')!
+      const toggle = view.getByTestId("work-turn-fold-toggle")
+      const ticker = liveTurn.querySelector('[data-slot="work-live-ticker"]')!
+      expect(fold).toHaveClass("min-w-0")
+      expect(toggle).toHaveAttribute("aria-expanded", "false")
+      expect(ticker).toHaveClass("min-w-0", "truncate")
+      expect(fold.querySelector(".alook-work-expand-grid")).toBeNull()
+      fireEvent.click(toggle)
+      expect(toggle).toHaveAttribute("aria-expanded", "true")
+      const expandGrid = fold.querySelector<HTMLElement>(".alook-work-expand-grid")
+      expect(expandGrid).toHaveAttribute("data-open", "true")
+      expect(expandGrid?.querySelector(".alook-work-expand-inner")).toBeTruthy()
+    } finally {
+      act(() => {
+        workStreamStore.setState((prev) => {
+          const next = new Map(prev)
+          next.delete(channelId)
+          return next
+        })
+      })
+    }
   })
 })

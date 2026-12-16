@@ -65,7 +65,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
     gestureRef.current = null
   }, [])
   const download = useFileDownload({ url: image.originalUrl, name: image.name })
-  const saveMeme = useSaveAttachmentToMemes(image.attachmentId)
+  const saveMeme = useSaveAttachmentToMemes(image.attachmentId, image.originalUrl)
   const downloading = download.state.status === "downloading"
   const downloadStatus = fileDownloadStatusText(download.state)
   const { frameRef, view, reset, zoomIn, zoomOut, handlers } = useImageLightboxZoom(originalReady, {

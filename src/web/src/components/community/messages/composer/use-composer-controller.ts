@@ -671,11 +671,11 @@ export function useComposerController(
     const stickerAttachment: SendAttachment = {
       file: isPersonal
         ? new File([], `sticker.${meme.contentType.split("/")[1]?.replace("jpeg", "jpg") || "webp"}`, { type: meme.contentType })
-        : meme.file,
+        : new File([], `${meme.slug}.gif`, { type: meme.contentType }),
       previewObjectUrl: meme.url,
       width: meme.width ?? undefined,
       height: meme.height ?? undefined,
-      ...(isPersonal ? { existingAttachmentId: meme.attachmentId } : {}),
+      ...(isPersonal ? { existingAttachmentId: meme.attachmentId } : { sourceUrl: meme.url }),
       displayMode: "sticker",
     }
     const { sendContract: contract, onAcceptSend: acceptSend, onDeferredSubmit: deferredSubmit } = latestRef.current

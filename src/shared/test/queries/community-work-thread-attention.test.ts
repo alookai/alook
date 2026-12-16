@@ -3,8 +3,10 @@ import { and, eq } from "drizzle-orm";
 import { createMigratedDb } from "../helpers/migrated-db";
 import { user } from "../../src/db/schema";
 import {
+  communityAttachment,
   communityChannel,
   communityMessage,
+  communityMessageAttachment,
   communityMessageSeq,
   communityReadState,
   communityReadStateRevision,
@@ -716,5 +718,139 @@ describe("work_thread unreads, attention isolation, and read receipts", () => {
     const limitedRows = await workThread.listAttentionWorkThreadsForOwner(db, "owner", 2);
     expect(limitedRows).toHaveLength(2);
     expect(limitedRows.every((row) => createdIds.includes(row.id))).toBe(true);
+  });
+
+  it("counts invited bot replies and work-agent approval cards in work_thread unreads and New target while ignoring system, deleted, and empty messages", async () => {
+    const { db } = database;
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Invited bot & approval unread test",
+    });
+
+    const ownerPrompt = await messageQueries.createMessage(db, {
+      id: "wt-owner-prompt",
+      channelId: thread.channelId,
+      authorId: "owner",
+      content: "Please check with HelperBot",
+      clientNonce: "prompt-1",
+    });
+    expect(ownerPrompt.seq).toBe(1);
+
+    // System, whitespace-only, and silent completed NO_REPLY turns must NOT trigger unread or New divider
+    await messageQueries.createMessage(db, {
+      id: "wt-system-msg",
+      channelId: thread.channelId,
+      authorId: "bot-1",
+      authorKind: "bot",
+      type: "system",
+      content: "HelperBot joined the thread",
+      clientNonce: "sys-1",
+    });
+    await messageQueries.createMessage(db, {
+      id: "wt-empty-bot-msg",
+      channelId: thread.channelId,
+      authorId: "bot-1",
+      authorKind: "bot",
+      content: "   \n  ",
+      clientNonce: "empty-bot-1",
+    });
+    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-silent" });
+    await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "t-silent",
+      status: "completed",
+      finalText: "",
+      blocks: [],
+    });
+
+    expect(await workThread.listAttentionWorkThreadsForOwner(db, "owner")).toEqual([]);
+    expect(
+      await workThread.getFirstWorkTurnMessageAfterSeq(db, {
+        channelId: thread.channelId,
+        ownerUserId: "owner",
+        afterSeq: 1,
+        throughSeq: 10,
+      }),
+    ).toBeNull();
+
+    // Non-empty invited bot message triggers unread + New divider target
+    const botReply = await messageQueries.createMessage(db, {
+      id: "wt-bot-reply",
+      channelId: thread.channelId,
+      authorId: "bot-1",
+      authorKind: "bot",
+      content: "HelperBot finished the audit.",
+      clientNonce: "bot-reply-1",
+    });
+
+    // Attachment-only invited bot sticker message (empty content) also counts as unread
+    const botStickerMsg = await messageQueries.createMessage(db, {
+      id: "wt-bot-sticker",
+      channelId: thread.channelId,
+      authorId: "bot-1",
+      authorKind: "bot",
+      content: "",
+      clientNonce: "bot-sticker-1",
+    });
+    await db.insert(communityAttachment).values({
+      id: "att-wt-sticker",
+      uploaderId: "bot-1",
+      r2Key: "attachments/sha256/deadbeef",
+      filename: "ok.webp",
+      contentType: "image/webp",
+      size: 64,
+      displayMode: "sticker",
+    }).run();
+    await db.insert(communityMessageAttachment).values({
+      messageId: botStickerMsg.id,
+      attachmentId: "att-wt-sticker",
+      position: 0,
+    }).run();
+
+    // Work-agent approval card (authored under ownerUserId with skipAuthorWatermark: true) also counts as unread
+    const approvalCard = await messageQueries.createMessage(db, {
+      id: "wt-approval-card",
+      channelId: thread.channelId,
+      authorId: "owner",
+      authorKind: "bot",
+      type: "bot_creation_request",
+      content: "Request to create 1 bot",
+      clientNonce: "bot-creation:req-1",
+      skipAuthorWatermark: true,
+    });
+
+    const unreadRows = await workThread.listAttentionWorkThreadsForOwner(db, "owner");
+    expect(unreadRows).toHaveLength(1);
+    expect(unreadRows[0]).toMatchObject({
+      id: thread.channelId,
+      unreadCount: 3,
+      lastUnreadSeq: approvalCard.seq,
+    });
+
+    const firstUnread = await workThread.getFirstWorkTurnMessageAfterSeq(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      afterSeq: ownerPrompt.seq,
+      throughSeq: approvalCard.seq,
+    });
+    expect(firstUnread).toMatchObject({
+      id: botReply.id,
+      seq: botReply.seq,
+      authorId: "bot-1",
+    });
+
+    // Advancing read cursor past bot replies still keeps approvalCard as first unread target
+    const approvalTarget = await workThread.getFirstWorkTurnMessageAfterSeq(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      afterSeq: botStickerMsg.seq,
+      throughSeq: approvalCard.seq,
+    });
+    expect(approvalTarget).toMatchObject({
+      id: approvalCard.id,
+      seq: approvalCard.seq,
+    });
   });
 });

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { CommunityConversationEntryReadSchema } from "@alook/shared"
 import { createMigratedDb } from "../../../shared/test/helpers/migrated-db"
 import { readCommunityConversationEntry } from "./conversation-entry"
+import { loadCommittedMessageCore, resolveAudienceAndWake } from "./message-dispatcher-core"
 import { parseCommunityMessageWindow } from "./message-window"
 import { resolveMessageTarget } from "./resolve-ref"
 
@@ -69,5 +70,54 @@ describe("readCommunityConversationEntry work_thread New boundary", () => {
       target: { id: "wt-m3", channelId: "wt-entry", seq: 3, authorId: "viewer" },
     })
     expect(CommunityConversationEntryReadSchema.parse(result.entry)).toEqual(result.entry)
+  })
+
+  it("retains the owner in real-time unread.bump audience for work_thread approval cards while still excluding normal owner messages", async () => {
+    const store = createMigratedDb()
+    openDbs.push(store)
+    const stamp = "2026-11-04T00:10:00.000Z"
+
+    store.sqlite
+      .prepare(
+        'INSERT INTO user (id,email,name,discriminator,image,"avatarVersion","createdAt","updatedAt") VALUES (?,?,?,?,null,0,?,?)',
+      )
+      .run("owner", "owner@example.test", "Owner", "0001", stamp, stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,created_at,creator_id) VALUES ('wt-approval',NULL,'Work Approval','work_thread','',0,0,2,?,'owner')",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_channel_member (id,channel_id,user_id,relation,source,added_at) VALUES ('ccm-owner','wt-approval','owner','access','added',?)",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,client_nonce,embeds,created_at) VALUES ('wt-u1','owner','Create bot','default','wt-approval',1,'user-1',NULL,?)",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_read_state (id,user_id,channel_id,last_read_at,last_read_message_id,last_read_seq) VALUES ('read-owner','owner','wt-approval',?,'wt-u1',1)",
+      )
+      .run(stamp)
+    store.sqlite
+      .prepare(
+        "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,client_nonce,embeds,created_at) VALUES ('wt-app1','owner','','bot_creation_request','wt-approval',2,NULL,NULL,?)",
+      )
+      .run("2026-11-04T00:10:01.000Z")
+
+    const userCore = await loadCommittedMessageCore(store.db, "wt-u1", {})
+    await userCore.replyTargetPromise
+    expect(userCore.notificationUserIds).not.toContain("owner")
+
+    const approvalCore = await loadCommittedMessageCore(store.db, "wt-app1", {})
+    await approvalCore.replyTargetPromise
+    expect(approvalCore.notificationUserIds).toContain("owner")
+
+    const audience = await resolveAudienceAndWake(store.db, approvalCore)
+    expect([...audience.unreadPlainUserIds, ...audience.unreadPassiveUserIds]).toContain("owner")
+    expect(audience.unreadPassiveUserIds).toContain("owner")
   })
 })

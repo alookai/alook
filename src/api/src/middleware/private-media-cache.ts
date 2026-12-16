@@ -13,9 +13,16 @@ function finalizePrivateMediaResponse(response: Response): Response {
     return result
   }
 
-  const directives = response.headers.get("Cache-Control")?.split(",") ?? []
-  if (directives.some((directive) => directive.trim().toLowerCase() === "no-store")) {
+  const directives = response.headers.get("Cache-Control")?.split(",").map((directive) => directive.trim().toLowerCase()) ?? []
+  if (directives.includes("no-store")) {
     return response
+  }
+
+  if (directives.includes("public") && !directives.includes("private")) {
+    if (!response.headers.has("Set-Cookie")) return response
+    const result = new Response(response.body, response)
+    result.headers.delete("Set-Cookie")
+    return result
   }
 
   const vary =

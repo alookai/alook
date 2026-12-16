@@ -43,4 +43,33 @@ describe("native list resource persistence", () => {
     await persister.removeClient()
     client.clear()
   })
+
+  it("persists and restores the user memes list across reloads via IndexedDB", async () => {
+    const client = new QueryClient()
+    const liveMemes = {
+      memes: [{
+        id: "meme_1",
+        attachmentId: "att_1",
+        contentType: "image/gif",
+        size: 12_345,
+        width: 320,
+        height: 320,
+        url: "/api/community/channels/memes/attachments/att_1",
+        thumbnailUrl: "/api/community/channels/memes/attachments/att_1/thumbnail",
+        displayMode: "sticker" as const,
+        sourceHash: "a".repeat(64),
+        lastUsedAt: 1765792800000,
+        createdAt: 1765706400000,
+      }],
+    }
+    expect(shouldPersistQuery(communityKeys.memes(), liveMemes)).toBe(true)
+    expect(shouldPersistQuery(communityKeys.memes(), { memes: [{ id: "bad" }] })).toBe(false)
+    client.setQueryData(communityKeys.memes(), liveMemes)
+    const persister = createIdbPersister("meme-viewer")
+    await persister.persistClient({ timestamp: Date.now(), buster: PERSIST_BUSTER, clientState: dehydrate(client) })
+    const restored = await persister.restoreClient()
+    expect(restored!.clientState.queries.find((q) => q.queryKey[1] === "memes")?.state.data).toEqual(liveMemes)
+    await persister.removeClient()
+    client.clear()
+  })
 })

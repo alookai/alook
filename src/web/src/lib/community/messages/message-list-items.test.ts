@@ -778,4 +778,40 @@ describe("stabilizeFirstRowGrouping", () => {
     // m3 groups with m1 after ordinary m2 disappears; threaded tombstone m4 breaks grouping on both sides.
     expect(rows.map((item) => item.m.grouped)).toEqual([false, true, false, false])
   })
+
+  it("never groups approval cards into adjacent owner messages even when authorId matches within the group window", () => {
+    const rows = flattenMessageItems([
+      msg({ id: "owner-prompt", authorId: "u_owner", createdAt: "2026-01-01T10:00:00.000Z", content: "Create a bot like you" }),
+      msg({
+        id: "approval-card",
+        authorId: "u_owner",
+        createdAt: "2026-01-01T10:00:20.000Z",
+        content: "Request to create 1 bot",
+        botCreation: {
+          requestId: "req_1",
+          requesterId: "u_owner",
+          ownerUserId: "u_owner",
+          status: "pending",
+          createdAt: "2026-01-01T10:00:20.000Z",
+          resolvedAt: null,
+          bots: [{
+            itemId: "item_1",
+            name: "Mira",
+            description: "Helper bot",
+            reason: "Requested by owner",
+            machineId: "mach_1",
+            machineName: "MacBook",
+            backendId: "antigravity",
+            model: "gemini-4-neon",
+            reasoningEffort: "high",
+            createdBot: null,
+          }],
+        },
+      }),
+      msg({ id: "owner-followup", authorId: "u_owner", createdAt: "2026-01-01T10:00:40.000Z", content: "Looks good" }),
+    ], undefined).filter((item) => item.kind === "message")
+
+    expect(rows.map((item) => item.m.id)).toEqual(["owner-prompt", "approval-card", "owner-followup"])
+    expect(rows.map((item) => item.m.grouped)).toEqual([false, false, false])
+  })
 })

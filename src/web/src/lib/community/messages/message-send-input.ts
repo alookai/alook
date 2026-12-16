@@ -10,11 +10,14 @@ export type ActiveViewGuard = (() => void) & { signal: AbortSignal }
 export function toAttachmentVm(
   channelId: string,
   a: { id: string; filename: string; contentType: string; size: number; hasThumbnail?: boolean; width?: number; height?: number; displayMode?: "sticker" | null },
+  urlOverride?: string,
 ): Attachment {
-  const urlTargetId = a.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER ? COMMUNITY_MEME_ATTACHMENT_TARGET_ID : channelId
+  const isSticker = a.displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
+  const urlTargetId = isSticker ? COMMUNITY_MEME_ATTACHMENT_TARGET_ID : channelId
   return presentMessageAttachment({
-    name: a.filename, url: attachmentUrl(urlTargetId, a.id), contentType: a.contentType, sizeBytes: a.size,
-    ...(a.hasThumbnail ? { thumbnailUrl: attachmentThumbnailUrl(urlTargetId, a.id) } : {}),
+    ...(isSticker ? { id: a.id } : {}),
+    name: a.filename, url: urlOverride ?? attachmentUrl(urlTargetId, a.id), contentType: a.contentType, sizeBytes: a.size,
+    ...(a.hasThumbnail && !urlOverride ? { thumbnailUrl: attachmentThumbnailUrl(urlTargetId, a.id) } : {}),
     width: a.width, height: a.height,
     ...(a.displayMode != null ? { displayMode: a.displayMode } : {}),
   })

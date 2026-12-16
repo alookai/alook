@@ -155,6 +155,7 @@ export function renderMessageListRow(
             selected={controller.selectedIds.has(item.m.id)}
             onToggleSelectId={controller.onToggleSelectId}
             onEnterSelectId={controller.onEnterSelectId}
+            workAgentRuntime={props.workAgentRuntime}
           />
         </div>
     </div>
