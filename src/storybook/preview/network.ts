@@ -33,13 +33,242 @@ export const previewNetworkHandlers = [
   http.post("*/api/community/pages/storybook-page-revoked/viewer-token", () =>
     communityError("not_found", "This page was deleted or you no longer have access.", 404),
   ),
-  http.post("*/api/community/pages/:id/viewer-token", ({ request }) => {
+  http.post("*/api/community/pages/:id/viewer-token", ({ params, request }) => {
     const origin = new URL(request.url).origin
+    const id = String(params.id ?? "")
     return communityJson({
       embedUrl: `${origin}/preview/attachment.html`,
       allowedOrigins: [origin],
       expiresAt: "2026-11-27T14:00:00Z",
+      canManageShare: id !== "storybook-page-readonly",
+    })
+  }),
+  http.get("*/api/community/pages/:id/assets/:name", async ({ params, request }) => {
+    const name = String(params.name ?? "")
+    if (name !== "custom-bg.png") return new HttpResponse(null, { status: 404 })
+    const origin = new URL(request.url).origin
+    const res = await fetch(`${origin}/preview/custom-slide-bg.png`)
+    if (!res.ok) return new HttpResponse(null, { status: 404 })
+    const buffer = await res.arrayBuffer()
+    return new HttpResponse(buffer, {
+      status: 200,
+      headers: {
+        "content-type": "image/png",
+        "cache-control": "public, max-age=31536000, immutable",
+      },
+    })
+  }),
+  http.get("*/api/community/pages/:id/doc", ({ params }) => {
+    const id = String(params.id ?? "")
+    const isReadonly = id.includes("readonly")
+    if (id === "storybook-page-slides-custom-theme") {
+      const markdown = [
+        "<!-- theme: paper -->",
+        "<!-- font: serif -->",
+        "<!-- accent: #E0A94F -->",
+        "<!-- kicker: Botanical Atelier · Custom theme.css -->",
+        "<!-- class: spotlight-hero -->",
+        "",
+        "# Living Botanical Archive",
+        "",
+        "Bot-authored `theme.css` overrides palette tokens, loads `./assets/custom-bg.png`, and styles `.spotlight-hero` with zero chrome leak.",
+        "",
+        "---",
+        "",
+        "<!-- layout: two-col -->",
+        "<!-- kicker: Token Architecture -->",
+        "",
+        "## Scoped Custom Styling",
+        "",
+        "### CSS Custom Properties",
+        "- `--slide-stage-bg` & `--slide-bg`",
+        "- `--slide-ink`, `--slide-muted`, `--slide-accent`",
+        "- `--slide-border` & font hooks",
+        "",
+        "|||",
+        "",
+        "### Security Boundaries",
+        "- Scoped under `[data-slide-scope]`",
+        "- `./assets/*` rewritten automatically",
+        "- Blocks `@import` & external `url()`",
+      ].join("\n")
+      const themeCss = [
+        ":root {",
+        "  --slide-stage-bg: #111c17;",
+        "  --slide-bg: #172720;",
+        "  --slide-card-bg: #1f342b;",
+        "  --slide-ink: #f6efe2;",
+        "  --slide-muted: #c8bda9;",
+        "  --slide-accent: #e0a94f;",
+        "  --slide-border: rgb(224 169 79 / 28%);",
+        "}",
+        ".alook-slide-card {",
+        "  border-color: rgb(224 169 79 / 34%);",
+        "  box-shadow: 0 24px 64px rgb(5 12 9 / 48%);",
+        "}",
+        ".alook-slide-canvas.spotlight-hero {",
+        "  background-image:",
+        "    linear-gradient(112deg, rgb(14 31 24 / 78%) 0%, rgb(25 46 36 / 52%) 50%, rgb(138 72 44 / 24%) 100%),",
+        '    url("./assets/custom-bg.png");',
+        "  background-size: cover;",
+        "  background-position: center;",
+        "  border-left: 6px solid #c9643b;",
+        "}",
+        ".alook-slide-canvas.spotlight-hero .alook-slide-kicker {",
+        "  display: inline-block;",
+        "  width: fit-content;",
+        "  padding: 5px 12px;",
+        "  border-radius: 9999px;",
+        "  border: 1px solid rgb(224 169 79 / 44%);",
+        "  background: rgb(224 169 79 / 14%);",
+        "  color: #f0c26b;",
+        "  letter-spacing: 0.14em;",
+        "}",
+        ".alook-slide-canvas.spotlight-hero .alook-slide-title {",
+        "  color: #fbf5e8;",
+        "  text-shadow: 0 4px 24px rgb(8 18 14 / 45%);",
+        "}",
+      ].join("\n")
+      return communityJson({
+        id,
+        type: "slides",
+        title: "Living Botanical Archive",
+        markdown,
+        themeCss,
+        etag: "etag_slides_custom_1",
+        updatedAt: "2026-12-16T06:00:00.000Z",
+        canEdit: true,
+        canManageShare: true,
+      })
+    }
+    if (id.includes("slides")) {
+      const isAlookDark = id.includes("alook-dark")
+      const markdown = [
+        ...(isAlookDark ? ["<!-- theme: alook-dark -->"] : []),
+        `<!-- kicker: ${isAlookDark ? "Night shift · Dark" : "Alook Studio · Light"} -->`,
+        "",
+        isAlookDark ? "# Built for *Late-Night* Shipping" : "# Multi-Agent Slides for *Team and Friends*",
+        "",
+        isAlookDark
+          ? "Pure black night canvas, neon-tube blue scatter, and tactile hardware cards crafted for late-night reviews."
+          : "Warm grid notebook paper, cut-paper stickers, and physical Technostalgia cards — zero config required.",
+        "",
+        "---",
+        "",
+        "<!-- layout: two-col -->",
+        "<!-- kicker: Architecture -->",
+        "",
+        "## One Source, *Two Surfaces*",
+        "",
+        "### Agent CLI",
+        "- `page upload --slides`",
+        "- `page asset upload`",
+        "- ETag-locked `page write`",
+        "",
+        "```bash",
+        "alook page upload --slides ./deck",
+        "```",
+        "",
+        "|||",
+        "",
+        "### Human Studio",
+        "- Live 16:9 stage editing",
+        "- Built-in Alook Light & Dark",
+        "- Custom `theme.css` support",
+        "- Zero-header public view",
+        "",
+        "---",
+        "",
+        "<!-- layout: quote -->",
+        "<!-- tone: inverted -->",
+        "",
+        "> Every pixel earns its place — editable surfaces keep their tools, *readonly views stay pure.*",
+        "> — Alook Design System",
+      ].join("\n")
+      return communityJson({
+        id,
+        type: "slides",
+        title: isAlookDark ? "Built for Late-Night Shipping" : "Multi-Agent Slides",
+        markdown,
+        etag: isAlookDark ? "etag_slides_dark_1" : "etag_slides_1",
+        updatedAt: "2026-12-16T05:00:00.000Z",
+        canEdit: !isReadonly,
+        canManageShare: !isReadonly,
+      })
+    }
+    const docMarkdown = [
+      "# Alook In-House Docs Spec",
+      "",
+      "Plain Markdown stored in R2 with zero-hydration editorial reading and ETag optimistic locking.",
+      "",
+      "> [!NOTE]",
+      "> Readonly Docs hide the top header bar completely for distraction-free reading.",
+      "",
+      "## Architecture",
+      "",
+      "Direct R2 storage keeps read latency under 500ms without Durable Objects.",
+      "",
+      "## Permissions",
+      "",
+      "Editable surfaces keep their top bar; readonly surfaces show only a discreet corner close control.",
+      "",
+      "## Verification",
+      "",
+      "Covered by unit, API, DOM, and real-browser visual checks.",
+    ].join("\n")
+    const docAst = {
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Plain Markdown stored in R2 with zero-hydration editorial reading and ETag optimistic locking." }] },
+        { type: "callout", attrs: { variant: "note" }, content: [{ type: "paragraph", content: [{ type: "text", text: "Readonly Docs hide the top header bar completely for distraction-free reading." }] }] },
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Architecture" }] },
+        { type: "paragraph", content: [{ type: "text", text: "Direct R2 storage keeps read latency under 500ms without Durable Objects." }] },
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Permissions" }] },
+        { type: "paragraph", content: [{ type: "text", text: "Editable surfaces keep their top bar; readonly surfaces show only a discreet corner close control." }] },
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Verification" }] },
+        { type: "paragraph", content: [{ type: "text", text: "Covered by unit, API, DOM, and real-browser visual checks." }] },
+      ],
+    }
+    const docHeadings = [
+      { id: "architecture", level: 2, text: "Architecture" },
+      { id: "permissions", level: 2, text: "Permissions" },
+      { id: "verification", level: 2, text: "Verification" },
+    ]
+    return communityJson({
+      id,
+      type: "docs",
+      title: "Alook In-House Docs Spec",
+      markdown: docMarkdown,
+      doc: docAst,
+      headings: docHeadings,
+      etag: "etag_doc_1",
+      updatedAt: "2026-12-16T05:00:00.000Z",
+      canEdit: !isReadonly,
+      canManageShare: !isReadonly,
+    })
+  }),
+  http.put("*/api/community/pages/:id/doc", async ({ params, request }) => {
+    const id = String(params.id ?? "")
+    const body = await request.json().catch(() => ({})) as { markdown?: string; title?: string }
+    return communityJson({
+      id,
+      type: id.includes("slides") ? "slides" : "docs",
+      title: body.title ?? (id.includes("slides") ? "Design System Review" : "Alook In-House Docs Spec"),
+      markdown: body.markdown ?? "",
+      etag: "etag_saved_2",
+      updatedAt: "2026-12-16T05:10:00.000Z",
+      canEdit: true,
       canManageShare: true,
+    })
+  }),
+  http.post("*/api/community/pages/:id/assets", ({ params }) => {
+    const id = String(params.id ?? "")
+    return communityJson({
+      path: "./assets/demo001.png",
+      name: "demo001.png",
+      contentType: "image/png",
+      size: 1024,
+      url: `/api/community/pages/${id}/assets/demo001.png`,
     })
   }),
   http.get("*/api/community/pages/:id/share", () =>

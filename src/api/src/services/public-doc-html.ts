@@ -10,6 +10,12 @@ import { PUBLIC_PAGE_TESTIDS } from "@alook/shared/public-share-constants"
 
 const ALOOK_HOME_URL = "https://alook.ai"
 
+export const PUBLIC_BADGE_HTML = `<div id="alook-badge-anchor" class="badge-anchor"><span id="alook-badge" class="badge-shell" data-slot="badge" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageBadge}" data-dismiss-visible="false" data-swiping="false"><a href="${ALOOK_HOME_URL}" target="_blank" rel="noopener noreferrer" draggable="false" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageBadgeLink}" class="badge-link"><span class="badge-prefix">Made with</span><span class="badge-wordmark">Alook</span></a><button id="alook-badge-dismiss" type="button" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageBadgeDismiss}" data-dismiss-visible="false" aria-label="Hide Made with Alook badge" class="badge-dismiss"><span aria-hidden="true" class="badge-icon-logo"><img src="/alook.svg" alt="" width="18" height="18"></span><span aria-hidden="true" class="badge-icon-x">&times;</span></button></span></div>`
+
+export const PUBLIC_BADGE_CSS = `.badge-anchor{position:fixed;z-index:50;right:calc(16px + env(safe-area-inset-right));bottom:calc(16px + env(safe-area-inset-bottom));transition:transform 180ms cubic-bezier(0.2,0.8,0.2,1),opacity 180ms ease-out}.badge-anchor[hidden]{display:none}.badge-shell{position:relative;display:inline-flex;align-items:center;height:36px;border:1px solid var(--badge-border);border-radius:9999px;background:var(--surface);color:var(--ink);box-shadow:var(--shadow);touch-action:pan-y;user-select:none;-webkit-user-select:none;transition:transform 180ms cubic-bezier(0.2,0.8,0.2,1),box-shadow 180ms cubic-bezier(0.2,0.8,0.2,1)}.badge-shell:hover,.badge-shell:focus-within{transform:translateY(-1px);box-shadow:var(--shadow-hover)}.badge-shell[data-swiping="true"]{transform:none;transition:none}.badge-link{display:inline-flex;height:34px;align-items:center;gap:5px;border-radius:9999px;padding:0 14px 0 36px;text-decoration:none;color:inherit;-webkit-user-drag:none}.badge-prefix{font-size:12px;font-weight:500;line-height:1;letter-spacing:-0.01em;color:var(--muted);transition:color 150ms ease-out}.badge-link:hover .badge-prefix{color:var(--ink)}.badge-wordmark{font-family:"Caveat",cursive;font-size:20px;font-weight:700;line-height:1;letter-spacing:-0.01em;color:var(--primary);transform:translateY(-1px);transition:color 150ms ease-out}.badge-dismiss{position:absolute;top:50%;left:5px;width:26px;height:26px;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:9999px;background:transparent;color:var(--muted);cursor:pointer;padding:0;pointer-events:none;transition:background-color 150ms ease-out,color 150ms ease-out}.badge-dismiss[data-dismiss-visible="true"]{pointer-events:auto;background:var(--pill-bg);color:var(--ink)}.badge-dismiss[data-dismiss-visible="true"]:hover{color:var(--danger)}.badge-dismiss:focus-visible{pointer-events:auto;outline:2px solid var(--primary);outline-offset:1px}.badge-icon-logo,.badge-icon-x{position:absolute;inset:0;display:inline-flex;align-items:center;justify-content:center;pointer-events:none;transition:opacity 150ms ease-out,transform 150ms ease-out}.badge-icon-logo img{width:18px;height:18px;display:block}.badge-icon-x{opacity:0;transform:scale(0.5) rotate(60deg);font-size:14px;font-weight:600;line-height:1}.badge-dismiss[data-dismiss-visible="true"] .badge-icon-logo{opacity:0;transform:scale(0.5) rotate(-60deg)}.badge-dismiss[data-dismiss-visible="true"] .badge-icon-x{opacity:1;transform:scale(1) rotate(0deg)}`
+
+export const PUBLIC_BADGE_SCRIPT = `(function(){var a=document.getElementById('alook-badge-anchor'),b=document.getElementById('alook-badge'),d=document.getElementById('alook-badge-dismiss');if(!a||!b||!d)return;var h=false,f=false,sw=null,sc=false;function sync(){var v=(h||f)?'true':'false';b.dataset.dismissVisible=v;d.dataset.dismissVisible=v;}function hide(){a.hidden=true;}b.addEventListener('pointerenter',function(e){if(e.pointerType!=='touch'){h=true;sync();}});b.addEventListener('pointerleave',function(){h=false;sync();});d.addEventListener('focus',function(){f=true;sync();});d.addEventListener('blur',function(){f=false;sync();});d.addEventListener('click',function(e){e.stopPropagation();hide();});b.addEventListener('pointerdown',function(e){sc=false;if(!e.isPrimary||(e.pointerType==='mouse'&&e.button!==0))return;if(e.target&&e.target.closest&&e.target.closest('button'))return;sw={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now(),active:false};});b.addEventListener('pointermove',function(e){if(!sw||sw.id!==e.pointerId)return;var dx=e.clientX-sw.x,dy=e.clientY-sw.y;if(!sw.active){if(Math.abs(dy)>Math.abs(dx)&&Math.abs(dy)>=8){sw=null;return;}if(dx<8)return;sw.active=true;b.dataset.swiping='true';try{b.setPointerCapture&&b.setPointerCapture(e.pointerId);}catch(_){}}var off=Math.max(0,dx);a.style.transform='translateX('+off+'px)';a.style.opacity=String(Math.max(0.25,1-off/120));});function end(e,c){if(!sw||sw.id!==e.pointerId)return;var s=sw;sw=null;try{b.hasPointerCapture&&b.hasPointerCapture(e.pointerId)&&b.releasePointerCapture(e.pointerId);}catch(_){}b.dataset.swiping='false';if(!s.active){a.style.transform='';a.style.opacity='';return;}if(!c){sc=true;var dx=Math.max(0,e.clientX-s.x),v=dx/Math.max(1,performance.now()-s.t);if(dx>=48||(dx>=24&&v>=0.35)){hide();return;}}a.style.transform='';a.style.opacity='';}b.addEventListener('pointerup',function(e){end(e,false);});b.addEventListener('pointercancel',function(e){end(e,true);});b.addEventListener('click',function(e){if(sc){sc=false;e.preventDefault();e.stopPropagation();}},true);})();`
+
 export interface ApiPublicDocHtmlInput {
   title: string
   markdown: string
@@ -317,24 +323,7 @@ body {
 .doc-toc a { display: block; font-size: 0.8125rem; line-height: 1.4; color: var(--muted); text-decoration: none; }
 .doc-toc a:hover { color: var(--ink); }
 .doc-toc li[data-level="3"] a { padding-left: 10px; font-size: 0.78rem; }
-.badge-anchor { position: fixed; z-index: 50; right: calc(16px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease-out; }
-.badge-anchor[hidden] { display: none; }
-.badge-shell { position: relative; display: inline-flex; align-items: center; height: 36px; border: 1px solid var(--badge-border); border-radius: 9999px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); touch-action: pan-y; user-select: none; -webkit-user-select: none; transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-.badge-shell:hover, .badge-shell:focus-within { transform: translateY(-1px); box-shadow: var(--shadow-hover); }
-.badge-shell[data-swiping="true"] { transform: none; transition: none; }
-.badge-link { display: inline-flex; height: 34px; align-items: center; gap: 5px; border-radius: 9999px; padding: 0 14px 0 36px; text-decoration: none; color: inherit; -webkit-user-drag: none; }
-.badge-prefix { font-size: 12px; font-weight: 500; line-height: 1; letter-spacing: -0.01em; color: var(--muted); transition: color 150ms ease-out; }
-.badge-link:hover .badge-prefix { color: var(--ink); }
-.badge-wordmark { font-family: "Caveat", cursive; font-size: 20px; font-weight: 700; line-height: 1; letter-spacing: -0.01em; color: var(--primary); transform: translateY(-1px); transition: color 150ms ease-out; }
-.badge-dismiss { position: absolute; top: 50%; left: 5px; width: 26px; height: 26px; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 9999px; background: transparent; color: var(--muted); cursor: pointer; padding: 0; pointer-events: none; transition: background-color 150ms ease-out, color 150ms ease-out; }
-.badge-dismiss[data-dismiss-visible="true"] { pointer-events: auto; background: var(--pill-bg); color: var(--ink); }
-.badge-dismiss[data-dismiss-visible="true"]:hover { color: var(--danger); }
-.badge-dismiss:focus-visible { pointer-events: auto; outline: 2px solid var(--primary); outline-offset: 1px; }
-.badge-icon-logo, .badge-icon-x { position: absolute; inset: 0; display: inline-flex; align-items: center; justify-content: center; pointer-events: none; transition: opacity 150ms ease-out, transform 150ms ease-out; }
-.badge-icon-logo img { width: 18px; height: 18px; display: block; }
-.badge-icon-x { opacity: 0; transform: scale(0.5) rotate(60deg); font-size: 14px; font-weight: 600; line-height: 1; }
-.badge-dismiss[data-dismiss-visible="true"] .badge-icon-logo { opacity: 0; transform: scale(0.5) rotate(-60deg); }
-.badge-dismiss[data-dismiss-visible="true"] .badge-icon-x { opacity: 1; transform: scale(1) rotate(0deg); }
+${PUBLIC_BADGE_CSS}
 @media (prefers-reduced-motion: reduce) {
   .badge-anchor, .badge-shell, .badge-prefix, .badge-wordmark, .badge-dismiss, .badge-icon-logo, .badge-icon-x { transition: none; }
 }
@@ -342,73 +331,13 @@ body {
 }
 
 function publicDocScript(): string {
-  return `
-(function(){
-  document.addEventListener('click',function(e){
-    var btn=e.target&&e.target.closest&&e.target.closest('[data-copy-code]');
-    if(!btn)return;
-    var block=btn.closest('.doc-code-block');
-    var code=block&&block.querySelector('pre code');
-    if(!code||!navigator.clipboard)return;
-    navigator.clipboard.writeText(code.textContent||'').then(function(){
-      btn.textContent='Copied';
-      setTimeout(function(){btn.textContent='Copy';},1400);
-    }).catch(function(){});
-  });
-  var anchor=document.getElementById('alook-badge-anchor');
-  var badge=document.getElementById('alook-badge');
-  var dismiss=document.getElementById('alook-badge-dismiss');
-  if(!anchor||!badge||!dismiss)return;
-  var hovered=false,focused=false,swipe=null,suppressClick=false;
-  function sync(){var v=(hovered||focused)?'true':'false';badge.dataset.dismissVisible=v;dismiss.dataset.dismissVisible=v;}
-  function hide(){anchor.hidden=true;}
-  badge.addEventListener('pointerenter',function(e){if(e.pointerType!=='touch'){hovered=true;sync();}});
-  badge.addEventListener('pointerleave',function(){hovered=false;sync();});
-  dismiss.addEventListener('focus',function(){focused=true;sync();});
-  dismiss.addEventListener('blur',function(){focused=false;sync();});
-  dismiss.addEventListener('click',function(e){e.stopPropagation();hide();});
-  badge.addEventListener('pointerdown',function(e){
-    suppressClick=false;
-    if(!e.isPrimary||(e.pointerType==='mouse'&&e.button!==0))return;
-    if(e.target&&e.target.closest&&e.target.closest('button'))return;
-    swipe={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now(),active:false};
-  });
-  badge.addEventListener('pointermove',function(e){
-    if(!swipe||swipe.id!==e.pointerId)return;
-    var dx=e.clientX-swipe.x,dy=e.clientY-swipe.y;
-    if(!swipe.active){
-      if(Math.abs(dy)>Math.abs(dx)&&Math.abs(dy)>=8){swipe=null;return;}
-      if(dx<8)return;
-      swipe.active=true;badge.dataset.swiping='true';
-      try{badge.setPointerCapture&&badge.setPointerCapture(e.pointerId);}catch(_){}
-    }
-    var off=Math.max(0,dx);
-    anchor.style.transform='translateX('+off+'px)';
-    anchor.style.opacity=String(Math.max(0.25,1-off/120));
-  });
-  function endSwipe(e,cancel){
-    if(!swipe||swipe.id!==e.pointerId)return;
-    var s=swipe;swipe=null;
-    try{badge.hasPointerCapture&&badge.hasPointerCapture(e.pointerId)&&badge.releasePointerCapture(e.pointerId);}catch(_){}
-    badge.dataset.swiping='false';
-    if(!s.active){anchor.style.transform='';anchor.style.opacity='';return;}
-    if(!cancel){
-      suppressClick=true;
-      var dx=Math.max(0,e.clientX-s.x),v=dx/Math.max(1,performance.now()-s.t);
-      if(dx>=48||(dx>=24&&v>=0.35)){hide();return;}
-    }
-    anchor.style.transform='';anchor.style.opacity='';
-  }
-  badge.addEventListener('pointerup',function(e){endSwipe(e,false);});
-  badge.addEventListener('pointercancel',function(e){endSwipe(e,true);});
-  badge.addEventListener('click',function(e){if(suppressClick){suppressClick=false;e.preventDefault();e.stopPropagation();}},true);
-})();`.trim()
+  return `(function(){document.addEventListener('click',function(e){var btn=e.target&&e.target.closest&&e.target.closest('[data-copy-code]');if(!btn)return;var block=btn.closest('.doc-code-block');var code=block&&block.querySelector('pre code');if(!code||!navigator.clipboard)return;navigator.clipboard.writeText(code.textContent||'').then(function(){btn.textContent='Copied';setTimeout(function(){btn.textContent='Copy';},1400);}).catch(function(){});});})();${PUBLIC_BADGE_SCRIPT}`
 }
 
 const EDITORIAL_CSS = editorialCss()
 const PUBLIC_DOC_SCRIPT = publicDocScript()
 
-function cspSha256(content: string): string {
+export function cspSha256(content: string): string {
   return `'sha256-${createHash("sha256").update(content, "utf8").digest("base64")}'`
 }
 
@@ -448,9 +377,7 @@ export function renderPublicDocResponse(input: ApiPublicDocHtmlInput): Response 
         .join("")}</ul></nav>`
     : ""
 
-  const badgeHtml = `<div id="alook-badge-anchor" class="badge-anchor"><span id="alook-badge" class="badge-shell" data-slot="badge" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageBadge}" data-dismiss-visible="false" data-swiping="false"><a href="${ALOOK_HOME_URL}" target="_blank" rel="noopener noreferrer" draggable="false" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageBadgeLink}" class="badge-link"><span class="badge-prefix">Made with</span><span class="badge-wordmark">Alook</span></a><button id="alook-badge-dismiss" type="button" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageBadgeDismiss}" data-dismiss-visible="false" aria-label="Hide Made with Alook badge" class="badge-dismiss"><span aria-hidden="true" class="badge-icon-logo"><img src="/alook.svg" alt="" width="18" height="18"></span><span aria-hidden="true" class="badge-icon-x">&times;</span></button></span></div>`
-
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow"><title>${escapedTitle} · Alook</title><style>${EDITORIAL_CSS}</style></head><body><div class="doc-shell" data-has-toc="${showToc ? "true" : "false"}"><article class="doc-article" data-testid="${PUBLIC_PAGE_TESTIDS.publicDocArticle}"><header><h1 class="doc-title">${escapedTitle}</h1><p class="doc-meta">${escapeHtmlText(updatedLabel)}</p></header><div class="doc-prose">${bodyHtml}</div></article>${tocHtml}</div>${badgeHtml}<script>${PUBLIC_DOC_SCRIPT}</script></body></html>`
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow"><title>${escapedTitle} · Alook</title><style>${EDITORIAL_CSS}</style></head><body><div class="doc-shell" data-has-toc="${showToc ? "true" : "false"}"><article class="doc-article" data-testid="${PUBLIC_PAGE_TESTIDS.publicDocArticle}"><header><h1 class="doc-title">${escapedTitle}</h1><p class="doc-meta">${escapeHtmlText(updatedLabel)}</p></header><div class="doc-prose">${bodyHtml}</div></article>${tocHtml}</div>${PUBLIC_BADGE_HTML}<script>${PUBLIC_DOC_SCRIPT}</script></body></html>`
 
   return new Response(html, {
     status: 200,

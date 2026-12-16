@@ -693,6 +693,22 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     locality: { kind: "cloud_only" },
   },
   {
+    id: "pages.assets.upload",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/pages\/[^/]+\/assets$/,
+    capability: "attach",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "pages.assets.read",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/pages\/[^/]+\/assets\/[^/]+$/,
+    capability: "read",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
     id: "pages.operations",
     methods: ["POST"],
     pattern: /^\/api\/community\/pages\/[^/]+\/operations$/,

@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { preconnect } from "react-dom"
-import { ArrowUpRight, File, FileText } from "@/components/icons/lucide"
+import { ArrowUpRight, File, FileText, Presentation } from "@/components/icons/lucide"
 import {
   useDebouncedIntentCallback,
   usePageViewerPrefetchAction,
@@ -17,6 +17,7 @@ import {
 import { tid } from "@/lib/community/testids"
 import { useUiHandlers } from "@/stores/community"
 import { preloadAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
+import { preloadAlookSlidesSheetSurface } from "@/components/community/pages/alook-slides-sheet-lazy"
 import { preloadOpenArtifactSheet } from "./open-artifact-lazy"
 import styles from "./open-artifact-card.module.css"
 
@@ -71,6 +72,28 @@ function DocFallbackSvg() {
   )
 }
 
+function SlidesFallbackSvg() {
+  return (
+    <svg
+      viewBox="0 0 320 200"
+      fill="none"
+      aria-hidden="true"
+      data-fallback-kind="slides"
+      className={styles.fallbackSvg}
+    >
+      <rect x="20" y="20" width="280" height="156" rx="10" fill="var(--oa-svg-surface)" stroke="var(--oa-svg-line)" />
+      <rect x="42" y="46" width="54" height="5" rx="2.5" fill="var(--oa-blue)" />
+      <rect x="42" y="62" width="168" height="12" rx="4" fill="var(--oa-svg-ink)" />
+      <rect x="42" y="82" width="128" height="10" rx="4" fill="var(--oa-svg-ink)" fillOpacity="0.55" />
+      <rect x="42" y="106" width="196" height="5" rx="2.5" fill="var(--oa-svg-muted)" />
+      <rect x="42" y="118" width="160" height="5" rx="2.5" fill="var(--oa-svg-muted)" />
+      <circle cx="144" cy="156" r="3" fill="var(--oa-blue)" />
+      <circle cx="158" cy="156" r="2.5" fill="var(--oa-svg-muted)" />
+      <circle cx="170" cy="156" r="2.5" fill="var(--oa-svg-muted)" />
+    </svg>
+  )
+}
+
 export function OpenArtifactCard({
   page,
   sourceMessageId,
@@ -86,8 +109,10 @@ export function OpenArtifactCard({
 }) {
   const typeInfo = describePageType(page.type)
   const isDoc = typeInfo.kind === "docs"
-  const coverUrl = isDoc ? null : buildPageCoverUrl(page.id, sourceMessageId)
-  const preconnectOrigin = isDoc ? null : resolvePageHostPreconnectOrigin()
+  const isSlides = typeInfo.kind === "slides"
+  const isNativeMarkdown = isDoc || isSlides
+  const coverUrl = isNativeMarkdown ? null : buildPageCoverUrl(page.id, sourceMessageId)
+  const preconnectOrigin = isNativeMarkdown ? null : resolvePageHostPreconnectOrigin()
   if (preconnectOrigin) {
     preconnect(preconnectOrigin)
   }
@@ -99,11 +124,13 @@ export function OpenArtifactCard({
     void preloadOpenArtifactSheet().catch(() => {})
     if (isDoc) {
       void preloadAlookDocSheetSurface().catch(() => {})
+    } else if (isSlides) {
+      void preloadAlookSlidesSheetSurface().catch(() => {})
     }
     onPrefetch?.()
   }
   const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useDebouncedIntentCallback(
-    onPrefetch || isDoc ? triggerImmediatePrefetch : undefined,
+    onPrefetch || isNativeMarkdown ? triggerImmediatePrefetch : undefined,
     disabled,
   )
 
@@ -113,7 +140,7 @@ export function OpenArtifactCard({
       disabled={disabled}
       data-testid={tid.openArtifactCard(page.id)}
       data-page-type={page.type}
-      data-has-cover={isDoc ? "false" : (isError ? "false" : "true")}
+      data-has-cover={isNativeMarkdown ? "false" : (isError ? "false" : "true")}
       onPointerEnter={schedulePrefetch}
       onPointerLeave={cancelPrefetch}
       onPointerDown={() => {
@@ -132,7 +159,7 @@ export function OpenArtifactCard({
       <span className={styles.surface}>
         <span className={styles.viewportWrap} aria-hidden="true">
           <span className={styles.viewport}>
-            {isDoc ? (
+            {isNativeMarkdown ? (
               page.excerpt ? (
                 <span className={styles.docPreview} data-testid={tid.docCardExcerpt}>
                   <span className={styles.docPreviewTitle}>{page.title}</span>
@@ -140,6 +167,8 @@ export function OpenArtifactCard({
                   <span className={styles.docPreviewExcerpt}>{page.excerpt}</span>
                   <span className={styles.docPreviewFade} />
                 </span>
+              ) : isSlides ? (
+                <SlidesFallbackSvg />
               ) : (
                 <DocFallbackSvg />
               )
@@ -167,7 +196,9 @@ export function OpenArtifactCard({
             <span className={styles.icon} aria-hidden="true">
               {isDoc
                 ? <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-                : <File className="size-3.5 shrink-0" aria-hidden="true" />}
+                : isSlides
+                  ? <Presentation className="size-3.5 shrink-0" aria-hidden="true" />
+                  : <File className="size-3.5 shrink-0" aria-hidden="true" />}
             </span>
             <span className={styles.textGroup}>
               <span className={styles.title}>{page.title}</span>

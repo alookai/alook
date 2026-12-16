@@ -6573,6 +6573,52 @@
     ],
     "reason": "Thin dynamic-import wrapper around AlookDocSheetSurface with no standalone UI surface."
   },
+  "src/web/src/components/community/pages/alook-slides-sheet-body.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-open-artifact--editable-slides-sheet",
+        "region": "Editable Alook Light Technostalgia Slides sheet surface with floating header, Style popover, and navigation"
+      },
+      {
+        "story": "web-business-open-artifact--alook-dark-slides",
+        "region": "Alook Dark Technostalgia Slides sheet surface"
+      },
+      {
+        "story": "web-business-open-artifact--readonly-slides-sheet",
+        "region": "Readonly headerless Slides sheet surface with floating corner actions"
+      },
+      {
+        "story": "web-business-open-artifact--custom-theme-slides",
+        "region": "Slides sheet surface rendering scoped custom theme.css with Custom theme toggle"
+      }
+    ],
+    "reason": "AlookSlidesSheetSurface composes SlideStage, SlideThumb, Style/Layout/Image popovers, and ETag sync inside OpenArtifactSheet for type='slides' pages."
+  },
+  "src/web/src/components/community/pages/alook-slides-sheet-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-open-artifact--editable-slides-sheet",
+        "region": "Preloadable lazy loader wrapper for the Slides sheet surface"
+      }
+    ],
+    "reason": "Thin dynamic-import wrapper around AlookSlidesSheetSurface with no standalone UI surface."
+  },
+  "src/web/src/components/community/pages/alook-slides-stage.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-open-artifact--editable-slides-sheet",
+        "region": "Scaled 960x540 16:9 SlideStage canvas inside the Slides sheet"
+      },
+      {
+        "story": "web-business-open-artifact--custom-theme-slides",
+        "region": "SlideStage and SlideThumb filmstrip previews with custom theme.css"
+      }
+    ],
+    "reason": "SlideStage and SlideThumb render inside AlookSlidesSheetSurface across all four authored Slides stories."
+  },
   "src/web/src/components/community/pages/page-loading-overlay.tsx": {
     "kind": "direct",
     "examples": [

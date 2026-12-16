@@ -246,6 +246,7 @@ export function AlookDocReader({
   parsedDoc: externalDoc,
   updatedAt,
   fullscreen,
+  headerless = false,
   headings: externalHeadings,
 }: {
   title: string
@@ -253,6 +254,7 @@ export function AlookDocReader({
   parsedDoc?: DocNode
   updatedAt?: string
   fullscreen: boolean
+  headerless?: boolean
   headings?: DocHeading[]
 }) {
   const parsed = useMemo(() => {
@@ -281,6 +283,7 @@ export function AlookDocReader({
       <div
         className={`${styles.layout} ${hasToc ? styles.layoutWithToc : ""}`}
         data-fullscreen={fullscreen ? "true" : "false"}
+        data-headerless={headerless ? "true" : "false"}
       >
         <article className={styles.article} data-testid={tid.docReader}>
           <div className={styles.headerBlock}>

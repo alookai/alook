@@ -2,9 +2,9 @@ import { PAGE_COVER_MAX_BYTES } from "../index"
 
 export const pageCoverKey = (id: string) => `page-covers/${id}`
 
-export async function readPageCoverBody(request: Request) {
+export async function readPageCoverBody(request: Request, maxBytes = PAGE_COVER_MAX_BYTES) {
   const declared = Number(request.headers.get("content-length"))
-  if (declared > PAGE_COVER_MAX_BYTES) return { ok: false as const, status: 413 }
+  if (declared > maxBytes) return { ok: false as const, status: 413 }
   const reader = request.body?.getReader()
   if (!reader) return { ok: false as const, status: 400 }
   const chunks: Uint8Array[] = []
@@ -14,7 +14,7 @@ export async function readPageCoverBody(request: Request) {
       const { done, value } = await reader.read()
       if (done) break
       length += value.length
-      if (length > PAGE_COVER_MAX_BYTES) {
+      if (length > maxBytes) {
         await reader.cancel().catch(() => {})
         return { ok: false as const, status: 413 }
       }

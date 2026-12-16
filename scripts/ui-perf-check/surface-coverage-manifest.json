@@ -22,6 +22,9 @@
     "overlay:src/web/src/components/community/messages/media/open-artifact-sheet.tsx": [
       "docs_sheet"
     ],
+    "overlay:src/web/src/components/community/pages/alook-slides-sheet-body.tsx": [
+      "docs_sheet"
+    ],
     "overlay:src/web/src/components/community/shell/community-panel.tsx": [
       "member_sidebar"
     ],

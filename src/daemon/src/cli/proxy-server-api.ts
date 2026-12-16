@@ -706,7 +706,16 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
       markdown: req.markdown,
       ifMatch: req.ifMatch,
       ...(req.title ? { title: req.title } : {}),
+      ...(req.themeCss !== undefined ? { themeCss: req.themeCss } : {}),
     }) as ReturnType<NonNullable<ServerApi["pageDocWrite"]>>,
+    pageAssetUpload: async (req) => {
+      const response = await fetchImpl(`${base}/api/community/pages/${encodeURIComponent(req.id)}/assets`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${config.voucher}`, "content-type": req.contentType },
+        body: new Uint8Array(req.data),
+      });
+      return parseJsonResponse<{ path: string; name: string; contentType: string; size: number; url: string }>(response, "pageAssetUpload");
+    },
     read: callRead,
     resolve: callResolve,
     listMembers: callListMembers,
