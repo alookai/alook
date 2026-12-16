@@ -630,14 +630,14 @@ function createScrollEngine(
         snapshotGeometry(root, geo)
         return true
       }
-      if (trigger === "footer-resize" || trigger === "viewport-resize" || trigger === "keyboard-settle" || trigger === "content-resize") {
+      const unshiftedUpward = trigger === "content-resize" && !!prevGeo && prevGeo.clientHeight === geo.clientHeight && prevGeo.clientWidth === geo.clientWidth && prevGeo.tailPaddingEnd === props.tailPaddingEnd && Math.abs(geo.scrollHeight - prevGeo.scrollHeight) <= 0.5 && geo.scrollTop < prevGeo.scrollTop - 0.5 && performance.now() - lastScrollInput < PREVIEW_SCROLL_IDLE_MS
+      if (unshiftedUpward) {
+        state.tailOffsetPx = Math.max(0, Math.min(maxScroll - geo.scrollTop, CONVERSATION_TAIL_SPACE_PX))
+        snapshotGeometry(root, geo)
+      } else if (trigger === "footer-resize" || trigger === "viewport-resize" || trigger === "keyboard-settle" || trigger === "content-resize") {
         writeScrollTop(Math.max(0, Math.min(maxScroll - state.tailOffsetPx, maxScroll)), false)
-      } else {
-        state.tailOffsetPx = 0
-        writeScrollTop(maxScroll, false)
-      }
-      recordSyncedLayout(root, prevFirstKey, prevTailKey)
-      syncIndicators(false)
+      } else { state.tailOffsetPx = 0; writeScrollTop(maxScroll, false) }
+      recordSyncedLayout(root, prevFirstKey, prevTailKey); syncIndicators(false)
       return true
     }
 
@@ -682,11 +682,11 @@ function createScrollEngine(
       return true
     }
 
-    if (scrollBookkeepingNeedsAnchor && !prepended && !opts?.prefixShifted && trigger !== "layout-prepend") {
+    const unshiftedUserScroll = trigger === "content-resize" && !!prevGeo && prevGeo.clientHeight === geo.clientHeight && prevGeo.clientWidth === geo.clientWidth && Math.abs(geo.scrollHeight - prevGeo.scrollHeight) <= 0.5 && Math.abs(geo.scrollTop - prevGeo.scrollTop) > 0.5 && performance.now() - lastScrollInput < PREVIEW_SCROLL_IDLE_MS
+    if ((scrollBookkeepingNeedsAnchor || unshiftedUserScroll) && !prepended && !opts?.prefixShifted && trigger !== "layout-prepend") {
       if (scrollBookkeepingRafId === null) scrollBookkeepingNeedsAnchor = false
       state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
-      snapshotGeometry(root)
-      syncIndicators(false)
+      snapshotGeometry(root, geo); syncIndicators(false)
       return true
     }
 
@@ -883,7 +883,7 @@ function createScrollEngine(
         if (readReady && props.dataState !== "error" && props.dataState !== "empty" && state.mode === "following" && !props.hasMoreNewer && root) {
           hiddenResumeFollowing = { entry: props.positionEntry, root }
         } else if (props.dataState === "error" || props.dataState === "empty") hiddenResumeFollowing = null
-        manualOriginEpoch = null; presentOriginEpoch = null; setResumeValidated(false); clearAllPagination()
+        manualOriginEpoch = null; presentOriginEpoch = null; lastScrollInput = -Infinity; setResumeValidated(false); clearAllPagination()
         clearSmoothSnapTimer(); cancelScrollBookkeeping()
         if (rafId !== null) { window.cancelAnimationFrame(rafId); rafId = null }
         return

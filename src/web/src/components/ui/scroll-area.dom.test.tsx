@@ -1,3 +1,4 @@
+import * as React from "react"
 import globalsCss from "../../app/globals.css?raw"
 import rootLayoutSource from "../../app/layout.tsx?raw"
 import { CSPProvider } from "@base-ui/react/csp-provider"
@@ -406,5 +407,41 @@ describe("ScrollArea", () => {
     const lastRead = order.findLastIndex((entry) => entry.startsWith("read:"))
     expect(firstWrite).toBeGreaterThan(-1)
     expect(lastRead).toBeLessThan(firstWrite)
+  })
+
+  it("toggles data-scrolling and data-overflow-y-end imperatively without re-rendering ScrollAreaRoot on scroll", async () => {
+    let rootCommits = 0
+    function CountingRoot(props: React.ComponentProps<"div">) {
+      React.useEffect(() => { rootCommits += 1 })
+      return <div {...props} />
+    }
+    const view = render(
+      <ScrollAreaRoot className="h-50 w-40" render={<CountingRoot />}>
+        <ScrollAreaViewport data-testid="imperative-viewport">
+          <ScrollAreaContent><div className="h-240">Tall content</div></ScrollAreaContent>
+        </ScrollAreaViewport>
+        <ScrollBar orientation="vertical" />
+      </ScrollAreaRoot>,
+    )
+    const root = view.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
+    const viewport = view.getByTestId("imperative-viewport")
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 })
+    Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 1200 })
+    Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
+    Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 200 })
+
+    await act(async () => { viewport.scrollTop = 1000; fireEvent.scroll(viewport); await Promise.resolve() })
+    expect(root).not.toHaveAttribute("data-overflow-y-end")
+    expect(root).toHaveAttribute("data-scrolling")
+
+    const commitsAtBottom = rootCommits
+    await act(async () => { viewport.scrollTop = 980; fireEvent.scroll(viewport); await Promise.resolve() })
+    expect(root).toHaveAttribute("data-overflow-y-end")
+    expect(viewport).toHaveAttribute("data-overflow-y-end")
+    expect(rootCommits).toBe(commitsAtBottom)
+
+    await act(async () => { viewport.scrollTop = 1000; fireEvent.scroll(viewport); await Promise.resolve() })
+    expect(root).not.toHaveAttribute("data-overflow-y-end")
+    expect(rootCommits).toBe(commitsAtBottom)
   })
 })

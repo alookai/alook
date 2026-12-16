@@ -148,6 +148,7 @@ export function renderMessageListView(
       <ScrollAreaRoot data-alook="message-stream" data-message-scroller-boundary className="relative isolate min-h-0 min-w-0 flex-1">
         <div
           data-slot="message-list-fade-layer"
+          data-fade-static={capsuleHeight >= CONVERSATION_TAIL_SPACE_PX ? "" : undefined}
           className="relative z-10 size-full min-h-0 min-w-0 alook-rounded-inherit"
         >
           <ScrollAreaViewport
@@ -220,6 +221,7 @@ export function MessageListSkeleton({ variant = "channel", capsuleHeight = CONVE
       <ScrollAreaRoot data-alook="message-stream" data-message-scroller-boundary className="relative isolate min-h-0 min-w-0 flex-1">
         <div
           data-slot="message-list-fade-layer"
+          data-fade-static={capsuleHeight >= CONVERSATION_TAIL_SPACE_PX ? "" : undefined}
           className="relative z-10 size-full min-h-0 min-w-0 alook-rounded-inherit"
         >
           <ScrollAreaViewport

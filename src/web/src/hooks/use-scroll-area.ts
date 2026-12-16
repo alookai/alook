@@ -24,10 +24,12 @@ type ScrollAreaContextValue = {
   thumbYRef: React.RefObject<HTMLDivElement | null>
   scrollbarXRef: React.RefObject<HTMLDivElement | null>
   thumbXRef: React.RefObject<HTMLDivElement | null>
+  bindRootRef: (node: HTMLDivElement | null) => void
+  bindViewportRef: (node: HTMLDivElement | null) => void
+  bindScrollbarYRef: (node: HTMLDivElement | null) => void
+  bindScrollbarXRef: (node: HTMLDivElement | null) => void
   hiddenState: ScrollAreaHiddenState
-  overflowEdges: ScrollAreaOverflowEdges
   hovering: boolean
-  scrolling: boolean
   setHovering: React.Dispatch<React.SetStateAction<boolean>>
   computeThumbPosition: () => void
   onViewportScroll: () => void
@@ -106,7 +108,16 @@ function cancelScrollAreaTask(task: ScrollAreaSyncTask) {
   pendingScrollAreaTasks.delete(task)
 }
 
+function applyEdgeAttributes(el: HTMLDivElement | null, edges: ScrollAreaOverflowEdges) {
+  if (!el) return
+  el.toggleAttribute("data-overflow-x-start", edges.xStart)
+  el.toggleAttribute("data-overflow-x-end", edges.xEnd)
+  el.toggleAttribute("data-overflow-y-start", edges.yStart)
+  el.toggleAttribute("data-overflow-y-end", edges.yEnd)
+}
+
 export function useScrollAreaController(): ScrollAreaContextValue {
+  const rootRef = React.useRef<HTMLDivElement | null>(null)
   const viewportRef = React.useRef<HTMLDivElement | null>(null)
   const scrollbarYRef = React.useRef<HTMLDivElement | null>(null)
   const thumbYRef = React.useRef<HTMLDivElement | null>(null)
@@ -115,16 +126,38 @@ export function useScrollAreaController(): ScrollAreaContextValue {
   const dragRef = React.useRef<DragState | null>(null)
   const scrollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const syncTaskRef = React.useRef<ScrollAreaSyncTask | null>(null)
+  const overflowEdgesRef = React.useRef<ScrollAreaOverflowEdges>({ xStart: false, xEnd: false, yStart: false, yEnd: false })
+  const scrollingRef = React.useRef(false)
 
   const [hiddenState, setHiddenState] = React.useState<ScrollAreaHiddenState>({ x: true, y: true })
-  const [overflowEdges, setOverflowEdges] = React.useState<ScrollAreaOverflowEdges>({
-    xStart: false,
-    xEnd: false,
-    yStart: false,
-    yEnd: false,
-  })
   const [hovering, setHovering] = React.useState(false)
-  const [scrolling, setScrolling] = React.useState(false)
+
+  const setScrolling = React.useCallback((next: boolean) => {
+    if (scrollingRef.current === next) return
+    scrollingRef.current = next
+    rootRef.current?.toggleAttribute("data-scrolling", next)
+    scrollbarYRef.current?.toggleAttribute("data-scrolling", next)
+    scrollbarXRef.current?.toggleAttribute("data-scrolling", next)
+  }, [])
+
+  const bindRootRef = React.useCallback((node: HTMLDivElement | null) => {
+    rootRef.current = node
+    if (!node) return
+    node.toggleAttribute("data-scrolling", scrollingRef.current)
+    applyEdgeAttributes(node, overflowEdgesRef.current)
+  }, [])
+  const bindViewportRef = React.useCallback((node: HTMLDivElement | null) => {
+    viewportRef.current = node
+    if (node) applyEdgeAttributes(node, overflowEdgesRef.current)
+  }, [])
+  const bindScrollbarYRef = React.useCallback((node: HTMLDivElement | null) => {
+    scrollbarYRef.current = node
+    node?.toggleAttribute("data-scrolling", scrollingRef.current)
+  }, [])
+  const bindScrollbarXRef = React.useCallback((node: HTMLDivElement | null) => {
+    scrollbarXRef.current = node
+    node?.toggleAttribute("data-scrolling", scrollingRef.current)
+  }, [])
 
   const clearScrollTimer = React.useCallback(() => {
     if (scrollTimerRef.current !== null) {
@@ -201,14 +234,17 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       yStart: !hiddenY && scrollTop > OVERFLOW_EPSILON_PX,
       yEnd: !hiddenY && maxScrollY - scrollTop > OVERFLOW_EPSILON_PX,
     }
-    setOverflowEdges((prev) => (
-      prev.xStart === nextEdges.xStart
-      && prev.xEnd === nextEdges.xEnd
-      && prev.yStart === nextEdges.yStart
-      && prev.yEnd === nextEdges.yEnd
-        ? prev
-        : nextEdges
-    ))
+    const prevEdges = overflowEdgesRef.current
+    if (
+      prevEdges.xStart !== nextEdges.xStart
+      || prevEdges.xEnd !== nextEdges.xEnd
+      || prevEdges.yStart !== nextEdges.yStart
+      || prevEdges.yEnd !== nextEdges.yEnd
+    ) {
+      overflowEdgesRef.current = nextEdges
+      applyEdgeAttributes(rootRef.current, nextEdges)
+      applyEdgeAttributes(viewportRef.current, nextEdges)
+    }
   }, [])
 
   const syncThumbPositionNow = React.useCallback(() => {
@@ -244,7 +280,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       scrollTimerRef.current = null
       if (!dragRef.current) setScrolling(false)
     }, SCROLL_IDLE_TIMEOUT_MS)
-  }, [clearScrollTimer, computeThumbPosition])
+  }, [clearScrollTimer, computeThumbPosition, setScrolling])
 
   const onThumbPointerDown = React.useCallback(
     (orientation: "vertical" | "horizontal", event: React.PointerEvent<HTMLDivElement>) => {
@@ -282,7 +318,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       clearScrollTimer()
       setScrolling(true)
     },
-    [clearScrollTimer],
+    [clearScrollTimer, setScrolling],
   )
 
   const onThumbPointerMove = React.useCallback(
@@ -317,7 +353,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       clearScrollTimer()
       setScrolling(false)
     },
-    [clearScrollTimer],
+    [clearScrollTimer, setScrolling],
   )
 
   const onTrackPointerDown = React.useCallback(
@@ -358,10 +394,12 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       thumbYRef,
       scrollbarXRef,
       thumbXRef,
+      bindRootRef,
+      bindViewportRef,
+      bindScrollbarYRef,
+      bindScrollbarXRef,
       hiddenState,
-      overflowEdges,
       hovering,
-      scrolling,
       setHovering,
       computeThumbPosition,
       onViewportScroll,
@@ -371,6 +409,10 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       onThumbPointerUp,
     }),
     [
+      bindRootRef,
+      bindScrollbarXRef,
+      bindScrollbarYRef,
+      bindViewportRef,
       computeThumbPosition,
       hiddenState,
       hovering,
@@ -379,8 +421,6 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       onThumbPointerUp,
       onTrackPointerDown,
       onViewportScroll,
-      overflowEdges,
-      scrolling,
     ],
   )
 }

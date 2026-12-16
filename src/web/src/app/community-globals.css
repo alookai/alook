@@ -37,24 +37,30 @@
   background-color: oklch(var(--forum-tag-text-l) var(--forum-tag-text-c) var(--forum-tag-hue));
 }
 
-/* Non-scrolling bottom alpha mask for MessageList driven by ScrollAreaRoot's
-   overflow-y-end state; keeps ConversationBackdrop transparent and avoids
-   WKWebView/Chromium composited scroll-mask clipping on ScrollAreaViewport. */
-[data-slot="scroll-area"][data-overflow-y-end] > [data-slot="message-list-fade-layer"] {
+/* Persistent non-scrolling bottom alpha mask for MessageList; keeps
+   ConversationBackdrop transparent and avoids WKWebView/Chromium mid-scroll
+   mask-layer reparenting on ScrollAreaViewport. */
+[data-slot="scroll-area"] > [data-slot="message-list-fade-layer"] {
+  --message-list-fade-end: #000;
   -webkit-mask-image: linear-gradient(
     to bottom,
     #000 0,
     #000 calc(100% - min(12%, calc(var(--spacing) * 10))),
-    transparent 100%
+    var(--message-list-fade-end) 100%
   );
   mask-image: linear-gradient(
     to bottom,
     #000 0,
     #000 calc(100% - min(12%, calc(var(--spacing) * 10))),
-    transparent 100%
+    var(--message-list-fade-end) 100%
   );
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
+}
+
+[data-slot="scroll-area"] > [data-slot="message-list-fade-layer"][data-fade-static],
+[data-slot="scroll-area"][data-overflow-y-end] > [data-slot="message-list-fade-layer"] {
+  --message-list-fade-end: transparent;
 }
 
 /* Mention highlight — underline */
