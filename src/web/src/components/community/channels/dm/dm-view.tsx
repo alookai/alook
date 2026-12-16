@@ -8,7 +8,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
 import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
 import { deriveThreadName, messagePreviewText, type MentionType } from "@alook/shared"
-import { dmHref } from "@/lib/community/navigation/community-route"
+import { dmHref, normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import {
   buildTextSelectionQuote,
   formatQuoteSourceRef,
@@ -17,7 +17,7 @@ import {
 } from "@/lib/community/messages/message-selection-quote"
 
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useContext, useEffect, useMemo, useState } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { toast } from "sonner"
@@ -94,37 +94,54 @@ import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { ConversationResolutionErrorFrame } from "../conversation-resolution-error-frame"
 import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
 import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
+import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useDmSeqContext } from "./use-dm-seq-context"
 
 function useDmAnchorSeq(dmId: string, routeCommitted: boolean, embedded: boolean): number | null {
   const { pathname, searchParams } = useCommunityApplicationLocation()
+  const routeFrame = useContext(CommunityRouteContext)
   const desktopTabs = useOptionalDesktopTabActions()
   const routeKey = dmHref(dmId)
   const routeMatchesDm = !embedded && pathname === routeKey
+  const matchingIntent = !embedded
+    && routeFrame?.navigation.entryIntent
+    && normalizeCommunityHref(routeFrame.navigation.entryIntent.href).pathname === routeKey
+    ? routeFrame.navigation.entryIntent
+    : null
+  const entryIntent = matchingIntent?.resume === true ? null : matchingIntent
+  const intentAnchorSeq = entryIntent
+    ? (parsePositiveSeqParam(new URLSearchParams(normalizeCommunityHref(entryIntent.href).search).get("seq")) ?? null)
+    : undefined
   const routeAnchorSeq = routeMatchesDm
     ? (parsePositiveSeqParam(searchParams?.get("seq") ?? null) ?? null)
     : null
-  const silentTabAnchorSeq = routeMatchesDm && routeAnchorSeq === null
+  const silentTabAnchorSeq = routeMatchesDm
+    && routeAnchorSeq === null
+    && (intentAnchorSeq === undefined || intentAnchorSeq === null)
     ? (desktopTabs?.peekSilentRestoreAnchorSeq(routeKey) ?? null)
     : null
-  const effectiveAnchorSeq = routeAnchorSeq ?? silentTabAnchorSeq
-  const [captured, setCaptured] = useState({ dmId, anchorSeq: effectiveAnchorSeq })
+  const effectiveAnchorSeq = intentAnchorSeq ?? routeAnchorSeq ?? silentTabAnchorSeq
+  const [captured, setCaptured] = useState({ dmId, anchorSeq: effectiveAnchorSeq, intent: entryIntent })
   if (!routeMatchesDm) {
-    if (captured.dmId !== dmId || captured.anchorSeq !== null) {
-      setCaptured({ dmId, anchorSeq: null })
+    if (captured.dmId !== dmId || captured.anchorSeq !== null || captured.intent !== null) {
+      setCaptured({ dmId, anchorSeq: null, intent: null })
     }
     return null
   }
   if (captured.dmId !== dmId) {
-    setCaptured({ dmId, anchorSeq: effectiveAnchorSeq })
+    setCaptured({ dmId, anchorSeq: effectiveAnchorSeq, intent: entryIntent })
     return effectiveAnchorSeq
   }
-  if (effectiveAnchorSeq !== null && captured.anchorSeq !== effectiveAnchorSeq) {
-    setCaptured({ dmId, anchorSeq: effectiveAnchorSeq })
+  if (effectiveAnchorSeq !== null && (captured.anchorSeq !== effectiveAnchorSeq || captured.intent !== entryIntent)) {
+    setCaptured({ dmId, anchorSeq: effectiveAnchorSeq, intent: entryIntent })
     return effectiveAnchorSeq
   }
-  if (effectiveAnchorSeq === null && !routeCommitted && captured.anchorSeq !== null) {
-    setCaptured({ dmId, anchorSeq: null })
+  const explicitNonSeqIntent = entryIntent !== null
+    && entryIntent !== captured.intent
+    && intentAnchorSeq === null
+    && silentTabAnchorSeq === null
+  if (effectiveAnchorSeq === null && (!routeCommitted || explicitNonSeqIntent) && captured.anchorSeq !== null) {
+    setCaptured({ dmId, anchorSeq: null, intent: entryIntent })
     return null
   }
   return effectiveAnchorSeq ?? captured.anchorSeq

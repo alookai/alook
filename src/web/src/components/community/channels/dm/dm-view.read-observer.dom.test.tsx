@@ -6,7 +6,10 @@ import { dmConversationEntryFixture, seedConversationEntry } from "@/test/conver
 import { messageResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
 import { installMessageScrollFixture, restoreMessageScrollFixture, resize } from "@/test/message-scroll-fixture"
 import { ConversationActivityContext } from "@/contexts/view-activity"
+import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
+import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
+import { useDmSeqContext } from "./use-dm-seq-context"
 import { ingestMessages } from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
 import { READ_COORDINATOR_DEBOUNCE_MS } from "@/hooks/community/read-coordinator"
@@ -330,6 +333,59 @@ describe("DmView real read observer gating", () => {
         { url: "/api/community/channels/dm-1/read", body: { lastReadMessageId: "m-2" } },
       ])
       expect(view.container.querySelector('[data-message-divider-for="m-2"] [data-new-divider]')).not.toBeNull()
+    } finally {
+      view.unmount()
+      owner.client.clear()
+    }
+  })
+
+  it("clears captured DM anchorSeq on explicit same-DM non-seq in-app navigation even when routeCommitted stays true", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    const entry = dmConversationEntryFixture()
+    entry.viewerId = "viewer"
+    entry.channelId = "dm-1"
+    entry.channel = { ...entry.channel, id: "dm-1" }
+    entry.access = { ...entry.access, channelId: "dm-1" }
+    entry.surfaceReceipt = { channelId: "dm-1", surfaceKind: "dm" }
+    entry.readState = { channelId: "dm-1", lastReadMessageId: "m-1", lastReadAt: "2026-10-01T00:00:01.000Z", lastReadSeq: 1 }
+    entry.messages = [
+      messageResourceFixture({ id: "m-1", channelId: "dm-1", authorId: "peer", seq: 1, content: "First", createdAt: "2026-10-01T00:00:01.000Z" }),
+      messageResourceFixture({ id: "m-2", channelId: "dm-1", authorId: "peer", seq: 2, content: "Second", createdAt: "2026-10-01T00:00:02.000Z" }),
+    ]
+    entry.profiles = [
+      profileResourceFixture({ id: "viewer", name: "Viewer", discriminator: "0001" }),
+      profileResourceFixture({ id: "peer", name: "Peer", discriminator: "0002" }),
+    ]
+    await seedConversationEntry(owner.client, entry)
+    window.history.replaceState(null, "", "/c/me/dm-1?seq=2")
+
+    const seqContextMock = vi.mocked(useDmSeqContext)
+    seqContextMock.mockClear()
+    const navigation: { entryIntent: { href: string; resume?: boolean } | null } = {
+      entryIntent: { href: "/c/me/dm-1?seq=2" },
+    }
+    const renderTree = () => (
+      <CommunityApplicationNavigation value={true}>
+        <CommunityTestProvider {...owner}>
+          <CommunityRouteContext value={{ navigation } as never}>
+            <ConversationActivityContext value={true}>
+              <DmView dmId="dm-1" routeCommitted={true} />
+            </ConversationActivityContext>
+          </CommunityRouteContext>
+        </CommunityTestProvider>
+      </CommunityApplicationNavigation>
+    )
+
+    const view = render(renderTree())
+    try {
+      expect(seqContextMock.mock.calls.at(-1)?.[0].anchorSeq).toBe(2)
+
+      act(() => {
+        navigation.entryIntent = { href: "/c/me/dm-1" }
+        commitCommunityApplicationHistory("push", "/c/me/dm-1")
+        view.rerender(renderTree())
+      })
+      expect(seqContextMock.mock.calls.at(-1)?.[0].anchorSeq).toBeNull()
     } finally {
       view.unmount()
       owner.client.clear()

@@ -388,6 +388,12 @@ export function ShellFrameView({
       ? <MobilePage key={modulePlan.route === "me-thread-detail" ? "me-thread-detail" : "me-detail"} parentPath={meDetailParentPath}>{content}</MobilePage>
       : content
   }, [children, checkpoint.targetHref, dmRetryNonce, handleDmChunkRetry, mainDmId, mainHref, mainKind, mainModule, modulePlan.route, profile.currentUser.id, routeCommitted, surface])
+  const railFooter = useMemo(() => (
+    <>
+      <ActiveSessionsRailCounter isWorkThreadsRoute={isThreadsSidebar} />
+      <OfflineMachineRailAlert onOpenMachines={rail.onOpenMachines} />
+    </>
+  ), [isThreadsSidebar, rail.onOpenMachines])
   if (modulePlan.route === "community-root-redirect") {
     return <CommunitySessionPendingFrame pathname={contentHref}>{main}</CommunitySessionPendingFrame>
   }
@@ -402,12 +408,7 @@ export function ShellFrameView({
         <ServerRail
           {...rail.railProps}
           bottomInset={userBarClearancePx}
-          footer={(
-            <>
-              <ActiveSessionsRailCounter isWorkThreadsRoute={isThreadsSidebar} />
-              <OfflineMachineRailAlert onOpenMachines={rail.onOpenMachines} />
-            </>
-          )}
+          footer={railFooter}
         />
       )}
       preserveHiddenMobileModules

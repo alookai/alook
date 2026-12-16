@@ -1,4 +1,4 @@
-import { createElement, useEffect, type ReactNode } from "react"
+import { createElement, memo, useEffect, type ReactNode } from "react"
 import { renderToString } from "react-dom/server"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
@@ -23,6 +23,9 @@ const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   channel: vi.fn(),
   commitRouteSpy: vi.fn(),
+  railRenderSpy: vi.fn(),
+  stableRailProps: {} as Record<string, unknown>,
+  stableOnOpenMachines: vi.fn(),
   lastFrame: null as { href: string; revision: number; publishedHref: string; navigationPending: boolean; pendingHref: string | null } | null,
 }))
 vi.mock("next/navigation", () => ({
@@ -38,7 +41,11 @@ vi.mock("@/contexts/community/current-user", () => ({
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false, useBreakpoint: () => mocks.breakpoint }))
 vi.mock("@/lib/community-onboarding", () => ({ useCommunityOnboarding: () => null }))
 vi.mock("./rail/use-shell-rail-controller", () => ({
-  useShellRailController: () => ({ railProps: {}, navigate: vi.fn() }),
+  useShellRailController: () => ({
+    railProps: mocks.stableRailProps,
+    onOpenMachines: mocks.stableOnOpenMachines,
+    navigate: vi.fn(),
+  }),
 }))
 vi.mock("./user-bar/use-shell-profile-controller", () => ({
   useShellProfileController: () => ({
@@ -62,7 +69,12 @@ vi.mock("@/components/ui/resizable", () => {
   const Panel = ({ children }: { children: ReactNode }) => createElement("div", null, children)
   return { ResizablePanelGroup: Panel, ResizablePanel: Panel, ResizableHandle: () => null }
 })
-vi.mock("./rail/server-rail", () => ({ ServerRail: () => <div data-testid="rail"><button data-testid="home">Home</button><input data-testid="rail-state" /></div> }))
+vi.mock("./rail/server-rail", () => ({
+  ServerRail: memo(function MockServerRail() {
+    mocks.railRenderSpy()
+    return <div data-testid="rail"><button data-testid="home">Home</button><input data-testid="rail-state" /></div>
+  }),
+}))
 vi.mock("./user-bar/user-bar", () => ({ UserBar: () => <div data-testid="userbar">{mocks.userId}</div> }))
 vi.mock("@/components/community/social/friends-route", () => ({ default: () => <div data-testid="main">me/friends</div> }))
 vi.mock("./community-me-routes-bundle", async () => ({
@@ -256,7 +268,7 @@ describe("common committed community frame", () => {
     })
   })
 
-  it("commits in-app DM navigation on the post-paint macrotask without Frame 1 collapse, Next.js wait, or double-commit", async () => {
+  it("commits in-app DM navigation synchronously on Frame 1 without Next.js wait or double-commit", async () => {
     mocks.segments = ["me", "friends"]
     mocks.pathname = "/c/me/friends"
     window.history.replaceState(null, "", "/c/me/friends")
@@ -280,15 +292,8 @@ describe("common committed community frame", () => {
     expect(window.location.pathname).toBe("/c/me/dm-sync")
     expect(mocks.push).not.toHaveBeenCalled()
     const frame1Body = view.container.querySelector('[data-dm-target="dm-sync"]')
-    expect(frame1Body).toHaveAttribute("data-committed", "false")
-    expect(frame1Body).toHaveAttribute("data-frame-revision", "0")
-    expect(mocks.commitRouteSpy).not.toHaveBeenCalled()
-
-    await waitFor(() => {
-      const body = view.container.querySelector('[data-dm-target="dm-sync"]')
-      expect(body).toHaveAttribute("data-committed", "true")
-      expect(body).toHaveAttribute("data-frame-revision", "1")
-    })
+    expect(frame1Body).toHaveAttribute("data-committed", "true")
+    expect(frame1Body).toHaveAttribute("data-frame-revision", "1")
     expect(mocks.lastFrame).toEqual({
       href: "/c/me/dm-sync",
       revision: 1,
@@ -315,5 +320,33 @@ describe("common committed community frame", () => {
       pendingHref: null,
     })
     expect(mocks.commitRouteSpy).toHaveBeenCalledExactlyOnceWith("dm-sync")
+  })
+
+  it("keeps memoized ServerRail at zero Frame-1 re-renders across same-server in-app channel switches", async () => {
+    mocks.segments = ["channels", "s1", "c1"]
+    mocks.pathname = "/c/channels/s1/c1"
+    window.history.replaceState(null, "", "/c/channels/s1/c1")
+    mocks.railRenderSpy.mockClear()
+
+    const appTree = () => (
+      <CommunityApplicationNavigation value={true}>
+        <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>
+          <CommunityRouteFrame sidebar={<Sidebar serverId="s1" />}>
+            <div data-testid="main">{mocks.segments.join("/")}</div>
+          </CommunityRouteFrame>
+        </CommunityTestProvider>
+      </CommunityApplicationNavigation>
+    )
+
+    const view = render(appTree())
+    await act(async () => {})
+    const rendersBeforeSwitch = mocks.railRenderSpy.mock.calls.length
+    expect(rendersBeforeSwitch).toBeGreaterThan(0)
+
+    act(() => owner.runtime.ui.get().uiHandlers.navigatePath?.("/c/channels/s1/c2"))
+
+    expect(window.location.pathname).toBe("/c/channels/s1/c2")
+    expect(mocks.railRenderSpy).toHaveBeenCalledTimes(rendersBeforeSwitch)
+    view.unmount()
   })
 })

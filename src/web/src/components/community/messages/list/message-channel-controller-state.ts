@@ -17,7 +17,8 @@ import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
+import { useCommunityApplicationSelector } from "@/hooks/community/use-community-application-location"
+import type { CommunityApplicationLocationSnapshot } from "@/lib/community/navigation/application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import type { MentionType } from "@alook/shared"
 
@@ -78,7 +79,22 @@ export function useMessageChannelController({
   const communityRuntime = useCommunityRuntime()
   const source = useCommunityViewSource(`message-actions:${serverId ?? "dm"}:${channelId}`)
   const router = useRouter()
-  const { pathname, searchParams } = useCommunityApplicationLocation()
+  const expectedPath = serverParam ? channelHref(serverParam, channelId) : dmHref(channelId)
+  const selectSeqHref = useCallback((snapshot: CommunityApplicationLocationSnapshot) => {
+    if (snapshot.pathname !== expectedPath) return ""
+    const queryIndex = snapshot.href.indexOf("?")
+    if (queryIndex === -1) return ""
+    const searchParams = new URLSearchParams(snapshot.href.slice(queryIndex + 1))
+    if (!searchParams.get("seq") || searchParams.get(THREAD_OPENER_HANDOFF_PARAM) !== null) return ""
+    return snapshot.href
+  }, [expectedPath])
+  const selectFallbackSeqHref = useCallback((pathname: string, searchParams: Pick<URLSearchParams, "get" | "toString"> | null) => {
+    if (pathname !== expectedPath || !searchParams) return ""
+    if (!searchParams.get("seq") || searchParams.get(THREAD_OPENER_HANDOFF_PARAM) !== null) return ""
+    const search = searchParams.toString()
+    return search ? `${pathname}?${search}` : ""
+  }, [expectedPath])
+  const seqRouteHref = useCommunityApplicationSelector(selectSeqHref, selectFallbackSeqHref)
   const [replyIntent, setReplyTo] = useAtom(useCreateAtom<ReplyTarget | null>(null))
   const replyIds = useMemo(() => replyIntent ? [replyIntent.id] : [], [replyIntent])
   const replyResources = useCanonicalMessagesById(replyIds)
@@ -302,12 +318,14 @@ export function useMessageChannelController({
     })
   }, [channelId, channelName, forumParentChannelId, profileQueryClient, serverId])
 
-  const seqParam = searchParams.get("seq")
-  const hasOpenerHandoff = searchParams.get(THREAD_OPENER_HANDOFF_PARAM) !== null
-  const searchParamsString = searchParams.toString()
+  const seqParam = useMemo(() => {
+    if (!seqRouteHref) return null
+    const queryIndex = seqRouteHref.indexOf("?")
+    if (queryIndex === -1) return null
+    return new URLSearchParams(seqRouteHref.slice(queryIndex + 1)).get("seq")
+  }, [seqRouteHref])
   useEffect(() => {
-    const expectedPath = serverParam ? channelHref(serverParam, channelId) : dmHref(channelId)
-    if (!active || pathname !== expectedPath || !seqParam || hasOpenerHandoff) return
+    if (!active || !seqRouteHref || !seqParam) return
     const seq = Number(seqParam)
     if (!Number.isSafeInteger(seq) || seq < 1) return
     const takenOverEntryAnchor = anchorSeq === seq && targetEntry.userTakenOver
@@ -344,20 +362,16 @@ export function useMessageChannelController({
         setContextTarget({ serverId, channelId, label: channelName, seq })
       }
     }
-    const href = `${pathname}${searchParamsString ? `?${searchParamsString}` : ""}`
-    router.replace(removeCommunityParam(href, "seq"), { scroll: false })
+    router.replace(removeCommunityParam(seqRouteHref, "seq"), { scroll: false })
   }, [
     active,
     anchorSeq,
-    hasOpenerHandoff,
     seqParam,
+    seqRouteHref,
     serverId,
-    serverParam,
     channelId,
     channelName,
-    pathname,
     router,
-    searchParamsString,
     actionContext,
     getMessage,
     feed.messages,

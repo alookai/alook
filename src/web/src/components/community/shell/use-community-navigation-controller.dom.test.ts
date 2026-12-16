@@ -402,7 +402,7 @@ describe("useCommunityNavigationController", () => {
     expect(mocks.push).toHaveBeenCalledExactlyOnceWith(href)
   })
 
-  it("skips flushSync for in-app /c history navigation while keeping it for non-application routes", async () => {
+  it("commits in-app /c history navigation without flushSync or pending limbo while keeping both for non-application routes", async () => {
     const pushState = vi.fn()
     Object.defineProperty(window, "location", {
       configurable: true,
@@ -429,16 +429,20 @@ describe("useCommunityNavigationController", () => {
     await act(async () => current.push("/c/channels/s1/c1"))
     expect(mocks.flushSync).not.toHaveBeenCalled()
     expect(pushState).toHaveBeenCalledWith(null, "", "/c/channels/s1/c1")
-    expect(current.pendingHref).toBe("/c/channels/s1/c1")
+    expect(current.navigationPending).toBe(false)
+    expect(current.pendingHref).toBeNull()
 
     await act(async () => current.pushImmediate("/c/me/dm2"))
     expect(mocks.flushSync).not.toHaveBeenCalled()
     expect(pushState).toHaveBeenCalledWith(null, "", "/c/me/dm2")
-    expect(current.pendingHref).toBe("/c/me/dm2")
+    expect(current.navigationPending).toBe(false)
+    expect(current.pendingHref).toBeNull()
 
     await act(async () => current.push("/settings"))
     expect(mocks.flushSync).toHaveBeenCalledTimes(1)
     expect(mocks.push).toHaveBeenCalledWith("/settings")
+    expect(current.navigationPending).toBe(true)
+    expect(current.pendingHref).toBe("/settings")
 
     await act(async () => renderer.unmount())
   })

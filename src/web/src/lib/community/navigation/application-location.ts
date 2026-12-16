@@ -1,20 +1,21 @@
 import { isCommunityApplicationPath } from "./application-route"
 
-type CommunityApplicationLocationSnapshot = {
+export type CommunityApplicationLocationSnapshot = {
   pathname: string
   href: string
 }
 
-const POST_PAINT_FALLBACK_MS = 50
-
 const listeners = new Set<() => void>()
 let attachedTarget: Pick<Window, "addEventListener" | "removeEventListener"> | null = null
-let publishedSnapshot: CommunityApplicationLocationSnapshot | null = null
-let hasPublishedSnapshot = false
-let pendingFlush = false
-let scheduledRafId: number | null = null
-let scheduledTaskId: ReturnType<typeof setTimeout> | null = null
-let scheduledFallbackId: ReturnType<typeof setTimeout> | null = null
+let cachedSnapshot: CommunityApplicationLocationSnapshot | null = null
+let hasSubscribedSnapshot = false
+
+function snapshotsEqual(
+  a: CommunityApplicationLocationSnapshot | null,
+  b: CommunityApplicationLocationSnapshot | null,
+): boolean {
+  return a === b || (a !== null && b !== null && a.pathname === b.pathname && a.href === b.href)
+}
 
 function readWindowLocation(): CommunityApplicationLocationSnapshot | null {
   if (typeof window === "undefined") return null
@@ -30,67 +31,40 @@ function readWindowLocation(): CommunityApplicationLocationSnapshot | null {
   }
 }
 
-function getCurrentSnapshot(): CommunityApplicationLocationSnapshot | null {
-  return hasPublishedSnapshot ? publishedSnapshot : readWindowLocation()
+function readStableWindowLocation(): CommunityApplicationLocationSnapshot | null {
+  const next = readWindowLocation()
+  if (snapshotsEqual(cachedSnapshot, next)) return cachedSnapshot
+  cachedSnapshot = next
+  return next
 }
 
-function cancelScheduledFlush(): void {
-  pendingFlush = false
-  if (scheduledRafId !== null) {
-    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(scheduledRafId)
-    scheduledRafId = null
-  }
-  if (scheduledTaskId !== null) {
-    clearTimeout(scheduledTaskId)
-    scheduledTaskId = null
-  }
-  if (scheduledFallbackId !== null) {
-    clearTimeout(scheduledFallbackId)
-    scheduledFallbackId = null
-  }
-}
-
-function schedulePostPaintPublish(): void {
-  if (pendingFlush || listeners.size === 0) return
-  pendingFlush = true
-  const flush = () => {
-    notifyCommunityApplicationLocation()
-  }
-  const hidden = typeof document !== "undefined" && document.visibilityState === "hidden"
-  if (hidden || typeof requestAnimationFrame !== "function") {
-    scheduledTaskId = setTimeout(flush, 0)
-    return
-  }
-  scheduledFallbackId = setTimeout(flush, POST_PAINT_FALLBACK_MS)
-  scheduledRafId = requestAnimationFrame(() => {
-    scheduledRafId = null
-    scheduledTaskId = setTimeout(flush, 0)
-  })
+export function readCommunityApplicationLocationSnapshot(): CommunityApplicationLocationSnapshot | null {
+  return hasSubscribedSnapshot ? cachedSnapshot : readStableWindowLocation()
 }
 
 export function readCommunityApplicationPathname(): string | null {
-  return getCurrentSnapshot()?.pathname ?? null
+  return readCommunityApplicationLocationSnapshot()?.pathname ?? null
 }
 
 export function readCommunityApplicationHref(): string | null {
-  return getCurrentSnapshot()?.href ?? null
+  return readCommunityApplicationLocationSnapshot()?.href ?? null
 }
 
 export function notifyCommunityApplicationLocation(): void {
-  cancelScheduledFlush()
   const next = readWindowLocation()
-  if (hasPublishedSnapshot) {
-    publishedSnapshot = next
+  if (snapshotsEqual(cachedSnapshot, next)) {
+    return
   }
+  cachedSnapshot = next
   for (const listener of Array.from(listeners)) {
     listener()
   }
 }
 
 export function subscribeCommunityApplicationLocation(listener: () => void): () => void {
-  if (!hasPublishedSnapshot) {
-    publishedSnapshot = readWindowLocation()
-    hasPublishedSnapshot = true
+  if (!hasSubscribedSnapshot) {
+    readStableWindowLocation()
+    hasSubscribedSnapshot = true
   }
   listeners.add(listener)
   if (attachedTarget === null && typeof window !== "undefined" && typeof window.addEventListener === "function") {
@@ -100,9 +74,8 @@ export function subscribeCommunityApplicationLocation(listener: () => void): () 
   return () => {
     if (!listeners.delete(listener)) return
     if (listeners.size === 0) {
-      cancelScheduledFlush()
-      publishedSnapshot = null
-      hasPublishedSnapshot = false
+      hasSubscribedSnapshot = false
+      cachedSnapshot = null
       if (attachedTarget !== null) {
         attachedTarget.removeEventListener("popstate", notifyCommunityApplicationLocation)
         attachedTarget = null
@@ -113,5 +86,5 @@ export function subscribeCommunityApplicationLocation(listener: () => void): () 
 
 export function commitCommunityApplicationHistory(method: "push" | "replace", href: string): void {
   window.history[method === "push" ? "pushState" : "replaceState"](null, "", href)
-  schedulePostPaintPublish()
+  notifyCommunityApplicationLocation()
 }

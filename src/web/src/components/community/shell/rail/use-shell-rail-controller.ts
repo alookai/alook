@@ -75,7 +75,7 @@ export function useShellRailController({
   const servers = serversQuery.servers
   const folders = foldersQuery.folders
   const hasLiveServers = servers.length > 0 || serversQuery.data !== undefined || !accountId
-  const viewOwner = useCreateAtom({ active: false, generation: 0, navigation: null as CommunityNavigationController | null })
+  const viewOwner = useCreateAtom({ active: false, generation: 0, navigation })
   useLayoutEffect(() => {
     viewOwner.set((state) => ({ ...state, active: true, generation: state.generation + 1 }))
     return () => viewOwner.set((state) => ({ ...state, active: false, generation: state.generation + 1 }))
@@ -87,7 +87,7 @@ export function useShellRailController({
     const generation = viewOwner.get().generation
     const token = origin.begin().token
     const authentication = communityDb!.authenticationView.get()
-    const intentCurrent = navigation.captureIntent()
+    const intentCurrent = viewOwner.get().navigation.captureIntent()
     const assertAccount = () => {
       origin.assertOwner(token)
       const current = communityDb!.authenticationView.get()
@@ -100,7 +100,7 @@ export function useShellRailController({
       if (!intentCurrent()) throw new DOMException("Retired rail intent", "AbortError")
     }
     return { assertAccount, assertUi }
-  }, [communityDb, navigation, origin, viewCurrent, viewOwner])
+  }, [communityDb, origin, viewCurrent, viewOwner])
   const { mutateAsync: createServerAsync } = useCreateServer()
   const { mutate: leaveServerMutate } = useLeaveServer()
   const { mutate: uploadServerIconMutate } = useUploadServerIcon()
@@ -116,25 +116,25 @@ export function useShellRailController({
   }, [breakpoint, communityDb])
   const onServerNavigate = useCallback((id: string) => {
     markSwitch("server", id)
-    navigation.push(serverDestination(id))
-  }, [navigation, serverDestination])
+    viewOwner.get().navigation.push(serverDestination(id))
+  }, [serverDestination, viewOwner])
   const homeDestination = useCallback(
     () => resolveCommunityLandingHref({ serverId: null, last: getLastMeLeaf(), breakpoint }),
     [breakpoint],
   )
   const onHome = useCallback(() => {
-    navigation.push(homeDestination())
-  }, [homeDestination, navigation])
+    viewOwner.get().navigation.push(homeDestination())
+  }, [homeDestination, viewOwner])
   const threadsDestination = useCallback(
     () => resolveWorkThreadsLandingHref({ lastThreadId: getLastWorkThreadId(), breakpoint }),
     [breakpoint],
   )
   const onThreads = useCallback(() => {
-    navigation.push(threadsDestination())
-  }, [navigation, threadsDestination])
+    viewOwner.get().navigation.push(threadsDestination())
+  }, [threadsDestination, viewOwner])
   const onOpenMachines = useCallback(() => {
-    navigation.push("/c/me/machines")
-  }, [navigation])
+    viewOwner.get().navigation.push("/c/me/machines")
+  }, [viewOwner])
   const onCreateServer = useCallback(async (name: string, icon?: File) => {
     const generation = viewOwner.get().generation
     if (!viewCurrent(generation)) return
@@ -151,11 +151,11 @@ export function useShellRailController({
           { onError: (error) => toastApiError(error, "Server created, but the icon failed to upload", assertUi) },
         )
       }
-      navigation.push(`/c/channels/${newId}`)
+      viewOwner.get().navigation.push(`/c/channels/${newId}`)
     } catch (error) {
       toastApiError(error, "Failed to create server", assertUi)
     }
-  }, [captureOperation, createServerAsync, navigation, uploadServerIconMutate, viewOwner, viewCurrent])
+  }, [captureOperation, createServerAsync, uploadServerIconMutate, viewOwner, viewCurrent])
   const onLeaveServer = useCallback((id: string) => {
     const generation = viewOwner.get().generation
     if (!viewCurrent(generation)) return
@@ -185,52 +185,55 @@ export function useShellRailController({
   }, [captureOperation, communityDb, leaveServerMutate, queryClient, viewCurrent, viewOwner])
   const onOpenSettings = useCallback((id?: string) => {
     if (!id) return
+    const currentNavigation = viewOwner.get().navigation
     const action = resolveServerRailOverlayAction({
       targetServerId: id,
       activeServerId,
       overlay: "settings",
       hasActiveOpener: !!onOpenActiveServerSettings,
-      publishedHref: navigation.publishedHref,
+      publishedHref: currentNavigation.publishedHref,
     })
     if (action.kind === "open-active") onOpenActiveServerSettings?.()
-    else navigation.push(action.href)
-  }, [activeServerId, navigation, onOpenActiveServerSettings])
+    else currentNavigation.push(action.href)
+  }, [activeServerId, onOpenActiveServerSettings, viewOwner])
   const onOpenInvitePopover = useCallback((id?: string) => {
     if (!id) return
+    const currentNavigation = viewOwner.get().navigation
     const action = resolveServerRailOverlayAction({
       targetServerId: id,
       activeServerId,
       overlay: "invite",
       hasActiveOpener: !!onOpenActiveServerInvite,
-      publishedHref: navigation.publishedHref,
+      publishedHref: currentNavigation.publishedHref,
     })
     if (action.kind === "open-active") onOpenActiveServerInvite?.()
-    else navigation.push(action.href)
-  }, [activeServerId, navigation, onOpenActiveServerInvite])
+    else currentNavigation.push(action.href)
+  }, [activeServerId, onOpenActiveServerInvite, viewOwner])
   const onOpenNotifications = useCallback((id?: string) => {
     if (!id) return
+    const currentNavigation = viewOwner.get().navigation
     const action = resolveServerRailOverlayAction({
       targetServerId: id,
       activeServerId,
       overlay: "notifications",
       hasActiveOpener: !!onOpenActiveServerNotifications,
-      publishedHref: navigation.publishedHref,
+      publishedHref: currentNavigation.publishedHref,
     })
     if (action.kind === "open-active") onOpenActiveServerNotifications?.()
-    else navigation.push(action.href)
-  }, [activeServerId, navigation, onOpenActiveServerNotifications])
+    else currentNavigation.push(action.href)
+  }, [activeServerId, onOpenActiveServerNotifications, viewOwner])
   const navigate = useCallback((serverId: string, channelId?: string, options?: { seq?: number }) => {
     markSwitch(channelId ? "channel" : "server", channelId ?? serverId)
+    const currentNavigation = viewOwner.get().navigation
     if (channelId) {
       const seq = options?.seq
       const seqQuery = typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 1 ? `?seq=${seq}` : ""
-      navigation.push(`/c/channels/${serverId}/${channelId}${seqQuery}`)
+      currentNavigation.push(`/c/channels/${serverId}/${channelId}${seqQuery}`)
       return
     }
-    navigation.push(serverDestination(serverId))
-  }, [navigation, serverDestination])
+    currentNavigation.push(serverDestination(serverId))
+  }, [serverDestination, viewOwner])
 
-  const navigationKey = navigation.navigationPending ? navigation.pendingHref ?? navigation.publishedHref : navigation.publishedHref
   const serversLoading = serversQuery.isPending && servers.length === 0
   return {
     railProps: {
@@ -242,7 +245,6 @@ export function useShellRailController({
       serverHrefs,
       folders,
       topOrder: foldersQuery.topOrder,
-      navigationKey,
       activeServerId: projectedActiveServerId,
       serversLoading,
       view: projectedView,

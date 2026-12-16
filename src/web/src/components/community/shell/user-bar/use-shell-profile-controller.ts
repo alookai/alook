@@ -13,8 +13,11 @@ import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import { resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { useCanonicalCommunityProfile, useChannelRosterRows } from "@/lib/community-db/projections"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
-import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
+import { useCommunityApplicationSelector } from "@/hooks/community/use-community-application-location"
+import {
+  commitCommunityApplicationHistory,
+  type CommunityApplicationLocationSnapshot,
+} from "@/lib/community/navigation/application-location"
 import { readBillingReturn } from "@/lib/billing/billing-return"
 import { formatHandle, parseNameAndTag } from "@alook/shared"
 import { toast } from "sonner"
@@ -74,6 +77,28 @@ type Options = Pick<ShellFrameProps, "view" | "activeServerId"> & {
   cancelPendingNavigation: () => void
 }
 
+function selectProfileLocationSlice(
+  pathname: string,
+  searchParams: Pick<URLSearchParams, "get"> | null,
+  view: Options["view"],
+): string {
+  const billingRaw = searchParams?.get("billing") ?? ""
+  const settingsBilling = searchParams?.get("settings") === "billing" ? "1" : ""
+  const activeDmId = view === "dm"
+    ? (() => {
+        const routePlan = resolveCommunityModulePlan(pathname)
+        return routePlan.main.kind === "dm" ? routePlan.main.dmId : ""
+      })()
+    : ""
+  return `${settingsBilling}\0${billingRaw}\0${activeDmId}`
+}
+
+function selectProfileSnapshotSlice(snapshot: CommunityApplicationLocationSnapshot, view: Options["view"]): string {
+  const queryIndex = snapshot.href.indexOf("?")
+  const searchParams = queryIndex === -1 ? null : new URLSearchParams(snapshot.href.slice(queryIndex + 1))
+  return selectProfileLocationSlice(snapshot.pathname, searchParams, view)
+}
+
 export function useShellProfileController({
   router,
   queryClient,
@@ -83,22 +108,32 @@ export function useShellProfileController({
 }: Options) {
   const communityRuntime = useCommunityRuntime()
   const source = useCommunityViewSource(JSON.stringify(["shell-profile", view, activeServerId]))
-  const { pathname, searchParams } = useCommunityApplicationLocation()
-  const billingReturn = readBillingReturn(searchParams.get("billing"))
-  const billingRequested = searchParams.get("settings") === "billing" || Boolean(billingReturn)
+  const selectAppSlice = useCallback(
+    (snapshot: CommunityApplicationLocationSnapshot) => selectProfileSnapshotSlice(snapshot, view),
+    [view],
+  )
+  const selectFallbackSlice = useCallback(
+    (pathname: string, searchParams: Pick<URLSearchParams, "get"> | null) =>
+      selectProfileLocationSlice(pathname, searchParams, view),
+    [view],
+  )
+  const locationSlice = useCommunityApplicationSelector(selectAppSlice, selectFallbackSlice)
+  const [settingsBilling = "", billingRaw = "", activeDmId = ""] = locationSlice.split("\0")
+  const billingReturn = readBillingReturn(billingRaw || null)
+  const billingRequested = settingsBilling === "1" || Boolean(billingReturn)
   const [editingProfile, setEditingProfile] = useAtom(useCreateAtom(false))
   const [userSettingsDirty, setUserSettingsDirty] = useAtom(useCreateAtom(false))
   const [profileTarget, setProfile] = useAtom(useCreateAtom<ShellProfileState | null>(null))
   const closeSettings = useCallback(() => {
     setUserSettingsDirty(false)
     setEditingProfile(false)
-    if (billingRequested) {
-      const next = new URLSearchParams(searchParams.toString())
+    if (billingRequested && typeof window !== "undefined") {
+      const next = new URLSearchParams(window.location.search)
       next.delete("settings")
       next.delete("billing")
-      commitCommunityApplicationHistory("replace", `${pathname}${next.size ? `?${next}` : ""}${window.location.hash}`)
+      commitCommunityApplicationHistory("replace", `${window.location.pathname}${next.size ? `?${next}` : ""}${window.location.hash}`)
     }
-  }, [billingRequested, pathname, searchParams, setEditingProfile, setUserSettingsDirty])
+  }, [billingRequested, setEditingProfile, setUserSettingsDirty])
   const userSettingsOpen = editingProfile || billingRequested
   const userSettingsCloseGuard = useUnsavedCloseGuard({
     open: userSettingsOpen,
@@ -153,8 +188,6 @@ export function useShellProfileController({
     retry: false,
     queryFn: ({ signal, client }) => searchCommunityUsers(lookupHandle, client, { signal }),
   })
-  const routePlan = resolveCommunityModulePlan(pathname)
-  const activeDmId = view === "dm" && routePlan.main.kind === "dm" ? routePlan.main.dmId : ""
   const activeDmAccess = useChannelRosterRows(activeDmId, "access")
   const activeDmPeerUserId = useMemo(() => {
     if (!activeDmId) return null
