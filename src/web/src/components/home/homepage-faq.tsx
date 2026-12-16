@@ -1,8 +1,13 @@
-import type { ReactNode } from "react"
+"use client"
+
+import { lazy, Suspense, useState, type ReactNode } from "react"
 import styles from "./landing-page.module.css"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Card } from "@/components/ui/card"
 import { FAQ_PAGE_SCHEMA, HOME_FAQS } from "./landing-content"
+
+const FaqConnectMachineReplay = lazy(() => import("./faq-connect-machine-replay"))
+const CONNECT_REPLAY_QUESTION = "How do I get started with Alook?"
 
 export type LandingFaqItem = {
   question: string
@@ -89,17 +94,45 @@ export function HomepageFaq() {
 const OPEN_HOME_FAQ_INDICES = new Set([0, 6, 7])
 
 export function HomepageFaqList() {
+  const [connectReplayMounted, setConnectReplayMounted] = useState(false)
+  const [connectReplayOpen, setConnectReplayOpen] = useState(false)
+
   return (
         <Card className={styles.faqList}>
-          {HOME_FAQS.map(({ question, answer, link }, index) => (
-            <details key={question} className={styles.faqItem} open={OPEN_HOME_FAQ_INDICES.has(index)}>
-              <summary>
-                <span>{question}</span>
-                <span className={styles.faqMarker} aria-hidden="true" />
-              </summary>
-              <FaqAnswerParagraphs answer={answer} link={link} />
-            </details>
-          ))}
+          {HOME_FAQS.map(({ question, answer, link }, index) => {
+            const hasConnectReplay = question === CONNECT_REPLAY_QUESTION
+            return (
+              <details
+                key={question}
+                className={styles.faqItem}
+                open={hasConnectReplay ? connectReplayOpen : OPEN_HOME_FAQ_INDICES.has(index)}
+                onToggle={hasConnectReplay ? (event) => {
+                  const isOpen = event.currentTarget.open
+                  setConnectReplayOpen(isOpen)
+                  if (isOpen) setConnectReplayMounted(true)
+                } : undefined}
+              >
+                <summary>
+                  <span>{question}</span>
+                  <span className={styles.faqMarker} aria-hidden="true" />
+                </summary>
+                <FaqAnswerParagraphs answer={answer} link={link} />
+                {hasConnectReplay && connectReplayMounted ? (
+                  <Suspense
+                    fallback={
+                      <div
+                        className="mb-8 aspect-1120/660 w-full rounded-lg border border-border bg-background/60"
+                        role="status"
+                        aria-label="Loading Connect a machine replay"
+                      />
+                    }
+                  >
+                    <FaqConnectMachineReplay active={connectReplayOpen} />
+                  </Suspense>
+                ) : null}
+              </details>
+            )
+          })}
         </Card>
   )
 }

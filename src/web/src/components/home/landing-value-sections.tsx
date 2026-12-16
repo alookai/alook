@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { buttonVariants } from "@/components/ui/button"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { PaperSticker } from "@/components/brand/paper-sticker"
@@ -19,6 +20,30 @@ function Title({ value }: { value: LandingValue }) {
   return <h2>{value.title.slice(0, at)}<HandAccent>{value.accent}</HandAccent>{value.title.slice(at + value.accent.length)}</h2>
 }
 
+function BulletText({
+  text,
+  links,
+}: {
+  text: string
+  links?: LandingValue["bulletLinks"]
+}) {
+  const match = links?.find((link) => text.includes(link.label))
+  if (!match) return text
+  const at = text.indexOf(match.label)
+  return (
+    <>
+      {text.slice(0, at)}
+      <Link
+        href={match.href}
+        className="underline decoration-current/40 underline-offset-4 hover:decoration-current focus-visible:rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        {match.label}
+      </Link>
+      {text.slice(at + match.label.length)}
+    </>
+  )
+}
+
 export function LandingValueSections({
   isLoggedIn,
   values = LANDING_VALUES,
@@ -34,7 +59,11 @@ export function LandingValueSections({
             <Title value={value} />
             <p className={styles.description}>{value.description}</p>
             <ul className={styles.bullets}>
-              {value.bullets.map((bullet) => <li key={bullet}>{bullet}</li>)}
+              {value.bullets.map((bullet) => (
+                <li key={bullet}>
+                  <BulletText text={bullet} links={value.bulletLinks} />
+                </li>
+              ))}
             </ul>
             <DocumentNavigationLink href={isLoggedIn ? "/c/me" : "/sign-in"} data-variant="default" className={cn(buttonVariants({ size: "lg" }), "mt-8")}
               data-testid={tid.landingSectionCta(value.id)}
