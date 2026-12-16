@@ -295,9 +295,10 @@ describe("slide-theme-css", () => {
         + `  z-index: 999999;\r\n`
         + `  opacity: 0.95;\r\n`
         + `}`,
+      `:root { --p: fixed; position: var(--p) !important; contain: none !important; isolation: auto !important; }`,
       `:root::after { position: sticky; z-index: 11; color: #fff; }`,
-      `.ok-layer { position: relative; z-index: 5; background: rgb(255 255 255 / 10%); }`,
-      `.auto-layer { z-index: auto; }`,
+      `.ok-layer { position: relative; z-index: 5 !important; background: rgb(255 255 255 / 10%); }`,
+      `.auto-layer { position: absolute !important; z-index: auto; }`,
     ].join("\n");
 
     const scoped = scopeSlideThemeCss(p0Payloads, scope, base);
@@ -305,7 +306,10 @@ describe("slide-theme-css", () => {
     expect(scoped).not.toContain("element(");
     expect(scoped).not.toContain("cross-fade");
     expect(scoped).not.toContain("src(");
-    expect(scoped).not.toContain("fixed");
+    expect(scoped).not.toContain("position:fixed");
+    expect(scoped).not.toContain("position:var(--p)");
+    expect(scoped).not.toContain("contain:");
+    expect(scoped).not.toContain("isolation:");
     expect(scoped).not.toContain("sticky");
     expect(scoped).not.toContain("999999");
     expect(scoped).not.toContain("z-index:11");
@@ -313,16 +317,20 @@ describe("slide-theme-css", () => {
     expect(scoped).not.toContain("escaped");
     expect(scoped).not.toMatch(/(?:^|\n)body\s*\{/);
     expect(scoped).toContain(`${scope} .alook-slide-canvas{opacity:0.95}`);
-    expect(scoped).toContain(`${scope} .ok-layer{position:relative;z-index:5;background:rgb(255 255 255 / 10%)}`);
-    expect(scoped).toContain(`${scope} .auto-layer{z-index:auto}`);
+    expect(scoped).toContain(`${scope} .ok-layer{position:relative;z-index:5 !important;background:rgb(255 255 255 / 10%)}`);
+    expect(scoped).toContain(`${scope} .auto-layer{position:absolute !important;z-index:auto}`);
   });
 
   it("handles 50 KiB ReDoS-shaped CSS, directive, and inline link inputs in linear time (P1-1)", () => {
     const start = performance.now();
     scopeSlideThemeCss(`.a{background:url(${" ".repeat(48_000)}}`, scope, base);
+    const spacedImportant = scopeSlideThemeCss(`.a{z-index:5${" ".repeat(40_000)}!important;position:relative${" ".repeat(10_000)}!important}`, scope, base);
+    expect(spacedImportant).toContain("z-index:5");
+    expect(spacedImportant).toContain("position:relative");
     parseSlidesDeck(`<!--kicker:${" ".repeat(48_000)}\n# Title`);
     parseSlideInline("[a](".repeat(12_000));
     parseSlideInline(`${"[a](x".repeat(12_000)})`);
+    parseSlideInline(`${"[".repeat(100_000)}] `);
     expect(performance.now() - start).toBeLessThan(1000);
   });
 });

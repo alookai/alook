@@ -311,7 +311,7 @@ export function parseSlideInline(text: string): SlideInlineToken[] {
   const tokens: SlideInlineToken[] = [];
   const len = text.length;
   const noCloseDelimiter = new Set<string>();
-  let noCloseBracket = false;
+  let nextCloseBracket = -2;
   let nextCloseParen = -2;
   let plainStart = 0;
   let i = 0;
@@ -338,9 +338,10 @@ export function parseSlideInline(text: string): SlideInlineToken[] {
     }
     if (matched) continue;
 
-    if (text[i] === "[" && !noCloseBracket) {
-      const labelEnd = text.indexOf("]", i + 1);
-      if (labelEnd < 0) { noCloseBracket = true; i++; continue; }
+    if (text[i] === "[" && nextCloseBracket !== -1) {
+      if (nextCloseBracket <= i) nextCloseBracket = text.indexOf("]", i + 1);
+      const labelEnd = nextCloseBracket;
+      if (labelEnd < 0) { i++; continue; }
       if (labelEnd > i + 1 && text[labelEnd + 1] === "(") {
         const hrefStart = labelEnd + 2;
         if (nextCloseParen !== -1 && nextCloseParen < hrefStart) nextCloseParen = text.indexOf(")", hrefStart);

@@ -129,9 +129,13 @@ function sanitizeDeclarations(
     const val = raw.slice(colon + 1).trim()
     if (!prop || !val || val.includes("\\") || !/^(?:--[A-Za-z0-9_-]+|-?[a-zA-Z][a-zA-Z0-9-]*)$/.test(prop)) continue
     const lowerProp = prop.toLowerCase()
-    if (lowerProp === "position" && /\b(?:fixed|sticky)\b/i.test(val)) continue
+    if (lowerProp === "contain" || lowerProp === "isolation") continue
+    if (lowerProp === "position") {
+      const clean = val.replace(/!important$/i, "").trim().toLowerCase()
+      if (clean !== "static" && clean !== "relative" && clean !== "absolute") continue
+    }
     if (lowerProp === "z-index") {
-      const clean = val.replace(/\s*!important\s*$/i, "").trim()
+      const clean = val.replace(/!important$/i, "").trim()
       if (clean.toLowerCase() !== "auto" && (!/^-?\d+$/.test(clean) || Math.abs(Number(clean)) > MAX_Z_INDEX)) continue
     }
     if (DANGEROUS_DECL_RE.test(unescapeCssForCheck(`${prop}:${val}`))) continue
