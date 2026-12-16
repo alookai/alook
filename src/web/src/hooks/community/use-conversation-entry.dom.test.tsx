@@ -2609,4 +2609,154 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
       hook.unmount()
     }
   })
+
+  it("bumps windowCacheVersion once for a new speaker whose profile is already in DB so subsequent canonical channel updates keep displayWindowReady and windowReady true, then suppresses subsequent messages from that speaker", async () => {
+    const owner = await setup()
+    const bobProfile = profileResourceFixture({ id: "bob", name: "Bob", discriminator: "1001" })
+    const aliceProfile = profileResourceFixture({ id: "alice", name: "Alice", discriminator: "1002" })
+    const threadPacket = fixture()
+    threadPacket.messages = [
+      messageResourceFixture({
+        id: "tm1",
+        channelId: "c1",
+        seq: 1,
+        authorId: "bob",
+        content: "bob first",
+        createdAt: "2026-10-01T00:01:00.000Z",
+      }),
+    ]
+    threadPacket.profiles = [bobProfile]
+    threadPacket.channel = {
+      ...threadPacket.channel,
+      type: "thread",
+      parentChannelId: "parent",
+      parentMessageId: "opener",
+      messageCount: 1,
+      lastMessageAt: "2026-10-01T00:01:00.000Z",
+    }
+    threadPacket.parent = { ...fixture().channel, id: "parent", type: "text" }
+    threadPacket.surfaceReceipt = { channelId: "c1", surfaceKind: "thread" }
+    await owner.publish(threadPacket)
+    // Alice's profile is already present in canonical DB collections, but NOT yet retained by this thread's window.
+    await act(async () => {
+      await publishCommunityResourceBundle(
+        owner.client,
+        resourceBundleFixture({ profiles: [aliceProfile] }),
+        { token: captureCommunityLiveSnapshotToken(owner.client) },
+      )
+    })
+    load.mockReturnValue(new Promise(() => {}))
+
+    const resourceTarget = { channelId: "c1", serverId: "s1" }
+    let resourceRenders = 0
+    const readinessHistory: Array<{ displayWindowReady: boolean; windowReady: boolean }> = []
+    const hook = renderHook(() => {
+      resourceRenders += 1
+      const value = useConversationResource(resourceTarget, null, "metadata", false)
+      readinessHistory.push({ displayWindowReady: value.displayWindowReady, windowReady: value.windowReady })
+      return value
+    }, { wrapper: owner.wrapper })
+    try {
+      await waitFor(() => {
+        expect(hook.result.current.displayWindowReady).toBe(true)
+        expect(hook.result.current.windowReady).toBe(true)
+      })
+      const rendersBeforeAliceFirst = resourceRenders
+      const tokenBeforeAliceFirst = hook.result.current.windowDependencyToken
+      readinessHistory.length = 0
+
+      // First message from Alice (unretained profile) + canonical thread metadata update (as in community:events.batch).
+      const aliceFirst = messageResourceFixture({
+        id: "tm2",
+        channelId: "c1",
+        seq: 2,
+        authorId: "alice",
+        content: "alice first in thread",
+        createdAt: "2026-10-01T00:02:00.000Z",
+      })
+      await act(async () => {
+        ingestMessages(owner.registry, "c1", [aliceFirst])
+        expect(appendContiguousTailMessageToWindow(owner.client, "c1", aliceFirst)).toBe(true)
+        const existingChannel = owner.registry.collections.channels.get("c1")!
+        await writeCommunityCollectionChanges(owner.registry, "channels", [{
+          ...existingChannel,
+          messageCount: 2,
+          lastMessageAt: "2026-10-01T00:02:00.000Z",
+        }])
+      })
+
+      expect(resourceRenders).toBeGreaterThan(rendersBeforeAliceFirst)
+      expect(hook.result.current.windowDependencyToken).not.toBe(tokenBeforeAliceFirst)
+      expect(hook.result.current.displayWindowReady).toBe(true)
+      expect(hook.result.current.windowReady).toBe(true)
+      expect(readinessHistory.every((entry) => entry.displayWindowReady && entry.windowReady)).toBe(true)
+
+      // Second message from Alice (now retained in retainedProfiles.resourceProfiles) -> suppressed cleanly with 0 bumps.
+      const rendersBeforeAliceSecond = resourceRenders
+      const tokenBeforeAliceSecond = hook.result.current.windowDependencyToken
+      const aliceSecond = messageResourceFixture({
+        id: "tm3",
+        channelId: "c1",
+        seq: 3,
+        authorId: "alice",
+        content: "alice second in thread",
+        createdAt: "2026-10-01T00:03:00.000Z",
+      })
+      act(() => {
+        ingestMessages(owner.registry, "c1", [aliceSecond])
+        expect(appendContiguousTailMessageToWindow(owner.client, "c1", aliceSecond)).toBe(true)
+      })
+      expect(resourceRenders).toBe(rendersBeforeAliceSecond)
+      expect(hook.result.current.windowDependencyToken).toBe(tokenBeforeAliceSecond)
+      expect(hook.result.current.displayWindowReady).toBe(true)
+      expect(hook.result.current.windowReady).toBe(true)
+    } finally {
+      hook.unmount()
+    }
+  })
+
+  it("does not suppress windowCacheVersion bumps when a tail-appended message contains an approval card", async () => {
+    const owner = await setup()
+    const packet = fixture()
+    await owner.publish(packet)
+    load.mockReturnValue(new Promise(() => {}))
+
+    const resourceTarget = { channelId: "c1", serverId: "s1" }
+    let resourceRenders = 0
+    const hook = renderHook(() => {
+      resourceRenders += 1
+      return useConversationResource(resourceTarget, null, "metadata", false)
+    }, { wrapper: owner.wrapper })
+    try {
+      await waitFor(() => expect(hook.result.current.displayWindowReady).toBe(true))
+      const rendersBeforeApproval = resourceRenders
+      const tokenBeforeApproval = hook.result.current.windowDependencyToken
+      const authorId = packet.messages[0].authorId
+
+      const approvalMsg = messageResourceFixture({
+        id: "m-approval-2",
+        channelId: "c1",
+        seq: 2,
+        authorId,
+        content: "approval request",
+        createdAt: "2026-10-01T00:02:00.000Z",
+        approval: {
+          friendshipId: "fr_1",
+          status: "pending",
+          waitingOn: "you",
+          otherProfile: { id: authorId, name: "Peer", discriminator: "0001", image: null, avatarVersion: 0 },
+          botProfile: { id: authorId, name: "Bot", discriminator: "0002", image: null, avatarVersion: 0 },
+        },
+      })
+      act(() => {
+        ingestMessages(owner.registry, "c1", [approvalMsg])
+        expect(appendContiguousTailMessageToWindow(owner.client, "c1", approvalMsg)).toBe(true)
+      })
+      expect(resourceRenders).toBeGreaterThan(rendersBeforeApproval)
+      expect(hook.result.current.windowDependencyToken).not.toBe(tokenBeforeApproval)
+      expect(hook.result.current.displayWindowReady).toBe(true)
+    } finally {
+      hook.unmount()
+    }
+  })
 })

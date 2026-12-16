@@ -108,6 +108,7 @@ type TailAppendSuppression = {
   ready: boolean
   windowHash: string | null
   windowData: MessageWindowData | undefined
+  retainedResourceProfiles: ReadonlyMap<string, unknown> | null
 }
 
 function isCanonicalContiguousTailAppend(
@@ -115,8 +116,9 @@ function isCanonicalContiguousTailAppend(
   channelId: string,
   prev: MessageWindowData | undefined,
   next: MessageWindowData | undefined,
+  retainedResourceProfiles: ReadonlyMap<string, unknown> | null,
 ): boolean {
-  if (!prev || !next || prev === next) return false
+  if (!prev || !next || prev === next || !retainedResourceProfiles) return false
   if (
     !Array.isArray(prev.pages)
     || !Array.isArray(next.pages)
@@ -166,11 +168,11 @@ function isCanonicalContiguousTailAppend(
     const row = messages.get(ref.id)
     if (!row || row.channelId !== channelId || (ref.seq !== undefined && row.seq !== ref.seq)) return false
     const parsed = canonicalMessageResource(registry, row)
-    if (!parsed) return false
+    if (!parsed || parsed.approval) return false
     appendedResources.push(parsed)
   }
   for (const profileId of communityMessageProfileIds(appendedResources)) {
-    if (!profiles.get(profileId)) return false
+    if (!profiles.get(profileId) || !retainedResourceProfiles.has(profileId)) return false
   }
   return true
 }
@@ -233,6 +235,7 @@ function createChannelWindowCacheTracker(
           channelId,
           suppressionRef.current.windowData,
           event.query.state.data as MessageWindowData | undefined,
+          suppressionRef.current.retainedResourceProfiles,
         )
       ) {
         suppressionRef.current = {
@@ -390,6 +393,7 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
     ready: false,
     windowHash: null,
     windowData: undefined,
+    retainedResourceProfiles: null,
   })
   const windowCacheVersion = useChannelWindowCacheVersion(
     client,
@@ -497,8 +501,15 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
       || anchorMessageId !== null
       || anchorSeq !== null
       || providedCutoff !== null
+      || !retainedProfiles.isReady
+      || retainedProfiles.isError
     ) {
-      tailAppendSuppressionRef.current = { ready: false, windowHash: null, windowData: undefined }
+      tailAppendSuppressionRef.current = {
+        ready: false,
+        windowHash: null,
+        windowData: undefined,
+        retainedResourceProfiles: null,
+      }
       return
     }
     const windowData = client.getQueryData<MessageWindowData>(cachedWindow.key)
@@ -510,15 +521,21 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
       }
     }
     if (currentPointer && currentPointer.lastReadSeq > latestSeq) {
-      tailAppendSuppressionRef.current = { ready: false, windowHash: null, windowData: undefined }
+      tailAppendSuppressionRef.current = {
+        ready: false,
+        windowHash: null,
+        windowData: undefined,
+        retainedResourceProfiles: null,
+      }
       return
     }
     tailAppendSuppressionRef.current = {
       ready: windowData !== undefined,
       windowHash: hashKey(cachedWindow.key),
       windowData,
+      retainedResourceProfiles: retainedProfiles.resourceProfiles,
     }
-  }, [anchorMessageId, anchorSeq, cachedWindow, client, currentPointer, displayWindowReady, isForumFeedSurface, providedCutoff, windowCacheVersion])
+  }, [anchorMessageId, anchorSeq, cachedWindow, client, currentPointer, displayWindowReady, isForumFeedSurface, providedCutoff, retainedProfiles.isError, retainedProfiles.isReady, retainedProfiles.resourceProfiles, windowCacheVersion])
   const result = useMemo(() => ({
     client, cachedResource, scope: readableScope, currentPointer, displayWindowReady, windowReady, displayWindow: cachedWindow, windowDependencyToken, input, options, query, canonical, resource: qualified ? resource : undefined, canRead: qualified, revoked,
     denied: serverRevoked || revoked && (!verification.needed || generation !== verification.generation) || isConversationAccessError(query.error) && Number((query.error as { status?: unknown } | null)?.status) !== 401, anchorMissing,
