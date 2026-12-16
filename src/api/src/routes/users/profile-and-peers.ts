@@ -10,6 +10,7 @@ import {
   handleBotAvatarUpload,
   handleUserAvatarUpload,
   persistUploadedBotAvatar,
+  resolveAvatarMediaKey,
   scheduleAvatarMediaReconciliation,
 } from "../../services/avatar-media"
 import { pushBotEventToMachine } from "../../services/bot-push"
@@ -22,10 +23,6 @@ import {
   fanOutProfileUpdate,
   fanOutStatusUpdate,
 } from "../../services/fanout"
-import {
-  buildUserAvatarKey,
-  isOwnedUserAvatarObjectKey,
-} from "../../services/media-cleanup"
 import { generateApiId } from "../../services/member-dto"
 import { getConditionalMediaResponse } from "../../services/r2-conditional-media"
 import { buildClearSessionDataCookies } from "../../services/session-auth"
@@ -461,32 +458,23 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     const state = await queries.user.getLiveHumanAvatarState(getDb(c.env.DB), userId)
     if (!state) return c.json({ error: "not found" }, 404)
 
-    const legacy = state.avatarVersion === 0 && state.avatarObjectKey === null
-    const versioned =
-      state.avatarVersion > 0
-      && state.avatarObjectKey !== null
-      && isOwnedUserAvatarObjectKey(state.avatarObjectKey, userId)
-    if (!legacy && !versioned) {
+    const resolved = resolveAvatarMediaKey({ kind: "human", id: userId }, state)
+    if (resolved.kind === "invalid") {
       avatarReadLog.warn("community_user_avatar_state_inconsistent", { stateKind: "invalid_pair" })
       return c.json({ error: "not found" }, 404)
     }
 
-    let key = buildUserAvatarKey(userId)
-    let cacheControl = CACHE_REVALIDATE
     const searchParams = new URL(c.req.raw.url).searchParams
-    if (versioned) {
-      const requestedVersion = searchParams.get("v")
-      if (requestedVersion !== String(state.avatarVersion)) {
+    if (resolved.kind === "versioned") {
+      if (searchParams.get("v") !== String(resolved.version)) {
         return new Response(null, {
           status: 307,
           headers: {
-            Location: communityUserAvatarUrl(userId, state.avatarVersion),
+            Location: communityUserAvatarUrl(userId, resolved.version),
             "Cache-Control": PRIVATE_NO_STORE,
           },
         })
       }
-      key = state.avatarObjectKey!
-      cacheControl = API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE
     } else if (searchParams.has("v")) {
       return new Response(null, {
         status: 307,
@@ -497,8 +485,9 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       })
     }
 
-    const response = await getConditionalMediaResponse(c.env.COMMUNITY_MEDIA, key, c.req.raw, {
-      cacheControl,
+    const response = await getConditionalMediaResponse(c.env.COMMUNITY_MEDIA, resolved.key, c.req.raw, {
+      cacheControl:
+        resolved.kind === "versioned" ? API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE : CACHE_REVALIDATE,
     })
     return response ?? c.json({ error: "not found" }, 404)
   })

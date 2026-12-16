@@ -7,11 +7,11 @@ import {
   ensureAvatarAliasPresent,
   handleBotAvatarUpload,
   persistUploadedBotAvatar,
+  resolveAvatarMediaKey,
   scheduleAvatarMediaReconciliation,
 } from "../../services/avatar-media"
 import { fanOutBotIdentityUpdate } from "../../services/bot-fanout"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { buildBotAvatarKey, isOwnedBotAvatarObjectKey } from "../../services/media-cleanup"
 import { getConditionalMediaResponse } from "../../services/r2-conditional-media"
 import type { AppEnv } from "../../types"
 import { makeFanoutDeps, tryGetExecutionCtx } from "../route-helpers"
@@ -32,31 +32,23 @@ export const botsAvatarRoutes = new Hono<AppEnv>()
       return c.json({ error: "not found" }, 404)
     }
 
-    const legacy = state.avatarVersion === 0 && state.avatarObjectKey === null
-    const versioned =
-      state.avatarVersion > 0
-      && state.avatarObjectKey !== null
-      && isOwnedBotAvatarObjectKey(state.avatarObjectKey, botId)
-    if (!legacy && !versioned) {
+    const resolved = resolveAvatarMediaKey({ kind: "bot", id: botId }, state)
+    if (resolved.kind === "invalid") {
       log.warn("community_bot_avatar_state_inconsistent", { stateKind: "invalid_pair" })
       return c.json({ error: "not found" }, 404)
     }
 
-    let key = buildBotAvatarKey(botId)
-    let cacheControl = CACHE_REVALIDATE
     const requestedVersion = c.req.query("v")
-    if (versioned) {
-      if (requestedVersion !== String(state.avatarVersion)) {
+    if (resolved.kind === "versioned") {
+      if (requestedVersion !== String(resolved.version)) {
         return new Response(null, {
           status: 307,
           headers: {
-            Location: communityBotAvatarUrl(botId, state.avatarVersion),
+            Location: communityBotAvatarUrl(botId, resolved.version),
             "Cache-Control": PRIVATE_NO_STORE,
           },
         })
       }
-      key = state.avatarObjectKey!
-      cacheControl = API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE
     } else if (requestedVersion !== undefined) {
       return new Response(null, {
         status: 307,
@@ -69,9 +61,12 @@ export const botsAvatarRoutes = new Hono<AppEnv>()
 
     const response = await getConditionalMediaResponse(
       c.env.COMMUNITY_MEDIA,
-      key,
+      resolved.key,
       c.req.raw,
-      { cacheControl },
+      {
+        cacheControl:
+          resolved.kind === "versioned" ? API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE : CACHE_REVALIDATE,
+      },
     )
     return response ?? c.json({ error: "not found" }, 404)
   })
