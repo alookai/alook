@@ -30,7 +30,8 @@ export async function api(baseUrl, account, path, { method = 'GET', body, timeou
   let parseError = false
   try { data = JSON.parse(bytes.toString('utf8')) } catch { parseError = true }
   return { status: response.status, ok: response.ok, protocolError: community && response.headers.get(COMMUNITY_CONTRACT_HEADER) !== String(communityContractVersion), data, parseError, wallMs,
-    requestBodyBytes: encoded === undefined ? 0 : Buffer.byteLength(encoded), responseBodyBytes: bytes.byteLength }
+    requestBodyBytes: encoded === undefined ? 0 : Buffer.byteLength(encoded), responseBodyBytes: bytes.byteLength,
+    serverTimingHeader: response.headers.get('server-timing') ?? null }
 }
 
 async function checked(config, account, path, options) {

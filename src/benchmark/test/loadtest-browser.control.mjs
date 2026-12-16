@@ -72,30 +72,52 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     res.end(`<!doctype html>
 <html><body>
-  <div data-testid="community-composer-input"><div contenteditable="true"></div></div>
-  <div id="messages"></div>
-  <script>
-    (async () => {
-      const auth = await (await fetch('/api/ws/token')).json()
-      const ws = new WebSocket('ws://' + location.host + '/api/ws/user?userId=' + encodeURIComponent(auth.userId))
-      ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token: auth.token, communityContract: ${COMMUNITY_CONTRACT_VERSION} })))
-      ws.addEventListener('message', event => {
-        if (event.data === 'pong') return
-        const frame = JSON.parse(event.data)
-        const events = frame.type === ${JSON.stringify(COMMUNITY_WS_EVENT_BATCH_TYPE)} ? frame.events : [frame]
-        for (const item of events) {
-          if (item.type === 'community:message.create' && item.channelId === ${JSON.stringify(channelId)}) {
-            const row = document.createElement('div')
-            row.setAttribute('data-msg-id', item.message.id)
-            row.style.minHeight = '16px'
-            row.textContent = item.message.content
-            document.getElementById('messages').appendChild(row)
-          }
-        }
-      })
-    })()
-  </script>
+  <nav data-alook="server-rail"><button><svg width="16" height="16"></svg></button></nav>
+  <aside data-alook="channel-sidebar"><div data-testid="community-channel-sidebar-scroll"><a href="#">general</a></div></aside>
+  <main>
+    <div data-alook="message-stream" data-testid="community-message-scroller"><div id="messages" data-message-list-content></div></div>
+    <footer data-testid="community-composer-shell" data-alook="composer">
+      <div data-testid="community-composer-input"><div contenteditable="true"></div></div>
+    </footer>
+  </main>
+  <div data-base-ui-portal><div role="dialog" hidden><span>portal-node</span></div></div>
+  <div data-slot="sheet-portal"><div data-slot="sheet-overlay"></div><div data-slot="sheet-content"><span>sheet-node</span></div></div>
+  <div data-slot="tooltip-content">tip</div>
+  <div data-slot="dropdown-menu-content"><span>menu-item</span></div>
+  <script src="/assets/loadtest-client.js?token=control-query-secret#frag"></script>
 </body></html>`)
+    return
+  }
+
+  if (req.method === 'GET' && url.pathname === '/assets/loadtest-client.js') {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8')
+    res.end(`
+      (async () => {
+        let received = 0
+        const auth = await (await fetch('/api/ws/token')).json()
+        const ws = new WebSocket('ws://' + location.host + '/api/ws/user?userId=' + encodeURIComponent(auth.userId))
+        ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token: auth.token, communityContract: ${COMMUNITY_CONTRACT_VERSION} })))
+        ws.addEventListener('message', function onControlWsMessage(event) {
+          if (event.data === 'pong') return
+          const frame = JSON.parse(event.data)
+          const events = frame.type === ${JSON.stringify(COMMUNITY_WS_EVENT_BATCH_TYPE)} ? frame.events : [frame]
+          for (const item of events) {
+            if (item.type === 'community:message.create' && item.channelId === ${JSON.stringify(channelId)}) {
+              received++
+              if (received === 1) {
+                const spinUntil = performance.now() + 70
+                while (performance.now() < spinUntil) {}
+              }
+              const row = document.createElement('div')
+              row.setAttribute('data-msg-id', item.message.id)
+              row.style.minHeight = '16px'
+              row.textContent = item.message.content
+              document.getElementById('messages').appendChild(row)
+            }
+          }
+        })
+      })()
+    `)
     return
   }
 
@@ -140,6 +162,7 @@ const server = http.createServer(async (req, res) => {
     const message = { id: `m_${nextMsg++}`, clientNonce: body.nonce, content: body.content }
     const batch = { type: COMMUNITY_WS_EVENT_BATCH_TYPE, events: [{ type: 'community:message.create', channelId, message }] }
     for (const c of activeSockets) if (c.authed) sendWsText(c.socket, batch)
+    res.setHeader('Server-Timing', 'total;dur=11.2, auth;dur=1.1, d1;dur=7.5;desc="n=3", d1_max;dur=4.8;desc="INSERT messages", ws_do;dur=2.4;desc="n=2"')
     res.statusCode = 201
     res.end(JSON.stringify({ message }))
     return
@@ -204,9 +227,63 @@ try {
   assert.ok(Number.isFinite(report.browser.visibleMs.p95))
   assert.ok(Number.isFinite(report.browser.nextFrameMs.p95))
   assert.ok(Number.isFinite(report.browser.wsReceiveMs.p95))
+
+  assert.equal(report.attribution.stages.serverTiming.presentCount, 3)
+  assert.equal(report.attribution.stages.serverTiming.d1Ms.p50, 7.5)
+  assert.equal(report.attribution.stages.serverTiming.d1Queries.p50, 3)
+  assert.equal(report.attribution.stages.serverTiming.d1MaxMs.p50, 4.8)
+  assert.equal(report.attribution.stages.serverTiming.d1MaxWorstDesc, 'INSERT messages')
+  assert.equal(report.attribution.stages.serverTiming.wsDoMs.p50, 2.4)
+  assert.ok(Number.isFinite(report.attribution.stages.ackToFirstWsMs.p50))
+  assert.ok(Number.isFinite(report.attribution.stages.wsSpreadP95Ms.p95))
+  assert.ok(Number.isFinite(report.attribution.stages.browserWsToDomMs.p95))
+  assert.ok(Number.isFinite(report.attribution.stages.browserDomToNextFrameMs.p95))
+  assert.ok(report.attribution.timeBuckets.length >= 1)
+  assert.equal(report.attribution.outliers.length, 3)
+  assert.equal(report.attribution.outliers[0].serverTiming.d1MaxMs, 4.8)
+  assert.equal(report.attribution.outliers[0].serverTiming.d1MaxDesc, 'INSERT messages')
+
+  const browserAttr = report.browser.attribution
+  assert.equal(browserAttr.resources.cdpAvailableProbes, 2)
+  assert.ok(browserAttr.resources.snapshotCount >= 2)
+  assert.ok(browserAttr.resources.jsHeapUsedMb.initial > 0)
+  assert.ok(browserAttr.resources.domNodes.delta >= 3)
+  assert.ok(browserAttr.resources.regions.ServerRail.initial > 0)
+  assert.ok(browserAttr.resources.regions.ChannelSidebar.initial > 0)
+  assert.ok(browserAttr.resources.regions.MessageList.delta >= 3)
+  assert.ok(browserAttr.resources.regions.Composer.initial > 0)
+  // 3 (base-ui-portal > dialog > span) + 4 (sheet-portal > overlay + content > span) + 1 (tooltip-content) + 2 (dropdown-menu-content > span) = 10
+  assert.equal(browserAttr.resources.regions.overlaysPortals.initial, 10)
+  assert.equal(browserAttr.resources.regions.svg.initial, 1)
+
+  assert.equal(browserAttr.loaf.supportedProbes, 2)
+  assert.ok(browserAttr.loaf.count >= 1, `expected >= 1 real Chromium LoAF entry, got ${browserAttr.loaf.count}`)
+  assert.ok(browserAttr.loaf.maxDurationMs >= 50)
+  assert.ok(browserAttr.loaf.phaseSplitMs.workBeforeRenderMs >= 0)
+  assert.ok(browserAttr.loaf.phaseSplitMs.styleAndLayoutMs >= 0)
+  for (const script of browserAttr.loaf.topScripts) {
+    if (script.sourceURL) {
+      assert.ok(!script.sourceURL.includes('?'), `sourceURL leaked query: ${script.sourceURL}`)
+      assert.ok(!script.sourceURL.includes('#'), `sourceURL leaked hash: ${script.sourceURL}`)
+    }
+  }
+
   const md = await readFile(`${outDir}/summary.md`, 'utf8')
+  const summaryJson = await readFile(`${outDir}/summary.json`, 'utf8')
   assert.ok(md.includes('auth `static-session`'))
   assert.ok(md.includes('Browser DOM Visible (2 probes)'))
+  assert.ok(md.includes('## Stage Waterfall Attribution (ms)'))
+  assert.ok(md.includes('| Server-Timing: d1_max |'))
+  assert.ok(md.includes('INSERT messages'))
+  assert.ok(md.includes('## Time-Bucketed Trend (10s buckets)'))
+  assert.ok(md.includes('## Top-10 Outlier / Spike Messages'))
+  assert.ok(md.includes('## Browser LoAF & Resource Attribution'))
+  for (const text of [md, summaryJson]) {
+    assert.ok(!text.includes('control-query-secret'), 'leaked script query secret')
+    assert.ok(!text.includes(sessionSeed), 'leaked sessionSeed')
+    assert.ok(!text.includes(betterAuthSecret), 'leaked betterAuthSecret')
+    assert.ok(!text.includes('NaN'), 'output contains NaN')
+  }
   console.log(JSON.stringify({
     pass: true,
     authMode: report.config.authMode,
@@ -214,6 +291,9 @@ try {
     wsP95Ms: report.ws.receiveMs.p95,
     browserVisibleP95Ms: report.browser.visibleMs.p95,
     browserNextFrameP95Ms: report.browser.nextFrameMs.p95,
+    loafCount: browserAttr.loaf.count,
+    loafMaxMs: browserAttr.loaf.maxDurationMs,
+    messageListDomDelta: browserAttr.resources.regions.MessageList.delta,
   }))
 } finally {
   for (const c of activeSockets) c.socket.destroy()
