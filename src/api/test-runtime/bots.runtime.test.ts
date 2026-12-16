@@ -301,4 +301,142 @@ describe("alook-api bots workerd runtime", () => {
     )
     expect(deleteRes.status).toBe(204)
   })
+
+  it("cleans approval requests on DELETE /api/community/messages/:id and returns 404 on approve for soft-deleted and orphan cards", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const owner = await queries.user.createUser(primaryDb, {
+      name: "ApprovalDelOwner",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const token = `rt_appdel_${crypto.randomUUID()}`
+    const nowIso = new Date().toISOString()
+    await primaryDb.insert(schema.session).values({
+      id: `rt_sess_${crypto.randomUUID()}`,
+      userId: owner.id,
+      token,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+
+    const machineId = `mach_${crypto.randomUUID()}`
+    await runtimeEnv.DB.prepare(
+      `INSERT INTO community_machine (id, user_id, display_name, hostname, status, available_runtimes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        machineId,
+        owner.id,
+        "Approval Host",
+        "approval.local",
+        "online",
+        JSON.stringify([{ id: "codex-cli", status: "healthy", models: [{ id: "gpt-5.4" }] }]),
+        nowIso,
+        nowIso,
+      )
+      .run()
+
+    const cookie = await signSessionCookie(token, runtimeEnv.BETTER_AUTH_SECRET)
+    const headers = {
+      Cookie: cookie,
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+      "Content-Type": "application/json",
+    }
+
+    const botCreate = await worker.fetch(
+      new Request("https://alook.ai/api/community/bots", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: "CardRequesterBot",
+          machineId,
+          runtime: "codex-cli",
+          model: "gpt-5.4",
+          greet: false,
+        }),
+      }),
+    )
+    expect(botCreate.status).toBe(201)
+    const botId = ((await botCreate.json()) as { bot: { id: string } }).bot.id
+
+    const bcId = `req_bc_${crypto.randomUUID()}`
+    const btId = `req_bt_${crypto.randomUUID()}`
+    const ssId = `req_ss_${crypto.randomUUID()}`
+    const bc = await queries.communityBotCreation.submitCreationRequest(primaryDb, owner.id, botId, {
+      requestId: bcId,
+      bots: [{ name: "ChildBot", machineId, backendId: "codex-cli", model: "gpt-5.4", reason: "Help" }],
+    })
+    const bt = await queries.communityBotTriggerRequest.submitBotTriggerRequest(primaryDb, owner.id, botId, {
+      requestId: btId,
+      action: "create",
+      provider: "telegram",
+      name: "TG Trigger",
+      instruction: "Reply",
+      reason: "Alerts",
+    })
+    const ss = await queries.communityServerSetup.submitServerSetupRequest(primaryDb, owner.id, botId, {
+      requestId: ssId,
+      name: "DeletedCardSpace",
+      reason: "Work",
+    })
+
+    // Owner soft-deletes all 3 bot-authored approval card messages through HTTP DELETE.
+    for (const msgId of [bc.row.messageId, bt.row.messageId, ss.row.messageId]) {
+      const del = await worker.fetch(
+        new Request(`https://alook.ai/api/community/messages/${msgId}`, {
+          method: "DELETE",
+          headers,
+        }),
+      )
+      expect(del.status).toBe(204)
+    }
+
+    // Approving any of the 3 soft-deleted cards returns 404.
+    const approveBc = await worker.fetch(
+      new Request(`https://alook.ai/api/community/bots/creation-requests/${bcId}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ decision: "approve" }),
+      }),
+    )
+    expect(approveBc.status).toBe(404)
+
+    const approveBt = await worker.fetch(
+      new Request(`https://alook.ai/api/community/bots/trigger-requests/${btId}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ decision: "approve", botToken: "123:test" }),
+      }),
+    )
+    expect(approveBt.status).toBe(404)
+
+    const approveSs = await worker.fetch(
+      new Request(`https://alook.ai/api/community/servers/setup-requests/${ssId}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ decision: "approve" }),
+      }),
+    )
+    expect(approveSs.status).toBe(404)
+
+    // Pre-existing legacy orphan card (row still present while message.deleted_at IS NOT NULL) also returns 404.
+    const orphanSsId = `req_ss_orphan_${crypto.randomUUID()}`
+    const orphanSs = await queries.communityServerSetup.submitServerSetupRequest(primaryDb, owner.id, botId, {
+      requestId: orphanSsId,
+      name: "OrphanCardSpace",
+      reason: "Orphan",
+    })
+    await runtimeEnv.DB.prepare("UPDATE community_message SET deleted_at = ? WHERE id = ?")
+      .bind(nowIso, orphanSs.row.messageId)
+      .run()
+
+    const approveOrphanSs = await worker.fetch(
+      new Request(`https://alook.ai/api/community/servers/setup-requests/${orphanSsId}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ decision: "approve" }),
+      }),
+    )
+    expect(approveOrphanSs.status).toBe(404)
+  })
 })

@@ -2,6 +2,7 @@ import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
 import { communityBotTriggerRequest as requests } from "../../bot-trigger-request-schema"
+import { communityMessage } from "../../community-schema"
 import { user } from "../../schema"
 import {
   BOT_WEBHOOK_MAX_PER_BOT,
@@ -67,14 +68,15 @@ export async function getBotTriggerRequest(
   scope: { ownerId: string } | { requesterId: string },
 ) {
   const rows = await db
-    .select()
+    .select({ request: requests })
     .from(requests)
+    .innerJoin(communityMessage, and(eq(communityMessage.id, requests.messageId), isNull(communityMessage.deletedAt)))
     .where(and(
       eq(requests.id, requestId),
       "ownerId" in scope ? eq(requests.ownerId, scope.ownerId) : eq(requests.requesterId, scope.requesterId),
     ))
     .limit(1)
-  return rows[0] ?? null
+  return rows[0]?.request ?? null
 }
 
 function summarizeRequestContent(spec: BotTriggerStoredSpec): string {
@@ -271,6 +273,9 @@ export async function declineBotTriggerRequest(
   assertValidBotTriggerTransition("pending", "declined")
 
   const now = new Date().toISOString()
+  const liveMessage = exists(
+    db.select({ id: communityMessage.id }).from(communityMessage).where(and(eq(communityMessage.id, row.messageId), isNull(communityMessage.deletedAt))),
+  )
   const changed = await db
     .update(requests)
     .set({ status: "declined", resolvedAt: now })
@@ -279,10 +284,12 @@ export async function declineBotTriggerRequest(
       eq(requests.ownerId, ownerId),
       eq(requests.status, "pending"),
       isNull(requests.decisionNonce),
+      liveMessage,
     ))
     .returning({ id: requests.id })
 
-  const latest = (await getBotTriggerRequest(db, requestId, { ownerId }))!
+  const latest = await getBotTriggerRequest(db, requestId, { ownerId })
+  if (!latest) throw new BotTriggerRequestError("REQUEST_NOT_FOUND", "Trigger request not found", 404)
   if (changed.length === 0 && latest.status === "pending" && latest.decisionNonce !== null) {
     throw new BotTriggerRequestError("DECISION_IN_PROGRESS", "Approval is already in progress", 409)
   }
@@ -310,6 +317,9 @@ export async function claimBotTriggerRequestForApproval(
   const validRequester = exists(
     db.select({ id: user.id }).from(user).where(and(eq(user.id, row.requesterId), eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt))),
   )
+  const liveMessage = exists(
+    db.select({ id: communityMessage.id }).from(communityMessage).where(and(eq(communityMessage.id, row.messageId), isNull(communityMessage.deletedAt))),
+  )
 
   const claimed = await db
     .update(requests)
@@ -321,6 +331,7 @@ export async function claimBotTriggerRequestForApproval(
       isNull(requests.decisionNonce),
       validOwner,
       validRequester,
+      liveMessage,
     ))
     .returning({ id: requests.id })
 
@@ -369,7 +380,8 @@ export async function finalizeBotTriggerRequestApproval(
       eq(requests.decisionNonce, decisionNonce),
     ))
     .returning({ id: requests.id })
-  const latest = (await getBotTriggerRequest(db, requestId, { ownerId }))!
+  const latest = await getBotTriggerRequest(db, requestId, { ownerId })
+  if (!latest) throw new BotTriggerRequestError("REQUEST_NOT_FOUND", "Trigger request not found", 404)
   return { row: latest, changed: updated.length > 0 }
 }
 

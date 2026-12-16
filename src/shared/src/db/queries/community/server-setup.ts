@@ -6,6 +6,7 @@ import {
   communityCategory,
   communityChannel,
   communityChannelMember,
+  communityMessage,
   communityServer,
   communityServerMember,
 } from "../../community-schema"
@@ -252,14 +253,15 @@ export async function getServerSetupRequest(
   scope: { ownerId: string } | { requesterId: string },
 ) {
   const rows = await db
-    .select()
+    .select({ request: requests })
     .from(requests)
+    .innerJoin(communityMessage, and(eq(communityMessage.id, requests.messageId), isNull(communityMessage.deletedAt)))
     .where(and(
       eq(requests.id, requestId),
       "ownerId" in scope ? eq(requests.ownerId, scope.ownerId) : eq(requests.requesterId, scope.requesterId),
     ))
     .limit(1)
-  return rows[0] ?? null
+  return rows[0]?.request ?? null
 }
 
 export async function submitServerSetupRequest(
@@ -353,7 +355,10 @@ export async function decideServerSetupRequest(
   if (!canTransitionServerSetup(row.status, targetStatus)) return { row, changed: false, joinedMembers: [] as Array<{ id: string; userId: string; name: string; discriminator: string; image: string | null; avatarVersion: number; role: string; joinedAt: string }> }
   assertValidServerSetupTransition("pending", targetStatus)
 
-  const pending = and(eq(requests.id, requestId), eq(requests.ownerId, ownerId), eq(requests.status, "pending"))
+  const liveMessage = exists(
+    db.select({ id: communityMessage.id }).from(communityMessage).where(and(eq(communityMessage.id, row.messageId), isNull(communityMessage.deletedAt))),
+  )
+  const pending = and(eq(requests.id, requestId), eq(requests.ownerId, ownerId), eq(requests.status, "pending"), liveMessage)
   const now = new Date().toISOString()
 
   if (decision === "decline") {
@@ -362,8 +367,10 @@ export async function decideServerSetupRequest(
       .set({ status: "declined", resolvedAt: now })
       .where(pending)
       .returning({ id: requests.id })
+    const latest = await getServerSetupRequest(db, requestId, { ownerId })
+    if (!latest) throw new ServerSetupError("REQUEST_NOT_FOUND", "Server setup request not found", 404)
     return {
-      row: (await getServerSetupRequest(db, requestId, { ownerId }))!,
+      row: latest,
       changed: changed.length > 0,
       joinedMembers: [],
     }
@@ -540,8 +547,10 @@ export async function decideServerSetupRequest(
           claim,
         ])
         if (claimFirst[0].length === 0) {
+          const latest = await getServerSetupRequest(db, requestId, { ownerId })
+          if (!latest) throw new ServerSetupError("REQUEST_NOT_FOUND", "Server setup request not found", 404)
           return {
-            row: (await getServerSetupRequest(db, requestId, { ownerId }))!,
+            row: latest,
             changed: false,
             joinedMembers: [],
           }
@@ -558,8 +567,10 @@ export async function decideServerSetupRequest(
           throw batchError
         }
 
+        const latest = await getServerSetupRequest(db, requestId, { ownerId })
+        if (!latest) throw new ServerSetupError("REQUEST_NOT_FOUND", "Server setup request not found", 404)
         return {
-          row: (await getServerSetupRequest(db, requestId, { ownerId }))!,
+          row: latest,
           changed: true,
           joinedMembers: memberIdsToJoin.map((entry) => ({
             id: entry.memberId,

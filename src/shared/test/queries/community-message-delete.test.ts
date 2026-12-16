@@ -1,6 +1,26 @@
+import { getTableName, is } from "drizzle-orm"
+import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core"
 import { afterEach, describe, expect, it } from "vitest"
-import { createMigratedDb } from "../helpers/migrated-db"
+import { createDb } from "../../src/db"
+import {
+  decideCreationRequest,
+  getCreationRequest,
+  submitCreationRequest,
+} from "../../src/db/queries/community/bot-creation"
+import {
+  claimBotTriggerRequestForApproval,
+  declineBotTriggerRequest,
+  getBotTriggerRequest,
+  submitBotTriggerRequest,
+} from "../../src/db/queries/community/bot-trigger-request"
 import { softDeleteMessage } from "../../src/db/queries/community/message-delete"
+import { listDistinctTagsForChannel, listTagsForMessage } from "../../src/db/queries/community/message-tag"
+import {
+  decideServerSetupRequest,
+  getServerSetupRequest,
+  submitServerSetupRequest,
+} from "../../src/db/queries/community/server-setup"
+import { createMigratedDb } from "../helpers/migrated-db"
 
 describe("softDeleteMessage on migrated SQLite (db-query-check coverage)", () => {
   const handles: Array<ReturnType<typeof createMigratedDb>> = []
@@ -177,5 +197,141 @@ describe("softDeleteMessage on migrated SQLite (db-query-check coverage)", () =>
     expect(sqlite.prepare("SELECT id FROM community_channel WHERE id = 'th_gdm'").get()).toBeUndefined()
     expect(sqlite.prepare("SELECT id FROM community_message WHERE id = 'tm_gdm'").get()).toBeUndefined()
     expect(sqlite.prepare("SELECT id FROM community_channel WHERE id = 'gdm1'").get()).toBeDefined()
+  })
+
+  it("introspects all Drizzle schema tables referencing communityMessage.id via getTableConfig", () => {
+    const schemaEntries = Object.values(createDb({} as never)._.fullSchema)
+    const referencingTables = schemaEntries
+      .filter((entry): entry is SQLiteTable => is(entry, SQLiteTable))
+      .flatMap((table) => {
+        const config = getTableConfig(table)
+        return config.foreignKeys
+          .filter((fk) => {
+            const ref = fk.reference()
+            return getTableName(ref.foreignTable) === "community_message" && ref.foreignColumns[0]?.name === "id"
+          })
+          .map(() => config.name)
+      })
+      .sort()
+
+    expect(referencingTables).toEqual([
+      "community_bot_creation_request",
+      "community_bot_trigger_request",
+      "community_channel",
+      "community_mention",
+      "community_message_attachment",
+      "community_message_mark",
+      "community_message_page",
+      "community_message_tag",
+      "community_pin",
+      "community_question_todo",
+      "community_reaction",
+      "community_server_setup_request",
+    ])
+  })
+
+  it("cleans community_message_tag and all 3 pending approval request tables on softDeleteMessage and blocks approval", async () => {
+    const store = createMigratedDb()
+    handles.push(store)
+    const { sqlite, db } = store
+    const t1 = "2026-08-24T03:00:00.000Z"
+
+    sqlite.prepare("INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES ('owner', 'o@example.com', 'Owner', '0001', 0, NULL), ('bot1', 'b@example.com', 'Bot1', '0002', 1, 'owner')").run()
+    sqlite.prepare("INSERT INTO community_machine (id, user_id, display_name, hostname, platform, arch, available_runtimes, status, created_at, updated_at) VALUES ('m1', 'owner', 'Mac', 'host', 'darwin', 'arm64', ?, 'online', ?, ?)").run(
+      JSON.stringify([{ id: "codex-cli", status: "healthy", reasoning: { updateMode: "live_next_turn", models: [{ id: "listed", supportedReasoningEfforts: [{ value: "high" }] }] } }]),
+      t1,
+      t1,
+    )
+    sqlite.prepare("INSERT INTO community_bot_binding (user_id, machine_id, runtime, created_at) VALUES ('bot1', 'm1', 'codex-cli', ?)").run(t1)
+    sqlite.exec("UPDATE product_plan_entitlement SET value_json='10' WHERE entitlement_key='bots.max'")
+
+    // 1. Seed a forum/channel message with all message-scoped child rows including community_message_tag & community_message_page.
+    sqlite.prepare("INSERT INTO community_server (id, name, description, owner_id, created_at, discriminator) VALUES ('s1', 'srv', '', 'owner', ?, '0001')").run(t1)
+    sqlite.prepare("INSERT INTO community_channel (id, server_id, name, type, message_count, last_message_at, created_at) VALUES ('c1', 's1', 'forum', 'forum', 2, ?, ?)").run(t1, t1)
+    sqlite.prepare("INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES ('m_keep', 'owner', 'keep', ?, 'c1', 1), ('m_tagged', 'owner', 'tagged post', ?, 'c1', 2)").run(t1, t1)
+    sqlite.prepare("INSERT INTO community_attachment (id, uploader_id, r2_key, filename, created_at) VALUES ('att_p', 'owner', 'pages/p1.tar', 'p1.tar', ?)").run(t1)
+    sqlite.prepare("INSERT INTO community_page (id, artifact_id, archive_attachment_id, owner_user_id, type, title, created_at) VALUES ('pg1', 'art1', 'att_p', 'owner', 'doc', 'Doc', ?)").run(t1)
+    sqlite.prepare("INSERT INTO community_message_page (message_id, page_id) VALUES ('m_tagged', 'pg1')").run()
+    sqlite.prepare("INSERT INTO community_message_tag (id, message_id, channel_id, tag) VALUES ('tag_keep', 'm_keep', 'c1', 'surviving'), ('tag_del_1', 'm_tagged', 'c1', 'bug'), ('tag_del_2', 'm_tagged', 'c1', 'urgent')").run()
+
+    const tagDel = await softDeleteMessage(db, { messageId: "m_tagged", channelId: "c1" })
+    expect(tagDel.deleted).toBe(true)
+    expect(sqlite.prepare("SELECT id FROM community_message_tag WHERE message_id = 'm_tagged'").all()).toEqual([])
+    expect(sqlite.prepare("SELECT page_id FROM community_message_page WHERE message_id = 'm_tagged'").all()).toEqual([])
+    expect(await listTagsForMessage(db, "m_tagged")).toEqual([])
+    expect(await listDistinctTagsForChannel(db, "c1")).toEqual(["surviving"])
+
+    // 2. Submit real pending approval cards for all 3 request types.
+    const creation = await submitCreationRequest(db, "owner", "bot1", {
+      requestId: "req-bc-del",
+      bots: [{ name: "NewBot", machineId: "m1", backendId: "codex-cli", model: "listed", reason: "Helper" }],
+    })
+    const trigger = await submitBotTriggerRequest(db, "owner", "bot1", {
+      requestId: "req-bt-del",
+      action: "create",
+      provider: "telegram",
+      name: "TG",
+      instruction: "Reply",
+      reason: "Connect",
+    })
+    const setup = await submitServerSetupRequest(db, "owner", "bot1", {
+      requestId: "req-ss-del",
+      name: "Lab",
+      reason: "Organize",
+    })
+
+    // Soft-delete each approval card message.
+    for (const row of [creation.row, trigger.row, setup.row]) {
+      const res = await softDeleteMessage(db, { messageId: row.messageId, channelId: row.channelId })
+      expect(res.deleted).toBe(true)
+    }
+
+    // All 3 child tables have 0 surviving rows for those messages.
+    expect(sqlite.prepare("SELECT id FROM community_bot_creation_request WHERE id = 'req-bc-del'").get()).toBeUndefined()
+    expect(sqlite.prepare("SELECT id FROM community_bot_trigger_request WHERE id = 'req-bt-del'").get()).toBeUndefined()
+    expect(sqlite.prepare("SELECT id FROM community_server_setup_request WHERE id = 'req-ss-del'").get()).toBeUndefined()
+
+    // Approval & decline service paths all reject with 404 REQUEST_NOT_FOUND.
+    await expect(decideCreationRequest(db, "owner", "req-bc-del", "approve")).rejects.toMatchObject({ code: "REQUEST_NOT_FOUND", status: 404 })
+    await expect(claimBotTriggerRequestForApproval(db, "owner", "req-bt-del")).rejects.toMatchObject({ code: "REQUEST_NOT_FOUND", status: 404 })
+    await expect(declineBotTriggerRequest(db, "owner", "req-bt-del")).rejects.toMatchObject({ code: "REQUEST_NOT_FOUND", status: 404 })
+    await expect(decideServerSetupRequest(db, "owner", "req-ss-del", "approve")).rejects.toMatchObject({ code: "REQUEST_NOT_FOUND", status: 404 })
+
+    // 3. Defense-in-depth: pre-existing orphan pending rows whose message already has deleted_at IS NOT NULL also fail with 404.
+    const orphanCreation = await submitCreationRequest(db, "owner", "bot1", {
+      requestId: "req-bc-orphan",
+      bots: [{ name: "GhostBot", machineId: "m1", backendId: "codex-cli", model: "listed", reason: "Ghost" }],
+    })
+    const orphanTrigger = await submitBotTriggerRequest(db, "owner", "bot1", {
+      requestId: "req-bt-orphan",
+      action: "create",
+      provider: "telegram",
+      name: "GhostTG",
+      instruction: "Reply",
+      reason: "Ghost",
+    })
+    const orphanSetup = await submitServerSetupRequest(db, "owner", "bot1", {
+      requestId: "req-ss-orphan",
+      name: "GhostLab",
+      reason: "Ghost",
+    })
+    for (const row of [orphanCreation.row, orphanTrigger.row, orphanSetup.row]) {
+      sqlite.prepare("UPDATE community_message SET deleted_at = ? WHERE id = ?").run(t1, row.messageId)
+    }
+
+    expect(await getCreationRequest(db, "req-bc-orphan", { ownerId: "owner" })).toBeNull()
+    expect(await getBotTriggerRequest(db, "req-bt-orphan", { ownerId: "owner" })).toBeNull()
+    expect(await getServerSetupRequest(db, "req-ss-orphan", { ownerId: "owner" })).toBeNull()
+
+    await expect(decideCreationRequest(db, "owner", "req-bc-orphan", "approve")).rejects.toMatchObject({ code: "REQUEST_NOT_FOUND", status: 404 })
+    await expect(decideCreationRequest(db, "owner", "req-bc-orphan", "decline")).rejects.toMatchObject({ code: "REQUEST_NOT_FOUND", status: 404 })
+    await expect(claimBotTriggerRequestForApproval(db, "owner", "req-bt-orphan")).rejects.toMatchObject({ code: "REQUEST_NOT_FOUND", status: 404 })
+    await expect(declineBotTriggerRequest(db, "owner", "req-bt-orphan")).rejects.toMatchObject({ code: "REQUEST_NOT_FOUND", status: 404 })
+    await expect(decideServerSetupRequest(db, "owner", "req-ss-orphan", "approve")).rejects.toMatchObject({ code: "REQUEST_NOT_FOUND", status: 404 })
+    await expect(decideServerSetupRequest(db, "owner", "req-ss-orphan", "decline")).rejects.toMatchObject({ code: "REQUEST_NOT_FOUND", status: 404 })
+
+    // Zero bots or servers were created from rejected approvals.
+    expect(sqlite.prepare("SELECT count(*) AS n FROM user WHERE isBot = 1").get()).toEqual({ n: 1 })
+    expect(sqlite.prepare("SELECT count(*) AS n FROM community_server").get()).toEqual({ n: 1 })
   })
 })

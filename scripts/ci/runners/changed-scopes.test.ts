@@ -1679,6 +1679,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/oxlint-tsc-config.test.ts",
         "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
         "scripts/ci/contracts/shared-extensionless-import-contract.test.ts",
+        "scripts/ci/contracts/soft-delete-message-fk-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
@@ -1834,6 +1835,18 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(result.full).toBe(false)
     expect(result.suites.ci_contracts).toEqual(expectedContracts)
     expect(projectPlan(result).ci_contract_tests).toBe(JSON.stringify(expectedContracts))
+  })
+
+  it.each([
+    "src/shared/src/db/community-schema.ts",
+    "src/shared/src/db/queries/community/message-delete.ts",
+    "src/web/migrations/0146_bot_trigger_request.sql",
+    "scripts/ci/contracts/soft-delete-message-fk-contract.ts",
+    "scripts/ci/contracts/soft-delete-message-fk-contract.test.ts",
+  ])("selects soft-delete-message-fk-contract in affected mode for single-file change %s", (path) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/soft-delete-message-fk-contract.test.ts")
   })
 
   it.each([

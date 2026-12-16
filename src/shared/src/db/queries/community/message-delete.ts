@@ -7,12 +7,16 @@ import {
   communityMessage,
   communityMessageAttachment,
   communityMessageMark,
+  communityMessageTag,
   communityPin,
   communityQuestionTodo,
   communityReaction,
   communityReadState,
 } from "../../community-schema";
+import { communityBotCreationRequest } from "../../bot-creation-schema";
+import { communityBotTriggerRequest } from "../../bot-trigger-request-schema";
 import { communityMessagePage } from "../../page-schema";
+import { communityServerSetupRequest } from "../../server-setup-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { jsonTextSet } from "../json-set";
@@ -434,21 +438,51 @@ async function softDeleteMessageAttempt(
       deletedAt: communityMessage.deletedAt,
     });
 
+  const messageDeletedGuard = sql<boolean>`EXISTS (
+    SELECT 1 FROM community_message AS deleted_message
+    WHERE deleted_message.id = ${input.messageId}
+      AND deleted_message.channel_id = ${input.channelId}
+      AND deleted_message.deleted_at IS NOT NULL
+  )`;
+
   const deletePages = db
     .delete(communityMessagePage)
-    .where(and(
-      eq(communityMessagePage.messageId, input.messageId),
-      sql<boolean>`EXISTS (
-        SELECT 1 FROM community_message AS deleted_message
-        WHERE deleted_message.id = ${input.messageId}
-          AND deleted_message.channel_id = ${input.channelId}
-          AND deleted_message.deleted_at IS NOT NULL
-      )`,
-    ));
+    .where(and(eq(communityMessagePage.messageId, input.messageId), messageDeletedGuard));
 
+  const deleteTags = db
+    .delete(communityMessageTag)
+    .where(and(eq(communityMessageTag.messageId, input.messageId), messageDeletedGuard));
+
+  const deleteBotCreationRequests = db
+    .delete(communityBotCreationRequest)
+    .where(and(eq(communityBotCreationRequest.messageId, input.messageId), messageDeletedGuard));
+
+  const deleteBotTriggerRequests = db
+    .delete(communityBotTriggerRequest)
+    .where(and(eq(communityBotTriggerRequest.messageId, input.messageId), messageDeletedGuard));
+
+  const deleteServerSetupRequests = db
+    .delete(communityServerSetupRequest)
+    .where(and(eq(communityServerSetupRequest.messageId, input.messageId), messageDeletedGuard));
+
+  const preSoftDeleteCleanup = [
+    deleteAttachments,
+    deletePins,
+    deleteReactions,
+    deleteMentions,
+    deleteQuestionTodos,
+    deleteMarks,
+  ];
+  const postSoftDeleteCleanup = [
+    deletePages,
+    deleteTags,
+    deleteBotCreationRequests,
+    deleteBotTriggerRequests,
+    deleteServerSetupRequests,
+  ];
   const hasImpacted = impactedUserIds.length > 0;
   const revisionIndex = 0;
-  const baseOffset = hasImpacted ? 7 : 6;
+  const baseOffset = (hasImpacted ? 1 : 0) + preSoftDeleteCleanup.length;
   const deleteChildThreadIndex = deleteChildThread ? baseOffset : -1;
   const channelUpdateIndex = deleteChildThread ? baseOffset + 1 : baseOffset;
   const softDeleteIndex = channelUpdateIndex + 1;
@@ -461,16 +495,11 @@ async function softDeleteMessageAttempt(
           and(messageStillLive, impactedHumansStable, childThreadStable, enumeratedUserHasEffect)!,
         )]
       : []),
-    deleteAttachments,
-    deletePins,
-    deleteReactions,
-    deleteMentions,
-    deleteQuestionTodos,
-    deleteMarks,
+    ...preSoftDeleteCleanup,
     ...(deleteChildThread ? [deleteChildThread] : []),
     updateChannel,
     softDeleteRow,
-    deletePages,
+    ...postSoftDeleteCleanup,
   ] as any)) as unknown[];
 
   const updatedRows = results[softDeleteIndex] as Array<{ id: string; deletedAt: string | null }>;
