@@ -356,10 +356,6 @@ async function softDeleteMessageAttempt(
     .delete(communityMessageAttachment)
     .where(and(eq(communityMessageAttachment.messageId, input.messageId), guard));
 
-  const deletePages = db
-    .delete(communityMessagePage)
-    .where(and(eq(communityMessagePage.messageId, input.messageId), guard));
-
   const deletePins = db
     .delete(communityPin)
     .where(and(
@@ -438,9 +434,21 @@ async function softDeleteMessageAttempt(
       deletedAt: communityMessage.deletedAt,
     });
 
+  const deletePages = db
+    .delete(communityMessagePage)
+    .where(and(
+      eq(communityMessagePage.messageId, input.messageId),
+      sql<boolean>`EXISTS (
+        SELECT 1 FROM community_message AS deleted_message
+        WHERE deleted_message.id = ${input.messageId}
+          AND deleted_message.channel_id = ${input.channelId}
+          AND deleted_message.deleted_at IS NOT NULL
+      )`,
+    ));
+
   const hasImpacted = impactedUserIds.length > 0;
   const revisionIndex = 0;
-  const baseOffset = hasImpacted ? 8 : 7;
+  const baseOffset = hasImpacted ? 7 : 6;
   const deleteChildThreadIndex = deleteChildThread ? baseOffset : -1;
   const channelUpdateIndex = deleteChildThread ? baseOffset + 1 : baseOffset;
   const softDeleteIndex = channelUpdateIndex + 1;
@@ -454,7 +462,6 @@ async function softDeleteMessageAttempt(
         )]
       : []),
     deleteAttachments,
-    deletePages,
     deletePins,
     deleteReactions,
     deleteMentions,
@@ -463,6 +470,7 @@ async function softDeleteMessageAttempt(
     ...(deleteChildThread ? [deleteChildThread] : []),
     updateChannel,
     softDeleteRow,
+    deletePages,
   ] as any)) as unknown[];
 
   const updatedRows = results[softDeleteIndex] as Array<{ id: string; deletedAt: string | null }>;
