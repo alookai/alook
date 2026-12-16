@@ -53,7 +53,6 @@ import {
 import { getLoadedThemePackBodyClasses } from "@/lib/theme/theme-styles"
 import { useEnsureThemePack } from "@/hooks/use-theme-pack-assets"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
-import "@/app/community-utilities.css"
 import tn from "@/components/brand/technostalgia-community"
 import { useTheme } from "next-themes"
 import { PaperStickerSpecimen } from "./paper-sticker-specimen"

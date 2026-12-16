@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import "@/app/community-utilities.css"
 import { BrandVisual } from "./brand-visual"
 
 export const metadata: Metadata = {
