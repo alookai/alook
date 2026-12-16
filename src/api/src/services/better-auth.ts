@@ -52,6 +52,7 @@ export type ApiBetterAuthEnv = Pick<
   | "WS_DO_WORKER"
   | "DEV_WS_DO_URL"
   | "RATE_LIMIT_MAX_MULTIPLIER"
+  | "ENABLE_SERVER_TIMING"
   | "NODE_ENV"
   | "BETTER_AUTH_URL"
   | "BETTER_AUTH_SECRET"
@@ -497,6 +498,7 @@ function authConfiguration(env: ApiBetterAuthEnv): readonly (string | undefined)
     env.AUTH_OTP_RATE_LIMIT_MAX,
     env.AUTH_OTP_RATE_LIMIT_WINDOW_SEC,
     env.RESEND_API_KEY,
+    env.ENABLE_SERVER_TIMING,
   ]
 }
 

@@ -1,5 +1,10 @@
 import { ALOOK_PUBLIC_LOGO_SVG } from "@alook/shared/public-share-constants"
 import { app } from "./app"
+import {
+  isServerTimingEnabled,
+  runWithServerTiming,
+  shouldInstrumentServerTiming,
+} from "./middleware/server-timing"
 import { maintainAccounts } from "./services/account-maintenance/maintain"
 import type { ApiEnv } from "./types"
 
@@ -57,7 +62,7 @@ async function handlePublicShareHost(
     })
   }
   if (pathname.startsWith(PUBLIC_SHARE_API_PREFIX)) {
-    return await app.fetch(request, env, ctx)
+    return await fetchApp(request, url, env, ctx)
   }
   if (pathname.startsWith("/api/")) {
     return Response.json(
@@ -148,6 +153,20 @@ function isWsUpgradePath(pathname: string): boolean {
   )
 }
 
+async function fetchApp(
+  request: Request,
+  url: URL,
+  env: ApiEnv,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  if (shouldInstrumentServerTiming(request, url) && isServerTimingEnabled(env)) {
+    return await runWithServerTiming(env, (instrumentedEnv) =>
+      app.fetch(request, instrumentedEnv, ctx),
+    )
+  }
+  return await app.fetch(request, env, ctx)
+}
+
 const worker: ExportedHandler<ApiEnv> = {
   async fetch(request, env, ctx) {
     const signal = request.signal
@@ -196,7 +215,7 @@ const worker: ExportedHandler<ApiEnv> = {
       }
     }
 
-    return await app.fetch(sanitized, env, ctx)
+    return await fetchApp(sanitized, url, env, ctx)
   },
   async scheduled(_event, env, ctx) {
     await maintainAccounts(env, ctx)
