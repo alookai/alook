@@ -255,6 +255,15 @@ function bindNativeMember(target: object, value: unknown): unknown {
   return value
 }
 
+function invokeNative<TResult>(
+  target: object,
+  method: string,
+  args: unknown[] = [],
+): TResult {
+  const fn = Reflect.get(target, method, target) as (...params: unknown[]) => TResult
+  return fn.apply(target, args)
+}
+
 function wrapD1PreparedStatement(
   nativeStmt: D1PreparedStatement,
   label: string,
@@ -264,7 +273,11 @@ function wrapD1PreparedStatement(
   function first<T = Record<string, unknown>>(): Promise<T | null>
   function first<T = unknown>(colName?: string): Promise<T | null> {
     return timeD1Operation(getCollector, label, () =>
-      colName !== undefined ? nativeStmt.first<T>(colName) : nativeStmt.first<T>(),
+      invokeNative<Promise<T | null>>(
+        nativeStmt,
+        "first",
+        colName !== undefined ? [colName] : [],
+      ),
     )
   }
 
@@ -275,25 +288,35 @@ function wrapD1PreparedStatement(
   ): Promise<[string[], ...T[]] | T[]> {
     if (options?.columnNames === true) {
       return timeD1Operation(getCollector, label, () =>
-        nativeStmt.raw<T>({ columnNames: true }),
+        invokeNative<Promise<[string[], ...T[]]>>(nativeStmt, "raw", [{ columnNames: true }]),
       )
     }
     if (options !== undefined) {
       return timeD1Operation(getCollector, label, () =>
-        nativeStmt.raw<T>({ columnNames: false }),
+        invokeNative<Promise<T[]>>(nativeStmt, "raw", [{ columnNames: false }]),
       )
     }
-    return timeD1Operation(getCollector, label, () => nativeStmt.raw<T>())
+    return timeD1Operation(getCollector, label, () =>
+      invokeNative<Promise<T[]>>(nativeStmt, "raw"),
+    )
   }
 
   const bind = (...values: unknown[]): D1PreparedStatement =>
-    wrapD1PreparedStatement(nativeStmt.bind(...values), label, getCollector)
+    wrapD1PreparedStatement(
+      invokeNative<D1PreparedStatement>(nativeStmt, "bind", values),
+      label,
+      getCollector,
+    )
 
   const run = <T = Record<string, unknown>>(): Promise<D1Result<T>> =>
-    timeD1Operation(getCollector, label, () => nativeStmt.run<T>())
+    timeD1Operation(getCollector, label, () =>
+      invokeNative<Promise<D1Result<T>>>(nativeStmt, "run"),
+    )
 
   const all = <T = Record<string, unknown>>(): Promise<D1Result<T>> =>
-    timeD1Operation(getCollector, label, () => nativeStmt.all<T>())
+    timeD1Operation(getCollector, label, () =>
+      invokeNative<Promise<D1Result<T>>>(nativeStmt, "all"),
+    )
 
   const wrapped = new Proxy(Object.create(nativeStmt) as D1PreparedStatement, {
     get(_target, prop) {
@@ -316,16 +339,23 @@ function wrapD1Session(
 ): D1DatabaseSession {
   const prepare = (query: string): D1PreparedStatement => {
     const label = summarizeSqlForServerTiming(query)
-    return wrapD1PreparedStatement(nativeSession.prepare(query), label, getCollector)
+    return wrapD1PreparedStatement(
+      invokeNative<D1PreparedStatement>(nativeSession, "prepare", [query]),
+      label,
+      getCollector,
+    )
   }
 
   const batch = <T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> => {
     const nativeStatements = statements.map(unwrapD1Statement)
     const label = `batch(${nativeStatements.length})`
-    return timeD1Operation(getCollector, label, () => nativeSession.batch<T>(nativeStatements))
+    return timeD1Operation(getCollector, label, () =>
+      invokeNative<Promise<D1Result<T>[]>>(nativeSession, "batch", [nativeStatements]),
+    )
   }
 
-  const getBookmark = (): D1SessionBookmark | null => nativeSession.getBookmark()
+  const getBookmark = (): D1SessionBookmark | null =>
+    invokeNative<D1SessionBookmark | null>(nativeSession, "getBookmark")
 
   return new Proxy(Object.create(nativeSession) as D1DatabaseSession, {
     get(_target, prop) {
@@ -343,34 +373,43 @@ export function wrapD1ForServerTiming(
 ): D1Database {
   const prepare = (query: string): D1PreparedStatement => {
     const label = summarizeSqlForServerTiming(query)
-    return wrapD1PreparedStatement(nativeDb.prepare(query), label, getCollector)
+    return wrapD1PreparedStatement(
+      invokeNative<D1PreparedStatement>(nativeDb, "prepare", [query]),
+      label,
+      getCollector,
+    )
   }
 
   const batch = <T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> => {
     const nativeStatements = statements.map(unwrapD1Statement)
     const label = `batch(${nativeStatements.length})`
-    return timeD1Operation(getCollector, label, () => nativeDb.batch<T>(nativeStatements))
+    return timeD1Operation(getCollector, label, () =>
+      invokeNative<Promise<D1Result<T>[]>>(nativeDb, "batch", [nativeStatements]),
+    )
   }
 
   const exec = (query: string): Promise<D1ExecResult> => {
     const label = summarizeSqlForServerTiming(query)
-    return timeD1Operation(getCollector, label, () => nativeDb.exec(query))
+    return timeD1Operation(getCollector, label, () =>
+      invokeNative<Promise<D1ExecResult>>(nativeDb, "exec", [query]),
+    )
   }
 
   const withSession = (
     constraintOrBookmark?: D1SessionBookmark | D1SessionConstraint,
   ): D1DatabaseSession => {
-    const nativeSession =
-      constraintOrBookmark !== undefined
-        ? nativeDb.withSession(constraintOrBookmark)
-        : nativeDb.withSession()
+    const nativeSession = invokeNative<D1DatabaseSession>(
+      nativeDb,
+      "withSession",
+      constraintOrBookmark !== undefined ? [constraintOrBookmark] : [],
+    )
     return wrapD1Session(nativeSession, getCollector)
   }
 
-  const dump = (): Promise<ArrayBuffer> => {
-    const nativeDump = Reflect.get(nativeDb, "dump", nativeDb) as () => Promise<ArrayBuffer>
-    return timeD1Operation(getCollector, "SQL", () => nativeDump.call(nativeDb))
-  }
+  const dump = (): Promise<ArrayBuffer> =>
+    timeD1Operation(getCollector, "SQL", () =>
+      invokeNative<Promise<ArrayBuffer>>(nativeDb, "dump"),
+    )
 
   return new Proxy(Object.create(nativeDb) as D1Database, {
     get(_target, prop) {
