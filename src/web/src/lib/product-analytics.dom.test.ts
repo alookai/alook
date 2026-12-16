@@ -543,7 +543,11 @@ function setNative(platform: string, formFactor = "desktop") {
 }
 
 function loadEventDocument(frame: HTMLIFrameElement) {
-  const script = analyticsDocument.match(/<script>([\s\S]*?)<\/script>/)?.[1]
+  const openTag = "<script>"
+  const closeTag = "</script>"
+  const scriptStart = analyticsDocument.indexOf(openTag)
+  const scriptEnd = scriptStart === -1 ? -1 : analyticsDocument.indexOf(closeTag, scriptStart + openTag.length)
+  const script = scriptStart === -1 || scriptEnd === -1 ? undefined : analyticsDocument.slice(scriptStart + openTag.length, scriptEnd)
   const target = frame.contentWindow
   if (!script || !target) throw new Error("Missing analytics document")
   expect(target.location.origin).toBe(window.location.origin)
