@@ -42,8 +42,17 @@ const HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const SLIDE_CLASS_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const ASSET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:png|jpe?g|webp|gif)$/i;
 const ASSET_PATH_RE = /^(?:\.\/)?assets\/([^/?#\\]+)$/;
-const DIRECTIVE_RE = /^<!--\s*([a-z-]+)(?:\s*:\s*([\s\S]*?))?\s*-->$/i;
 const IMAGE_LINE_RE = /^!\[([^\]]*)\]\(([^)\s]+)\)$/;
+
+function parseDirectiveLine(trimmed: string): { key: string; val: string } | null {
+  if (!trimmed.startsWith("<!--") || !trimmed.endsWith("-->") || trimmed.length < 7) return null;
+  const inner = trimmed.slice(4, -3).trim();
+  if (!inner) return null;
+  const colon = inner.indexOf(":");
+  const rawKey = (colon >= 0 ? inner.slice(0, colon) : inner).trim();
+  if (!/^[a-z-]+$/i.test(rawKey)) return null;
+  return { key: rawKey.toLowerCase(), val: colon >= 0 ? inner.slice(colon + 1).trim() : "" };
+}
 
 const INLINE_DELIMITERS: ReadonlyArray<{ mark: string; type: "code" | "bold" | "italic" }> = [
   { mark: "`", type: "code" },
@@ -158,10 +167,9 @@ export function parseSlidesDeck(markdown: string): SlidesDeck {
     for (const line of sections[i]!.split("\n")) {
       const t = line.trim();
       if (inHeader && !t) continue;
-      const dir = inHeader ? DIRECTIVE_RE.exec(t) : null;
+      const dir = inHeader ? parseDirectiveLine(t) : null;
       if (dir) {
-        const key = dir[1]!.toLowerCase();
-        const val = (dir[2] ?? "").trim();
+        const { key, val } = dir;
         const low = val.toLowerCase();
         if (i === 0 && key === "theme") {
           const normalized = low === "alook" ? "alook-light" : low;
@@ -302,6 +310,9 @@ export function partitionSlideBlocks(slide: Pick<SlideItem, "layout" | "body" | 
 export function parseSlideInline(text: string): SlideInlineToken[] {
   const tokens: SlideInlineToken[] = [];
   const len = text.length;
+  const noCloseDelimiter = new Set<string>();
+  let noCloseBracket = false;
+  let nextCloseParen = -2;
   let plainStart = 0;
   let i = 0;
 
@@ -313,7 +324,9 @@ export function parseSlideInline(text: string): SlideInlineToken[] {
     let matched = false;
     for (const { mark, type } of INLINE_DELIMITERS) {
       if (!text.startsWith(mark, i)) continue;
+      if (noCloseDelimiter.has(mark)) break;
       const close = text.indexOf(mark, i + mark.length);
+      if (close < 0) { noCloseDelimiter.add(mark); break; }
       if (close > i + mark.length) {
         flushPlain(i);
         tokens.push({ type, text: text.slice(i + mark.length, close) });
@@ -325,30 +338,36 @@ export function parseSlideInline(text: string): SlideInlineToken[] {
     }
     if (matched) continue;
 
-    if (text[i] === "[") {
+    if (text[i] === "[" && !noCloseBracket) {
       const labelEnd = text.indexOf("]", i + 1);
+      if (labelEnd < 0) { noCloseBracket = true; i++; continue; }
       if (labelEnd > i + 1 && text[labelEnd + 1] === "(") {
-        let j = labelEnd + 2;
-        let depth = 0;
-        let valid = true;
-        while (j < len) {
-          const c = text[j]!;
-          if (/\s/.test(c)) { valid = false; break; }
-          if (c === "(") depth++;
-          else if (c === ")") {
-            if (depth === 0) break;
-            depth--;
+        const hrefStart = labelEnd + 2;
+        if (nextCloseParen !== -1 && nextCloseParen < hrefStart) nextCloseParen = text.indexOf(")", hrefStart);
+        if (nextCloseParen > hrefStart && nextCloseParen - hrefStart <= 2048) {
+          let j = hrefStart;
+          const maxEnd = Math.min(len, hrefStart + 2048);
+          let depth = 0;
+          let valid = true;
+          while (j < maxEnd) {
+            const c = text[j]!;
+            if (/\s/.test(c)) { valid = false; break; }
+            if (c === "(") depth++;
+            else if (c === ")") {
+              if (depth === 0) break;
+              depth--;
+            }
+            j++;
           }
-          j++;
-        }
-        if (valid && j < len && j > labelEnd + 2 && text[j] === ")") {
-          const label = text.slice(i + 1, labelEnd);
-          const href = text.slice(labelEnd + 2, j);
-          flushPlain(i);
-          tokens.push(isSafeSlideExternalUrl(href) ? { type: "link", text: label, href: href.trim() } : { type: "text", text: label });
-          i = j + 1;
-          plainStart = i;
-          continue;
+          if (valid && j < maxEnd && j > hrefStart && text[j] === ")") {
+            const label = text.slice(i + 1, labelEnd);
+            const href = text.slice(hrefStart, j);
+            flushPlain(i);
+            tokens.push(isSafeSlideExternalUrl(href) ? { type: "link", text: label, href: href.trim() } : { type: "text", text: label });
+            i = j + 1;
+            plainStart = i;
+            continue;
+          }
         }
       }
     }

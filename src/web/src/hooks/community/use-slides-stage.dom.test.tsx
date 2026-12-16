@@ -23,6 +23,8 @@ function StageHarness({
     <div ref={ref} data-testid="viewport" data-scale={scale.toFixed(2)}>
       <button type="button">Action</button>
       <input aria-label="Field" />
+      <select aria-label="ThemeSelect"><option value="a">A</option></select>
+      <div data-slot="popover-content"><button type="button">PopoverItem</button></div>
     </div>
   )
 }
@@ -75,11 +77,16 @@ describe("use-slides-stage", () => {
     expect(onToggleGrid).toHaveBeenCalledTimes(1)
     expect(onCloseGrid).toHaveBeenCalledTimes(1)
 
-    // B5 regressions: Space on <button>, keys in <input>, and Cmd/Ctrl+G must NOT hijack
+    // B5 & P2-3 regressions: Space on <button>, keys in <input>/<select>/popover, and Cmd/Ctrl+G must NOT hijack
     const btn = screen.getByRole("button", { name: "Action" })
     const input = screen.getByLabelText("Field")
+    const sel = screen.getByLabelText("ThemeSelect")
+    const popBtn = screen.getByRole("button", { name: "PopoverItem" })
     fireEvent.keyDown(btn, { key: " " })
     fireEvent.keyDown(input, { key: "ArrowRight" })
+    fireEvent.keyDown(sel, { key: "ArrowRight" })
+    fireEvent.keyDown(popBtn, { key: "ArrowRight" })
+    fireEvent.keyDown(popBtn, { key: "g" })
     fireEvent.keyDown(window, { key: "g", metaKey: true })
     fireEvent.keyDown(window, { key: "g", ctrlKey: true })
     expect(onNext).toHaveBeenCalledTimes(2)

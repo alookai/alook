@@ -102,6 +102,35 @@ describe("registerSlidesAttachment", () => {
     const cases: Array<{ name: string; bytes: Uint8Array; expected: string }> = [
       { name: "corrupt", bytes: new TextEncoder().encode("not a zip"), expected: "Invalid Slides ZIP" },
       { name: "traversal", bytes: createPageZip([{ path: "../slides.md", data: new TextEncoder().encode("# x") }], ""), expected: "Unsafe Slides archive path" },
+      { name: "abs-path", bytes: createPageZip([{ path: "/slides.md", data: new TextEncoder().encode("# x") }], ""), expected: "Unsafe Slides archive path" },
+      {
+        name: "dup-slides",
+        bytes: createPageZip([
+          { path: "slides.md", data: new TextEncoder().encode("# One") },
+          { path: "slides.md", data: new TextEncoder().encode("# Two") },
+        ], "s"),
+        expected: "Duplicate slides.md",
+      },
+      {
+        name: "dup-theme",
+        bytes: createPageZip([
+          { path: "slides.md", data: new TextEncoder().encode("# One") },
+          { path: "theme.css", data: new TextEncoder().encode(":root{}") },
+          { path: "theme.css", data: new TextEncoder().encode(":root{--x:1}") },
+        ], "s"),
+        expected: "Duplicate theme.css",
+      },
+      {
+        name: "symlink",
+        bytes: (() => {
+          const z = new Uint8Array(createPageZip([{ path: "slides.md", data: new TextEncoder().encode("# x") }], "s"));
+          const buf = Buffer.from(z.buffer, z.byteOffset, z.byteLength);
+          const cd = buf.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+          buf.writeUInt32LE((0o120777 << 16) >>> 0, cd + 38);
+          return z;
+        })(),
+        expected: "Invalid Slides ZIP",
+      },
       { name: "non-image", bytes: createPageZip([{ path: "slides.md", data: new TextEncoder().encode("# x") }, { path: "assets/evil.png", data: new TextEncoder().encode("<svg/>") }], "s"), expected: "PNG, JPEG, WebP, or GIF" },
       { name: "bad-utf8", bytes: createPageZip([{ path: "slides.md", data: new Uint8Array([0xff, 0xfe, 0x80]) }], "s"), expected: "Invalid UTF-8" },
       {

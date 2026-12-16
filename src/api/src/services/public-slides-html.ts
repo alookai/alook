@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto"
 import { escapeHtmlText } from "@alook/shared/doc-markdown-ast"
 import { PUBLIC_PAGE_TESTIDS } from "@alook/shared/public-share-constants"
 import {
@@ -11,7 +10,7 @@ import {
   type SlideItem,
 } from "@alook/shared/slide-markdown"
 import { SLIDE_BUILTIN_THEME_CSS, scopeSlideThemeCss } from "@alook/shared/slide-theme-css"
-import { PUBLIC_BADGE_CSS, PUBLIC_BADGE_HTML, PUBLIC_BADGE_SCRIPT } from "./public-doc-html"
+import { cspSha256, PUBLIC_BADGE_CSS, PUBLIC_BADGE_HTML, PUBLIC_BADGE_SCRIPT } from "./public-doc-html"
 
 export interface ApiPublicSlidesHtmlInput {
   token: string
@@ -69,12 +68,12 @@ const SLIDES_CSS = `@font-face{font-family:"Caveat";font-style:normal;font-weigh
 @media (prefers-color-scheme:dark){:root{--badge-border:rgb(255 255 255/12%);--surface:#222220;--pill-bg:#2C2C29;--ink:#eceef4;--muted:#9aa0ad;--nav-ink:#eceef4;--nav-muted:#9aa0ad;--primary:#6D92FF;--danger:#f16b6d;--shadow:0 6px 20px rgb(0 0 0/55%);--shadow-hover:0 10px 26px rgb(0 0 0/68%)}}
 ${SLIDE_BUILTIN_THEME_CSS}
 *{box-sizing:border-box}html,body{height:100%;margin:0;overflow:hidden;-webkit-font-smoothing:antialiased}
-.deck{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px 16px 64px;overflow:hidden;background:var(--slide-stage-bg);color:var(--slide-ink);font-family:var(--slide-body-font)}
-.stage-wrap{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;min-height:0}
+.deck{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px 16px 64px;overflow:hidden;contain:layout style paint;isolation:isolate;background:var(--slide-stage-bg);color:var(--slide-ink);font-family:var(--slide-body-font)}
+.stage-wrap{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;min-height:0;z-index:0}
 .stage{position:relative;width:960px;height:540px;transform-origin:center center;overflow:hidden;background:var(--slide-bg);flex:none}
 .slide{position:absolute;inset:0;display:none;flex-direction:column;justify-content:center}
 .slide[data-active="true"]{display:flex}
-.nav{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:20;display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:9999px;background:var(--surface);border:1px solid var(--badge-border);box-shadow:var(--shadow)}
+.nav{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:30;display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:9999px;background:var(--surface);border:1px solid var(--badge-border);box-shadow:var(--shadow)}
 .nav>button{width:30px;height:30px;border:0;border-radius:9999px;background:transparent;color:var(--nav-ink);cursor:pointer;display:inline-grid;place-items:center;font-size:15px}.nav>button:hover{background:var(--pill-bg)}.nav>button:disabled{opacity:.35;cursor:default}
 .dots{display:inline-flex;align-items:center;gap:5px;padding-inline:4px}.dot{width:6px;height:6px;border-radius:9999px;background:color-mix(in oklab,var(--nav-ink) 22%,transparent);transition:width 150ms,background 150ms;border:0;padding:0;cursor:pointer}.dot[data-active="true"]{width:18px;background:var(--slide-accent)}
 .count{font-family:"DM Mono",ui-monospace,monospace;font-size:12px;color:var(--nav-muted);padding-inline:4px;font-variant-numeric:tabular-nums}
@@ -83,11 +82,7 @@ ${PUBLIC_BADGE_CSS}
 
 const SLIDES_SCRIPT = `(function(){var st=document.getElementById('s-stage'),wr=document.getElementById('s-wrap'),sl=[].slice.call(document.querySelectorAll('.slide')),dt=[].slice.call(document.querySelectorAll('.dot')),pr=document.getElementById('s-prev'),nx=document.getElementById('s-next'),ct=document.getElementById('s-count'),idx=0,step=0,tx=null;function fit(){if(!st||!wr)return;st.style.transform='scale('+Math.max(0.2,Math.min(wr.clientWidth/960,wr.clientHeight/540,1))+')';}function sync(){sl.forEach(function(el,i){el.dataset.active=i===idx?'true':'false';if(i===idx)el.querySelectorAll('[data-click]').forEach(function(li){li.dataset.hidden=Number(li.dataset.click)>step?'true':'false';});});dt.forEach(function(d,i){d.dataset.active=i===idx?'true':'false';});if(ct)ct.textContent=String(idx+1).padStart(2,'0')+' / '+String(sl.length).padStart(2,'0');if(pr)pr.disabled=idx===0&&step===0;if(nx)nx.disabled=idx===sl.length-1&&step>=Number(sl[idx]&&sl[idx].dataset.clicks||0);}function next(){var mc=Number(sl[idx]&&sl[idx].dataset.clicks||0);if(step<mc){step++;sync();return;}if(idx<sl.length-1){idx++;step=0;sync();}}function prev(){if(step>0){step--;sync();return;}if(idx>0){idx--;step=Number(sl[idx]&&sl[idx].dataset.clicks||0);sync();}}if(pr)pr.addEventListener('click',prev);if(nx)nx.addEventListener('click',next);dt.forEach(function(d,i){d.addEventListener('click',function(){idx=i;step=0;sync();});});document.addEventListener('keydown',function(e){if(e.key==='ArrowRight'||e.key===' '){e.preventDefault();next();}else if(e.key==='ArrowLeft'){e.preventDefault();prev();}else if(e.key==='Home'){idx=0;step=0;sync();}else if(e.key==='End'){idx=sl.length-1;step=0;sync();}});if(wr){wr.addEventListener('touchstart',function(e){if(e.touches[0])tx=e.touches[0].clientX;},{passive:true});wr.addEventListener('touchend',function(e){if(tx===null||!e.changedTouches[0])return;var dx=e.changedTouches[0].clientX-tx;tx=null;if(dx<-40)next();else if(dx>40)prev();},{passive:true});}window.addEventListener('resize',fit);fit();sync();})();${PUBLIC_BADGE_SCRIPT}`
 
-function cspHash(content: string): string {
-  return `'sha256-${createHash("sha256").update(content, "utf8").digest("base64")}'`
-}
-
-const SLIDES_SCRIPT_HASH = cspHash(SLIDES_SCRIPT)
+const SLIDES_SCRIPT_HASH = cspSha256(SLIDES_SCRIPT)
 
 export function renderPublicSlidesResponse(input: ApiPublicSlidesHtmlInput): Response {
   const deck = parseSlidesDeck(input.markdown)
@@ -105,7 +100,7 @@ export function renderPublicSlidesResponse(input: ApiPublicSlidesHtmlInput): Res
   const csp = [
     "default-src 'none'",
     `script-src ${SLIDES_SCRIPT_HASH}`,
-    `style-src ${cspHash(fullCss)}`,
+    `style-src ${cspSha256(fullCss)}`,
     "font-src 'self' https://alook.ai",
     "img-src 'self' https: http:",
     "form-action 'none'",

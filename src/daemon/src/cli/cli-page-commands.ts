@@ -101,7 +101,10 @@ async function uploadSlidesSource(api: ServerApi, agent: string, targetPath: str
   }
   const assetsDir = join(full, "assets");
   const assetsStat = await lstat(assetsDir).catch(() => null);
-  if (assetsStat?.isDirectory() && !assetsStat.isSymbolicLink()) {
+  if (assetsStat?.isSymbolicLink()) {
+    throw new CliError("page upload: assets directory cannot be a symbolic link");
+  }
+  if (assetsStat?.isDirectory()) {
     const names = (await readdir(assetsDir)).sort();
     for (const name of names) {
       if (name.startsWith(".")) continue;

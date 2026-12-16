@@ -197,6 +197,7 @@ describe("slide-theme-css", () => {
         from { opacity: 0; }
         to { opacity: 1; }
       }
+      .alook-slide-title { animation: fadeIn 0.4s ease; }
     `;
 
     const scoped = scopeSlideThemeCss(raw, scope, base);
@@ -205,7 +206,8 @@ describe("slide-theme-css", () => {
     expect(scoped).toContain(`${scope}.alook-slide-stage,${scope} .alook-slide-stage{`);
     expect(scoped).toContain(`${scope} .alook-slide-canvas.hero-cover{background-image:url("${base}/bg_01.png")}`);
     expect(scoped).toContain(`@media (min-width: 640px){${scope} .alook-slide-title,${scope} .alook-slide-kicker{letter-spacing:0.04em}}`);
-    expect(scoped).toContain("@keyframes fadeIn{from{opacity:0}\nto{opacity:1}}");
+    expect(scoped).toContain("@keyframes akf-slides-p1-fadeIn{from{opacity:0}\nto{opacity:1}}");
+    expect(scoped).toContain(`${scope} .alook-slide-title{animation:akf-slides-p1-fadeIn 0.4s ease}`);
   });
 
   it("blocks @import, external/data url(), javascript:, expression(), behavior, and </style> breakout", () => {
@@ -267,11 +269,60 @@ describe("slide-theme-css", () => {
     expect(scoped).not.toContain("evil.example");
     expect(scoped).not.toContain("image-set");
     expect(scoped).not.toContain("unclosed quote");
-    expect(scoped).not.toContain("background:red");
+    expect(scoped).not.toMatch(/(?:^|\n)body\s*\{/);
     expect(scoped).not.toContain("alert(1)");
     expect(scoped).toContain(`${scope} .alook-slide-canvas{color:#222}`);
     expect(scoped).toContain(`${scope} .alook-slide-title{font-size:48px}`);
     expect(scoped).toContain(`@supports (display: grid){${scope} .alook-slide-cols{gap:24px}}`);
     expect(scoped).toContain(`${scope} .alook-slide-kicker{opacity:0.9}`);
+  });
+
+  it("blocks P0-1 @-rule prelude/quote-escape breakout, P0-2 CRLF/continuation/src/cross-fade URLs, and P0-3 fixed/sticky/z-index spoofing", () => {
+    const p0Payloads = [
+      `@media all \\" { } body { background: red; } \\" { .a { color: green; } }`,
+      `@media all } body { color: purple; }`,
+      `@keyframes "quoted" { from { opacity: 0; } to { opacity: 1; } }`,
+      `body\\20 .escaped { color: red; }`,
+      `.alook-slide-canvas {\r\n`
+        + `  background-image: \\75\r\nrl("//evil.example/leak.png");\r\n`
+        + `  mask-image: url("ht\\\ntps://evil.example/a.png");\r\n`
+        + `  border-image: src("https://evil.example/b.png");\r\n`
+        + `  list-style-image: cross-fade(url("./assets/ok.png"), url("https://evil.example/c.png"));\r\n`
+        + `  background: element(#app-root);\r\n`
+        + `  content: -webkit-image-set("https://evil.example/d.png" 1x);\r\n`
+        + `  --leak: //evil.example/proto-rel;\r\n`
+        + `  position: fixed !important;\r\n`
+        + `  z-index: 999999;\r\n`
+        + `  opacity: 0.95;\r\n`
+        + `}`,
+      `:root::after { position: sticky; z-index: 11; color: #fff; }`,
+      `.ok-layer { position: relative; z-index: 5; background: rgb(255 255 255 / 10%); }`,
+      `.auto-layer { z-index: auto; }`,
+    ].join("\n");
+
+    const scoped = scopeSlideThemeCss(p0Payloads, scope, base);
+    expect(scoped).not.toContain("evil.example");
+    expect(scoped).not.toContain("element(");
+    expect(scoped).not.toContain("cross-fade");
+    expect(scoped).not.toContain("src(");
+    expect(scoped).not.toContain("fixed");
+    expect(scoped).not.toContain("sticky");
+    expect(scoped).not.toContain("999999");
+    expect(scoped).not.toContain("z-index:11");
+    expect(scoped).not.toContain("@media all");
+    expect(scoped).not.toContain("escaped");
+    expect(scoped).not.toMatch(/(?:^|\n)body\s*\{/);
+    expect(scoped).toContain(`${scope} .alook-slide-canvas{opacity:0.95}`);
+    expect(scoped).toContain(`${scope} .ok-layer{position:relative;z-index:5;background:rgb(255 255 255 / 10%)}`);
+    expect(scoped).toContain(`${scope} .auto-layer{z-index:auto}`);
+  });
+
+  it("handles 50 KiB ReDoS-shaped CSS, directive, and inline link inputs in linear time (P1-1)", () => {
+    const start = performance.now();
+    scopeSlideThemeCss(`.a{background:url(${" ".repeat(48_000)}}`, scope, base);
+    parseSlidesDeck(`<!--kicker:${" ".repeat(48_000)}\n# Title`);
+    parseSlideInline("[a](".repeat(12_000));
+    parseSlideInline(`${"[a](x".repeat(12_000)})`);
+    expect(performance.now() - start).toBeLessThan(50);
   });
 });

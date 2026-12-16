@@ -116,6 +116,14 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   const parsed = AlookPagePublicTokenSchema.safeParse(token)
   const notFound = () => new Response("Not found", { status: 404, headers: { "Cache-Control": "private, no-store" } })
   if (!parsed.success || !isSafeSlideAssetName(name)) return notFound()
+  const rateKey = `public:${await queries.communityPage.publicShareTokenHash(parsed.data)}:${resolveClientIp(c.req.raw)}`
+  const rate = await checkRateLimit(c.env, "community:pageOpen", rateKey)
+  if (!rate.allowed) {
+    return new Response("Too many requests", {
+      status: 429,
+      headers: { "Cache-Control": "private, no-store", "Retry-After": String(rate.retryAfterSec) },
+    })
+  }
   const db = getDb(c.env.DB)
   const page = await queries.communityPage.getPageByPublicShareToken(db, parsed.data)
   if (!page || !page.publicShareToken || page.type !== "slides") return notFound()
@@ -124,7 +132,7 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
     c.env,
     page.id,
     name,
-    "public, max-age=31536000, immutable",
+    "private, no-cache",
     notFound,
   )
 })

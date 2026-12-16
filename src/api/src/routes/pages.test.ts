@@ -307,6 +307,7 @@ describe("pages & public-pages routes", () => {
     )
     expect(humanCoverForbidden.status).toBe(403)
 
+    mockGetOwnedPage.mockResolvedValueOnce({ ...storedPage, type: "page" })
     mockResolveBotActor.mockResolvedValueOnce({
       kind: "bot",
       actor: {
@@ -679,7 +680,20 @@ describe("pages & public-pages routes", () => {
     )
     expect(badName.status).toBe(400)
 
-    // Cascade delete removes content.md, theme.css, and assets/*
+    // P1-3: Reject PUT /:id/cover on slides/docs and defensively delete any legacy page-covers/<id> on DELETE
+    mockResolveBotActor.mockResolvedValueOnce({
+      kind: "bot",
+      actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true },
+    })
+    const coverOnSlides = await app.request(
+      "https://alook.ai/api/community/pages/page_slides_1/cover",
+      { method: "PUT", headers: { Authorization: "Bearer crk_bot_tok", "Content-Type": "image/png", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, body: png1x1 },
+      env,
+    )
+    expect(coverOnSlides.status).toBe(400)
+    await env.COMMUNITY_MEDIA.put("page-covers/page_slides_1", png1x1)
+
+    // Cascade delete removes content.md, theme.css, assets/*, and any legacy cover
     const delRes = await app.request(
       "https://alook.ai/api/community/pages/page_slides_1",
       { method: "DELETE", headers: { Cookie: humanCookie(), [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },
@@ -689,5 +703,6 @@ describe("pages & public-pages routes", () => {
     expect(await env.COMMUNITY_MEDIA.get("docs/page_slides_1/content.md")).toBeNull()
     expect(await env.COMMUNITY_MEDIA.get("pages/page_slides_1/theme.css")).toBeNull()
     expect(await env.COMMUNITY_MEDIA.get(`pages/page_slides_1/assets/${assetJson.name}`)).toBeNull()
+    expect(await env.COMMUNITY_MEDIA.get("page-covers/page_slides_1")).toBeNull()
   })
 })

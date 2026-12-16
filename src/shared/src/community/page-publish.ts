@@ -241,12 +241,14 @@ function extractSlidesZip(bytes: Uint8Array): { markdown: string; themeCss?: str
   const assets: Array<{ name: string; bytes: Uint8Array; contentType: string }> = []
   const seen = new Set<string>()
   for (const entry of files) {
-    const rel = entry.path.replace(/^\/+/, "")
-    if (!rel || rel.includes("\\") || rel.includes("..")) return { error: `Unsafe Slides archive path: ${rel}` }
+    const rel = entry.path
+    if (!rel || rel.startsWith("/") || rel.includes("\\") || rel.includes("..")) return { error: `Unsafe Slides archive path: ${rel}` }
     const isMd = rel === "slides.md"
     const isThemeCss = rel === "theme.css"
     const assetName = /^assets\/([^/]+)$/.exec(rel)?.[1]
     if (!isMd && !isThemeCss && !assetName) return { error: `Unsupported Slides archive entry: ${rel}` }
+    if (isMd && markdown !== null) return { error: "Duplicate slides.md in Slides archive" }
+    if (isThemeCss && themeCss !== undefined) return { error: "Duplicate theme.css in Slides archive" }
     const maxLen = isMd ? ALOOK_DOC_MAX_BYTES : isThemeCss ? SLIDE_THEME_CSS_MAX_BYTES : PAGE_ASSET_MAX_BYTES
     let raw: Buffer
     try {

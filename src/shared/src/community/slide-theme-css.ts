@@ -21,15 +21,17 @@ export const SLIDE_BUILTIN_THEME_CSS = [
 
 const BLOCKED_AT_RULE_RE = /^@(?:import|charset|namespace)\b/i
 const CONDITIONAL_AT_RULE_RE = /^@(?:media|supports|container|layer)\b/i
-const KEYFRAMES_AT_RULE_RE = /^@(?:-webkit-)?keyframes\b/i
+const KEYFRAMES_PRELUDE_RE = /^@(-webkit-)?keyframes\s+([A-Za-z_-][A-Za-z0-9_-]{0,63})$/i
+const UNSAFE_PRELUDE_CHAR_RE = /[\\"'{}<>;]/
 const DANGEROUS_DECL_RE = /(?:expression\s*\(|behavior\s*:|-moz-binding\s*:|javascript\s*:|vbscript\s*:|@import)/i
-const DANGEROUS_VAL_RE = /(?:url|image-set)\s*\(|https?:|data:|blob:/i
+const DANGEROUS_VAL_RE = /(?:url|image-set|-webkit-image-set|src|element|cross-fade)\s*\(|https?:|data:|blob:|\/\//i
+const MAX_Z_INDEX = 10
 
 function scanQuotedEnd(src: string, start: number): number {
   const quote = src[start]!
   for (let i = start + 1; i < src.length; i++) {
     if (src[i] === "\\" && i + 1 < src.length) { i++; continue }
-    if (src[i] === "\n" || src[i] === "\r") return -1
+    if (src[i] === "\n") return -1
     if (src[i] === quote) return i
   }
   return -1
@@ -40,6 +42,7 @@ function splitCssTopLevel(src: string, sep: ";" | ",", trackBrackets: boolean) {
   let start = 0, depth = 0, unclosedQuote = false
   for (let i = 0; i < src.length; i++) {
     const ch = src[i]!
+    if (ch === "\\" && i + 1 < src.length) { i++; continue }
     if (ch === '"' || ch === "'") {
       const end = scanQuotedEnd(src, i)
       if (end < 0) {
@@ -99,14 +102,24 @@ function stripCommentsAndTagBreaks(css: string): string {
 }
 
 function unescapeCssForCheck(value: string): string {
-  return value.replace(/\\([0-9a-fA-F]{1,6}\s?|.)/g, (_, esc: string) => {
+  return value.replace(/\\\n/g, "").replace(/\\([0-9a-fA-F]{1,6}[ \t\n]?|[\s\S])/g, (_, esc: string) => {
     if (!/^[0-9a-fA-F]/.test(esc)) return esc
     const code = Number.parseInt(esc.trim(), 16)
     return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ""
   })
 }
 
-function sanitizeDeclarations(body: string, assetBaseUrl: string): string {
+function rewriteAnimationRefs(val: string, keyframePrefix: string, declaredKeyframes: ReadonlySet<string>): string {
+  if (declaredKeyframes.size === 0) return val
+  return val.replace(/[A-Za-z_-][A-Za-z0-9_-]*/g, (ident) => (declaredKeyframes.has(ident) ? `${keyframePrefix}${ident}` : ident))
+}
+
+function sanitizeDeclarations(
+  body: string,
+  assetBaseUrl: string,
+  keyframePrefix: string,
+  declaredKeyframes: ReadonlySet<string>,
+): string {
   const parts: string[] = []
   for (const { text: raw, balanced } of splitCssTopLevel(body, ";", false)) {
     if (!balanced) continue
@@ -114,11 +127,17 @@ function sanitizeDeclarations(body: string, assetBaseUrl: string): string {
     if (colon <= 0) continue
     const prop = raw.slice(0, colon).trim()
     const val = raw.slice(colon + 1).trim()
-    if (!prop || !val || !/^(?:--[A-Za-z0-9_-]+|-?[a-zA-Z][a-zA-Z0-9-]*)$/.test(prop)) continue
+    if (!prop || !val || val.includes("\\") || !/^(?:--[A-Za-z0-9_-]+|-?[a-zA-Z][a-zA-Z0-9-]*)$/.test(prop)) continue
+    const lowerProp = prop.toLowerCase()
+    if (lowerProp === "position" && /\b(?:fixed|sticky)\b/i.test(val)) continue
+    if (lowerProp === "z-index") {
+      const clean = val.replace(/\s*!important\s*$/i, "").trim()
+      if (clean.toLowerCase() !== "auto" && (!/^-?\d+$/.test(clean) || Math.abs(Number(clean)) > MAX_Z_INDEX)) continue
+    }
     if (DANGEROUS_DECL_RE.test(unescapeCssForCheck(`${prop}:${val}`))) continue
     let blocked = false
     const safeTokens: string[] = []
-    const rewrittenVal = val.replace(/url\(\s*([^)]*?)\s*\)/gi, (_, inner: string) => {
+    let rewrittenVal = val.replace(/url\(([^)]*)\)/gi, (_, inner: string) => {
       const name = parseSlideAssetPath(inner.trim().replace(/^["']|["']$/g, "").trim())
       if (!name) { blocked = true; return "none" }
       const safe = `url("${buildSlideAssetUrl(name, assetBaseUrl)}")`
@@ -129,6 +148,9 @@ function sanitizeDeclarations(body: string, assetBaseUrl: string): string {
     let remainder = rewrittenVal
     for (const tok of safeTokens) remainder = remainder.replace(tok, "")
     if (DANGEROUS_VAL_RE.test(unescapeCssForCheck(remainder))) continue
+    if (lowerProp === "animation" || lowerProp === "animation-name" || lowerProp === "-webkit-animation" || lowerProp === "-webkit-animation-name") {
+      rewrittenVal = rewriteAnimationRefs(rewrittenVal, keyframePrefix, declaredKeyframes)
+    }
     parts.push(`${prop}:${rewrittenVal}`)
   }
   return parts.join(";")
@@ -137,7 +159,7 @@ function sanitizeDeclarations(body: string, assetBaseUrl: string): string {
 function scopeSelectorList(rawSelectors: string, scopeSelector: string): string {
   const out: string[] = []
   for (const { text: sel, balanced } of splitCssTopLevel(rawSelectors, ",", true)) {
-    if (!balanced || !sel || /[<>@{}]/u.test(sel)) continue
+    if (!balanced || !sel || /[<>@{}\\]/u.test(sel)) continue
     if (/^(?::root|html|body|:host)$/i.test(sel)) out.push(scopeSelector)
     else if (/^(?::root|html|body|:host)([\s>+~.:[#])/i.test(sel)) out.push(sel.replace(/^(?::root|html|body|:host)/i, scopeSelector))
     else if (/^\.alook-slide-stage(?:$|[\s>+~.:[#])/.test(sel)) out.push(`${scopeSelector}${sel}`, `${scopeSelector} ${sel}`)
@@ -146,13 +168,35 @@ function scopeSelectorList(rawSelectors: string, scopeSelector: string): string 
   return out.join(",")
 }
 
-function processCssBlocks(css: string, scopeSelector: string, assetBaseUrl: string, insideKeyframes = false): string {
+function isSafeConditionalPrelude(prelude: string): boolean {
+  if (!CONDITIONAL_AT_RULE_RE.test(prelude) || UNSAFE_PRELUDE_CHAR_RE.test(prelude)) return false
+  const unescaped = unescapeCssForCheck(prelude)
+  return !DANGEROUS_DECL_RE.test(unescaped) && !DANGEROUS_VAL_RE.test(unescaped)
+}
+
+function collectDeclaredKeyframes(css: string): Set<string> {
+  const names = new Set<string>()
+  for (const m of css.matchAll(/@(?:-webkit-)?keyframes\s+([A-Za-z_-][A-Za-z0-9_-]{0,63})\s*\{/gi)) {
+    if (m[1]) names.add(m[1])
+  }
+  return names
+}
+
+function processCssBlocks(
+  css: string,
+  scopeSelector: string,
+  assetBaseUrl: string,
+  keyframePrefix: string,
+  declaredKeyframes: ReadonlySet<string>,
+  insideKeyframes = false,
+): string {
   const out: string[] = []
   for (let i = 0, len = css.length; i < len; ) {
     while (i < len && /\s/.test(css[i]!)) i++
     if (i >= len) break
     const start = i
-    while (i < len && css[i] !== ";" && css[i] !== "{") {
+    while (i < len && css[i] !== ";" && css[i] !== "{" && css[i] !== "}") {
+      if (css[i] === "\\" && i + 1 < len) { i += 2; continue }
       if (css[i] === '"' || css[i] === "'") {
         const end = scanQuotedEnd(css, i)
         if (end >= 0) { i = end + 1; continue }
@@ -164,9 +208,10 @@ function processCssBlocks(css: string, scopeSelector: string, assetBaseUrl: stri
     }
     if (i >= len) break
     const prelude = css.slice(start, i).trim()
-    if (css[i] === ";") { i++; continue }
+    if (css[i] === ";" || css[i] === "}") { i++; continue }
     const bodyStart = ++i
     for (let depth = 1; i < len && depth > 0; i++) {
+      if (css[i] === "\\" && i + 1 < len) { i++; continue }
       if (css[i] === '"' || css[i] === "'") {
         const end = scanQuotedEnd(css, i)
         if (end >= 0) { i = end; continue }
@@ -180,14 +225,17 @@ function processCssBlocks(css: string, scopeSelector: string, assetBaseUrl: stri
     const blockBody = css.slice(bodyStart, Math.max(bodyStart, i - 1))
     if (!prelude || BLOCKED_AT_RULE_RE.test(prelude)) continue
     if (prelude.startsWith("@")) {
-      const isKf = KEYFRAMES_AT_RULE_RE.test(prelude)
-      if (isKf || CONDITIONAL_AT_RULE_RE.test(prelude)) {
-        const inner = processCssBlocks(blockBody, scopeSelector, assetBaseUrl, isKf)
+      const kfMatch = KEYFRAMES_PRELUDE_RE.exec(prelude)
+      if (kfMatch) {
+        const inner = processCssBlocks(blockBody, scopeSelector, assetBaseUrl, keyframePrefix, declaredKeyframes, true)
+        if (inner) out.push(`@${kfMatch[1] ?? ""}keyframes ${keyframePrefix}${kfMatch[2]!}{${inner}}`)
+      } else if (isSafeConditionalPrelude(prelude)) {
+        const inner = processCssBlocks(blockBody, scopeSelector, assetBaseUrl, keyframePrefix, declaredKeyframes, false)
         if (inner) out.push(`${prelude}{${inner}}`)
       }
       continue
     }
-    const decls = sanitizeDeclarations(blockBody, assetBaseUrl)
+    const decls = sanitizeDeclarations(blockBody, assetBaseUrl, keyframePrefix, declaredKeyframes)
     if (!decls) continue
     if (insideKeyframes) {
       if (/^(?:from|to|\d+(?:\.\d+)?%)(?:\s*,\s*(?:from|to|\d+(?:\.\d+)?%))*$/i.test(prelude)) out.push(`${prelude}{${decls}}`)
@@ -200,7 +248,12 @@ function processCssBlocks(css: string, scopeSelector: string, assetBaseUrl: stri
 }
 
 export function scopeSlideThemeCss(rawCss: string, scopeSelector: string, assetBaseUrl: string): string {
-  if (!rawCss || !scopeSelector.trim()) return ""
+  const scope = scopeSelector.trim()
+  if (!rawCss || !scope) return ""
   if (new TextEncoder().encode(rawCss).byteLength > SLIDE_THEME_CSS_MAX_BYTES) return ""
-  return processCssBlocks(stripCommentsAndTagBreaks(rawCss), scopeSelector.trim(), assetBaseUrl, false)
+  const normalized = rawCss.replace(/\r\n?/g, "\n").replace(/\f/g, "\n")
+  const stripped = stripCommentsAndTagBreaks(normalized)
+  const scopeToken = /"([A-Za-z0-9_-]{1,32})"/.exec(scope)?.[1] ?? "s"
+  const keyframePrefix = `akf-${scopeToken}-`
+  return processCssBlocks(stripped, scope, assetBaseUrl, keyframePrefix, collectDeclaredKeyframes(stripped), false)
 }

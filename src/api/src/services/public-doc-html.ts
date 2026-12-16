@@ -337,7 +337,7 @@ function publicDocScript(): string {
 const EDITORIAL_CSS = editorialCss()
 const PUBLIC_DOC_SCRIPT = publicDocScript()
 
-function cspSha256(content: string): string {
+export function cspSha256(content: string): string {
   return `'sha256-${createHash("sha256").update(content, "utf8").digest("base64")}'`
 }
 

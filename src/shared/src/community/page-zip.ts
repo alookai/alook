@@ -138,10 +138,12 @@ export function readPageZipEntries(bytes: Uint8Array): { top: string | null; fil
     const nameLen = buf.readUInt16LE(cursor + 28);
     const extraLen = buf.readUInt16LE(cursor + 30);
     const commentLen = buf.readUInt16LE(cursor + 32);
+    const extAttr = buf.readUInt32LE(cursor + 38);
     const localOffset = buf.readUInt32LE(cursor + 42);
     if (cursor + 46 + nameLen + extraLen + commentLen > buf.length) throw new Error("Truncated ZIP central directory");
     const rawName = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
     cursor += 46 + nameLen + extraLen + commentLen;
+    if (((extAttr >>> 16) & 0o170000) === 0o120000) throw new Error(`ZIP symlink entries are not allowed: ${rawName}`);
     if (rawName.endsWith("/")) continue;
     rawEntries.push({ rawName, entry: { method, compressedSize, uncompressedSize, crc32: checksum, localOffset } });
   }

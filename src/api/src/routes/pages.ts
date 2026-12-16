@@ -278,6 +278,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (isMarkdownBackedPageType(page.type)) {
       try {
         await deleteDocFromR2(c.env, page.id)
+        await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
         if (page.type === "slides") {
           await deletePageAssetsFromR2(c.env, page.id)
         }
@@ -636,6 +637,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     const ownerUserId = agent.ownerUserId
     const page = await queries.communityPage.getOwnedPage(db, pageId, ownerUserId)
     if (!page) return failure(404, "Page not found")
+    if (isMarkdownBackedPageType(page.type)) return failure(400, "Covers are only supported for static HTML Pages")
     if (!c.env.COMMUNITY_MEDIA) return failure(503, "Page cover storage unavailable")
     const body = await readPageCoverBody(c.req.raw)
     if (!body.ok) return failure(body.status, "Page cover must be at most 2 MiB")

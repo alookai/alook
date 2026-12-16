@@ -297,13 +297,16 @@ describe("GET /p/:token public share route", () => {
     const assetRes = await app.request(`https://alook.page/p/${validToken}/assets/chart.png`, {}, env)
     expect(assetRes.status).toBe(200)
     expect(assetRes.headers.get("content-type")).toBe("image/png")
-    expect(assetRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
+    expect(assetRes.headers.get("cache-control")).toBe("private, no-cache")
     const assetCached = await app.request(
       `https://alook.page/p/${validToken}/assets/chart.png`,
       { headers: { "If-None-Match": assetRes.headers.get("etag")! } },
       env,
     )
     expect(assetCached.status).toBe(304)
+    mocks.rate.mockResolvedValueOnce({ allowed: false, retryAfterSec: 30 })
+    const limitedAsset = await app.request(`https://alook.page/p/${validToken}/assets/chart.png`, {}, env)
+    expect(limitedAsset.status).toBe(429)
     const badAssetName = await app.request(`https://alook.page/p/${validToken}/assets/evil.svg`, {}, env)
     expect(badAssetName.status).toBe(404)
 

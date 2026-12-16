@@ -40,7 +40,14 @@ export function useSlideKeyboardNav(options: {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return
       const el = e.target instanceof Element ? e.target : null
-      if (el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || (el instanceof HTMLElement && el.isContentEditable)) return
+      if (el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || el?.tagName === "SELECT" || (el instanceof HTMLElement && el.isContentEditable)) return
+      if (e.key === "Escape" && showGrid) {
+        e.preventDefault()
+        e.stopPropagation()
+        onCloseGrid()
+        return
+      }
+      if (el?.closest("[data-slot='popover-content'], [role='menu'], [role='listbox']")) return
       if (e.key === " " && el?.closest("button, a, select, summary, [role='button'], [role='menuitem'], [role='switch']")) return
       if (e.key === "ArrowRight" || e.key === " ") {
         e.preventDefault()
@@ -51,9 +58,6 @@ export function useSlideKeyboardNav(options: {
       } else if (e.key === "g" || e.key === "G") {
         e.preventDefault()
         onToggleGrid()
-      } else if (e.key === "Escape" && showGrid) {
-        e.preventDefault()
-        onCloseGrid()
       }
     }
     window.addEventListener("keydown", onKeyDown)
