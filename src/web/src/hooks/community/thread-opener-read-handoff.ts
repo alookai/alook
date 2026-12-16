@@ -1,7 +1,8 @@
 "use client"
 
 import { useCallback, useLayoutEffect, useRef } from "react"
-import { useCommunityApplicationLocation } from "./use-community-application-location"
+import { useCommunityApplicationSelector } from "./use-community-application-location"
+import type { CommunityApplicationLocationSnapshot } from "@/lib/community/navigation/application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { useConversationActivity } from "@/contexts/view-activity"
@@ -73,24 +74,41 @@ export function useThreadOpenerRouteGate({
   const active = useConversationActivity()
   const queryClient = useQueryClient()
   const router = useRouter()
-  const { pathname, searchParams } = useCommunityApplicationLocation()
-  const nonce = searchParams.get(THREAD_OPENER_HANDOFF_PARAM)
+  const expectedPath = channelHref(serverId, childChannelId)
+  const selectHandoffHref = useCallback((snapshot: CommunityApplicationLocationSnapshot) => {
+    if (snapshot.pathname !== expectedPath) return ""
+    const queryIndex = snapshot.href.indexOf("?")
+    if (queryIndex === -1) return ""
+    const searchParams = new URLSearchParams(snapshot.href.slice(queryIndex + 1))
+    return searchParams.get(THREAD_OPENER_HANDOFF_PARAM) ? snapshot.href : ""
+  }, [expectedPath])
+  const selectFallbackHandoffHref = useCallback((pathname: string, searchParams: Pick<URLSearchParams, "get" | "toString"> | null) => {
+    if (pathname !== expectedPath || !searchParams?.get(THREAD_OPENER_HANDOFF_PARAM)) return ""
+    const search = searchParams.toString()
+    return search ? `${pathname}?${search}` : ""
+  }, [expectedPath])
+  const handoffRouteHref = useCommunityApplicationSelector(selectHandoffHref, selectFallbackHandoffHref)
+  const nonce = (() => {
+    if (!handoffRouteHref) return null
+    const queryIndex = handoffRouteHref.indexOf("?")
+    return queryIndex === -1
+      ? null
+      : new URLSearchParams(handoffRouteHref.slice(queryIndex + 1)).get(THREAD_OPENER_HANDOFF_PARAM)
+  })()
   const handoff = nonce
     ? getThreadOpenerReservationHandoff(queryClient, nonce)
     : null
   const cleanUrl = useCallback(() => {
-    if (!nonce) return
-    const search = searchParams.toString()
-    const href = `${channelHref(serverId, childChannelId)}${search ? `?${search}` : ""}`
+    if (!nonce || !handoffRouteHref) return
     router.replace(
-      removeCommunityParam(href, THREAD_OPENER_HANDOFF_PARAM),
+      removeCommunityParam(handoffRouteHref, THREAD_OPENER_HANDOFF_PARAM),
       { scroll: false },
     )
-  }, [childChannelId, nonce, router, searchParams, serverId])
+  }, [handoffRouteHref, nonce, router])
   const routeMatches = !!handoff
     && handoff.serverId === serverId
     && handoff.childChannelId === childChannelId
-  const routeAligned = pathname === channelHref(serverId, childChannelId)
+  const routeAligned = handoffRouteHref !== ""
   const canonicalMatches = routeMatches
     && lifecycle === "ready"
     && handoff.parentChannelId === parentChannelId
@@ -130,7 +148,19 @@ export function useClaimThreadOpenerReadHandoff(
   const queryClient = useQueryClient()
   const currentUser = useCurrentUser()
   const router = useRouter()
-  const { searchParams } = useCommunityApplicationLocation()
+  const hasTarget = target != null
+  const selectHandoffSearch = useCallback((snapshot: CommunityApplicationLocationSnapshot) => {
+    if (!hasTarget) return ""
+    const queryIndex = snapshot.href.indexOf("?")
+    if (queryIndex === -1) return ""
+    const search = snapshot.href.slice(queryIndex + 1)
+    return new URLSearchParams(search).get(THREAD_OPENER_HANDOFF_PARAM) ? search : ""
+  }, [hasTarget])
+  const selectFallbackHandoffSearch = useCallback((_pathname: string, searchParams: Pick<URLSearchParams, "get" | "toString"> | null) => {
+    if (!hasTarget || !searchParams?.get(THREAD_OPENER_HANDOFF_PARAM)) return ""
+    return searchParams.toString()
+  }, [hasTarget])
+  const handoffSearch = useCommunityApplicationSelector(selectHandoffSearch, selectFallbackHandoffSearch)
   const leaseRef = useRef<ReturnType<typeof registerReadSurface> | null>(null)
   const claimedNonceRef = useRef<string | null>(null)
   const lifetimeEpochRef = useRef(0)
@@ -175,13 +205,12 @@ export function useClaimThreadOpenerReadHandoff(
     leaseRef.current = lease
     claimedNonceRef.current = current.nonce
     completeThreadOpenerReservationHandoff(queryClient, current.nonce, generation)
-    const search = searchParams.toString()
-    const href = `${channelHref(current.serverId, current.childChannelId)}${search ? `?${search}` : ""}`
+    const href = `${channelHref(current.serverId, current.childChannelId)}${handoffSearch ? `?${handoffSearch}` : ""}`
     router.replace(
       removeCommunityParam(href, THREAD_OPENER_HANDOFF_PARAM),
       { scroll: false },
     )
-  }, [currentUser.id, queryClient, router, searchParams, target])
+  }, [currentUser.id, handoffSearch, queryClient, router, target])
 
   useLayoutEffect(() => {
     lifetimeEpochRef.current += 1

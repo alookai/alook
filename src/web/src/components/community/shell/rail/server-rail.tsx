@@ -177,7 +177,6 @@ function ServerRailContent({
   serverHrefs = {},
   folders,
   topOrder,
-  navigationKey,
   activeServerId: activeServerIdProp,
   serversLoading,
   view,
@@ -203,7 +202,6 @@ function ServerRailContent({
   serverHrefs?: Readonly<Record<string, string>>
   folders: CommunityFolder[]
   topOrder?: ServerRailEntry[]
-  navigationKey?: string
   activeServerId?: string
   serversLoading?: boolean
   view: View
@@ -411,8 +409,8 @@ function ServerRailContent({
       setDragMinHeight(null)
       setDragSource(null)
     },
+    resetKey: `${activeFromProps ?? ""}:${view}:${registry?.accountId ?? ""}`,
   })
-  useLayoutEffect(() => { dnd.cancel() }, [dnd, navigationKey, activeFromProps, view, registry?.accountId])
 
   const dragging = (entity: RailEntity) => dragSource?.kind === entity.kind
     && dragSource.id === entity.id

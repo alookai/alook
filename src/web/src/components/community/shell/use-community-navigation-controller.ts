@@ -158,14 +158,20 @@ export function useCommunityNavigationController(
     const isCurrent = captureIntent({ pendingCommitHref: href })
     pendingBaselineRevisionRef.current = committedFrame.revision
     pendingBaselineLeafRef.current = committedFrame.leafKey
-    const publishPending = () => {
+    if (usesInAppHistory(href)) {
+      if (pendingState.get()) {
+        setNavigationPending(false)
+        setPendingHref(null)
+      }
+      submitNavigation(() => router.push(...args), isCurrent)
+      return
+    }
+    flushSync(() => {
       setNavigationPending(true)
       setPendingHref(href)
-    }
-    if (usesInAppHistory(href)) publishPending()
-    else flushSync(publishPending)
+    })
     submitNavigation(() => router.push(...args), isCurrent)
-  }, [captureEntryIntent, captureIntent, committedFrame.leafKey, committedFrame.revision, queryClient, router, setNavigationPending, setPendingHref, submitNavigation, usesInAppHistory])
+  }, [captureEntryIntent, captureIntent, committedFrame.leafKey, committedFrame.revision, pendingState, queryClient, router, setNavigationPending, setPendingHref, submitNavigation, usesInAppHistory])
 
   const pushImmediate = useCallback((href: string, prepare?: () => void) => {
     if (captureEntryIntent(href)) { settledIntentRef.current = null; prepare?.(); return }
@@ -175,14 +181,20 @@ export function useCommunityNavigationController(
     const isCurrent = captureIntent({ pendingCommitHref: href })
     pendingBaselineRevisionRef.current = committedFrame.revision
     pendingBaselineLeafRef.current = committedFrame.leafKey
-    const publishPending = () => {
+    if (usesInAppHistory(href)) {
+      if (pendingState.get()) {
+        setNavigationPending(false)
+        setPendingHref(null)
+      }
+      submitNavigation(() => router.push(href), isCurrent)
+      return
+    }
+    flushSync(() => {
       setNavigationPending(true)
       setPendingHref(href)
-    }
-    if (usesInAppHistory(href)) publishPending()
-    else flushSync(publishPending)
+    })
     submitNavigation(() => router.push(href), isCurrent)
-  }, [captureEntryIntent, captureIntent, committedFrame.leafKey, committedFrame.revision, queryClient, router, setNavigationPending, setPendingHref, submitNavigation, usesInAppHistory])
+  }, [captureEntryIntent, captureIntent, committedFrame.leafKey, committedFrame.revision, pendingState, queryClient, router, setNavigationPending, setPendingHref, submitNavigation, usesInAppHistory])
 
   const replace = useCallback((href: string, options?: { resume?: boolean }) => {
     if (captureEntryIntent(href, options?.resume)) { settledIntentRef.current = null; return }
@@ -190,10 +202,18 @@ export function useCommunityNavigationController(
     supersedeNavigationIntent(gateRef.current)
     pendingBaselineRevisionRef.current = committedFrame.revision
     pendingBaselineLeafRef.current = committedFrame.leafKey
+    if (usesInAppHistory(href)) {
+      if (pendingState.get()) {
+        setNavigationPending(false)
+        setPendingHref(null)
+      }
+      submitNavigation(() => router.replace(href))
+      return
+    }
     setNavigationPending(true)
     setPendingHref(href)
     submitNavigation(() => router.replace(href))
-  }, [captureEntryIntent, committedFrame.leafKey, committedFrame.revision, queryClient, router, setNavigationPending, setPendingHref, submitNavigation])
+  }, [captureEntryIntent, committedFrame.leafKey, committedFrame.revision, pendingState, queryClient, router, setNavigationPending, setPendingHref, submitNavigation, usesInAppHistory])
 
   const resolveAndPush = useCallback(async (resolve: () => Promise<string>) => {
     pendingBaselineRevisionRef.current = committedFrame.revision
@@ -208,6 +228,12 @@ export function useCommunityNavigationController(
         }
         setEntryIntent({ href })
         void prepareNavigationMetadata(queryClient, href)
+        if (usesInAppHistory(href)) {
+          setNavigationPending(false)
+          setPendingHref(null)
+          router.push(href)
+          return
+        }
         setPendingHref(href)
         router.push(href)
     })
@@ -221,7 +247,7 @@ export function useCommunityNavigationController(
       }
       throw error
     }
-  }, [committedFrame.leafKey, committedFrame.revision, publishedHref, queryClient, router, setEntryIntent, setNavigationPending, setPendingHref])
+  }, [committedFrame.leafKey, committedFrame.revision, publishedHref, queryClient, router, setEntryIntent, setNavigationPending, setPendingHref, usesInAppHistory])
 
   return useMemo(() => ({
     entryIntent,

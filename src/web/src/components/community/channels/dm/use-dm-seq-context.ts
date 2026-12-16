@@ -1,7 +1,8 @@
 "use client"
 
-import { useEffect } from "react"
-import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
+import { useCallback, useEffect, useMemo } from "react"
+import { useCommunityApplicationSelector } from "@/hooks/community/use-community-application-location"
+import type { CommunityApplicationLocationSnapshot } from "@/lib/community/navigation/application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { dmHref, removeCommunityParam } from "@/lib/community/navigation/community-route"
 
@@ -38,17 +39,34 @@ export function useDmSeqContext({
   targetLoadError?: unknown
   onScrollToMessageId?: (id: string) => void
 }) {
-  const { pathname, searchParams } = useCommunityApplicationLocation()
+  const expectedPath = dmHref(dmId)
+  const selectSeqHref = useCallback((snapshot: CommunityApplicationLocationSnapshot) => {
+    if (snapshot.pathname !== expectedPath) return ""
+    const queryIndex = snapshot.href.indexOf("?")
+    if (queryIndex === -1) return ""
+    const searchParams = new URLSearchParams(snapshot.href.slice(queryIndex + 1))
+    return searchParams.get("seq") ? snapshot.href : ""
+  }, [expectedPath])
+  const selectFallbackSeqHref = useCallback((pathname: string, searchParams: Pick<URLSearchParams, "get" | "toString"> | null) => {
+    if (pathname !== expectedPath || !searchParams?.get("seq")) return ""
+    const search = searchParams.toString()
+    return search ? `${pathname}?${search}` : ""
+  }, [expectedPath])
+  const seqRouteHref = useCommunityApplicationSelector(selectSeqHref, selectFallbackSeqHref)
   const router = useRouter()
-  const seqParam = searchParams?.get("seq") ?? null
-  const search = searchParams?.toString() ?? ""
+  const seqParam = useMemo(() => {
+    if (!seqRouteHref) return null
+    const queryIndex = seqRouteHref.indexOf("?")
+    if (queryIndex === -1) return null
+    return new URLSearchParams(seqRouteHref.slice(queryIndex + 1)).get("seq")
+  }, [seqRouteHref])
 
   useEffect(() => {
     if (!historyAllowed || !navigationAllowed) {
       setContextSeq(null)
       return
     }
-    if (pathname !== dmHref(dmId) || !seqParam) return
+    if (!seqRouteHref || !seqParam) return
     const seq = Number(seqParam)
     if (!Number.isSafeInteger(seq) || seq < 1) return
     const loaded = messages?.find((message) => message.seq === seq)
@@ -81,11 +99,9 @@ export function useDmSeqContext({
     } else {
       setContextSeq(seq)
     }
-    const href = `${pathname}${search ? `?${search}` : ""}`
-    router.replace(removeCommunityParam(href, "seq"), { scroll: false })
+    router.replace(removeCommunityParam(seqRouteHref, "seq"), { scroll: false })
   }, [
     anchorSeq,
-    dmId,
     historyAllowed,
     isError,
     isFetching,
@@ -94,12 +110,11 @@ export function useDmSeqContext({
     messagesReady,
     navigationAllowed,
     onScrollToMessageId,
-    pathname,
     resolvedAnchorMessageId,
     retryingInitialLoad,
     router,
-    search,
     seqParam,
+    seqRouteHref,
     setContextSeq,
     targetLoadError,
     targetPositionDataState,

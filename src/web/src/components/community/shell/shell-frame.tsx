@@ -100,21 +100,15 @@ export function ShellFrame(props: ShellFrameProps) {
   const currentUser = useCurrentUser()
   const accessEpoch = useCommunityWsStore((state) => state.accessEpoch)
   const breakpoint = useBreakpoint()
-  const initialCommittedFrame: CommunityCommittedFrame = {
+  const [committedFrameState, setCommittedFrameState] = useState<CommunityCommittedFrame>(() => ({
     ...normalizeCommunityHref(frameHref),
     revision: 0,
+  }))
+  const committedFrame = advanceCommunityCommittedFrame(committedFrameState, frameHref)
+  if (committedFrame !== committedFrameState) {
+    setCommittedFrameState(committedFrame)
   }
-  const committedFrameRef = useRef(initialCommittedFrame)
-const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommittedFrame))
-  const commitFrame = useCallback((href: string) => {
-    const current = committedFrameRef.current
-    const next = advanceCommunityCommittedFrame(current, href)
-    if (next === current) return
-    committedFrameRef.current = next
-    setCommittedFrame(next)
-  }, [setCommittedFrame])
   useLayoutEffect(() => {
-    commitFrame(frameHref)
     if (ownerDeleteRouteScope) {
       registerOwnerServerDeleteRoute(queryClient,
         ownerDeleteRouteScope.serverId,
@@ -122,7 +116,7 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
       )
     }
     observeOwnerServerDeleteRouteCommit(queryClient, frameHref)
-  }, [commitFrame, frameHref, ownerDeleteRouteScope, queryClient])
+  }, [frameHref, ownerDeleteRouteScope, queryClient])
   useEffect(() => {
     flushOwnerServerDeleteRouteCommit(queryClient)
   }, [frameHref, queryClient])

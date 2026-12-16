@@ -10,6 +10,8 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { canonicalChannelMembershipRow } from "@/lib/community-db/schema"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
+import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
+import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
 import { useShellProfileController } from "./use-shell-profile-controller"
 
 const mocks = vi.hoisted(() => ({ viewer: "A", pathname: "/c/channels/server/channel", api: vi.fn() }))
@@ -311,5 +313,67 @@ describe("profile message visibility from the existing relationship owner", () =
 
     act(() => hook.current.addProfileFriend("other"))
     await waitFor(() => expect(hook.current.friendAction).toEqual({ status: "outgoing", friendshipId: "req-other" }))
+  })
+
+  it("preserves activeDmId canMessage in dm view and skips re-renders on same-server in-app channel switches", async () => {
+    window.history.replaceState(null, "", "/c/channels/server/c1")
+    let current!: ReturnType<typeof useShellProfileController>
+    let client!: QueryClient
+    let renderCount = 0
+    const router = { captureIntent: () => () => true, push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }
+    function Probe({ view }: { view: "server" | "dm" }) {
+      renderCount += 1
+      client = useQueryClient()
+      current = useShellProfileController({
+        queryClient: client,
+        router,
+        cancelPendingNavigation: vi.fn(),
+        view,
+        activeServerId: view === "server" ? "server" : undefined,
+      })
+      return null
+    }
+    function Root({ view }: { view: "server" | "dm" }) {
+      return (
+        <CommunityApplicationNavigation value={true}>
+          <QueryProvider userId={mocks.viewer}>
+            <Probe view={view} />
+          </QueryProvider>
+        </CommunityApplicationNavigation>
+      )
+    }
+
+    const rendered = render(<Root view="server" />)
+    await waitFor(() => expect(client).toBeDefined())
+    await act(async () => { await getCommunityDbRegistry(client)!.ready; await getCommunityDbRegistry(client)!.preload() })
+
+    const rendersBeforeChannelSwitch = renderCount
+    act(() => {
+      commitCommunityApplicationHistory("push", "/c/channels/server/c2")
+    })
+    expect(renderCount).toBe(rendersBeforeChannelSwitch)
+
+    const registry = getCommunityDbRegistry(client)!
+    await act(async () => {
+      registry.collections.channelMemberships.utils.writeUpsert(
+        canonicalChannelMembershipRow("dm-peer", "A", "access", { source: "explicit" }),
+      )
+      registry.collections.channelMemberships.utils.writeUpsert(
+        canonicalChannelMembershipRow("dm-peer", "peer", "access", { source: "explicit" }),
+      )
+    })
+    act(() => {
+      commitCommunityApplicationHistory("push", "/c/me/dm-peer")
+      rendered.rerender(<Root view="dm" />)
+    })
+    act(() => current.openProfile("Peer", { clientX: 1, clientY: 1 } as never, undefined, "peer"))
+    await waitFor(() => expect(client.getQueryData(communityKeys.friends())).toBeDefined())
+    expect(current.canMessage).toBe(false)
+
+    act(() => {
+      commitCommunityApplicationHistory("push", "/c/me/dm-other")
+    })
+    await waitFor(() => expect(current.canMessage).toBe(true))
+    rendered.unmount()
   })
 })

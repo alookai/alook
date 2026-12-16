@@ -483,5 +483,36 @@ describe("useShellRailController", () => {
     expect(hook.current.railProps.folders).toEqual(mocks.folders)
     expect(hook.current.railProps).not.toHaveProperty("onReorderRail")
     expect(hook.current.railProps).not.toHaveProperty("onFolderItemsChange")
+    expect(hook.current.railProps).not.toHaveProperty("navigationKey")
+  })
+
+  it("keeps all railProps callbacks and onOpenMachines referentially stable when navigation updates on same-server switches", async () => {
+    const hook = await renderController({ view: "server", activeServerId: "s1", projectedView: "server", projectedActiveServerId: "s1" })
+    const initialRailProps = hook.current.railProps
+    const initialOnOpenMachines = hook.current.onOpenMachines
+    const initialNavigate = hook.current.navigate
+
+    const nextPush = vi.fn()
+    ;(hook.options as { navigation: typeof hook.navigation }).navigation = {
+      ...hook.navigation,
+      publishedHref: "/c/channels/s1/c2",
+      push: nextPush,
+    }
+    await hook.rerender()
+
+    expect(hook.current.railProps.servers).toBe(initialRailProps.servers)
+    expect(hook.current.railProps.onHome).toBe(initialRailProps.onHome)
+    expect(hook.current.railProps.onThreads).toBe(initialRailProps.onThreads)
+    expect(hook.current.railProps.onServerNavigate).toBe(initialRailProps.onServerNavigate)
+    expect(hook.current.railProps.onCreateServer).toBe(initialRailProps.onCreateServer)
+    expect(hook.current.railProps.onLeaveServer).toBe(initialRailProps.onLeaveServer)
+    expect(hook.current.railProps.onOpenSettings).toBe(initialRailProps.onOpenSettings)
+    expect(hook.current.railProps.onOpenInvitePopover).toBe(initialRailProps.onOpenInvitePopover)
+    expect(hook.current.railProps.onOpenNotifications).toBe(initialRailProps.onOpenNotifications)
+    expect(hook.current.onOpenMachines).toBe(initialOnOpenMachines)
+    expect(hook.current.navigate).toBe(initialNavigate)
+
+    await act(async () => hook.current.onOpenMachines())
+    expect(nextPush).toHaveBeenCalledExactlyOnceWith("/c/me/machines")
   })
 })

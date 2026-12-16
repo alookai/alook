@@ -110,7 +110,7 @@
     "src/web/src/components/community/shell/mobile-page.tsx": 3,
     "src/web/src/components/community/shell/owner-server-delete-route-guard.tsx": 1,
     "src/web/src/components/community/shell/rail/rail-folder.tsx": 1,
-    "src/web/src/components/community/shell/rail/server-rail.tsx": 6,
+    "src/web/src/components/community/shell/rail/server-rail.tsx": 5,
     "src/web/src/components/community/shell/rail/sortable-server.tsx": 1,
     "src/web/src/components/community/shell/rail/use-server-rail-dnd.tsx": 11,
     "src/web/src/components/community/shell/rail/use-shell-rail-controller.ts": 2,

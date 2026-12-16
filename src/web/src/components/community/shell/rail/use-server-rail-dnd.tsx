@@ -18,6 +18,7 @@ type Options = {
   onPreview: (instruction: RailInstruction | null) => void
   onDrop: (instruction: RailInstruction) => void
   onCancel: () => void
+  resetKey?: string
 }
 
 const RAIL_DND_BOUNDARY_DEADBAND = 0.06
@@ -98,7 +99,7 @@ export function useServerRailDnd(options: Options) {
     source.current = null
   }, [manager, returning, updatePreview])
   const cancel = useCallback(() => finish(), [finish])
-  useDndCancellation(cancel)
+  useDndCancellation(cancel, options.resetKey)
   const [{ background }, cancelDrop] = useDrop<RailDrag, RailDrop, { background: boolean }>(() => ({
     accept: RAIL_ITEM,
     canDrop: (item) => item.owner === owner && active.current,
