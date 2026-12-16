@@ -21,6 +21,20 @@ export type NewDividerVisibility = "pending" | "above" | "visible" | "below" | "
 export type ScrollIndicatorState = { belowCount: number; newDividerVisibility: NewDividerVisibility; readingTail: boolean }
 export type ScrollIndicatorStore = ReturnType<typeof createStore<ScrollIndicatorState>>
 export type ReadingAnchor = { anchorId: string; anchorKey: string | null; viewportOffset: number; firstMessageKey: string | null }
+export type ScrollGeometrySnapshot = { clientHeight: number; clientWidth: number; scrollHeight: number; scrollTop: number; tailPaddingEnd: number }
+export type SyncedLayoutSnapshot = {
+  root: HTMLDivElement
+  mode: "following" | "detached"
+  itemsLength: number
+  firstKey: string | null
+  tailKey: string | undefined
+  totalSize: number
+  tailPaddingEnd: number
+  viewportInsetEnd: number
+  dataState: MessagePositionState
+  hasMoreNewer: boolean
+  newDividerBefore: string | undefined
+}
 export type ReconcileTrigger = "layout-append" | "layout-prepend" | "viewport-resize" | "footer-resize" | "content-resize" | "keyboard-settle" | "resume" | "jump"
 export type DragAnchorAdjustment =
   | { kind: "compensate"; delta: number }
@@ -116,10 +130,19 @@ export function computeLoadedBelowCount(
   root: HTMLDivElement | null,
   viewportInsetEnd: number,
   bridge?: VirtualizerScrollBridge,
+  knownGeo?: Pick<ScrollGeometrySnapshot, "clientHeight" | "scrollHeight" | "scrollTop"> | null,
 ): number {
-  if (!root || root.clientHeight <= 0 || items.length === 0 || distanceFromEnd(root) <= CONVERSATION_TAIL_SPACE_PX) return 0
+  if (!root || items.length === 0) return 0
+  const clientHeight = knownGeo ? knownGeo.clientHeight : root.clientHeight
+  if (clientHeight <= 0) return 0
+  const scrollHeight = knownGeo ? knownGeo.scrollHeight : root.scrollHeight
+  const scrollTop = knownGeo ? knownGeo.scrollTop : root.scrollTop
+  if (Math.max(0, scrollHeight - clientHeight - scrollTop) <= CONVERSATION_TAIL_SPACE_PX) return 0
   if (bridge) {
-    const visibleBottomInList = root.scrollTop + root.clientHeight - viewportInsetEnd - bridge.getListTopOffset() - 0.5
+    const listTopOffset = knownGeo
+      ? Math.max(0, clientHeight - bridge.getTotalSize())
+      : bridge.getListTopOffset()
+    const visibleBottomInList = scrollTop + clientHeight - viewportInsetEnd - listTopOffset - 0.5
     return computeBelowCount(items, bridge.findLastIndexAbove(visibleBottomInList))
   }
   const cutoff = root.getBoundingClientRect().bottom - viewportInsetEnd - 0.5
@@ -413,6 +436,133 @@ export const subscribeDocumentVisibility = (onStoreChange: () => void) => {
 }
 export const getDocumentVisible = () => typeof document === "undefined" || document.visibilityState !== "hidden"
 export const getServerDocumentVisible = () => true
+
+export function captureAutomaticBridgeAnchor(
+  items: FlatItem[],
+  viewportInsetEnd: number,
+  bridge: VirtualizerScrollBridge | undefined,
+  lastGeometry: ScrollGeometrySnapshot | null,
+): ReadingAnchor | null {
+  if (!bridge || !lastGeometry || lastGeometry.clientHeight <= 0) return null
+  const listTopOffset = Math.max(0, lastGeometry.clientHeight - bridge.getTotalSize())
+  const contentOffset = lastGeometry.scrollTop - listTopOffset + 1
+  const idx = bridge.findFirstMessageAtOrBelow(contentOffset)
+  if (idx === null) return null
+  const item = items[idx]
+  const bounds = bridge.getItemBounds(idx)
+  if (!item || item.kind !== "message" || !bounds) return null
+  const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
+  const bottomLimit = lastGeometry.clientHeight - viewportInsetEnd - 1
+  const topInViewport = listTopOffset + bounds.start + padTop - lastGeometry.scrollTop
+  const bottomInViewport = listTopOffset + bounds.end - lastGeometry.scrollTop
+  if (bottomInViewport <= 1 || topInViewport >= bottomLimit) return null
+  return {
+    anchorId: item.m.id,
+    anchorKey: item.key,
+    viewportOffset: topInViewport,
+    firstMessageKey: firstMessageKeyOf(items),
+  }
+}
+
+export function captureAutomaticBridgeBottomId(
+  items: FlatItem[],
+  viewportInsetEnd: number,
+  bridge: VirtualizerScrollBridge | undefined,
+  lastGeometry: ScrollGeometrySnapshot | null,
+): string | null {
+  if (!bridge || !lastGeometry || lastGeometry.clientHeight <= 0 || items.length === 0) return null
+  const listTopOffset = Math.max(0, lastGeometry.clientHeight - bridge.getTotalSize())
+  const visibleTopInList = lastGeometry.scrollTop - listTopOffset + 1
+  const visibleBottomInList = lastGeometry.scrollTop + lastGeometry.clientHeight - viewportInsetEnd - listTopOffset - 0.5
+  let idx = bridge.findLastIndexAbove(visibleBottomInList)
+  while (idx >= 0) {
+    const bounds = bridge.getItemBounds(idx)
+    if (bounds && bounds.end <= visibleTopInList) break
+    const item = items[idx]
+    if (item?.kind === "message") return item.m.id
+    idx -= 1
+  }
+  return null
+}
+
+export function tryDetachedPureTailAppendGeometry(params: {
+  root: HTMLDivElement
+  items: FlatItem[]
+  anchor: ReadingAnchor | null
+  bridge: VirtualizerScrollBridge | undefined
+  lastGeometry: ScrollGeometrySnapshot | null
+  lastSyncedLayout: SyncedLayoutSnapshot | null
+  firstKey: string | null
+  tailKey: string | undefined
+  hadPrevFirst: string | null
+  hadPrevTail: string | undefined
+  leadingChanged: boolean
+  tailPaddingEnd: number
+  viewportInsetEnd: number
+  hasMoreNewer: boolean
+  scrollBookkeepingNeedsAnchor: boolean
+  hasPendingJump: boolean
+  hasPreviewAnchor: boolean
+}): ScrollGeometrySnapshot | null {
+  const {
+    root,
+    items,
+    anchor,
+    bridge,
+    lastGeometry,
+    lastSyncedLayout,
+    firstKey,
+    tailKey,
+    hadPrevFirst,
+    hadPrevTail,
+    leadingChanged,
+    tailPaddingEnd,
+    viewportInsetEnd,
+    hasMoreNewer,
+    scrollBookkeepingNeedsAnchor,
+    hasPendingJump,
+    hasPreviewAnchor,
+  } = params
+  if (
+    !bridge
+    || !anchor
+    || !lastGeometry
+    || !lastSyncedLayout
+    || lastSyncedLayout.mode !== "detached"
+    || lastSyncedLayout.root !== root
+    || scrollBookkeepingNeedsAnchor
+    || hasPendingJump
+    || hasPreviewAnchor
+    || leadingChanged
+    || lastSyncedLayout.tailPaddingEnd !== tailPaddingEnd
+    || lastSyncedLayout.viewportInsetEnd !== viewportInsetEnd
+    || lastSyncedLayout.hasMoreNewer !== hasMoreNewer
+    || lastGeometry.tailPaddingEnd !== tailPaddingEnd
+    || lastGeometry.clientHeight <= 0
+    || lastGeometry.clientWidth <= 0
+    || lastGeometry.scrollHeight <= lastGeometry.clientHeight + 1
+  ) {
+    return null
+  }
+  const prepended = firstKey !== null && hadPrevFirst !== null && firstKey !== hadPrevFirst
+  const appended = tailKey !== undefined && hadPrevTail !== undefined && tailKey !== hadPrevTail
+  if (prepended || !appended || firstKey !== lastSyncedLayout.firstKey) return null
+  const totalSize = bridge.getTotalSize()
+  if (totalSize < 0 || totalSize < lastSyncedLayout.totalSize) return null
+  const anchorIdx = findMessageIndex(items, anchor.anchorId)
+    ?? (anchor.anchorKey ? items.findIndex((item) => item.key === anchor.anchorKey) : -1)
+  if (anchorIdx === null || anchorIdx < 0) return null
+  const bounds = bridge.getItemBounds(anchorIdx)
+  if (!bounds || bounds.size <= 0) return null
+  const item = items[anchorIdx]
+  const padTop = item?.kind === "message" ? (item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX) : 0
+  const listTopOffset = Math.max(0, lastGeometry.clientHeight - totalSize)
+  const predictedViewportOffset = listTopOffset + bounds.start + padTop - lastGeometry.scrollTop
+  if (Math.abs(predictedViewportOffset - anchor.viewportOffset) > 0.5) return null
+  const nextScrollHeight = Math.max(totalSize, lastGeometry.scrollHeight + (totalSize - lastSyncedLayout.totalSize))
+  if (nextScrollHeight <= lastGeometry.clientHeight + 1) return null
+  return { ...lastGeometry, scrollHeight: nextScrollHeight }
+}
 
 export function computeDragAnchorAdjustment(
   root: HTMLDivElement,

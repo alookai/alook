@@ -1082,4 +1082,112 @@ describe("useTimelineReadObserver", () => {
     parent.removeAttribute("data-read-observation-paused")
     expect(options!.isDeferralReadable!()).toBe(true)
   })
+
+  it("arms and clears candidates with zero host re-renders and defers bottom-pinned classification past commit without spurious catchUp or false negative", () => {
+    const rafQueue: FrameRequestCallback[] = []
+    const origRaf = globalThis.requestAnimationFrame
+    const origCancelRaf = globalThis.cancelAnimationFrame
+    let nextFrameId = 1
+    const pendingFrames = new Map<number, FrameRequestCallback>()
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextFrameId++
+      pendingFrames.set(id, cb)
+      rafQueue.push(cb)
+      return id
+    }) as typeof requestAnimationFrame
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      pendingFrames.delete(id)
+    }) as typeof cancelAnimationFrame
+
+    try {
+      const row4 = makeRow("message-4")
+      const boundary = makeContentBoundary(true)
+      const root = makeRoot([row4], boundary)
+      const catchUp = vi.fn(async () => {})
+      let hostRenders = 0
+      const initialMessages = [{ id: "message-4", seq: 4, authorId: "other-1", createdAt: "t4" }]
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer-1", retainOwner: true }, children)
+
+      const view = renderHook(
+        ({ messages, tailAttached }: { messages: typeof initialMessages; tailAttached: boolean }) => {
+          hostRenders += 1
+          useTimelineReadObserver({
+            channelId: "channel-1",
+            messages,
+            scrollRootEl: root,
+            snapshotStatus: "ready",
+            feedStatus: "ready",
+            tailAttached,
+            confirmedSeq: 4,
+            catchUp,
+          })
+        },
+        { initialProps: { messages: initialMessages, tailAttached: true }, wrapper },
+      )
+      const setCandidate = reservation.register.mock.calls.at(-1)?.[2] as ((candidate: typeof hookState.candidate) => void) | undefined
+      expect(typeof setCandidate).toBe("function")
+      const rendersAfterMount = hostRenders
+
+      // Arm candidate synchronously (as in WS onmessage before React commits message-5).
+      act(() => {
+        setCandidate!({
+          channelId: "channel-1",
+          lastMessageAt: "t5",
+          fingerprint: "bottom-t5",
+          openerUnread: false,
+        })
+      })
+      // Zero host re-renders and zero premature catchUp / negative calls before commit.
+      expect(hostRenders).toBe(rendersAfterMount)
+      expect(catchUp).not.toHaveBeenCalled()
+      expect(reservation.negative).not.toHaveBeenCalled()
+      expect(pendingFrames.size).toBe(1)
+
+      // Commit the appended message and DOM node: post-commit effect cancels pending rAF and sees mounted DOM.
+      const row5 = makeRow("message-5")
+      boundary.append(row5)
+      view.rerender({
+        messages: [...initialMessages, { id: "message-5", seq: 5, authorId: "other-1", createdAt: "t5" }],
+        tailAttached: true,
+      })
+      expect(pendingFrames.size).toBe(0)
+      expect(catchUp).not.toHaveBeenCalled()
+      expect(reservation.negative).not.toHaveBeenCalled()
+
+      // Clear candidate without host re-render.
+      const rendersAfterCommit = hostRenders
+      act(() => setCandidate!(null))
+      expect(hostRenders).toBe(rendersAfterCommit)
+
+      // Detached surface: arming candidate without host re-render triggers negative once rAF runs.
+      view.rerender({
+        messages: [...initialMessages, { id: "message-5", seq: 5, authorId: "other-1", createdAt: "t5" }],
+        tailAttached: false,
+      })
+      const rendersWhenDetached = hostRenders
+      act(() => {
+        setCandidate!({
+          channelId: "channel-1",
+          lastMessageAt: "t6",
+          fingerprint: "detached-t6",
+          openerUnread: false,
+        })
+      })
+      expect(hostRenders).toBe(rendersWhenDetached)
+      expect(reservation.negative).not.toHaveBeenCalled()
+      act(() => {
+        for (const [id, cb] of Array.from(pendingFrames.entries())) {
+          pendingFrames.delete(id)
+          cb(performance.now())
+        }
+      })
+      expect(hostRenders).toBe(rendersWhenDetached)
+      expect(reservation.negative).toHaveBeenCalledOnce()
+      view.unmount()
+    } finally {
+      globalThis.requestAnimationFrame = origRaf
+      globalThis.cancelAnimationFrame = origCancelRaf
+    }
+  })
 })

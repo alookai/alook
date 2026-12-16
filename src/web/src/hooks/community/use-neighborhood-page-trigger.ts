@@ -2,7 +2,13 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react"
 import type { MessageRequest } from "@/lib/community/messages/message-position"
-import { MESSAGE_LIST_CONTENT_SELECTOR, MESSAGE_ROWS_SELECTOR } from "@/lib/community/navigation/conversation-dom-contract"
+import {
+  MESSAGE_ID_SELECTOR,
+  MESSAGE_LIST_CONTENT_SELECTOR,
+  MESSAGE_ROWS_SELECTOR,
+  findMessageRowsContainer,
+  rowMessageBody,
+} from "@/lib/community/navigation/conversation-dom-contract"
 
 const PREFETCH_VIEWPORT_MULTIPLIER = 2.25
 const USER_DRAG_INTENT_THRESHOLD_PX = 4
@@ -238,7 +244,24 @@ function attachGateUserIntentListeners(root: HTMLDivElement, gate: Bidirectional
 }
 
 function hasUnsettledVirtualJump(root: HTMLDivElement): boolean {
-  const rows = root.querySelectorAll<HTMLElement>("[data-msg-id]")
+  const rowsContainer = findMessageRowsContainer(root)
+  if (rowsContainer && rowsContainer.children.length > 0) {
+    const viewport = root.getBoundingClientRect()
+    if (viewport.height <= 0) return false
+    let foundAny = false
+    for (let i = 0; i < rowsContainer.children.length; i += 1) {
+      const child = rowsContainer.children[i] as HTMLElement
+      const body = child.hasAttribute("data-msg-id") ? child : rowMessageBody(child)
+      if (!body) continue
+      foundAny = true
+      const rect = body.getBoundingClientRect()
+      if (rect.height > 0 && rect.bottom > viewport.top + 1 && rect.top < viewport.bottom - 1) {
+        return false
+      }
+    }
+    return foundAny
+  }
+  const rows = root.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR)
   if (rows.length === 0) return false
   const viewport = root.getBoundingClientRect()
   if (viewport.height <= 0) return false
@@ -334,7 +357,7 @@ export function useNeighborhoodPageTrigger({
     }
   }, [atWindowCapacity, direction, headPageKey, isFetching, resetKey, scrollRef, tailPageKey, windowKey])
 
-  const load = useCallback((retry = false) => {
+  const load = useCallback((retry = false, shouldDeferBeforeLoad?: () => boolean): "deferred" | void => {
     const root = scrollRef.current
     const gate = getWindowGate(root, scrollRef)
     const filling = Boolean(
@@ -387,6 +410,7 @@ export function useNeighborhoodPageTrigger({
         return
       }
     }
+    if (shouldDeferBeforeLoad?.()) return "deferred"
     const attempt = { count, cursor: activeCursor, window: requestWindow, legacy: false, pending: true }
     attempted.current = attempt
     const receive = filling ? onBeforeLoad?.(true) : onBeforeLoad?.()
@@ -495,13 +519,13 @@ export function useNeighborhoodPageTrigger({
     let settleRetries = 0
     const runScrollTrigger = () => {
       scrollRafId = null
-      if (settleRetries < 2 && hasUnsettledVirtualJump(root)) {
+      const outcome = loadRef.current(false, () => settleRetries < 2 && hasUnsettledVirtualJump(root))
+      if (outcome === "deferred") {
         settleRetries += 1
         scrollRafId = window.requestAnimationFrame(runScrollTrigger)
         return
       }
       settleRetries = 0
-      loadRef.current(false)
     }
     const scheduleScrollTrigger = () => {
       if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {

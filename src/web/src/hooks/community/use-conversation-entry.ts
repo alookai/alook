@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import {
   ConversationResourceContext,
   type ConversationIntent,
@@ -104,6 +104,77 @@ function computeWindowCacheSignature(
   return parts.join("|")
 }
 
+type TailAppendSuppression = {
+  ready: boolean
+  windowHash: string | null
+  windowData: MessageWindowData | undefined
+}
+
+function isCanonicalContiguousTailAppend(
+  client: QueryClient,
+  channelId: string,
+  prev: MessageWindowData | undefined,
+  next: MessageWindowData | undefined,
+): boolean {
+  if (!prev || !next || prev === next) return false
+  if (
+    !Array.isArray(prev.pages)
+    || !Array.isArray(next.pages)
+    || !Array.isArray(prev.pageParams)
+    || !Array.isArray(next.pageParams)
+    || prev.pages.length === 0
+    || prev.pages.length !== next.pages.length
+    || prev.pageParams.length !== prev.pages.length
+    || next.pageParams.length !== next.pages.length
+    || prev.pageParams[0]?.mode !== "newest"
+    || next.pageParams[0]?.mode !== "newest"
+  ) {
+    return false
+  }
+  for (let i = 1; i < prev.pages.length; i += 1) {
+    if (prev.pages[i] !== next.pages[i]) return false
+  }
+  const prevFirst = prev.pages[0]
+  const nextFirst = next.pages[0]
+  if (
+    !prevFirst
+    || !nextFirst
+    || !Array.isArray(prevFirst.messages)
+    || !Array.isArray(nextFirst.messages)
+    || prevFirst.hasMoreNewer !== false
+    || nextFirst.hasMoreNewer !== false
+    || prevFirst.hasMoreOlder !== nextFirst.hasMoreOlder
+    || prevFirst.hasMore !== nextFirst.hasMore
+    || prevFirst.olderCursor !== nextFirst.olderCursor
+    || nextFirst.messages.length <= prevFirst.messages.length
+  ) {
+    return false
+  }
+  for (let i = 0; i < prevFirst.messages.length; i += 1) {
+    const a = prevFirst.messages[i]
+    const b = nextFirst.messages[i]
+    if (!a || !b || a.id !== b.id || a.seq !== b.seq) return false
+  }
+  const registry = getCommunityDbRegistry(client)
+  if (!registry || registry.collections.profiles.status !== "ready") return false
+  const messages = registry.collections.messages
+  const profiles = registry.collections.profiles
+  const appendedResources: NonNullable<ReturnType<typeof canonicalMessageResource>>[] = []
+  for (let i = prevFirst.messages.length; i < nextFirst.messages.length; i += 1) {
+    const ref = nextFirst.messages[i]
+    if (!ref || typeof ref.id !== "string" || !ref.id) return false
+    const row = messages.get(ref.id)
+    if (!row || row.channelId !== channelId || (ref.seq !== undefined && row.seq !== ref.seq)) return false
+    const parsed = canonicalMessageResource(registry, row)
+    if (!parsed) return false
+    appendedResources.push(parsed)
+  }
+  for (const profileId of communityMessageProfileIds(appendedResources)) {
+    if (!profiles.get(profileId)) return false
+  }
+  return true
+}
+
 function createChannelWindowCacheTracker(
   client: QueryClient,
   channelId: string,
@@ -112,6 +183,7 @@ function createChannelWindowCacheTracker(
   forumFeedHash: string,
   channelsCollectionHash: string | null,
   includeChannels: boolean,
+  suppressionRef: { current: TailAppendSuppression },
 ) {
   let version = 0
   let lastSignature = computeWindowCacheSignature(client, channelId, tag, forumFeedKey, includeChannels)
@@ -149,6 +221,27 @@ function createChannelWindowCacheTracker(
         })
         return
       }
+      if (
+        event.type === "updated"
+        && event.action.type === "success"
+        && !includeChannels
+        && suppressionRef.current.ready
+        && suppressionRef.current.windowHash !== null
+        && event.query.queryHash === suppressionRef.current.windowHash
+        && isCanonicalContiguousTailAppend(
+          client,
+          channelId,
+          suppressionRef.current.windowData,
+          event.query.state.data as MessageWindowData | undefined,
+        )
+      ) {
+        suppressionRef.current = {
+          ...suppressionRef.current,
+          windowData: event.query.state.data as MessageWindowData,
+        }
+        lastSignature = computeWindowCacheSignature(client, channelId, tag, forumFeedKey, includeChannels)
+        return
+      }
       lastSignature = computeWindowCacheSignature(client, channelId, tag, forumFeedKey, includeChannels)
       version += 1
       notify()
@@ -167,6 +260,7 @@ function useChannelWindowCacheVersion(
   channelId: string,
   tag: string | null,
   includeChannels: boolean,
+  suppressionRef: { current: TailAppendSuppression },
 ): number {
   const forumFeedKey = useMemo(() => communityKeys.forumFeed(channelId, tag), [channelId, tag])
   const forumFeedHash = useMemo(() => hashKey(forumFeedKey), [forumFeedKey])
@@ -176,8 +270,8 @@ function useChannelWindowCacheVersion(
     [includeChannels, scopeId],
   )
   const tracker = useMemo(
-    () => createChannelWindowCacheTracker(client, channelId, tag, forumFeedKey, forumFeedHash, channelsCollectionHash, includeChannels),
-    [channelsCollectionHash, channelId, client, forumFeedHash, forumFeedKey, includeChannels, tag],
+    () => createChannelWindowCacheTracker(client, channelId, tag, forumFeedKey, forumFeedHash, channelsCollectionHash, includeChannels, suppressionRef),
+    [channelsCollectionHash, channelId, client, forumFeedHash, forumFeedKey, includeChannels, suppressionRef, tag],
   )
   return useSyncExternalStore(tracker.subscribe, tracker.getSnapshot, tracker.getSnapshot)
 }
@@ -292,7 +386,18 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
   }, [client, channelId, intent, input, options, query.data, query.isFetching, query.isError, revoked, target, presented, restoring])
   const currentPointer = read.readState ?? (read.hasSnapshot ? currentConversationReadState(client, channelId) : undefined)
   const isForumFeedSurface = canonical?.type === "forum" && !anchorMessageId && anchorSeq == null
-  const windowCacheVersion = useChannelWindowCacheVersion(client, channelId, tag, isForumFeedSurface)
+  const tailAppendSuppressionRef = useRef<TailAppendSuppression>({
+    ready: false,
+    windowHash: null,
+    windowData: undefined,
+  })
+  const windowCacheVersion = useChannelWindowCacheVersion(
+    client,
+    channelId,
+    tag,
+    isForumFeedSurface,
+    tailAppendSuppressionRef,
+  )
   const windowSnapshot = useMemo(() => {
     const retainedIds: string[] = []
     let hasRawMessageWindow = false
@@ -382,6 +487,38 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
   // Local display must not wait for the read snapshot. Keep read-dependent admission separate.
   const displayWindowReady = qualified && cachedWindow !== undefined
   const windowReady = displayWindowReady && currentPointer !== undefined
+  useLayoutEffect(() => {
+    const windowIdentity = cachedWindow ? messageWindowIdentity(cachedWindow.key) : null
+    if (
+      !displayWindowReady
+      || isForumFeedSurface
+      || !cachedWindow
+      || windowIdentity?.initial.mode !== "newest"
+      || anchorMessageId !== null
+      || anchorSeq !== null
+      || providedCutoff !== null
+    ) {
+      tailAppendSuppressionRef.current = { ready: false, windowHash: null, windowData: undefined }
+      return
+    }
+    const windowData = client.getQueryData<MessageWindowData>(cachedWindow.key)
+    let latestSeq = 0
+    for (const page of windowData?.pages ?? []) {
+      if (typeof page.latestSeq === "number" && page.latestSeq > latestSeq) latestSeq = page.latestSeq
+      for (const ref of page.messages) {
+        if (typeof ref.seq === "number" && ref.seq > latestSeq) latestSeq = ref.seq
+      }
+    }
+    if (currentPointer && currentPointer.lastReadSeq > latestSeq) {
+      tailAppendSuppressionRef.current = { ready: false, windowHash: null, windowData: undefined }
+      return
+    }
+    tailAppendSuppressionRef.current = {
+      ready: windowData !== undefined,
+      windowHash: hashKey(cachedWindow.key),
+      windowData,
+    }
+  }, [anchorMessageId, anchorSeq, cachedWindow, client, currentPointer, displayWindowReady, isForumFeedSurface, providedCutoff, windowCacheVersion])
   const result = useMemo(() => ({
     client, cachedResource, scope: readableScope, currentPointer, displayWindowReady, windowReady, displayWindow: cachedWindow, windowDependencyToken, input, options, query, canonical, resource: qualified ? resource : undefined, canRead: qualified, revoked,
     denied: serverRevoked || revoked && (!verification.needed || generation !== verification.generation) || isConversationAccessError(query.error) && Number((query.error as { status?: unknown } | null)?.status) !== 401, anchorMissing,

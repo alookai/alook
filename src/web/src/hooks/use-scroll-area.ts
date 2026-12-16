@@ -76,6 +76,12 @@ type DragState = {
   maxScroll: number
 }
 
+type CachedScrollAreaDimensions = {
+  clientHeight: number | null
+  clientWidth: number | null
+  trackHeight: number | null
+  trackWidth: number | null
+}
 type ScrollAreaGeometrySnapshot = {
   scrollHeight: number; scrollWidth: number; clientHeight: number; clientWidth: number
   scrollTop: number; scrollLeft: number; trackHeight: number; trackWidth: number
@@ -84,11 +90,10 @@ type ScrollAreaSyncTask = { read: () => ScrollAreaGeometrySnapshot | null; write
 
 const pendingScrollAreaTasks = new Set<ScrollAreaSyncTask>()
 let scrollAreaBatchScheduled = false
+const pendingScrollAreaRafTasks = new Set<ScrollAreaSyncTask>()
+let scrollAreaRafId: number | null = null
 
-function flushPendingScrollAreaTasks() {
-  scrollAreaBatchScheduled = false
-  const tasks = Array.from(pendingScrollAreaTasks)
-  pendingScrollAreaTasks.clear()
+function runScrollAreaTaskBatch(tasks: ScrollAreaSyncTask[]) {
   const snapshots = tasks.map((task) => task.read())
   for (let i = 0; i < tasks.length; i += 1) {
     const snap = snapshots[i]
@@ -96,7 +101,22 @@ function flushPendingScrollAreaTasks() {
   }
 }
 
+function flushPendingScrollAreaTasks() {
+  scrollAreaBatchScheduled = false
+  const tasks = Array.from(pendingScrollAreaTasks)
+  pendingScrollAreaTasks.clear()
+  runScrollAreaTaskBatch(tasks)
+}
+
+function flushPendingScrollAreaRafTasks() {
+  scrollAreaRafId = null
+  const tasks = Array.from(pendingScrollAreaRafTasks)
+  pendingScrollAreaRafTasks.clear()
+  runScrollAreaTaskBatch(tasks)
+}
+
 function scheduleScrollAreaTask(task: ScrollAreaSyncTask) {
+  pendingScrollAreaRafTasks.delete(task)
   pendingScrollAreaTasks.add(task)
   if (!scrollAreaBatchScheduled) {
     scrollAreaBatchScheduled = true
@@ -104,8 +124,21 @@ function scheduleScrollAreaTask(task: ScrollAreaSyncTask) {
   }
 }
 
+function scheduleScrollAreaRafTask(task: ScrollAreaSyncTask) {
+  if (pendingScrollAreaTasks.has(task)) return
+  pendingScrollAreaRafTasks.add(task)
+  if (scrollAreaRafId === null && typeof requestAnimationFrame === "function") {
+    scrollAreaRafId = requestAnimationFrame(flushPendingScrollAreaRafTasks)
+  }
+}
+
 function cancelScrollAreaTask(task: ScrollAreaSyncTask) {
   pendingScrollAreaTasks.delete(task)
+  pendingScrollAreaRafTasks.delete(task)
+  if (pendingScrollAreaRafTasks.size === 0 && scrollAreaRafId !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(scrollAreaRafId)
+    scrollAreaRafId = null
+  }
 }
 
 function applyEdgeAttributes(el: HTMLDivElement | null, edges: ScrollAreaOverflowEdges) {
@@ -126,11 +159,26 @@ export function useScrollAreaController(): ScrollAreaContextValue {
   const dragRef = React.useRef<DragState | null>(null)
   const scrollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const syncTaskRef = React.useRef<ScrollAreaSyncTask | null>(null)
+  const cachedDimsRef = React.useRef<CachedScrollAreaDimensions>({
+    clientHeight: null,
+    clientWidth: null,
+    trackHeight: null,
+    trackWidth: null,
+  })
   const overflowEdgesRef = React.useRef<ScrollAreaOverflowEdges>({ xStart: false, xEnd: false, yStart: false, yEnd: false })
+  const hiddenStateRef = React.useRef<ScrollAreaHiddenState>({ x: true, y: true })
   const scrollingRef = React.useRef(false)
 
   const [hiddenState, setHiddenState] = React.useState<ScrollAreaHiddenState>({ x: true, y: true })
   const [hovering, setHovering] = React.useState(false)
+
+  const invalidateDimensions = React.useCallback(() => {
+    const dims = cachedDimsRef.current
+    dims.clientHeight = null
+    dims.clientWidth = null
+    dims.trackHeight = null
+    dims.trackWidth = null
+  }, [])
 
   const setScrolling = React.useCallback((next: boolean) => {
     if (scrollingRef.current === next) return
@@ -147,14 +195,17 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     applyEdgeAttributes(node, overflowEdgesRef.current)
   }, [])
   const bindViewportRef = React.useCallback((node: HTMLDivElement | null) => {
+    if (viewportRef.current !== node) invalidateDimensions()
     viewportRef.current = node
     if (node) applyEdgeAttributes(node, overflowEdgesRef.current)
-  }, [])
+  }, [invalidateDimensions])
   const bindScrollbarYRef = React.useCallback((node: HTMLDivElement | null) => {
+    if (scrollbarYRef.current !== node) cachedDimsRef.current.trackHeight = null
     scrollbarYRef.current = node
     node?.toggleAttribute("data-scrolling", scrollingRef.current)
   }, [])
   const bindScrollbarXRef = React.useCallback((node: HTMLDivElement | null) => {
+    if (scrollbarXRef.current !== node) cachedDimsRef.current.trackWidth = null
     scrollbarXRef.current = node
     node?.toggleAttribute("data-scrolling", scrollingRef.current)
   }, [])
@@ -173,16 +224,39 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     }
   }, [clearScrollTimer])
 
-  const readThumbGeometry = React.useCallback((): ScrollAreaGeometrySnapshot | null => {
+  const readThumbGeometry = React.useCallback((forceRefresh = false): ScrollAreaGeometrySnapshot | null => {
     const viewport = viewportRef.current
     if (!viewport) return null
     const { scrollHeight, scrollWidth } = viewport
     if (scrollHeight === 0 || scrollWidth === 0) return null
-    const { clientHeight, clientWidth, scrollTop, scrollLeft } = viewport
+    const dims = cachedDimsRef.current
+    const clientHeight = !forceRefresh && dims.clientHeight !== null ? dims.clientHeight : viewport.clientHeight
+    const clientWidth = !forceRefresh && dims.clientWidth !== null ? dims.clientWidth : viewport.clientWidth
+    dims.clientHeight = clientHeight
+    dims.clientWidth = clientWidth
+    const scrollbarY = scrollbarYRef.current
+    const scrollbarX = scrollbarXRef.current
+    let trackHeight = 0
+    if (scrollbarY) {
+      trackHeight = !forceRefresh && dims.trackHeight !== null
+        ? dims.trackHeight
+        : (scrollbarY.offsetHeight || clientHeight)
+      dims.trackHeight = trackHeight
+    } else {
+      dims.trackHeight = null
+    }
+    let trackWidth = 0
+    if (scrollbarX) {
+      trackWidth = !forceRefresh && dims.trackWidth !== null
+        ? dims.trackWidth
+        : (scrollbarX.offsetWidth || clientWidth)
+      dims.trackWidth = trackWidth
+    } else {
+      dims.trackWidth = null
+    }
+    const { scrollTop, scrollLeft } = viewport
     return {
-      scrollHeight, scrollWidth, clientHeight, clientWidth, scrollTop, scrollLeft,
-      trackHeight: scrollbarYRef.current ? (scrollbarYRef.current.offsetHeight || clientHeight) : 0,
-      trackWidth: scrollbarXRef.current ? (scrollbarXRef.current.offsetWidth || clientWidth) : 0,
+      scrollHeight, scrollWidth, clientHeight, clientWidth, scrollTop, scrollLeft, trackHeight, trackWidth,
     }
   }, [])
 
@@ -226,7 +300,10 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       }
     }
 
-    setHiddenState((prev) => (prev.x === hiddenX && prev.y === hiddenY ? prev : { x: hiddenX, y: hiddenY }))
+    if (hiddenStateRef.current.x !== hiddenX || hiddenStateRef.current.y !== hiddenY) {
+      hiddenStateRef.current = { x: hiddenX, y: hiddenY }
+      setHiddenState(hiddenStateRef.current)
+    }
 
     const nextEdges: ScrollAreaOverflowEdges = {
       xStart: !hiddenX && scrollLeft > OVERFLOW_EPSILON_PX,
@@ -247,23 +324,29 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     }
   }, [])
 
+  const getSyncTask = React.useCallback((): ScrollAreaSyncTask => {
+    let task = syncTaskRef.current
+    if (!task) {
+      task = { read: () => readThumbGeometry(false), write: applyThumbGeometry }
+      syncTaskRef.current = task
+    }
+    return task
+  }, [applyThumbGeometry, readThumbGeometry])
+
   const syncThumbPositionNow = React.useCallback(() => {
-    const snap = readThumbGeometry()
+    if (syncTaskRef.current) cancelScrollAreaTask(syncTaskRef.current)
+    const snap = readThumbGeometry(true)
     if (snap) applyThumbGeometry(snap)
   }, [applyThumbGeometry, readThumbGeometry])
 
   const computeThumbPosition = React.useCallback(() => {
+    invalidateDimensions()
     if (typeof ResizeObserver === "undefined") {
       syncThumbPositionNow()
       return
     }
-    let task = syncTaskRef.current
-    if (!task) {
-      task = { read: readThumbGeometry, write: applyThumbGeometry }
-      syncTaskRef.current = task
-    }
-    scheduleScrollAreaTask(task)
-  }, [applyThumbGeometry, readThumbGeometry, syncThumbPositionNow])
+    scheduleScrollAreaTask(getSyncTask())
+  }, [getSyncTask, invalidateDimensions, syncThumbPositionNow])
 
   React.useEffect(() => {
     if (hiddenState.x && hiddenState.y) return
@@ -273,14 +356,18 @@ export function useScrollAreaController(): ScrollAreaContextValue {
   }, [hiddenState.x, hiddenState.y, syncThumbPositionNow])
 
   const onViewportScroll = React.useCallback(() => {
-    computeThumbPosition()
+    if (typeof ResizeObserver === "undefined" || typeof requestAnimationFrame !== "function") {
+      syncThumbPositionNow()
+    } else {
+      scheduleScrollAreaRafTask(getSyncTask())
+    }
     setScrolling(true)
     clearScrollTimer()
     scrollTimerRef.current = setTimeout(() => {
       scrollTimerRef.current = null
       if (!dragRef.current) setScrolling(false)
     }, SCROLL_IDLE_TIMEOUT_MS)
-  }, [clearScrollTimer, computeThumbPosition, setScrolling])
+  }, [clearScrollTimer, getSyncTask, setScrolling, syncThumbPositionNow])
 
   const onThumbPointerDown = React.useCallback(
     (orientation: "vertical" | "horizontal", event: React.PointerEvent<HTMLDivElement>) => {

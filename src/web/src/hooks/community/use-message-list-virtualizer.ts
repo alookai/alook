@@ -237,47 +237,33 @@ export function useMessageListVirtualizer({
     heightCacheRef.current = heightCache
   }, [heightCache, items, scopeKey, scrollBridgeControl])
 
-  const { indexByKey, indexByMessageId } = useMemo(() => {
+  const pinnedIndexes = useMemo<readonly number[]>(() => {
+    const lastIndex = items.length - 1
+    const hasTrailing = lastIndex >= 0 && items[lastIndex]?.kind === "trailing"
+    const hasPinQueries = Boolean(transientPinKey) || pinnedMessageIds.some(Boolean) || explicitTransientPins.some(Boolean)
+    if (!hasPinQueries) return hasTrailing ? [lastIndex] : EMPTY_INDICES
     const byKey = new Map<string, number>()
     const byId = new Map<string, number>()
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i]!
       byKey.set(item.key, i)
-      if (item.kind === "message") {
-        byId.set(item.m.id, i)
-      }
+      if (item.kind === "message") byId.set(item.m.id, i)
     }
-    return { indexByKey: byKey, indexByMessageId: byId }
-  }, [items])
-
-  const pinnedIndexes = useMemo<readonly number[]>(() => {
     const set = new Set<number>()
     for (const id of pinnedMessageIds) {
-      if (!id) continue
-      const idx = indexByMessageId.get(id)
+      const idx = id ? byId.get(id) : undefined
       if (idx !== undefined) set.add(idx)
     }
     const addKeyOrId = (token: string | null | undefined) => {
       if (!token) return
-      const byKey = indexByKey.get(token)
-      if (byKey !== undefined) {
-        set.add(byKey)
-        return
-      }
-      const byId = indexByMessageId.get(token)
-      if (byId !== undefined) set.add(byId)
+      const idx = byKey.get(token) ?? byId.get(token)
+      if (idx !== undefined) set.add(idx)
     }
     addKeyOrId(transientPinKey)
-    for (const key of explicitTransientPins) {
-      addKeyOrId(key)
-    }
-    const lastIndex = items.length - 1
-    if (lastIndex >= 0 && items[lastIndex]?.kind === "trailing") {
-      set.add(lastIndex)
-    }
-    if (set.size === 0) return EMPTY_INDICES
-    return Array.from(set).sort((a, b) => a - b)
-  }, [explicitTransientPins, indexByKey, indexByMessageId, items, pinnedMessageIds, transientPinKey])
+    for (const key of explicitTransientPins) addKeyOrId(key)
+    if (hasTrailing) set.add(lastIndex)
+    return set.size === 0 ? EMPTY_INDICES : Array.from(set).sort((a, b) => a - b)
+  }, [explicitTransientPins, items, pinnedMessageIds, transientPinKey])
 
   const getItemKey = useCallback((index: number) => items[index]?.key ?? index, [items])
   const estimateSize = useCallback(

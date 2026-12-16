@@ -7,7 +7,7 @@ import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { normalizeThreadResources } from "@/lib/community/channels/forum-feed-window"
 import { projectHomeRailAttention } from "@/lib/community/channels/forum-sidebar"
 import { projectPostedMessage } from "@/lib/community/messages/message-wire"
-import { QueryClient } from "@tanstack/react-query"
+import { notifyManager, QueryClient } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, WS_EVENTS, validateCommunityWsEvent, CommunityChannelResourceSchema, AccountAttentionSnapshotSchema, CommunityMessageResourceSchema, type CommunityWsEvent } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
@@ -3966,5 +3966,57 @@ describe("revision tracking and typing membership lookup", () => {
     // Dismissing the only mention on a mentionScopeRows-only non-participating thread clears the scope optimistically.
     removeAttentionItemsOptimistically(db, (item) => item.id === "mention:men-1")
     expect(db.collections.attentionScopes.get("th-mention")).toBeUndefined()
+  })
+
+  it("batches channel lastMessageAt patches inside community:message.create and keeps revision fencing when lastMessageAt is unchanged", async () => {
+    const db = await registry()
+    const createdAt = "2026-10-09T00:05:00.000Z"
+    const staleAt = "2026-10-09T00:01:00.000Z"
+    ingestServerDetail(db, serverDirectoryFixture({
+      id: "s-batch",
+      name: "Batch Server",
+      categories: [{
+        id: "cat-1",
+        name: "General",
+        channels: [{ id: "ch-batch", name: "general", lastMessageAt: createdAt }],
+      }],
+    }))
+    const batchSpy = vi.spyOn(notifyManager, "batch")
+    const channelWrites: unknown[] = []
+    const chSub = db.collections.channels.subscribeChanges((batch) => {
+      channelWrites.push(...batch)
+    }, { includeInitialState: false })
+    const olderSnapshotToken = captureCommunityLiveSnapshotToken(db.queryClient)
+    try {
+      // Event with identical lastMessageAt: runs inside notifyManager.batch, performs 0 channel row rewrites,
+      // yet still records the revision fence against older HTTP snapshots.
+      projectCommunityWsEventToDb(db.queryClient, {
+        type: WS_EVENTS.MESSAGE_CREATE,
+        channelId: "ch-batch",
+        message: messageResourceFixture({
+          id: "m-same-ts",
+          channelId: "ch-batch",
+          seq: 10,
+          authorId: "peer-1",
+          content: "same timestamp",
+          createdAt,
+        }),
+        profiles: [profileResourceFixture({ id: "peer-1", name: "Peer" })],
+      })
+      expect(batchSpy).toHaveBeenCalled()
+      expect(channelWrites).toHaveLength(0)
+
+      // Racing older HTTP channel metadata with stale lastMessageAt must NOT overwrite the fenced timestamp.
+      publishCommunityChannelFields(
+        db.queryClient,
+        "ch-batch",
+        { lastMessageAt: staleAt },
+        { token: olderSnapshotToken },
+      )
+      expect(db.collections.channels.get("ch-batch")?.lastMessageAt).toBe(createdAt)
+    } finally {
+      chSub.unsubscribe()
+      batchSpy.mockRestore()
+    }
   })
 })

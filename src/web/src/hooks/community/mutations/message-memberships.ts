@@ -97,12 +97,14 @@ function useMarkCommand<T extends { messageId: string; channelId?: string; asser
 export function useMarkMessage() { return useMarkCommand<MarkMessageArgs>(true) }
 export function useUnmarkMessage() { return useMarkCommand<UnmarkMessageArgs>(false) }
 export function useToggleMark() {
-  const client = useQueryClient(), mark = useMarkMessage(), unmark = useUnmarkMessage()
+  const client = useQueryClient()
+  const { mutate: markMutate } = useMarkMessage()
+  const { mutate: unmarkMutate } = useUnmarkMessage()
   return useCallback((channelId: string, messageId: string, assertActive?: ActiveViewGuard) => {
     assertActive?.()
     const pending = client.getMutationCache().findAll({ mutationKey: ["community", "mark-command"], status: "pending", predicate: (mutation) => (mutation.state.variables as { messageId: string }).messageId === messageId }).at(-1)
     const marked = pending ? pending.options.mutationKey?.[2] === true : client.getQueryData<{ marked: boolean }>(communityKeys.messageMarked(messageId))?.marked ?? false
-    if (marked) unmark.mutate({ messageId, assertActive }, { onSuccess: () => { if (current(assertActive)) toast("Removed from marked") } })
-    else mark.mutate({ channelId, messageId, assertActive }, { onSuccess: () => { if (current(assertActive)) toast("Message marked") } })
-  }, [client, mark, unmark])
+    if (marked) unmarkMutate({ messageId, assertActive }, { onSuccess: () => { if (current(assertActive)) toast("Removed from marked") } })
+    else markMutate({ channelId, messageId, assertActive }, { onSuccess: () => { if (current(assertActive)) toast("Message marked") } })
+  }, [client, markMutate, unmarkMutate])
 }

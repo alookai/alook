@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
-import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/messages/message-list-items"
+import { type FlatItem } from "@/lib/community/messages/message-list-items"
 import { CONVERSATION_TAIL_SPACE_PX, MESSAGE_RAIL_TAIL_PADDING_END_PX } from "@/lib/community/navigation/conversation-layout"
 import {
   COMPOSER_ACCESSORY_SLOT, COMPOSER_BASE_SELECTOR, CONVERSATION_FOOTER_SELECTOR, CONVERSATION_SURFACE_SELECTOR,
@@ -15,13 +15,13 @@ import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
 import { capturePreviewReadingAnchor, takePreviewResize } from "./html-preview-reading-anchor"
 import {
   PHYSICAL_BOTTOM_TOLERANCE_PX, TOUCH_DRAG_THRESHOLD_PX, WHEEL_UPWARD_THRESHOLD_PX,
-  canScrollableDescendantScrollUp, captureBottomVisibleMessageId, captureBridgeAnchor, captureVisibleAnchor, computeDragAnchorAdjustment, computeLoadedBelowCount,
+  canScrollableDescendantScrollUp, captureAutomaticBridgeAnchor, captureAutomaticBridgeBottomId, captureBottomVisibleMessageId, captureBridgeAnchor, captureVisibleAnchor, computeDragAnchorAdjustment, computeLoadedBelowCount,
   computeNewDividerVisibility, computeTargetScrollTop, distanceFromEnd, findMessageIndex, findMountScrollTargetIndex,
   firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isInteractiveKeyboardTarget,
-  isInteractiveScrollTarget, measureMessageRow, resolveAnchorBounds, subscribeDocumentVisibility,
+  isInteractiveScrollTarget, measureMessageRow, resolveAnchorBounds, subscribeDocumentVisibility, tryDetachedPureTailAppendGeometry,
   type NewDividerVisibility, type PositionOutcome, type ReadingAnchor, type ReconcileTrigger,
-  type ScrollIndicatorState, type ScrollIndicatorStore, type ScrollState,
-  type VirtualizerItemBounds, type VirtualizerScrollBridge,
+  type ScrollGeometrySnapshot, type ScrollIndicatorState, type ScrollIndicatorStore, type ScrollState,
+  type SyncedLayoutSnapshot, type VirtualizerItemBounds, type VirtualizerScrollBridge,
 } from "./use-conversation-scroll-geometry"
 
 export {
@@ -109,7 +109,7 @@ type ResolvedProps = ConversationScrollInput & {
 }
 
 type ActiveDrag = { startY: number; interactive: boolean; draggedUp: boolean; draggedDown: boolean }
-type GeometrySnapshot = { clientHeight: number; clientWidth: number; scrollHeight: number; scrollTop: number; tailPaddingEnd: number }
+type GeometrySnapshot = ScrollGeometrySnapshot
 type WriteFence = { top: number; generation: number; at: number; smooth: boolean }
 type PaginationOp = { direction: "older" | "newer"; beforeRows: object; fillingViewport?: boolean; pinTail?: boolean; fetchingSeen: boolean; receipt?: { result?: MessageRequestResult; before?: object } }
 type NewOp = { epoch: number; id: string; priorTarget: string | null; loaded: boolean; window?: object; prevState: ScrollState; cancel?: () => void; finish: (result: NewPositionResult) => void }
@@ -178,20 +178,9 @@ function createScrollEngine(
   let scrollBookkeepingNeedsAnchor = false
   let scrollBookkeepingReportReading = false
   let jumpPassCount = 0
-  let lastSyncedLayout: {
-    root: HTMLDivElement
-    itemsLength: number
-    firstKey: string | null
-    tailKey: string | undefined
-    totalSize: number
-    tailPaddingEnd: number
-    viewportInsetEnd: number
-    dataState: MessagePositionState
-    hasMoreNewer: boolean
-    newDividerBefore: string | undefined
-  } | null = null
+  let lastSyncedLayout: SyncedLayoutSnapshot | null = null
   const recordSyncedLayout = (root: HTMLDivElement, firstKey: string | null, tailKey: string | undefined) => {
-    if (!props.virtualizerBridge || !entryResolved || state.mode !== "following") {
+    if (!props.virtualizerBridge || !entryResolved || (state.mode !== "following" && state.mode !== "detached")) {
       lastSyncedLayout = null
       return
     }
@@ -202,6 +191,7 @@ function createScrollEngine(
     }
     lastSyncedLayout = {
       root,
+      mode: state.mode,
       itemsLength: props.items.length,
       firstKey,
       tailKey,
@@ -263,10 +253,10 @@ function createScrollEngine(
     props.onInitialPositionSettled?.(outcome)
   }
 
-  const syncIndicators = (incrementRevision = false, knownBelow?: number) => {
+  const syncIndicators = (incrementRevision = false, knownBelow?: number, knownGeo?: GeometrySnapshot | null) => {
     const readingTail = !props.hasMoreNewer && state.mode === "following"
     const suppressBelow = !props.hasMoreNewer && (state.mode === "following" || (state.mode === "jumping" && state.kind === "present"))
-    const belowCount = suppressBelow ? 0 : (knownBelow ?? computeLoadedBelowCount(props.items, getRoot(), props.viewportInsetEnd, props.virtualizerBridge))
+    const belowCount = suppressBelow ? 0 : (knownBelow ?? computeLoadedBelowCount(props.items, getRoot(), props.viewportInsetEnd, props.virtualizerBridge, knownGeo))
     indicatorStore.setState((cur) => (cur.belowCount === belowCount && cur.readingTail === readingTail ? cur : { ...cur, belowCount, readingTail }))
     uiStore.setState((cur) => (
       !incrementRevision && cur.mode === state.mode && cur.pendingReadReady === pendingReadReady && cur.positionedTarget === positionedTarget
@@ -304,46 +294,6 @@ function createScrollEngine(
     }
   }
 
-  const captureAutomaticBridgeAnchor = (): ReadingAnchor | null => {
-    const bridge = props.virtualizerBridge
-    if (!bridge || !lastGeometry || lastGeometry.clientHeight <= 0) return null
-    const listTopOffset = Math.max(0, lastGeometry.clientHeight - bridge.getTotalSize())
-    const contentOffset = lastGeometry.scrollTop - listTopOffset + 1
-    const idx = bridge.findFirstMessageAtOrBelow(contentOffset)
-    if (idx === null) return null
-    const item = props.items[idx]
-    const bounds = bridge.getItemBounds(idx)
-    if (!item || item.kind !== "message" || !bounds) return null
-    const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
-    const bottomLimit = lastGeometry.clientHeight - props.viewportInsetEnd - 1
-    const topInViewport = listTopOffset + bounds.start + padTop - lastGeometry.scrollTop
-    const bottomInViewport = listTopOffset + bounds.end - lastGeometry.scrollTop
-    if (bottomInViewport <= 1 || topInViewport >= bottomLimit) return null
-    return {
-      anchorId: item.m.id,
-      anchorKey: item.key,
-      viewportOffset: topInViewport,
-      firstMessageKey: firstMessageKeyOf(props.items),
-    }
-  }
-
-  const captureAutomaticBridgeBottomId = (): string | null => {
-    const bridge = props.virtualizerBridge
-    if (!bridge || !lastGeometry || lastGeometry.clientHeight <= 0 || props.items.length === 0) return null
-    const listTopOffset = Math.max(0, lastGeometry.clientHeight - bridge.getTotalSize())
-    const visibleTopInList = lastGeometry.scrollTop - listTopOffset + 1
-    const visibleBottomInList = lastGeometry.scrollTop + lastGeometry.clientHeight - props.viewportInsetEnd - listTopOffset - 0.5
-    let idx = bridge.findLastIndexAbove(visibleBottomInList)
-    while (idx >= 0) {
-      const bounds = bridge.getItemBounds(idx)
-      if (bounds && bounds.end <= visibleTopInList) break
-      const item = props.items[idx]
-      if (item?.kind === "message") return item.m.id
-      idx -= 1
-    }
-    return null
-  }
-
   const reportReadingMessage = (automatic = false, knownAnchor?: ReadingAnchor | null) => {
     const root = getRoot()
     if ((!props.onReadingMessage && !props.onReadingRange) || !root || !props.visible || !props.active || props.dataState !== "ready" || !readReady || state.mode === "jumping") return
@@ -351,7 +301,7 @@ function createScrollEngine(
     if (content && content.getAttribute(READ_POSITION_READY_ATTR) === "false") return
     const anchor = knownAnchor !== undefined
       ? knownAnchor
-      : (automatic ? captureAutomaticBridgeAnchor() : null)
+      : (automatic ? captureAutomaticBridgeAnchor(props.items, props.viewportInsetEnd, props.virtualizerBridge, lastGeometry) : null)
         ?? captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
     if (!anchor?.anchorId) return
     if (automatic) automaticReadingEpoch = epoch
@@ -364,7 +314,7 @@ function createScrollEngine(
       props.onReadingMessage?.(anchor.anchorId)
     }
     if (props.onReadingRange) {
-      const bottomId = (automatic ? captureAutomaticBridgeBottomId() : null)
+      const bottomId = captureAutomaticBridgeBottomId(props.items, props.viewportInsetEnd, props.virtualizerBridge, lastGeometry)
         ?? captureBottomVisibleMessageId(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
         ?? anchor.anchorId
       const lastRange = lastReportedReadingRange
@@ -1052,13 +1002,14 @@ function createScrollEngine(
         root
         && props.virtualizerBridge
         && entryResolved
-        && state.mode === "following"
+        && (state.mode === "following" || (state.mode === "detached" && !scrollBookkeepingNeedsAnchor && !presentOp && !props.scrollToMessageId && !previewAnchor))
         && lastGeometry !== null
         && lastSyncedLayout !== null
       ) {
         const currentTotalSize = props.virtualizerBridge.getTotalSize()
         if (
           currentTotalSize >= 0
+          && lastSyncedLayout.mode === state.mode
           && lastSyncedLayout.root === root
           && lastSyncedLayout.itemsLength === props.items.length
           && lastSyncedLayout.firstKey === firstKey
@@ -1072,6 +1023,26 @@ function createScrollEngine(
         ) {
           if (props.preserveInitialPresentation && !readReady && props.dataState === "ready" && props.targetDataState === "ready") setReadReady(true)
           return
+        }
+        if (state.mode === "detached") {
+          const fastLeadingChanged = firstKey !== null && firstKey === hadPrevFirst
+            && hadPrevLeadingState !== null && leadingState !== null && leadingState !== hadPrevLeadingState
+          const fastGeo = tryDetachedPureTailAppendGeometry({
+            root, items: props.items, anchor: state.anchor, bridge: props.virtualizerBridge,
+            lastGeometry, lastSyncedLayout, firstKey, tailKey, hadPrevFirst, hadPrevTail,
+            leadingChanged: fastLeadingChanged, tailPaddingEnd: props.tailPaddingEnd,
+            viewportInsetEnd: props.viewportInsetEnd, hasMoreNewer: props.hasMoreNewer,
+            scrollBookkeepingNeedsAnchor, hasPendingJump: Boolean(presentOp || props.scrollToMessageId),
+            hasPreviewAnchor: Boolean(previewAnchor),
+          })
+          if (fastGeo) {
+            lastGeometry = fastGeo
+            recordSyncedLayout(root, firstKey, tailKey)
+            syncIndicators(false, undefined, fastGeo)
+            if (props.preserveInitialPresentation && !readReady && props.dataState === "ready" && props.targetDataState === "ready") setReadReady(true)
+            updateNewDividerVisibility(false)
+            return
+          }
         }
       }
       if (
@@ -1137,16 +1108,20 @@ function createScrollEngine(
         const shouldReportReading = scrollBookkeepingReportReading
         scrollBookkeepingNeedsAnchor = false
         scrollBookkeepingReportReading = false
-        if (!props.visible || !root.isConnected || root.clientHeight <= 0) return
+        if (!props.visible || !root.isConnected || (lastGeometry ? lastGeometry.clientHeight <= 0 : root.clientHeight <= 0)) return
         let anchor: ReadingAnchor | null | undefined
         if (needsAnchor && state.mode === "detached") {
-          anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
+          anchor = captureAutomaticBridgeAnchor(props.items, props.viewportInsetEnd, props.virtualizerBridge, lastGeometry)
+            ?? captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
           state.anchor = anchor
         }
-        syncIndicators(false)
+        if (state.mode === "detached") recordSyncedLayout(root, prevFirstKey, prevTailKey)
+        syncIndicators(false, undefined, lastGeometry)
         updateNewDividerVisibility(true)
         if (shouldReportReading) {
-          const resolvedAnchor = anchor ?? captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
+          const resolvedAnchor = anchor
+            ?? captureAutomaticBridgeAnchor(props.items, props.viewportInsetEnd, props.virtualizerBridge, lastGeometry)
+            ?? captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
           if (resolvedAnchor && props.virtualizerBridge && !queryMessageBodyById(root, resolvedAnchor.anchorId)) {
             if (readingAnchorRetryCount < 2) {
               readingAnchorRetryCount += 1

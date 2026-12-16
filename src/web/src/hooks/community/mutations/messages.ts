@@ -10,7 +10,7 @@ import { captureOnboardingFirstMessage } from "@/lib/product-analytics"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 
-import { useCallback } from "react"
+import { useCallback, useMemo } from "react"
 
 import { useCommunityMutationOrigin } from "../community-origin"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -820,11 +820,11 @@ export function useDeleteMessage() {
   const queryClient = useQueryClient()
   const origin = useCommunityMutationOrigin()
   type Original = ReturnType<typeof origin.begin>["token"]
-  const captureToken = (channelId: string): Original => {
+  const captureToken = useCallback((channelId: string): Original => {
     const token = captureCommunityLiveSnapshotToken(queryClient, channelId)
     origin.assert(token)
     return token
-  }
+  }, [origin, queryClient])
   const mutation = useMutation<
     void,
     Error,
@@ -882,11 +882,67 @@ export function useDeleteMessage() {
       }
     },
   })
-  return {
-    ...mutation,
-    mutate: (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutate>[1]) =>
-      mutation.mutate({ input, original: captureToken(input.channelId) }, options),
-    mutateAsync: (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutateAsync>[1]) =>
-      mutation.mutateAsync({ input, original: captureToken(input.channelId) }, options),
-  }
+  const {
+    context,
+    data,
+    error,
+    failureCount,
+    failureReason,
+    isError,
+    isIdle,
+    isPaused,
+    isPending,
+    isSuccess,
+    mutate: nativeMutate,
+    mutateAsync: nativeMutateAsync,
+    reset,
+    status,
+    submittedAt,
+    variables,
+  } = mutation
+  const mutate = useCallback(
+    (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutate>[1]) =>
+      nativeMutate({ input, original: captureToken(input.channelId) }, options),
+    [captureToken, nativeMutate],
+  )
+  const mutateAsync = useCallback(
+    (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutateAsync>[1]) =>
+      nativeMutateAsync({ input, original: captureToken(input.channelId) }, options),
+    [captureToken, nativeMutateAsync],
+  )
+  return useMemo(() => ({
+    context,
+    data,
+    error,
+    failureCount,
+    failureReason,
+    isError,
+    isIdle,
+    isPaused,
+    isPending,
+    isSuccess,
+    mutate,
+    mutateAsync,
+    reset,
+    status,
+    submittedAt,
+    variables,
+  }), [
+    context,
+    data,
+    error,
+    failureCount,
+    failureReason,
+    isError,
+    isIdle,
+    isPaused,
+    isPending,
+    isSuccess,
+    mutate,
+    mutateAsync,
+    reset,
+    status,
+    submittedAt,
+    variables,
+  ])
 }
