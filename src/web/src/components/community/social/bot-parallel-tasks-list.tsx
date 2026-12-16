@@ -46,7 +46,7 @@ export function BotParallelTasksList({
       >
         <ScrollAreaContent className="flex min-h-full flex-col px-2 pt-0.5 pb-2">
           {orderedTasks.length === 0 ? (
-            <div className={compact ? "py-4" : "flex flex-1 flex-col items-center justify-center px-4 py-6"}>
+            <div className={compact ? "py-4" : "flex flex-1 flex-col items-center justify-center px-4 *:data-[slot=empty-state]:py-2"}>
               <EmptyState
                 icon={Activity}
                 label={emptyLabel}
