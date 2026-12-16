@@ -1,4 +1,4 @@
-import { aliasedTable, and, desc, eq, exists, inArray, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
+import { aliasedTable, and, desc, eq, inArray, isNotNull, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
 import type { Database } from "../../index";
 import {
   communityChannel,
@@ -12,6 +12,8 @@ import { jsonTextSet } from "../json-set";
 export const THREAD_PIN_MAX_PER_PARENT = 5;
 
 const parentChannel = aliasedTable(communityChannel, "parent_channel");
+const pinnedArchiveTag = aliasedTable(communityMessageTag, "pinned_archive_tag");
+const pinnedFilterTag = aliasedTable(communityMessageTag, "pinned_filter_tag");
 
 function notForumArchivedSql(parentMessageIdCol: typeof communityChannel.parentMessageId) {
   return notExists(
@@ -37,7 +39,7 @@ export async function getThreadPin(
   return row?.pinnedAt ?? null;
 }
 
-export async function listPinnedThreadsInParent(
+export function buildPinnedThreadsInParentQuery(
   db: Database,
   userId: string,
   parentChannelId: string,
@@ -49,24 +51,9 @@ export async function listPinnedThreadsInParent(
     eq(communityChannel.type, "thread"),
     eq(communityChannel.archived, 0),
     isNotNull(communityChannel.parentMessageId),
-    notForumArchivedSql(communityChannel.parentMessageId),
+    isNull(pinnedArchiveTag.messageId),
   ];
-  if (opts.tag) {
-    filters.push(
-      exists(
-        db
-          .select({ id: communityMessageTag.messageId })
-          .from(communityMessageTag)
-          .where(
-            and(
-              eq(communityMessageTag.messageId, communityChannel.parentMessageId),
-              eq(communityMessageTag.tag, opts.tag),
-            ),
-          ),
-      ),
-    );
-  }
-  const rows = await db
+  const base = db
     .select({
       id: communityChannel.id,
       serverId: communityChannel.serverId,
@@ -89,10 +76,45 @@ export async function listPinnedThreadsInParent(
     })
     .from(communityChannelPin)
     .innerJoin(communityChannel, eq(communityChannel.id, communityChannelPin.channelId))
-    .where(and(...filters))
-    .orderBy(desc(communityChannelPin.pinnedAt));
+    .leftJoin(
+      pinnedArchiveTag,
+      and(
+        eq(pinnedArchiveTag.messageId, communityChannel.parentMessageId),
+        eq(pinnedArchiveTag.tag, FORUM_ARCHIVE_TAG),
+      ),
+    );
+  const joined = opts.tag
+    ? base.innerJoin(
+        pinnedFilterTag,
+        and(
+          eq(pinnedFilterTag.messageId, communityChannel.parentMessageId),
+          eq(pinnedFilterTag.tag, opts.tag),
+        ),
+      )
+    : base;
+  return joined.where(and(...filters)).orderBy(desc(communityChannelPin.pinnedAt));
+}
 
-  return rows.sort((a, b) => compareAsciiSqliteBinary(b.pinnedAt, a.pinnedAt) || compareAsciiSqliteBinary(b.id, a.id));
+export type PinnedThreadInParentRow = Awaited<
+  ReturnType<typeof buildPinnedThreadsInParentQuery>
+>[number];
+
+export function sortPinnedThreadsInParent<T extends { pinnedAt: string; id: string }>(
+  rows: T[],
+): T[] {
+  return rows.sort(
+    (a, b) => compareAsciiSqliteBinary(b.pinnedAt, a.pinnedAt) || compareAsciiSqliteBinary(b.id, a.id),
+  );
+}
+
+export async function listPinnedThreadsInParent(
+  db: Database,
+  userId: string,
+  parentChannelId: string,
+  opts: { tag?: string | null } = {},
+) {
+  const rows = await buildPinnedThreadsInParentQuery(db, userId, parentChannelId, opts);
+  return sortPinnedThreadsInParent(rows);
 }
 
 export async function listPinnedSidebarThreadsInServer(
