@@ -112,15 +112,26 @@ describe("Compare marketing pages", () => {
     }
   })
 
-  it("renders alook-vs-meta-muse with its dedicated 150-160 char metaDescription in WebPage JSON-LD", () => {
-    const page = getComparisonPage("alook-vs-meta-muse")!
-    expect(page.metaDescription).toBeDefined()
-    expect(page.metaDescription!.length).toBeGreaterThanOrEqual(150)
-    expect(page.metaDescription!.length).toBeLessThanOrEqual(160)
+  it("renders every comparison page with a 150-160 char metaDescription in WebPage JSON-LD and substantial rendered copy", () => {
+    for (const page of COMPARE_PAGES) {
+      expect(page.metaDescription, `${page.slug} missing metaDescription`).toBeDefined()
+      expect(page.metaDescription!.length, `${page.slug} metaDescription length`).toBeGreaterThanOrEqual(150)
+      expect(page.metaDescription!.length, `${page.slug} metaDescription length`).toBeLessThanOrEqual(160)
 
-    const { container } = render(<CompareDetailView page={page} />)
-    const schema = container.querySelector('script[type="application/ld+json"]')?.textContent ?? ""
-    expect(schema).toContain(page.metaDescription!)
+      const { container, unmount } = render(<CompareDetailView page={page} />)
+      const schema = container.querySelector('script[type="application/ld+json"]')?.textContent ?? ""
+      expect(schema).toContain(page.metaDescription!)
+
+      const visibleClone = container.cloneNode(true) as HTMLElement
+      for (const script of visibleClone.querySelectorAll("script, style")) script.remove()
+      const wordCount = (visibleClone.textContent ?? "").trim().split(/\s+/).filter(Boolean).length
+      const minWords = page.slug === "alook-vs-paperclip" || page.slug === "alook-vs-openclaw" ? 1300 : 1200
+      expect(wordCount, `${page.slug} rendered word count`).toBeGreaterThanOrEqual(minWords)
+      unmount()
+    }
+
+    const metaMuse = getComparisonPage("alook-vs-meta-muse")!
+    const { container } = render(<CompareDetailView page={metaMuse} />)
     expect(container.querySelector('a[href="/blog/meta-muse-alternatives"]')).not.toBeNull()
   })
 
