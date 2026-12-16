@@ -178,6 +178,10 @@
     "#blog-open-next-worker": {
       "types": "./blog/open-next-worker.d.ts",
       "default": "./blog/.open-next/worker.js"
+    },
+    "#blog-build-id": {
+      "types": "./blog/blog-build-id.d.ts",
+      "default": "./blog/.open-next/blog-build-id.js"
     }
   }
 }
