@@ -26,6 +26,52 @@ const HOVER_HIGHLIGHT_BASE_UI_MODULES = new Set([
 const HIGHLIGHT_ROOT_MEMBERS = new Set(["Root", "SubmenuRoot"])
 const TOUCH_ITEM_MEMBERS = new Set(["Item", "SubmenuTrigger", "CheckboxItem", "RadioItem"])
 
+const HOVER_HOVER_RE = /^\(\s*hover\s*:\s*hover\s*\)$/
+const POINTER_FINE_RE = /^\(\s*pointer\s*:\s*fine\s*\)$/
+// Monotonic per-file ratchet of pre-existing bare `:hover` selectors outside `@media (hover: hover)`.
+// Unlisted files default to cap 0. Keep sorted by code point; only shrink or delete entries.
+const LEGACY_BARE_HOVER_COUNTS: Record<string, number> = {
+  "src/app/(auth)/sign-in/sign-in-mobile-typewriter.module.css": 1,
+  "src/app/brand-visual/brand-visual.module.css": 1,
+  "src/app/community-globals.css": 1,
+  "src/app/contact/contact.module.css": 8,
+  "src/app/globals.css": 1,
+  "src/app/pricing/pricing.module.css": 8,
+  "src/app/security/security.module.css": 1,
+  "src/components/agents/agents-pages.module.css": 1,
+  "src/components/brand/blog-reading.css": 5,
+  "src/components/brand/paper-sticker.module.css": 1,
+  "src/components/brand/shipmas.module.css": 11,
+  "src/components/brand/technostalgia-community.css": 11,
+  "src/components/brand/technostalgia.css": 6,
+  "src/components/community/billing/billing-plan.module.css": 3,
+  "src/components/community/channels/dm/dm-sidebar-bot-tasks.module.css": 1,
+  "src/components/community/messages/markdown/inline-marks.module.css": 3,
+  "src/components/community/messages/markdown/streamdown-message.css": 23,
+  "src/components/community/messages/media/open-artifact-card.module.css": 3,
+  "src/components/community/pages/alook-doc-editorial.module.css": 3,
+  "src/components/community/schedule/schedule.module.css": 22,
+  "src/components/community/shell/desktop-tabs/desktop-tab-bar.module.css": 4,
+  "src/components/community/shell/quick-switcher-dialog.module.css": 1,
+  "src/components/community/shell/user-bar/user-bar.module.css": 1,
+  "src/components/community/social/bot-mark-sticker.module.css": 1,
+  "src/components/compare/compare-pages.module.css": 2,
+  "src/components/download/download-page.module.css": 2,
+  "src/components/home/hero-scroll-cue.module.css": 1,
+  "src/components/home/landing-feature-gallery.module.css": 3,
+  "src/components/home/landing-page.module.css": 13,
+  "src/components/home/landing-testimonials.module.css": 1,
+  "src/components/home/landing-use-cases.module.css": 1,
+  "src/components/marketing/directory-pages.module.css": 2,
+}
+const compareCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+function listCssFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .flatMap((e) => (e.isDirectory() ? listCssFiles(path.join(dir, e.name)) : e.name.endsWith(".css") ? [path.join(dir, e.name)] : []))
+    .sort(compareCodePoint)
+}
+
 function listProductionFiles(dir: string): string[] {
   const results: string[] = []
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -151,115 +197,125 @@ function findHoverCapableVarNames(fn: ts.FunctionLikeDeclaration | null): Set<st
   return names
 }
 
-interface ParsedCssHoverRule {
-  selector: string
-  mediaContext: string[]
+interface ParsedCssHoverRule { selector: string; mediaContext: string[] }
+function skipQuoted(s: string, start: number): number {
+  let i = start + 1
+  while (i < s.length) if (s[i] === "\\" && i + 1 < s.length) i += 2; else if (s[i++] === s[start]) break
+  return i
 }
-
+function findClose(s: string, start: number, open: string, close: string): number {
+  let depth = 1
+  for (let i = start + 1; i < s.length; i += 1) {
+    if (s[i] === '"' || s[i] === "'") i = skipQuoted(s, i) - 1
+    else if (s[i] === open) depth += 1
+    else if (s[i] === close && --depth === 0) return i + 1
+  }
+  return s.length
+}
+function scanTop(s: string, start: number, onTop: (i: number, ch: string) => number | void): number {
+  for (let i = start; i < s.length; ) {
+    const ch = s[i]!
+    if (ch === '"' || ch === "'") { i = skipQuoted(s, i); continue }
+    if (ch === "(" || ch === "[") { i = findClose(s, i, ch, ch === "(" ? ")" : "]"); continue }
+    const next = onTop(i, ch)
+    if (next === -1) return i
+    i = typeof next === "number" ? next : i + 1
+  }
+  return s.length
+}
 function stripCssComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, "")
+  let out = ""
+  for (let i = 0; i < css.length; ) {
+    if (css[i] === '"' || css[i] === "'") { const n = skipQuoted(css, i); out += css.slice(i, n); i = n }
+    else if (css[i] === "/" && css[i + 1] === "*") { const e = css.indexOf("*/", i + 2); out += " "; i = e === -1 ? css.length : e + 2 }
+    else out += css[i++]
+  }
+  return out
 }
+function splitTop(input: string, sepLen: (i: number) => number): string[] {
+  const out: string[] = []
+  let start = 0
+  scanTop(input, 0, (i) => {
+    const len = sepLen(i)
+    if (!len) return
+    const part = input.slice(start, i).trim()
+    if (part) out.push(part)
+    return (start = i + len)
+  })
+  const tail = input.slice(start).trim()
+  if (tail) out.push(tail)
+  return out
+}
+function hasActiveHoverPseudo(sel: string): boolean {
+  for (let i = 0; i < sel.length; ) {
+    const ch = sel[i]!
+    if (ch === "\\" && i + 1 < sel.length) i += 2
+    else if (ch === '"' || ch === "'") i = skipQuoted(sel, i)
+    else if (ch === "[") i = findClose(sel, i, "[", "]")
+    else if (ch === ":" && sel[i + 1] === ":") i += /^::[a-zA-Z0-9_-]+/.exec(sel.slice(i))?.[0].length ?? 2
+    else if (ch === ":" && /^:not\(/i.test(sel.slice(i))) i = findClose(sel, i + 4, "(", ")")
+    else if (ch === ":" && /^:hover(?![a-zA-Z0-9_-])/i.test(sel.slice(i))) return true
+    else i += 1
+  }
+  return false
+}
+function mediaRequiresFeature(header: string, featureRe: RegExp): boolean {
+  const body = header.replace(/^@media\b/i, "").trim()
+  const clauses = splitTop(body, (i) => (body[i] === "," ? 1 : 0))
+  return clauses.length > 0 && clauses.every((c) => {
+    const norm = c.replace(/\s+/g, " ").trim().toLowerCase()
+    const parts = splitTop(norm, (i) => (norm.slice(i, i + 3) === "and" && (i === 0 || /\s|\)/.test(norm[i - 1]!)) && /\s/.test(norm[i + 3] ?? "") ? 3 : 0))
+    return !/^not\s+/.test(norm) && parts.some((part) => featureRe.test(part))
+  })
+}
+const isHoverMedia = (media: string[]) => media.some((h) => mediaRequiresFeature(h, HOVER_HOVER_RE))
+const isFineHoverMedia = (media: string[]) => isHoverMedia(media) && media.some((h) => mediaRequiresFeature(h, POINTER_FINE_RE))
 
 function parseCssHoverRules(css: string): ParsedCssHoverRule[] {
-  const cleaned = stripCssComments(css)
   const rules: ParsedCssHoverRule[] = []
-
-  const walkBlock = (source: string, start: number, end: number, mediaStack: string[], selectorPrefix: string) => {
-    let i = start
-    while (i < end) {
-      while (i < end && /\s/.test(source[i]!)) i += 1
-      if (i >= end) break
-
-      const headerStart = i
-      let inString: string | null = null
-      let parenDepth = 0
-      while (i < end) {
-        const ch = source[i]!
-        if (inString) {
-          if (ch === "\\" && i + 1 < end) {
-            i += 2
-            continue
-          }
-          if (ch === inString) inString = null
-          i += 1
-          continue
-        }
-        if (ch === "\"" || ch === "'") {
-          inString = ch
-          i += 1
-          continue
-        }
-        if (ch === "(") parenDepth += 1
-        else if (ch === ")" && parenDepth > 0) parenDepth -= 1
-        else if ((ch === "{" || ch === ";") && parenDepth === 0) break
-        i += 1
-      }
-
-      const header = source.slice(headerStart, i).trim()
-      if (i >= end) break
-      if (source[i] === ";") {
-        i += 1
+  const walk = (body: string, media: string[], parents: string[]) => {
+    for (let i = 0; i < body.length; ) {
+      while (i < body.length && /\s/.test(body[i]!)) i += 1
+      if (i >= body.length) break
+      const endIdx = scanTop(body, i, (_idx, ch) => (ch === "{" || ch === ";" ? -1 : undefined))
+      const segment = body.slice(i, endIdx).trim()
+      if (endIdx >= body.length || body[endIdx] === ";") { i = endIdx + 1; continue }
+      const blockEnd = findClose(body, endIdx, "{", "}")
+      const blockBody = body.slice(endIdx + 1, blockEnd - 1)
+      i = blockEnd
+      if (!segment) continue
+      if (segment.startsWith("@")) {
+        if (/^@media\b/i.test(segment)) walk(blockBody, [...media, segment], parents)
+        else if (!/^@(?:(?:-webkit-)?keyframes|font-face|property)\b/i.test(segment)) walk(blockBody, media, parents)
         continue
       }
-
-      const bodyStart = i + 1
-      let braceDepth = 1
-      i += 1
-      inString = null
-      while (i < end && braceDepth > 0) {
-        const ch = source[i]!
-        if (inString) {
-          if (ch === "\\" && i + 1 < end) {
-            i += 2
-            continue
-          }
-          if (ch === inString) inString = null
-          i += 1
-          continue
-        }
-        if (ch === "\"" || ch === "'") {
-          inString = ch
-          i += 1
-          continue
-        }
-        if (ch === "{") braceDepth += 1
-        else if (ch === "}") braceDepth -= 1
-        i += 1
-      }
-      const bodyEnd = i - 1
-
-      if (!header) continue
-
-      if (header.startsWith("@media")) {
-        walkBlock(source, bodyStart, bodyEnd, [...mediaStack, header], selectorPrefix)
-        continue
-      }
-      if (header.startsWith("@")) {
-        if (!header.startsWith("@keyframes")) {
-          walkBlock(source, bodyStart, bodyEnd, mediaStack, selectorPrefix)
-        }
-        continue
-      }
-
-      const resolvedSelector = selectorPrefix
-        ? header.replaceAll("&", selectorPrefix)
-        : header
-      if (header.includes(":hover")) {
-        rules.push({ selector: resolvedSelector, mediaContext: [...mediaStack] })
-      }
-      // Recurse to catch nested CSS rules (`@media (...) { &:hover { ... } }` or `&:hover`).
-      walkBlock(source, bodyStart, bodyEnd, mediaStack, resolvedSelector)
+      const raw = splitTop(segment, (idx) => (segment[idx] === "," ? 1 : 0))
+      const resolve = (cs: string) => parents.map((ps) => (cs.includes("&") ? cs.replaceAll("&", ps) : `${ps} ${cs}`))
+      for (const sel of raw) if (hasActiveHoverPseudo(sel)) rules.push({ selector: parents.length ? resolve(sel).join(", ") : sel, mediaContext: media })
+      walk(blockBody, media, parents.length ? raw.flatMap(resolve) : raw)
     }
   }
-
-  walkBlock(cleaned, 0, cleaned.length, [], "")
+  walk(stripCssComments(css), [], [])
   return rules
 }
+const collectBareHoverSelectors = (css: string) =>
+  parseCssHoverRules(css).filter((r) => !isHoverMedia(r.mediaContext)).map((r) => r.selector.replace(/\s+/g, " ").trim())
 
-function isFineHoverMedia(mediaContext: string[]): boolean {
-  return mediaContext.some(
-    (header) => /hover\s*:\s*hover/.test(header) && /pointer\s*:\s*fine/.test(header),
-  )
+function validateBareHoverRatchet(bareByFile: ReadonlyMap<string, string[]>, ratchet: Record<string, number>): string[] {
+  const violations: string[] = []
+  const keys = Object.keys(ratchet)
+  if (keys.join("\n") !== [...keys].sort(compareCodePoint).join("\n")) violations.push("LEGACY_BARE_HOVER_COUNTS keys must stay sorted by code point.")
+  for (const [file, bare] of [...bareByFile.entries()].sort(([a], [b]) => compareCodePoint(a, b))) {
+    const cap = ratchet[file] ?? 0
+    if (bare.length > cap) violations.push(`${file}: ${bare.length} bare :hover outside @media (hover: hover) (cap ${cap}): ${bare.slice(0, 3).join(" | ")}`)
+  }
+  for (const [file, cap] of Object.entries(ratchet)) {
+    const bare = bareByFile.get(file)
+    if (!Number.isInteger(cap) || cap <= 0) violations.push(`${file}: invalid ratchet cap ${cap}.`)
+    else if (!bare) violations.push(`${file}: stale ratchet entry (file deleted); remove from LEGACY_BARE_HOVER_COUNTS.`)
+    else if (bare.length < cap) violations.push(`${file}: bare :hover dropped (${bare.length} < cap ${cap}); tighten LEGACY_BARE_HOVER_COUNTS.`)
+  }
+  return violations
 }
 
 describe("Mobile touch popup & hover-first architecture contracts", () => {
@@ -438,10 +494,7 @@ describe("Mobile touch popup & hover-first architecture contracts", () => {
       const rel = relFromSrc(cssPath)
       const hoverRules = parseCssHoverRules(readFileSync(cssPath, "utf8"))
       for (const rule of hoverRules) {
-        // Ignore negation selectors like `:not(:hover)` that do not trigger on hover.
-        const withoutNotHover = rule.selector.replaceAll(":not(:hover)", "")
-        if (!withoutNotHover.includes(":hover")) continue
-        if (!guardedSelectorPatterns.some((pattern) => pattern.test(withoutNotHover))) continue
+        if (!guardedSelectorPatterns.some((pattern) => pattern.test(rule.selector))) continue
         checkedGuardedRules += 1
         if (!isFineHoverMedia(rule.mediaContext)) {
           violations.push(
@@ -453,6 +506,44 @@ describe("Mobile touch popup & hover-first architecture contracts", () => {
 
     expect(checkedGuardedRules).toBeGreaterThanOrEqual(10)
     expect(violations).toEqual([])
+  })
+
+  it("auto-discovers all src/web/src CSS files and enforces the monotonic bare :hover ratchet", () => {
+    const cssFiles = listCssFiles(SRC_ROOT)
+    expect(cssFiles.length).toBeGreaterThanOrEqual(50)
+    const bareByFile = new Map(cssFiles.map((f) => [relFromSrc(f), collectBareHoverSelectors(readFileSync(f, "utf8"))]))
+    expect(validateBareHoverRatchet(bareByFile, LEGACY_BARE_HOVER_COUNTS)).toEqual([])
+  })
+
+  it("detects unguarded :hover across comments, strings, multiline selectors, nesting, @supports, @media negation, and ratchet drift", () => {
+    expect(collectBareHoverSelectors(`
+      .bare:hover { color: red; } .a,\n.multi:hover { color: red; }
+      @media (hover: none) { .none-media:hover { color: red; } }
+      @media not (hover: hover) { .not-media:hover { color: red; } }
+      @media (any-hover: hover) { .any-hover:hover { color: red; } }
+      @media (hover: hover), (min-width: 768px) { .or-comma:hover { color: red; } }
+      @media (hover: hover) or (pointer: coarse) { .or-kw:hover { color: red; } }
+      .str-comment::before { content: "/* not a comment */"; } .after-str:hover { color: red; }
+    `)).toEqual([".bare:hover", ".multi:hover", ".none-media:hover", ".not-media:hover", ".any-hover:hover", ".or-comma:hover", ".or-kw:hover", ".after-str:hover"])
+    expect(collectBareHoverSelectors(`
+      /* .commented:hover { color: red; } */ .str::before { content: ":hover"; --hover-token: 1; }
+      .attr[data-x=":hover"], .neg:not(:hover), .pseudo::hover, .ident:hover-card { color: red; }
+      @media (hover: hover) { .guarded:hover { color: red; } } @media (  hover : hover  ) { .spaced:hover { color: red; } }
+      @media (hover: hover) and (pointer: fine) { .nested { &:hover { color: red; } } }
+      .inner { @media (hover: hover) { &:hover { color: red; } } }
+      @media (hover: hover) { @supports (display: grid) { .sup:hover { color: red; } } }
+    `)).toEqual([])
+    expect(validateBareHoverRatchet(
+      new Map([["src/components/new.module.css", [".btn:hover"]], ["src/components/grew.module.css", [".a:hover", ".b:hover"]], ["src/components/shrunk.module.css", []]]),
+      { "src/components/shrunk.module.css": 1, "src/components/deleted.module.css": 2, "src/components/grew.module.css": 1, "src/components/zero.module.css": 0 },
+    )).toEqual([
+      "LEGACY_BARE_HOVER_COUNTS keys must stay sorted by code point.",
+      "src/components/grew.module.css: 2 bare :hover outside @media (hover: hover) (cap 1): .a:hover | .b:hover",
+      "src/components/new.module.css: 1 bare :hover outside @media (hover: hover) (cap 0): .btn:hover",
+      "src/components/shrunk.module.css: bare :hover dropped (0 < cap 1); tighten LEGACY_BARE_HOVER_COUNTS.",
+      "src/components/deleted.module.css: stale ratchet entry (file deleted); remove from LEGACY_BARE_HOVER_COUNTS.",
+      "src/components/zero.module.css: invalid ratchet cap 0.",
+    ])
   })
 
   it("requires onTouchStartCapture on every lazy or delegated ContextMenu activation site", () => {
